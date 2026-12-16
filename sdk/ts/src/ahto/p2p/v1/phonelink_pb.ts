@@ -27,7 +27,7 @@ import type { Message, UnknownEnum } from "@bufbuild/protobuf";
  * Describes the file ahto/p2p/v1/phonelink.proto.
  */
 export const file_ahto_p2p_v1_phonelink: GenFile = /*@__PURE__*/
-  fileDesc("ChthaHRvL3AycC92MS9waG9uZWxpbmsucHJvdG8SC2FodG8ucDJwLnYxIpoBChNQdWJsaXNoSXRlbXNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSCwoDc2VxGAIgASgEEhAKCHNuYXBzaG90GAMgASgIEicKB3Vwc2VydHMYBCADKAsyFi5haHRvLnAycC52MS5QaG9uZUl0ZW0SFAoMcmVzb2x2ZWRfaWRzGAUgAygJEhQKDHBhaXJlZF9wZWVycxgGIAMoCSJvChRQdWJsaXNoSXRlbXNSZXNwb25zZRIUCgxhY2NlcHRlZF9zZXEYASABKAQSFgoOcGhvbmVzX3JlYWNoZWQYAiABKA0SKQoHcmVmdXNlZBgDIAMoCzIYLmFodG8ucDJwLnYxLlJlZnVzZWRJdGVtIikKC1JlZnVzZWRJdGVtEgoKAmlkGAEgASgJEg4KBnJlYXNvbhgCIAEoCSJIChBXYXRjaExpbmtSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSEgoKaW5zdGFsbF9pZBgCIAEoCRIPCgd2ZXJzaW9uGAMgASgJIu0CChFXYXRjaExpbmtSZXNwb25zZRIsCgVoZWxsbxgBIAEoCzIbLmFodG8ucDJwLnYxLldhdGNoTGlua0hlbGxvSAASOAoQZGV0YWlsX3JlcXVlc3RlZBgCIAEoCzIcLmFodG8ucDJwLnYxLkRldGFpbFJlcXVlc3RlZEgAEjYKD2Fuc3dlcl9yZWNlaXZlZBgDIAEoCzIbLmFodG8ucDJwLnYxLkFuc3dlclJlY2VpdmVkSAASNQoMcGVlcl9jaGFuZ2VkGAQgASgLMh0uYWh0by5wMnAudjEuUGhvbmVQZWVyQ2hhbmdlZEgAEjwKEnRlcm1pbmFsX3JlcXVlc3RlZBgFIAEoCzIeLmFodG8ucDJwLnYxLlRlcm1pbmFsUmVxdWVzdGVkSAASOgoRdGVybWluYWxfcmVsZWFzZWQYBiABKAsyHS5haHRvLnAycC52MS5UZXJtaW5hbFJlbGVhc2VkSABCBwoFZXZlbnQiXQoRVGVybWluYWxSZXF1ZXN0ZWQSEgoKcmVxdWVzdF9pZBgBIAEoCRITCgt0ZXJtaW5hbF9pZBgCIAEoCRIRCglmcm9tX3BlZXIYAyABKAkSDAoEbmFtZRgEIAEoCSJNChBUZXJtaW5hbFJlbGVhc2VkEhIKCnJlcXVlc3RfaWQYASABKAkSJQoDZW5kGAIgASgOMhguYWh0by5wMnAudjEuVGVybWluYWxFbmQiaQoOV2F0Y2hMaW5rSGVsbG8SFwoPZ2F0ZXdheV9wZWVyX2lkGAEgASgJEg8KB25ldHdvcmsYAiABKAkSLQoJbm9kZV90aW1lGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJJCg9EZXRhaWxSZXF1ZXN0ZWQSEgoKcmVxdWVzdF9pZBgBIAEoCRIPCgdpdGVtX2lkGAIgASgJEhEKCWZyb21fcGVlchgDIAEoCSKLAQoOQW5zd2VyUmVjZWl2ZWQSEQoJZnJvbV9wZWVyGAEgASgJEhQKDGFuc3dlcl9mcmFtZRgCIAEoDBIsCghyZWNlaXZlZBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHcmVsYXllZBgEIAEoCBIRCglhbnN3ZXJfaWQYBSABKAkifAoQUGhvbmVQZWVyQ2hhbmdlZBIPCgdwZWVyX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSJgoFc3RhdGUYAyABKA4yFy5haHRvLnAycC52MS5QaG9uZVN0YXRlEg8KB3JlbGF5ZWQYBCABKAgSEAoIbGFuZ3VhZ2UYBSABKAkilQEKFFB1Ymxpc2hEZXRhaWxSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSEgoKcmVxdWVzdF9pZBgCIAEoCRIPCgdpdGVtX2lkGAMgASgJEioKBmRldGFpbBgEIAEoCzIYLmFodG8ucDJwLnYxLlBob25lRGV0YWlsSAASEQoHcmVmdXNlZBgFIAEoCUgAQggKBnJlc3VsdCIXChVQdWJsaXNoRGV0YWlsUmVzcG9uc2UijQEKFFJlc29sdmVBbnN3ZXJSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSEQoJYW5zd2VyX2lkGAIgASgJEhEKCWZyb21fcGVlchgDIAEoCRIuCgZzdGF0dXMYBCABKA4yHi5haHRvLnAycC52MS5QaG9uZUFuc3dlclN0YXR1cxIOCgZyZWFzb24YBSABKAkiFwoVUmVzb2x2ZUFuc3dlclJlc3BvbnNlIiQKEUxpc3RQaG9uZXNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiPAoSTGlzdFBob25lc1Jlc3BvbnNlEiYKBnBob25lcxgBIAMoCzIWLmFodG8ucDJwLnYxLlBob25lUGVlciKiAQoJUGhvbmVQZWVyEg8KB3BlZXJfaWQYASABKAkSDAoEbmFtZRgCIAEoCRITCgtkZXZpY2Vfa2luZBgDIAEoCRIRCgljb25uZWN0ZWQYBCABKAgSDwoHcmVsYXllZBgFIAEoCBIOCgZydHRfbXMYBiABKA0SLQoJbGFzdF9zZWVuGAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCLnAgoJUGhvbmVJdGVtEgoKAmlkGAEgASgJEgwKBGtpbmQYAiABKAkSDQoFbGV2ZWwYAyABKAkSDwoHcHJvamVjdBgEIAEoCRILCgN0YWIYBSABKAkSDQoFdGl0bGUYBiABKAkSDAoEbGluZRgHIAEoCRIpCgVzaW5jZRgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFY291bnQYCSABKA0SLAoIZGVhZGxpbmUYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhcKD2RlYWRsaW5lX2FjdGlvbhgLIAEoCRIvCgdhbnN3ZXJzGAwgAygLMh4uYWh0by5wMnAudjEuUGhvbmVBbnN3ZXJPcHRpb24SEgoKaGFzX2RldGFpbBgNIAEoCBIPCgdtYWNoaW5lGA4gASgJEg0KBWFnZW50GA8gASgJEhAKCGFnZW50X2lkGBAgASgJIjAKEVBob25lQW5zd2VyT3B0aW9uEgwKBGNvZGUYASABKAkSDQoFbGFiZWwYAiABKAkiUwoLUGhvbmVEZXRhaWwSDwoHaXRlbV9pZBgBIAEoCRIMCgRoYXNoGAIgASgJEhEKCWNhbm9uaWNhbBgDIAEoDBISCgpleHBpcmVzX2F0GAQgASgDIp8BCgtQaG9uZUFuc3dlchIPCgdpdGVtX2lkGAEgASgJEhEKCWFuc3dlcl9pZBgCIAEoCRIOCgZzaWduZWQYAyABKAwSEQoJc2lnbmF0dXJlGAQgASgMEigKBnNpZ25lchgFIAEoDjIYLmFodG8ucDJwLnYxLlBob25lU2lnbmVyEgwKBGVkaXQYBiABKAwSEQoJYXNzZXJ0aW9uGAcgASgMImsKC0l0ZW1zVXBkYXRlEgsKA3NlcRgBIAEoBBIQCghzbmFwc2hvdBgCIAEoCBInCgd1cHNlcnRzGAMgAygLMhYuYWh0by5wMnAudjEuUGhvbmVJdGVtEhQKDHJlc29sdmVkX2lkcxgEIAMoCSJQChRQdWJsaXNoQWdlbnRzUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEicKBmFnZW50cxgCIAMoCzIXLmFodG8ucDJwLnYxLlBob25lQWdlbnQiFwoVUHVibGlzaEFnZW50c1Jlc3BvbnNlIlEKFFB1Ymxpc2hTdGF0dXNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSKAoGc3RhdHVzGAIgASgLMhguYWh0by5wMnAudjEuUGhvbmVTdGF0dXMiFwoVUHVibGlzaFN0YXR1c1Jlc3BvbnNlIlYKFFB1Ymxpc2hTaGFyZXNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSLQoJdGVybWluYWxzGAIgAygLMhouYWh0by5wMnAudjEuUGhvbmVUZXJtaW5hbCIXChVQdWJsaXNoU2hhcmVzUmVzcG9uc2UiWQoNUGhvbmVUZXJtaW5hbBITCgt0ZXJtaW5hbF9pZBgBIAEoCRINCgV0aXRsZRgCIAEoCRIQCghhZ2VudF9pZBgDIAEoCRISCgpleHBpcmVzX21zGAQgASgDImsKGFB1c2hUZXJtaW5hbEZyYW1lUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEikKBWZyYW1lGAIgASgLMhouYWh0by5wMnAudjEuVGVybWluYWxGcmFtZRITCgt0ZXJtaW5hbF9pZBgDIAEoCSJWChlQdXNoVGVybWluYWxGcmFtZVJlc3BvbnNlEhAKCGFjY2VwdGVkGAEgASgIEicKBWVuZGVkGAIgASgOMhguYWh0by5wMnAudjEuVGVybWluYWxFbmQiqAEKDVRlcm1pbmFsRnJhbWUSEwoLdGVybWluYWxfaWQYASABKAkSEgoKcmVxdWVzdF9pZBgCIAEoCRILCgNzZXEYAyABKAQSDAoEZGF0YRgEIAEoDBIQCghzbmFwc2hvdBgFIAEoCBIMCgRjb2xzGAYgASgNEgwKBHJvd3MYByABKA0SJQoDZW5kGAggASgOMhguYWh0by5wMnAudjEuVGVybWluYWxFbmQiIwoMVGVybWluYWxPcGVuEhMKC3Rlcm1pbmFsX2lkGAEgASgJIiMKDVRlcm1pbmFsQ2xvc2USEgoKcmVxdWVzdF9pZBgBIAEoCSJaCg5QaG9uZVRlcm1pbmFscxItCgl0ZXJtaW5hbHMYASADKAsyGi5haHRvLnAycC52MS5QaG9uZVRlcm1pbmFsEhkKEXB1Ymxpc2hlcl9wZWVyX2lkGAIgASgJIrcBCgpQaG9uZUFnZW50EgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHbWFjaGluZRgDIAEoCRIPCgdwcm9qZWN0GAQgASgJEiYKBXN0YXRlGAUgASgOMhcuYWh0by5wMnAudjEuQWdlbnRTdGF0ZRIQCghzaW5jZV9tcxgGIAEoAxITCgt0ZXJtaW5hbF9pZBgHIAEoCRIPCgdoYXJuZXNzGAggASgJEg0KBW1vZGVsGAkgASgJIjwKC1Bob25lU3RhdHVzEg0KBXN0YXRlGAEgASgJEgwKBGxpbmUYAiABKAkSEAoIc2luY2VfbXMYAyABKAMiUgoMQWdlbnRzVXBkYXRlEicKBmFnZW50cxgBIAMoCzIXLmFodG8ucDJwLnYxLlBob25lQWdlbnQSGQoRcHVibGlzaGVyX3BlZXJfaWQYAiABKAkiUwoMU3RhdHVzVXBkYXRlEigKBnN0YXR1cxgBIAEoCzIYLmFodG8ucDJwLnYxLlBob25lU3RhdHVzEhkKEXB1Ymxpc2hlcl9wZWVyX2lkGAIgASgJIrwBCgpQaG9uZUhlbGxvEg8KB3ZlcnNpb24YASABKA0SEgoKaW5zdGFsbF9pZBgCIAEoCRIPCgduZXR3b3JrGAMgASgJEhQKDG5vZGVfcGVlcl9pZBgEIAEoCRItCglub2RlX3RpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhIKCnJlc3VtZV9zZXEYBiABKAQSDQoFZXBvY2gYByABKAQSEAoIbGFuZ3VhZ2UYCCABKAkiZgoRUGhvbmVBbnN3ZXJSZXN1bHQSEQoJYW5zd2VyX2lkGAEgASgJEi4KBnN0YXR1cxgCIAEoDjIeLmFodG8ucDJwLnYxLlBob25lQW5zd2VyU3RhdHVzEg4KBnJlYXNvbhgDIAEoCSKdBgoKUGhvbmVGcmFtZRIoCgVoZWxsbxgBIAEoCzIXLmFodG8ucDJwLnYxLlBob25lSGVsbG9IABIpCgVpdGVtcxgCIAEoCzIYLmFodG8ucDJwLnYxLkl0ZW1zVXBkYXRlSAASMQoKZGV0YWlsX2dldBgDIAEoCzIbLmFodG8ucDJwLnYxLlBob25lRGV0YWlsR2V0SAASLwoGZGV0YWlsGAQgASgLMh0uYWh0by5wMnAudjEuUGhvbmVEZXRhaWxSZXBseUgAEioKBmFuc3dlchgFIAEoCzIYLmFodG8ucDJwLnYxLlBob25lQW5zd2VySAASMAoGcmVzdWx0GAYgASgLMh4uYWh0by5wMnAudjEuUGhvbmVBbnN3ZXJSZXN1bHRIABImCgRwaW5nGAcgASgLMhYuYWh0by5wMnAudjEuUGhvbmVQaW5nSAASKwoGYWdlbnRzGAggASgLMhkuYWh0by5wMnAudjEuQWdlbnRzVXBkYXRlSAASMgoNdGVybWluYWxfb3BlbhgJIAEoCzIZLmFodG8ucDJwLnYxLlRlcm1pbmFsT3BlbkgAEjQKDnRlcm1pbmFsX2Nsb3NlGAogASgLMhouYWh0by5wMnAudjEuVGVybWluYWxDbG9zZUgAEjAKCXRlcm1pbmFscxgLIAEoCzIbLmFodG8ucDJwLnYxLlBob25lVGVybWluYWxzSAASNAoOdGVybWluYWxfZnJhbWUYDCABKAsyGi5haHRvLnAycC52MS5UZXJtaW5hbEZyYW1lSAASKwoGc3RhdHVzGA0gASgLMhkuYWh0by5wMnAudjEuU3RhdHVzVXBkYXRlSAASMQoKcHVzaF90b2tlbhgOIAEoCzIbLmFodG8ucDJwLnYxLlBob25lUHVzaFRva2VuSAASPQoQYXR0ZXN0X2NoYWxsZW5nZRgPIAEoCzIhLmFodG8ucDJwLnYxLlBob25lQXR0ZXN0Q2hhbGxlbmdlSAASKgoGYXR0ZXN0GBAgASgLMhguYWh0by5wMnAudjEuUGhvbmVBdHRlc3RIAEIGCgRib2R5IikKFFBob25lQXR0ZXN0Q2hhbGxlbmdlEhEKCWNoYWxsZW5nZRgBIAEoDCIyCgtQaG9uZUF0dGVzdBIOCgZrZXlfaWQYASABKAwSEwoLYXR0ZXN0YXRpb24YAiABKAwiNAoOUGhvbmVQdXNoVG9rZW4SDQoFdG9rZW4YASABKAwSEwoLZW52aXJvbm1lbnQYAiABKAkiNQoOUGhvbmVEZXRhaWxHZXQSEgoKcmVxdWVzdF9pZBgBIAEoCRIPCgdpdGVtX2lkGAIgASgJImEKEFBob25lRGV0YWlsUmVwbHkSEgoKcmVxdWVzdF9pZBgBIAEoCRIoCgZkZXRhaWwYAiABKAsyGC5haHRvLnAycC52MS5QaG9uZURldGFpbBIPCgdyZWZ1c2VkGAMgASgJIgsKCVBob25lUGluZyp7CgpQaG9uZVN0YXRlEhsKF1BIT05FX1NUQVRFX1VOU1BFQ0lGSUVEEAASGQoVUEhPTkVfU1RBVEVfQ09OTkVDVEVEEAESHAoYUEhPTkVfU1RBVEVfRElTQ09OTkVDVEVEEAISFwoTUEhPTkVfU1RBVEVfUkVWT0tFRBADKnsKEVBob25lQW5zd2VyU3RhdHVzEiMKH1BIT05FX0FOU1dFUl9TVEFUVVNfVU5TUEVDSUZJRUQQABIgChxQSE9ORV9BTlNXRVJfU1RBVFVTX0FDQ0VQVEVEEAESHwobUEhPTkVfQU5TV0VSX1NUQVRVU19SRUZVU0VEEAIqYQoLUGhvbmVTaWduZXISHAoYUEhPTkVfU0lHTkVSX1VOU1BFQ0lGSUVEEAASGQoVUEhPTkVfU0lHTkVSX1AyNTZfUkFXEAESGQoVUEhPTkVfU0lHTkVSX1dFQkFVVEhOEAIqvAIKC1Rlcm1pbmFsRW5kEhwKGFRFUk1JTkFMX0VORF9VTlNQRUNJRklFRBAAEhkKFVRFUk1JTkFMX0VORF9VTlNIQVJFRBABEhcKE1RFUk1JTkFMX0VORF9DTE9TRUQQAhIYChRURVJNSU5BTF9FTkRfU1RPUFBFRBADEhUKEVRFUk1JTkFMX0VORF9TTE9XEAQSGAoUVEVSTUlOQUxfRU5EX1JFVk9LRUQQBRIYChRURVJNSU5BTF9FTkRfRVhQSVJFRBAGEhkKFVRFUk1JTkFMX0VORF9ESVNBQkxFRBAHEhwKGFRFUk1JTkFMX0VORF9QSE9ORV9MSU1JVBAIEh4KGlRFUk1JTkFMX0VORF9ORVRXT1JLX0xJTUlUEAkSHQoZVEVSTUlOQUxfRU5EX0FMUkVBRFlfT1BFThAKKoYBCgpBZ2VudFN0YXRlEhsKF0FHRU5UX1NUQVRFX1VOU1BFQ0lGSUVEEAASFwoTQUdFTlRfU1RBVEVfV09SS0lORxABEhQKEEFHRU5UX1NUQVRFX0lETEUQAhIUChBBR0VOVF9TVEFURV9IRUxEEAMSFgoSQUdFTlRfU1RBVEVfQVNLSU5HEAQyqQoKEFBob25lTGlua1NlcnZpY2UShgEKDFB1Ymxpc2hJdGVtcxIgLmFodG8ucDJwLnYxLlB1Ymxpc2hJdGVtc1JlcXVlc3QaIS5haHRvLnAycC52MS5QdWJsaXNoSXRlbXNSZXNwb25zZSIxyPMYCYLT5JMCJzoBKiIiL3YxL3Bob25lL25ldHdvcmtzL3tuZXR3b3JrfS9pdGVtcxKLAQoJV2F0Y2hMaW5rEh0uYWh0by5wMnAudjEuV2F0Y2hMaW5rUmVxdWVzdBoeLmFodG8ucDJwLnYxLldhdGNoTGlua1Jlc3BvbnNlIj3C8xgCCADI8xgJ0PMYAYLT5JMCKRInL3YxL3Bob25lL25ldHdvcmtzL3tuZXR3b3JrfS9saW5rL3dhdGNoMAESiwEKDVB1Ymxpc2hEZXRhaWwSIS5haHRvLnAycC52MS5QdWJsaXNoRGV0YWlsUmVxdWVzdBoiLmFodG8ucDJwLnYxLlB1Ymxpc2hEZXRhaWxSZXNwb25zZSIzyPMYCYLT5JMCKToBKiIkL3YxL3Bob25lL25ldHdvcmtzL3tuZXR3b3JrfS9kZXRhaWxzEpMBCg1SZXNvbHZlQW5zd2VyEiEuYWh0by5wMnAudjEuUmVzb2x2ZUFuc3dlclJlcXVlc3QaIi5haHRvLnAycC52MS5SZXNvbHZlQW5zd2VyUmVzcG9uc2UiO8jzGAmC0+STAjE6ASoiLC92MS9waG9uZS9uZXR3b3Jrcy97bmV0d29ya30vYW5zd2VyczpyZXNvbHZlEooBCg1QdWJsaXNoQWdlbnRzEiEuYWh0by5wMnAudjEuUHVibGlzaEFnZW50c1JlcXVlc3QaIi5haHRvLnAycC52MS5QdWJsaXNoQWdlbnRzUmVzcG9uc2UiMsjzGAmC0+STAig6ASoiIy92MS9waG9uZS9uZXR3b3Jrcy97bmV0d29ya30vYWdlbnRzEooBCg1QdWJsaXNoU3RhdHVzEiEuYWh0by5wMnAudjEuUHVibGlzaFN0YXR1c1JlcXVlc3QaIi5haHRvLnAycC52MS5QdWJsaXNoU3RhdHVzUmVzcG9uc2UiMsjzGAmC0+STAig6ASoiIy92MS9waG9uZS9uZXR3b3Jrcy97bmV0d29ya30vc3RhdHVzEooBCg1QdWJsaXNoU2hhcmVzEiEuYWh0by5wMnAudjEuUHVibGlzaFNoYXJlc1JlcXVlc3QaIi5haHRvLnAycC52MS5QdWJsaXNoU2hhcmVzUmVzcG9uc2UiMsjzGAmC0+STAig6ASoiIy92MS9waG9uZS9uZXR3b3Jrcy97bmV0d29ya30vc2hhcmVzEq4BChFQdXNoVGVybWluYWxGcmFtZRIlLmFodG8ucDJwLnYxLlB1c2hUZXJtaW5hbEZyYW1lUmVxdWVzdBomLmFodG8ucDJwLnYxLlB1c2hUZXJtaW5hbEZyYW1lUmVzcG9uc2UiSsjzGAmC0+STAkA6ASoiOy92MS9waG9uZS9uZXR3b3Jrcy97bmV0d29ya30vdGVybWluYWxzL3t0ZXJtaW5hbF9pZH0vZnJhbWVzEoEBCgpMaXN0UGhvbmVzEh4uYWh0by5wMnAudjEuTGlzdFBob25lc1JlcXVlc3QaHy5haHRvLnAycC52MS5MaXN0UGhvbmVzUmVzcG9uc2UiMpACAcjzGAmC0+STAiUSIy92MS9waG9uZS9uZXR3b3Jrcy97bmV0d29ya30vcGhvbmVzQjRaMmdpdGh1Yi5jb20vaW5vcmJpdGhyL2FodG8vc2RrL2dvL2FodG8vcDJwL3YxO3AycHYxYgZwcm90bzM", [file_ahto_base_v1_options, file_ahto_options_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("ChthaHRvL3AycC92MS9waG9uZWxpbmsucHJvdG8SC2FodG8ucDJwLnYxIpoBChNQdWJsaXNoSXRlbXNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSCwoDc2VxGAIgASgEEhAKCHNuYXBzaG90GAMgASgIEicKB3Vwc2VydHMYBCADKAsyFi5haHRvLnAycC52MS5QaG9uZUl0ZW0SFAoMcmVzb2x2ZWRfaWRzGAUgAygJEhQKDHBhaXJlZF9wZWVycxgGIAMoCSJvChRQdWJsaXNoSXRlbXNSZXNwb25zZRIUCgxhY2NlcHRlZF9zZXEYASABKAQSFgoOcGhvbmVzX3JlYWNoZWQYAiABKA0SKQoHcmVmdXNlZBgDIAMoCzIYLmFodG8ucDJwLnYxLlJlZnVzZWRJdGVtIikKC1JlZnVzZWRJdGVtEgoKAmlkGAEgASgJEg4KBnJlYXNvbhgCIAEoCSJIChBXYXRjaExpbmtSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSEgoKaW5zdGFsbF9pZBgCIAEoCRIPCgd2ZXJzaW9uGAMgASgJIqYDChFXYXRjaExpbmtSZXNwb25zZRIsCgVoZWxsbxgBIAEoCzIbLmFodG8ucDJwLnYxLldhdGNoTGlua0hlbGxvSAASOAoQZGV0YWlsX3JlcXVlc3RlZBgCIAEoCzIcLmFodG8ucDJwLnYxLkRldGFpbFJlcXVlc3RlZEgAEjYKD2Fuc3dlcl9yZWNlaXZlZBgDIAEoCzIbLmFodG8ucDJwLnYxLkFuc3dlclJlY2VpdmVkSAASNQoMcGVlcl9jaGFuZ2VkGAQgASgLMh0uYWh0by5wMnAudjEuUGhvbmVQZWVyQ2hhbmdlZEgAEjwKEnRlcm1pbmFsX3JlcXVlc3RlZBgFIAEoCzIeLmFodG8ucDJwLnYxLlRlcm1pbmFsUmVxdWVzdGVkSAASOgoRdGVybWluYWxfcmVsZWFzZWQYBiABKAsyHS5haHRvLnAycC52MS5UZXJtaW5hbFJlbGVhc2VkSAASNwoQcmVxdWVzdF9yZWNlaXZlZBgHIAEoCzIbLmFodG8ucDJwLnYxLkFuc3dlclJlY2VpdmVkSABCBwoFZXZlbnQiXQoRVGVybWluYWxSZXF1ZXN0ZWQSEgoKcmVxdWVzdF9pZBgBIAEoCRITCgt0ZXJtaW5hbF9pZBgCIAEoCRIRCglmcm9tX3BlZXIYAyABKAkSDAoEbmFtZRgEIAEoCSJNChBUZXJtaW5hbFJlbGVhc2VkEhIKCnJlcXVlc3RfaWQYASABKAkSJQoDZW5kGAIgASgOMhguYWh0by5wMnAudjEuVGVybWluYWxFbmQiaQoOV2F0Y2hMaW5rSGVsbG8SFwoPZ2F0ZXdheV9wZWVyX2lkGAEgASgJEg8KB25ldHdvcmsYAiABKAkSLQoJbm9kZV90aW1lGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJJCg9EZXRhaWxSZXF1ZXN0ZWQSEgoKcmVxdWVzdF9pZBgBIAEoCRIPCgdpdGVtX2lkGAIgASgJEhEKCWZyb21fcGVlchgDIAEoCSKLAQoOQW5zd2VyUmVjZWl2ZWQSEQoJZnJvbV9wZWVyGAEgASgJEhQKDGFuc3dlcl9mcmFtZRgCIAEoDBIsCghyZWNlaXZlZBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHcmVsYXllZBgEIAEoCBIRCglhbnN3ZXJfaWQYBSABKAkifAoQUGhvbmVQZWVyQ2hhbmdlZBIPCgdwZWVyX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSJgoFc3RhdGUYAyABKA4yFy5haHRvLnAycC52MS5QaG9uZVN0YXRlEg8KB3JlbGF5ZWQYBCABKAgSEAoIbGFuZ3VhZ2UYBSABKAkilQEKFFB1Ymxpc2hEZXRhaWxSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSEgoKcmVxdWVzdF9pZBgCIAEoCRIPCgdpdGVtX2lkGAMgASgJEioKBmRldGFpbBgEIAEoCzIYLmFodG8ucDJwLnYxLlBob25lRGV0YWlsSAASEQoHcmVmdXNlZBgFIAEoCUgAQggKBnJlc3VsdCIXChVQdWJsaXNoRGV0YWlsUmVzcG9uc2UijQEKFFJlc29sdmVBbnN3ZXJSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSEQoJYW5zd2VyX2lkGAIgASgJEhEKCWZyb21fcGVlchgDIAEoCRIuCgZzdGF0dXMYBCABKA4yHi5haHRvLnAycC52MS5QaG9uZUFuc3dlclN0YXR1cxIOCgZyZWFzb24YBSABKAkiFwoVUmVzb2x2ZUFuc3dlclJlc3BvbnNlIiQKEUxpc3RQaG9uZXNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiPAoSTGlzdFBob25lc1Jlc3BvbnNlEiYKBnBob25lcxgBIAMoCzIWLmFodG8ucDJwLnYxLlBob25lUGVlciKiAQoJUGhvbmVQZWVyEg8KB3BlZXJfaWQYASABKAkSDAoEbmFtZRgCIAEoCRITCgtkZXZpY2Vfa2luZBgDIAEoCRIRCgljb25uZWN0ZWQYBCABKAgSDwoHcmVsYXllZBgFIAEoCBIOCgZydHRfbXMYBiABKA0SLQoJbGFzdF9zZWVuGAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCLnAgoJUGhvbmVJdGVtEgoKAmlkGAEgASgJEgwKBGtpbmQYAiABKAkSDQoFbGV2ZWwYAyABKAkSDwoHcHJvamVjdBgEIAEoCRILCgN0YWIYBSABKAkSDQoFdGl0bGUYBiABKAkSDAoEbGluZRgHIAEoCRIpCgVzaW5jZRgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFY291bnQYCSABKA0SLAoIZGVhZGxpbmUYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhcKD2RlYWRsaW5lX2FjdGlvbhgLIAEoCRIvCgdhbnN3ZXJzGAwgAygLMh4uYWh0by5wMnAudjEuUGhvbmVBbnN3ZXJPcHRpb24SEgoKaGFzX2RldGFpbBgNIAEoCBIPCgdtYWNoaW5lGA4gASgJEg0KBWFnZW50GA8gASgJEhAKCGFnZW50X2lkGBAgASgJIjAKEVBob25lQW5zd2VyT3B0aW9uEgwKBGNvZGUYASABKAkSDQoFbGFiZWwYAiABKAkiUwoLUGhvbmVEZXRhaWwSDwoHaXRlbV9pZBgBIAEoCRIMCgRoYXNoGAIgASgJEhEKCWNhbm9uaWNhbBgDIAEoDBISCgpleHBpcmVzX2F0GAQgASgDIp8BCgtQaG9uZUFuc3dlchIPCgdpdGVtX2lkGAEgASgJEhEKCWFuc3dlcl9pZBgCIAEoCRIOCgZzaWduZWQYAyABKAwSEQoJc2lnbmF0dXJlGAQgASgMEigKBnNpZ25lchgFIAEoDjIYLmFodG8ucDJwLnYxLlBob25lU2lnbmVyEgwKBGVkaXQYBiABKAwSEQoJYXNzZXJ0aW9uGAcgASgMImsKC0l0ZW1zVXBkYXRlEgsKA3NlcRgBIAEoBBIQCghzbmFwc2hvdBgCIAEoCBInCgd1cHNlcnRzGAMgAygLMhYuYWh0by5wMnAudjEuUGhvbmVJdGVtEhQKDHJlc29sdmVkX2lkcxgEIAMoCSJQChRQdWJsaXNoQWdlbnRzUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEicKBmFnZW50cxgCIAMoCzIXLmFodG8ucDJwLnYxLlBob25lQWdlbnQiFwoVUHVibGlzaEFnZW50c1Jlc3BvbnNlIlEKFFB1Ymxpc2hTdGF0dXNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSKAoGc3RhdHVzGAIgASgLMhguYWh0by5wMnAudjEuUGhvbmVTdGF0dXMiFwoVUHVibGlzaFN0YXR1c1Jlc3BvbnNlIlYKFFB1Ymxpc2hTaGFyZXNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSLQoJdGVybWluYWxzGAIgAygLMhouYWh0by5wMnAudjEuUGhvbmVUZXJtaW5hbCIXChVQdWJsaXNoU2hhcmVzUmVzcG9uc2UiWQoNUGhvbmVUZXJtaW5hbBITCgt0ZXJtaW5hbF9pZBgBIAEoCRINCgV0aXRsZRgCIAEoCRIQCghhZ2VudF9pZBgDIAEoCRISCgpleHBpcmVzX21zGAQgASgDImsKGFB1c2hUZXJtaW5hbEZyYW1lUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEikKBWZyYW1lGAIgASgLMhouYWh0by5wMnAudjEuVGVybWluYWxGcmFtZRITCgt0ZXJtaW5hbF9pZBgDIAEoCSJWChlQdXNoVGVybWluYWxGcmFtZVJlc3BvbnNlEhAKCGFjY2VwdGVkGAEgASgIEicKBWVuZGVkGAIgASgOMhguYWh0by5wMnAudjEuVGVybWluYWxFbmQiqAEKDVRlcm1pbmFsRnJhbWUSEwoLdGVybWluYWxfaWQYASABKAkSEgoKcmVxdWVzdF9pZBgCIAEoCRILCgNzZXEYAyABKAQSDAoEZGF0YRgEIAEoDBIQCghzbmFwc2hvdBgFIAEoCBIMCgRjb2xzGAYgASgNEgwKBHJvd3MYByABKA0SJQoDZW5kGAggASgOMhguYWh0by5wMnAudjEuVGVybWluYWxFbmQiIwoMVGVybWluYWxPcGVuEhMKC3Rlcm1pbmFsX2lkGAEgASgJIiMKDVRlcm1pbmFsQ2xvc2USEgoKcmVxdWVzdF9pZBgBIAEoCSJaCg5QaG9uZVRlcm1pbmFscxItCgl0ZXJtaW5hbHMYASADKAsyGi5haHRvLnAycC52MS5QaG9uZVRlcm1pbmFsEhkKEXB1Ymxpc2hlcl9wZWVyX2lkGAIgASgJIrcBCgpQaG9uZUFnZW50EgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHbWFjaGluZRgDIAEoCRIPCgdwcm9qZWN0GAQgASgJEiYKBXN0YXRlGAUgASgOMhcuYWh0by5wMnAudjEuQWdlbnRTdGF0ZRIQCghzaW5jZV9tcxgGIAEoAxITCgt0ZXJtaW5hbF9pZBgHIAEoCRIPCgdoYXJuZXNzGAggASgJEg0KBW1vZGVsGAkgASgJIjwKC1Bob25lU3RhdHVzEg0KBXN0YXRlGAEgASgJEgwKBGxpbmUYAiABKAkSEAoIc2luY2VfbXMYAyABKAMiUgoMQWdlbnRzVXBkYXRlEicKBmFnZW50cxgBIAMoCzIXLmFodG8ucDJwLnYxLlBob25lQWdlbnQSGQoRcHVibGlzaGVyX3BlZXJfaWQYAiABKAkiUwoMU3RhdHVzVXBkYXRlEigKBnN0YXR1cxgBIAEoCzIYLmFodG8ucDJwLnYxLlBob25lU3RhdHVzEhkKEXB1Ymxpc2hlcl9wZWVyX2lkGAIgASgJIrwBCgpQaG9uZUhlbGxvEg8KB3ZlcnNpb24YASABKA0SEgoKaW5zdGFsbF9pZBgCIAEoCRIPCgduZXR3b3JrGAMgASgJEhQKDG5vZGVfcGVlcl9pZBgEIAEoCRItCglub2RlX3RpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhIKCnJlc3VtZV9zZXEYBiABKAQSDQoFZXBvY2gYByABKAQSEAoIbGFuZ3VhZ2UYCCABKAkiZgoRUGhvbmVBbnN3ZXJSZXN1bHQSEQoJYW5zd2VyX2lkGAEgASgJEi4KBnN0YXR1cxgCIAEoDjIeLmFodG8ucDJwLnYxLlBob25lQW5zd2VyU3RhdHVzEg4KBnJlYXNvbhgDIAEoCSKyBwoKUGhvbmVGcmFtZRIoCgVoZWxsbxgBIAEoCzIXLmFodG8ucDJwLnYxLlBob25lSGVsbG9IABIpCgVpdGVtcxgCIAEoCzIYLmFodG8ucDJwLnYxLkl0ZW1zVXBkYXRlSAASMQoKZGV0YWlsX2dldBgDIAEoCzIbLmFodG8ucDJwLnYxLlBob25lRGV0YWlsR2V0SAASLwoGZGV0YWlsGAQgASgLMh0uYWh0by5wMnAudjEuUGhvbmVEZXRhaWxSZXBseUgAEioKBmFuc3dlchgFIAEoCzIYLmFodG8ucDJwLnYxLlBob25lQW5zd2VySAASMAoGcmVzdWx0GAYgASgLMh4uYWh0by5wMnAudjEuUGhvbmVBbnN3ZXJSZXN1bHRIABImCgRwaW5nGAcgASgLMhYuYWh0by5wMnAudjEuUGhvbmVQaW5nSAASKwoGYWdlbnRzGAggASgLMhkuYWh0by5wMnAudjEuQWdlbnRzVXBkYXRlSAASMgoNdGVybWluYWxfb3BlbhgJIAEoCzIZLmFodG8ucDJwLnYxLlRlcm1pbmFsT3BlbkgAEjQKDnRlcm1pbmFsX2Nsb3NlGAogASgLMhouYWh0by5wMnAudjEuVGVybWluYWxDbG9zZUgAEjAKCXRlcm1pbmFscxgLIAEoCzIbLmFodG8ucDJwLnYxLlBob25lVGVybWluYWxzSAASNAoOdGVybWluYWxfZnJhbWUYDCABKAsyGi5haHRvLnAycC52MS5UZXJtaW5hbEZyYW1lSAASKwoGc3RhdHVzGA0gASgLMhkuYWh0by5wMnAudjEuU3RhdHVzVXBkYXRlSAASMQoKcHVzaF90b2tlbhgOIAEoCzIbLmFodG8ucDJwLnYxLlBob25lUHVzaFRva2VuSAASPQoQYXR0ZXN0X2NoYWxsZW5nZRgPIAEoCzIhLmFodG8ucDJwLnYxLlBob25lQXR0ZXN0Q2hhbGxlbmdlSAASKgoGYXR0ZXN0GBAgASgLMhguYWh0by5wMnAudjEuUGhvbmVBdHRlc3RIABIsCgdyZXF1ZXN0GBEgASgLMhkuYWh0by5wMnAudjEuUGhvbmVSZXF1ZXN0SAASOQoOcmVxdWVzdF9yZXN1bHQYEiABKAsyHy5haHRvLnAycC52MS5QaG9uZVJlcXVlc3RSZXN1bHRIABIqCgZvZmZlcnMYEyABKAsyGC5haHRvLnAycC52MS5QaG9uZU9mZmVyc0gAQgYKBGJvZHkiKQoUUGhvbmVBdHRlc3RDaGFsbGVuZ2USEQoJY2hhbGxlbmdlGAEgASgMIjIKC1Bob25lQXR0ZXN0Eg4KBmtleV9pZBgBIAEoDBITCgthdHRlc3RhdGlvbhgCIAEoDCI0Cg5QaG9uZVB1c2hUb2tlbhINCgV0b2tlbhgBIAEoDBITCgtlbnZpcm9ubWVudBgCIAEoCSI1Cg5QaG9uZURldGFpbEdldBISCgpyZXF1ZXN0X2lkGAEgASgJEg8KB2l0ZW1faWQYAiABKAkiYQoQUGhvbmVEZXRhaWxSZXBseRISCgpyZXF1ZXN0X2lkGAEgASgJEigKBmRldGFpbBgCIAEoCzIYLmFodG8ucDJwLnYxLlBob25lRGV0YWlsEg8KB3JlZnVzZWQYAyABKAkiCwoJUGhvbmVQaW5nIlEKFFB1Ymxpc2hPZmZlcnNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSKAoGb2ZmZXJzGAIgASgLMhguYWh0by5wMnAudjEuUGhvbmVPZmZlcnMiFwoVUHVibGlzaE9mZmVyc1Jlc3BvbnNlIpUBChpSZXNvbHZlUGhvbmVSZXF1ZXN0UmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEhIKCnJlcXVlc3RfaWQYAiABKAkSEQoJZnJvbV9wZWVyGAMgASgJEi8KBnN0YXR1cxgEIAEoDjIfLmFodG8ucDJwLnYxLlBob25lUmVxdWVzdFN0YXR1cxIOCgZyZWFzb24YBSABKAkiHQobUmVzb2x2ZVBob25lUmVxdWVzdFJlc3BvbnNlIvYBCgxQaG9uZVJlcXVlc3QSCgoCaWQYASABKAkSKwoEa2luZBgCIAEoDjIdLmFodG8ucDJwLnYxLlBob25lUmVxdWVzdEtpbmQSDgoGdGFyZ2V0GAMgASgJEgwKBG5hbWUYBCABKAkSDwoHcHJvamVjdBgFIAEoCRIMCgR0ZXh0GAYgASgJEg4KBnN1Ym1pdBgHIAEoCBIOCgZzaWduZWQYCCABKAwSEQoJc2lnbmF0dXJlGAkgASgMEigKBnNpZ25lchgKIAEoDjIYLmFodG8ucDJwLnYxLlBob25lU2lnbmVyEhMKC3RhcmdldF9raW5kGAsgASgJImEKElBob25lUmVxdWVzdFJlc3VsdBIKCgJpZBgBIAEoCRIvCgZzdGF0dXMYAiABKA4yHy5haHRvLnAycC52MS5QaG9uZVJlcXVlc3RTdGF0dXMSDgoGcmVhc29uGAMgASgJIicKClBob25lT2ZmZXISCgoCaWQYASABKAkSDQoFbGFiZWwYAiABKAki7AEKC1Bob25lT2ZmZXJzEioKCXdvcmtmbG93cxgBIAMoCzIXLmFodG8ucDJwLnYxLlBob25lT2ZmZXISJgoFdG9vbHMYAiADKAsyFy5haHRvLnAycC52MS5QaG9uZU9mZmVyEikKCHByb2plY3RzGAMgAygLMhcuYWh0by5wMnAudjEuUGhvbmVPZmZlchIWCg5zdGFydF93b3JrZmxvdxgEIAEoCBIRCgluZXdfYWdlbnQYBSABKAgSFwoPc2VuZF90ZXh0X2FnZW50GAYgASgIEhoKEnNlbmRfdGV4dF90ZXJtaW5hbBgHIAEoCCp7CgpQaG9uZVN0YXRlEhsKF1BIT05FX1NUQVRFX1VOU1BFQ0lGSUVEEAASGQoVUEhPTkVfU1RBVEVfQ09OTkVDVEVEEAESHAoYUEhPTkVfU1RBVEVfRElTQ09OTkVDVEVEEAISFwoTUEhPTkVfU1RBVEVfUkVWT0tFRBADKnsKEVBob25lQW5zd2VyU3RhdHVzEiMKH1BIT05FX0FOU1dFUl9TVEFUVVNfVU5TUEVDSUZJRUQQABIgChxQSE9ORV9BTlNXRVJfU1RBVFVTX0FDQ0VQVEVEEAESHwobUEhPTkVfQU5TV0VSX1NUQVRVU19SRUZVU0VEEAIqYQoLUGhvbmVTaWduZXISHAoYUEhPTkVfU0lHTkVSX1VOU1BFQ0lGSUVEEAASGQoVUEhPTkVfU0lHTkVSX1AyNTZfUkFXEAESGQoVUEhPTkVfU0lHTkVSX1dFQkFVVEhOEAIqvAIKC1Rlcm1pbmFsRW5kEhwKGFRFUk1JTkFMX0VORF9VTlNQRUNJRklFRBAAEhkKFVRFUk1JTkFMX0VORF9VTlNIQVJFRBABEhcKE1RFUk1JTkFMX0VORF9DTE9TRUQQAhIYChRURVJNSU5BTF9FTkRfU1RPUFBFRBADEhUKEVRFUk1JTkFMX0VORF9TTE9XEAQSGAoUVEVSTUlOQUxfRU5EX1JFVk9LRUQQBRIYChRURVJNSU5BTF9FTkRfRVhQSVJFRBAGEhkKFVRFUk1JTkFMX0VORF9ESVNBQkxFRBAHEhwKGFRFUk1JTkFMX0VORF9QSE9ORV9MSU1JVBAIEh4KGlRFUk1JTkFMX0VORF9ORVRXT1JLX0xJTUlUEAkSHQoZVEVSTUlOQUxfRU5EX0FMUkVBRFlfT1BFThAKKoYBCgpBZ2VudFN0YXRlEhsKF0FHRU5UX1NUQVRFX1VOU1BFQ0lGSUVEEAASFwoTQUdFTlRfU1RBVEVfV09SS0lORxABEhQKEEFHRU5UX1NUQVRFX0lETEUQAhIUChBBR0VOVF9TVEFURV9IRUxEEAMSFgoSQUdFTlRfU1RBVEVfQVNLSU5HEAQqoQEKEFBob25lUmVxdWVzdEtpbmQSIgoeUEhPTkVfUkVRVUVTVF9LSU5EX1VOU1BFQ0lGSUVEEAASJQohUEhPTkVfUkVRVUVTVF9LSU5EX1NUQVJUX1dPUktGTE9XEAESIAocUEhPTkVfUkVRVUVTVF9LSU5EX05FV19BR0VOVBACEiAKHFBIT05FX1JFUVVFU1RfS0lORF9TRU5EX1RFWFQQAyq+AQoSUGhvbmVSZXF1ZXN0U3RhdHVzEiQKIFBIT05FX1JFUVVFU1RfU1RBVFVTX1VOU1BFQ0lGSUVEEAASHwobUEhPTkVfUkVRVUVTVF9TVEFUVVNfUVVFVUVEEAESHQoZUEhPTkVfUkVRVUVTVF9TVEFUVVNfRE9ORRACEiAKHFBIT05FX1JFUVVFU1RfU1RBVFVTX1JFRlVTRUQQAxIgChxQSE9ORV9SRVFVRVNUX1NUQVRVU19FWFBJUkVEEAQy3wwKEFBob25lTGlua1NlcnZpY2UShgEKDFB1Ymxpc2hJdGVtcxIgLmFodG8ucDJwLnYxLlB1Ymxpc2hJdGVtc1JlcXVlc3QaIS5haHRvLnAycC52MS5QdWJsaXNoSXRlbXNSZXNwb25zZSIxyPMYCYLT5JMCJzoBKiIiL3YxL3Bob25lL25ldHdvcmtzL3tuZXR3b3JrfS9pdGVtcxKLAQoJV2F0Y2hMaW5rEh0uYWh0by5wMnAudjEuV2F0Y2hMaW5rUmVxdWVzdBoeLmFodG8ucDJwLnYxLldhdGNoTGlua1Jlc3BvbnNlIj3C8xgCCADI8xgJ0PMYAYLT5JMCKRInL3YxL3Bob25lL25ldHdvcmtzL3tuZXR3b3JrfS9saW5rL3dhdGNoMAESiwEKDVB1Ymxpc2hEZXRhaWwSIS5haHRvLnAycC52MS5QdWJsaXNoRGV0YWlsUmVxdWVzdBoiLmFodG8ucDJwLnYxLlB1Ymxpc2hEZXRhaWxSZXNwb25zZSIzyPMYCYLT5JMCKToBKiIkL3YxL3Bob25lL25ldHdvcmtzL3tuZXR3b3JrfS9kZXRhaWxzEpMBCg1SZXNvbHZlQW5zd2VyEiEuYWh0by5wMnAudjEuUmVzb2x2ZUFuc3dlclJlcXVlc3QaIi5haHRvLnAycC52MS5SZXNvbHZlQW5zd2VyUmVzcG9uc2UiO8jzGAmC0+STAjE6ASoiLC92MS9waG9uZS9uZXR3b3Jrcy97bmV0d29ya30vYW5zd2VyczpyZXNvbHZlEooBCg1QdWJsaXNoQWdlbnRzEiEuYWh0by5wMnAudjEuUHVibGlzaEFnZW50c1JlcXVlc3QaIi5haHRvLnAycC52MS5QdWJsaXNoQWdlbnRzUmVzcG9uc2UiMsjzGAmC0+STAig6ASoiIy92MS9waG9uZS9uZXR3b3Jrcy97bmV0d29ya30vYWdlbnRzEooBCg1QdWJsaXNoU3RhdHVzEiEuYWh0by5wMnAudjEuUHVibGlzaFN0YXR1c1JlcXVlc3QaIi5haHRvLnAycC52MS5QdWJsaXNoU3RhdHVzUmVzcG9uc2UiMsjzGAmC0+STAig6ASoiIy92MS9waG9uZS9uZXR3b3Jrcy97bmV0d29ya30vc3RhdHVzEooBCg1QdWJsaXNoT2ZmZXJzEiEuYWh0by5wMnAudjEuUHVibGlzaE9mZmVyc1JlcXVlc3QaIi5haHRvLnAycC52MS5QdWJsaXNoT2ZmZXJzUmVzcG9uc2UiMsjzGAmC0+STAig6ASoiIy92MS9waG9uZS9uZXR3b3Jrcy97bmV0d29ya30vb2ZmZXJzEqYBChNSZXNvbHZlUGhvbmVSZXF1ZXN0EicuYWh0by5wMnAudjEuUmVzb2x2ZVBob25lUmVxdWVzdFJlcXVlc3QaKC5haHRvLnAycC52MS5SZXNvbHZlUGhvbmVSZXF1ZXN0UmVzcG9uc2UiPMjzGAmC0+STAjI6ASoiLS92MS9waG9uZS9uZXR3b3Jrcy97bmV0d29ya30vcmVxdWVzdHM6cmVzb2x2ZRKKAQoNUHVibGlzaFNoYXJlcxIhLmFodG8ucDJwLnYxLlB1Ymxpc2hTaGFyZXNSZXF1ZXN0GiIuYWh0by5wMnAudjEuUHVibGlzaFNoYXJlc1Jlc3BvbnNlIjLI8xgJgtPkkwIoOgEqIiMvdjEvcGhvbmUvbmV0d29ya3Mve25ldHdvcmt9L3NoYXJlcxKuAQoRUHVzaFRlcm1pbmFsRnJhbWUSJS5haHRvLnAycC52MS5QdXNoVGVybWluYWxGcmFtZVJlcXVlc3QaJi5haHRvLnAycC52MS5QdXNoVGVybWluYWxGcmFtZVJlc3BvbnNlIkrI8xgJgtPkkwJAOgEqIjsvdjEvcGhvbmUvbmV0d29ya3Mve25ldHdvcmt9L3Rlcm1pbmFscy97dGVybWluYWxfaWR9L2ZyYW1lcxKBAQoKTGlzdFBob25lcxIeLmFodG8ucDJwLnYxLkxpc3RQaG9uZXNSZXF1ZXN0Gh8uYWh0by5wMnAudjEuTGlzdFBob25lc1Jlc3BvbnNlIjKQAgHI8xgJgtPkkwIlEiMvdjEvcGhvbmUvbmV0d29ya3Mve25ldHdvcmt9L3Bob25lc0I0WjJnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL3AycC92MTtwMnB2MWIGcHJvdG8z", [file_ahto_base_v1_options, file_ahto_options_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * PublishItemsRequest is the input of PublishItems.
@@ -241,6 +241,15 @@ export type WatchLinkResponse = Message<"ahto.p2p.v1.WatchLinkResponse"> & {
      */
     value: TerminalReleased;
     case: "terminalReleased";
+  } | {
+    /**
+     * A phone sent a signed request to start work (RFC 0052). Its answer_frame is a PhoneRequest exactly as the
+     * phone sent it and answer_id is the request id: resolve it with ResolvePhoneRequest.
+     *
+     * @generated from field: ahto.p2p.v1.AnswerReceived request_received = 7;
+     */
+    value: AnswerReceived;
+    case: "requestReceived";
   } | { case: undefined; value?: undefined };
 };
 
@@ -1829,6 +1838,30 @@ export type PhoneFrame = Message<"ahto.p2p.v1.PhoneFrame"> & {
      */
     value: PhoneAttest;
     case: "attest";
+  } | {
+    /**
+     * The phone asks the Mac to start work, phone to gateway (RFC 0052). Fields 15 and 16 are kept for the App Attest change.
+     *
+     * @generated from field: ahto.p2p.v1.PhoneRequest request = 17;
+     */
+    value: PhoneRequest;
+    case: "request";
+  } | {
+    /**
+     * What happened to a request, gateway to phone: one result, or two (QUEUED, then the last).
+     *
+     * @generated from field: ahto.p2p.v1.PhoneRequestResult request_result = 18;
+     */
+    value: PhoneRequestResult;
+    case: "requestResult";
+  } | {
+    /**
+     * What the Mac allows, gateway to phone: on connect and on every change.
+     *
+     * @generated from field: ahto.p2p.v1.PhoneOffers offers = 19;
+     */
+    value: PhoneOffers;
+    case: "offers";
   } | { case: undefined; value?: undefined };
 };
 
@@ -1996,6 +2029,333 @@ export type PhonePing = Message<"ahto.p2p.v1.PhonePing"> & {
  */
 export const PhonePingSchema: GenMessage<PhonePing> = /*@__PURE__*/
   messageDesc(file_ahto_p2p_v1_phonelink, 48);
+
+/**
+ * PublishOffersRequest is the input of PublishOffers.
+ *
+ * @generated from message ahto.p2p.v1.PublishOffersRequest
+ */
+export type PublishOffersRequest = Message<"ahto.p2p.v1.PublishOffersRequest"> & {
+  /**
+   * The network id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+
+  /**
+   * What the Mac allows; an empty message turns every offer off.
+   *
+   * @generated from field: ahto.p2p.v1.PhoneOffers offers = 2;
+   */
+  offers?: PhoneOffers | undefined;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PublishOffersRequest.
+ * Use `create(PublishOffersRequestSchema)` to create a new message.
+ */
+export const PublishOffersRequestSchema: GenMessage<PublishOffersRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 49);
+
+/**
+ * PublishOffersResponse is the output of PublishOffers.
+ *
+ * @generated from message ahto.p2p.v1.PublishOffersResponse
+ */
+export type PublishOffersResponse = Message<"ahto.p2p.v1.PublishOffersResponse"> & {
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PublishOffersResponse.
+ * Use `create(PublishOffersResponseSchema)` to create a new message.
+ */
+export const PublishOffersResponseSchema: GenMessage<PublishOffersResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 50);
+
+/**
+ * ResolvePhoneRequestRequest is the input of ResolvePhoneRequest.
+ *
+ * @generated from message ahto.p2p.v1.ResolvePhoneRequestRequest
+ */
+export type ResolvePhoneRequestRequest = Message<"ahto.p2p.v1.ResolvePhoneRequestRequest"> & {
+  /**
+   * The network id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+
+  /**
+   * The request's id (RequestReceived.answer_id).
+   *
+   * @generated from field: string request_id = 2;
+   */
+  requestId: string;
+
+  /**
+   * The phone the request came from (RequestReceived.from_peer).
+   *
+   * @generated from field: string from_peer = 3;
+   */
+  fromPeer: string;
+
+  /**
+   * What the app did: QUEUED, DONE, REFUSED or EXPIRED.
+   *
+   * @generated from field: ahto.p2p.v1.PhoneRequestStatus status = 4;
+   */
+  status: PhoneRequestStatus;
+
+  /**
+   * Why: any snake case word (as ResolveAnswerRequest.reason), or empty for DONE and QUEUED.
+   *
+   * @generated from field: string reason = 5;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.ResolvePhoneRequestRequest.
+ * Use `create(ResolvePhoneRequestRequestSchema)` to create a new message.
+ */
+export const ResolvePhoneRequestRequestSchema: GenMessage<ResolvePhoneRequestRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 51);
+
+/**
+ * ResolvePhoneRequestResponse is the output of ResolvePhoneRequest.
+ *
+ * @generated from message ahto.p2p.v1.ResolvePhoneRequestResponse
+ */
+export type ResolvePhoneRequestResponse = Message<"ahto.p2p.v1.ResolvePhoneRequestResponse"> & {
+};
+
+/**
+ * Describes the message ahto.p2p.v1.ResolvePhoneRequestResponse.
+ * Use `create(ResolvePhoneRequestResponseSchema)` to create a new message.
+ */
+export const ResolvePhoneRequestResponseSchema: GenMessage<ResolvePhoneRequestResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 52);
+
+/**
+ * PhoneRequest is the phone asking the Mac to start something, phone to gateway. The gateway
+ * relays it untouched: the terminal app verifies the signature and decides.
+ *
+ * @generated from message ahto.p2p.v1.PhoneRequest
+ */
+export type PhoneRequest = Message<"ahto.p2p.v1.PhoneRequest"> & {
+  /**
+   * Equal to the signed nonce (16 random bytes, base64url, 22 characters); echoed in the result.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * START_WORKFLOW, NEW_AGENT or SEND_TEXT.
+   *
+   * @generated from field: ahto.p2p.v1.PhoneRequestKind kind = 2;
+   */
+  kind: PhoneRequestKind;
+
+  /**
+   * SEND_TEXT: a terminal id or a PhoneAgent.id; empty otherwise.
+   *
+   * @generated from field: string target = 3;
+   */
+  target: string;
+
+  /**
+   * An id from PhoneOffers: a workflow, or an agent tool for NEW_AGENT.
+   *
+   * @generated from field: string name = 4;
+   */
+  name: string;
+
+  /**
+   * An id from PhoneOffers; empty for SEND_TEXT.
+   *
+   * @generated from field: string project = 5;
+   */
+  project: string;
+
+  /**
+   * SEND_TEXT: one line, at most 1 KiB (1024 bytes); empty otherwise.
+   *
+   * @generated from field: string text = 6;
+   */
+  text: string;
+
+  /**
+   * SEND_TEXT to a terminal only: press Enter after the text.
+   *
+   * @generated from field: bool submit = 7;
+   */
+  submit: boolean;
+
+  /**
+   * The canonical JSON the phone signed, exactly as signed.
+   *
+   * @generated from field: bytes signed = 8;
+   */
+  signed: Uint8Array;
+
+  /**
+   * 64 bytes r || s, low s.
+   *
+   * @generated from field: bytes signature = 9;
+   */
+  signature: Uint8Array;
+
+  /**
+   * How it was signed, as PhoneAnswer.
+   *
+   * @generated from field: ahto.p2p.v1.PhoneSigner signer = 10;
+   */
+  signer: PhoneSigner;
+
+  /**
+   * SEND_TEXT only: "agent" or "terminal"; a copy of the signed target_kind.
+   *
+   * @generated from field: string target_kind = 11;
+   */
+  targetKind: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PhoneRequest.
+ * Use `create(PhoneRequestSchema)` to create a new message.
+ */
+export const PhoneRequestSchema: GenMessage<PhoneRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 53);
+
+/**
+ * PhoneRequestResult is the outcome of a request, gateway to phone (the app's answer is carried
+ * back like an answer's result).
+ *
+ * @generated from message ahto.p2p.v1.PhoneRequestResult
+ */
+export type PhoneRequestResult = Message<"ahto.p2p.v1.PhoneRequestResult"> & {
+  /**
+   * The request's id.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * QUEUED, DONE, REFUSED or EXPIRED.
+   *
+   * @generated from field: ahto.p2p.v1.PhoneRequestStatus status = 2;
+   */
+  status: PhoneRequestStatus;
+
+  /**
+   * A code from the refusal table of RFC 0052; empty for DONE.
+   *
+   * @generated from field: string reason = 3;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PhoneRequestResult.
+ * Use `create(PhoneRequestResultSchema)` to create a new message.
+ */
+export const PhoneRequestResultSchema: GenMessage<PhoneRequestResult> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 54);
+
+/**
+ * PhoneOffer is one id the phone may name in a request, with a short label.
+ *
+ * @generated from message ahto.p2p.v1.PhoneOffer
+ */
+export type PhoneOffer = Message<"ahto.p2p.v1.PhoneOffer"> & {
+  /**
+   * The id a request carries (at most 128 bytes).
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * A short label for the phone's screen (at most 60 characters).
+   *
+   * @generated from field: string label = 2;
+   */
+  label: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PhoneOffer.
+ * Use `create(PhoneOfferSchema)` to create a new message.
+ */
+export const PhoneOfferSchema: GenMessage<PhoneOffer> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 55);
+
+/**
+ * PhoneOffers is what the Mac allows, gateway to phone: on connect and on every change (last
+ * value, like StatusUpdate). Empty lists and no kind on while a switch is off.
+ *
+ * @generated from message ahto.p2p.v1.PhoneOffers
+ */
+export type PhoneOffers = Message<"ahto.p2p.v1.PhoneOffers"> & {
+  /**
+   * Workflows the phone may start.
+   *
+   * @generated from field: repeated ahto.p2p.v1.PhoneOffer workflows = 1;
+   */
+  workflows: PhoneOffer[];
+
+  /**
+   * Agent tools for NEW_AGENT.
+   *
+   * @generated from field: repeated ahto.p2p.v1.PhoneOffer tools = 2;
+   */
+  tools: PhoneOffer[];
+
+  /**
+   * Projects.
+   *
+   * @generated from field: repeated ahto.p2p.v1.PhoneOffer projects = 3;
+   */
+  projects: PhoneOffer[];
+
+  /**
+   * The app has switched on START_WORKFLOW.
+   *
+   * @generated from field: bool start_workflow = 4;
+   */
+  startWorkflow: boolean;
+
+  /**
+   * The app has switched on NEW_AGENT.
+   *
+   * @generated from field: bool new_agent = 5;
+   */
+  newAgent: boolean;
+
+  /**
+   * SEND_TEXT to an agent (a line delivered at its idle wait).
+   *
+   * @generated from field: bool send_text_agent = 6;
+   */
+  sendTextAgent: boolean;
+
+  /**
+   * SEND_TEXT typed into a terminal: remote command running, its own switch.
+   *
+   * @generated from field: bool send_text_terminal = 7;
+   */
+  sendTextTerminal: boolean;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PhoneOffers.
+ * Use `create(PhoneOffersSchema)` to create a new message.
+ */
+export const PhoneOffersSchema: GenMessage<PhoneOffers> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 56);
 
 /**
  * PhoneState is what happened to a phone's connection.
@@ -2282,6 +2642,109 @@ export const AgentStateSchema: GenEnum<AgentState> = /*@__PURE__*/
   enumDesc(file_ahto_p2p_v1_phonelink, 4);
 
 /**
+ * PhoneRequestKind is what a request asks the Mac to do.
+ *
+ * @generated from enum ahto.p2p.v1.PhoneRequestKind
+ */
+export const PhoneRequestKind = {
+  /**
+   * Not set.
+   *
+   * @generated from enum value: PHONE_REQUEST_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED: 0,
+
+  /**
+   * Start a workflow from the offers.
+   *
+   * @generated from enum value: PHONE_REQUEST_KIND_START_WORKFLOW = 1;
+   */
+  START_WORKFLOW: 1,
+
+  /**
+   * Open a new agent tab with a tool from the offers.
+   *
+   * @generated from enum value: PHONE_REQUEST_KIND_NEW_AGENT = 2;
+   */
+  NEW_AGENT: 2,
+
+  /**
+   * Send one line of text to an agent or a shared terminal.
+   *
+   * @generated from enum value: PHONE_REQUEST_KIND_SEND_TEXT = 3;
+   */
+  SEND_TEXT: 3,
+} as const;
+
+/**
+ * PhoneRequestKind is what a request asks the Mac to do.
+ *
+ * @generated from enum ahto.p2p.v1.PhoneRequestKind
+ */
+export type PhoneRequestKind = (typeof PhoneRequestKind)[keyof typeof PhoneRequestKind] | UnknownEnum;
+
+/**
+ * Describes the enum ahto.p2p.v1.PhoneRequestKind.
+ */
+export const PhoneRequestKindSchema: GenEnum<PhoneRequestKind> = /*@__PURE__*/
+  enumDesc(file_ahto_p2p_v1_phonelink, 5);
+
+/**
+ * PhoneRequestStatus is the outcome the phone is told.
+ *
+ * @generated from enum ahto.p2p.v1.PhoneRequestStatus
+ */
+export const PhoneRequestStatus = {
+  /**
+   * Not set.
+   *
+   * @generated from enum value: PHONE_REQUEST_STATUS_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED: 0,
+
+  /**
+   * The app accepted it and will deliver it at the agent's next idle wait; a second result follows.
+   *
+   * @generated from enum value: PHONE_REQUEST_STATUS_QUEUED = 1;
+   */
+  QUEUED: 1,
+
+  /**
+   * The app did the thing.
+   *
+   * @generated from enum value: PHONE_REQUEST_STATUS_DONE = 2;
+   */
+  DONE: 2,
+
+  /**
+   * The app or the gateway refused it; reason says why.
+   *
+   * @generated from enum value: PHONE_REQUEST_STATUS_REFUSED = 3;
+   */
+  REFUSED: 3,
+
+  /**
+   * expires_at was past.
+   *
+   * @generated from enum value: PHONE_REQUEST_STATUS_EXPIRED = 4;
+   */
+  EXPIRED: 4,
+} as const;
+
+/**
+ * PhoneRequestStatus is the outcome the phone is told.
+ *
+ * @generated from enum ahto.p2p.v1.PhoneRequestStatus
+ */
+export type PhoneRequestStatus = (typeof PhoneRequestStatus)[keyof typeof PhoneRequestStatus] | UnknownEnum;
+
+/**
+ * Describes the enum ahto.p2p.v1.PhoneRequestStatus.
+ */
+export const PhoneRequestStatusSchema: GenEnum<PhoneRequestStatus> = /*@__PURE__*/
+  enumDesc(file_ahto_p2p_v1_phonelink, 6);
+
+/**
  * PhoneLinkService carries items to the paired phone and the phone's signed answers back.
  *
  * @generated from service ahto.p2p.v1.PhoneLinkService
@@ -2375,6 +2838,41 @@ export const PhoneLinkService: GenService<{
     methodKind: "unary";
     input: typeof PublishStatusRequestSchema;
     output: typeof PublishStatusResponseSchema;
+  },
+  /**
+   * Keeps what the Mac allows the phone to start (RFC 0052, "The phone may start work on the
+   * Mac"), as the last value, and sends it to the paired phones only, as one PhoneOffers. With
+   * p2p.phone.requests off the call is accepted and the phones are sent an empty PhoneOffers,
+   * whatever was given. The value lives until the next call or the end of the publisher's
+   * WatchLink stream. Errors: INVALID_ARGUMENT for an empty or long id, a repeated id in a list or a
+   * label over its length; RESOURCE_EXHAUSTED for more than 64 offers in a list; FAILED_PRECONDITION
+   * without an open WatchLink stream on the network; NOT_FOUND for a network this node does not run.
+   *
+   * @generated from rpc ahto.p2p.v1.PhoneLinkService.PublishOffers
+   */
+  publishOffers: {
+    methodKind: "unary";
+    input: typeof PublishOffersRequestSchema;
+    output: typeof PublishOffersResponseSchema;
+  },
+  /**
+   * Tells the phone what the app did with a request it was handed (a RequestReceived event of
+   * WatchLink): QUEUED, then later DONE, REFUSED or EXPIRED, or one of the last three at once.
+   * The gateway keeps the last result, so a phone that sends the same request again gets it and the
+   * app is not told twice; QUEUED keeps the request open for its second result. A result for a
+   * request that is not open is dropped and counted. The result is information for the phone only:
+   * the app's own state is the truth. Any caller with NEED_PHONE_LINK may resolve a request, the
+   * same model as ResolveAnswer: the phone link grant is the app's. The gateway dedupes on the
+   * unsigned request id only; replay defence rests on the app (id equal to the signed nonce,
+   * expires_at against its own clock, and a nonce store kept for at least the lookahead plus skew).
+   * Errors: INVALID_ARGUMENT for an unknown request or a status that is not set.
+   *
+   * @generated from rpc ahto.p2p.v1.PhoneLinkService.ResolvePhoneRequest
+   */
+  resolvePhoneRequest: {
+    methodKind: "unary";
+    input: typeof ResolvePhoneRequestRequestSchema;
+    output: typeof ResolvePhoneRequestResponseSchema;
   },
   /**
    * Replaces the list of shared terminals (the tabs the person shared on the Mac, at most 32)

@@ -2486,3 +2486,39 @@ load 3 at start, 22 at the end), main against the branch: `hot_files` on a direc
 20.4 ms to 19.7 ms (~, p=0.11), `ListFileStats` first 20.4 ms to 20.9 ms (~), cached
 544 ns to 550 ns (~); allocs 397 to 390. History and activity with rows never run the new
 check (it reads only for an empty answer), so their cost is the same as main by construction.
+
+## ListAuthors counts the active authors in the same call (built 2026-12-13, issue 1554)
+
+**Asked.** Home shows two numbers per repository, the authors in all and those with a commit in
+the last 90 days, and read them with two ListAuthors calls per repository (the first eight
+authors with `total`, then a `since` window with `limit` 1 for its `total`). The issue asked for
+a gateway read that returns the totals so the page drops the list and the second call.
+
+**Found (2026-12-13, origin/main).**
+- `limit` and `total` already exist on ListAuthors (this RFC, 2026-11-25), so the list is
+  already a page; what the page still pays is the second call per repository and, in the
+  gateway, a walk of the commits for each call that has a `limit` (`src/source/workbench.go`
+  `authors`: only the call with no argument but the repository was kept, `argless`).
+- The count of authors in a `since` window equals the count of authors whose last change is at
+  or after it (an author has a commit in the window exactly when the last one is in it), and
+  the kept list carries the last change of every author.
+- No second author-count call exists (GetUpkeep counts one per name over twelve months, ListRepositories
+  one per name over the lake: other grains, left as they are).
+
+**Decided.** Extend the one call: request `active_since`, response `active`. For the whole history of the default
+branch's head, no path, no window, a `limit` or an `active_since`, the answer is cut from the
+kept argument-free list (the one the stats read), so a page's totals cost one pass over it. Every
+other call walks as before and counts `active` from the authors it found. The same on REST, gRPC
+and MCP, since each is the same RPC with the same `NEED_READ`; public mode hides names from the
+authors it lists and `active` is a number. No new method, no count-only flag: `limit` 1 is it.
+
+**Built.** `ListAuthorsRequest.active_since` and `ListAuthorsResponse.active`
+(proto/ahto/source/v1/source.proto, regenerated with `mise run proto`, `proto:sdk`, `ui:proto`),
+`authorsOfHead` and `activeSince` (src/source/workbench.go), `TestListAuthorsActive` and
+`BenchmarkListAuthorsTotals` (src/source/authortotals_test.go), `TestKeptOnlyArgumentFree`
+adapted (a limit now reads the kept list, so it is kept first).
+
+**Numbers** (2026-12-13, Mac, Apple M4 Pro, 5,000 authors of one commit each, `-benchtime 200x -count 5`,
+every call a key no earlier call had): listing every author 2.5 ms, 3.48 MB and 45,062 allocs a call; the two calls Home made
+0.83 ms, 969 KB and 12,563 allocs each (twice per repository); the one call now 9 us, 1,613 B and 28
+allocs (the first call after a crawl builds the kept list once, as the stats do).
