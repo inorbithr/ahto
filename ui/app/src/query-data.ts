@@ -779,6 +779,12 @@ export function parseSql(sql: string, s: Schema): Design | null {
   return d;
 }
 
+/** What typing does to the builder: the design the text reads as (the old one stays when it does not), and whether it is "edited by hand". */
+export function readTyped(text: string, s: Schema, prev: Design): { design: Design; hand: boolean } {
+  const d = parseSql(text, s);
+  return { design: d ?? prev, hand: !d && text.trim() !== "" };
+}
+
 function readPick(r: Reader, readRef: (r: Reader) => Ref | null): Pick | null {
   const fn = r.peek();
   if (fn && fn.k === "id" && r.peek(1)?.v === "(") {

@@ -4,9 +4,9 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { addPage } from "../src/paging.ts";
+import { findingsAddress } from "../src/security-source.ts";
 import {
   fileRows,
-  findingsAddress,
   runQuery,
   search,
   SearchKind,

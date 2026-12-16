@@ -63,7 +63,7 @@ func New(w io.Writer, o Options) *Renderer {
 	}
 	r := &Renderer{w: w, mode: o.Mode, env: o.Env, width: o.Width, now: o.Now, tty: Terminal(w)}
 	if r.mode == Auto {
-		tty := r.tty != nil
+		tty := takesEscapes(r.tty, enableVT)
 		if o.TTY != nil {
 			tty = *o.TTY
 		}
@@ -152,6 +152,19 @@ func (r *Renderer) Result(status, text string) {
 	r.Println("  " + r.paint(role, r.mark(status)) + " " + text)
 }
 
+// Summary writes the line that ends a command with its mark, at no indent: "✓ upgraded ...".
+// Plain writes text alone.
+func (r *Renderer) Summary(status, text string) {
+	if r.mode != Fancy {
+		r.Println(text)
+		return
+	}
+	r.Println(r.paint(roleOf(status), r.mark(status)) + " " + text)
+}
+
+// Paint is text in a role's colour in Fancy mode and as it is otherwise.
+func (r *Renderer) Paint(role Role, text string) string { return r.paint(role, text) }
+
 func roleOf(status string) Role {
 	switch status {
 	case "ok":
@@ -186,6 +199,9 @@ func (r *Renderer) spinner(n int) string { return spinFrames[n%len(spinFrames)] 
 
 // bar is a bar of cells for done of total.
 func (r *Renderer) bar(done, total int64, cells int) string {
+	if total <= 0 {
+		return strings.Repeat("░", cells)
+	}
 	n := int(min(max(done, 0), total) * int64(cells) / total)
 	return strings.Repeat("█", n) + strings.Repeat("░", cells-n)
 }

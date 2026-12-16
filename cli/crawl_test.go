@@ -54,7 +54,7 @@ func TestDoctor(t *testing.T) {
 		s.SetDefaults()
 		s.Dir = t.TempDir()
 		s.Git.Binary = gittest.FakeVersion(t, v)
-		checks := doctor(ctx, s, agent.Dispatch{})
+		checks := doctor(ctx, s, agent.Dispatch{}, "")
 		if len(checks) < 3 || checks[0].Name != "git" || checks[0].Level != want {
 			t.Errorf("git %s: %+v", v, checks)
 		}
@@ -100,7 +100,7 @@ func TestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"ahto         test", "git          2.56.1", "duckdb       v", "lake schema  1"} {
+	for _, want := range []string{"ahto          test", "git           2.56.1", "duckdb        v", "lake schema   1", "channel       source"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("version lacks %q:\n%s", want, out)
 		}

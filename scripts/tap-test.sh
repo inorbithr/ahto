@@ -41,6 +41,9 @@ STUB_MODE=ok "$tap" v0.1.9 "$sums" >"$t/out" 2>"$t/err" || { cat "$t/err" >&2; e
 grep -q 'proposed ahto v0.1.9' "$t/out" || { echo "FAIL: no success line" >&2; exit 1; }
 grep -q 'pr create' "$t/calls" || { echo "FAIL: no pull request opened" >&2; exit 1; }
 grep -q '^Docs in inorbithr/ahto: PRD: .*RFC .*ADR: ' "$t/body" || { echo "FAIL: the PR body lacks the Docs line" >&2; exit 1; }
+for line in 'PRD: 0011' 'Implements: RFC 0054' 'ADR: 0008'; do
+  grep -qx "$line" "$t/body" || { echo "FAIL: the PR body lacks the trailer '$line'" >&2; exit 1; }
+done
 grep -q '^Monitors: none (' "$t/body" || { echo "FAIL: the PR body lacks the Monitors line" >&2; exit 1; }
 # The formula states its version only for a pre-release, right after homepage and before license
 # (#1436: a URL .../v0.2.2-rc.1/ahto-linux-arm64.tar.gz was read as version 64). A final tag has

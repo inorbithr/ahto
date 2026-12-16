@@ -159,7 +159,12 @@ sets `restarts_recent` and `last_unclean_stop` in `GetInfo`, `/healthz?verbose` 
 `oom_kill`, or that there is no container limit and names `--memory`, `query_memory`,
 `search_memory` and `GOMEMLIMIT`. The record is `serve-starts.json` beside the lake folder, at
 most 16 start times and the address it listens on, replaced whole through a temporary file; a
-clean stop (a signal) empties it. A command that calls the gateway (`ahto task`, `ahto agent`,
+clean stop (a signal) empties it. Every end of `ahto serve` leaves one line: `ahto: stopping on a signal` (the signal's name), then
+`ahto: ended after a signal`, `ahto: ended with an error` or `ahto: ended: the command returned` with
+`exit_code`, or `ahto: ended by a panic` with the value and the stack (exit code 2). A query worker that
+ends with no answer is logged by the gateway with its `exit_code`, `state` and the tail of its stderr. A
+process that is killed with SIGKILL (the kernel's out-of-memory kill, `docker kill`) or stopped by a Go
+fatal error cannot write a line; the next start logs its likely cause. A command that calls the gateway (`ahto task`, `ahto agent`,
 `ahto p2p status`) dials, in order: `--listen`, a `protocol.listen` other than the default
 (`AHTO_PROTOCOL_LISTEN`), the address in that record (ignored when its last beat is older than 10 s or its process is gone, so a killed gateway does not shadow another one), then `127.0.0.1:8080`. So `docker exec
 <container> ahto task tree` finds a gateway started with `serve --listen 0.0.0.0:9000`. A gateway
@@ -276,6 +281,7 @@ agents:
   default: claude
   max_detached_per_person: 2   # runs one person keeps going after their call (keep_running); 0 turns it off
   max_detached: 8              # the same for the whole gateway
+  task_runs: false             # a run may name its task (task_id) and parent run (parent_run_id); off ignores both
 debug:
   path: ~/.local/share/ahto/debug/debug.duckdb   # the default is debug/debug.duckdb in ahto's data folder
   retention_days: 7                              # 1 to 90

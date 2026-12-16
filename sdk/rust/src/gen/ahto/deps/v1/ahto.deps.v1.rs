@@ -91,13 +91,13 @@ pub struct Update {
     pub paths: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// When the registry published to; unset when it gives no date.
     #[prost(message, optional, tag="8")]
-    pub published_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub published_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When a sync first saw to.
     #[prost(message, optional, tag="9")]
-    pub first_seen_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub first_seen_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When to clears its cooldown: published (else first seen) plus the cooldown.
     #[prost(message, optional, tag="10")]
-    pub eligible_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub eligible_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The cooldown applied, in days.
     #[prost(int32, tag="11")]
     pub cooldown_days: i32,

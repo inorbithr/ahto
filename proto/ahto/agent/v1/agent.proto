@@ -275,6 +275,21 @@ message RunRequest {
   // too_many_detached_runs, with the cap, limit and count in the ErrorInfo metadata).
   // Off, ending the call stops the run.
   bool keep_running = 14;
+  // The task this run serves (RFC 0056). It must be a task of this server's task store:
+  // an unknown id is refused with NOT_FOUND (reason task_not_found), a run table that is
+  // down or no task store with FAILED_PRECONDITION. With agents.task_runs off (the default)
+  // this field and parent_run_id are ignored and the run is not tied to a task.
+  string task_id = 15;
+  // The run that starts this one, so the task shows a tree of runs. It must be a run of this
+  // server's run table (NOT_FOUND, reason parent_run_not_found) on the same task: with
+  // task_id empty the child takes the parent's task, with another task it is refused
+  // (INVALID_ARGUMENT, reason parent_run_other_task). Ignored while agents.task_runs is off.
+  string parent_run_id = 16;
+  // Plain labels for the run record (RFC 0056): the tool family and where it runs, for
+  // display. ahto keeps them as opaque text and never branches on them. At most 128 bytes each.
+  string harness = 17;
+  // Where the run executes (a machine or sandbox label), for display; same rules as harness.
+  string host = 18;
 }
 
 // RunResponse is one message of the Run stream.
@@ -340,6 +355,21 @@ message AskRequest {
   repeated string edit_paths = 12;
   // With on set: also give the run ahto's MCP at the peer; see RunRequest.mcp.
   bool mcp = 13;
+  // The task this run serves (RFC 0056). It must be a task of this server's task store:
+  // an unknown id is refused with NOT_FOUND (reason task_not_found), a run table that is
+  // down or no task store with FAILED_PRECONDITION. With agents.task_runs off (the default)
+  // this field and parent_run_id are ignored and the run is not tied to a task.
+  string task_id = 14;
+  // The run that starts this one, so the task shows a tree of runs. It must be a run of this
+  // server's run table (NOT_FOUND, reason parent_run_not_found) on the same task: with
+  // task_id empty the child takes the parent's task, with another task it is refused
+  // (INVALID_ARGUMENT, reason parent_run_other_task). Ignored while agents.task_runs is off.
+  string parent_run_id = 15;
+  // Plain labels for the run record (RFC 0056): the tool family and where it runs, for
+  // display. ahto keeps them as opaque text and never branches on them. At most 128 bytes each.
+  string harness = 16;
+  // Where the run executes (a machine or sandbox label), for display; same rules as harness.
+  string host = 17;
 }
 
 // AskResponse is the output of Ask.
@@ -588,6 +618,13 @@ message Run {
   // is "unknown", not "free". Set from the run's final usage; a run stored before this
   // field reads true when its cost_usd is above 0 and false otherwise.
   bool cost_known = 30;
+  // The run that started it (a subagent's parent), on the same task; empty for none.
+  string parent_run_id = 31;
+  // The run record's plain labels (RFC 0056), opaque to ahto: the tool family, a node or tab
+  // label for display, and the notification the run waits for a person on.
+  string harness = 32;
+  string host = 33;
+  string waiting_on = 34;
 }
 
 // RunEvent is one entry of a run's log.
@@ -630,6 +667,11 @@ message ListRunsRequest {
   // agents.dispatch.peers (the runs a sandbox VM there ran), or this server's peer id.
   // Empty for all.
   string peer = 5;
+  // Only the runs of this task: its run summary, oldest first by id. Each run's
+  // parent_run_id places it in the task's tree of runs.
+  string task_id = 6;
+  // Only the runs started by this run.
+  string parent_run_id = 7;
 }
 
 // ListRunsResponse is the output of ListRuns.

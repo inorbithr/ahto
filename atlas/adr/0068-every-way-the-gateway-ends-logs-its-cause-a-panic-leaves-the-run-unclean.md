@@ -55,6 +55,10 @@ found.
   `restartlog.LogPanic`) still logs the redacted value; one that does not link it logs only the
   value's type, never the value. `TestDepsStayLight` (src/safego) fails if safego imports
   restartlog, redact, secscan, git or duckdb again. Related: PRD 0011 (the light build), ADR 0008.
+- **A worker's exit is logged with its code (2026-12-13, #1334).** The parent's line for a query
+  worker that ended with no answer carries `exit_code` and `state`, and each exit of the worker
+  itself (cap, parent gone, idle retire) writes one stderr line first, which the parent logs as the
+  tail (study 0102).
 - **The cause is logged at every unclean start**, not only in a loop (`Report.Cause`), and says
   when the cgroup did not do it (no out-of-memory kill counted, memory below the limit).
 

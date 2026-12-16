@@ -26,10 +26,10 @@ pub struct Source {
     pub bytes: i64,
     /// When the copy read was last checked with the feed.
     #[prost(message, optional, tag="7")]
-    pub fetched: ::core::option::Option<::prost_types::Timestamp>,
+    pub fetched: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When the copy read was downloaded.
     #[prost(message, optional, tag="8")]
-    pub changed: ::core::option::Option<::prost_types::Timestamp>,
+    pub changed: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Time to fetch and read it.
     #[prost(int64, tag="9")]
     pub duration_ms: i64,
@@ -164,13 +164,13 @@ pub struct Advisory {
     pub vector: ::prost::alloc::string::String,
     /// When the feed first published it.
     #[prost(message, optional, tag="8")]
-    pub published: ::core::option::Option<::prost_types::Timestamp>,
+    pub published: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When the feed last changed it.
     #[prost(message, optional, tag="9")]
-    pub modified: ::core::option::Option<::prost_types::Timestamp>,
+    pub modified: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Set when the advisory was withdrawn.
     #[prost(message, optional, tag="10")]
-    pub withdrawn: ::core::option::Option<::prost_types::Timestamp>,
+    pub withdrawn: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Whether its CVE is in CISA's KEV catalog.
     #[prost(bool, tag="11")]
     pub kev: bool,
@@ -471,7 +471,7 @@ pub struct GetPostureResponse {
     /// When the oldest advisory among the findings was published: how long a known flaw has
     /// been left open.
     #[prost(message, optional, tag="10")]
-    pub oldest_open_published: ::core::option::Option<::prost_types::Timestamp>,
+    pub oldest_open_published: ::core::option::Option<::pbjson_types::Timestamp>,
     /// How many packages it pins.
     #[prost(message, optional, tag="11")]
     pub dependencies: ::core::option::Option<DependencyCounts>,
@@ -512,7 +512,7 @@ pub struct GetPostureResponse {
     pub feeds: i32,
     /// When the most recent feed was last checked; unset when never synced.
     #[prost(message, optional, tag="21")]
-    pub feeds_synced: ::core::option::Option<::prost_types::Timestamp>,
+    pub feeds_synced: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The status of the repository: the worst of the five checks that ran. The one rule
     /// the web app's badge and `ahto security posture` both show (src/query/posture_status.go).
     #[prost(enumeration="PostureStatus", tag="22")]

@@ -30,6 +30,7 @@ type joinLimits struct {
 	start  time.Time
 	now    func() time.Time // time.Now; a test moves it
 	peer   *cellLimit       // one announce per peer id per JoinPeerInterval
+	status *cellLimit       // one status query per peer id per JoinPeerInterval, apart from announces
 	failed *cellLimit       // JoinFailedPerSecond per node (one slot)
 	node   atomic.Int64
 	perIP  *cellLimit // JoinFailedPerIPPerSecond per remote IP (the /64 for IPv6)
@@ -39,6 +40,7 @@ func newJoinLimits() *joinLimits {
 	return &joinLimits{
 		start: time.Now(), now: time.Now,
 		peer:   newCellLimit(JoinPeerInterval, JoinPeerInterval, joinSlots),
+		status: newCellLimit(JoinPeerInterval, JoinPeerInterval, joinSlots),
 		failed: newCellLimit(time.Second/JoinFailedPerSecond, time.Second, joinSlots),
 		perIP:  newCellLimit(time.Second/JoinFailedPerIPPerSecond, time.Second, joinSlots),
 	}
@@ -49,6 +51,12 @@ func (j *joinLimits) since(now time.Time) int64 { return int64(now.Sub(j.start))
 // announceAllowed charges the announce of id: false when id announced within JoinPeerInterval.
 func (j *joinLimits) announceAllowed(id peer.ID, now time.Time) bool {
 	return j.peer.allow(j.peer.str(string(id)), j.since(now))
+}
+
+// statusAllowed charges the status query of id to its own cell, so polling never spends the
+// announce of id.
+func (j *joinLimits) statusAllowed(id peer.ID, now time.Time) bool {
+	return j.status.allow(j.status.str(string(id)), j.since(now))
 }
 
 // checksOpen reports whether an invite check may run: neither the node's failed-check bucket

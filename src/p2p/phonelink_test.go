@@ -92,7 +92,7 @@ func noFrame(t *testing.T, c *PhoneConn) {
 }
 
 func item(id string) *p2pv1.PhoneItem {
-	return &p2pv1.PhoneItem{Id: id, Kind: "permission_prompt", Title: "Run tests", Line: "go test ./...", HasDetail: true,
+	return &p2pv1.PhoneItem{Id: id, Kind: "permission_prompt", Title: "Run tests", Line: "go test ./...", HasDetail: true, Agent: "builder", AgentId: "agent-" + id,
 		Answers: []*p2pv1.PhoneAnswerOption{{Code: "allow_once", Label: "Allow"}, {Code: "deny", Label: "Deny"}}}
 }
 
@@ -142,7 +142,7 @@ func TestPhoneHubItemsAndSnapshot(t *testing.T) {
 	if f := phoneFrameOf(t, c); f.GetHello().GetNodePeerId() != "gw" || f.GetHello().GetNetwork() != "acme" {
 		t.Fatalf("hello = %v", f)
 	}
-	if f := phoneFrameOf(t, c).GetItems(); !f.Snapshot || len(f.Upserts) != 2 || f.Upserts[0].Id != "a" || f.Seq != 1 {
+	if f := phoneFrameOf(t, c).GetItems(); !f.Snapshot || len(f.Upserts) != 2 || f.Upserts[0].Id != "a" || f.Upserts[0].AgentId != "agent-a" || f.Seq != 1 { // agent_id reaches the phone unchanged
 		t.Fatalf("snapshot = %v", f)
 	}
 	if ev := app.next(t).GetPeerChanged(); ev.PeerId != "phone1" || ev.State != p2pv1.PhoneState_PHONE_STATE_CONNECTED || !ev.Relayed {
@@ -1221,4 +1221,101 @@ func TestPhoneHubWatchEndClearsTable(t *testing.T) {
 	// Nothing to clear, nothing sent.
 	watchApp(t, h).cancel()
 	noFrame(t, c)
+}
+
+// TestPhoneAnswerText is RFC 0052's text rule: the text sits inside the signed bytes, so the
+// device key covers it; the two codes take it, every other code refuses it.
+func TestPhoneAnswerText(t *testing.T) {
+	key, pub := phoneKey(t)
+	const none = "\x00none"
+	signedWith := func(code, text string) []byte {
+		if text == none {
+			return []byte(`{"code":"` + code + `","item":"a","v":1}`)
+		}
+		b, _ := json.Marshal(text)
+		return []byte(`{"code":"` + code + `","item":"a","text":` + string(b) + `,"v":1}`)
+	}
+	signed := signedWith("reply", "use the staging db, not prod")
+	sig := mustSign(t, key, PhoneAnswerDomain, signed)
+	if !VerifyPhoneAnswer(pub, signed, sig) {
+		t.Fatal("a signed answer with text does not verify")
+	}
+	if got, err := PhoneAnswerText(signed); err != nil || got != "use the staging db, not prod" {
+		t.Fatalf("text = %q, %v", got, err)
+	}
+	if VerifyPhoneAnswer(pub, signedWith("reply", "use the production db, not prod"), sig) {
+		t.Error("tampered text verified")
+	}
+	if got, err := PhoneAnswerText(signedWith("deny_with_reason", "Z\u00fcrich \u65e5\u672c\u8a9e \"quoted\" \\")); err != nil || got == "" {
+		t.Errorf("a deny_with_reason with unicode and escapes: %q, %v", got, err)
+	}
+	if _, err := PhoneAnswerText(signedWith("reply", strings.Repeat("\u00e9", PhoneMaxText))); err != nil {
+		t.Errorf("500 characters (1000 bytes) refused: %v", err)
+	}
+	for name, s := range map[string][]byte{
+		"501 characters":     signedWith("reply", strings.Repeat("\u00e9", PhoneMaxText+1)),
+		"a newline":          signedWith("deny_with_reason", "a\nb"),
+		"a tab":              signedWith("reply", "a\tb"),
+		"a bidi override":    signedWith("reply", "a\u202eb"),
+		"a line separator":   signedWith("reply", "a\u2028b"),
+		"text on deny":       signedWith("deny", "why"),
+		"text on allow_once": signedWith("allow_once", "x"),
+		"reply without text": signedWith("reply", none),
+		"empty reason text":  signedWith("deny_with_reason", ""),
+		"not JSON":           []byte("nope"),
+		"invalid UTF-8":      []byte("{\"code\":\"reply\",\"text\":\"a\xffb\"}"),
+	} {
+		if _, err := PhoneAnswerText(s); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	// The strict rules on the raw bytes: what encoding/json would read, the answer refuses.
+	raw := func(body string) []byte { return []byte(`{"code":"reply","item":"a",` + body + `,"v":1}`) }
+	for name, s := range map[string][]byte{
+		"a repeated text key": raw(`"text":"a","text":"b"`),
+		"a Text key":          raw(`"Text":"a"`),
+		"a CODE key":          []byte(`{"CODE":"reply","text":"a","v":1}`),
+		"a repeated code key": []byte(`{"code":"deny","code":"reply","text":"a","v":1}`),
+		"an unknown key":      raw(`"text":"a","extra":1`),
+		"a \\u000a escape":    raw(`"text":"a\u000ab"`),
+		"a \\/ escape":        raw(`"text":"a\/b"`),
+		"a \\u0041 escape":    raw(`"text":"\u0041"`),
+		"a lone surrogate":    raw(`"text":"\ud800"`),
+		"a zero width space":  raw("\"text\":\"a\u200bb\""),
+		"a byte order mark":   raw("\"text\":\"a\ufeffb\""),
+		"a tag character":     raw("\"text\":\"a\U000e0041b\""),
+		"a soft hyphen":       raw("\"text\":\"a\u00adb\""),
+		"trailing bytes":      append(raw(`"text":"a"`), '{'),
+	} {
+		if _, err := PhoneAnswerText(s); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if got, err := PhoneAnswerText(raw(`"text":"say \"hi\" \\ ok"`)); err != nil || got != `say "hi" \ ok` {
+		t.Errorf("the two escapes: %q, %v", got, err)
+	}
+	if got, err := PhoneAnswerText(signedWith("deny", none)); err != nil || got != "" {
+		t.Errorf("a plain deny: %q, %v", got, err)
+	}
+}
+
+func TestPhoneLanguage(t *testing.T) {
+	for in, want := range map[string]string{
+		"en": "en", "pt-BR": "pt-BR", "": "", "en_US": "", "h r": "", "hr\n": "", "é": "",
+		strings.Repeat("a", 35): strings.Repeat("a", 35), strings.Repeat("a", 36): "",
+	} {
+		if got := phoneLanguage(in); got != want {
+			t.Errorf("phoneLanguage(%q) = %q, want %q", in, got, want)
+		}
+	}
+	h := NewPhoneHub("n", "g")
+	c := &PhoneConn{}
+	h.SetLanguage(c, "hr")
+	if h.Language(c) != "hr" {
+		t.Fatal("a valid tag is kept")
+	}
+	h.SetLanguage(c, "bad tag")
+	if h.Language(c) != "" {
+		t.Fatal("an invalid tag becomes empty")
+	}
 }

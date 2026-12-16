@@ -71,6 +71,9 @@ type Options struct {
 	// as it may list repositories (identity.Service.MayListRepositories). Nil shows them (identity
 	// off); a caller it refuses sees kinds, counts, times and outcomes only.
 	NamesVisible func(ctx context.Context) bool
+	// Features names the optional things the settings switch on, for GetInfo capabilities
+	// (base.Service.Features). Nil means none.
+	Features func() []string
 	// Binary are the rpcs that also answer in a binary format on the WebSocket surface,
 	// for a call frame that asks for it (binary.go).
 	Binary []Binary
@@ -154,6 +157,7 @@ type Gateway struct {
 	settings   Settings
 	opts       Options
 	started    time.Time
+	claimLimit time.Duration  // bounds the record write of a key, and the Outcome call of a stale one
 	trusted    []netip.Prefix // protocol.trusted_proxies, parsed
 	writeToken string         // required in the Ahto-Write header on writes when identity is off (atlas/studies/0036)
 	backends   []*backend     // base first, then by name; the slice never changes
@@ -218,7 +222,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 	if opts.Version == "" {
 		opts.Version = "dev"
 	}
-	g := &Gateway{settings: settings, opts: opts, started: time.Now(), writeToken: settings.WriteToken,
+	g := &Gateway{settings: settings, opts: opts, started: time.Now(), claimLimit: DefaultTimeout, writeToken: settings.WriteToken,
 		requests: newLimiter(settings.Limits.Requests), calls: newLimiter(settings.Limits.Calls), global: newLimiter(settings.Limits.Global),
 		wrongTokens: newLimiter(settings.Limits.WrongToken)}
 	g.trusted, _ = ParseTrustedProxies(settings.TrustedProxies) // Validate ran above
@@ -248,7 +252,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList, Public: opts.Public,
 			Denied: g.Denied, Authority: opts.Authority, Grants: opts.Grants, Parsed: opts.Parsed,
 			RestartsRecent: opts.RestartsRecent, LastUncleanStop: opts.LastUncleanStop,
-			WritesNeedToken: g.WritesNeedToken, KeepsRecord: g.KeepsRecord,
+			WritesNeedToken: g.WritesNeedToken, KeepsRecord: g.KeepsRecord, Features: opts.Features,
 			Builds: opts.Builds, SpillHits: opts.SpillHits, NamesVisible: opts.NamesVisible,
 		},
 		Files: files,

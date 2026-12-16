@@ -299,7 +299,7 @@ func (nd *Node) relayClientOption() libp2p.Option {
 // limitedProtocols is the one list of member streams allowed on a relayed (limited)
 // connection, by the name Proto takes. Every other protocol (the bulk fetches, the DHT, the
 // join and anything added later) stays direct only (RFC 0052).
-var limitedProtocols = [...]string{"members", "phone"}
+var limitedProtocols = [...]string{"members", "phone", "revoked"}
 
 // streamCtx lets a stream of the named protocol (a limitedProtocols entry) opened with ctx
 // cross a relayed connection, which carries limits: go-libp2p refuses one otherwise

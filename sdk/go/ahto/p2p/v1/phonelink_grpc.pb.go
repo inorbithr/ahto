@@ -31,11 +31,15 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	PhoneLinkService_PublishItems_FullMethodName  = "/ahto.p2p.v1.PhoneLinkService/PublishItems"
-	PhoneLinkService_WatchLink_FullMethodName     = "/ahto.p2p.v1.PhoneLinkService/WatchLink"
-	PhoneLinkService_PublishDetail_FullMethodName = "/ahto.p2p.v1.PhoneLinkService/PublishDetail"
-	PhoneLinkService_ResolveAnswer_FullMethodName = "/ahto.p2p.v1.PhoneLinkService/ResolveAnswer"
-	PhoneLinkService_ListPhones_FullMethodName    = "/ahto.p2p.v1.PhoneLinkService/ListPhones"
+	PhoneLinkService_PublishItems_FullMethodName      = "/ahto.p2p.v1.PhoneLinkService/PublishItems"
+	PhoneLinkService_WatchLink_FullMethodName         = "/ahto.p2p.v1.PhoneLinkService/WatchLink"
+	PhoneLinkService_PublishDetail_FullMethodName     = "/ahto.p2p.v1.PhoneLinkService/PublishDetail"
+	PhoneLinkService_ResolveAnswer_FullMethodName     = "/ahto.p2p.v1.PhoneLinkService/ResolveAnswer"
+	PhoneLinkService_PublishAgents_FullMethodName     = "/ahto.p2p.v1.PhoneLinkService/PublishAgents"
+	PhoneLinkService_PublishStatus_FullMethodName     = "/ahto.p2p.v1.PhoneLinkService/PublishStatus"
+	PhoneLinkService_PublishShares_FullMethodName     = "/ahto.p2p.v1.PhoneLinkService/PublishShares"
+	PhoneLinkService_PushTerminalFrame_FullMethodName = "/ahto.p2p.v1.PhoneLinkService/PushTerminalFrame"
+	PhoneLinkService_ListPhones_FullMethodName        = "/ahto.p2p.v1.PhoneLinkService/ListPhones"
 )
 
 // PhoneLinkServiceClient is the client API for PhoneLinkService service.
@@ -72,6 +76,37 @@ type PhoneLinkServiceClient interface {
 	// result is information for the phone only: the app's own state is the truth. Errors:
 	// INVALID_ARGUMENT for an unknown answer or a status that is not set.
 	ResolveAnswer(ctx context.Context, in *ResolveAnswerRequest, opts ...grpc.CallOption) (*ResolveAnswerResponse, error)
+	// Replaces the agents table with the snapshot and sends it, as one AgentsUpdate, to the
+	// paired phones only. The table is the last snapshot: a phone that connects later gets it
+	// after the hello. It lives until the next call or the end of the publisher's WatchLink
+	// stream, when each paired phone is sent an empty table. Errors: INVALID_ARGUMENT for an
+	// empty network, an empty or long id, a repeated id, a field over its length or a state that
+	// is not set; RESOURCE_EXHAUSTED for more than 256 agents or a snapshot over one frame;
+	// FAILED_PRECONDITION without an open WatchLink stream on the network or with
+	// p2p.phone.agents off; NOT_FOUND for a network this node does not run.
+	PublishAgents(ctx context.Context, in *PublishAgentsRequest, opts ...grpc.CallOption) (*PublishAgentsResponse, error)
+	// Keeps one status value, as the last value (like the item table), and sends it to the
+	// paired phones only. An unset or empty status clears it. The value lives until the next
+	// call or the end of the publisher's WatchLink stream. Errors as PublishAgents.
+	PublishStatus(ctx context.Context, in *PublishStatusRequest, opts ...grpc.CallOption) (*PublishStatusResponse, error)
+	// Replaces the list of shared terminals (the tabs the person shared on the Mac, at most 32)
+	// and sends it, as one PhoneTerminals, to the paired phones only. An empty list ends every
+	// share and every open terminal request with UNSHARED. A terminal whose expires_ms has passed
+	// counts as not shared. The list lives until the next call or the end of the publisher's
+	// WatchLink stream. Errors: INVALID_ARGUMENT for an empty or long id, a repeated id, a text
+	// over its length or a negative expires_ms; RESOURCE_EXHAUSTED for more than 32 terminals;
+	// FAILED_PRECONDITION without an open WatchLink stream on the network or with
+	// p2p.phone.terminals off; NOT_FOUND for a network this node does not run.
+	PublishShares(ctx context.Context, in *PublishSharesRequest, opts ...grpc.CallOption) (*PublishSharesResponse, error)
+	// Hands one batch of a shared terminal's output to the one phone the request belongs to
+	// (read-only: nothing flows back). The frame's request_id comes from TerminalRequested and is
+	// single use; a frame for an unknown, ended or other terminal's request is dropped. The first
+	// frame of a request is the rendered screen (snapshot). accepted is false when the request is
+	// gone (ended, revoked, unshared) or the phone is too slow: stop sending, and read why in
+	// ended. A frame with end set is the last one. Errors: INVALID_ARGUMENT for an empty
+	// request_id, a terminal_id that differs from the frame's or data over 16 KiB;
+	// FAILED_PRECONDITION without an open WatchLink stream or with p2p.phone.terminals off.
+	PushTerminalFrame(ctx context.Context, in *PushTerminalFrameRequest, opts ...grpc.CallOption) (*PushTerminalFrameResponse, error)
 	// Lists the phones connected to the phone link now. No side effects.
 	ListPhones(ctx context.Context, in *ListPhonesRequest, opts ...grpc.CallOption) (*ListPhonesResponse, error)
 }
@@ -133,6 +168,46 @@ func (c *phoneLinkServiceClient) ResolveAnswer(ctx context.Context, in *ResolveA
 	return out, nil
 }
 
+func (c *phoneLinkServiceClient) PublishAgents(ctx context.Context, in *PublishAgentsRequest, opts ...grpc.CallOption) (*PublishAgentsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PublishAgentsResponse)
+	err := c.cc.Invoke(ctx, PhoneLinkService_PublishAgents_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *phoneLinkServiceClient) PublishStatus(ctx context.Context, in *PublishStatusRequest, opts ...grpc.CallOption) (*PublishStatusResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PublishStatusResponse)
+	err := c.cc.Invoke(ctx, PhoneLinkService_PublishStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *phoneLinkServiceClient) PublishShares(ctx context.Context, in *PublishSharesRequest, opts ...grpc.CallOption) (*PublishSharesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PublishSharesResponse)
+	err := c.cc.Invoke(ctx, PhoneLinkService_PublishShares_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *phoneLinkServiceClient) PushTerminalFrame(ctx context.Context, in *PushTerminalFrameRequest, opts ...grpc.CallOption) (*PushTerminalFrameResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PushTerminalFrameResponse)
+	err := c.cc.Invoke(ctx, PhoneLinkService_PushTerminalFrame_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *phoneLinkServiceClient) ListPhones(ctx context.Context, in *ListPhonesRequest, opts ...grpc.CallOption) (*ListPhonesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListPhonesResponse)
@@ -177,6 +252,37 @@ type PhoneLinkServiceServer interface {
 	// result is information for the phone only: the app's own state is the truth. Errors:
 	// INVALID_ARGUMENT for an unknown answer or a status that is not set.
 	ResolveAnswer(context.Context, *ResolveAnswerRequest) (*ResolveAnswerResponse, error)
+	// Replaces the agents table with the snapshot and sends it, as one AgentsUpdate, to the
+	// paired phones only. The table is the last snapshot: a phone that connects later gets it
+	// after the hello. It lives until the next call or the end of the publisher's WatchLink
+	// stream, when each paired phone is sent an empty table. Errors: INVALID_ARGUMENT for an
+	// empty network, an empty or long id, a repeated id, a field over its length or a state that
+	// is not set; RESOURCE_EXHAUSTED for more than 256 agents or a snapshot over one frame;
+	// FAILED_PRECONDITION without an open WatchLink stream on the network or with
+	// p2p.phone.agents off; NOT_FOUND for a network this node does not run.
+	PublishAgents(context.Context, *PublishAgentsRequest) (*PublishAgentsResponse, error)
+	// Keeps one status value, as the last value (like the item table), and sends it to the
+	// paired phones only. An unset or empty status clears it. The value lives until the next
+	// call or the end of the publisher's WatchLink stream. Errors as PublishAgents.
+	PublishStatus(context.Context, *PublishStatusRequest) (*PublishStatusResponse, error)
+	// Replaces the list of shared terminals (the tabs the person shared on the Mac, at most 32)
+	// and sends it, as one PhoneTerminals, to the paired phones only. An empty list ends every
+	// share and every open terminal request with UNSHARED. A terminal whose expires_ms has passed
+	// counts as not shared. The list lives until the next call or the end of the publisher's
+	// WatchLink stream. Errors: INVALID_ARGUMENT for an empty or long id, a repeated id, a text
+	// over its length or a negative expires_ms; RESOURCE_EXHAUSTED for more than 32 terminals;
+	// FAILED_PRECONDITION without an open WatchLink stream on the network or with
+	// p2p.phone.terminals off; NOT_FOUND for a network this node does not run.
+	PublishShares(context.Context, *PublishSharesRequest) (*PublishSharesResponse, error)
+	// Hands one batch of a shared terminal's output to the one phone the request belongs to
+	// (read-only: nothing flows back). The frame's request_id comes from TerminalRequested and is
+	// single use; a frame for an unknown, ended or other terminal's request is dropped. The first
+	// frame of a request is the rendered screen (snapshot). accepted is false when the request is
+	// gone (ended, revoked, unshared) or the phone is too slow: stop sending, and read why in
+	// ended. A frame with end set is the last one. Errors: INVALID_ARGUMENT for an empty
+	// request_id, a terminal_id that differs from the frame's or data over 16 KiB;
+	// FAILED_PRECONDITION without an open WatchLink stream or with p2p.phone.terminals off.
+	PushTerminalFrame(context.Context, *PushTerminalFrameRequest) (*PushTerminalFrameResponse, error)
 	// Lists the phones connected to the phone link now. No side effects.
 	ListPhones(context.Context, *ListPhonesRequest) (*ListPhonesResponse, error)
 	mustEmbedUnimplementedPhoneLinkServiceServer()
@@ -200,6 +306,18 @@ func (UnimplementedPhoneLinkServiceServer) PublishDetail(context.Context, *Publi
 }
 func (UnimplementedPhoneLinkServiceServer) ResolveAnswer(context.Context, *ResolveAnswerRequest) (*ResolveAnswerResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResolveAnswer not implemented")
+}
+func (UnimplementedPhoneLinkServiceServer) PublishAgents(context.Context, *PublishAgentsRequest) (*PublishAgentsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PublishAgents not implemented")
+}
+func (UnimplementedPhoneLinkServiceServer) PublishStatus(context.Context, *PublishStatusRequest) (*PublishStatusResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PublishStatus not implemented")
+}
+func (UnimplementedPhoneLinkServiceServer) PublishShares(context.Context, *PublishSharesRequest) (*PublishSharesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PublishShares not implemented")
+}
+func (UnimplementedPhoneLinkServiceServer) PushTerminalFrame(context.Context, *PushTerminalFrameRequest) (*PushTerminalFrameResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PushTerminalFrame not implemented")
 }
 func (UnimplementedPhoneLinkServiceServer) ListPhones(context.Context, *ListPhonesRequest) (*ListPhonesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListPhones not implemented")
@@ -290,6 +408,78 @@ func _PhoneLinkService_ResolveAnswer_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PhoneLinkService_PublishAgents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PublishAgentsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PhoneLinkServiceServer).PublishAgents(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PhoneLinkService_PublishAgents_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PhoneLinkServiceServer).PublishAgents(ctx, req.(*PublishAgentsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PhoneLinkService_PublishStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PublishStatusRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PhoneLinkServiceServer).PublishStatus(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PhoneLinkService_PublishStatus_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PhoneLinkServiceServer).PublishStatus(ctx, req.(*PublishStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PhoneLinkService_PublishShares_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PublishSharesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PhoneLinkServiceServer).PublishShares(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PhoneLinkService_PublishShares_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PhoneLinkServiceServer).PublishShares(ctx, req.(*PublishSharesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PhoneLinkService_PushTerminalFrame_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PushTerminalFrameRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PhoneLinkServiceServer).PushTerminalFrame(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PhoneLinkService_PushTerminalFrame_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PhoneLinkServiceServer).PushTerminalFrame(ctx, req.(*PushTerminalFrameRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PhoneLinkService_ListPhones_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListPhonesRequest)
 	if err := dec(in); err != nil {
@@ -326,6 +516,22 @@ var PhoneLinkService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ResolveAnswer",
 			Handler:    _PhoneLinkService_ResolveAnswer_Handler,
+		},
+		{
+			MethodName: "PublishAgents",
+			Handler:    _PhoneLinkService_PublishAgents_Handler,
+		},
+		{
+			MethodName: "PublishStatus",
+			Handler:    _PhoneLinkService_PublishStatus_Handler,
+		},
+		{
+			MethodName: "PublishShares",
+			Handler:    _PhoneLinkService_PublishShares_Handler,
+		},
+		{
+			MethodName: "PushTerminalFrame",
+			Handler:    _PhoneLinkService_PushTerminalFrame_Handler,
 		},
 		{
 			MethodName: "ListPhones",

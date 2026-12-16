@@ -5,10 +5,13 @@
 package p2p
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -75,6 +78,35 @@ type Phone struct {
 	// Enabled serves PhoneLinkService on the gateway, for the terminal app on this machine.
 	// Default off.
 	Enabled bool `yaml:"enabled"`
+	// Agents lets the terminal app publish its agents table and a status value to the paired
+	// phones (PublishAgents, PublishStatus). They are names and projects, so it is its own
+	// switch beside Enabled. Default off.
+	Agents bool `yaml:"agents"`
+	// Push sends a generic APNs alert to a paired phone that is away when an item is published
+	// (RFC 0052, step 10). Off by default.
+	Push PushSettings `yaml:"push"`
+	// Terminals lets the terminal app share tabs read-only with the paired phones
+	// (PublishShares, PushTerminalFrame). Terminal output is the person's data, so it is its
+	// own switch. Default off.
+	Terminals bool `yaml:"terminals"`
+}
+
+// Capabilities names the phone link switches that are on, for GetInfo: "p2p.phone" when
+// the link is served, with "p2p.phone.agents" and "p2p.phone.terminals" for its two
+// sub-switches. Nothing while p2p itself is off (validation already refuses a sub-switch
+// without its parent, so the parents are checked here only to stay honest on unvalidated settings).
+func (s Settings) Capabilities() []string {
+	if !s.Enabled || !s.Phone.Enabled {
+		return nil
+	}
+	out := []string{"p2p.phone"}
+	if s.Phone.Agents {
+		out = append(out, "p2p.phone.agents")
+	}
+	if s.Phone.Terminals {
+		out = append(out, "p2p.phone.terminals")
+	}
+	return out
 }
 
 // NAT says how a node gets through NAT.
@@ -213,6 +245,10 @@ type Limits struct {
 	// counted per /64 (one host holds a whole /64); IPv4 per address. Default 0: off,
 	// no limit. A positive value turns the limiter on.
 	MaxConnRate int `yaml:"max_conn_rate"`
+	// MemberLaneSources is how many source addresses of members the node keeps in the member
+	// lane, a share of the inbound slots strangers cannot fill (see memberLane). Default 1024;
+	// -1 turns the lane off.
+	MemberLaneSources int `yaml:"member_lane_sources"`
 }
 
 // Network is one closed network the node is in.
@@ -334,6 +370,9 @@ func (s *Settings) SetDefaults() {
 	if s.Limits.MaxConnsPerIP == 0 {
 		s.Limits.MaxConnsPerIP = 8
 	}
+	if s.Limits.MemberLaneSources == 0 {
+		s.Limits.MemberLaneSources = defaultLaneSources
+	}
 	for i := range s.Networks {
 		n := &s.Networks[i]
 		n.Admission = n.Admit()
@@ -341,6 +380,67 @@ func (s *Settings) SetDefaults() {
 			n.KeyFile = n.ID + ".key"
 		}
 	}
+}
+
+// TCPOnly is addrs without the QUIC ones: a psk works over TCP only.
+func TCPOnly(addrs []string) []string {
+	var out []string
+	for _, a := range addrs {
+		if m, err := ma.NewMultiaddr(a); err == nil && !isQUIC(m) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// probeTCP asks the OS for a free TCP port by binding port 0 (a variable so a test can offer chosen ports).
+var probeTCP = func(ctx context.Context) (net.Listener, error) {
+	var lc net.ListenConfig
+	return lc.Listen(ctx, "tcp", "0.0.0.0:0") //nolint:gosec // the node listens on all interfaces, so the probe binds the same way
+}
+
+// FreeListen picks listen addresses for one more network on this node: a TCP port, and the
+// same UDP port for QUIC unless tcpOnly, that the OS has free now and no network of s listens
+// on (a fixed port), so a new network never collides with the others (issue #1583).
+func (s Settings) FreeListen(tcpOnly bool) ([]string, error) {
+	used := map[string]bool{}
+	all := slices.Clone(s.Listen)
+	for _, n := range s.Networks {
+		all = append(all, n.Listen...)
+	}
+	for _, a := range all {
+		if m, err := ma.NewMultiaddr(a); err == nil {
+			for _, p := range []int{ma.P_TCP, ma.P_UDP} {
+				if v, err := m.ValueForProtocol(p); err == nil {
+					used[v] = true
+				}
+			}
+		}
+	}
+	var lc net.ListenConfig
+	ctx := context.Background()
+	for range 32 {
+		l, err := probeTCP(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("p2p: no free port to listen on: %w", err)
+		}
+		port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+		_ = l.Close()
+		if used[port] {
+			continue
+		}
+		out := []string{"/ip4/0.0.0.0/tcp/" + port}
+		if !tcpOnly {
+			u, err := lc.ListenPacket(ctx, "udp", "0.0.0.0:"+port) //nolint:gosec // as above
+			if err != nil {
+				continue
+			}
+			_ = u.Close()
+			out = append([]string{"/ip4/0.0.0.0/udp/" + port + "/quic-v1"}, out...)
+		}
+		return out, nil
+	}
+	return nil, errors.New("p2p: no free port to listen on")
 }
 
 // ListenFor is what network n listens on: its own listen, else p2p.listen.
@@ -390,6 +490,12 @@ func (s Settings) AuthorityDir(n Network) string {
 		f = n.ID + ".authority"
 	}
 	return s.file(f)
+}
+
+// LocalAgentsPath is the file of this node's own agent credentials (identity.LocalAgents),
+// in AuthorityDir. It is a file of this node, not an entry of the membership log.
+func (s Settings) LocalAgentsPath(n Network) string {
+	return filepath.Join(s.AuthorityDir(n), "local-agents")
 }
 
 // GenesisPath is the founding log `ahto p2p ca init` writes for an authority member, the
@@ -527,6 +633,15 @@ func (s Settings) Validate() error {
 	if s.Phone.Enabled && !s.Enabled {
 		bad("phone.enabled", "needs p2p.enabled: true")
 	}
+	if s.Phone.Agents && !s.Phone.Enabled {
+		bad("phone.agents", "needs p2p.phone.enabled: true")
+	}
+	if s.Phone.Push.Enabled && !s.Phone.Enabled {
+		bad("phone.push.enabled", "needs p2p.phone.enabled: true")
+	}
+	if s.Phone.Terminals && !s.Phone.Enabled {
+		bad("phone.terminals", "needs p2p.phone.enabled: true")
+	}
 	if s.Enabled && s.Dir == "" {
 		bad("dir", "not set and no home directory to default to")
 	}
@@ -550,6 +665,9 @@ func (s Settings) Validate() error {
 	if s.Limits.MaxConnRate < 0 {
 		bad("limits.max_conn_rate", "must be 0 (off) or at least 1 new connection per second per IP")
 	}
+	if s.Limits.MemberLaneSources < -1 {
+		bad("limits.member_lane_sources", "must be -1 (off) or the number of member source addresses to keep")
+	}
 	if len(s.Networks) > 1 && len(s.Announce) > 0 {
 		bad("announce", "with more than one network, each network sets its own announce")
 	}
@@ -558,12 +676,26 @@ func (s Settings) Validate() error {
 	}
 	seen := map[string]bool{}
 	addrs := map[string]string{}
-	members := 0
+	members, shared := 0, 0
 	for i, n := range s.Networks {
 		f := fmt.Sprintf("networks[%d]", i)
 		nquic := quic
 		if len(n.Listen) > 0 {
 			nquic = false
+		}
+		// claim records that network f binds a (field names it in an error); port 0 picks a
+		// free port each time, so it never collides.
+		claim := func(field, a string, m ma.Multiaddr) {
+			if p, _ := m.ValueForProtocol(ma.P_TCP); p == "0" {
+				return
+			}
+			if p, _ := m.ValueForProtocol(ma.P_UDP); p == "0" {
+				return
+			}
+			if other, ok := addrs[m.String()]; ok {
+				bad(field, "%s is also %s's", a, other)
+			}
+			addrs[m.String()] = f
 		}
 		for j, a := range n.Listen {
 			m, err := ma.NewMultiaddr(a)
@@ -572,20 +704,20 @@ func (s Settings) Validate() error {
 				continue
 			}
 			nquic = nquic || isQUIC(m)
-			// Port 0 picks a free port each time, so it never collides.
-			if p, _ := m.ValueForProtocol(ma.P_TCP); p == "0" {
-				continue
-			}
-			if p, _ := m.ValueForProtocol(ma.P_UDP); p == "0" {
-				continue
-			}
-			if other, ok := addrs[m.String()]; ok {
-				bad(fmt.Sprintf("%s.listen[%d]", f, j), "%s is also %s's", a, other)
-			}
-			addrs[m.String()] = f
+			claim(fmt.Sprintf("%s.listen[%d]", f, j), a, m)
 		}
-		if len(s.Networks) > 1 && s.Mode == ModeServer && len(n.Listen) == 0 {
-			bad(f+".listen", "with more than one network, each network sets its own listen")
+		// One network may listen on p2p.listen, and its ports are then its own; the others set
+		// their own listen (a second would bind the same ports).
+		if s.Mode == ModeServer && len(n.Listen) == 0 {
+			if shared++; shared == 2 {
+				bad(f+".listen", "with more than one network, each network sets its own listen")
+			} else {
+				for _, a := range s.Listen {
+					if m, err := ma.NewMultiaddr(a); err == nil {
+						claim(f+".listen", a, m)
+					}
+				}
+			}
 		}
 		for j, a := range n.Announce {
 			if _, err := ma.NewMultiaddr(a); err != nil {

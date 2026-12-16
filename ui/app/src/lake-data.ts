@@ -14,6 +14,7 @@ import {
   type AuthorsAnswer,
   type Repository,
 } from "./source.ts";
+import { perFrame } from "./frame.ts";
 import { dayText, plausibleMs, plural } from "./format.ts";
 import { syncOf, type RepoSync } from "./sync.ts";
 import type { QuestionContext } from "./search.ts";
@@ -133,6 +134,17 @@ export const peopleFrom = (r: AuthorsAnswer): Person[] =>
       profile: p?.login ? { forge: p.forge ?? "", login: p.login, url: p.url ?? "", bot: p.bot ?? false } : undefined,
     };
   });
+
+/** ListAuthors' answer as merged people, worked out once per answer. The answer itself is kept by its address
+ *  (source.ts `plain`), so the Overview's three windows, its inspector and the search each ask for the same object
+ *  and share the merge: with thousands of authors it is the costly part of reading them (study 0073, PR 12). The
+ *  result is shared: read it, do not change it. */
+const merged = new WeakMap<AuthorsAnswer, Person[]>();
+export function mergedAuthors(a: AuthorsAnswer): Person[] {
+  let p = merged.get(a);
+  if (!p) merged.set(a, (p = mergePeople(peopleFrom(a))));
+  return p;
+}
 
 /** A repository's people as two small calls: the top PEOPLE_SHOWN with the total, and the total of those active
  *  (one author asked for, only `total` read). Null when the lake does not serve ListAuthors. The window starts
@@ -279,20 +291,14 @@ export class LakeLoad {
     () => void this.subs.delete(f)
   );
   snapshot = () => this.view;
-  private pending = false;
+  private tell = perFrame<void>(() => {
+    for (const f of this.subs) f();
+  });
   /** The snapshot changes at once; subscribers hear of it at most once per animation frame (a timer where there
    *  is none), so a burst of reads is one render and the last change is always the one delivered. */
   private set(change: (v: LakeLoadView) => LakeLoadView) {
     this.view = change(this.view);
-    if (this.pending) return;
-    this.pending = true;
-    const flush = () => {
-      this.pending = false;
-      for (const f of this.subs) f();
-    };
-    if (typeof requestAnimationFrame === "function")
-      requestAnimationFrame(flush);
-    else setTimeout(flush, 16);
+    this.tell.push();
   }
   private repo(name: string, change: (r: RepoLoad) => RepoLoad) {
     this.set((v) => ({

@@ -8,7 +8,7 @@ import { ShieldAlert, ShieldCheck, ShieldQuestion, TriangleAlert } from "lucide-
 import { useEffect, useId, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useSize } from "./parts.tsx";
-import { LEVEL_TEXT, type Level } from "./security-data.ts";
+import { LEVEL_TEXT, type Level } from "./security-level.ts";
 import { fractionText, num } from "./format.ts";
 
 // ── Status ──────────────────────────────────────────────────────────────────────────────────────────────

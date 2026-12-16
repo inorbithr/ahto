@@ -40,10 +40,10 @@ pub struct Build {
     pub modified: bool,
     /// When the store first saw this build.
     #[prost(message, optional, tag="5")]
-    pub first_seen: ::core::option::Option<::prost_types::Timestamp>,
+    pub first_seen: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When the store last saw this build.
     #[prost(message, optional, tag="6")]
-    pub last_seen: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_seen: ::core::option::Option<::pbjson_types::Timestamp>,
     /// How many traces this build sent that the store still has.
     #[prost(int64, tag="7")]
     pub traces: i64,
@@ -81,7 +81,7 @@ pub struct Target {
     pub crashes: i64,
     /// When it last sent anything.
     #[prost(message, optional, tag="7")]
-    pub last_seen: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_seen: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// ListTargetsRequest is the input of ListTargets. It takes no fields.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -121,7 +121,7 @@ pub struct SpanEvent {
     pub name: ::prost::alloc::string::String,
     /// When it happened.
     #[prost(message, optional, tag="2")]
-    pub time: ::core::option::Option<::prost_types::Timestamp>,
+    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The event's attributes.
     #[prost(message, repeated, tag="3")]
     pub attributes: ::prost::alloc::vec::Vec<Attribute>,
@@ -146,7 +146,7 @@ pub struct Span {
     pub kind: ::prost::alloc::string::String,
     /// When the span started.
     #[prost(message, optional, tag="6")]
-    pub start: ::core::option::Option<::prost_types::Timestamp>,
+    pub start: ::core::option::Option<::pbjson_types::Timestamp>,
     /// How long it took, in microseconds.
     #[prost(int64, tag="7")]
     pub duration_us: i64,
@@ -180,7 +180,7 @@ pub struct TraceSummary {
     pub root: ::prost::alloc::string::String,
     /// When the root span started.
     #[prost(message, optional, tag="4")]
-    pub start: ::core::option::Option<::prost_types::Timestamp>,
+    pub start: ::core::option::Option<::pbjson_types::Timestamp>,
     /// How long the trace took, in microseconds.
     #[prost(int64, tag="5")]
     pub duration_us: i64,
@@ -211,7 +211,7 @@ pub struct FindTracesRequest {
     pub min_duration_us: i64,
     /// Only traces that started at or after it; unset is the whole retention.
     #[prost(message, optional, tag="4")]
-    pub since: ::core::option::Option<::prost_types::Timestamp>,
+    pub since: ::core::option::Option<::pbjson_types::Timestamp>,
     /// A case-insensitive part of the root span's name.
     #[prost(string, tag="5")]
     pub query: ::prost::alloc::string::String,
@@ -257,7 +257,7 @@ pub struct GetTraceResponse {
 pub struct LogRecord {
     /// When the record was written.
     #[prost(message, optional, tag="1")]
-    pub time: ::core::option::Option<::prost_types::Timestamp>,
+    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The service.name that sent it.
     #[prost(string, tag="2")]
     pub service: ::prost::alloc::string::String,
@@ -300,7 +300,7 @@ pub struct ListLogsRequest {
     pub query: ::prost::alloc::string::String,
     /// Only records at or after it; unset is the whole retention.
     #[prost(message, optional, tag="5")]
-    pub since: ::core::option::Option<::prost_types::Timestamp>,
+    pub since: ::core::option::Option<::pbjson_types::Timestamp>,
     /// 0 is 100; at most 1000.
     #[prost(int32, tag="6")]
     pub page_size: i32,
@@ -395,10 +395,10 @@ pub struct CrashSummary {
     pub count: i32,
     /// When the group's first crash was seen.
     #[prost(message, optional, tag="7")]
-    pub first_seen: ::core::option::Option<::prost_types::Timestamp>,
+    pub first_seen: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When the group's last crash was seen.
     #[prost(message, optional, tag="8")]
-    pub last_seen: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_seen: ::core::option::Option<::pbjson_types::Timestamp>,
     /// report (ReportCrash) or otel (an exception event with exception.stacktrace).
     #[prost(string, tag="9")]
     pub source: ::prost::alloc::string::String,
@@ -431,7 +431,7 @@ pub struct ListCrashesRequest {
     pub service: ::prost::alloc::string::String,
     /// Only groups that crashed at or after it; unset is the whole retention.
     #[prost(message, optional, tag="2")]
-    pub since: ::core::option::Option<::prost_types::Timestamp>,
+    pub since: ::core::option::Option<::pbjson_types::Timestamp>,
     /// 0 is 50; at most 500.
     #[prost(int32, tag="3")]
     pub page_size: i32,
@@ -510,16 +510,16 @@ pub struct Probe {
     pub approved_by: ::prost::alloc::string::String,
     /// When it was asked for.
     #[prost(message, optional, tag="11")]
-    pub create_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub create_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Unset until approved.
     #[prost(message, optional, tag="12")]
-    pub approve_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub approve_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When it became done, expired or removed; unset while pending or live.
     #[prost(message, optional, tag="13")]
-    pub end_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub end_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When it lapses, pending or live.
     #[prost(message, optional, tag="14")]
-    pub expire_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub expire_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Hits received so far.
     #[prost(int32, tag="15")]
     pub hits: i32,
@@ -695,10 +695,10 @@ pub struct AgentSession {
     pub client: ::prost::alloc::string::String,
     /// The first call.
     #[prost(message, optional, tag="4")]
-    pub start_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub start_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The latest call.
     #[prost(message, optional, tag="5")]
-    pub last_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Tool calls made in the session, including those the log no longer keeps.
     #[prost(int32, tag="6")]
     pub calls: i32,
@@ -714,7 +714,7 @@ pub struct AgentCall {
     pub seq: i32,
     /// When the call came in.
     #[prost(message, optional, tag="2")]
-    pub time: ::core::option::Option<::prost_types::Timestamp>,
+    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The tool's MCP name, such as source_get_file.
     #[prost(string, tag="3")]
     pub tool: ::prost::alloc::string::String,
@@ -787,7 +787,7 @@ pub struct AgentPacket {
     pub seq: u64,
     /// When the tap saw it.
     #[prost(message, optional, tag="2")]
-    pub time: ::core::option::Option<::prost_types::Timestamp>,
+    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// model_request, model_response, tool_call, tool_result, mcp_call, skill_load, hook or
     /// mcp_connect. A hook and an MCP connection come from the agent's own OpenTelemetry
     /// log events (provider otlp), not from its traffic.

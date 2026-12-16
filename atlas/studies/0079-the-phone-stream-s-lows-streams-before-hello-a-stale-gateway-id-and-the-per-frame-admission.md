@@ -78,3 +78,23 @@ stream at once, direct and relayed) and `TestPhoneAdmitRevokeWithinTTL`.
   not isolate the write deadline from the full out queue, which end the same stream.
 - A node rebuilt with another key is tested by setting a stale id on the hub, not by a real Reload.
 - No live phone, relay or carrier path.
+
+# 2026-12-13: TestPhoneStreamOpenCapBeforeHello failed under a loaded race run
+
+Asked: the test failed once in CI (`the stream stayed open`, full `./src/p2p` race run), and passed
+alone with `-race -count=30`.
+
+Found: the product code is right. `PhoneHub.Open` (`src/p2p/phonelink.go`) ends the first entry of
+`opening[peer]` when a peer is at the cap. The test opened its two silent streams back to back and
+treated `held[0]` as the oldest. A stream's handler runs on its own goroutine once the first byte
+arrives, so the two handlers can reach `Open` in either order; then the oldest is `held[1]`, the
+redial resets that one, and `streamEnded(held[0])` waits out its 5 s bound. The sibling
+`TestPhoneStreamOpenCapOverCircuit` already waits for whichever stream ends. Reproduced with the
+whole package running in parallel: the pre-fix binary failed 1 in 100 runs at `-cpu 2` (and 1 in 150
+in an earlier pass); `-cpu 1` and unloaded runs never failed.
+
+Decided: a test fix. The test opens each stream and waits for the hub to count it before the next, so
+the order is the test's, not the scheduler's. The wait for the reset is an event with a 30 s bound
+(was 5 s) in `streamEnded` and in the circuit test, so a slow run is not a failure.
+
+Built: `src/p2p/phonestream_test.go` only. Numbers are in the pull request.

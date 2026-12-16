@@ -19,7 +19,7 @@ test("a destination's accessible name carries its label and what waits", () => {
 });
 
 test("the Shell hides its rail below sm and gives the menu the same lists; the menu reads them", () => {
-  const shell = readFileSync(new URL("../src/views/workbench.tsx", import.meta.url), "utf8");
+  const shell = readFileSync(new URL("../src/views/shell.tsx", import.meta.url), "utf8");
   assert.match(shell, /menuDestinations\(rail, foot\)/);
   assert.match(shell, /ShellNav\.Provider/);
   assert.match(shell, /overflow-y-auto border-r py-2\.5 \[scrollbar-width:none\] max-sm:hidden/);
