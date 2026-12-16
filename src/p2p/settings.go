@@ -82,6 +82,9 @@ type Phone struct {
 	// phones (PublishAgents, PublishStatus). They are names and projects, so it is its own
 	// switch beside Enabled. Default off.
 	Agents bool `yaml:"agents"`
+	// Push sends a generic APNs alert to a paired phone that is away when an item is published
+	// (RFC 0052, step 10). Off by default.
+	Push PushSettings `yaml:"push"`
 	// Terminals lets the terminal app share tabs read-only with the paired phones
 	// (PublishShares, PushTerminalFrame). Terminal output is the person's data, so it is its
 	// own switch. Default off.
@@ -608,6 +611,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Phone.Agents && !s.Phone.Enabled {
 		bad("phone.agents", "needs p2p.phone.enabled: true")
+	}
+	if s.Phone.Push.Enabled && !s.Phone.Enabled {
+		bad("phone.push.enabled", "needs p2p.phone.enabled: true")
 	}
 	if s.Phone.Terminals && !s.Phone.Enabled {
 		bad("phone.terminals", "needs p2p.phone.enabled: true")
