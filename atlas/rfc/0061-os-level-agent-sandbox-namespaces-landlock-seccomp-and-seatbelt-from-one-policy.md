@@ -213,8 +213,9 @@ any step fails (never runs the program half-confined):
 1. **Mounts.** `mount(MS_REC|MS_PRIVATE)` on `/` so nothing propagates out. Build a new root in a
    tmpfs: bind each `Read` path read only (`MS_BIND|MS_RDONLY|MS_NOSUID|MS_NODEV`, remounted to
    apply the flags), each `Write` path read and write with `MS_NOSUID|MS_NODEV`, a fresh `/tmp`
-   (tmpfs, size from the policy), a minimal `/dev` (null, zero, full, random, urandom, tty bound
-   from the host; no `/dev/shm` shared with the host), and a new `/proc` mounted in the new pid
+   (tmpfs, size from the policy), a minimal `/dev` (null, zero, full, random and urandom bound from the host; no host
+   tty and no `/dev/shm` shared with the host; the run's own fresh pty is attached under `/dev/pts`,
+   and the shim calls `setsid`, section 11 item 2), and a new `/proc` mounted in the new pid
    namespace with `hidepid=2` where allowed. Then `pivot_root` and unmount the old root. A path
    in `Hide` is replaced by an empty read-only bind of `/dev/null` (file) or an empty tmpfs (folder).
 2. **Network.** The new net namespace has only `lo`, brought up by `ioctl(SIOCSIFFLAGS)`. The
@@ -260,10 +261,13 @@ any step fails (never runs the program half-confined):
    for `AF_NETLINK` except `NETLINK_ROUTE` read, `AF_PACKET`, `AF_VSOCK`, `AF_ALG`, `AF_KEY`,
    `AF_RDS`, `AF_TIPC` and raw sockets. `io_uring` is denied on purpose: it bypasses
    per-syscall filters and has been the source of many kernel bugs.
-6. **Drop and run.** Close every descriptor but 0, 1, 2 and the bridge's; clear the ambient and
-   bounding capability sets (the user namespace makes the run user root in its own namespace only
-   so it can mount; this step drops the capabilities before the program starts, and `no_new_privs`
-   keeps them from coming back); `execve` the target with the env from `childenv`.
+6. **Fork, drop and run.** The shim stays PID 1 (it keeps the bridge and reaps, with
+   `PR_SET_DUMPABLE` 0) and forks the target (section 11 item 12). The target closes every
+   descriptor but 0, 1, 2 and the bridge's, sets its limits, clears the ambient and bounding
+   capability sets (the user namespace makes the run user root in its own namespace only so it can
+   mount; this step drops the capabilities before the program starts, and `no_new_privs` keeps them
+   from coming back), applies Landlock and seccomp, and `execve`s the program with the env from
+   `childenv`. The seccomp notification descriptor goes to the parent before the target runs.
 
 The shim exists to make steps 1 to 6 happen in the child, in one place, before any agent code
 runs: Go cannot run code between `fork` and `exec` safely, which is why the shim is a re-exec and
@@ -289,7 +293,9 @@ runs (Study 0065); the sandbox adds no new failure mode there.
 What the parent still does: starts the shim, holds the gate, collects events, reads the exit
 status, and tracks the tree through the pid namespace (a `kill` of the shim, which is PID 1,
 takes the whole namespace; no pid is ever signalled by number, the same rule RFC 0028 follows with
-cgroups). `procgroup` is the fallback where the user namespace cannot be created.
+cgroups). The fallback where the user namespace cannot be created is the landlock provider, and a plain
+`procgroup` only under `mode: off` or `auto` on a single-owner machine, and only with the downgrade
+reported (section 11 item 10).
 
 #### How the agent reaches the gateway's MCP
 
@@ -525,7 +531,7 @@ A policy that is too tight breaks the agent and teaches people to turn it off, s
 | Caches | `~/.cache`, `~/.npm`, `GOCACHE`, `GOMODCACHE` in the run's own home or a policy path; a shared cache read only | the same, plus the run user's `~/Library/Caches` |
 | Git | worktree, the git binary and its exec path, `/etc/gitconfig`, the user's `.gitconfig` read; `.git` as in "Who enforces Hide" | the same |
 | Toolchains | `/usr`, `/lib`, `/lib64`, `/bin`, `/sbin`, `/opt` entries named by the owner | `/usr`, `/bin`, `/System`, `/Library`, `/opt/homebrew` |
-| Sign-in store | none; sign-in is in the run user's home | Keychain: Mach lookups of `com.apple.securityd`, `com.apple.SecurityServer`, `com.apple.trustd` are in the named allowed list, and the report says `keychain: allowed` (allowing securityd lets the process ask for any item the session allows; see Follow-ups) |
+| Sign-in store | none; sign-in is in the run user's home | Keychain not allowed: the token is a file in the run folder. If TLS verification needs it, `com.apple.trustd` alone is listed (it does not read keychain items); never `securityd` or `SecurityServer` |
 | Temp | the run's own `TMPDIR` | the same |
 
 **Phase 0 acceptance run, per OS.** For Linux (the namespace and landlock providers, in and out
@@ -558,7 +564,7 @@ What each layer is meant to stop, and what stays open. "Run user" is layer 1; "L
 | Unix socket to the gateway or a sibling (a pathname socket, the Docker socket) | file mode | stops: not mounted | pathname connect is not covered by Landlock before newer ABIs; the mount is what stops it on the netns provider | | Seatbelt denies unlisted `network*` | on the Docker provider, a socket the user may open and that is reachable at a path in `Read` or `Write` stays reachable; do not put one there. Abstract sockets: ABI 6 scope, else open |
 | Gateway API on loopback | | stops: its own net ns | ABI 4 stops by port | | stops by deny | no ABI 4 and no netns (Docker on an old kernel): open, reported `advisory` |
 | Direct internet, a reverse shell, a raw socket | | stops: no route, only the bridge | ABI 4 stops by port | raw and netlink sockets denied | stops | residual noted for the Docker provider above |
-| DNS | | stops: no resolver in the namespace; names are resolved by the gate on the host, which refuses private and own addresses (`src/egress/public.go`) | | UDP to port 53 not stoppable by seccomp | Seatbelt denies | in the advisory case DNS over UDP is open (a covert channel, not code execution) |
+| DNS | | stops: no resolver in the namespace; names are resolved by the gate on the host, which refuses private and own addresses (`src/egress/public.go`) | | without a net namespace seccomp refuses `AF_INET` and `AF_INET6` `SOCK_DGRAM` and `SOCK_RAW`, so no UDP resolver (section 11 item 4) | Seatbelt denies | in the advisory case a program that ignores the proxy can still resolve names over TCP to a resolver it can reach |
 | Data out through an allowed host | | | | | | the model API and `egress_hosts` carry whatever the agent sends; the sandbox does not read content. The gate's per-run token and host list are the control |
 | Fork bomb, memory or disk exhaustion | | | | `RLIMIT_NPROC`, `RLIMIT_FSIZE` | cgroup where delegated | memory is unbounded without cgroup delegation; tmpfs size is bounded |
 | Side channels, speculative execution, a kernel exploit | | | | | | not in scope: same kernel; Firecracker (RFC 0028) is the answer for hostile code |
@@ -675,7 +681,12 @@ These are requirements on the design above; each has a test in the test plan.
    per policy root) from a thread that has switched its filesystem uid and gid to the run user's
    (`setfsuid`, `setfsgid`), then the real path is checked to lie under `Read` or `Write`.
    Otherwise the event says `content: not_readable_by_run` and has no hash. macOS: `O_NOFOLLOW` and
-   a `realpath` check. The gateway holds no `CAP_SYS_PTRACE`; `argv` is taken from the
+   a `realpath` check. Build notes: (a) `setfsuid` and `setfsgid` are per thread, so the read runs
+   in a goroutine that calls `runtime.LockOSThread` and never unlocks it, so the thread exits with
+   the goroutine; without `CAP_SETUID` the switch fails and the result is `not_readable_by_run`
+   (fail closed). (b) `/proc/<pid>/root` is opened after the fsuid switch; that works with no
+   `CAP_SYS_PTRACE` and only for a dumpable target, and a non-dumpable target logs
+   `not_readable_by_run`, which is acceptable. The gateway holds no `CAP_SYS_PTRACE`; `argv` is taken from the
    notification where the kernel gives it and from `/proc/<pid>/mem` only under the access rule
    above. The limit stays: a multi-threaded program can change its `argv` after the read.
 6. **Concurrent runs under one uid.** Without a pid namespace (the Docker provider, macOS) two runs of
@@ -816,7 +827,6 @@ list: phase 2's PR carries the reviewed table.
 
 ## Follow-ups
 
-- macOS: keep the CLI's token in a file under the run folder instead of the Keychain, so the securityd lookups can be dropped from the profile.
 - Resolve the residual of the Docker provider's port-only TCP rule (a per-run gate on a unix
   socket needs a Landlock ABI that covers pathname socket connects, or a netns).
 - A container provider (an agent container beside the gateway, Study 0065 option 2) behind the same
