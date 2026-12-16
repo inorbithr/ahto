@@ -385,6 +385,7 @@ service IdentityService {
   // provider token. The sign_in_id (256 random bits) is the capability. No session.
   rpc WatchSignIn(WatchSignInRequest) returns (stream SignInEvent) {
     option (ahto.options.v1.needs) = NEED_PUBLIC;
+    option (ahto.options.v1.long_lived) = true;
     option (google.api.http) = {get: "/v1/identity/provider/signins/{sign_in_id}/watch"};
   }
   // Binds a device key to the person a provider sign-in proved, with the binding token the

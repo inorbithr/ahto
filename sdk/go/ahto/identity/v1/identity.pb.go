@@ -7843,7 +7843,7 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\bProvider\x12\x18\n" +
 	"\x14PROVIDER_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fPROVIDER_GOOGLE\x10\x01\x12\x13\n" +
-	"\x0fPROVIDER_GITHUB\x10\x022\xf9'\n" +
+	"\x0fPROVIDER_GITHUB\x10\x022\xfd'\n" +
 	"\x0fIdentityService\x12\xa6\x01\n" +
 	"\x15CreateSignInChallenge\x12..ahto.identity.v1.CreateSignInChallengeRequest\x1a/.ahto.identity.v1.CreateSignInChallengeResponse\",\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/identity/signin/challenge\x12\x81\x01\n" +
 	"\fVerifySignIn\x12%.ahto.identity.v1.VerifySignInRequest\x1a&.ahto.identity.v1.VerifySignInResponse\"\"\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/identity/signin\x12\x95\x01\n" +
@@ -7880,8 +7880,8 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x11ExportAuditEvents\x12*.ahto.identity.v1.ExportAuditEventsRequest\x1a+.ahto.identity.v1.ExportAuditEventsResponse\"(\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/identity/audit/export\x90\x02\x010\x01\x12\x9e\x01\n" +
 	"\x13StartProviderSignIn\x12,.ahto.identity.v1.StartProviderSignInRequest\x1a-.ahto.identity.v1.StartProviderSignInResponse\"*\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02 :\x01*\"\x1b/v1/identity/provider/start\x12\xa2\x01\n" +
 	"\x14FinishProviderSignIn\x12-.ahto.identity.v1.FinishProviderSignInRequest\x1a..ahto.identity.v1.FinishProviderSignInResponse\"+\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02!:\x01*\"\x1c/v1/identity/provider/finish\x12\x92\x01\n" +
-	"\x0eCompleteSignIn\x12'.ahto.identity.v1.CompleteSignInRequest\x1a(.ahto.identity.v1.CompleteSignInResponse\"-\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02#:\x01*\"\x1e/v1/identity/provider/complete\x12\x92\x01\n" +
-	"\vWatchSignIn\x12$.ahto.identity.v1.WatchSignInRequest\x1a\x1d.ahto.identity.v1.SignInEvent\"<\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x022\x120/v1/identity/provider/signins/{sign_in_id}/watch0\x01\x12\x8b\x01\n" +
+	"\x0eCompleteSignIn\x12'.ahto.identity.v1.CompleteSignInRequest\x1a(.ahto.identity.v1.CompleteSignInResponse\"-\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02#:\x01*\"\x1e/v1/identity/provider/complete\x12\x96\x01\n" +
+	"\vWatchSignIn\x12$.ahto.identity.v1.WatchSignInRequest\x1a\x1d.ahto.identity.v1.SignInEvent\"@\xc8\xf3\x18\x01\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x022\x120/v1/identity/provider/signins/{sign_in_id}/watch0\x01\x12\x8b\x01\n" +
 	"\rBindDeviceKey\x12&.ahto.identity.v1.BindDeviceKeyRequest\x1a'.ahto.identity.v1.BindDeviceKeyResponse\")\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\x1f:\x01*\"\x1a/v1/identity/provider/bindB>Z<github.com/inorbithr/ahto/sdk/go/ahto/identity/v1;identityv1b\x06proto3"
 
 var (
