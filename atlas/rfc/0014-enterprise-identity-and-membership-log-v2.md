@@ -2563,7 +2563,7 @@ live in the v1 log.
 ## Not in this plan
 
 - Usernames and passwords.
-- Company sign-in and provisioning (OIDC, SCIM): PRD 0001 keeps standard sign-in out of scope.
+- Company sign-in and provisioning (OIDC, SCIM): PRD 0001 keeps standard sign-in out of scope. Sign-in with Google or GitHub (the OIDC half) is taken up by RFC 0059 (2026-12-16); SCIM stays out.
 - More than one network per node (the contract leaves room).
 - Names beyond the `names` policy value (the name directory is study 0004's later phase).
 - ML-DSA for guardians, the epoch signer and passkeys (chunk i covers delegates, device

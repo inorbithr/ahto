@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/inorbithr/ahto/src/identity"
 )
@@ -64,14 +65,16 @@ func TestMCPProxyForwards(t *testing.T) {
 		t.Errorf("header makes %d, session ids %v", calls.Load(), sessions)
 	}
 
-	// A gateway that is gone: a request gets an error reply, a notification none.
+	// A gateway that is gone: initialize is answered by the proxy, a request gets an error reply
+	// after its wait, a notification none.
 	srv.Close()
 	out.Reset()
 	dead, _ := newMCPProxy(srv.URL, func(context.Context) (map[string]string, error) { return nil, nil })
+	dead.wait = 300 * time.Millisecond
 	if err := dead.serve(t.Context(), strings.NewReader(in), &out); err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(out.String(), `"error"`); n != 2 || !strings.Contains(out.String(), `"id":1`) {
+	if n := strings.Count(out.String(), `"error"`); n != 1 || !strings.Contains(out.String(), `"id":2`) || !strings.Contains(out.String(), `"listChanged":true`) {
 		t.Errorf("error replies:\n%s", out.String())
 	}
 	if _, err := newMCPProxy("ftp://x", nil); err == nil {
