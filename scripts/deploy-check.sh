@@ -15,6 +15,8 @@
 # needs docker and network; run by .github/workflows/helm-kind.yml, never on a
 # developer Mac). `scripts/deploy-check.sh agent-path` walks a new agent's path against a gateway
 # in a container (AHTO_IMAGE=<image>; see agent_path below; `mise run agent:path`).
+# `scripts/deploy-check.sh claude-image` checks the binary of a claude image target
+# (AHTO_IMAGE=<image>; see claude_image below; `mise run claude-image:check`).
 # `mise run deploy:terraform`, `mise run deploy:ansible`, `mise run helm:check`
 # and `mise run helm:kind` run them with the tools pinned in mise.toml. To add a helper, add its
 # case below and a task in mise.toml (deploy/README.md).
@@ -394,6 +396,33 @@ SH
   echo "agent-path: all 5 steps passed on $img"
 }
 
+# The binary of the claude image target (claude-release, claude-source): file capabilities
+# CAP_SETUID, CAP_SETGID and CAP_CHOWN, mode 0750 and root:ahto, runnable by the user ahto and
+# refused with "permission denied" to the user agent (Dockerfile, stage claude-cap-release).
+# getcap is installed in a throwaway root container, so it needs network. Needs docker only.
+claude_image() {
+  local img=${AHTO_IMAGE:-}
+  [ -n "$img" ] || { echo "claude-image: set AHTO_IMAGE=<image built from a claude-* target>" >&2; exit 2; }
+  local bin=/usr/local/bin/ahto out
+  out=$(docker run --rm --user root --entrypoint sh "$img" -c \
+    "apk add -q --no-cache libcap-getcap >/dev/null && getcap $bin && stat -c '%a %U:%G' $bin") \
+    || { echo "claude-image: could not read the binary's capabilities and mode: $out" >&2; exit 1; }
+  local cap=${out%%$'\n'*} mode=${out##*$'\n'} c
+  for c in cap_setuid cap_setgid cap_chown; do
+    case $cap in *"$c"*) ;; *) echo "claude-image: $bin lacks $c: $cap" >&2; exit 1 ;; esac
+  done
+  case $cap in *[=+]ep*) ;; *) echo "claude-image: $bin capabilities are not effective and permitted: $cap" >&2; exit 1 ;; esac
+  [ "$mode" = "750 root:ahto" ] || { echo "claude-image: $bin is '$mode', want '750 root:ahto'" >&2; exit 1; }
+  docker run --rm --user ahto --entrypoint "$bin" "$img" version >/dev/null 2>&1 \
+    || docker run --rm --user ahto --entrypoint "$bin" "$img" --version >/dev/null \
+    || { echo "claude-image: the user ahto cannot run $bin" >&2; exit 1; }
+  if out=$(docker run --rm --user agent --entrypoint "$bin" "$img" --version 2>&1); then
+    echo "claude-image: the user agent ran $bin: $out" >&2; exit 1
+  fi
+  case $out in *[Pp]ermission\ denied*) ;; *) echo "claude-image: the user agent failed, but not with permission denied: $out" >&2; exit 1 ;; esac
+  echo "claude-image: capabilities $cap, mode $mode, ahto runs it, agent is refused on $img"
+}
+
 case ${1:-} in
   terraform) terraform_check ;;
   ansible) ansible_check ;;
@@ -401,5 +430,6 @@ case ${1:-} in
   helm) helm_check ;;
   helm-kind) helm_kind ;;
   agent-path) agent_path ;;
-  *) echo "usage: $0 terraform|ansible|ansible-docker|helm|helm-kind|agent-path" >&2; exit 2 ;;
+  claude-image) claude_image ;;
+  *) echo "usage: $0 terraform|ansible|ansible-docker|helm|helm-kind|agent-path|claude-image" >&2; exit 2 ;;
 esac
