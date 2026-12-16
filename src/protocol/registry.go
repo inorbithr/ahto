@@ -71,6 +71,9 @@ type Options struct {
 	// as it may list repositories (identity.Service.MayListRepositories). Nil shows them (identity
 	// off); a caller it refuses sees kinds, counts, times and outcomes only.
 	NamesVisible func(ctx context.Context) bool
+	// Features names the optional things the settings switch on, for GetInfo capabilities
+	// (base.Service.Features). Nil means none.
+	Features func() []string
 	// Binary are the rpcs that also answer in a binary format on the WebSocket surface,
 	// for a call frame that asks for it (binary.go).
 	Binary []Binary
@@ -249,7 +252,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList, Public: opts.Public,
 			Denied: g.Denied, Authority: opts.Authority, Grants: opts.Grants, Parsed: opts.Parsed,
 			RestartsRecent: opts.RestartsRecent, LastUncleanStop: opts.LastUncleanStop,
-			WritesNeedToken: g.WritesNeedToken, KeepsRecord: g.KeepsRecord,
+			WritesNeedToken: g.WritesNeedToken, KeepsRecord: g.KeepsRecord, Features: opts.Features,
 			Builds: opts.Builds, SpillHits: opts.SpillHits, NamesVisible: opts.NamesVisible,
 		},
 		Files: files,

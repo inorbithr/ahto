@@ -128,7 +128,7 @@ JSON is byte for byte what it was; read the JSON.
 | `build` | `<commit, 12 characters> <ci or local>`; `unknown local` when nothing stamped a commit; `<commit>-dirty` when a tracked file was changed at build time |
 | `signer` | the Developer ID Team ID the binary is signed with; `none` (no build is signed with one yet) |
 | `api-level` | one integer, `1` today; raised when behavior Term or another client can see changes, never for a new field or capability |
-| `capabilities` | what this binary registers, sorted: `version-fields` in every build, `upgrade` where the `upgrade` command is (the full build, not the light one); later changes append their own. A name never changes meaning once published |
+| `capabilities` | what this binary registers, sorted: `version-fields` in every build, `upgrade` where the `upgrade` command is (the full build, not the light one); `GetInfo` adds what the running settings switch on (see [gateway](gateway.md)); later changes append their own. A name never changes meaning once published |
 
 `GetInfo` carries the same values (`channel`, `installed_by`, `build_origin`, `signer`, `api_level`,
 `capabilities`; `commit` now also holds the stamped commit of a release build), so a running gateway answers
