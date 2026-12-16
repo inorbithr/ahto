@@ -192,8 +192,9 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		}
 		// A member's read of a repository goes only as far as the node's share list (RFC 0034):
 		// a caller on this machine (with the write token
-		// when allow_remote is on), an admin (above) and a scoped member grant that covers the repository are not held to it.
-		if need == optionsv1.Need_NEED_READ && !own && !scopedMember && !c.IsLoopback() && !s.sharedRead(m, req) {
+		// when allow_remote is on), an admin (above), a scoped member grant that covers the repository and a
+		// credential on this node's own agent list (LocalAgents) are not held to it.
+		if need == optionsv1.Need_NEED_READ && !own && !scopedMember && !c.IsLoopback() && !s.LocalAgents.Has(cur.cred) && !s.sharedRead(m, req) {
 			return "", deny(m, g.Person, cur.cred, errNotShared)
 		}
 		return allow(g.Person, protocol.NeedName(need))
@@ -487,7 +488,7 @@ func (s *Service) MayListRepositories(ctx context.Context) bool {
 	if !ok {
 		return false
 	}
-	return g.Roles&RoleAdmin != 0 || g.Roles&RoleMember != 0 && (protocol.CallerOf(ctx).IsLoopback() || protocol.FromGateway(ctx, protocol.MDLoopback) == "1")
+	return g.Roles&RoleAdmin != 0 || g.Roles&RoleMember != 0 && (protocol.CallerOf(ctx).IsLoopback() || protocol.FromGateway(ctx, protocol.MDLoopback) == "1" || s.LocalAgents.Has(cur.cred))
 }
 
 // Recheck says whether the caller of a call that is still running, by the session the

@@ -111,6 +111,7 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 		_ = svc.Close()
 		return nil, err
 	}
+	svc.LocalAgents = identity.OpenLocalAgents(s.LocalAgentsPath(n))
 	svc.Self = nd.ID().String() // the audience of its challenges, so a signature for this node signs in nowhere else
 	svc.Writer, svc.Key = g, nk // invites commit through the group, signed as the network's admin when it was founded here
 	if caKey != nil {

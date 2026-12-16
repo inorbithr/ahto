@@ -386,7 +386,7 @@ func TestSetupHelperPrefixKeepsTheMCPURLPort(t *testing.T) {
 	if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil {
 		t.Fatal(err)
 	}
-	if want := "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088"; s.helper != want {
+	if want := "docker exec -u ahto ahto ahto mcp-headers --listen 127.0.0.1:8088"; s.helper != want {
 		t.Errorf("helper %q, want %q", s.helper, want)
 	}
 }
@@ -404,7 +404,7 @@ func TestSetupClaudeEntryScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"claude mcp get ahto",
-		`claude mcp add-json --scope user ahto {"headersHelper":"docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088","type":"http","url":"http://127.0.0.1:8088/mcp"}`}
+		`claude mcp add-json --scope user ahto {"headersHelper":"docker exec -u ahto ahto ahto mcp-headers --listen 127.0.0.1:8088","type":"http","url":"http://127.0.0.1:8088/mcp"}`}
 	if got := strings.Join(*calls, "\n"); got != strings.Join(want, "\n") {
 		t.Errorf("commands:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))
 	}
@@ -438,7 +438,7 @@ func TestSetupHelperAddressFromTheURL(t *testing.T) {
 // address of --mcp-url: setup replaces it in its scope. Only the exact shapes setup writes
 // are touched, and the role is never changed (#1128).
 func TestSetupRepairsAHelperWithTheWrongAddress(t *testing.T) {
-	const prefix = "docker exec ahto ahto mcp-headers"
+	const prefix = "docker exec -u ahto ahto ahto mcp-headers"
 	for _, tc := range []struct {
 		name, helper string
 		role         string // this run's --agent-role: "" is owner
@@ -516,10 +516,10 @@ func TestSetupRepairsAHelperWithTheWrongAddress(t *testing.T) {
 func TestSetupChoosesAuth(t *testing.T) {
 	s, _, _ := fakeSetup(t, "claude")
 	s.probe = func(context.Context, string) (bool, error) { return true, nil }
-	if err := s.chooseAuth(t.Context(), "auto", "docker exec ahto"); err != nil || !s.identity || s.helper != "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8080" {
+	if err := s.chooseAuth(t.Context(), "auto", "docker exec ahto"); err != nil || !s.identity || s.helper != "docker exec -u ahto ahto ahto mcp-headers --listen 127.0.0.1:8080" {
 		t.Fatalf("auto on, prefix: %v %v %q", err, s.identity, s.helper)
 	}
-	if got := strings.Join(s.proxy, " "); got != "docker exec -i ahto ahto mcp-proxy --url http://127.0.0.1:8080/mcp" {
+	if got := strings.Join(s.proxy, " "); got != "docker exec -i -u ahto ahto ahto mcp-proxy --url http://127.0.0.1:8080/mcp" {
 		t.Fatalf("proxy: %q", got)
 	}
 	s.identity = false
@@ -528,13 +528,13 @@ func TestSetupChoosesAuth(t *testing.T) {
 	}
 	member, _ := identity.ParseAgentGrants("member")
 	s.identity, s.agent = false, &member
-	if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil || s.helper != "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8080 --member" ||
+	if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil || s.helper != "docker exec -u ahto ahto ahto mcp-headers --listen 127.0.0.1:8080 --member" ||
 		!slices.Equal(s.proxy[len(s.proxy)-2:], []string{"http://127.0.0.1:8080/mcp", "--member"}) {
 		t.Fatalf("member: %v %q %v", err, s.helper, s.proxy)
 	}
 	tasks, _ := identity.ParseAgentGrants("tasks")
 	s.identity, s.agent = false, &tasks
-	if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil || s.helper != "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8080 --grants tasks" ||
+	if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil || s.helper != "docker exec -u ahto ahto ahto mcp-headers --listen 127.0.0.1:8080 --grants tasks" ||
 		!slices.Equal(s.proxy[len(s.proxy)-3:], []string{"http://127.0.0.1:8080/mcp", "--grants", "tasks"}) {
 		t.Fatalf("tasks: %v %q %v", err, s.helper, s.proxy)
 	}
@@ -1055,4 +1055,21 @@ func TestSetupAntigravity(t *testing.T) {
 			t.Errorf("not rewritten:\n%s", b)
 		}
 	})
+}
+
+// The helper runs as the user that owns the gateway's files, whatever the image's default user is.
+func TestAsGatewayUser(t *testing.T) {
+	for in, want := range map[string]string{
+		"docker exec ahto":           "docker exec -u ahto ahto",
+		"podman exec -i ahto":        "podman exec -u ahto -i ahto",
+		"docker exec -u root ahto":   "docker exec -u root ahto",
+		"docker exec -iu 10001 ahto": "docker exec -iu 10001 ahto",
+		"docker exec --user=x ahto":  "docker exec --user=x ahto",
+		"docker exec -e A=u ahto":    "docker exec -u ahto -e A=u ahto",
+		"ssh host docker exec ahto":  "ssh host docker exec ahto",
+	} {
+		if got := asGatewayUser(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
 }

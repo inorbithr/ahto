@@ -236,6 +236,44 @@ func sessionIdle(s *identityv1.Session, now time.Time) bool {
 // admitted again, since that would undo the removal: the error says so. "" means identity
 // is off, or the gateway is not on this machine.
 func memberSession(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath string, g identity.AgentGrants) (string, error) {
+	s, err := memberSessionOf(ctx, cfg, cc, addr, keyPath, g)
+	if err != nil || s == "" {
+		return s, err
+	}
+	// The agent reaches a gateway in a container through its published port, so the gateway
+	// sees no caller on its own machine. This node's own list of agent credentials, which the
+	// gateway reads, says this one is the node's own agent (identity.LocalAgents, study 0115).
+	if err := listLocalAgent(ctx, cfg, cc, addr, keyPath); err != nil {
+		return "", err
+	}
+	return s, nil
+}
+
+// listLocalAgent puts the agent credential at keyPath on this node's own list, under the
+// name of its key file, so a credential it replaced is dropped. It is done by the process
+// that holds the node's key and files, after the owner's sign-in here succeeded; the gateway
+// has no call that adds to the list.
+func listLocalAgent(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath string) error {
+	n, err := cfg.P2P.Network("")
+	if err != nil {
+		return fmt.Errorf("the node's own agent list cannot be placed: %w", err)
+	}
+	owner, err := localSession(ctx, cfg, cc, addr)
+	if err != nil || owner == "" {
+		return plain(fmt.Errorf("the agent credential is not on this node's own agent list: the node owner could not sign in here (%w)", cmp.Or(err, errNoSignIn(addr))))
+	}
+	k, _, err := p2p.LoadEd25519(keyPath, false)
+	if err != nil {
+		return fmt.Errorf("the agent credential is not on this node's own agent list: its key cannot be read: %w", err)
+	}
+	cred, err := p2p.KeyV2(k)
+	if err != nil {
+		return err
+	}
+	return identity.SetLocalAgent(ctx, cfg.P2P.LocalAgentsPath(n), filepath.Base(keyPath), cred)
+}
+
+func memberSessionOf(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath string, g identity.AgentGrants) (string, error) {
 	if !protocol.LoopbackAddr(addr) || keyPath == "" {
 		return "", nil
 	}
