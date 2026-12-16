@@ -170,6 +170,7 @@ type cachedSession struct {
 // knows it, else a new sign-in (sign: localSession or memberSession), kept for the next
 // call. "" means identity is off.
 func liveSession(ctx context.Context, cc grpc.ClientConnInterface, addr, cache string, sign func(context.Context) (string, error)) (string, error) {
+	var replaced string // the id of the idle session a new sign-in replaces
 	if cache != "" {
 		b, _ := readIfAny(cache)
 		var c cachedSession
@@ -183,6 +184,7 @@ func liveSession(ctx context.Context, cc grpc.ClientConnInterface, addr, cache s
 				if !sessionIdle(resp.GetSession(), time.Now()) {
 					return c.Session, nil
 				}
+				replaced = resp.GetSession().GetId()
 			case codes.FailedPrecondition, codes.Unimplemented:
 				return "", nil // identity went off
 			case codes.Unavailable:
@@ -199,7 +201,23 @@ func liveSession(ctx context.Context, cc grpc.ClientConnInterface, addr, cache s
 	if err := writePrivate(cache, b); err != nil {
 		return "", fmt.Errorf("could not keep the session: %w", err)
 	}
+	endReplaced(ctx, cc, s, replaced)
 	return s, nil
+}
+
+// endReplaced ends the session a new sign-in replaced (its id, from GetSession), as the new
+// session of the same key, so sessions do not pile up per key. Only that session is ended;
+// a failure is logged and never fails the sign-in.
+func endReplaced(ctx context.Context, cc grpc.ClientConnInterface, session, id string) {
+	if id == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, revokeTimeout)
+	defer cancel()
+	if _, err := identityv1.NewIdentityServiceClient(cc).RevokeSession(
+		metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, session), &identityv1.RevokeSessionRequest{Id: id}); err != nil {
+		log.Warn().Err(err).Msg("the session this sign-in replaced was not ended; it expires by itself")
+	}
 }
 
 // sessionIdle says whether the gateway reports s as past its idle limit: it needs a
