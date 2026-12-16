@@ -92,7 +92,7 @@ func noFrame(t *testing.T, c *PhoneConn) {
 }
 
 func item(id string) *p2pv1.PhoneItem {
-	return &p2pv1.PhoneItem{Id: id, Kind: "permission_prompt", Title: "Run tests", Line: "go test ./...", HasDetail: true,
+	return &p2pv1.PhoneItem{Id: id, Kind: "permission_prompt", Title: "Run tests", Line: "go test ./...", HasDetail: true, Agent: "builder", AgentId: "agent-" + id,
 		Answers: []*p2pv1.PhoneAnswerOption{{Code: "allow_once", Label: "Allow"}, {Code: "deny", Label: "Deny"}}}
 }
 
@@ -142,7 +142,7 @@ func TestPhoneHubItemsAndSnapshot(t *testing.T) {
 	if f := phoneFrameOf(t, c); f.GetHello().GetNodePeerId() != "gw" || f.GetHello().GetNetwork() != "acme" {
 		t.Fatalf("hello = %v", f)
 	}
-	if f := phoneFrameOf(t, c).GetItems(); !f.Snapshot || len(f.Upserts) != 2 || f.Upserts[0].Id != "a" || f.Seq != 1 {
+	if f := phoneFrameOf(t, c).GetItems(); !f.Snapshot || len(f.Upserts) != 2 || f.Upserts[0].Id != "a" || f.Upserts[0].AgentId != "agent-a" || f.Seq != 1 { // agent_id reaches the phone unchanged
 		t.Fatalf("snapshot = %v", f)
 	}
 	if ev := app.next(t).GetPeerChanged(); ev.PeerId != "phone1" || ev.State != p2pv1.PhoneState_PHONE_STATE_CONNECTED || !ev.Relayed {

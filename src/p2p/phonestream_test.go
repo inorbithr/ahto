@@ -61,7 +61,7 @@ func (r *phoneRig) dial(t *testing.T, n *Node, resume uint64) (*PhoneSession, er
 	t.Helper()
 	ctx, cancel := ctxTimeout(t, 5*time.Second)
 	defer cancel()
-	return DialPhone(ctx, n.h, "acme", r.mac, "install-1", resume)
+	return DialPhone(ctx, n.h, "acme", r.mac, "install-1", resume, DialPhoneOpts{})
 }
 
 func (r *phoneRig) mustDial(t *testing.T, resume uint64) *PhoneSession {
@@ -256,10 +256,11 @@ func TestPhoneStreamResetsBadFrames(t *testing.T) {
 	r := newPhoneRig(t)
 	big := binary.BigEndian.AppendUint32(nil, PhoneMaxFrame+1)
 	for name, b := range map[string][]byte{
-		"over 128 KiB":       big,
-		"a ping of 2 KiB":    append(binary.BigEndian.AppendUint32(nil, 2<<10), bytes.Repeat([]byte{tagPing, 0}, 1<<10)...),
-		"an unknown field":   AppendFrame(nil, []byte{0x42, 0x00}),
-		"a flood of answers": bytes.Repeat(AppendFrame(nil, mustMarshalAnswer(t)), 60),
+		"over 128 KiB":     big,
+		"a ping of 2 KiB":  append(binary.BigEndian.AppendUint32(nil, 2<<10), bytes.Repeat([]byte{tagPing, 0}, 1<<10)...),
+		"an unknown field": AppendFrame(nil, []byte{0x42, 0x00}),
+		"a terminal frame (input) from the phone": AppendFrame(nil, []byte{tagTermFrame, 0x00}),
+		"a flood of answers":                      bytes.Repeat(AppendFrame(nil, mustMarshalAnswer(t)), 60),
 	} {
 		st := r.rawPhone(t)
 		_, _ = st.Write(b)
@@ -383,7 +384,7 @@ func TestPhoneLinkFollowsSwap(t *testing.T) {
 	publish(t, hub, &p2pv1.PublishItemsRequest{PairedPeers: []string{m.kid.ID().String()}, Upserts: []*p2pv1.PhoneItem{item("a")}})
 	ctx, cancel := ctxTimeout(t, 5*time.Second)
 	defer cancel()
-	s, err := DialPhone(ctx, m.kid.h, "acme", peer.AddrInfo{ID: m.relay.ID(), Addrs: m.relay.h.Addrs()}, "i", 0)
+	s, err := DialPhone(ctx, m.kid.h, "acme", peer.AddrInfo{ID: m.relay.ID(), Addrs: m.relay.h.Addrs()}, "i", 0, DialPhoneOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,7 +516,7 @@ func TestPhoneStreamResumeEpoch(t *testing.T) {
 	ctx, cancel := ctxTimeout(t, 5*time.Second)
 	defer cancel()
 	for name, epoch := range map[string]uint64{"same": s.Epoch(), "other": s.Epoch() + 1} {
-		n, err := DialPhoneResume(ctx, r.kid.h, "acme", r.mac, "install-1", r.hub.seq, epoch)
+		n, err := DialPhoneResume(ctx, r.kid.h, "acme", r.mac, "install-1", r.hub.seq, epoch, DialPhoneOpts{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -537,7 +538,7 @@ func TestPhoneDialCtxEndsHelloAndHidesAddrs(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	time.AfterFunc(100*time.Millisecond, cancel)
 	dead := peer.AddrInfo{ID: r.mem.ID(), Addrs: r.mac.Addrs} // an id that is not at that address
-	_, err := DialPhone(ctx, r.kid.h, "acme", dead, "i", 0)
+	_, err := DialPhone(ctx, r.kid.h, "acme", dead, "i", 0, DialPhoneOpts{})
 	if err == nil {
 		t.Fatal("dialed a wrong peer")
 	}
@@ -1063,4 +1064,59 @@ func TestServerCloseFollowsPhoneLink(t *testing.T) {
 		_ = nd.Close()
 	}
 	testwait.Eventually(t, "goroutines back to baseline", func() bool { return settledGoroutines() <= base+2 })
+}
+
+// The language the phone puts in its hello reaches the hub; a value that is not a plain tag arrives empty.
+func TestPhoneStreamLanguage(t *testing.T) {
+	for _, tc := range []struct{ name, sent, want string }{
+		{"tag", "pt-BR", "pt-BR"},
+		{"none", "", ""},
+		{"invalid", "en US!", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newPhoneRig(t)
+			ctx, cancel := ctxTimeout(t, 5*time.Second)
+			defer cancel()
+			s, err := DialPhoneResume(ctx, r.kid.h, "acme", r.mac, "install-1", 0, 0, DialPhoneOpts{Language: tc.sent})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = s.Close() })
+			var got string
+			for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+				r.hub.mu.Lock()
+				for c := range r.hub.conns {
+					if c.Peer == r.kid.ID().String() {
+						got = c.language
+					}
+				}
+				r.hub.mu.Unlock()
+				if tc.want != "" && got == tc.want {
+					break
+				}
+			}
+			if got != tc.want {
+				t.Fatalf("hub language = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// The terminal app's WatchLink sees the phone's language on its CONNECTED event.
+func TestPhoneStreamLanguageEvent(t *testing.T) {
+	r := newPhoneRig(t)
+	ctx, cancel := ctxTimeout(t, 5*time.Second)
+	defer cancel()
+	s, err := DialPhoneResume(ctx, r.kid.h, "acme", r.mac, "install-1", 0, 0, DialPhoneOpts{Language: "hr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	for range 4 {
+		ev := r.app.next(t).GetPeerChanged()
+		if ev.GetState() == p2pv1.PhoneState_PHONE_STATE_CONNECTED && ev.GetLanguage() == "hr" {
+			return
+		}
+	}
+	t.Fatal("no PhonePeerChanged{CONNECTED, hr}")
 }

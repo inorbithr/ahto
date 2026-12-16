@@ -35,6 +35,7 @@ const (
 	tagDetail = 3<<3 | 2
 	tagAnswer = 5<<3 | 2
 	tagPing   = 7<<3 | 2
+	tagPush   = 14<<3 | 2 // the phone's APNs token (RFC 0052, step 10)
 )
 
 // Variables so a test can shorten them.
@@ -150,7 +151,9 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 				}
 				buf = AppendFrame(buf[:0], f)
 				_ = st.SetWriteDeadline(time.Now().Add(phoneWriteTimeout))
-				if _, err := checked.Write(buf); err != nil {
+				_, err := checked.Write(buf)
+				c.termTaken(f)
+				if err != nil {
 					_ = st.Reset()
 					return
 				}
@@ -195,7 +198,12 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 				_ = st.Reset() // a flood
 				return
 			}
-		case tagDetail:
+		case tagPush:
+			if n > phoneMaxSmall || !details.allowOne(now) {
+				_ = st.Reset()
+				return
+			}
+		case tagDetail, tagTermOpen, tagTermClose: // the phone's only terminal messages; any other tag, a frame or input, resets
 			if n > phoneMaxSmall || !details.allowOne(now) {
 				_ = st.Reset()
 				return

@@ -96,6 +96,11 @@ class P2PServiceStub:
                 request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.WatchJoinRequestsRequest.SerializeToString,
                 response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.WatchJoinRequestsResponse.FromString,
                 _registered_method=True)
+        self.DeclineJoinRequest = channel.unary_unary(
+                '/ahto.p2p.v1.P2PService/DeclineJoinRequest',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.DeclineJoinRequestRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.DeclineJoinRequestResponse.FromString,
+                _registered_method=True)
         self.ListMembers = channel.unary_unary(
                 '/ahto.p2p.v1.P2PService/ListMembers',
                 request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.ListMembersRequest.SerializeToString,
@@ -321,6 +326,21 @@ class P2PServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def DeclineJoinRequest(self, request, context):
+        """Declines a waiting join request, from the admin that holds the network's CA key: it signs
+        the revoke entry for peer_id into the log (the same entry `ahto p2p revoke` signs), drops
+        the request from the list and wakes WatchJoinRequests. The joiner's next GetJoinStatus
+        then reads DECLINED. The running node reads the entry at once; PublishLog sends it out.
+        Errors: INVALID_ARGUMENT for an empty network or a bad peer_id; NOT_FOUND for a network
+        this node does not run, or, reason join_request_unknown, for a peer with no waiting
+        request; FAILED_PRECONDITION, reason already_member, for a peer the log admitted already;
+        FAILED_PRECONDITION, reason not_admin, on a node without the CA key; INTERNAL when the log
+        cannot be written.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def ListMembers(self, request, context):
         """Lists the members the network's membership log names, revoked and expired ones too,
         by name then peer ID, with whether each is connected now. A member that is offline
@@ -426,6 +446,11 @@ def add_P2PServiceServicer_to_server(servicer, server):
                     servicer.WatchJoinRequests,
                     request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.WatchJoinRequestsRequest.FromString,
                     response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.WatchJoinRequestsResponse.SerializeToString,
+            ),
+            'DeclineJoinRequest': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeclineJoinRequest,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.DeclineJoinRequestRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.DeclineJoinRequestResponse.SerializeToString,
             ),
             'ListMembers': grpc.unary_unary_rpc_method_handler(
                     servicer.ListMembers,
@@ -872,6 +897,33 @@ class P2PService:
             '/ahto.p2p.v1.P2PService/WatchJoinRequests',
             ahto_dot_p2p_dot_v1_dot_p2p__pb2.WatchJoinRequestsRequest.SerializeToString,
             ahto_dot_p2p_dot_v1_dot_p2p__pb2.WatchJoinRequestsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeclineJoinRequest(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.P2PService/DeclineJoinRequest',
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.DeclineJoinRequestRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.DeclineJoinRequestResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -177,9 +177,9 @@ run = [
 ]
 
 [tasks."proto:sdk"]
-description = "Generate sdk/python, sdk/rust and sdk/ts from proto/ (needs the Buf Schema Registry)"
+description = "Generate sdk/python, sdk/rust and sdk/ts from proto/ (needs the Buf Schema Registry); sdk/rust/descriptor.binpb is the descriptor set its build.rs turns into serde impls"
 dir = "proto"
-run = "buf generate --template buf.gen.sdk.yaml"
+run = ["buf generate --template buf.gen.sdk.yaml", "buf build --exclude-source-info -o ../sdk/rust/descriptor.binpb"]
 
 [tasks."sdk:ts:test"]
 description = "Type-check sdk/ts and run the TypeScript client's idempotency tests (retry, key, keeps_request_record, RetryInfo) against an in-memory gateway stub"
@@ -305,6 +305,10 @@ run = "scripts/deploy-check.sh helm"
 [tasks."agent:path"]
 description = "Walk a new agent's path against a gateway in a container with sign-in on: ahto setup, the helper's session, the skill's examples, a restart, ahto task and p2p status (AHTO_IMAGE=<image>, such as ahto:dev from docker:build). Needs docker; CI runs it (release.yml, agent-path.yml), not a Mac"
 run = "scripts/deploy-check.sh agent-path"
+
+[tasks."claude-image:check"]
+description = "Check the binary of a claude image target: file capabilities, mode 0750 root:ahto, runs as ahto, permission denied as agent (AHTO_IMAGE=<image>). Needs docker and network; CI runs it (release.yml)"
+run = "scripts/deploy-check.sh claude-image"
 
 [tasks."helm:kind"]
 description = "Install deploy/helm/ahto in a throwaway kind cluster with the latest release's image: /healthz, helm test, upgrade, uninstall. Needs docker; CI runs it (helm-kind.yml), not a Mac"

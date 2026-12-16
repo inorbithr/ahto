@@ -239,6 +239,23 @@ service P2PService {
     option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {get: "/v1/p2p/networks/{network}/join-requests/watch"};
   }
+  // Declines a waiting join request, from the admin that holds the network's CA key: it signs
+  // the revoke entry for peer_id into the log (the same entry `ahto p2p revoke` signs), drops
+  // the request from the list and wakes WatchJoinRequests. The joiner's next GetJoinStatus
+  // then reads DECLINED. The running node reads the entry at once; PublishLog sends it out.
+  // Errors: INVALID_ARGUMENT for an empty network or a bad peer_id; NOT_FOUND for a network
+  // this node does not run, or, reason join_request_unknown, for a peer with no waiting
+  // request; FAILED_PRECONDITION, reason already_member, for a peer the log admitted already;
+  // FAILED_PRECONDITION, reason not_admin, on a node without the CA key; INTERNAL when the log
+  // cannot be written.
+  rpc DeclineJoinRequest(DeclineJoinRequestRequest) returns (DeclineJoinRequestResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.base.v1.tool) = {destructive: true};
+    option (google.api.http) = {
+      post: "/v1/p2p/networks/{network}/join-requests/{peer_id}:decline"
+      body: "*"
+    };
+  }
   // Lists the members the network's membership log names, revoked and expired ones too,
   // by name then peer ID, with whether each is connected now. A member that is offline
   // is listed; ListPeers shows only the connected. Empty for a network that does not
@@ -778,6 +795,22 @@ message ListJoinRequestsResponse {
 message WatchJoinRequestsRequest {
   // The network id.
   string network = 1;
+}
+
+// DeclineJoinRequestRequest is the input of DeclineJoinRequest.
+message DeclineJoinRequestRequest {
+  // The network id.
+  string network = 1;
+  // The peer ID of the waiting request (JoinRequest.peer_id).
+  string peer_id = 2;
+}
+
+// DeclineJoinRequestResponse is the output of DeclineJoinRequest.
+message DeclineJoinRequestResponse {
+  // The declined peer.
+  string peer_id = 1;
+  // The revoke entry's index in the log.
+  int64 entry_index = 2;
 }
 
 // WatchJoinRequestsResponse is the waiting requests of a network, whole, each time they change.

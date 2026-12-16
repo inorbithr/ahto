@@ -221,13 +221,13 @@ pub struct SyncJob {
     pub stage: ::prost::alloc::string::String,
     /// When the job was queued.
     #[prost(message, optional, tag="9")]
-    pub queue_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub queue_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When it started running; unset while queued.
     #[prost(message, optional, tag="10")]
-    pub start_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub start_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When it ended; unset while it runs.
     #[prost(message, optional, tag="11")]
-    pub finish_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub finish_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Why the job failed.
     #[prost(string, tag="12")]
     pub error: ::prost::alloc::string::String,
@@ -256,7 +256,7 @@ pub struct SyncStep {
     pub detail: ::prost::alloc::string::String,
     /// When the step started.
     #[prost(message, optional, tag="5")]
-    pub start_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub start_time: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// SyncResult is what the crawl of a done job wrote.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -366,10 +366,10 @@ pub struct LakeTotals {
     pub bytes: i64,
     /// The author time of the earliest and of the latest change in any of them.
     #[prost(message, optional, tag="5")]
-    pub first_change_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub first_change_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The author time of the newest change.
     #[prost(message, optional, tag="6")]
-    pub last_change_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_change_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// How many repositories the sums cover.
     #[prost(int64, tag="7")]
     pub repositories: i64,
@@ -405,7 +405,7 @@ pub struct RepositoryStats {
     pub bytes: i64,
     /// The author time and author name of the head commit.
     #[prost(message, optional, tag="9")]
-    pub last_change_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_change_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The author of the newest change.
     #[prost(string, tag="10")]
     pub last_change_author: ::prost::alloc::string::String,
@@ -441,14 +441,14 @@ pub struct Repository {
     /// When the last crawl of the repository finished, and its status ("published" or
     /// "unchanged").
     #[prost(message, optional, tag="8")]
-    pub last_sync_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_sync_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// How the last sync ended, such as ok or failed.
     #[prost(string, tag="9")]
     pub last_sync_status: ::prost::alloc::string::String,
     /// When the schedule syncs it next; unset without a schedule. A time in the past means
     /// the sync is due and starts within the next half minute.
     #[prost(message, optional, tag="10")]
-    pub next_sync_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub next_sync_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The add or sync job waiting or running for it, if any.
     #[prost(message, optional, tag="11")]
     pub sync_job: ::core::option::Option<SyncJob>,
@@ -653,7 +653,7 @@ pub struct CommitSummary {
     pub commit: ::prost::alloc::string::String,
     /// When the author made it.
     #[prost(message, optional, tag="2")]
-    pub author_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub author_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The author's name.
     #[prost(string, tag="3")]
     pub author: ::prost::alloc::string::String,
@@ -668,7 +668,7 @@ pub struct CommitSummary {
     /// much older, as on a reviewed change that waited before it landed. Set by
     /// ListHistory and StreamHistory; empty elsewhere and when the lake has no committer time.
     #[prost(message, optional, tag="6")]
-    pub commit_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub commit_time: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// Profile is a person's account on a forge, such as GitHub. It is known only from a
 /// forge's noreply email (ID+login@users.noreply.github.com, login@users.noreply.github.com
@@ -795,10 +795,10 @@ pub struct Owner {
     pub commits: i64,
     /// The author times of the first and the last of those commits.
     #[prost(message, optional, tag="4")]
-    pub first_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub first_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The author time of the author's latest commit that changed the file.
     #[prost(message, optional, tag="5")]
-    pub last_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The author's account on the forge, when known.
     #[prost(message, optional, tag="6")]
     pub profile: ::core::option::Option<Profile>,
@@ -915,11 +915,11 @@ pub struct ListHistoryRequest {
     pub limit: i32,
     /// List only the commits whose author time is at or after since. Open when unset.
     #[prost(message, optional, tag="6")]
-    pub since: ::core::option::Option<::prost_types::Timestamp>,
+    pub since: ::core::option::Option<::pbjson_types::Timestamp>,
     /// List only the commits whose author time is before until. Open when unset. With
     /// since, the window is half-open, [since, until), and until must be after since.
     #[prost(message, optional, tag="7")]
-    pub until: ::core::option::Option<::prost_types::Timestamp>,
+    pub until: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The most commits in the page: 50 when 0, at most 1000.
     #[prost(int32, tag="8")]
     pub page_size: i32,
@@ -954,10 +954,10 @@ pub struct StreamHistoryRequest {
     pub path: ::prost::alloc::string::String,
     /// The window on author time, as in ListHistory: the earliest. Open when unset.
     #[prost(message, optional, tag="4")]
-    pub since: ::core::option::Option<::prost_types::Timestamp>,
+    pub since: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The latest author time, included. Open when unset.
     #[prost(message, optional, tag="5")]
-    pub until: ::core::option::Option<::prost_types::Timestamp>,
+    pub until: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The most commits in one message: 500 when 0, at most 2000.
     #[prost(int32, tag="6")]
     pub chunk: i32,
@@ -1021,10 +1021,10 @@ pub struct StreamTimeLapseRequest {
     pub bucket: ::prost::alloc::string::String,
     /// The window on author time, as in GetActivity: the earliest. Open when unset.
     #[prost(message, optional, tag="5")]
-    pub since: ::core::option::Option<::prost_types::Timestamp>,
+    pub since: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The latest author time, included. Open when unset.
     #[prost(message, optional, tag="6")]
-    pub until: ::core::option::Option<::prost_types::Timestamp>,
+    pub until: ::core::option::Option<::pbjson_types::Timestamp>,
     /// A commit of the history, as commit takes it: the time-lapse starts at its author time, as since
     /// does, so a client can go on from a commit it has. Not together with since.
     #[prost(string, tag="7")]
@@ -1061,7 +1061,7 @@ pub struct TimeLapseChange {
 pub struct StreamTimeLapseResponse {
     /// The first moment of the bucket, in UTC. Unset on a last message with no frames.
     #[prost(message, optional, tag="1")]
-    pub start: ::core::option::Option<::prost_types::Timestamp>,
+    pub start: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The newest commit of the bucket that changed the path: the tree to show at the
     /// frame's end.
     #[prost(string, tag="2")]
@@ -1108,10 +1108,10 @@ pub struct StreamActivityRequest {
     pub bucket: ::prost::alloc::string::String,
     /// The earliest author time. Open when unset.
     #[prost(message, optional, tag="5")]
-    pub since: ::core::option::Option<::prost_types::Timestamp>,
+    pub since: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The latest author time, included. Open when unset.
     #[prost(message, optional, tag="6")]
-    pub until: ::core::option::Option<::prost_types::Timestamp>,
+    pub until: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// StreamActivityResponse is the activity of one path of StreamActivity.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1147,7 +1147,7 @@ pub struct StreamUpkeepRequest {
     pub paths: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// The moment every path is measured from, as in GetUpkeep; now when unset.
     #[prost(message, optional, tag="4")]
-    pub as_of: ::core::option::Option<::prost_types::Timestamp>,
+    pub as_of: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// StreamUpkeepResponse is the upkeep of one path of StreamUpkeep.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1215,7 +1215,7 @@ pub struct Signature {
     pub email: ::prost::alloc::string::String,
     /// When.
     #[prost(message, optional, tag="3")]
-    pub time: ::core::option::Option<::prost_types::Timestamp>,
+    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The offset of the local time zone from UTC, in minutes.
     #[prost(int32, tag="4")]
     pub tz_minutes: i32,
@@ -1302,7 +1302,7 @@ pub struct Review {
     pub comments: ::prost::alloc::vec::Vec<ReviewComment>,
     /// When the forge was asked.
     #[prost(message, optional, tag="10")]
-    pub fetched: ::core::option::Option<::prost_types::Timestamp>,
+    pub fetched: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// Reviewer is one verdict on a review.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1323,7 +1323,7 @@ pub struct ReviewMessage {
     pub author: ::prost::alloc::string::String,
     /// When it was written.
     #[prost(message, optional, tag="2")]
-    pub time: ::core::option::Option<::prost_types::Timestamp>,
+    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The text.
     #[prost(string, tag="3")]
     pub body: ::prost::alloc::string::String,
@@ -1336,7 +1336,7 @@ pub struct ReviewComment {
     pub author: ::prost::alloc::string::String,
     /// When it was written.
     #[prost(message, optional, tag="2")]
-    pub time: ::core::option::Option<::prost_types::Timestamp>,
+    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The file the comment is on.
     #[prost(string, tag="3")]
     pub path: ::prost::alloc::string::String,
@@ -1438,11 +1438,11 @@ pub struct GetActivityRequest {
     pub bucket: ::prost::alloc::string::String,
     /// Count only the commits whose author time is at or after since. Open when unset.
     #[prost(message, optional, tag="5")]
-    pub since: ::core::option::Option<::prost_types::Timestamp>,
+    pub since: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Count only the commits whose author time is before until. Open when unset. With
     /// since, the window is half-open, [since, until), and until must be after since.
     #[prost(message, optional, tag="6")]
-    pub until: ::core::option::Option<::prost_types::Timestamp>,
+    pub until: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// GetActivityResponse is the output of GetActivity.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1456,7 +1456,7 @@ pub struct GetActivityResponse {
 pub struct ActivityBucket {
     /// The first moment of the bucket, in UTC.
     #[prost(message, optional, tag="1")]
-    pub start: ::core::option::Option<::prost_types::Timestamp>,
+    pub start: ::core::option::Option<::pbjson_types::Timestamp>,
     /// How many commits changed the path in the bucket, and how many distinct authors
     /// made them.
     #[prost(int64, tag="2")]
@@ -1470,7 +1470,7 @@ pub struct ActivityBucket {
     pub commit: ::prost::alloc::string::String,
     /// The author time of commit.
     #[prost(message, optional, tag="5")]
-    pub author_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub author_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The oldest commit of the bucket. Its parent is the state before the bucket.
     #[prost(string, tag="6")]
     pub first_commit: ::prost::alloc::string::String,
@@ -1584,7 +1584,7 @@ pub struct FileStat {
     pub last_commit: ::prost::alloc::string::String,
     /// The author time of last_commit.
     #[prost(message, optional, tag="9")]
-    pub last_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The part the file plays in the repository: code, test, docs, config, build, ci,
     /// deploy, data, asset, generated, vendor or other. The crawl tags it (src/filerole);
     /// the first rule that holds wins, so a Dockerfile is build and a test's JSON is test.
@@ -1640,11 +1640,11 @@ pub struct ListAuthorsRequest {
     /// Unlike ListHistory this is the full history, not the first-parent chain, so a
     /// repository that lands every change through a merge bot still lists its people.
     #[prost(message, optional, tag="4")]
-    pub since: ::core::option::Option<::prost_types::Timestamp>,
+    pub since: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Count only the commits whose author time is before until. Open when unset. With
     /// since, the window is half-open, [since, until), and until must be after since.
     #[prost(message, optional, tag="5")]
-    pub until: ::core::option::Option<::prost_types::Timestamp>,
+    pub until: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The most authors to answer, the most commits first; every author when 0.
     #[prost(int32, tag="6")]
     pub limit: i32,
@@ -1652,7 +1652,7 @@ pub struct ListAuthorsRequest {
     /// in the same read as total: a page that shows both numbers asks once, and with limit 1
     /// sends one author.
     #[prost(message, optional, tag="7")]
-    pub active_since: ::core::option::Option<::prost_types::Timestamp>,
+    pub active_since: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// ListAuthorsResponse is the output of ListAuthors.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1685,14 +1685,14 @@ pub struct GetUpkeepRequest {
     /// The moment to measure from; now when unset (rounded down to the minute). Changes
     /// authored after it are not counted.
     #[prost(message, optional, tag="4")]
-    pub as_of: ::core::option::Option<::prost_types::Timestamp>,
+    pub as_of: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// GetUpkeepResponse is the output of GetUpkeep.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct GetUpkeepResponse {
     /// The author time of the last change; unset when no commit of the lake changes the path.
     #[prost(message, optional, tag="1")]
-    pub last_change: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_change: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The whole calendar months from the last change to as_of.
     #[prost(int32, tag="2")]
     pub months_idle: i32,
@@ -1705,7 +1705,7 @@ pub struct GetUpkeepResponse {
     pub authors: i32,
     /// The moment measured from.
     #[prost(message, optional, tag="5")]
-    pub as_of: ::core::option::Option<::prost_types::Timestamp>,
+    pub as_of: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// SearchRequest is the input of Search.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1728,7 +1728,7 @@ pub struct SearchRequest {
     /// sends 150 ms, since it searches while someone types. When the time runs out the CODE
     /// group is partial.
     #[prost(message, optional, tag="5")]
-    pub timeout: ::core::option::Option<::prost_types::Duration>,
+    pub timeout: ::core::option::Option<::pbjson_types::Duration>,
     /// A commit id, branch or tag to search at, as in GetFile; empty and HEAD are the default
     /// branch head. Needs one repository: repo, or a commit id only one repository holds. A
     /// search at another commit than the head reads the lake and git grep, not the indexes.
@@ -1856,7 +1856,7 @@ pub struct CommitHit {
     pub author_name: ::prost::alloc::string::String,
     /// When the author made the commit.
     #[prost(message, optional, tag="4")]
-    pub author_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub author_time: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// PersonHit is an author Search found, by name. It never carries an email.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1869,7 +1869,7 @@ pub struct PersonHit {
     pub commits: i64,
     /// The author time of the last of them.
     #[prost(message, optional, tag="3")]
-    pub last_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Their account on the forge, when known.
     #[prost(message, optional, tag="4")]
     pub profile: ::core::option::Option<Profile>,
@@ -1922,7 +1922,7 @@ pub struct RunQueryRequest {
     pub limit: i32,
     /// How long the query may run: 10 s when unset, at most 60 s.
     #[prost(message, optional, tag="3")]
-    pub timeout: ::core::option::Option<::prost_types::Duration>,
+    pub timeout: ::core::option::Option<::pbjson_types::Duration>,
 }
 /// RunQueryResponse is the output of RunQuery.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1933,7 +1933,7 @@ pub struct RunQueryResponse {
     /// The rows, each a list of JSON values in column order. A time is an RFC 3339 string,
     /// bytes are base64, an integer beyond 2^53 is a decimal string.
     #[prost(message, repeated, tag="2")]
-    pub rows: ::prost::alloc::vec::Vec<::prost_types::ListValue>,
+    pub rows: ::prost::alloc::vec::Vec<::pbjson_types::ListValue>,
     /// Whether the query has more rows than the limit.
     #[prost(bool, tag="3")]
     pub truncated: bool,
@@ -1992,7 +1992,7 @@ pub struct StreamQueryRequest {
     pub limit: i32,
     /// How long the query may run, the whole stream included: 10 s when unset, at most 60 s.
     #[prost(message, optional, tag="3")]
-    pub timeout: ::core::option::Option<::prost_types::Duration>,
+    pub timeout: ::core::option::Option<::pbjson_types::Duration>,
     /// The most rows in one message: 500 when 0, at most 5000.
     #[prost(int32, tag="4")]
     pub chunk: i32,
@@ -2005,7 +2005,7 @@ pub struct StreamQueryResponse {
     pub columns: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// The next rows, each a list of JSON values in column order, encoded as RunQuery does.
     #[prost(message, repeated, tag="2")]
-    pub rows: ::prost::alloc::vec::Vec<::prost_types::ListValue>,
+    pub rows: ::prost::alloc::vec::Vec<::pbjson_types::ListValue>,
     /// How many rows were sent so far, these included.
     #[prost(int64, tag="3")]
     pub sent: i64,
@@ -2141,7 +2141,7 @@ pub struct BlameCommit {
     pub email: ::prost::alloc::string::String,
     /// When the author made it.
     #[prost(message, optional, tag="4")]
-    pub author_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub author_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The first line of the message.
     #[prost(string, tag="5")]
     pub subject: ::prost::alloc::string::String,

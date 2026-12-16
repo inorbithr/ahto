@@ -82,6 +82,31 @@ type Phone struct {
 	// phones (PublishAgents, PublishStatus). They are names and projects, so it is its own
 	// switch beside Enabled. Default off.
 	Agents bool `yaml:"agents"`
+	// Push sends a generic APNs alert to a paired phone that is away when an item is published
+	// (RFC 0052, step 10). Off by default.
+	Push PushSettings `yaml:"push"`
+	// Terminals lets the terminal app share tabs read-only with the paired phones
+	// (PublishShares, PushTerminalFrame). Terminal output is the person's data, so it is its
+	// own switch. Default off.
+	Terminals bool `yaml:"terminals"`
+}
+
+// Capabilities names the phone link switches that are on, for GetInfo: "p2p.phone" when
+// the link is served, with "p2p.phone.agents" and "p2p.phone.terminals" for its two
+// sub-switches. Nothing while p2p itself is off (validation already refuses a sub-switch
+// without its parent, so the parents are checked here only to stay honest on unvalidated settings).
+func (s Settings) Capabilities() []string {
+	if !s.Enabled || !s.Phone.Enabled {
+		return nil
+	}
+	out := []string{"p2p.phone"}
+	if s.Phone.Agents {
+		out = append(out, "p2p.phone.agents")
+	}
+	if s.Phone.Terminals {
+		out = append(out, "p2p.phone.terminals")
+	}
+	return out
 }
 
 // NAT says how a node gets through NAT.
@@ -467,6 +492,12 @@ func (s Settings) AuthorityDir(n Network) string {
 	return s.file(f)
 }
 
+// LocalAgentsPath is the file of this node's own agent credentials (identity.LocalAgents),
+// in AuthorityDir. It is a file of this node, not an entry of the membership log.
+func (s Settings) LocalAgentsPath(n Network) string {
+	return filepath.Join(s.AuthorityDir(n), "local-agents")
+}
+
 // GenesisPath is the founding log `ahto p2p ca init` writes for an authority member, the
 // entries its group starts with (RFC 0014): genesis in AuthorityDir.
 func (s Settings) GenesisPath(n Network) string {
@@ -604,6 +635,12 @@ func (s Settings) Validate() error {
 	}
 	if s.Phone.Agents && !s.Phone.Enabled {
 		bad("phone.agents", "needs p2p.phone.enabled: true")
+	}
+	if s.Phone.Push.Enabled && !s.Phone.Enabled {
+		bad("phone.push.enabled", "needs p2p.phone.enabled: true")
+	}
+	if s.Phone.Terminals && !s.Phone.Enabled {
+		bad("phone.terminals", "needs p2p.phone.enabled: true")
 	}
 	if s.Enabled && s.Dir == "" {
 		bad("dir", "not set and no home directory to default to")
