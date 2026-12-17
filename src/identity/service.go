@@ -108,6 +108,9 @@ type Service struct {
 	// Origins are the web origins passkeys are used from besides loopback ones
 	// (protocol.origins); a loopback gateway refuses every other origin itself.
 	Origins []string
+	// SignIn is the provider sign-in (Google, GitHub; atlas/rfc/0059): the client secrets, the
+	// seed the sealed store derives from and this gateway's port. Nil leaves it off.
+	SignIn *SignInConfig
 
 	// Kick ends, now, the open streams of a person that the recheck no longer lets through, and
 	// says how many it ended (protocol.Gateway.Kick). The runs a caller dispatched are streams
@@ -138,6 +141,8 @@ type Service struct {
 	mirror  *mirror                  // the audit copy for a SIEM and the retention; nil until Keep
 	codes   [liveCodes]liveCode      // the live one-time codes, in memory only
 
+	sso signIns // the provider sign-ins that are open, in memory only
+
 	rcpt     receipts       // the removals this node saw, for GetRemoval and WatchRemoval
 	waitCap  time.Duration  // 0 is removalCap; a test shortens it
 	writing  atomic.Int32   // removals this node is writing and has not yet claimed the receipt of
@@ -159,6 +164,7 @@ type liveCode struct {
 // disk.
 func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
 	s := &Service{log: log, lease: lease, now: time.Now, used: map[[nonceLen]byte]int64{}}
+	s.sso.limit = protocol.NewLimiter(signInRate)
 	_, _ = rand.Read(s.secret[:])
 	if log == nil {
 		return s, nil

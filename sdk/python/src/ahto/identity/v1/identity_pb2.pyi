@@ -1189,3 +1189,161 @@ class SignInRules(_message.Message):
     removals_per_admin_hour: int
     removals_per_network_hour: int
     def __init__(self, providers: _Optional[_Iterable[_Union[ProviderConfig, _Mapping]]] = ..., allowed_domains: _Optional[_Iterable[str]] = ..., org_rules: _Optional[_Iterable[_Union[OrgRule, _Mapping]]] = ..., admit_by_hand: _Optional[bool] = ..., resign_days: _Optional[int] = ..., check_every: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., resign_grace: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., default_grants: _Optional[_Iterable[str]] = ..., remove_when_gone: _Optional[bool] = ..., unknown_cap: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., gone_min_gap: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., removals_per_admin_hour: _Optional[int] = ..., removals_per_network_hour: _Optional[int] = ...) -> None: ...
+
+class StartProviderSignInRequest(_message.Message):
+    __slots__ = ("provider", "redirect_uri", "code_challenge", "device_label", "mobile", "device_key_hash", "callback_port")
+    PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    REDIRECT_URI_FIELD_NUMBER: _ClassVar[int]
+    CODE_CHALLENGE_FIELD_NUMBER: _ClassVar[int]
+    DEVICE_LABEL_FIELD_NUMBER: _ClassVar[int]
+    MOBILE_FIELD_NUMBER: _ClassVar[int]
+    DEVICE_KEY_HASH_FIELD_NUMBER: _ClassVar[int]
+    CALLBACK_PORT_FIELD_NUMBER: _ClassVar[int]
+    provider: Provider
+    redirect_uri: str
+    code_challenge: str
+    device_label: str
+    mobile: bool
+    device_key_hash: bytes
+    callback_port: int
+    def __init__(self, provider: _Optional[_Union[Provider, str]] = ..., redirect_uri: _Optional[str] = ..., code_challenge: _Optional[str] = ..., device_label: _Optional[str] = ..., mobile: _Optional[bool] = ..., device_key_hash: _Optional[bytes] = ..., callback_port: _Optional[int] = ...) -> None: ...
+
+class StartProviderSignInResponse(_message.Message):
+    __slots__ = ("authorization_url", "state", "expires_at", "sign_in_id", "completion_key", "begin_url")
+    AUTHORIZATION_URL_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    SIGN_IN_ID_FIELD_NUMBER: _ClassVar[int]
+    COMPLETION_KEY_FIELD_NUMBER: _ClassVar[int]
+    BEGIN_URL_FIELD_NUMBER: _ClassVar[int]
+    authorization_url: str
+    state: str
+    expires_at: _timestamp_pb2.Timestamp
+    sign_in_id: str
+    completion_key: bytes
+    begin_url: str
+    def __init__(self, authorization_url: _Optional[str] = ..., state: _Optional[str] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., sign_in_id: _Optional[str] = ..., completion_key: _Optional[bytes] = ..., begin_url: _Optional[str] = ...) -> None: ...
+
+class CompleteSignInRequest(_message.Message):
+    __slots__ = ("state", "code", "completion_key")
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    CODE_FIELD_NUMBER: _ClassVar[int]
+    COMPLETION_KEY_FIELD_NUMBER: _ClassVar[int]
+    state: str
+    code: str
+    completion_key: bytes
+    def __init__(self, state: _Optional[str] = ..., code: _Optional[str] = ..., completion_key: _Optional[bytes] = ...) -> None: ...
+
+class CompleteSignInResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class WatchSignInRequest(_message.Message):
+    __slots__ = ("sign_in_id",)
+    SIGN_IN_ID_FIELD_NUMBER: _ClassVar[int]
+    sign_in_id: str
+    def __init__(self, sign_in_id: _Optional[str] = ...) -> None: ...
+
+class WatchSignInResponse(_message.Message):
+    __slots__ = ("state", "binding_token", "binding_expires_at", "request_id", "reason", "account_label", "person_name", "role", "network_name")
+    class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        STATE_UNSPECIFIED: _ClassVar[WatchSignInResponse.State]
+        STATE_WAITING_BROWSER: _ClassVar[WatchSignInResponse.State]
+        STATE_EXCHANGING: _ClassVar[WatchSignInResponse.State]
+        STATE_BIND_DEVICE: _ClassVar[WatchSignInResponse.State]
+        STATE_PENDING_APPROVAL: _ClassVar[WatchSignInResponse.State]
+        STATE_REFUSED: _ClassVar[WatchSignInResponse.State]
+        STATE_EXPIRED: _ClassVar[WatchSignInResponse.State]
+    STATE_UNSPECIFIED: WatchSignInResponse.State
+    STATE_WAITING_BROWSER: WatchSignInResponse.State
+    STATE_EXCHANGING: WatchSignInResponse.State
+    STATE_BIND_DEVICE: WatchSignInResponse.State
+    STATE_PENDING_APPROVAL: WatchSignInResponse.State
+    STATE_REFUSED: WatchSignInResponse.State
+    STATE_EXPIRED: WatchSignInResponse.State
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    BINDING_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    BINDING_EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    ACCOUNT_LABEL_FIELD_NUMBER: _ClassVar[int]
+    PERSON_NAME_FIELD_NUMBER: _ClassVar[int]
+    ROLE_FIELD_NUMBER: _ClassVar[int]
+    NETWORK_NAME_FIELD_NUMBER: _ClassVar[int]
+    state: WatchSignInResponse.State
+    binding_token: str
+    binding_expires_at: _timestamp_pb2.Timestamp
+    request_id: str
+    reason: str
+    account_label: str
+    person_name: str
+    role: str
+    network_name: str
+    def __init__(self, state: _Optional[_Union[WatchSignInResponse.State, str]] = ..., binding_token: _Optional[str] = ..., binding_expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., request_id: _Optional[str] = ..., reason: _Optional[str] = ..., account_label: _Optional[str] = ..., person_name: _Optional[str] = ..., role: _Optional[str] = ..., network_name: _Optional[str] = ...) -> None: ...
+
+class FinishProviderSignInRequest(_message.Message):
+    __slots__ = ("state", "code", "code_verifier")
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    CODE_FIELD_NUMBER: _ClassVar[int]
+    CODE_VERIFIER_FIELD_NUMBER: _ClassVar[int]
+    state: str
+    code: str
+    code_verifier: str
+    def __init__(self, state: _Optional[str] = ..., code: _Optional[str] = ..., code_verifier: _Optional[str] = ...) -> None: ...
+
+class FinishProviderSignInResponse(_message.Message):
+    __slots__ = ("outcome", "binding_token", "binding_expires_at", "request_id", "reason", "account_label", "person_name", "role", "network_name")
+    class Outcome(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        OUTCOME_UNSPECIFIED: _ClassVar[FinishProviderSignInResponse.Outcome]
+        OUTCOME_BIND_DEVICE: _ClassVar[FinishProviderSignInResponse.Outcome]
+        OUTCOME_PENDING_APPROVAL: _ClassVar[FinishProviderSignInResponse.Outcome]
+        OUTCOME_REFUSED: _ClassVar[FinishProviderSignInResponse.Outcome]
+    OUTCOME_UNSPECIFIED: FinishProviderSignInResponse.Outcome
+    OUTCOME_BIND_DEVICE: FinishProviderSignInResponse.Outcome
+    OUTCOME_PENDING_APPROVAL: FinishProviderSignInResponse.Outcome
+    OUTCOME_REFUSED: FinishProviderSignInResponse.Outcome
+    OUTCOME_FIELD_NUMBER: _ClassVar[int]
+    BINDING_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    BINDING_EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    ACCOUNT_LABEL_FIELD_NUMBER: _ClassVar[int]
+    PERSON_NAME_FIELD_NUMBER: _ClassVar[int]
+    ROLE_FIELD_NUMBER: _ClassVar[int]
+    NETWORK_NAME_FIELD_NUMBER: _ClassVar[int]
+    outcome: FinishProviderSignInResponse.Outcome
+    binding_token: str
+    binding_expires_at: _timestamp_pb2.Timestamp
+    request_id: str
+    reason: str
+    account_label: str
+    person_name: str
+    role: str
+    network_name: str
+    def __init__(self, outcome: _Optional[_Union[FinishProviderSignInResponse.Outcome, str]] = ..., binding_token: _Optional[str] = ..., binding_expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., request_id: _Optional[str] = ..., reason: _Optional[str] = ..., account_label: _Optional[str] = ..., person_name: _Optional[str] = ..., role: _Optional[str] = ..., network_name: _Optional[str] = ...) -> None: ...
+
+class BindDeviceKeyRequest(_message.Message):
+    __slots__ = ("binding_token", "nonce", "display_name", "credential")
+    BINDING_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    NONCE_FIELD_NUMBER: _ClassVar[int]
+    DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
+    CREDENTIAL_FIELD_NUMBER: _ClassVar[int]
+    binding_token: str
+    nonce: bytes
+    display_name: str
+    credential: NewCredential
+    def __init__(self, binding_token: _Optional[str] = ..., nonce: _Optional[bytes] = ..., display_name: _Optional[str] = ..., credential: _Optional[_Union[NewCredential, _Mapping]] = ...) -> None: ...
+
+class BindDeviceKeyResponse(_message.Message):
+    __slots__ = ("person", "session", "credential", "added")
+    PERSON_FIELD_NUMBER: _ClassVar[int]
+    SESSION_FIELD_NUMBER: _ClassVar[int]
+    CREDENTIAL_FIELD_NUMBER: _ClassVar[int]
+    ADDED_FIELD_NUMBER: _ClassVar[int]
+    person: Person
+    session: Session
+    credential: Credential
+    added: bool
+    def __init__(self, person: _Optional[_Union[Person, _Mapping]] = ..., session: _Optional[_Union[Session, _Mapping]] = ..., credential: _Optional[_Union[Credential, _Mapping]] = ..., added: _Optional[bool] = ...) -> None: ...

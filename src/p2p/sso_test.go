@@ -711,3 +711,42 @@ func TestSsoRefusedChangesNothing(t *testing.T) {
 		t.Fatal("a refused entry changed the state")
 	}
 }
+
+// A lift never brings a removed person back (RFC 0059, SsoLink.tla LiftNeverRevives): once the
+// k approvals remove a suspended person, the holder's signature over the suspension ends no
+// suspension, the person's keys stay dead, and an admission of the same name again is a new person
+// that the old signature does not reach either.
+func TestLiftNeverRevivesRemovedPerson(t *testing.T) {
+	f := newSSOFull(t)
+	f.withHolders(t)
+	if err := f.try(f.suspendOf("adm2")); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := f.snap().Suspension("adm2")
+	sig, err := SignDomain(f.keys["h1"], LiftDomain, LiftPayload("acme", "adm2", s.Admission, s.Entry))
+	if err != nil {
+		t.Fatal(err)
+	}
+	liftWithOld := Draft{Kind: KindLift, F: [][]byte{[]byte("adm2"), s.Admission[:], f.tagged["h1"], sig}}
+
+	at := f.approved(t, "h4", OpDigest(KindRevokePerson, []byte("adm2"), f.personAdm["adm2"]))
+	d := f.revokeOf("adm2")
+	d.Time = at
+	if err := f.try(d); err != nil {
+		t.Fatalf("the final removal: %v", err)
+	}
+	if err := f.try(liftWithOld); err == nil {
+		t.Fatal("a lift brought a removed person back")
+	}
+	if _, ok := f.snap().Credential(f.tagged["adm2"]); ok {
+		t.Fatal("a removed person's credential counts")
+	}
+	if _, ok := f.snap().Suspension("adm2"); ok {
+		t.Fatal("a removed person is still listed as suspended")
+	}
+	// The same name admitted again is a new person; the old lift does not reach it.
+	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("adm2"), []byte("adm2")}})
+	if err := f.try(liftWithOld); err == nil {
+		t.Fatal("the old lift reached the person admitted again")
+	}
+}

@@ -238,8 +238,9 @@ type PhoneHub struct {
 	reqs        map[string]*termReq // open terminal requests by request id, at most phoneMaxTermsPerNet
 	terminals   atomic.Bool         // p2p.phone.terminals
 	termDropped atomic.Uint64
-	push        atomic.Pointer[pushState]   // nil when p2p.phone.push is off
-	attest      atomic.Pointer[attestState] // nil when p2p.phone.attest is off
+	push        atomic.Pointer[pushState]       // nil when p2p.phone.push is off
+	attest      atomic.Pointer[attestState]     // nil when p2p.phone.attest is off
+	signIn      atomic.Pointer[PhoneSignInFunc] // nil when the gateway serves no provider sign-in (RFC 0059)
 }
 
 // ringSlot remembers when a key's result was stored, so evicting it never removes a newer
@@ -782,7 +783,7 @@ func (h *PhoneHub) refuseInFlight(reason string) {
 // The only decoding of an answer is a scan for its item id and answer id: the bytes the
 // app gets are the bytes the phone sent.
 func (h *PhoneHub) HandleFrame(c *PhoneConn, frame []byte) {
-	var answer, push, attest, request []byte
+	var answer, push, attest, request, signIn []byte
 	var detail, open, closing []byte
 	for b := frame; len(b) > 0; {
 		num, typ, n := protowire.ConsumeTag(b)
@@ -817,6 +818,8 @@ func (h *PhoneHub) HandleFrame(c *PhoneConn, frame []byte) {
 			attest = v
 		case 17:
 			request = v
+		case 20:
+			signIn = v
 		}
 	}
 	if push != nil {
@@ -825,6 +828,10 @@ func (h *PhoneHub) HandleFrame(c *PhoneConn, frame []byte) {
 	}
 	if attest != nil {
 		h.attestFrame(c, attest)
+		return
+	}
+	if signIn != nil {
+		h.signInFrame(c, signIn)
 		return
 	}
 	now := h.now()
@@ -1286,6 +1293,8 @@ type PhoneLink struct {
 	dir  string
 	// attestMode, attestApp and attestDir are p2p.phone.attest, its app id and where each hub keeps its records.
 	attestMode, attestApp, attestDir string
+	// signIns is the provider sign-in of each network, set by WithSignIn (RFC 0059).
+	signIns map[string]*PhoneSignInFunc
 }
 
 // WithPush turns the push to away phones on (p2p.phone.push): tokens are kept in dir, one file per
@@ -1354,6 +1363,7 @@ func (s *PhoneLink) Follow(nodes []*Node) {
 		h.setFingerprint(nd.networkFingerprint)
 		h.terminals.Store(s.terminals)
 		h.setRequests(s.requests)
+		h.signIn.Store(s.signIns[nd.n.ID])
 		next[nd.n.ID] = h
 		nd.h.SetStreamHandler(Proto(nd.n.ID, PhoneProtoName), func(st network.Stream) { nd.servePhone(h, st) })
 	}

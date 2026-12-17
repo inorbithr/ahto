@@ -175,6 +175,47 @@ func (s *Snapshot) Link(person, provider string) (Link, bool) {
 	return Link{Subject: r.sub, At: r.at}, true
 }
 
+// SubjectState is what a snapshot says of a subject hash.
+type SubjectState byte
+
+const (
+	// SubjectFree is a hash no person was ever linked to.
+	SubjectFree SubjectState = iota
+	// SubjectLive is a hash linked to a live person.
+	SubjectLive
+	// SubjectSuspended is a hash linked to a person who is suspended.
+	SubjectSuspended
+	// SubjectRemoved is a hash whose person was removed: the account is not admitted again
+	// without an admin, as a new person.
+	SubjectRemoved
+)
+
+// Subject says whom the subject hash is linked to and how that person stands.
+func (s *Snapshot) Subject(sub []byte) (person string, st SubjectState) {
+	if s == nil {
+		return "", SubjectFree
+	}
+	o, ok := getString(s.subs, sub)
+	if !ok {
+		return "", SubjectFree
+	}
+	p, ok := s.person([]byte(o.who))
+	switch {
+	case !ok || p.gen != o.gen:
+		return o.who, SubjectRemoved
+	case p.live:
+		return o.who, SubjectLive
+	case standing(s.susp, p):
+		return o.who, SubjectSuspended
+	}
+	return o.who, SubjectRemoved
+}
+
+// HasLinks reports whether any provider link was ever made. The authority refuses a sign-in
+// while its subject key is missing and this is true, so a lost key never makes a second person
+// of one account.
+func (s *Snapshot) HasLinks() bool { return s != nil && s.subs.len() > 0 }
+
 // Suspension is the standing suspension of a person.
 type Suspension struct {
 	Admission [32]byte // the admission suspended

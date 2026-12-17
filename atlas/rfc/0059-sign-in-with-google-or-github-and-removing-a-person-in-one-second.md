@@ -170,7 +170,7 @@ sequenceDiagram
   else new person and admit by hand off
     A-->>G: BIND_DEVICE + binding_token
   end
-  G-->>D: SignInEvent(BIND_DEVICE, binding_token) or PENDING_APPROVAL or REFUSED on the watch
+  G-->>D: WatchSignInResponse(BIND_DEVICE, binding_token) or PENDING_APPROVAL or REFUSED on the watch
   D->>D: show account_label and the person; the user confirms with Touch ID
   D->>A: CreateSignInChallenge
   A-->>D: nonce (this, not the binding_token, is what the key signs)
@@ -700,12 +700,12 @@ message CompleteSignInRequest {
 message CompleteSignInResponse {}
 
 // The app watches the result; it never sees a code, a verifier or a provider token.
-rpc WatchSignIn(WatchSignInRequest) returns (stream SignInEvent) {
+rpc WatchSignIn(WatchSignInRequest) returns (stream WatchSignInResponse) {
   option (ahto.options.v1.needs) = NEED_PUBLIC;   // the sign_in_id (256 random bits) is the capability
   option (google.api.http) = {get: "/v1/identity/provider/signins/{sign_in_id}/watch"};
 }
 message WatchSignInRequest { string sign_in_id = 1; }
-message SignInEvent {
+message WatchSignInResponse {
   enum State {
     STATE_UNSPECIFIED = 0;
     STATE_WAITING_BROWSER = 1;
@@ -759,7 +759,7 @@ message FinishProviderSignInResponse {
   // What the provider told the authority, as the admin sees it: "ana@acme.example", "github: ana-dev".
   // Shown to the person who signed in and to admins; never written to the log.
   string account_label = 6;
-  // As in SignInEvent; the gateway passes them on.
+  // As in WatchSignInResponse; the gateway passes them on.
   string person_name = 7;
   string role = 8;
   string network_name = 9;
@@ -1270,3 +1270,4 @@ the contract.
      `source.readHookSecret` (`lake.webhook.secret_file`) is a second reader of the same thing beside
      `adapters.Secret.Read`; folding it is left as a follow-up.
 - 2026-12-16 (PR 5 built, `feat(identity): a removal ends sessions and streams at once, with a receipt`, ADR 0088): `OnChange` is a list; `Gateway.Kick`; one cutting goroutine per node; the receipt in memory; the removal ack stream (peers that are authority voters ack, others are a follow-up); `Revoke` answers with outcome, removal id and approvals; `LiftSuspension` gained a draft step and a signature field (the lift entry carries the holder's signature); a revoke of an already suspended person writes the final removal. Not done here: the cut bounds for the phone stream, the relay reservation and a real-host run (rehearsal, PR 7).
+- 2026-12-16 (PR 3 built, `feat(identity): StartProviderSignIn ... and the gateway callback`, on top of PR 2's head `285c2049`; ADR 0089): the five calls (`StartProviderSignIn`, `FinishProviderSignIn`, `CompleteSignIn`, `WatchSignIn`, `BindDeviceKey`), `GET /signin/begin/<nonce>` and `GET /signin/callback` as one public surface on the existing mux, the phone's frame (`PhoneFrame.sign_in`, field 20, and `sign_in_result`, 21), the pending list in memory, the sealed store and the subject key (D12), one rate-limit bucket (`protocol.NewLimiter`), the redirect allow list, and the TLA+ property `LiftNeverRevives` in `SsoLink.tla`. Found while building, and decided: (1) the start answer needed a `begin_url` field; (2) step 1's `StartParams` accepts only an http or https return address, so the phone's app link is an https universal link and a custom scheme is not built; (3) `KindInvite` needs a maker that is a person, so the authority writes it as the person of its own admin key and refuses to admit a newcomer if that key is no person; (4) a GitHub rule with a team never matches (the team check is step 6); (5) the gateway and the authority are one process here, a remote authority hop is a follow-up; (6) nothing writes `KindMinReader` 10 until `SetSignInRules` (step 4), so a real network has no rules and every start answers `provider_not_enabled`; (7) the watch is tied to the 256-bit `sign_in_id`, not to the starting connection. Reviewer notes: (a) who may write a `KindLink`. `apply` takes no entry that an admin or the CA's delegate did not sign (src/p2p/snapshot.go, `apply`, the signer line, for every kind but genesis and epoch), so the authority's admin key signs it. The person-or-admin question is therefore at the service layer: the only writer is `BindDeviceKey`, which writes a link only for the person a provider exchange proved (the binding token names the person and the subject hash) and whose new key proved possession over a challenge nonce, and no rpc takes a person id for a link from a caller, so neither an admin nor another person can link an account to someone else; an admin gives a newcomer an account only through `admit_by_hand`, which still ends in the person's own bind. (b) the model-checked invariant that a lift never brings back a removed person is `LiftNeverRevives` (SsoLink.tla, cfg `SsoLink` holds, cfg `SsoLink.liftrevoked` shows the window) with the Go test `TestLiftNeverRevivesRemovedPerson`.

@@ -75,12 +75,13 @@ type Snapshot struct {
 	nInv      int
 	inv       layered[[32]byte, int] // index into invites, by token hash
 	rec       Recovery
-	cos       *Cosign                  // the co-sign state, nil until a holder set is written (cosign.go)
-	holderWho []string                 // the persons that hold a holder key (sso.go)
-	links     layered[string, linkRow] // a person's link to a provider (sso.go)
-	susp      layered[string, suspRow] // the suspension of a person's admission (sso.go)
-	rules     []byte                   // the KindSsoRules message in force
-	pass      layered[string, Passkey] // by WebAuthn credential id (rawId), revoked ones too
+	cos       *Cosign                   // the co-sign state, nil until a holder set is written (cosign.go)
+	holderWho []string                  // the persons that hold a holder key (sso.go)
+	links     layered[string, linkRow]  // a person's link to a provider (sso.go)
+	susp      layered[string, suspRow]  // the suspension of a person's admission (sso.go)
+	subs      layered[string, subOwner] // by subject hash, who it is linked to (sso.go)
+	rules     []byte                    // the KindSsoRules message in force
+	pass      layered[string, Passkey]  // by WebAuthn credential id (rawId), revoked ones too
 	auth      PasskeyPolicy
 	roots     [][]byte // the attestation roots' DER public keys, as auth.Roots tags them
 	rot       Rotation
@@ -692,7 +693,7 @@ func (s *state) snapshot() *Snapshot {
 		n.idle = map[string]uint64{}
 	}
 	n.holderWho, n.rules = s.holderWho, s.rules
-	n.links, n.susp = s.links.share(), s.susp.share()
+	n.links, n.susp, n.subs = s.links.share(), s.susp.share(), s.subs.share()
 	n.people = s.people.share() //nolint:staticcheck // QF1008: s.share() would read as the whole state's
 	n.peers, n.creds, n.pass = s.peers.share(), s.creds.share(), s.pass.share()
 	n.inv, n.invites = s.inv.share(), s.invites.share()

@@ -345,6 +345,17 @@ func (l *limiter) take(key string, now time.Time) time.Duration {
 	return time.Duration((1 - b.tokens) / l.rate * float64(time.Second))
 }
 
+// Limiter is the token bucket per key of RFC 0032 for a service that limits a call of its own
+// (the identity service's provider sign-in starts, RFC 0059), so there is one bucket
+// implementation.
+type Limiter struct{ l *limiter }
+
+// NewLimiter is a Limiter of rate r; an r that is Off never refuses.
+func NewLimiter(r Rate) *Limiter { return &Limiter{newLimiter(r)} }
+
+// Take spends a token of key: 0 when there was one, else how long until there is.
+func (l *Limiter) Take(key string, now time.Time) time.Duration { return l.l.take(key, now) }
+
 // prune drops the buckets that are full again, which a new one would equal; when that
 // is not enough, all of them.
 func (l *limiter) prune(now time.Time) {
