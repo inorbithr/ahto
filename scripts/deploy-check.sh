@@ -433,7 +433,16 @@ claude_image() {
     case $out in *[Pp]ermission\ denied*) ;; *) echo "claude-image: the user agent failed ($way), but not with permission denied: $out" >&2; exit 1 ;; esac
   done
   # AHTO_CLAUDE_IMAGE_FAULT is the negative control: a shell line run as root on the stub image.
-  claude_run_caps "$img" "${AHTO_CLAUDE_IMAGE_FAULT:-}"
+  # It is refused unless AHTO_CLAUDE_IMAGE_NEGATIVE_CONTROL=1 is set too, so a fault that leaks
+  # into CI or a release fails the job at once instead of weakening the check. Two faults that
+  # the check must catch (each makes it exit 1):
+  #   a file capability on the stub's shell: apk add -q --no-cache libcap-setcap && setcap cap_net_bind_service+eip /bin/busybox
+  #   another uid for the agent user: sed -i 's/:10002:/:10003:/' /etc/passwd && chown -R 10003 /data/agent
+  if [ -n "${AHTO_CLAUDE_IMAGE_FAULT:-}" ] && [ "${AHTO_CLAUDE_IMAGE_NEGATIVE_CONTROL:-}" != 1 ]; then
+    echo "claude-image: AHTO_CLAUDE_IMAGE_FAULT is set without AHTO_CLAUDE_IMAGE_NEGATIVE_CONTROL=1; it is only for the negative control" >&2
+    exit 2
+  fi
+  claude_run_caps "$img" "${AHTO_CLAUDE_IMAGE_FAULT:-}" || exit 1
   echo "claude-image: the gateway starts the agent program as agent with no capabilities (CapInh, CapPrm, CapEff, CapAmb 0)"
   echo "claude-image: capabilities $cap, mode $mode, ahto runs it, agent is refused on $img"
 }
@@ -441,11 +450,12 @@ claude_image() {
 # The real path: the gateway (the ahto user, with the file capabilities) starts the agent program
 # as the agent user for one run, `ahto agent run`, and the program, a stub at /usr/local/bin/claude
 # in a throwaway image made from $1, records its user and the four capability sets of
-# /proc/self/status. All four must be 0 and the user agent. $2 is a shell line the stub image
+# its own /proc/$$/status. All four must be 0 and the user agent. $2 is a shell line the stub image
 # runs as root after the stub is written: empty for the check, and a fault for the negative
 # control (the stub given file capabilities, for example). Everything it makes is named with
 # this process's id and removed at the end.
-claude_run_caps() {
+claude_run_caps() (
+  # A subshell, so its EXIT trap runs when it ends and never replaces the caller's trap.
   local img=$1 fault=$2 n=ahto-claude-image-$$ out
   # shellcheck disable=SC2064
   trap "docker rm -f '$n' >/dev/null 2>&1 || true; docker rmi -f '$n' >/dev/null 2>&1 || true" EXIT
@@ -457,7 +467,8 @@ claude_run_caps() {
   cat >"$ctx/claude" <<'STUB'
 #!/bin/sh
 case "$1" in --version) echo "2.1.341 (stub)"; exit 0;; esac
-{ grep -E '^Cap(Inh|Prm|Eff|Amb)' /proc/self/status; id -u; } > /data/agent/caps
+# $$ is this shell, the agent program itself; a child's /proc/self would be another process.
+{ grep -E '^Cap(Inh|Prm|Eff|Amb)' /proc/$$/status; awk '/^Uid:/ {print $2}' /proc/$$/status; } > /data/agent/caps
 echo '{"type":"result","result":"ok"}'
 STUB
   printf 'FROM %s\nUSER root\nCOPY claude /usr/local/bin/claude\nRUN chmod 0755 /usr/local/bin/claude && %s\nUSER ahto\n' "$img" "${fault:-true}" >"$ctx/Dockerfile"
@@ -478,7 +489,7 @@ STUB
   local want
   want=$(printf 'CapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nCapAmb:\t0000000000000000\n10002')
   [ "$out" = "$want" ] || { echo "claude-image: the agent program holds capabilities or runs as another user: $out" >&2; exit 1; }
-}
+)
 
 case ${1:-} in
   terraform) terraform_check ;;

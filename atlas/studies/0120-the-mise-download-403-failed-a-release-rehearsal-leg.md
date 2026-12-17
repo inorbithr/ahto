@@ -112,3 +112,13 @@ rehearsal (no environment, no login, no push), so a tag is no longer the first r
 
 Unproven here: the arm64 image and the `claude-source` target (same Dockerfile pattern, not
 built); the next rehearsal on a runner covers both runners' amd64 path only.
+
+Review follow-up (2026-12-17), proven on a Linux Docker host with the v0.2.5 amd64 archive built as
+`claude-release`: (a) the stub reads `/proc/$$/status`, its own process, not `/proc/self` of a
+child (a child grep is another pid: seen pid 7 against the shell's pid 1); the uid comes from the
+same file. (b) `claude_run_caps` is a subshell, so its EXIT cleanup never replaces another trap.
+(c) `AHTO_CLAUDE_IMAGE_FAULT` is refused (exit 2) unless `AHTO_CLAUDE_IMAGE_NEGATIVE_CONTROL=1` is
+set too. (d) Negative controls, each exit 1: the agent uid changed to 10003 (the record shows
+10003), and file capabilities on `/bin/busybox` (CapPrm and CapEff 0x400). The unchanged image passes
+(exit 0). A `setcap` on the stub script alone is not a fault: file capabilities do not apply to
+scripts.
