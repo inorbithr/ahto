@@ -28,6 +28,7 @@
       ansible.builtin.slurp:
         src: "{{ ahto_config_path }}"
       register: ahto_relay_file
+      no_log: true
 
     - name: Check it parses and has one top-level p2p key
       ansible.builtin.assert:
@@ -35,6 +36,7 @@
           - ahto_relay_file.content | b64decode | from_yaml is mapping
           - (ahto_relay_file.content | b64decode).splitlines() | select('match', '^p2p:') | list | length == 1
         quiet: true
+      no_log: true
 
     - name: Restart ahto
       ansible.builtin.systemd_service:
