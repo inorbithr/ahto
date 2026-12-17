@@ -3,14 +3,17 @@
 useDefault = true
 
 # .env holds the random passwords of the local compose.yaml servers, made by
-# scripts/compose-env.sh. It is in .gitignore, so it cannot be committed; the scan of
-# the git history still covers it if that ever changes.
+# scripts/compose-env.sh. It is in .gitignore, so it cannot be committed. This path
+# entry hides EVERY rule in the file, in the history scan too (same config), so a
+# force-added .env would pass gitleaks; scripts/secrets-tracked.sh (the first step of
+# `mise run secrets`) fails when git tracks it.
 [[allowlists]]
 description = "the gitignored .env of the local compose servers"
 paths = ['''^\.env$''']
 
 # .cache holds build output and `ahto check`'s verdicts, whose "key" field is a SHA-256
-# the generic-api-key rule takes for a secret. It is in .gitignore too.
+# the generic-api-key rule takes for a secret. It is in .gitignore too;
+# scripts/secrets-tracked.sh fails when git tracks anything under it.
 [[allowlists]]
 description = "the gitignored .cache of builds and ahto check verdicts"
 paths = ['''^\.cache/''']
@@ -23,10 +26,16 @@ regexTarget = "line"
 regexes = ['''dGhlIHNhbXBsZSBub25jZQ==''']
 
 # The Settings test fixture lists the gateway's setting keys. Its "key" field holds names
-# such as p2p.limits.max_peers, which the generic-api-key rule takes for a secret.
+# such as p2p.limits.max_peers, which the generic-api-key rule takes for a secret. No
+# path: only that rule, only a line of exactly the `"key": "<dotted.setting.name>"`
+# shape, so any other finding in the file is still reported.
 [[allowlists]]
 description = "the Settings fixture of setting key names"
-paths = ['''^ui/app/test/fixtures/settings-keys\.json$''']
+# Each segment is capped at 24 characters (the longest setting name segment is 20), so a
+# 32+ character token such as a hex key on a "key" line anywhere else is still reported.
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = ['''^\s*"key": "[a-z][a-z0-9_]{0,23}(\.[a-z][a-z0-9_]{0,23})*",?\s*$''']
 
 # The Python stub of the invite's access_ttl field (a Duration): the generic-api-key rule takes
 # "access_ttl: ..." for a secret. It is a field name and a type, generated from the proto.
