@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func writeFile(t *testing.T, base, rel, body string) string {
@@ -98,6 +99,12 @@ func TestParentProbes(t *testing.T) {
 	if err != nil {
 		t.Skip("no sleep")
 	}
+	// On a loaded CI runner starting ps can take longer than the 2 s production bound
+	// (main run 50141242068, 2026-12-17: psComm ""). The test checks what the probes find,
+	// not how fast, so it gives them more time. No test in this package runs in parallel.
+	old := probeTimeout
+	probeTimeout = 30 * time.Second
+	t.Cleanup(func() { probeTimeout = old })
 	dir := t.TempDir()
 	cmd := exec.CommandContext(t.Context(), sleep, "30")
 	cmd.Dir = dir
