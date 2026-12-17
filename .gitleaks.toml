@@ -32,6 +32,7 @@ paths = ['''^ui/app/test/fixtures/settings-keys\.json$''']
 # "access_ttl: ..." for a secret. It is a field name and a type, generated from the proto.
 [[allowlists]]
 description = "the generated access_ttl field of the identity proto's Python stub"
+condition = "AND"
 paths = ['''^sdk/python/src/ahto/identity/v1/identity_pb2\.pyi$''']
 regexTarget = "line"
 regexes = ['''^\s+access_ttl: _duration_pb2\.Duration$''']
