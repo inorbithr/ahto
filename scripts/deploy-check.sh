@@ -17,7 +17,9 @@
 # in a container (AHTO_IMAGE=<image>; see agent_path below; `mise run agent:path`).
 # `scripts/deploy-check.sh claude-image` checks the binary of a claude image target
 # (AHTO_IMAGE=<image>; see claude_image below; `mise run claude-image:check`).
-# `mise run deploy:terraform`, `mise run deploy:ansible`, `mise run helm:check`
+# `scripts/deploy-check.sh ansible` first resolves uv, yamllint, ansible-lint, ansible-playbook
+# and ansible-galaxy to real binaries outside the mise shims and stops at once if one is missing
+# (ansible_guard, issue 1803). `mise run deploy:terraform`, `mise run deploy:ansible`, `mise run helm:check`
 # and `mise run helm:kind` run them with the tools pinned in mise.toml. To add a helper, add its
 # case below and a task in mise.toml (deploy/README.md).
 set -euo pipefail
@@ -40,11 +42,46 @@ terraform_check() {
   done < <(find deploy/terraform -name '*.tf' -not -path '*/.terraform/*' -exec dirname {} \; | sort -u)
 }
 
-ansible_check() {
-  local t
-  for t in yamllint ansible-lint ansible-playbook ansible-galaxy; do
-    command -v "$t" >/dev/null || { echo "$t is not installed (mise run deploy:ansible installs it)" >&2; exit 1; }
+# resolve_tool <name> prints the path of a real binary for <name> on PATH, skipping every mise
+# shims directory (a directory named shims, $MISE_SHIMS_DIR, and anything whose link points at
+# mise). A shim of a tool that is not installed runs `mise`, which runs the shim again: on
+# 2026-12-17 `mise run deploy:ansible` with its pinned uv missing started processes until the
+# per-user limit (issue 1803). Exit 1 and no output when there is none.
+resolve_tool() {
+  local d c IFS=:
+  for d in $PATH; do
+    [ -n "$d" ] || continue
+    case $d in */shims | */shims/) continue ;; esac
+    [ -z "${MISE_SHIMS_DIR:-}" ] || [ "${d%/}" != "${MISE_SHIMS_DIR%/}" ] || continue
+    c=$d/$1
+    [ -f "$c" ] && [ -x "$c" ] || continue
+    case $(readlink "$c" 2>/dev/null || true) in */mise | mise) continue ;; esac
+    printf '%s\n' "$c"
+    return 0
   done
+  return 1
+}
+
+# ansible_guard resolves every tool the check calls to a real binary before any is run, and
+# drops the shims directories from PATH so a child (uv, pipx, ansible) cannot reach a shim either.
+# A missing tool stops the check at once with its name. `scripts/deploy-check.sh ansible-guard`
+# runs only this (scripts/deploy-check-test.sh).
+ansible_guard() {
+  local t d clean='' IFS
+  for t in uv yamllint ansible-lint ansible-playbook ansible-galaxy; do
+    resolve_tool "$t" >/dev/null || { echo "$t is not installed as a real binary outside the mise shims (mise run deploy:ansible installs it; it will not call a shim, which can recurse)" >&2; exit 1; }
+  done
+  IFS=:
+  for d in $PATH; do
+    case $d in */shims | */shims/) continue ;; esac
+    [ -z "${MISE_SHIMS_DIR:-}" ] || [ "${d%/}" != "${MISE_SHIMS_DIR%/}" ] || continue
+    clean=${clean:+$clean:}$d
+  done
+  export PATH=$clean
+}
+
+ansible_check() {
+  ansible_guard
   # The collections the role calls, into a scratch directory (nothing is installed system-wide).
   local cols
   cols=$(mktemp -d)
@@ -496,10 +533,11 @@ STUB
 case ${1:-} in
   terraform) terraform_check ;;
   ansible) ansible_check ;;
+  ansible-guard) ansible_guard ;;
   ansible-docker) ansible_docker ;;
   helm) helm_check ;;
   helm-kind) helm_kind ;;
   agent-path) agent_path ;;
   claude-image) claude_image ;;
-  *) echo "usage: $0 terraform|ansible|ansible-docker|helm|helm-kind|agent-path|claude-image" >&2; exit 2 ;;
+  *) echo "usage: $0 terraform|ansible|ansible-guard|ansible-docker|helm|helm-kind|agent-path|claude-image" >&2; exit 2 ;;
 esac

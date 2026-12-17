@@ -507,3 +507,15 @@ Fix (PR #1379): `scripts/build.sh` takes an optional `AHTO_DIST=<dir>` (default 
 **Decided.** Every `go test -race` task in `mise.toml` gets an explicit `-timeout 20m`: 3.7 times the 321.9s the cli package took in the PR run, and twice the default that killed it under contention. The `check-full` job limit goes from 30 to 40 minutes because the measured total (28m34s) leaves no margin and a contended run needs more. A real hang still fails, at 20 minutes.
 
 **Built.** `mise.toml` (test, test:full, test:plain, test:noir, the coverage task) and `.github/workflows/ci.yml` (`check-full` `timeout-minutes: 40`).
+
+### deploy:ansible recursed through the mise uv shim (2026-12-17, issue #1803)
+
+**Asked.** `mise run deploy:ansible` pins `uv = "0.13.12"` in `mise.toml`. On a machine where that uv could not be installed (its install failed the release attestation check on 2026-12-17), mise fell through to the next `uv` on PATH inside the task, which is its own shim. The shim runs `mise`, which runs the shim again: processes until the per-user limit, and every new command on the machine failed. A plain `mise exec pipx:ansible-core@... --` took the same path through `uv tool install`.
+
+**Found.** `ansible_check` in `scripts/deploy-check.sh` only tested `command -v`, which accepts a shim, so nothing stopped the loop. The only installed uv on the affected machine was 0.12.23.
+
+**Decided.** The script resolves uv, yamllint, ansible-lint, ansible-playbook and ansible-galaxy to real binaries outside every mise shims directory before it runs anything (`resolve_tool`, `ansible_guard`), exits 1 naming the missing tool, and drops the shims directories from PATH for its children. The task pins uv 0.12.23, the version that installs with the attestation check on.
+
+**Built.** `scripts/deploy-check.sh` (`ansible-guard` subcommand), `scripts/deploy-check-test.sh` (fake recursing shims first on PATH; refused in well under 5 s with no shim run; real binaries behind the shims pass; one missing tool and a link to mise are refused), `mise.toml` (`deploy:check:test`, uv pin), `ci/checks.json`.
+
+**Unproven.** A real `mise run deploy:ansible` was not run on purpose (it is the loop); whether uv 0.12.23 installs on a clean CI runner with attestation checks on is shown only by the CI run.
