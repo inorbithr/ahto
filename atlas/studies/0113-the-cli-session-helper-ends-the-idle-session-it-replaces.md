@@ -122,3 +122,36 @@ What was decided (PRD 0017, RFC 0014, ADR 0062 and 0087):
 - A failure that is no refusal (container down, gateway unreachable) changes nothing.
 
 Not proven live: against the owner's gateway and container; that a member credential can be admitted inside a container whose own node key is revoked (admission needs an owner sign-in there, so such a container needs a live owner key first, which doctor now says); the relay is read from Claude Code's config only, not from the status files of running proxies, and the other agents' own config files (Codex, Cursor and the rest) are not read.
+
+## 2026-12-17: agent sign-in repair with no command (design, issue 1789)
+
+Asked: when `ahto mcp-headers` is refused because its key was revoked, repair it without the
+person running a command, with the owner approving once on a device. Checked on origin/main
+`9cf6949c` (2026-12-17); read `cli/mcpheaders.go`, `cli/signinpaths.go`, `cli/ownerkey.go`,
+`cli/setup.go` and RFC 0052's items and answers. Nothing was run against a gateway.
+
+- Why the helper cannot repair itself today: `memberSessionOf` finds a key file that is refused
+  and stops with "delete that file to admit a new one". With no key file, `admitKey` signs in as
+  the owner (`localSession`) to call `CreateInvite`; with the owner key revoked, that call is
+  what fails first. The owner key is the one thing the repair must not use, and must not need.
+- Three wordings of one remedy, to fold into one function: `signinDoctor.fix`
+  (`ahto setup --identity on --agent-role ...`), `agentSetup.refresh` (the helper rewrite and its
+  "was refused" text) and `errNoSignIn` with the refusal text of `memberSessionOf`. The rewrite
+  code exists once (`refresh`, `handshakeHelper`); the text exists three times.
+- Duplicates in the key lookup (issue 1784): `cli/doctor.go` (`--key-of`), `cli/signinpaths.go`
+  (`keyReport`, `keyOf`, `localKeyReport`), `cli/ownerkey.go` (`logRevoke`, `keyRevoke`,
+  `explainRefusal`) and `cli/mcpheaders.go` (`signInOutcome`, `memberSessionOf`) each ask "is this
+  key live or revoked, and why"; `logRevoke` is already the shared lookup and the design uses it
+  as the one source for the typed reason.
+- The device prompt already exists three times (join requests, RFC 0052 phone items, add-key
+  with a compare code). Decided: the phone item carries it, the join request's compare code is
+  reused, add-key is not used (it needs a person at the machine that holds the file). The
+  phone's answer key is not an owner credential (RFC 0052), so the terminal app, which holds an
+  owner credential, signs the admit digest after it verifies the phone's answer.
+- Decided and written: RFC 0014 section "2026-12-17: agent sign-in repair approved once on the
+  owner's device": one request filed by the helper (its fresh public key, purpose, host label),
+  in memory on the gateway, nothing in the log before the owner signs; one signature over
+  `ahto-admit-agent-v1`; one pending request per key; 5-minute expiry; deny backs the helper
+  off; threats and the cost on the success path (none added) are tabled there; six build steps.
+- Not proven: all of it; docs only. The terminal app's side is outside this repository.
+- Design requirements added 2026-12-17: filing only on loopback or the local socket; a fresh key each time and a refusal of any revoked fingerprint; a request names the agent credential it replaces and the gateway verifies it on the log; proof of possession; verified and claimed fields kept apart; two options for the phone's signature (RFC 0014 R3), the owner decides.
