@@ -64,6 +64,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.identity.v1.IdentityService.CancelQuorumRequest` | network.admin | write |
 | `ahto.identity.v1.IdentityService.CheckpointLog` | network.admin | write |
 | `ahto.identity.v1.IdentityService.CompleteSignIn` | public | write |
+| `ahto.identity.v1.IdentityService.ConfirmRemovalStep` | session | write |
 | `ahto.identity.v1.IdentityService.CreateInvite` | network.admin | write |
 | `ahto.identity.v1.IdentityService.CreateOneTimeCode` | public | write |
 | `ahto.identity.v1.IdentityService.CreateSignInChallenge` | public | write |
@@ -72,8 +73,10 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.identity.v1.IdentityService.GetAuthorityStatus` | read | read |
 | `ahto.identity.v1.IdentityService.GetNetworkPolicy` | read | read |
 | `ahto.identity.v1.IdentityService.GetPerson` | session | read |
+| `ahto.identity.v1.IdentityService.GetRemoval` | network.admin | read |
 | `ahto.identity.v1.IdentityService.GetSession` | session | read |
 | `ahto.identity.v1.IdentityService.GrantRole` | network.admin | write |
+| `ahto.identity.v1.IdentityService.LiftSuspension` | session | write |
 | `ahto.identity.v1.IdentityService.ListAuditEvents` | network.admin | read |
 | `ahto.identity.v1.IdentityService.ListCredentials` | session | read |
 | `ahto.identity.v1.IdentityService.ListGuardians` | network.admin | read |
@@ -92,6 +95,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.identity.v1.IdentityService.StartProviderSignIn` | public | write |
 | `ahto.identity.v1.IdentityService.StartRecoveryRehearsal` | network.admin | write |
 | `ahto.identity.v1.IdentityService.VerifySignIn` | public | write |
+| `ahto.identity.v1.IdentityService.WatchRemoval` | network.admin | read, stream |
 | `ahto.identity.v1.IdentityService.WatchSignIn` | public | read, stream |
 | `ahto.monitor.v1.MonitorService.AddMonitor` | network.admin | write |
 | `ahto.monitor.v1.MonitorService.GetMonitor` | read | read |

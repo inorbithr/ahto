@@ -94,6 +94,12 @@ func (s *Service) write(d p2p.Draft, actor []byte, note string) ([]byte, error) 
 		return raw, nil
 	case errors.Is(err, p2p.ErrLastAdmin):
 		return nil, errLastAdmin
+	case errors.Is(err, p2p.ErrRateLimited):
+		return nil, errRateLimited
+	case errors.Is(err, p2p.ErrNeedsApproval):
+		return nil, errNeedsApproval
+	case errors.Is(err, p2p.ErrHolderFloor):
+		return nil, errHolderFloor
 	case errors.As(err, &qe):
 		return nil, status.Error(codes.FailedPrecondition, string(qe))
 	case errors.Is(err, p2p.ErrBadEntry):

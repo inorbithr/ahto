@@ -3,7 +3,10 @@ package identity
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"time"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/p2p"
@@ -11,6 +14,8 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // Revoke ends a person, a credential, a workload or an open invite. A revoked person's or
@@ -31,15 +36,74 @@ func (s *Service) Revoke(ctx context.Context, req *identityv1.RevokeRequest) (*i
 	if err != nil {
 		return nil, err
 	}
+	s.writing.Add(1) // until the receipt is claimed: the cut of this entry must not end it as a foreign one
+	defer s.writing.Add(-1)
 	raw, err := s.write(d, cur.cred, req.GetReason())
-	if err != nil {
+	switch {
+	case errors.Is(err, errRateLimited), errors.Is(err, errNeedsApproval):
+		return s.refusedRemoval(req.GetPersonId(), err), nil
+	case err != nil:
 		return nil, err
 	}
 	e, err := p2p.ParseV2(raw)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "the committed entry does not parse")
 	}
-	return &identityv1.RevokeResponse{Seq: e.Index}, nil
+	resp := &identityv1.RevokeResponse{Seq: e.Index, Outcome: identityv1.RevokeResponse_OUTCOME_REMOVED}
+	if e.Kind == p2p.KindSuspend || e.Kind == p2p.KindRevokePerson {
+		s.receipt(resp, raw, e)
+	}
+	return resp, nil
+}
+
+var (
+	errRateLimited   = status.Error(codes.ResourceExhausted, "too many removals this hour")
+	errNeedsApproval = status.Error(codes.FailedPrecondition, "this removal needs approvals from k holders")
+	errHolderFloor   = status.Error(codes.FailedPrecondition, "the network keeps at least k live holders")
+)
+
+// receipt starts the receipt of a person's removal or suspension that raw committed, asks the
+// connected peers to confirm, and fills the answer's receipt fields. The cutting goroutine may
+// have made the receipt already: both reach it by the entry's hash.
+func (s *Service) receipt(resp *identityv1.RevokeResponse, raw []byte, e p2p.EntryV2) {
+	h := sha256.Sum256(raw)
+	id := hex.EncodeToString(h[:])
+	r := s.rcpt.ensure(id, time.Now())
+	var connected, offline []string
+	if s.Peers != nil {
+		connected, offline = s.Peers()
+	}
+	r.claim(s, connected, offline, s.Self)
+	r.mu.Lock()
+	resp.RemovalId, resp.CommittedAt = id, timestamppb.New(r.at)
+	r.mu.Unlock()
+	if e.Kind == p2p.KindSuspend {
+		resp.Outcome = identityv1.RevokeResponse_OUTCOME_SUSPENDED
+		resp.ApprovalsNeeded, resp.ApprovalsHave = s.approvals(string(e.F[0]), [32]byte(e.F[1]))
+	}
+}
+
+// approvals is k and the approvals now in the log for the final removal of person.
+func (s *Service) approvals(person string, adm [32]byte) (needed, have int32) {
+	n, h := approvalsOf(s.log.Snapshot(), person, adm)
+	return int32(n), int32(h) //nolint:gosec // k is at most 32
+}
+
+// refusedRemoval is the answer to a removal the log would not take without approvals: over an
+// hour's limit, or the final removal of a suspended admin or holder. With a holder set the way
+// on is the holders' quorum path; with none, no one could approve, so the way on is to wait.
+func (s *Service) refusedRemoval(person string, err error) *identityv1.RevokeResponse {
+	snap := s.log.Snapshot()
+	resp := &identityv1.RevokeResponse{Outcome: identityv1.RevokeResponse_OUTCOME_NEEDS_APPROVAL}
+	if p, ok := snap.Suspension(person); ok {
+		resp.ApprovalsNeeded, resp.ApprovalsHave = s.approvals(person, p.Admission)
+	} else {
+		resp.ApprovalsNeeded = int32(snap.Cosign().K) //nolint:gosec // k is at most 32
+	}
+	if errors.Is(err, errRateLimited) && len(snap.Cosign().Holders) == 0 {
+		resp.Outcome, resp.RetryAfter = identityv1.RevokeResponse_OUTCOME_WAIT, durationpb.New(time.Hour)
+	}
+	return resp
 }
 
 // revoke is the entry that ends req's target: for a principal, a revoke naming the entry
@@ -55,7 +119,9 @@ func (s *Service) revoke(req *identityv1.RevokeRequest) (p2p.Draft, error) {
 		// An admin or a holder, while the network has a holder set, is suspended at once; the
 		// final removal needs k approvals (RFC 0059, D6). The log decides it by the same
 		// predicate on every node, so the entry written here is the one apply takes.
-		if snap.PersonRemoval(t.PersonId) == p2p.RemovalSuspend {
+		// A person already suspended is past that step: the final entry follows, which the
+		// log answers with ErrNeedsApproval, or takes once k approvals stand.
+		if _, held := snap.Suspension(t.PersonId); !held && snap.PersonRemoval(t.PersonId) == p2p.RemovalSuspend {
 			kind = p2p.KindSuspend
 		}
 		match = func(e p2p.EntryV2) bool {

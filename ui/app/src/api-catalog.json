@@ -407,6 +407,14 @@
   },
   {
     "tag": "identity",
+    "name": "ConfirmRemovalStep",
+    "method": "POST",
+    "path": "/v1/identity/removals/{removal_id}/confirm",
+    "description": "The admin's own client reports a step it did, so far only STEP_SHARED_SESSIONS_CLOSED.\nAny signed-in caller may report; the receipt keeps who did not.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
     "name": "CreateInvite",
     "method": "POST",
     "path": "/v1/identity/invites",
@@ -472,6 +480,14 @@
   },
   {
     "tag": "identity",
+    "name": "GetRemoval",
+    "method": "GET",
+    "path": "/v1/identity/removals/{removal_id}",
+    "description": "The receipt of a removal or a suspension as this node holds it, for later. A node that was\nnot up when it happened answers what the log says (who, why, when) and no peer steps.\nAdmins only.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
     "name": "GetSession",
     "method": "GET",
     "path": "/v1/identity/session",
@@ -484,6 +500,14 @@
     "method": "POST",
     "path": "/v1/identity/roles/grant",
     "description": "Grants a role (admin or member) to a person or a workload and returns the grant.\nresource is a glob over a repository name, and empty means the whole network. Admins\nonly. Writes to the membership log.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
+    "name": "LiftSuspension",
+    "method": "POST",
+    "path": "/v1/identity/suspensions/lift",
+    "description": "Ends a suspension (RFC 0059): any live, non-suspended holder who is not the person, with no\nadmin role needed, lifts it with its own signature, written as KindLift. Call it first with\nno signature to get the payload to sign (a draft, as CheckpointLog has), then with the\nholder's signature over that payload under the domain it names. The caller's session must\nbe signed in with the holder key. FAILED_PRECONDITION when the person is not suspended or\nthe key is no holder in force.",
     "secret": true
   },
   {
@@ -628,6 +652,15 @@
     "method": "POST",
     "path": "/v1/identity/signin",
     "description": "Checks a signed challenge (a device key signature, a passkey assertion or the local\none-time code) and starts a session, returning the session and the person. The\nsession secret is set as a cookie, never in the answer. With a session cookie present\nit renews that session instead: the one tap the enterprise profile asks for after an\nhour idle. Needs no session. The one-time code redeems only from a caller on this\nmachine's own socket (a loopback address, no forwarding header), with allow_remote set\nor not (ADR 0071); any other caller is refused it. A key sign-in has no such limit.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
+    "name": "WatchRemoval",
+    "method": "GET",
+    "path": "/v1/identity/removals/{removal_id}/watch",
+    "description": "Streams the receipt of a removal or a suspension as it happens: the entry committed, the\nsessions ended, the streams cut, then each peer that holds the entry and has cut the\nperson's devices, ending with DONE when every connected peer confirmed or DONE_PARTIAL at\nthe 10 second cap, which lists the peers that did not. Admins only.",
+    "stream": true,
     "secret": true
   },
   {

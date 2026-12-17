@@ -392,6 +392,9 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		closeBack()
 		return nil, nil, nil, err
 	}
+	if m != nil {
+		m.svc.Kick = g.Kick // a removal ends the person's open streams at once, not at the next recheck
+	}
 	start = func() <-chan struct{} {
 		if cmd.Name == "serve" { // only `ahto serve` runs checks: bench and the other in-process gateways make none
 			mons.Start(ctx)

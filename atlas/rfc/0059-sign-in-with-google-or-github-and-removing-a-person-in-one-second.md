@@ -377,16 +377,16 @@ sequenceDiagram
   par on the authority, at the publish of the snapshot
     A->>A: end every session of the person, kick their open streams (D5)
     A->>A: drop sealed provider tokens, revoke the grant at the provider (REMOVED only)
-    A-->>T: RemovalEvent(SESSIONS_ENDED, n, ms)
+    A-->>T: WatchRemovalResponse(SESSIONS_ENDED, n, ms)
   and on every peer
     L-->>N: entry arrives (sync, passed on), OnChange kick, enforce
     N->>N: cutIfDenied: tell the removed device with the signed entry, close it
     N->>N: end the person's sessions on this node (Kick on every node), drop its run_as grants
     N-->>A: RemovalAck(peer, applied_ms, cut_ms) signed with the peer key
-    A-->>T: RemovalEvent(PEER_CUT, peer, ms)
+    A-->>T: WatchRemovalResponse(PEER_CUT, peer, ms)
   end
   T->>T: close shared sessions of the person; ConfirmRemovalStep(SHARED_SESSIONS_CLOSED)
-  A-->>T: RemovalEvent(DONE) when every live peer confirmed; at the 10 s cap DONE_PARTIAL, listing the peers that did not
+  A-->>T: WatchRemovalResponse(DONE) when every live peer confirmed; at the 10 s cap DONE_PARTIAL, listing the peers that did not
 ```
 
 The receipt never says DONE while a peer has not confirmed. At 10 seconds it says
@@ -869,7 +869,7 @@ rpc LiftSuspension(LiftSuspensionRequest) returns (LiftSuspensionResponse) {
 message LiftSuspensionRequest { string person_id = 1; string reason = 2; }
 message LiftSuspensionResponse { uint64 seq = 1; }
 
-rpc WatchRemoval(WatchRemovalRequest) returns (stream RemovalEvent) {
+rpc WatchRemoval(WatchRemovalRequest) returns (stream WatchRemovalResponse) {
   option (ahto.options.v1.needs) = NEED_ADMIN;
   option (google.api.http) = {get: "/v1/identity/removals/{removal_id}/watch"};
 }
@@ -887,7 +887,7 @@ message WatchRemovalRequest { string removal_id = 1; }
 message GetRemovalRequest { string removal_id = 1; }
 message GetRemovalResponse { RemovalReceipt receipt = 1; }
 
-message RemovalEvent {
+message WatchRemovalResponse {
   enum Step {
     STEP_UNSPECIFIED = 0;
     STEP_COMMITTED = 1;              // the entry is in the log
@@ -930,7 +930,7 @@ message RemovalReceipt {
   string removed_by = 4;             // the admin's person id, or "sso" for the checker
   google.protobuf.Timestamp requested_at = 5;
   google.protobuf.Timestamp committed_at = 6;
-  repeated RemovalEvent events = 7;
+  repeated WatchRemovalResponse events = 7;
   int64 slowest_connected_ms = 8;    // the number the one-second target is read from
   repeated string offline_peers = 9;
   repeated string unconfirmed_peers = 10;  // connected at commit, no ack by the cap; shown red
@@ -940,7 +940,7 @@ message RemovalReceipt {
 }
 message ConfirmRemovalStepRequest {
   string removal_id = 1;
-  RemovalEvent.Step step = 2;        // only STEP_SHARED_SESSIONS_CLOSED is accepted
+  WatchRemovalResponse.Step step = 2;        // only STEP_SHARED_SESSIONS_CLOSED is accepted
   int32 n = 3;                       // 0 is valid: no shared session, or shares not yet in ahto (A8)
   int64 took_ms = 4;
 }
@@ -1269,4 +1269,5 @@ the contract.
   6. Duplicates: none new. `adapters.Secret` (read a secret from a file) and `forge.Secret` (prints ***) are reused.
      `source.readHookSecret` (`lake.webhook.secret_file`) is a second reader of the same thing beside
      `adapters.Secret.Read`; folding it is left as a follow-up.
+- 2026-12-16 (PR 5 built, `feat(identity): a removal ends sessions and streams at once, with a receipt`, ADR 0088): `OnChange` is a list; `Gateway.Kick`; one cutting goroutine per node; the receipt in memory; the removal ack stream (peers that are authority voters ack, others are a follow-up); `Revoke` answers with outcome, removal id and approvals; `LiftSuspension` gained a draft step and a signature field (the lift entry carries the holder's signature); a revoke of an already suspended person writes the final removal. Not done here: the cut bounds for the phone stream, the relay reservation and a real-host run (rehearsal, PR 7).
 - 2026-12-16 (PR 3 built, `feat(identity): StartProviderSignIn ... and the gateway callback`, on top of PR 2's head `285c2049`; ADR 0089): the five calls (`StartProviderSignIn`, `FinishProviderSignIn`, `CompleteSignIn`, `WatchSignIn`, `BindDeviceKey`), `GET /signin/begin/<nonce>` and `GET /signin/callback` as one public surface on the existing mux, the phone's frame (`PhoneFrame.sign_in`, field 20, and `sign_in_result`, 21), the pending list in memory, the sealed store and the subject key (D12), one rate-limit bucket (`protocol.NewLimiter`), the redirect allow list, and the TLA+ property `LiftNeverRevives` in `SsoLink.tla`. Found while building, and decided: (1) the start answer needed a `begin_url` field; (2) step 1's `StartParams` accepts only an http or https return address, so the phone's app link is an https universal link and a custom scheme is not built; (3) `KindInvite` needs a maker that is a person, so the authority writes it as the person of its own admin key and refuses to admit a newcomer if that key is no person; (4) a GitHub rule with a team never matches (the team check is step 6); (5) the gateway and the authority are one process here, a remote authority hop is a follow-up; (6) nothing writes `KindMinReader` 10 until `SetSignInRules` (step 4), so a real network has no rules and every start answers `provider_not_enabled`; (7) the watch is tied to the 256-bit `sign_in_id`, not to the starting connection. Reviewer notes: (a) who may write a `KindLink`. `apply` takes no entry that an admin or the CA's delegate did not sign (src/p2p/snapshot.go, `apply`, the signer line, for every kind but genesis and epoch), so the authority's admin key signs it. The person-or-admin question is therefore at the service layer: the only writer is `BindDeviceKey`, which writes a link only for the person a provider exchange proved (the binding token names the person and the subject hash) and whose new key proved possession over a challenge nonce, and no rpc takes a person id for a link from a caller, so neither an admin nor another person can link an account to someone else; an admin gives a newcomer an account only through `admit_by_hand`, which still ends in the person's own bind. (b) the model-checked invariant that a lift never brings back a removed person is `LiftNeverRevives` (SsoLink.tla, cfg `SsoLink` holds, cfg `SsoLink.liftrevoked` shows the window) with the Go test `TestLiftNeverRevivesRemovedPerson`.

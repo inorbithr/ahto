@@ -39,9 +39,12 @@ func revokeFixture(index uint64, tagged []byte) []byte {
 // A doctor fixture: a node whose own key is revoked on its log, an owner key file that is
 // live, and a Claude Code config with a container helper on the node key, a container helper
 // on a member credential, a relay and a server that is not ahto's.
-func TestDoctorListsEverySignInPath(t *testing.T) {
+// doctorFixture is the node of the doctor fixture: its own key revoked on its log (entry 7), and
+// a Claude Code config that points at the paths described above. It returns the settings, the
+// log's entries file, the owner key file and Claude Code's config file.
+func doctorFixture(t *testing.T) (cfg Settings, entries, ownerFile, claude string) {
+	t.Helper()
 	dir := t.TempDir()
-	var cfg Settings
 	cfg.P2P.Dir, cfg.P2P.Networks = dir, []p2p.Network{{ID: "acme"}}
 	n, err := cfg.P2P.Network("")
 	if err != nil {
@@ -51,18 +54,18 @@ func TestDoctorListsEverySignInPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ownerFile := filepath.Join(dir, "owner.key")
+	ownerFile = filepath.Join(dir, "owner.key")
 	if _, _, err := p2p.LoadKey(ownerFile, true); err != nil {
 		t.Fatal(err)
 	}
-	entries := filepath.Join(cfg.P2P.AuthorityDir(n), "raft", "entries")
+	entries = filepath.Join(cfg.P2P.AuthorityDir(n), "raft", "entries")
 	if err := os.MkdirAll(filepath.Dir(entries), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(entries, revokeFixture(7, p2p.TagEd25519([]byte(nk.Public().(ed25519.PublicKey)))), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	claude := filepath.Join(dir, ".claude.json")
+	claude = filepath.Join(dir, ".claude.json")
 	cj := `{"mcpServers":{
 	  "ahto":{"type":"http","url":"http://127.0.0.1:8088/mcp","headersHelper":"docker exec -u ahto ahto ahto mcp-headers --listen 127.0.0.1:8088"},
 	  "ahto-agent":{"type":"http","url":"http://127.0.0.1:8088/mcp?tools=core","headersHelper":"docker exec -u ahto ahto ahto mcp-headers --listen 127.0.0.1:8088 --member"},
@@ -71,15 +74,27 @@ func TestDoctorListsEverySignInPath(t *testing.T) {
 	if err := os.WriteFile(claude, []byte(cj), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var asked []string
-	sd := &signinDoctor{cfg: cfg, claudeJSON: claude, run: func(argv []string) ([]byte, error) {
-		asked = append(asked, strings.Join(argv, " "))
-		r := keyReport{Fingerprint: "aaaa-bbbb-cccc-dddd", Source: "the node key", Node: true, State: "revoked", Entry: 7}
+	return cfg, entries, ownerFile, claude
+}
+
+// fixtureRunner answers a container: the node key revoked, a member credential live.
+func fixtureRunner(asked *[]string) func(argv []string) ([]byte, error) {
+	return func(argv []string) ([]byte, error) {
+		if asked != nil {
+			*asked = append(*asked, strings.Join(argv, " "))
+		}
+		r := keyReport{Fingerprint: "aaaa-bbbb-cccc-dddd", Source: "the node key", Node: true, State: "revoked", Entry: 7, Time: "2025-12-17T00:00:00Z"}
 		if argv[len(argv)-1] == "member" {
 			r = keyReport{Fingerprint: "1111-2222-3333-4444", Source: "agent credential member", State: "live"}
 		}
 		return json.Marshal(r)
-	}}
+	}
+}
+
+func TestDoctorListsEverySignInPath(t *testing.T) {
+	cfg, entries, ownerFile, claude := doctorFixture(t)
+	var asked []string
+	sd := &signinDoctor{cfg: cfg, claudeJSON: claude, run: fixtureRunner(&asked)}
 	got := map[string]check{}
 	var all strings.Builder
 	for _, c := range sd.checks() {

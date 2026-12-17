@@ -16,6 +16,7 @@ import (
 	"errors"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
@@ -111,6 +112,20 @@ type Service struct {
 	// seed the sealed store derives from and this gateway's port. Nil leaves it off.
 	SignIn *SignInConfig
 
+	// Kick ends, now, the open streams of a person that the recheck no longer lets through, and
+	// says how many it ended (protocol.Gateway.Kick). The runs a caller dispatched are streams
+	// too, so the same call cuts them. Nil: none.
+	Kick func(person string) int
+	// CutDevices closes the device connections the log no longer allows, at once, and says how
+	// many it closed (the node's own enforce). Nil: none.
+	CutDevices func() int
+	// SendAck tells the authority that this node applied a removal and cut (p2p.Node.SendRemovalAck
+	// to the leader). It must not block. Nil on a node that keeps its receipt alone.
+	SendAck func(p2p.RemovalAck)
+	// Peers are the peers connected now and the ones the log names that are not, by peer id, for
+	// the receipt of a removal this node wrote. Nil: this node alone.
+	Peers func() (connected, offline []string)
+
 	log      *p2p.LogV2
 	lease    Lease
 	root     *os.Root
@@ -127,6 +142,16 @@ type Service struct {
 	codes   [liveCodes]liveCode      // the live one-time codes, in memory only
 
 	sso signIns // the provider sign-ins that are open, in memory only
+
+	rcpt     receipts       // the removals this node saw, for GetRemoval and WatchRemoval
+	waitCap  time.Duration  // 0 is removalCap; a test shortens it
+	writing  atomic.Int32   // removals this node is writing and has not yet claimed the receipt of
+	wake     chan struct{}  // OnChange has a new snapshot to cut for
+	quit     chan struct{}  // closed to stop the cutting goroutine
+	seen     uint64         // entries the cutting goroutine has read
+	unhook   func()         // takes its hook off the log
+	cuts     sync.WaitGroup // the cutting goroutine
+	stopOnce sync.Once
 }
 
 // liveCode is a one-time code and its expiry; an empty code is a free slot.
@@ -165,6 +190,7 @@ func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
 		return nil, err
 	}
 	s.root = root
+	s.startCuts()
 	return s, nil
 }
 
@@ -173,6 +199,7 @@ func (s *Service) Close() error {
 	if s.root == nil {
 		return nil
 	}
+	s.stopCuts()
 	err := s.mirror.close(s)
 	s.mirror = nil
 	return errors.Join(err, s.journal.close(s.now()), s.counts.close(), s.root.Close())
