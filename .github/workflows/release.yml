@@ -104,11 +104,12 @@ jobs:
         with:
           persist-credentials: false
       # No tool cache in a release: a poisoned cache entry would end up in the published
-      # binaries (zizmor cache-poisoning). Same in the build job.
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      # binaries (zizmor cache-poisoning). Same in the build job. Only the mise binary is
+      # cached (.github/actions/mise), and the action verifies it against mise's signed
+      # checksums before it runs it.
+      - uses: ./.github/actions/mise
         with:
           install_args: pnpm node
-          cache: false
       - working-directory: ui/app
         run: |
           mise exec -- pnpm install --frozen-lockfile
@@ -145,10 +146,9 @@ jobs:
       # Go only: the build needs nothing else. CI is set, so mise's postinstall hook
       # (scripts/install.sh) does not run. Linux builds in the container below instead.
       - if: ${{ !matrix.linux }}
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        uses: ./.github/actions/mise
         with:
           install_args: go
-          cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-app
@@ -244,10 +244,9 @@ jobs:
         with:
           fetch-depth: 0 # scripts/version.sh stamps the tag
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: ./.github/actions/mise
         with:
           install_args: go
-          cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-app
@@ -364,10 +363,9 @@ jobs:
         with:
           fetch-depth: 0 # the test build's replay floor is its commit time
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: ./.github/actions/mise
         with:
           install_args: go
-          cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ahto-*
@@ -542,10 +540,9 @@ jobs:
           AHTO_IMAGE=ahto:smoke-claude scripts/deploy-check.sh claude-image
       # A new agent's path against the image about to be pushed (#1147): nothing is pushed
       # when it fails. go runs the MCP half of the check; docker is the runner's.
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: ./.github/actions/mise
         with:
           install_args: go
-          cache: false
       - run: mise run agent:path
         env:
           AHTO_IMAGE: ahto:smoke
@@ -678,10 +675,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: ./.github/actions/mise
         with:
           install_args: go
-          cache: false
       - env:
           TAG: ${{ github.ref_name }}
         run: |
