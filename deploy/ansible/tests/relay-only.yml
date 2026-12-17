@@ -1,0 +1,142 @@
+---
+# The relay-only run (tasks/relay.yml, tag ahto_relay) on a scratch ahto.yaml that has hand-written keys and
+# comments: the run keeps every one of them byte for byte, adds the p2p block, makes a backup, changes
+# nothing the second time, and refuses a file that already has its own top-level p2p. No host is touched
+# (ahto_manage_services is false: nothing restarts). The node's key step runs against a stub `ahto` that
+# records its arguments and environment and writes a placeholder key file where the real one would go:
+# the test checks the command, its flags, the environment, the key path, that a second run does not make
+# the key again, and that the peer ID is read. It does not run the real binary or switch to the ahto user
+# (ahto_relay_become is false). Run by scripts/deploy-check.sh ansible.
+- name: Check the relay-only run
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    host_network:
+      id: demo
+      ca: "ed25519:placeholder"
+      announce: ["/ip4/203.0.113.10/udp/4100/quic-v1"]
+    original: |
+      # hand tuned 2026-12-01: keep
+      public: true
+      lake:
+        # 2026-12-07: 4 workers
+        parse: {workers: 4, syntax_nodes: false}
+      query_memory: 3GB
+  tasks:
+    - name: Load the role defaults and the relay vars
+      ansible.builtin.include_vars: "{{ item }}"
+      loop: [../roles/ahto/defaults/main.yml, ../vars/demo-relay.yml]
+
+    - name: Make a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: scratch
+
+    - name: Restart nothing, and add the host's network (include_vars outranks play vars, so set them here)
+      ansible.builtin.set_fact:
+        ahto_manage_services: false
+        ahto_relay_become: false
+        ahto_relay_home: "{{ scratch.path }}/home"
+        ahto_bin: "{{ scratch.path }}/ahto-stub"
+        ahto_p2p_network: "{{ host_network }}"
+
+    - name: Write a stub ahto that records how it was called
+      ansible.builtin.copy:
+        dest: "{{ scratch.path }}/ahto-stub"
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          echo "$*" >> "$(dirname "$0")/calls"
+          echo "HOME=$HOME XDG_DATA_HOME=[$XDG_DATA_HOME] AHTO_ENV=$AHTO_ENV" >> "$(dirname "$0")/env"
+          case "$*" in
+            *" p2p init "*)
+              d="$HOME/.local/share/ahto/p2p"; mkdir -p "$d"; : > "$d/demo.key"; chmod 600 "$d/demo.key"
+              echo "peer id: 12D3KooWStub" ;;
+            *" p2p id "*) echo 12D3KooWStub ;;
+          esac
+
+    - name: Write the existing config
+      ansible.builtin.copy:
+        content: "{{ original }}"
+        dest: "{{ scratch.path }}/ahto.yaml"
+        mode: "0644"
+
+    - name: Run the relay-only tasks
+      ansible.builtin.include_tasks: ../roles/ahto/tasks/relay.yml
+      vars:
+        ahto_config_path: "{{ scratch.path }}/ahto.yaml"
+
+    - name: Read the result
+      ansible.builtin.slurp:
+        src: "{{ scratch.path }}/ahto.yaml"
+      register: result
+
+    - name: Run them again
+      ansible.builtin.include_tasks: ../roles/ahto/tasks/relay.yml
+      vars:
+        ahto_config_path: "{{ scratch.path }}/ahto.yaml"
+
+    - name: Find the backups
+      ansible.builtin.find:
+        paths: "{{ scratch.path }}"
+        patterns: "ahto.yaml.*~"
+      register: backups
+
+    - name: Read what the stub saw
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop: ["{{ scratch.path }}/calls", "{{ scratch.path }}/env"]
+      register: stub
+
+    - name: Check
+      vars:
+        text: "{{ result.content | b64decode }}"
+        parsed: "{{ text | from_yaml }}"
+      ansible.builtin.assert:
+        that:
+          - text.startswith(original)
+          - parsed.query_memory == '3GB'
+          - parsed.lake.parse.workers == 4
+          - parsed.p2p.mode == 'server'
+          - parsed.p2p.networks[0].id == 'demo'
+          - parsed.p2p.networks[0].announce | length == 1
+          - parsed.p2p.networks[0].listen | length == 2
+          - backups.files | length == 1
+          - ahto_relay_config is not changed
+          - (stub.results[0].content | b64decode).splitlines() | select('search', ' p2p init --network demo$') | list | length == 1
+          - (stub.results[0].content | b64decode).splitlines() | select('search', ' p2p id --network demo$') | list | length == 2
+          - (stub.results[0].content | b64decode).splitlines()[0] is search('^--config ' ~ scratch.path ~ '/ahto.yaml p2p init')
+          - (stub.results[1].content | b64decode).splitlines()[0] == 'HOME=' ~ scratch.path ~ '/home XDG_DATA_HOME=[] AHTO_ENV=production'
+          - ahto_relay_key_path == scratch.path ~ '/home/.local/share/ahto/p2p/demo.key'
+          - ahto_relay_peer.stdout | trim == '12D3KooWStub'
+        quiet: true
+
+    - name: A file with its own p2p key is refused and left alone
+      block:
+        - name: Write a config with a top-level p2p
+          ansible.builtin.copy:
+            content: "p2p: {enabled: false}\n"
+            dest: "{{ scratch.path }}/own.yaml"
+            mode: "0644"
+        - name: Run the relay-only tasks on it
+          ansible.builtin.include_tasks: ../roles/ahto/tasks/relay.yml
+          vars:
+            ahto_config_path: "{{ scratch.path }}/own.yaml"
+        - name: Must not get here
+          ansible.builtin.fail:
+            msg: the own p2p key was not refused
+      rescue:
+        - name: Read it back
+          ansible.builtin.slurp:
+            src: "{{ scratch.path }}/own.yaml"
+          register: own
+        - name: Check it is unchanged
+          ansible.builtin.assert:
+            that: "(own.content | b64decode) == 'p2p: {enabled: false}\n'"
+            quiet: true
+
+    - name: Remove the scratch directory
+      ansible.builtin.file:
+        path: "{{ scratch.path }}"
+        state: absent

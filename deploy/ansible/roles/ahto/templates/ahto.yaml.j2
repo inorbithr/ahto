@@ -10,8 +10,7 @@
 {% set cfg = cfg | combine({'monitors': {'allow_private': ahto_monitors_allow_private, 'items': ahto_monitors}}, recursive=True) %}
 {% endif %}
 {% if ahto_p2p_relay %}
-{% set relay = ahto_p2p_relay | dict2items | rejectattr('key', 'equalto', 'network') | items2dict %}
-{% set cfg = cfg | combine({'p2p': relay | combine({'networks': [(ahto_p2p_relay.network | default({})) | combine(ahto_p2p_network)]})}, recursive=True) %}
+{% set cfg = cfg | combine({'p2p': ahto_p2p_section}, recursive=True) %}
 {% endif %}
 {% set cfg = cfg | combine(ahto_config_overrides, recursive=True) %}
 # Managed by Ansible (role ahto). Changes here are overwritten on the next run.

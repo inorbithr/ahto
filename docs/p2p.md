@@ -376,6 +376,8 @@ from behind NAT. Only the demo's operator deploys this; the steps are:
 2. **Make the demo node's key** with `ahto p2p init --network <id>` on the demo node, and
    `admit` its peer ID with `--role bootstrap --role relay` on the CA machine. Copy the log to
    the demo node or `publish` it once it runs.
+   The relay-only deploy run (`--tags ahto_relay`) does the first half for you: it makes the key
+   (as the `ahto` user, once) and prints the peer ID in its output, before it turns p2p on.
 3. **Configure the demo node:**
 
    ```yaml
@@ -396,7 +398,7 @@ from behind NAT. Only the demo's operator deploys this; the steps are:
    The deploy role does both. `deploy/ansible/vars/demo-relay.yml` holds the shared part (UDP and TCP 4100,
    plain allow, no `limit`, and the `p2p:` settings above); the network id, CA key and announce addresses go in an
    extra-vars file kept outside the repo, at a path the operator chooses (for example `~/<private dir>/demo-relay-host.yml`), as `ahto_p2p_network`; it holds only those three, no secrets. Run `scripts/demo-server.sh root@<host> -e
-   @vars/demo-relay.yml -e @<host file>` (the script runs in `deploy/ansible`, so the repo file is `@vars/...`; the host file's path must be absolute) (`deploy/ansible/README.md`); rebuilding the host is the same command again. Without them the role opens
+   @vars/demo-relay.yml -e @<host file>` (the script runs in `deploy/ansible`, so the repo file is `@vars/...`; the host file's path must be absolute) (`deploy/ansible/README.md`); rebuilding the host is the same command again. On a host that was set up another way, `DOMAIN=<the demo domain> scripts/demo-server.sh root@<host> -e @vars/demo-relay.yml -e @<host file> --tags ahto_relay` adds only the relay (the `p2p:` block of its `ahto.yaml`, and the firewall rule) and keeps the rest of its config. Without them the role opens
    only SSH, 80 and 443 and writes no `p2p:` section. Keep `public: true` for the site: a public gateway without
    sign-in does not serve P2PService, and the demo node shares nothing.
 4. **Invite a laptop.** On the CA machine, `ahto p2p invite --network demo --bootstrap

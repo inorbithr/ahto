@@ -67,6 +67,20 @@ CI run 50098375140 (PR 1749, which does not touch p2p) failed `TestP2PMultiNode`
 
 Change (test only): `loopNode.up` checks that every requested transport bound, fails the test at once with the error, and on a restart retries for 5 s before failing. Not reproduced on a failing run here: 60 runs with `-count=20` x3 under load on the Linux host all passed with the change (the old code was not run), so the cause is read from the code and the CI log, not shown by a red run. Other pre-picked-port helpers, left alone because they need the port before the node starts: `freePort` in `src/p2p/addrs_test.go` and the closure `freePort` in `cli/p2p_test.go`.
 
+# Addendum 2026-12-17: the last pre-picked ports in p2p tests (issue 1800)
+
+CI run 50113901454 (PR 1749, which does not touch p2p) failed `TestBootstrapLoopbackWithLANNode` with `dial to self attempted`. The test picked two ports with `freePort` (listen on 127.0.0.1:0, read the port, close) and gave them to the nodes; the node under test bound the bootstrap node's port in between, so the bootstrap address pointed back at the dialer. The same pre-pick existed as a `freePort` closure in `cli/p2p_test.go` (`TestP2PServeReloadsPeers`) and in `TestAnnounceOverridesListen` (Linux only).
+
+Change (tests only; `Node.Self().Listen` already shows the bound address, so no product code moves):
+- `TestBootstrapLoopbackWithLANNode` listens on `/ip4/0.0.0.0/tcp/0` and reads the port back with a new `tcpPort` helper after each node starts.
+- `TestP2PServeReloadsPeers` writes `tcp/0` into the config and reads each network's port from `GET /v1/p2p/networks/{id}/self` once the service is up. The reload in that test rewrites the same config, so the networks keep their nodes and ports.
+- `TestAnnounceOverridesListen` must put the listen port into the announced address before the node exists, so it is the one place that needs a fixed port. `startOnFixedPort` picks a port, starts the node, and retries with a new port for up to 5 s when nothing bound (libp2p starts a node that bound none of its addresses, so an empty listen set counts as a failed bind); then it fails the test with the bind error, as `loopNode.up` does from #1798.
+- Both `freePort` helpers are gone.
+
+Duplicates left: `loopNode.addr` (`cli/p2p_multinode_test.go`) and `addr` (`src/p2p/p2p_test.go`) both build a TCP listen address with the peer ID from `Self().Listen`. They sit in different packages, whose test files cannot be imported, and sharing them would mean an exported non-test helper, so they stay as two small copies. `bindError` stays in `cli` (it checks the requested transports; the p2p tests need the empty-set check only).
+
+Proof: runs under load on the Linux host are in the pull request. Not reproduced from a red run here; the cause is read from the CI log and the code.
+
 # Addendum 2026-12-17: TestRevokedWindowOpensNothingElse waited for the OS to tell a holding peer (issue 1795)
 
 The issue read the line "the window lasted 2.0027s (bound 2s)" as a failed wall-clock bound. It is a `t.Logf`; the assertion is `bound-200ms <= d <= bound+2s` (1.8 s to 4 s), so 2.0027 s never failed it, and the code sets its own deadline (`RevokedNoticeTimeout`, `revoked.go`) with no injected clock in the package. The only failure was the next line, "the open phone stream: the stream stayed open": a separate cause, not a consequence of the timing.
@@ -74,3 +88,4 @@ The issue read the line "the window lasted 2.0027s (bound 2s)" as a failed wall-
 Reproduced on the Mac, unloaded (2026-12-17): `go test -count=8 -run TestRevokedWindowOpensNothingElse` failed 3 of 8; the Linux host passed 288 of 288 (24 binaries at GOMAXPROCS=2, race) and 50 of 50. In a failing run the node's side was closed (`Connectedness` NotConnected, no connection to the peer) while the peer's side still showed one open TCP connection; it learned of the close about 28 s later (the yamux keep-alive), never within the 3 s `wantReset` allows. A matrix of 5 runs per case isolated the trigger: with the peer's notice handler holding the stream unread (the test's `held`, "takes it and never answers"), the peer was not told in 6 of 10 runs; without it, in 0 of 10, with or without a phone stream. The node's close completed (no goroutine stuck in a close); why a holding peer misses the TCP close on macOS was not found.
 
 Decision: test fix. The test now asserts the node's own side of the open phone stream (the hub holds one before the revoke and none after the cut) instead of waiting on the peer's `Recv`, which measures the operating system. The product is unchanged. Not proven: whether libp2p or the OS keeps the close from a peer holding an unread stream (macOS only so far); a real revoked peer that holds the notice stream learns of the cut late, though the node refuses it everything meanwhile.
+||||||| e3d81ecb

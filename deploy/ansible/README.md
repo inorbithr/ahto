@@ -84,6 +84,23 @@ ahto_p2p_network:
 DOMAIN=<the demo domain> scripts/demo-server.sh root@<host> -e @vars/demo-relay.yml -e @<host file>
 ```
 
+A host that was set up another way (its `ahto.yaml` has hand-tuned values the template lacks) gets only the relay with
+the tag `ahto_relay`; a normal run skips it:
+
+```bash
+DOMAIN=<the demo domain> scripts/demo-server.sh root@<host> -e @vars/demo-relay.yml -e @<host file> --tags ahto_relay
+```
+
+It first makes the node's key for the network, once, with `ahto p2p init --network <id>` as the `ahto` user (the
+unit's own user and environment, so the key lands where the service looks; the task is skipped when the key file
+exists) and prints the node's peer ID in the run output: give it to the CA owner, who admits it (`docs/p2p.md`,
+"A demo organization", step 2). ahto does not start p2p on a network it has no key for. The run never prints the
+key. It opens 4100 in ufw, backs up `/etc/ahto/ahto.yaml`, adds or updates one marked `p2p:` block at the end of it
+(every other line stays byte for byte), checks (on the controller) that the file parses and has one top-level `p2p:`, restarts
+ahto only if the file changed and waits for `/healthz` (`ahto_relay_health_retries` x `ahto_relay_health_delay`).
+If ahto does not answer, the backup is put back, ahto is restarted and the run fails. A hand-written top-level `p2p:`
+key outside the block is refused. `tests/relay-only.yml` checks this on a scratch file.
+
 `demo-server.sh` changes into `deploy/ansible` before it runs ansible, so the repo's file is `@vars/demo-relay.yml`
 (a `deploy/ansible/...` path would not be found) and the host file's path must be absolute.
 
