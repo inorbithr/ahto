@@ -627,12 +627,14 @@ class PhoneAttest(_message.Message):
     def __init__(self, key_id: _Optional[bytes] = ..., attestation: _Optional[bytes] = ...) -> None: ...
 
 class PhonePushToken(_message.Message):
-    __slots__ = ("token", "environment")
+    __slots__ = ("token", "environment", "seal_key")
     TOKEN_FIELD_NUMBER: _ClassVar[int]
     ENVIRONMENT_FIELD_NUMBER: _ClassVar[int]
+    SEAL_KEY_FIELD_NUMBER: _ClassVar[int]
     token: bytes
     environment: str
-    def __init__(self, token: _Optional[bytes] = ..., environment: _Optional[str] = ...) -> None: ...
+    seal_key: bytes
+    def __init__(self, token: _Optional[bytes] = ..., environment: _Optional[str] = ..., seal_key: _Optional[bytes] = ...) -> None: ...
 
 class PhoneDetailGet(_message.Message):
     __slots__ = ("request_id", "item_id")
