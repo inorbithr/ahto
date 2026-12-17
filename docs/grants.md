@@ -60,14 +60,11 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.identity.v1.IdentityService.AcceptInvite` | public | write |
 | `ahto.identity.v1.IdentityService.AddCredential` | session | write |
 | `ahto.identity.v1.IdentityService.AdmitWorkload` | network.admin | write |
-| `ahto.identity.v1.IdentityService.AssignRole` | session | write |
 | `ahto.identity.v1.IdentityService.CancelQuorumRequest` | network.admin | write |
 | `ahto.identity.v1.IdentityService.CheckpointLog` | network.admin | write |
 | `ahto.identity.v1.IdentityService.CreateInvite` | network.admin | write |
 | `ahto.identity.v1.IdentityService.CreateOneTimeCode` | public | write |
-| `ahto.identity.v1.IdentityService.CreateRole` | session | write |
 | `ahto.identity.v1.IdentityService.CreateSignInChallenge` | public | write |
-| `ahto.identity.v1.IdentityService.DeleteRole` | session | write |
 | `ahto.identity.v1.IdentityService.ExportAuditEvents` | network.admin | read, stream |
 | `ahto.identity.v1.IdentityService.GetAuthorityStatus` | read | read |
 | `ahto.identity.v1.IdentityService.GetNetworkPolicy` | read | read |
@@ -79,7 +76,6 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.identity.v1.IdentityService.ListGuardians` | network.admin | read |
 | `ahto.identity.v1.IdentityService.ListInvites` | network.admin | read |
 | `ahto.identity.v1.IdentityService.ListPersons` | read | read |
-| `ahto.identity.v1.IdentityService.ListRoles` | session | read |
 | `ahto.identity.v1.IdentityService.ListSessions` | session | read |
 | `ahto.identity.v1.IdentityService.ListWorkloads` | network.admin | read |
 | `ahto.identity.v1.IdentityService.RekeyCA` | network.admin | write |
@@ -91,7 +87,6 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.identity.v1.IdentityService.SignOut` | session | write |
 | `ahto.identity.v1.IdentityService.SignQuorumRequest` | session | write |
 | `ahto.identity.v1.IdentityService.StartRecoveryRehearsal` | network.admin | write |
-| `ahto.identity.v1.IdentityService.UpdateRole` | session | write |
 | `ahto.identity.v1.IdentityService.VerifySignIn` | public | write |
 | `ahto.monitor.v1.MonitorService.AddMonitor` | network.admin | write |
 | `ahto.monitor.v1.MonitorService.GetMonitor` | read | read |

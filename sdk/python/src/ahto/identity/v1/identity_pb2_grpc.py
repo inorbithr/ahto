@@ -110,31 +110,6 @@ class IdentityServiceStub:
                 request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.RevokeRoleRequest.SerializeToString,
                 response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.RevokeRoleResponse.FromString,
                 _registered_method=True)
-        self.ListRoles = channel.unary_unary(
-                '/ahto.identity.v1.IdentityService/ListRoles',
-                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ListRolesRequest.SerializeToString,
-                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ListRolesResponse.FromString,
-                _registered_method=True)
-        self.CreateRole = channel.unary_unary(
-                '/ahto.identity.v1.IdentityService/CreateRole',
-                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CreateRoleRequest.SerializeToString,
-                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CreateRoleResponse.FromString,
-                _registered_method=True)
-        self.UpdateRole = channel.unary_unary(
-                '/ahto.identity.v1.IdentityService/UpdateRole',
-                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.UpdateRoleRequest.SerializeToString,
-                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.UpdateRoleResponse.FromString,
-                _registered_method=True)
-        self.DeleteRole = channel.unary_unary(
-                '/ahto.identity.v1.IdentityService/DeleteRole',
-                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.DeleteRoleRequest.SerializeToString,
-                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.DeleteRoleResponse.FromString,
-                _registered_method=True)
-        self.AssignRole = channel.unary_unary(
-                '/ahto.identity.v1.IdentityService/AssignRole',
-                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.AssignRoleRequest.SerializeToString,
-                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.AssignRoleResponse.FromString,
-                _registered_method=True)
         self.Revoke = channel.unary_unary(
                 '/ahto.identity.v1.IdentityService/Revoke',
                 request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.RevokeRequest.SerializeToString,
@@ -394,60 +369,6 @@ class IdentityServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def ListRoles(self, request, context):
-        """Lists the roles a caller can see, built-in and custom, each with the grants it holds, its
-        scope and what this caller may do with it, plus the caller's own ceiling per scope, so a
-        client can draw the role matrix without a copy of the rules. A pure read of this node's
-        snapshot, like ListPersons: it answers what this caller may see. A custom role in a group
-        scope shows only to that group's members and managers and to admins; ceilings, holder
-        counts and assignments show to admins and to the manager of that scope only. A caller with
-        no session gets UNAUTHENTICATED (NEED_READ would let a public visitor call it).
-        Draft: returns UNIMPLEMENTED until step 6 of RFC 0058 is built.
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def CreateRole(self, request, context):
-        """Defines a custom role: a name and a set of grants, in the organisation scope (admins) or
-        in one group (that group's managers). Every grant must be one the caller holds at that
-        scope (its ceiling), or the call is PERMISSION_DENIED and nothing is written. A role
-        never holds network.admin. `copy_of` makes a custom copy of a built-in or custom role.
-        The first custom role writes the minimum reader 11 to the log. Draft: UNIMPLEMENTED.
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def UpdateRole(self, request, context):
-        """Replaces a custom role's name and grants; its scope never changes. Adding a grant needs
-        that grant in the caller's ceiling; taking grants away or renaming needs only the
-        authority over the scope. Everyone who holds the role has the new grants at once.
-        Built-in roles are fixed: FAILED_PRECONDITION. Draft: UNIMPLEMENTED.
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def DeleteRole(self, request, context):
-        """Deletes a custom role that nobody holds. FAILED_PRECONDITION with the number of holders
-        while any assignment of it is in force: unassign first. Draft: UNIMPLEMENTED.
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def AssignRole(self, request, context):
-        """Gives a role to a person, a workload or a group, by reference: the holder follows the
-        role's later edits. Admins assign any role to anyone; a group's manager assigns a role
-        of that group, or an organisation role, to that group only, and only when the role's
-        grants are within the manager's own at that resource. Returns the grant, which
-        RevokeRole takes back. Draft: UNIMPLEMENTED.
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
     def Revoke(self, request, context):
         """Revokes a person, a credential, a workload or an invite, whichever target names, and
         returns its position in the log. Open sessions and streams of what is revoked end at
@@ -669,31 +590,6 @@ def add_IdentityServiceServicer_to_server(servicer, server):
                     servicer.RevokeRole,
                     request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.RevokeRoleRequest.FromString,
                     response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.RevokeRoleResponse.SerializeToString,
-            ),
-            'ListRoles': grpc.unary_unary_rpc_method_handler(
-                    servicer.ListRoles,
-                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ListRolesRequest.FromString,
-                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ListRolesResponse.SerializeToString,
-            ),
-            'CreateRole': grpc.unary_unary_rpc_method_handler(
-                    servicer.CreateRole,
-                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CreateRoleRequest.FromString,
-                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CreateRoleResponse.SerializeToString,
-            ),
-            'UpdateRole': grpc.unary_unary_rpc_method_handler(
-                    servicer.UpdateRole,
-                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.UpdateRoleRequest.FromString,
-                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.UpdateRoleResponse.SerializeToString,
-            ),
-            'DeleteRole': grpc.unary_unary_rpc_method_handler(
-                    servicer.DeleteRole,
-                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.DeleteRoleRequest.FromString,
-                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.DeleteRoleResponse.SerializeToString,
-            ),
-            'AssignRole': grpc.unary_unary_rpc_method_handler(
-                    servicer.AssignRole,
-                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.AssignRoleRequest.FromString,
-                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.AssignRoleResponse.SerializeToString,
             ),
             'Revoke': grpc.unary_unary_rpc_method_handler(
                     servicer.Revoke,
@@ -1270,141 +1166,6 @@ class IdentityService:
             '/ahto.identity.v1.IdentityService/RevokeRole',
             ahto_dot_identity_dot_v1_dot_identity__pb2.RevokeRoleRequest.SerializeToString,
             ahto_dot_identity_dot_v1_dot_identity__pb2.RevokeRoleResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def ListRoles(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/ahto.identity.v1.IdentityService/ListRoles',
-            ahto_dot_identity_dot_v1_dot_identity__pb2.ListRolesRequest.SerializeToString,
-            ahto_dot_identity_dot_v1_dot_identity__pb2.ListRolesResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def CreateRole(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/ahto.identity.v1.IdentityService/CreateRole',
-            ahto_dot_identity_dot_v1_dot_identity__pb2.CreateRoleRequest.SerializeToString,
-            ahto_dot_identity_dot_v1_dot_identity__pb2.CreateRoleResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def UpdateRole(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/ahto.identity.v1.IdentityService/UpdateRole',
-            ahto_dot_identity_dot_v1_dot_identity__pb2.UpdateRoleRequest.SerializeToString,
-            ahto_dot_identity_dot_v1_dot_identity__pb2.UpdateRoleResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def DeleteRole(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/ahto.identity.v1.IdentityService/DeleteRole',
-            ahto_dot_identity_dot_v1_dot_identity__pb2.DeleteRoleRequest.SerializeToString,
-            ahto_dot_identity_dot_v1_dot_identity__pb2.DeleteRoleResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def AssignRole(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/ahto.identity.v1.IdentityService/AssignRole',
-            ahto_dot_identity_dot_v1_dot_identity__pb2.AssignRoleRequest.SerializeToString,
-            ahto_dot_identity_dot_v1_dot_identity__pb2.AssignRoleResponse.FromString,
             options,
             channel_credentials,
             insecure,

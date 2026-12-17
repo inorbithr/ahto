@@ -375,14 +375,6 @@
   },
   {
     "tag": "identity",
-    "name": "AssignRole",
-    "method": "POST",
-    "path": "/v1/identity/roles/{role_id}/assign",
-    "description": "Gives a role to a person, a workload or a group, by reference: the holder follows the\nrole's later edits. Admins assign any role to anyone; a group's manager assigns a role\nof that group, or an organisation role, to that group only, and only when the role's\ngrants are within the manager's own at that resource. Returns the grant, which\nRevokeRole takes back. Draft: UNIMPLEMENTED.",
-    "secret": true
-  },
-  {
-    "tag": "identity",
     "name": "CancelQuorumRequest",
     "method": "POST",
     "path": "/v1/identity/quorum/{id}/cancel",
@@ -415,26 +407,10 @@
   },
   {
     "tag": "identity",
-    "name": "CreateRole",
-    "method": "POST",
-    "path": "/v1/identity/roles",
-    "description": "Defines a custom role: a name and a set of grants, in the organisation scope (admins) or\nin one group (that group's managers). Every grant must be one the caller holds at that\nscope (its ceiling), or the call is PERMISSION_DENIED and nothing is written. A role\nnever holds network.admin. `copy_of` makes a custom copy of a built-in or custom role.\nThe first custom role writes the minimum reader 11 to the log. Draft: UNIMPLEMENTED.",
-    "secret": true
-  },
-  {
-    "tag": "identity",
     "name": "CreateSignInChallenge",
     "method": "POST",
     "path": "/v1/identity/signin/challenge",
     "description": "Creates a sign-in challenge and returns its one-time nonce, the network fingerprint\nand the relying party id. The nonce is valid for 5 minutes and bound to this network\nand the caller's origin. The device key or passkey signs it, and VerifySignIn checks\nthe signature. Needs no session and takes no input.",
-    "secret": true
-  },
-  {
-    "tag": "identity",
-    "name": "DeleteRole",
-    "method": "DELETE",
-    "path": "/v1/identity/roles/{role_id}",
-    "description": "Deletes a custom role that nobody holds. FAILED_PRECONDITION with the number of holders\nwhile any assignment of it is in force: unassign first. Draft: UNIMPLEMENTED.",
     "secret": true
   },
   {
@@ -528,14 +504,6 @@
   },
   {
     "tag": "identity",
-    "name": "ListRoles",
-    "method": "GET",
-    "path": "/v1/identity/roles",
-    "description": "Lists the roles a caller can see, built-in and custom, each with the grants it holds, its\nscope and what this caller may do with it, plus the caller's own ceiling per scope, so a\nclient can draw the role matrix without a copy of the rules. A pure read of this node's\nsnapshot, like ListPersons: it answers what this caller may see. A custom role in a group\nscope shows only to that group's members and managers and to admins; ceilings, holder\ncounts and assignments show to admins and to the manager of that scope only. A caller with\nno session gets UNAUTHENTICATED (NEED_READ would let a public visitor call it).\nDraft: returns UNIMPLEMENTED until step 6 of RFC 0058 is built.",
-    "secret": true
-  },
-  {
-    "tag": "identity",
     "name": "ListSessions",
     "method": "GET",
     "path": "/v1/identity/sessions",
@@ -620,14 +588,6 @@
     "method": "POST",
     "path": "/v1/identity/guardians/rehearsal",
     "description": "Starts a recovery rehearsal and returns its quorum request. The guardians sign a\nthrowaway successor, which proves the network can be recovered; it passes once the\nthreshold have signed (SignQuorumRequest). Admins only. Takes no input.",
-    "secret": true
-  },
-  {
-    "tag": "identity",
-    "name": "UpdateRole",
-    "method": "PATCH",
-    "path": "/v1/identity/roles/{role_id}",
-    "description": "Replaces a custom role's name and grants; its scope never changes. Adding a grant needs\nthat grant in the caller's ceiling; taking grants away or renaming needs only the\nauthority over the scope. Everyone who holds the role has the new grants at once.\nBuilt-in roles are fixed: FAILED_PRECONDITION. Draft: UNIMPLEMENTED.",
     "secret": true
   },
   {

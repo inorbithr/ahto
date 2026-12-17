@@ -51,11 +51,6 @@ const (
 	IdentityService_AcceptInvite_FullMethodName           = "/ahto.identity.v1.IdentityService/AcceptInvite"
 	IdentityService_GrantRole_FullMethodName              = "/ahto.identity.v1.IdentityService/GrantRole"
 	IdentityService_RevokeRole_FullMethodName             = "/ahto.identity.v1.IdentityService/RevokeRole"
-	IdentityService_ListRoles_FullMethodName              = "/ahto.identity.v1.IdentityService/ListRoles"
-	IdentityService_CreateRole_FullMethodName             = "/ahto.identity.v1.IdentityService/CreateRole"
-	IdentityService_UpdateRole_FullMethodName             = "/ahto.identity.v1.IdentityService/UpdateRole"
-	IdentityService_DeleteRole_FullMethodName             = "/ahto.identity.v1.IdentityService/DeleteRole"
-	IdentityService_AssignRole_FullMethodName             = "/ahto.identity.v1.IdentityService/AssignRole"
 	IdentityService_Revoke_FullMethodName                 = "/ahto.identity.v1.IdentityService/Revoke"
 	IdentityService_GetNetworkPolicy_FullMethodName       = "/ahto.identity.v1.IdentityService/GetNetworkPolicy"
 	IdentityService_SetNetworkPolicy_FullMethodName       = "/ahto.identity.v1.IdentityService/SetNetworkPolicy"
@@ -174,35 +169,6 @@ type IdentityServiceClient interface {
 	// unknown grant or a person who holds none of the grants named; FAILED_PRECONDITION when
 	// it would leave the network with no admin.
 	RevokeRole(ctx context.Context, in *RevokeRoleRequest, opts ...grpc.CallOption) (*RevokeRoleResponse, error)
-	// Lists the roles a caller can see, built-in and custom, each with the grants it holds, its
-	// scope and what this caller may do with it, plus the caller's own ceiling per scope, so a
-	// client can draw the role matrix without a copy of the rules. A pure read of this node's
-	// snapshot, like ListPersons: it answers what this caller may see. A custom role in a group
-	// scope shows only to that group's members and managers and to admins; ceilings, holder
-	// counts and assignments show to admins and to the manager of that scope only. A caller with
-	// no session gets UNAUTHENTICATED (NEED_READ would let a public visitor call it).
-	// Draft: returns UNIMPLEMENTED until step 6 of RFC 0058 is built.
-	ListRoles(ctx context.Context, in *ListRolesRequest, opts ...grpc.CallOption) (*ListRolesResponse, error)
-	// Defines a custom role: a name and a set of grants, in the organisation scope (admins) or
-	// in one group (that group's managers). Every grant must be one the caller holds at that
-	// scope (its ceiling), or the call is PERMISSION_DENIED and nothing is written. A role
-	// never holds network.admin. `copy_of` makes a custom copy of a built-in or custom role.
-	// The first custom role writes the minimum reader 11 to the log. Draft: UNIMPLEMENTED.
-	CreateRole(ctx context.Context, in *CreateRoleRequest, opts ...grpc.CallOption) (*CreateRoleResponse, error)
-	// Replaces a custom role's name and grants; its scope never changes. Adding a grant needs
-	// that grant in the caller's ceiling; taking grants away or renaming needs only the
-	// authority over the scope. Everyone who holds the role has the new grants at once.
-	// Built-in roles are fixed: FAILED_PRECONDITION. Draft: UNIMPLEMENTED.
-	UpdateRole(ctx context.Context, in *UpdateRoleRequest, opts ...grpc.CallOption) (*UpdateRoleResponse, error)
-	// Deletes a custom role that nobody holds. FAILED_PRECONDITION with the number of holders
-	// while any assignment of it is in force: unassign first. Draft: UNIMPLEMENTED.
-	DeleteRole(ctx context.Context, in *DeleteRoleRequest, opts ...grpc.CallOption) (*DeleteRoleResponse, error)
-	// Gives a role to a person, a workload or a group, by reference: the holder follows the
-	// role's later edits. Admins assign any role to anyone; a group's manager assigns a role
-	// of that group, or an organisation role, to that group only, and only when the role's
-	// grants are within the manager's own at that resource. Returns the grant, which
-	// RevokeRole takes back. Draft: UNIMPLEMENTED.
-	AssignRole(ctx context.Context, in *AssignRoleRequest, opts ...grpc.CallOption) (*AssignRoleResponse, error)
 	// Revokes a person, a credential, a workload or an invite, whichever target names, and
 	// returns its position in the log. Open sessions and streams of what is revoked end at
 	// once on every node the authority reaches. Pass a short reason with no names or
@@ -467,56 +433,6 @@ func (c *identityServiceClient) RevokeRole(ctx context.Context, in *RevokeRoleRe
 	return out, nil
 }
 
-func (c *identityServiceClient) ListRoles(ctx context.Context, in *ListRolesRequest, opts ...grpc.CallOption) (*ListRolesResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ListRolesResponse)
-	err := c.cc.Invoke(ctx, IdentityService_ListRoles_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *identityServiceClient) CreateRole(ctx context.Context, in *CreateRoleRequest, opts ...grpc.CallOption) (*CreateRoleResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(CreateRoleResponse)
-	err := c.cc.Invoke(ctx, IdentityService_CreateRole_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *identityServiceClient) UpdateRole(ctx context.Context, in *UpdateRoleRequest, opts ...grpc.CallOption) (*UpdateRoleResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(UpdateRoleResponse)
-	err := c.cc.Invoke(ctx, IdentityService_UpdateRole_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *identityServiceClient) DeleteRole(ctx context.Context, in *DeleteRoleRequest, opts ...grpc.CallOption) (*DeleteRoleResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(DeleteRoleResponse)
-	err := c.cc.Invoke(ctx, IdentityService_DeleteRole_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *identityServiceClient) AssignRole(ctx context.Context, in *AssignRoleRequest, opts ...grpc.CallOption) (*AssignRoleResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(AssignRoleResponse)
-	err := c.cc.Invoke(ctx, IdentityService_AssignRole_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *identityServiceClient) Revoke(ctx context.Context, in *RevokeRequest, opts ...grpc.CallOption) (*RevokeResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RevokeResponse)
@@ -750,35 +666,6 @@ type IdentityServiceServer interface {
 	// unknown grant or a person who holds none of the grants named; FAILED_PRECONDITION when
 	// it would leave the network with no admin.
 	RevokeRole(context.Context, *RevokeRoleRequest) (*RevokeRoleResponse, error)
-	// Lists the roles a caller can see, built-in and custom, each with the grants it holds, its
-	// scope and what this caller may do with it, plus the caller's own ceiling per scope, so a
-	// client can draw the role matrix without a copy of the rules. A pure read of this node's
-	// snapshot, like ListPersons: it answers what this caller may see. A custom role in a group
-	// scope shows only to that group's members and managers and to admins; ceilings, holder
-	// counts and assignments show to admins and to the manager of that scope only. A caller with
-	// no session gets UNAUTHENTICATED (NEED_READ would let a public visitor call it).
-	// Draft: returns UNIMPLEMENTED until step 6 of RFC 0058 is built.
-	ListRoles(context.Context, *ListRolesRequest) (*ListRolesResponse, error)
-	// Defines a custom role: a name and a set of grants, in the organisation scope (admins) or
-	// in one group (that group's managers). Every grant must be one the caller holds at that
-	// scope (its ceiling), or the call is PERMISSION_DENIED and nothing is written. A role
-	// never holds network.admin. `copy_of` makes a custom copy of a built-in or custom role.
-	// The first custom role writes the minimum reader 11 to the log. Draft: UNIMPLEMENTED.
-	CreateRole(context.Context, *CreateRoleRequest) (*CreateRoleResponse, error)
-	// Replaces a custom role's name and grants; its scope never changes. Adding a grant needs
-	// that grant in the caller's ceiling; taking grants away or renaming needs only the
-	// authority over the scope. Everyone who holds the role has the new grants at once.
-	// Built-in roles are fixed: FAILED_PRECONDITION. Draft: UNIMPLEMENTED.
-	UpdateRole(context.Context, *UpdateRoleRequest) (*UpdateRoleResponse, error)
-	// Deletes a custom role that nobody holds. FAILED_PRECONDITION with the number of holders
-	// while any assignment of it is in force: unassign first. Draft: UNIMPLEMENTED.
-	DeleteRole(context.Context, *DeleteRoleRequest) (*DeleteRoleResponse, error)
-	// Gives a role to a person, a workload or a group, by reference: the holder follows the
-	// role's later edits. Admins assign any role to anyone; a group's manager assigns a role
-	// of that group, or an organisation role, to that group only, and only when the role's
-	// grants are within the manager's own at that resource. Returns the grant, which
-	// RevokeRole takes back. Draft: UNIMPLEMENTED.
-	AssignRole(context.Context, *AssignRoleRequest) (*AssignRoleResponse, error)
 	// Revokes a person, a credential, a workload or an invite, whichever target names, and
 	// returns its position in the log. Open sessions and streams of what is revoked end at
 	// once on every node the authority reaches. Pass a short reason with no names or
@@ -909,21 +796,6 @@ func (UnimplementedIdentityServiceServer) GrantRole(context.Context, *GrantRoleR
 }
 func (UnimplementedIdentityServiceServer) RevokeRole(context.Context, *RevokeRoleRequest) (*RevokeRoleResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RevokeRole not implemented")
-}
-func (UnimplementedIdentityServiceServer) ListRoles(context.Context, *ListRolesRequest) (*ListRolesResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method ListRoles not implemented")
-}
-func (UnimplementedIdentityServiceServer) CreateRole(context.Context, *CreateRoleRequest) (*CreateRoleResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method CreateRole not implemented")
-}
-func (UnimplementedIdentityServiceServer) UpdateRole(context.Context, *UpdateRoleRequest) (*UpdateRoleResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method UpdateRole not implemented")
-}
-func (UnimplementedIdentityServiceServer) DeleteRole(context.Context, *DeleteRoleRequest) (*DeleteRoleResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method DeleteRole not implemented")
-}
-func (UnimplementedIdentityServiceServer) AssignRole(context.Context, *AssignRoleRequest) (*AssignRoleResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method AssignRole not implemented")
 }
 func (UnimplementedIdentityServiceServer) Revoke(context.Context, *RevokeRequest) (*RevokeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Revoke not implemented")
@@ -1324,96 +1196,6 @@ func _IdentityService_RevokeRole_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
-func _IdentityService_ListRoles_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListRolesRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(IdentityServiceServer).ListRoles(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: IdentityService_ListRoles_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(IdentityServiceServer).ListRoles(ctx, req.(*ListRolesRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _IdentityService_CreateRole_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(CreateRoleRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(IdentityServiceServer).CreateRole(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: IdentityService_CreateRole_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(IdentityServiceServer).CreateRole(ctx, req.(*CreateRoleRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _IdentityService_UpdateRole_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(UpdateRoleRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(IdentityServiceServer).UpdateRole(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: IdentityService_UpdateRole_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(IdentityServiceServer).UpdateRole(ctx, req.(*UpdateRoleRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _IdentityService_DeleteRole_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(DeleteRoleRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(IdentityServiceServer).DeleteRole(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: IdentityService_DeleteRole_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(IdentityServiceServer).DeleteRole(ctx, req.(*DeleteRoleRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _IdentityService_AssignRole_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(AssignRoleRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(IdentityServiceServer).AssignRole(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: IdentityService_AssignRole_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(IdentityServiceServer).AssignRole(ctx, req.(*AssignRoleRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _IdentityService_Revoke_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(RevokeRequest)
 	if err := dec(in); err != nil {
@@ -1705,26 +1487,6 @@ var IdentityService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RevokeRole",
 			Handler:    _IdentityService_RevokeRole_Handler,
-		},
-		{
-			MethodName: "ListRoles",
-			Handler:    _IdentityService_ListRoles_Handler,
-		},
-		{
-			MethodName: "CreateRole",
-			Handler:    _IdentityService_CreateRole_Handler,
-		},
-		{
-			MethodName: "UpdateRole",
-			Handler:    _IdentityService_UpdateRole_Handler,
-		},
-		{
-			MethodName: "DeleteRole",
-			Handler:    _IdentityService_DeleteRole_Handler,
-		},
-		{
-			MethodName: "AssignRole",
-			Handler:    _IdentityService_AssignRole_Handler,
 		},
 		{
 			MethodName: "Revoke",

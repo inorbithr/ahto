@@ -16,9 +16,7 @@ const grantsFile = "../../docs/grants.md"
 func TestEveryRpcDeclaresANeed(t *testing.T) {
 	// The identity rpcs a signed-in person calls on its own, and the ones a visitor without
 	// a session may: named here so adding one is a visible change.
-	session := []string{"GetSession", "SignOut", "SignQuorumRequest", "RevokeSession", "AddCredential", "GetPerson", "ListCredentials", "ListSessions",
-		// the four role writes of RFC 0058 step 6: the rpc decides by the caller's own ceiling
-		"ListRoles", "CreateRole", "UpdateRole", "DeleteRole", "AssignRole"}
+	session := []string{"GetSession", "SignOut", "SignQuorumRequest", "RevokeSession", "AddCredential", "GetPerson", "ListCredentials", "ListSessions"}
 	public := []string{"CreateSignInChallenge", "VerifySignIn", "CreateOneTimeCode", "AcceptInvite"}
 	rpcs := CatalogRpcs()
 	if len(rpcs) < 150 {
