@@ -88,7 +88,7 @@ func (nd *Node) SendRemovalAck(ctx context.Context, to peer.ID, a RemovalAck) er
 // that sent it and what it said. An ack is dropped unless the log names its sender live and
 // the sender's own key signed it. Call it once, on the node that keeps receipts.
 func (nd *Node) OnRemovalAck(f func(peer.ID, RemovalAck)) {
-	nd.h.SetStreamHandler(nd.removalProto(), func(st network.Stream) {
+	ServeStream(nd.h, nd.n.ID, "removal", func(st network.Stream) {
 		defer func() { _ = st.Close() }()
 		_ = st.SetReadDeadline(time.Now().Add(RemovalAckTimeout))
 		var buf [removalBody + ed25519.SignatureSize]byte

@@ -210,16 +210,17 @@ func (p *Policy) liveMember(id peer.ID, now time.Time) bool {
 	return named && live
 }
 
-// memberNode is true for a live node the log names with the member role. A node admitted
-// only as relay, bootstrap or client is a live member of the network and is not one of these:
-// the roles say what a node may be given, and only member says it may hold the network's
-// repositories (RFC 0008, 2026-12-17). It allocates nothing.
+// memberNode is true for a live node the log names with the member role and not the client
+// role. A node admitted only as relay or bootstrap is a live member of the network and is not
+// one of these: only member says it may hold the network's repositories. A client (a phone) is
+// refused whatever else it holds: it reads through the phone link under its own credential
+// (RFC 0008, 2026-12-17). It allocates nothing.
 func (p *Policy) memberNode(id peer.ID, now time.Time) bool {
 	if _, off := p.disabled[id]; off {
 		return false
 	}
 	bits, live, named := p.roles(id, now)
-	return named && live && bits&roleBit(RoleMember) != 0
+	return named && live && bits&roleBit(RoleMember) != 0 && bits&roleBit(RoleClient) == 0
 }
 
 // relays are the peers a relay client may reserve on: the live members the log gives the

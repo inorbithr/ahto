@@ -1,14 +1,19 @@
 package identity
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
+	"slices"
 	"testing"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func newPeer(t *testing.T) peer.ID {
@@ -90,5 +95,46 @@ func TestAdmitListWorkloads(t *testing.T) {
 	// A revoked peer may be admitted again.
 	if _, err := f.client.AdmitWorkload(as, &identityv1.AdmitWorkloadRequest{PeerId: pid.String(), Name: "ci2"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The key of a node admitted only as relay and bootstrap is a live member of the network and
+// nothing else: it is no credential, so it cannot sign in as a person, get a session, or pass
+// Authorize as a member (RFC 0008, 2026-12-17).
+func TestNodeKeyOfRelayBootstrapNodeIsNoPerson(t *testing.T) {
+	f, rpc, _, _, _ := neverFixture(t)
+	_, node, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lp, err := crypto.UnmarshalEd25519PublicKey(node.Public().(ed25519.PublicKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := peer.IDFromPublicKey(lp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bits := uint64(1<<slices.Index(p2p.Roles, p2p.RoleRelay) | 1<<slices.Index(p2p.Roles, p2p.RoleBootstrap))
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindAdmit, Arg: bits, F: [][]byte{[]byte(pid), []byte("relay"), nil}})
+	if g, ok := f.log.Snapshot().Lookup(pid); !ok || !g.Live {
+		t.Fatal("the relay node is not a live member")
+	}
+
+	// It cannot sign in: its key is no credential of any person.
+	_, secret, err := f.signIn(ctx(origin, ""), node, origin)
+	if err == nil || secret != "" {
+		t.Fatalf("the node key signed in (session %q, err %v)", secret, err)
+	}
+	key, _ := p2p.KeyV2(node)
+	if g, ok := f.log.Snapshot().Credential(key); ok {
+		t.Fatalf("the node key is a credential: %+v", g)
+	}
+
+	// With no session it passes no Authorize, a read of a repository included.
+	for name, c := range map[string]*protocol.Caller{"remote": {}, "forged session": {Session: [32]byte{1}, HasSession: true}} {
+		if _, err := f.svc.Authorize(c, rpc("ListRepositories"), &sourcev1.ListRepositoriesRequest{}); status.Code(err) != codes.Unauthenticated {
+			t.Errorf("%s: Authorize = %v, want Unauthenticated", name, err)
+		}
 	}
 }
