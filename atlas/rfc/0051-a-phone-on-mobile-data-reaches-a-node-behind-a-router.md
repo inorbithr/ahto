@@ -1459,3 +1459,16 @@ The TLA+ specs (`atlas/specs/`) model join requests, grants and the authority, n
 - 2026-12-12: question 16 has a proposed answer (the invite is the pass on a relay, with threat notes); a proposal for the owner to decide. Docs only, nothing built.
 - 2026-12-16 (an admitted phone is not dialed, issue 1620, study 0114): the gateway dialed an admitted phone every round and logged "member not reached ... set announce on it", though a phone announces no address and dials out. The log keeps no device kind, so `AdmitMember` gives an admit that answers a pending phone join request the existing `client` role (with `member` when none was named), and `dialMembers` skips a live client member with one debug line the first time. A phone admitted earlier keeps `member` until it is admitted again. Tests: `TestDialSkipsClientMember`, `TestWithClientRole`, `TestAdmitMemberGivesAPhoneTheClientRole`. No TLA+ spec changes: the log, its entries and its rules are as they were.
 - 2026-12-16 (decline a join request, a re-announce after a restart, issue 1650, study 0105): `P2PService.DeclineJoinRequest{network, peer_id}` (admin grant) signs the revoke entry `ahto p2p revoke` signs, through the new `Ops.Revoke` (the one `signEntry` of the command line), drops the request, wakes the watchers and reloads the log, so the joiner's next `GetJoinStatus` reads declined (`answerJoinQuery` already read a revoked peer as declined). Typed refusals: `join_request_unknown` (NOT_FOUND), `already_member` (FAILED_PRECONDITION, the log admitted the peer), `not_admin` (FAILED_PRECONDITION, no CA key on this node). The per-peer announce limit lets a peer through when it has a waiting request under the same name and, once the invite is opened, the same invite id (`pairing.waiting`); the new exchange replaces the old request, so both sides show a fresh compare code (the old code cannot be repeated: it hashes the joiner's nonce, which a restart lost). Another name or invite, and every peer with no waiting request, still get `join_rate_limited`. Not built: keeping the joiner's record across a restart.
+
+## Addendum 2026-12-17: a relay-only run for a host set up another way
+
+The deploy role writes the whole `ahto.yaml` from its template, so `--tags ahto_config` on a host with hand-tuned
+values (parse workers, query memory, dated comments) would replace them. Decision: `--tags ahto_relay` (tagged
+`never` as well, so a normal run skips it) adds or updates one marked `p2p:` block at the end of the existing file with
+`blockinfile`, after a backup; every other line stays byte for byte. The block comes from `ahto_p2p_section`, the same
+value the template uses (one merge of `ahto_p2p_relay` and `ahto_p2p_network`). The result must parse as YAML and have
+exactly one top-level `p2p:` before it replaces the file (the repo has no `ahto check` of a config file to call). ahto
+restarts only when the file changed; if `/healthz` does not answer in 30 tries 2 s apart the backup is restored, ahto
+restarted and the run fails. The ufw rule task carries the tag so 4100 opens in the same run. Proof:
+`deploy/ansible/tests/relay-only.yml` (kept lines, added block, backup, no change on a second run, a second `p2p:` key
+refused), run by `scripts/deploy-check.sh ansible`. Not proven on a host: the restart, the wait and the rollback with a real systemd.
