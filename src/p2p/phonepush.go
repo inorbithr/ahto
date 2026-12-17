@@ -73,11 +73,12 @@ var (
 	pushAEAD = hpke.ChaCha20Poly1305()
 )
 
-// pushItem is the newest item of the publish that woke the phones: what a sealed push names.
-// network is read when a push is built, on the sender's goroutine, and only for a phone with a key.
+// pushItem is the newest new item of the publish that woke the phones: what a sealed push names.
+// It is a value of two pointers (the hub for the fingerprint, the row the table already holds), so
+// the publish path allocates nothing for it; the zero value sends the generic push.
 type pushItem struct {
-	network                  func() string // the network fingerprint
-	id, project, title, kind string
+	hub *PhoneHub
+	it  *p2pv1.PhoneItem
 }
 
 // pushPlain is the sealed plaintext (the phone team's contract, v 1).
@@ -93,19 +94,17 @@ type pushPlain struct {
 // build is the APNs body and collapse id for the phone holding tok. Without a key, with no item, or
 // when the seal cannot be made, it is the generic push, unchanged. The sealed payload is at most
 // pushMaxPayload bytes: the title is cut (on a rune boundary) to make it so.
-func (it *pushItem) build(tok pushToken) (body []byte, collapse string) {
-	if it == nil || len(tok.Seal) != pushSealKeyLen {
+func (pi pushItem) build(tok pushToken) (body []byte, collapse string) {
+	if pi.it == nil || len(tok.Seal) != pushSealKeyLen {
 		return pushBody, pushCollapseID
 	}
 	pk, err := pushKEM.NewPublicKey(tok.Seal)
 	if err != nil {
 		return pushBody, pushCollapseID
 	}
-	fp := ""
-	if it.network != nil {
-		fp = it.network()
-	}
-	pl := pushPlain{V: 1, Network: fp, Project: it.project, Title: it.title, Item: it.id, Kind: it.kind}
+	fp := pi.hub.networkFingerprint()
+	it := pi.it
+	pl := pushPlain{V: 1, Network: fp, Project: it.GetProject(), Title: it.GetTitle(), Item: it.GetId(), Kind: it.GetKind()}
 	// base64 of (enc[32] || plaintext || tag[16]) must fit between the head and the tail.
 	room := (pushMaxPayload - len(pushSealedHead) - len(pushSealedTail)) / 4 * 3
 	maxPlain := room - pushSealKeyLen - pushTagLen
@@ -145,7 +144,7 @@ func (it *pushItem) build(tok pushToken) (body []byte, collapse string) {
 	h := sha256.New()
 	h.Write(tok.Seal)
 	h.Write([]byte(fp))
-	h.Write([]byte(it.id))
+	h.Write([]byte(it.GetId()))
 	var sum [sha256.Size]byte
 	return body, "ahto-" + hex.EncodeToString(h.Sum(sum[:0])[:16])
 }
@@ -192,7 +191,7 @@ type pushJob struct {
 	tokens *pushTokens
 	peer   string
 	tok    pushToken
-	item   *pushItem // the newest item of the publish; nil sends the generic push
+	item   pushItem // the newest item of the publish; the zero value sends the generic push
 }
 
 type pushToken struct {
@@ -465,7 +464,7 @@ func (t *pushTokens) saveLocked() {
 
 // wake queues one push for each phone that has a token and was not pushed in the last minute.
 // item is the newest item of the publish; a phone with a seal key gets it sealed.
-func (t *pushTokens) wake(s *PushSender, peers []string, item *pushItem) {
+func (t *pushTokens) wake(s *PushSender, peers []string, item pushItem) {
 	now := s.now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -518,15 +517,14 @@ func (h *PhoneHub) pushToken(c *PhoneConn, b []byte) {
 // log, RFC 0008) for the sealed push.
 func (h *PhoneHub) setFingerprint(f func() string) { h.fingerprint.Store(&f) }
 
-// pushItem is the newest new item of a publish, as a sealed push names it. The fingerprint is read
-// by the sender, and only for a phone with a key.
-func (h *PhoneHub) pushItem(it *p2pv1.PhoneItem) *pushItem {
-	if it == nil {
-		return nil
+// networkFingerprint is what a sealed push names as the network: the fingerprint the node gave the
+// hub, else the hub's network id. A nil hub gives "".
+func (h *PhoneHub) networkFingerprint() string {
+	if h == nil {
+		return ""
 	}
-	net := func() string { return h.network }
 	if f := h.fingerprint.Load(); f != nil {
-		net = *f
+		return (*f)()
 	}
-	return &pushItem{network: net, id: it.GetId(), project: it.GetProject(), title: it.GetTitle(), kind: it.GetKind()}
+	return h.network
 }

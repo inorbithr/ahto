@@ -122,7 +122,9 @@ func TestPhonePushSealedRoundTrip(t *testing.T) {
 func TestPhonePushSealNegativeControl(t *testing.T) {
 	priv, pub := sealKeys(t)
 	other, _ := sealKeys(t)
-	it := &pushItem{network: func() string { return "fp" }, id: "i1", project: "p", title: "t", kind: "k"}
+	h := NewPhoneHub("acme", "gw")
+	h.setFingerprint(func() string { return "fp" })
+	it := pushItem{hub: h, it: &p2pv1.PhoneItem{Id: "i1", Project: "p", Title: "t", Kind: "k"}}
 	body, _ := it.build(pushToken{Token: "01", Env: pushEnvProd, Seal: pub})
 	if _, err := openPush(priv, body); err != nil {
 		t.Fatalf("control: %v", err)
@@ -177,7 +179,9 @@ func TestPhonePushSealedSizeBound(t *testing.T) {
 	}
 	for name, title := range cases {
 		t.Run(name, func(t *testing.T) {
-			it := &pushItem{network: func() string { return strings.Repeat("f", 64) }, id: strings.Repeat("i", 128), project: "proj", title: title, kind: "permission_prompt"}
+			h := NewPhoneHub("acme", "gw")
+			h.setFingerprint(func() string { return strings.Repeat("f", 64) })
+			it := pushItem{hub: h, it: &p2pv1.PhoneItem{Id: strings.Repeat("i", 128), Project: "proj", Title: title, Kind: "permission_prompt"}}
 			body, collapse := it.build(pushToken{Seal: pub})
 			if len(body) > pushMaxPayload {
 				t.Fatalf("payload is %d bytes", len(body))
@@ -206,11 +210,11 @@ func TestPhonePushSealedSizeBound(t *testing.T) {
 // fall back to the generic push rather than send nothing.
 func TestPhonePushSealFallsBackToGeneric(t *testing.T) {
 	_, pub := sealKeys(t)
-	huge := &pushItem{id: "i", project: strings.Repeat("p", 5000), kind: "k"}
+	huge := pushItem{it: &p2pv1.PhoneItem{Id: "i", Project: strings.Repeat("p", 5000), Kind: "k"}}
 	if body, c := huge.build(pushToken{Seal: pub}); !bytes.Equal(body, pushBody) || c != pushCollapseID {
 		t.Fatal("an unfittable item was not sent generic")
 	}
-	if body, c := (*pushItem)(nil).build(pushToken{Seal: pub}); !bytes.Equal(body, pushBody) || c != pushCollapseID {
+	if body, c := (pushItem{}).build(pushToken{Seal: pub}); !bytes.Equal(body, pushBody) || c != pushCollapseID {
 		t.Fatal("no item was not sent generic")
 	}
 }

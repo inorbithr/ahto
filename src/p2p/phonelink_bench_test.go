@@ -102,11 +102,12 @@ func BenchmarkPhonePushBuild(b *testing.B) {
 		b.Fatal(err)
 	}
 	seal := priv.PublicKey().Bytes()
-	fp := func() string { return "9f2c4e7a1b3d5c6e8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5" }
-	short := &pushItem{network: fp, id: "item-7f3a", project: "ahto", title: "Allow go test ./...?", kind: "permission_prompt"}
-	long := &pushItem{network: fp, id: "item-7f3a", project: "ahto", title: strings.Repeat("a", 20000), kind: "permission_prompt"}
+	h := NewPhoneHub("acme", "gw")
+	h.setFingerprint(func() string { return "9f2c4e7a1b3d5c6e8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5" })
+	short := pushItem{hub: h, it: &p2pv1.PhoneItem{Id: "item-7f3a", Project: "ahto", Title: "Allow go test ./...?", Kind: "permission_prompt"}}
+	long := pushItem{hub: h, it: &p2pv1.PhoneItem{Id: "item-7f3a", Project: "ahto", Title: strings.Repeat("a", 20000), Kind: "permission_prompt"}}
 	for name, c := range map[string]struct {
-		it  *pushItem
+		it  pushItem
 		tok pushToken
 	}{
 		"generic":     {short, pushToken{}},

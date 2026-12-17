@@ -506,7 +506,7 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 	h.mu.Unlock()
 	if len(wake) > 0 { // outside the lock: the token store may write a file
 		ps := h.push.Load()
-		ps.tokens.wake(ps.sender, wake, h.pushItem(newest))
+		ps.tokens.wake(ps.sender, wake, pushItem{hub: h, it: newest})
 	}
 	return resp, err
 }
