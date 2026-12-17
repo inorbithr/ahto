@@ -322,12 +322,12 @@ func parseID(h string) (id [32]byte, ok bool) {
 // throttled is the refusal of a sign-in step on a public node once its bucket is empty: the start
 // and finish of a sign-in and an invite's redemption are what a guesser or a crowd of strangers
 // presses on. Another node (loopback, a team) is not held to it. The bucket and its rate are
-// signInRate's, the one the provider sign-in uses (RFC 0032).
-func (s *Service) throttled(step string, now time.Time) error {
+// signInRate's, the one the provider sign-in uses (RFC 0032), kept per client address so a stranger cannot drain it for the owner.
+func (s *Service) throttled(ctx context.Context, step string, now time.Time) error {
 	if !s.Public {
 		return nil
 	}
-	if wait := s.sso.limit.Take(step, now); wait > 0 {
+	if wait := s.sso.limit.Take(step+"|"+protocol.FromGateway(ctx, protocol.MDAddr), now); wait > 0 {
 		return status.Errorf(codes.ResourceExhausted, "too many %s; try again in %d seconds", step, int(wait.Seconds())+1)
 	}
 	return nil
@@ -338,7 +338,7 @@ func (s *Service) CreateSignInChallenge(ctx context.Context, _ *identityv1.Creat
 	if !s.on() {
 		return nil, errOff
 	}
-	if err := s.throttled("sign-in starts", s.now()); err != nil {
+	if err := s.throttled(ctx, "sign-in starts", s.now()); err != nil {
 		return nil, err
 	}
 	fp, err := s.Fingerprint()
@@ -404,7 +404,7 @@ func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignIn
 		return nil, errOff
 	}
 	now := s.now()
-	if err := s.throttled("sign-in attempts", now); err != nil {
+	if err := s.throttled(ctx, "sign-in attempts", now); err != nil {
 		return nil, err
 	}
 	action := "session.sign_in"

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -160,11 +161,13 @@ func (s Settings) neverNeedsSignIn() error {
 }
 
 // publicAuthority keeps a public node's sign-in apart from any network it only belongs to (atlas/rfc/0059,
-// section of 2026-12-17). A public node that is also a relay or bootstrap member of a network someone
-// else runs must never take that network's membership log as its identity: whoever admins that network
-// would then admin the demo, and every person the demo signs in would join that network. So the network
-// whose authority.member is set must be the node's own: it dials no bootstrap peer (it is the one
-// others dial), and no other network of the node is the same one under another id (same ca).
+// section 14). A public node that is also a relay or bootstrap member of a network someone else runs must
+// never take that network's membership log as its identity: whoever admins that network would then admin
+// the node, and every person it signs in would join that network. So the network whose authority.member is
+// set must be one this node founded, shown by the CA key it holds: the key file at p2p's CAKeyPath must
+// load and its public key must be the network's ca. A bootstrap node's entry (id, ca, announce, listen) has
+// no bootstrap list either, so the list proves nothing. No other network of the node may be the same one
+// (same id or ca). Key material is never printed.
 func (s Settings) publicAuthority() error {
 	if !s.Public || !s.P2P.Enabled {
 		return nil
@@ -174,8 +177,8 @@ func (s Settings) publicAuthority() error {
 		if !n.Authority.Member {
 			continue
 		}
-		if len(n.Bootstrap) > 0 {
-			errs = append(errs, fmt.Errorf("p2p.networks[%d] (%s): a public node's sign-in network must be one this node founded, but authority.member is set on a network it joined (it lists bootstrap peers): a public node that relays for another network must not use that network as its identity; give the node its own network for sign-in", i, n.ID))
+		if !s.holdsOwnCA(n) {
+			errs = append(errs, fmt.Errorf("p2p.networks[%d] (%s): a public node's sign-in network must be one this node founded, but this node holds no CA key that matches its ca (%s): a public node that relays for another network must not use that network as its identity; give the node its own network for sign-in", i, n.ID, s.P2P.CAKeyPath(n)))
 		}
 		for j, o := range s.P2P.Networks {
 			if j != i && (o.ID == n.ID || n.CA != "" && o.CA == n.CA) {
@@ -184,6 +187,12 @@ func (s Settings) publicAuthority() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// holdsOwnCA reports whether the CA key file of n loads and its public key is n's ca.
+func (s Settings) holdsOwnCA(n p2p.Network) bool {
+	k, _, err := p2p.LoadEd25519(s.P2P.CAKeyPath(n), false)
+	return err == nil && n.CA != "" && p2p.FormatCA(k.Public().(ed25519.PublicKey)) == n.CA
 }
 
 // debuggerOnly are the Debugger's RPCs no MCP client may call. A probe goes live only

@@ -10,9 +10,11 @@ how to bring someone in, and how a network is recovered. It is built and has tes
 
 A node run with `public: true` that turns sign-in on keeps three rules (RFC 0059, section 14):
 
-- It refuses to start if the network with `authority.member: true` lists bootstrap peers (it is a network the node joined, not one it founded) or is the same network as another of its `p2p.networks` (same `id` or `ca`). Give the node a network of its own for sign-in; it may still belong to others as a relay or bootstrap member.
+- It refuses to start unless the network with `authority.member: true` is one this node founded: the CA key file for the network (`<id>.ca.key` in `p2p.dir`) must exist and match the network's `ca`. A bootstrap or relay entry of someone else's network (id, `ca`, announce, listen) holds no such key and is refused. It also refuses a network that is the same as another of its `p2p.networks` (same `id` or `ca`). Give the node a network of its own for sign-in; it may still belong to others as a relay or bootstrap member.
 - The `P2PService`, `PhoneLinkService` and picture rpcs stay out of its catalog with sign-in on, as they do with it off, and the debugger stays denied except `GetNodeStats` for an admin. Use the CLI on the machine for peer administration. With `protocol.allow_remote` and no `public`, they stay out only while sign-in is off.
-- Its session cookie is `HttpOnly`, `SameSite=Strict` and `Secure`, a write with the cookie must come from the node's own origin, sign-in starts, finishes and invite redemptions are rate limited, and the admin listener is never started.
+- Its session cookie is `HttpOnly`, `SameSite=Strict` and `Secure`, a write with the cookie must come from the node's own origin, sign-in starts, finishes and invite redemptions are rate limited per client address (so a stranger cannot drain the bucket for the owner), and the admin listener is never started.
+
+The reverse proxy in front of a public node must send `X-Forwarded-For` (or `CF-Connecting-IP` / `X-Real-IP`), or be listed in `protocol.trusted_proxies`. Without it the gateway sees a request from this machine: the session cookie is not marked `Secure` and every visitor shares one rate-limit key. The deploy check for a node with sign-in on verifies that `Set-Cookie` carries `Secure` through the real proxy.
 
 ## When it applies
 

@@ -8,6 +8,7 @@ import (
 	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	"github.com/inorbithr/ahto/src/protocol"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -15,11 +16,14 @@ import (
 // provider sign-in's bucket, so a crowd of strangers or a guesser is slowed after signInRate.Burst
 // tries; another node is not held to it (atlas/rfc/0059, section of 2026-12-17).
 func TestPublicNodeThrottlesSignInSteps(t *testing.T) {
-	steps := map[string]func(*Service) error{
-		"start":  func(s *Service) error { _, err := s.CreateSignInChallenge(context.Background(), nil); return err },
-		"finish": func(s *Service) error { _, err := s.VerifySignIn(context.Background(), codeReq("000000")); return err },
-		"invite": func(s *Service) error {
-			_, err := s.AcceptInvite(context.Background(), &identityv1.AcceptInviteRequest{})
+	from := func(addr string) context.Context {
+		return metadata.NewIncomingContext(context.Background(), metadata.Pairs(protocol.MDAddr, addr))
+	}
+	steps := map[string]func(*Service, context.Context) error{
+		"start":  func(s *Service, c context.Context) error { _, err := s.CreateSignInChallenge(c, nil); return err },
+		"finish": func(s *Service, c context.Context) error { _, err := s.VerifySignIn(c, codeReq("000000")); return err },
+		"invite": func(s *Service, c context.Context) error {
+			_, err := s.AcceptInvite(c, &identityv1.AcceptInviteRequest{})
 			return err
 		},
 	}
@@ -29,12 +33,16 @@ func TestPublicNodeThrottlesSignInSteps(t *testing.T) {
 			f.svc.Public = public
 			limited := false
 			for range signInRate.Burst + 3 {
-				if status.Code(step(f.svc)) == codes.ResourceExhausted {
+				if status.Code(step(f.svc, from("203.0.113.7"))) == codes.ResourceExhausted {
 					limited = true
 				}
 			}
 			if limited != public {
 				t.Errorf("%s, public=%v: limited=%v", name, public, limited)
+			}
+			// A stranger who drained his own bucket leaves another client's whole.
+			if public && status.Code(step(f.svc, from("198.51.100.9"))) == codes.ResourceExhausted {
+				t.Errorf("%s: one client's tries drained another's", name)
 			}
 		}
 	}

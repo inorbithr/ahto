@@ -1288,10 +1288,10 @@ the contract.
 
 **Decided.**
 
-1. `Settings.Validate` gains `publicAuthority`: on a public node with p2p on, a network with `authority.member` set must be the node's own, so it lists no bootstrap peer, and no other network of the node is the same one (same id or same `ca`). Refusal at start with an error that names the network. The config has no per-network relay field (relay is a node setting), so "a network it joined" is read as "a network with bootstrap peers"; a founder's network has none because the others dial it.
+1. `Settings.Validate` gains `publicAuthority`: on a public node with p2p on, a network with `authority.member` set must be the node's own, shown by the CA key it holds (the `<id>.ca.key` file must load and its public key must be the network's `ca`), and no other network of the node is the same one (same id or `ca`). Refusal at start with an error that names the network and never prints key material. First built as "lists no bootstrap peer"; the security review found that a bootstrap node's entry (id, ca, announce, listen) has no bootstrap list either, so the CA key is the test.
 2. `denyP2P`: on a public node the P2P, phone-link and picture services stay out of the catalog with sign-in on or off. With `protocol.allow_remote` alone they stay out only while sign-in is off: a team gateway's admins govern their network through them, and the roles already hold them to `NEED_ADMIN`. The cost on a public node: the admin uses the CLI on the machine for peer administration.
 3. The session cookie is Secure on a public node for any caller not on this machine, whatever the hop.
-4. `Service.throttled` takes from the existing sign-in bucket (`signInRate`, unchanged) for the sign-in start, the finish and the invite redemption, on a public node only.
+4. `Service.throttled` takes from the existing sign-in bucket (`signInRate`, unchanged) for the sign-in start, the finish and the invite redemption, on a public node only, keyed per client address (`ahto-addr`, the limiter's own client key) so a stranger cannot drain it for the owner. Behind a proxy that sends no forwarding header every visitor shares one key and the cookie is not Secure; docs/identity.md says the proxy must send `X-Forwarded-For`.
 5. Tests pin each property, including the ones that already held (admin rpcs refuse a non-admin, the origin rule, the admin listener).
 
 **Built.** The PR that adds this section (ADR 0071 for the write gate it extends; no new ADR). Not proven live: sign-in with a real browser behind the demo's proxy.
