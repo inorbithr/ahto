@@ -796,25 +796,25 @@ func (AuditEvent_Scope) EnumDescriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{73, 1}
 }
 
-type SignInEvent_State int32
+type WatchSignInResponse_State int32
 
 const (
-	SignInEvent_STATE_UNSPECIFIED     SignInEvent_State = 0
-	SignInEvent_STATE_WAITING_BROWSER SignInEvent_State = 1
+	WatchSignInResponse_STATE_UNSPECIFIED     WatchSignInResponse_State = 0
+	WatchSignInResponse_STATE_WAITING_BROWSER WatchSignInResponse_State = 1
 	// The gateway has the code, the authority is checking.
-	SignInEvent_STATE_EXCHANGING SignInEvent_State = 2
+	WatchSignInResponse_STATE_EXCHANGING WatchSignInResponse_State = 2
 	// binding_token is set.
-	SignInEvent_STATE_BIND_DEVICE SignInEvent_State = 3
+	WatchSignInResponse_STATE_BIND_DEVICE WatchSignInResponse_State = 3
 	// request_id is set; the watch stays open until an admin decides.
-	SignInEvent_STATE_PENDING_APPROVAL SignInEvent_State = 4
+	WatchSignInResponse_STATE_PENDING_APPROVAL WatchSignInResponse_State = 4
 	// reason is set.
-	SignInEvent_STATE_REFUSED SignInEvent_State = 5
-	SignInEvent_STATE_EXPIRED SignInEvent_State = 6
+	WatchSignInResponse_STATE_REFUSED WatchSignInResponse_State = 5
+	WatchSignInResponse_STATE_EXPIRED WatchSignInResponse_State = 6
 )
 
-// Enum value maps for SignInEvent_State.
+// Enum value maps for WatchSignInResponse_State.
 var (
-	SignInEvent_State_name = map[int32]string{
+	WatchSignInResponse_State_name = map[int32]string{
 		0: "STATE_UNSPECIFIED",
 		1: "STATE_WAITING_BROWSER",
 		2: "STATE_EXCHANGING",
@@ -823,7 +823,7 @@ var (
 		5: "STATE_REFUSED",
 		6: "STATE_EXPIRED",
 	}
-	SignInEvent_State_value = map[string]int32{
+	WatchSignInResponse_State_value = map[string]int32{
 		"STATE_UNSPECIFIED":      0,
 		"STATE_WAITING_BROWSER":  1,
 		"STATE_EXCHANGING":       2,
@@ -834,30 +834,30 @@ var (
 	}
 )
 
-func (x SignInEvent_State) Enum() *SignInEvent_State {
-	p := new(SignInEvent_State)
+func (x WatchSignInResponse_State) Enum() *WatchSignInResponse_State {
+	p := new(WatchSignInResponse_State)
 	*p = x
 	return p
 }
 
-func (x SignInEvent_State) String() string {
+func (x WatchSignInResponse_State) String() string {
 	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
 }
 
-func (SignInEvent_State) Descriptor() protoreflect.EnumDescriptor {
+func (WatchSignInResponse_State) Descriptor() protoreflect.EnumDescriptor {
 	return file_ahto_identity_v1_identity_proto_enumTypes[14].Descriptor()
 }
 
-func (SignInEvent_State) Type() protoreflect.EnumType {
+func (WatchSignInResponse_State) Type() protoreflect.EnumType {
 	return &file_ahto_identity_v1_identity_proto_enumTypes[14]
 }
 
-func (x SignInEvent_State) Number() protoreflect.EnumNumber {
+func (x WatchSignInResponse_State) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// Deprecated: Use SignInEvent_State.Descriptor instead.
-func (SignInEvent_State) EnumDescriptor() ([]byte, []int) {
+// Deprecated: Use WatchSignInResponse_State.Descriptor instead.
+func (WatchSignInResponse_State) EnumDescriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{86, 0}
 }
 
@@ -6779,13 +6779,13 @@ func (x *WatchSignInRequest) GetSignInId() string {
 	return ""
 }
 
-// SignInEvent is one step of a provider sign-in.
-type SignInEvent struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	State            SignInEvent_State      `protobuf:"varint,1,opt,name=state,proto3,enum=ahto.identity.v1.SignInEvent_State" json:"state,omitempty"`
-	BindingToken     string                 `protobuf:"bytes,2,opt,name=binding_token,json=bindingToken,proto3" json:"binding_token,omitempty"`
-	BindingExpiresAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=binding_expires_at,json=bindingExpiresAt,proto3" json:"binding_expires_at,omitempty"`
-	RequestId        string                 `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+// WatchSignInResponse is one step of a provider sign-in.
+type WatchSignInResponse struct {
+	state            protoimpl.MessageState    `protogen:"open.v1"`
+	State            WatchSignInResponse_State `protobuf:"varint,1,opt,name=state,proto3,enum=ahto.identity.v1.WatchSignInResponse_State" json:"state,omitempty"`
+	BindingToken     string                    `protobuf:"bytes,2,opt,name=binding_token,json=bindingToken,proto3" json:"binding_token,omitempty"`
+	BindingExpiresAt *timestamppb.Timestamp    `protobuf:"bytes,3,opt,name=binding_expires_at,json=bindingExpiresAt,proto3" json:"binding_expires_at,omitempty"`
+	RequestId        string                    `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// One of the reasons of FinishProviderSignInResponse.
 	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
 	// What the provider told the authority, so the person sees which account signed in.
@@ -6798,20 +6798,20 @@ type SignInEvent struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SignInEvent) Reset() {
-	*x = SignInEvent{}
+func (x *WatchSignInResponse) Reset() {
+	*x = WatchSignInResponse{}
 	mi := &file_ahto_identity_v1_identity_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SignInEvent) String() string {
+func (x *WatchSignInResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SignInEvent) ProtoMessage() {}
+func (*WatchSignInResponse) ProtoMessage() {}
 
-func (x *SignInEvent) ProtoReflect() protoreflect.Message {
+func (x *WatchSignInResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_ahto_identity_v1_identity_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -6823,68 +6823,68 @@ func (x *SignInEvent) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SignInEvent.ProtoReflect.Descriptor instead.
-func (*SignInEvent) Descriptor() ([]byte, []int) {
+// Deprecated: Use WatchSignInResponse.ProtoReflect.Descriptor instead.
+func (*WatchSignInResponse) Descriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{86}
 }
 
-func (x *SignInEvent) GetState() SignInEvent_State {
+func (x *WatchSignInResponse) GetState() WatchSignInResponse_State {
 	if x != nil {
 		return x.State
 	}
-	return SignInEvent_STATE_UNSPECIFIED
+	return WatchSignInResponse_STATE_UNSPECIFIED
 }
 
-func (x *SignInEvent) GetBindingToken() string {
+func (x *WatchSignInResponse) GetBindingToken() string {
 	if x != nil {
 		return x.BindingToken
 	}
 	return ""
 }
 
-func (x *SignInEvent) GetBindingExpiresAt() *timestamppb.Timestamp {
+func (x *WatchSignInResponse) GetBindingExpiresAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.BindingExpiresAt
 	}
 	return nil
 }
 
-func (x *SignInEvent) GetRequestId() string {
+func (x *WatchSignInResponse) GetRequestId() string {
 	if x != nil {
 		return x.RequestId
 	}
 	return ""
 }
 
-func (x *SignInEvent) GetReason() string {
+func (x *WatchSignInResponse) GetReason() string {
 	if x != nil {
 		return x.Reason
 	}
 	return ""
 }
 
-func (x *SignInEvent) GetAccountLabel() string {
+func (x *WatchSignInResponse) GetAccountLabel() string {
 	if x != nil {
 		return x.AccountLabel
 	}
 	return ""
 }
 
-func (x *SignInEvent) GetPersonName() string {
+func (x *WatchSignInResponse) GetPersonName() string {
 	if x != nil {
 		return x.PersonName
 	}
 	return ""
 }
 
-func (x *SignInEvent) GetRole() string {
+func (x *WatchSignInResponse) GetRole() string {
 	if x != nil {
 		return x.Role
 	}
 	return ""
 }
 
-func (x *SignInEvent) GetNetworkName() string {
+func (x *WatchSignInResponse) GetNetworkName() string {
 	if x != nil {
 		return x.NetworkName
 	}
@@ -7759,9 +7759,9 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x16CompleteSignInResponse\"2\n" +
 	"\x12WatchSignInRequest\x12\x1c\n" +
 	"\n" +
-	"sign_in_id\x18\x01 \x01(\tR\bsignInId\"\x96\x04\n" +
-	"\vSignInEvent\x129\n" +
-	"\x05state\x18\x01 \x01(\x0e2#.ahto.identity.v1.SignInEvent.StateR\x05state\x12#\n" +
+	"sign_in_id\x18\x01 \x01(\tR\bsignInId\"\xa6\x04\n" +
+	"\x13WatchSignInResponse\x12A\n" +
+	"\x05state\x18\x01 \x01(\x0e2+.ahto.identity.v1.WatchSignInResponse.StateR\x05state\x12#\n" +
 	"\rbinding_token\x18\x02 \x01(\tR\fbindingToken\x12H\n" +
 	"\x12binding_expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x10bindingExpiresAt\x12\x1d\n" +
 	"\n" +
@@ -7843,7 +7843,7 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\bProvider\x12\x18\n" +
 	"\x14PROVIDER_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fPROVIDER_GOOGLE\x10\x01\x12\x13\n" +
-	"\x0fPROVIDER_GITHUB\x10\x022\xfd'\n" +
+	"\x0fPROVIDER_GITHUB\x10\x022\x85(\n" +
 	"\x0fIdentityService\x12\xa6\x01\n" +
 	"\x15CreateSignInChallenge\x12..ahto.identity.v1.CreateSignInChallengeRequest\x1a/.ahto.identity.v1.CreateSignInChallengeResponse\",\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/identity/signin/challenge\x12\x81\x01\n" +
 	"\fVerifySignIn\x12%.ahto.identity.v1.VerifySignInRequest\x1a&.ahto.identity.v1.VerifySignInResponse\"\"\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/identity/signin\x12\x95\x01\n" +
@@ -7880,8 +7880,8 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x11ExportAuditEvents\x12*.ahto.identity.v1.ExportAuditEventsRequest\x1a+.ahto.identity.v1.ExportAuditEventsResponse\"(\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/identity/audit/export\x90\x02\x010\x01\x12\x9e\x01\n" +
 	"\x13StartProviderSignIn\x12,.ahto.identity.v1.StartProviderSignInRequest\x1a-.ahto.identity.v1.StartProviderSignInResponse\"*\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02 :\x01*\"\x1b/v1/identity/provider/start\x12\xa2\x01\n" +
 	"\x14FinishProviderSignIn\x12-.ahto.identity.v1.FinishProviderSignInRequest\x1a..ahto.identity.v1.FinishProviderSignInResponse\"+\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02!:\x01*\"\x1c/v1/identity/provider/finish\x12\x92\x01\n" +
-	"\x0eCompleteSignIn\x12'.ahto.identity.v1.CompleteSignInRequest\x1a(.ahto.identity.v1.CompleteSignInResponse\"-\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02#:\x01*\"\x1e/v1/identity/provider/complete\x12\x96\x01\n" +
-	"\vWatchSignIn\x12$.ahto.identity.v1.WatchSignInRequest\x1a\x1d.ahto.identity.v1.SignInEvent\"@\xc8\xf3\x18\x01\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x022\x120/v1/identity/provider/signins/{sign_in_id}/watch0\x01\x12\x8b\x01\n" +
+	"\x0eCompleteSignIn\x12'.ahto.identity.v1.CompleteSignInRequest\x1a(.ahto.identity.v1.CompleteSignInResponse\"-\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02#:\x01*\"\x1e/v1/identity/provider/complete\x12\x9e\x01\n" +
+	"\vWatchSignIn\x12$.ahto.identity.v1.WatchSignInRequest\x1a%.ahto.identity.v1.WatchSignInResponse\"@\xc8\xf3\x18\x01\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x022\x120/v1/identity/provider/signins/{sign_in_id}/watch0\x01\x12\x8b\x01\n" +
 	"\rBindDeviceKey\x12&.ahto.identity.v1.BindDeviceKeyRequest\x1a'.ahto.identity.v1.BindDeviceKeyResponse\")\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\x1f:\x01*\"\x1a/v1/identity/provider/bindB>Z<github.com/inorbithr/ahto/sdk/go/ahto/identity/v1;identityv1b\x06proto3"
 
 var (
@@ -7913,7 +7913,7 @@ var file_ahto_identity_v1_identity_proto_goTypes = []any{
 	(QuorumRequest_State)(0),                   // 11: ahto.identity.v1.QuorumRequest.State
 	(AuditEvent_Outcome)(0),                    // 12: ahto.identity.v1.AuditEvent.Outcome
 	(AuditEvent_Scope)(0),                      // 13: ahto.identity.v1.AuditEvent.Scope
-	(SignInEvent_State)(0),                     // 14: ahto.identity.v1.SignInEvent.State
+	(WatchSignInResponse_State)(0),             // 14: ahto.identity.v1.WatchSignInResponse.State
 	(FinishProviderSignInResponse_Outcome)(0),  // 15: ahto.identity.v1.FinishProviderSignInResponse.Outcome
 	(*CreateSignInChallengeRequest)(nil),       // 16: ahto.identity.v1.CreateSignInChallengeRequest
 	(*CreateSignInChallengeResponse)(nil),      // 17: ahto.identity.v1.CreateSignInChallengeResponse
@@ -8001,7 +8001,7 @@ var file_ahto_identity_v1_identity_proto_goTypes = []any{
 	(*CompleteSignInRequest)(nil),              // 99: ahto.identity.v1.CompleteSignInRequest
 	(*CompleteSignInResponse)(nil),             // 100: ahto.identity.v1.CompleteSignInResponse
 	(*WatchSignInRequest)(nil),                 // 101: ahto.identity.v1.WatchSignInRequest
-	(*SignInEvent)(nil),                        // 102: ahto.identity.v1.SignInEvent
+	(*WatchSignInResponse)(nil),                // 102: ahto.identity.v1.WatchSignInResponse
 	(*FinishProviderSignInRequest)(nil),        // 103: ahto.identity.v1.FinishProviderSignInRequest
 	(*FinishProviderSignInResponse)(nil),       // 104: ahto.identity.v1.FinishProviderSignInResponse
 	(*BindDeviceKeyRequest)(nil),               // 105: ahto.identity.v1.BindDeviceKeyRequest
@@ -8115,8 +8115,8 @@ var file_ahto_identity_v1_identity_proto_depIdxs = []int32{
 	109, // 101: ahto.identity.v1.SignInRules.gone_min_gap:type_name -> google.protobuf.Duration
 	5,   // 102: ahto.identity.v1.StartProviderSignInRequest.provider:type_name -> ahto.identity.v1.Provider
 	108, // 103: ahto.identity.v1.StartProviderSignInResponse.expires_at:type_name -> google.protobuf.Timestamp
-	14,  // 104: ahto.identity.v1.SignInEvent.state:type_name -> ahto.identity.v1.SignInEvent.State
-	108, // 105: ahto.identity.v1.SignInEvent.binding_expires_at:type_name -> google.protobuf.Timestamp
+	14,  // 104: ahto.identity.v1.WatchSignInResponse.state:type_name -> ahto.identity.v1.WatchSignInResponse.State
+	108, // 105: ahto.identity.v1.WatchSignInResponse.binding_expires_at:type_name -> google.protobuf.Timestamp
 	15,  // 106: ahto.identity.v1.FinishProviderSignInResponse.outcome:type_name -> ahto.identity.v1.FinishProviderSignInResponse.Outcome
 	108, // 107: ahto.identity.v1.FinishProviderSignInResponse.binding_expires_at:type_name -> google.protobuf.Timestamp
 	45,  // 108: ahto.identity.v1.BindDeviceKeyRequest.credential:type_name -> ahto.identity.v1.NewCredential
@@ -8193,7 +8193,7 @@ var file_ahto_identity_v1_identity_proto_depIdxs = []int32{
 	98,  // 179: ahto.identity.v1.IdentityService.StartProviderSignIn:output_type -> ahto.identity.v1.StartProviderSignInResponse
 	104, // 180: ahto.identity.v1.IdentityService.FinishProviderSignIn:output_type -> ahto.identity.v1.FinishProviderSignInResponse
 	100, // 181: ahto.identity.v1.IdentityService.CompleteSignIn:output_type -> ahto.identity.v1.CompleteSignInResponse
-	102, // 182: ahto.identity.v1.IdentityService.WatchSignIn:output_type -> ahto.identity.v1.SignInEvent
+	102, // 182: ahto.identity.v1.IdentityService.WatchSignIn:output_type -> ahto.identity.v1.WatchSignInResponse
 	106, // 183: ahto.identity.v1.IdentityService.BindDeviceKey:output_type -> ahto.identity.v1.BindDeviceKeyResponse
 	148, // [148:184] is the sub-list for method output_type
 	112, // [112:148] is the sub-list for method input_type

@@ -383,7 +383,7 @@ service IdentityService {
   // The result of a sign-in, as events: waiting for the browser, exchanging, bind a device
   // key, pending approval, refused, expired. The app never sees a code, a verifier or a
   // provider token. The sign_in_id (256 random bits) is the capability. No session.
-  rpc WatchSignIn(WatchSignInRequest) returns (stream SignInEvent) {
+  rpc WatchSignIn(WatchSignInRequest) returns (stream WatchSignInResponse) {
     option (ahto.options.v1.needs) = NEED_PUBLIC;
     option (ahto.options.v1.long_lived) = true;
     option (google.api.http) = {get: "/v1/identity/provider/signins/{sign_in_id}/watch"};
@@ -1500,8 +1500,8 @@ message WatchSignInRequest {
   string sign_in_id = 1;
 }
 
-// SignInEvent is one step of a provider sign-in.
-message SignInEvent {
+// WatchSignInResponse is one step of a provider sign-in.
+message WatchSignInResponse {
   enum State {
     STATE_UNSPECIFIED = 0;
     STATE_WAITING_BROWSER = 1;

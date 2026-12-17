@@ -1573,10 +1573,10 @@ pub struct WatchSignInRequest {
     #[prost(string, tag="1")]
     pub sign_in_id: ::prost::alloc::string::String,
 }
-/// SignInEvent is one step of a provider sign-in.
+/// WatchSignInResponse is one step of a provider sign-in.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct SignInEvent {
-    #[prost(enumeration="sign_in_event::State", tag="1")]
+pub struct WatchSignInResponse {
+    #[prost(enumeration="watch_sign_in_response::State", tag="1")]
     pub state: i32,
     #[prost(string, tag="2")]
     pub binding_token: ::prost::alloc::string::String,
@@ -1598,8 +1598,8 @@ pub struct SignInEvent {
     #[prost(string, tag="9")]
     pub network_name: ::prost::alloc::string::String,
 }
-/// Nested message and enum types in `SignInEvent`.
-pub mod sign_in_event {
+/// Nested message and enum types in `WatchSignInResponse`.
+pub mod watch_sign_in_response {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
     #[repr(i32)]
     pub enum State {

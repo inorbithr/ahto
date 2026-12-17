@@ -255,7 +255,7 @@ type IdentityServiceClient interface {
 	// The result of a sign-in, as events: waiting for the browser, exchanging, bind a device
 	// key, pending approval, refused, expired. The app never sees a code, a verifier or a
 	// provider token. The sign_in_id (256 random bits) is the capability. No session.
-	WatchSignIn(ctx context.Context, in *WatchSignInRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SignInEvent], error)
+	WatchSignIn(ctx context.Context, in *WatchSignInRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSignInResponse], error)
 	// Binds a device key to the person a provider sign-in proved, with the binding token the
 	// watch gave and a possession proof over a nonce of CreateSignInChallenge. A newcomer is
 	// made a person first (an invite, a join and a link, as one sequence of log entries); a
@@ -621,13 +621,13 @@ func (c *identityServiceClient) CompleteSignIn(ctx context.Context, in *Complete
 	return out, nil
 }
 
-func (c *identityServiceClient) WatchSignIn(ctx context.Context, in *WatchSignInRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SignInEvent], error) {
+func (c *identityServiceClient) WatchSignIn(ctx context.Context, in *WatchSignInRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSignInResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &IdentityService_ServiceDesc.Streams[1], IdentityService_WatchSignIn_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	x := &grpc.GenericClientStream[WatchSignInRequest, SignInEvent]{ClientStream: stream}
+	x := &grpc.GenericClientStream[WatchSignInRequest, WatchSignInResponse]{ClientStream: stream}
 	if err := x.ClientStream.SendMsg(in); err != nil {
 		return nil, err
 	}
@@ -638,7 +638,7 @@ func (c *identityServiceClient) WatchSignIn(ctx context.Context, in *WatchSignIn
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type IdentityService_WatchSignInClient = grpc.ServerStreamingClient[SignInEvent]
+type IdentityService_WatchSignInClient = grpc.ServerStreamingClient[WatchSignInResponse]
 
 func (c *identityServiceClient) BindDeviceKey(ctx context.Context, in *BindDeviceKeyRequest, opts ...grpc.CallOption) (*BindDeviceKeyResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
@@ -834,7 +834,7 @@ type IdentityServiceServer interface {
 	// The result of a sign-in, as events: waiting for the browser, exchanging, bind a device
 	// key, pending approval, refused, expired. The app never sees a code, a verifier or a
 	// provider token. The sign_in_id (256 random bits) is the capability. No session.
-	WatchSignIn(*WatchSignInRequest, grpc.ServerStreamingServer[SignInEvent]) error
+	WatchSignIn(*WatchSignInRequest, grpc.ServerStreamingServer[WatchSignInResponse]) error
 	// Binds a device key to the person a provider sign-in proved, with the binding token the
 	// watch gave and a possession proof over a nonce of CreateSignInChallenge. A newcomer is
 	// made a person first (an invite, a join and a link, as one sequence of log entries); a
@@ -953,7 +953,7 @@ func (UnimplementedIdentityServiceServer) FinishProviderSignIn(context.Context, 
 func (UnimplementedIdentityServiceServer) CompleteSignIn(context.Context, *CompleteSignInRequest) (*CompleteSignInResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CompleteSignIn not implemented")
 }
-func (UnimplementedIdentityServiceServer) WatchSignIn(*WatchSignInRequest, grpc.ServerStreamingServer[SignInEvent]) error {
+func (UnimplementedIdentityServiceServer) WatchSignIn(*WatchSignInRequest, grpc.ServerStreamingServer[WatchSignInResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchSignIn not implemented")
 }
 func (UnimplementedIdentityServiceServer) BindDeviceKey(context.Context, *BindDeviceKeyRequest) (*BindDeviceKeyResponse, error) {
@@ -1590,11 +1590,11 @@ func _IdentityService_WatchSignIn_Handler(srv interface{}, stream grpc.ServerStr
 	if err := stream.RecvMsg(m); err != nil {
 		return err
 	}
-	return srv.(IdentityServiceServer).WatchSignIn(m, &grpc.GenericServerStream[WatchSignInRequest, SignInEvent]{ServerStream: stream})
+	return srv.(IdentityServiceServer).WatchSignIn(m, &grpc.GenericServerStream[WatchSignInRequest, WatchSignInResponse]{ServerStream: stream})
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type IdentityService_WatchSignInServer = grpc.ServerStreamingServer[SignInEvent]
+type IdentityService_WatchSignInServer = grpc.ServerStreamingServer[WatchSignInResponse]
 
 func _IdentityService_BindDeviceKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(BindDeviceKeyRequest)

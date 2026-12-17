@@ -142,7 +142,7 @@ func (f *ssoFix) via(t *testing.T, b *browser, s signInStart) string {
 }
 
 // watch reads events until one of state want arrives (or the stream ends).
-func (f *ssoFix) watch(t *testing.T, id string, want identityv1.SignInEvent_State) *identityv1.SignInEvent {
+func (f *ssoFix) watch(t *testing.T, id string, want identityv1.WatchSignInResponse_State) *identityv1.WatchSignInResponse {
 	t.Helper()
 	c, cancel := context.WithTimeout(ctx(origin, ""), 10*time.Second)
 	defer cancel()
@@ -150,7 +150,7 @@ func (f *ssoFix) watch(t *testing.T, id string, want identityv1.SignInEvent_Stat
 	if err != nil {
 		t.Fatal(err)
 	}
-	var last *identityv1.SignInEvent
+	var last *identityv1.WatchSignInResponse
 	for {
 		ev, err := st.Recv()
 		if err != nil {
@@ -194,7 +194,7 @@ func (f *ssoFix) signedIn(t *testing.T, name identityv1.Provider, dev crypto.Sig
 	if w := b.get(f.via(t, b, s)); w.Code != http.StatusOK {
 		t.Fatalf("callback answered %d: %s", w.Code, w.Body)
 	}
-	ev := f.watch(t, s.resp.GetSignInId(), identityv1.SignInEvent_STATE_BIND_DEVICE)
+	ev := f.watch(t, s.resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_BIND_DEVICE)
 	resp, secret, err := f.bind(ev.GetBindingToken(), dev)
 	if err != nil {
 		t.Fatal(err)
@@ -276,7 +276,7 @@ func TestProviderSignInGitHubOrg(t *testing.T) {
 	s := f.start(t, identityv1.Provider_PROVIDER_GITHUB, newDevice(t))
 	b := f.browser()
 	b.get(f.via(t, b, s)) // the callback
-	if ev := f.watch(t, s.resp.GetSignInId(), identityv1.SignInEvent_STATE_REFUSED); ev.GetReason() != reasonOrgRequired {
+	if ev := f.watch(t, s.resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_REFUSED); ev.GetReason() != reasonOrgRequired {
 		t.Fatalf("reason = %q", ev.GetReason())
 	}
 }
@@ -299,7 +299,7 @@ func TestProviderSignInRefusals(t *testing.T) {
 			s := f.start(t, identityv1.Provider_PROVIDER_GOOGLE, newDevice(t))
 			b := f.browser()
 			b.get(f.via(t, b, s))
-			if ev := f.watch(t, s.resp.GetSignInId(), identityv1.SignInEvent_STATE_REFUSED); ev.GetReason() != tc.want {
+			if ev := f.watch(t, s.resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_REFUSED); ev.GetReason() != tc.want {
 				t.Fatalf("reason = %q, want %q", ev.GetReason(), tc.want)
 			}
 			if len(f.log.Snapshot().SignInRules()) == 0 || f.log.Snapshot().HasLinks() {
@@ -344,7 +344,7 @@ func TestProviderSignInRemovedPerson(t *testing.T) {
 	s := f.start(t, identityv1.Provider_PROVIDER_GOOGLE, newDevice(t))
 	b := f.browser()
 	b.get(f.via(t, b, s))
-	if ev := f.watch(t, s.resp.GetSignInId(), identityv1.SignInEvent_STATE_REFUSED); ev.GetReason() != reasonPersonRemoved {
+	if ev := f.watch(t, s.resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_REFUSED); ev.GetReason() != reasonPersonRemoved {
 		t.Fatalf("reason = %q", ev.GetReason())
 	}
 }
@@ -359,7 +359,7 @@ func TestProviderSignInAdmitByHand(t *testing.T) {
 		s := f.start(t, identityv1.Provider_PROVIDER_GOOGLE, dev)
 		b := f.browser()
 		b.get(f.via(t, b, s))
-		ev := f.watch(t, s.resp.GetSignInId(), identityv1.SignInEvent_STATE_PENDING_APPROVAL)
+		ev := f.watch(t, s.resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_PENDING_APPROVAL)
 		if ev.GetRequestId() == "" || ev.GetBindingToken() != "" {
 			t.Fatalf("pending event = %v", ev)
 		}
@@ -370,12 +370,12 @@ func TestProviderSignInAdmitByHand(t *testing.T) {
 			t.Fatalf("a request decides once: %v", err)
 		}
 		if !approve {
-			if got := f.watch(t, s.resp.GetSignInId(), identityv1.SignInEvent_STATE_REFUSED); got.GetReason() == "" {
+			if got := f.watch(t, s.resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_REFUSED); got.GetReason() == "" {
 				t.Fatal("no reason")
 			}
 			continue
 		}
-		bound := f.watch(t, s.resp.GetSignInId(), identityv1.SignInEvent_STATE_BIND_DEVICE)
+		bound := f.watch(t, s.resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_BIND_DEVICE)
 		if resp, _, err := f.bind(bound.GetBindingToken(), dev); err != nil || resp.GetPerson().GetId() == "" {
 			t.Fatalf("bind after approval: %v", err)
 		}
@@ -425,7 +425,7 @@ func TestCallbackRefusals(t *testing.T) {
 	if w := b.get(callback); w.Code != http.StatusBadRequest { // a replay of the code and the state
 		t.Fatalf("a replayed callback: %d", w.Code)
 	}
-	ev := f.watch(t, s.resp.GetSignInId(), identityv1.SignInEvent_STATE_BIND_DEVICE)
+	ev := f.watch(t, s.resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_BIND_DEVICE)
 	if _, _, err := f.bind(ev.GetBindingToken(), dev); err != nil {
 		t.Fatal(err)
 	}
@@ -469,7 +469,7 @@ func TestCompleteSignInNeedsCompletionKey(t *testing.T) {
 	if _, err := f.client.CompleteSignIn(ctx(origin, ""), &identityv1.CompleteSignInRequest{State: state, Code: code, CompletionKey: s.resp.GetCompletionKey()}); err == nil {
 		t.Fatal("a state completes once")
 	}
-	f.watch(t, s.resp.GetSignInId(), identityv1.SignInEvent_STATE_BIND_DEVICE)
+	f.watch(t, s.resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_BIND_DEVICE)
 	// The key is not in any address and the state is not given to the app.
 	if strings.Contains(s.resp.GetBeginUrl(), string(s.resp.GetCompletionKey())) || s.resp.GetState() != "" || s.resp.GetAuthorizationUrl() != "" {
 		t.Fatalf("start answer leaks: %v", s.resp)
@@ -508,7 +508,7 @@ func TestPhoneSignIn(t *testing.T) {
 	if got := f.svc.PhoneSignIn(state, code, resp.GetCompletionKey()); got != "" {
 		t.Fatalf("the right key: %q", got)
 	}
-	f.watch(t, resp.GetSignInId(), identityv1.SignInEvent_STATE_BIND_DEVICE)
+	f.watch(t, resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_BIND_DEVICE)
 }
 
 // An app may not name the return address or the challenge, nor a port below 1024; the allow list
@@ -570,7 +570,7 @@ func TestSignInExpires(t *testing.T) {
 	if w := b.get(callback); w.Code != http.StatusBadRequest {
 		t.Fatalf("expired callback: %d", w.Code)
 	}
-	if ev := f.watch(t, s.resp.GetSignInId(), identityv1.SignInEvent_STATE_EXPIRED); ev.GetReason() != reasonStateExpired {
+	if ev := f.watch(t, s.resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_EXPIRED); ev.GetReason() != reasonStateExpired {
 		t.Fatalf("event = %v", ev)
 	}
 	if len(f.ps.Calls()) != calls {
@@ -584,7 +584,7 @@ func TestSignInExpires(t *testing.T) {
 	if w := b.get(f.via(t, b, s)); w.Code != http.StatusOK {
 		t.Fatal(w.Code)
 	}
-	ev := f.watch(t, s.resp.GetSignInId(), identityv1.SignInEvent_STATE_BIND_DEVICE)
+	ev := f.watch(t, s.resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_BIND_DEVICE)
 	f.clock = f.clock.Add(bindLife + time.Second)
 	if _, _, err := f.bind(ev.GetBindingToken(), dev); protocol.Reason(err) != "binding_token_invalid" {
 		t.Fatalf("an expired binding token: %v", err)
@@ -598,8 +598,8 @@ func TestSignInExpires(t *testing.T) {
 	clk.Store(f.clock.Unix())
 	f.svc.now = func() time.Time { return time.Unix(clk.Load(), 0) }
 	s = f.start(t, identityv1.Provider_PROVIDER_GOOGLE, newDevice(t))
-	done := make(chan *identityv1.SignInEvent, 1)
-	go func() { done <- f.watch(t, s.resp.GetSignInId(), identityv1.SignInEvent_STATE_EXPIRED) }()
+	done := make(chan *identityv1.WatchSignInResponse, 1)
+	go func() { done <- f.watch(t, s.resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_EXPIRED) }()
 	time.Sleep(50 * time.Millisecond)
 	clk.Add(int64((signInLife + time.Second).Seconds()))
 	select {
@@ -617,7 +617,7 @@ func TestBindDeviceKeyChecks(t *testing.T) {
 	s := f.start(t, identityv1.Provider_PROVIDER_GOOGLE, dev)
 	b := f.browser()
 	b.get(f.via(t, b, s))
-	token := f.watch(t, s.resp.GetSignInId(), identityv1.SignInEvent_STATE_BIND_DEVICE).GetBindingToken()
+	token := f.watch(t, s.resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_BIND_DEVICE).GetBindingToken()
 
 	if _, _, err := f.bind(token, newDevice(t)); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("another key: %v", err)
@@ -642,7 +642,7 @@ func TestBindDeviceKeyChecks(t *testing.T) {
 	b = f.browser()
 	f.ps.Update(func(st *providertest.State) { st.Sub += "2" })
 	b.get(f.via(t, b, s))
-	token = f.watch(t, s.resp.GetSignInId(), identityv1.SignInEvent_STATE_BIND_DEVICE).GetBindingToken()
+	token = f.watch(t, s.resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_BIND_DEVICE).GetBindingToken()
 	for range maxBindTries {
 		_, _, _ = f.bind(token, newDevice(t))
 	}
@@ -694,7 +694,7 @@ func TestSignInLeaksNothing(t *testing.T) {
 	note(s.resp)
 	w := b.get(callback)
 	seen = append(seen, w.Body.String(), w.Header().Get("Location"))
-	ev := f.watch(t, s.resp.GetSignInId(), identityv1.SignInEvent_STATE_BIND_DEVICE)
+	ev := f.watch(t, s.resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_BIND_DEVICE)
 	note(ev)
 	resp, _, err := f.bind(ev.GetBindingToken(), dev)
 	if err != nil {
@@ -800,7 +800,7 @@ func TestSealedStore(t *testing.T) {
 	s := f.start(t, identityv1.Provider_PROVIDER_GOOGLE, newDevice(t))
 	b := f.browser()
 	b.get(f.via(t, b, s))
-	if ev := f.watch(t, s.resp.GetSignInId(), identityv1.SignInEvent_STATE_REFUSED); ev.GetReason() != reasonSecretMissing {
+	if ev := f.watch(t, s.resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_REFUSED); ev.GetReason() != reasonSecretMissing {
 		t.Fatalf("reason = %q", ev.GetReason())
 	}
 	if int(f.log.Len()) != before {

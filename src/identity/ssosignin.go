@@ -117,7 +117,7 @@ type signIn struct {
 	deviceLabel        string
 	expires            time.Time
 	codeSeen           bool
-	ev                 *identityv1.SignInEvent
+	ev                 *identityv1.WatchSignInResponse
 	changed            chan struct{}
 	authURL            string
 	terminal           bool
@@ -196,15 +196,15 @@ func (g *signIns) sweep(now time.Time) {
 func (g *signIns) drop(p *signIn) {
 	delete(g.byBegin, p.begin)
 	if !p.terminal {
-		p.set(&identityv1.SignInEvent{State: identityv1.SignInEvent_STATE_EXPIRED, Reason: reasonStateExpired})
+		p.set(&identityv1.WatchSignInResponse{State: identityv1.WatchSignInResponse_STATE_EXPIRED, Reason: reasonStateExpired})
 	}
 }
 
 // set makes ev the sign-in's current event and wakes its watchers. The caller holds mu.
-func (p *signIn) set(ev *identityv1.SignInEvent) {
+func (p *signIn) set(ev *identityv1.WatchSignInResponse) {
 	p.ev = ev
 	switch ev.GetState() {
-	case identityv1.SignInEvent_STATE_BIND_DEVICE, identityv1.SignInEvent_STATE_REFUSED, identityv1.SignInEvent_STATE_EXPIRED:
+	case identityv1.WatchSignInResponse_STATE_BIND_DEVICE, identityv1.WatchSignInResponse_STATE_REFUSED, identityv1.WatchSignInResponse_STATE_EXPIRED:
 		p.terminal = true
 	}
 	close(p.changed)
@@ -213,7 +213,7 @@ func (p *signIn) set(ev *identityv1.SignInEvent) {
 
 // refuse is a refusal with a reason; the app learns the same on its watch.
 func (p *signIn) refuse(reason, label string) {
-	p.set(&identityv1.SignInEvent{State: identityv1.SignInEvent_STATE_REFUSED, Reason: reason, AccountLabel: label})
+	p.set(&identityv1.WatchSignInResponse{State: identityv1.WatchSignInResponse_STATE_REFUSED, Reason: reason, AccountLabel: label})
 }
 
 func providerName(p identityv1.Provider) string {
@@ -387,7 +387,7 @@ func (s *Service) StartProviderSignIn(_ context.Context, req *identityv1.StartPr
 	if p.begin != "" {
 		g.byBegin[p.begin] = p
 	}
-	p.ev = &identityv1.SignInEvent{State: identityv1.SignInEvent_STATE_WAITING_BROWSER}
+	p.ev = &identityv1.WatchSignInResponse{State: identityv1.WatchSignInResponse_STATE_WAITING_BROWSER}
 	return resp, nil
 }
 
@@ -431,7 +431,7 @@ func (s *Service) completeSignIn(state, code string, key []byte, cookie string, 
 		return reasonStateUnknown
 	}
 	p.codeSeen = true
-	p.set(&identityv1.SignInEvent{State: identityv1.SignInEvent_STATE_EXCHANGING})
+	p.set(&identityv1.WatchSignInResponse{State: identityv1.WatchSignInResponse_STATE_EXCHANGING})
 	verifier := p.verifier
 	g.mu.Unlock()
 	go func() {
@@ -484,7 +484,7 @@ func (s *Service) FinishProviderSignIn(ctx context.Context, req *identityv1.Fini
 		return refused(reasonCodeRefused, ""), nil
 	}
 	p.codeSeen = true
-	p.set(&identityv1.SignInEvent{State: identityv1.SignInEvent_STATE_EXCHANGING})
+	p.set(&identityv1.WatchSignInResponse{State: identityv1.WatchSignInResponse_STATE_EXCHANGING})
 	g.mu.Unlock()
 	return s.finish(ctx, p, req.GetCode(), req.GetCodeVerifier()), nil
 }
@@ -502,13 +502,13 @@ func (s *Service) finish(ctx context.Context, p *signIn, code, verifier string) 
 	defer g.mu.Unlock()
 	switch out.Outcome {
 	case identityv1.FinishProviderSignInResponse_OUTCOME_BIND_DEVICE:
-		p.set(&identityv1.SignInEvent{
-			State: identityv1.SignInEvent_STATE_BIND_DEVICE, BindingToken: out.BindingToken, BindingExpiresAt: out.BindingExpiresAt,
+		p.set(&identityv1.WatchSignInResponse{
+			State: identityv1.WatchSignInResponse_STATE_BIND_DEVICE, BindingToken: out.BindingToken, BindingExpiresAt: out.BindingExpiresAt,
 			AccountLabel: out.AccountLabel, PersonName: out.PersonName, Role: out.Role, NetworkName: out.NetworkName,
 		})
 	case identityv1.FinishProviderSignInResponse_OUTCOME_PENDING_APPROVAL:
-		p.set(&identityv1.SignInEvent{
-			State: identityv1.SignInEvent_STATE_PENDING_APPROVAL, RequestId: out.RequestId, AccountLabel: out.AccountLabel, NetworkName: out.NetworkName,
+		p.set(&identityv1.WatchSignInResponse{
+			State: identityv1.WatchSignInResponse_STATE_PENDING_APPROVAL, RequestId: out.RequestId, AccountLabel: out.AccountLabel, NetworkName: out.NetworkName,
 		})
 	default:
 		p.refuse(out.Reason, out.AccountLabel)
@@ -660,7 +660,7 @@ func (s *Service) WatchSignIn(req *identityv1.WatchSignInRequest, stream identit
 	}
 	tick := time.NewTicker(signInTick)
 	defer tick.Stop()
-	var last *identityv1.SignInEvent
+	var last *identityv1.WatchSignInResponse
 	for {
 		g.mu.Lock()
 		ev, ch, done := p.ev, p.changed, p.terminal
@@ -858,8 +858,8 @@ func (s *Service) decideRequest(id string, approve bool) error {
 	out := s.offer(b, &identityv1.FinishProviderSignInResponse{AccountLabel: r.accountLbl, NetworkName: s.Network, Role: rolePB(b.roles).String()})
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	p.set(&identityv1.SignInEvent{
-		State: identityv1.SignInEvent_STATE_BIND_DEVICE, BindingToken: out.BindingToken, BindingExpiresAt: out.BindingExpiresAt,
+	p.set(&identityv1.WatchSignInResponse{
+		State: identityv1.WatchSignInResponse_STATE_BIND_DEVICE, BindingToken: out.BindingToken, BindingExpiresAt: out.BindingExpiresAt,
 		AccountLabel: out.AccountLabel, Role: out.Role, NetworkName: out.NetworkName,
 	})
 	return nil

@@ -1068,24 +1068,24 @@ class WatchSignInRequest(_message.Message):
     sign_in_id: str
     def __init__(self, sign_in_id: _Optional[str] = ...) -> None: ...
 
-class SignInEvent(_message.Message):
+class WatchSignInResponse(_message.Message):
     __slots__ = ("state", "binding_token", "binding_expires_at", "request_id", "reason", "account_label", "person_name", "role", "network_name")
     class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
-        STATE_UNSPECIFIED: _ClassVar[SignInEvent.State]
-        STATE_WAITING_BROWSER: _ClassVar[SignInEvent.State]
-        STATE_EXCHANGING: _ClassVar[SignInEvent.State]
-        STATE_BIND_DEVICE: _ClassVar[SignInEvent.State]
-        STATE_PENDING_APPROVAL: _ClassVar[SignInEvent.State]
-        STATE_REFUSED: _ClassVar[SignInEvent.State]
-        STATE_EXPIRED: _ClassVar[SignInEvent.State]
-    STATE_UNSPECIFIED: SignInEvent.State
-    STATE_WAITING_BROWSER: SignInEvent.State
-    STATE_EXCHANGING: SignInEvent.State
-    STATE_BIND_DEVICE: SignInEvent.State
-    STATE_PENDING_APPROVAL: SignInEvent.State
-    STATE_REFUSED: SignInEvent.State
-    STATE_EXPIRED: SignInEvent.State
+        STATE_UNSPECIFIED: _ClassVar[WatchSignInResponse.State]
+        STATE_WAITING_BROWSER: _ClassVar[WatchSignInResponse.State]
+        STATE_EXCHANGING: _ClassVar[WatchSignInResponse.State]
+        STATE_BIND_DEVICE: _ClassVar[WatchSignInResponse.State]
+        STATE_PENDING_APPROVAL: _ClassVar[WatchSignInResponse.State]
+        STATE_REFUSED: _ClassVar[WatchSignInResponse.State]
+        STATE_EXPIRED: _ClassVar[WatchSignInResponse.State]
+    STATE_UNSPECIFIED: WatchSignInResponse.State
+    STATE_WAITING_BROWSER: WatchSignInResponse.State
+    STATE_EXCHANGING: WatchSignInResponse.State
+    STATE_BIND_DEVICE: WatchSignInResponse.State
+    STATE_PENDING_APPROVAL: WatchSignInResponse.State
+    STATE_REFUSED: WatchSignInResponse.State
+    STATE_EXPIRED: WatchSignInResponse.State
     STATE_FIELD_NUMBER: _ClassVar[int]
     BINDING_TOKEN_FIELD_NUMBER: _ClassVar[int]
     BINDING_EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
@@ -1095,7 +1095,7 @@ class SignInEvent(_message.Message):
     PERSON_NAME_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
     NETWORK_NAME_FIELD_NUMBER: _ClassVar[int]
-    state: SignInEvent.State
+    state: WatchSignInResponse.State
     binding_token: str
     binding_expires_at: _timestamp_pb2.Timestamp
     request_id: str
@@ -1104,7 +1104,7 @@ class SignInEvent(_message.Message):
     person_name: str
     role: str
     network_name: str
-    def __init__(self, state: _Optional[_Union[SignInEvent.State, str]] = ..., binding_token: _Optional[str] = ..., binding_expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., request_id: _Optional[str] = ..., reason: _Optional[str] = ..., account_label: _Optional[str] = ..., person_name: _Optional[str] = ..., role: _Optional[str] = ..., network_name: _Optional[str] = ...) -> None: ...
+    def __init__(self, state: _Optional[_Union[WatchSignInResponse.State, str]] = ..., binding_token: _Optional[str] = ..., binding_expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., request_id: _Optional[str] = ..., reason: _Optional[str] = ..., account_label: _Optional[str] = ..., person_name: _Optional[str] = ..., role: _Optional[str] = ..., network_name: _Optional[str] = ...) -> None: ...
 
 class FinishProviderSignInRequest(_message.Message):
     __slots__ = ("state", "code", "code_verifier")

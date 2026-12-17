@@ -188,7 +188,7 @@ class IdentityServiceStub:
         self.WatchSignIn = channel.unary_stream(
                 '/ahto.identity.v1.IdentityService/WatchSignIn',
                 request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchSignInRequest.SerializeToString,
-                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.SignInEvent.FromString,
+                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchSignInResponse.FromString,
                 _registered_method=True)
         self.BindDeviceKey = channel.unary_unary(
                 '/ahto.identity.v1.IdentityService/BindDeviceKey',
@@ -742,7 +742,7 @@ def add_IdentityServiceServicer_to_server(servicer, server):
             'WatchSignIn': grpc.unary_stream_rpc_method_handler(
                     servicer.WatchSignIn,
                     request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchSignInRequest.FromString,
-                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.SignInEvent.SerializeToString,
+                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchSignInResponse.SerializeToString,
             ),
             'BindDeviceKey': grpc.unary_unary_rpc_method_handler(
                     servicer.BindDeviceKey,
@@ -1695,7 +1695,7 @@ class IdentityService:
             target,
             '/ahto.identity.v1.IdentityService/WatchSignIn',
             ahto_dot_identity_dot_v1_dot_identity__pb2.WatchSignInRequest.SerializeToString,
-            ahto_dot_identity_dot_v1_dot_identity__pb2.SignInEvent.FromString,
+            ahto_dot_identity_dot_v1_dot_identity__pb2.WatchSignInResponse.FromString,
             options,
             channel_credentials,
             insecure,

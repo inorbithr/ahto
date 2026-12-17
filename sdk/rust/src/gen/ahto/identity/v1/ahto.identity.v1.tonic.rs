@@ -1008,7 +1008,7 @@ pub mod identity_service_client {
             &mut self,
             request: impl tonic::IntoRequest<super::WatchSignInRequest>,
         ) -> std::result::Result<
-            tonic::Response<tonic::codec::Streaming<super::SignInEvent>>,
+            tonic::Response<tonic::codec::Streaming<super::WatchSignInResponse>>,
             tonic::Status,
         > {
             self.inner
@@ -1311,7 +1311,7 @@ pub mod identity_service_server {
         >;
         /// Server streaming response type for the WatchSignIn method.
         type WatchSignInStream: tonic::codegen::tokio_stream::Stream<
-                Item = std::result::Result<super::SignInEvent, tonic::Status>,
+                Item = std::result::Result<super::WatchSignInResponse, tonic::Status>,
             >
             + std::marker::Send
             + 'static;
@@ -2987,7 +2987,7 @@ pub mod identity_service_server {
                         T: IdentityService,
                     > tonic::server::ServerStreamingService<super::WatchSignInRequest>
                     for WatchSignInSvc<T> {
-                        type Response = super::SignInEvent;
+                        type Response = super::WatchSignInResponse;
                         type ResponseStream = T::WatchSignInStream;
                         type Future = BoxFuture<
                             tonic::Response<Self::ResponseStream>,

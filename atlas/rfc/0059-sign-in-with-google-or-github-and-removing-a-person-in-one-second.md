@@ -170,7 +170,7 @@ sequenceDiagram
   else new person and admit by hand off
     A-->>G: BIND_DEVICE + binding_token
   end
-  G-->>D: SignInEvent(BIND_DEVICE, binding_token) or PENDING_APPROVAL or REFUSED on the watch
+  G-->>D: WatchSignInResponse(BIND_DEVICE, binding_token) or PENDING_APPROVAL or REFUSED on the watch
   D->>D: show account_label and the person; the user confirms with Touch ID
   D->>A: CreateSignInChallenge
   A-->>D: nonce (this, not the binding_token, is what the key signs)
@@ -700,12 +700,12 @@ message CompleteSignInRequest {
 message CompleteSignInResponse {}
 
 // The app watches the result; it never sees a code, a verifier or a provider token.
-rpc WatchSignIn(WatchSignInRequest) returns (stream SignInEvent) {
+rpc WatchSignIn(WatchSignInRequest) returns (stream WatchSignInResponse) {
   option (ahto.options.v1.needs) = NEED_PUBLIC;   // the sign_in_id (256 random bits) is the capability
   option (google.api.http) = {get: "/v1/identity/provider/signins/{sign_in_id}/watch"};
 }
 message WatchSignInRequest { string sign_in_id = 1; }
-message SignInEvent {
+message WatchSignInResponse {
   enum State {
     STATE_UNSPECIFIED = 0;
     STATE_WAITING_BROWSER = 1;
@@ -759,7 +759,7 @@ message FinishProviderSignInResponse {
   // What the provider told the authority, as the admin sees it: "ana@acme.example", "github: ana-dev".
   // Shown to the person who signed in and to admins; never written to the log.
   string account_label = 6;
-  // As in SignInEvent; the gateway passes them on.
+  // As in WatchSignInResponse; the gateway passes them on.
   string person_name = 7;
   string role = 8;
   string network_name = 9;
