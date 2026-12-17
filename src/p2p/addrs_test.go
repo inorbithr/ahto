@@ -297,12 +297,13 @@ func TestAnnounceOverridesListen(t *testing.T) {
 	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeClient)
 	a, b := keyFor(t, sa), keyFor(t, sb)
 	nw := Network{ID: "acme", Peers: []Peer{{ID: a.String(), Name: "pod"}, {ID: b.String(), Name: "far"}}}
-	na, _ := startOnFixedPort(t, sa, nw, "/ip4/0.0.0.0/tcp/%d", "/ip4/127.0.0.2/tcp/%d")
+	na, port := startOnFixedPort(t, sa, nw, "/ip4/0.0.0.0/tcp/%d", "/ip4/127.0.0.2/tcp/%d")
 	nb := start(t, sb, nw)
+	announce := fmt.Sprintf("/ip4/127.0.0.2/tcp/%d", port)
 
 	got := na.Self().Addrs
-	if len(got) != 1 || got[0].String() != sa.Announce[0] {
-		t.Fatalf("a advertises %v, want only %v", got, sa.Announce)
+	if len(got) != 1 || got[0].String() != announce {
+		t.Fatalf("a advertises %v, want only %v", got, announce)
 	}
 	if !na.Self().PrivateOnly {
 		t.Error("a loopback announce should count as private only")
@@ -312,8 +313,8 @@ func TestAnnounceOverridesListen(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range nb.h.Network().ConnsToPeer(a) {
-		if c.RemoteMultiaddr().String() != sa.Announce[0] {
-			t.Errorf("b reached a at %s, want the announced %s", c.RemoteMultiaddr(), sa.Announce[0])
+		if c.RemoteMultiaddr().String() != announce {
+			t.Errorf("b reached a at %s, want the announced %s", c.RemoteMultiaddr(), announce)
 		}
 	}
 	if len(nb.DialableAddrs(a)) == 0 {
