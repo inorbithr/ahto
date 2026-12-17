@@ -518,7 +518,8 @@ func (h *PhoneHub) pushToken(c *PhoneConn, b []byte) {
 func (h *PhoneHub) setFingerprint(f func() string) { h.fingerprint.Store(&f) }
 
 // networkFingerprint is what a sealed push names as the network: the fingerprint the node gave the
-// hub, else the hub's network id. A nil hub gives "".
+// hub. A hub with no node, or a nil hub, gives "" (the network id is not the fingerprint, so a phone
+// could not match it): the phone then opens the generic way.
 func (h *PhoneHub) networkFingerprint() string {
 	if h == nil {
 		return ""
@@ -526,5 +527,5 @@ func (h *PhoneHub) networkFingerprint() string {
 	if f := h.fingerprint.Load(); f != nil {
 		return (*f)()
 	}
-	return h.network
+	return ""
 }

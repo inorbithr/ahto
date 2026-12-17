@@ -273,3 +273,17 @@ func TestPhonePushGoldenVector(t *testing.T) {
 		t.Fatalf("example payload: %v", err)
 	}
 }
+
+// A hub with no node seals an empty network, never its network id: the phone then opens the generic way.
+func TestPhonePushHubWithoutNodeSealsEmptyNetwork(t *testing.T) {
+	priv, pub := sealKeys(t)
+	h := NewPhoneHub("acme", "gw")
+	body, _ := pushItem{hub: h, it: &p2pv1.PhoneItem{Id: "i1", Project: "p", Title: "t", Kind: "k"}}.build(pushToken{Seal: pub})
+	pl, err := openPush(priv, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pl.Network != "" || pl.Item != "i1" {
+		t.Fatalf("plaintext %+v", pl)
+	}
+}

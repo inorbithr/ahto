@@ -1473,7 +1473,7 @@ content) opens it and shows or routes to that item.
    The plaintext is the JSON `{"v":1,"network":<network fingerprint>,"project":..,"title":..,"item":<id>,"kind":..}`.
    The network is the fingerprint of the log (the genesis hash, `Node.fingerprint`, the same value
    the join and status paths use), not the local network id; a hub with no node behind it (a test)
-   falls back to its network id.
+   seals an empty network (the network id is not the fingerprint, so a phone could not match it) and the phone opens the generic way.
 3. **The payload.** With a key: `{"aps":{"alert":{"body":"Ahto: a question is waiting"},"sound":"default","interruption-level":"time-sensitive","mutable-content":1},"ahto":"<base64>"}`.
    The alert text stays the fixed `PushText`, so a phone that cannot open the seal still shows the
    generic alert. The whole JSON is at most 4096 bytes (APNs' limit): the **title** is cut, on a
@@ -1487,7 +1487,11 @@ content) opens it and shows or routes to that item.
    linkable to a phone without its public key. Without a key: `ahto-ask`.
 5. **Unchanged.** At most one push per phone per minute (the gate runs before the build). The push
    names the **newest new item of the publish that triggered it** (the last upsert not already in
-   the table); a publish with no new item sends none. The queue, the 410 and `BadDeviceToken`
+   the table); a publish with no new item sends none.
+   The item is named as it was at publish time: an item resolved between the publish and the send
+   is still named, and the phone, finding it gone, opens the project. Collapse ids are per item, so
+   pushes for different items stack on the phone instead of replacing each other; the one push per
+   phone per minute cap still bounds how many can pile up. The queue, the 410 and `BadDeviceToken`
    drop, the topic handling and the no-logging rule are step 10's.
 
 **What a reader of the wire learns.** Apple sees the generic alert, the payload size (a title cut to
