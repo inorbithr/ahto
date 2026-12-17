@@ -3214,3 +3214,15 @@ Measured the same way as the first one above (16:26, d8271963).
 - Caddy: the diff removed the domain block because the run had no `DOMAIN=` (`ahto_domain` defaults to empty). Run the demo
   with `DOMAIN=<the demo domain>`; applying without it would drop the host's certificate site.
 - Unproven: a fresh dry run on the host after this change.
+
+## 2026-12-17: the demo and the p2p relay
+
+- The demo never had a p2p section: the role's `ahto.yaml.j2` template and `ahto_config_base` carry none, and the
+  bootstrap plan of 2026-12-12 (docs/p2p.md, "A demo organization") was never carried out. Port 4100 was to be opened by
+  hand because the role opened only SSH, 80 and 443.
+- Now the role has `ahto_ufw_extra` (default empty, items `{port, proto}`, plain allow) and the template merges
+  `ahto_p2p_relay` (the shared p2p settings) and `ahto_p2p_network` (the host's id, CA, announce) into `ahto.yaml`. The
+  shared part is in the repo (`deploy/ansible/vars/demo-relay.yml`) so a rebuilt host gets it back; the host's part is
+  an extra-vars file outside the repo, so the announce address stays out of it. Two separate variables, because two
+  `-e` files that both set `ahto_config_overrides` would replace each other. A demo without the files changes nothing.
+- Unproven: no run against the demo host yet (yamllint, ansible-lint, syntax check and tests/render-p2p.yml only).

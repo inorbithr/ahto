@@ -76,6 +76,12 @@ ahto_config_base:
     listen: "{{ ahto_listen }}"
     allow_remote: "{{ ahto_allow_remote }}"
 ahto_config_overrides: {}
+# The p2p relay node (docs/p2p.md): empty on the demo, so ahto.yaml has no p2p section. The repo's
+# vars/demo-relay.yml sets ahto_p2p_relay (the settings every host shares, with its one network's
+# `listen`); the host's own file sets ahto_p2p_network ({id, ca, announce}), merged into that network.
+# Two -e files that both set ahto_config_overrides would replace each other, so these two are separate.
+ahto_p2p_relay: {}
+ahto_p2p_network: {}
 
 # --- monitors (atlas/rfc/0057) ---
 # The checks the gateway runs, written as the monitors section of ahto.yaml (item keys: src/monitor/item.go).
@@ -139,6 +145,10 @@ ahto_timers_enabled:
 ahto_manage_packages: true
 ahto_manage_caddy: true
 ahto_manage_firewall: true
+# Ports ufw opens besides SSH, 80 and 443: a list of {port, proto}, plain allow (no `limit`).
+# Empty on the demo. A host that runs a p2p relay sets 4100 for tcp and udp in its extra-vars file
+# (deploy/ansible/README.md); the host's own address never goes in this repo.
+ahto_ufw_extra: []
 ahto_manage_services: true  # false: write every file, start nothing (a container without systemd)
 # The Caddyfile uses handle_errors, which Ubuntu 24.04's caddy (2.6.2) rejects. true adds the
 # vendor's APT repository (signed key, deb822) before the packages are installed, so apt
