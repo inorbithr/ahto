@@ -403,7 +403,7 @@ SH
 claude_image() {
   local img=${AHTO_IMAGE:-}
   [ -n "$img" ] || { echo "claude-image: set AHTO_IMAGE=<image built from a claude-* target>" >&2; exit 2; }
-  local bin=/usr/local/bin/ahto out
+  local bin=/usr/local/bin/ahto out ran
   out=$(docker run --rm --user root --entrypoint sh "$img" -c \
     "apk add -q --no-cache libcap-getcap >/dev/null && getcap $bin && stat -c '%a %U:%G' $bin") \
     || { echo "claude-image: could not read the binary's capabilities and mode: $out" >&2; exit 1; }
@@ -416,10 +416,22 @@ claude_image() {
   docker run --rm --user ahto --entrypoint "$bin" "$img" version >/dev/null 2>&1 \
     || docker run --rm --user ahto --entrypoint "$bin" "$img" --version >/dev/null \
     || { echo "claude-image: the user ahto cannot run $bin" >&2; exit 1; }
-  if out=$(docker run --rm --user agent --entrypoint "$bin" "$img" --version 2>&1); then
-    echo "claude-image: the user agent ran $bin: $out" >&2; exit 1
-  fi
-  case $out in *[Pp]ermission\ denied*) ;; *) echo "claude-image: the user agent failed, but not with permission denied: $out" >&2; exit 1 ;; esac
+  # The agent user is refused on both ways it can reach the binary. (1) From inside the container,
+  # as the claude program does: a process of the agent user, with no capabilities, starts it
+  # through a shell. (2) As the container's first process: runc switches user and then execs the
+  # entrypoint still holding the container's default capabilities, CAP_DAC_OVERRIDE among them,
+  # which lets that one exec past the mode (seen 2026-12-17, issue 1773), so it is started with
+  # that capability dropped, as a hardened container is.
+  local ways=("shell" "entrypoint") way
+  for way in "${ways[@]}"; do
+    if [ "$way" = shell ]; then
+      out=$(docker run --rm --user agent --entrypoint sh "$img" -c "$bin --version" 2>&1) && ran=1 || ran=0
+    else
+      out=$(docker run --rm --user agent --cap-drop DAC_OVERRIDE --entrypoint "$bin" "$img" --version 2>&1) && ran=1 || ran=0
+    fi
+    [ "$ran" = 0 ] || { echo "claude-image: the user agent ran $bin ($way): $out" >&2; exit 1; }
+    case $out in *[Pp]ermission\ denied*) ;; *) echo "claude-image: the user agent failed ($way), but not with permission denied: $out" >&2; exit 1 ;; esac
+  done
   echo "claude-image: capabilities $cap, mode $mode, ahto runs it, agent is refused on $img"
 }
 
