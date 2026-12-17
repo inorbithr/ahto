@@ -103,3 +103,22 @@ The gateway logged `code=unauthenticated` with an empty person for `task_list_ta
 - Not proven live: a real Claude Code client re-running `headersHelper` on this 401 (its
   documented behavior is to re-run the helper on 401; not exercised here). No gateway on the
   owner's machine was touched.
+
+## 2026-12-17: one regenerated key, four sign-in paths, each on another key (owner report)
+
+After the owner's key was regenerated, agent sign-in failed in several places at once. Checked in `cli/` at `15dc33af` (origin/main, 2026-12-17); nothing was run against the owner's gateway.
+
+- The host command line signs in with `identity.owner_key_file` (`ownerKey`, `cli/ownerkey.go`); Regenerate fixed that one.
+- A gateway in a container has its own `ahto`. `ahto setup --helper-prefix "docker exec ahto"` writes a `headersHelper` that runs `ahto mcp-headers` there, and with no `--agent-role` that helper (and every entry written before agent credentials) signs in with the node key of that container, the key that had been revoked.
+- Every Claude Code entry whose `headersHelper` is `<prefix> ahto mcp-headers` therefore inherited the container's key, and the relay (`ahto mcp-proxy`, with or without `--headers-helper`) calls the same helper. One key, four places, and only the first was visible to the owner.
+- Setup could not see it: `refresh` kept an existing helper when it looked like ahto's own shape (`checkHelper`), and it never ran it. With `--helper-prefix` and no `--mcp-url` it also dialled the port of the host's own `protocol.listen`, which says nothing about the gateway the prefix reaches.
+- `explainRefusal` already named a revoked key where the log is on the machine (`keyRevoke`, `cli/ownerkey.go`, study 0119); nothing listed the keys of the other paths.
+
+What was decided (PRD 0017, RFC 0014, ADR 0062 and 0087):
+
+- `ahto doctor` gets an identity section (`cli/signinpaths.go`), extending the existing command: one line per path (the host command line, a container's ahto, each Claude Code entry that points at ahto, each `mcp-proxy` relay) with the key's fingerprint (`identity.KeyFingerprint`, never key material) and live or revoked on the log. A path on a container asks that `ahto` (`<prefix> ahto doctor --key-of <role>`, a hidden flag that prints the same report as JSON), so the revoke is read from the log where the key is. Revoked is a failure; an agent path on the gateway's own node key is a warning with the exact `ahto setup` line; the host command line on the node key is not flagged, since it is the default owner key and ADR 0087 makes it unrevocable on a current gateway. Reused: `logRevoke` (the lookup `explainRefusal` used, now shared), `helperFlags` (the flag reading `checkHelper` had, now shared), `proxyParts`, `claudeJSONPath` (the path `keptHelper` computed inline).
+- `ahto setup --helper-prefix` without `--mcp-url` reads `protocol.listen` with `<prefix> ahto config` (as the gateway's user) and says what it took; a failed read stops with the way out. A port mapped differently on the host is the caller's to name with `--mcp-url`.
+- `refresh` runs a kept helper once (`handshakeHelper`: the helper as `mcp-proxy --headers-helper` runs it, then one `tools/list`). A helper that fails, a 401 or 403, or an unauthenticated tool result is a refusal: it is replaced by the helper of this run's agent credential, the same one setup admits for a new entry (`memberSession`, `admitKey`), and only after that new helper passes the same call; otherwise the entry is left as it was, with both reasons said. `--agent-role owner` never replaces a refused helper, because the only key it could write is the node key. A helper that works is kept as before (negative control).
+- A failure that is no refusal (container down, gateway unreachable) changes nothing.
+
+Not proven live: against the owner's gateway and container; that a member credential can be admitted inside a container whose own node key is revoked (admission needs an owner sign-in there, so such a container needs a live owner key first, which doctor now says); the relay is read from Claude Code's config only, not from the status files of running proxies, and the other agents' own config files (Codex, Cursor and the rest) are not read.
