@@ -335,26 +335,27 @@ func TestStreamProtosAreListedAndGated(t *testing.T) {
 			mustPanic(sp.Name+" through serveRepos", func() { serveRepos(nil, nil, nil, "acme", sp.Name, nil) })
 		}
 	}
-	// Nothing but the three helpers in sync.go registers a handler anywhere in src (RFC 0008, 2026-12-17).
-	root := ".."
-	var outside []string
+	// Nothing but the three helpers in sync.go registers a handler anywhere in the module (RFC 0008,
+	// 2026-12-17), and nothing outside src/p2p imports gostream.
 	var inSync int
-	for _, r := range streamRegistrations(t, root) {
-		if r.file == filepath.Join(root, "p2p", "sync.go") {
+	for _, r := range streamRegistrations(t, "../..") {
+		switch {
+		case r.imp && strings.HasPrefix(r.file, "src/p2p/"):
+		case r.imp:
+			t.Errorf("gostream imported outside src/p2p: %s:%d: %s", r.file, r.line, r.text)
+		case r.file == "src/p2p/sync.go":
 			inSync++
-			continue
+		default:
+			t.Errorf("stream handler registered outside ServeStream, ListenStream and serveRepos: %s:%d: %s", r.file, r.line, r.text)
 		}
-		outside = append(outside, fmt.Sprintf("%s:%d: %s", r.file, r.line, r.text))
-	}
-	for _, o := range outside {
-		t.Errorf("stream handler registered outside ServeStream, ListenStream and serveRepos: %s", o)
 	}
 	if inSync != 3 {
 		t.Errorf("%d registrations in sync.go, want the three (ServeStream, ListenStream, serveRepos)", inSync)
 	}
 }
 
-// The scan finds every registration path, in any package and file, and skips tests and comments.
+// The scan finds every registration path, in any package and file of the module (src, cli,
+// entrypoint), and skips tests, comments, the SDK, vendored and generated code.
 func TestStreamRegistrationScanSeesEveryPath(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, body string) {
@@ -367,36 +368,62 @@ func TestStreamRegistrationScanSeesEveryPath(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("a/a.go", "package a\nfunc f() {\n\th.SetStreamHandler(p, fn)\n}\n")
-	write("b/deep/b.go", "package b\nfunc f() {\n\th.SetStreamHandlerMatch(p, m, fn)\n}\n")
-	write("c/c.go", "package c\nfunc f() {\n\tgostream.Listen(h, p)\n}\n")
-	write("d/d_test.go", "package d\nfunc f() {\n\th.SetStreamHandler(p, fn)\n}\n")
-	write("e/e.go", "package e\n// h.SetStreamHandler(p, fn) is a comment\nfunc f() { gostream.Dial(c, h, id, p) }\n")
+	write("src/a/a.go", "package a\nfunc f() {\n\th.SetStreamHandler(p, fn)\n}\n")
+	write("src/b/deep/b.go", "package b\nfunc f() {\n\th.SetStreamHandlerMatch(p, m, fn)\n}\n")
+	write("src/c/c.go", "package c\nfunc f() {\n\tgostream.Listen(h, p)\n}\n")
+	write("cli/x.go", "package cli\nfunc f() {\n\th.SetStreamHandler(p, fn)\n}\n")
+	write("entrypoint/guest/g.go", "package main\nfunc main() {\n\th.SetStreamHandler(p, fn)\n}\n")
+	write("src/m/m.go", "package m\nfunc f() {\n\th.Mux().AddHandler(p, fn)\n\th.Mux().AddHandlerWithFunc(p, m, fn)\n}\n")
+	write("src/i/i.go", "package i\nimport gs \"github.com/libp2p/go-libp2p/p2p/net/gostream\"\nfunc f() { gs.Listen(h, p) }\n")
+	write("src/v/v.go", "package v\nfunc f() {\n\treg := h.SetStreamHandler\n\tvar x func()\n\tx = y.SetStreamHandler\n}\n")
+	write("src/d/d_test.go", "package d\nfunc f() {\n\th.SetStreamHandler(p, fn)\n}\n")
+	write("src/e/e.go", "package e\n// h.SetStreamHandler(p, fn) is a comment\nfunc f() { gostream.Dial(c, h, id, p) }\n")
+	write("sdk/go/s.go", "package s\nfunc f() {\n\th.SetStreamHandler(p, fn)\n}\n")
+	write("vendor/v/v.go", "package v\nfunc f() {\n\th.SetStreamHandler(p, fn)\n}\n")
+	write("src/g/x.pb.go", "package g\nfunc f() {\n\th.SetStreamHandler(p, fn)\n}\n")
+	write("src/gen/g.go", "package gen\nfunc f() {\n\th.SetStreamHandler(p, fn)\n}\n")
 	got := map[string]bool{}
 	for _, r := range streamRegistrations(t, dir) {
-		got[fmt.Sprintf("%s:%d", filepath.ToSlash(strings.TrimPrefix(r.file, dir+string(filepath.Separator))), r.line)] = true
+		got[fmt.Sprintf("%s:%d", r.file, r.line)] = true
 	}
-	want := map[string]bool{"a/a.go:3": true, "b/deep/b.go:3": true, "c/c.go:3": true}
-	if len(got) != len(want) {
-		t.Fatalf("scan found %v, want %v", got, want)
+	want := map[string]bool{
+		"src/a/a.go:3": true, "src/b/deep/b.go:3": true, "src/c/c.go:3": true,
+		"cli/x.go:3": true, "entrypoint/guest/g.go:3": true,
+		"src/m/m.go:3": true, "src/m/m.go:4": true,
+		"src/i/i.go:2": true, "src/v/v.go:3": true, "src/v/v.go:5": true,
 	}
 	for k := range want {
 		if !got[k] {
 			t.Errorf("scan missed %s (found %v)", k, got)
 		}
 	}
+	for k := range got {
+		if !want[k] {
+			t.Errorf("scan reported %s, which it must skip (want %v)", k, want)
+		}
+	}
 }
 
 type streamRegistration struct {
-	file string
+	file string // slash path relative to the scan root
 	line int
 	text string
+	imp  bool // an import of gostream, not a registration call
 }
 
-var streamRegistrationRE = regexp.MustCompile(`\.SetStreamHandler(Match)?\(|\bgostream\.Listen\(`)
+// A registration is any use of SetStreamHandler or SetStreamHandlerMatch (a call or a method
+// value), gostream.Listen, or a protocol-mux AddHandler; the import of gostream is listed on its own
+// so an alias (gs.Listen) cannot hide.
+var (
+	streamRegistrationRE = regexp.MustCompile(`\.SetStreamHandler(Match)?\b|\bgostream\.Listen\(|\.AddHandler(WithFunc)?\(`)
+	gostreamImportRE     = regexp.MustCompile(`"github.com/libp2p/go-libp2p/p2p/net/gostream"`)
+	// Directories the scan does not enter: the SDK, vendored and third-party code, the UI, the
+	// docs and tests' data, generated code, and dot directories.
+	scanSkipDirs = map[string]bool{"sdk": true, "vendor": true, "third_party": true, "node_modules": true, "ui": true, "atlas": true, "docs": true, "testdata": true, "gen": true, "generated": true}
+)
 
-// streamRegistrations lists every call under root, in every non-test .go file, that registers a
-// stream handler or opens a gostream listener.
+// streamRegistrations lists every registration under root, in every non-test, non-generated .go
+// file of the module.
 func streamRegistrations(t *testing.T, root string) []streamRegistration {
 	t.Helper()
 	var out []streamRegistration
@@ -404,19 +431,34 @@ func streamRegistrations(t *testing.T, root string) []streamRegistration {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+		name := d.Name()
+		if d.IsDir() {
+			if path != root && (scanSkipDirs[name] || strings.HasPrefix(name, ".")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || strings.HasSuffix(name, ".pb.go") {
 			return nil
 		}
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
 		for i, ln := range strings.Split(string(b), "\n") {
 			if strings.HasPrefix(strings.TrimSpace(ln), "//") {
 				continue
 			}
 			if streamRegistrationRE.MatchString(ln) {
-				out = append(out, streamRegistration{path, i + 1, strings.TrimSpace(ln)})
+				out = append(out, streamRegistration{rel, i + 1, strings.TrimSpace(ln), false})
+			}
+			if gostreamImportRE.MatchString(ln) {
+				out = append(out, streamRegistration{rel, i + 1, strings.TrimSpace(ln), true})
 			}
 		}
 		return nil
