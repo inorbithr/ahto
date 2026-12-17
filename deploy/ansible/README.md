@@ -58,7 +58,38 @@ All are in `roles/ahto/defaults/main.yml`.
 | `ahto_bench_max_age_min` | `2160` | `ahto-bench-fresh.timer` (every 6 h, on with the bench timer) fails, and so alerts through `ahto-failed@`, when `bench/latest.json` is older than this many minutes |
 | `ahto_bench_memory_max`, `ahto_bench_lake`, `ahto_bench_mcp` | `3G`, the demo's lake, the demo's MCP | limit and inputs of the bench job |
 | `ahto_caddy_repo`, `ahto_caddy_repo_url`, `ahto_caddy_repo_key_url` | `false`, the vendor's repository | `true` adds the vendor's Caddy APT repository (signed key) before `caddy` is installed |
+| `ahto_p2p_relay`, `ahto_p2p_network` | `{}`, `{}` | the p2p relay section of `ahto.yaml` and the host's own network keys (below); empty: no `p2p:` section |
+| `ahto_ufw_extra` | `[]` | ports ufw opens besides SSH, 80 and 443: items `{port, proto}`, plain `allow`; used when `ahto_manage_firewall` is `true` |
 | `ahto_manage_packages`, `_caddy`, `_firewall`, `_services` | `true` | turn a part off when something else owns it |
+
+### A p2p relay node
+
+`vars/demo-relay.yml` holds what is the same on every relay host: `ahto_ufw_extra` (4100 on tcp and udp)
+and `ahto_p2p_relay` (the `p2p:` settings of `docs/p2p.md`, "A demo organization", step 3, with the one
+network's `listen`). What belongs to one host stays outside the repo, in a second extra-vars file that
+sets only `ahto_p2p_network`, which the role merges into that network. The operator keeps that file at a path
+of their choosing outside the repo (below, `<host file>` is `~/<private dir>/demo-relay-host.yml`). It holds only
+the network id, the CA public key and the announce addresses, no secrets. Rebuilding the host means running
+`demo-server.sh` again with both files.
+
+```yaml
+# <host file>
+ahto_p2p_network:
+  id: demo
+  ca: ed25519:...
+  announce: ["/ip4/203.0.113.10/udp/4100/quic-v1", "/ip4/203.0.113.10/tcp/4100"]
+```
+
+```bash
+DOMAIN=<the demo domain> scripts/demo-server.sh root@<host> -e @vars/demo-relay.yml -e @<host file>
+```
+
+`demo-server.sh` changes into `deploy/ansible` before it runs ansible, so the repo's file is `@vars/demo-relay.yml`
+(a `deploy/ansible/...` path would not be found) and the host file's path must be absolute.
+
+`203.0.113.10` is a documentation address; use the host's own. Without `ahto_p2p_relay` the rendered
+`ahto.yaml` has no `p2p:` section (`tests/render-p2p.yml` checks both cases; `mise run deploy:ansible` runs it).
+Do not set `ahto_config_overrides` in two `-e` files: the second replaces the first (extra-vars do not merge).
 
 Secrets are never in the role. Environment files (`/etc/ahto/publish.env` for the bundle job,
 `/etc/ahto/alert.env`, optional, for failure alerts) are yours to create on the host.
