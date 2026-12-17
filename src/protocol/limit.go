@@ -67,9 +67,10 @@ type Limits struct {
 	// the limit a wrong token is refused with when to retry; a correct token is never limited
 	// and takes nothing from it. Default 5 at once, then one every 12 seconds.
 	WrongToken Rate `yaml:"wrong_token"`
-	// Tester bounds the requests and calls of one signed-in tester (Options.Tester): a credential
-	// of a person who may only read, counted by credential and never by address. The global limit still caps
-	// the calls of all limited clients together. Default ten times requests and calls.
+	// Tester bounds the requests and calls of one signed-in tester (Options.Tester): a person who
+	// may only read, counted by person (all their keys together) and never by address. The global
+	// limit still caps the calls of all limited clients together. Off until a gateway sets it; a
+	// field left out of a set tester is ten times the client's.
 	Tester Tester `yaml:"tester"`
 	// Idempotency keeps the answers of writes sent with an Idempotency-Key.
 	Idempotency Idempotency `yaml:"idempotency"`
@@ -80,11 +81,16 @@ type Limits struct {
 }
 
 // Tester is the rates of a signed-in person Options.Tester names (atlas/prd/0017): the same
-// two limits as a client's, at a higher rate.
+// two limits as a client's, at a higher rate. It is off until a gateway sets any of it: unset, a
+// read-only person is limited as a client is. Set, a field left out is ten times the client's.
 type Tester struct {
 	Requests Rate `yaml:"requests"`
 	Calls    Rate `yaml:"calls"`
+	on       bool // set by setDefaults: a field was set
 }
+
+// On says whether the gateway sets a tester tier.
+func (t Tester) On() bool { return t.on }
 
 // Rate is a token bucket: Burst at once, then PerSecond. Off turns it off.
 type Rate struct {
@@ -174,10 +180,13 @@ func (r *Rate) setDefaults(perSecond float64, burst int) {
 func (l *Limits) setDefaults() {
 	l.Requests.setDefaults(DefaultClientRate, DefaultClientBurst)
 	l.Calls.setDefaults(DefaultClientRate, DefaultClientBurst)
+	l.Tester.on = l.Tester.on || l.Tester.Requests != (Rate{}) || l.Tester.Calls != (Rate{})
 	l.Tester.Requests.setDefaults(l.Requests.PerSecond*DefaultTesterFactor, l.Requests.Burst*DefaultTesterFactor)
 	l.Tester.Calls.setDefaults(l.Calls.PerSecond*DefaultTesterFactor, l.Calls.Burst*DefaultTesterFactor)
-	l.Tester.Requests.Off = l.Tester.Requests.Off || l.Requests.Off // a limit that is off is off for a tester too
-	l.Tester.Calls.Off = l.Tester.Calls.Off || l.Calls.Off
+	if l.Tester.on {
+		l.Tester.Requests.Off = l.Tester.Requests.Off || l.Requests.Off // a limit that is off is off for a tester too
+		l.Tester.Calls.Off = l.Tester.Calls.Off || l.Calls.Off
+	}
 	l.Global.setDefaults(DefaultGlobalRate, DefaultGlobalBurst)
 	if l.Streams == 0 {
 		l.Streams = DefaultPersonStreams
@@ -205,7 +214,11 @@ func (l *Limits) setDefaults() {
 
 func (l Limits) validate() []error {
 	var errs []error
-	for name, r := range map[string]Rate{"requests": l.Requests, "calls": l.Calls, "global": l.Global, "wrong_token": l.WrongToken, "tester.requests": l.Tester.Requests, "tester.calls": l.Tester.Calls} {
+	rates := map[string]Rate{"requests": l.Requests, "calls": l.Calls, "global": l.Global, "wrong_token": l.WrongToken}
+	if l.Tester.on {
+		rates["tester.requests"], rates["tester.calls"] = l.Tester.Requests, l.Tester.Calls
+	}
+	for name, r := range rates {
 		if r.Off {
 			continue
 		}
@@ -246,7 +259,7 @@ func (l Limits) validate() []error {
 // visit is what the guard learned of one HTTP request, for the calls it makes.
 type visit struct {
 	client string      // the limited client; "" for one that is not limited
-	tester string      // the credential Options.Tester named, "" for none: limited as that credential, not as the client
+	tester string      // the person Options.Tester named, "" for none: limited as that person, not as the client
 	header http.Header // the response's, for the surfaces whose status comes from a call
 	key    string      // the Idempotency-Key
 	keyed  atomic.Bool // a call took the key

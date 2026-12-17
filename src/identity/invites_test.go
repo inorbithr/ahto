@@ -93,7 +93,7 @@ func TestInvite(t *testing.T) {
 	}
 	i := inv.GetInvite()
 	if i.GetRole() != identityv1.Role_ROLE_MEMBER || i.GetCreatedByPersonId() != "p1" || i.GetState() != identityv1.State_STATE_ACTIVE ||
-		i.GetExpiresAt().AsTime().Sub(f.clock) != inviteMax || i.GetUsedByPersonId() != "" {
+		i.GetExpiresAt().AsTime().Sub(f.clock) != inviteTTL || i.GetUsedByPersonId() != "" {
 		t.Fatalf("invite %v", i)
 	}
 

@@ -103,9 +103,9 @@ type Options struct {
 	// the stream with that status (atlas/rfc/0047, P4). It decides as Authorize does and
 	// journals nothing. Nil leaves a stream as Authorize found it when it opened.
 	Recheck func(c *Caller, rpc *transcode.Rpc, req proto.Message) error
-	// Tester, when set, names the key a signed-in caller is limited as: the credential of a person
-	// who may only read, "" for every other caller. Such a caller is counted by credential against
-	// protocol.limits.tester and not by address against the client limits. It only raises a
+	// Tester, when set, names the person a signed-in caller is limited as: the id of a person
+	// who may only read, "" for every other caller. Such a caller is counted by person against
+	// protocol.limits.tester and not by address against the client limits. It is ignored unless protocol.limits.tester is set. It only raises a
 	// rate; Authorize still decides every call, and a caller it names no one for is limited as
 	// before (atlas/prd/0017).
 	Tester func(c *Caller) string
@@ -247,6 +247,9 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 		requests: newLimiter(settings.Limits.Requests), calls: newLimiter(settings.Limits.Calls), global: newLimiter(settings.Limits.Global),
 		wrongTokens:    newLimiter(settings.Limits.WrongToken),
 		testerRequests: newLimiter(settings.Limits.Tester.Requests), testerCalls: newLimiter(settings.Limits.Tester.Calls)}
+	if !settings.Limits.Tester.On() {
+		g.opts.Tester = nil // no tester tier unless the gateway sets protocol.limits.tester
+	}
 	g.trusted, _ = ParseTrustedProxies(settings.TrustedProxies) // Validate ran above
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	var err error

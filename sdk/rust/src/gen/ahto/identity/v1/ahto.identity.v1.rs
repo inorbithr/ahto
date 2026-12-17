@@ -680,6 +680,10 @@ pub struct Invite {
     /// grant the person who accepts it gets.
     #[prost(string, repeated, tag="9")]
     pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// How long the roles last after the person joins; unset means no end. After it the
+    /// person holds nothing.
+    #[prost(message, optional, tag="10")]
+    pub access_ttl: ::core::option::Option<::pbjson_types::Duration>,
 }
 /// CreateInviteRequest is the input of CreateInvite.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -695,6 +699,11 @@ pub struct CreateInviteRequest {
     /// who accepts it gets role and these together.
     #[prost(string, repeated, tag="4")]
     pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// How long the roles last after the person joins, up to a year; unset means no end. The
+    /// join gives them as a grant that expires (atlas/rfc/0047), so after it the person holds
+    /// nothing and the credential stays. Not for network.admin.
+    #[prost(message, optional, tag="5")]
+    pub access_ttl: ::core::option::Option<::pbjson_types::Duration>,
 }
 /// CreateInviteResponse is the output of CreateInvite.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

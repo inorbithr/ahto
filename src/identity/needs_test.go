@@ -59,10 +59,6 @@ func TestEveryRpcAuthorize(t *testing.T) {
 			switch n {
 			case optionsv1.Need_NEED_SESSION:
 				want = true
-				// A person who only reads adds no key (ADR 0090).
-				if full == "ahto.identity.v1.IdentityService.AddCredential" && p.roles&RoleMember != 0 && p.roles&^(RoleMember|RoleNetworkRead) == 0 {
-					want = false
-				}
 			case optionsv1.Need_NEED_READ:
 				want = p.roles&RoleMember != 0 || want
 			case optionsv1.Need_NEED_TASKS_WRITE:

@@ -73,9 +73,15 @@ func TestLimitSettings(t *testing.T) {
 		l.Idempotency != (Idempotency{TTL: Keep(DefaultIdempotencyTTL), KeyTTL: Keep(DefaultIdempotencyKey), MaxBytes: DefaultIdempotencyMax, MaxKeys: DefaultIdempotencyKeys, MaxKeysPerCaller: DefaultIdempotencyKeys / 4, SettleWindow: DefaultSettleWindow}) {
 		t.Errorf("defaults = %+v", l)
 	}
-	// A tester gets ten times a client's, unless set; a limit that is off is off for a tester too.
-	if l.Tester.Requests != (Rate{PerSecond: 200, Burst: 2000}) || l.Tester.Calls != (Rate{PerSecond: 200, Burst: 2000}) {
-		t.Errorf("tester defaults = %+v", l.Tester)
+	// The tester tier is off unless a gateway sets it; set, a field left out is ten times the client's;
+	// a limit that is off is off for a tester too.
+	if l.Tester.On() {
+		t.Errorf("the tester tier is on by default: %+v", l.Tester)
+	}
+	s = Settings{Limits: Limits{Tester: Tester{Requests: Rate{Burst: 7}}}}
+	s.SetDefaults()
+	if !s.Limits.Tester.On() || s.Limits.Tester.Requests != (Rate{PerSecond: 200, Burst: 7}) || s.Limits.Tester.Calls != (Rate{PerSecond: 200, Burst: 2000}) {
+		t.Errorf("a set tester: %+v", s.Limits.Tester)
 	}
 	s = Settings{Limits: Limits{Requests: Rate{PerSecond: 5, Burst: 50}, Calls: Rate{Off: true}, Tester: Tester{Requests: Rate{Burst: 7}}}}
 	s.SetDefaults()
@@ -792,9 +798,11 @@ func TestTesterLimits(t *testing.T) {
 	hash := func(b string) [32]byte { raw, _ := hex.DecodeString(secret(b)); return sha256.Sum256(raw) }
 	people := map[[32]byte]string{hash("aa"): "alice", hash("bb"): "bob"}
 	tester := func(c *Caller) string { return people[c.Session] }
-	serve := func(t *testing.T, global Rate) func(ip, session string, most int) int {
-		limits := Limits{Requests: Rate{PerSecond: 0.001, Burst: 2}, Calls: Rate{PerSecond: 0.001, Burst: 2}, Global: global,
-			Tester: Tester{Requests: Rate{PerSecond: 0.001, Burst: 6}, Calls: Rate{PerSecond: 0.001, Burst: 5}}}
+	serve := func(t *testing.T, global Rate, tier bool) func(ip, session string, most int) int {
+		limits := Limits{Requests: Rate{PerSecond: 0.001, Burst: 2}, Calls: Rate{PerSecond: 0.001, Burst: 2}, Global: global}
+		if tier {
+			limits.Tester = Tester{Requests: Rate{PerSecond: 0.001, Burst: 6}, Calls: Rate{PerSecond: 0.001, Burst: 5}}
+		}
 		_, url := serveBehindProxy(t, Settings{Limits: limits}, Options{Local: []Local{echo(t, "echo")}, Tester: tester})
 		// calls is how many calls the caller makes before the first refusal, at most most.
 		return func(ip, session string, most int) int {
@@ -814,7 +822,7 @@ func TestTesterLimits(t *testing.T) {
 	}
 
 	t.Run("tiers", func(t *testing.T) {
-		calls := serve(t, Rate{PerSecond: 1000, Burst: 1000})
+		calls := serve(t, Rate{PerSecond: 1000, Burst: 1000}, true)
 		for _, r := range []struct {
 			who, ip, session string
 			want             int
@@ -831,8 +839,16 @@ func TestTesterLimits(t *testing.T) {
 		}
 	})
 
+	// Off by default: the same gateway with no tester set counts a named person as a client.
+	t.Run("off unless set", func(t *testing.T) {
+		calls := serve(t, Rate{PerSecond: 1000, Burst: 1000}, false)
+		if got := calls("203.0.113.7", secret("aa"), 20); got != 2 {
+			t.Errorf("a tester on a gateway with no tester tier made %d calls, want the client burst 2", got)
+		}
+	})
+
 	t.Run("global cap", func(t *testing.T) {
-		calls := serve(t, Rate{PerSecond: 0.001, Burst: 3})
+		calls := serve(t, Rate{PerSecond: 0.001, Burst: 3}, true)
 		if got := calls("203.0.113.5", secret("aa"), 20); got != 3 {
 			t.Errorf("a tester made %d calls, want the global cap 3", got)
 		}
@@ -840,4 +856,57 @@ func TestTesterLimits(t *testing.T) {
 			t.Errorf("a second tester made %d calls past the global cap", got)
 		}
 	})
+}
+
+// A WebSocket that began as a tester's keeps the tester rate only while the tester is one: the tier is
+// asked again for each call, so a person revoked or ended after the upgrade falls to the client rate at once.
+func TestTesterWebSocketRechecked(t *testing.T) {
+	var revoked atomic.Bool
+	tester := func(*Caller) string {
+		if revoked.Load() {
+			return ""
+		}
+		return "alice"
+	}
+	limits := Limits{Requests: Rate{PerSecond: 1000, Burst: 1000}, Calls: Rate{PerSecond: 0.001, Burst: 2},
+		Tester: Tester{Requests: Rate{PerSecond: 1000, Burst: 1000}, Calls: Rate{PerSecond: 0.001, Burst: 20}}, Global: Rate{PerSecond: 1000, Burst: 1000}}
+	_, url := serveBehindProxy(t, Settings{Limits: limits}, Options{Local: []Local{echo(t, "echo")}, Tester: tester})
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	c := dial(ctx, t, url+"/ws", "", proxied, "203.0.113.9", SessionHeader, strings.Repeat("aa", 32))
+	call := func() string {
+		raw, _ := json.Marshal(Frame{Type: FrameCall, ID: "c", Rpc: "echo.Say", Body: json.RawMessage(`{"text":"x"}`)})
+		if err := c.Write(ctx, websocket.MessageText, raw); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			_, raw, err := c.Read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var f Frame
+			_ = json.Unmarshal(raw, &f)
+			if f.Type == FrameEnd {
+				return "ok"
+			}
+			if f.Type == FrameError {
+				return "refused"
+			}
+		}
+	}
+	for i := range 5 { // past the client burst of 2: the tester rate
+		if got := call(); got != "ok" {
+			t.Fatalf("call %d as a tester: %s", i, got)
+		}
+	}
+	revoked.Store(true)
+	refused := false
+	for range 3 { // the client bucket has 2 tokens and takes no more
+		if call() == "refused" {
+			refused = true
+		}
+	}
+	if !refused {
+		t.Error("a tester revoked after the upgrade kept the tester rate on its open socket")
+	}
 }

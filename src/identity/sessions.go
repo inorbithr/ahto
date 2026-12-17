@@ -36,11 +36,12 @@ func (s *Service) callerSession(c *protocol.Caller) (*session, bool) {
 	return s.session(c.Session, idle, life)
 }
 
-// Tester is the key a caller is rate limited as (protocol.Options.Tester): the credential of a live
+// Tester is the person a caller is rate limited as (protocol.Options.Tester): the person of a live
 // session whose network-wide roles are read, and at most network.read, held through a credential
-// the log still keeps. Such a person only reads, and cannot add a key (authorize), so their limits
-// are counted for the credential, never for the address and never summed over keys (atlas/prd/0017).
-// Anyone else, and a revoked, expired or stale session, is "" and is limited by address as a visitor is.
+// the log still counts (live, unexpired, its grants read now: Snapshot.Credential). All their keys
+// share one bucket and it is never the address (atlas/prd/0017). Anyone else, and a revoked,
+// suspended or stale session, or a person whose timed grant has ended (they hold nothing), is ""
+// and is limited by address as a visitor is.
 func (s *Service) Tester(c *protocol.Caller) string {
 	if !s.on() {
 		return ""
@@ -53,7 +54,7 @@ func (s *Service) Tester(c *protocol.Caller) string {
 	if !ok || !readOnly(g.Roles) || len(g.Scoped) > 0 {
 		return ""
 	}
-	return string(cur.cred)
+	return g.Person
 }
 
 // readOnly says whether roles hold read, and nothing beyond read and network.read: no admin, no write
