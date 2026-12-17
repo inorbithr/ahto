@@ -96,6 +96,11 @@ ahto_config_path: /etc/ahto/ahto.yaml
 ahto_healthz_url: "http://{{ ahto_listen }}/healthz"
 ahto_relay_health_retries: 30
 ahto_relay_health_delay: 2
+# The relay-only run makes the node's network key as this user (the unit's User=) with ahto_bin. Empty
+# home: the user's passwd home, which systemd also gives the service as HOME.
+ahto_relay_user: ahto
+ahto_relay_home: ""
+ahto_relay_become: true
 
 # --- monitors (atlas/rfc/0057) ---
 # The checks the gateway runs, written as the monitors section of ahto.yaml (item keys: src/monitor/item.go).

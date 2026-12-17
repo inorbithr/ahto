@@ -376,6 +376,8 @@ from behind NAT. Only the demo's operator deploys this; the steps are:
 2. **Make the demo node's key** with `ahto p2p init --network <id>` on the demo node, and
    `admit` its peer ID with `--role bootstrap --role relay` on the CA machine. Copy the log to
    the demo node or `publish` it once it runs.
+   The relay-only deploy run (`--tags ahto_relay`) does the first half for you: it makes the key
+   (as the `ahto` user, once) and prints the peer ID in its output, before it turns p2p on.
 3. **Configure the demo node:**
 
    ```yaml
