@@ -346,8 +346,11 @@ copy.
   cycle (M1 manages G1 and is in G2, M2 manages G2 and is in G1, each assigning B to the other's group) is then
   never grounded, so once its source is revoked every member of it loses B. An incremental re-clip from the current
   resolved bits would find the greatest fixed point and keep the cycle, so a rebuild restarts from the grounded set
-  for the affected component (the assignments connected by writer and target), or keeps a derivation rank per
-  assignment.
+  over **all** assignments on every role, on every assignment, grant or membership change. A component
+  "connected by writer and target" would miss the cycle: M1 to G1 and M2 to G2 are linked only by membership (M1 is in
+  G2, M2 in G1). It is bounded by the 1,024 assignments, runs at apply only and is the hardest to get wrong. A
+  derivation rank per assignment is an allowed optimisation only if the rank is recomputed from the grounded set,
+  never inherited from the previous resolve.
 - **What "admin-written" means.** Only a CA-written entry with no actor is grounded on its own. An assignment written
   by a person who was an admin at the time is grounded only while that person is an admin: the writer's standing is
   judged at resolve time, so a demoted admin's roles are clipped like anyone's and do not outlive the demotion
@@ -428,7 +431,7 @@ instant way to take effect while still keeping the name. Assignments that have e
 | A group manager reads another group's roles | `ListRoles` hides them; a write against a hidden or unknown role id answers NOT_FOUND with one text (the rule of section 6) |
 | Expiry longer than the caller's own grant | Capped to the earliest end the caller relies on |
 | Widening a role assigned at a glob where the editor holds the new bit only elsewhere (H1) | Refused at the service and at apply, naming the globs |
-| Two managers in each other's groups sustain a bit after the admin revokes its source (H2 residual) | M1 manages G1 and is in G2, M2 manages G2 and is in G1; M1 assigns B to G1 from a personal grant, M2 assigns B to G2; the admin revokes M1's grant: after it, M1, M2, G1 and G2 all lack B at the glob (least fixed point); a three-group cycle likewise |
+| Two managers in each other's groups sustain a bit after the admin revokes its source (H2 residual) | M1 manages G1 and is in G2, M2 manages G2 and is in G1; M1 assigns B to G1 from a personal grant, M2 assigns B to G2; the admin revokes M1's grant, a change that touches only one of the two writers: after it, M1, M2, G1 and G2 all lack B at the glob (least fixed point); a three-group cycle likewise, and the same when the trigger is a membership change instead of a revoke |
 | A demoted admin's assignments (grounding) | Clipped like anyone's at the next resolve; only CA entries with no actor stay grounded |
 | A personal grant is revoked while the group assignment the person wrote keeps the bit (H2a) | The assignment is clipped by what the writer holds through the target, so the bit goes with the personal grant |
 | A copy of a role keeps the bits after the original is unassigned (H2b) | The copy's assignment to your own group counts nothing the group already gives you, and is clipped when your own grants change |
@@ -449,7 +452,7 @@ instant way to take effect while still keeping the name. Assignments that have e
 snapshot union per principal is rebuilt on a role replace or a membership change. `authorize`, `rolesAt`
 and `heldBy` read the same fields as now: no new lock, clock read, allocation or round trip per call. Cost
 sits at apply: a replace rewrites the holders of one role (bounded by the 1,024 role grants limit) and `ListRoles` reads the
-snapshot off the hot path. The least-fixed-point resolve of D3 runs at apply only, over the affected component,
+snapshot off the hot path. The least-fixed-point resolve of D3 runs at apply only, over all assignments on every change,
 bounded by the 1,024 assignments (64 per group); the per-call check reads the stored resolved bits and is unchanged. Target: `BenchmarkAuthorize` (`src/identity/authorize_test.go`) within 2% of
 main in ns/op, no more B/op or allocs/op, with one added row for a caller holding a custom role; an apply benchmark for a replace of a role held by 1,000
 assignments in the p2p package's existing apply benchmark file.
