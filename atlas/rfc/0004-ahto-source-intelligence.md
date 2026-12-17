@@ -5082,17 +5082,18 @@ the conflict blobs into the object store as unreferenced loose objects.
    2.42.0, so nothing extra is required and no fallback runs. Should the floor ever move
    down, the pass checks `git.CheckVersion` once and records `unchecked` for every PR, with
    the reason in the log; it never falls back to a checkout or `git merge`.
-9. **Security.** No PR code runs: `merge-tree` reads objects and writes objects, runs no hook
-   (it is a plumbing command that takes no work tree, no index and no `.git/hooks` path), and
-   no external merge driver or filter configured in the mirror is used; the `Runner`'s `-c`
-   settings stay as they are and the mirror has no attributes file from the PR (the
-   merge uses `.gitattributes` only from the trees merged; the pass sets
-   `core.attributesFile=/dev/null` and `merge.renormalize=false` to keep that closed, and a test
-   proves a `merge=`, `filter=` and `diff=` attribute in a PR head runs nothing). File names in
-   the event come from the PR's tree and are treated as untrusted text: clipped, control
-   characters removed, never put in a command line. The extra objects are unreferenced; the
-   crawl runs `--no-auto-gc` (`FetchArgs`), so the existing `ahto gc` is what removes them, and
-   the pass reports how many it wrote in the log.
+9. **Security.** No PR code runs. `merge-tree` reads and writes objects only and runs no
+   hook: it takes no work tree and no index, and hooks run from `.git/hooks` of a work tree
+   operation that this command is not. The one open point is a merge driver or filter named by
+   a `.gitattributes` in a PR's tree: git only runs a driver that a config entry defines, and
+   the mirror has none, but chunk 1 must prove it, not assume it. The test puts `merge=`,
+   `filter=` and `diff=` attributes in a PR head and a driver config that would create a
+   marker file in a scratch repository, and the marker must not appear. If it does, the pass
+   sets `-c core.attributesFile=/dev/null -c merge.<name>.driver=` for the call or gives up on
+   attributes. File names in the event come from the PR's tree and are untrusted text:
+   clipped, control characters removed, never put in a command line. The extra objects are
+   unreferenced; the crawl runs `--no-auto-gc` (`FetchArgs`), so the existing `ahto gc`
+   removes them, and the pass logs how many it wrote.
 10. **Default and switch.** On for every crawled repository on a supported forge,
     `sync.pr_conflicts.enabled` (true) turns it off; the cap is `sync.pr_conflicts.max_prs`.
     Both go into `.env.example`. The list call uses the token the forge client already
@@ -5137,4 +5138,5 @@ GitLab or Gitea lists.
 ### Not proven live
 
 No sync, forge call or delivery was run. Proven only: the `merge-tree` exit codes and output
-shape on a scratch repository with git 2.56.1.
+shape on a scratch repository with git 2.56.1. Not checked: that `merge-tree` runs no attribute
+driver (chunk 1 test), the Term hook inbox (not in this repository), and the GitHub list call.
