@@ -52,3 +52,11 @@ after the change are in the pull request.
 
 The `TestServerWatchPeers` failure. It needs the whole suite running beside it, so a leftover from
 another test is likely; no log line from the one failure says more.
+
+# Later: a reserved port taken back (2026-12-16)
+
+`TestMCPToolsChange` (`src/protocol`) reserves a port with `127.0.0.1:0`, closes it, and binds
+it again later for a backend that comes up late. Under the full suite another test held that
+port in between, and the bind failed with `address already in use` (seen in a pull request's
+check-full the same day). The bind in `reflectionServerAt` now retries for up to five seconds;
+a port taken for good still fails the test with the bind error.

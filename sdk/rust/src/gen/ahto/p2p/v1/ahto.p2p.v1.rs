@@ -1538,6 +1538,10 @@ pub struct PublishOffersRequest {
 /// PublishOffersResponse is the output of PublishOffers.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PublishOffersResponse {
+    /// p2p.phone.requests is on: the phones' requests are relayed to the app. Off, the phones were
+    /// sent an empty PhoneOffers and a request is answered gateway_off.
+    #[prost(bool, tag="1")]
+    pub requests_on: bool,
 }
 /// ResolvePhoneRequestRequest is the input of ResolvePhoneRequest.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1649,6 +1653,10 @@ pub struct PhoneOffers {
     /// SEND_TEXT typed into a terminal: remote command running, its own switch.
     #[prost(bool, tag="7")]
     pub send_text_terminal: bool,
+    /// p2p.phone.requests is on at the gateway. False while it is off, so the phone can grey out its
+    /// request buttons before the user signs. Set by the gateway; whatever the app sends is replaced.
+    #[prost(bool, tag="8")]
+    pub requests_on: bool,
 }
 /// PhoneState is what happened to a phone's connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
