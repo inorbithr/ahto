@@ -317,13 +317,17 @@ var roleTemplate = []string{
 	`{% if ahto_monitors %}`,
 	`{% set cfg = cfg | combine({'monitors': {'allow_private': ahto_monitors_allow_private, 'items': ahto_monitors}}, recursive=True) %}`,
 	`{% endif %}`,
+	`{% if ahto_p2p_relay %}`,
+	`{% set relay = ahto_p2p_relay | dict2items | rejectattr('key', 'equalto', 'network') | items2dict %}`,
+	`{% set cfg = cfg | combine({'p2p': relay | combine({'networks': [(ahto_p2p_relay.network | default({})) | combine(ahto_p2p_network)]})}, recursive=True) %}`,
+	`{% endif %}`,
 	`{% set cfg = cfg | combine(ahto_config_overrides, recursive=True) %}`,
 	`{{ cfg | to_nice_yaml(indent=2, sort_keys=False) }}`,
 }
 
 // roleConfig is the ahto.yaml the demo role writes from its defaults: ahto_config_base with
-// each "{{ var }}" replaced by that default, then the read-only deny list, then the monitors, then
-// ahto_config_overrides, each merged recursively (a list is replaced), as the template says.
+// each "{{ var }}" replaced by that default, then the read-only deny list, then the monitors, then the
+// p2p relay (empty by default, so it adds nothing), then ahto_config_overrides, each merged recursively (a list is replaced), as the template says.
 func roleConfig(t *testing.T, defaults, template []byte) string {
 	t.Helper()
 	var lines []string
@@ -413,6 +417,17 @@ func roleConfig(t *testing.T, defaults, template []byte) string {
 	}
 	if items, _ := vars["ahto_monitors"].([]any); len(items) > 0 {
 		cfg = combine(cfg, map[string]any{"monitors": map[string]any{"allow_private": vars["ahto_monitors_allow_private"], "items": expand(items)}})
+	}
+	if relay := asMap(expand(vars["ahto_p2p_relay"])); len(relay) > 0 {
+		network := combine(asMap(relay["network"]), asMap(expand(vars["ahto_p2p_network"])))
+		p2p := map[string]any{}
+		for k, v := range relay {
+			if k != "network" {
+				p2p[k] = v
+			}
+		}
+		p2p["networks"] = []any{network}
+		cfg = combine(cfg, map[string]any{"p2p": p2p})
 	}
 	cfg = combine(cfg, asMap(expand(vars["ahto_config_overrides"])))
 	// The webhook's secret file is placed on the server by its owner, never by the role: a
