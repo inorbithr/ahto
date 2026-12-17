@@ -645,7 +645,7 @@ pub mod identity_service_client {
             &mut self,
             request: impl tonic::IntoRequest<super::WatchRemovalRequest>,
         ) -> std::result::Result<
-            tonic::Response<tonic::codec::Streaming<super::RemovalEvent>>,
+            tonic::Response<tonic::codec::Streaming<super::WatchRemovalResponse>>,
             tonic::Status,
         > {
             self.inner
@@ -1185,7 +1185,7 @@ pub mod identity_service_server {
         >;
         /// Server streaming response type for the WatchRemoval method.
         type WatchRemovalStream: tonic::codegen::tokio_stream::Stream<
-                Item = std::result::Result<super::RemovalEvent, tonic::Status>,
+                Item = std::result::Result<super::WatchRemovalResponse, tonic::Status>,
             >
             + std::marker::Send
             + 'static;
@@ -2341,7 +2341,7 @@ pub mod identity_service_server {
                         T: IdentityService,
                     > tonic::server::ServerStreamingService<super::WatchRemovalRequest>
                     for WatchRemovalSvc<T> {
-                        type Response = super::RemovalEvent;
+                        type Response = super::WatchRemovalResponse;
                         type ResponseStream = T::WatchRemovalStream;
                         type Future = BoxFuture<
                             tonic::Response<Self::ResponseStream>,

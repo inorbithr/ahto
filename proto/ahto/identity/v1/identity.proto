@@ -248,7 +248,7 @@ service IdentityService {
   // sessions ended, the streams cut, then each peer that holds the entry and has cut the
   // person's devices, ending with DONE when every connected peer confirmed or DONE_PARTIAL at
   // the 10 second cap, which lists the peers that did not. Admins only.
-  rpc WatchRemoval(WatchRemovalRequest) returns (stream RemovalEvent) {
+  rpc WatchRemoval(WatchRemovalRequest) returns (stream WatchRemovalResponse) {
     option (ahto.options.v1.needs) = NEED_ADMIN;
     option (ahto.options.v1.long_lived) = true;
     option (google.api.http) = {get: "/v1/identity/removals/{removal_id}/watch"};
@@ -1083,10 +1083,12 @@ message Suspension {
 }
 
 message WatchRemovalRequest {
+  // The removal to follow, from the person's removal or suspension receipt.
   string removal_id = 1;
 }
 
 message GetRemovalRequest {
+  // The removal whose receipt to read.
   string removal_id = 1;
 }
 
@@ -1095,7 +1097,7 @@ message GetRemovalResponse {
 }
 
 // One step of a removal as it happened (RFC 0059, section 6).
-message RemovalEvent {
+message WatchRemovalResponse {
   enum Step {
     STEP_UNSPECIFIED = 0;
     // The entry is in the log.
@@ -1153,7 +1155,7 @@ message RemovalReceipt {
   string removed_by = 4;
   google.protobuf.Timestamp requested_at = 5;
   google.protobuf.Timestamp committed_at = 6;
-  repeated RemovalEvent events = 7;
+  repeated WatchRemovalResponse events = 7;
   // The number the one-second target is read from: the slowest connected peer's
   // since_commit_ms.
   int64 slowest_connected_ms = 8;
@@ -1167,11 +1169,13 @@ message RemovalReceipt {
 }
 
 message ConfirmRemovalStepRequest {
+  // The removal the client confirms a step of.
   string removal_id = 1;
   // Only STEP_SHARED_SESSIONS_CLOSED is accepted.
-  RemovalEvent.Step step = 2;
+  WatchRemovalResponse.Step step = 2;
   // 0 is valid: no shared session, or shares not yet in ahto.
   int32 n = 3;
+  // How long the step took on the client, in milliseconds.
   int64 took_ms = 4;
 }
 

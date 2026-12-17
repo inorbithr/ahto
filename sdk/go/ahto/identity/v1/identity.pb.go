@@ -536,43 +536,43 @@ func (RevokeResponse_Outcome) EnumDescriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{51, 0}
 }
 
-type RemovalEvent_Step int32
+type WatchRemovalResponse_Step int32
 
 const (
-	RemovalEvent_STEP_UNSPECIFIED RemovalEvent_Step = 0
+	WatchRemovalResponse_STEP_UNSPECIFIED WatchRemovalResponse_Step = 0
 	// The entry is in the log.
-	RemovalEvent_STEP_COMMITTED RemovalEvent_Step = 1
+	WatchRemovalResponse_STEP_COMMITTED WatchRemovalResponse_Step = 1
 	// On the authority: the sessions of the person ended; n counts them.
-	RemovalEvent_STEP_SESSIONS_ENDED RemovalEvent_Step = 2
+	WatchRemovalResponse_STEP_SESSIONS_ENDED WatchRemovalResponse_Step = 2
 	// The open streams and runs of the person that the recheck ended; n counts them.
-	RemovalEvent_STEP_STREAMS_CUT RemovalEvent_Step = 3
+	WatchRemovalResponse_STEP_STREAMS_CUT WatchRemovalResponse_Step = 3
 	// Credentials that stopped counting; n counts them.
-	RemovalEvent_STEP_KEYS_REVOKED RemovalEvent_Step = 4
+	WatchRemovalResponse_STEP_KEYS_REVOKED WatchRemovalResponse_Step = 4
 	// Grants that stopped counting; n counts them.
-	RemovalEvent_STEP_GRANTS_DROPPED RemovalEvent_Step = 5
+	WatchRemovalResponse_STEP_GRANTS_DROPPED WatchRemovalResponse_Step = 5
 	// The provider grant revoked and the sealed tokens deleted.
-	RemovalEvent_STEP_PROVIDER_REVOKED RemovalEvent_Step = 6
+	WatchRemovalResponse_STEP_PROVIDER_REVOKED WatchRemovalResponse_Step = 6
 	// A peer holds the entry (peer_id).
-	RemovalEvent_STEP_PEER_APPLIED RemovalEvent_Step = 7
+	WatchRemovalResponse_STEP_PEER_APPLIED WatchRemovalResponse_Step = 7
 	// A peer closed the person's device connections.
-	RemovalEvent_STEP_PEER_CUT RemovalEvent_Step = 8
+	WatchRemovalResponse_STEP_PEER_CUT WatchRemovalResponse_Step = 8
 	// Not connected; it refuses the person when it returns. device_label set: the removed
 	// person's own device. peer_id set alone: a silent network peer. Both are listed in
 	// offline_peers.
-	RemovalEvent_STEP_PEER_OFFLINE RemovalEvent_Step = 9
+	WatchRemovalResponse_STEP_PEER_OFFLINE WatchRemovalResponse_Step = 9
 	// Reported by the client through ConfirmRemovalStep. n = 0 is valid.
-	RemovalEvent_STEP_SHARED_SESSIONS_CLOSED RemovalEvent_Step = 10
+	WatchRemovalResponse_STEP_SHARED_SESSIONS_CLOSED WatchRemovalResponse_Step = 10
 	// Every connected peer confirmed.
-	RemovalEvent_STEP_DONE RemovalEvent_Step = 11
+	WatchRemovalResponse_STEP_DONE WatchRemovalResponse_Step = 11
 	// The 10 second cap passed; the receipt lists the peers that did not confirm.
-	RemovalEvent_STEP_DONE_PARTIAL RemovalEvent_Step = 12
+	WatchRemovalResponse_STEP_DONE_PARTIAL WatchRemovalResponse_Step = 12
 	// An admin or holder: the suspension is in the log, the final removal is later.
-	RemovalEvent_STEP_SUSPENDED RemovalEvent_Step = 13
+	WatchRemovalResponse_STEP_SUSPENDED WatchRemovalResponse_Step = 13
 )
 
-// Enum value maps for RemovalEvent_Step.
+// Enum value maps for WatchRemovalResponse_Step.
 var (
-	RemovalEvent_Step_name = map[int32]string{
+	WatchRemovalResponse_Step_name = map[int32]string{
 		0:  "STEP_UNSPECIFIED",
 		1:  "STEP_COMMITTED",
 		2:  "STEP_SESSIONS_ENDED",
@@ -588,7 +588,7 @@ var (
 		12: "STEP_DONE_PARTIAL",
 		13: "STEP_SUSPENDED",
 	}
-	RemovalEvent_Step_value = map[string]int32{
+	WatchRemovalResponse_Step_value = map[string]int32{
 		"STEP_UNSPECIFIED":            0,
 		"STEP_COMMITTED":              1,
 		"STEP_SESSIONS_ENDED":         2,
@@ -606,30 +606,30 @@ var (
 	}
 )
 
-func (x RemovalEvent_Step) Enum() *RemovalEvent_Step {
-	p := new(RemovalEvent_Step)
+func (x WatchRemovalResponse_Step) Enum() *WatchRemovalResponse_Step {
+	p := new(WatchRemovalResponse_Step)
 	*p = x
 	return p
 }
 
-func (x RemovalEvent_Step) String() string {
+func (x WatchRemovalResponse_Step) String() string {
 	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
 }
 
-func (RemovalEvent_Step) Descriptor() protoreflect.EnumDescriptor {
+func (WatchRemovalResponse_Step) Descriptor() protoreflect.EnumDescriptor {
 	return file_ahto_identity_v1_identity_proto_enumTypes[9].Descriptor()
 }
 
-func (RemovalEvent_Step) Type() protoreflect.EnumType {
+func (WatchRemovalResponse_Step) Type() protoreflect.EnumType {
 	return &file_ahto_identity_v1_identity_proto_enumTypes[9]
 }
 
-func (x RemovalEvent_Step) Number() protoreflect.EnumNumber {
+func (x WatchRemovalResponse_Step) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// Deprecated: Use RemovalEvent_Step.Descriptor instead.
-func (RemovalEvent_Step) EnumDescriptor() ([]byte, []int) {
+// Deprecated: Use WatchRemovalResponse_Step.Descriptor instead.
+func (WatchRemovalResponse_Step) EnumDescriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{58, 0}
 }
 
@@ -4770,8 +4770,9 @@ func (x *Suspension) GetLiftedAt() *timestamppb.Timestamp {
 }
 
 type WatchRemovalRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RemovalId     string                 `protobuf:"bytes,1,opt,name=removal_id,json=removalId,proto3" json:"removal_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The removal to follow, from the person's removal or suspension receipt.
+	RemovalId     string `protobuf:"bytes,1,opt,name=removal_id,json=removalId,proto3" json:"removal_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4814,8 +4815,9 @@ func (x *WatchRemovalRequest) GetRemovalId() string {
 }
 
 type GetRemovalRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RemovalId     string                 `protobuf:"bytes,1,opt,name=removal_id,json=removalId,proto3" json:"removal_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The removal whose receipt to read.
+	RemovalId     string `protobuf:"bytes,1,opt,name=removal_id,json=removalId,proto3" json:"removal_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4902,10 +4904,10 @@ func (x *GetRemovalResponse) GetReceipt() *RemovalReceipt {
 }
 
 // One step of a removal as it happened (RFC 0059, section 6).
-type RemovalEvent struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	RemovalId string                 `protobuf:"bytes,1,opt,name=removal_id,json=removalId,proto3" json:"removal_id,omitempty"`
-	Step      RemovalEvent_Step      `protobuf:"varint,2,opt,name=step,proto3,enum=ahto.identity.v1.RemovalEvent_Step" json:"step,omitempty"`
+type WatchRemovalResponse struct {
+	state     protoimpl.MessageState    `protogen:"open.v1"`
+	RemovalId string                    `protobuf:"bytes,1,opt,name=removal_id,json=removalId,proto3" json:"removal_id,omitempty"`
+	Step      WatchRemovalResponse_Step `protobuf:"varint,2,opt,name=step,proto3,enum=ahto.identity.v1.WatchRemovalResponse_Step" json:"step,omitempty"`
 	// For the peer steps.
 	PeerId string `protobuf:"bytes,3,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
 	// The removed person's device, when the log names it.
@@ -4923,20 +4925,20 @@ type RemovalEvent struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *RemovalEvent) Reset() {
-	*x = RemovalEvent{}
+func (x *WatchRemovalResponse) Reset() {
+	*x = WatchRemovalResponse{}
 	mi := &file_ahto_identity_v1_identity_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *RemovalEvent) String() string {
+func (x *WatchRemovalResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*RemovalEvent) ProtoMessage() {}
+func (*WatchRemovalResponse) ProtoMessage() {}
 
-func (x *RemovalEvent) ProtoReflect() protoreflect.Message {
+func (x *WatchRemovalResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_ahto_identity_v1_identity_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -4948,68 +4950,68 @@ func (x *RemovalEvent) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RemovalEvent.ProtoReflect.Descriptor instead.
-func (*RemovalEvent) Descriptor() ([]byte, []int) {
+// Deprecated: Use WatchRemovalResponse.ProtoReflect.Descriptor instead.
+func (*WatchRemovalResponse) Descriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{58}
 }
 
-func (x *RemovalEvent) GetRemovalId() string {
+func (x *WatchRemovalResponse) GetRemovalId() string {
 	if x != nil {
 		return x.RemovalId
 	}
 	return ""
 }
 
-func (x *RemovalEvent) GetStep() RemovalEvent_Step {
+func (x *WatchRemovalResponse) GetStep() WatchRemovalResponse_Step {
 	if x != nil {
 		return x.Step
 	}
-	return RemovalEvent_STEP_UNSPECIFIED
+	return WatchRemovalResponse_STEP_UNSPECIFIED
 }
 
-func (x *RemovalEvent) GetPeerId() string {
+func (x *WatchRemovalResponse) GetPeerId() string {
 	if x != nil {
 		return x.PeerId
 	}
 	return ""
 }
 
-func (x *RemovalEvent) GetDeviceLabel() string {
+func (x *WatchRemovalResponse) GetDeviceLabel() string {
 	if x != nil {
 		return x.DeviceLabel
 	}
 	return ""
 }
 
-func (x *RemovalEvent) GetN() int32 {
+func (x *WatchRemovalResponse) GetN() int32 {
 	if x != nil {
 		return x.N
 	}
 	return 0
 }
 
-func (x *RemovalEvent) GetSinceCommitMs() int64 {
+func (x *WatchRemovalResponse) GetSinceCommitMs() int64 {
 	if x != nil {
 		return x.SinceCommitMs
 	}
 	return 0
 }
 
-func (x *RemovalEvent) GetPeerLocalMs() int64 {
+func (x *WatchRemovalResponse) GetPeerLocalMs() int64 {
 	if x != nil {
 		return x.PeerLocalMs
 	}
 	return 0
 }
 
-func (x *RemovalEvent) GetOk() bool {
+func (x *WatchRemovalResponse) GetOk() bool {
 	if x != nil {
 		return x.Ok
 	}
 	return false
 }
 
-func (x *RemovalEvent) GetError() string {
+func (x *WatchRemovalResponse) GetError() string {
 	if x != nil {
 		return x.Error
 	}
@@ -5023,10 +5025,10 @@ type RemovalReceipt struct {
 	PersonId  string                 `protobuf:"bytes,2,opt,name=person_id,json=personId,proto3" json:"person_id,omitempty"`
 	Reason    string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 	// The admin's person id, or "sso" for the checker.
-	RemovedBy   string                 `protobuf:"bytes,4,opt,name=removed_by,json=removedBy,proto3" json:"removed_by,omitempty"`
-	RequestedAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=requested_at,json=requestedAt,proto3" json:"requested_at,omitempty"`
-	CommittedAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=committed_at,json=committedAt,proto3" json:"committed_at,omitempty"`
-	Events      []*RemovalEvent        `protobuf:"bytes,7,rep,name=events,proto3" json:"events,omitempty"`
+	RemovedBy   string                  `protobuf:"bytes,4,opt,name=removed_by,json=removedBy,proto3" json:"removed_by,omitempty"`
+	RequestedAt *timestamppb.Timestamp  `protobuf:"bytes,5,opt,name=requested_at,json=requestedAt,proto3" json:"requested_at,omitempty"`
+	CommittedAt *timestamppb.Timestamp  `protobuf:"bytes,6,opt,name=committed_at,json=committedAt,proto3" json:"committed_at,omitempty"`
+	Events      []*WatchRemovalResponse `protobuf:"bytes,7,rep,name=events,proto3" json:"events,omitempty"`
 	// The number the one-second target is read from: the slowest connected peer's
 	// since_commit_ms.
 	SlowestConnectedMs int64    `protobuf:"varint,8,opt,name=slowest_connected_ms,json=slowestConnectedMs,proto3" json:"slowest_connected_ms,omitempty"`
@@ -5113,7 +5115,7 @@ func (x *RemovalReceipt) GetCommittedAt() *timestamppb.Timestamp {
 	return nil
 }
 
-func (x *RemovalReceipt) GetEvents() []*RemovalEvent {
+func (x *RemovalReceipt) GetEvents() []*WatchRemovalResponse {
 	if x != nil {
 		return x.Events
 	}
@@ -5156,12 +5158,14 @@ func (x *RemovalReceipt) GetSuspension() *Suspension {
 }
 
 type ConfirmRemovalStepRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	RemovalId string                 `protobuf:"bytes,1,opt,name=removal_id,json=removalId,proto3" json:"removal_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The removal the client confirms a step of.
+	RemovalId string `protobuf:"bytes,1,opt,name=removal_id,json=removalId,proto3" json:"removal_id,omitempty"`
 	// Only STEP_SHARED_SESSIONS_CLOSED is accepted.
-	Step RemovalEvent_Step `protobuf:"varint,2,opt,name=step,proto3,enum=ahto.identity.v1.RemovalEvent_Step" json:"step,omitempty"`
+	Step WatchRemovalResponse_Step `protobuf:"varint,2,opt,name=step,proto3,enum=ahto.identity.v1.WatchRemovalResponse_Step" json:"step,omitempty"`
 	// 0 is valid: no shared session, or shares not yet in ahto.
-	N             int32 `protobuf:"varint,3,opt,name=n,proto3" json:"n,omitempty"`
+	N int32 `protobuf:"varint,3,opt,name=n,proto3" json:"n,omitempty"`
+	// How long the step took on the client, in milliseconds.
 	TookMs        int64 `protobuf:"varint,4,opt,name=took_ms,json=tookMs,proto3" json:"took_ms,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5204,11 +5208,11 @@ func (x *ConfirmRemovalStepRequest) GetRemovalId() string {
 	return ""
 }
 
-func (x *ConfirmRemovalStepRequest) GetStep() RemovalEvent_Step {
+func (x *ConfirmRemovalStepRequest) GetStep() WatchRemovalResponse_Step {
 	if x != nil {
 		return x.Step
 	}
-	return RemovalEvent_STEP_UNSPECIFIED
+	return WatchRemovalResponse_STEP_UNSPECIFIED
 }
 
 func (x *ConfirmRemovalStepRequest) GetN() int32 {
@@ -7629,11 +7633,11 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\n" +
 	"removal_id\x18\x01 \x01(\tR\tremovalId\"P\n" +
 	"\x12GetRemovalResponse\x12:\n" +
-	"\areceipt\x18\x01 \x01(\v2 .ahto.identity.v1.RemovalReceiptR\areceipt\"\xeb\x04\n" +
-	"\fRemovalEvent\x12\x1d\n" +
+	"\areceipt\x18\x01 \x01(\v2 .ahto.identity.v1.RemovalReceiptR\areceipt\"\xfb\x04\n" +
+	"\x14WatchRemovalResponse\x12\x1d\n" +
 	"\n" +
-	"removal_id\x18\x01 \x01(\tR\tremovalId\x127\n" +
-	"\x04step\x18\x02 \x01(\x0e2#.ahto.identity.v1.RemovalEvent.StepR\x04step\x12\x17\n" +
+	"removal_id\x18\x01 \x01(\tR\tremovalId\x12?\n" +
+	"\x04step\x18\x02 \x01(\x0e2+.ahto.identity.v1.WatchRemovalResponse.StepR\x04step\x12\x17\n" +
 	"\apeer_id\x18\x03 \x01(\tR\x06peerId\x12!\n" +
 	"\fdevice_label\x18\x04 \x01(\tR\vdeviceLabel\x12\f\n" +
 	"\x01n\x18\x05 \x01(\x05R\x01n\x12&\n" +
@@ -7656,7 +7660,7 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x12\r\n" +
 	"\tSTEP_DONE\x10\v\x12\x15\n" +
 	"\x11STEP_DONE_PARTIAL\x10\f\x12\x12\n" +
-	"\x0eSTEP_SUSPENDED\x10\r\"\x95\x04\n" +
+	"\x0eSTEP_SUSPENDED\x10\r\"\x9d\x04\n" +
 	"\x0eRemovalReceipt\x12\x1d\n" +
 	"\n" +
 	"removal_id\x18\x01 \x01(\tR\tremovalId\x12\x1b\n" +
@@ -7665,8 +7669,8 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\n" +
 	"removed_by\x18\x04 \x01(\tR\tremovedBy\x12=\n" +
 	"\frequested_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\vrequestedAt\x12=\n" +
-	"\fcommitted_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\vcommittedAt\x126\n" +
-	"\x06events\x18\a \x03(\v2\x1e.ahto.identity.v1.RemovalEventR\x06events\x120\n" +
+	"\fcommitted_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\vcommittedAt\x12>\n" +
+	"\x06events\x18\a \x03(\v2&.ahto.identity.v1.WatchRemovalResponseR\x06events\x120\n" +
 	"\x14slowest_connected_ms\x18\b \x01(\x03R\x12slowestConnectedMs\x12#\n" +
 	"\roffline_peers\x18\t \x03(\tR\fofflinePeers\x12+\n" +
 	"\x11unconfirmed_peers\x18\n" +
@@ -7674,11 +7678,11 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\apartial\x18\v \x01(\bR\apartial\x12<\n" +
 	"\n" +
 	"suspension\x18\f \x01(\v2\x1c.ahto.identity.v1.SuspensionR\n" +
-	"suspension\"\x9a\x01\n" +
+	"suspension\"\xa2\x01\n" +
 	"\x19ConfirmRemovalStepRequest\x12\x1d\n" +
 	"\n" +
-	"removal_id\x18\x01 \x01(\tR\tremovalId\x127\n" +
-	"\x04step\x18\x02 \x01(\x0e2#.ahto.identity.v1.RemovalEvent.StepR\x04step\x12\f\n" +
+	"removal_id\x18\x01 \x01(\tR\tremovalId\x12?\n" +
+	"\x04step\x18\x02 \x01(\x0e2+.ahto.identity.v1.WatchRemovalResponse.StepR\x04step\x12\f\n" +
 	"\x01n\x18\x03 \x01(\x05R\x01n\x12\x17\n" +
 	"\atook_ms\x18\x04 \x01(\x03R\x06tookMs\"\x1c\n" +
 	"\x1aConfirmRemovalStepResponse\"\xe6\x06\n" +
@@ -7890,7 +7894,7 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\bProvider\x12\x18\n" +
 	"\x14PROVIDER_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fPROVIDER_GOOGLE\x10\x01\x12\x13\n" +
-	"\x0fPROVIDER_GITHUB\x10\x022\xdd&\n" +
+	"\x0fPROVIDER_GITHUB\x10\x022\xe5&\n" +
 	"\x0fIdentityService\x12\xa6\x01\n" +
 	"\x15CreateSignInChallenge\x12..ahto.identity.v1.CreateSignInChallengeRequest\x1a/.ahto.identity.v1.CreateSignInChallengeResponse\",\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/identity/signin/challenge\x12\x81\x01\n" +
 	"\fVerifySignIn\x12%.ahto.identity.v1.VerifySignInRequest\x1a&.ahto.identity.v1.VerifySignInResponse\"\"\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/identity/signin\x12\x95\x01\n" +
@@ -7914,8 +7918,8 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\n" +
 	"RevokeRole\x12#.ahto.identity.v1.RevokeRoleRequest\x1a$.ahto.identity.v1.RevokeRoleResponse\"(\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1e:\x01*\"\x19/v1/identity/roles/revoke\x12o\n" +
 	"\x06Revoke\x12\x1f.ahto.identity.v1.RevokeRequest\x1a .ahto.identity.v1.RevokeResponse\"\"\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/identity/revoke\x12\x91\x01\n" +
-	"\x0eLiftSuspension\x12'.ahto.identity.v1.LiftSuspensionRequest\x1a(.ahto.identity.v1.LiftSuspensionResponse\",\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/identity/suspensions/lift\x12\x91\x01\n" +
-	"\fWatchRemoval\x12%.ahto.identity.v1.WatchRemovalRequest\x1a\x1e.ahto.identity.v1.RemovalEvent\"8\xc8\xf3\x18\a\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02*\x12(/v1/identity/removals/{removal_id}/watch0\x01\x12\x8a\x01\n" +
+	"\x0eLiftSuspension\x12'.ahto.identity.v1.LiftSuspensionRequest\x1a(.ahto.identity.v1.LiftSuspensionResponse\",\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/identity/suspensions/lift\x12\x99\x01\n" +
+	"\fWatchRemoval\x12%.ahto.identity.v1.WatchRemovalRequest\x1a&.ahto.identity.v1.WatchRemovalResponse\"8\xc8\xf3\x18\a\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02*\x12(/v1/identity/removals/{removal_id}/watch0\x01\x12\x8a\x01\n" +
 	"\n" +
 	"GetRemoval\x12#.ahto.identity.v1.GetRemovalRequest\x1a$.ahto.identity.v1.GetRemovalResponse\"1\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02$\x12\"/v1/identity/removals/{removal_id}\x90\x02\x01\x12\xaa\x01\n" +
 	"\x12ConfirmRemovalStep\x12+.ahto.identity.v1.ConfirmRemovalStepRequest\x1a,.ahto.identity.v1.ConfirmRemovalStepResponse\"9\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02/:\x01*\"*/v1/identity/removals/{removal_id}/confirm\x12\x8d\x01\n" +
@@ -7955,7 +7959,7 @@ var file_ahto_identity_v1_identity_proto_goTypes = []any{
 	(GetAuthorityStatusResponse_LeaseState)(0), // 6: ahto.identity.v1.GetAuthorityStatusResponse.LeaseState
 	(Credential_Kind)(0),                       // 7: ahto.identity.v1.Credential.Kind
 	(RevokeResponse_Outcome)(0),                // 8: ahto.identity.v1.RevokeResponse.Outcome
-	(RemovalEvent_Step)(0),                     // 9: ahto.identity.v1.RemovalEvent.Step
+	(WatchRemovalResponse_Step)(0),             // 9: ahto.identity.v1.WatchRemovalResponse.Step
 	(NetworkPolicy_SessionProfile)(0),          // 10: ahto.identity.v1.NetworkPolicy.SessionProfile
 	(NetworkPolicy_Names)(0),                   // 11: ahto.identity.v1.NetworkPolicy.Names
 	(QuorumRequest_Kind)(0),                    // 12: ahto.identity.v1.QuorumRequest.Kind
@@ -8020,7 +8024,7 @@ var file_ahto_identity_v1_identity_proto_goTypes = []any{
 	(*WatchRemovalRequest)(nil),                // 71: ahto.identity.v1.WatchRemovalRequest
 	(*GetRemovalRequest)(nil),                  // 72: ahto.identity.v1.GetRemovalRequest
 	(*GetRemovalResponse)(nil),                 // 73: ahto.identity.v1.GetRemovalResponse
-	(*RemovalEvent)(nil),                       // 74: ahto.identity.v1.RemovalEvent
+	(*WatchRemovalResponse)(nil),               // 74: ahto.identity.v1.WatchRemovalResponse
 	(*RemovalReceipt)(nil),                     // 75: ahto.identity.v1.RemovalReceipt
 	(*ConfirmRemovalStepRequest)(nil),          // 76: ahto.identity.v1.ConfirmRemovalStepRequest
 	(*ConfirmRemovalStepResponse)(nil),         // 77: ahto.identity.v1.ConfirmRemovalStepResponse
@@ -8127,12 +8131,12 @@ var file_ahto_identity_v1_identity_proto_depIdxs = []int32{
 	108, // 66: ahto.identity.v1.Suspension.since:type_name -> google.protobuf.Timestamp
 	108, // 67: ahto.identity.v1.Suspension.lifted_at:type_name -> google.protobuf.Timestamp
 	75,  // 68: ahto.identity.v1.GetRemovalResponse.receipt:type_name -> ahto.identity.v1.RemovalReceipt
-	9,   // 69: ahto.identity.v1.RemovalEvent.step:type_name -> ahto.identity.v1.RemovalEvent.Step
+	9,   // 69: ahto.identity.v1.WatchRemovalResponse.step:type_name -> ahto.identity.v1.WatchRemovalResponse.Step
 	108, // 70: ahto.identity.v1.RemovalReceipt.requested_at:type_name -> google.protobuf.Timestamp
 	108, // 71: ahto.identity.v1.RemovalReceipt.committed_at:type_name -> google.protobuf.Timestamp
-	74,  // 72: ahto.identity.v1.RemovalReceipt.events:type_name -> ahto.identity.v1.RemovalEvent
+	74,  // 72: ahto.identity.v1.RemovalReceipt.events:type_name -> ahto.identity.v1.WatchRemovalResponse
 	70,  // 73: ahto.identity.v1.RemovalReceipt.suspension:type_name -> ahto.identity.v1.Suspension
-	9,   // 74: ahto.identity.v1.ConfirmRemovalStepRequest.step:type_name -> ahto.identity.v1.RemovalEvent.Step
+	9,   // 74: ahto.identity.v1.ConfirmRemovalStepRequest.step:type_name -> ahto.identity.v1.WatchRemovalResponse.Step
 	10,  // 75: ahto.identity.v1.NetworkPolicy.session_profile:type_name -> ahto.identity.v1.NetworkPolicy.SessionProfile
 	109, // 76: ahto.identity.v1.NetworkPolicy.idle_timeout:type_name -> google.protobuf.Duration
 	109, // 77: ahto.identity.v1.NetworkPolicy.absolute_timeout:type_name -> google.protobuf.Duration
@@ -8229,7 +8233,7 @@ var file_ahto_identity_v1_identity_proto_depIdxs = []int32{
 	65,  // 168: ahto.identity.v1.IdentityService.RevokeRole:output_type -> ahto.identity.v1.RevokeRoleResponse
 	67,  // 169: ahto.identity.v1.IdentityService.Revoke:output_type -> ahto.identity.v1.RevokeResponse
 	69,  // 170: ahto.identity.v1.IdentityService.LiftSuspension:output_type -> ahto.identity.v1.LiftSuspensionResponse
-	74,  // 171: ahto.identity.v1.IdentityService.WatchRemoval:output_type -> ahto.identity.v1.RemovalEvent
+	74,  // 171: ahto.identity.v1.IdentityService.WatchRemoval:output_type -> ahto.identity.v1.WatchRemovalResponse
 	73,  // 172: ahto.identity.v1.IdentityService.GetRemoval:output_type -> ahto.identity.v1.GetRemovalResponse
 	77,  // 173: ahto.identity.v1.IdentityService.ConfirmRemovalStep:output_type -> ahto.identity.v1.ConfirmRemovalStepResponse
 	80,  // 174: ahto.identity.v1.IdentityService.GetNetworkPolicy:output_type -> ahto.identity.v1.GetNetworkPolicyResponse

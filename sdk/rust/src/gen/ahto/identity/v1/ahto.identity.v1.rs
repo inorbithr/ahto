@@ -950,11 +950,13 @@ pub struct Suspension {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WatchRemovalRequest {
+    /// The removal to follow, from the person's removal or suspension receipt.
     #[prost(string, tag="1")]
     pub removal_id: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetRemovalRequest {
+    /// The removal whose receipt to read.
     #[prost(string, tag="1")]
     pub removal_id: ::prost::alloc::string::String,
 }
@@ -965,10 +967,10 @@ pub struct GetRemovalResponse {
 }
 /// One step of a removal as it happened (RFC 0059, section 6).
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct RemovalEvent {
+pub struct WatchRemovalResponse {
     #[prost(string, tag="1")]
     pub removal_id: ::prost::alloc::string::String,
-    #[prost(enumeration="removal_event::Step", tag="2")]
+    #[prost(enumeration="watch_removal_response::Step", tag="2")]
     pub step: i32,
     /// For the peer steps.
     #[prost(string, tag="3")]
@@ -991,8 +993,8 @@ pub struct RemovalEvent {
     #[prost(string, tag="9")]
     pub error: ::prost::alloc::string::String,
 }
-/// Nested message and enum types in `RemovalEvent`.
-pub mod removal_event {
+/// Nested message and enum types in `WatchRemovalResponse`.
+pub mod watch_removal_response {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
     #[repr(i32)]
     pub enum Step {
@@ -1088,7 +1090,7 @@ pub struct RemovalReceipt {
     #[prost(message, optional, tag="6")]
     pub committed_at: ::core::option::Option<::pbjson_types::Timestamp>,
     #[prost(message, repeated, tag="7")]
-    pub events: ::prost::alloc::vec::Vec<RemovalEvent>,
+    pub events: ::prost::alloc::vec::Vec<WatchRemovalResponse>,
     /// The number the one-second target is read from: the slowest connected peer's
     /// since_commit_ms.
     #[prost(int64, tag="8")]
@@ -1107,14 +1109,16 @@ pub struct RemovalReceipt {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ConfirmRemovalStepRequest {
+    /// The removal the client confirms a step of.
     #[prost(string, tag="1")]
     pub removal_id: ::prost::alloc::string::String,
     /// Only STEP_SHARED_SESSIONS_CLOSED is accepted.
-    #[prost(enumeration="removal_event::Step", tag="2")]
+    #[prost(enumeration="watch_removal_response::Step", tag="2")]
     pub step: i32,
     /// 0 is valid: no shared session, or shares not yet in ahto.
     #[prost(int32, tag="3")]
     pub n: i32,
+    /// How long the step took on the client, in milliseconds.
     #[prost(int64, tag="4")]
     pub took_ms: i64,
 }

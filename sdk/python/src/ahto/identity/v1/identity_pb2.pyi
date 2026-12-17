@@ -711,38 +711,38 @@ class GetRemovalResponse(_message.Message):
     receipt: RemovalReceipt
     def __init__(self, receipt: _Optional[_Union[RemovalReceipt, _Mapping]] = ...) -> None: ...
 
-class RemovalEvent(_message.Message):
+class WatchRemovalResponse(_message.Message):
     __slots__ = ("removal_id", "step", "peer_id", "device_label", "n", "since_commit_ms", "peer_local_ms", "ok", "error")
     class Step(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
-        STEP_UNSPECIFIED: _ClassVar[RemovalEvent.Step]
-        STEP_COMMITTED: _ClassVar[RemovalEvent.Step]
-        STEP_SESSIONS_ENDED: _ClassVar[RemovalEvent.Step]
-        STEP_STREAMS_CUT: _ClassVar[RemovalEvent.Step]
-        STEP_KEYS_REVOKED: _ClassVar[RemovalEvent.Step]
-        STEP_GRANTS_DROPPED: _ClassVar[RemovalEvent.Step]
-        STEP_PROVIDER_REVOKED: _ClassVar[RemovalEvent.Step]
-        STEP_PEER_APPLIED: _ClassVar[RemovalEvent.Step]
-        STEP_PEER_CUT: _ClassVar[RemovalEvent.Step]
-        STEP_PEER_OFFLINE: _ClassVar[RemovalEvent.Step]
-        STEP_SHARED_SESSIONS_CLOSED: _ClassVar[RemovalEvent.Step]
-        STEP_DONE: _ClassVar[RemovalEvent.Step]
-        STEP_DONE_PARTIAL: _ClassVar[RemovalEvent.Step]
-        STEP_SUSPENDED: _ClassVar[RemovalEvent.Step]
-    STEP_UNSPECIFIED: RemovalEvent.Step
-    STEP_COMMITTED: RemovalEvent.Step
-    STEP_SESSIONS_ENDED: RemovalEvent.Step
-    STEP_STREAMS_CUT: RemovalEvent.Step
-    STEP_KEYS_REVOKED: RemovalEvent.Step
-    STEP_GRANTS_DROPPED: RemovalEvent.Step
-    STEP_PROVIDER_REVOKED: RemovalEvent.Step
-    STEP_PEER_APPLIED: RemovalEvent.Step
-    STEP_PEER_CUT: RemovalEvent.Step
-    STEP_PEER_OFFLINE: RemovalEvent.Step
-    STEP_SHARED_SESSIONS_CLOSED: RemovalEvent.Step
-    STEP_DONE: RemovalEvent.Step
-    STEP_DONE_PARTIAL: RemovalEvent.Step
-    STEP_SUSPENDED: RemovalEvent.Step
+        STEP_UNSPECIFIED: _ClassVar[WatchRemovalResponse.Step]
+        STEP_COMMITTED: _ClassVar[WatchRemovalResponse.Step]
+        STEP_SESSIONS_ENDED: _ClassVar[WatchRemovalResponse.Step]
+        STEP_STREAMS_CUT: _ClassVar[WatchRemovalResponse.Step]
+        STEP_KEYS_REVOKED: _ClassVar[WatchRemovalResponse.Step]
+        STEP_GRANTS_DROPPED: _ClassVar[WatchRemovalResponse.Step]
+        STEP_PROVIDER_REVOKED: _ClassVar[WatchRemovalResponse.Step]
+        STEP_PEER_APPLIED: _ClassVar[WatchRemovalResponse.Step]
+        STEP_PEER_CUT: _ClassVar[WatchRemovalResponse.Step]
+        STEP_PEER_OFFLINE: _ClassVar[WatchRemovalResponse.Step]
+        STEP_SHARED_SESSIONS_CLOSED: _ClassVar[WatchRemovalResponse.Step]
+        STEP_DONE: _ClassVar[WatchRemovalResponse.Step]
+        STEP_DONE_PARTIAL: _ClassVar[WatchRemovalResponse.Step]
+        STEP_SUSPENDED: _ClassVar[WatchRemovalResponse.Step]
+    STEP_UNSPECIFIED: WatchRemovalResponse.Step
+    STEP_COMMITTED: WatchRemovalResponse.Step
+    STEP_SESSIONS_ENDED: WatchRemovalResponse.Step
+    STEP_STREAMS_CUT: WatchRemovalResponse.Step
+    STEP_KEYS_REVOKED: WatchRemovalResponse.Step
+    STEP_GRANTS_DROPPED: WatchRemovalResponse.Step
+    STEP_PROVIDER_REVOKED: WatchRemovalResponse.Step
+    STEP_PEER_APPLIED: WatchRemovalResponse.Step
+    STEP_PEER_CUT: WatchRemovalResponse.Step
+    STEP_PEER_OFFLINE: WatchRemovalResponse.Step
+    STEP_SHARED_SESSIONS_CLOSED: WatchRemovalResponse.Step
+    STEP_DONE: WatchRemovalResponse.Step
+    STEP_DONE_PARTIAL: WatchRemovalResponse.Step
+    STEP_SUSPENDED: WatchRemovalResponse.Step
     REMOVAL_ID_FIELD_NUMBER: _ClassVar[int]
     STEP_FIELD_NUMBER: _ClassVar[int]
     PEER_ID_FIELD_NUMBER: _ClassVar[int]
@@ -753,7 +753,7 @@ class RemovalEvent(_message.Message):
     OK_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
     removal_id: str
-    step: RemovalEvent.Step
+    step: WatchRemovalResponse.Step
     peer_id: str
     device_label: str
     n: int
@@ -761,7 +761,7 @@ class RemovalEvent(_message.Message):
     peer_local_ms: int
     ok: bool
     error: str
-    def __init__(self, removal_id: _Optional[str] = ..., step: _Optional[_Union[RemovalEvent.Step, str]] = ..., peer_id: _Optional[str] = ..., device_label: _Optional[str] = ..., n: _Optional[int] = ..., since_commit_ms: _Optional[int] = ..., peer_local_ms: _Optional[int] = ..., ok: _Optional[bool] = ..., error: _Optional[str] = ...) -> None: ...
+    def __init__(self, removal_id: _Optional[str] = ..., step: _Optional[_Union[WatchRemovalResponse.Step, str]] = ..., peer_id: _Optional[str] = ..., device_label: _Optional[str] = ..., n: _Optional[int] = ..., since_commit_ms: _Optional[int] = ..., peer_local_ms: _Optional[int] = ..., ok: _Optional[bool] = ..., error: _Optional[str] = ...) -> None: ...
 
 class RemovalReceipt(_message.Message):
     __slots__ = ("removal_id", "person_id", "reason", "removed_by", "requested_at", "committed_at", "events", "slowest_connected_ms", "offline_peers", "unconfirmed_peers", "partial", "suspension")
@@ -783,13 +783,13 @@ class RemovalReceipt(_message.Message):
     removed_by: str
     requested_at: _timestamp_pb2.Timestamp
     committed_at: _timestamp_pb2.Timestamp
-    events: _containers.RepeatedCompositeFieldContainer[RemovalEvent]
+    events: _containers.RepeatedCompositeFieldContainer[WatchRemovalResponse]
     slowest_connected_ms: int
     offline_peers: _containers.RepeatedScalarFieldContainer[str]
     unconfirmed_peers: _containers.RepeatedScalarFieldContainer[str]
     partial: bool
     suspension: Suspension
-    def __init__(self, removal_id: _Optional[str] = ..., person_id: _Optional[str] = ..., reason: _Optional[str] = ..., removed_by: _Optional[str] = ..., requested_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., committed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., events: _Optional[_Iterable[_Union[RemovalEvent, _Mapping]]] = ..., slowest_connected_ms: _Optional[int] = ..., offline_peers: _Optional[_Iterable[str]] = ..., unconfirmed_peers: _Optional[_Iterable[str]] = ..., partial: _Optional[bool] = ..., suspension: _Optional[_Union[Suspension, _Mapping]] = ...) -> None: ...
+    def __init__(self, removal_id: _Optional[str] = ..., person_id: _Optional[str] = ..., reason: _Optional[str] = ..., removed_by: _Optional[str] = ..., requested_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., committed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., events: _Optional[_Iterable[_Union[WatchRemovalResponse, _Mapping]]] = ..., slowest_connected_ms: _Optional[int] = ..., offline_peers: _Optional[_Iterable[str]] = ..., unconfirmed_peers: _Optional[_Iterable[str]] = ..., partial: _Optional[bool] = ..., suspension: _Optional[_Union[Suspension, _Mapping]] = ...) -> None: ...
 
 class ConfirmRemovalStepRequest(_message.Message):
     __slots__ = ("removal_id", "step", "n", "took_ms")
@@ -798,10 +798,10 @@ class ConfirmRemovalStepRequest(_message.Message):
     N_FIELD_NUMBER: _ClassVar[int]
     TOOK_MS_FIELD_NUMBER: _ClassVar[int]
     removal_id: str
-    step: RemovalEvent.Step
+    step: WatchRemovalResponse.Step
     n: int
     took_ms: int
-    def __init__(self, removal_id: _Optional[str] = ..., step: _Optional[_Union[RemovalEvent.Step, str]] = ..., n: _Optional[int] = ..., took_ms: _Optional[int] = ...) -> None: ...
+    def __init__(self, removal_id: _Optional[str] = ..., step: _Optional[_Union[WatchRemovalResponse.Step, str]] = ..., n: _Optional[int] = ..., took_ms: _Optional[int] = ...) -> None: ...
 
 class ConfirmRemovalStepResponse(_message.Message):
     __slots__ = ()

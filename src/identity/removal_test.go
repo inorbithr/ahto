@@ -141,13 +141,13 @@ func removalAtOnce(t *testing.T, kick bool) {
 		testwait.Eventually(t, "the receipt is done", func() bool {
 			r, err := h.client.GetRemoval(as, &identityv1.GetRemovalRequest{RemovalId: resp.GetRemovalId()})
 			got = r.GetReceipt()
-			return err == nil && slices.ContainsFunc(got.GetEvents(), func(e *identityv1.RemovalEvent) bool { return e.GetStep() == identityv1.RemovalEvent_STEP_DONE })
+			return err == nil && slices.ContainsFunc(got.GetEvents(), func(e *identityv1.WatchRemovalResponse) bool { return e.GetStep() == identityv1.WatchRemovalResponse_STEP_DONE })
 		})
-		steps := map[identityv1.RemovalEvent_Step]int32{}
+		steps := map[identityv1.WatchRemovalResponse_Step]int32{}
 		for _, e := range got.GetEvents() {
 			steps[e.GetStep()] = e.GetN()
 		}
-		if steps[identityv1.RemovalEvent_STEP_SESSIONS_ENDED] != 1 || steps[identityv1.RemovalEvent_STEP_STREAMS_CUT] != 1 || steps[identityv1.RemovalEvent_STEP_KEYS_REVOKED] != 1 {
+		if steps[identityv1.WatchRemovalResponse_STEP_SESSIONS_ENDED] != 1 || steps[identityv1.WatchRemovalResponse_STEP_STREAMS_CUT] != 1 || steps[identityv1.WatchRemovalResponse_STEP_KEYS_REVOKED] != 1 {
 			t.Fatalf("the receipt counts %v", steps)
 		}
 		if got.GetPersonId() != "m1" || got.GetRemovedBy() != "p1" || got.GetPartial() {
@@ -251,7 +251,7 @@ func TestWatchRemovalPartial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var steps []identityv1.RemovalEvent_Step
+	var steps []identityv1.WatchRemovalResponse_Step
 	for {
 		e, err := ws.Recv()
 		if err != nil {
@@ -260,7 +260,7 @@ func TestWatchRemovalPartial(t *testing.T) {
 		steps = append(steps, e.GetStep())
 	}
 	last := steps[len(steps)-1]
-	if last != identityv1.RemovalEvent_STEP_DONE_PARTIAL {
+	if last != identityv1.WatchRemovalResponse_STEP_DONE_PARTIAL {
 		t.Fatalf("the watch ended with %v in %v", last, steps)
 	}
 	rc, err := h.client.GetRemoval(as, &identityv1.GetRemovalRequest{RemovalId: resp.GetRemovalId()})
@@ -269,10 +269,10 @@ func TestWatchRemovalPartial(t *testing.T) {
 		t.Fatalf("the receipt %v %v", r, err)
 	}
 	// A client reports the one step only it knows.
-	if _, err := h.client.ConfirmRemovalStep(as, &identityv1.ConfirmRemovalStepRequest{RemovalId: resp.GetRemovalId(), Step: identityv1.RemovalEvent_STEP_PEER_CUT}); status.Code(err) != codes.InvalidArgument {
+	if _, err := h.client.ConfirmRemovalStep(as, &identityv1.ConfirmRemovalStepRequest{RemovalId: resp.GetRemovalId(), Step: identityv1.WatchRemovalResponse_STEP_PEER_CUT}); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("a client reported a peer step: %v", err)
 	}
-	if _, err := h.client.ConfirmRemovalStep(as, &identityv1.ConfirmRemovalStepRequest{RemovalId: resp.GetRemovalId(), Step: identityv1.RemovalEvent_STEP_SHARED_SESSIONS_CLOSED}); err != nil {
+	if _, err := h.client.ConfirmRemovalStep(as, &identityv1.ConfirmRemovalStepRequest{RemovalId: resp.GetRemovalId(), Step: identityv1.WatchRemovalResponse_STEP_SHARED_SESSIONS_CLOSED}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.client.GetRemoval(as, &identityv1.GetRemovalRequest{RemovalId: "zz"}); status.Code(err) != codes.InvalidArgument {
@@ -301,7 +301,7 @@ func TestRemovalDoneWhenAllAck(t *testing.T) {
 		return rc.GetReceipt()
 	}
 	time.Sleep(50 * time.Millisecond)
-	if slices.ContainsFunc(get().GetEvents(), func(e *identityv1.RemovalEvent) bool { return e.GetStep() == identityv1.RemovalEvent_STEP_DONE }) {
+	if slices.ContainsFunc(get().GetEvents(), func(e *identityv1.WatchRemovalResponse) bool { return e.GetStep() == identityv1.WatchRemovalResponse_STEP_DONE }) {
 		t.Fatal("DONE before the peer confirmed")
 	}
 	raw, err := hex.DecodeString(id)
@@ -310,7 +310,7 @@ func TestRemovalDoneWhenAllAck(t *testing.T) {
 	}
 	h.svc.Acked(pa, p2p.RemovalAck{ID: [32]byte(raw), LocalMs: 7})
 	testwait.Eventually(t, "DONE", func() bool {
-		return slices.ContainsFunc(get().GetEvents(), func(e *identityv1.RemovalEvent) bool { return e.GetStep() == identityv1.RemovalEvent_STEP_DONE })
+		return slices.ContainsFunc(get().GetEvents(), func(e *identityv1.WatchRemovalResponse) bool { return e.GetStep() == identityv1.WatchRemovalResponse_STEP_DONE })
 	})
 }
 

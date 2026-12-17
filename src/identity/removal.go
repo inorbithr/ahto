@@ -29,7 +29,7 @@ const (
 	keptReceipts = 256
 )
 
-type step = identityv1.RemovalEvent_Step
+type step = identityv1.WatchRemovalResponse_Step
 
 // receipt is one removal as this node saw it: the events, in order, and who is still to
 // confirm. Events are appended under mu and never changed, so a watcher reads them by index.
@@ -40,7 +40,7 @@ type receipt struct {
 	reason     string
 	by         string
 	at         time.Time // first sight on this node: the zero of since_commit_ms
-	events     []*identityv1.RemovalEvent
+	events     []*identityv1.WatchRemovalResponse
 	watchers   []chan struct{} // one wake per watcher, capacity 1
 	expect     map[string]struct{}
 	claimed    bool // the authority that wrote the entry asked for the confirmations
@@ -114,12 +114,12 @@ func (r *receipt) wake() {
 
 // add appends an event at now. The caller holds mu.
 func (r *receipt) add(now time.Time, st step, peerID string, n int, localMs int64, ok bool, errMsg string) {
-	ev := &identityv1.RemovalEvent{
+	ev := &identityv1.WatchRemovalResponse{
 		RemovalId: r.id, Step: st, PeerId: peerID, N: int32(n), //nolint:gosec // a count of sessions or streams
 		SinceCommitMs: now.Sub(r.at).Milliseconds(), PeerLocalMs: localMs, Ok: ok, Error: errMsg,
 	}
 	r.events = append(r.events, ev)
-	if st == identityv1.RemovalEvent_STEP_PEER_CUT && ev.SinceCommitMs > r.slowest {
+	if st == identityv1.WatchRemovalResponse_STEP_PEER_CUT && ev.SinceCommitMs > r.slowest {
 		r.slowest = ev.SinceCommitMs
 	}
 	r.wake()
@@ -129,8 +129,8 @@ func (r *receipt) add(now time.Time, st step, peerID string, n int, localMs int6
 // was the last one waited for.
 func (r *receipt) peerCut(s *Service, now time.Time, peerID string, n int, localMs int64) {
 	r.mu.Lock()
-	r.add(now, identityv1.RemovalEvent_STEP_PEER_APPLIED, peerID, 0, localMs, true, "")
-	r.add(now, identityv1.RemovalEvent_STEP_PEER_CUT, peerID, n, localMs, true, "")
+	r.add(now, identityv1.WatchRemovalResponse_STEP_PEER_APPLIED, peerID, 0, localMs, true, "")
+	r.add(now, identityv1.WatchRemovalResponse_STEP_PEER_CUT, peerID, n, localMs, true, "")
 	delete(r.expect, peerID)
 	r.selfCut = r.selfCut || peerID == s.Self
 	finished := r.finish(now, false)
@@ -157,10 +157,10 @@ func (r *receipt) finish(now time.Time, partial bool) bool {
 			r.unconfirm = append(r.unconfirm, p)
 		}
 		slices.Sort(r.unconfirm)
-		r.add(now, identityv1.RemovalEvent_STEP_DONE_PARTIAL, "", len(r.unconfirm), 0, false, "peers did not confirm in time")
+		r.add(now, identityv1.WatchRemovalResponse_STEP_DONE_PARTIAL, "", len(r.unconfirm), 0, false, "peers did not confirm in time")
 		return true
 	}
-	r.add(now, identityv1.RemovalEvent_STEP_DONE, "", 0, 0, true, "")
+	r.add(now, identityv1.WatchRemovalResponse_STEP_DONE, "", 0, 0, true, "")
 	return true
 }
 
@@ -192,7 +192,7 @@ func (r *receipt) claim(s *Service, connected, offline []string, self string) {
 		}
 	}
 	for _, p := range offline {
-		r.add(time.Now(), identityv1.RemovalEvent_STEP_PEER_OFFLINE, p, 0, 0, true, "")
+		r.add(time.Now(), identityv1.WatchRemovalResponse_STEP_PEER_OFFLINE, p, 0, 0, true, "")
 	}
 	finished := r.finish(time.Now(), false)
 	if !finished && !r.done {
@@ -213,8 +213,8 @@ func (r *receipt) claim(s *Service, connected, offline []string, self string) {
 
 // confirmed reports whether peerID has a PEER_CUT event. The caller holds mu.
 func (r *receipt) confirmed(peerID string) bool {
-	return slices.ContainsFunc(r.events, func(e *identityv1.RemovalEvent) bool {
-		return e.GetStep() == identityv1.RemovalEvent_STEP_PEER_CUT && e.GetPeerId() == peerID
+	return slices.ContainsFunc(r.events, func(e *identityv1.WatchRemovalResponse) bool {
+		return e.GetStep() == identityv1.WatchRemovalResponse_STEP_PEER_CUT && e.GetPeerId() == peerID
 	})
 }
 
@@ -311,14 +311,14 @@ func (s *Service) cutPerson(w logEntry, start time.Time) {
 	if r.by == "" {
 		r.by = "sso"
 	}
-	r.add(r.at, identityv1.RemovalEvent_STEP_COMMITTED, "", 0, 0, true, "")
+	r.add(r.at, identityv1.WatchRemovalResponse_STEP_COMMITTED, "", 0, 0, true, "")
 	if suspended {
-		r.add(now, identityv1.RemovalEvent_STEP_SUSPENDED, "", 0, 0, true, "")
+		r.add(now, identityv1.WatchRemovalResponse_STEP_SUSPENDED, "", 0, 0, true, "")
 	}
-	r.add(now, identityv1.RemovalEvent_STEP_SESSIONS_ENDED, s.Self, n, 0, err == nil, errText(err))
-	r.add(now, identityv1.RemovalEvent_STEP_STREAMS_CUT, s.Self, kicked, 0, true, "")
-	r.add(now, identityv1.RemovalEvent_STEP_KEYS_REVOKED, "", creds, 0, true, "")
-	r.add(now, identityv1.RemovalEvent_STEP_GRANTS_DROPPED, "", grants, 0, true, "")
+	r.add(now, identityv1.WatchRemovalResponse_STEP_SESSIONS_ENDED, s.Self, n, 0, err == nil, errText(err))
+	r.add(now, identityv1.WatchRemovalResponse_STEP_STREAMS_CUT, s.Self, kicked, 0, true, "")
+	r.add(now, identityv1.WatchRemovalResponse_STEP_KEYS_REVOKED, "", creds, 0, true, "")
+	r.add(now, identityv1.WatchRemovalResponse_STEP_GRANTS_DROPPED, "", grants, 0, true, "")
 	if suspended {
 		r.suspension = &identityv1.Suspension{Since: timestamppb.New(time.Unix(int64(w.e.Time), 0)), By: r.by, RemovalId: id} //nolint:gosec // unix seconds
 	}
@@ -439,7 +439,7 @@ func (r *receipt) pb(at time.Time) *identityv1.RemovalReceipt {
 		Partial: r.partial,
 	}
 	for _, e := range r.events {
-		out.Events = append(out.Events, proto.Clone(e).(*identityv1.RemovalEvent))
+		out.Events = append(out.Events, proto.Clone(e).(*identityv1.WatchRemovalResponse))
 	}
 	if r.suspension != nil {
 		out.Suspension = proto.Clone(r.suspension).(*identityv1.Suspension)
@@ -461,7 +461,7 @@ func (s *Service) GetRemoval(ctx context.Context, req *identityv1.GetRemovalRequ
 
 // WatchRemoval streams the events of a removal: those it has, then each as it happens, until
 // DONE or DONE_PARTIAL, or until the caller goes. The gateway lets only an admin call it.
-func (s *Service) WatchRemoval(req *identityv1.WatchRemovalRequest, stream grpc.ServerStreamingServer[identityv1.RemovalEvent]) error {
+func (s *Service) WatchRemoval(req *identityv1.WatchRemovalRequest, stream grpc.ServerStreamingServer[identityv1.WatchRemovalResponse]) error {
 	if !s.on() {
 		return errOff
 	}
@@ -509,7 +509,7 @@ func (s *Service) ConfirmRemovalStep(ctx context.Context, req *identityv1.Confir
 	if _, err := s.signedIn(ctx); err != nil {
 		return nil, err
 	}
-	if req.GetStep() != identityv1.RemovalEvent_STEP_SHARED_SESSIONS_CLOSED {
+	if req.GetStep() != identityv1.WatchRemovalResponse_STEP_SHARED_SESSIONS_CLOSED {
 		return nil, status.Error(codes.InvalidArgument, "only STEP_SHARED_SESSIONS_CLOSED is reported by a client")
 	}
 	if req.GetN() < 0 || req.GetTookMs() < 0 {
@@ -520,7 +520,7 @@ func (s *Service) ConfirmRemovalStep(ctx context.Context, req *identityv1.Confir
 		return nil, status.Error(codes.NotFound, "this node holds no receipt of that removal")
 	}
 	r.mu.Lock()
-	r.add(time.Now(), identityv1.RemovalEvent_STEP_SHARED_SESSIONS_CLOSED, "", int(req.GetN()), req.GetTookMs(), true, "")
+	r.add(time.Now(), identityv1.WatchRemovalResponse_STEP_SHARED_SESSIONS_CLOSED, "", int(req.GetN()), req.GetTookMs(), true, "")
 	r.mu.Unlock()
 	return &identityv1.ConfirmRemovalStepResponse{}, nil
 }

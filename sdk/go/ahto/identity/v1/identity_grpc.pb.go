@@ -190,7 +190,7 @@ type IdentityServiceClient interface {
 	// sessions ended, the streams cut, then each peer that holds the entry and has cut the
 	// person's devices, ending with DONE when every connected peer confirmed or DONE_PARTIAL at
 	// the 10 second cap, which lists the peers that did not. Admins only.
-	WatchRemoval(ctx context.Context, in *WatchRemovalRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[RemovalEvent], error)
+	WatchRemoval(ctx context.Context, in *WatchRemovalRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchRemovalResponse], error)
 	// The receipt of a removal or a suspension as this node holds it, for later. A node that was
 	// not up when it happened answers what the log says (who, why, when) and no peer steps.
 	// Admins only.
@@ -476,13 +476,13 @@ func (c *identityServiceClient) LiftSuspension(ctx context.Context, in *LiftSusp
 	return out, nil
 }
 
-func (c *identityServiceClient) WatchRemoval(ctx context.Context, in *WatchRemovalRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[RemovalEvent], error) {
+func (c *identityServiceClient) WatchRemoval(ctx context.Context, in *WatchRemovalRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchRemovalResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &IdentityService_ServiceDesc.Streams[0], IdentityService_WatchRemoval_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	x := &grpc.GenericClientStream[WatchRemovalRequest, RemovalEvent]{ClientStream: stream}
+	x := &grpc.GenericClientStream[WatchRemovalRequest, WatchRemovalResponse]{ClientStream: stream}
 	if err := x.ClientStream.SendMsg(in); err != nil {
 		return nil, err
 	}
@@ -493,7 +493,7 @@ func (c *identityServiceClient) WatchRemoval(ctx context.Context, in *WatchRemov
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type IdentityService_WatchRemovalClient = grpc.ServerStreamingClient[RemovalEvent]
+type IdentityService_WatchRemovalClient = grpc.ServerStreamingClient[WatchRemovalResponse]
 
 func (c *identityServiceClient) GetRemoval(ctx context.Context, in *GetRemovalRequest, opts ...grpc.CallOption) (*GetRemovalResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
@@ -755,7 +755,7 @@ type IdentityServiceServer interface {
 	// sessions ended, the streams cut, then each peer that holds the entry and has cut the
 	// person's devices, ending with DONE when every connected peer confirmed or DONE_PARTIAL at
 	// the 10 second cap, which lists the peers that did not. Admins only.
-	WatchRemoval(*WatchRemovalRequest, grpc.ServerStreamingServer[RemovalEvent]) error
+	WatchRemoval(*WatchRemovalRequest, grpc.ServerStreamingServer[WatchRemovalResponse]) error
 	// The receipt of a removal or a suspension as this node holds it, for later. A node that was
 	// not up when it happened answers what the log says (who, why, when) and no peer steps.
 	// Admins only.
@@ -894,7 +894,7 @@ func (UnimplementedIdentityServiceServer) Revoke(context.Context, *RevokeRequest
 func (UnimplementedIdentityServiceServer) LiftSuspension(context.Context, *LiftSuspensionRequest) (*LiftSuspensionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method LiftSuspension not implemented")
 }
-func (UnimplementedIdentityServiceServer) WatchRemoval(*WatchRemovalRequest, grpc.ServerStreamingServer[RemovalEvent]) error {
+func (UnimplementedIdentityServiceServer) WatchRemoval(*WatchRemovalRequest, grpc.ServerStreamingServer[WatchRemovalResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchRemoval not implemented")
 }
 func (UnimplementedIdentityServiceServer) GetRemoval(context.Context, *GetRemovalRequest) (*GetRemovalResponse, error) {
@@ -1340,11 +1340,11 @@ func _IdentityService_WatchRemoval_Handler(srv interface{}, stream grpc.ServerSt
 	if err := stream.RecvMsg(m); err != nil {
 		return err
 	}
-	return srv.(IdentityServiceServer).WatchRemoval(m, &grpc.GenericServerStream[WatchRemovalRequest, RemovalEvent]{ServerStream: stream})
+	return srv.(IdentityServiceServer).WatchRemoval(m, &grpc.GenericServerStream[WatchRemovalRequest, WatchRemovalResponse]{ServerStream: stream})
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type IdentityService_WatchRemovalServer = grpc.ServerStreamingServer[RemovalEvent]
+type IdentityService_WatchRemovalServer = grpc.ServerStreamingServer[WatchRemovalResponse]
 
 func _IdentityService_GetRemoval_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetRemovalRequest)

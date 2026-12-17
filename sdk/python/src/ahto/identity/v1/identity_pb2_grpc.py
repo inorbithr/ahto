@@ -123,7 +123,7 @@ class IdentityServiceStub:
         self.WatchRemoval = channel.unary_stream(
                 '/ahto.identity.v1.IdentityService/WatchRemoval',
                 request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchRemovalRequest.SerializeToString,
-                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.RemovalEvent.FromString,
+                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchRemovalResponse.FromString,
                 _registered_method=True)
         self.GetRemoval = channel.unary_unary(
                 '/ahto.identity.v1.IdentityService/GetRemoval',
@@ -663,7 +663,7 @@ def add_IdentityServiceServicer_to_server(servicer, server):
             'WatchRemoval': grpc.unary_stream_rpc_method_handler(
                     servicer.WatchRemoval,
                     request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchRemovalRequest.FromString,
-                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.RemovalEvent.SerializeToString,
+                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchRemovalResponse.SerializeToString,
             ),
             'GetRemoval': grpc.unary_unary_rpc_method_handler(
                     servicer.GetRemoval,
@@ -1325,7 +1325,7 @@ class IdentityService:
             target,
             '/ahto.identity.v1.IdentityService/WatchRemoval',
             ahto_dot_identity_dot_v1_dot_identity__pb2.WatchRemovalRequest.SerializeToString,
-            ahto_dot_identity_dot_v1_dot_identity__pb2.RemovalEvent.FromString,
+            ahto_dot_identity_dot_v1_dot_identity__pb2.WatchRemovalResponse.FromString,
             options,
             channel_credentials,
             insecure,
