@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/protocol"
+	"github.com/libp2p/go-libp2p/p2p/net/gostream"
 )
 
 // SyncTimeout bounds one exchange of membership entries.
@@ -34,8 +36,9 @@ var StreamProtos = []StreamProto{
 	{Name: "removal"},
 	{Name: "revoked"},
 	{Name: PhoneProtoName},
-	{Name: "lease"},  // src/p2p/authority
-	{Name: "cosign"}, // src/p2p/authority
+	{Name: "authority"}, // src/p2p/authority, a listener (ListenStream)
+	{Name: "lease"},     // src/p2p/authority
+	{Name: "cosign"},    // src/p2p/authority
 }
 
 // StreamProto is one row of StreamProtos.
@@ -53,14 +56,25 @@ func streamProto(name string) (StreamProto, bool) {
 	return StreamProto{}, false
 }
 
+// mustServeNoRepos panics (a coding error) for a name that StreamProtos does not list or that serves repository data.
+func mustServeNoRepos(name string) {
+	if sp, ok := streamProto(name); !ok || sp.ServesRepos {
+		panic("p2p: stream protocol " + name + " is not listed in StreamProtos as one that serves no repositories")
+	}
+}
+
 // ServeStream registers fn for the protocol name on the network netID. It panics (a coding error) for a name
 // that StreamProtos does not list or that serves repository data: those go through serveRepos.
 func ServeStream(h host.Host, netID, name string, fn network.StreamHandler) {
-	sp, ok := streamProto(name)
-	if !ok || sp.ServesRepos {
-		panic("p2p: stream protocol " + name + " is not listed in StreamProtos as one that serves no repositories")
-	}
+	mustServeNoRepos(name)
 	h.SetStreamHandler(Proto(netID, name), fn)
+}
+
+// ListenStream is ServeStream for a protocol read through a net.Listener (gostream): the same listing
+// and the same refusal, so the listener path cannot register a name StreamProtos does not know.
+func ListenStream(h host.Host, netID, name string) (net.Listener, error) {
+	mustServeNoRepos(name)
+	return gostream.Listen(h, Proto(netID, name))
 }
 
 // serveRepos registers fn for a protocol that serves repository data. fn is given allow, which

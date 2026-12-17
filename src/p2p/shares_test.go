@@ -1,8 +1,11 @@
 package p2p
 
 import (
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -311,7 +314,7 @@ func TestStreamProtosAreListedAndGated(t *testing.T) {
 		}
 		seen[sp.Name] = true
 	}
-	for _, want := range []string{"members", "join", "removal", "revoked", PhoneProtoName, "lease", "cosign"} {
+	for _, want := range []string{"members", "join", "removal", "revoked", PhoneProtoName, "authority", "lease", "cosign"} {
 		if !seen[want] {
 			t.Errorf("registered protocol %s is not in StreamProtos", want)
 		}
@@ -332,25 +335,96 @@ func TestStreamProtosAreListedAndGated(t *testing.T) {
 			mustPanic(sp.Name+" through serveRepos", func() { serveRepos(nil, nil, nil, "acme", sp.Name, nil) })
 		}
 	}
-	// Nothing but the two helpers registers a handler in the package's own sources.
-	files, err := filepath.Glob("*.go")
+	// Nothing but the three helpers in sync.go registers a handler anywhere in src (RFC 0008, 2026-12-17).
+	root := ".."
+	var outside []string
+	var inSync int
+	for _, r := range streamRegistrations(t, root) {
+		if r.file == filepath.Join(root, "p2p", "sync.go") {
+			inSync++
+			continue
+		}
+		outside = append(outside, fmt.Sprintf("%s:%d: %s", r.file, r.line, r.text))
+	}
+	for _, o := range outside {
+		t.Errorf("stream handler registered outside ServeStream, ListenStream and serveRepos: %s", o)
+	}
+	if inSync != 3 {
+		t.Errorf("%d registrations in sync.go, want the three (ServeStream, ListenStream, serveRepos)", inSync)
+	}
+}
+
+// The scan finds every registration path, in any package and file, and skips tests and comments.
+func TestStreamRegistrationScanSeesEveryPath(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a/a.go", "package a\nfunc f() {\n\th.SetStreamHandler(p, fn)\n}\n")
+	write("b/deep/b.go", "package b\nfunc f() {\n\th.SetStreamHandlerMatch(p, m, fn)\n}\n")
+	write("c/c.go", "package c\nfunc f() {\n\tgostream.Listen(h, p)\n}\n")
+	write("d/d_test.go", "package d\nfunc f() {\n\th.SetStreamHandler(p, fn)\n}\n")
+	write("e/e.go", "package e\n// h.SetStreamHandler(p, fn) is a comment\nfunc f() { gostream.Dial(c, h, id, p) }\n")
+	got := map[string]bool{}
+	for _, r := range streamRegistrations(t, dir) {
+		got[fmt.Sprintf("%s:%d", filepath.ToSlash(strings.TrimPrefix(r.file, dir+string(filepath.Separator))), r.line)] = true
+	}
+	want := map[string]bool{"a/a.go:3": true, "b/deep/b.go:3": true, "c/c.go:3": true}
+	if len(got) != len(want) {
+		t.Fatalf("scan found %v, want %v", got, want)
+	}
+	for k := range want {
+		if !got[k] {
+			t.Errorf("scan missed %s (found %v)", k, got)
+		}
+	}
+}
+
+type streamRegistration struct {
+	file string
+	line int
+	text string
+}
+
+var streamRegistrationRE = regexp.MustCompile(`\.SetStreamHandler(Match)?\(|\bgostream\.Listen\(`)
+
+// streamRegistrations lists every call under root, in every non-test .go file, that registers a
+// stream handler or opens a gostream listener.
+func streamRegistrations(t *testing.T, root string) []streamRegistration {
+	t.Helper()
+	var out []streamRegistration
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for i, ln := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(ln), "//") {
+				continue
+			}
+			if streamRegistrationRE.MatchString(ln) {
+				out = append(out, streamRegistration{path, i + 1, strings.TrimSpace(ln)})
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var calls int
-	for _, fn := range files {
-		if strings.HasSuffix(fn, "_test.go") {
-			continue
-		}
-		b, err := os.ReadFile(fn)
-		if err != nil {
-			t.Fatal(err)
-		}
-		calls += strings.Count(string(b), ".SetStreamHandler(")
-	}
-	if calls != 2 {
-		t.Errorf("%d SetStreamHandler calls in p2p, want the two in sync.go (ServeStream, serveRepos)", calls)
-	}
+	return out
 }
 
 func BenchmarkSharesAllowsNode(b *testing.B) {

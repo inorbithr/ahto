@@ -31,3 +31,7 @@ Review additions: the network is carried by the policy so a caller cannot mix a 
 ## What stays unproven
 
 No peer path serves repositories yet, so nothing was run end to end; chunk 5 must call `AllowsNode` and carry its own proof.
+
+## Follow-up 2026-12-17 (issue #1815): the guard sees every registration path
+
+The first guard counted `.SetStreamHandler(` in `src/p2p/*.go` only. That left the listener path of the authority protocol (`gostream.Listen` in `src/p2p/authority/transport.go`, name "authority", not in `StreamProtos`), `SetStreamHandlerMatch`, and any handler registered in another package. Now: `p2p.ListenStream` is the listener variant of `ServeStream` (same listing, same refusal), "authority" is listed with ServesRepos false, and `TestStreamProtosAreListedAndGated` walks every non-test `.go` file under `src/` and fails with file and line on any `SetStreamHandler`, `SetStreamHandlerMatch` or `gostream.Listen` outside the three helpers in `src/p2p/sync.go`. `TestStreamRegistrationScanSeesEveryPath` proves the scan on a scratch tree (any package, any depth, tests and comments skipped). Negative control, scratch only: a direct `SetStreamHandler` in `src/function` failed the guard with `../function/zz_negctl.go:5`. Unproven: a registration built some other way (reflection, a wrapper around libp2p) is not seen.
