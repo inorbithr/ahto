@@ -95,6 +95,37 @@ func JoinWithKey(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Sign
 	return err
 }
 
+// JoinHTTP is JoinWithKey over the gateway's HTTP/JSON routes at base: the person with the
+// device key k redeems the invite token, proving possession over a challenge of the gateway.
+// It answers the gateway's audience (its own peer id, from that challenge) so the caller can
+// sign in next and pin it. The session the join opens is dropped: sign in with k.
+func JoinHTTP(ctx context.Context, base string, k crypto.Signer, token string) (audience string, err error) {
+	var ch identityv1.CreateSignInChallengeResponse
+	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin/challenge", "", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
+		return "", err
+	}
+	key, sig, err := SignPossession(k, ch.GetNetworkFingerprint(), ch.GetNonce())
+	if err != nil {
+		return "", err
+	}
+	in := &identityv1.AcceptInviteRequest{Token: token, Nonce: ch.GetNonce(), Credential: &identityv1.NewCredential{
+		Key: &identityv1.NewCredential_DeviceKey{DeviceKey: &identityv1.DeviceKey{KeyType: identityv1.KeyType(key[0]), PublicKey: key[1:], Signature: sig}}}}
+	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/invites/accept", "", in, &identityv1.AcceptInviteResponse{}); err != nil {
+		return "", err
+	}
+	return ch.GetAudience(), nil
+}
+
+// AudienceHTTP is the peer id the gateway at base names as the audience of its sign-in
+// challenges: what a client with no pinned peer trusts on first use.
+func AudienceHTTP(ctx context.Context, base string) (string, error) {
+	var ch identityv1.CreateSignInChallengeResponse
+	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin/challenge", "", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
+		return "", err
+	}
+	return ch.GetAudience(), nil
+}
+
 // SignInHTTP is SignIn over the gateway's HTTP/JSON routes at base (for example
 // http://127.0.0.1:8080): the same checks of network and peer before k signs, and the
 // session secret from the session cookie the gateway sets. A refusal is an error carrying

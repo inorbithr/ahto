@@ -53,3 +53,14 @@ On a gateway that sets the tier, every read-only member is counted as a tester. 
 refuses an invite with `access_ttl`; the log is fenced first, as a grant with an expiry already does. MQTT
 calls keep the client rate. A tester reads only what the node shares: a remote member names a shared
 repository, it does not list all of them.
+
+## Note, 2026-12-18: the tester path with the ahto binary alone (issue 1820)
+
+The first tester path (PR 1818) redeemed an invite with `go run ./scripts/rekey-live join`, which needs Go and
+the repo. The join and the sign-in are now `ahto identity join --url --invite --key` and `ahto identity login
+--url --key` (cli/identity_join.go), built on `identity.JoinHTTP`, `AudienceHTTP`, `SignPossession` and
+`SignInHTTP` (src/identity/client.go); the `join` mode of `rekey-live` is gone, so there is one implementation.
+The secret goes to stdout alone, the key file is written 0600 and is never overwritten without `--force`, and the
+gateway's peer id is trusted on first use unless `--peer` pins it. `scripts/tester-live.sh` drives the path with
+the CLI. Not done: a session kept in a file for `ahto mcp-headers --url` and `ahto mcp-proxy` (a follow-up); the
+header secret is what a tester passes today. A browser passkey still gives a cookie, not a header secret.

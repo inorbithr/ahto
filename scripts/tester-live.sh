@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# tester-live.sh runs the tester path of docs/identity.md ("Give a tester a key") against one real,
+# tester-live.sh runs the tester path of docs/identity.md ("Give a tester a key", with `ahto identity join` and `login`) against one real,
 # scratch, PUBLIC gateway with sign-in on: an admin makes a tester invite, a new device key redeems it
-# over REST, and the tester's session makes REST and MCP calls at the tester rate while a visitor from
+# over REST with the ahto binary alone, and the tester's session makes REST and MCP calls at the tester rate while a visitor from
 # the same address is limited at the client rate. It never touches another gateway.
 #
 #   scripts/tester-live.sh     AHTO=<binary> to use a built one (default: built here, the full build)
@@ -30,7 +30,7 @@ cleanup() {
 trap cleanup EXIT
 
 ahto=${AHTO:-$work/ahto}
-helper=$work/rekey-live
+helper=$work/rekey-live # the admin sign-in with the node key only; the tester uses `ahto identity`
 if [[ -z ${AHTO:-} ]]; then
   step "build"
   (cd "$root" && CGO_ENABLED=1 go build -tags duckdb_arrow -trimpath -o "$ahto" ./entrypoint)
@@ -94,9 +94,14 @@ token=$(jq -r .token <<<"$inv")
 [[ -n $token && $token != null ]] || fail "no invite token"
 
 step "tester: redeem it with a new device key over REST and sign in"
-sess=$("$helper" join "$base" "$token" "$work/tester.key")
+sess=$(ax identity join --url "$base" --invite "$token" --key "$work/tester.key")
 [[ -n $sess ]] || fail "no tester session"
 say "ok   the tester has a session"
+[[ $(stat -c %a "$work/tester.key" 2>/dev/null || stat -f %Lp "$work/tester.key") == 600 ]] || fail "the key file is not 0600"
+ax identity join --url "$base" --invite "$token" --key "$work/tester.key" >/dev/null 2>&1 && fail "join overwrote the key file"
+again=$(ax identity login --url "$base" --key "$work/tester.key")
+[[ -n $again && $again != "$sess" ]] || fail "no second session from login"
+say "ok   a second sign-in with the same key file gave a new session; a join over the key file was refused"
 code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$base/v1/identity/invites/accept" -H 'content-type: application/json' -d "{\"token\":\"$token\"}")
 say "a second use of the invite answers $code (not 200)"
 [[ $code != 200 ]] || fail "the invite worked twice"
