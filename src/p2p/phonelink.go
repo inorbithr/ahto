@@ -1365,7 +1365,7 @@ func (s *PhoneLink) Follow(nodes []*Node) {
 		h.setRequests(s.requests)
 		h.signIn.Store(s.signIns[nd.n.ID])
 		next[nd.n.ID] = h
-		nd.h.SetStreamHandler(Proto(nd.n.ID, PhoneProtoName), func(st network.Stream) { nd.servePhone(h, st) })
+		ServeStream(nd.h, nd.n.ID, PhoneProtoName, func(st network.Stream) { nd.servePhone(h, st) })
 	}
 	s.hubs.Store(&next)
 }

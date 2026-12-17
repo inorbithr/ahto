@@ -338,7 +338,7 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 	nd.h, nd.sub, nd.ctx, nd.cancel = h, sub, ctx, cancel
 	if l != nil {
 		nd.saved = l.Len()
-		h.SetStreamHandler(Proto(n.ID, "members"), nd.handleSync)
+		ServeStream(h, n.ID, "members", nd.handleSync)
 		nd.goExpire()
 	}
 	safego.Go("p2p watch", nd.watch)
