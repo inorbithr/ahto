@@ -52,6 +52,10 @@ const (
 	IdentityService_GrantRole_FullMethodName              = "/ahto.identity.v1.IdentityService/GrantRole"
 	IdentityService_RevokeRole_FullMethodName             = "/ahto.identity.v1.IdentityService/RevokeRole"
 	IdentityService_Revoke_FullMethodName                 = "/ahto.identity.v1.IdentityService/Revoke"
+	IdentityService_LiftSuspension_FullMethodName         = "/ahto.identity.v1.IdentityService/LiftSuspension"
+	IdentityService_WatchRemoval_FullMethodName           = "/ahto.identity.v1.IdentityService/WatchRemoval"
+	IdentityService_GetRemoval_FullMethodName             = "/ahto.identity.v1.IdentityService/GetRemoval"
+	IdentityService_ConfirmRemovalStep_FullMethodName     = "/ahto.identity.v1.IdentityService/ConfirmRemovalStep"
 	IdentityService_GetNetworkPolicy_FullMethodName       = "/ahto.identity.v1.IdentityService/GetNetworkPolicy"
 	IdentityService_SetNetworkPolicy_FullMethodName       = "/ahto.identity.v1.IdentityService/SetNetworkPolicy"
 	IdentityService_ListGuardians_FullMethodName          = "/ahto.identity.v1.IdentityService/ListGuardians"
@@ -175,6 +179,25 @@ type IdentityServiceClient interface {
 	// personal data: it is kept in the log for good. Admins only. FAILED_PRECONDITION when
 	// it would revoke the last admin or an invite that is used already.
 	Revoke(ctx context.Context, in *RevokeRequest, opts ...grpc.CallOption) (*RevokeResponse, error)
+	// Ends a suspension (RFC 0059): any live, non-suspended holder who is not the person, with no
+	// admin role needed, lifts it with its own signature, written as KindLift. Call it first with
+	// no signature to get the payload to sign (a draft, as CheckpointLog has), then with the
+	// holder's signature over that payload under the domain it names. The caller's session must
+	// be signed in with the holder key. FAILED_PRECONDITION when the person is not suspended or
+	// the key is no holder in force.
+	LiftSuspension(ctx context.Context, in *LiftSuspensionRequest, opts ...grpc.CallOption) (*LiftSuspensionResponse, error)
+	// Streams the receipt of a removal or a suspension as it happens: the entry committed, the
+	// sessions ended, the streams cut, then each peer that holds the entry and has cut the
+	// person's devices, ending with DONE when every connected peer confirmed or DONE_PARTIAL at
+	// the 10 second cap, which lists the peers that did not. Admins only.
+	WatchRemoval(ctx context.Context, in *WatchRemovalRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchRemovalResponse], error)
+	// The receipt of a removal or a suspension as this node holds it, for later. A node that was
+	// not up when it happened answers what the log says (who, why, when) and no peer steps.
+	// Admins only.
+	GetRemoval(ctx context.Context, in *GetRemovalRequest, opts ...grpc.CallOption) (*GetRemovalResponse, error)
+	// The admin's own client reports a step it did, so far only STEP_SHARED_SESSIONS_CLOSED.
+	// Any signed-in caller may report; the receipt keeps who did not.
+	ConfirmRemovalStep(ctx context.Context, in *ConfirmRemovalStepRequest, opts ...grpc.CallOption) (*ConfirmRemovalStepResponse, error)
 	// Returns the network-wide rules: the session profile and its timeouts, the outage
 	// policy and the passkey authenticator rules. Takes no input.
 	GetNetworkPolicy(ctx context.Context, in *GetNetworkPolicyRequest, opts ...grpc.CallOption) (*GetNetworkPolicyResponse, error)
@@ -443,6 +466,55 @@ func (c *identityServiceClient) Revoke(ctx context.Context, in *RevokeRequest, o
 	return out, nil
 }
 
+func (c *identityServiceClient) LiftSuspension(ctx context.Context, in *LiftSuspensionRequest, opts ...grpc.CallOption) (*LiftSuspensionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(LiftSuspensionResponse)
+	err := c.cc.Invoke(ctx, IdentityService_LiftSuspension_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *identityServiceClient) WatchRemoval(ctx context.Context, in *WatchRemovalRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchRemovalResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &IdentityService_ServiceDesc.Streams[0], IdentityService_WatchRemoval_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchRemovalRequest, WatchRemovalResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type IdentityService_WatchRemovalClient = grpc.ServerStreamingClient[WatchRemovalResponse]
+
+func (c *identityServiceClient) GetRemoval(ctx context.Context, in *GetRemovalRequest, opts ...grpc.CallOption) (*GetRemovalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetRemovalResponse)
+	err := c.cc.Invoke(ctx, IdentityService_GetRemoval_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *identityServiceClient) ConfirmRemovalStep(ctx context.Context, in *ConfirmRemovalStepRequest, opts ...grpc.CallOption) (*ConfirmRemovalStepResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ConfirmRemovalStepResponse)
+	err := c.cc.Invoke(ctx, IdentityService_ConfirmRemovalStep_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *identityServiceClient) GetNetworkPolicy(ctx context.Context, in *GetNetworkPolicyRequest, opts ...grpc.CallOption) (*GetNetworkPolicyResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetNetworkPolicyResponse)
@@ -545,7 +617,7 @@ func (c *identityServiceClient) ListAuditEvents(ctx context.Context, in *ListAud
 
 func (c *identityServiceClient) ExportAuditEvents(ctx context.Context, in *ExportAuditEventsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ExportAuditEventsResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &IdentityService_ServiceDesc.Streams[0], IdentityService_ExportAuditEvents_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &IdentityService_ServiceDesc.Streams[1], IdentityService_ExportAuditEvents_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -672,6 +744,25 @@ type IdentityServiceServer interface {
 	// personal data: it is kept in the log for good. Admins only. FAILED_PRECONDITION when
 	// it would revoke the last admin or an invite that is used already.
 	Revoke(context.Context, *RevokeRequest) (*RevokeResponse, error)
+	// Ends a suspension (RFC 0059): any live, non-suspended holder who is not the person, with no
+	// admin role needed, lifts it with its own signature, written as KindLift. Call it first with
+	// no signature to get the payload to sign (a draft, as CheckpointLog has), then with the
+	// holder's signature over that payload under the domain it names. The caller's session must
+	// be signed in with the holder key. FAILED_PRECONDITION when the person is not suspended or
+	// the key is no holder in force.
+	LiftSuspension(context.Context, *LiftSuspensionRequest) (*LiftSuspensionResponse, error)
+	// Streams the receipt of a removal or a suspension as it happens: the entry committed, the
+	// sessions ended, the streams cut, then each peer that holds the entry and has cut the
+	// person's devices, ending with DONE when every connected peer confirmed or DONE_PARTIAL at
+	// the 10 second cap, which lists the peers that did not. Admins only.
+	WatchRemoval(*WatchRemovalRequest, grpc.ServerStreamingServer[WatchRemovalResponse]) error
+	// The receipt of a removal or a suspension as this node holds it, for later. A node that was
+	// not up when it happened answers what the log says (who, why, when) and no peer steps.
+	// Admins only.
+	GetRemoval(context.Context, *GetRemovalRequest) (*GetRemovalResponse, error)
+	// The admin's own client reports a step it did, so far only STEP_SHARED_SESSIONS_CLOSED.
+	// Any signed-in caller may report; the receipt keeps who did not.
+	ConfirmRemovalStep(context.Context, *ConfirmRemovalStepRequest) (*ConfirmRemovalStepResponse, error)
 	// Returns the network-wide rules: the session profile and its timeouts, the outage
 	// policy and the passkey authenticator rules. Takes no input.
 	GetNetworkPolicy(context.Context, *GetNetworkPolicyRequest) (*GetNetworkPolicyResponse, error)
@@ -799,6 +890,18 @@ func (UnimplementedIdentityServiceServer) RevokeRole(context.Context, *RevokeRol
 }
 func (UnimplementedIdentityServiceServer) Revoke(context.Context, *RevokeRequest) (*RevokeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Revoke not implemented")
+}
+func (UnimplementedIdentityServiceServer) LiftSuspension(context.Context, *LiftSuspensionRequest) (*LiftSuspensionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method LiftSuspension not implemented")
+}
+func (UnimplementedIdentityServiceServer) WatchRemoval(*WatchRemovalRequest, grpc.ServerStreamingServer[WatchRemovalResponse]) error {
+	return status.Error(codes.Unimplemented, "method WatchRemoval not implemented")
+}
+func (UnimplementedIdentityServiceServer) GetRemoval(context.Context, *GetRemovalRequest) (*GetRemovalResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetRemoval not implemented")
+}
+func (UnimplementedIdentityServiceServer) ConfirmRemovalStep(context.Context, *ConfirmRemovalStepRequest) (*ConfirmRemovalStepResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ConfirmRemovalStep not implemented")
 }
 func (UnimplementedIdentityServiceServer) GetNetworkPolicy(context.Context, *GetNetworkPolicyRequest) (*GetNetworkPolicyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetNetworkPolicy not implemented")
@@ -1214,6 +1317,71 @@ func _IdentityService_Revoke_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
+func _IdentityService_LiftSuspension_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(LiftSuspensionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).LiftSuspension(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_LiftSuspension_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).LiftSuspension(ctx, req.(*LiftSuspensionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IdentityService_WatchRemoval_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchRemovalRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(IdentityServiceServer).WatchRemoval(m, &grpc.GenericServerStream[WatchRemovalRequest, WatchRemovalResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type IdentityService_WatchRemovalServer = grpc.ServerStreamingServer[WatchRemovalResponse]
+
+func _IdentityService_GetRemoval_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetRemovalRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).GetRemoval(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_GetRemoval_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).GetRemoval(ctx, req.(*GetRemovalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IdentityService_ConfirmRemovalStep_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConfirmRemovalStepRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).ConfirmRemovalStep(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_ConfirmRemovalStep_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).ConfirmRemovalStep(ctx, req.(*ConfirmRemovalStepRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _IdentityService_GetNetworkPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetNetworkPolicyRequest)
 	if err := dec(in); err != nil {
@@ -1493,6 +1661,18 @@ var IdentityService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _IdentityService_Revoke_Handler,
 		},
 		{
+			MethodName: "LiftSuspension",
+			Handler:    _IdentityService_LiftSuspension_Handler,
+		},
+		{
+			MethodName: "GetRemoval",
+			Handler:    _IdentityService_GetRemoval_Handler,
+		},
+		{
+			MethodName: "ConfirmRemovalStep",
+			Handler:    _IdentityService_ConfirmRemovalStep_Handler,
+		},
+		{
 			MethodName: "GetNetworkPolicy",
 			Handler:    _IdentityService_GetNetworkPolicy_Handler,
 		},
@@ -1534,6 +1714,11 @@ var IdentityService_ServiceDesc = grpc.ServiceDesc{
 		},
 	},
 	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "WatchRemoval",
+			Handler:       _IdentityService_WatchRemoval_Handler,
+			ServerStreams: true,
+		},
 		{
 			StreamName:    "ExportAuditEvents",
 			Handler:       _IdentityService_ExportAuditEvents_Handler,

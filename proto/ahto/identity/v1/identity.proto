@@ -231,6 +231,45 @@ service IdentityService {
       body: "*"
     };
   }
+  // Ends a suspension (RFC 0059): any live, non-suspended holder who is not the person, with no
+  // admin role needed, lifts it with its own signature, written as KindLift. Call it first with
+  // no signature to get the payload to sign (a draft, as CheckpointLog has), then with the
+  // holder's signature over that payload under the domain it names. The caller's session must
+  // be signed in with the holder key. FAILED_PRECONDITION when the person is not suspended or
+  // the key is no holder in force.
+  rpc LiftSuspension(LiftSuspensionRequest) returns (LiftSuspensionResponse) {
+    option (ahto.options.v1.needs) = NEED_SESSION;
+    option (google.api.http) = {
+      post: "/v1/identity/suspensions/lift"
+      body: "*"
+    };
+  }
+  // Streams the receipt of a removal or a suspension as it happens: the entry committed, the
+  // sessions ended, the streams cut, then each peer that holds the entry and has cut the
+  // person's devices, ending with DONE when every connected peer confirmed or DONE_PARTIAL at
+  // the 10 second cap, which lists the peers that did not. Admins only.
+  rpc WatchRemoval(WatchRemovalRequest) returns (stream WatchRemovalResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.options.v1.long_lived) = true;
+    option (google.api.http) = {get: "/v1/identity/removals/{removal_id}/watch"};
+  }
+  // The receipt of a removal or a suspension as this node holds it, for later. A node that was
+  // not up when it happened answers what the log says (who, why, when) and no peer steps.
+  // Admins only.
+  rpc GetRemoval(GetRemovalRequest) returns (GetRemovalResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/identity/removals/{removal_id}"};
+  }
+  // The admin's own client reports a step it did, so far only STEP_SHARED_SESSIONS_CLOSED.
+  // Any signed-in caller may report; the receipt keeps who did not.
+  rpc ConfirmRemovalStep(ConfirmRemovalStepRequest) returns (ConfirmRemovalStepResponse) {
+    option (ahto.options.v1.needs) = NEED_SESSION;
+    option (google.api.http) = {
+      post: "/v1/identity/removals/{removal_id}/confirm"
+      body: "*"
+    };
+  }
   // Returns the network-wide rules: the session profile and its timeouts, the outage
   // policy and the passkey authenticator rules. Takes no input.
   rpc GetNetworkPolicy(GetNetworkPolicyRequest) returns (GetNetworkPolicyResponse) {
@@ -621,6 +660,10 @@ message Person {
   State state = 5;
   // When the person was admitted.
   google.protobuf.Timestamp created_at = 6;
+  // Set while the person is suspended (KindSuspend applied, no lift or final removal yet).
+  // state stays what it is; a suspended person reads as not in force for access, and this
+  // says why. Absent for everyone else.
+  Suspension suspended = 7;
 }
 
 // A role held by a person or a workload.
@@ -977,9 +1020,166 @@ message RevokeRequest {
 
 // RevokeResponse is the output of Revoke.
 message RevokeResponse {
-  // The log position of the revoke entry.
+  // The log position of the revoke entry; 0 when none was written (OUTCOME_NEEDS_APPROVAL, OUTCOME_WAIT).
   uint64 seq = 1;
+  // The receipt of a person's removal or suspension: the hex SHA-256 of the entry. GetRemoval
+  // and WatchRemoval take it.
+  string removal_id = 2;
+  // The authority's clock when the entry was committed.
+  google.protobuf.Timestamp committed_at = 3;
+  enum Outcome {
+    OUTCOME_UNSPECIFIED = 0;
+    // KindRevokePerson, KindRevokeCredential, KindRevokeNode or KindRevokeInvite was written.
+    OUTCOME_REMOVED = 1;
+    // An admin or a holder, while a holder set stands: KindSuspend was written. The final
+    // removal needs k holder approvals.
+    OUTCOME_SUSPENDED = 2;
+    // Over the hour's limit with a holder set: nothing was written, use the quorum path.
+    OUTCOME_NEEDS_APPROVAL = 3;
+    // Over the hour's limit with no holder set: nothing was written, wait retry_after.
+    OUTCOME_WAIT = 4;
+  }
+  Outcome outcome = 4;
+  // For OUTCOME_WAIT: when the hour's count falls enough for this removal.
+  google.protobuf.Duration retry_after = 5;
+  // For a suspension, or a removal that needs approvals: how many holder approvals the final
+  // removal needs (k) and how many the log holds now.
+  int32 approvals_needed = 6;
+  int32 approvals_have = 7;
 }
+
+// LiftSuspensionRequest is the input of LiftSuspension.
+message LiftSuspensionRequest {
+  // The suspended person.
+  string person_id = 1;
+  // Why, in a few words, as for Revoke: no names or personal data.
+  string reason = 2;
+  // The lifting holder's signature over the payload a draft returned. Empty asks for the draft.
+  bytes signature = 3;
+}
+
+// LiftSuspensionResponse is the output of LiftSuspension.
+message LiftSuspensionResponse {
+  // The log position of the lift entry; 0 for a draft.
+  uint64 seq = 1;
+  // For a draft: what the holder signs (p2p.LiftPayload), and the signing domain.
+  bytes payload = 2;
+  string domain = 3;
+}
+
+// A person's suspension: access ended at once by KindSuspend, until a lift or a final removal.
+message Suspension {
+  // The log time of the suspension.
+  google.protobuf.Timestamp since = 1;
+  // The suspending admin's person id, or "sso" for the checker.
+  string by = 2;
+  // The receipt of that suspension (GetRemoval).
+  string removal_id = 3;
+  // k, for the final removal, and the approvals the log holds now.
+  int32 approvals_needed = 4;
+  int32 approvals_have = 5;
+  // Set in a receipt after a lift; never set on Person.
+  google.protobuf.Timestamp lifted_at = 6;
+}
+
+message WatchRemovalRequest {
+  // The removal to follow, from the person's removal or suspension receipt.
+  string removal_id = 1;
+}
+
+message GetRemovalRequest {
+  // The removal whose receipt to read.
+  string removal_id = 1;
+}
+
+message GetRemovalResponse {
+  RemovalReceipt receipt = 1;
+}
+
+// One step of a removal as it happened (RFC 0059, section 6).
+message WatchRemovalResponse {
+  enum Step {
+    STEP_UNSPECIFIED = 0;
+    // The entry is in the log.
+    STEP_COMMITTED = 1;
+    // On the authority: the sessions of the person ended; n counts them.
+    STEP_SESSIONS_ENDED = 2;
+    // The open streams and runs of the person that the recheck ended; n counts them.
+    STEP_STREAMS_CUT = 3;
+    // Credentials that stopped counting; n counts them.
+    STEP_KEYS_REVOKED = 4;
+    // Grants that stopped counting; n counts them.
+    STEP_GRANTS_DROPPED = 5;
+    // The provider grant revoked and the sealed tokens deleted.
+    STEP_PROVIDER_REVOKED = 6;
+    // A peer holds the entry (peer_id).
+    STEP_PEER_APPLIED = 7;
+    // A peer closed the person's device connections.
+    STEP_PEER_CUT = 8;
+    // Not connected; it refuses the person when it returns. device_label set: the removed
+    // person's own device. peer_id set alone: a silent network peer. Both are listed in
+    // offline_peers.
+    STEP_PEER_OFFLINE = 9;
+    // Reported by the client through ConfirmRemovalStep. n = 0 is valid.
+    STEP_SHARED_SESSIONS_CLOSED = 10;
+    // Every connected peer confirmed.
+    STEP_DONE = 11;
+    // The 10 second cap passed; the receipt lists the peers that did not confirm.
+    STEP_DONE_PARTIAL = 12;
+    // An admin or holder: the suspension is in the log, the final removal is later.
+    STEP_SUSPENDED = 13;
+  }
+  string removal_id = 1;
+  Step step = 2;
+  // For the peer steps.
+  string peer_id = 3;
+  // The removed person's device, when the log names it.
+  string device_label = 4;
+  int32 n = 5;
+  // From the authority's own clock: milliseconds from committed_at to this event.
+  int64 since_commit_ms = 6;
+  // From the peer's own clock: milliseconds from its receiving the entry to the step. No
+  // clock skew in it, which is why both are shown.
+  int64 peer_local_ms = 7;
+  bool ok = 8;
+  // Redacted.
+  string error = 9;
+}
+
+// The whole receipt of a removal or a suspension.
+message RemovalReceipt {
+  string removal_id = 1;
+  string person_id = 2;
+  string reason = 3;
+  // The admin's person id, or "sso" for the checker.
+  string removed_by = 4;
+  google.protobuf.Timestamp requested_at = 5;
+  google.protobuf.Timestamp committed_at = 6;
+  repeated WatchRemovalResponse events = 7;
+  // The number the one-second target is read from: the slowest connected peer's
+  // since_commit_ms.
+  int64 slowest_connected_ms = 8;
+  repeated string offline_peers = 9;
+  // Connected at commit, no ack by the cap; shown red.
+  repeated string unconfirmed_peers = 10;
+  // True when the last event is STEP_DONE_PARTIAL.
+  bool partial = 11;
+  // Set while the person is suspended, and kept after a lift with lifted_at; unset for a removal.
+  Suspension suspension = 12;
+}
+
+message ConfirmRemovalStepRequest {
+  // The removal the client confirms a step of.
+  string removal_id = 1;
+  // Only STEP_SHARED_SESSIONS_CLOSED is accepted.
+  WatchRemovalResponse.Step step = 2;
+  // 0 is valid: no shared session, or shares not yet in ahto.
+  int32 n = 3;
+  // How long the step took on the client, in milliseconds.
+  int64 took_ms = 4;
+}
+
+message ConfirmRemovalStepResponse {}
 
 // What a node does while it holds no lease.
 enum OutagePolicy {

@@ -377,16 +377,16 @@ sequenceDiagram
   par on the authority, at the publish of the snapshot
     A->>A: end every session of the person, kick their open streams (D5)
     A->>A: drop sealed provider tokens, revoke the grant at the provider (REMOVED only)
-    A-->>T: RemovalEvent(SESSIONS_ENDED, n, ms)
+    A-->>T: WatchRemovalResponse(SESSIONS_ENDED, n, ms)
   and on every peer
     L-->>N: entry arrives (sync, passed on), OnChange kick, enforce
     N->>N: cutIfDenied: tell the removed device with the signed entry, close it
     N->>N: end the person's sessions on this node (Kick on every node), drop its run_as grants
     N-->>A: RemovalAck(peer, applied_ms, cut_ms) signed with the peer key
-    A-->>T: RemovalEvent(PEER_CUT, peer, ms)
+    A-->>T: WatchRemovalResponse(PEER_CUT, peer, ms)
   end
   T->>T: close shared sessions of the person; ConfirmRemovalStep(SHARED_SESSIONS_CLOSED)
-  A-->>T: RemovalEvent(DONE) when every live peer confirmed; at the 10 s cap DONE_PARTIAL, listing the peers that did not
+  A-->>T: WatchRemovalResponse(DONE) when every live peer confirmed; at the 10 s cap DONE_PARTIAL, listing the peers that did not
 ```
 
 The receipt never says DONE while a peer has not confirmed. At 10 seconds it says
@@ -869,7 +869,7 @@ rpc LiftSuspension(LiftSuspensionRequest) returns (LiftSuspensionResponse) {
 message LiftSuspensionRequest { string person_id = 1; string reason = 2; }
 message LiftSuspensionResponse { uint64 seq = 1; }
 
-rpc WatchRemoval(WatchRemovalRequest) returns (stream RemovalEvent) {
+rpc WatchRemoval(WatchRemovalRequest) returns (stream WatchRemovalResponse) {
   option (ahto.options.v1.needs) = NEED_ADMIN;
   option (google.api.http) = {get: "/v1/identity/removals/{removal_id}/watch"};
 }
@@ -887,7 +887,7 @@ message WatchRemovalRequest { string removal_id = 1; }
 message GetRemovalRequest { string removal_id = 1; }
 message GetRemovalResponse { RemovalReceipt receipt = 1; }
 
-message RemovalEvent {
+message WatchRemovalResponse {
   enum Step {
     STEP_UNSPECIFIED = 0;
     STEP_COMMITTED = 1;              // the entry is in the log
@@ -930,7 +930,7 @@ message RemovalReceipt {
   string removed_by = 4;             // the admin's person id, or "sso" for the checker
   google.protobuf.Timestamp requested_at = 5;
   google.protobuf.Timestamp committed_at = 6;
-  repeated RemovalEvent events = 7;
+  repeated WatchRemovalResponse events = 7;
   int64 slowest_connected_ms = 8;    // the number the one-second target is read from
   repeated string offline_peers = 9;
   repeated string unconfirmed_peers = 10;  // connected at commit, no ack by the cap; shown red
@@ -940,7 +940,7 @@ message RemovalReceipt {
 }
 message ConfirmRemovalStepRequest {
   string removal_id = 1;
-  RemovalEvent.Step step = 2;        // only STEP_SHARED_SESSIONS_CLOSED is accepted
+  WatchRemovalResponse.Step step = 2;        // only STEP_SHARED_SESSIONS_CLOSED is accepted
   int32 n = 3;                       // 0 is valid: no shared session, or shares not yet in ahto (A8)
   int64 took_ms = 4;
 }
@@ -1269,3 +1269,4 @@ the contract.
   6. Duplicates: none new. `adapters.Secret` (read a secret from a file) and `forge.Secret` (prints ***) are reused.
      `source.readHookSecret` (`lake.webhook.secret_file`) is a second reader of the same thing beside
      `adapters.Secret.Read`; folding it is left as a follow-up.
+- 2026-12-16 (PR 5 built, `feat(identity): a removal ends sessions and streams at once, with a receipt`, ADR 0088): `OnChange` is a list; `Gateway.Kick`; one cutting goroutine per node; the receipt in memory; the removal ack stream (peers that are authority voters ack, others are a follow-up); `Revoke` answers with outcome, removal id and approvals; `LiftSuspension` gained a draft step and a signature field (the lift entry carries the holder's signature); a revoke of an already suspended person writes the final removal. Not done here: the cut bounds for the phone stream, the relay reservation and a real-host run (rehearsal, PR 7).

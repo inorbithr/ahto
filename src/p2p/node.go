@@ -69,6 +69,7 @@ type Node struct {
 
 	log    *Log          // the membership log, nil unless the network admits members
 	v2     *LogV2        // the v2 membership log the gater follows, nil before Follow; under mu
+	unhook func()        // takes this node's hook off v2's OnChange; under mu
 	kick   chan struct{} // a new v2 snapshot: enforce now, not at the next tick
 	saveMu sync.Mutex    // one writer of the log file at a time
 	saved  uint64        // entries in the log file as this node last wrote or read it; under saveMu
@@ -625,13 +626,20 @@ func (nd *Node) Follow(l *LogV2) {
 	nd.mu.Lock()
 	nd.v2 = l
 	nd.g.policy.Store(nd.policy(nd.n))
+	prev := nd.unhook
 	nd.mu.Unlock()
-	l.OnChange(func() {
+	if prev != nil {
+		prev() // a node follows one log: the hook of the one before goes
+	}
+	unhook := l.OnChange(func() {
 		select {
 		case nd.kick <- struct{}{}:
 		default: // one enforce is already due, and it reads the newest snapshot
 		}
 	})
+	nd.mu.Lock()
+	nd.unhook = unhook
+	nd.mu.Unlock()
 	nd.goExpire()
 	nd.enforce()
 }
@@ -672,6 +680,11 @@ func (nd *Node) expire() {
 		}
 	}
 }
+
+// Enforce is enforce for a caller outside the node: it closes the connections of every peer
+// the current policy does not allow, now, and says how many it closed. The identity service
+// calls it when a removal commits, so its receipt knows when the devices were cut.
+func (nd *Node) Enforce() int { return len(nd.enforce()) }
 
 // enforce closes the connections of every peer the current policy does not allow and
 // returns them.
