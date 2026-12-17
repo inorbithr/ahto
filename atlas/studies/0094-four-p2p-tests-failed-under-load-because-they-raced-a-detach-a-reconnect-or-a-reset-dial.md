@@ -66,3 +66,17 @@ a port taken for good still fails the test with the bind error.
 CI run 50098375140 (PR 1749, which does not touch p2p) failed `TestP2PMultiNode` with `timed out: b closes c` after libp2p logged `failed to listen`. The test already binds port 0 on the first start. The race is the restart of node a: it must listen where b and c last dialed it, so it rebinds the exact TCP and UDP ports it had, and another parallel test can take one of them in between. go-libp2p v0.52.0 (`swarm_listen.go`) only logs `listening failed` when some addresses bind and starts the node anyway, so `p2p.New` returned no error and the node came up without its QUIC or TCP address (the node-start API hides a partial bind; the product code is unchanged). Dial-ins then failed and the test waited 10 s on a state that could not come.
 
 Change (test only): `loopNode.up` checks that every requested transport bound, fails the test at once with the error, and on a restart retries for 5 s before failing. Not reproduced on a failing run here: 60 runs with `-count=20` x3 under load on the Linux host all passed with the change (the old code was not run), so the cause is read from the code and the CI log, not shown by a red run. Other pre-picked-port helpers, left alone because they need the port before the node starts: `freePort` in `src/p2p/addrs_test.go` and the closure `freePort` in `cli/p2p_test.go`.
+
+# Addendum 2026-12-17: the last pre-picked ports in p2p tests (issue 1800)
+
+CI run 50113901454 (PR 1749, which does not touch p2p) failed `TestBootstrapLoopbackWithLANNode` with `dial to self attempted`. The test picked two ports with `freePort` (listen on 127.0.0.1:0, read the port, close) and gave them to the nodes; the node under test bound the bootstrap node's port in between, so the bootstrap address pointed back at the dialer. The same pre-pick existed as a `freePort` closure in `cli/p2p_test.go` (`TestP2PServeReloadsPeers`) and in `TestAnnounceOverridesListen` (Linux only).
+
+Change (tests only; `Node.Self().Listen` already shows the bound address, so no product code moves):
+- `TestBootstrapLoopbackWithLANNode` listens on `/ip4/0.0.0.0/tcp/0` and reads the port back with a new `tcpPort` helper after each node starts.
+- `TestP2PServeReloadsPeers` writes `tcp/0` into the config and reads each network's port from `GET /v1/p2p/networks/{id}/self` once the service is up. The reload in that test rewrites the same config, so the networks keep their nodes and ports.
+- `TestAnnounceOverridesListen` must put the listen port into the announced address before the node exists, so it is the one place that needs a fixed port. `startOnFixedPort` picks a port, starts the node, and retries with a new port for up to 5 s when nothing bound (libp2p starts a node that bound none of its addresses, so an empty listen set counts as a failed bind); then it fails the test with the bind error, as `loopNode.up` does from #1798.
+- Both `freePort` helpers are gone.
+
+Duplicates left: `loopNode.addr` (`cli/p2p_multinode_test.go`) and `addr` (`src/p2p/p2p_test.go`) both build a TCP listen address with the peer ID from `Self().Listen`. They sit in different packages, whose test files cannot be imported, and sharing them would mean an exported non-test helper, so they stay as two small copies. `bindError` stays in `cli` (it checks the requested transports; the p2p tests need the empty-set check only).
+
+Proof: runs under load on the Linux host are in the pull request. Not reproduced from a red run here; the cause is read from the CI log and the code.
