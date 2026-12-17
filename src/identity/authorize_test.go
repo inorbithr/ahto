@@ -193,7 +193,7 @@ func TestAuthorize(t *testing.T) {
 		{"member other credentials", m, "identity.ListCredentials", &identityv1.ListCredentialsRequest{PersonId: "p2"}, "", codes.PermissionDenied},
 		{"member revoke own", m, "identity.RevokeSession", &identityv1.RevokeSessionRequest{Id: mine}, "p1", codes.OK},
 		{"member revoke other", m, "identity.RevokeSession", &identityv1.RevokeSessionRequest{Id: theirs}, "", codes.PermissionDenied},
-		{"member add credential", m, "identity.AddCredential", &identityv1.AddCredentialRequest{}, "p1", codes.OK},
+		{"member add credential", m, "identity.AddCredential", &identityv1.AddCredentialRequest{}, "", codes.PermissionDenied}, // a read-only person is a tester (ADR 0090)
 		{"member built-in call", m, "function.Call", builtin, "p1", codes.OK},
 		{"member wasm call", m, "function.Call", wasm, "", codes.PermissionDenied},
 		{"member write", m, "identity.AdmitWorkload", &identityv1.AdmitWorkloadRequest{}, "", codes.PermissionDenied},
