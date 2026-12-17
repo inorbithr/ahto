@@ -58,7 +58,7 @@ jobs:
         with:
           fetch-depth: 0 # scripts/version.sh stamps the tag
           persist-credentials: false
-      - uses: ./.github/actions/mise
+      - uses: $/.github/actions/mise
         with:
           install_args: go
       - if: ${{ inputs.web-app }}

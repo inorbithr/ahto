@@ -39,7 +39,7 @@ jobs:
           persist-credentials: false
       # helm from mise.toml (locked); kind and kubectl are pinned on the helm:kind task and
       # installed by mise when it runs.
-      - uses: ./.github/actions/mise
+      - uses: $/.github/actions/mise
         with:
           install_args: helm
       - run: mise run helm:kind

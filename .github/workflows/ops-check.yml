@@ -108,7 +108,7 @@ jobs:
       # either does, so its mark is honest.
       # Go only, as the release build job: CI is set, so mise's postinstall hook does not run.
       - if: ${{ !cancelled() && steps.gate-r2.outputs.run == 'true' && (inputs.build || inputs.apt_dry) }}
-        uses: ./.github/actions/mise
+        uses: $/.github/actions/mise
         with:
           install_args: go
       - id: install

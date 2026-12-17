@@ -53,7 +53,7 @@ jobs:
           key: ahto-check-${{ github.sha }}
           restore-keys: ahto-check-
       - if: github.event_name == 'pull_request'
-        uses: ./.github/actions/mise
+        uses: $/.github/actions/mise
         with:
           install_args: go node pnpm gitleaks
       # The actionlint check (no_image) runs here when only workflows change, and auto-install
