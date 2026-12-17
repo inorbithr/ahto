@@ -304,6 +304,7 @@ type installConfig struct {
 	name, yaml, public string
 	env                map[string]string
 	wantPublic         bool // the install's config makes the gateway public
+	wantMonitorsDenied bool // the config denies monitor.AddMonitor and monitor.RemoveMonitor (the role's ahto_rpcs_deny)
 }
 
 // roleTemplate is the logic of templates/ahto.yaml.j2, its lines other than comments. The test
@@ -482,7 +483,7 @@ func installConfigs(t *testing.T) []installConfig {
 		t.Fatal(err)
 	}
 	return []installConfig{
-		{name: "demo role", yaml: demo, wantPublic: true},
+		{name: "demo role", yaml: demo, wantPublic: true, wantMonitorsDenied: true},
 		{name: "container image", env: image},
 		{name: "helm chart", yaml: string(chart), env: image},
 	}
@@ -536,6 +537,20 @@ func TestInstallDefaultsStartClosed(t *testing.T) {
 				}
 				if rec := call(http.MethodPost, "/v1/tasks", protocol.WriteHeader, tok); strings.Contains(rec.Body.String(), protocol.ReasonRemoteWrite) {
 					t.Errorf("a write with the token was refused by the gate: %d %s", rec.Code, rec.Body)
+				}
+				// The role denies the monitor writes: the rpcs do not exist, token or not (405: the
+				// path only takes the read), so a change to the rpc names that stops the deny matching fails here. The read stays.
+				if ic.wantMonitorsDenied {
+					for _, c := range [][2]string{{http.MethodPost, "/v1/monitors"}, {http.MethodDelete, "/v1/monitors/x"}} {
+						for _, hdr := range [][]string{nil, {protocol.WriteHeader, tok}} {
+							if rec := call(c[0], c[1], hdr...); rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+								t.Errorf("%s %s (header %v) on the demo: %d %s, want 404 or 405", c[0], c[1], hdr != nil, rec.Code, rec.Body)
+							}
+						}
+					}
+					if rec := call(http.MethodGet, "/v1/monitors"); rec.Code != http.StatusOK {
+						t.Errorf("the monitor list on the demo: %d %s", rec.Code, rec.Body)
+					}
 				}
 				if rec := call(http.MethodGet, "/v1/functions"); rec.Code != http.StatusOK {
 					t.Errorf("a read: %d %s", rec.Code, rec.Body)

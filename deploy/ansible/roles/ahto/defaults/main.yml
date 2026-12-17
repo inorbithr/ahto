@@ -36,6 +36,9 @@ ahto_rpcs_deny:
   - function.Add
   - function.Remove
   - security.SyncAdvisories
+  # Monitors on the demo are config data (monitors.items); the writes stay off.
+  - monitor.AddMonitor
+  - monitor.RemoveMonitor
 
 # --- limits (the demo's) ---
 ahto_memory_max: 10G
