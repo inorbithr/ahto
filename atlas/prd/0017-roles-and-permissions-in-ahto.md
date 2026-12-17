@@ -69,10 +69,10 @@ What the tester does, step by step (the commands are in `docs/identity.md`, "Giv
 5. The admin revokes the credential or the person when the test ends; the next call is refused, and a request
    that still sends the old session is limited as a visitor.
 
-Decisions (ADR 0089): a tester is any signed-in person whose network-wide roles are `read`, with at most
+Decisions (ADR 0090): a tester is any signed-in person whose network-wide roles are `read`, with at most
 `network.read`; admin, a write grant and a scoped grant are not testers. A tester's requests and calls are
-counted per person at `protocol.limits.tester` (default 200 per second, burst 2,000: ten times a visitor's 20
-and 200); `protocol.limits.global` still caps all callers together. The query time (10 seconds) and the four
+counted per credential, never per address, at `protocol.limits.tester` (default 200 per second, burst 2,000: ten times a visitor's 20
+and 200); `protocol.limits.global` still caps all callers together. A tester cannot add a key (`AddCredential` needs more than `read` for them), make an invite or write, and the node's share list holds for them. An invite works once. The query time (10 seconds) and the four
 queries at once are the host's memory bound, shared by everyone, and stay as they are. Solved when a tester
 reads at the higher rate on every surface that carries the session (REST, gRPC, JSON-RPC, MCP; WebSocket
 calls too, MQTT calls stay at the visitor rate), cannot write, and falls back to a visitor's limit or is refused

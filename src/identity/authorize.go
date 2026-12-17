@@ -173,6 +173,11 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	// an allowed call of one is journaled, so the journal says who moved a task (D7); a read
 	// by read; a session need by any grant, for the caller's own person; the rest, and an rpc
 	// that declares nothing, by admin only.
+	// A person who only reads (a tester) adds no key: a key of their own would be a second bucket of
+	// the tester rate, and a tester has no use for one (atlas/adr/0090). admin or a write grant may.
+	if own && m.Name() == "AddCredential" && readOnly(roles) {
+		return "", deny(m, g.Person, cur.cred, errNeeds(optionsv1.Need_NEED_ADMIN, roles))
+	}
 	switch bit, write := needBit(need); {
 	case write:
 		if roles&(RoleAdmin|bit) == 0 {

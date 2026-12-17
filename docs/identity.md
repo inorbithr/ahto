@@ -286,7 +286,7 @@ in `proto/ahto/identity/v1/identity.proto`.
 ## Give a tester a key
 
 A tester is a person who may read everything a visitor may and nothing else, with ten times the
-visitor's rate limits (PRD 0017, ADR 0089). It is the `member` role (the grant `read`) on its own, and
+visitor's rate limits (PRD 0017, ADR 0090). It is the `member` role (the grant `read`) on its own, and
 an invite for it lives 30 days when you name no `ttl`. Nothing else is new: the same invite, the same
 `POST /v1/identity/invites/accept` and the same revoke as in [Bring someone in](#bring-someone-in).
 
@@ -329,13 +329,15 @@ command that prints {"ahto-session":"<secret>"}>'` ([the MCP guide](mcp.md#when-
 owner of a gateway on the same machine, so there is no command-line sign-in for a tester on another
 machine yet; use REST or MCP above.
 
-**The limits.** A tester's requests and rpc calls are counted for the person, whatever address they
-come from, at `protocol.limits.tester`: 200 per second with a burst of 2,000 by default, ten times a
+**The limits.** A tester's requests and rpc calls are counted for the tester's key, whatever address they
+come from, and never added up over keys (a tester cannot add one), at `protocol.limits.tester`: 200 per second with a burst of 2,000 by default, ten times a
 visitor's 20 and 200 (see [Rate limits](gateway.md#rate-limits)). The limit on all clients together
 (`protocol.limits.global`) still caps them. A query's time (`lake.limits.query_time`, 10 seconds) and
 the queries that run at once (`lake.limits.query_running`, 4) are shared with every visitor and
-are not raised: they keep the host's memory safe. A tester cannot write, add a repository or start
-an agent: those calls answer `needs ...; you hold read`.
+are not raised: they keep the host's memory safe. A tester cannot write, add a repository, start
+an agent, make an invite or add a key: those calls answer `needs ...; you hold read`. A tester reads only what
+the node shares (the share list and `never_share` hold for them as for any member), so on the demo the public
+repositories. An invite works once.
 
 **Revoke.** `POST /v1/identity/revoke` with the tester's credential id, or their person, signs out
 their sessions and stops the key (see [Bring someone in](#bring-someone-in)); an invite not yet used is

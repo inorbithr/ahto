@@ -67,8 +67,8 @@ type Limits struct {
 	// the limit a wrong token is refused with when to retry; a correct token is never limited
 	// and takes nothing from it. Default 5 at once, then one every 12 seconds.
 	WrongToken Rate `yaml:"wrong_token"`
-	// Tester bounds the requests and calls of one signed-in tester (Options.Tester): a person
-	// who may only read, counted by person and not by address. The global limit still caps
+	// Tester bounds the requests and calls of one signed-in tester (Options.Tester): a credential
+	// of a person who may only read, counted by credential and never by address. The global limit still caps
 	// the calls of all limited clients together. Default ten times requests and calls.
 	Tester Tester `yaml:"tester"`
 	// Idempotency keeps the answers of writes sent with an Idempotency-Key.
@@ -246,7 +246,7 @@ func (l Limits) validate() []error {
 // visit is what the guard learned of one HTTP request, for the calls it makes.
 type visit struct {
 	client string      // the limited client; "" for one that is not limited
-	tester string      // the person Options.Tester named, "" for none: limited as that person, not as the client
+	tester string      // the credential Options.Tester named, "" for none: limited as that credential, not as the client
 	header http.Header // the response's, for the surfaces whose status comes from a call
 	key    string      // the Idempotency-Key
 	keyed  atomic.Bool // a call took the key

@@ -103,8 +103,8 @@ type Options struct {
 	// the stream with that status (atlas/rfc/0047, P4). It decides as Authorize does and
 	// journals nothing. Nil leaves a stream as Authorize found it when it opened.
 	Recheck func(c *Caller, rpc *transcode.Rpc, req proto.Message) error
-	// Tester, when set, names the person a signed-in caller is limited as: the id of a person
-	// who may only read, "" for every other caller. Such a caller is counted by person against
+	// Tester, when set, names the key a signed-in caller is limited as: the credential of a person
+	// who may only read, "" for every other caller. Such a caller is counted by credential against
 	// protocol.limits.tester and not by address against the client limits. It only raises a
 	// rate; Authorize still decides every call, and a caller it names no one for is limited as
 	// before (atlas/prd/0017).

@@ -822,7 +822,7 @@ func TestTesterLimits(t *testing.T) {
 			{"a visitor: the client burst", "203.0.113.1", "", 2},
 			{"a signed-in caller the hook names no one for: a visitor", "203.0.113.2", secret("cc"), 2},
 			{"alice: the tester burst", "203.0.113.3", secret("aa"), 5},
-			{"alice from another address: the same bucket, per person", "203.0.113.4", secret("aa"), 0},
+			{"alice from another address: the same bucket, per credential", "203.0.113.4", secret("aa"), 0},
 			{"bob from the address of a visitor: a bucket of his own", "203.0.113.1", secret("bb"), 5},
 		} {
 			if got := calls(r.ip, r.session, 20); got != r.want {

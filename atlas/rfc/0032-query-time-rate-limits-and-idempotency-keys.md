@@ -279,4 +279,4 @@ The in-memory key store is replaced by a stored record (RFC 0049, chunk 2, ADR 0
 
 A signed-in person who may only read is counted by person at `protocol.limits.tester` (ten times the
 client's rates by default), chosen by `Options.Tester`; the global limit still caps all callers. See PRD 0017
-and ADR 0089.
+and ADR 0090.
