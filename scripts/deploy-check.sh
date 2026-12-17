@@ -416,12 +416,12 @@ claude_image() {
   docker run --rm --user ahto --entrypoint "$bin" "$img" version >/dev/null 2>&1 \
     || docker run --rm --user ahto --entrypoint "$bin" "$img" --version >/dev/null \
     || { echo "claude-image: the user ahto cannot run $bin" >&2; exit 1; }
-  # The agent user is refused on both ways it can reach the binary. (1) From inside the container,
-  # as the claude program does: a process of the agent user, with no capabilities, starts it
-  # through a shell. (2) As the container's first process: runc switches user and then execs the
-  # entrypoint still holding the container's default capabilities, CAP_DAC_OVERRIDE among them,
-  # which lets that one exec past the mode (seen 2026-12-17, issue 1773), so it is started with
-  # that capability dropped, as a hardened container is.
+  # The agent user is refused on two paths. (1) The shell path: a process of the agent user,
+  # inside the container, starts the binary through a shell. This is the test of an agent in the
+  # container. (2) The entrypoint start with CAP_DAC_OVERRIDE dropped: it tests the file mode
+  # (750 root:ahto), not a path an agent can reach. runc execs a container's first process after
+  # the user switch but with the runtime's default capabilities, CAP_DAC_OVERRIDE among them, so
+  # with them kept that one exec passes the mode (seen 2026-12-17, issue 1773).
   local ways=("shell" "entrypoint") way
   for way in "${ways[@]}"; do
     if [ "$way" = shell ]; then
@@ -432,7 +432,52 @@ claude_image() {
     [ "$ran" = 0 ] || { echo "claude-image: the user agent ran $bin ($way): $out" >&2; exit 1; }
     case $out in *[Pp]ermission\ denied*) ;; *) echo "claude-image: the user agent failed ($way), but not with permission denied: $out" >&2; exit 1 ;; esac
   done
+  # AHTO_CLAUDE_IMAGE_FAULT is the negative control: a shell line run as root on the stub image.
+  claude_run_caps "$img" "${AHTO_CLAUDE_IMAGE_FAULT:-}"
+  echo "claude-image: the gateway starts the agent program as agent with no capabilities (CapInh, CapPrm, CapEff, CapAmb 0)"
   echo "claude-image: capabilities $cap, mode $mode, ahto runs it, agent is refused on $img"
+}
+
+# The real path: the gateway (the ahto user, with the file capabilities) starts the agent program
+# as the agent user for one run, `ahto agent run`, and the program, a stub at /usr/local/bin/claude
+# in a throwaway image made from $1, records its user and the four capability sets of
+# /proc/self/status. All four must be 0 and the user agent. $2 is a shell line the stub image
+# runs as root after the stub is written: empty for the check, and a fault for the negative
+# control (the stub given file capabilities, for example). Everything it makes is named with
+# this process's id and removed at the end.
+claude_run_caps() {
+  local img=$1 fault=$2 n=ahto-claude-image-$$ out
+  # shellcheck disable=SC2064
+  trap "docker rm -f '$n' >/dev/null 2>&1 || true; docker rmi -f '$n' >/dev/null 2>&1 || true" EXIT
+  docker rm -f "$n" >/dev/null 2>&1 || true
+  # The stub: --version for the gateway's check; for a run it writes what it holds into the
+  # agent's home (the only place the agent user can write) and answers like an agent that is done.
+  local ctx
+  ctx=$(mktemp -d)
+  cat >"$ctx/claude" <<'STUB'
+#!/bin/sh
+case "$1" in --version) echo "2.1.341 (stub)"; exit 0;; esac
+{ grep -E '^Cap(Inh|Prm|Eff|Amb)' /proc/self/status; id -u; } > /data/agent/caps
+echo '{"type":"result","result":"ok"}'
+STUB
+  printf 'FROM %s\nUSER root\nCOPY claude /usr/local/bin/claude\nRUN chmod 0755 /usr/local/bin/claude && %s\nUSER ahto\n' "$img" "${fault:-true}" >"$ctx/Dockerfile"
+  docker build -q -t "$n" "$ctx" >/dev/null || { rm -rf "$ctx"; echo "claude-image: could not build the stub image" >&2; exit 1; }
+  rm -rf "$ctx"
+  # Loopback and no remote clients, so the run needs no sign-in (the image opens the gateway to
+  # the network, which makes a run need an admin).
+  docker run -d --name "$n" -e AHTO_AGENTS_ENABLED=true -e AHTO_PROTOCOL_ALLOW_REMOTE=false "$n" \
+    serve --listen 127.0.0.1:8099 --no-ui --otlp-listen off >/dev/null
+  local i
+  for i in $(seq 1 30); do docker exec "$n" wget -q -O /dev/null http://127.0.0.1:8099/healthz 2>/dev/null && break; sleep 1; done
+  docker exec "$n" sh -c 'git init -q /data/proj && cd /data/proj && git config user.email a@example.com && git config user.name a && echo x >f && git add f && git commit -q -m m' \
+    || { echo "claude-image: could not make the sample repository" >&2; exit 1; }
+  out=$(docker exec "$n" ahto agent --listen 127.0.0.1:8099 run claude /data/proj "say ok" 2>&1) \
+    || { echo "claude-image: the gateway's run of the stub failed: $out" >&2; exit 1; }
+  out=$(docker exec -u agent "$n" cat /data/agent/caps 2>&1) \
+    || { echo "claude-image: the stub left no record (the gateway did not run it as agent): $out" >&2; exit 1; }
+  local want
+  want=$(printf 'CapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nCapAmb:\t0000000000000000\n10002')
+  [ "$out" = "$want" ] || { echo "claude-image: the agent program holds capabilities or runs as another user: $out" >&2; exit 1; }
 }
 
 case ${1:-} in
