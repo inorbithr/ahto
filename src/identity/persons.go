@@ -58,10 +58,16 @@ func (x *netIndex) track(e p2p.EntryV2, seq uint64, h [32]byte) {
 			x.owner = p.id // the person the network was founded with
 		}
 	case p2p.KindInvite:
-		x.invites[[32]byte(f0)] = p2p.RoleSet(e.Arg)
+		roles, access := p2p.SplitInviteArg(e.Arg)
+		x.invites[[32]byte(f0)] = invite{roles: roles, access: access}
 	case p2p.KindJoin:
 		p := &personRow{id: string(f1), seq: seq, adm: h, created: int64(e.Time), exp: e.Expires, live: true} //nolint:gosec // as above
-		p.grants = []grantRow{{h: h, roles: x.invites[[32]byte(f0)]}}
+		inv := x.invites[[32]byte(f0)]
+		g := grantRow{h: h, roles: inv.roles}
+		if inv.access != 0 && x.reader >= p2p.ExpiryReader {
+			g.exp = e.Time + inv.access // a role that ends is a timed grant, counted from the join
+		}
+		p.grants = []grantRow{g}
 		x.persons[p.id] = p
 	case p2p.KindMinReader:
 		x.reader = max(x.reader, e.Arg)

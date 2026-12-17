@@ -185,9 +185,20 @@ type Invite struct {
 	By      string   // the person who made it
 	Created int64    // unix seconds
 	Expires int64    // unix seconds; the invite admits no one from then on
+	Access  uint64   // seconds the roles last after the join, 0 for no end (InviteArg)
 	UsedBy  string   // the person who joined with it, "" while unused; an invite admits once
 	Revoked bool     // an admin closed it before anyone joined
 }
+
+// InviteArg is the arg of an invite entry: the roles in the low 32 bits and, in the high 32, how many
+// seconds those roles last after the person joins, 0 for no end. A role that ends is a grant with an
+// expiry (reader 7): the join gives it as one, and the person then holds nothing.
+func InviteArg(roles RoleSet, access time.Duration) uint64 {
+	return uint64(roles) | uint64(access/time.Second)<<32 //nolint:gosec // a positive duration under 2^32 seconds, checked by the caller
+}
+
+// SplitInviteArg is the roles and the access seconds an invite's arg holds.
+func SplitInviteArg(arg uint64) (RoleSet, uint64) { return RoleSet(arg & (1<<32 - 1)), arg >> 32 }
 
 // Invite is the invite whose token hashes to h.
 func (s *Snapshot) Invite(h [32]byte) (Invite, bool) {
@@ -1024,15 +1035,19 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		}
 		return s.setPolicy(e, next, roots)
 	case KindInvite:
-		if len(f0) != sha256.Size || e.Arg == 0 || e.Arg>>32 != 0 || e.Expires <= e.Time {
+		roles, access := SplitInviteArg(e.Arg)
+		if len(f0) != sha256.Size || roles == 0 || e.Expires <= e.Time {
 			return errors.New("an invite is a token hash, some roles and an expiry after its time")
+		}
+		if access != 0 && (s.minReader < expiryReader || roles&RoleAdmin != 0) {
+			return errors.New("a role that ends needs KindMinReader 7 first, and network.admin does not end")
 		}
 		_, dup := s.invite(f0)
 		if _, ok := s.person(f1); dup || !ok {
 			return errors.New("the invite is in the log already, or its maker is not a person")
 		}
 		s.inv.set([32]byte(f0), s.nInv)
-		s.invites.set(s.nInv, Invite{Hash: [32]byte(f0), Roles: RoleSet(e.Arg), By: string(f1), Created: int64(e.Time), Expires: int64(e.Expires)})
+		s.invites.set(s.nInv, Invite{Hash: [32]byte(f0), Roles: roles, Access: access, By: string(f1), Created: int64(e.Time), Expires: int64(e.Expires)})
 		s.nInv++
 	case KindJoin:
 		// One entry admits the person, binds the credential and spends the invite, so a join
@@ -1050,7 +1065,11 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		case len(f1) == 0 || had:
 			return errors.New("no person id, or one the log has already")
 		}
-		p := principal{adm: h, live: true, roles: v.Roles, grants: []roleGrant{{h: h, roles: v.Roles}}, exp: e.Expires}
+		var end uint64 // a role that ends is a grant with an expiry, counted from the join
+		if v.Access != 0 {
+			end = e.Time + v.Access
+		}
+		p := principal{adm: h, live: true, roles: v.Roles, grants: []roleGrant{{h: h, roles: v.Roles, exp: end}}, exp: e.Expires, timed: end != 0}
 		who, err := s.bind(e, h, f1, p, 2)
 		if err != nil {
 			return err

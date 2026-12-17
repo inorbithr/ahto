@@ -109,6 +109,10 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 			return
 		}
 		v := &visit{client: clientOf(r), header: w.Header(), key: r.Header.Get(HeaderIdempotencyKey)}
+		caller := callerOf(w, r, local)
+		if g.opts.Tester != nil && v.client != "" && caller.HasSession {
+			v.tester = g.opts.Tester(caller)
+		}
 		if !g.admitRequest(w, v) {
 			return
 		}
@@ -117,7 +121,6 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 			return
 		}
 		g.refreshSoon()
-		caller := callerOf(w, r, local)
 		caller.SocketLocal = local
 		caller.Addr = v.client
 		caller.remotePublic = g.opts.Public && !local // a public node sits behind a proxy that ends TLS: its session cookie is Secure whatever the hop to it

@@ -18,6 +18,7 @@ import (
 	"github.com/inorbithr/ahto/src/p2p"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -127,12 +128,27 @@ func (s *Service) CreateInvite(ctx context.Context, req *identityv1.CreateInvite
 	case ttl == 0:
 		ttl = inviteTTL
 	}
+	access := req.GetAccessTtl().AsDuration()
+	if req.GetAccessTtl() != nil && access != 0 {
+		if access < 0 || access > grantMax || roles&RoleAdmin != 0 {
+			return nil, status.Errorf(codes.InvalidArgument, "access_ttl is up to %v, and network.admin does not end", grantMax)
+		}
+		// A node that does not read a grant's expiry would keep the role for ever, so the log is
+		// fenced to the reader that does first, once, as GrantRole does (atlas/rfc/0047, D9).
+		if s.log.Snapshot().Rotation().MinReader < p2p.ExpiryReader {
+			if _, err := s.write(p2p.Draft{Kind: p2p.KindMinReader, Arg: p2p.ExpiryReader}, cur.cred, "needed by an invite whose roles end"); err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		access = 0
+	}
 	var token [32]byte
 	_, _ = rand.Read(token[:])
 	h := sha256.Sum256(token[:])
 	now := s.now()
 	exp := now.Add(ttl).Unix()
-	if _, err := s.write(p2p.Draft{Kind: p2p.KindInvite, Arg: uint64(roles), Expires: uint64(exp), F: [][]byte{h[:], []byte(cur.person)}}, cur.cred, ""); err != nil {
+	if _, err := s.write(p2p.Draft{Kind: p2p.KindInvite, Arg: p2p.InviteArg(roles, access), Expires: uint64(exp), F: [][]byte{h[:], []byte(cur.person)}}, cur.cred, ""); err != nil {
 		return nil, err
 	}
 	inv, _ := s.log.Snapshot().Invite(h)
@@ -166,6 +182,9 @@ func (s *Service) invitePB(inv p2p.Invite) *identityv1.Invite {
 		Id: hex.EncodeToString(inv.Hash[:]), Role: rolePB(inv.Roles), Grants: grantNames(inv.Roles), CreatedByPersonId: inv.By,
 		CreatedAt: timestamppb.New(time.Unix(inv.Created, 0)), ExpiresAt: timestamppb.New(time.Unix(inv.Expires, 0)),
 		State: identityv1.State_STATE_ACTIVE, UsedByPersonId: inv.UsedBy,
+	}
+	if inv.Access != 0 {
+		pb.AccessTtl = durationpb.New(time.Duration(inv.Access) * time.Second) //nolint:gosec // under 2^32 seconds
 	}
 	switch {
 	case inv.Revoked:
