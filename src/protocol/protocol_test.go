@@ -495,8 +495,16 @@ func reflectionServer(t *testing.T) string {
 // reflectionServerAt is reflectionServer on a given address.
 func reflectionServerAt(t *testing.T, addr string) string {
 	t.Helper()
+	// The address was reserved and released by the caller, so a parallel test can hold it for
+	// a moment (its own listener or a connection's local port); try again for a while.
 	var lc net.ListenConfig
-	lis, err := lc.Listen(t.Context(), "tcp", addr)
+	var lis net.Listener
+	var err error
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if lis, err = lc.Listen(t.Context(), "tcp", addr); err == nil || time.Now().After(deadline) {
+			break
+		}
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

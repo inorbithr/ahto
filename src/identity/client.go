@@ -61,6 +61,18 @@ func SignIn(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Signer, n
 	return v[0], nil
 }
 
+// SignPossession is k's proof that it holds its key, for a challenge of the network with
+// this fingerprint and this nonce: the key as the log keeps it (type byte first) and the
+// signature over SHA-256(PossessionText) that AddCredential and AcceptInvite check.
+func SignPossession(k crypto.Signer, fingerprint string, nonce []byte) (key, sig []byte, err error) {
+	if key, err = p2p.KeyV2(k); err != nil {
+		return nil, nil, err
+	}
+	digest := sha256.Sum256(PossessionText(fingerprint, nonce, key))
+	sig, err = k.Sign(rand.Reader, digest[:], crypto.Hash(0))
+	return key, sig, err
+}
+
 // JoinWithKey joins the network behind cc with the invite token and the device key k, which
 // proves it holds the key over a challenge of the gateway (PossessionText). The new person
 // holds the role the invite names. The session the join opens is dropped: sign in with k.
@@ -70,12 +82,7 @@ func JoinWithKey(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Sign
 	if err != nil {
 		return err
 	}
-	key, err := p2p.KeyV2(k)
-	if err != nil {
-		return err
-	}
-	digest := sha256.Sum256(PossessionText(ch.GetNetworkFingerprint(), ch.GetNonce(), key))
-	sig, err := k.Sign(rand.Reader, digest[:], crypto.Hash(0))
+	key, sig, err := SignPossession(k, ch.GetNetworkFingerprint(), ch.GetNonce())
 	if err != nil {
 		return err
 	}

@@ -20,6 +20,17 @@
 (*     new set do. Approval order is free: only the count matters.        *)
 (*     The used entry and its executor wait are step 3 and not modelled.   *)
 (*                                                                         *)
+(* RFC 0059 (reader 10, src/p2p/sso.go) adds the suspension, behind Sso:  *)
+(*   - Suspend (state.suspend): an admin's ungated KindSuspend takes the  *)
+(*     person out of live, as a revoke does, but refuses one that would    *)
+(*     leave fewer than k live holders (ErrHolderFloor; FloorCheck).       *)
+(*   - Lift (state.lift): another live holder brings the person back.     *)
+(*   - RemoveUngated: a removal of a person who is no admin and no holder  *)
+(*     needs nothing; one of an admin or a holder is class D and is not    *)
+(*     ungated (ClassDCheck; state.classDRevoke, removalOf).               *)
+(*   - RemoveApproved: a suspended person is removed only by a complete    *)
+(*     action (k approvals), which it spends; there is no removal by time. *)
+(*                                                                         *)
 (* Abstractions: a person has one holder key, so a key is its person (the  *)
 (* set refuses two keys of one person). A signature is valid exactly when  *)
 (* its person signed: Sign puts a person in signed; an approval entry for  *)
@@ -38,9 +49,14 @@ CONSTANTS
     K0, K1,     \* their thresholds
     MaxT,       \* log times are 1..MaxT
     MaxAge,     \* an action expires at most MaxAge after it opens
-    Win         \* the act-after window: ActWindowW in code, in log time units
+    Win,        \* the act-after window: ActWindowW in code, in log time units
+    Sso,        \* TRUE: the suspension actions of RFC 0059 exist (reader 10)
+    Admins,     \* the persons that hold network.admin, a subset of People
+    FloorCheck, \* a suspension that would leave fewer than k live holders is refused (the code)
+    ClassDCheck \* the removal of an admin or a holder is not ungated (the code)
 
 ASSUME Req \in People /\ Holders0 \subseteq People /\ Holders1 \subseteq People
+ASSUME Admins \subseteq People /\ Sso \in BOOLEAN /\ FloorCheck \in BOOLEAN /\ ClassDCheck \in BOOLEAN
 ASSUME K0 \in Nat /\ K1 \in Nat /\ MaxT \in Nat \ {0} /\ MaxAge \in Nat \ {0} /\ Win \in Nat \ {0}
 ASSUME 2 * K0 > Cardinality(Holders0) /\ K0 < Cardinality(Holders0)
 ASSUME 2 * K1 > Cardinality(Holders1) /\ K1 < Cardinality(Holders1)
@@ -54,9 +70,14 @@ VARIABLES
     appr,       \* the approvals stored: a sequence of [p, at]
     live,       \* persons whose credential is live
     revoked,    \* the revokes, a set of [p, at]
-    served      \* persons that were holders in force when the open action's payload was made
+    served,     \* persons that were holders in force when the open action's payload was made
+    susp,       \* persons suspended: out of live, and back by a lift
+    gone,       \* persons removed by an entry of RFC 0059
+    floorBroken,  \* a suspension left fewer than k live holders
+    ungatedAdmin  \* an admin or a holder was removed with no approval
 
-vars == <<t, holders, k, state, exp, signed, appr, live, revoked, served>>
+sso == <<susp, gone, floorBroken, ungatedAdmin>>
+vars == <<t, holders, k, state, exp, signed, appr, live, revoked, served, susp, gone, floorBroken, ungatedAdmin>>
 
 Persons(a) == {a[i].p : i \in 1..Len(a)}
 
@@ -66,9 +87,10 @@ Init ==
     /\ state = "none" /\ exp = 0
     /\ signed = {} /\ appr = <<>> /\ served = {}
     /\ live = People /\ revoked = {}
+    /\ susp = {} /\ gone = {} /\ floorBroken = FALSE /\ ungatedAdmin = FALSE
 
 \* Time moves on; no entry goes back.
-Tick == /\ t < MaxT /\ t' = t + 1 /\ UNCHANGED <<holders, k, state, exp, signed, appr, live, revoked, served>>
+Tick == /\ t < MaxT /\ t' = t + 1 /\ UNCHANGED <<holders, k, state, exp, signed, appr, live, revoked, served>> /\ UNCHANGED sso
 
 \* openAction: a live requester, an expiry after t and within MaxAge, a set in force.
 Open ==
@@ -76,13 +98,13 @@ Open ==
     /\ \E e \in (t + 1)..(t + MaxAge) :
           /\ exp' = e /\ state' = "open"
     /\ served' = holders
-    /\ UNCHANGED <<t, holders, k, signed, appr, live, revoked>>
+    /\ UNCHANGED <<t, holders, k, signed, appr, live, revoked>> /\ UNCHANGED sso
 
 \* A holder's signer signs the payload it was shown: a valid signature exists from then on.
 Sign(p) ==
     /\ state = "open" /\ p \in holders
     /\ signed' = signed \cup {p}
-    /\ UNCHANGED <<t, holders, k, state, exp, appr, live, revoked, served>>
+    /\ UNCHANGED <<t, holders, k, state, exp, appr, live, revoked, served>> /\ UNCHANGED sso
 
 \* approveAction: every rule, in the code's order; the signature is the holder's own.
 Approve(p) ==
@@ -90,7 +112,7 @@ Approve(p) ==
     /\ p \in holders /\ p \in live /\ p # Req /\ p \notin Persons(appr)
     /\ p \in signed
     /\ appr' = Append(appr, [p |-> p, at |-> t])
-    /\ UNCHANGED <<t, holders, k, state, exp, signed, live, revoked, served>>
+    /\ UNCHANGED <<t, holders, k, state, exp, signed, live, revoked, served>> /\ UNCHANGED sso
 
 \* The same entry for a person the rules refuse leaves the state alone: a forged one, a
 \* non-holder's, the requester's, a duplicate's and an expired action's are all the one
@@ -107,14 +129,14 @@ Revoke(p) ==
     /\ IF Voids(p)
           THEN /\ state' = "none" /\ exp' = 0 /\ signed' = {} /\ appr' = <<>> /\ served' = {}
           ELSE UNCHANGED <<state, exp, signed, appr, served>>
-    /\ UNCHANGED <<t, holders, k>>
+    /\ UNCHANGED <<t, holders, k>> /\ UNCHANGED sso
 
 \* cancelAction: an admin drops the open action, before or after k; it is final (the id is
 \* the hash of the opening entry, so the next action is another one).
 Cancel ==
     /\ state = "open"
     /\ state' = "none" /\ exp' = 0 /\ signed' = {} /\ appr' = <<>> /\ served' = {}
-    /\ UNCHANGED <<t, holders, k, live, revoked>>
+    /\ UNCHANGED <<t, holders, k, live, revoked>> /\ UNCHANGED sso
 
 \* setHolders: the new set is written by the CA, and every open action is voided.
 Reset ==
@@ -122,9 +144,47 @@ Reset ==
     /\ holders' # holders
     /\ \A p \in holders' : p \in live
     /\ state' = "none" /\ exp' = 0 /\ signed' = {} /\ appr' = <<>> /\ served' = {}
-    /\ UNCHANGED <<t, live, revoked>>
+    /\ UNCHANGED <<t, live, revoked>> /\ UNCHANGED sso
 
-Next == Tick \/ Open \/ Cancel \/ Reset \/ (\E p \in People : Sign(p) \/ Approve(p) \/ Revoke(p))
+\* The action is spent or voided: no approval of it counts again.
+Spent == state' = "none" /\ exp' = 0 /\ signed' = {} /\ appr' = <<>> /\ served' = {}
+
+\* state.suspend: an admin suspends a live person. The holder floor (ErrHolderFloor) is
+\* checked before anything changes; a suspended approver voids a complete action (G3), as a
+\* revoke does, and counts for nothing afterwards because it is not live.
+LiveHoldersWithout(p) == Cardinality((holders \cap live) \ {p})
+Suspend(p) ==
+    /\ Sso /\ p \in live /\ p \notin susp
+    /\ FloorCheck => (p \in holders => LiveHoldersWithout(p) >= k)
+    /\ live' = live \ {p} /\ susp' = susp \cup {p}
+    /\ floorBroken' = (floorBroken \/ (p \in holders /\ LiveHoldersWithout(p) < k))
+    /\ IF Voids(p) THEN Spent ELSE UNCHANGED <<state, exp, signed, appr, served>>
+    /\ UNCHANGED <<t, holders, k, revoked, gone, ungatedAdmin>>
+
+\* state.lift: any other live holder, no admin needed.
+Lift(p) ==
+    /\ Sso /\ p \in susp
+    /\ \E by \in holders \cap live : by # p
+    /\ live' = live \cup {p} /\ susp' = susp \ {p}
+    /\ UNCHANGED <<t, holders, k, state, exp, signed, appr, revoked, served, gone, floorBroken, ungatedAdmin>>
+
+\* The guard of an ungated removal (KindRevokePerson at reader 10): anyone who is no admin and
+\* no holder. An admin or a holder is class D.
+CanRemove(p) == p \in live /\ (~ClassDCheck \/ p \notin (Admins \cup holders))
+RemoveUngated(p) ==
+    /\ Sso /\ CanRemove(p)
+    /\ live' = live \ {p} /\ gone' = gone \cup {p}
+    /\ ungatedAdmin' = (ungatedAdmin \/ p \in (Admins \cup holders))
+    /\ UNCHANGED <<t, holders, k, state, exp, signed, appr, revoked, served, susp, floorBroken>>
+
+\* A suspended person is removed by k approvals of this removal, which are spent.
+RemoveApproved(p) ==
+    /\ Sso /\ p \in susp /\ state = "open" /\ Len(appr) >= k /\ t >= appr[k].at + Win
+    /\ susp' = susp \ {p} /\ gone' = gone \cup {p}
+    /\ Spent
+    /\ UNCHANGED <<t, holders, k, live, revoked, floorBroken, ungatedAdmin>>
+
+Next == Tick \/ Open \/ Cancel \/ Reset \/ (\E p \in People : Sign(p) \/ Approve(p) \/ Revoke(p) \/ Suspend(p) \/ Lift(p) \/ RemoveUngated(p) \/ RemoveApproved(p))
 
 Spec == Init /\ [][Next]_vars
 
@@ -133,6 +193,7 @@ TypeOK ==
     /\ t \in 1..MaxT /\ holders \subseteq People /\ state \in {"none", "open"}
     /\ appr \in Seq([p : People, at : 1..MaxT])
     /\ live \subseteq People /\ signed \subseteq People
+    /\ susp \subseteq People /\ gone \subseteq People /\ floorBroken \in BOOLEAN /\ ungatedAdmin \in BOOLEAN
 
 \* Every approval stored is by a holder of the set the action was made for.
 ApproversAreHolders == \A i \in 1..Len(appr) : appr[i].p \in served /\ appr[i].p \in holders
@@ -164,6 +225,22 @@ VoidedWithinWindow ==
     (state = "open" /\ Len(appr) >= k) =>
         \A i \in 1..Len(appr) : \A r \in revoked :
             appr[i].p = r.p => ~(r.at > appr[k].at /\ r.at < appr[k].at + Win)
+
+\* A suspension never leaves fewer than k live, non-suspended holders (ErrHolderFloor).
+SuspendKeepsFloor == ~floorBroken
+
+\* An admin or a holder is never removed without approvals: only RemoveApproved takes one
+\* from susp, and the ungated path refuses them (class D by target).
+AdminRemovalGated == ~ungatedAdmin
+
+\* A person who is no admin and no holder can be removed in every state in which they are
+\* live: the guard of RemoveUngated does not read the action, the approvals or the time.
+OrdinaryMemberUngated == \A p \in People \ (Admins \cup holders) : p \in live => CanRemove(p)
+
+\* A suspended person is not live, so counts for no approval and no access. No removal by
+\* waiting: Tick leaves susp and gone alone, and only Lift or RemoveApproved takes a person
+\* out of susp.
+SuspendedNotLive == susp \cap live = {}
 
 \* Order-free: the count is the number of distinct approvers whatever the order they landed.
 CountIsOrderFree == Len(appr) = Cardinality(Persons(appr))

@@ -1422,6 +1422,83 @@ pub struct ExportAuditEventsResponse {
     #[prost(message, optional, tag="1")]
     pub event: ::core::option::Option<AuditEvent>,
 }
+/// ProviderConfig is one provider the network's sign-in rules turn on.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProviderConfig {
+    #[prost(enumeration="Provider", tag="1")]
+    pub provider: i32,
+    /// The public client id of the network's app at the provider. The client secret is a
+    /// setting of the authority node and never goes in the log.
+    #[prost(string, tag="2")]
+    pub client_id: ::prost::alloc::string::String,
+    /// A second public client for the phone app: its app-link redirect. Empty: the phone does
+    /// not sign in with this provider.
+    #[prost(string, tag="3")]
+    pub mobile_client_id: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub mobile_redirect_uri: ::prost::alloc::string::String,
+}
+/// OrgRule maps a GitHub organisation, and optionally one team, to the grants a person gets.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct OrgRule {
+    #[prost(string, tag="1")]
+    pub org: ::prost::alloc::string::String,
+    /// Empty means every member of the organisation.
+    #[prost(string, tag="2")]
+    pub team: ::prost::alloc::string::String,
+    /// Grants by name, as an invite takes them (read, tasks.write). network.admin is refused
+    /// when the rules are written and again when the log applies them.
+    #[prost(string, repeated, tag="3")]
+    pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// SignInRules is the network's sign-in rules, signed into the membership log as one
+/// KindSsoRules entry (at most 4096 bytes, schema version 1). A missing entry means no
+/// provider is on. The log applies the rules that need no provider: no gated grant, the
+/// limits, and the admission by hand while a holder set stands.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SignInRules {
+    /// Which providers may sign people in. Empty: none.
+    #[prost(message, repeated, tag="1")]
+    pub providers: ::prost::alloc::vec::Vec<ProviderConfig>,
+    /// Google Workspace domains whose accounts may join, matched only against the verified
+    /// hd claim, never an email suffix.
+    #[prost(string, repeated, tag="2")]
+    pub allowed_domains: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// GitHub organisation (and optional team) to the grants a person gets. The first match
+    /// wins.
+    #[prost(message, repeated, tag="3")]
+    pub org_rules: ::prost::alloc::vec::Vec<OrgRule>,
+    /// A newcomer waits for an admin even when the rules let them in.
+    #[prost(bool, tag="4")]
+    pub admit_by_hand: bool,
+    /// A linked person signs in with the provider again after this many days; 0 means never.
+    #[prost(int32, tag="5")]
+    pub resign_days: i32,
+    /// How often the authority asks the provider; 0 means one hour, otherwise at least 5 minutes.
+    #[prost(message, optional, tag="6")]
+    pub check_every: ::core::option::Option<::pbjson_types::Duration>,
+    /// How long a lost provider session waits for a new sign-in before it suspends the person.
+    #[prost(message, optional, tag="7")]
+    pub resign_grace: ::core::option::Option<::pbjson_types::Duration>,
+    /// The grants a newcomer gets when only a domain rule matched.
+    #[prost(string, repeated, tag="8")]
+    pub default_grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Suspend, and on the second look remove, a person when the provider says gone.
+    #[prost(bool, tag="9")]
+    pub remove_when_gone: bool,
+    /// The longest the checker lives on unknown answers for one person.
+    #[prost(message, optional, tag="10")]
+    pub unknown_cap: ::core::option::Option<::pbjson_types::Duration>,
+    /// The least time between the two gone answers that finish a removal.
+    #[prost(message, optional, tag="11")]
+    pub gone_min_gap: ::core::option::Option<::pbjson_types::Duration>,
+    /// Ungated removals and suspensions one signer may make per hour of log time (0 means 5),
+    /// and all signers together (0 means 10).
+    #[prost(int32, tag="12")]
+    pub removals_per_admin_hour: i32,
+    #[prost(int32, tag="13")]
+    pub removals_per_network_hour: i32,
+}
 /// The signature algorithm of a key. The numbers are the key-type tag of the log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -1587,6 +1664,36 @@ impl OutagePolicy {
             "OUTAGE_POLICY_UNSPECIFIED" => Some(Self::Unspecified),
             "OUTAGE_POLICY_FAIL_CLOSED" => Some(Self::FailClosed),
             "OUTAGE_POLICY_SERVE_LAST_VERIFIED" => Some(Self::ServeLastVerified),
+            _ => None,
+        }
+    }
+}
+/// Provider is an outside account that may sign people in (atlas/rfc/0059).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum Provider {
+    Unspecified = 0,
+    Google = 1,
+    Github = 2,
+}
+impl Provider {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "PROVIDER_UNSPECIFIED",
+            Self::Google => "PROVIDER_GOOGLE",
+            Self::Github => "PROVIDER_GITHUB",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PROVIDER_UNSPECIFIED" => Some(Self::Unspecified),
+            "PROVIDER_GOOGLE" => Some(Self::Google),
+            "PROVIDER_GITHUB" => Some(Self::Github),
             _ => None,
         }
     }

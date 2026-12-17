@@ -33,7 +33,7 @@ func (c *Client) CommitLogins(ctx context.Context, name string, oids []string) (
 	if !ok {
 		return nil, nil
 	}
-	token := c.token(ctx).reveal()
+	token := c.token(ctx).Reveal()
 	if token == "" {
 		return nil, ErrNoToken
 	}

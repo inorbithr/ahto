@@ -111,6 +111,11 @@ type Settings struct {
 	// SelfReview is the nightly self-review switch; see atlas/rfc/0040. Off by default.
 	SelfReview selfreview.Settings `yaml:"self_review"`
 
+	// Identity is the node's sign-in settings: the company sign-in providers' client secret
+	// files (atlas/rfc/0059) and the command line's own owner key (ownerKey, ADR 0087); see
+	// package identity.
+	Identity identity.Settings `yaml:"identity"`
+
 	// Monitors are the checks the gateway runs on a timer and keeps a series of; see
 	// package monitor and atlas/rfc/0057. With none, nothing runs and no file is made.
 	Monitors monitor.Settings `yaml:"monitors"`
@@ -342,10 +347,9 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		},
 	}
 	if m != nil {
+		opts.NodeCredential = func() string { return hex.EncodeToString(m.owner) }
 		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins
-		if !cfg.Protocol.AllowRemote {
-			m.svc.Owner = m.owner // a gateway open to remote callers mints no one-time code
-		}
+		m.svc.Owner, m.svc.Remote = m.owner, cfg.Protocol.AllowRemote // a gateway open to remote callers mints no one-time code
 		m.svc.Builtin = fns.IsBuiltin
 		m.svc.AnyRepoKey = src.AnyRepoKey
 		m.svc.Resolve = opts.ResolveRepo                      // a scoped role holds for the repository a call resolves to

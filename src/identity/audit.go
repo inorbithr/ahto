@@ -340,6 +340,15 @@ func audited(e p2p.EntryV2) (action, target string) {
 		return "cosign.request", hex.EncodeToString(h[:])
 	case p2p.KindApprove:
 		return "cosign.approve", hex.EncodeToString(f0)
+	case p2p.KindLink:
+		return "person.link", string(f0)
+	case p2p.KindSsoRules:
+		h := sha256.Sum256(e.Raw)
+		return "signin_rules.set", hex.EncodeToString(h[:])
+	case p2p.KindSuspend:
+		return "person.suspend", string(f0)
+	case p2p.KindLift:
+		return "person.lift", string(f0)
 	}
 	return "unknown", ""
 }

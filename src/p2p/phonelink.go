@@ -1351,7 +1351,7 @@ func (s *PhoneLink) Follow(nodes []*Node) {
 			h.setGateway(nd.Self().ID.String()) // a node rebuilt with another key
 		}
 		h.terminals.Store(s.terminals)
-		h.requests.Store(s.requests)
+		h.setRequests(s.requests)
 		next[nd.n.ID] = h
 		nd.h.SetStreamHandler(Proto(nd.n.ID, PhoneProtoName), func(st network.Stream) { nd.servePhone(h, st) })
 	}
@@ -1474,7 +1474,7 @@ func (s *PhoneLink) PublishOffers(_ context.Context, req *p2pv1.PublishOffersReq
 	if err := h.PublishOffers(req.GetOffers()); err != nil {
 		return nil, err
 	}
-	return &p2pv1.PublishOffersResponse{}, nil
+	return &p2pv1.PublishOffersResponse{RequestsOn: h.requests.Load()}, nil
 }
 
 // ResolvePhoneRequest tells the phone what the app did with a request.
@@ -1495,7 +1495,7 @@ func (s *PhoneLink) ResolvePhoneRequest(_ context.Context, req *p2pv1.ResolvePho
 func (s *PhoneLink) WithRequests(on bool) *PhoneLink {
 	s.requests = on
 	for _, h := range *s.hubs.Load() {
-		h.requests.Store(on)
+		h.setRequests(on)
 	}
 	return s
 }

@@ -1,9 +1,11 @@
 package forge
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -214,5 +216,18 @@ func TestClipRune(t *testing.T) {
 	}
 	if clip("short") != "short" {
 		t.Error("a short body changed")
+	}
+}
+
+// TestStatusErrorCarriesTheCode: a 401 and a 500 are told apart by Code, with the text as before.
+func TestStatusErrorCarriesTheCode(t *testing.T) {
+	for _, code := range []int{http.StatusUnauthorized, http.StatusInternalServerError} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }))
+		_, err := GetJSON(context.Background(), srv.Client(), srv.URL+"/user", "tok", nil)
+		srv.Close()
+		se, ok := errors.AsType[*StatusError](err)
+		if !ok || se.Code != code || !strings.Contains(err.Error(), strconv.Itoa(code)) || strings.Contains(err.Error(), "Bearer") {
+			t.Errorf("status %d: err = %v", code, err)
+		}
 	}
 }
