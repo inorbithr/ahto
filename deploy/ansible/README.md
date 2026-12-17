@@ -92,7 +92,7 @@ DOMAIN=<the demo domain> scripts/demo-server.sh root@<host> -e @vars/demo-relay.
 ```
 
 It opens 4100 in ufw, backs up `/etc/ahto/ahto.yaml`, adds or updates one marked `p2p:` block at the end of it
-(every other line stays byte for byte), checks that the file parses and has one top-level `p2p:`, restarts
+(every other line stays byte for byte), checks (on the controller) that the file parses and has one top-level `p2p:`, restarts
 ahto only if the file changed and waits for `/healthz` (`ahto_relay_health_retries` x `ahto_relay_health_delay`).
 If ahto does not answer, the backup is put back, ahto is restarted and the run fails. A hand-written top-level `p2p:`
 key outside the block is refused. `tests/relay-only.yml` checks this on a scratch file.

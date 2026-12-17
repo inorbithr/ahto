@@ -1467,7 +1467,7 @@ values (parse workers, query memory, dated comments) would replace them. Decisio
 `never` as well, so a normal run skips it) adds or updates one marked `p2p:` block at the end of the existing file with
 `blockinfile`, after a backup; every other line stays byte for byte. The block comes from `ahto_p2p_section`, the same
 value the template uses (one merge of `ahto_p2p_relay` and `ahto_p2p_network`). The result must parse as YAML and have
-exactly one top-level `p2p:` before it replaces the file (the repo has no `ahto check` of a config file to call). ahto
+exactly one top-level `p2p:` (checked on the controller) before ahto restarts (the repo has no `ahto check` of a config file to call). ahto
 restarts only when the file changed; if `/healthz` does not answer in 30 tries 2 s apart the backup is restored, ahto
 restarted and the run fails. The ufw rule task carries the tag so 4100 opens in the same run. Proof:
 `deploy/ansible/tests/relay-only.yml` (kept lines, added block, backup, no change on a second run, a second `p2p:` key
