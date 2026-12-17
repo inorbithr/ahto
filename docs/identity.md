@@ -6,6 +6,14 @@ This page covers the part of [networking](networking.md) that is about people: w
 how to bring someone in, and how a network is recovered. It is built and has tests; the commands and calls below come from the code and its protocol file, and the sign-in flow was not run end to end for this page. The design is
 [RFC 0014](../atlas/rfc/0014-enterprise-identity-and-membership-log-v2.md).
 
+## A public node
+
+A node run with `public: true` that turns sign-in on keeps three rules (RFC 0059, section 14):
+
+- It refuses to start if the network with `authority.member: true` lists bootstrap peers (it is a network the node joined, not one it founded) or is the same network as another of its `p2p.networks` (same `id` or `ca`). Give the node a network of its own for sign-in; it may still belong to others as a relay or bootstrap member.
+- The `P2PService`, `PhoneLinkService` and picture rpcs stay out of its catalog with sign-in on, as they do with it off, and the debugger stays denied except `GetNodeStats` for an admin. Use the CLI on the machine for peer administration. With `protocol.allow_remote` and no `public`, they stay out only while sign-in is off.
+- Its session cookie is `HttpOnly`, `SameSite=Strict` and `Secure`, a write with the cookie must come from the node's own origin, sign-in starts, finishes and invite redemptions are rate limited, and the admin listener is never started.
+
 ## When it applies
 
 Sign-in is on when both of these hold:

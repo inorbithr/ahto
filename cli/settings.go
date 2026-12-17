@@ -142,7 +142,7 @@ func (s *Settings) SetDefaults(env config.Environment) {
 func (s Settings) Validate() error {
 	// The query engine may read every file under lake.dir (query.Engine.LockDown), so
 	// the run table, which holds prompts and tool output, must live elsewhere.
-	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir), s.Monitors.Validate(), p2p.CheckNeverShare(s.NeverShare, s.P2P.Networks, s.Agents.Dispatch.Repos), s.neverNeedsSignIn())
+	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir), s.Monitors.Validate(), p2p.CheckNeverShare(s.NeverShare, s.P2P.Networks, s.Agents.Dispatch.Repos), s.neverNeedsSignIn(), s.publicAuthority())
 }
 
 // neverNeedsSignIn refuses never_share on a gateway others reach (public, or protocol.allow_remote)
@@ -157,6 +157,33 @@ func (s Settings) neverNeedsSignIn() error {
 		return nil
 	}
 	return errors.New("never_share is set on a gateway others reach (public or protocol.allow_remote) with sign-in off, where it would bar nothing: turn sign-in on (p2p authority member) or keep the gateway on loopback")
+}
+
+// publicAuthority keeps a public node's sign-in apart from any network it only belongs to (atlas/rfc/0059,
+// section of 2026-12-17). A public node that is also a relay or bootstrap member of a network someone
+// else runs must never take that network's membership log as its identity: whoever admins that network
+// would then admin the demo, and every person the demo signs in would join that network. So the network
+// whose authority.member is set must be the node's own: it dials no bootstrap peer (it is the one
+// others dial), and no other network of the node is the same one under another id (same ca).
+func (s Settings) publicAuthority() error {
+	if !s.Public || !s.P2P.Enabled {
+		return nil
+	}
+	var errs []error
+	for i, n := range s.P2P.Networks {
+		if !n.Authority.Member {
+			continue
+		}
+		if len(n.Bootstrap) > 0 {
+			errs = append(errs, fmt.Errorf("p2p.networks[%d] (%s): a public node's sign-in network must be one this node founded, but authority.member is set on a network it joined (it lists bootstrap peers): a public node that relays for another network must not use that network as its identity; give the node its own network for sign-in", i, n.ID))
+		}
+		for j, o := range s.P2P.Networks {
+			if j != i && (o.ID == n.ID || n.CA != "" && o.CA == n.CA) {
+				errs = append(errs, fmt.Errorf("p2p.networks[%d] (%s) is the same network as p2p.networks[%d] (%s): a public node's sign-in network must not be one of its other p2p networks", i, n.ID, j, o.ID))
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // debuggerOnly are the Debugger's RPCs no MCP client may call. A probe goes live only
@@ -269,7 +296,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		net = p2p.NewServer(nil, nil)
 	}
 	net.WithOps(p2pOps(ctx))
-	if m == nil && (cfg.Public || cfg.Protocol.AllowRemote) {
+	if denyP2P(cfg, m != nil) {
 		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), p2p.Name+".*", p2p.PhoneLinkName+".*", pictureservice.Name+".*") // the phone link follows the same rule (RFC 0052, issue #1574), and so does the picture service (RFC 0060)
 	}
 	cfg.Protocol.MCP.Deny = append(slices.Clip(cfg.Protocol.MCP.Deny), debuggerOnly...)
@@ -665,6 +692,15 @@ func logLost(lost []runs.Run, err error) {
 	if err != nil {
 		log.Warn().Err(err).Msg("the run table could not mark lost runs")
 	}
+}
+
+// denyP2P reports whether the gateway leaves the P2P, phone-link and picture services out of its
+// catalog: on a public node always, sign-in on or off (a role does not make a public node's peer
+// IDs, addresses and members any safer to list, and the admin who needs them has the CLI on the
+// machine, atlas/rfc/0059 section of 2026-12-17), and with protocol.allow_remote while sign-in
+// is off, where nothing says who is an admin.
+func denyP2P(cfg Settings, signIn bool) bool {
+	return cfg.Public || (cfg.Protocol.AllowRemote && !signIn)
 }
 
 // debugDeny names the debugger rpcs a public or remote gateway leaves out of its

@@ -63,8 +63,11 @@ type Caller struct {
 	// the lease check and the one-time code of `ahto ui`; it never opens a write.
 	SocketLocal bool
 	TLS         bool
-	grpc        bool
-	w           http.ResponseWriter
+	// remotePublic: a public node answers a caller that is not on this machine, so the session cookie is
+	// Secure even when TLS ended at a proxy in front.
+	remotePublic bool
+	grpc         bool
+	w            http.ResponseWriter
 }
 
 // IsLoopback reports whether c is Loopback (on this machine, and with allow_remote on, with the
@@ -177,9 +180,9 @@ func (c *Caller) setSession(ctx context.Context, secret string) {
 	if secret == "" {
 		age = -1
 	}
-	//nolint:gosec // G124: Secure follows TLS; a loopback gateway serves plain HTTP
+	//nolint:gosec // G124: Secure follows TLS, and a public node's remote callers (a proxy ends TLS in front of it); a loopback gateway serves plain HTTP
 	http.SetCookie(c.w, &http.Cookie{
 		Name: SessionCookie, Value: secret, Path: "/", MaxAge: age,
-		HttpOnly: true, Secure: c.TLS, SameSite: http.SameSiteStrictMode,
+		HttpOnly: true, Secure: c.TLS || c.remotePublic, SameSite: http.SameSiteStrictMode,
 	})
 }
