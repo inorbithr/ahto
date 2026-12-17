@@ -807,3 +807,44 @@ The advisory was published after the release that carried the fix: affected < 0.
 **Lesson.** A route mounted beside `Invoke` inherits none of its checks. The mount now refuses a
 surface that does not say how it is authorized, so the next such route fails closed rather than
 open.
+
+## Red team (2026-12-14): the requester of a co-signed action was not proven (RFC 0050)
+
+**What was believed.** RFC 0050 says the person who asks for a destructive action may not approve
+it ("NoSelfApproval"), that the request is an entry authored by the caller, and that the payload
+binds the caller's person.
+
+**Method.** Code reading of `src/p2p/cosign.go` (`openAction`, `ActionPayload`) and the
+`KindAction` entry (`src/p2p/logv2.go`) on main `566da9a4`, then a throwaway in-process test.
+It used four holders with k = 3, and assumed an attacker that writes to the log and lies: an admin
+node key whose person is also a holder (Study 0107). No live instance was used.
+
+**Result.** The requester was a field of the entry, not a signature. Honestly, a request by h1 and
+then an approval by h1 was refused. A lying writer could instead name as requester a credential
+that never asked and signed nothing. h1, h2 and h3 then approved, and the action reached 3 of 3
+with the real asker among them. Naming an honest holder (h4) as requester barred that holder from
+approving. The payload the holders signed carried neither the requester nor the executor, so a
+holder did not sign who asked.
+
+Nothing was reachable at the time: no service wrote the co-sign kinds, and no rpc was gated on
+them. Rated Low then (CVSS 4.0 `AV:N/AC:H/AT:P/PR:H/UI:N/VC:N/VI:L/VA:N/SC:N/SI:L/SA:N`), and
+Medium once step 3 gates an action on k approvals: a lying writer would need only k-1 other
+people, and could bar any holder it chose.
+
+**What was built (#1699, merged as `31b0bc3e`, first released in 0.2.5).**
+- A `KindAction` entry carries the requester's own signature under a new domain `ahto-request-v1`,
+  over the network, the expiry, the operation digest and the executor. `openAction` checks it
+  against the key the entry names, as it does for an approval.
+- `ActionPayload` adds the requester's key hash and the executor, so each holder signs who asked
+  and who will run it.
+- `actionVersion` is 3, and older payloads do not verify.
+- A signed request opens at most one action until its signed expiry. The used set is bounded per
+  person, and a full share refuses rather than evicts.
+- `TestSignDomainsArePrefixFree` keeps every signing domain from being a prefix of another.
+
+Regression tests are `TestCosignRequestIsSignedByRequester`, `TestCosignRequestBindsExecutor`,
+`TestCosignSignedRequestUsedOnce` and `TestCosignUsedSetPerPerson`. The red team re-ran the lab
+test against the PR head (`287bd10b`): the unsigned request was refused (HOLDS).
+
+**Lesson.** A field a writer fills in is only that writer's claim. When a rule depends on who did
+something (here, who asked), that person's own signature has to carry it, the same as an approval.
