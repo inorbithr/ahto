@@ -287,7 +287,7 @@ Corrections to the ask, so nobody builds on a wrong premise:
 | Kind | Fields | Meaning |
 | --- | --- | --- |
 | `KindRole` (34, new) | `F0` role id (16 random bytes, hex), `F1` name, `F2` scope (`""` organisation, `group:<id>`); `arg` low 32 bits the grant bits, bits 32 to 35 the op (1 create, 2 replace, 3 delete) | Defines, replaces or ends a role. A replace carries the whole new state, so the log's last entry for an id is the role; `F2` of a replace or delete must equal the create's (a scope never moves). |
-| `KindRoleGrant` (35, new) | `F0` principal (person, workload or group), `F1` glob, `F2` role id; expiry as a grant; `arg` 0 | Gives a role by reference. `KindUngrant` takes it back by hash, unchanged. |
+| `KindRoleGrant` (35, new) | `F0` principal (person, workload or group), `F1` glob, `F2` role id, `F3` the writer's credential key, empty only for an assignment the CA wrote without an actor (an admin act); expiry as a grant; `arg` 0 | Gives a role by reference, bound to its writer (D3, clip). `KindUngrant` takes it back by hash, unchanged. |
 
 Both need reader 11 (`roleReader`, the next free), written by the service in the first role call and
 never `FlagNonCritical`, as RFC 0047 G2 does for groups: a node that does not know them is fenced and
@@ -295,9 +295,17 @@ authorizes nothing, never more. `maxReader` is raised to 11 in the same change. 
 that is not `Text` (64 bytes) or repeats in its scope case-folded; a bit outside the table's grant bits;
 **the `network.admin` bit in any role** (admin stays one built-in, so the one guard of the log,
 `ErrLastAdmin`, keeps counting one bit); a group scope whose group is not live; an assignment of a role
-that is not live or whose scope is a group other than the principal group; a delete while an assignment is in force.
-Limits, as G5: 256 organisation roles, 64 per group, 1,024 role grants, 60 role writes per signer an
-hour of log time (the `rateState` of the removals, one more counter).
+that is not live or whose scope is a group other than the principal group; a delete while an assignment **in force** is
+left (an expired one, judged at the entry's log time, does not block it). Also refused: **a role id or group id
+ever used before**, deleted ones included (ids are never reused, so a stale reference cannot revive); **a group
+as a member of a group** (no nesting, as RFC 0047 G1); a name equal to a built-in name in any scope; and an
+**entry with no actor**, unless the CA itself signed it (only that counts as an admin act). Names are
+compared after NFKC, case folding and a confusable skeleton, so "Admin", "Аdmin" and "admin " collide; the
+scope is always shown beside the name (`ListRoles`, the step-up prompt).
+Limits, as G5: 256 organisation roles, 64 per group, 1,024 role grants of which at most 64 for any one group,
+and **60 role writes per actor** an hour of log time (the `rateState` of the removals, keyed by the actor and
+not by the signing key, so one delegated key cannot spend everyone's budget); admins have a separate budget of
+the same size.
 
 A different design was weighed and refused: copying the role's bits into a plain `KindGrant` at assign
 time. It needs no new grant kind, but an edit then reaches nobody, which breaks requirement 1 ("holders
@@ -306,7 +314,10 @@ get the new bits at once") and leaves a name that no longer says what its holder
 **D2. Built-in roles stay fixed and are not in the log.** Ids `builtin:admin`, `builtin:member`,
 `builtin:task-editor`, `builtin:repository-editor`, `builtin:agent-runner`, from `ListRoles`
 (section 2). Update and delete are refused; "duplicate" is `CreateRole` with `copy_of`, an ordinary custom
-role that must pass the same ceiling.
+role that must pass the same ceiling. A copy of `builtin:admin` is **refused** (FAILED_PRECONDITION, "the admin
+role cannot be copied; pick the grants"), not stripped: a silent strip would give a role named like admin that is
+not admin. `copy_of` of a role the caller cannot see answers NOT_FOUND with the one text; a copy into a group
+scope passes the define ceiling of that scope.
 
 **D3. The ceiling, one function in the one access check.** `ceiling(caller, scope)` sits beside `heldBy`
 in `src/identity/authorize.go` and is called by `authorize` and `CheckAccess`; no handler keeps its own
@@ -315,16 +326,36 @@ copy.
 - To **define or replace with added bits**: every bit of the new set is in `heldBy(caller)` (network-wide plus
   scoped, as the existing union). A role is a template; the bits give nothing until assigned.
 - To **assign** at glob `X`: every bit of the role is held by the caller at `X`, meaning network-wide, or a
-  scope with the identical glob string (no glob-containment reasoning: when unsure, refuse). The expiry of
-  the assignment is at most the earliest end among the caller's grants it relied on
-  (`CheckAccess.until`), so a manager on a day's grant cannot hand out for ever.
+  scope with the identical glob string (no glob-containment reasoning: when unsure, refuse; a manager holding
+  `repo/*` therefore cannot assign at `repo/sub`, as intended). The bits the caller holds **only through the
+  target principal itself** (their own group's grants, or the personal grant of the target) do not count: assigning
+  to your own group is self-assignment, and counting its bits would let a revoked personal grant live on in the
+  group, or a copy of a role outlive the original. The expiry of the assignment is at most the earliest end among the
+  caller's grants it relied on (`CheckAccess.until`), so a manager on a day's grant cannot hand out for ever.
+- **An assignment is bound to its writer and clipped, not cascaded.** `KindRoleGrant` stores the writer's
+  credential. For a non-admin writer, apply resolves the assignment's bits as `role bits & writer's ceiling at that
+  glob, less what the writer holds through the target`, and the same index rebuild as D10 re-clips it whenever the
+  writer's grants, suspension, revocation or manager flag change. So when an assigner is suspended, revoked or
+  demoted, their assignments lose what they no longer hold, at once, and regain it on a lift (the entry stays, the
+  resolved bits move). This is a clip of assignments; role definitions are never cascaded (D7). An admin's
+  assignment is not clipped. `Grant.assigned_by` and `RoleInfo.assignments` show the writer.
+- **A widening passes the assign rule for every live assignment.** A replace by a non-admin that adds bits must,
+  for each live assignment of that role, find the added bits held by the editor at that assignment's glob
+  (network-wide or the identical glob), checked in the service and again at apply; otherwise it is refused and the
+  refusal names the globs. One rule for organisation and group roles. Chosen over "a non-admin widens only a role
+  with no holders" because that rule makes a shared role uneditable the moment it is used, which is the common
+  case, while this one keeps editing and costs one pass over at most 1,024 assignments (64 for a group) at the
+  write. Admins are exempt: their widening is the explicit act of D6.
 - **Admin** holds every bit, so its ceiling is everything but `network.admin`, which no role holds.
 - **Reductions** need only authority over the scope, not the ceiling: a rename, a replace whose bits are a
   subset of the old ones, an unassign and a delete. They only take access away.
 - The check runs twice: in the service before the entry is written (so a refusal is a clean
   PERMISSION_DENIED naming the missing grants, as the refusal text does today), and in **apply**, with the
   entry's actor, against the state just before the entry. A race, or an editor whose rights shrank
-  between the two, fails closed on every node alike. Apply trusts the actor only because the entry is
+  between the two, fails closed on every node alike. **The apply check is deterministic:** expiry is judged at
+  the entry's log time, never the node's clock; the actor's standing includes `KindSuspend` and `KindLift`
+  and the credential's revocation at that point of the log; a refused entry stays in the chain with no effect, and
+  every node reaches the same verdict. Apply trusts the actor only because the entry is
   signed by the CA or a delegated key, the same trust `KindGrant` has; it does not defend against a CA that lies about an actor, and nothing in the log does.
 
 **D4. Scope and who may write.**
@@ -334,7 +365,8 @@ copy.
 | Organisation | `network.admin` holders | admins to anyone; a group manager to **their own group only**, an organisation role within their ceiling |
 | `group:<id>` | that group's managers, and admins | admins to anyone; the group's managers to **that group only** (the group principal, never a person), so a person leaving the group keeps nothing |
 
-A group role cannot be assigned to another group or to a person: that bounds a manager to their group and
+A manager **unassigns only assignments to their own group**; any other id answers NOT_FOUND with the same text as an
+unknown id. A group role cannot be assigned to another group or to a person: that bounds a manager to their group and
 removes the case where a leaver keeps a role. A scope never moves: org to group or the reverse is create
 and delete, each checked on its own, so a group manager cannot promote a role to organisation level (the
 write is refused: a manager has no authority over the organisation scope).
@@ -364,7 +396,7 @@ the role.
 entry. Reasons: a cascade would revoke an unbounded number of grants in one click by a person who may not
 see all of them (a group manager and an organisation role); it needs a receipt design (a multi-entry
 batch) that no kind has; and the refusal costs one extra step. Setting the role to no bits is the
-instant way to take effect while still keeping the name.
+instant way to take effect while still keeping the name. Assignments that have expired (judged at log time) do not block a delete.
 
 **D9. Escalation edge cases, each a test that fails closed.**
 
@@ -379,6 +411,20 @@ instant way to take effect while still keeping the name.
 | A delegated key or old node | An old reader is fenced by reader 11 and authorizes nothing; a log that carries a role entry before the fence is refused at apply |
 | A group manager reads another group's roles | `ListRoles` hides them; a write against a hidden or unknown role id answers NOT_FOUND with one text (the rule of section 6) |
 | Expiry longer than the caller's own grant | Capped to the earliest end the caller relies on |
+| Widening a role assigned at a glob where the editor holds the new bit only elsewhere (H1) | Refused at the service and at apply, naming the globs |
+| A personal grant is revoked while the group assignment the person wrote keeps the bit (H2a) | The assignment is clipped by what the writer holds through the target, so the bit goes with the personal grant |
+| A copy of a role keeps the bits after the original is unassigned (H2b) | The copy's assignment to your own group counts nothing the group already gives you, and is clipped when your own grants change |
+| A role id or group id used again after a delete (M5) | Refused at apply |
+| An entry with no actor, or an actor suspended, lifted or revoked at that log point (M4) | Refused at apply with the same verdict on every node; only the CA without an actor is an admin act |
+| An assignment or ceiling that depends on the node clock (M4) | Expiry is judged at the entry's log time; a replay on a node with a different clock gives the same snapshot |
+| `UpdateRole` with grants unset (M6) | A rename: classified a reduction; the classifier reads final against logged bits |
+| One delegated key or one admin spends the rate budget of everyone (M7) | The budget is per actor; admins have their own; a group holds at most 64 assignments |
+| A manager unassigns an assignment of another group (M8) | NOT_FOUND, byte-equal to an unknown id |
+| A role named like a built-in or a look-alike in any scope (L9) | Refused after NFKC, case folding and a confusable skeleton |
+| A group inside a group (L10) | Refused at apply |
+| `copy_of` of a role the caller cannot see, or of `builtin:admin` (L11, a) | NOT_FOUND with the one text, and FAILED_PRECONDITION; a copy into a group passes the define ceiling |
+| `ListRoles` with no session on a public gateway (H3) | UNAUTHENTICATED (the rpc declares `session`); ceilings, holders and assignments go to admins and the scope's manager only |
+| An expired assignment and a delete (d) | Does not block the delete |
 | Replace after the group is deleted | Refused at apply; a deleted group's roles end with the group (RFC 0047 Q3) and their assignments stop with it |
 
 **D10. Hot path.** Roles are expanded **once, at apply**: each assignment stores its resolved bits, and the
@@ -390,7 +436,13 @@ main in ns/op, no more B/op or allocs/op, with one added row for a caller holdin
 assignments in the p2p package's existing apply benchmark file.
 
 **D11. Step-up.** Under RFC 0050 C2 a create or replace that adds bits, and an assignment, need a fresh
-proof of possession; a narrowing, an unassign and a delete do not (the table of RFC 0047 G3, one rule).
+proof of possession; a narrowing, an unassign and a delete do not (the table of RFC 0047 G3, one rule). The
+service classifies a replace from the final bits against the logged bits, not from a flag. C2 is only proposed
+and has no code (2026-12-17), so until it is built the fallback of RFC 0047 G3 applies: a write that adds bits is
+admin-only on the cached session, and the manager chunk (3) is blocked on C2. A CLI-only admin has a path once C2
+exists: the CLI signs in with an owner key file (ADR 0087) and answers the challenge with that key; the wrong denial
+is a CLI session that holds only a token, and its refusal text names `ahto identity` sign-in with the key as the fix.
+The prompt shows scope and name together.
 
 ### The API (drafted in this PR, not served)
 
@@ -399,7 +451,7 @@ written and the embedded `UnimplementedIdentityServiceServer` answers UNIMPLEMEN
 generate against them now.
 
 ```proto
-rpc ListRoles(ListRolesRequest) returns (ListRolesResponse);      // need read; GET /v1/identity/roles
+rpc ListRoles(ListRolesRequest) returns (ListRolesResponse);      // need session, answers what the caller may see; GET /v1/identity/roles
 rpc CreateRole(CreateRoleRequest) returns (CreateRoleResponse);   // need session; the ceiling decides
 rpc UpdateRole(UpdateRoleRequest) returns (UpdateRoleResponse);   // PATCH /v1/identity/roles/{role_id}
 rpc DeleteRole(DeleteRoleRequest) returns (DeleteRoleResponse);
@@ -407,10 +459,11 @@ rpc AssignRole(AssignRoleRequest) returns (AssignRoleResponse);   // by referenc
 message RoleScope { string group_id = 1; }                        // empty: the organisation
 message RoleInfo { string id = 1; string name = 2; bool builtin = 3; RoleScope scope = 4;
   repeated string grants = 5; uint32 holders = 6; bool may_update = 7, may_delete = 8, may_assign = 9;
-  google.protobuf.Timestamp updated_at = 10; }
+  google.protobuf.Timestamp updated_at = 10; repeated Grant assignments = 11; }  // holders, assignments: admins and the scope's manager
+message GrantSet { repeated string grants = 1; }                  // UpdateRoleRequest.grants: unset keeps, set (even empty) replaces
 message RoleCeiling { RoleScope scope = 1; repeated string grants = 2; bool may_define = 3; }
 message ListRolesResponse { repeated RoleInfo roles = 1; repeated RoleCeiling ceilings = 2; uint32 min_reader = 3; }
-// Grant gains `string role_id = 7`.
+// Grant gains `string role_id = 7` and `string assigned_by = 8`.
 ```
 
 Choices: `ListRoles` is the step 2 rpc of section 2 extended, not a second list (it returns the
@@ -418,8 +471,14 @@ built-in table too); the ceiling and the per-role `may_*` flags are in the one a
 and greys out from one call, and ahto enforces in the write. `RevokeRole` stays the one take-back; at
 build its need moves from admin to the same decision (an admin, or the manager of the group an
 assignment belongs to), which is a behaviour change named in step 6's PR, not here. The role writes
-declare `NEED_SESSION` because the rpc decides by the ceiling, so `TestEveryRpcDeclaresANeed` lists them;
-`docs/grants.md` shows them.
+declare `NEED_SESSION` because the rpc decides by the ceiling, so `TestEveryRpcDeclaresANeed` lists them.
+`ListRoles` declares `NEED_SESSION` too, not `NEED_READ`: `read` is open to a public visitor on a public
+gateway (`src/identity/authorize.go:121`), and the answer is filtered to what the caller may see, as `ListPersons`
+is; ceilings, holder counts and assignments go to admins and the scope's manager only. `UpdateRole.grants` is a
+`GrantSet`: unset keeps the grants (a rename), set replaces them in full, so no `replace_grants` flag exists.
+`docs/grants.md` is generated and shows these rpcs; the build PR adds a sentence there that the CLI presets
+(`--agent-role`, `member`, `tasks`) write plain bits and are not roles, while a custom role is a named,
+shared definition that follows its edits.
 
 ```mermaid
 sequenceDiagram
@@ -449,7 +508,8 @@ sequenceDiagram
 
 ### Test plan
 
-Grouped, small, on the build PRs (chunks below). Cases marked **closed** must fail closed: refusal, no entry
+Grouped, small, on the build PRs (chunks below). Every row of the D9 table is a test that must fail
+closed. Cases marked **closed** must fail closed: refusal, no entry
 in the log, an unchanged snapshot, and the same refusal when the entry is replayed on a second node.
 
 1. Log and snapshot (p2p): create, replace, delete round trip; a replace rewrites every holder's union; a delete
@@ -479,6 +539,14 @@ in the log, an unchanged snapshot, and the same refusal when the entry is replay
 4. CLI `ahto access role ...` and MCP tools, one place, from the generated rpcs.
 
 The terminal app's role editor builds against the proto draft now and shows every refusal as ahto sends it.
+
+## Threat added by step 6
+
+A delegated key can write any role entry as any actor, exactly as it can write a `KindGrant` today
+(RFC 0047 D5); the log does not defend against a CA or a delegated key that lies about an actor. Mitigation:
+the RFC 0050 co-sign for role entries that add bits (create, widening replace, assignment), so a leaked
+delegated key cannot mint a role alone once co-sign is on. Until then the exposure equals today's. The other
+threats of this step are the D9 table.
 
 ## Status log
 

@@ -222,10 +222,13 @@ service IdentityService {
   // Lists the roles a caller can see, built-in and custom, each with the grants it holds, its
   // scope and what this caller may do with it, plus the caller's own ceiling per scope, so a
   // client can draw the role matrix without a copy of the rules. A pure read of this node's
-  // snapshot; a custom role in a group scope shows only to that group's members and
-  // managers and to admins. Draft: returns UNIMPLEMENTED until step 6 of RFC 0058 is built.
+  // snapshot, like ListPersons: it answers what this caller may see. A custom role in a group
+  // scope shows only to that group's members and managers and to admins; ceilings, holder
+  // counts and assignments show to admins and to the manager of that scope only. A caller with
+  // no session gets UNAUTHENTICATED (NEED_READ would let a public visitor call it).
+  // Draft: returns UNIMPLEMENTED until step 6 of RFC 0058 is built.
   rpc ListRoles(ListRolesRequest) returns (ListRolesResponse) {
-    option (ahto.options.v1.needs) = NEED_READ;
+    option (ahto.options.v1.needs) = NEED_SESSION;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/roles"};
   }
@@ -692,8 +695,12 @@ message Grant {
   // When the grant stops giving its roles; unset for a grant that lasts.
   google.protobuf.Timestamp expires_at = 6;
   // The custom role this grant gives by reference (AssignRole); empty for a grant of bits.
-  // grants lists its grants as they are now.
+  // grants lists its grants as they are now, after the clip described at assigned_by.
   string role_id = 7;
+  // The person who wrote an assignment of a role and is not an admin; empty for an admin or a
+  // plain grant. The assignment gives at most what this person still holds at its resource,
+  // less what they hold through the principal itself, and shrinks when that changes.
+  string assigned_by = 8;
 }
 
 // ListPersonsRequest is the input of ListPersons.
@@ -1012,7 +1019,7 @@ message RevokeRoleResponse {
   repeated string grant_ids = 1;
 }
 
-// Where a custom role is defined. Exactly one is set; none means the organisation.
+// Where a custom role is defined: a group, or the whole organisation when group_id is empty.
 message RoleScope {
   // The group whose managers define the role; empty for the whole organisation (admins).
   string group_id = 1;
@@ -1033,6 +1040,7 @@ message RoleInfo {
   // The grants it holds by name (network.admin, read, tasks.write, ...), in table order.
   repeated string grants = 5;
   // How many assignments of it are in force. Deleting needs zero.
+  // (admins and the scope's manager only; 0 for others)
   uint32 holders = 6;
   // What this caller may do with it right now. ahto decides it with the same check the
   // write makes; a client uses it to grey out and never to enforce.
@@ -1041,6 +1049,9 @@ message RoleInfo {
   bool may_assign = 9;
   // When the definition last changed; unset for a built-in role.
   google.protobuf.Timestamp updated_at = 10;
+  // The assignments in force, with who wrote them (Grant.assigned_by). Filled for admins and
+  // for the manager of the role's scope only.
+  repeated Grant assignments = 11;
 }
 
 // What the caller may define or assign at one scope: the grants it holds there.
@@ -1095,10 +1106,15 @@ message UpdateRoleRequest {
   string role_id = 1;
   // The new name; empty keeps it.
   string name = 2;
-  // The new grants in full: the role holds exactly these. Set replace_grants to say an empty
-  // list means no grants.
-  repeated string grants = 3;
-  bool replace_grants = 4;
+  // The new grants in full: the role holds exactly these (a set message with no grants means
+  // none). Unset leaves them unchanged, so a rename sends only name. The service compares the
+  // final set with the logged one to tell a widening from a reduction.
+  GrantSet grants = 3;
+}
+
+// A set of grant names; a message so that an empty set differs from an unset one.
+message GrantSet {
+  repeated string grants = 1;
 }
 
 // UpdateRoleResponse is the output of UpdateRole.

@@ -369,9 +369,14 @@ pub struct Grant {
     #[prost(message, optional, tag="6")]
     pub expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The custom role this grant gives by reference (AssignRole); empty for a grant of bits.
-    /// grants lists its grants as they are now.
+    /// grants lists its grants as they are now, after the clip described at assigned_by.
     #[prost(string, tag="7")]
     pub role_id: ::prost::alloc::string::String,
+    /// The person who wrote an assignment of a role and is not an admin; empty for an admin or a
+    /// plain grant. The assignment gives at most what this person still holds at its resource,
+    /// less what they hold through the principal itself, and shrinks when that changes.
+    #[prost(string, tag="8")]
+    pub assigned_by: ::prost::alloc::string::String,
 }
 /// ListPersonsRequest is the input of ListPersons.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -805,7 +810,7 @@ pub struct RevokeRoleResponse {
     #[prost(string, repeated, tag="1")]
     pub grant_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
-/// Where a custom role is defined. Exactly one is set; none means the organisation.
+/// Where a custom role is defined: a group, or the whole organisation when group_id is empty.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RoleScope {
     /// The group whose managers define the role; empty for the whole organisation (admins).
@@ -815,7 +820,7 @@ pub struct RoleScope {
 /// A role definition: a named set of grants. Built-in roles (admin, member, task editor, repository
 /// editor, agent runner) are fixed and carry id "builtin:<name>"; a custom role is defined in
 /// the membership log and has a random id.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RoleInfo {
     /// "builtin:<name>" for a built-in role, 32 hex characters for a custom one.
     #[prost(string, tag="1")]
@@ -833,6 +838,7 @@ pub struct RoleInfo {
     #[prost(string, repeated, tag="5")]
     pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// How many assignments of it are in force. Deleting needs zero.
+    /// (admins and the scope's manager only; 0 for others)
     #[prost(uint32, tag="6")]
     pub holders: u32,
     /// What this caller may do with it right now. ahto decides it with the same check the
@@ -846,6 +852,10 @@ pub struct RoleInfo {
     /// When the definition last changed; unset for a built-in role.
     #[prost(message, optional, tag="10")]
     pub updated_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    /// The assignments in force, with who wrote them (Grant.assigned_by). Filled for admins and
+    /// for the manager of the role's scope only.
+    #[prost(message, repeated, tag="11")]
+    pub assignments: ::prost::alloc::vec::Vec<Grant>,
 }
 /// What the caller may define or assign at one scope: the grants it holds there.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -902,7 +912,7 @@ pub struct CreateRoleRequest {
     pub copy_of: ::prost::alloc::string::String,
 }
 /// CreateRoleResponse is the output of CreateRole.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CreateRoleResponse {
     #[prost(message, optional, tag="1")]
     pub role: ::core::option::Option<RoleInfo>,
@@ -915,15 +925,20 @@ pub struct UpdateRoleRequest {
     /// The new name; empty keeps it.
     #[prost(string, tag="2")]
     pub name: ::prost::alloc::string::String,
-    /// The new grants in full: the role holds exactly these. Set replace_grants to say an empty
-    /// list means no grants.
-    #[prost(string, repeated, tag="3")]
+    /// The new grants in full: the role holds exactly these (a set message with no grants means
+    /// none). Unset leaves them unchanged, so a rename sends only name. The service compares the
+    /// final set with the logged one to tell a widening from a reduction.
+    #[prost(message, optional, tag="3")]
+    pub grants: ::core::option::Option<GrantSet>,
+}
+/// A set of grant names; a message so that an empty set differs from an unset one.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GrantSet {
+    #[prost(string, repeated, tag="1")]
     pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
-    #[prost(bool, tag="4")]
-    pub replace_grants: bool,
 }
 /// UpdateRoleResponse is the output of UpdateRole.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct UpdateRoleResponse {
     #[prost(message, optional, tag="1")]
     pub role: ::core::option::Option<RoleInfo>,

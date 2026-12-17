@@ -18,7 +18,7 @@ func TestEveryRpcDeclaresANeed(t *testing.T) {
 	// a session may: named here so adding one is a visible change.
 	session := []string{"GetSession", "SignOut", "SignQuorumRequest", "RevokeSession", "AddCredential", "GetPerson", "ListCredentials", "ListSessions",
 		// the four role writes of RFC 0058 step 6: the rpc decides by the caller's own ceiling
-		"CreateRole", "UpdateRole", "DeleteRole", "AssignRole"}
+		"ListRoles", "CreateRole", "UpdateRole", "DeleteRole", "AssignRole"}
 	public := []string{"CreateSignInChallenge", "VerifySignIn", "CreateOneTimeCode", "AcceptInvite"}
 	rpcs := CatalogRpcs()
 	if len(rpcs) < 150 {

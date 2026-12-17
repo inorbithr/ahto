@@ -398,8 +398,11 @@ class IdentityServiceServicer:
         """Lists the roles a caller can see, built-in and custom, each with the grants it holds, its
         scope and what this caller may do with it, plus the caller's own ceiling per scope, so a
         client can draw the role matrix without a copy of the rules. A pure read of this node's
-        snapshot; a custom role in a group scope shows only to that group's members and
-        managers and to admins. Draft: returns UNIMPLEMENTED until step 6 of RFC 0058 is built.
+        snapshot, like ListPersons: it answers what this caller may see. A custom role in a group
+        scope shows only to that group's members and managers and to admins; ceilings, holder
+        counts and assignments show to admins and to the manager of that scope only. A caller with
+        no session gets UNAUTHENTICATED (NEED_READ would let a public visitor call it).
+        Draft: returns UNIMPLEMENTED until step 6 of RFC 0058 is built.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

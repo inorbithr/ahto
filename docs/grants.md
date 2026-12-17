@@ -79,7 +79,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.identity.v1.IdentityService.ListGuardians` | network.admin | read |
 | `ahto.identity.v1.IdentityService.ListInvites` | network.admin | read |
 | `ahto.identity.v1.IdentityService.ListPersons` | read | read |
-| `ahto.identity.v1.IdentityService.ListRoles` | read | read |
+| `ahto.identity.v1.IdentityService.ListRoles` | session | read |
 | `ahto.identity.v1.IdentityService.ListSessions` | session | read |
 | `ahto.identity.v1.IdentityService.ListWorkloads` | network.admin | read |
 | `ahto.identity.v1.IdentityService.RekeyCA` | network.admin | write |

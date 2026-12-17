@@ -531,7 +531,7 @@
     "name": "ListRoles",
     "method": "GET",
     "path": "/v1/identity/roles",
-    "description": "Lists the roles a caller can see, built-in and custom, each with the grants it holds, its\nscope and what this caller may do with it, plus the caller's own ceiling per scope, so a\nclient can draw the role matrix without a copy of the rules. A pure read of this node's\nsnapshot; a custom role in a group scope shows only to that group's members and\nmanagers and to admins. Draft: returns UNIMPLEMENTED until step 6 of RFC 0058 is built.",
+    "description": "Lists the roles a caller can see, built-in and custom, each with the grants it holds, its\nscope and what this caller may do with it, plus the caller's own ceiling per scope, so a\nclient can draw the role matrix without a copy of the rules. A pure read of this node's\nsnapshot, like ListPersons: it answers what this caller may see. A custom role in a group\nscope shows only to that group's members and managers and to admins; ceilings, holder\ncounts and assignments show to admins and to the manager of that scope only. A caller with\nno session gets UNAUTHENTICATED (NEED_READ would let a public visitor call it).\nDraft: returns UNIMPLEMENTED until step 6 of RFC 0058 is built.",
     "secret": true
   },
   {

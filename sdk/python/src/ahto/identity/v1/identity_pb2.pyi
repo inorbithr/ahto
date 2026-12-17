@@ -298,7 +298,7 @@ class Person(_message.Message):
     def __init__(self, id: _Optional[str] = ..., display_name: _Optional[str] = ..., owner: _Optional[bool] = ..., grants: _Optional[_Iterable[_Union[Grant, _Mapping]]] = ..., state: _Optional[_Union[State, str]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class Grant(_message.Message):
-    __slots__ = ("id", "principal_id", "role", "resource", "grants", "expires_at", "role_id")
+    __slots__ = ("id", "principal_id", "role", "resource", "grants", "expires_at", "role_id", "assigned_by")
     ID_FIELD_NUMBER: _ClassVar[int]
     PRINCIPAL_ID_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
@@ -306,6 +306,7 @@ class Grant(_message.Message):
     GRANTS_FIELD_NUMBER: _ClassVar[int]
     EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
     ROLE_ID_FIELD_NUMBER: _ClassVar[int]
+    ASSIGNED_BY_FIELD_NUMBER: _ClassVar[int]
     id: str
     principal_id: str
     role: Role
@@ -313,7 +314,8 @@ class Grant(_message.Message):
     grants: _containers.RepeatedScalarFieldContainer[str]
     expires_at: _timestamp_pb2.Timestamp
     role_id: str
-    def __init__(self, id: _Optional[str] = ..., principal_id: _Optional[str] = ..., role: _Optional[_Union[Role, str]] = ..., resource: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., role_id: _Optional[str] = ...) -> None: ...
+    assigned_by: str
+    def __init__(self, id: _Optional[str] = ..., principal_id: _Optional[str] = ..., role: _Optional[_Union[Role, str]] = ..., resource: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., role_id: _Optional[str] = ..., assigned_by: _Optional[str] = ...) -> None: ...
 
 class ListPersonsRequest(_message.Message):
     __slots__ = ("page_size", "page_token", "include_revoked")
@@ -620,7 +622,7 @@ class RoleScope(_message.Message):
     def __init__(self, group_id: _Optional[str] = ...) -> None: ...
 
 class RoleInfo(_message.Message):
-    __slots__ = ("id", "name", "builtin", "scope", "grants", "holders", "may_update", "may_delete", "may_assign", "updated_at")
+    __slots__ = ("id", "name", "builtin", "scope", "grants", "holders", "may_update", "may_delete", "may_assign", "updated_at", "assignments")
     ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     BUILTIN_FIELD_NUMBER: _ClassVar[int]
@@ -631,6 +633,7 @@ class RoleInfo(_message.Message):
     MAY_DELETE_FIELD_NUMBER: _ClassVar[int]
     MAY_ASSIGN_FIELD_NUMBER: _ClassVar[int]
     UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    ASSIGNMENTS_FIELD_NUMBER: _ClassVar[int]
     id: str
     name: str
     builtin: bool
@@ -641,7 +644,8 @@ class RoleInfo(_message.Message):
     may_delete: bool
     may_assign: bool
     updated_at: _timestamp_pb2.Timestamp
-    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., builtin: _Optional[bool] = ..., scope: _Optional[_Union[RoleScope, _Mapping]] = ..., grants: _Optional[_Iterable[str]] = ..., holders: _Optional[int] = ..., may_update: _Optional[bool] = ..., may_delete: _Optional[bool] = ..., may_assign: _Optional[bool] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    assignments: _containers.RepeatedCompositeFieldContainer[Grant]
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., builtin: _Optional[bool] = ..., scope: _Optional[_Union[RoleScope, _Mapping]] = ..., grants: _Optional[_Iterable[str]] = ..., holders: _Optional[int] = ..., may_update: _Optional[bool] = ..., may_delete: _Optional[bool] = ..., may_assign: _Optional[bool] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., assignments: _Optional[_Iterable[_Union[Grant, _Mapping]]] = ...) -> None: ...
 
 class RoleCeiling(_message.Message):
     __slots__ = ("scope", "grants", "may_define")
@@ -690,16 +694,20 @@ class CreateRoleResponse(_message.Message):
     def __init__(self, role: _Optional[_Union[RoleInfo, _Mapping]] = ...) -> None: ...
 
 class UpdateRoleRequest(_message.Message):
-    __slots__ = ("role_id", "name", "grants", "replace_grants")
+    __slots__ = ("role_id", "name", "grants")
     ROLE_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     GRANTS_FIELD_NUMBER: _ClassVar[int]
-    REPLACE_GRANTS_FIELD_NUMBER: _ClassVar[int]
     role_id: str
     name: str
+    grants: GrantSet
+    def __init__(self, role_id: _Optional[str] = ..., name: _Optional[str] = ..., grants: _Optional[_Union[GrantSet, _Mapping]] = ...) -> None: ...
+
+class GrantSet(_message.Message):
+    __slots__ = ("grants",)
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
     grants: _containers.RepeatedScalarFieldContainer[str]
-    replace_grants: bool
-    def __init__(self, role_id: _Optional[str] = ..., name: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ..., replace_grants: _Optional[bool] = ...) -> None: ...
+    def __init__(self, grants: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class UpdateRoleResponse(_message.Message):
     __slots__ = ("role",)
