@@ -28,6 +28,7 @@ import (
 
 	"github.com/inorbithr/ahto/sdk/go"
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
+	"github.com/inorbithr/ahto/src/picture"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
@@ -1050,7 +1051,13 @@ func phoneSnakeCase(s string) bool {
 	return true
 }
 
-// PublishDetail sends the app's detail, or its refusal, to the phone that asked.
+// PhoneRefusedBadPicture is the refusal a phone gets when a detail's visual section is not a
+// picture of the format (RFC 0060).
+const PhoneRefusedBadPicture = "bad_picture"
+
+// PublishDetail sends the app's detail, or its refusal, to the phone that asked. A detail
+// whose visual section breaks the picture format is refused whole: the phone gets
+// PhoneRefusedBadPicture and the app gets InvalidArgument with the reason.
 func (h *PhoneHub) PublishDetail(req *p2pv1.PublishDetailRequest) error {
 	d := req.GetDetail()
 	if d == nil && req.GetRefused() == "" {
@@ -1062,6 +1069,12 @@ func (h *PhoneHub) PublishDetail(req *p2pv1.PublishDetailRequest) error {
 	if !phoneSnakeCase(req.GetRefused()) {
 		return status.Error(codes.InvalidArgument, "refused is snake case, at most 64 bytes")
 	}
+	// A picture in a visual section is checked here, before it is forwarded, by the one
+	// checker (RFC 0060), outside the lock: the check reads the bytes in place.
+	var pictureErr error
+	if d != nil {
+		pictureErr = picture.CheckDetail(d.GetCanonical())
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	p, ok := h.details[req.GetRequestId()]
@@ -1069,6 +1082,12 @@ func (h *PhoneHub) PublishDetail(req *p2pv1.PublishDetailRequest) error {
 		return status.Error(codes.InvalidArgument, "no such detail request")
 	}
 	delete(h.details, req.GetRequestId())
+	if pictureErr != nil {
+		// The phone is told the detail was refused, and the app why.
+		p.conn.offer(phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Detail{Detail: &p2pv1.PhoneDetailReply{
+			RequestId: p.phoneID, Refused: PhoneRefusedBadPicture}}}))
+		return status.Errorf(codes.InvalidArgument, "a visual section is not a picture: %v", pictureErr)
+	}
 	p.conn.offer(phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Detail{Detail: &p2pv1.PhoneDetailReply{
 		RequestId: p.phoneID, Detail: d, Refused: req.GetRefused()}}}))
 	return nil
