@@ -80,3 +80,9 @@ Change (tests only; `Node.Self().Listen` already shows the bound address, so no 
 Duplicates left: `loopNode.addr` (`cli/p2p_multinode_test.go`) and `addr` (`src/p2p/p2p_test.go`) both build a TCP listen address with the peer ID from `Self().Listen`. They sit in different packages, whose test files cannot be imported, and sharing them would mean an exported non-test helper, so they stay as two small copies. `bindError` stays in `cli` (it checks the requested transports; the p2p tests need the empty-set check only).
 
 Proof: runs under load on the Linux host are in the pull request. Not reproduced from a red run here; the cause is read from the CI log and the code.
+
+# Addendum 2026-12-17: TestParentProbes timed out starting ps under load (main run 50141242068)
+
+Main CI on 5ea1dae1, a deploy-role change that does not touch `src/debug`, failed `TestParentProbes` in `src/debug/rewrite/toolexec` with `psComm ""` after 2.02 s. The probe helpers (`lsof`, `ps`) run under a 2 s `probeTimeout`. On a runner busy with the whole test job, starting `ps` took longer than that, so the probe returned empty. It was not wrong.
+
+Decision: test fix. `probeTimeout` becomes a package var, and the test raises it to 30 s for its own run, then restores it. No test in the package runs in parallel. The test checks what the probes find, not how fast they answer. The production bound stays 2 s.
