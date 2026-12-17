@@ -1103,6 +1103,7 @@ message CreateRoleResponse {
 
 // UpdateRoleRequest is the input of UpdateRole.
 message UpdateRoleRequest {
+  // The custom role to change, by id as ListRoles gives it; a built-in role is refused.
   string role_id = 1;
   // The new name; empty keeps it.
   string name = 2;
@@ -1114,6 +1115,7 @@ message UpdateRoleRequest {
 
 // A set of grant names; a message so that an empty set differs from an unset one.
 message GrantSet {
+  // The grants by name, each within the caller's ceiling at the role's scope.
   repeated string grants = 1;
 }
 
@@ -1124,6 +1126,7 @@ message UpdateRoleResponse {
 
 // DeleteRoleRequest is the input of DeleteRole.
 message DeleteRoleRequest {
+  // The custom role to delete, by id as ListRoles gives it; a built-in role is refused.
   string role_id = 1;
 }
 
@@ -1132,6 +1135,7 @@ message DeleteRoleResponse {}
 
 // AssignRoleRequest is the input of AssignRole.
 message AssignRoleRequest {
+  // The role to assign, built-in or custom, by id as ListRoles gives it.
   string role_id = 1;
   // A person, a workload or a group id.
   string principal_id = 2;

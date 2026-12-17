@@ -26,6 +26,41 @@ func (s *Service) signedIn(ctx context.Context) (*session, error) {
 	return nil, errNoSession
 }
 
+// callerSession is the session the caller sent, nil for none, and whether it is stale.
+func (s *Service) callerSession(c *protocol.Caller) (*session, bool) {
+	if c == nil || !c.HasSession {
+		return nil, false
+	}
+	idle, life := s.limits()
+	return s.session(c.Session, idle, life)
+}
+
+// SessionError says why the session c sent cannot make a call: the session is unknown or
+// ended, its credential is revoked, or it is idle past its limit. A caller that sent no
+// session, or a gateway with sign-in off, gets nil (the call decides what such a caller
+// may do). An idle session is refused here too (errReauth): idleOK in authorize lets an
+// idle session call GetSession and SignOut, but that does not cover MCP, and the 401 makes the
+// helper sign in again. protocol.Options.SessionError uses it to answer an MCP request with an HTTP 401,
+// which a client that fetches its headers from a command (Claude Code's headersHelper)
+// reads as "get new headers"; a tool error in a 200 it never does.
+func (s *Service) SessionError(c *protocol.Caller) error {
+	if !s.on() || c == nil || !c.HasSession {
+		return nil
+	}
+	cur, stale := s.callerSession(c)
+	if cur == nil {
+		return errNoSession
+	}
+	if _, ok := s.log.Snapshot().Credential(cur.cred); !ok {
+		_, _ = s.sessions.end(cur.id)
+		return errNoSession
+	}
+	if stale {
+		return errReauth
+	}
+	return nil
+}
+
 // GetSession is the caller's own session and person.
 func (s *Service) GetSession(ctx context.Context, _ *identityv1.GetSessionRequest) (*identityv1.GetSessionResponse, error) {
 	cur, err := s.signedIn(ctx)

@@ -2275,6 +2275,8 @@ export const CreateRoleResponseSchema: GenMessage<CreateRoleResponse> = /*@__PUR
  */
 export type UpdateRoleRequest = Message<"ahto.identity.v1.UpdateRoleRequest"> & {
   /**
+   * The custom role to change, by id as ListRoles gives it; a built-in role is refused.
+   *
    * @generated from field: string role_id = 1;
    */
   roleId: string;
@@ -2310,6 +2312,8 @@ export const UpdateRoleRequestSchema: GenMessage<UpdateRoleRequest> = /*@__PURE_
  */
 export type GrantSet = Message<"ahto.identity.v1.GrantSet"> & {
   /**
+   * The grants by name, each within the caller's ceiling at the role's scope.
+   *
    * @generated from field: repeated string grants = 1;
    */
   grants: string[];
@@ -2348,6 +2352,8 @@ export const UpdateRoleResponseSchema: GenMessage<UpdateRoleResponse> = /*@__PUR
  */
 export type DeleteRoleRequest = Message<"ahto.identity.v1.DeleteRoleRequest"> & {
   /**
+   * The custom role to delete, by id as ListRoles gives it; a built-in role is refused.
+   *
    * @generated from field: string role_id = 1;
    */
   roleId: string;
@@ -2382,6 +2388,8 @@ export const DeleteRoleResponseSchema: GenMessage<DeleteRoleResponse> = /*@__PUR
  */
 export type AssignRoleRequest = Message<"ahto.identity.v1.AssignRoleRequest"> & {
   /**
+   * The role to assign, built-in or custom, by id as ListRoles gives it.
+   *
    * @generated from field: string role_id = 1;
    */
   roleId: string;

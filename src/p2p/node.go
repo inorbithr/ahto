@@ -940,6 +940,13 @@ func (nd *Node) Self() Status {
 	}
 }
 
+// networkFingerprint is fingerprint for a caller that does not hold mu.
+func (nd *Node) networkFingerprint() string {
+	nd.mu.Lock()
+	defer nd.mu.Unlock()
+	return nd.fingerprint()
+}
+
 // fingerprint is the network's: the genesis hash of the v1 log, else of the v2 log the node
 // follows, "" with neither. The caller holds mu.
 func (nd *Node) fingerprint() string {

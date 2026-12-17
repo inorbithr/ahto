@@ -979,6 +979,20 @@ func TestPhoneLinkSwapRefreshesGatewayID(t *testing.T) {
 	}
 }
 
+// Follow wires the node's real fingerprint (the genesis hash) into the hub, for the sealed push.
+func TestPhoneLinkFollowWiresFingerprint(t *testing.T) {
+	m := newRelayMesh(t, nil)
+	link := NewPhoneLink([]*Node{m.relay})
+	hub := link.Hub("acme")
+	want := m.relay.networkFingerprint()
+	if want == "" || want == "acme" {
+		t.Fatalf("the node's fingerprint is %q", want)
+	}
+	if got := hub.networkFingerprint(); got != want {
+		t.Fatalf("hub fingerprint %q, want the node's %q", got, want)
+	}
+}
+
 // Server.Close swaps in an empty list and Swap hands it to the phone link: the link keeps no
 // hub, Follow with nil or an empty list is harmless however often it runs, a Reload after Close
 // still says reload_failed, and nothing is left running. A watcher open at Close is not ended by

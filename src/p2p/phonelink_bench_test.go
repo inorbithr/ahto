@@ -79,7 +79,7 @@ func BenchmarkPhonePublishAway(b *testing.B) {
 	b.Cleanup(s.Close)
 	h := NewPhoneHub("acme", "gw")
 	h.SetPush(s, "")
-	h.push.Load().tokens.set("p1", []byte{1}, pushEnvProd)
+	h.push.Load().tokens.set("p1", []byte{1}, pushEnvProd, nil)
 	reqs := make([]*p2pv1.PublishItemsRequest, 2)
 	for i := range reqs {
 		reqs[i] = &p2pv1.PublishItemsRequest{Upserts: []*p2pv1.PhoneItem{item(fmt.Sprint("i", i))}, PairedPeers: []string{"p1"}}
@@ -91,6 +91,37 @@ func BenchmarkPhonePublishAway(b *testing.B) {
 		if _, err := h.Publish(reqs[i&1]); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// BenchmarkPhonePushBuild is the send path's payload build for one phone: the generic body (what
+// main sends), and the sealed one with a short and a very long title.
+func BenchmarkPhonePushBuild(b *testing.B) {
+	priv, err := pushKEM.GenerateKey()
+	if err != nil {
+		b.Fatal(err)
+	}
+	seal := priv.PublicKey().Bytes()
+	h := NewPhoneHub("acme", "gw")
+	h.setFingerprint(func() string { return "9f2c4e7a1b3d5c6e8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5" })
+	short := pushItem{hub: h, it: &p2pv1.PhoneItem{Id: "item-7f3a", Project: "ahto", Title: "Allow go test ./...?", Kind: "permission_prompt"}}
+	long := pushItem{hub: h, it: &p2pv1.PhoneItem{Id: "item-7f3a", Project: "ahto", Title: strings.Repeat("a", 20000), Kind: "permission_prompt"}}
+	for name, c := range map[string]struct {
+		it  pushItem
+		tok pushToken
+	}{
+		"generic":     {short, pushToken{}},
+		"sealed":      {short, pushToken{Seal: seal}},
+		"sealed-long": {long, pushToken{Seal: seal}},
+	} {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if body, _ := c.it.build(c.tok); len(body) == 0 {
+					b.Fatal("empty")
+				}
+			}
+		})
 	}
 }
 

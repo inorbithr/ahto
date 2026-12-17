@@ -4666,8 +4666,9 @@ func (x *CreateRoleResponse) GetRole() *RoleInfo {
 
 // UpdateRoleRequest is the input of UpdateRole.
 type UpdateRoleRequest struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	RoleId string                 `protobuf:"bytes,1,opt,name=role_id,json=roleId,proto3" json:"role_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The custom role to change, by id as ListRoles gives it; a built-in role is refused.
+	RoleId string `protobuf:"bytes,1,opt,name=role_id,json=roleId,proto3" json:"role_id,omitempty"`
 	// The new name; empty keeps it.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// The new grants in full: the role holds exactly these (a set message with no grants means
@@ -4731,8 +4732,9 @@ func (x *UpdateRoleRequest) GetGrants() *GrantSet {
 
 // A set of grant names; a message so that an empty set differs from an unset one.
 type GrantSet struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Grants        []string               `protobuf:"bytes,1,rep,name=grants,proto3" json:"grants,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The grants by name, each within the caller's ceiling at the role's scope.
+	Grants        []string `protobuf:"bytes,1,rep,name=grants,proto3" json:"grants,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4821,8 +4823,9 @@ func (x *UpdateRoleResponse) GetRole() *RoleInfo {
 
 // DeleteRoleRequest is the input of DeleteRole.
 type DeleteRoleRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RoleId        string                 `protobuf:"bytes,1,opt,name=role_id,json=roleId,proto3" json:"role_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The custom role to delete, by id as ListRoles gives it; a built-in role is refused.
+	RoleId        string `protobuf:"bytes,1,opt,name=role_id,json=roleId,proto3" json:"role_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4903,8 +4906,9 @@ func (*DeleteRoleResponse) Descriptor() ([]byte, []int) {
 
 // AssignRoleRequest is the input of AssignRole.
 type AssignRoleRequest struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	RoleId string                 `protobuf:"bytes,1,opt,name=role_id,json=roleId,proto3" json:"role_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The role to assign, built-in or custom, by id as ListRoles gives it.
+	RoleId string `protobuf:"bytes,1,opt,name=role_id,json=roleId,proto3" json:"role_id,omitempty"`
 	// A person, a workload or a group id.
 	PrincipalId string `protobuf:"bytes,2,opt,name=principal_id,json=principalId,proto3" json:"principal_id,omitempty"`
 	// A glob over the request's resource; empty for the whole network, as GrantRole.

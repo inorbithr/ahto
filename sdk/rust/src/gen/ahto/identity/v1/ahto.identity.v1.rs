@@ -920,6 +920,7 @@ pub struct CreateRoleResponse {
 /// UpdateRoleRequest is the input of UpdateRole.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct UpdateRoleRequest {
+    /// The custom role to change, by id as ListRoles gives it; a built-in role is refused.
     #[prost(string, tag="1")]
     pub role_id: ::prost::alloc::string::String,
     /// The new name; empty keeps it.
@@ -934,6 +935,7 @@ pub struct UpdateRoleRequest {
 /// A set of grant names; a message so that an empty set differs from an unset one.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GrantSet {
+    /// The grants by name, each within the caller's ceiling at the role's scope.
     #[prost(string, repeated, tag="1")]
     pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
@@ -946,6 +948,7 @@ pub struct UpdateRoleResponse {
 /// DeleteRoleRequest is the input of DeleteRole.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DeleteRoleRequest {
+    /// The custom role to delete, by id as ListRoles gives it; a built-in role is refused.
     #[prost(string, tag="1")]
     pub role_id: ::prost::alloc::string::String,
 }
@@ -956,6 +959,7 @@ pub struct DeleteRoleResponse {
 /// AssignRoleRequest is the input of AssignRole.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AssignRoleRequest {
+    /// The role to assign, built-in or custom, by id as ListRoles gives it.
     #[prost(string, tag="1")]
     pub role_id: ::prost::alloc::string::String,
     /// A person, a workload or a group id.

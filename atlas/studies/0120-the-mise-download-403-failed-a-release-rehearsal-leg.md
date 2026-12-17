@@ -48,3 +48,35 @@ pull request. The fix stays open in #1743.
 The same four-line mise-action block (`install_args: go`, `cache: false`) appears 12 times with
 no shared composite action; a local `.github/actions/mise` would hold the token, the pin and a
 retry once. Left for a follow-up: it changes every job's step list.
+
+## 2026-12-17: the fix chosen
+
+Option 2 (cache the binary by its pinned version), as one shared composite action,
+`.github/actions/mise/action.yml`. Every `jdx/mise-action` step in the seven workflows that used
+it (release, ci, windows, sandbox, helm-kind, agent-path, ops-check; 12 steps) now calls it.
+
+- It pins the mise version (input `version`, 2026.12.9, the one the failed run used) and restores
+  mise's bin directory (binary, version record, signed checksums) with `actions/cache`
+  (55cc8345, the sha the repo already uses), keyed on runner os, arch and that version. The job
+  saves it on a miss. On a hit the mise-action finds the binary and downloads nothing from
+  github.com.
+- Why not the action's own `cache: true`: it caches the whole mise data dir (every tool, keyed on
+  mise.lock), which the release jobs keep off on purpose (zizmor cache-poisoning). The binary
+  alone is safe to cache: mise-action v5.5.0 (`src/index.ts`, `setupMise`) verifies an existing
+  binary against the signed SHASUMS256 and minisig files before it runs it, and reinstalls on a
+  mismatch, so a poisoned entry is rejected, not executed.
+  The lines (read from GitHub at the pinned sha 7e2b3c3d1450331892809a84e22e30e3f52c1e92):
+  `verifyExistingMiseAsset` (`src/index.ts` L1207-L1241) hashes the binary and throws
+  `SHA256 mismatch` unless it equals the checksum in the minisign-verified SHASUMS256
+  (`verifiedMiseShasums`, L1263-L1300, which re-checks the signature of the cached copy on every
+  read); the call site is L628-L650. So a read-only restore was not needed.
+- A failed first install (the 403 case on a cache miss) is retried once after 20 seconds: the
+  first call runs with `continue-on-error`, the second only when it failed, so a second failure
+  still fails the job.
+- `minimum_release_age` is untouched (the owner's call). With `version` set the action ignores it
+  and does not use the CDN fallback; the pin replaces both.
+- The `cache: false` lines moved into the action (12 removed), and the duplicate blocks are gone.
+
+Unproven: a release rehearsal on this change. A cache is read only from the same ref or the
+default branch, so the first run on a ref still downloads (and now retries once); later runs
+restore. A bump of mise is one edit of the default in the action.
