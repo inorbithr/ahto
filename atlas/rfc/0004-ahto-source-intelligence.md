@@ -4988,3 +4988,169 @@ Decided and built:
   added it as `lake.limits.spill_max`, default the lesser of 4GB (32GB since #1410) and a quarter of the free disk.
 
 Not proven live: the exit 0 at 01:35:52Z. Follow-up in the issue.
+
+## A sync notices when an open pull request stops merging cleanly (2026-12-17, design only)
+
+Asked (owner, 2026-12-17): know at once when an open pull request stops merging cleanly,
+with no agent polling and no model tokens, as an ahto default for every crawled repository.
+This section owns the fetch side, so it is added here; the task comment side extends RFC 0046
+(the task-to-forge link) and is cross-referenced, not edited, because another open change is
+already amending that file. Nothing is built.
+
+### What exists (read on origin/main at 15dc33af, 2026-12-17)
+
+| Need | Found | Where |
+|---|---|---|
+| Where a crawled repository is fetched | `crawler.fetch` runs `git fetch` of the selected refs into the bare mirror, through `Runner.Fetch`. A scheduled sync that finds the same refs aborts before fetching (`SkipUnchanged`). | `src/crawl/crawl.go:304-335`, `:138-157`; `src/git/mirror.go:93` |
+| Which refs are fetched | Branches and tags by glob, plus `Refs`. Pull request heads (`refs/pull/N/head`, forks included) are not selected, so a fork's PR head is not in the mirror. No code names `refs/pull`. | `src/crawl/select.go:90-91`; grep of `src` for `refs/pull` finds only a comment in `src/check/check.go:175` |
+| What triggers a fetch | The syncer: `tick` queues a scheduled sync per repository when its interval is due; a push (`Pushed`), `Sync` and `Add` queue the others. Every job ends in `Syncer.run`, which knows the repository and the result, changed or unchanged. | `src/syncer/jobs.go:802-826`, `:352`, `:450-523` |
+| How open PRs are learned | Nothing lists them. `src/forge` reads a merged PR for a commit (`findPull`), one review (`Review`), and, since RFC 0046 chunk 1, an issue and its linked PR. One request builder, rate limit error `ErrRateLimited`. No list-pulls call, no ETag. | `src/forge/github.go:74,157`; `src/forge/forge.go:36,145` |
+| The event or notice bus | No general bus. Three real channels: `Syncer.Changed()` (a channel the job watchers wake on), the stream `WatchSyncJobs`, and the phone relay `PhoneHub.Publish`, whose item `kind` is opaque and the app's, with `notice` named as an example. The Term app's hook inbox for an agent is not in this repository; it was not read. | `src/syncer/jobs.go:421-427`; `proto/ahto/source/v1/source.proto:324`; `src/p2p/phonelink.go:455`; `proto/ahto/p2p/v1/phonelink.proto:399-406` |
+| How a task links a PR | `Task.pr` (one string, field 16), set by the issue sync from the linked open pull request; `Task.issue` is the typed link. `AddComment` writes a comment op; `WithActor` names the writer (`forge-sync`). `ListTasks` has no filter by pr. | `proto/ahto/task/v1/task.proto:320`; `src/task/forge_sync.go:152`; `src/task/write.go:371-392`; `src/task/issue.go:28`; filter list at `task.proto:446-460` |
+| Git version | The floor is 2.42.0; `merge-tree --write-tree` and `--name-only` arrived in 2.38.0. `ahto doctor` already errors below the floor. | `src/git/version.go:15`; this RFC, decision 2 |
+| Node-local state | `task_issue_sync` is the pattern: a node-local table that is not part of the replicated data. Migration 00020 is the latest on main. | `migrations/duckdb/00014_task_issue.sql`; `migrations/duckdb` listing |
+
+Duplicates found: none to fold. Two things not to add: a second ticker (the syncer's `tick`
+already schedules every fetch) and a second GitHub request builder (`forge` has the one).
+The notice delivery is the one place a new channel is needed; the design below reuses the
+phone relay for the phone and the task store for tasks, and adds one stream for the Term app.
+
+### Proven by a run (2026-12-17, git 2.56.1)
+
+`git merge-tree --write-tree --name-only --no-messages <base> <head>` in a scratch repository:
+two branches editing the same line of `f` print the tree id, then `f`, and exit 1; two branches
+that touch different files print the tree id only and exit 0. No work tree was needed. Any
+other exit status (128) is an error, never a conflict. The command writes the merged tree and
+the conflict blobs into the object store as unreferenced loose objects.
+
+### Decision
+
+1. **Trigger: each sync job, nothing else.** After `Syncer.run` ends a job for a repository
+   (done, changed or unchanged, any trigger), one pass checks that repository's open PRs. There
+   is no timer and no polling of git. The hook is in the syncer, not in `crawler.fetch`,
+   because an unchanged scheduled crawl aborts before `fetch` (`crawl.go:151`) and a PR head
+   can move while the base stays. A failed or stopped job runs no pass.
+2. **The list of open PRs** comes from the forge: one `GET /repos/{o}/{r}/pulls?state=open`
+   per pass, with `If-None-Match` so an unchanged list answers 304 and costs no rate limit.
+   It returns number, base ref, head sha and whether the head is a fork. Gerrit has no list
+   call and is skipped (link-only, as in RFC 0046 D6). A repository that is not on a
+   supported forge, or whose list the forge refuses, ends the pass with one logged line.
+3. **Cost bound.** Per pass: one list request; at most `sync.pr_conflicts.max_prs` PRs
+   (default 50, newest first by update time, the rest counted and logged once) are looked at;
+   per PR one `merge-tree` only when the pair `(base tip, head sha)` differs from the state
+   kept for that PR. A pass where no base and no head moved runs no git at all. The base tip is
+   read from the mirror ref the crawl already keeps (`refs/ahto/remote/<id>/refs/heads/<base>`,
+   `crawl.go:291`); a PR whose base branch is not selected is recorded `unchecked`. The runs
+   go through the `Runner` and its fetch slot limit, one at a time, and stop when the job's
+   context ends. `merge-tree` is CPU and reads objects; it is not a hot path of the crawl,
+   parse or query, and adds no lock to them.
+4. **Heads that were never fetched.** A head sha not in the mirror (a fork, or a branch that is
+   not selected) is fetched by ref: `+refs/pull/N/head:refs/ahto/pr/<remote>/N` through
+   `Runner.Fetch`, only for the PRs that need a run, so the cost is the PR's own objects and
+   the mirror stays what the crawl selected. A shallow mirror cannot merge (no merge base):
+   those repositories record `unchecked` with the reason, and a deeper fetch is not forced.
+   A refused or missing `refs/pull` ref (a closed PR, a forge that does not serve it) records
+   `unchecked` and is retried at the next sync only if the head moved. The refs under
+   `refs/ahto/pr/` are deleted when the PR is no longer open.
+5. **State kept.** A node-local table `pr_merge_state` (migration, next free number after
+   00020 when built; same pattern as `task_issue_sync`): `repo_id`, `pr`, `base_ref`,
+   `base_sha`, `head_sha`, `state` (`clean`, `conflict`, `unchecked`), `files` (JSON array,
+   capped at 50 names), `checked_at`, `notified_state`. One row per open PR; a row is deleted
+   when the PR leaves the list. It is not replicated: each node that crawls checks for itself,
+   and two nodes sending the same event once each is accepted (the event carries its `id`, the
+   hash of repo, PR, base sha, head sha and state, so a receiver can drop a repeat).
+6. **Event shape.** One event when `state` changes between `clean` and `conflict` in either
+   direction, and none for `unchecked`, nor for the first sight of a PR that is clean:
+   `{id, kind: "pr.conflict" | "pr.clean", repo (host/path), pr, url, title, base_ref,
+   base_sha, head_sha, head_fork, files[], at}`. A first sight that is already in conflict
+   sends `pr.conflict` once. Branch names and titles are clipped and masked as the phone item
+   already requires (one masked line, 1 KiB).
+7. **Delivery**, three outputs of the one event, each with its own failure that never fails the
+   sync job:
+   - the Term app: a new server stream `WatchNotices` on `source.v1`, beside `WatchSyncJobs`,
+     that replays the node's last 100 events from the table and then streams new ones, so the
+     Term app can show it and hand it to the agent that owns the PR through its own hook
+     inbox. The mapping from a PR to an owning agent is Term's and is not designed here.
+   - the phone: a `PhoneItem` of kind `notice` through `PhoneHub.Publish`, level `look`, id
+     = the event id, one masked line ("studio/api #42 now conflicts in 2 files"), cleared by
+     the `pr.clean` event for the same PR.
+   - the task: when a task has `Task.pr` equal to the PR's URL, `Store.AddComment` writes the
+     event as a comment, under `task.WithActor(ctx, "merge-watch")`. Until `ListTasks` has a
+     filter by pr, the store lookup is one indexed query on `tasks.pr` (a new `pr` filter field
+     on `ListTasksRequest`, added with the chunk). The state of the task is not changed.
+8. **Git version and fallback.** `merge-tree --write-tree` needs 2.38.0 and the floor is
+   2.42.0, so nothing extra is required and no fallback runs. Should the floor ever move
+   down, the pass checks `git.CheckVersion` once and records `unchecked` for every PR, with
+   the reason in the log; it never falls back to a checkout or `git merge`.
+9. **Security.** No PR code runs. `merge-tree` reads and writes objects only and runs no
+   hook: it takes no work tree and no index, and hooks run from `.git/hooks` of a work tree
+   operation that this command is not. The one open point is a merge driver or filter named by
+   a `.gitattributes` in a PR's tree: git only runs a driver that a config entry defines, and
+   the mirror has none, but chunk 1 must prove it, not assume it. The test puts `merge=`,
+   `filter=` and `diff=` attributes in a PR head and a driver config that would create a
+   marker file in a scratch repository, and the marker must not appear. If it does, the pass
+   sets `-c core.attributesFile=/dev/null -c merge.<name>.driver=` for the call or gives up on
+   attributes. File names in the event come from the PR's tree and are untrusted text:
+   clipped, control characters removed, never put in a command line. The extra objects are
+   unreferenced; the crawl runs `--no-auto-gc` (`FetchArgs`), so the existing `ahto gc`
+   removes them, and the pass logs how many it wrote.
+10. **Default and switch.** On for every crawled repository on a supported forge,
+    `sync.pr_conflicts.enabled` (true) turns it off; the cap is `sync.pr_conflicts.max_prs`.
+    Both go into `.env.example`. The list call uses the token the forge client already
+    resolves (RFC 0046 token sources); with none, a public repository still works at the
+    unauthenticated limit, thanks to the ETag, and a private one is `unchecked`.
+11. **Fork heads stay out of the index.** Fork heads fetched to `refs/ahto/pr/*` are never
+    indexed, searched or served. Crawl, parse and query ignore that namespace.
+12. **Notices are filtered by read right.** `WatchNotices` and the phone item are filtered per
+    event by the caller's read right on that repository (scoped grants). A `never_share`
+    repository (RFC 0062) never leaves the node through them.
+13. **A disk cap for fork-head fetches.** A fork whose fetch passes a size bound is skipped and
+    logged once.
+
+### Tests
+
+- `git` package: `MergeTree` against real scratch repositories: clean, conflict with the file
+  list, add/delete and rename conflicts, an unrelated-history head (error, not conflict), a
+  missing object (error), exit status mapping 0/1/other, and the hook and attribute-driver
+  proof of decision 9 (a marker file is not created).
+- `forge`: `ListOpenPulls` against an `httptest` server: paging, the cap, `If-None-Match` 304,
+  a fork head, a refused list, `ErrRateLimited`.
+- `syncer`: a table test over `(previous state, base moved, head moved)` for which runs happen
+  and which events come; a pass after an unchanged crawl; a stopped job runs nothing; the
+  100-PR repository stays at the cap with one `merge-tree` per changed pair.
+- Fork heads: a repository with a fork head fetched to `refs/ahto/pr/*` gives no file, symbol,
+  search hit or served page from that namespace (crawl, parse and query each ignore it).
+- Read right: a caller without read right on the repository gets no event from `WatchNotices`
+  and no phone item for it; a `never_share` repository emits neither; a caller with scoped
+  grants gets only the events of repositories they may read.
+- Disk cap: a fork whose fetch passes the size bound is skipped and logged once, and the pass
+  goes on with the other pulls.
+- Delivery: one event is one `PhoneItem`, one stream message and one task comment (with the
+  actor), each failing alone; a repeat of the same `id` is dropped; `pr.clean` clears the item.
+- Cost: the existing sync benchmarks before and after with the pass on and PRs zero (no cost
+  when there is nothing to check), and a pass over 50 PRs with no movement (one list call,
+  no git) in the table test.
+
+### Build chunks, in order
+
+1. `git.Runner.MergeTree` and its tests (decision 9 proof included). No user-visible change.
+2. `forge.ListOpenPulls` with the ETag and the cap, and its tests.
+3. The `pr_merge_state` table and the pass in `src/syncer` (`prconflict.go`), with the head
+   fetch by ref; settings and `.env.example`. Events are logged only.
+4. `WatchNotices` (proto, `mise run proto`, `proto:sdk`, `proto:check`) and the phone item.
+5. The task comment and the `pr` filter on `ListTasks`.
+6. A live proof on a scratch gateway with its own data directory and a scratch GitHub
+   repository: make two PRs conflict by merging one, see one event within one sync; then
+   resolve it and see `pr.clean`.
+
+### Not decided here
+
+How Term maps a PR to its owning agent and its hook inbox (outside this repository), a
+webhook-driven trigger (a fetch is already the trigger for every crawled repository), and
+GitLab or Gitea lists.
+
+### Not proven live
+
+No sync, forge call or delivery was run. Proven only: the `merge-tree` exit codes and output
+shape on a scratch repository with git 2.56.1. Not checked: that `merge-tree` runs no attribute
+driver (chunk 1 test), the Term hook inbox (not in this repository), and the GitHub list call.
