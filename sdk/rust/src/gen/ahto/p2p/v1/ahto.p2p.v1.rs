@@ -1497,6 +1497,11 @@ pub struct PhonePushToken {
     /// "production" or "development": which APNs host the token belongs to. Anything else is refused.
     #[prost(string, tag="2")]
     pub environment: ::prost::alloc::string::String,
+    /// The phone's X25519 public key, exactly 32 bytes (RFC 0052, "The sealed push"). When it is
+    /// there the push carries the item, sealed to it with HPKE; any other length is stored as no key
+    /// and the push stays generic. Never logged.
+    #[prost(bytes="vec", tag="3")]
+    pub seal_key: ::prost::alloc::vec::Vec<u8>,
 }
 /// PhoneDetailGet asks for the detail of an item.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

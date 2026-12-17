@@ -3,8 +3,10 @@ package p2p
 import (
 	"bytes"
 	"context"
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hpke"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -20,6 +22,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/proto"
@@ -37,6 +40,10 @@ const (
 	PushText = "Ahto: a question is waiting"
 
 	pushCollapseID   = "ahto-ask"
+	pushSealKeyLen   = 32   // an X25519 public key
+	pushTagLen       = 16   // the ChaCha20-Poly1305 tag
+	pushMaxPayload   = 4096 // APNs refuses a larger payload
+	pushSealInfo     = "ahto phone push v1"
 	pushMaxToken     = 100
 	pushQueue        = 64
 	pushMinGap       = 60 * time.Second // at most one push per phone in it
@@ -51,6 +58,97 @@ const (
 
 // pushBody is the one payload ever sent.
 var pushBody = []byte(`{"aps":{"alert":{"body":"` + PushText + `"},"sound":"default","interruption-level":"time-sensitive"}}`)
+
+// pushSealed is the payload of a push sealed to the phone's key (RFC 0052, "The sealed push"):
+// the same alert, a mutable-content flag so the phone's extension runs, and the item sealed with
+// HPKE (RFC 9180, base mode) as base64 of enc || ciphertext.
+const (
+	pushSealedHead = `{"aps":{"alert":{"body":"` + PushText + `"},"sound":"default","interruption-level":"time-sensitive","mutable-content":1},"ahto":"`
+	pushSealedTail = `"}`
+)
+
+var (
+	pushKEM  = hpke.DHKEM(ecdh.X25519())
+	pushKDF  = hpke.HKDFSHA256()
+	pushAEAD = hpke.ChaCha20Poly1305()
+)
+
+// pushItem is the newest item of the publish that woke the phones: what a sealed push names.
+// network is read when a push is built, on the sender's goroutine, and only for a phone with a key.
+type pushItem struct {
+	network                  func() string // the network fingerprint
+	id, project, title, kind string
+}
+
+// pushPlain is the sealed plaintext (the phone team's contract, v 1).
+type pushPlain struct {
+	V       int    `json:"v"`
+	Network string `json:"network"`
+	Project string `json:"project"`
+	Title   string `json:"title"`
+	Item    string `json:"item"`
+	Kind    string `json:"kind"`
+}
+
+// build is the APNs body and collapse id for the phone holding tok. Without a key, with no item, or
+// when the seal cannot be made, it is the generic push, unchanged. The sealed payload is at most
+// pushMaxPayload bytes: the title is cut (on a rune boundary) to make it so.
+func (it *pushItem) build(tok pushToken) (body []byte, collapse string) {
+	if it == nil || len(tok.Seal) != pushSealKeyLen {
+		return pushBody, pushCollapseID
+	}
+	pk, err := pushKEM.NewPublicKey(tok.Seal)
+	if err != nil {
+		return pushBody, pushCollapseID
+	}
+	fp := ""
+	if it.network != nil {
+		fp = it.network()
+	}
+	pl := pushPlain{V: 1, Network: fp, Project: it.project, Title: it.title, Item: it.id, Kind: it.kind}
+	// base64 of (enc[32] || plaintext || tag[16]) must fit between the head and the tail.
+	room := (pushMaxPayload - len(pushSealedHead) - len(pushSealedTail)) / 4 * 3
+	maxPlain := room - pushSealKeyLen - pushTagLen
+	pt, _ := json.Marshal(pl)
+	if len(pt) > maxPlain { // too long: the longest title prefix that fits, on a rune boundary (escapes make the size not the bytes')
+		full := pl.Title
+		lo, hi := 0, len(full) // lo fits (when anything does), hi does not
+		for hi-lo > 1 {
+			mid := (lo + hi) / 2
+			for mid > lo && !utf8.RuneStart(full[mid]) {
+				mid--
+			}
+			if mid == lo { // no boundary between lo and hi
+				break
+			}
+			pl.Title = full[:mid]
+			if pt, _ = json.Marshal(pl); len(pt) <= maxPlain {
+				lo = mid
+			} else {
+				hi = mid
+			}
+		}
+		pl.Title = full[:lo]
+		pt, _ = json.Marshal(pl)
+	}
+	if len(pt) > maxPlain {
+		return pushBody, pushCollapseID
+	}
+	sealed, err := hpke.Seal(pk, pushKDF, pushAEAD, []byte(pushSealInfo), pt)
+	if err != nil {
+		return pushBody, pushCollapseID
+	}
+	body = make([]byte, 0, len(pushSealedHead)+base64.StdEncoding.EncodedLen(len(sealed))+len(pushSealedTail))
+	body = append(body, pushSealedHead...)
+	body = base64.StdEncoding.AppendEncode(body, sealed)
+	body = append(body, pushSealedTail...)
+	h := sha256.New()
+	h.Write(tok.Seal)
+	h.Write([]byte(fp))
+	h.Write([]byte(it.id))
+	var sum [sha256.Size]byte
+	return body, "ahto-" + hex.EncodeToString(h.Sum(sum[:0])[:16])
+}
 
 // PushSettings are p2p.phone.push.
 type PushSettings struct {
@@ -94,11 +192,13 @@ type pushJob struct {
 	tokens *pushTokens
 	peer   string
 	tok    pushToken
+	item   *pushItem // the newest item of the publish; nil sends the generic push
 }
 
 type pushToken struct {
 	Token string `json:"token"` // hex
 	Env   string `json:"env"`
+	Seal  []byte `json:"seal,omitempty"` // the phone's X25519 key (32 bytes); never logged
 }
 
 // NewPushSender reads the key and starts the sender. The error names the path, never the contents.
@@ -241,7 +341,8 @@ func (p *PushSender) send(j pushJob) {
 	}
 	ctx, cancel := context.WithTimeout(p.ctx, pushRequestLimit)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/3/device/"+hex.EncodeToString(raw), bytes.NewReader(pushBody))
+	payload, collapse := j.item.build(j.tok)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/3/device/"+hex.EncodeToString(raw), bytes.NewReader(payload))
 	if err != nil {
 		return
 	}
@@ -249,7 +350,7 @@ func (p *PushSender) send(j pushJob) {
 	req.Header.Set("apns-push-type", "alert")
 	req.Header.Set("apns-topic", p.topic)
 	req.Header.Set("apns-priority", "10")
-	req.Header.Set("apns-collapse-id", pushCollapseID)
+	req.Header.Set("apns-collapse-id", collapse)
 	req.Header.Set("content-type", "application/json")
 	resp, err := p.client.Do(req)
 	if err != nil { // the error text holds the URL, which holds the token: log neither
@@ -302,14 +403,18 @@ func validPushToken(token []byte, env string) bool {
 	return len(token) >= 1 && len(token) <= pushMaxToken && (env == pushEnvProd || env == pushEnvDev)
 }
 
-// set keeps the phone's token, replacing the old one.
-func (t *pushTokens) set(peer string, token []byte, env string) {
+// set keeps the phone's token, replacing the old one. A seal key of any length but 32 is kept as
+// none: the token still counts and the push stays generic.
+func (t *pushTokens) set(peer string, token []byte, env string, seal []byte) {
 	if !validPushToken(token, env) {
 		return
 	}
+	if len(seal) != pushSealKeyLen {
+		seal = nil
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.m[peer] = pushToken{Token: hex.EncodeToString(token), Env: env}
+	t.m[peer] = pushToken{Token: hex.EncodeToString(token), Env: env, Seal: bytes.Clone(seal)}
 	t.saveLocked()
 }
 
@@ -359,7 +464,8 @@ func (t *pushTokens) saveLocked() {
 }
 
 // wake queues one push for each phone that has a token and was not pushed in the last minute.
-func (t *pushTokens) wake(s *PushSender, peers []string) {
+// item is the newest item of the publish; a phone with a seal key gets it sealed.
+func (t *pushTokens) wake(s *PushSender, peers []string, item *pushItem) {
 	now := s.now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -371,7 +477,7 @@ func (t *pushTokens) wake(s *PushSender, peers []string) {
 		if l, ok := t.last[peer]; ok && now.Sub(l) < pushMinGap {
 			continue
 		}
-		if s.enqueue(pushJob{tokens: t, peer: peer, tok: tok}) {
+		if s.enqueue(pushJob{tokens: t, peer: peer, tok: tok, item: item}) {
 			t.last[peer] = now
 		}
 	}
@@ -405,5 +511,22 @@ func (h *PhoneHub) pushToken(c *PhoneConn, b []byte) {
 	if proto.Unmarshal(b, &m) != nil {
 		return
 	}
-	ps.tokens.set(c.Peer, m.GetToken(), m.GetEnvironment())
+	ps.tokens.set(c.Peer, m.GetToken(), m.GetEnvironment(), m.GetSealKey())
+}
+
+// setFingerprint tells the hub where to read the network's fingerprint (the genesis hash of the
+// log, RFC 0008) for the sealed push.
+func (h *PhoneHub) setFingerprint(f func() string) { h.fingerprint.Store(&f) }
+
+// pushItem is the newest new item of a publish, as a sealed push names it. The fingerprint is read
+// by the sender, and only for a phone with a key.
+func (h *PhoneHub) pushItem(it *p2pv1.PhoneItem) *pushItem {
+	if it == nil {
+		return nil
+	}
+	net := func() string { return h.network }
+	if f := h.fingerprint.Load(); f != nil {
+		net = *f
+	}
+	return &pushItem{network: net, id: it.GetId(), project: it.GetProject(), title: it.GetTitle(), kind: it.GetKind()}
 }

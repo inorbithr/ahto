@@ -494,7 +494,7 @@ func TestPhonePushCloseWithSendInFlight(t *testing.T) {
 	p, _ := testPushSender(t, a)
 	tk := newPushTokens("", p.now)
 	tk.m["p1"] = pushToken{Token: "01", Env: pushEnvProd}
-	tk.wake(p, []string{"p1"})
+	tk.wake(p, []string{"p1"}, nil)
 	a.wait(t, 1) // the worker is inside the request
 	done := make(chan struct{})
 	go func() { p.Close(); close(done) }()
