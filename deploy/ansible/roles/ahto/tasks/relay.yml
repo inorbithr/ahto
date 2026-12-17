@@ -86,7 +86,9 @@
     owner: "{{ ahto_relay_become | bool | ternary(ahto_relay_user, omit) }}"
     group: "{{ ahto_relay_become | bool | ternary(ahto_relay_user, omit) }}"
     mode: "0640"
-    backup: true
+    # Seed only: a node's own log is newer than any copy once it has synced, and replacing it
+    # would roll back later entries (revocations included) until the next sync.
+    force: false
   become: "{{ ahto_relay_become }}"
   register: ahto_relay_members
   when: ahto_relay_members_file | length > 0
@@ -139,14 +141,12 @@
         mode: preserve
       when: ahto_relay_config.backup_file is defined
 
-    - name: Restore the previous membership log
-      ansible.builtin.copy:
-        src: "{{ ahto_relay_members.backup_file }}"
-        dest: "{{ ahto_relay_members_path }}"
-        remote_src: true
-        mode: preserve
+    - name: Remove the membership log this run seeded
+      ansible.builtin.file:
+        path: "{{ ahto_relay_members_path }}"
+        state: absent
       become: "{{ ahto_relay_become }}"
-      when: ahto_relay_members.backup_file | default('') | length > 0
+      when: ahto_relay_members is changed  # noqa: no-handler
 
     - name: Restart ahto on the old files
       ansible.builtin.systemd_service:
@@ -158,4 +158,4 @@
       ansible.builtin.fail:
         msg: >-
           the p2p change was not kept (the file did not check out, or ahto did not answer /healthz);
-          the previous ahto.yaml and membership log are back
+          the previous ahto.yaml is back and a membership log this run seeded is removed
