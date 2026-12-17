@@ -65,6 +65,11 @@ it (release, ci, windows, sandbox, helm-kind, agent-path, ops-check; 12 steps) n
   alone is safe to cache: mise-action v5.5.0 (`src/index.ts`, `setupMise`) verifies an existing
   binary against the signed SHASUMS256 and minisig files before it runs it, and reinstalls on a
   mismatch, so a poisoned entry is rejected, not executed.
+  The lines (read from GitHub at the pinned sha 7e2b3c3d1450331892809a84e22e30e3f52c1e92):
+  `verifyExistingMiseAsset` (`src/index.ts` L1207-L1241) hashes the binary and throws
+  `SHA256 mismatch` unless it equals the checksum in the minisign-verified SHASUMS256
+  (`verifiedMiseShasums`, L1263-L1300, which re-checks the signature of the cached copy on every
+  read); the call site is L628-L650. So a read-only restore was not needed.
 - A failed first install (the 403 case on a cache miss) is retried once after 20 seconds: the
   first call runs with `continue-on-error`, the second only when it failed, so a second failure
   still fails the job.
