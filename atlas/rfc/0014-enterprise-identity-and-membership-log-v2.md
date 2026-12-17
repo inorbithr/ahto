@@ -4464,7 +4464,8 @@ refusal `not_offered`, which also keeps the item off a member's lists).
    only, where the owner key was revoked and took the agent credential with it (Study 0113).
 2. **The request names what it replaces, and the gateway verifies it.** The named credential
    must be an agent credential of this node on the log, revoked by that cascade (no
-   `KindRevokeCredential` of its own), checked on the log. The gateway shows it as VERIFIED: "replaces agent key <fp>, revoked
+   `KindRevokeCredential` of its own), checked on the log. Nothing else qualifies: a credential the log does not
+   show as this node's agent credential, or one not revoked by the cascade, is refused. The gateway shows it as VERIFIED: "replaces agent key <fp>, revoked
    <time>". A request with no prior credential is refused (`no_prior`); a first admit stays with
    `ahto setup`. A live credential is refused (`still_live`).
    There is one pending request per `replaces`. A second proven filing that names the same
@@ -4684,6 +4685,7 @@ status, doctor and the helper agree on every fixture (one function behind all th
 
 - Not proven live: any of it; this section is a design. The terminal app's side (step 5) is not
   in this repository and is not read here.
+- A gateway with `allow_remote` or `public` set (the demo included) gets no repair (R2a 4); the `ahto setup` line stays the fallback there.
 - Open, for the owner (one ask): option A or B of R3. Option B adds a purpose-scoped bind step at pairing (RFC 0052 pairing, issue 1784 `purpose`).
 - The reason `agent_key_unknown`: the gateway answers every refusal with one text on purpose
   (RFC 0047). A helper on a machine with no log copy (a container-only gateway reached by
