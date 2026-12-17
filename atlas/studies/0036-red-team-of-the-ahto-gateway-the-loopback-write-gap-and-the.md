@@ -759,3 +759,51 @@ It needs a reason after "reviewed"; the same words in a string, or in a trailing
 do not count (`TestReviewedNote`, with the shape of markdown.tsx:185). The reason text is the finding's
 `aside_reason` (security.proto field 25, `query.Finding.AsideReason`, set from `Hit.Reason`), so the API answer
 carries it (`TestAsideReason`).
+
+## Red team (2026-12-16): the raw and Arrow HTTP routes skipped authorization (GHSA-v4gm-j8rq-p9p8)
+
+**What was believed.** Every read on the gateway is decided by `protocol.Options.Authorize`:
+role rules, scoped grants, the share list and `never_share` (RFC 0034, RFC 0062). That held for
+the rpcs on REST, gRPC, MCP and `/rpc`, because they all go through `Invoke`.
+
+**Method.** Code reading, then a throwaway in-process Go test on main `f20c60bc`. No live instance
+or shared host was used. The test took the source fixture, set an `Authorize` that refuses every
+call, and asked the same repository through each HTTP surface. It was built with
+`-tags duckdb_arrow`, since the Arrow routes answer 501 without it.
+
+**Result.** The REST control (`GET /v1/source/tree`) answered 403. The surfaces mounted with
+`protocol.NewSurface` answered 200 with the data: `/raw/v1/<repo>/blob/<oid>`,
+`/arrow/v1/<repo>/files` and `/arrow/v1/<repo>/query`. Their mount guard checked only where the
+caller was (loopback or remote), and `Invoke` was never reached, so `Authorize` was never asked. On
+a gateway with sign-in on and `allow_remote` set (the container image sets it), a signed-out remote
+visitor could read file contents and run lake SQL. The same path let a scoped or remote member read
+beyond its grant. Two further points:
+- The answers carried `Cache-Control: public, immutable`, so a shared cache could hand a private
+  blob to another caller.
+- The raw route's 304 answer (`If-None-Match`) came before any check, so it confirmed that an
+  object id exists.
+
+Rated High (CVSS 4.0 `AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N`, CWE-862).
+
+**What was built (#1737, merged as `a3683ab5`, first released in 0.2.5).**
+- Each HTTP surface declares how it is authorized: `NewRoutedSurface` (authorized as its rpc),
+  `NewInvokingSurface` or `NewPublicSurface`. An undeclared surface is refused with 403 when sign-in
+  is on.
+- `Gateway.AuthorizeHTTP` runs the rpc's lookup, the rpc allow and deny lists (`protocol.rpcs`) in
+  every mode, the write and caller-code checks, and then `Authorize`.
+- The check comes before the 304.
+- Under sign-in, cached answers are `private`, with `Vary` on the cookie, `Authorization` and the
+  session header.
+- Study 0118 and ADR 0086 hold the design.
+
+The re-test ran the same in-process test on each head of the PR:
+- the first head still served raw and Arrow with sign-in off when the rpc deny list named the rpc,
+  and was held for that;
+- on the merged code, deny-all refuses all five routes, the 304 included;
+- the deny list answers 404 on all five with sign-in on and off, as REST does.
+
+The advisory was published after the release that carried the fix: affected < 0.2.5, patched 0.2.5.
+
+**Lesson.** A route mounted beside `Invoke` inherits none of its checks. The mount now refuses a
+surface that does not say how it is authorized, so the next such route fails closed rather than
+open.
