@@ -60,3 +60,9 @@ it again later for a backend that comes up late. Under the full suite another te
 port in between, and the bind failed with `address already in use` (seen in a pull request's
 check-full the same day). The bind in `reflectionServerAt` now retries for up to five seconds;
 a port taken for good still fails the test with the bind error.
+
+# Addendum 2026-12-17: TestP2PMultiNode restart rebinds a port it no longer owns (issue 1796)
+
+CI run 50098375140 (PR 1749, which does not touch p2p) failed `TestP2PMultiNode` with `timed out: b closes c` after libp2p logged `failed to listen`. The test already binds port 0 on the first start. The race is the restart of node a: it must listen where b and c last dialed it, so it rebinds the exact TCP and UDP ports it had, and another parallel test can take one of them in between. go-libp2p v0.52.0 (`swarm_listen.go`) only logs `listening failed` when some addresses bind and starts the node anyway, so `p2p.New` returned no error and the node came up without its QUIC or TCP address (the node-start API hides a partial bind; the product code is unchanged). Dial-ins then failed and the test waited 10 s on a state that could not come.
+
+Change (test only): `loopNode.up` checks that every requested transport bound, fails the test at once with the error, and on a restart retries for 5 s before failing. Not reproduced on a failing run here: 60 runs with `-count=20` x3 under load on the Linux host all passed both before-change behaviour and after, so the cause is read from the code and the CI log, not shown by a red run. Other pre-picked-port helpers, left alone because they need the port before the node starts: `freePort` in `src/p2p/addrs_test.go` and the closure `freePort` in `cli/p2p_test.go`.
