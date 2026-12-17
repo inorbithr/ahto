@@ -91,7 +91,7 @@ func (nd *Node) serveJoin(open InviteOpener, revoked *Revoked) {
 		return
 	}
 	nd.open, nd.revoked = open, revoked
-	nd.h.SetStreamHandler(nd.pair.join, nd.handleJoin)
+	ServeStream(nd.h, nd.n.ID, "join", nd.handleJoin)
 }
 
 // handleJoin is the admin side of the exchange. The stream is a pairing connection's only

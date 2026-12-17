@@ -84,7 +84,7 @@ func StartLease(g *Group, ly *Layer, l time.Duration, clock func() time.Duration
 	}
 	le := &Lease{g: g, ly: ly, key: ly.h.Peerstore().PrivKey(ly.h.ID()), l: l, clock: clock, self: ly.h.ID(),
 		stop: make(chan struct{}), done: make(chan struct{})}
-	ly.h.SetStreamHandler(p2p.Proto(ly.network, "lease"), le.handle)
+	p2p.ServeStream(ly.h, ly.network, "lease", le.handle)
 	safego.Go("p2p lease", le.run)
 	return le
 }
