@@ -81,8 +81,11 @@ ahto_p2p_network:
 ```
 
 ```bash
-DOMAIN=<the demo domain> scripts/demo-server.sh root@<host> -e @deploy/ansible/vars/demo-relay.yml -e @<host file>
+DOMAIN=<the demo domain> scripts/demo-server.sh root@<host> -e @vars/demo-relay.yml -e @<host file>
 ```
+
+`demo-server.sh` changes into `deploy/ansible` before it runs ansible, so the repo's file is `@vars/demo-relay.yml`
+(a `deploy/ansible/...` path would not be found) and the host file's path must be absolute.
 
 `203.0.113.10` is a documentation address; use the host's own. Without `ahto_p2p_relay` the rendered
 `ahto.yaml` has no `p2p:` section (`tests/render-p2p.yml` checks both cases; `mise run deploy:ansible` runs it).

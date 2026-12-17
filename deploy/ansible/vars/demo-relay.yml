@@ -1,6 +1,6 @@
 ---
 # The p2p relay node of the demo (docs/p2p.md, "A demo organization"): everything that is the same on
-# every host. Pass it with `-e @deploy/ansible/vars/demo-relay.yml` (README.md). The host-specific part
+# every host. Pass it with `-e @vars/demo-relay.yml` (README.md; demo-server.sh runs in deploy/ansible). The host-specific part
 # (the network id, the CA key, the announce addresses) goes in a second extra-vars file outside the repo
 # as ahto_p2p_network; the role merges it into the one network below.
 ahto_ufw_extra:

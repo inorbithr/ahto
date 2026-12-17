@@ -396,7 +396,7 @@ from behind NAT. Only the demo's operator deploys this; the steps are:
    The deploy role does both. `deploy/ansible/vars/demo-relay.yml` holds the shared part (UDP and TCP 4100,
    plain allow, no `limit`, and the `p2p:` settings above); the network id, CA key and announce addresses go in an
    extra-vars file kept outside the repo, at a path the operator chooses (for example `~/<private dir>/demo-relay-host.yml`), as `ahto_p2p_network`; it holds only those three, no secrets. Run `scripts/demo-server.sh root@<host> -e
-   @deploy/ansible/vars/demo-relay.yml -e @<host file>` (`deploy/ansible/README.md`); rebuilding the host is the same command again. Without them the role opens
+   @vars/demo-relay.yml -e @<host file>` (the script runs in `deploy/ansible`, so the repo file is `@vars/...`; the host file's path must be absolute) (`deploy/ansible/README.md`); rebuilding the host is the same command again. Without them the role opens
    only SSH, 80 and 443 and writes no `p2p:` section. Keep `public: true` for the site: a public gateway without
    sign-in does not serve P2PService, and the demo node shares nothing.
 4. **Invite a laptop.** On the CA machine, `ahto p2p invite --network demo --bootstrap
