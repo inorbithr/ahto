@@ -4425,15 +4425,19 @@ on a machine that has the log, or from a new sign-in reason `agent_key_unknown` 
 give to a key that signs in *with an agent request already filed*; no other caller learns which
 keys are enrolled), it does, in this order and nothing else:
 
-1. Reads or makes its device key (`lockAgentKey` first, as today; mode 0600, never printed).
+1. Makes a FRESH device key (`lockAgentKey` first, as today; mode 0600, never printed) and moves
+   the refused key file aside. It never re-files a refused key.
 2. Files ONE admit request on the gateway: `RequestAgentAdmit` (new, public rpc, no session,
-   rate limited as R5). Its fields are the agent's own fresh public key (as `KeyV2`), the
+   rate limited as R5, accepted only where R2a says). Its fields are the agent credential it
+   replaces (`replaces`, the old key's fingerprint, required), the agent's own fresh public key (as `KeyV2`), the
    purpose (`agent helper for <path>`, the helper's path as the person knows it, the
    `headersHelper` entry or its file), the requesting host's label (`os.Hostname` as the
    helper's own claim, shown as "claims to be"), the role `member`, the agent grants
    (`identity.AgentGrants`, the same parse as `--agent-grants`), a TTL, a nonce from the gateway.
 3. Prints one line to stderr and exits non-zero: "approval waiting: <code>, from <host>; approve
    it on your phone or in Ahto Term". It is the same text `doctor` prints (R8). No command to run.
+
+The rules that make a request acceptable, and the rules the signer applies, are in R2a.
 
 The helper writes nothing to the log, makes no invite, holds no invite token, and never signs
 its own admit. The gateway holds the request in memory only (R5); nothing is written to the
@@ -4451,6 +4455,49 @@ sees a token. The approval rpc is `ApproveAgentAdmit(request_id, credential_id, 
 and refused to a member session, so the agent's own session or key cannot call them (typed
 refusal `not_offered`, which also keeps the item off a member's lists).
 
+### R2a. Request rules (requirements)
+
+1. **Revocation is final.** The gateway refuses `RequestAgentAdmit` for any fingerprint that is
+   revoked on the log (typed `revoked`). On a refusal the helper always makes a fresh key and
+   moves the old one aside. An agent credential that the owner revoked explicitly files no
+   repair: the app shows "you revoked this agent at <time>". Repair covers the cascade case
+   only, where the owner key was revoked and took the agent credential with it (Study 0113).
+2. **The request names what it replaces, and the gateway verifies it.** The named credential
+   must be an agent credential of this node on the log, revoked by that cascade or unknown to
+   the session that asks. The gateway shows it as VERIFIED: "replaces agent key <fp>, revoked
+   <time>". A request with no prior credential is refused (`no_prior`); a first admit stays with
+   `ahto setup`. A live credential is refused (`still_live`).
+3. **Proof of possession.** The request carries a signature by the agent's new private key,
+   domain `ahto-admit-request-v1`, over the gateway's nonce and every field of the request.
+   `WatchAgentAdmit`, `RenewAgentAdmit` and `GetAgentAdmit` also prove possession: each is
+   signed by the key, or carries a filer secret kept apart from the digest nonce. The digest
+   nonce goes to the phone, the audit row and the log, so it is never a secret. Dedupe counts
+   only proven filings. The typed reasons are answered only to the key holder, after the proof;
+   anyone else gets the one refusal.
+4. **Where filing is accepted.** Only on loopback, the local socket and the `--helper-prefix`
+   path. A gateway with `public` or `allow_remote` set refuses it, and any other remote
+   listener refuses it with `not_offered`. `RequestAgentAdmit` stays under the rpc policy
+   (`protocol.rpcs.deny`) and the public-mode deny list; a deny-all policy refuses it.
+5. **Local corroboration.** Ahto Term on the machine that holds the helper reads
+   `<key>.request` (in the owner's home, mode 0600), matches the request id and fingerprint, and
+   marks the item "filed by the helper at <path> on this machine (verified)". An item without
+   that mark is shown as unverified, is never at level `now`, and cannot be signed from the
+   phone; the owner approves it at the desktop.
+6. **Grants are bounded on the server.** At filing the gateway refuses any role other than
+   `member` and any grant outside the agent ceiling (read-only). The item shows the grants. The
+   signer refuses a digest whose grants exceed the ceiling, enforced in code.
+7. **Binding.** The digest includes the network id (genesis or CA) and the target gateway's node
+   credential id. The signer fills both from its own pinned view of the gateway, never from the
+   request.
+8. **Budget.** The gateway has a budget of phone items per hour for this kind. Requests beyond
+   it are listed silently in the app, with no push. Level `now` is only for corroborated
+   requests (5).
+9. **Labels.** The host label and the path are capped in length, printable characters only, with
+   bidi and control characters (newlines included) stripped, confusables flagged, and each label
+   shown as its own field marked unverified.
+10. **Nonce and expiry.** The nonce is at least 128 bits from a CSPRNG. Approve refuses a
+    request that has expired by the time the approve arrives, by the gateway's clock.
+
 ### R3. Where the owner sees it: reuse, no fourth mechanism
 
 Three mechanisms exist (join requests: `AnnounceJoin`, `ListJoinRequests`, `WatchJoinRequests`,
@@ -4466,21 +4513,43 @@ file, which is what fails here).
   `ListJoinRequests` may list both for an admin tool and `device_kind` stays as it is.
 - Phone: the terminal app, signed in as the owner, publishes a `PhoneItem` of kind
   `agent_admit` (RFC 0052 carries kinds as opaque strings; the app owns the list), level
-  `now`, title "Allow an agent on <host>?", line `<purpose> - key <fingerprint> - code <code>`,
-  answers `approve` and `deny`, deadline = the request's expiry with `deadline_action` `deny`.
-  The detail's `canonical` bytes hold the digest fields of R2, so the phone's signed answer
+  `now` only when corroborated (R2a 5), title "Replace a revoked agent key?", answers `approve` and `deny`, deadline = the request's expiry with `deadline_action` `deny`.
+  The item and its detail keep two groups visibly apart. VERIFIED (checked by the gateway
+  against the log): the credential it replaces, its fingerprint and revoke time, the new key's
+  fingerprint, role and grants, the compare code. CLAIMED BY THE HELPER (unverified, R2a 9): the
+  host label and the helper path. A claimed field is never in the title or the push line. The
+  phone renders the fields from the canonical signed bytes. The detail's `canonical` bytes
+  hold the digest fields of R2, so the phone's signed answer
   (RFC 0052, Face ID, P-256 answer key) covers `hash` of exactly this request.
 - Desktop: the same item reaches the notifications of the terminal app on the Mac; a plain
   `ahto` client with no app lists it with `ahto identity requests` only if a later step adds it;
   this RFC does not require that command (the owner is not asked to run one).
-- Who signs the digest: the answer key of the phone is not an owner credential (RFC 0052: two
-  keys, two jobs). So the phone's signed answer authorises the terminal app, which verifies it
-  by RFC 0052's own checks (item, hash, nonce, expiry) and then signs the R2 digest with the
-  owner credential it holds, once, through the same function its own Approve button calls. A
-  device that itself holds an owner credential (a desktop client) signs the digest directly.
-  The gateway sees only the owner signature and cannot tell which device it came from; the
-  audit row (`ExportAuditEvents`, RFC 0052's event kind plus `agent_admit`) names the item,
-  the credential id and the peer.
+- Who signs the digest. Two options, shown here neutrally with their conditions; the owner
+  decides between them in an ask. Never a general owner credential for a phone.
+  - **A: the terminal app signs.** It verifies the phone's answer and signs with its owner
+    credential. Conditions: it signs only items it published itself; it recomputes the digest
+    from its own copy and from the gateway's copy and refuses on any difference; it checks the
+    answer against item id, hash, nonce and expiry, each used once; it is limited to kind
+    `agent_admit`, role `member` and grants within the ceiling; it logs each use.
+  - **B: the phone's Secure Enclave key is bound as a credential scoped by purpose to
+    `agent_admit` only** (the `purpose` field of issue 1784), with Face ID per signature and no
+    terminal app in the loop. B is valid only when all of these hold:
+    1. The gateway enforces the scope at the signer check: a credential with purpose
+       `agent_admit` is refused for every other kind of change, and on an admit it is refused
+       unless the role is `member` and the grants are within the agent ceiling. Enforcement in
+       the phone or the app does not count.
+    2. The bind entry is signed by an existing live owner credential, after Face ID on the
+       phone. The phone never binds itself.
+    3. The credential can be revoked alone.
+    4. The key is non-exportable, in the Secure Enclave, with biometry on each use.
+    5. The phone renders what it signs from the canonical bytes.
+  How they differ: A keeps the owner key on the Mac and works only while the app runs; it is
+  limited by the app's code. B approves with the Mac off and adds one credential to the log; it
+  is limited by the gateway's check, which is the stronger limit. In both options, an item
+  without local corroboration (R2a 5) cannot be approved from the phone.
+  In both, the gateway sees one signature and checks it against the log; the audit row
+  (`ExportAuditEvents`, RFC 0052's event kind plus `agent_admit`) names the item, the
+  credential id and the peer.
 
 ### R4. After the approval: one rewrite function
 
@@ -4535,10 +4604,13 @@ its own entry.
 
 | Threat | What it can do | What stops it |
 | --- | --- | --- |
-| A stolen helper file (the agent key at `agent-key`) | Signs in as the agent member, read-only, until revoked; cannot approve anything | Unchanged by this design: the file is already the credential. Revoke works as today. The new path adds nothing for it: a key that is already admitted needs no request, and one that is revoked files a request for the same key, which the owner sees by fingerprint and denies. |
-| A local process that files requests (malicious or noisy) | Floods the owner's phone, or files a request with a key it controls and a label that looks like the owner's agent | Caps and backoff (R5); the item shows host as "claims to be", the purpose, a fingerprint of the key, and the compare code; nothing is admitted without the owner's signature; a denied key is silent for the backoff. The label is untrusted, the fingerprint is the thing to compare, and the helper prints the same fingerprint on its stderr so the owner can compare it with the phone. |
+| A stolen helper file (the agent key at `agent-key`) | Signs in as the agent member, read-only, until revoked; cannot approve anything | Unchanged by this design: the file is already the credential. Revoke works as today. The new path adds nothing for it: a key that is already admitted needs no request, and one that is revoked is never re-filed: the helper makes a fresh key each time and the gateway refuses a revoked fingerprint (R2a 1). |
+| A local process that files requests (malicious or noisy) | Floods the owner's phone, or files a request with a key it controls and a label that looks like the owner's agent | Filing is accepted only on loopback, the local socket and the helper-prefix path, never on a public or `allow_remote` gateway, so a gateway reachable from outside cannot flood the owner or fill the slots (R2a 4); a request must name a revoked agent credential of this node, checked on the log (R2a 2); proof of possession (R2a 3); caps, a phone-item budget and backoff (R5, R2a 8); an uncorroborated item is never at level `now` and cannot be signed from the phone (R2a 5); labels are sanitised and shown as unverified (R2a 9); nothing is admitted without the owner's signature; a denied key is silent for the backoff. The label is untrusted, the fingerprint is the thing to compare, and the helper prints the same fingerprint on its stderr so the owner can compare it with the phone. |
 | Replay of an approval | An old signature admits a key again | The digest binds key, grants, nonce, expiry; a nonce is single-use and kept in memory for the life of the request and then in the log entry (the admit entry carries the request nonce, so a replay after a restart hits "already admitted"); expiry is checked by the gateway's clock. |
 | A request altered between filing and signing | A different key admitted under the owner's approval | The terminal app and the phone show the fields the digest covers and sign that digest; the gateway recomputes the digest from its stored request, never from the approver's copy. |
+| An agent the owner revoked on purpose | Asks to come back | The gateway refuses the revoked fingerprint, and the app shows "you revoked this agent at <time>" (R2a 1). |
+| Someone who has only the request id or the digest nonce | Watches, renews or reads a request | Every call after filing proves possession with the key or a filer secret apart from the nonce (R2a 3). |
+| Grants or target changed at the signer | Approval for a wider role or another gateway | The gateway refuses a role other than member and grants above the ceiling at filing; the signer refuses them again and binds the network id and node credential id from its own pinned view (R2a 6, 7). |
 | An approval by a non-owner, a member or a revoked owner key | Admit by the wrong signer | The gateway checks the signer against the log: live, owner role, grant for this kind of change (acceptance test 4 of issue 1789). |
 | A request that names a different path than it is | The owner approves "agent helper for X" and it is another file | The path is a claim; the owner sees the fingerprint. After approval the helper's key is what is admitted and the helper writes its own entry only, so a wrong label can cost a wrong admit of a member with agent grants (read-only), never a write. Grants cannot exceed `AgentGrants` (a member's reads). |
 | A phone answer relayed by a compromised gateway | A forged approve | RFC 0052: only the app verifies the phone's signature, over item id and hash, and the app then signs with the owner credential; a gateway cannot make either. |
@@ -4574,14 +4646,17 @@ status, doctor and the helper agree on every fixture (one function behind all th
    `signInReason` replaces text matching in `signInOutcome`. No behaviour change; tests: the
    existing doctor, setup and mcp-headers tests unchanged plus a table test that every refusal
    reason gives one wording on all four callers.
-2. **Gateway: the request.** Proto and server for `RequestAgentAdmit`, `WatchAgentAdmit`,
-   `RenewAgentAdmit`, the in-memory table with caps, dedupe and expiry, the `agent_admit` kind
+2. **Gateway: the request.** Proto and server for `RequestAgentAdmit` (with the proof of possession, the `replaces` check, the revoked-fingerprint refusal, the role and grant ceiling, loopback and local socket only, subject to `protocol.rpcs.deny`), `WatchAgentAdmit`,
+   `RenewAgentAdmit`, `GetAgentAdmit`, the in-memory table with caps, dedupe and expiry, the `agent_admit` kind
    beside the join requests, no log write; `proto`, `proto:sdk`, `proto:check`. Tests:
-   dedupe by key, caps, expiry, goroutines back to baseline under `-race`, no log head change
+   a deny-all rpc policy refuses it, a public or `allow_remote` gateway refuses it, a revoked
+   fingerprint, a live or missing prior credential, an unproven filing and a role or grant above
+   the ceiling are refused, a 128-bit nonce, labels sanitised, dedupe by key, caps, budget, expiry, goroutines back to baseline under `-race`, no log head change
    (acceptance 2), benchmark of `headersWith` before and after (R7).
 3. **Gateway: approve and decline.** `ApproveAgentAdmit`, `DeclineAgentAdmit`, the
    `ahto-admit-agent-v1` digest and domain test, the signer check against the log, the admit
-   entry written by the gateway with the nonce. Tests: acceptance 4 and 5 (altered key,
+   entry written by the gateway with the nonce, the network id and node credential id in the
+   digest, approve refused after expiry. Tests: acceptance 4 and 5 (altered key,
    grants, nonce, expiry; replay; non-owner, member and revoked owner credential; the agent's
    own session gets `not_offered`).
 4. **Helper: file, wait, rewrite.** `memberSessionOf` files the request on a typed refusal,
@@ -4590,8 +4665,9 @@ status, doctor and the helper agree on every fixture (one function behind all th
    credential approved; before approval no admit, no invite, no log write and exit non-zero;
    deny and expiry do not loop; several helpers make one request), soak under `-race`.
 5. **Owner's device: the item.** The terminal app publishes the `agent_admit` item (RFC 0052
-   kind, answers, deadline), signs the digest after the phone's answer; the desktop
-   notification. Tests: the item carries fingerprint, host label and compare code; a deny
+   kind, answers, deadline) with verified and claimed fields apart, the local corroboration mark
+   and level `now` only when corroborated; the signer of option A or B as the owner decides; the
+   desktop notification. Tests: the item carries fingerprint, host label and compare code; a deny
    closes it everywhere; audit row. Needs the terminal app's own PR (outside this repository).
 6. **Doctor, status and docs.** `doctor` and `identity status` show "approval waiting";
    `docs/identity.md#locked-out-of-the-cli` starts with "approve on your device"; PRD 0017
@@ -4602,10 +4678,7 @@ status, doctor and the helper agree on every fixture (one function behind all th
 
 - Not proven live: any of it; this section is a design. The terminal app's side (step 5) is not
   in this repository and is not read here.
-- The answer key of the phone does not itself sign the admit (R3). If the owner wants the
-  phone's own Secure Enclave key to be an owner credential on the log, that is a bind step in
-  RFC 0014's credential entry (and `purpose`, issue 1784) and would remove the app's second
-  signature; recommended later, not needed now.
+- Open, for the owner (one ask): option A or B of R3. Option B adds a purpose-scoped bind step at pairing (RFC 0052 pairing, issue 1784 `purpose`).
 - The reason `agent_key_unknown`: the gateway answers every refusal with one text on purpose
   (RFC 0047). A helper on a machine with no log copy (a container-only gateway reached by
   `--helper-prefix`) learns "refused" only; it still files the request, since filing leaks

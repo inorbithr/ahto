@@ -154,3 +154,4 @@ person running a command, with the owner approving once on a device. Checked on 
   `ahto-admit-agent-v1`; one pending request per key; 5-minute expiry; deny backs the helper
   off; threats and the cost on the success path (none added) are tabled there; six build steps.
 - Not proven: all of it; docs only. The terminal app's side is outside this repository.
+- Design requirements added 2026-12-17: filing only on loopback or the local socket; a fresh key each time and a refusal of any revoked fingerprint; a request names the agent credential it replaces and the gateway verifies it on the log; proof of possession; verified and claimed fields kept apart; two options for the phone's signature (RFC 0014 R3), the owner decides.
