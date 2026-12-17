@@ -54,7 +54,7 @@ func DoctorCommand() *ucli.Command {
 			}
 			checks := doctor(ctx, cfg.Lake, cfg.Agents.Dispatch, cmd.Root().Version)
 			home, _ := os.UserHomeDir()
-			sd := &signinDoctor{cfg: cfg, claudeJSON: claudeJSONPath(home), prefix: cmd.String("helper-prefix"), run: runPrefixed(ctx)}
+			sd := &signinDoctor{cfg: cfg, claudeJSON: claudeJSONPath(home), prefix: cmd.String("helper-prefix"), run: runPrefixed(ctx), handshake: handshakeHelper}
 			checks = append(checks, sd.checks()...)
 			t := table{Header: []string{"CHECK", "RESULT", "DETAIL"}}
 			failed := 0

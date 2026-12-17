@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -92,6 +93,7 @@ type signinDoctor struct {
 	claudeJSON string // Claude Code's config file; "" when there is none
 	prefix     string // --helper-prefix: a container CLI to check even with no entry that names it
 	run        func(argv []string) ([]byte, error)
+	handshake  func(mcpURL string, helper []string) error // runs an entry's helper and makes one call with its headers (handshakeHelper); nil skips it
 	seen       map[string]keyReport
 }
 
@@ -125,9 +127,32 @@ func (d *signinDoctor) checks() []check {
 			out = append(out, check{Name: name, Level: git.CheckOK, Message: "no key: it sends a fixed header (the write token), not a sign-in"})
 			continue
 		}
-		out = append(out, d.line(name, strings.Fields(p.prefix), p.role, p.url, false))
+		c := d.line(name, strings.Fields(p.prefix), p.role, p.url, false)
+		out = append(out, d.tryHelper(c, p))
 	}
 	return out
+}
+
+// tryHelper adds to c what one call with the entry's own helper says: the gateway refusing it
+// is a failure, a helper that does not run is a warning (the entry is not at fault yet).
+func (d *signinDoctor) tryHelper(c check, p entryPath) check {
+	if d.handshake == nil || p.helper == "" || p.url == "" {
+		return c
+	}
+	argv, err := splitCommand(p.helper)
+	if err != nil {
+		return c
+	}
+	switch err := d.handshake(p.url, argv); {
+	case errors.Is(err, errHelperRefused):
+		c.Level, c.Message = git.CheckError, c.Message+"; the gateway refuses its helper ("+ui.Clean(err.Error())+")"
+	case errors.Is(err, errHelperFailed):
+		if c.Level == git.CheckOK {
+			c.Level = git.CheckWarn
+		}
+		c.Message += "; its helper did not run: " + ui.Clean(err.Error())
+	}
+	return c
 }
 
 // line is the check for one path: the key at prefix (this machine when empty) for role.
@@ -219,6 +244,7 @@ type entryPath struct {
 	prefix string // the container command before `ahto`, "" for a helper on this machine
 	role   string // owner, member or the grants key
 	fixed  bool   // no sign-in at all: a fixed header
+	helper string // the command that makes the headers, when the entry names one
 }
 
 // mcpEntry is a server in Claude Code's config, read for its name, URL and the command that
@@ -289,6 +315,7 @@ func pathOf(e mcpEntry) (entryPath, bool) {
 		if i < 0 {
 			return p, false // another command: not an ahto helper
 		}
+		p.helper = e.helper
 		p.prefix = splitHead(strings.Fields(e.helper[:i]))
 		_, p.role, _ = helperFlags(e.helper[i+len(" mcp-headers"):])
 	case slices.Contains(e.args, "mcp-proxy"):
@@ -298,6 +325,7 @@ func pathOf(e mcpEntry) (entryPath, bool) {
 		p.url = cmp.Or(u, e.url)
 		if j := slices.Index(role, "--headers-helper"); j >= 0 && j+1 < len(role) {
 			// the relay signs in through that helper, as ahto mcp-headers
+			p.helper = role[j+1]
 			h, err := splitCommand(role[j+1])
 			if err != nil {
 				return p, false

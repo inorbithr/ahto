@@ -152,7 +152,8 @@ func TestDoctorKeyOfPrintsAReport(t *testing.T) {
 }
 
 // A refused helper in a fixture server: the unauthenticated tool result the gateway gives a
-// session it does not know is a refusal, a working session is not, and a helper that fails is.
+// session it does not know and a 401 or 403 are refusals, a working session is not, and a
+// helper that fails to run is reported, never taken for a refusal.
 func TestHandshakeHelper(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -170,7 +171,48 @@ func TestHandshakeHelper(t *testing.T) {
 	if err := handshakeHelper(srv.URL+"/mcp", sh(`echo '{"ahto-session":"revoked"}'`)); !errors.Is(err, errHelperRefused) {
 		t.Errorf("an unauthenticated result: %v", err)
 	}
-	if err := handshakeHelper(srv.URL+"/mcp", sh(`exit 1`)); !errors.Is(err, errHelperRefused) {
-		t.Errorf("a helper that fails: %v", err)
+	if err := handshakeHelper(srv.URL+"/mcp", sh(`exit 1`)); !errors.Is(err, errHelperFailed) || errors.Is(err, errHelperRefused) {
+		t.Errorf("a helper that fails to run is no refusal: %v", err)
+	}
+	denied := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", http.StatusForbidden) }))
+	defer denied.Close()
+	if err := handshakeHelper(denied.URL+"/mcp", sh(`echo '{"ahto-session":"x"}'`)); !errors.Is(err, errHelperRefused) {
+		t.Errorf("a 403 from the gateway: %v", err)
+	}
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "boom", http.StatusInternalServerError) }))
+	defer broken.Close()
+	if err := handshakeHelper(broken.URL+"/mcp", sh(`echo '{"ahto-session":"x"}'`)); err == nil || errors.Is(err, errHelperRefused) {
+		t.Errorf("a 500 is no refusal: %v", err)
+	}
+}
+
+// Doctor tries each entry's helper: a gateway that refuses it is a failure, one that does not
+// run is a warning.
+func TestDoctorTriesTheEntryHelpers(t *testing.T) {
+	dir := t.TempDir()
+	claude := filepath.Join(dir, ".claude.json")
+	cj := `{"mcpServers":{"ahto":{"type":"http","url":"http://127.0.0.1:8088/mcp","headersHelper":"/bin/ahto mcp-headers --listen 127.0.0.1:8088 --member"}}}`
+	if err := os.WriteFile(claude, []byte(cj), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		err   error
+		level git.CheckLevel
+		said  string
+	}{
+		{nil, git.CheckOK, ""},
+		{errHelperRefused, git.CheckError, "the gateway refuses its helper"},
+		{errHelperFailed, git.CheckWarn, "its helper did not run"},
+	} {
+		sd := &signinDoctor{cfg: Settings{}, claudeJSON: claude, handshake: func(string, []string) error { return tc.err }}
+		var got check
+		for _, c := range sd.checks() {
+			if strings.HasPrefix(c.Name, "sign-in: MCP entry") {
+				got = c
+			}
+		}
+		if got.Level != tc.level || !strings.Contains(got.Message, tc.said) {
+			t.Errorf("%v: %+v", tc.err, got)
+		}
 	}
 }

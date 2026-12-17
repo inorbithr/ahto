@@ -505,19 +505,26 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 	}
 	refused := ""
 	if h := s.keptHelper(e.scope); s.identity && h != "" {
-		// One handshake with the helper as it stands: a helper the gateway refuses is replaced,
-		// whatever its shape, since keeping it keeps the agent signed out.
-		if refused = s.helperRefusal(h, e.url); refused != "" {
+		// One handshake with the helper as it stands. Only the gateway's refusal counts, and
+		// only a helper ahto wrote is replaced for it: someone else's helper is kept, with the
+		// line to run, and a helper that did not run is kept and reported.
+		kind, why := s.checkHelper(h)
+		refusal, failure := s.probeHelper(h, e.url)
+		switch {
+		case failure != "":
+			return keep(" (its headers helper did not run, so it was not replaced: " + failure + ")")
+		case kind == helperOther && refusal != "":
+			return keep(" (it has a headers helper, kept: " + why + "; the gateway refuses it: " + refusal +
+				"; to replace it, run claude mcp remove ahto --scope " + e.scope + " and then ahto setup again)")
+		case kind == helperOther || (kind == helperOtherRole && refusal == ""):
+			return keep(" (it has a headers helper, kept: " + why + ")")
+		case refusal != "":
 			if s.agent == nil {
-				return keep(" (its headers helper was refused: " + refused + "; --agent-role owner signs in with the node's key, which an agent never gets, so run setup again with an agent role)")
+				return keep(" (its headers helper was refused: " + refusal + "; --agent-role owner signs in with the node's key, which an agent never gets, so run setup again with an agent role)")
 			}
-		} else {
-			switch kind, why := s.checkHelper(h); {
-			case kind == helperCurrent && !stale:
-				return keep(" (it already has a headers helper)")
-			case kind == helperOther:
-				return keep(" (it has a headers helper, kept: " + why + ")")
-			}
+			refused = refusal
+		case kind == helperCurrent && !stale:
+			return keep(" (it already has a headers helper)")
 		}
 	}
 	tok := ""
@@ -557,30 +564,39 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 	return true, nil
 }
 
-// errHelperRefused is a headers helper whose sign-in the gateway refuses.
+// errHelperRefused is a headers helper whose sign-in the gateway refuses: only the gateway's
+// own answer counts (401, 403, or unauthenticated in a 200).
 var errHelperRefused = errors.New("refused")
 
-// helperRefusal runs the kept helper h once (handshake) and says why the gateway refuses it,
-// "" when it works or when the answer is no refusal (the gateway or the container is down:
-// nothing is changed on a guess).
-func (s *agentSetup) helperRefusal(h, mcpURL string) string {
+// errHelperFailed is a headers helper that did not run to an answer. It is reported and the
+// entry is kept.
+var errHelperFailed = errors.New("did not run")
+
+// probeHelper runs the kept helper h once (handshake). refusal is the gateway's refusal of it;
+// failure is why it did not run to an answer (a timeout, a missing binary, a container that
+// is down). Both are "" when it works, or when the gateway could not be reached.
+func (s *agentSetup) probeHelper(h, mcpURL string) (refusal, failure string) {
 	if s.handshake == nil {
-		return ""
+		return "", ""
 	}
 	argv, err := splitCommand(h)
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	if err := s.handshake(mcpURL, argv); errors.Is(err, errHelperRefused) {
-		return err.Error()
+	switch err := s.handshake(mcpURL, argv); {
+	case errors.Is(err, errHelperRefused):
+		return err.Error(), ""
+	case errors.Is(err, errHelperFailed):
+		return "", err.Error()
 	}
-	return ""
+	return "", ""
 }
 
 // handshakeHelper is agentSetup.handshake: it makes the headers with argv (the way
-// `ahto mcp-proxy --headers-helper` does) and sends one tools/list to mcpURL with them. A
-// helper that fails, a 401 or 403, and an unauthenticated tool result ("sign in first") are
-// refusals; any other failure is returned as it is.
+// `ahto mcp-proxy --headers-helper` does) and sends one tools/list to mcpURL with them. Only
+// the gateway's answer is a refusal (errHelperRefused): a 401 or 403, or an unauthenticated
+// tool result ("sign in first"). A helper that did not run is errHelperFailed; any other
+// failure is returned as it is.
 func handshakeHelper(mcpURL string, argv []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), proveTimeout)
 	defer cancel()
@@ -591,15 +607,18 @@ func handshakeHelper(mcpURL string, argv []string) error {
 	var out bytes.Buffer
 	err = p.exchange(ctx, []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`), &out)
 	var d *gatewayDown
+	var a *gatewayAnswer
 	switch {
 	case err == nil && unauthenticatedResult(bytes.TrimSpace(out.Bytes())):
 		return fmt.Errorf("%w: the gateway answered unauthenticated (sign in first)", errHelperRefused)
 	case err == nil:
 		return nil
+	case errors.As(err, &a) && (a.status == http.StatusUnauthorized || a.status == http.StatusForbidden):
+		return fmt.Errorf("%w: the gateway answered %d", errHelperRefused, a.status)
 	case errors.As(err, &d) && strings.HasPrefix(d.why, "the headers helper"):
-		return fmt.Errorf("%w: %s", errHelperRefused, d.why)
-	case strings.Contains(err.Error(), "answered 401") || strings.Contains(err.Error(), "answered 403"):
-		return fmt.Errorf("%w: %s", errHelperRefused, "the gateway answered 401 or 403")
+		// The helper did not run (a timeout, a prompt, a missing binary, a container that is
+		// down): no answer from the gateway, so no refusal.
+		return fmt.Errorf("%w: %s", errHelperFailed, d.why)
 	}
 	return err
 }
@@ -608,9 +627,10 @@ func handshakeHelper(mcpURL string, argv []string) error {
 type helperKind int
 
 const (
-	helperCurrent helperKind = iota // ahto's shape, the right address and role: keep
-	helperStale                     // ahto's shape and role, a missing or other address: replace
-	helperOther                     // another command or shape, or another role: keep, and say why
+	helperCurrent   helperKind = iota // ahto's shape, the right address and role: keep
+	helperStale                       // ahto's shape and role, a missing or other address: replace
+	helperOther                       // another command or shape (someone else's): keep, and say why
+	helperOtherRole                   // ahto's shape with another role than this run's: keep, unless the gateway refuses it
 )
 
 // checkHelper reads h against the helper this run would write. It is ahto's only when it is
@@ -638,7 +658,7 @@ func (s *agentSetup) checkHelper(h string) (helperKind, string) {
 		return helperOther, "it has more than --listen and --member or --grants (" + strings.Join(f, " ") + "), so it is not one ahto wrote"
 	}
 	if want := s.roleName(); have != want {
-		return helperOther, "its role differs from this run's (" + have + " there, " + want + " here); setup never changes the role"
+		return helperOtherRole, "its role differs from this run's (" + have + " there, " + want + " here); setup never changes the role"
 	}
 	if got != s.listen {
 		return helperStale, ""

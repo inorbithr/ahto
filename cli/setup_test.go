@@ -1086,14 +1086,17 @@ func TestSetupReplacesARefusedHelper(t *testing.T) {
 	for _, tc := range []struct {
 		name, stored, role string
 		refuse             func(helper string) bool // the gateway refuses a helper
+		fail               bool                     // the helper does not run at all
 		replaced           bool
 		said               string
 	}{
-		{"owner helper refused, member now", prefix, "member", func(h string) bool { return !strings.Contains(h, "--member") }, true, "signs in with the agent credential member, never the node's key"},
-		{"the same helper works", prefix + " --member", "member", func(string) bool { return false }, false, "already has a headers helper"},
-		{"owner helper works, kept as before", prefix, "member", func(string) bool { return false }, false, "never changes the role"},
-		{"refused, and the replacement too", prefix, "member", func(string) bool { return true }, false, "did not work either"},
-		{"refused, owner run", prefix, "", func(string) bool { return true }, false, "never gets"},
+		{"owner helper refused, member now", prefix, "member", func(h string) bool { return !strings.Contains(h, "--member") }, false, true, "signs in with the agent credential member, never the node's key"},
+		{"the same helper works", prefix + " --member", "member", func(string) bool { return false }, false, false, "already has a headers helper"},
+		{"owner helper works, kept as before", prefix, "member", func(string) bool { return false }, false, false, "never changes the role"},
+		{"refused, and the replacement too", prefix, "member", func(string) bool { return true }, false, false, "did not work either"},
+		{"refused, owner run", prefix, "", func(string) bool { return true }, false, false, "never gets"},
+		{"the helper fails to run", prefix, "member", func(string) bool { return false }, true, false, "did not run, so it was not replaced"},
+		{"someone else's helper, refused", "ssh box ahto mcp-headers --listen 127.0.0.1:8088", "member", func(string) bool { return true }, false, false, "not one ahto wrote"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, out, calls := fakeSetup(t, "claude")
@@ -1108,6 +1111,9 @@ func TestSetupReplacesARefusedHelper(t *testing.T) {
 			var tried []string
 			s.handshake = func(url string, argv []string) error {
 				tried = append(tried, strings.Join(argv, " "))
+				if tc.fail {
+					return fmt.Errorf("%w: the headers helper failed (exit 1)", errHelperFailed)
+				}
 				if tc.refuse(strings.Join(argv, " ")) {
 					return fmt.Errorf("%w: the gateway answered unauthenticated (sign in first)", errHelperRefused)
 				}
