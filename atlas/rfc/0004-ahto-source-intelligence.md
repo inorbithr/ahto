@@ -5099,6 +5099,13 @@ the conflict blobs into the object store as unreferenced loose objects.
     Both go into `.env.example`. The list call uses the token the forge client already
     resolves (RFC 0046 token sources); with none, a public repository still works at the
     unauthenticated limit, thanks to the ETag, and a private one is `unchecked`.
+11. **Fork heads stay out of the index.** Fork heads fetched to `refs/ahto/pr/*` are never
+    indexed, searched or served. Crawl, parse and query ignore that namespace.
+12. **Notices are filtered by read right.** `WatchNotices` and the phone item are filtered per
+    event by the caller's read right on that repository (scoped grants). A `never_share`
+    repository (RFC 0062) never leaves the node through them.
+13. **A disk cap for fork-head fetches.** A fork whose fetch passes a size bound is skipped and
+    logged once.
 
 ### Tests
 
@@ -5111,6 +5118,13 @@ the conflict blobs into the object store as unreferenced loose objects.
 - `syncer`: a table test over `(previous state, base moved, head moved)` for which runs happen
   and which events come; a pass after an unchanged crawl; a stopped job runs nothing; the
   100-PR repository stays at the cap with one `merge-tree` per changed pair.
+- Fork heads: a repository with a fork head fetched to `refs/ahto/pr/*` gives no file, symbol,
+  search hit or served page from that namespace (crawl, parse and query each ignore it).
+- Read right: a caller without read right on the repository gets no event from `WatchNotices`
+  and no phone item for it; a `never_share` repository emits neither; a caller with scoped
+  grants gets only the events of repositories they may read.
+- Disk cap: a fork whose fetch passes the size bound is skipped and logged once, and the pass
+  goes on with the other pulls.
 - Delivery: one event is one `PhoneItem`, one stream message and one task comment (with the
   actor), each failing alone; a repeat of the same `id` is dropped; `pr.clean` clears the item.
 - Cost: the existing sync benchmarks before and after with the pass on and PRs zero (no cost
