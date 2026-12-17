@@ -1,0 +1,31 @@
+name: image-checks
+description: >-
+  Build the two container targets of the release from the Linux archives in dist/ and check them,
+  with no registry login and no push: the plain image answers its own version (smoke), and the
+  claude image has its binary's file capabilities, mode and owner and refuses the agent user
+  (scripts/deploy-check.sh claude-image). The image job runs it before it logs in, and the
+  rehearsal runs it too, so a tag is never the first run of this leg (issue 1773).
+inputs:
+  tag:
+    description: The version the image is built as, for example v0.2.5.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+      run: |
+        docker buildx build -f deploy/docker/Dockerfile --target release --load \
+          --build-arg "AHTO_VERSION=$TAG" -t ahto:smoke .
+        test "$(docker run --rm ahto:smoke --version)" = "ahto version $TAG"
+    # The claude image target: the binary's file capabilities, mode and owner, and that the
+    # agent user cannot start it (scripts/deploy-check.sh claude-image).
+    - shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+      run: |
+        docker buildx build -f deploy/docker/Dockerfile --target claude-release --load \
+          --build-arg "AHTO_VERSION=$TAG" -t ahto:smoke-claude .
+        AHTO_IMAGE=ahto:smoke-claude scripts/deploy-check.sh claude-image
