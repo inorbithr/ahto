@@ -31,12 +31,26 @@ import (
 // be asked what its own ahto signs in with.
 type keyReport struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
-	Source      string `json:"source"`               // what names the key: the node key, identity.owner_key_file, an agent credential
-	Node        bool   `json:"node_key,omitempty"`   // it is the gateway's own node key
-	State       string `json:"state"`                // live, revoked, unknown (the log is not on that machine) or none (no key there)
-	Entry       uint64 `json:"revoked_at,omitempty"` // the log entry that revoked it
-	File        string `json:"file,omitempty"`       // the agent credential's key file (a path, never its content)
+	Source      string `json:"source"`                 // what names the key: the node key, identity.owner_key_file, an agent credential
+	Node        bool   `json:"node_key,omitempty"`     // it is the gateway's own node key
+	State       string `json:"state"`                  // live, revoked, unknown (the log is not on that machine) or none (no key there)
+	Entry       uint64 `json:"revoked_at,omitempty"`   // the log entry that revoked it
+	Time        string `json:"revoked_time,omitempty"` // when the log entry that revoked it was made (RFC 3339, UTC)
+	File        string `json:"file,omitempty"`         // the agent credential's key file (a path, never its content)
 }
+
+// pathStatus is the answer for one sign-in path, the one record behind `ahto doctor`'s line
+// and `ahto identity status` (text and -o json): the check line, the key, whether the path
+// works and why not, and the remedy. Its JSON is the documented shape (docs/identity.md).
+type pathStatus struct {
+	check
+	Key    keyReport `json:"key"`
+	Works  *bool     `json:"works"`            // true works, false refused, null not known
+	Reason string    `json:"reason,omitempty"` // revoked, unverified, no_key, not_made, node_key, helper_refused, helper_failed, unreadable
+	Fix    string    `json:"fix,omitempty"`    // what to run, when something is wrong
+}
+
+func boolp(b bool) *bool { return &b }
 
 // localKeyReport is the key this machine's ahto signs in with for role: "owner" (the command
 // line's owner key, identity.owner_key_file else the node key), or an agent credential's key
@@ -80,6 +94,7 @@ func keyOf(cfg Settings, pub ed25519.PublicKey) keyReport {
 	switch e, revoked, haveLog := logRevoke(cfg, pub); {
 	case revoked:
 		r.State, r.Entry = "revoked", e.Index
+		r.Time = time.Unix(int64(e.Time), 0).UTC().Format(time.RFC3339) //nolint:gosec // a log time
 	case haveLog:
 		r.State = "live"
 	}
@@ -99,7 +114,18 @@ type signinDoctor struct {
 
 // checks is the doctor's identity section: one line per sign-in path.
 func (d *signinDoctor) checks() []check {
-	var out []check
+	st := d.statuses()
+	out := make([]check, len(st))
+	for i, s := range st {
+		out[i] = s.check
+	}
+	return out
+}
+
+// statuses is every sign-in path of this machine, answered once for `ahto doctor` and
+// `ahto identity status`.
+func (d *signinDoctor) statuses() []pathStatus {
+	var out []pathStatus
 	out = append(out, d.line("sign-in: host CLI", nil, "owner", "", true))
 	prefixes := []string{}
 	if d.prefix != "" {
@@ -124,7 +150,8 @@ func (d *signinDoctor) checks() []check {
 			name += " " + p.url
 		}
 		if p.fixed {
-			out = append(out, check{Name: name, Level: git.CheckOK, Message: "no key: it sends a fixed header (the write token), not a sign-in"})
+			out = append(out, pathStatus{check: check{Name: name, Level: git.CheckOK, Message: "no key: it sends a fixed header (the write token), not a sign-in"},
+				Key: keyReport{State: "none", Source: "a fixed header"}, Works: boolp(true), Reason: "fixed_header"})
 			continue
 		}
 		c := d.line(name, strings.Fields(p.prefix), p.role, p.url, false)
@@ -135,7 +162,7 @@ func (d *signinDoctor) checks() []check {
 
 // tryHelper adds to c what one call with the entry's own helper says: the gateway refusing it
 // is a failure, a helper that does not run is a warning (the entry is not at fault yet).
-func (d *signinDoctor) tryHelper(c check, p entryPath) check {
+func (d *signinDoctor) tryHelper(c pathStatus, p entryPath) pathStatus {
 	if d.handshake == nil || p.helper == "" || p.url == "" {
 		return c
 	}
@@ -146,23 +173,29 @@ func (d *signinDoctor) tryHelper(c check, p entryPath) check {
 	switch err := d.handshake(p.url, argv); {
 	case errors.Is(err, errHelperRefused):
 		c.Level, c.Message = git.CheckError, c.Message+"; the gateway refuses its helper ("+ui.Clean(err.Error())+")"
+		c.Works, c.Reason = boolp(false), "helper_refused"
 	case errors.Is(err, errHelperFailed):
 		if c.Level == git.CheckOK {
 			c.Level = git.CheckWarn
 		}
 		c.Message += "; its helper did not run: " + ui.Clean(err.Error())
+		if c.Works == nil || *c.Works {
+			c.Works, c.Reason = nil, "helper_failed"
+		}
 	}
 	return c
 }
 
-// line is the check for one path: the key at prefix (this machine when empty) for role.
-func (d *signinDoctor) line(name string, prefix []string, role, url string, host bool) check {
-	c := check{Name: name}
+// line is the status of one path: the key at prefix (this machine when empty) for role.
+func (d *signinDoctor) line(name string, prefix []string, role, url string, host bool) pathStatus {
+	c := pathStatus{check: check{Name: name}}
 	r, err := d.report(prefix, role)
 	if err != nil {
 		c.Level, c.Message = git.CheckWarn, "could not read the key there: "+ui.Clean(err.Error())
+		c.Reason = "unreadable"
 		return c
 	}
+	c.Key = r
 	key := r.Fingerprint
 	if key == "" {
 		key = "no key"
@@ -174,13 +207,35 @@ func (d *signinDoctor) line(name string, prefix []string, role, url string, host
 	fix := d.fix(prefix, role, url, host)
 	switch {
 	case r.State == "revoked":
-		c.Level, c.Message = git.CheckError, c.Message+"; "+fix
+		c.Level, c.Message, c.Fix = git.CheckError, c.Message+"; "+fix, strings.TrimPrefix(fix, "fix: ")
+		c.Works, c.Reason = boolp(false), "revoked"
 	case r.Node && !host:
-		c.Level, c.Message = git.CheckWarn, c.Message+"; this path signs in with the gateway's own node key, which an agent never needs; "+fix
+		c.Level, c.Message, c.Fix = git.CheckWarn, c.Message+"; this path signs in with the gateway's own node key, which an agent never needs; "+fix, strings.TrimPrefix(fix, "fix: ")
+		c.Works, c.Reason = boolp(r.State == "live"), "node_key"
+		if r.State != "live" {
+			c.Works = nil // the log is not on that machine, so only the gateway knows
+		}
 	case r.Node:
 		c.Level, c.Message = git.CheckOK, c.Message+"; the gateway's own node key (identity.owner_key_file names a key of your own)"
+		if r.State == "live" {
+			c.Works = boolp(true)
+		} else {
+			c.Reason = "unverified"
+		}
 	default:
 		c.Level = git.CheckOK
+		switch r.State {
+		case "live":
+			c.Works = boolp(true)
+		case "none":
+			if role == "" || role == "owner" {
+				c.Works, c.Reason, c.Fix = boolp(false), "no_key", strings.TrimPrefix(fix, "fix: ")
+			} else {
+				c.Reason = "not_made"
+			}
+		default:
+			c.Reason = "unverified" // the log is not on that machine, so only the gateway knows
+		}
 	}
 	return c
 }
