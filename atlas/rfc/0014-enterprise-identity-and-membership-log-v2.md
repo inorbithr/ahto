@@ -4463,10 +4463,14 @@ refusal `not_offered`, which also keeps the item off a member's lists).
    repair: the app shows "you revoked this agent at <time>". Repair covers the cascade case
    only, where the owner key was revoked and took the agent credential with it (Study 0113).
 2. **The request names what it replaces, and the gateway verifies it.** The named credential
-   must be an agent credential of this node on the log, revoked by that cascade or unknown to
-   the session that asks. The gateway shows it as VERIFIED: "replaces agent key <fp>, revoked
+   must be an agent credential of this node on the log, revoked by that cascade (no
+   `KindRevokeCredential` of its own), checked on the log. The gateway shows it as VERIFIED: "replaces agent key <fp>, revoked
    <time>". A request with no prior credential is refused (`no_prior`); a first admit stays with
    `ahto setup`. A live credential is refused (`still_live`).
+   There is one pending request per `replaces`. A second proven filing that names the same
+   credential marks both "contested": neither can be signed from the phone, and the desktop
+   shows them side by side. The admit entry records `replaces`, and the gateway refuses any
+   later request that names an already-replaced credential (`already_replaced`).
 3. **Proof of possession.** The request carries a signature by the agent's new private key,
    domain `ahto-admit-request-v1`, over the gateway's nonce and every field of the request.
    `WatchAgentAdmit`, `RenewAgentAdmit` and `GetAgentAdmit` also prove possession: each is
@@ -4482,7 +4486,9 @@ refusal `not_offered`, which also keeps the item off a member's lists).
    `<key>.request` (in the owner's home, mode 0600), matches the request id and fingerprint, and
    marks the item "filed by the helper at <path> on this machine (verified)". An item without
    that mark is shown as unverified, is never at level `now`, and cannot be signed from the
-   phone; the owner approves it at the desktop.
+   phone; the owner approves it at the desktop. The app takes the helper path from the agent's
+   own config entry (the `headersHelper` entry it reads itself) and the fingerprint from the key
+   file at that path; neither comes from the request, and `<key>.request` holds no key material.
 6. **Grants are bounded on the server.** At filing the gateway refuses any role other than
    `member` and any grant outside the agent ceiling (read-only). The item shows the grants. The
    signer refuses a digest whose grants exceed the ceiling, enforced in code.
@@ -4605,7 +4611,7 @@ its own entry.
 | Threat | What it can do | What stops it |
 | --- | --- | --- |
 | A stolen helper file (the agent key at `agent-key`) | Signs in as the agent member, read-only, until revoked; cannot approve anything | Unchanged by this design: the file is already the credential. Revoke works as today. The new path adds nothing for it: a key that is already admitted needs no request, and one that is revoked is never re-filed: the helper makes a fresh key each time and the gateway refuses a revoked fingerprint (R2a 1). |
-| A local process that files requests (malicious or noisy) | Floods the owner's phone, or files a request with a key it controls and a label that looks like the owner's agent | Filing is accepted only on loopback, the local socket and the helper-prefix path, never on a public or `allow_remote` gateway, so a gateway reachable from outside cannot flood the owner or fill the slots (R2a 4); a request must name a revoked agent credential of this node, checked on the log (R2a 2); proof of possession (R2a 3); caps, a phone-item budget and backoff (R5, R2a 8); an uncorroborated item is never at level `now` and cannot be signed from the phone (R2a 5); labels are sanitised and shown as unverified (R2a 9); nothing is admitted without the owner's signature; a denied key is silent for the backoff. The label is untrusted, the fingerprint is the thing to compare, and the helper prints the same fingerprint on its stderr so the owner can compare it with the phone. |
+| A local process that files requests (malicious or noisy) | Floods the owner's phone, or files a request with a key it controls and a label that looks like the owner's agent | Filing is accepted only on loopback, the local socket and the helper-prefix path, never on a public or `allow_remote` gateway, so a gateway reachable from outside cannot flood the owner or fill the slots (R2a 4); a request must name a revoked agent credential of this node, checked on the log (R2a 2); proof of possession (R2a 3); caps, a phone-item budget and backoff (R5, R2a 8); an uncorroborated item is never at level `now` and cannot be signed from the phone (R2a 5); labels are sanitised and shown as unverified (R2a 9); nothing is admitted without the owner's signature; a denied key is silent for the backoff. The label is untrusted; the defense is the local corroboration of R2a 5, since the owner never sees the helper's stderr. |
 | Replay of an approval | An old signature admits a key again | The digest binds key, grants, nonce, expiry; a nonce is single-use and kept in memory for the life of the request and then in the log entry (the admit entry carries the request nonce, so a replay after a restart hits "already admitted"); expiry is checked by the gateway's clock. |
 | A request altered between filing and signing | A different key admitted under the owner's approval | The terminal app and the phone show the fields the digest covers and sign that digest; the gateway recomputes the digest from its stored request, never from the approver's copy. |
 | An agent the owner revoked on purpose | Asks to come back | The gateway refuses the revoked fingerprint, and the app shows "you revoked this agent at <time>" (R2a 1). |
@@ -4651,12 +4657,12 @@ status, doctor and the helper agree on every fixture (one function behind all th
    beside the join requests, no log write; `proto`, `proto:sdk`, `proto:check`. Tests:
    a deny-all rpc policy refuses it, a public or `allow_remote` gateway refuses it, a revoked
    fingerprint, a live or missing prior credential, an unproven filing and a role or grant above
-   the ceiling are refused, a 128-bit nonce, labels sanitised, dedupe by key, caps, budget, expiry, goroutines back to baseline under `-race`, no log head change
+   the ceiling are refused, a 128-bit nonce, labels sanitised, dedupe by key, one pending request per `replaces`, a second proven filing for the same credential marks both contested, caps, budget, expiry, goroutines back to baseline under `-race`, no log head change
    (acceptance 2), benchmark of `headersWith` before and after (R7).
 3. **Gateway: approve and decline.** `ApproveAgentAdmit`, `DeclineAgentAdmit`, the
    `ahto-admit-agent-v1` digest and domain test, the signer check against the log, the admit
    entry written by the gateway with the nonce, the network id and node credential id in the
-   digest, approve refused after expiry. Tests: acceptance 4 and 5 (altered key,
+   digest, approve refused after expiry, a contested request cannot be signed from the phone, the admit entry records `replaces` and a later request naming it is refused `already_replaced`. Tests: acceptance 4 and 5 (altered key,
    grants, nonce, expiry; replay; non-owner, member and revoked owner credential; the agent's
    own session gets `not_offered`).
 4. **Helper: file, wait, rewrite.** `memberSessionOf` files the request on a typed refusal,
