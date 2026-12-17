@@ -214,13 +214,26 @@ The rc is still a trial, so the tap job
 the crawl bundle job run for it; the bundle job moves the signed `latest.json`, and the final
 release's run moves it again.
 
-The file is an overview, not a list of pull requests (GitHub adds that list below it). Follow
-`docs/releases/v0.1.5.md`: `## Highlights`, one line with the commit count since the last
-release, the few changes that matter most as numbered items, each with what a user gains and
-its pull requests, then "Also in this release:" for the smaller ones and "Breaking change" for
-anything a user must change. End with an `Upgrade:` line that links
-[Upgrading](getting-started.md#upgrading) (the commands per install method) and says whether the
-lake schema changed and what must be restarted.
+The file is an overview, not a list of pull requests (GitHub adds that list below it, and the
+file never carries a "What's Changed" list). Copy `docs/releases/TEMPLATE.md`; `docs/releases/v0.2.5.md`
+is a finished one. The shape, so a reader sees the message in ten seconds:
+
+1. `## ahto X.Y.Z`, then one **bold** line that says what a user gains and the one thing to read
+   first, then a line on whether a data migration is needed.
+2. `## Highlights`: four short sections at most (`###`, a few words each), every bullet one
+   sentence that starts with a **bold lead**, and its pull requests.
+3. `## Before you upgrade`: what may refuse something that worked before, a table of new settings
+   (setting, what it does, its default), and the smaller changes.
+4. `## Everything else`: everything that is left, one collapsible `<details>` block per area, and
+   design documents (RFCs, studies, no code) in their own block grouped by area. Every pull
+   request number of the release is kept somewhere in the file.
+
+A paragraph is 3 sentences at most; put the rest in bullets. `scripts/release-overview-check.sh
+<file>` fails a file with no bold summary, no `## Highlights`, no `## Before you upgrade`, a
+"What's Changed" heading or a longer paragraph; the first job of the release runs it on the file
+the tag uses, the rehearsal's too, and `scripts/release-overview-check-test.sh` proves it
+(`mise run release:test`). It checks the shape, not the facts: say what a user gains, not what
+changed in the code. An older file (before v0.2.5) does not follow this shape.
 Editing the file after the release is published changes nothing; edit the release on GitHub
 instead. The generated notes start at the last published release, not at the previous tag, so
 the pull requests of a tag whose build failed (and so has no release) are not lost.

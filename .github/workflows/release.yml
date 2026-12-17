@@ -88,8 +88,9 @@ jobs:
             echo "::error::$AHTO_VERSION exists already; rehearse the next tag"; exit 1
           fi
           # Every tag needs highlights; a '-' tag may use its base version's file, the one the
-          # final tag will use (scripts/release-notes.sh).
-          scripts/release-notes.sh "$AHTO_VERSION" >/dev/null
+          # final tag will use (scripts/release-notes.sh). The file must have the shape of
+          # docs/releases/TEMPLATE.md (scripts/release-overview-check.sh).
+          scripts/release-overview-check.sh "$(scripts/release-notes.sh "$AHTO_VERSION")"
           echo "tag=$AHTO_VERSION" >>"$GITHUB_OUTPUT"
 
   web-app:
