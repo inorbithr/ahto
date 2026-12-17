@@ -19,9 +19,9 @@ can automate it".
 A release works, but it is slow, and some steps depend on a person. Facts, read on 2026-12-17
 at main 9cf6949c (v0.2.6 in progress):
 
-- **The v0.2.5 tag was cut at 2026-12-17 12:10 CET, and the Homebrew tap stayed on 0.2.4.**
-  `brew install` gave users a CLI that cannot read the `identity:` settings section. The
-  release itself was green.
+- **The Homebrew tap moves only when a person merges its pull request.** For v0.2.5 the tap
+  pull request merged about an hour after the tag. Until then `brew install` gave a 0.2.4 CLI
+  that cannot read the `identity:` settings section, and nothing in the release run said so.
 - **Release notes needed a hand edit.** The highlights file is checked before the tag
   (`scripts/release-notes.sh`, called at `.github/workflows/release.yml:93`), but nothing checks
   the text that lands on the published release.
@@ -54,8 +54,8 @@ Three facts in the repository, each enough on its own:
 
 On top of that, the job is built not to block: `release.yml:881-883` says "a tap problem never
 blocks the release". That is right for publish, and wrong for the question "did the tap move".
-I could not read the tap's pull request list from this session (GitHub was unreachable), so
-which of the three hit v0.2.5 is for the first rehearsal of part 2 to say. The design closes all
+For v0.2.5 it was the first: the tap pull request was opened and merged by hand later. The
+other two did not fire, but they would fail the same way, without a sound. The design closes all
 three.
 
 ## What exists today, and what this RFC does not repeat
@@ -274,14 +274,14 @@ already specs, so part 3 checks `atlas/specs/` and changes the spec only if a ru
 
 ## Estimate
 
-Hours of focused work by one worker, with tests and the PR text. Review wait and CI time are not
-in it.
+Hours at agent speed: one worker, focused, with tests and the PR text, no padding. Review wait
+and CI time are not in it.
 
 | Part | Hours | What drives it |
 | --- | --- | --- |
-| 1. One command, one approval | 10 | The wait-and-verify loop on the approval and on commit identity, plus a fake `gh` for tests. |
-| 2. Tap and notes inside the release job | 6 | Three small edits (`tap.sh`, `gate.sh`, `release.yml`) and a read-back check; live proof needs the tap's answer on auto-merge. |
-| 3. Canary channel | 14 | The `--channel` flag and release listing in `src/upgrade`, a canary path in `release.yml`, a cleanup job, and tests that stable never sees canary. |
-| 4. Post-release smoke test | 8 | A new workflow on two runners with brew and apt installs; most checks call existing scripts. |
-| 5. Mac gateway and CLI update | 12 | Porting the swap and rollback, moving every path to settings, the CLI backup and the fake-docker test. |
-| Total | 50 | About one working week for one worker; parts 2 and 4 alone (14 h) fix what v0.2.5 showed. |
+| 1. One command, one approval | 3 | The wait-and-verify loop on the approval and on commit identity, plus a fake `gh` for tests. |
+| 2. Tap and notes inside the release job | 2 | Three small edits (`tap.sh`, `gate.sh`, `release.yml`) and a read-back check; live proof needs the tap's answer on auto-merge. |
+| 3. Canary channel | 4 | The `--channel` flag and release listing in `src/upgrade`, a canary path in `release.yml`, a cleanup job, and tests that stable never sees canary. |
+| 4. Post-release smoke test | 3 | A new workflow on two runners with brew and apt installs; most checks call existing scripts. |
+| 5. Mac gateway and CLI update | 3 | Porting the swap and rollback, moving every path to settings, the CLI backup and the fake-docker test. |
+| Total | 15 | About two working days for one worker; parts 2 and 4 alone (5 h) fix what v0.2.5 showed. |
