@@ -28,6 +28,7 @@ import (
 
 	"github.com/inorbithr/ahto/sdk/go"
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
+	"github.com/inorbithr/ahto/src/picture"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
@@ -223,15 +224,16 @@ type PhoneHub struct {
 	details     map[string]pendingDetail
 	detSeq      uint64
 	results     map[answerKey]phoneResult
-	ring        []ringSlot    // results in the order they were stored, a circle of PhoneMaxResults slots
-	rhead       int           // the oldest slot
-	agents      published     // the agents table as the phone gets it (RFC 0052, step 8)
-	state       published     // the status value
-	offers      published     // what the Mac allows the phone to start (RFC 0052, "The phone may start work")
-	requests    atomic.Bool   // p2p.phone.requests
-	reqRate     *cellLimit    // requests per phone, over every stream it has open (the RFC's flood limit)
-	reqDropped  atomic.Uint64 // results the app sent for a request that was not open
-	shares      published     // the shared terminals list (step 9)
+	ring        []ringSlot                    // results in the order they were stored, a circle of PhoneMaxResults slots
+	rhead       int                           // the oldest slot
+	agents      published                     // the agents table as the phone gets it (RFC 0052, step 8)
+	state       published                     // the status value
+	offers      published                     // what the Mac allows the phone to start (RFC 0052, "The phone may start work")
+	fingerprint atomic.Pointer[func() string] // the network fingerprint, for the sealed push; nil falls back to the network id
+	requests    atomic.Bool                   // p2p.phone.requests
+	reqRate     *cellLimit                    // requests per phone, over every stream it has open (the RFC's flood limit)
+	reqDropped  atomic.Uint64                 // results the app sent for a request that was not open
+	shares      published                     // the shared terminals list (step 9)
 	shared      map[string]*p2pv1.PhoneTerminal
 	reqs        map[string]*termReq // open terminal requests by request id, at most phoneMaxTermsPerNet
 	terminals   atomic.Bool         // p2p.phone.terminals
@@ -501,26 +503,26 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 		return nil, status.Errorf(codes.InvalidArgument, "seq is at most %d", uint64(phoneMaxSeq))
 	}
 	h.mu.Lock()
-	resp, wake, err := h.publishLocked(req, refused)
+	resp, wake, newest, err := h.publishLocked(req, refused)
 	h.mu.Unlock()
 	if len(wake) > 0 { // outside the lock: the token store may write a file
 		ps := h.push.Load()
-		ps.tokens.wake(ps.sender, wake)
+		ps.tokens.wake(ps.sender, wake, pushItem{hub: h, it: newest})
 	}
 	return resp, err
 }
 
 // publishLocked is Publish under the hub's lock. wake lists the paired phones that are not
-// connected, when an upsert is new to the table and the push is on.
-func (h *PhoneHub) publishLocked(req *p2pv1.PublishItemsRequest, refused []*p2pv1.RefusedItem) (resp *p2pv1.PublishItemsResponse, wake []string, err error) {
+// connected, when an upsert is new to the table and the push is on; newest is the last new upsert.
+func (h *PhoneHub) publishLocked(req *p2pv1.PublishItemsRequest, refused []*p2pv1.RefusedItem) (resp *p2pv1.PublishItemsResponse, wake []string, newest *p2pv1.PhoneItem, err error) {
 	if !req.GetSnapshot() && req.GetSeq() != 0 && req.GetSeq() <= h.seq {
-		return nil, nil, status.Errorf(codes.FailedPrecondition, "seq %d is not newer than %d", req.GetSeq(), h.seq)
+		return nil, nil, nil, status.Errorf(codes.FailedPrecondition, "seq %d is not newer than %d", req.GetSeq(), h.seq)
 	}
 	if n := h.countAfter(req); n > PhoneMaxItems {
-		return nil, nil, status.Errorf(codes.ResourceExhausted, "the table would hold %d items; at most %d", n, PhoneMaxItems)
+		return nil, nil, nil, status.Errorf(codes.ResourceExhausted, "the table would hold %d items; at most %d", n, PhoneMaxItems)
 	}
 	if err := h.fits(req); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	seq := req.GetSeq()
 	if seq <= h.seq { // 0 means "the next"; a snapshot's lower seq is never taken back: the table only moves forward
@@ -533,12 +535,12 @@ func (h *PhoneHub) publishLocked(req *p2pv1.PublishItemsRequest, refused []*p2pv
 	for _, id := range req.GetResolvedIds() {
 		delete(h.items, id)
 	}
-	fresh := false
 	pushOn := h.push.Load() != nil
 	for _, it := range req.GetUpserts() {
-		if pushOn && !fresh {
-			_, had := h.items[it.GetId()]
-			fresh = !had
+		if pushOn {
+			if _, had := h.items[it.GetId()]; !had {
+				newest = it // the push names the newest new item of this publish
+			}
 		}
 		h.items[it.GetId()] = it
 	}
@@ -570,10 +572,10 @@ func (h *PhoneHub) publishLocked(req *p2pv1.PublishItemsRequest, refused []*p2pv
 			}
 		}
 	}
-	if fresh {
+	if newest != nil {
 		wake = h.awayPeers()
 	}
-	return &p2pv1.PublishItemsResponse{AcceptedSeq: seq, PhonesReached: reached, Refused: refused}, wake, nil
+	return &p2pv1.PublishItemsResponse{AcceptedSeq: seq, PhonesReached: reached, Refused: refused}, wake, newest, nil
 }
 
 // awayPeers lists the paired phones with no stream attached. Under the hub's lock.
@@ -1057,7 +1059,13 @@ func phoneSnakeCase(s string) bool {
 	return true
 }
 
-// PublishDetail sends the app's detail, or its refusal, to the phone that asked.
+// PhoneRefusedBadPicture is the refusal a phone gets when a detail's visual section is not a
+// picture of the format (RFC 0060).
+const PhoneRefusedBadPicture = "bad_picture"
+
+// PublishDetail sends the app's detail, or its refusal, to the phone that asked. A detail
+// whose visual section breaks the picture format is refused whole: the phone gets
+// PhoneRefusedBadPicture and the app gets InvalidArgument with the reason.
 func (h *PhoneHub) PublishDetail(req *p2pv1.PublishDetailRequest) error {
 	d := req.GetDetail()
 	if d == nil && req.GetRefused() == "" {
@@ -1069,6 +1077,12 @@ func (h *PhoneHub) PublishDetail(req *p2pv1.PublishDetailRequest) error {
 	if !phoneSnakeCase(req.GetRefused()) {
 		return status.Error(codes.InvalidArgument, "refused is snake case, at most 64 bytes")
 	}
+	// A picture in a visual section is checked here, before it is forwarded, by the one
+	// checker (RFC 0060), outside the lock: the check reads the bytes in place.
+	var pictureErr error
+	if d != nil {
+		pictureErr = picture.CheckDetail(d.GetCanonical())
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	p, ok := h.details[req.GetRequestId()]
@@ -1076,6 +1090,12 @@ func (h *PhoneHub) PublishDetail(req *p2pv1.PublishDetailRequest) error {
 		return status.Error(codes.InvalidArgument, "no such detail request")
 	}
 	delete(h.details, req.GetRequestId())
+	if pictureErr != nil {
+		// The phone is told the detail was refused, and the app why.
+		p.conn.offer(phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Detail{Detail: &p2pv1.PhoneDetailReply{
+			RequestId: p.phoneID, Refused: PhoneRefusedBadPicture}}}))
+		return status.Errorf(codes.InvalidArgument, "a visual section is not a picture: %v", pictureErr)
+	}
 	p.conn.offer(phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Detail{Detail: &p2pv1.PhoneDetailReply{
 		RequestId: p.phoneID, Detail: d, Refused: req.GetRefused()}}}))
 	return nil
@@ -1340,6 +1360,7 @@ func (s *PhoneLink) Follow(nodes []*Node) {
 		} else {
 			h.setGateway(nd.Self().ID.String()) // a node rebuilt with another key
 		}
+		h.setFingerprint(nd.networkFingerprint)
 		h.terminals.Store(s.terminals)
 		h.setRequests(s.requests)
 		h.signIn.Store(s.signIns[nd.n.ID])

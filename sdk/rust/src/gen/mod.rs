@@ -70,6 +70,13 @@ pub mod ahto {
             // @@protoc_insertion_point(ahto.p2p.v1)
         }
     }
+    pub mod picture {
+        // @@protoc_insertion_point(attribute:ahto.picture.v1)
+        pub mod v1 {
+            include!("ahto/picture/v1/ahto.picture.v1.rs");
+            // @@protoc_insertion_point(ahto.picture.v1)
+        }
+    }
     pub mod security {
         // @@protoc_insertion_point(attribute:ahto.security.v1)
         pub mod v1 {

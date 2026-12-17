@@ -310,6 +310,15 @@ func unauthenticatedResult(msg []byte) bool {
 	return false
 }
 
+// gatewayAnswer is the gateway's own non-2xx answer to a call, typed so a caller tells a
+// refusal (401, 403) from a failure to reach it.
+type gatewayAnswer struct {
+	status int
+	text   string
+}
+
+func (a *gatewayAnswer) Error() string { return a.text }
+
 // relay writes the gateway's answer to out. With hold set, a first answer that is an
 // unauthenticated tool result is not written but returned, for forward to decide.
 func (p *mcpProxy) relay(resp *http.Response, out io.Writer, hold bool) ([]byte, error) {
@@ -321,7 +330,7 @@ func (p *mcpProxy) relay(resp *http.Response, out io.Writer, hold bool) ([]byte,
 	}
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("the gateway answered %s: %s", resp.Status, strings.TrimSpace(string(b)))
+		return nil, &gatewayAnswer{status: resp.StatusCode, text: fmt.Sprintf("the gateway answered %s: %s", resp.Status, strings.TrimSpace(string(b)))}
 	}
 	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		sc := bufio.NewScanner(resp.Body)

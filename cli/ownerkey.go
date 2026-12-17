@@ -63,11 +63,7 @@ func explainRefusal(cfg Settings, k ed25519.PrivateKey, err error) error {
 	if !signInRefused(err) {
 		return err
 	}
-	n, nerr := cfg.P2P.Network("")
-	if nerr != nil {
-		return err
-	}
-	e, ok := keyRevoke(filepath.Join(cfg.P2P.AuthorityDir(n), "raft", "entries"), p2p.TagEd25519(k.Public().(ed25519.PublicKey)))
+	e, ok, _ := logRevoke(cfg, k.Public().(ed25519.PublicKey))
 	if !ok {
 		return err
 	}
@@ -77,6 +73,22 @@ func explainRefusal(cfg Settings, k ed25519.PrivateKey, err error) error {
 	}
 	return &explainedError{err, fmt.Sprintf("%s was revoked at entry %d on %s; set identity.owner_key_file to another bound key (docs/identity.md#locked-out-of-the-cli)",
 		which, e.Index, time.Unix(int64(e.Time), 0).UTC().Format(time.RFC3339))} //nolint:gosec // a log time
+}
+
+// logRevoke is the revoke of the Ed25519 key in the node's own copy of the membership log
+// (ok), and whether that copy is on this machine at all (haveLog): a doctor that finds no
+// revoke can say "live" only where the log is here.
+func logRevoke(cfg Settings, key ed25519.PublicKey) (e p2p.EntryV2, ok, haveLog bool) {
+	n, err := cfg.P2P.Network("")
+	if err != nil {
+		return p2p.EntryV2{}, false, false
+	}
+	path := filepath.Join(cfg.P2P.AuthorityDir(n), "raft", "entries")
+	if _, err := os.Stat(path); err != nil {
+		return p2p.EntryV2{}, false, false
+	}
+	e, ok = keyRevoke(path, p2p.TagEd25519(key))
+	return e, ok, true
 }
 
 // keyRevoke is the revoke of the credential key in the log's entries file (the raw entries

@@ -53,6 +53,8 @@ such a volume, run `chmod 0711 /data` once (for example `docker run --rm --user 
 chmod -v <volume>:/data <claude image> 0711 /data`): the `agent` user can then pass through
 `/data` to its home, `/data/agent`, but cannot list or read the rest.
 
+Never mount the docker socket into this image: the socket is root on the host for anyone who reaches it, the `agent` user included.
+
 **Known limit: the loopback.** The agent's program shares the container's network with the
 gateway, which needs no sign-in on loopback, so the program can call the gateway's API there,
 writes included (the gateway's own page even hands out the write token). Use this image only for

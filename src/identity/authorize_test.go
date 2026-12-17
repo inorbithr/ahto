@@ -473,6 +473,19 @@ func BenchmarkSessionGet(b *testing.B) {
 	}
 }
 
+// BenchmarkSessionError is the check the MCP transports make on a request that carries a
+// session, before the call's own Authorize: it must not allocate.
+func BenchmarkSessionError(b *testing.B) {
+	f := newFixture(b)
+	c := caller(b, f.session(b, f.person(b, "p1", RoleMember, "")))
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := f.svc.SessionError(c); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 // The enterprise profile, set by a policy entry: a session ends a day after sign-in, and
 // an hour idle refuses its calls, all but GetSession and SignOut, until its own key signs
 // in again on it; another key of the same person may not.

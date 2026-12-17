@@ -907,6 +907,20 @@
     "stream": true
   },
   {
+    "tag": "picture",
+    "name": "Check",
+    "method": "POST",
+    "path": "/v1/pictures/check",
+    "description": "Checks a picture strictly and masks nothing. ok is true when it is a picture of the\nformat; otherwise refusals says why. Errors: INVALID_ARGUMENT for a picture over 1 MiB."
+  },
+  {
+    "tag": "picture",
+    "name": "Make",
+    "method": "POST",
+    "path": "/v1/pictures/make",
+    "description": "Makes one picture from what an agent gave: a view tree (JSON that starts with an\nobject) or Mermaid text. It checks strictly, masks the secrets in every word, checks\nagain, fills a diagram's board and writes the text form. Mermaid outside the supported\nsubset comes back as a text picture of its source, with the reason. A picture that\nbreaks a rule, or is over max_bytes, is refused whole: picture is empty and refusals\nsays why (an answer, not an error). Errors: INVALID_ARGUMENT for a source over 1 MiB."
+  },
+  {
     "tag": "security",
     "name": "GetAdvisory",
     "method": "GET",

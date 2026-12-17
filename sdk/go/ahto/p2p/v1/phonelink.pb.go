@@ -4121,7 +4121,11 @@ type PhonePushToken struct {
 	// The device token, 1 to 100 bytes.
 	Token []byte `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
 	// "production" or "development": which APNs host the token belongs to. Anything else is refused.
-	Environment   string `protobuf:"bytes,2,opt,name=environment,proto3" json:"environment,omitempty"`
+	Environment string `protobuf:"bytes,2,opt,name=environment,proto3" json:"environment,omitempty"`
+	// The phone's X25519 public key, exactly 32 bytes (RFC 0052, "The sealed push"). When it is
+	// there the push carries the item, sealed to it with HPKE; any other length is stored as no key
+	// and the push stays generic. Never logged.
+	SealKey       []byte `protobuf:"bytes,3,opt,name=seal_key,json=sealKey,proto3" json:"seal_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4168,6 +4172,13 @@ func (x *PhonePushToken) GetEnvironment() string {
 		return x.Environment
 	}
 	return ""
+}
+
+func (x *PhonePushToken) GetSealKey() []byte {
+	if x != nil {
+		return x.SealKey
+	}
+	return nil
 }
 
 // PhoneDetailGet asks for the detail of an item.
@@ -5174,10 +5185,11 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\tchallenge\x18\x01 \x01(\fR\tchallenge\"F\n" +
 	"\vPhoneAttest\x12\x15\n" +
 	"\x06key_id\x18\x01 \x01(\fR\x05keyId\x12 \n" +
-	"\vattestation\x18\x02 \x01(\fR\vattestation\"H\n" +
+	"\vattestation\x18\x02 \x01(\fR\vattestation\"c\n" +
 	"\x0ePhonePushToken\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\fR\x05token\x12 \n" +
-	"\venvironment\x18\x02 \x01(\tR\venvironment\"H\n" +
+	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x19\n" +
+	"\bseal_key\x18\x03 \x01(\fR\asealKey\"H\n" +
 	"\x0ePhoneDetailGet\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x17\n" +

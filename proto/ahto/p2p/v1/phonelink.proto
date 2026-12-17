@@ -818,6 +818,10 @@ message PhonePushToken {
   bytes token = 1;
   // "production" or "development": which APNs host the token belongs to. Anything else is refused.
   string environment = 2;
+  // The phone's X25519 public key, exactly 32 bytes (RFC 0052, "The sealed push"). When it is
+  // there the push carries the item, sealed to it with HPKE; any other length is stored as no key
+  // and the push stays generic. Never logged.
+  bytes seal_key = 3;
 }
 
 // PhoneDetailGet asks for the detail of an item.

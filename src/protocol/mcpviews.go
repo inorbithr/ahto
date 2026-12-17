@@ -308,6 +308,17 @@ func (g *Gateway) viewHandler(h http.Handler) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		// A session that is unknown, ended or idle out is a 401, not a tool error in a 200: the
+		// client then asks its headers command again instead of keeping a dead session.
+		if f := g.opts.SessionError; f != nil {
+			if c := CallerOf(r.Context()); c != nil && c.HasSession {
+				if err := f(c); err != nil {
+					w.Header().Set("WWW-Authenticate", `Ahto-Session realm="ahto"`)
+					writeProblem(w, FromError(err))
+					return
+				}
+			}
+		}
 		h.ServeHTTP(w, r)
 	})
 }
