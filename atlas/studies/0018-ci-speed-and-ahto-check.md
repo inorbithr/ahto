@@ -519,3 +519,17 @@ Fix (PR #1379): `scripts/build.sh` takes an optional `AHTO_DIST=<dir>` (default 
 **Built.** `scripts/deploy-check.sh` (`ansible-guard` subcommand), `scripts/deploy-check-test.sh` (fake recursing shims first on PATH; refused in well under 5 s with no shim run; real binaries behind the shims pass; one missing tool and a link to mise are refused), `mise.toml` (`deploy:check:test`, uv pin), `ci/checks.json`.
 
 **Unproven.** A real `mise run deploy:ansible` was not run on purpose (it is the loop); whether uv 0.12.23 installs on a clean CI runner with attestation checks on is shown only by the CI run.
+
+### Path-only gitleaks allowlists hid every rule in a file (2026-12-17, issue #1823)
+
+**Asked.** `.gitleaks.toml` had three path-only allowlist entries (`.env`, `.cache/`, the Settings key fixture). Check what they hide and shrink it.
+
+**Found.** With gitleaks 8.30.1 (the version `mise.toml` pins), a global `[[allowlists]]` entry that names a path hides every rule's findings in that file, in both `gitleaks git` and `gitleaks dir`, even with `condition = "AND"`. The history scan uses the same config, so the old `.env` comment ("the scan of the git history still covers it") was wrong: a force-added `.env` or `.cache/` file, or a real secret pasted into the tracked fixture, passed `mise run secrets`. An entry with `targetRules`, `regexTarget = "line"`, an exact `regexes` pattern and no path suppresses only that finding.
+
+**Decided.** `.env` and `.cache/` stay path entries (they are gitignored, untracked local files) but `scripts/secrets-tracked.sh`, the first step of `mise run secrets`, fails when `git ls-files` lists `.env`, any `.env.*` except `.env.example`, or anything under `.cache/`. The fixture entry loses its path and becomes `targetRules = ["generic-api-key"]` plus a line regex for `"key": "<dotted.setting.name>"` (lowercase, digits, underscores, dots), which matches all 205 key lines of the fixture.
+
+**Built.** `.gitleaks.toml`, `scripts/secrets-tracked.sh`, the `secrets` task in `mise.toml`.
+
+**Proof (scratch repos, deleted).** A random AWS-style key planted in the fixture's `locked_reason` value and as a `"key"` value is reported by `gitleaks dir` and `gitleaks git`; the unmodified fixture is not. In a scratch repo the script exits 0 with `.env.example` and `docs/.env.md` tracked, and exits 1 naming `.env`, `.env.local` and `.cache/v.json` once they are force-added; 0 again after `git rm --cached`. `gitleaks dir` and `gitleaks git --log-opts=HEAD` on the branch report no leaks.
+
+**Unproven.** The CI `secrets` job itself (it runs the same task); a `.env.*` pattern for nested directories (only the repo root and `.cache/` are checked, as the allowlist paths are root-anchored).
