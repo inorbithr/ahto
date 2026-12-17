@@ -219,6 +219,57 @@ service IdentityService {
       body: "*"
     };
   }
+  // Lists the roles a caller can see, built-in and custom, each with the grants it holds, its
+  // scope and what this caller may do with it, plus the caller's own ceiling per scope, so a
+  // client can draw the role matrix without a copy of the rules. A pure read of this node's
+  // snapshot; a custom role in a group scope shows only to that group's members and
+  // managers and to admins. Draft: returns UNIMPLEMENTED until step 6 of RFC 0058 is built.
+  rpc ListRoles(ListRolesRequest) returns (ListRolesResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/identity/roles"};
+  }
+  // Defines a custom role: a name and a set of grants, in the organisation scope (admins) or
+  // in one group (that group's managers). Every grant must be one the caller holds at that
+  // scope (its ceiling), or the call is PERMISSION_DENIED and nothing is written. A role
+  // never holds network.admin. `copy_of` makes a custom copy of a built-in or custom role.
+  // The first custom role writes the minimum reader 11 to the log. Draft: UNIMPLEMENTED.
+  rpc CreateRole(CreateRoleRequest) returns (CreateRoleResponse) {
+    option (ahto.options.v1.needs) = NEED_SESSION;
+    option (google.api.http) = {
+      post: "/v1/identity/roles"
+      body: "*"
+    };
+  }
+  // Replaces a custom role's name and grants; its scope never changes. Adding a grant needs
+  // that grant in the caller's ceiling; taking grants away or renaming needs only the
+  // authority over the scope. Everyone who holds the role has the new grants at once.
+  // Built-in roles are fixed: FAILED_PRECONDITION. Draft: UNIMPLEMENTED.
+  rpc UpdateRole(UpdateRoleRequest) returns (UpdateRoleResponse) {
+    option (ahto.options.v1.needs) = NEED_SESSION;
+    option (google.api.http) = {
+      patch: "/v1/identity/roles/{role_id}"
+      body: "*"
+    };
+  }
+  // Deletes a custom role that nobody holds. FAILED_PRECONDITION with the number of holders
+  // while any assignment of it is in force: unassign first. Draft: UNIMPLEMENTED.
+  rpc DeleteRole(DeleteRoleRequest) returns (DeleteRoleResponse) {
+    option (ahto.options.v1.needs) = NEED_SESSION;
+    option (google.api.http) = {delete: "/v1/identity/roles/{role_id}"};
+  }
+  // Gives a role to a person, a workload or a group, by reference: the holder follows the
+  // role's later edits. Admins assign any role to anyone; a group's manager assigns a role
+  // of that group, or an organisation role, to that group only, and only when the role's
+  // grants are within the manager's own at that resource. Returns the grant, which
+  // RevokeRole takes back. Draft: UNIMPLEMENTED.
+  rpc AssignRole(AssignRoleRequest) returns (AssignRoleResponse) {
+    option (ahto.options.v1.needs) = NEED_SESSION;
+    option (google.api.http) = {
+      post: "/v1/identity/roles/{role_id}/assign"
+      body: "*"
+    };
+  }
   // Revokes a person, a credential, a workload or an invite, whichever target names, and
   // returns its position in the log. Open sessions and streams of what is revoked end at
   // once on every node the authority reaches. Pass a short reason with no names or
@@ -640,6 +691,9 @@ message Grant {
   repeated string grants = 5;
   // When the grant stops giving its roles; unset for a grant that lasts.
   google.protobuf.Timestamp expires_at = 6;
+  // The custom role this grant gives by reference (AssignRole); empty for a grant of bits.
+  // grants lists its grants as they are now.
+  string role_id = 7;
 }
 
 // ListPersonsRequest is the input of ListPersons.
@@ -956,6 +1010,125 @@ message RevokeRoleRequest {
 message RevokeRoleResponse {
   // The ids of the entries taken back, in the order they were.
   repeated string grant_ids = 1;
+}
+
+// Where a custom role is defined. Exactly one is set; none means the organisation.
+message RoleScope {
+  // The group whose managers define the role; empty for the whole organisation (admins).
+  string group_id = 1;
+}
+
+// A role definition: a named set of grants. Built-in roles (admin, member, task editor, repository
+// editor, agent runner) are fixed and carry id "builtin:<name>"; a custom role is defined in
+// the membership log and has a random id.
+message RoleInfo {
+  // "builtin:<name>" for a built-in role, 32 hex characters for a custom one.
+  string id = 1;
+  // The name shown. Unique within its scope, compared case-folded.
+  string name = 2;
+  // True for a built-in role: fixed, never edited or deleted, only copied.
+  bool builtin = 3;
+  // Where it is defined.
+  RoleScope scope = 4;
+  // The grants it holds by name (network.admin, read, tasks.write, ...), in table order.
+  repeated string grants = 5;
+  // How many assignments of it are in force. Deleting needs zero.
+  uint32 holders = 6;
+  // What this caller may do with it right now. ahto decides it with the same check the
+  // write makes; a client uses it to grey out and never to enforce.
+  bool may_update = 7;
+  bool may_delete = 8;
+  bool may_assign = 9;
+  // When the definition last changed; unset for a built-in role.
+  google.protobuf.Timestamp updated_at = 10;
+}
+
+// What the caller may define or assign at one scope: the grants it holds there.
+message RoleCeiling {
+  RoleScope scope = 1;
+  // The grants the caller holds at this scope, by name. A role it defines or assigns there
+  // may hold these and no others.
+  repeated string grants = 2;
+  // Whether the caller may define roles at this scope at all: an admin for the organisation,
+  // a manager for a group.
+  bool may_define = 3;
+}
+
+// ListRolesRequest is the input of ListRoles.
+message ListRolesRequest {
+  // Only the roles of this scope; unset lists every scope the caller can see.
+  RoleScope scope = 1;
+  // Leave the built-in roles out of the answer.
+  bool exclude_builtin = 2;
+}
+
+// ListRolesResponse is the output of ListRoles.
+message ListRolesResponse {
+  repeated RoleInfo roles = 1;
+  // The caller's ceiling at the organisation and at each group it manages.
+  repeated RoleCeiling ceilings = 2;
+  // The reader version the log requires now; a client shows the custom-role editor only
+  // when the gateway can write role entries.
+  uint32 min_reader = 3;
+}
+
+// CreateRoleRequest is the input of CreateRole.
+message CreateRoleRequest {
+  // The name, 1 to 64 bytes of text with no control characters, unique in the scope.
+  string name = 1;
+  // The scope; unset is the organisation.
+  RoleScope scope = 2;
+  // The grants by name, each within the caller's ceiling at the scope, never network.admin.
+  repeated string grants = 3;
+  // Make a custom copy of this role (built-in or custom): its grants are used when grants
+  // is empty. A copy of grants the caller does not hold is refused like any other.
+  string copy_of = 4;
+}
+
+// CreateRoleResponse is the output of CreateRole.
+message CreateRoleResponse {
+  RoleInfo role = 1;
+}
+
+// UpdateRoleRequest is the input of UpdateRole.
+message UpdateRoleRequest {
+  string role_id = 1;
+  // The new name; empty keeps it.
+  string name = 2;
+  // The new grants in full: the role holds exactly these. Set replace_grants to say an empty
+  // list means no grants.
+  repeated string grants = 3;
+  bool replace_grants = 4;
+}
+
+// UpdateRoleResponse is the output of UpdateRole.
+message UpdateRoleResponse {
+  RoleInfo role = 1;
+}
+
+// DeleteRoleRequest is the input of DeleteRole.
+message DeleteRoleRequest {
+  string role_id = 1;
+}
+
+// DeleteRoleResponse is the output of DeleteRole.
+message DeleteRoleResponse {}
+
+// AssignRoleRequest is the input of AssignRole.
+message AssignRoleRequest {
+  string role_id = 1;
+  // A person, a workload or a group id.
+  string principal_id = 2;
+  // A glob over the request's resource; empty for the whole network, as GrantRole.
+  string resource = 3;
+  // How long the assignment lasts from now; unset for ever, at most 365 days, as GrantRole.
+  google.protobuf.Duration ttl = 4;
+}
+
+// AssignRoleResponse is the output of AssignRole.
+message AssignRoleResponse {
+  // The grant that was made; its role_id names the role.
+  Grant grant = 1;
 }
 
 // RevokeRequest is the input of Revoke. Name one target.

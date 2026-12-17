@@ -298,20 +298,22 @@ class Person(_message.Message):
     def __init__(self, id: _Optional[str] = ..., display_name: _Optional[str] = ..., owner: _Optional[bool] = ..., grants: _Optional[_Iterable[_Union[Grant, _Mapping]]] = ..., state: _Optional[_Union[State, str]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class Grant(_message.Message):
-    __slots__ = ("id", "principal_id", "role", "resource", "grants", "expires_at")
+    __slots__ = ("id", "principal_id", "role", "resource", "grants", "expires_at", "role_id")
     ID_FIELD_NUMBER: _ClassVar[int]
     PRINCIPAL_ID_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
     RESOURCE_FIELD_NUMBER: _ClassVar[int]
     GRANTS_FIELD_NUMBER: _ClassVar[int]
     EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    ROLE_ID_FIELD_NUMBER: _ClassVar[int]
     id: str
     principal_id: str
     role: Role
     resource: str
     grants: _containers.RepeatedScalarFieldContainer[str]
     expires_at: _timestamp_pb2.Timestamp
-    def __init__(self, id: _Optional[str] = ..., principal_id: _Optional[str] = ..., role: _Optional[_Union[Role, str]] = ..., resource: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    role_id: str
+    def __init__(self, id: _Optional[str] = ..., principal_id: _Optional[str] = ..., role: _Optional[_Union[Role, str]] = ..., resource: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., role_id: _Optional[str] = ...) -> None: ...
 
 class ListPersonsRequest(_message.Message):
     __slots__ = ("page_size", "page_token", "include_revoked")
@@ -610,6 +612,128 @@ class RevokeRoleResponse(_message.Message):
     GRANT_IDS_FIELD_NUMBER: _ClassVar[int]
     grant_ids: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, grant_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class RoleScope(_message.Message):
+    __slots__ = ("group_id",)
+    GROUP_ID_FIELD_NUMBER: _ClassVar[int]
+    group_id: str
+    def __init__(self, group_id: _Optional[str] = ...) -> None: ...
+
+class RoleInfo(_message.Message):
+    __slots__ = ("id", "name", "builtin", "scope", "grants", "holders", "may_update", "may_delete", "may_assign", "updated_at")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    BUILTIN_FIELD_NUMBER: _ClassVar[int]
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
+    HOLDERS_FIELD_NUMBER: _ClassVar[int]
+    MAY_UPDATE_FIELD_NUMBER: _ClassVar[int]
+    MAY_DELETE_FIELD_NUMBER: _ClassVar[int]
+    MAY_ASSIGN_FIELD_NUMBER: _ClassVar[int]
+    UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    name: str
+    builtin: bool
+    scope: RoleScope
+    grants: _containers.RepeatedScalarFieldContainer[str]
+    holders: int
+    may_update: bool
+    may_delete: bool
+    may_assign: bool
+    updated_at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., builtin: _Optional[bool] = ..., scope: _Optional[_Union[RoleScope, _Mapping]] = ..., grants: _Optional[_Iterable[str]] = ..., holders: _Optional[int] = ..., may_update: _Optional[bool] = ..., may_delete: _Optional[bool] = ..., may_assign: _Optional[bool] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class RoleCeiling(_message.Message):
+    __slots__ = ("scope", "grants", "may_define")
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
+    MAY_DEFINE_FIELD_NUMBER: _ClassVar[int]
+    scope: RoleScope
+    grants: _containers.RepeatedScalarFieldContainer[str]
+    may_define: bool
+    def __init__(self, scope: _Optional[_Union[RoleScope, _Mapping]] = ..., grants: _Optional[_Iterable[str]] = ..., may_define: _Optional[bool] = ...) -> None: ...
+
+class ListRolesRequest(_message.Message):
+    __slots__ = ("scope", "exclude_builtin")
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
+    EXCLUDE_BUILTIN_FIELD_NUMBER: _ClassVar[int]
+    scope: RoleScope
+    exclude_builtin: bool
+    def __init__(self, scope: _Optional[_Union[RoleScope, _Mapping]] = ..., exclude_builtin: _Optional[bool] = ...) -> None: ...
+
+class ListRolesResponse(_message.Message):
+    __slots__ = ("roles", "ceilings", "min_reader")
+    ROLES_FIELD_NUMBER: _ClassVar[int]
+    CEILINGS_FIELD_NUMBER: _ClassVar[int]
+    MIN_READER_FIELD_NUMBER: _ClassVar[int]
+    roles: _containers.RepeatedCompositeFieldContainer[RoleInfo]
+    ceilings: _containers.RepeatedCompositeFieldContainer[RoleCeiling]
+    min_reader: int
+    def __init__(self, roles: _Optional[_Iterable[_Union[RoleInfo, _Mapping]]] = ..., ceilings: _Optional[_Iterable[_Union[RoleCeiling, _Mapping]]] = ..., min_reader: _Optional[int] = ...) -> None: ...
+
+class CreateRoleRequest(_message.Message):
+    __slots__ = ("name", "scope", "grants", "copy_of")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
+    COPY_OF_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    scope: RoleScope
+    grants: _containers.RepeatedScalarFieldContainer[str]
+    copy_of: str
+    def __init__(self, name: _Optional[str] = ..., scope: _Optional[_Union[RoleScope, _Mapping]] = ..., grants: _Optional[_Iterable[str]] = ..., copy_of: _Optional[str] = ...) -> None: ...
+
+class CreateRoleResponse(_message.Message):
+    __slots__ = ("role",)
+    ROLE_FIELD_NUMBER: _ClassVar[int]
+    role: RoleInfo
+    def __init__(self, role: _Optional[_Union[RoleInfo, _Mapping]] = ...) -> None: ...
+
+class UpdateRoleRequest(_message.Message):
+    __slots__ = ("role_id", "name", "grants", "replace_grants")
+    ROLE_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
+    REPLACE_GRANTS_FIELD_NUMBER: _ClassVar[int]
+    role_id: str
+    name: str
+    grants: _containers.RepeatedScalarFieldContainer[str]
+    replace_grants: bool
+    def __init__(self, role_id: _Optional[str] = ..., name: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ..., replace_grants: _Optional[bool] = ...) -> None: ...
+
+class UpdateRoleResponse(_message.Message):
+    __slots__ = ("role",)
+    ROLE_FIELD_NUMBER: _ClassVar[int]
+    role: RoleInfo
+    def __init__(self, role: _Optional[_Union[RoleInfo, _Mapping]] = ...) -> None: ...
+
+class DeleteRoleRequest(_message.Message):
+    __slots__ = ("role_id",)
+    ROLE_ID_FIELD_NUMBER: _ClassVar[int]
+    role_id: str
+    def __init__(self, role_id: _Optional[str] = ...) -> None: ...
+
+class DeleteRoleResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class AssignRoleRequest(_message.Message):
+    __slots__ = ("role_id", "principal_id", "resource", "ttl")
+    ROLE_ID_FIELD_NUMBER: _ClassVar[int]
+    PRINCIPAL_ID_FIELD_NUMBER: _ClassVar[int]
+    RESOURCE_FIELD_NUMBER: _ClassVar[int]
+    TTL_FIELD_NUMBER: _ClassVar[int]
+    role_id: str
+    principal_id: str
+    resource: str
+    ttl: _duration_pb2.Duration
+    def __init__(self, role_id: _Optional[str] = ..., principal_id: _Optional[str] = ..., resource: _Optional[str] = ..., ttl: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+
+class AssignRoleResponse(_message.Message):
+    __slots__ = ("grant",)
+    GRANT_FIELD_NUMBER: _ClassVar[int]
+    grant: Grant
+    def __init__(self, grant: _Optional[_Union[Grant, _Mapping]] = ...) -> None: ...
 
 class RevokeRequest(_message.Message):
     __slots__ = ("person_id", "credential_id", "workload_id", "invite_id", "reason")
