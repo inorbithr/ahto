@@ -104,6 +104,35 @@ Limits:
   is refused: run the whole suite.
 - Nothing is cached: `ahto check run` is the command that skips what already passed.
 
+## Pull request follow-ups (designed, not built)
+
+Not built yet. The design is RFC 0046, "Update 2026-12-17", and the work is tracked in #1757,
+#1758 and #1759. This section says what `ahto check` will do, so that the page and the code
+agree when it lands.
+
+A pull request body has a `## Follow-ups` section. A study of 150 pull requests merged
+2026-12-03 to 2026-12-17 found 232 bullets there and only 22 that link an issue or a pull
+request; the other 210 lived only as text. The check will close that gap in two steps.
+
+```sh
+ahto check follow-ups --pr 123            # lint: print each item and whether it is linked
+ahto check follow-ups --pr 123 --file     # file the unlinked items (needs the setting below)
+```
+
+- **Lint.** Each item is linked (`#n`, `owner/repo#n` or a GitHub issue or pull request URL), or
+  the section reads "None". CI runs it on the body (`.github/workflows/pr-body.yml`) and fails on
+  an unlinked item. It is not a cached check: a pull request body is not a git input, so it
+  stays out of `ci/checks.json` and runs every time.
+- **File.** For each unlinked item, ahto makes a follow-up task under the pull request's task
+  (it makes that task once if there is none), files the issue through the task's forge link
+  (RFC 0046, `--issue create`), and writes the issue link back into the item in the body. A
+  second run changes nothing. It runs on demand, when the pull request leaves draft and before
+  the merge ask, never on a push, and it refuses a draft.
+- **Switched on.** Filing needs the repository in `tasks.issues.repos` and
+  `tasks.issues.follow_ups: true` (default false). Without both, the command only lints.
+- **Host steps.** An item that starts with `[host]` gets the label `host-step` on its task and
+  issue; an item that holds an address or a home path is not filed until its text is neutral.
+
 ## A Go build cache
 
 `ahto cas gocacheprog` serves Go's build cache from the store, so a second build of the same code

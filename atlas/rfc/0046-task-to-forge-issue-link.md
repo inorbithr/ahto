@@ -477,3 +477,271 @@ What changes per answer:
   resolver, so they ignore the gh sign-in and `tasks.issues.token`; moving them to
   `Client.Token` is a follow-up. The `git.Login` and `forge.secret` types are two hiding
   wrappers of one idea.
+
+## Update 2026-12-17: a pull request's follow-ups become tasks and issues (design only)
+
+Docs only. Nothing in this update is built; the build steps are issues #1757, #1758 and #1759
+(see "Build steps"). The design reuses this RFC's create path (D2), its opt-in (D4) and its
+actor (D8); it adds no second way to file an issue.
+
+### Asked (owner, 2026-12-17)
+
+When switched on, `ahto check` turns each pull request follow-up into an ahto follow-up task,
+and from that task into a GitHub issue. It runs locally too. The design comes first.
+
+### Found (a study of 150 PRs merged 2026-12-03 to 2026-12-17, read 2026-12-17)
+
+The contributing rule is that "Follow-ups links an issue for each piece of work left for
+later" (`CONTRIBUTING.md`, `.github/PULL_REQUEST_TEMPLATE.md`). Nothing enforces it:
+
+| What | Count |
+|---|---|
+| PRs studied | 150 |
+| Follow-ups is "None" | 59 |
+| every bullet links an issue or PR | 2 |
+| some bullets link | 14 |
+| no bullet links | 75 |
+| follow-up bullets in all | 232 |
+| of which link an issue or a PR | 22 (9 percent) |
+| of which exist only as text in a merged PR body | 210 |
+
+Of the issues filed in the same weeks, 165 of about 300 mention a PR, so the work is tracked
+on GitHub when someone files it by hand; the follow-ups are the part that is not. The tasks
+tree is little used at this step either (RFC 0046's link exists and nobody calls it from a PR).
+
+What the repository has today (read on origin/main at 448eee0b, 2026-12-17):
+
+| Piece | Found | Where |
+|---|---|---|
+| The PR body check | Greps for the three headings only (`## Proof`, `## Not proven live`, `## Follow-ups`); it never reads what is under Follow-ups. Skips drafts and bots. The body arrives through an environment variable, never interpolated. | `.github/workflows/pr-body.yml` |
+| `ahto check` | Knows commits and git paths only. A check is a command keyed by a hash of the tracked files its `inputs` match; `PullRequestBase` is "HEAD^1" of the merge commit GitHub checks out. A PR body is not a git input. | `src/check/check.go:178`, `ci/checks.json`, `docs/checks.md` |
+| Filing an issue from a task | `IssueSync.Create` (marker `<!-- ahto-task:<id> -->`, search, intent row), `--issue create`, the `tasks.issues.repos` opt-in and the one token resolver (D2, D4, chunk 2 and 3 above) | `src/task/forge_sync.go` |
+| Any parser of a PR body or of "Follow-ups" | None. `git grep` over `src`, `cli`, `scripts` and `.github` finds the heading only in the workflow, the template and `CONTRIBUTING.md`. The one script that reads a PR body, `scripts/tap-test.sh`, greps three fixed doc lines of a body it wrote itself. | read 2026-12-17 |
+| Writing a PR body | None in the forge client (its writes are create issue, comment, close as not planned). | `src/forge` |
+
+So there is no duplicate to fold; the risk is making two: one parser in the CI job and one in
+the local command. The design has one parser and both call it.
+
+### Decisions
+
+**F1. One parser, one small package.** `src/internal/prbody` (beside `repoglob`) holds
+`Follow-ups(body)`: it returns the section's items, each with its line, its text, its links
+and whether it reads "None". `ahto check follow-ups` (CI and local) and the filing code in
+`src/task` both import it. `src/check` does not gain a parser of its own, and `ci/checks.json`
+does not change: a PR body is not a git input, so a check keyed by tracked files would be
+cached against the wrong thing (a body edit with no commit would still read "cached pass").
+The command is a subcommand of `ahto check` because that is where checks live
+(`ahto check plan`, `run`, `affected`, `key`), but it runs outside the cache, like `affected`.
+
+Parsing rules, each a table test in the build step:
+
+- The section is the lines after the exact heading `## Follow-ups` up to the next `## `
+  heading or the end. HTML comments (the template's hint) and blank lines are removed first,
+  so an untouched template fails (it has no bullet and no "None").
+- An item is a line that starts with `- ` or `* ` at column 0; indented lines below it belong
+  to it. Prose that is not an item and not "None" is an error ("write each follow-up as a
+  bullet").
+- An item is linked when its text holds `#<n>` (not the PR's own number), `owner/repo#<n>`,
+  or a `https://github.com/<owner>/<repo>/(issues|pull)/<n>` URL. A link to a PR counts, as
+  the study counted it: work that lives in another open PR is tracked.
+- "None" is the section's only item or its only text, case-insensitive, with an optional
+  full stop. "None" next to other items is an error.
+
+**F2. CI fails on an unlinked bullet.** `pr-body.yml` keeps its heading check and adds the
+rule from F1: every item has a link, or the section reads "None". Why this rule and no
+softer one: the template already says it; the study shows that without a gate 9 percent
+comply; and the failure message can name the local command that fixes it (F4), so the gate is
+not a dead end. Why not `warn`: nobody reads a warning on a green run, and the 210 lost
+bullets are the evidence. The job still skips drafts and bots, and runs on the events it has today (`opened`, `edited`, `reopened`, `ready_for_review`,
+`synchronize`); `edited` is what re-runs it after the local write-back.
+It runs the shared command, not a shell copy of the parser:
+
+```yaml
+- uses: actions/checkout@<pinned sha>
+- uses: actions/setup-go@<pinned sha>
+- env:
+    BODY: ${{ github.event.pull_request.body }}
+    PR: ${{ github.event.pull_request.number }}
+  run: printf '%s\n' "$BODY" | go run ./cmd/ahto check follow-ups --stdin --pr "$PR"
+```
+
+The body still reaches the script through an environment variable. The step builds only the
+packages `check` imports (the parser has no dependencies beyond the standard library), so it
+does not need the CI image; the build step measures the job time and keeps the old grep if
+`go run` costs more than 30 seconds, in which case the command ships as a prebuilt binary
+from the same commit. Existing open PRs are not grandfathered: they fail on their next
+`edited` or `ready_for_review` event and are fixed with the same command.
+
+**F3. Local ahto: one command, switched on by a setting.** Setting, in the block D4 made:
+
+```yaml
+tasks:
+  issues:
+    repos: [github.com/acme/*]   # unchanged: forge access is opt-in per repository
+    follow_ups: false            # true: `ahto check follow-ups --file` may create tasks and issues
+```
+
+Both must hold: the repository is in `repos` (RFC 0046 D4, so the token reaches only listed
+repositories) and `follow_ups` is true. Either missing, the command is read only: it prints
+the lint result and files nothing, and its exit code is the same as CI's. `--file` is the
+filing flag; without it the command never writes anywhere. The run for each unlinked item,
+in order, with every step idempotent:
+
+1. Find or make the PR's task (F5).
+2. Find a child task of it that carries the item's marker; else add one with `AddTask`
+   (title from the item, label `follow-up`, parent the PR's task, `pr` set to the PR URL,
+   actor `follow-up`, D8). Marker in the child task's body:
+   `<!-- ahto-followup:<owner/repo>#<pr>:<key> -->`, where the key is the first 8 hex
+   characters of the SHA-256 of the item text lowercased with whitespace collapsed and any
+   trailing link removed. The same text on the same PR is the same task.
+3. File the issue through `IssueSync.Create` (D2), unchanged: the task marker, the search, the
+   intent row and the cross-node rule all apply. The issue body is the item text, a line
+   `Follow-up of #<pr>.`, then the D2 marker. It is never the whole task body.
+4. Write the link back to the PR body (F6).
+
+Running it again finds the child task by its marker, finds the issue by D2's marker, and
+finds the item already linked: it changes nothing and says so (`0 items to file`).
+Two nodes can both run it: the cross-node race of D2 applies and is closed the same way (only
+the node that was asked files; the second node's lint reads a linked body and files nothing).
+
+**F4. When it runs.** On demand, once per PR, at one of two moments: when the PR leaves
+draft, and before the merge ask. Not on every push, for three reasons: a draft's Follow-ups
+change with the work, so a task and an issue filed on a push would be edited or orphaned by
+the next one; a push does not change the body, so the lint result is the same; and each filing
+costs a forge write (D5 serializes them at one a second). The command therefore refuses a
+draft unless `--draft` is given, and the CI message for a red run is
+`run: ahto check follow-ups --pr <n> --file`. The ahto lead's role calls it at the same two
+moments (a separate step of the build, #1759). A timer pass in `ahto serve` that files for
+open non-draft PRs is possible with the existing `tick.Every`, but is left out of the first
+build: it would write to PR bodies nobody asked it to, and the explicit command is enough to
+close the gap the study found. It can follow once the command has run on real PRs.
+
+**F5. Where the task hangs.** Under the PR's task, found by its `pr` field equal to the PR's
+URL (the `pr` field exists today; a task made for the work usually has it set once the PR opens). The command finds it in this order: a `pr` match, then a task named by a marker
+`<!-- ahto-task:<id> -->` in the PR body, then none. With none, the command makes a task for
+the PR once: title `PR #<n>: <title>`, state `review`, `pr` set, label `follow-up`, repository
+from the PR; the next run finds it by `pr`. The follow-up tasks then always have the same shape
+(a child of a PR task) and one lookup finds them. Rejected: a standing parent such as "PR
+follow-ups" per repository, because it grows without end and its children carry no hint of
+which change they came from; a parentless task, because the lookup then has two shapes.
+
+**F6. Writing the link back.** The command rewrites each filed item to end with the issue
+link, `- <text> (#<n>)` or `(owner/repo#<n>)` for another repository, and edits only the
+Follow-ups section. The write is one new narrow call in `src/forge`, `UpdatePullBody`
+(PATCH of `body` only), allowed by the same `repos` list, built by the same `request`, with
+the same token rules and canary test as D4. It is the first write to something other than an
+issue, so it is named here, not left to D4's "no PATCH anything". It re-reads the body
+immediately before the write and does nothing if it differs from the body the lint read; the
+next run starts from the new body. A concurrent human edit in the few milliseconds between that
+read and the PATCH can still be lost, because the REST API has no precondition on a PR body;
+this is why the write is limited to the section and only appends a link to lines that already
+exist. The edit raises an `edited` event, which re-runs the CI lint (F2) and turns it green.
+
+**F7. Host-step follow-ups.** A follow-up that only a person with a host can do (apply a role
+to a host, restart a service, admit a node) is marked in the PR body with a leading `[host]`.
+It is treated as any other item with three differences: the task gets the label `host-step`
+and state `ready`; the issue gets the label `host-step`; and nothing in ahto asks the owner.
+Raising an approval ask for a host step is the ahto lead's duty (their role already files
+one per host step); the label is how they find the task, so the ask follows the task and not a
+guess in the PR text. Never host names in a public issue: the item text is already public in
+the PR body, and the worker rule that keeps private host names out of PR text applies to it
+first. Ahto adds a last guard in `--file`: an item that holds an IPv4 or IPv6 literal, or a
+path under `/Users/` or `/home/`, is not filed and not rewritten; the command prints the item
+and the reason, exits non-zero, and CI stays red until the text is neutral. Anything private
+that a person needs for the step belongs in the task body, which only a later `UpdateTask` may
+write and which D2 sends to the forge only at creation, so the first issue never carries it;
+the build step adds a test that a task body edited after the issue is filed is never sent.
+
+**F8. Failure and rate limits.** No token, a repository not in `repos`, `follow_ups` false, a
+rate limit, a 5xx: the command stops that item, keeps the tasks it made, prints the sentence
+(`not filed: <why>`, the same `issue_error` family as D2) and exits non-zero. The next run
+continues where it stopped, because every step looks first for what it would make. A body edit
+that fails after the issues were filed leaves the issues linked to tasks; the next run finds
+the issue by marker and only repeats the write-back.
+
+### Sequence
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Dev as Author or lead
+    participant PR as GitHub pull request
+    participant CI as pr-body job
+    participant CLI as ahto check follow-ups
+    participant Task as src/task (Store, IssueSync)
+    participant Forge as src/forge
+
+    Dev->>PR: mark ready (draft off)
+    PR->>CI: ready_for_review
+    CI->>CLI: lint the body (--stdin)
+    CLI-->>CI: 2 items have no link
+    CI-->>PR: red: run ahto check follow-ups --pr N --file
+    Dev->>CLI: ahto check follow-ups --pr N --file
+    CLI->>Forge: read the PR body
+    CLI->>Task: find or make the PR task (pr field)
+    loop each unlinked item
+        CLI->>Task: find child by marker, else AddTask
+        Task->>Forge: IssueSync.Create (search marker, then POST)
+        Forge-->>Task: issue number
+    end
+    CLI->>Forge: re-read body, UpdatePullBody (links appended)
+    Forge->>PR: body edited
+    PR->>CI: edited
+    CI->>CLI: lint again
+    CLI-->>CI: every item linked
+    CI-->>PR: green
+    Dev->>CLI: run again
+    CLI-->>Dev: 0 items to file (nothing changed)
+```
+
+### Hot path
+
+Not on a request path. The lint reads one PR body (a few kilobytes) once per CI run, and the
+filing runs once per PR on request, bounded by the forge's one-write-a-second rule (D5). Nothing
+runs in `ahto serve`, in a query, in an MCP call or on the crawl. The build step still adds a
+benchmark of the parser over the largest body among the 150 studied PRs (ns/op, B/op,
+allocs/op), because the parser runs in CI on every body edit and a regression there would
+be a slow job, not a slow server.
+
+### Test plan
+
+| Test | Proves |
+|---|---|
+| Table test of the parser over bodies from the 150 PRs (kept as small fixtures, text only) | All four cases (linked, "None", unlinked, prose); template untouched fails; the PR's own number is not a link |
+| Command against a fake GitHub (the D2 test server, plus PATCH of a body) | An unlinked item makes one PR task, one child task, one issue, one body edit; a second run makes nothing |
+| Kill after the issue, before the body edit; run again | One issue, the link written; no second task |
+| `repos` empty, or `follow_ups` false, or no token | Read only; zero requests to the forge write paths |
+| `[host]` item; item with an address or a home path | Label and state as F7; the second is refused with the reason and nothing filed |
+| Body changed between read and write | No write; the next run starts from the new body |
+| Token canary through the new PATCH | The token is in no error, log or `last_error` (D4) |
+| Parser benchmark | ns/op, B/op, allocs/op on the largest body |
+
+Proven live only by a throwaway repository and token: one real PR with two bullets, run
+twice, the issue numbers and the task ids shown in the implementing PR.
+
+### Build steps
+
+- #1757: `src/internal/prbody`, `ahto check follow-ups` (lint only), `pr-body.yml`, the
+  template and `CONTRIBUTING.md`, `docs/checks.md` section made true.
+- #1758: `--file`: the PR task, the child tasks, `IssueSync.Create`, `forge.UpdatePullBody`,
+  `tasks.issues.follow_ups`, `docs/configuration.md`, `.env.example` check, the live proof.
+- #1759: the ahto lead's role and the worker rules call the command at ready and before the
+  merge ask; the `host-step` label is read for the ask (a docs and skill change, after #1758).
+
+### Not built (and not decided here)
+
+- A timer pass in `ahto serve` that files for open PRs (F4).
+- Backfilling the 210 bullets already merged without a link. A one-off query over merged PR
+  bodies could file them with the same command; it is a separate decision because it would
+  open hundreds of issues at once.
+- A check that the linked issue exists or is open. CI has no token by design; the local run
+  reads the issue it files.
+- Marking a PR's task done when the PR merges: RFC 0046's sync moves a task from its issue;
+  a task whose only link is `pr` has no sync yet.
+- Other forges: GitHub only, as in D6.
+
+### Status log (addition)
+
+- 2026-12-17: update written from origin/main at 448eee0b after a study of 150 PRs merged
+  2026-12-03 to 2026-12-17 (232 follow-up bullets, 22 linked). Design only; the three build
+  steps are filed as issues.
