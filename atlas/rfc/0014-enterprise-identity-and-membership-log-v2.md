@@ -4505,10 +4505,9 @@ Only `nextStep` knows the wording. When it is run by the helper and the request 
 helper call that one function. A helper that is a `--helper-prefix` container entry rewrites
 nothing itself (the file is on the host): it exits with the approval-waiting text, and the
 next `ahto mcp-headers` run after the approval finds its key admitted and prints headers. The
-rewrite then happens at the next `ahto setup` or `ahto doctor --fix`-free doctor line, which
-shows the entry as live. State this limit in the user text: a container helper is repaired by
-admitting its key, the entry text is rewritten only where the entry is on the helper's own
-machine.
+The entry text is not rewritten from inside the container: its helper command is unchanged and
+works again once its key is admitted, and `ahto doctor` shows it live. A host helper rewrites
+its own entry.
 
 ### R5. Rate limits, dedupe, expiry, deny
 
