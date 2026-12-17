@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
+
+	"github.com/libp2p/go-libp2p/core/peer"
 
 	"github.com/inorbithr/ahto/src/internal/repoglob"
 )
@@ -198,4 +201,13 @@ func (s *Shares) Allows(network, repo string, a Access) bool {
 		}
 	}
 	return false
+}
+
+// AllowsNode is Allows for a path that hands a repository, or data derived from one, to the
+// node id: the log must name id as a live node with the member role, and the share list must
+// allow a. A node admitted only as relay or bootstrap is a live member of the network and gets
+// nothing. Every peer path that serves repositories asks this, not Allows alone (atlas/rfc/0008,
+// the role check of 2026-12-17). It takes no lock and allocates nothing.
+func (s *Shares) AllowsNode(p *Policy, id peer.ID, network, repo string, a Access) bool {
+	return p != nil && p.memberNode(id, time.Now()) && s.Allows(network, repo, a)
 }

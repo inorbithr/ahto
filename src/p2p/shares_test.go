@@ -1,6 +1,11 @@
 package p2p
 
-import "testing"
+import (
+	"testing"
+	"time"
+
+	"github.com/libp2p/go-libp2p/core/peer"
+)
 
 func TestSharesAllows(t *testing.T) {
 	nets := []Network{
@@ -160,5 +165,81 @@ func BenchmarkSharesAllowsNever(b *testing.B) {
 		if !s.Allows("acme", "example.com/team/app", AccessRun) {
 			b.Fatal("refused")
 		}
+	}
+}
+
+// roleFixture is one policy per log version with nodes admitted under each role set.
+func roleFixture(t testing.TB) map[string]struct {
+	p                                 *Policy
+	member, relay, relayBoot, outside peer.ID
+} {
+	t.Helper()
+	type fx = struct {
+		p                                 *Policy
+		member, relay, relayBoot, outside peer.ID
+	}
+	out := map[string]fx{}
+	key, _, l := testMeshCA(t)
+	ids := [3]peer.ID{randomID(t), randomID(t), randomID(t)}
+	for i, roles := range [][]string{{RoleMember}, {RoleRelay}, {RoleRelay, RoleBootstrap}} {
+		if _, err := l.Add(key, Entry{Action: ActAdmit, Peer: ids[i].String(), Name: "n", Roles: roles}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out["v1"] = fx{NewPolicy(randomID(t), Network{ID: "acme"}, l), ids[0], ids[1], ids[2], randomID(t)}
+
+	f := newV2(t)
+	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Ada")}})
+	var v2 [3]peer.ID
+	for i, bits := range []uint64{uint64(roleBit(RoleMember)), uint64(roleBit(RoleRelay)), uint64(roleBit(RoleRelay) | roleBit(RoleBootstrap))} {
+		v2[i] = randomID(t)
+		f.add(t, f.admin, Draft{Kind: KindAdmit, Arg: bits, F: [][]byte{[]byte(v2[i]), []byte("n"), []byte("p1")}})
+	}
+	p := NewPolicy(randomID(t), Network{ID: "acme"}, nil)
+	p.v2 = f.log
+	out["v2"] = fx{p, v2[0], v2[1], v2[2], randomID(t)}
+	return out
+}
+
+// A repository goes to a node with the member role only: a relay-only node, and one with
+// relay and bootstrap, are live members of the network and are refused, as is a stranger.
+func TestSharesAllowsNodeNeedsMemberRole(t *testing.T) {
+	s := NewShares([]Network{{ID: "acme", Share: []Share{{Repo: "example.com/acme/*", Access: "read"}}}})
+	const repo = "example.com/acme/lib"
+	for name, f := range roleFixture(t) {
+		now := time.Now()
+		for who, c := range map[string]struct {
+			id   peer.ID
+			live bool
+			want bool
+		}{
+			"member": {f.member, true, true}, "relay": {f.relay, true, false},
+			"relay+bootstrap": {f.relayBoot, true, false}, "outsider": {f.outside, false, false},
+		} {
+			if c.live && !f.p.liveMember(c.id, now) {
+				t.Fatalf("%s %s: the fixture node is not a live member", name, who)
+			}
+			if got := s.AllowsNode(f.p, c.id, "acme", repo, AccessRead); got != c.want {
+				t.Errorf("%s %s: AllowsNode = %v, want %v", name, who, got, c.want)
+			}
+		}
+		if s.AllowsNode(f.p, f.member, "acme", "example.com/other/x", AccessRead) {
+			t.Errorf("%s: a member got a repository that is not shared", name)
+		}
+		if s.AllowsNode(nil, f.member, "acme", repo, AccessRead) {
+			t.Errorf("%s: a nil policy allowed", name)
+		}
+	}
+}
+
+func BenchmarkSharesAllowsNode(b *testing.B) {
+	s := NewShares([]Network{{ID: "acme", Share: []Share{{Repo: "example.com/acme/*", Access: "read"}}}})
+	for name, f := range roleFixture(b) {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				s.AllowsNode(f.p, f.member, "acme", "example.com/acme/lib", AccessRead)
+			}
+		})
 	}
 }

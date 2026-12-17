@@ -1515,3 +1515,7 @@ and the `measureFailover` loop; `transport_test.go:215` (`converge`), `:299`, `:
 ## Continued in RFC 0049 (2026-12-11)
 
 Chunk 5 is split in RFC 0049: state people create moves as signed operations (phase 2), lake files move by SHA-256 under a signed manifest from publishers only (phase 3, its own RFC).
+
+## Only a member node gets repositories (2026-12-17)
+
+Asked (issue 1752): a node admitted only as relay or bootstrap is a live member, and a path that checks liveness and the share list would give it repositories. Found: `Shares.Allows` knows no peer, and the roles of a node are read only by the relay ACL; no peer path serves repositories yet, so the gap is latent (Study 0122). Decided: the role check sits in the one share rule, `Shares.AllowsNode`, which needs the member role in the membership log (v1 and v2) as well as the share; chunk 5 paths, and every later path that hands out repository data, call it (ADR 0084). Built: `Policy.memberNode`, `Shares.AllowsNode` and its tests.
