@@ -569,8 +569,27 @@ The body still reaches the script through an environment variable. The step buil
 packages `check` imports (the parser has no dependencies beyond the standard library), so it
 does not need the CI image; the build step measures the job time and keeps the old grep if
 `go run` costs more than 30 seconds, in which case the command ships as a prebuilt binary
-from the same commit. Existing open PRs are not grandfathered: they fail on their next
-`edited` or `ready_for_review` event and are fixed with the same command.
+from the same commit. The build step measures the `pr-body.yml` job time before it decides
+between `go run` and the prebuilt binary; the threshold is 30 seconds.
+
+**F2a. Rollout.** The gate applies only to PRs opened after it merges: the workflow carries a
+cutoff timestamp and skips the lint when the PR's `created_at` is earlier, so PRs already open
+do not go red on their next push or edit. The gate also lands after the v0.2.5 tag, so no
+release PR meets a new failure mid-release. Older PRs can still be fixed with the same local
+command if their authors want to.
+
+**F2b. Choice: always-on gate or gate behind the switch.** The owner asked for the behaviour
+"when switched on". Two readings are possible and the choice is explicit:
+
+| Option | What it is | For | Against |
+|---|---|---|---|
+| A. Always-on gate (recommended, with the rollout in F2a) | The CI lint runs on every PR in this repository; only the local filing (F3) sits behind `tasks.issues.follow_ups` | The rule is already in the template and `CONTRIBUTING.md`; without a gate compliance was 9 percent (22 of 232 bullets, 2 of 150 PRs fully linked); the CI lint reads text only and writes nothing, so it has nothing to opt out of | A repository that copies the workflow gets the rule without a setting |
+| B. Gate behind the same switch as filing | The lint fails only where `tasks.issues.follow_ups` is on | One switch for the whole feature | CI has no ahto settings (no node, no token), so the switch would be a second flag in the workflow; and a switch that is off by default repeats the state the study measured, 9 percent |
+
+Recommendation: A. The "switched on" of the owner's direction is kept where it matters, for
+everything that writes: tasks, issues and the PR body edit need the setting and the repository
+opt-in. A reads nothing but the body. If the owner prefers B, the change is one line in the
+workflow (run the lint only when a repository variable is set) and F3 is unchanged.
 
 **F3. Local ahto: one command, switched on by a setting.** Setting, in the block D4 made:
 

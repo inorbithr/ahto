@@ -121,7 +121,9 @@ ahto check follow-ups --pr 123 --file     # file the unlinked items (needs the s
 
 - **Lint.** Each item is linked (`#n`, `owner/repo#n` or a GitHub issue or pull request URL), or
   the section reads "None". CI runs it on the body (`.github/workflows/pr-body.yml`) and fails on
-  an unlinked item. It is not a cached check: a pull request body is not a git input, so it
+  an unlinked item, for pull requests opened after the gate merges (an earlier `created_at` is
+  skipped) and after the v0.2.5 tag. The gate is always on in this repository; only filing is
+  behind a setting (the choice is in RFC 0046, F2b). It is not a cached check: a pull request body is not a git input, so it
   stays out of `ci/checks.json` and runs every time.
 - **File.** For each unlinked item, ahto makes a follow-up task under the pull request's task
   (it makes that task once if there is none), files the issue through the task's forge link
