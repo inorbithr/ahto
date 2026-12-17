@@ -56,3 +56,18 @@ func TestWireSignIn(t *testing.T) {
 		t.Fatal("a listen address with no port")
 	}
 }
+
+// With no client secret set, sign-in is off: a listen value main accepts (a unix socket, a name
+// with no numeric port) does not stop the start, no surface is mounted and SignIn stays nil.
+func TestWireSignInOff(t *testing.T) {
+	_, k, _ := ed25519.GenerateKey(rand.Reader)
+	for _, listen := range []string{"unix:/run/ahto.sock", "nonsense", ""} {
+		m := &member{network: "acme", svc: &identity.Service{}, key: k}
+		var cfg Settings
+		cfg.Protocol.Listen = listen
+		sf, err := wireSignIn(cfg, m, nil)
+		if err != nil || sf != nil || m.svc.SignIn != nil {
+			t.Fatalf("listen %q: surface %v, err %v, SignIn %v", listen, sf, err, m.svc.SignIn)
+		}
+	}
+}

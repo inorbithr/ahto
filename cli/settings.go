@@ -318,7 +318,9 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 			closeBack()
 			return nil, nil, nil, err
 		}
-		surfaces = append(surfaces, sf)
+		if sf != nil {
+			surfaces = append(surfaces, sf)
+		}
 	}
 	opts := protocol.Options{
 		Version:         cmd.Root().Version,

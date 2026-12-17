@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"crypto/subtle"
 	"html"
 	"net/http"
 	"strings"
@@ -19,10 +20,7 @@ import (
 // The browser is the only caller that holds the cookie, so a local process, or a container that
 // reaches the host's loopback, that has only the provider's address cannot finish a sign-in.
 
-const (
-	cookieName  = "ahto-signin"
-	beginPrefix = "/signin/begin/"
-)
+const cookieName = "ahto-signin"
 
 // SignInSurface is the surface the gateway mounts at /signin/. It is public because the cookie,
 // the state and the loopback socket are its checks, not a session.
@@ -88,7 +86,7 @@ func (s *Service) cancel(state, cookie string) {
 	g := &s.sso
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if p := g.byState[state]; p != nil && !p.codeSeen && p.cookie != "" && p.cookie == cookie {
+	if p := g.byState[state]; p != nil && !p.codeSeen && p.cookie != "" && subtle.ConstantTimeCompare([]byte(cookie), []byte(p.cookie)) == 1 {
 		p.codeSeen = true
 		p.refuse(reasonCodeRefused, "")
 	}

@@ -211,7 +211,7 @@ func groupKeys(ids []peer.ID) ([]byte, error) {
 // from the files identity.sso.<provider>.client_secret_file name (never logged), the sealing
 // key derives from the node key's seed, the gateway's port makes the browser's return address,
 // and a paired phone's relayed answer reaches the same completion as the loopback route. It
-// answers the surface the gateway mounts at /signin/. A provider with no secret file is off.
+// answers the surface the gateway mounts at /signin/. A provider with no secret file is off, and with none on it mounts nothing and answers a nil surface.
 func wireSignIn(cfg Settings, m *member, ph *p2p.PhoneLink) (protocol.Surface, error) {
 	secrets := map[string]forge.Secret{}
 	for name, p := range map[string]identity.SSOProvider{provider.NameGoogle: cfg.Identity.SSO.Google, provider.NameGitHub: cfg.Identity.SSO.GitHub} {
@@ -222,6 +222,9 @@ func wireSignIn(cfg Settings, m *member, ph *p2p.PhoneLink) (protocol.Surface, e
 		if sec != "" {
 			secrets[name] = sec
 		}
+	}
+	if len(secrets) == 0 { // sign-in off: nothing mounted, and a listen value main accepts is not parsed
+		return nil, nil
 	}
 	_, port, err := net.SplitHostPort(cfg.Protocol.Listen)
 	if err != nil {
