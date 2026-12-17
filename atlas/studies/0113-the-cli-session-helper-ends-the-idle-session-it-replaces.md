@@ -57,3 +57,68 @@ two gateway calls, two sign-ins), `TestMCPProxyWaitsForARestartedGateway`,
 `TestMCPProxyKeepsHeadersOutOfFilesAndLogs`. Not proven: a real container swap with Ahto
 Term; a gateway that keeps MCP sessions (the gateway is stateless today, so the proxy does
 not replay `initialize` after a restart).
+
+## 2026-12-17: Claude Code stayed signed out after a key was added (the 401 gap)
+
+Reported 2026-12-17: after a credential was added to the owner's identity (`AddCredential`,
+the command line's new-key flow), some Claude Code clients of the gateway got "sign in first".
+The gateway logged `code=unauthenticated` with an empty person for `task_list_tasks`,
+`WatchTasks` and `WatchStatus`. Checked on origin/main `15dc33af` (2026-12-17).
+
+- Does `AddCredential` end sessions? No. It writes one credential entry and counts the key
+  (`src/identity/invites.go`); nothing calls `sessions.end`. A session is ended by `RevokeSession`,
+  `SignOut`, its idle or life limit (`store.get`), a CA rekey (`Service.session`), or the removal
+  of its credential from the log (`authorize`, `standing`). Revoking a credential ends its sessions
+  at their next call, as `TestRevoke` says; that is right and is kept. Test
+  `TestSessionSurvivesAddCredential`: the session stays live through an `AddCredential`, and a
+  revoked credential's session is refused (negative control). It passes on main as well: the
+  guard documents that adding a key never signs another out, so the cause is not here.
+- What the client sees. `/mcp` is an invoking surface: the session is checked inside each call
+  (`Options.Authorize`, `authorize.go`), and a refused call becomes a tool result with `isError`
+  in an HTTP 200 (`protocol.toolError`, `call`). A client that fetches its headers from a command
+  (Claude Code's `headersHelper`, `cli/mcpheaders.go`) runs the command again on an HTTP 401, not
+  on a 200 tool error, so it keeps sending the dead session id. Our own `ahto mcp-proxy` already
+  re-signs in on that 200 (earlier section of this study); a direct client cannot. A fresh
+  `ahto mcp-headers` signs in again (it checks the kept session with GetSession), so the problem
+  shows only in a client that holds one connection's headers.
+- Why those calls. Every call that is not public reads the session on each call
+  (`authorize.go`, `errNoSession`); only a rpc declared `NEED_PUBLIC` is answered without one. The
+  list and watch calls need a session, so they are refused; calls that need none still work, which
+  fits "other calls succeed". The logs do not say which of the causes above ended the session
+  (revokes are journaled, not logged), so the reason it ended is not proven; the missing 401 is.
+  A long-lived stream does not keep the old session: `Recheck` asks again while it runs.
+- Decided and built: `Options.SessionError` (`identity.Service.SessionError`) is asked by the MCP
+  transports (`viewHandler`, so `/mcp` and `/sse`) for a request that carries a session, before the
+  transport runs. An unknown, ended, idle-out or revoked-credential session is answered HTTP 401
+  with the same problem body ("sign in first") and `WWW-Authenticate: Ahto-Session realm="ahto"`.
+  A request with no session, and a gateway with sign-in off, are untouched. The challenge scheme
+  is not `Bearer`, so a client does not start an OAuth discovery the gateway does not offer.
+  `Service.callerSession` is the one session lookup of `authorize` and of this check (it replaces
+  an inline copy). Tests: `TestMCPUnknownSessionIs401` (fails on main with 200),
+  `TestSessionSurvivesAddCredential`.
+- Cost: `BenchmarkSessionError` 96-100 ns/op, 0 B/op, 0 allocs/op, once per MCP HTTP request that
+  carries a session. `BenchmarkAuthorize`, `BenchmarkAuthorizeAdmin` and `BenchmarkSessionGet`
+  are unchanged against main (357 vs 413-484 ns/op, 4 B/op, 1 alloc; 12.5 vs 11.4 ns/op, 0 allocs;
+  the spread is machine noise, the code on that path is the same lookup).
+- Not proven live: a real Claude Code client re-running `headersHelper` on this 401 (its
+  documented behavior is to re-run the helper on 401; not exercised here). No gateway on the
+  owner's machine was touched.
+
+## 2026-12-17: one regenerated key, four sign-in paths, each on another key (owner report)
+
+After the owner's key was regenerated, agent sign-in failed in several places at once. Checked in `cli/` at `15dc33af` (origin/main, 2026-12-17); nothing was run against the owner's gateway.
+
+- The host command line signs in with `identity.owner_key_file` (`ownerKey`, `cli/ownerkey.go`); Regenerate fixed that one.
+- A gateway in a container has its own `ahto`. `ahto setup --helper-prefix "docker exec ahto"` writes a `headersHelper` that runs `ahto mcp-headers` there, and with no `--agent-role` that helper (and every entry written before agent credentials) signs in with the node key of that container, the key that had been revoked.
+- Every Claude Code entry whose `headersHelper` is `<prefix> ahto mcp-headers` therefore inherited the container's key, and the relay (`ahto mcp-proxy`, with or without `--headers-helper`) calls the same helper. One key, four places, and only the first was visible to the owner.
+- Setup could not see it: `refresh` kept an existing helper when it looked like ahto's own shape (`checkHelper`), and it never ran it. With `--helper-prefix` and no `--mcp-url` it also dialled the port of the host's own `protocol.listen`, which says nothing about the gateway the prefix reaches.
+- `explainRefusal` already named a revoked key where the log is on the machine (`keyRevoke`, `cli/ownerkey.go`, study 0119); nothing listed the keys of the other paths.
+
+What was decided (PRD 0017, RFC 0014, ADR 0062 and 0087):
+
+- `ahto doctor` gets an identity section (`cli/signinpaths.go`), extending the existing command: one line per path (the host command line, a container's ahto, each Claude Code entry that points at ahto, each `mcp-proxy` relay) with the key's fingerprint (`identity.KeyFingerprint`, never key material) and live or revoked on the log. A path on a container asks that `ahto` (`<prefix> ahto doctor --key-of <role>`, a hidden flag that prints the same report as JSON), so the revoke is read from the log where the key is. Revoked is a failure; an agent path on the gateway's own node key is a warning with the exact `ahto setup` line; the host command line on the node key is not flagged, since it is the default owner key and ADR 0087 makes it unrevocable on a current gateway. Reused: `logRevoke` (the lookup `explainRefusal` used, now shared), `helperFlags` (the flag reading `checkHelper` had, now shared), `proxyParts`, `claudeJSONPath` (the path `keptHelper` computed inline).
+- `ahto setup --helper-prefix` without `--mcp-url` reads `protocol.listen` with `<prefix> ahto config` (as the gateway's user) and says what it took; a failed read stops with the way out. A port mapped differently on the host is the caller's to name with `--mcp-url`.
+- `refresh` runs a kept helper once (`handshakeHelper`: the helper as `mcp-proxy --headers-helper` runs it, then one `tools/list`). A helper that fails, a 401 or 403, or an unauthenticated tool result is a refusal: it is replaced by the helper of this run's agent credential, the same one setup admits for a new entry (`memberSession`, `admitKey`), and only after that new helper passes the same call; otherwise the entry is left as it was, with both reasons said. `--agent-role owner` never replaces a refused helper, because the only key it could write is the node key. A helper that works is kept as before (negative control).
+- A failure that is no refusal (container down, gateway unreachable) changes nothing.
+
+Not proven live: against the owner's gateway and container; that a member credential can be admitted inside a container whose own node key is revoked (admission needs an owner sign-in there, so such a container needs a live owner key first, which doctor now says); the relay is read from Claude Code's config only, not from the status files of running proxies, and the other agents' own config files (Codex, Cursor and the rest) are not read.

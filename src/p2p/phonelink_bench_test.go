@@ -79,7 +79,7 @@ func BenchmarkPhonePublishAway(b *testing.B) {
 	b.Cleanup(s.Close)
 	h := NewPhoneHub("acme", "gw")
 	h.SetPush(s, "")
-	h.push.Load().tokens.set("p1", []byte{1}, pushEnvProd)
+	h.push.Load().tokens.set("p1", []byte{1}, pushEnvProd, nil)
 	reqs := make([]*p2pv1.PublishItemsRequest, 2)
 	for i := range reqs {
 		reqs[i] = &p2pv1.PublishItemsRequest{Upserts: []*p2pv1.PhoneItem{item(fmt.Sprint("i", i))}, PairedPeers: []string{"p1"}}
@@ -91,6 +91,37 @@ func BenchmarkPhonePublishAway(b *testing.B) {
 		if _, err := h.Publish(reqs[i&1]); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// BenchmarkPhonePushBuild is the send path's payload build for one phone: the generic body (what
+// main sends), and the sealed one with a short and a very long title.
+func BenchmarkPhonePushBuild(b *testing.B) {
+	priv, err := pushKEM.GenerateKey()
+	if err != nil {
+		b.Fatal(err)
+	}
+	seal := priv.PublicKey().Bytes()
+	h := NewPhoneHub("acme", "gw")
+	h.setFingerprint(func() string { return "9f2c4e7a1b3d5c6e8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5" })
+	short := pushItem{hub: h, it: &p2pv1.PhoneItem{Id: "item-7f3a", Project: "ahto", Title: "Allow go test ./...?", Kind: "permission_prompt"}}
+	long := pushItem{hub: h, it: &p2pv1.PhoneItem{Id: "item-7f3a", Project: "ahto", Title: strings.Repeat("a", 20000), Kind: "permission_prompt"}}
+	for name, c := range map[string]struct {
+		it  pushItem
+		tok pushToken
+	}{
+		"generic":     {short, pushToken{}},
+		"sealed":      {short, pushToken{Seal: seal}},
+		"sealed-long": {long, pushToken{Seal: seal}},
+	} {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if body, _ := c.it.build(c.tok); len(body) == 0 {
+					b.Fatal("empty")
+				}
+			}
+		})
 	}
 }
 
@@ -298,6 +329,44 @@ func BenchmarkPhoneTerminalFrame(b *testing.B) {
 		out := <-c.out
 		c.termTaken(out)
 		buf = AppendFrame(buf[:0], out)
+	}
+}
+
+// BenchmarkPhonePublishDetail is the app's detail handed to the phone that asked (RFC 0052),
+// with the picture check of RFC 0060 on its visual sections: a detail of text sections, one
+// with a backslash in it (a quoted command), and one with a picture.
+func BenchmarkPhonePublishDetail(b *testing.B) {
+	picBody := `{\"kind\":\"sequence\",\"participants\":[{\"id\":\"a\",\"label\":\"A\"},{\"id\":\"b\",\"label\":\"B\"}],\"steps\":[{\"from\":\"a\",\"to\":\"b\",\"text\":\"hi\"}]}`
+	for _, c := range []struct{ name, canonical string }{
+		{"text", `{"id":"a","kind":"agent_ask","sections":[{"body":"Should the gateway refresh the token before it expires?","title":"Ask"}]}`},
+		{"quoted", `{"id":"a","kind":"permission_prompt","sections":[{"body":"go test \"./...\"","kind":"call","title":"Command"}]}`},
+		{"picture", `{"id":"a","kind":"agent_ask","sections":[{"body":"words","title":"Ask"},{"body":"` + picBody + `","kind":"visual","title":"Flow"}]}`},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			h := NewPhoneHub("acme", "gw")
+			if _, err := h.Publish(&p2pv1.PublishItemsRequest{Snapshot: true, PairedPeers: []string{"phone"}}); err != nil {
+				b.Fatal(err)
+			}
+			conn, err := h.Attach("phone", "phone", "ios", false, 0)
+			if err != nil {
+				b.Fatal(err)
+			}
+			req := &p2pv1.PublishDetailRequest{RequestId: "r", Result: &p2pv1.PublishDetailRequest_Detail{Detail: &p2pv1.PhoneDetail{ItemId: "a", Hash: "h", Canonical: []byte(c.canonical)}}}
+			b.SetBytes(int64(len(c.canonical)))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				h.mu.Lock()
+				h.details["r"] = pendingDetail{conn: conn, phoneID: "p"}
+				h.mu.Unlock()
+				if err := h.PublishDetail(req); err != nil {
+					b.Fatal(err)
+				}
+				for len(conn.out) > 0 {
+					<-conn.out
+				}
+			}
+		})
 	}
 }
 
