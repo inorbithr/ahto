@@ -225,6 +225,42 @@ earlier, or by a gateway from before the guard, is recovered like this:
 If no admin credential is left at all, the network is recovered by its guardians (see Recovery).
 Keep the key file as private as the node key: it signs in as the owner.
 
+### Is my sign-in working
+
+```
+ahto identity status            # one line per sign-in path, the lines `ahto doctor` prints
+ahto identity status -o json    # the same, for a script or an agent
+ahto identity status --helper-prefix "docker exec ahto"   # also a container's ahto
+```
+
+It lists every way this machine signs in: the command line (`identity.owner_key_file`, else the
+node key), a container's ahto, each Claude Code MCP entry and relay that points at ahto. It reads
+this machine's keys and its copy of the membership log; it asks the gateway nothing, so it runs
+offline. It never prints a key, only the fingerprint. It exits non-zero when a path is refused.
+`ahto doctor` prints the same lines in its sign-in section, from the same code.
+
+The JSON is a list, one object per path, in the order `doctor` prints them. The shape is stable;
+fields are only added.
+
+| field | meaning |
+| --- | --- |
+| `name` | the path, as `doctor` names it (`sign-in: host CLI`, `sign-in: MCP entry ahto (user) <url>`, ...) |
+| `level` | `ok`, `warn` or `error`, as `doctor` |
+| `message` | the text line, as `doctor` prints it |
+| `key.fingerprint` | the key's fingerprint (absent when there is no key) |
+| `key.source` | what names the key: `the node key`, `identity.owner_key_file`, `agent credential <role>`, `no network key here (...)`, `a fixed header` |
+| `key.node_key` | present and true when it is the gateway's own node key |
+| `key.state` | `live`, `revoked`, `unknown` (the log is not on that machine) or `none` |
+| `key.revoked_at`, `key.revoked_time` | the log entry that revoked it and its time (RFC 3339, UTC); only when revoked |
+| `key.file` | an agent credential's key file path, never its content |
+| `works` | `true` the path works, `false` it is refused, `null` not known from here |
+| `reason` | why, when it is not a plain yes: `revoked`, `unverified` (the log is not on that machine, so only the gateway knows), `no_key` (no network key here), `not_made` (an agent credential not made yet), `node_key` (works, but an agent should not use it), `helper_refused` and `helper_failed` (the entry's own helper), `unreadable` (the container's ahto could not be asked), `fixed_header` (no sign-in) |
+| `fix` | what to run, when something is wrong |
+
+A revoked owner key reads `works: false`, `reason: revoked`, its `revoked_at` and `revoked_time`,
+and a `fix` that points at the way back in above. A credential's `purpose` is not part of this
+yet (RFC 0047, 2026-12-17 note).
+
 ## Bring someone in
 
 An admin creates an invite; the person accepts it with their own device key or a passkey and

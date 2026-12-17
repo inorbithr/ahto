@@ -56,25 +56,32 @@ func DoctorCommand() *ucli.Command {
 			home, _ := os.UserHomeDir()
 			sd := &signinDoctor{cfg: cfg, claudeJSON: claudeJSONPath(home), prefix: cmd.String("helper-prefix"), run: runPrefixed(ctx), handshake: handshakeHelper}
 			checks = append(checks, sd.checks()...)
-			t := table{Header: []string{"CHECK", "RESULT", "DETAIL"}}
-			failed := 0
-			for _, c := range checks {
-				t.Rows = append(t.Rows, []string{c.Name, string(c.Level), c.Message})
-				if c.Level == git.CheckError {
-					failed++
-				}
-			}
-			if r := fancyOut(cmd); r != nil {
-				printChecks(r, checks)
-			} else if err := printRecords(cmd, checks, nil, t); err != nil {
-				return err
-			}
-			if failed > 0 {
-				return fmt.Errorf("doctor: %d of %d checks failed", failed, len(checks))
-			}
-			return nil
+			return printCheckList(cmd, "doctor", checks, checks)
 		},
 	}
+}
+
+// printCheckList prints checks as doctor's table (or its marked lines on a terminal), or recs
+// as the -o json answer, and fails when a check is an error. `ahto doctor` and
+// `ahto identity status` both print through it, so a sign-in path reads the same in each.
+func printCheckList(cmd *ucli.Command, name string, checks []check, recs any) error {
+	t := table{Header: []string{"CHECK", "RESULT", "DETAIL"}}
+	failed := 0
+	for _, c := range checks {
+		t.Rows = append(t.Rows, []string{c.Name, string(c.Level), c.Message})
+		if c.Level == git.CheckError {
+			failed++
+		}
+	}
+	if r := fancyOut(cmd); r != nil {
+		printChecks(r, checks)
+	} else if err := printRecords(cmd, recs, nil, t); err != nil {
+		return err
+	}
+	if failed > 0 {
+		return fmt.Errorf("%s: %d of %d checks failed", name, failed, len(checks))
+	}
+	return nil
 }
 
 // printChecks is the doctor's text answer on a terminal: one marked line per check and a
