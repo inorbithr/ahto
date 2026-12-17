@@ -46,7 +46,7 @@ type pathStatus struct {
 	check
 	Key    keyReport `json:"key"`
 	Works  *bool     `json:"works"`            // true works, false refused, null not known
-	Reason string    `json:"reason,omitempty"` // revoked, unverified, no_key, not_made, node_key, helper_refused, helper_failed, unreadable
+	Reason string    `json:"reason,omitempty"` // revoked, unverified, no_key, not_made, node_key, helper_refused, helper_failed, unreadable, fixed_header
 	Fix    string    `json:"fix,omitempty"`    // what to run, when something is wrong
 }
 

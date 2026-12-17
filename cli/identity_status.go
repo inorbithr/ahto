@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 
@@ -44,7 +45,15 @@ func printSignInStatus(cmd *ucli.Command, st []pathStatus) error {
 	for i, s := range st {
 		checks[i] = s.check
 	}
-	if err := printCheckList(cmd, "identity status", checks, st); err != nil {
+	if cmd.String("output") == "json" {
+		// Not records.Write: it escapes < and > in the fix text, which a person reads.
+		enc := json.NewEncoder(cmd.Writer)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(st); err != nil {
+			return err
+		}
+	} else if err := printCheckList(cmd, "identity status", checks, st); err != nil {
 		return err
 	}
 	for _, s := range st {

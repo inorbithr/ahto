@@ -2,7 +2,7 @@
   {
     "name": "sign-in: host CLI",
     "level": "error",
-    "message": "key <node> (the node key), revoked at log entry 7; bind another key with ahto identity add-key --new-key \u003cfile\u003e and set identity.owner_key_file to it (docs/identity.md#locked-out-of-the-cli)",
+    "message": "key <node> (the node key), revoked at log entry 7; bind another key with ahto identity add-key --new-key <file> and set identity.owner_key_file to it (docs/identity.md#locked-out-of-the-cli)",
     "key": {
       "fingerprint": "<node>",
       "source": "the node key",
@@ -13,7 +13,7 @@
     },
     "works": false,
     "reason": "revoked",
-    "fix": "bind another key with ahto identity add-key --new-key \u003cfile\u003e and set identity.owner_key_file to it (docs/identity.md#locked-out-of-the-cli)"
+    "fix": "bind another key with ahto identity add-key --new-key <file> and set identity.owner_key_file to it (docs/identity.md#locked-out-of-the-cli)"
   },
   {
     "name": "sign-in: container CLI via docker exec -u ahto ahto",
