@@ -2,6 +2,8 @@ package protocol
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -70,6 +72,15 @@ func TestLimitSettings(t *testing.T) {
 		l.Global != (Rate{PerSecond: DefaultGlobalRate, Burst: DefaultGlobalBurst}) ||
 		l.Idempotency != (Idempotency{TTL: Keep(DefaultIdempotencyTTL), KeyTTL: Keep(DefaultIdempotencyKey), MaxBytes: DefaultIdempotencyMax, MaxKeys: DefaultIdempotencyKeys, MaxKeysPerCaller: DefaultIdempotencyKeys / 4, SettleWindow: DefaultSettleWindow}) {
 		t.Errorf("defaults = %+v", l)
+	}
+	// A tester gets ten times a client's, unless set; a limit that is off is off for a tester too.
+	if l.Tester.Requests != (Rate{PerSecond: 200, Burst: 2000}) || l.Tester.Calls != (Rate{PerSecond: 200, Burst: 2000}) {
+		t.Errorf("tester defaults = %+v", l.Tester)
+	}
+	s = Settings{Limits: Limits{Requests: Rate{PerSecond: 5, Burst: 50}, Calls: Rate{Off: true}, Tester: Tester{Requests: Rate{Burst: 7}}}}
+	s.SetDefaults()
+	if s.Limits.Tester.Requests != (Rate{PerSecond: 50, Burst: 7}) || !s.Limits.Tester.Calls.Off {
+		t.Errorf("tester follows the client: %+v", s.Limits.Tester)
 	}
 	// A field set is kept; only the zero ones are filled.
 	s = Settings{Limits: Limits{Calls: Rate{PerSecond: 0.5}, Global: Rate{Off: true}}}
@@ -770,4 +781,63 @@ func TestIdempotencyMaxKeys(t *testing.T) {
 			t.Errorf("%s: share %d, want 25", name, l.Idempotency.MaxKeysPerCaller)
 		}
 	}
+}
+
+// A signed-in tester (Options.Tester) is limited by person, at the tester rates, and not by address:
+// a visitor stays at the client rates, a second person has a bucket of their own, the same person
+// from another address shares theirs, and the global limit still caps testers (atlas/prd/0017).
+func TestTesterLimits(t *testing.T) {
+	// The session secret names the person: "aa" is alice, "bb" is bob, any other is no tester.
+	secret := func(b string) string { return strings.Repeat(b, 32) }
+	hash := func(b string) [32]byte { raw, _ := hex.DecodeString(secret(b)); return sha256.Sum256(raw) }
+	people := map[[32]byte]string{hash("aa"): "alice", hash("bb"): "bob"}
+	tester := func(c *Caller) string { return people[c.Session] }
+	serve := func(t *testing.T, global Rate) func(ip, session string, most int) int {
+		limits := Limits{Requests: Rate{PerSecond: 0.001, Burst: 2}, Calls: Rate{PerSecond: 0.001, Burst: 2}, Global: global,
+			Tester: Tester{Requests: Rate{PerSecond: 0.001, Burst: 6}, Calls: Rate{PerSecond: 0.001, Burst: 5}}}
+		_, url := serveBehindProxy(t, Settings{Limits: limits}, Options{Local: []Local{echo(t, "echo")}, Tester: tester})
+		// calls is how many calls the caller makes before the first refusal, at most most.
+		return func(ip, session string, most int) int {
+			h := []string{proxied, ip}
+			if session != "" {
+				h = append(h, SessionHeader, session)
+			}
+			n := 0
+			for n < most {
+				if code, _, _ := send(t, "POST", url+"/v1/echo/say", `{"text":"x"}`, h...); code != http.StatusOK {
+					break
+				}
+				n++
+			}
+			return n
+		}
+	}
+
+	t.Run("tiers", func(t *testing.T) {
+		calls := serve(t, Rate{PerSecond: 1000, Burst: 1000})
+		for _, r := range []struct {
+			who, ip, session string
+			want             int
+		}{
+			{"a visitor: the client burst", "203.0.113.1", "", 2},
+			{"a signed-in caller the hook names no one for: a visitor", "203.0.113.2", secret("cc"), 2},
+			{"alice: the tester burst", "203.0.113.3", secret("aa"), 5},
+			{"alice from another address: the same bucket, per person", "203.0.113.4", secret("aa"), 0},
+			{"bob from the address of a visitor: a bucket of his own", "203.0.113.1", secret("bb"), 5},
+		} {
+			if got := calls(r.ip, r.session, 20); got != r.want {
+				t.Errorf("%s: %d calls, want %d", r.who, got, r.want)
+			}
+		}
+	})
+
+	t.Run("global cap", func(t *testing.T) {
+		calls := serve(t, Rate{PerSecond: 0.001, Burst: 3})
+		if got := calls("203.0.113.5", secret("aa"), 20); got != 3 {
+			t.Errorf("a tester made %d calls, want the global cap 3", got)
+		}
+		if got := calls("203.0.113.6", secret("bb"), 20); got != 0 {
+			t.Errorf("a second tester made %d calls past the global cap", got)
+		}
+	})
 }

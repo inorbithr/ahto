@@ -109,6 +109,10 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 			return
 		}
 		v := &visit{client: clientOf(r), header: w.Header(), key: r.Header.Get(HeaderIdempotencyKey)}
+		caller := callerOf(w, r, local)
+		if g.opts.Tester != nil && v.client != "" && caller.HasSession {
+			v.tester = g.opts.Tester(caller)
+		}
 		if !g.admitRequest(w, v) {
 			return
 		}
@@ -117,7 +121,6 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 			return
 		}
 		g.refreshSoon()
-		caller := callerOf(w, r, local)
 		caller.SocketLocal = local
 		// With allow_remote a proxy on this machine that adds no forwarding header and is not
 		// in trusted_proxies still connects from loopback. So a caller counts as on this

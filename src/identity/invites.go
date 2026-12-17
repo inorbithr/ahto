@@ -24,7 +24,8 @@ import (
 const (
 	// PossessionContext opens the text a new device key signs to prove it holds its key.
 	PossessionContext = "ahto-poc"
-	// inviteTTL is an invite's life when the request names none; inviteMax caps it.
+	// inviteTTL is an invite's life when the request names none; inviteMax caps it. An invite
+	// for a read-only role (a tester, atlas/prd/0017) lives inviteMax by default.
 	inviteTTL = 7 * 24 * time.Hour
 	inviteMax = 30 * 24 * time.Hour
 	// commitWait bounds one entry's commit through the authority group.
@@ -124,6 +125,8 @@ func (s *Service) CreateInvite(ctx context.Context, req *identityv1.CreateInvite
 	switch {
 	case ttl < 0 || ttl > inviteMax:
 		return nil, status.Errorf(codes.InvalidArgument, "an invite lives up to %v", inviteMax)
+	case ttl == 0 && readOnly(roles):
+		ttl = inviteMax
 	case ttl == 0:
 		ttl = inviteTTL
 	}

@@ -601,6 +601,7 @@ protocol:
   limits:                       # per client; the defaults are on
     requests: {per_second: 20, burst: 200}      # HTTP requests, any surface
     calls: {per_second: 20, burst: 200}         # rpc calls, so a batch or a socket counts each one
+    tester: {requests: {per_second: 200, burst: 2000}, calls: {per_second: 200, burst: 2000}}  # a signed-in read-only person, per person (ten times a client by default)
     global: {per_second: 1000, burst: 2000}     # rpc calls of all clients together
     streams: 8                                  # open long-lived streams (Watch* and Run, see Rate limits) one person (or one client) holds at once
     wrong_token: {per_second: 0.083, burst: 5}  # wrong write tokens, per client
@@ -663,6 +664,12 @@ gets:
 
 - 429 with `Retry-After` and `too many requests` (or `too many calls`) over HTTP,
 - a `resource_exhausted` error over JSON-RPC, GraphQL, WebSocket, MQTT and MCP.
+
+A signed-in person who may only read (a tester, [identity](identity.md#give-a-tester-a-key)) is
+counted by person and not by address, at `protocol.limits.tester` (`requests` and `calls`,
+ten times a client's by default, off when the client's is off). `global` still caps their calls
+with everyone else's. A revoked or unknown session is limited as a visitor. WebSocket calls
+take the tester rate; MQTT calls stay at the client rate.
 
 Wrong write tokens have their own limit (`protocol.limits.wrong_token`, 5 at once, then one
 every 12 seconds, per client). The token is compared first, in constant time: a correct token

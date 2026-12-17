@@ -268,7 +268,7 @@ becomes a member. The calls are on the gateway's REST API under `/v1/identity`:
 
 | Call | What it does |
 |---|---|
-| `POST /v1/identity/invites`, `GET /v1/identity/invites` | make an invite, list invites |
+| `POST /v1/identity/invites`, `GET /v1/identity/invites` | make an invite (7 days by default, 30 for a read-only one, see [Give a tester a key](#give-a-tester-a-key)), list invites |
 | `POST /v1/identity/invites/accept` | the invited person accepts |
 | `GET /v1/identity/persons`, `/persons/{id}` | list people (admins see everyone, others see themselves) |
 | `POST /v1/identity/roles/grant`, `/roles/revoke` | give or take the role `admin` or `member`, or grants by name (see [Grants](#grants)), network-wide or on a resource pattern |
@@ -282,6 +282,65 @@ becomes a member. The calls are on the gateway's REST API under `/v1/identity`:
 The network keeps at least one admin: the last one cannot be taken away. Every call is checked
 against the log and is denied unless a rule allows it. The full request and response shapes are
 in `proto/ahto/identity/v1/identity.proto`.
+
+## Give a tester a key
+
+A tester is a person who may read everything a visitor may and nothing else, with ten times the
+visitor's rate limits (PRD 0017, ADR 0089). It is the `member` role (the grant `read`) on its own, and
+an invite for it lives 30 days when you name no `ttl`. Nothing else is new: the same invite, the same
+`POST /v1/identity/invites/accept` and the same revoke as in [Bring someone in](#bring-someone-in).
+
+**Admin: make the invite.** The gateway needs identity on and `protocol.origins` to list the https
+origin the tester opens. As an admin:
+
+```sh
+curl -sS -X POST "$ORIGIN/v1/identity/invites" -H "ahto-session: $ADMIN_SESSION" \
+  -H 'content-type: application/json' -d '{"role":"ROLE_MEMBER"}'
+```
+
+The answer holds the `token`, shown once, and the invite's `expires_at` (30 days on). Send the link
+`$ORIGIN/#invite=<token>`. `ttl` sets a shorter life, up to 30 days. An invite that also names a write
+grant (`tasks.write`, `source.write`, `runs.dispatch`) or the role `admin` is not a tester's: it lives
+7 days by default and its holder is limited by address, as before.
+
+**Tester: join and sign in.** Open the link; the page accepts the invite and registers a passkey, or a
+program accepts it with a device key it made (`POST /v1/identity/invites/accept`, the proof of
+possession is described under [Add a device key](#add-a-device-key-to-the-owner)). The key is the
+tester's personal credential. To use it, sign in (`POST /v1/identity/signin`, or the passkey in the
+page) and take the session secret the answer sets in the `ahto-session` header (the `ahto_session`
+cookie in a browser).
+
+**REST.** Send the secret in a header on every call:
+
+```sh
+curl -sS "$ORIGIN/v1/source/repositories" -H "ahto-session: $SESSION"
+```
+
+**MCP.** The same header on the `/mcp` connection. Claude Code:
+
+```sh
+claude mcp add --transport http ahto "$ORIGIN/mcp" --header "ahto-session: $SESSION"
+```
+
+A client that cannot take a header can run `ahto mcp-proxy --url "$ORIGIN/mcp" --headers-helper '<a
+command that prints {"ahto-session":"<secret>"}>'` ([the MCP guide](mcp.md#when-the-gateway-has-sign-in-on)).
+
+**Command line.** The `ahto` commands that sign in for you (`ahto mcp-headers`, `ahto setup`) sign in as the
+owner of a gateway on the same machine, so there is no command-line sign-in for a tester on another
+machine yet; use REST or MCP above.
+
+**The limits.** A tester's requests and rpc calls are counted for the person, whatever address they
+come from, at `protocol.limits.tester`: 200 per second with a burst of 2,000 by default, ten times a
+visitor's 20 and 200 (see [Rate limits](gateway.md#rate-limits)). The limit on all clients together
+(`protocol.limits.global`) still caps them. A query's time (`lake.limits.query_time`, 10 seconds) and
+the queries that run at once (`lake.limits.query_running`, 4) are shared with every visitor and
+are not raised: they keep the host's memory safe. A tester cannot write, add a repository or start
+an agent: those calls answer `needs ...; you hold read`.
+
+**Revoke.** `POST /v1/identity/revoke` with the tester's credential id, or their person, signs out
+their sessions and stops the key (see [Bring someone in](#bring-someone-in)); an invite not yet used is
+revoked the same way. The next call, from that key, is refused as a signed-out caller, and a request that
+sends the old session header is limited as a visitor, by address.
 
 ## Grants
 

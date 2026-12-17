@@ -103,6 +103,12 @@ type Options struct {
 	// the stream with that status (atlas/rfc/0047, P4). It decides as Authorize does and
 	// journals nothing. Nil leaves a stream as Authorize found it when it opened.
 	Recheck func(c *Caller, rpc *transcode.Rpc, req proto.Message) error
+	// Tester, when set, names the person a signed-in caller is limited as: the id of a person
+	// who may only read, "" for every other caller. Such a caller is counted by person against
+	// protocol.limits.tester and not by address against the client limits. It only raises a
+	// rate; Authorize still decides every call, and a caller it names no one for is limited as
+	// before (atlas/prd/0017).
+	Tester func(c *Caller) string
 	// Redact, when set, is asked once for each call Authorize let through and may return a
 	// function that edits each answer of the call before any surface sends it, for the rows the
 	// caller may not see (identity.Service.Redact, the never_share list). Nil, or a nil return,
@@ -182,6 +188,7 @@ type Gateway struct {
 	cancel     context.CancelFunc
 
 	requests, calls, global, wrongTokens *limiter     // nil when off (atlas/rfc/0032)
+	testerRequests, testerCalls          *limiter     // the same limits of a signed-in tester, by person (atlas/prd/0017)
 	rec                                  *recordStore // the stored request record (atlas/rfc/0049)
 
 	mu      sync.Mutex // guards the mutable fields of the backends and lastTry
@@ -238,7 +245,8 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 	}
 	g := &Gateway{settings: settings, opts: opts, started: time.Now(), claimLimit: DefaultTimeout, writeToken: settings.WriteToken,
 		requests: newLimiter(settings.Limits.Requests), calls: newLimiter(settings.Limits.Calls), global: newLimiter(settings.Limits.Global),
-		wrongTokens: newLimiter(settings.Limits.WrongToken)}
+		wrongTokens:    newLimiter(settings.Limits.WrongToken),
+		testerRequests: newLimiter(settings.Limits.Tester.Requests), testerCalls: newLimiter(settings.Limits.Tester.Calls)}
 	g.trusted, _ = ParseTrustedProxies(settings.TrustedProxies) // Validate ran above
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	var err error

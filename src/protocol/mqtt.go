@@ -150,6 +150,14 @@ func clientKeyOf(ctx context.Context) string {
 	return ""
 }
 
+// testerOf is the tester the guard named on the request ctx came from, "" for none.
+func testerOf(ctx context.Context) string {
+	if v := visitOf(ctx); v != nil {
+		return v.tester
+	}
+	return ""
+}
+
 // mqttHook turns a publish to "rpc/<name>" into a call.
 type mqttHook struct {
 	mqtt.HookBase
@@ -273,7 +281,7 @@ func (c mqttCall) run() {
 		c.fail(err)
 		return
 	}
-	v, err := callVisit(c.client, c.key, HeaderIdempotencyKey)
+	v, err := callVisit(c.client, "", c.key, HeaderIdempotencyKey)
 	if err != nil {
 		c.fail(err)
 		return

@@ -50,3 +50,32 @@ test rig and the receipt of a live run says the same.
 ## Not in this PRD
 
 Deny rules, access requests with approvers, model spend limits, and the terminal app's own resources.
+
+## Also asked (2026-12-16): a key for an outside tester on the public demo
+
+Owner decision: a demo tester key is "read all, 10x limits, invite link, 30 days", built on invites, with no
+new token type. An outside tester gets a personal credential to query the public demo gateway over REST and
+MCP at higher rate limits than an anonymous visitor, and an admin can revoke it. Searched for an existing
+read-only role and a per-person limit on 2026-12-17: the `member` role is the grant `read` (reads, no write,
+no repository, no agent), so no role is added; limits were per address only (`src/protocol/limit.go`, RFC 0032).
+
+What the tester does, step by step (the commands are in `docs/identity.md`, "Give a tester a key"):
+
+1. An admin makes an invite for the role `member`; it lives 30 days when no `ttl` is named, and the admin sends
+   its link.
+2. The tester opens the link and registers a passkey, or accepts with a device key a program made.
+3. The tester signs in and takes the session secret.
+4. REST: the secret in the `ahto-session` header. MCP: the same header on the `/mcp` connection.
+5. The admin revokes the credential or the person when the test ends; the next call is refused, and a request
+   that still sends the old session is limited as a visitor.
+
+Decisions (ADR 0089): a tester is any signed-in person whose network-wide roles are `read`, with at most
+`network.read`; admin, a write grant and a scoped grant are not testers. A tester's requests and calls are
+counted per person at `protocol.limits.tester` (default 200 per second, burst 2,000: ten times a visitor's 20
+and 200); `protocol.limits.global` still caps all callers together. The query time (10 seconds) and the four
+queries at once are the host's memory bound, shared by everyone, and stay as they are. Solved when a tester
+reads at the higher rate on every surface that carries the session (REST, gRPC, JSON-RPC, MCP; WebSocket
+calls too, MQTT calls stay at the visitor rate), cannot write, and falls back to a visitor's limit or is refused
+once revoked. Not built here: an end date for the access after the join (an invite ends in 30 days, the person
+stays until revoked), a command-line sign-in to a remote gateway, and a per-person share of the query places.
+This depends on a gateway being open to remote callers with identity on, which the demo does not do yet.

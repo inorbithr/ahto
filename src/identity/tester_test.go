@@ -1,0 +1,124 @@
+package identity
+
+import (
+	"net/http"
+	"testing"
+	"time"
+
+	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
+)
+
+// A tester is a person who may only read (atlas/prd/0017): Tester names them for the rate limits,
+// and no one else, a caller with no session included.
+func TestTesterTier(t *testing.T) {
+	for _, r := range []struct {
+		name  string
+		roles p2p.RoleSet
+		glob  string
+		want  bool
+	}{
+		{"read only", RoleMember, "", true},
+		{"read and network.read", RoleMember | RoleNetworkRead, "", true},
+		{"admin", RoleAdmin, "", false},
+		{"admin and read", RoleAdmin | RoleMember, "", false},
+		{"read and tasks.write", RoleMember | RoleTasksWrite, "", false},
+		{"read and source.write", RoleMember | RoleSourceWrite, "", false},
+		{"read and runs.dispatch", RoleMember | RoleRunsDispatch, "", false},
+		{"a write grant alone", RoleTasksWrite, "", false},
+		{"scoped read", RoleMember, "github.com/acme/*", false},
+	} {
+		f := newFixture(t)
+		c := caller(t, f.session(t, f.person(t, "p1", r.roles, r.glob)))
+		want := ""
+		if r.want {
+			want = "p1"
+		}
+		if got := f.svc.Tester(c); got != want {
+			t.Errorf("%s: Tester = %q, want %q", r.name, got, want)
+		}
+	}
+	f := newFixture(t)
+	if got := f.svc.Tester(&protocol.Caller{}); got != "" {
+		t.Errorf("no session: %q", got)
+	}
+	if got := f.svc.Tester(&protocol.Caller{HasSession: true}); got != "" {
+		t.Errorf("unknown session: %q", got)
+	}
+}
+
+// The whole flow of the PRD: an admin invites a tester, the invite lives 30 days, the tester joins
+// and reads but cannot write, and revoking the credential drops them to a visitor and refuses them.
+func TestTesterInviteReadRevoke(t *testing.T) {
+	f := newFixture(t)
+	f.writes()
+	g, _ := f.gateway(t)
+	admin := f.person(t, "p1", RoleAdmin, "")
+	as := ctx(origin, sessionID(t, f.session(t, admin)))
+
+	// 30 days by default for a read-only invite, 7 for every other; a ttl asked for wins.
+	day := 24 * time.Hour
+	for _, r := range []struct {
+		req  *identityv1.CreateInviteRequest
+		want time.Duration
+	}{
+		{&identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER}, 30 * day},
+		{&identityv1.CreateInviteRequest{Grants: []string{"read"}}, 30 * day},
+		{&identityv1.CreateInviteRequest{Grants: []string{"read", "tasks.write"}}, 7 * day},
+		{&identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_ADMIN}, 7 * day},
+		{&identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER, Ttl: durationpb.New(time.Hour)}, time.Hour},
+	} {
+		inv, err := f.client.CreateInvite(as, r.req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := inv.GetInvite().GetExpiresAt().AsTime().Sub(f.clock); got != r.want {
+			t.Errorf("%v: invite lives %v, want %v", r.req, got, r.want)
+		}
+	}
+
+	inv, err := f.client.CreateInvite(as, &identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev := newDevice(t)
+	resp, secret, err := f.accept(ctx(origin, ""), inv.GetToken(), dev, possession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc := caller(t, secret)
+	if got := f.svc.Tester(tc); got != resp.GetPerson().GetId() {
+		t.Fatalf("the invited person is not a tester: %q", got)
+	}
+
+	// Reads pass; no write, no repository.
+	ping, _ := g.Lookup("base.Ping")
+	if _, err := f.svc.Authorize(tc, ping, nil); err != nil {
+		t.Errorf("a read: %v", err)
+	}
+	addRepo := &transcode.Rpc{Backend: "source", Method: sourcev1.File_ahto_source_v1_source_proto.Services().ByName("SourceService").Methods().ByName("AddRepository"), Bindings: []transcode.Binding{{Verb: http.MethodPost}}}
+	for name, rpc := range map[string]*transcode.Rpc{"add task": taskRpc(t, "AddTask"), "add repository": addRepo} {
+		if _, err := f.svc.Authorize(tc, rpc, nil); status.Code(err) != codes.PermissionDenied {
+			t.Errorf("%s: %v, want PermissionDenied", name, err)
+		}
+	}
+
+	// Revoked: the tester is no longer counted as one (a visitor's limits by address) and every
+	// call that needs a session is refused.
+	key, _ := p2p.KeyV2(dev)
+	if _, err := f.client.Revoke(as, &identityv1.RevokeRequest{Target: &identityv1.RevokeRequest_CredentialId{CredentialId: hexKey(key)}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.svc.Tester(tc); got != "" {
+		t.Errorf("a revoked tester is still counted as one: %q", got)
+	}
+	if _, err := f.svc.Authorize(tc, ping, nil); status.Code(err) != codes.Unauthenticated {
+		t.Errorf("a call of a revoked tester: %v", err)
+	}
+}

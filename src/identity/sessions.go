@@ -6,6 +6,7 @@ import (
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/internal/paging"
+	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -33,6 +34,32 @@ func (s *Service) callerSession(c *protocol.Caller) (*session, bool) {
 	}
 	idle, life := s.limits()
 	return s.session(c.Session, idle, life)
+}
+
+// Tester is the person a caller is rate limited as (protocol.Options.Tester): the person of a live
+// session whose network-wide roles are read, and at most network.read, held through a credential
+// the log still keeps. Such a person only reads, so what they may call is what a visitor may and
+// more of it, and their limits are counted for the person (atlas/prd/0017). Anyone else, and a
+// revoked, expired or stale session, is "" and is limited by address as a visitor is.
+func (s *Service) Tester(c *protocol.Caller) string {
+	if !s.on() {
+		return ""
+	}
+	cur, stale := s.callerSession(c)
+	if cur == nil || stale {
+		return ""
+	}
+	g, ok := s.log.Snapshot().Credential(cur.cred)
+	if !ok || !readOnly(g.Roles) || len(g.Scoped) > 0 {
+		return ""
+	}
+	return g.Person
+}
+
+// readOnly says whether roles hold read, and nothing beyond read and network.read: no admin, no write
+// grant, so no repository added, no agent run, no task moved. It is the role a tester is invited with.
+func readOnly(roles p2p.RoleSet) bool {
+	return roles&RoleMember != 0 && roles&^(RoleMember|RoleNetworkRead) == 0
 }
 
 // SessionError says why the session c sent cannot make a call: the session is unknown or
