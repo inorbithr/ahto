@@ -1,6 +1,6 @@
 ---
 kind: adr
-number: 88
+number: 89
 title: The provider sign-in is one service in the gateway process, with a sealed store and two routes on the existing mux
 status: accepted
 date: 2026-12-16

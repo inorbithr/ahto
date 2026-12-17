@@ -4383,7 +4383,10 @@ func (x *PublishOffersRequest) GetOffers() *PhoneOffers {
 
 // PublishOffersResponse is the output of PublishOffers.
 type PublishOffersResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// p2p.phone.requests is on: the phones' requests are relayed to the app. Off, the phones were
+	// sent an empty PhoneOffers and a request is answered gateway_off.
+	RequestsOn    bool `protobuf:"varint,1,opt,name=requests_on,json=requestsOn,proto3" json:"requests_on,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4416,6 +4419,13 @@ func (x *PublishOffersResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use PublishOffersResponse.ProtoReflect.Descriptor instead.
 func (*PublishOffersResponse) Descriptor() ([]byte, []int) {
 	return file_ahto_p2p_v1_phonelink_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *PublishOffersResponse) GetRequestsOn() bool {
+	if x != nil {
+		return x.RequestsOn
+	}
+	return false
 }
 
 // ResolvePhoneRequestRequest is the input of ResolvePhoneRequest.
@@ -4812,8 +4822,11 @@ type PhoneOffers struct {
 	SendTextAgent bool `protobuf:"varint,6,opt,name=send_text_agent,json=sendTextAgent,proto3" json:"send_text_agent,omitempty"`
 	// SEND_TEXT typed into a terminal: remote command running, its own switch.
 	SendTextTerminal bool `protobuf:"varint,7,opt,name=send_text_terminal,json=sendTextTerminal,proto3" json:"send_text_terminal,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// p2p.phone.requests is on at the gateway. False while it is off, so the phone can grey out its
+	// request buttons before the user signs. Set by the gateway; whatever the app sends is replaced.
+	RequestsOn    bool `protobuf:"varint,8,opt,name=requests_on,json=requestsOn,proto3" json:"requests_on,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PhoneOffers) Reset() {
@@ -4891,6 +4904,13 @@ func (x *PhoneOffers) GetSendTextAgent() bool {
 func (x *PhoneOffers) GetSendTextTerminal() bool {
 	if x != nil {
 		return x.SendTextTerminal
+	}
+	return false
+}
+
+func (x *PhoneOffers) GetRequestsOn() bool {
+	if x != nil {
+		return x.RequestsOn
 	}
 	return false
 }
@@ -5170,8 +5190,10 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\tPhonePing\"b\n" +
 	"\x14PublishOffersRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x120\n" +
-	"\x06offers\x18\x02 \x01(\v2\x18.ahto.p2p.v1.PhoneOffersR\x06offers\"\x17\n" +
-	"\x15PublishOffersResponse\"\xc3\x01\n" +
+	"\x06offers\x18\x02 \x01(\v2\x18.ahto.p2p.v1.PhoneOffersR\x06offers\"8\n" +
+	"\x15PublishOffersResponse\x12\x1f\n" +
+	"\vrequests_on\x18\x01 \x01(\bR\n" +
+	"requestsOn\"\xc3\x01\n" +
 	"\x1aResolvePhoneRequestRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x1d\n" +
 	"\n" +
@@ -5201,7 +5223,7 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\n" +
 	"PhoneOffer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
-	"\x05label\x18\x02 \x01(\tR\x05label\"\xc2\x02\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\"\xe3\x02\n" +
 	"\vPhoneOffers\x125\n" +
 	"\tworkflows\x18\x01 \x03(\v2\x17.ahto.p2p.v1.PhoneOfferR\tworkflows\x12-\n" +
 	"\x05tools\x18\x02 \x03(\v2\x17.ahto.p2p.v1.PhoneOfferR\x05tools\x123\n" +
@@ -5209,7 +5231,9 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\x0estart_workflow\x18\x04 \x01(\bR\rstartWorkflow\x12\x1b\n" +
 	"\tnew_agent\x18\x05 \x01(\bR\bnewAgent\x12&\n" +
 	"\x0fsend_text_agent\x18\x06 \x01(\bR\rsendTextAgent\x12,\n" +
-	"\x12send_text_terminal\x18\a \x01(\bR\x10sendTextTerminal*{\n" +
+	"\x12send_text_terminal\x18\a \x01(\bR\x10sendTextTerminal\x12\x1f\n" +
+	"\vrequests_on\x18\b \x01(\bR\n" +
+	"requestsOn*{\n" +
 	"\n" +
 	"PhoneState\x12\x1b\n" +
 	"\x17PHONE_STATE_UNSPECIFIED\x10\x00\x12\x19\n" +

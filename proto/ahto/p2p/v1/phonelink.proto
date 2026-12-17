@@ -850,7 +850,11 @@ message PublishOffersRequest {
 }
 
 // PublishOffersResponse is the output of PublishOffers.
-message PublishOffersResponse {}
+message PublishOffersResponse {
+  // p2p.phone.requests is on: the phones' requests are relayed to the app. Off, the phones were
+  // sent an empty PhoneOffers and a request is answered gateway_off.
+  bool requests_on = 1;
+}
 
 // ResolvePhoneRequestRequest is the input of ResolvePhoneRequest.
 message ResolvePhoneRequestRequest {
@@ -958,4 +962,7 @@ message PhoneOffers {
   bool send_text_agent = 6;
   // SEND_TEXT typed into a terminal: remote command running, its own switch.
   bool send_text_terminal = 7;
+  // p2p.phone.requests is on at the gateway. False while it is off, so the phone can grey out its
+  // request buttons before the user signs. Set by the gateway; whatever the app sends is replaced.
+  bool requests_on = 8;
 }

@@ -687,8 +687,10 @@ class PublishOffersRequest(_message.Message):
     def __init__(self, network: _Optional[str] = ..., offers: _Optional[_Union[PhoneOffers, _Mapping]] = ...) -> None: ...
 
 class PublishOffersResponse(_message.Message):
-    __slots__ = ()
-    def __init__(self) -> None: ...
+    __slots__ = ("requests_on",)
+    REQUESTS_ON_FIELD_NUMBER: _ClassVar[int]
+    requests_on: bool
+    def __init__(self, requests_on: _Optional[bool] = ...) -> None: ...
 
 class ResolvePhoneRequestRequest(_message.Message):
     __slots__ = ("network", "request_id", "from_peer", "status", "reason")
@@ -753,7 +755,7 @@ class PhoneOffer(_message.Message):
     def __init__(self, id: _Optional[str] = ..., label: _Optional[str] = ...) -> None: ...
 
 class PhoneOffers(_message.Message):
-    __slots__ = ("workflows", "tools", "projects", "start_workflow", "new_agent", "send_text_agent", "send_text_terminal")
+    __slots__ = ("workflows", "tools", "projects", "start_workflow", "new_agent", "send_text_agent", "send_text_terminal", "requests_on")
     WORKFLOWS_FIELD_NUMBER: _ClassVar[int]
     TOOLS_FIELD_NUMBER: _ClassVar[int]
     PROJECTS_FIELD_NUMBER: _ClassVar[int]
@@ -761,6 +763,7 @@ class PhoneOffers(_message.Message):
     NEW_AGENT_FIELD_NUMBER: _ClassVar[int]
     SEND_TEXT_AGENT_FIELD_NUMBER: _ClassVar[int]
     SEND_TEXT_TERMINAL_FIELD_NUMBER: _ClassVar[int]
+    REQUESTS_ON_FIELD_NUMBER: _ClassVar[int]
     workflows: _containers.RepeatedCompositeFieldContainer[PhoneOffer]
     tools: _containers.RepeatedCompositeFieldContainer[PhoneOffer]
     projects: _containers.RepeatedCompositeFieldContainer[PhoneOffer]
@@ -768,4 +771,5 @@ class PhoneOffers(_message.Message):
     new_agent: bool
     send_text_agent: bool
     send_text_terminal: bool
-    def __init__(self, workflows: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., tools: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., projects: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., start_workflow: _Optional[bool] = ..., new_agent: _Optional[bool] = ..., send_text_agent: _Optional[bool] = ..., send_text_terminal: _Optional[bool] = ...) -> None: ...
+    requests_on: bool
+    def __init__(self, workflows: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., tools: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., projects: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., start_workflow: _Optional[bool] = ..., new_agent: _Optional[bool] = ..., send_text_agent: _Optional[bool] = ..., send_text_terminal: _Optional[bool] = ..., requests_on: _Optional[bool] = ...) -> None: ...

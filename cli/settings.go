@@ -110,8 +110,9 @@ type Settings struct {
 	// SelfReview is the nightly self-review switch; see atlas/rfc/0040. Off by default.
 	SelfReview selfreview.Settings `yaml:"self_review"`
 
-	// Identity is the node's sign-in setting; the command line's own owner key file (ownerKey, ADR 0087) and the
-	// company sign-in providers' client secret files; see package identity and atlas/rfc/0059.
+	// Identity is the node's sign-in settings: the company sign-in providers' client secret
+	// files (atlas/rfc/0059) and the command line's own owner key (ownerKey, ADR 0087); see
+	// package identity.
 	Identity identity.Settings `yaml:"identity"`
 
 	// Monitors are the checks the gateway runs on a timer and keeps a series of; see
