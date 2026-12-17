@@ -374,10 +374,16 @@ from behind NAT. Only the demo's operator deploys this; the steps are:
 1. **Make the CA offline.** On a machine that is not the demo node, set up the network and run
    `ahto p2p ca init`. Keep `<id>.ca.key` there.
 2. **Make the demo node's key** with `ahto p2p init --network <id>` on the demo node, and
-   `admit` its peer ID with `--role bootstrap --role relay` on the CA machine. Copy the log to
-   the demo node or `publish` it once it runs.
-   The relay-only deploy run (`--tags ahto_relay`) does the first half for you: it makes the key
-   (as the `ahto` user, once) and prints the peer ID in its output, before it turns p2p on.
+   `admit` its peer ID with `--role bootstrap --role relay` on the CA machine. A new node must
+   be seeded by copy: a node with an empty log refuses every peer, so `publish --to` it is
+   refused ("this node is not on its list") until the node holds a log that lists it. Copy the
+   network's `<id>.members` (the CA-signed log, public data) into the node's p2p directory and
+   restart ahto.
+   The relay-only deploy run (`--tags ahto_relay`) does both halves, in two runs: run 1 makes the
+   key (as the `ahto` user, once), prints the peer ID and turns p2p on (ahto starts with a key and
+   no log, and refuses peers); the CA owner admits that ID; run 2 with
+   `-e ahto_relay_members_file=<path to <id>.members>` copies the log next to the key (mode 0640)
+   and restarts ahto.
 3. **Configure the demo node:**
 
    ```yaml
