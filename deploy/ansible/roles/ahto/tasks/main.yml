@@ -70,6 +70,11 @@
   ansible.builtin.import_tasks: relay.yml
   tags: [never, ahto_relay]
 
+# Tagged never and ahto_identity: only `--tags ahto_identity` runs it. It does not open a port.
+- name: Turn sign-in on at the existing host, keeping its config
+  ansible.builtin.import_tasks: identity.yml
+  tags: [never, ahto_identity]
+
 - name: Enable ufw
   community.general.ufw:
     state: enabled

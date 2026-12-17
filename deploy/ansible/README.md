@@ -59,6 +59,7 @@ All are in `roles/ahto/defaults/main.yml`.
 | `ahto_bench_max_age_min` | `2160` | `ahto-bench-fresh.timer` (every 6 h, on with the bench timer) fails, and so alerts through `ahto-failed@`, when `bench/latest.json` is older than this many minutes |
 | `ahto_bench_memory_max`, `ahto_bench_lake`, `ahto_bench_mcp` | `3G`, the demo's lake, the demo's MCP | limit and inputs of the bench job |
 | `ahto_caddy_repo`, `ahto_caddy_repo_url`, `ahto_caddy_repo_key_url` | `false`, the vendor's repository | `true` adds the vendor's Caddy APT repository (signed key) before `caddy` is installed |
+| `ahto_identity_shares`, `ahto_identity_tester`, `ahto_identity_network_id` | `[]` (required), 200/s burst 2000, `identity` | the identity-only run (tag `ahto_identity`, below) |
 | `ahto_p2p_relay`, `ahto_p2p_network` | `{}`, `{}` | the p2p relay section of `ahto.yaml` and the host's own network keys (below); empty: no `p2p:` section |
 | `ahto_ufw_extra` | `[]` | ports ufw opens besides SSH, 80 and 443: items `{port, proto}`, plain `allow`; used when `ahto_manage_firewall` is `true` |
 | `ahto_manage_packages`, `_caddy`, `_firewall`, `_services` | `true` | turn a part off when something else owns it |
@@ -119,6 +120,48 @@ published to it until it lists the node:
 `203.0.113.10` is a documentation address; use the host's own. Without `ahto_p2p_relay` the rendered
 `ahto.yaml` has no `p2p:` section (`tests/render-p2p.yml` checks both cases; `mise run deploy:ansible` runs it).
 Do not set `ahto_config_overrides` in two `-e` files: the second replaces the first (extra-vars do not merge).
+
+### Sign-in on an existing public host
+
+A host whose `ahto.yaml` is hand tuned gets sign-in with one opt-in run, the tag `ahto_identity` (it carries `never`, so a
+normal run and the relay run skip it). It follows the relay run's pattern: a backup first, an edit of managed blocks only,
+a check on the controller, a restart, `/healthz`, and the old files back on any failure.
+
+```bash
+DOMAIN=<the demo domain> scripts/demo-server.sh root@<host> --tags ahto_identity \
+  -e '{"ahto_identity_shares": ["github.com/acme/*"]}'
+```
+
+`ahto_identity_shares` is required (the run fails with no entry): the repository globs a tester may read, shared read-only
+(`docs/p2p.md`, "Share"). `ahto_identity_tester` (default `requests` and `calls` 200 a second, burst 2000, ADR 0090),
+`ahto_identity_network_id` (default `identity`) and `ahto_identity_listen` (loopback `4101`, never opened in ufw) can be
+set the same way. In order, after copying `ahto.yaml` and the Caddyfile to `<file>.ahto_identity-<time>.bak`:
+
+1. **Caddy.** `Caddyfile.j2` (with the trusted proxies and `header_up` of the client address) is rendered to a temp file,
+   checked with `caddy validate`, installed, and caddy is reloaded. The rest of the role does not run.
+2. **The node's own identity network**, with the ahto CLI as the `ahto` user (the unit's environment): `p2p init` for the node
+   key and `p2p ca init` for the CA key and the log's first entry, each once and only when the key file is not there. The keys
+   are made on the host and stay there; the run never copies, reads or prints one. A network of that id in `ahto.yaml` with
+   another `ca` stops the run.
+3. **`ahto.yaml`.** The network (`ca`, `authority: {member: true, voters: [<this node>]}`, `share`) goes into the managed
+   `p2p:` block at the end of the file, which keeps every network the block already holds (the relay's), and
+   `protocol.limits.tester` into a second managed block under `protocol:`. Every other byte stays as it was; the check
+   compares the file without the two blocks to the original. The run requires `public: true`, `protocol.allow_remote: true`,
+   a block-style `protocol:` with no `limits:` of its own yet (or one that already has `tester`), and no `p2p:` outside the
+   relay's block; it refuses otherwise and edits nothing. `p2p ca init` then runs again to found the authority group.
+4. **Restart and check.** ahto restarts only when something changed and the run waits for `/healthz`
+   (`ahto_relay_health_retries` x `ahto_relay_health_delay`). Then, from the host, `GET /v1/identity/authority` must answer
+   401 `unauthenticated` (with sign-in off the route does not exist, 404) and `ahto identity status` must show the node key
+   signs in. ahto checks its settings as it starts (`publicAuthority`, `docs/identity.md` "A public node"): a public node
+   whose sign-in network is not one it founded does not start, so a gateway that answers has passed it.
+5. **Summary**: the network id and CA, the tester tier and the number of shared globs.
+
+If any step fails, `ahto.yaml` and the Caddyfile are put back from their backups, caddy is reloaded, ahto is restarted on them
+and the run fails with that said. The key files stay (the next run finds them, and a run never makes a key twice). A second
+run changes nothing, restarts nothing and leaves no backup. If the host also has the relay block, run the relay tag again
+whenever you like: it keeps the identity network. Afterwards, `ahto ui` on the host prints the owner's one-time code, and
+`scripts/demo-header-check.sh https://<origin>` from outside checks that the proxy decides the client address.
+`tests/identity-only.yml` checks this on scratch files with stubbed binaries (`scripts/deploy-check.sh ansible`).
 
 Secrets are never in the role. Environment files (`/etc/ahto/publish.env` for the bundle job,
 `/etc/ahto/alert.env`, optional, for failure alerts) are yours to create on the host.

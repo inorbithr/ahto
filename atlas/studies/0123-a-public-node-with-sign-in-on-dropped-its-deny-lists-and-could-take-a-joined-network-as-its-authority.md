@@ -32,3 +32,17 @@ Fix: the Caddyfile trusts only Cloudflare's published ranges (`ahto_cloudflare_r
 Proof (scratch ahto behind Caddy 2.11.8 on a build host, own data dir, loopback ports, request bucket 10 at once then 1 a second): the rendered Caddyfile, 40 probes without forged headers got 10 answers before the first 429, and 40 probes each with a different forged CF-Connecting-IP, X-Real-IP and X-Forwarded-For got 10 as well. The same Caddyfile with 127.0.0.1/32 added to the trusted ranges (a stand-in for a request arriving from Cloudflare) let the forged probes through: 40 of 40, so the check does catch a proxy that believes the headers. `caddy validate` accepts the render.
 
 Not proven: the run through Cloudflare itself (the demo host was not touched); the session cookie's flags from outside (a sign-in finish needs an enrolled key). Seen on the way: a client that reaches ahto directly on loopback with no address header at all has no client key, so no request bucket applies; only a proxy that always sets the headers, as this one now does, keeps it bounded.
+
+## Note 2026-12-18: an identity-only deploy run turns sign-in on without touching a tuned host's config
+
+What was asked: a tagged, opt-in run for an existing public host, modelled on the relay-only run (`tasks/relay.yml`, tag `ahto_relay`), that turns sign-in on and leaves the hand-tuned `ahto.yaml` alone.
+
+What was found (code at origin/main 5a27f6f2, read 2026-12-18): sign-in has no switch of its own; it is on when `p2p` runs a network whose `authority.member` this node holds, and `publicAuthority` (`cli/settings.go`) refuses to start a public node whose sign-in network it did not found (`holdsOwnCA`). The flow that makes such a network is the one `scripts/tester-live.sh` uses: `p2p init`, `p2p ca init` (prints the `ca`), config with `ca` and `authority`, `p2p ca init` again (founds the group). `ahto p2p status` is not served on a public node, so the checks from the host are: `GET /v1/identity/authority` with no session answers 401 `unauthenticated` with sign-in on and 404 with it off (both seen on a scratch gateway, 2026-12-18), and `ahto identity status -o json` shows `works: true` for the node key. A gateway that answers `/healthz` has passed `publicAuthority`, which runs as the settings load; ahto logs no line of its own for it.
+
+Decided: `tasks/identity.yml` (tag `ahto_identity`, with `never`) extends the relay pattern. One implementation of the shared parts: `tasks/p2p_block.yml` (the one managed `p2p:` block, keeping the networks it already holds, so the relay run and the identity run compose), `tasks/verify.yml` (parse check, restart, `/healthz`), `tasks/restore.yml` (put files back, restart, reload caddy) and `tasks/service_home.yml`; `relay.yml` now uses all four. The Caddyfile is installed with the template module's `validate` (a temp file, then `caddy validate`). A `protocol.limits` block cannot be merged into a nested key by text, so the run adds `limits.tester` only under a `protocol:` that has no `limits:` yet and refuses otherwise.
+
+Built: the run, `tests/identity-only.yml` (first run, second run changes nothing, empty shares fail, a failed health check restores both files, the tuned bytes stay, the relay block's network stays), the README and `docs/identity.md` sections.
+
+Proof of the real thing (scratch container on a build host, own data dir, real ahto build and Caddy 2.11.8): see the PR.
+
+Not proven: the run against the real demo host, a browser sign-in behind Cloudflare, the session cookie's flags from outside.

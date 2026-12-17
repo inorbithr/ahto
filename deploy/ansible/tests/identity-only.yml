@@ -1,0 +1,389 @@
+---
+# The identity-only run (tasks/identity.yml, tag ahto_identity) on a scratch ahto.yaml and Caddyfile, with stubbed
+# binaries (a stub `ahto` that records its calls and makes placeholder key files, a stub `caddy`, and a stub gateway
+# that answers like one with sign-in on). No host is touched (ahto_manage_services is false: nothing restarts; the
+# stub gateway answers the checks that follow the restart). It proves:
+#   1. the first run makes the node's own network once, installs the Caddyfile, merges the network and the tester
+#      tier into the file, and leaves every other byte of it alone (the file minus the two managed blocks is the
+#      original);
+#   2. the second run makes no key, changes no file and asks ahto nothing it asked before;
+#   3. an empty (or missing) share list fails before anything changes;
+#   4. a failing health check puts ahto.yaml and the Caddyfile back from their backups;
+#   5. on a host with the relay's p2p block, the relay network stays, and a later relay run keeps the identity network;
+#   6. a hand-written p2p outside the block is refused and the file is left as it was.
+# Run by scripts/deploy-check.sh ansible.
+- name: Check the identity-only run
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    original: |
+      # hand tuned 2026-12-01: keep
+      public: true
+      lake:
+        # 2026-12-07: 4 workers
+        parse: {workers: 4, syntax_nodes: false}
+        limits:
+          query_memory: 3GB
+      protocol:
+        listen: 127.0.0.1:8080
+        allow_remote: true
+        rpcs:
+          deny: [source.AddRepository]
+      query_memory: 3GB
+    old_caddy: "# the host's own Caddyfile\n"
+    managed: '(?ms)^ *# BEGIN ANSIBLE MANAGED[^\n]*\n.*?^ *# END ANSIBLE MANAGED[^\n]*\n'
+  tasks:
+    - name: Load the role defaults and the relay vars
+      ansible.builtin.include_vars: "{{ item }}"
+      loop: [../roles/ahto/defaults/main.yml, ../vars/demo-relay.yml]
+
+    - name: Make a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: scratch
+
+    - name: Write a stub ahto that records how it was called and makes placeholder files where the real one would
+      ansible.builtin.copy:
+        dest: "{{ scratch.path }}/ahto-stub"
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          echo "$*" >> "$(dirname "$0")/calls"
+          cfg=$2
+          net=$(echo "$*" | sed -n 's/.* --network \([^ ]*\).*/\1/p')
+          d="$HOME/.local/share/ahto/p2p"; mkdir -p "$d"
+          case "$*" in
+            *" p2p init "*) : > "$d/$net.key"; chmod 600 "$d/$net.key"; echo "peer id: 12D3KooWStub" ;;
+            *" p2p ca init "*)
+              : > "$d/$net.ca.key"; chmod 600 "$d/$net.ca.key"
+              if grep -q 'member: true' "$cfg"; then mkdir -p "$d/$net.authority"; : > "$d/$net.authority/genesis"; fi ;;
+            *" p2p id "*) echo 12D3KooWStub ;;
+            *" p2p network "*) printf 'network: %s\nca: ed25519:StubCA\nfingerprint: 00\n' "$net" ;;
+            *" identity status "*) echo '[{"name": "sign-in: host CLI", "level": "ok", "works": true}]' ;;
+          esac
+
+    - name: Write a stub caddy that refuses a file with INVALID in it
+      ansible.builtin.copy:
+        dest: "{{ scratch.path }}/caddy-stub"
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          echo "$*" >> "$(dirname "$0")/caddy-calls"
+          [ "$1" = validate ] || exit 2
+          ! grep -q INVALID "$3"
+
+    - name: Start the stub gateway
+      ansible.builtin.command:
+        argv: [python3, "{{ playbook_dir }}/stub-gateway.py", "{{ scratch.path }}"]
+      async: 300
+      poll: 0
+      register: gateway
+
+    - name: Wait for its port
+      ansible.builtin.wait_for:
+        path: "{{ scratch.path }}/port"
+
+    - name: Read its port
+      ansible.builtin.slurp:
+        src: "{{ scratch.path }}/port"
+      register: gateway_port
+
+    - name: Point the role at the scratch files and the stubs (include_vars outranks play vars, so set them here)
+      ansible.builtin.set_fact:
+        ahto_manage_services: false
+        ahto_relay_become: false
+        ahto_relay_home: "{{ scratch.path }}/home"
+        ahto_bin: "{{ scratch.path }}/ahto-stub"
+        ahto_config_path: "{{ scratch.path }}/ahto.yaml"
+        ahto_caddyfile_path: "{{ scratch.path }}/Caddyfile"
+        ahto_caddyfile_template: "{{ playbook_dir }}/../roles/ahto/templates/Caddyfile.j2"
+        ahto_caddy_validate: "{{ scratch.path }}/caddy-stub validate --config %s"
+        ahto_domain: demo.example.org
+        ahto_listen: "127.0.0.1:{{ gateway_port.content | b64decode }}"
+        ahto_relay_health_retries: 1
+        ahto_relay_health_delay: 0
+        ahto_identity_shares: ["github.com/acme/*", "github.com/inorbit/docs"]
+        ahto_p2p_network: {id: demo, ca: "ed25519:placeholder", announce: ["/ip4/203.0.113.10/udp/4100/quic-v1"]}
+
+    - name: Write the existing config and Caddyfile
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "{{ item.dest }}"
+        mode: "0644"
+      loop:
+        - {dest: "{{ scratch.path }}/ahto.yaml", content: "{{ original }}"}
+        - {dest: "{{ scratch.path }}/Caddyfile", content: "{{ old_caddy }}"}
+      loop_control:
+        label: "{{ item.dest }}"
+
+    # 3. no shares
+    - name: An empty share list is refused before anything changes
+      block:
+        - name: Run the identity tasks with no shares
+          ansible.builtin.include_tasks: ../roles/ahto/tasks/identity.yml
+          vars:
+            ahto_identity_shares: []
+        - name: Must not get here
+          ansible.builtin.fail:
+            msg: the empty share list was not refused
+      rescue:
+        - name: Read what is on disk
+          ansible.builtin.slurp:
+            src: "{{ item }}"
+          loop: ["{{ scratch.path }}/ahto.yaml", "{{ scratch.path }}/Caddyfile"]
+          register: after_empty
+        - name: Check the refusal came from the share check and nothing changed
+          ansible.builtin.assert:
+            that:
+              - "'pass the repos testers may read' in ansible_failed_result.msg"
+              - (after_empty.results[0].content | b64decode) == original
+              - (after_empty.results[1].content | b64decode) == old_caddy
+            quiet: true
+
+    - name: A plain string of shares is read as a list (-e ahto_identity_shares='["a/b"]'), a blank one is refused
+      block:
+        - name: Run with a blank glob
+          ansible.builtin.include_tasks: ../roles/ahto/tasks/identity.yml
+          vars:
+            ahto_identity_shares: '["a/b", " "]'
+        - name: Must not get here
+          ansible.builtin.fail:
+            msg: the blank glob was not refused
+      rescue:
+        - name: Check the refusal came from the share check
+          ansible.builtin.assert:
+            that: "'pass the repos testers may read' in ansible_failed_result.msg"
+            quiet: true
+
+    # 1. first run
+    - name: Run the identity tasks
+      ansible.builtin.include_tasks: ../roles/ahto/tasks/identity.yml
+
+    - name: Read the results
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop: ["{{ scratch.path }}/ahto.yaml", "{{ scratch.path }}/Caddyfile", "{{ scratch.path }}/calls"]
+      register: first
+
+    - name: Keep what the first run reported
+      ansible.builtin.set_fact:
+        first_caddy_changed: "{{ ahto_identity_caddy is changed }}"
+        first_backups: "{{ ahto_identity_backups }}"
+
+    - name: Read the backups
+      ansible.builtin.slurp:
+        src: "{{ item.backup }}"
+      loop: "{{ first_backups }}"
+      register: first_bak
+
+    - name: Check the first run
+      vars:
+        text: "{{ first.results[0].content | b64decode }}"
+        parsed: "{{ text | from_yaml }}"
+        net: "{{ parsed.p2p.networks[0] }}"
+        calls: "{{ (first.results[2].content | b64decode).splitlines() }}"
+        key_dir: "{{ scratch.path }}/home/.local/share/ahto/p2p"
+      ansible.builtin.assert:
+        that:
+          # every byte that is not in a managed block is the original, and nothing else was added
+          - text | regex_replace(managed, '') == original
+          - text | regex_findall('# BEGIN ANSIBLE MANAGED') | length == 2
+          - parsed.public
+          - parsed.protocol.listen == '127.0.0.1:8080'
+          - parsed.protocol.allow_remote
+          - parsed.protocol.rpcs.deny == ['source.AddRepository']
+          - parsed.lake.limits.query_memory == '3GB'
+          - parsed.query_memory == '3GB'
+          - parsed.protocol.limits.tester.requests.per_second == 200
+          - parsed.protocol.limits.tester.requests.burst == 2000
+          - parsed.protocol.limits.tester.calls.per_second == 200
+          - parsed.protocol.limits.tester.calls.burst == 2000
+          - parsed.p2p.enabled
+          - parsed.p2p.networks | length == 1
+          - net.id == 'identity'
+          - net.ca == 'ed25519:StubCA'
+          - net.authority.member
+          - net.authority.voters == ['12D3KooWStub']
+          - net.listen == ['/ip4/127.0.0.1/tcp/4101']
+          - "net.share == [{'repo': 'github.com/acme/*', 'access': 'read'}, {'repo': 'github.com/inorbit/docs', 'access': 'read'}]"
+          # the stub ahto: the node key once, the CA key once, the founding once, and the reads
+          - calls | select('search', ' p2p init --network identity$') | list | length == 1
+          - calls | select('search', ' p2p ca init --network identity$') | list | length == 2
+          - calls | select('search', ' identity status -o json$') | list | length == 1
+          - calls[0] is search('^--config ' ~ scratch.path ~ '/ahto.yaml p2p init')
+          - first_caddy_changed
+          - (first.results[1].content | b64decode) is search('trusted_proxies static')
+          - (first.results[1].content | b64decode) is search('header_up X-Real-IP {client_ip}')
+          # the backups are the files as they were
+          - (first_bak.results[0].content | b64decode) == original
+          - (first_bak.results[1].content | b64decode) == old_caddy
+        quiet: true
+
+    - name: Look for the keys the stub made (the run never reads them)
+      ansible.builtin.stat:
+        path: "{{ scratch.path }}/home/.local/share/ahto/p2p/{{ item }}"
+      loop: [identity.key, identity.ca.key, identity.authority/genesis]
+      register: keys
+
+    - name: Check the key files exist, mode 0600
+      ansible.builtin.assert:
+        that:
+          - keys.results | map(attribute='stat.exists') | list == [true, true, true]
+          - keys.results[0].stat.mode == '0600'
+          - keys.results[1].stat.mode == '0600'
+        quiet: true
+
+    # 2. second run
+    - name: Run it again
+      ansible.builtin.include_tasks: ../roles/ahto/tasks/identity.yml
+
+    - name: Read the results again
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop: ["{{ scratch.path }}/ahto.yaml", "{{ scratch.path }}/Caddyfile", "{{ scratch.path }}/calls"]
+      register: second
+
+    - name: Check the second run changed nothing and made nothing again
+      vars:
+        calls: "{{ (second.results[2].content | b64decode).splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - second.results[0].content == first.results[0].content
+          - second.results[1].content == first.results[1].content
+          - ahto_identity_caddy is not changed
+          - ahto_p2p_config is not changed
+          - ahto_identity_tester_config is not changed
+          - ahto_identity_founded is not changed
+          - not ahto_identity_changed
+          - calls | select('search', ' p2p init --network identity$') | list | length == 1
+          - calls | select('search', ' p2p ca init --network identity$') | list | length == 2
+          # the second run reads (id, network, identity status) and makes nothing
+          - calls | length == (first.results[2].content | b64decode).splitlines() | length + 3
+        quiet: true
+
+    - name: Count the backups (the first run's two stay, the second run, which changed nothing, left none)
+      ansible.builtin.find:
+        paths: "{{ scratch.path }}"
+        patterns: "*.ahto_identity-*.bak"
+      register: kept_backups
+
+    - name: Check the count
+      ansible.builtin.assert:
+        that: kept_backups.files | length == 2
+        quiet: true
+
+    # 4. a failing health check
+    - name: Start from the original files again
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "{{ item.dest }}"
+        mode: "0644"
+      loop:
+        - {dest: "{{ scratch.path }}/ahto.yaml", content: "{{ original }}"}
+        - {dest: "{{ scratch.path }}/Caddyfile", content: "{{ old_caddy }}"}
+      loop_control:
+        label: "{{ item.dest }}"
+
+    - name: A health check that fails puts both files back
+      block:
+        - name: Run with /healthz pointed at a port nothing listens on
+          ansible.builtin.include_tasks: ../roles/ahto/tasks/identity.yml
+          vars:
+            ahto_healthz_url: http://127.0.0.1:1/healthz
+        - name: Must not get here
+          ansible.builtin.fail:
+            msg: the failing health check was not noticed
+      rescue:
+        - name: Read what is on disk
+          ansible.builtin.slurp:
+            src: "{{ item }}"
+          loop: ["{{ scratch.path }}/ahto.yaml", "{{ scratch.path }}/Caddyfile"]
+          register: after_health
+        - name: Check the run said why, and both files are the originals
+          ansible.builtin.assert:
+            that:
+              - "'sign-in was not turned on' in ansible_failed_result.msg"
+              - (after_health.results[0].content | b64decode) == original
+              - (after_health.results[1].content | b64decode) == old_caddy
+            quiet: true
+
+    # 5. a host with the relay's p2p block
+    - name: Start from the original files again, with the relay run's block in ahto.yaml
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "{{ item.dest }}"
+        mode: "0644"
+      loop:
+        - {dest: "{{ scratch.path }}/ahto.yaml", content: "{{ original }}"}
+        - {dest: "{{ scratch.path }}/Caddyfile", content: "{{ old_caddy }}"}
+      loop_control:
+        label: "{{ item.dest }}"
+
+    - name: Run the relay tasks, then the identity tasks
+      ansible.builtin.include_tasks: "../roles/ahto/tasks/{{ step }}.yml"
+      loop: [relay, identity]
+      loop_control:
+        loop_var: step
+
+    - name: Read the file
+      ansible.builtin.slurp:
+        src: "{{ scratch.path }}/ahto.yaml"
+      register: both
+
+    - name: Run the relay tasks again (it does not name the identity network)
+      ansible.builtin.include_tasks: ../roles/ahto/tasks/relay.yml
+
+    - name: Read the file again
+      ansible.builtin.slurp:
+        src: "{{ scratch.path }}/ahto.yaml"
+      register: both_again
+
+    - name: Check both networks are there, the relay's first, in one p2p block
+      vars:
+        text: "{{ both.content | b64decode }}"
+        parsed: "{{ text | from_yaml }}"
+      ansible.builtin.assert:
+        that:
+          - text.splitlines() | select('match', '^p2p:') | list | length == 1
+          - text | regex_findall('# BEGIN ANSIBLE MANAGED p2p relay') | length == 1
+          - parsed.p2p.mode == 'server'
+          - parsed.p2p.networks | map(attribute='id') | list == ['demo', 'identity']
+          - parsed.p2p.networks[1].authority.member
+          - parsed.protocol.limits.tester.requests.per_second == 200
+          - both_again.content == both.content
+        quiet: true
+
+    # 6. a p2p the run does not manage
+    - name: A hand-written p2p outside the block is refused and the file is left alone
+      block:
+        - name: Write a config with its own p2p
+          ansible.builtin.copy:
+            content: "{{ original }}p2p: {enabled: true}\n"
+            dest: "{{ scratch.path }}/own.yaml"
+            mode: "0644"
+        - name: Run the identity tasks on it
+          ansible.builtin.include_tasks: ../roles/ahto/tasks/identity.yml
+          vars:
+            ahto_config_path: "{{ scratch.path }}/own.yaml"
+        - name: Must not get here
+          ansible.builtin.fail:
+            msg: the own p2p was not refused
+      rescue:
+        - name: Read it back
+          ansible.builtin.slurp:
+            src: "{{ scratch.path }}/own.yaml"
+          register: own
+        - name: Check it is unchanged
+          ansible.builtin.assert:
+            that: "(own.content | b64decode) == original ~ 'p2p: {enabled: true}' ~ '\\n'"
+            quiet: true
+
+    - name: Stop the stub gateway
+      ansible.builtin.shell: kill "$(cat "{{ scratch.path }}/pid")"
+      changed_when: true
+
+    - name: Remove the scratch directory
+      ansible.builtin.file:
+        path: "{{ scratch.path }}"
+        state: absent

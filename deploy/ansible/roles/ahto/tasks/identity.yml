@@ -1,0 +1,296 @@
+---
+# Identity-only run: `scripts/demo-server.sh <host> -e '{"ahto_identity_shares": ["<repo glob>"]}' --tags ahto_identity`
+# (README.md, "Sign-in on an existing public host"). Turns sign-in on at a host whose ahto.yaml is hand tuned,
+# and touches nothing else of it. In order, after a backup of ahto.yaml and the Caddyfile:
+#   1. Caddy: renders Caddyfile.j2 to a temp file, runs `caddy validate` on it, installs it, reloads caddy.
+#   2. The node's OWN identity network, made with the existing CLI, as the service user (the unit's user and
+#      environment, so the files land where the service looks): the node key (`p2p init`), the CA key and the
+#      log's first entry (`p2p ca init`). Each is made once and never replaced; no key is copied from anywhere,
+#      read or printed, and the CA key never leaves the host. A network that is already in ahto.yaml is not touched.
+#   3. ahto.yaml: the network (id, ca, authority member, the share list) is added to the managed p2p block, which
+#      keeps every network the block already holds (tasks/p2p_block.yml), and `protocol.limits.tester` goes in
+#      under `protocol:` as a second managed block. Every other line stays byte for byte. `p2p ca init` runs
+#      again to found the authority group from the new config.
+#   4. Restarts ahto, waits for /healthz, then asks from the host: the identity routes refuse a call with no
+#      session (401, "sign in first"; with sign-in off they do not exist, 404), and `ahto identity status` shows
+#      the node key signs in. The settings are checked as ahto starts (src p2p publicAuthority, cli/settings.go):
+#      a public node whose sign-in network is not one it founded does not start, so a gateway that answers
+#      /healthz has passed it.
+#   5. Prints the network id, the tester tier and the share count.
+# Any failure puts ahto.yaml and the Caddyfile back from their backups, reloads caddy, restarts ahto and fails
+# the run (tasks/restore.yml). The key files stay: they hold no config, and the next run finds them.
+- name: Forget what an earlier run in this play registered
+  ansible.builtin.set_fact:
+    ahto_p2p_config: {}
+    ahto_identity_tester_config: {}
+    ahto_identity_caddy: {}
+    ahto_identity_founded: {}
+
+- name: Name the shares
+  ansible.builtin.set_fact:
+    ahto_identity_share_globs: "{{ ahto_identity_shares | from_yaml if ahto_identity_shares is string else ahto_identity_shares }}"
+
+- name: Fail when no shares are given or one is not a plain glob
+  ansible.builtin.assert:
+    that:
+      - ahto_identity_share_globs is sequence and ahto_identity_share_globs is not string
+      - ahto_identity_share_globs | length > 0
+      - ahto_identity_share_globs | select('string') | reject('match', '^[^\s]+$') | list | length == 0
+      - ahto_identity_share_globs | reject('string') | list | length == 0
+    fail_msg: >-
+      pass the repos testers may read: -e '{"ahto_identity_shares": ["github.com/acme/*"]}' (a list of globs over
+      repository keys, docs/p2p.md "Share"; each is shared read-only)
+    quiet: true
+
+- name: Fail on an id that is not a plain name
+  ansible.builtin.assert:
+    that: ahto_identity_network_id is match('^[a-z0-9][a-z0-9-]*$')
+    fail_msg: ahto_identity_network_id must be lower case letters, digits and dashes
+    quiet: true
+
+- name: Find the service user's home
+  ansible.builtin.include_tasks: service_home.yml
+
+- name: Read the existing ahto.yaml
+  ansible.builtin.slurp:
+    src: "{{ ahto_config_path }}"
+  register: ahto_identity_text
+  no_log: true
+
+- name: Name the files and read what the file has
+  ansible.builtin.set_fact:
+    ahto_identity_p2p_dir: "{{ ahto_service_home }}/.local/share/ahto/p2p"
+    ahto_identity_orig: "{{ ahto_identity_text.content | b64decode | from_yaml }}"
+    ahto_identity_stamp: "{{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}"
+  no_log: true
+
+- name: Check the file is one this run can extend (public, reachable by the proxy, its own p2p only in our block)
+  ansible.builtin.assert:
+    that:
+      - ahto_identity_orig is mapping
+      - ahto_identity_orig.public | default(false) | bool
+      - ahto_identity_orig.protocol.allow_remote | default(false) | bool
+      - ahto_identity_orig.p2p is not defined or ahto_identity_orig.p2p.enabled | default(false) | bool
+      - ahto_identity_orig.p2p is not defined or 'ANSIBLE MANAGED p2p' in (ahto_identity_text.content | b64decode)
+      - ahto_identity_orig.protocol.limits is not defined or ahto_identity_orig.protocol.limits.tester is defined
+      - (ahto_identity_text.content | b64decode).splitlines() | select('match', '^protocol:') | list | length == 1
+    fail_msg: >-
+      ahto.yaml must have `public: true`, `protocol.allow_remote: true`, a block-style `protocol:` with no
+      `limits:` yet (or one that already has `tester`), and any `p2p:` only in the managed block of the relay
+      run; the run edits nothing it does not manage, so change those by hand and run again
+    quiet: true
+  no_log: true
+
+- name: Name the backups
+  ansible.builtin.set_fact:
+    ahto_identity_backups: >-
+      {{ [{'dest': ahto_config_path, 'backup': ahto_config_path ~ '.ahto_identity-' ~ ahto_identity_stamp ~ '.bak'}]
+         + ((ahto_manage_caddy | bool) | ternary([{'dest': ahto_caddyfile_path,
+              'backup': ahto_caddyfile_path ~ '.ahto_identity-' ~ ahto_identity_stamp ~ '.bak'}], [])) }}
+
+- name: Back up ahto.yaml and the Caddyfile
+  ansible.builtin.copy:
+    src: "{{ item.dest }}"
+    dest: "{{ item.backup }}"
+    remote_src: true
+    mode: preserve
+  loop: "{{ ahto_identity_backups }}"
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Change the Caddyfile, the network and ahto.yaml, restart and check, or put the old files back
+  block:
+    - name: Install the Caddyfile (rendered to a temp file and checked with caddy validate first)
+      ansible.builtin.template:
+        src: "{{ ahto_caddyfile_template }}"
+        dest: "{{ ahto_caddyfile_path }}"
+        mode: "0644"
+        validate: "{{ ahto_caddy_validate }}"
+      register: ahto_identity_caddy
+      when: ahto_manage_caddy | bool
+
+    - name: Reload caddy
+      ansible.builtin.systemd_service:
+        name: caddy.service
+        state: reloaded
+      when: ahto_identity_caddy is changed and ahto_manage_services | bool  # noqa: no-handler
+
+    - name: Make the node's key for the network, once (ahto p2p init), as the service user
+      ansible.builtin.command:
+        argv: "{{ [ahto_bin, '--config', ahto_config_path, 'p2p', 'init', '--network', ahto_identity_network_id] }}"
+        creates: "{{ ahto_identity_p2p_dir }}/{{ ahto_identity_network_id }}.key"
+      become: "{{ ahto_relay_become }}"
+      become_user: "{{ ahto_relay_user }}"
+      environment: "{{ ahto_service_env }}"
+      no_log: true
+
+    - name: Make the network's CA key and log, once (ahto p2p ca init), as the service user
+      ansible.builtin.command:
+        argv: "{{ [ahto_bin, '--config', ahto_config_path, 'p2p', 'ca', 'init', '--network', ahto_identity_network_id] }}"
+        creates: "{{ ahto_identity_p2p_dir }}/{{ ahto_identity_network_id }}.ca.key"
+      become: "{{ ahto_relay_become }}"
+      become_user: "{{ ahto_relay_user }}"
+      environment: "{{ ahto_service_env }}"
+      no_log: true
+
+    - name: Read the node's peer ID and the network's CA (public values; no key is read)
+      ansible.builtin.command:
+        argv: "{{ [ahto_bin, '--config', ahto_config_path, 'p2p', item, '--network', ahto_identity_network_id] }}"
+      become: "{{ ahto_relay_become }}"
+      become_user: "{{ ahto_relay_user }}"
+      environment: "{{ ahto_service_env }}"
+      loop: [id, network]
+      register: ahto_identity_read
+      changed_when: false
+
+    - name: Name the network
+      ansible.builtin.set_fact:
+        ahto_identity_peer: "{{ ahto_identity_read.results[0].stdout | trim }}"
+        ahto_identity_ca: "{{ ahto_identity_read.results[1].stdout | regex_search('(?m)^ca: (\\S+)', '\\1') | first }}"
+      no_log: true
+
+    - name: Name the network's entry
+      ansible.builtin.set_fact:
+        ahto_identity_network:
+          id: "{{ ahto_identity_network_id }}"
+          ca: "{{ ahto_identity_ca }}"
+          listen: "{{ ahto_identity_listen }}"
+          authority: {member: true, voters: ["{{ ahto_identity_peer }}"]}
+          share: "{{ ahto_identity_share_globs | map('community.general.dict_kv', 'repo') | map('combine', {'access': 'read'}) | list }}"
+        ahto_identity_known: >-
+          {{ (ahto_identity_orig.p2p | default({})).networks | default([]) | selectattr('id', 'equalto', ahto_identity_network_id) | list }}
+
+    - name: Never take a network of the same id with another CA (it is not this node's key)
+      ansible.builtin.assert:
+        that: ahto_identity_known | length == 0 or ahto_identity_known[0].ca | default('') == ahto_identity_ca
+        fail_msg: >-
+          ahto.yaml already has a network {{ ahto_identity_network_id }} with another ca than the key on this host;
+          nothing was changed (pick another ahto_identity_network_id)
+        quiet: true
+
+    - name: Put the network in the managed p2p block (the block keeps the networks it holds; an id already there is left alone)
+      ansible.builtin.include_tasks: p2p_block.yml
+      vars:
+        ahto_p2p_backup: false
+        ahto_p2p_new: >-
+          {{ (ahto_identity_orig.p2p | default(ahto_identity_p2p_base))
+             | combine({'networks': (ahto_identity_orig.p2p | default({})).networks | default([]) + [ahto_identity_network]}) }}
+      when: ahto_identity_known | length == 0
+
+    - name: Put the tester tier in ahto.yaml, under protocol (a tier the file already has is kept)
+      ansible.builtin.blockinfile:
+        path: "{{ ahto_config_path }}"
+        insertafter: '^protocol:[ \t]*(#.*)?$'
+        marker: "  # {mark} ANSIBLE MANAGED tester tier (ahto_identity)"
+        block: "{{ {'limits': {'tester': ahto_identity_tester}} | to_nice_yaml(indent=2, sort_keys=False) | indent(2, true) }}"
+        create: false
+      register: ahto_identity_tester_config
+      when: ahto_identity_orig.protocol.limits is not defined
+
+    - name: Found the authority group from the new config, once (ahto p2p ca init)
+      ansible.builtin.command:
+        argv: "{{ [ahto_bin, '--config', ahto_config_path, 'p2p', 'ca', 'init', '--network', ahto_identity_network_id] }}"
+        creates: "{{ ahto_identity_p2p_dir }}/{{ ahto_identity_network_id }}.authority/genesis"
+      become: "{{ ahto_relay_become }}"
+      become_user: "{{ ahto_relay_user }}"
+      environment: "{{ ahto_service_env }}"
+      no_log: true
+      register: ahto_identity_founded
+
+    - name: Say whether this run changed anything (a run that did not restarts nothing and keeps no backups)
+      ansible.builtin.set_fact:
+        ahto_identity_changed: >-
+          {{ ahto_identity_caddy is changed or ahto_p2p_config is changed or ahto_identity_tester_config is changed
+             or ahto_identity_founded is changed }}
+
+    - name: Check the file, restart ahto and wait for /healthz
+      ansible.builtin.include_tasks: verify.yml
+      vars:
+        ahto_verify_restart: "{{ ahto_identity_changed }}"
+
+    - name: Read the file again
+      ansible.builtin.slurp:
+        src: "{{ ahto_config_path }}"
+      register: ahto_identity_after
+      no_log: true
+
+    - name: Check the tuned keys are as they were and the identity keys are in
+      vars:
+        before: "{{ ahto_identity_orig }}"
+        after: "{{ ahto_identity_after.content | b64decode | from_yaml }}"
+        ids: "{{ after.p2p.networks | map(attribute='id') | list }}"
+        top_before: "{{ before | dict2items | rejectattr('key', 'in', ['p2p', 'protocol']) | items2dict }}"
+        top_after: "{{ after | dict2items | rejectattr('key', 'in', ['p2p', 'protocol']) | items2dict }}"
+        protocol_before: "{{ before.protocol | dict2items | rejectattr('key', 'equalto', 'limits') | items2dict }}"
+        protocol_after: "{{ after.protocol | dict2items | rejectattr('key', 'equalto', 'limits') | items2dict }}"
+      ansible.builtin.assert:
+        that:
+          - top_after == top_before
+          - protocol_after == protocol_before
+          - after.protocol.limits.tester == (before.protocol.limits.tester | default(ahto_identity_tester))
+          - ahto_identity_network_id in ids
+          - (after.p2p.networks | selectattr('id', 'equalto', ahto_identity_network_id) | first).authority.member
+          - before.p2p is not defined or before.p2p.networks | map(attribute='id') | difference(ids) | length == 0
+        quiet: true
+      no_log: true
+
+    - name: Wait for /healthz
+      ansible.builtin.uri:
+        url: "{{ ahto_healthz_url }}"
+      register: ahto_identity_health
+      until: ahto_identity_health.status == 200
+      retries: "{{ ahto_relay_health_retries }}"
+      delay: "{{ ahto_relay_health_delay }}"
+
+    - name: Ask the gateway from this host whether sign-in is on (a call with no session is refused, not unknown)
+      ansible.builtin.uri:
+        url: "{{ ahto_identity_url }}/v1/identity/authority"
+        status_code: [401]
+        return_content: true
+      register: ahto_identity_signin
+
+    - name: Ask ahto whether the node key signs in (the host's own CLI, the key is not printed)
+      ansible.builtin.command:
+        argv: "{{ [ahto_bin, '--config', ahto_config_path, 'identity', 'status', '-o', 'json'] }}"
+      become: "{{ ahto_relay_become }}"
+      become_user: "{{ ahto_relay_user }}"
+      environment: "{{ ahto_service_env }}"
+      register: ahto_identity_status
+      changed_when: false
+
+    - name: Check both
+      ansible.builtin.assert:
+        that:
+          - ahto_identity_signin.json.code == 'unauthenticated'
+          - (ahto_identity_status.stdout | from_json | first).works
+        fail_msg: sign-in is not on, or the node key does not sign in
+        quiet: true
+  rescue:
+    - name: Restore both files, reload caddy, restart ahto
+      ansible.builtin.include_tasks: restore.yml
+      vars:
+        ahto_restore_files: "{{ ahto_identity_backups }}"
+        ahto_restore_restart: true
+        ahto_restore_caddy: true
+        ahto_restore_msg: >-
+          sign-in was not turned on (a step failed, the file did not check out, or ahto did not answer /healthz or
+          did not show sign-in on); ahto.yaml and the Caddyfile are back from their backups and ahto was restarted
+          on them. The node's key files stay.
+
+- name: Drop the backups of a run that changed nothing
+  ansible.builtin.file:
+    path: "{{ item.backup }}"
+    state: absent
+  loop: "{{ ahto_identity_backups }}"
+  loop_control:
+    label: "{{ item.backup }}"
+  when: not ahto_identity_changed | bool
+
+- name: Summary
+  ansible.builtin.debug:
+    msg: >-
+      sign-in is on: network {{ ahto_identity_network_id }} (ca {{ ahto_identity_ca }}),
+      tester tier requests {{ ahto_identity_tester.requests.per_second }}/s burst {{ ahto_identity_tester.requests.burst }},
+      calls {{ ahto_identity_tester.calls.per_second }}/s burst {{ ahto_identity_tester.calls.burst }},
+      {{ ahto_identity_share_globs | length }} shared repo glob(s), read only.
+      Next: run `ahto ui` on the host for the owner's one-time code, then scripts/demo-header-check.sh https://<origin> from outside.

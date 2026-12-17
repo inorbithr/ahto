@@ -1,0 +1,8 @@
+---
+# What the relay run adds besides ahto.yaml: the membership log it seeded.
+- name: Remove the membership log this run seeded
+  ansible.builtin.file:
+    path: "{{ ahto_relay_members_path }}"
+    state: absent
+  become: "{{ ahto_relay_become }}"
+  when: ahto_relay_members is changed  # noqa: no-handler

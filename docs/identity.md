@@ -20,6 +20,24 @@ The proxy must also decide the client address itself. The gateway trusts `CF-Con
 
 After a deploy, run `scripts/demo-header-check.sh https://<origin>` from outside. It sends probes without and then with a different forged `CF-Connecting-IP`, `X-Real-IP` and `X-Forwarded-For` each, and fails unless both runs hit 429 after the same number of answers (one bucket). It also fails on any `Set-Cookie` without `Secure` and `HttpOnly`; a sign-in start sets no cookie, so the flags of the session cookie itself are covered by the gateway's tests, not by this script.
 
+### Turn it on at an existing public host
+
+A host whose `ahto.yaml` is hand tuned gets sign-in with one opt-in deploy run that changes only what sign-in needs
+(`deploy/ansible/README.md`, "Sign-in on an existing public host"):
+
+```sh
+DOMAIN=<the demo domain> scripts/demo-server.sh root@<host> --tags ahto_identity \
+  -e '{"ahto_identity_shares": ["github.com/acme/*"]}'
+```
+
+It backs up `ahto.yaml` and the Caddyfile, installs the Caddyfile above (validated first), makes the node's own network once
+with `ahto p2p init` and `ahto p2p ca init` as the service user (the CA key is made on the host and never leaves it), adds that
+network (`authority.member: true`, the `share` list) to the `p2p:` block and `protocol.limits.tester` to `protocol:`, restarts
+ahto and checks from the host that an identity call with no session answers 401 (with sign-in off the route is 404) and that
+`ahto identity status` shows the node key signing in. If anything fails, both files are put back and ahto is restarted on them.
+A second run changes nothing. The tuned keys of `ahto.yaml` stay byte for byte; the run refuses a file with its own `p2p:`
+outside the relay run's block, a `protocol.limits:` without `tester`, or a network of the same id with another `ca`.
+
 ## When it applies
 
 Sign-in is on when both of these hold:
