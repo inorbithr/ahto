@@ -4504,7 +4504,7 @@ Only `nextStep` knows the wording. When it is run by the helper and the request 
 `repairHelper` (extracted from `agentSetup.refresh`) rewrites the entry; `ahto setup` and the
 helper call that one function. A helper that is a `--helper-prefix` container entry rewrites
 nothing itself (the file is on the host): it exits with the approval-waiting text, and the
-next `ahto mcp-headers` run after the approval finds its key admitted and prints headers. The
+next `ahto mcp-headers` run after the approval finds its key admitted and prints headers.
 The entry text is not rewritten from inside the container: its helper command is unchanged and
 works again once its key is admitted, and `ahto doctor` shows it live. A host helper rewrites
 its own entry.
