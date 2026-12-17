@@ -190,6 +190,9 @@ func (s *Service) AcceptInvite(ctx context.Context, req *identityv1.AcceptInvite
 		return nil, status.Errorf(codes.InvalidArgument, "a display name is at most %d bytes of UTF-8 with no control characters", maxName)
 	}
 	now := s.now()
+	if err := s.throttled(ctx, "invite redemptions", now); err != nil {
+		return nil, err
+	}
 	fp, err := s.challenged(ctx, req.GetNonce(), now)
 	if err != nil {
 		return nil, err
