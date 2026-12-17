@@ -27,3 +27,11 @@ regexes = ['''dGhlIHNhbXBsZSBub25jZQ==''']
 [[allowlists]]
 description = "the Settings fixture of setting key names"
 paths = ['''^ui/app/test/fixtures/settings-keys\.json$''']
+
+# The Python stub of the invite's access_ttl field (a Duration): the generic-api-key rule takes
+# "access_ttl: ..." for a secret. It is a field name and a type, generated from the proto.
+[[allowlists]]
+description = "the generated access_ttl field of the identity proto's Python stub"
+paths = ['''^sdk/python/src/ahto/identity/v1/identity_pb2\.pyi$''']
+regexTarget = "line"
+regexes = ['''^\s+access_ttl: _duration_pb2\.Duration$''']
