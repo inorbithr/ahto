@@ -16,6 +16,10 @@ A node run with `public: true` that turns sign-in on keeps three rules (RFC 0059
 
 The reverse proxy in front of a public node must send `X-Forwarded-For` (or `CF-Connecting-IP` / `X-Real-IP`), or be listed in `protocol.trusted_proxies`. Without it the gateway sees a request from this machine: the session cookie is not marked `Secure` and every visitor shares one rate-limit key. The deploy check for a node with sign-in on verifies that `Set-Cookie` carries `Secure` through the real proxy.
 
+The proxy must also decide the client address itself. The gateway trusts `CF-Connecting-IP`, then `X-Real-IP`, from a proxy on this machine, so a request that reaches the proxy directly (around Cloudflare) could forge either and get a fresh rate-limit bucket every time, which voids the visitor limits, the sign-in throttle and the tester tier. The demo's Caddyfile (`deploy/ansible/roles/ahto/templates/Caddyfile.j2`) trusts only Cloudflare's published ranges (the role variable `ahto_cloudflare_ranges`, with its source and date) as proxies, so Caddy's `{client_ip}` is the real client for a request through Cloudflare and the socket peer for any other. It then overwrites `CF-Connecting-IP`, `X-Real-IP` and `X-Forwarded-For` with `{client_ip}` before ahto sees the request; a client-sent value is never passed on. `scripts/deploy-check.sh ansible` renders the file and asserts all three overwrites (`deploy/ansible/tests/render-caddy.yml`). A proxy of your own needs the same rule: set the address headers from the socket, never pass them on.
+
+After a deploy, run `scripts/demo-header-check.sh https://<origin>` from outside. It sends probes without and then with a different forged `CF-Connecting-IP`, `X-Real-IP` and `X-Forwarded-For` each, and fails unless both runs hit 429 after the same number of answers (one bucket). It also fails on any `Set-Cookie` without `Secure` and `HttpOnly`; a sign-in start sets no cookie, so the flags of the session cookie itself are covered by the gateway's tests, not by this script.
+
 ## When it applies
 
 Sign-in is on when both of these hold:
