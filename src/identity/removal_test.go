@@ -1,8 +1,12 @@
 package identity
 
 import (
+	"context"
+	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"runtime"
 	"slices"
@@ -422,5 +426,105 @@ func TestRemovalCutBound(t *testing.T) {
 	t.Logf("commit to the stream cut on the authority, 200 removals: p50 %v p95 %v max %v", lat[99], lat[189], lat[199])
 	if lat[189] > time.Second {
 		t.Fatalf("p95 %v is over one second", lat[189])
+	}
+}
+
+// A revoke that names an admission since replaced ends nothing in the log (apply), so it must
+// cut nothing: the person's sessions and streams of the new admission stay. The control is a
+// revoke of the standing admission, which cuts them. Entries are read in order, so a removal
+// of another person after the stale revoke shows the stale one was read first.
+func TestStaleRevokeCutsNothing(t *testing.T) {
+	h, g := removalRig(t, true)
+	stale, err := h.svc.revoke(revokePerson("m1")) // names m1's first admission
+	if err != nil {
+		t.Fatal(err)
+	}
+	as := ctx(origin, sessionID(t, h.session(t, h.keys["p1"])))
+	if _, err := h.client.Revoke(as, revokePerson("m1")); err != nil {
+		t.Fatal(err)
+	}
+	// m1 is admitted again, as a new principal with a new key.
+	key := h.person(t, "m1", RoleMember, "")
+	c := caller(t, h.session(t, key))
+	s, end := openStream(t, g, c)
+	defer s.Close()
+	if n := len(h.svc.sessions.of("m1")); n != 1 {
+		t.Fatalf("m1 holds %d sessions after the new admission", n)
+	}
+
+	// The stale revoke lands, then a removal that does cut: when that one's receipt is done the
+	// cutting goroutine has passed the stale entry.
+	h.add(t, h.admin, stale)
+	h.person(t, "m2", RoleMember, "")
+	resp, err := h.client.Revoke(as, revokePerson("m2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	testwait.Eventually(t, "the later removal is done", func() bool {
+		r, err := h.client.GetRemoval(as, &identityv1.GetRemovalRequest{RemovalId: resp.GetRemovalId()})
+		return err == nil && slices.ContainsFunc(r.GetReceipt().GetEvents(), func(e *identityv1.WatchRemovalResponse) bool {
+			return e.GetStep() == identityv1.WatchRemovalResponse_STEP_DONE
+		})
+	})
+	if n := len(h.svc.sessions.of("m1")); n != 1 {
+		t.Fatalf("a stale revoke ended m1's session: %d left", n)
+	}
+	select {
+	case err := <-end:
+		t.Fatalf("a stale revoke ended m1's stream: %v", err)
+	default:
+	}
+
+	// Control: a revoke of the standing admission cuts both.
+	if _, err := h.client.Revoke(as, revokePerson("m1")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-end:
+		if status.Code(err) != codes.Unauthenticated {
+			t.Fatalf("the stream ended with %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the revoke of the standing admission did not cut the stream")
+	}
+	testwait.Eventually(t, "the session ends", func() bool { return len(h.svc.sessions.of("m1")) == 0 })
+}
+
+// On a node that did not write the removal no one claims the receipt; the node ends it with
+// its own result, and a watcher there is not left waiting. The entry goes into the log as a
+// peer's would, with no Revoke call on this node.
+func TestWatchRemovalOnANodeThatDidNotWriteIt(t *testing.T) {
+	h, _ := removalRig(t, true)
+	d, err := h.svc.revoke(revokePerson("m1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := h.log.Add(h.admin, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	id := hex.EncodeToString(sum[:])
+	testwait.Eventually(t, "the receipt exists", func() bool { return h.svc.rcpt.get(id) != nil })
+	as := ctx(origin, sessionID(t, h.session(t, h.keys["p1"])))
+	wc, cancel := context.WithTimeout(as, 3*time.Second)
+	defer cancel()
+	ws, err := h.client.WatchRemoval(wc, &identityv1.WatchRemovalRequest{RemovalId: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var last identityv1.WatchRemovalResponse_Step
+	for {
+		e, err := ws.Recv()
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				t.Fatalf("the watch did not end with this node's result: %v", err)
+			}
+			break
+		}
+		last = e.GetStep()
+	}
+	if last != identityv1.WatchRemovalResponse_STEP_DONE {
+		t.Fatalf("the watch ended with %v", last)
 	}
 }

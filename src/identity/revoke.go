@@ -36,6 +36,8 @@ func (s *Service) Revoke(ctx context.Context, req *identityv1.RevokeRequest) (*i
 	if err != nil {
 		return nil, err
 	}
+	s.writing.Add(1) // until the receipt is claimed: the cut of this entry must not end it as a foreign one
+	defer s.writing.Add(-1)
 	raw, err := s.write(d, cur.cred, req.GetReason())
 	switch {
 	case errors.Is(err, errRateLimited), errors.Is(err, errNeedsApproval):

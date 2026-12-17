@@ -43,6 +43,20 @@ already used for its connection cut (study 0049).
 8. **A revoke of an already suspended person writes the final `KindRevokePerson`.** The first version wrote a second
    `KindSuspend`, which apply refused, so an admin could never finish a removal.
 
+9. **A revoke that names a replaced admission cuts nothing (review of #1748, 2026-12-17).** `apply` takes such a
+   revoke and leaves the new admission standing, so `cutNew` cuts for a `KindRevokePerson` only when
+   `Snapshot.RevokeStands` says the person is gone or the named admission is the held one and no longer live. A
+   stale revoke after a re-admission used to end a live person's sessions and streams (`TestStaleRevokeCutsNothing`).
+   Known edge: a removal read only after the same person was admitted again cuts nothing, because the sessions of
+   the old and the new admission are both keyed by the person.
+10. **A receipt of a removal this node did not write ends with the node's own result.** Only the writing node
+    claims the receipt (`Revoke` holds `Service.writing` until it has), so on another node `WatchRemoval` waited for
+    the caller to leave. The cut now claims it with no peers to wait for and appends `DONE`. A foreign removal that
+    lands while this node writes one of its own is left open until that write is done (not ended later).
+11. **`Stream` state that `Close` reads is written under a lock.** `Recv` wrote `err`, `ownErr` and `items` and
+    `Close` read them from another goroutine (a data race, `TestRemovalEndsSessionsAndStreamsAtOnce` under `-race`,
+    2026-12-17). A mutex (`Stream.mu`) guards the three; `done` and `unsent` are read by one goroutine each.
+
 ## Consequences
 
 Measured on one machine and one clock (tests `TestRemovalCutBound`, `TestRemovalAck`): commit to the stream cut on the

@@ -16,6 +16,7 @@ import (
 	"errors"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
@@ -139,6 +140,7 @@ type Service struct {
 
 	rcpt     receipts       // the removals this node saw, for GetRemoval and WatchRemoval
 	waitCap  time.Duration  // 0 is removalCap; a test shortens it
+	writing  atomic.Int32   // removals this node is writing and has not yet claimed the receipt of
 	wake     chan struct{}  // OnChange has a new snapshot to cut for
 	quit     chan struct{}  // closed to stop the cutting goroutine
 	seen     uint64         // entries the cutting goroutine has read

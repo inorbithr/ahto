@@ -211,6 +211,23 @@ func (r *receipt) claim(s *Service, connected, offline []string, self string) {
 	}
 }
 
+// endOwn ends a receipt this node did not write, with this node's own result: the authority
+// that wrote the entry claims the receipt and waits for the peers, and no one claims it here,
+// so a watcher would wait until it left. A claimed receipt is left alone.
+func (r *receipt) endOwn(s *Service, now time.Time) {
+	r.mu.Lock()
+	if r.claimed {
+		r.mu.Unlock()
+		return
+	}
+	r.claimed = true
+	finished := r.finish(now, false)
+	r.mu.Unlock()
+	if finished {
+		s.noteRemoved(r)
+	}
+}
+
 // confirmed reports whether peerID has a PEER_CUT event. The caller holds mu.
 func (r *receipt) confirmed(peerID string) bool {
 	return slices.ContainsFunc(r.events, func(e *identityv1.WatchRemovalResponse) bool {
@@ -277,8 +294,14 @@ func (s *Service) cutNew() {
 			continue
 		}
 		switch w.e.Kind {
-		case p2p.KindSuspend, p2p.KindRevokePerson:
+		case p2p.KindSuspend:
 			s.cutPerson(w, start)
+		case p2p.KindRevokePerson:
+			// A revoke that names an admission since replaced ended nothing (apply): the new
+			// admission's sessions and streams stay.
+			if s.log.Snapshot().RevokeStands(string(w.e.F[0]), w.e.F[1]) {
+				s.cutPerson(w, start)
+			}
 		case p2p.KindRevokeCredential:
 			s.cutCredential(w.e.F[0])
 		case p2p.KindLift:
@@ -329,6 +352,9 @@ func (s *Service) cutPerson(w logEntry, start time.Time) {
 		s.rcpt.mu.Unlock()
 	}
 	r.peerCut(s, now, s.Self, cut, local)
+	if s.writing.Load() == 0 {
+		r.endOwn(s, now) // no removal of this node is in flight: the writer was another node
+	}
 	if s.SendAck != nil {
 		head, _ := s.log.HeadAt(s.seen)
 		s.SendAck(p2p.RemovalAck{ID: w.h, Head: head, AppliedMs: start.UnixMilli(), CutMs: now.UnixMilli(), LocalMs: local})
