@@ -141,7 +141,9 @@ func removalAtOnce(t *testing.T, kick bool) {
 		testwait.Eventually(t, "the receipt is done", func() bool {
 			r, err := h.client.GetRemoval(as, &identityv1.GetRemovalRequest{RemovalId: resp.GetRemovalId()})
 			got = r.GetReceipt()
-			return err == nil && slices.ContainsFunc(got.GetEvents(), func(e *identityv1.WatchRemovalResponse) bool { return e.GetStep() == identityv1.WatchRemovalResponse_STEP_DONE })
+			return err == nil && slices.ContainsFunc(got.GetEvents(), func(e *identityv1.WatchRemovalResponse) bool {
+				return e.GetStep() == identityv1.WatchRemovalResponse_STEP_DONE
+			})
 		})
 		steps := map[identityv1.WatchRemovalResponse_Step]int32{}
 		for _, e := range got.GetEvents() {
@@ -301,7 +303,9 @@ func TestRemovalDoneWhenAllAck(t *testing.T) {
 		return rc.GetReceipt()
 	}
 	time.Sleep(50 * time.Millisecond)
-	if slices.ContainsFunc(get().GetEvents(), func(e *identityv1.WatchRemovalResponse) bool { return e.GetStep() == identityv1.WatchRemovalResponse_STEP_DONE }) {
+	if slices.ContainsFunc(get().GetEvents(), func(e *identityv1.WatchRemovalResponse) bool {
+		return e.GetStep() == identityv1.WatchRemovalResponse_STEP_DONE
+	}) {
 		t.Fatal("DONE before the peer confirmed")
 	}
 	raw, err := hex.DecodeString(id)
@@ -310,7 +314,9 @@ func TestRemovalDoneWhenAllAck(t *testing.T) {
 	}
 	h.svc.Acked(pa, p2p.RemovalAck{ID: [32]byte(raw), LocalMs: 7})
 	testwait.Eventually(t, "DONE", func() bool {
-		return slices.ContainsFunc(get().GetEvents(), func(e *identityv1.WatchRemovalResponse) bool { return e.GetStep() == identityv1.WatchRemovalResponse_STEP_DONE })
+		return slices.ContainsFunc(get().GetEvents(), func(e *identityv1.WatchRemovalResponse) bool {
+			return e.GetStep() == identityv1.WatchRemovalResponse_STEP_DONE
+		})
 	})
 }
 
