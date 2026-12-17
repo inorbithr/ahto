@@ -16,6 +16,10 @@ A node run with `public: true` that turns sign-in on keeps three rules (RFC 0059
 
 The reverse proxy in front of a public node must send `X-Forwarded-For` (or `CF-Connecting-IP` / `X-Real-IP`), or be listed in `protocol.trusted_proxies`. Without it the gateway sees a request from this machine: the session cookie is not marked `Secure` and every visitor shares one rate-limit key. The deploy check for a node with sign-in on verifies that `Set-Cookie` carries `Secure` through the real proxy.
 
+The proxy must also decide the client address itself. The gateway trusts `CF-Connecting-IP`, then `X-Real-IP`, from a proxy on this machine, so a request that reaches the proxy directly (around Cloudflare) could forge either and get a fresh rate-limit bucket every time, which voids the visitor limits, the sign-in throttle and the tester tier. The demo's Caddyfile (`deploy/ansible/roles/ahto/templates/Caddyfile.j2`) trusts only Cloudflare's published ranges (the role variable `ahto_cloudflare_ranges`, with its source and date) as proxies, so Caddy's `{client_ip}` is the real client for a request through Cloudflare and the socket peer for any other. It then overwrites `CF-Connecting-IP`, `X-Real-IP` and `X-Forwarded-For` with `{client_ip}` before ahto sees the request; a client-sent value is never passed on. `scripts/deploy-check.sh ansible` renders the file and asserts all three overwrites (`deploy/ansible/tests/render-caddy.yml`). A proxy of your own needs the same rule: set the address headers from the socket, never pass them on.
+
+After a deploy, run `scripts/demo-header-check.sh https://<origin>` from outside. It sends probes without and then with a different forged `CF-Connecting-IP`, `X-Real-IP` and `X-Forwarded-For` each, and fails unless both runs hit 429 after the same number of answers (one bucket). It also fails on any `Set-Cookie` without `Secure` and `HttpOnly`; a sign-in start sets no cookie, so the flags of the session cookie itself are covered by the gateway's tests, not by this script.
+
 ## When it applies
 
 Sign-in is on when both of these hold:
@@ -278,7 +282,7 @@ becomes a member. The calls are on the gateway's REST API under `/v1/identity`:
 
 | Call | What it does |
 |---|---|
-| `POST /v1/identity/invites`, `GET /v1/identity/invites` | make an invite, list invites |
+| `POST /v1/identity/invites`, `GET /v1/identity/invites` | make an invite (7 days by default, up to 30; `access_ttl` ends the roles after the join, see [Give a tester a key](#give-a-tester-a-key)), list invites |
 | `POST /v1/identity/invites/accept` | the invited person accepts |
 | `GET /v1/identity/persons`, `/persons/{id}` | list people (admins see everyone, others see themselves) |
 | `POST /v1/identity/roles/grant`, `/roles/revoke` | give or take the role `admin` or `member`, or grants by name (see [Grants](#grants)), network-wide or on a resource pattern |
@@ -292,6 +296,82 @@ becomes a member. The calls are on the gateway's REST API under `/v1/identity`:
 The network keeps at least one admin: the last one cannot be taken away. Every call is checked
 against the log and is denied unless a rule allows it. The full request and response shapes are
 in `proto/ahto/identity/v1/identity.proto`.
+
+## Give a tester a key
+
+A tester is a person who may read what a visitor may and nothing else, with ten times the visitor's rate
+limits on a gateway that sets them (PRD 0017, ADR 0090). It is the `member` role (the grant `read`) alone, with
+an access that ends. Nothing else is new: the same invite, the same `POST /v1/identity/invites/accept` and the
+same revoke as in [Bring someone in](#bring-someone-in). `scripts/tester-live.sh` runs this whole path against a
+scratch public gateway; the commands below are its own.
+
+**The gateway sets the tier.** Without it a read-only member is limited like any client. On the demo:
+
+```yaml
+protocol:
+  limits:
+    tester: {requests: {per_second: 200, burst: 2000}, calls: {per_second: 200, burst: 2000}}
+```
+
+A field left out is ten times the client's (20 per second, burst 200). The limit on all clients together
+(`protocol.limits.global`) still caps the calls, and a tester's counted per person: all their keys share one
+bucket, and never the address. A query's time (`lake.limits.query_time`, 10 seconds) and the queries at once
+(`lake.limits.query_running`, 4) are shared with every visitor and are not raised.
+
+**Admin: make the invite.** Identity on. `ttl` is how long the invite can be used (up to 30 days; the default
+is 7) and `access_ttl` how long the roles last after the person joins (up to a year; unset is for ever):
+
+```sh
+curl -sS -X POST "$ORIGIN/v1/identity/invites" -H "ahto-session: $ADMIN_SESSION" \
+  -H 'content-type: application/json' \
+  -d '{"role":"ROLE_MEMBER","ttl":"2592000s","access_ttl":"2592000s"}'
+```
+
+The answer holds the `token`, shown once, and the invite's `expires_at`. The invite works once. Send the token.
+
+**Tester: join with a device key and sign in.** A device key signs a proof of possession and a sign-in, so a
+program does both; `rekey-live join` is that program (it makes the key file, redeems the invite over REST, signs
+in with the key and prints the session secret):
+
+```sh
+go run ./scripts/rekey-live join "$ORIGIN" "$TOKEN" tester.key    # prints the session secret
+SESSION=<the secret it printed>
+```
+
+A browser can instead open `$ORIGIN/#invite=<token>` and register a passkey. To sign in again later, run the
+same program's sign-in on the same key file; a session lasts as the network's policy says.
+
+**REST.** The secret in a header on every call:
+
+```sh
+curl -sS "$ORIGIN/v1/source/repositories" -H "ahto-session: $SESSION"
+```
+
+**MCP.** The same header on the `/mcp` connection. Claude Code:
+
+```sh
+claude mcp add --transport http ahto "$ORIGIN/mcp" --header "ahto-session: $SESSION"
+```
+
+A client that cannot take a header can run `ahto mcp-proxy --url "$ORIGIN/mcp" --headers-helper '<a command
+that prints {"ahto-session":"<secret>"}>'` ([the MCP guide](mcp.md#when-the-gateway-has-sign-in-on)).
+
+**Command line.** `ahto mcp-headers` and `ahto setup` sign in as the owner of a gateway on the same machine, so
+there is no command-line sign-in for a tester on another machine yet (follow-up); use REST or MCP above.
+
+**What a tester can do.** Read what the node shares (its share list and `never_share` hold for them as for any
+member; on the demo, the public repositories) and see their own person and sessions, no one else's. They cannot
+write, add a repository, start an agent, make an invite or grant a role: those calls answer `needs ...; you hold
+read`. A tester may add a key of their own (`AddCredential`); a second key joins the same person, so it gets no
+second bucket and no new end date.
+
+**When it ends.** The role is a grant with an expiry, counted from the join. After `access_ttl` the person
+still exists and their keys still sign in, but they hold nothing: every call is refused with `needs read; you
+hold nothing`, and the rate limit is the visitor's. A revoke does it at once: `POST /v1/identity/revoke` with the
+person (or the credential id) signs out its sessions and stops the key; an invite not yet used is revoked the
+same way. A suspended or revoked person is refused with 401, and a request that still sends their old session
+header is limited as a visitor, by address. A WebSocket asks again for each call, so an open socket loses the tester
+rate when the tester ends.
 
 ## Grants
 

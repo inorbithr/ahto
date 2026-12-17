@@ -36,3 +36,14 @@ description = "the Settings fixture of setting key names"
 targetRules = ["generic-api-key"]
 regexTarget = "line"
 regexes = ['''^\s*"key": "[a-z][a-z0-9_]{0,23}(\.[a-z][a-z0-9_]{0,23})*",?\s*$''']
+
+# The Python stub of the invite's access_ttl field (a Duration): the generic-api-key rule takes
+# "access_ttl: ..." for a secret. It is a field name and a type, generated from the proto.
+# Scoped to that one rule and that exact line, with no path: in gitleaks 8.30 an entry that
+# also names a path let the path alone hide every finding in the file, even with
+# condition = "AND" (a planted AWS key went unreported, 2026-12-17).
+[[allowlists]]
+description = "the generated access_ttl field of the identity proto's Python stub"
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = ['''^\s+access_ttl: _duration_pb2\.Duration$''']

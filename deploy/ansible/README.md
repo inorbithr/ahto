@@ -13,6 +13,7 @@ playbooks/ahto.yml            hosts: ahto, role: ahto
 roles/ahto/defaults/          every variable, with the demo values
 roles/ahto/tasks/             main (order), binary, users, render (the templates)
 roles/ahto/templates/         units, timers, Caddyfile, ahto.yaml
+tests/render-caddy.yml          renders the Caddyfile, asserts Caddy sets the client address itself (study 0123)
 tests/stub-ahto.py            a stand-in binary that answers /healthz (used by the container check)
 inventory.example.ini         placeholder host; keep your real inventory out of git
 ```

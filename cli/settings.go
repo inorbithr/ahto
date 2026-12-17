@@ -405,6 +405,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		local = append(local, m.svc.Local())
 		opts.Authorize, opts.Hide, opts.Holds, opts.Recheck, opts.Authority, opts.Grants = m.svc.Authorize, m.svc.Hide, m.svc.Holds, m.svc.Reauthorize, m.svc.AuthorityStatus, m.svc.Grants
 		opts.NamesVisible, opts.Redact, opts.SessionError = m.svc.MayListRepositories, m.svc.Redact, m.svc.SessionError
+		opts.Tester = m.svc.Tester
 	}
 	opts.Local = local
 	// Only `ahto serve` keeps the request record in a file (it holds the file lock, as for

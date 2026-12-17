@@ -41,6 +41,7 @@ const (
 	DefaultGlobalRate      = 1000
 	DefaultGlobalBurst     = 2000
 	DefaultPersonStreams   = 8
+	DefaultTesterFactor    = 10 // a tester's requests and calls are this many times a client's (atlas/prd/0017)
 	DefaultIdempotencyTTL  = 24 * time.Hour
 	DefaultIdempotencyKey  = 7 * 24 * time.Hour // how long a key is remembered after its answer is gone (atlas/rfc/0049)
 	DefaultIdempotencyMax  = 64 << 20
@@ -66,6 +67,11 @@ type Limits struct {
 	// the limit a wrong token is refused with when to retry; a correct token is never limited
 	// and takes nothing from it. Default 5 at once, then one every 12 seconds.
 	WrongToken Rate `yaml:"wrong_token"`
+	// Tester bounds the requests and calls of one signed-in tester (Options.Tester): a person who
+	// may only read, counted by person (all their keys together) and never by address. The global
+	// limit still caps the calls of all limited clients together. Off until a gateway sets it; a
+	// field left out of a set tester is ten times the client's.
+	Tester Tester `yaml:"tester"`
 	// Idempotency keeps the answers of writes sent with an Idempotency-Key.
 	Idempotency Idempotency `yaml:"idempotency"`
 	// Streams bounds the long-lived server streams (a watch of a run; the rpcs that set
@@ -73,6 +79,18 @@ type Limits struct {
 	// machine with identity off is not limited.
 	Streams int `yaml:"streams"`
 }
+
+// Tester is the rates of a signed-in person Options.Tester names (atlas/prd/0017): the same
+// two limits as a client's, at a higher rate. It is off until a gateway sets any of it: unset, a
+// read-only person is limited as a client is. Set, a field left out is ten times the client's.
+type Tester struct {
+	Requests Rate `yaml:"requests"`
+	Calls    Rate `yaml:"calls"`
+	on       bool // set by setDefaults: a field was set
+}
+
+// On says whether the gateway sets a tester tier.
+func (t Tester) On() bool { return t.on }
 
 // Rate is a token bucket: Burst at once, then PerSecond. Off turns it off.
 type Rate struct {
@@ -162,6 +180,13 @@ func (r *Rate) setDefaults(perSecond float64, burst int) {
 func (l *Limits) setDefaults() {
 	l.Requests.setDefaults(DefaultClientRate, DefaultClientBurst)
 	l.Calls.setDefaults(DefaultClientRate, DefaultClientBurst)
+	l.Tester.on = l.Tester.on || l.Tester.Requests != (Rate{}) || l.Tester.Calls != (Rate{})
+	l.Tester.Requests.setDefaults(l.Requests.PerSecond*DefaultTesterFactor, l.Requests.Burst*DefaultTesterFactor)
+	l.Tester.Calls.setDefaults(l.Calls.PerSecond*DefaultTesterFactor, l.Calls.Burst*DefaultTesterFactor)
+	if l.Tester.on {
+		l.Tester.Requests.Off = l.Tester.Requests.Off || l.Requests.Off // a limit that is off is off for a tester too
+		l.Tester.Calls.Off = l.Tester.Calls.Off || l.Calls.Off
+	}
 	l.Global.setDefaults(DefaultGlobalRate, DefaultGlobalBurst)
 	if l.Streams == 0 {
 		l.Streams = DefaultPersonStreams
@@ -189,7 +214,11 @@ func (l *Limits) setDefaults() {
 
 func (l Limits) validate() []error {
 	var errs []error
-	for name, r := range map[string]Rate{"requests": l.Requests, "calls": l.Calls, "global": l.Global, "wrong_token": l.WrongToken} {
+	rates := map[string]Rate{"requests": l.Requests, "calls": l.Calls, "global": l.Global, "wrong_token": l.WrongToken}
+	if l.Tester.on {
+		rates["tester.requests"], rates["tester.calls"] = l.Tester.Requests, l.Tester.Calls
+	}
+	for name, r := range rates {
 		if r.Off {
 			continue
 		}
@@ -230,6 +259,7 @@ func (l Limits) validate() []error {
 // visit is what the guard learned of one HTTP request, for the calls it makes.
 type visit struct {
 	client string      // the limited client; "" for one that is not limited
+	tester string      // the person Options.Tester named, "" for none: limited as that person, not as the client
 	header http.Header // the response's, for the surfaces whose status comes from a call
 	key    string      // the Idempotency-Key
 	keyed  atomic.Bool // a call took the key
@@ -415,12 +445,17 @@ func tooMany(what string, wait time.Duration) error {
 	return status.Errorf(codes.ResourceExhausted, "too many %s from this client; try again in %ds", what, retryAfter(wait))
 }
 
-// admitRequest spends a request of the client, or answers 429 with Retry-After.
+// admitRequest spends a request of the tester, else of the client, or answers 429 with Retry-After.
 func (g *Gateway) admitRequest(w http.ResponseWriter, v *visit) bool {
 	if v.client == "" {
 		return true
 	}
-	wait := g.requests.take(v.client, time.Now())
+	var wait time.Duration
+	if v.tester != "" {
+		wait = g.testerRequests.take(v.tester, time.Now())
+	} else {
+		wait = g.requests.take(v.client, time.Now())
+	}
 	if wait == 0 {
 		return true
 	}
@@ -429,13 +464,18 @@ func (g *Gateway) admitRequest(w http.ResponseWriter, v *visit) bool {
 	return false
 }
 
-// admitCall spends a call of the client and one of all clients.
+// admitCall spends a call of the tester, else of the client, and one of all clients.
 func (g *Gateway) admitCall(v *visit, surface string) error {
 	if v == nil || v.client == "" {
 		return nil
 	}
 	now := time.Now()
-	wait := g.calls.take(v.client, now)
+	var wait time.Duration
+	if v.tester != "" {
+		wait = g.testerCalls.take(v.tester, now)
+	} else {
+		wait = g.calls.take(v.client, now)
+	}
 	if wait == 0 {
 		wait = g.global.take("", now)
 	}
@@ -452,14 +492,15 @@ func errBadKey(name string) error {
 }
 
 // callVisit is the visit of one call on a connection that carries many (WebSocket,
-// MQTT): the client of the connection, and the key of this call's frame or user
+// MQTT): the client of the connection, the tester the upgrade request named ("" for none),
+// and the key of this call's frame or user
 // property. The key of the upgrade request names none. The key is checked here, so a
 // frame, a user property and a header share one rule.
-func callVisit(client, key, name string) (*visit, error) {
+func callVisit(client, tester, key, name string) (*visit, error) {
 	if key != "" && !keyrule.ValidKey(key) {
 		return nil, errBadKey(name)
 	}
-	return &visit{client: client, key: key}, nil
+	return &visit{client: client, tester: tester, key: key}, nil
 }
 
 // KeyedMethod says whether a call to the gRPC method (the "/package.Service/Method" path)

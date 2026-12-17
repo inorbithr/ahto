@@ -95,6 +95,8 @@ ansible_check() {
   # The rendered ahto.yaml has no p2p section by default and the relay's with the vars files.
   (cd deploy/ansible && ansible-playbook -i localhost, tests/render-p2p.yml)
   (cd deploy/ansible && ansible-playbook -i localhost, tests/relay-only.yml)
+  # The rendered Caddyfile sets the client address itself (study 0123).
+  (cd deploy/ansible && ansible-playbook -i localhost, tests/render-caddy.yml)
 }
 
 # One Ubuntu container with systemd, a stub binary that answers /healthz (tests/stub-ahto.py) and

@@ -951,6 +951,9 @@ message Invite {
   // The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. Every
   // grant the person who accepts it gets.
   repeated string grants = 9;
+  // How long the roles last after the person joins; unset means no end. After it the
+  // person holds nothing.
+  google.protobuf.Duration access_ttl = 10;
 }
 
 // CreateInviteRequest is the input of CreateInvite.
@@ -965,6 +968,10 @@ message CreateInviteRequest {
   // The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. The person
   // who accepts it gets role and these together.
   repeated string grants = 4;
+  // How long the roles last after the person joins, up to a year; unset means no end. The
+  // join gives them as a grant that expires (atlas/rfc/0047), so after it the person holds
+  // nothing and the credential stays. Not for network.admin.
+  google.protobuf.Duration access_ttl = 5;
 }
 
 // CreateInviteResponse is the output of CreateInvite.
