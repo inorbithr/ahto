@@ -337,8 +337,24 @@ copy.
   glob, less what the writer holds through the target`, and the same index rebuild as D10 re-clips it whenever the
   writer's grants, suspension, revocation or manager flag change. So when an assigner is suspended, revoked or
   demoted, their assignments lose what they no longer hold, at once, and regain it on a lift (the entry stays, the
-  resolved bits move). This is a clip of assignments; role definitions are never cascaded (D7). An admin's
-  assignment is not clipped. `Grant.assigned_by` and `RoleInfo.assignments` show the writer.
+  resolved bits move). This is a clip of assignments; role definitions are never cascaded (D7). `Grant.assigned_by`
+  and `RoleInfo.assignments` show the writer.
+- **Resolve as the least fixed point.** The resolved bits of all assignments are the least fixed point of the clip:
+  start from the **grounded** bits, which are the plain grants and the assignments the CA wrote with no actor,
+  and nothing else; add a non-admin assignment's bits only when its writer's ceiling, computed from already
+  grounded bits and excluding those held through the target, covers them; repeat until nothing changes. A
+  cycle (M1 manages G1 and is in G2, M2 manages G2 and is in G1, each assigning B to the other's group) is then
+  never grounded, so once its source is revoked every member of it loses B. An incremental re-clip from the current
+  resolved bits would find the greatest fixed point and keep the cycle, so a rebuild restarts from the grounded set
+  for the affected component (the assignments connected by writer and target), or keeps a derivation rank per
+  assignment.
+- **What "admin-written" means.** Only a CA-written entry with no actor is grounded on its own. An assignment written
+  by a person who was an admin at the time is grounded only while that person is an admin: the writer's standing is
+  judged at resolve time, so a demoted admin's roles are clipped like anyone's and do not outlive the demotion
+  (an admin's ceiling is every bit but `network.admin`, so an admin-written assignment is covered while they remain
+  one). This fits the log-time determinism below because resolve reads the standing as of the current log head,
+  never the node clock: the same head gives the same resolved bits on every node, while whether an entry was
+  *accepted* is judged once, at its own log time.
 - **A widening passes the assign rule for every live assignment.** A replace by a non-admin that adds bits must,
   for each live assignment of that role, find the added bits held by the editor at that assignment's glob
   (network-wide or the identical glob), checked in the service and again at apply; otherwise it is refused and the
@@ -412,6 +428,8 @@ instant way to take effect while still keeping the name. Assignments that have e
 | A group manager reads another group's roles | `ListRoles` hides them; a write against a hidden or unknown role id answers NOT_FOUND with one text (the rule of section 6) |
 | Expiry longer than the caller's own grant | Capped to the earliest end the caller relies on |
 | Widening a role assigned at a glob where the editor holds the new bit only elsewhere (H1) | Refused at the service and at apply, naming the globs |
+| Two managers in each other's groups sustain a bit after the admin revokes its source (H2 residual) | M1 manages G1 and is in G2, M2 manages G2 and is in G1; M1 assigns B to G1 from a personal grant, M2 assigns B to G2; the admin revokes M1's grant: after it, M1, M2, G1 and G2 all lack B at the glob (least fixed point); a three-group cycle likewise |
+| A demoted admin's assignments (grounding) | Clipped like anyone's at the next resolve; only CA entries with no actor stay grounded |
 | A personal grant is revoked while the group assignment the person wrote keeps the bit (H2a) | The assignment is clipped by what the writer holds through the target, so the bit goes with the personal grant |
 | A copy of a role keeps the bits after the original is unassigned (H2b) | The copy's assignment to your own group counts nothing the group already gives you, and is clipped when your own grants change |
 | A role id or group id used again after a delete (M5) | Refused at apply |
@@ -431,7 +449,8 @@ instant way to take effect while still keeping the name. Assignments that have e
 snapshot union per principal is rebuilt on a role replace or a membership change. `authorize`, `rolesAt`
 and `heldBy` read the same fields as now: no new lock, clock read, allocation or round trip per call. Cost
 sits at apply: a replace rewrites the holders of one role (bounded by the 1,024 role grants limit) and `ListRoles` reads the
-snapshot off the hot path. Target: `BenchmarkAuthorize` (`src/identity/authorize_test.go`) within 2% of
+snapshot off the hot path. The least-fixed-point resolve of D3 runs at apply only, over the affected component,
+bounded by the 1,024 assignments (64 per group); the per-call check reads the stored resolved bits and is unchanged. Target: `BenchmarkAuthorize` (`src/identity/authorize_test.go`) within 2% of
 main in ns/op, no more B/op or allocs/op, with one added row for a caller holding a custom role; an apply benchmark for a replace of a role held by 1,000
 assignments in the p2p package's existing apply benchmark file.
 
