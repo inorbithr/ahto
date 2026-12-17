@@ -1,6 +1,14 @@
 package p2p
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/libp2p/go-libp2p/core/peer"
+)
 
 func TestSharesAllows(t *testing.T) {
 	nets := []Network{
@@ -160,5 +168,199 @@ func BenchmarkSharesAllowsNever(b *testing.B) {
 		if !s.Allows("acme", "example.com/team/app", AccessRun) {
 			b.Fatal("refused")
 		}
+	}
+}
+
+// nodeFixture is a policy per log version with nodes admitted under each role set, plus the
+// cases a role check must not be fooled by.
+type nodeFixture struct {
+	p                                           *Policy
+	member, relay, relayBoot, client, outside   peer.ID
+	revoked, expired, disabled, v2RelayV1Member peer.ID
+}
+
+func nodeFixtures(t testing.TB) map[string]nodeFixture {
+	t.Helper()
+	out := map[string]nodeFixture{}
+
+	// v1
+	key, _, l := testMeshCA(t)
+	f := nodeFixture{member: randomID(t), relay: randomID(t), relayBoot: randomID(t), client: randomID(t),
+		revoked: randomID(t), expired: randomID(t), disabled: randomID(t), outside: randomID(t)}
+	for id, roles := range map[peer.ID][]string{
+		f.member: {RoleMember}, f.relay: {RoleRelay}, f.relayBoot: {RoleRelay, RoleBootstrap},
+		f.client: {RoleMember, RoleClient}, f.revoked: {RoleMember}, f.disabled: {RoleMember},
+	} {
+		if _, err := l.Add(key, Entry{Action: ActAdmit, Peer: id.String(), Name: "n", Roles: roles}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := l.Add(key, Entry{Action: ActRevoke, Peer: f.revoked.String()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Add(key, Entry{Action: ActAdmit, Peer: f.expired.String(), Roles: []string{RoleMember}, Expires: time.Now().Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	f.p = NewPolicy(randomID(t), Network{ID: "acme", Peers: []Peer{{ID: f.disabled.String(), Enabled: &off}}}, l)
+	out["v1"] = f
+
+	// v2, with v1 saying member for the node v2 names relay-only
+	k1, _, l1 := testMeshCA(t)
+	g := nodeFixture{member: randomID(t), relay: randomID(t), relayBoot: randomID(t), client: randomID(t),
+		revoked: randomID(t), outside: randomID(t), v2RelayV1Member: randomID(t)}
+	if _, err := l1.Add(k1, Entry{Action: ActAdmit, Peer: g.v2RelayV1Member.String(), Name: "n", Roles: []string{RoleMember}}); err != nil {
+		t.Fatal(err)
+	}
+	v := newV2(t)
+	v.add(t, v.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Ada")}})
+	var revAdm []byte
+	for id, bits := range map[peer.ID]uint64{
+		g.member: uint64(roleBit(RoleMember)), g.relay: uint64(roleBit(RoleRelay)),
+		g.relayBoot: uint64(roleBit(RoleRelay) | roleBit(RoleBootstrap)),
+		g.client:    uint64(roleBit(RoleMember) | roleBit(RoleClient)), g.revoked: uint64(roleBit(RoleMember)),
+		g.v2RelayV1Member: uint64(roleBit(RoleRelay)),
+	} {
+		adm := v.add(t, v.admin, Draft{Kind: KindAdmit, Arg: bits, F: [][]byte{[]byte(id), []byte("n"), []byte("p1")}})
+		if id == g.revoked {
+			revAdm = adm
+		}
+	}
+	v.add(t, v.admin, Draft{Kind: KindRevokeNode, F: [][]byte{[]byte(g.revoked), hashOf(revAdm)}})
+	g.p = NewPolicy(randomID(t), Network{ID: "acme"}, l1)
+	g.p.v2 = v.log
+	out["v2"] = g
+	return out
+}
+
+// A repository goes to a node with the member role only: a relay-only node, one with relay
+// and bootstrap, a client (phone), a revoked or expired member, a disabled peer-list entry and
+// a stranger are refused. v2 decides first: a node it names relay-only is refused although v1
+// says member.
+func TestSharesAllowsNodeNeedsMemberRole(t *testing.T) {
+	s := NewShares([]Network{{ID: "acme", Share: []Share{{Repo: "example.com/acme/*", Access: "read"}}}, {ID: "other", Share: []Share{{Repo: "example.com/acme/*", Access: "read"}}}})
+	if err := s.SetNever([]string{"example.com/acme/secret"}); err != nil {
+		t.Fatal(err)
+	}
+	const repo = "example.com/acme/lib"
+	for name, f := range nodeFixtures(t) {
+		rows := map[string]struct {
+			id   peer.ID
+			want bool
+		}{
+			"member": {f.member, true}, "relay": {f.relay, false}, "relay+bootstrap": {f.relayBoot, false},
+			"client": {f.client, false}, "revoked": {f.revoked, false}, "outsider": {f.outside, false},
+		}
+		if name == "v1" {
+			rows["expired"] = struct {
+				id   peer.ID
+				want bool
+			}{f.expired, false}
+			rows["disabled"] = struct {
+				id   peer.ID
+				want bool
+			}{f.disabled, false}
+		} else {
+			rows["v2 relay-only, v1 member"] = struct {
+				id   peer.ID
+				want bool
+			}{f.v2RelayV1Member, false}
+		}
+		for who, c := range rows {
+			if got := s.AllowsNode(f.p, c.id, repo, AccessRead); got != c.want {
+				t.Errorf("%s %s: AllowsNode = %v, want %v", name, who, got, c.want)
+			}
+		}
+		if s.AllowsNode(f.p, f.member, "example.com/other/x", AccessRead) {
+			t.Errorf("%s: a member got a repository that is not shared", name)
+		}
+		if s.AllowsNode(f.p, f.member, "example.com/acme/secret", AccessRead) {
+			t.Errorf("%s: a member got a never_share repository", name)
+		}
+		if s.AllowsNode(f.p, f.member, repo, AccessRun) {
+			t.Errorf("%s: a member got run access on a read share", name)
+		}
+		if s.AllowsNode(nil, f.member, repo, AccessRead) {
+			t.Errorf("%s: a nil policy allowed", name)
+		}
+	}
+}
+
+// The share list asked is the policy's own network's: another network's share does not open a
+// repository for this one, and the policy cannot be asked about another network.
+func TestSharesAllowsNodeUsesThePolicysNetwork(t *testing.T) {
+	s := NewShares([]Network{{ID: "acme"}, {ID: "other", Share: []Share{{Repo: "example.com/acme/*", Access: "read"}}}})
+	for name, f := range nodeFixtures(t) {
+		if s.AllowsNode(f.p, f.member, "example.com/acme/lib", AccessRead) {
+			t.Errorf("%s: network other's share opened a repository for network acme", name)
+		}
+		if f.p.network != "acme" {
+			t.Errorf("%s: policy network %q", name, f.p.network)
+		}
+	}
+}
+
+// Every stream protocol the node registers is listed in StreamProtos; one that serves
+// repository data can only be registered by serveRepos, whose handler is given AllowsNode and
+// nothing else; no other call registers a handler.
+func TestStreamProtosAreListedAndGated(t *testing.T) {
+	seen := map[string]bool{}
+	for _, sp := range StreamProtos {
+		if seen[sp.Name] {
+			t.Errorf("%s is listed twice", sp.Name)
+		}
+		seen[sp.Name] = true
+	}
+	for _, want := range []string{"members", "join", "removal", "revoked", PhoneProtoName, "lease", "cosign"} {
+		if !seen[want] {
+			t.Errorf("registered protocol %s is not in StreamProtos", want)
+		}
+	}
+	mustPanic := func(what string, f func()) {
+		defer func() {
+			if recover() == nil {
+				t.Errorf("%s did not panic", what)
+			}
+		}()
+		f()
+	}
+	mustPanic("an unlisted protocol", func() { ServeStream(nil, "acme", "unlisted", nil) })
+	for _, sp := range StreamProtos {
+		if sp.ServesRepos {
+			mustPanic(sp.Name+" through ServeStream", func() { ServeStream(nil, "acme", sp.Name, nil) })
+		} else {
+			mustPanic(sp.Name+" through serveRepos", func() { serveRepos(nil, nil, nil, "acme", sp.Name, nil) })
+		}
+	}
+	// Nothing but the two helpers registers a handler in the package's own sources.
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls int
+	for _, fn := range files {
+		if strings.HasSuffix(fn, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(fn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls += strings.Count(string(b), ".SetStreamHandler(")
+	}
+	if calls != 2 {
+		t.Errorf("%d SetStreamHandler calls in p2p, want the two in sync.go (ServeStream, serveRepos)", calls)
+	}
+}
+
+func BenchmarkSharesAllowsNode(b *testing.B) {
+	s := NewShares([]Network{{ID: "acme", Share: []Share{{Repo: "example.com/acme/*", Access: "read"}}}})
+	for name, f := range nodeFixtures(b) {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				s.AllowsNode(f.p, f.member, "example.com/acme/lib", AccessRead)
+			}
+		})
 	}
 }
