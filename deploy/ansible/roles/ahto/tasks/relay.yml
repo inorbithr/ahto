@@ -10,6 +10,10 @@
 # Before the config changes it makes the node's key for the network (`ahto p2p init`, as the service
 # user with the unit's own environment, so the key lands where the service looks) and prints the peer ID
 # the network's CA owner has to admit. ahto refuses to start p2p on a network it has no key for.
+# A node with an empty log refuses every peer (a missing <id>.members file is an empty log; ahto still starts),
+# and a node cannot fetch its first log by `publish`, so the second run, with ahto_relay_members_file set to
+# the network's <id>.members, copies it next to the key (ahto user, 0640). The members file is backed up
+# with the config and put back with it if /healthz does not answer.
 - name: Fail when no p2p relay is configured
   ansible.builtin.assert:
     that: ahto_p2p_relay | length > 0
@@ -71,6 +75,22 @@
   ansible.builtin.debug:
     msg: "peer id of this node in network {{ ahto_p2p_network.id }}: {{ ahto_relay_peer.stdout | trim }}"
 
+- name: Name the membership log next to the key
+  ansible.builtin.set_fact:
+    ahto_relay_members_path: "{{ ahto_relay_key_path | regex_replace('[.]key$', '.members') }}"
+
+- name: Put the network's membership log next to the key (only when ahto_relay_members_file is set)
+  ansible.builtin.copy:
+    src: "{{ ahto_relay_members_file }}"
+    dest: "{{ ahto_relay_members_path }}"
+    owner: "{{ ahto_relay_become | bool | ternary(ahto_relay_user, omit) }}"
+    group: "{{ ahto_relay_become | bool | ternary(ahto_relay_user, omit) }}"
+    mode: "0640"
+    backup: true
+  become: "{{ ahto_relay_become }}"
+  register: ahto_relay_members
+  when: ahto_relay_members_file | length > 0
+
 - name: Put the p2p section in the existing ahto.yaml
   ansible.builtin.blockinfile:
     path: "{{ ahto_config_path }}"
@@ -100,7 +120,7 @@
       ansible.builtin.systemd_service:
         name: ahto.service
         state: restarted
-      when: ahto_relay_config is changed and ahto_manage_services | bool  # noqa: no-handler
+      when: (ahto_relay_config is changed or ahto_relay_members is changed) and ahto_manage_services | bool  # noqa: no-handler
 
     - name: Wait for /healthz
       ansible.builtin.uri:
@@ -109,7 +129,7 @@
       until: ahto_relay_health.status == 200
       retries: "{{ ahto_relay_health_retries }}"
       delay: "{{ ahto_relay_health_delay }}"
-      when: ahto_relay_config is changed and ahto_manage_services | bool  # noqa: no-handler
+      when: (ahto_relay_config is changed or ahto_relay_members is changed) and ahto_manage_services | bool
   rescue:
     - name: Restore the backup
       ansible.builtin.copy:
@@ -119,12 +139,23 @@
         mode: preserve
       when: ahto_relay_config.backup_file is defined
 
-    - name: Restart ahto on the old file
+    - name: Restore the previous membership log
+      ansible.builtin.copy:
+        src: "{{ ahto_relay_members.backup_file }}"
+        dest: "{{ ahto_relay_members_path }}"
+        remote_src: true
+        mode: preserve
+      become: "{{ ahto_relay_become }}"
+      when: ahto_relay_members.backup_file | default('') | length > 0
+
+    - name: Restart ahto on the old files
       ansible.builtin.systemd_service:
         name: ahto.service
         state: restarted
-      when: ahto_relay_config is changed and ahto_manage_services | bool  # noqa: no-handler
+      when: (ahto_relay_config is changed or ahto_relay_members is changed) and ahto_manage_services | bool  # noqa: no-handler
 
     - name: Fail the run
       ansible.builtin.fail:
-        msg: the p2p change was not kept (the file did not check out, or ahto did not answer /healthz); the previous ahto.yaml is back
+        msg: >-
+          the p2p change was not kept (the file did not check out, or ahto did not answer /healthz);
+          the previous ahto.yaml and membership log are back

@@ -83,6 +83,38 @@
         patterns: "ahto.yaml.*~"
       register: backups
 
+    - name: Look for a membership log after the runs without ahto_relay_members_file
+      ansible.builtin.stat:
+        path: "{{ scratch.path }}/home/.local/share/ahto/p2p/demo.members"
+      register: members_none
+
+    - name: Write a membership log on the controller (public data, a placeholder here)
+      ansible.builtin.copy:
+        content: "placeholder log v1\n"
+        dest: "{{ scratch.path }}/demo.members"
+        mode: "0644"
+
+    - name: Run them with the membership log given
+      ansible.builtin.include_tasks: ../roles/ahto/tasks/relay.yml
+      vars:
+        ahto_config_path: "{{ scratch.path }}/ahto.yaml"
+        ahto_relay_members_file: "{{ scratch.path }}/demo.members"
+
+    - name: Keep what the first copy reported (the restart runs when it changed)
+      ansible.builtin.set_fact:
+        first_members_changed: "{{ ahto_relay_members is changed }}"
+
+    - name: Read the copied log and its mode
+      ansible.builtin.stat:
+        path: "{{ ahto_relay_members_path }}"
+      register: members_copied
+
+    - name: Run them again with the same log
+      ansible.builtin.include_tasks: ../roles/ahto/tasks/relay.yml
+      vars:
+        ahto_config_path: "{{ scratch.path }}/ahto.yaml"
+        ahto_relay_members_file: "{{ scratch.path }}/demo.members"
+
     - name: Read what the stub saw
       ansible.builtin.slurp:
         src: "{{ item }}"
@@ -105,11 +137,22 @@
           - backups.files | length == 1
           - ahto_relay_config is not changed
           - (stub.results[0].content | b64decode).splitlines() | select('search', ' p2p init --network demo$') | list | length == 1
-          - (stub.results[0].content | b64decode).splitlines() | select('search', ' p2p id --network demo$') | list | length == 2
+          - (stub.results[0].content | b64decode).splitlines() | select('search', ' p2p id --network demo$') | list | length == 4
           - (stub.results[0].content | b64decode).splitlines()[0] is search('^--config ' ~ scratch.path ~ '/ahto.yaml p2p init')
           - (stub.results[1].content | b64decode).splitlines()[0] == 'HOME=' ~ scratch.path ~ '/home XDG_DATA_HOME=[] AHTO_ENV=production'
           - ahto_relay_key_path == scratch.path ~ '/home/.local/share/ahto/p2p/demo.key'
           - ahto_relay_peer.stdout | trim == '12D3KooWStub'
+        quiet: true
+
+    - name: Check the membership log
+      ansible.builtin.assert:
+        that:
+          - not members_none.stat.exists
+          - first_members_changed
+          - members_copied.stat.exists
+          - members_copied.stat.mode == '0640'
+          - ahto_relay_members_path == scratch.path ~ '/home/.local/share/ahto/p2p/demo.members'
+          - ahto_relay_members is not changed
         quiet: true
 
     - name: A file with its own p2p key is refused and left alone

@@ -101,6 +101,17 @@ ahto only if the file changed and waits for `/healthz` (`ahto_relay_health_retri
 If ahto does not answer, the backup is put back, ahto is restarted and the run fails. A hand-written top-level `p2p:`
 key outside the block is refused. `tests/relay-only.yml` checks this on a scratch file.
 
+A new relay node takes two runs, because a node with an empty log refuses every peer and a log cannot be
+published to it until it lists the node:
+
+1. Run 1 (the command above) makes the key, prints the peer ID and turns p2p on. ahto starts with a key and
+   no log; it refuses peers.
+2. The network's CA owner admits the ID: `ahto p2p admit ... --role relay --role bootstrap`.
+3. Export `<id>.members` from the CA machine (the CA-signed log; public data, no secret).
+4. Run 2 with `-e ahto_relay_members_file=<path to <id>.members>` added. The file is copied as the `ahto` user,
+   mode 0640, next to the key, and ahto restarts if it changed. It is backed up and, like the config, put back if
+   `/healthz` does not answer.
+
 `demo-server.sh` changes into `deploy/ansible` before it runs ansible, so the repo's file is `@vars/demo-relay.yml`
 (a `deploy/ansible/...` path would not be found) and the host file's path must be absolute.
 

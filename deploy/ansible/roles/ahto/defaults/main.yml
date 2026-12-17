@@ -101,6 +101,10 @@ ahto_relay_health_delay: 2
 ahto_relay_user: ahto
 ahto_relay_home: ""
 ahto_relay_become: true
+# Path on the controller to the network's <id>.members (the CA-signed membership log: public data, no
+# secret). Empty on the first run, which only makes the key. Once the CA owner has admitted the node, set it
+# and run again: the file is copied next to the key, and ahto restarts if it changed.
+ahto_relay_members_file: ""
 
 # --- monitors (atlas/rfc/0057) ---
 # The checks the gateway runs, written as the monitors section of ahto.yaml (item keys: src/monitor/item.go).
