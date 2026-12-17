@@ -1,0 +1,13 @@
+{
+  "collapse_id": "ahto-5d8311f64de1c47ac1e897a61df4b54a",
+  "description": "Open-side vector for the sealed phone push (RFC 0052, The sealed push). HPKE RFC 9180 base mode, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305, aad empty. enc_ciphertext_base64 is base64 std of enc[32] || ciphertext and must open with the private key and info to plaintext_json. The ciphertext of a real push is random; collapse_id is deterministic: apns-collapse-id = ahto- + first 32 hex of SHA-256(public key bytes || network utf8 || item utf8).",
+  "enc_ciphertext_base64": "WHOg39P28O8up27K9GyLfLq7DLGct1V7Gu/IKxOVTEPl4CbQNpChNyBRcQcayVS35Yc4qdIyIhRD2XRoMRotQTv7eIJycGNW2BS05QUtLUQQL4asQB929tzuScbJrh1BoFLGeiwsICO5cZVyE4KuPGxYFQrJMGL6XBy4aRajm7rcKv3s9tA/zv3tECmiiplLyod54hyMB6Gu3szddgCRelyzwAlH0xJyX/1xuXluMbBYqoF5Du3ZC1jasIjGUhCJh1ZkyAOyXKolC3tR1b03OTgEWm1DP97Ir9/PCoG9P5mSsw==",
+  "info": "ahto phone push v1",
+  "item": "item-7f3a",
+  "network": "9f2c4e7a1b3d5c6e8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5",
+  "payload_ahto_field": "WHOg39P28O8up27K9GyLfLq7DLGct1V7Gu/IKxOVTEPl4CbQNpChNyBRcQcayVS35Yc4qdIyIhRD2XRoMRotQTv7eIJycGNW2BS05QUtLUQQL4asQB929tzuScbJrh1BoFLGeiwsICO5cZVyE4KuPGxYFQrJMGL6XBy4aRajm7rcKv3s9tA/zv3tECmiiplLyod54hyMB6Gu3szddgCRelyzwAlH0xJyX/1xuXluMbBYqoF5Du3ZC1jasIjGUhCJh1ZkyAOyXKolC3tR1b03OTgEWm1DP97Ir9/PCoG9P5mSsw==",
+  "payload_apns_example": "{\"aps\":{\"alert\":{\"body\":\"Ahto: a question is waiting\"},\"sound\":\"default\",\"interruption-level\":\"time-sensitive\",\"mutable-content\":1},\"ahto\":\"WHOg39P28O8up27K9GyLfLq7DLGct1V7Gu/IKxOVTEPl4CbQNpChNyBRcQcayVS35Yc4qdIyIhRD2XRoMRotQTv7eIJycGNW2BS05QUtLUQQL4asQB929tzuScbJrh1BoFLGeiwsICO5cZVyE4KuPGxYFQrJMGL6XBy4aRajm7rcKv3s9tA/zv3tECmiiplLyod54hyMB6Gu3szddgCRelyzwAlH0xJyX/1xuXluMbBYqoF5Du3ZC1jasIjGUhCJh1ZkyAOyXKolC3tR1b03OTgEWm1DP97Ir9/PCoG9P5mSsw==\"}",
+  "plaintext_json": "{\"v\":1,\"network\":\"9f2c4e7a1b3d5c6e8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5\",\"project\":\"ahto\",\"title\":\"Allow go test ./...?\",\"item\":\"item-7f3a\",\"kind\":\"permission_prompt\"}",
+  "recipient_private_key_hex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+  "recipient_public_key_hex": "07a37cbc142093c8b755dc1b10e86cb426374ad16aa853ed0bdfc0b2b86d1c7c"
+}

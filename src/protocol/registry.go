@@ -71,6 +71,11 @@ type Options struct {
 	// as it may list repositories (identity.Service.MayListRepositories). Nil shows them (identity
 	// off); a caller it refuses sees kinds, counts, times and outcomes only.
 	NamesVisible func(ctx context.Context) bool
+	// SessionError says why the session a request carries cannot make a call, nil when it
+	// can or the request carries none (identity.Service.SessionError). The MCP transports
+	// answer an error with HTTP 401, so a client that fetches its headers from a command
+	// fetches them again. Nil checks nothing.
+	SessionError func(c *Caller) error
 	// Features names the optional things the settings switch on, for GetInfo capabilities
 	// (base.Service.Features). Nil means none.
 	Features func() []string

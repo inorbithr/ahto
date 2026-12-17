@@ -27,8 +27,46 @@ func Text(s string, n int) string {
 
 // TextCut is Text, and whether it cut s.
 func TextCut(s string, n int) (string, bool) {
-	c := git.Redact(secscan.Redact(words.Printable(words.Clip(s, 2*n))))
+	c := git.Redact(anthropicKeys(secscan.Redact(words.Printable(words.Clip(s, 2*n)))))
 	return words.Clip(c, n-len(clipped)), len(s) > 2*n || len(c) > n-len(clipped)
+}
+
+// anthropicPrefix starts an Anthropic key. The secret rules know the real shapes (api, admin,
+// oauth, 80 to 120 characters); a cautious mask also takes any shorter one, so a key cut by a
+// clip, a model or a person's typing is not left in a text that is kept or shown.
+const anthropicPrefix = "sk-ant-"
+
+// minAnthropic is how many characters of [A-Za-z0-9_-] after the prefix make a key.
+const minAnthropic = 8
+
+// anthropicKeys replaces every sk-ant- followed by at least minAnthropic key characters,
+// and those characters, with secscan.Mask. A text without the prefix is returned as it is.
+func anthropicKeys(s string) string {
+	i := strings.Index(s, anthropicPrefix)
+	if i < 0 {
+		return s
+	}
+	var b strings.Builder
+	for i >= 0 {
+		end := i + len(anthropicPrefix)
+		for end < len(s) && keyChar(s[end]) {
+			end++
+		}
+		b.WriteString(s[:i])
+		if end-i-len(anthropicPrefix) >= minAnthropic {
+			b.WriteString(secscan.Mask)
+		} else {
+			b.WriteString(s[i:end])
+		}
+		s = s[end:]
+		i = strings.Index(s, anthropicPrefix)
+	}
+	b.WriteString(s)
+	return b.String()
+}
+
+func keyChar(c byte) bool {
+	return c == '_' || c == '-' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
 // MinSecret is the shortest configured value Values will mask. A shorter one (a

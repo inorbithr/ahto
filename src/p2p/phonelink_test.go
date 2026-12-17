@@ -242,6 +242,57 @@ func TestPhoneHubDetailRoundTrip(t *testing.T) {
 	}
 }
 
+// A detail whose visual section is not a picture is refused whole, and the phone is told; a
+// good picture, and a detail without one, go through (RFC 0060).
+func TestPhoneHubRefusesABadPictureInADetail(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	publish(t, h, &p2pv1.PublishItemsRequest{Snapshot: true, Upserts: []*p2pv1.PhoneItem{item("a")}, PairedPeers: []string{"p1"}})
+	app := watchApp(t, h)
+	c := mustAttach(t, h, "p1")
+	app.next(t)
+	phoneFrameOf(t, c)
+	phoneFrameOf(t, c)
+	ask := func(id string) *p2pv1.DetailRequested {
+		b, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: id, ItemId: "a"}}})
+		h.HandleFrame(c, b)
+		return app.next(t).GetDetailRequested()
+	}
+	section := func(body string) []byte {
+		b, _ := json.Marshal(body)
+		return []byte(`{"id":"a","sections":[{"body":` + string(b) + `,"kind":"visual","title":"Flow"}]}`)
+	}
+	publishDetail := func(r *p2pv1.DetailRequested, canonical []byte) error {
+		return h.PublishDetail(&p2pv1.PublishDetailRequest{RequestId: r.RequestId, ItemId: "a", Result: &p2pv1.PublishDetailRequest_Detail{Detail: &p2pv1.PhoneDetail{ItemId: "a", Canonical: canonical}}})
+	}
+	good := `{"kind":"sequence","participants":[{"id":"a","label":"A"},{"id":"b","label":"B"}],"steps":[{"from":"a","to":"b","text":"hi"}]}`
+	if err := publishDetail(ask("1"), section(good)); err != nil {
+		t.Fatalf("a good picture: %v", err)
+	}
+	if got := phoneFrameOf(t, c).GetDetail(); got.Detail == nil || got.Refused != "" {
+		t.Fatalf("good picture frame = %v", got)
+	}
+	bad := `{"kind":"sequence","script":"alert(1)","participants":[{"id":"a","label":"A"}],"steps":[]}`
+	err := publishDetail(ask("2"), section(bad))
+	if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "script") {
+		t.Fatalf("a bad picture: %v", err)
+	}
+	if got := phoneFrameOf(t, c).GetDetail(); got.RequestId != "2" || got.Refused != PhoneRefusedBadPicture || got.Detail != nil {
+		t.Fatalf("bad picture frame = %v", got)
+	}
+	// The request is settled: it cannot be answered again.
+	r3 := ask("3")
+	_ = publishDetail(r3, section(bad))
+	phoneFrameOf(t, c)
+	if err := publishDetail(r3, section(good)); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("a refused request answered twice: %v", err)
+	}
+	// A detail with plain text sections, and one that is not JSON at all, are not pictures.
+	if err := publishDetail(ask("4"), []byte(`{"sections":[{"body":"go test \"./...\"","kind":"call","title":"Command"}]}`)); err != nil {
+		t.Fatalf("a text section: %v", err)
+	}
+	phoneFrameOf(t, c)
+}
+
 // The signed answer reaches the app as the bytes the phone sent, the app verifies it, and a
 // wrong signature is refused by the verifier and the phone is told.
 func TestPhoneHubAnswerForwardedAndVerified(t *testing.T) {

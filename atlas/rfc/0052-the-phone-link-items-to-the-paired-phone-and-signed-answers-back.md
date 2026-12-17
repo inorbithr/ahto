@@ -321,7 +321,7 @@ Term enforces this.
 **What the person read is what is hashed.** `hash` is SHA-256 of `canonical`, and `canonical` is
 the exact rendering the phone draws (the masked, truncated text with control and bidirectional
 characters removed by the app before it hashes): the phone renders from `canonical` and from nothing else, and
-recomputes the hash itself. There is no `sections`: the detail has `canonical` and nothing else to draw from. The terminal app builds `canonical` and its hash, so a gateway that shows the
+recomputes the hash itself. There is no `sections` in the proto: the detail has `canonical` and nothing else to draw from (the terminal app writes its own sections inside `canonical`, and a section of kind `visual` holds a picture, see RFC 0060). The terminal app builds `canonical` and its hash, so a gateway that shows the
 phone other text breaks the hash at the app. For a permission prompt `request_hash` is the hash of
 the real tool name and input (bytes as above); the phone cannot recompute it (it shows a rendering), so it only
 copies it, and it binds the answer to one call, not to the display. Therefore an allow is offered
@@ -1443,6 +1443,78 @@ A red-team read of this section is a step before any code (see the steps below).
 
 Pending the owner's answers at the top. Nothing is built.
 
+## Pictures in a detail (RFC 0060, 2026-12-16)
+
+A section of kind `visual` inside `canonical` has a picture as its `body` (the closed JSON format of
+RFC 0060: sequence, diagram, chart, table, page, text). `PublishDetail` runs `picture.CheckDetail`
+on every canonical before it forwards it: a visual section that breaks the format refuses the whole
+detail, the phone gets `refused: bad_picture` and the app gets `InvalidArgument` with the reason.
+The picture is inside the hash like any section. A `page` picture's images still have to fit the
+64 KiB detail; carrying them by hash in their own frames is issue 1723, not built.
+
+## The sealed push (amended 2026-12-17, issue #1768; step 10 stays the generic push)
+
+**Asked.** A generic push says only "a question is waiting". The owner chose that a push may also name
+its network and item and open that item, with the text carried **encrypted** (not in the clear
+alert, which Apple and any relay between could read). The phone team agreed the contract below.
+
+**What it changes.** Nothing for a phone that sends no key: its push is byte for byte the step 10
+push, collapse id `ahto-ask`. For a phone that sends one, the push also carries the newest item of
+the publish that woke it, sealed to the phone, and the phone's notification extension (mutable
+content) opens it and shows or routes to that item.
+
+1. **The key.** `PhonePushToken` gains `bytes seal_key = 3`: an X25519 public key, exactly 32
+   bytes. Any other length (none, 31, 33) is stored as no key; the token itself still counts and
+   the push is generic. The key is kept next to the token in `<p2p.dir>/<network>.phone-push.json`
+   (0600, same replace and drop rules as the token) and is never logged.
+2. **The seal.** Go standard library `crypto/hpke` (Go 1.27), RFC 9180 base mode: DHKEM(X25519,
+   HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305. `info` is `ahto phone push v1`, `aad` empty. The
+   output is base64 (standard alphabet) of `enc[32] || ciphertext`. No new dependency (ADR 0008).
+   The plaintext is the JSON `{"v":1,"network":<network fingerprint>,"project":..,"title":..,"item":<id>,"kind":..}`.
+   The network is the fingerprint of the log (the genesis hash, `Node.fingerprint`, the same value
+   the join and status paths use), not the local network id; a hub with no node behind it (a test)
+   seals an empty network (the network id is not the fingerprint, so a phone could not match it) and the phone opens the generic way.
+3. **The payload.** With a key: `{"aps":{"alert":{"body":"Ahto: a question is waiting"},"sound":"default","interruption-level":"time-sensitive","mutable-content":1},"ahto":"<base64>"}`.
+   The alert text stays the fixed `PushText`, so a phone that cannot open the seal still shows the
+   generic alert. The whole JSON is at most 4096 bytes (APNs' limit): the **title** is cut, on a
+   UTF-8 rune boundary, to the longest prefix that fits (a binary search on the encoded size, run
+   only for a title that is too long, because JSON escapes make the size differ from the bytes). If
+   the other fields alone do not fit, or the key is not a usable point, the push falls back to the
+   generic one rather than sending nothing.
+4. **The collapse id.** With a key: `"ahto-" +` the first 32 hex characters of SHA-256(`seal_key`
+   `||` network fingerprint as UTF-8 `||` item id as UTF-8). Two pushes for one item on one phone
+   replace each other at Apple; two different items do not collapse into one; the id is not
+   linkable to a phone without its public key. Without a key: `ahto-ask`.
+5. **Unchanged.** At most one push per phone per minute (the gate runs before the build). The push
+   names the **newest new item of the publish that triggered it** (the last upsert not already in
+   the table); a publish with no new item sends none.
+   The item is named as it was at publish time: an item resolved between the publish and the send
+   is still named, and the phone, finding it gone, opens the project. Collapse ids are per item, so
+   pushes for different items stack on the phone instead of replacing each other; the one push per
+   phone per minute cap still bounds how many can pile up. The queue, the 410 and `BadDeviceToken`
+   drop, the topic handling and the no-logging rule are step 10's.
+
+**What a reader of the wire learns.** Apple sees the generic alert, the payload size (a title cut to
+fit makes long titles the same size), the collapse id (stable per phone, network and item, not
+readable without the public key) and the time. The item text, project, id and network fingerprint
+are inside the seal. The gateway holds only the public key, so a stolen token store lets no one read a push. Forward secrecy per push holds as HPKE uses a
+fresh ephemeral key each time; a stolen phone key opens its old pushes, which the phone team
+mitigates by keeping the key in the Secure Enclave or keychain.
+
+**Build.** `src/p2p/phonepush.go` (`pushItem.build`, `pushToken.Seal`, `pushTokens.set` and `wake`
+take the key and the item), `phonelink.go` (`publishLocked` returns the newest new item; `Follow`
+gives each hub the node's fingerprint), `proto/ahto/p2p/v1/phonelink.proto` (`seal_key`). Tests:
+`TestPhonePushSealedRoundTrip`, `TestPhonePushSealNegativeControl`, `TestPhonePushBadSealKeyIsGeneric`,
+`TestPhonePushSealedSizeBound`, `TestPhonePushSealFallsBackToGeneric`, `TestPhonePushGoldenVector`;
+the step 10 tests are unchanged and pass. The golden vector the phone team matches is
+`src/p2p/testdata/phone-push-seal.v1.json`: a fixed recipient key, an `enc || ciphertext` that must
+open to the plaintext, and the collapse id (the ciphertext of a real push is random, so the vector
+pins the open side). Bench: `BenchmarkPhonePushBuild` (generic, sealed, sealed with a 20 KB title)
+and `BenchmarkPhonePublishAway` (the publish path) against main, numbers in the PR.
+
+**Not proven.** A real APNs delivery to a phone and the extension opening it; the phone side is the
+phone team's.
+
 ## Status log
 
 - 2026-12-12: proposed. Facts read on origin/main head 6c19ee91 (the relay step of RFC 0051 is
@@ -1596,6 +1668,8 @@ Pending the owner's answers at the top. Nothing is built.
   adds per request, and that biometry per use is a phone flag the Mac cannot verify; (10) nonce
   retention is expiry plus skew plus a 1 minute margin; (11) offers are an allowlist enforced at
   execution.
+- 2026-12-16: pictures in a detail (RFC 0060): `picture.CheckDetail` in `PublishDetail`, `bad_picture`
+  refusal; `src/picture` is the one copy of the format (ADR 0081).
 
 ## Term review, 2026-12-12
 
@@ -1689,3 +1763,6 @@ app's hop, not the phone's; a reader that does not know a field skips it. Study 
   next `PublishOffers`. Tests: `TestPhoneOffersRequestsOn` and the
   relay and off tests. Bench `PhoneItemsFanout` main vs branch unchanged (the offers path has no
   bench of its own and is not a hot path).
+- 2026-12-17: the sealed push built (issue #1768, branch `feat/p2p-encrypted-push`): `seal_key` on
+  `PhonePushToken`, HPKE seal of the newest new item, collapse id from the key, network and item.
+  See "The sealed push". The generic push is unchanged for a phone with no key.

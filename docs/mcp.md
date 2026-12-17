@@ -561,6 +561,18 @@ ahto setup --agent claude --mcp-url http://127.0.0.1:8088/mcp --helper-prefix "d
 writes `docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088` as the helper: the host and
 port of `--mcp-url`, so it dials the port the gateway was started on, not the container's
 `protocol.listen`. Without `--helper-prefix` the helper is this binary with the same `--listen`.
+With `--helper-prefix` and no `--mcp-url`, setup reads `protocol.listen` where the prefix runs
+(`<prefix> ahto config`, as the gateway's user) and uses that address, not this host's own listen
+port; it stops with the way out (`--mcp-url`) when it cannot read it.
+Before it keeps an existing Claude Code entry's headers helper, setup runs that helper once and
+sends one `tools/list` with its headers. A helper the gateway refuses (it fails, or the answer is
+unauthenticated, "sign in first": a revoked key) is replaced by a helper for the agent credential of
+`--agent-role`, after that new helper has passed the same call; a helper that works is kept as before,
+and a run with `--agent-role owner` never writes the node's key for an agent.
+`ahto doctor` lists every way this machine signs in (the command line, a container's ahto, each Claude
+Code entry that points at ahto, each `ahto mcp-proxy` relay) with the fingerprint of its key and whether
+the log has it live or revoked, and prints the `ahto setup` line for a path that is revoked or uses the
+gateway's own node key.
 `ahto mcp-proxy` for the other agents gets the same `--url`. A `--mcp-url` with no port means
 the scheme's port (80 for http, 443 for https). Run `ahto setup` again to repair an entry an older version wrote with no `--listen`, or another
 one: the helper is replaced in its scope. Only the exact shape setup writes is touched:

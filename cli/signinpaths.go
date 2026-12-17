@@ -1,0 +1,393 @@
+package cli
+
+import (
+	"cmp"
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/identity"
+	"github.com/inorbithr/ahto/src/lake/lakedir"
+	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/ui"
+)
+
+// This file is the identity section of `ahto doctor`: every way something on this machine
+// signs in to the gateway, the key each one uses (its fingerprint, never the key) and whether
+// that key is live or revoked on the gateway's log. After a key was regenerated, agent
+// sign-in kept failing in several places at once because each place used another key.
+
+// keyReport is what one sign-in path uses: the key's fingerprint and what the membership log
+// says of it. `ahto doctor --key-of <role>` prints it as JSON, so a --helper-prefix target can
+// be asked what its own ahto signs in with.
+type keyReport struct {
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Source      string `json:"source"`               // what names the key: the node key, identity.owner_key_file, an agent credential
+	Node        bool   `json:"node_key,omitempty"`   // it is the gateway's own node key
+	State       string `json:"state"`                // live, revoked, unknown (the log is not on that machine) or none (no key there)
+	Entry       uint64 `json:"revoked_at,omitempty"` // the log entry that revoked it
+	File        string `json:"file,omitempty"`       // the agent credential's key file (a path, never its content)
+}
+
+// localKeyReport is the key this machine's ahto signs in with for role: "owner" (the command
+// line's owner key, identity.owner_key_file else the node key), or an agent credential's key
+// (the key of its grants, "member" for the default).
+func localKeyReport(cfg Settings, role string) keyReport {
+	if role == "" || role == "owner" {
+		k, _, err := ownerKey(cfg)
+		if err != nil {
+			return keyReport{State: "none", Source: "no network key here (" + err.Error() + ")"}
+		}
+		r := keyOf(cfg, k.Public().(ed25519.PublicKey))
+		r.Source = "the node key"
+		if cfg.Identity.OwnerKeyFile != "" {
+			r.Source = "identity.owner_key_file"
+		}
+		if nk, _, err := nodeKey(cfg); err == nil {
+			r.Node = nk.Public().(ed25519.PublicKey).Equal(k.Public())
+			if r.Node {
+				r.Source = "the node key"
+			}
+		}
+		return r
+	}
+	path := lakedir.AgentKey(role)
+	if path == "" {
+		return keyReport{State: "none", Source: "agent credential " + role + " (no data folder)"}
+	}
+	k, _, err := p2p.LoadEd25519(path, false)
+	if err != nil {
+		return keyReport{State: "none", Source: "agent credential " + role + " (not made yet; the first helper run admits it)", File: path}
+	}
+	r := keyOf(cfg, k.Public().(ed25519.PublicKey))
+	r.Source, r.File = "agent credential "+role, path
+	return r
+}
+
+// keyOf is the report of the Ed25519 key pub on the node's own log (logRevoke, the lookup the
+// sign-in refusal's cause uses).
+func keyOf(cfg Settings, pub ed25519.PublicKey) keyReport {
+	r := keyReport{Fingerprint: identity.KeyFingerprint(p2p.TagEd25519(pub)), State: "unknown"}
+	switch e, revoked, haveLog := logRevoke(cfg, pub); {
+	case revoked:
+		r.State, r.Entry = "revoked", e.Index
+	case haveLog:
+		r.State = "live"
+	}
+	return r
+}
+
+// signinDoctor reads the sign-in paths of this machine. key asks the ahto at a prefix (a
+// container) for a key report; nil prefix is this machine.
+type signinDoctor struct {
+	cfg        Settings
+	claudeJSON string // Claude Code's config file; "" when there is none
+	prefix     string // --helper-prefix: a container CLI to check even with no entry that names it
+	run        func(argv []string) ([]byte, error)
+	handshake  func(mcpURL string, helper []string) error // runs an entry's helper and makes one call with its headers (handshakeHelper); nil skips it
+	seen       map[string]keyReport
+}
+
+// checks is the doctor's identity section: one line per sign-in path.
+func (d *signinDoctor) checks() []check {
+	var out []check
+	out = append(out, d.line("sign-in: host CLI", nil, "owner", "", true))
+	prefixes := []string{}
+	if d.prefix != "" {
+		prefixes = append(prefixes, d.prefix)
+	}
+	entries := claudeEntries(d.claudeJSON)
+	var paths []entryPath
+	for _, e := range entries {
+		if p, ok := pathOf(e); ok {
+			paths = append(paths, p)
+			if p.prefix != "" && !slices.Contains(prefixes, p.prefix) {
+				prefixes = append(prefixes, p.prefix)
+			}
+		}
+	}
+	for _, p := range prefixes {
+		out = append(out, d.line("sign-in: container CLI via "+p, strings.Fields(p), "owner", "", false))
+	}
+	for _, p := range paths {
+		name := "sign-in: " + p.kind + " " + p.name
+		if p.url != "" {
+			name += " " + p.url
+		}
+		if p.fixed {
+			out = append(out, check{Name: name, Level: git.CheckOK, Message: "no key: it sends a fixed header (the write token), not a sign-in"})
+			continue
+		}
+		c := d.line(name, strings.Fields(p.prefix), p.role, p.url, false)
+		out = append(out, d.tryHelper(c, p))
+	}
+	return out
+}
+
+// tryHelper adds to c what one call with the entry's own helper says: the gateway refusing it
+// is a failure, a helper that does not run is a warning (the entry is not at fault yet).
+func (d *signinDoctor) tryHelper(c check, p entryPath) check {
+	if d.handshake == nil || p.helper == "" || p.url == "" {
+		return c
+	}
+	argv, err := splitCommand(p.helper)
+	if err != nil {
+		return c
+	}
+	switch err := d.handshake(p.url, argv); {
+	case errors.Is(err, errHelperRefused):
+		c.Level, c.Message = git.CheckError, c.Message+"; the gateway refuses its helper ("+ui.Clean(err.Error())+")"
+	case errors.Is(err, errHelperFailed):
+		if c.Level == git.CheckOK {
+			c.Level = git.CheckWarn
+		}
+		c.Message += "; its helper did not run: " + ui.Clean(err.Error())
+	}
+	return c
+}
+
+// line is the check for one path: the key at prefix (this machine when empty) for role.
+func (d *signinDoctor) line(name string, prefix []string, role, url string, host bool) check {
+	c := check{Name: name}
+	r, err := d.report(prefix, role)
+	if err != nil {
+		c.Level, c.Message = git.CheckWarn, "could not read the key there: "+ui.Clean(err.Error())
+		return c
+	}
+	key := r.Fingerprint
+	if key == "" {
+		key = "no key"
+	}
+	c.Message = fmt.Sprintf("key %s (%s), %s", key, ui.Clean(r.Source), r.State)
+	if r.State == "revoked" {
+		c.Message = fmt.Sprintf("key %s (%s), revoked at log entry %d", key, ui.Clean(r.Source), r.Entry)
+	}
+	fix := d.fix(prefix, role, url, host)
+	switch {
+	case r.State == "revoked":
+		c.Level, c.Message = git.CheckError, c.Message+"; "+fix
+	case r.Node && !host:
+		c.Level, c.Message = git.CheckWarn, c.Message+"; this path signs in with the gateway's own node key, which an agent never needs; "+fix
+	case r.Node:
+		c.Level, c.Message = git.CheckOK, c.Message+"; the gateway's own node key (identity.owner_key_file names a key of your own)"
+	default:
+		c.Level = git.CheckOK
+	}
+	return c
+}
+
+// fix is the line that repairs a path whose key is revoked or is the node key.
+func (d *signinDoctor) fix(prefix []string, role, url string, host bool) string {
+	if host {
+		return "bind another key with ahto identity add-key --new-key <file> and set identity.owner_key_file to it (docs/identity.md#locked-out-of-the-cli)"
+	}
+	line := "fix: ahto setup --identity on --agent-role " + agentRoleFor(role)
+	if url != "" {
+		line += " --mcp-url " + shellQuote(url)
+	}
+	if len(prefix) > 0 {
+		line += " --helper-prefix " + shellQuote(strings.Join(prefix, " "))
+	}
+	return line
+}
+
+// agentRoleFor is the --agent-role to suggest: the role the path had, except that an owner path
+// (the node key) becomes the default agent credential, member.
+func agentRoleFor(role string) string {
+	if role == "" || role == "owner" {
+		return "member"
+	}
+	return role
+}
+
+// report is the key report for role at prefix, asked once.
+func (d *signinDoctor) report(prefix []string, role string) (keyReport, error) {
+	k := strings.Join(prefix, " ") + "|" + role
+	if r, ok := d.seen[k]; ok {
+		return r, nil
+	}
+	var r keyReport
+	if len(prefix) == 0 {
+		r = localKeyReport(d.cfg, role)
+	} else {
+		argv := append(slices.Clone(asGatewayUserArgs(prefix)), "ahto", "doctor", "--key-of", role)
+		out, err := d.run(argv)
+		if err != nil {
+			return r, fmt.Errorf("%s: %w (is the prefix right, and is this ahto new enough to answer --key-of?)", strings.Join(prefix, " "), err)
+		}
+		if err := json.Unmarshal(out, &r); err != nil {
+			return r, fmt.Errorf("%s printed no key report", strings.Join(prefix, " "))
+		}
+	}
+	if d.seen == nil {
+		d.seen = map[string]keyReport{}
+	}
+	d.seen[k] = r
+	return r, nil
+}
+
+// entryPath is one MCP entry of Claude Code that signs in: what it is called, where it
+// points, and which command (prefix, "" for this machine) and role make its headers.
+type entryPath struct {
+	kind   string // "MCP entry" (a headersHelper) or "relay" (an ahto mcp-proxy command)
+	name   string
+	url    string
+	prefix string // the container command before `ahto`, "" for a helper on this machine
+	role   string // owner, member or the grants key
+	fixed  bool   // no sign-in at all: a fixed header
+	helper string // the command that makes the headers, when the entry names one
+}
+
+// mcpEntry is a server in Claude Code's config, read for its name, URL and the command that
+// makes its headers: nothing else is kept (a fixed header may be a secret).
+type mcpEntry struct {
+	name, scope, url, helper, command string
+	args                              []string
+}
+
+// claudeEntries are the ahto-pointing servers in Claude Code's config file: the user scope's
+// and every project's. A server points at ahto when it is named ahto, has an ahto
+// mcp-headers helper, or runs ahto mcp-proxy.
+func claudeEntries(path string) []mcpEntry {
+	if path == "" {
+		return nil
+	}
+	m, err := readJSON(path)
+	if err != nil {
+		return nil
+	}
+	var out []mcpEntry
+	add := func(scope string, servers map[string]any) {
+		names := make([]string, 0, len(servers))
+		for n := range servers {
+			names = append(names, n)
+		}
+		slices.Sort(names)
+		for _, n := range names {
+			sv, _ := servers[n].(map[string]any)
+			e := mcpEntry{name: n, scope: scope}
+			e.url, _ = sv["url"].(string)
+			e.helper, _ = sv["headersHelper"].(string)
+			e.command, _ = sv["command"].(string)
+			if a, ok := sv["args"].([]any); ok {
+				for _, w := range a {
+					if s, ok := w.(string); ok {
+						e.args = append(e.args, s)
+					}
+				}
+			}
+			if n == "ahto" || strings.Contains(e.helper, " mcp-headers") || slices.Contains(e.args, "mcp-proxy") {
+				out = append(out, e)
+			}
+		}
+	}
+	top, _ := m["mcpServers"].(map[string]any)
+	add("user", top)
+	projects, _ := m["projects"].(map[string]any)
+	dirs := make([]string, 0, len(projects))
+	for p := range projects {
+		dirs = append(dirs, p)
+	}
+	slices.Sort(dirs)
+	for _, p := range dirs {
+		pm, _ := projects[p].(map[string]any)
+		ps, _ := pm["mcpServers"].(map[string]any)
+		add("local", ps)
+	}
+	return out
+}
+
+// pathOf reads which command and role make an entry's headers.
+func pathOf(e mcpEntry) (entryPath, bool) {
+	p := entryPath{kind: "MCP entry", name: e.name + " (" + e.scope + ")", url: e.url, role: "owner"}
+	switch {
+	case e.helper != "":
+		i := strings.Index(e.helper, " mcp-headers")
+		if i < 0 {
+			return p, false // another command: not an ahto helper
+		}
+		p.helper = e.helper
+		p.prefix = splitHead(strings.Fields(e.helper[:i]))
+		_, p.role, _ = helperFlags(e.helper[i+len(" mcp-headers"):])
+	case slices.Contains(e.args, "mcp-proxy"):
+		p.kind = "relay"
+		words := append([]string{e.command}, e.args...)
+		head, u, role := proxyParts(words)
+		p.url = cmp.Or(u, e.url)
+		if j := slices.Index(role, "--headers-helper"); j >= 0 && j+1 < len(role) {
+			// the relay signs in through that helper, as ahto mcp-headers
+			p.helper = role[j+1]
+			h, err := splitCommand(role[j+1])
+			if err != nil {
+				return p, false
+			}
+			if k := slices.Index(h, "mcp-headers"); k >= 0 {
+				p.prefix = splitHead(h[:k])
+				_, p.role, _ = helperFlags(strings.Join(h[k+1:], " "))
+				p.role = roleKey(p.role)
+				return p, true
+			}
+		}
+		p.prefix = splitHead(head)
+		_, p.role, _ = helperFlags(strings.Join(role, " "))
+	case e.url != "":
+		p.fixed = true
+	default:
+		return p, false
+	}
+	p.role = roleKey(p.role)
+	return p, true
+}
+
+// splitHead is the container command in front of ahto: `docker exec ... <container> ahto`
+// without its last word, the ahto binary. "" for a command that is this machine's own.
+func splitHead(w []string) string {
+	if len(w) < 2 || (filepath.Base(w[0]) != "docker" && filepath.Base(w[0]) != "podman") {
+		return ""
+	}
+	// -i is what setup adds for a proxy's stdin: the same container with or without it.
+	w = slices.DeleteFunc(slices.Clone(w[:len(w)-1]), func(a string) bool { return a == "-i" || a == "--interactive" })
+	return strings.Join(w, " ")
+}
+
+// roleKey is the credential a role as written in a helper names: owner and member as they
+// are, a preset or a list of grants as its key (identity.ParseAgentGrants, the one ahto setup
+// writes it with).
+func roleKey(role string) string {
+	if role == "owner" || role == "member" {
+		return role
+	}
+	if g, err := identity.ParseAgentGrants(strings.Trim(role, `'"`)); err == nil {
+		return g.Key
+	}
+	return role
+}
+
+// claudeJSONPath is Claude Code's config file for home, the one ahto setup edits.
+func claudeJSONPath(home string) string {
+	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+		return filepath.Join(dir, ".claude.json")
+	}
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude.json")
+}
+
+// runPrefixed runs argv and returns its output, for the --key-of question to a container.
+func runPrefixed(ctx context.Context) func(argv []string) ([]byte, error) {
+	return func(argv []string) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		return exec.CommandContext(ctx, argv[0], argv[1:]...).Output() //nolint:gosec // the command a stored helper or --helper-prefix names, then ahto's own arguments
+	}
+}
