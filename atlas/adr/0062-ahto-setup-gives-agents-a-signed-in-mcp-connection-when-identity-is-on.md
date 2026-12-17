@@ -414,3 +414,14 @@ relay, so the one proxy has to survive what a relay would: a gateway in Docker i
 - The headers are held in `mcpProxy.hdr` only. The `?tools=` of `--url` is sent as written.
 - Hot path: the steady-state call adds one clock read, one mutex and no allocation (benchmark in
   the PR). Not done: `--headers-helper` for any MCP url (item 9 of the issue, later).
+
+## 2026-12-17: an MCP request with a dead session is a 401
+
+A client that fetches its headers from a command (Claude Code's `headersHelper`) runs the command
+again on HTTP 401 and not on a tool error in a 200, so a session the gateway no longer holds kept
+failing every call that needs one. `viewHandler` now asks `Options.SessionError`
+(`identity.Service.SessionError`) for a request that carries a session and answers 401 with
+`WWW-Authenticate: Ahto-Session realm="ahto"` when the session is unknown, ended, idle out or of a
+revoked credential. A request with no session is unchanged. Adding a credential never ends a
+session; revoking one does. Study 0113.
+

@@ -2,6 +2,8 @@ package protocol
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -13,6 +15,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/inorbithr/ahto/src/protocol/transcode"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 // The bare /mcp lists the core tools and describe_tools only, yet every tool Allow and
@@ -529,5 +534,44 @@ func TestAliasRepo(t *testing.T) {
 		if err != nil || seen != c.want {
 			t.Errorf("%s %s: %s, %v; want %s", c.tool, c.args, seen, err, c.want)
 		}
+	}
+}
+
+// An MCP request whose session the gateway no longer holds is a 401 with a challenge, so a
+// client that fetches its headers from a command fetches them again; a live session and a
+// request with none go on to the transport (2026-12-17).
+func TestMCPUnknownSessionIs401(t *testing.T) {
+	live, dead := strings.Repeat("ab", 32), strings.Repeat("cd", 32)
+	_, url := serveWith(t, Settings{}, Options{
+		Authorize: func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "p1", nil },
+		SessionError: func(c *Caller) error {
+			if c.Session == sha256.Sum256(must(hex.DecodeString(live))) {
+				return nil
+			}
+			return status.Error(codes.Unauthenticated, "sign in first")
+		},
+	})
+	init := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`
+	post := func(header ...string) (int, string) {
+		return do(t, "POST", url+"/mcp", init, append([]string{"Content-Type", "application/json", "Accept", "application/json, text/event-stream"}, header...)...)
+	}
+	if code, body := post(SessionHeader, dead); code != http.StatusUnauthorized || !strings.Contains(body, "sign in first") {
+		t.Fatalf("an unknown session: %d %s", code, body)
+	}
+	if code, body := post(SessionHeader, live); code != http.StatusOK {
+		t.Fatalf("a live session: %d %s", code, body)
+	}
+	if code, body := post(); code != http.StatusOK {
+		t.Fatalf("no session: %d %s", code, body)
+	}
+	req, _ := http.NewRequestWithContext(t.Context(), "POST", url+"/mcp", strings.NewReader(init))
+	req.Header.Set(SessionHeader, dead)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.Header.Get("WWW-Authenticate") == "" {
+		t.Fatal("a 401 without a WWW-Authenticate challenge")
 	}
 }

@@ -57,3 +57,49 @@ two gateway calls, two sign-ins), `TestMCPProxyWaitsForARestartedGateway`,
 `TestMCPProxyKeepsHeadersOutOfFilesAndLogs`. Not proven: a real container swap with Ahto
 Term; a gateway that keeps MCP sessions (the gateway is stateless today, so the proxy does
 not replay `initialize` after a restart).
+
+## 2026-12-17: Claude Code stayed signed out after a key was added (the 401 gap)
+
+Reported 2026-12-17: after a credential was added to the owner's identity (`AddCredential`,
+the command line's new-key flow), some Claude Code clients of the gateway got "sign in first".
+The gateway logged `code=unauthenticated` with an empty person for `task_list_tasks`,
+`WatchTasks` and `WatchStatus`. Checked on origin/main `15dc33af` (2026-12-17).
+
+- Does `AddCredential` end sessions? No. It writes one credential entry and counts the key
+  (`src/identity/invites.go`); nothing calls `sessions.end`. A session is ended by `RevokeSession`,
+  `SignOut`, its idle or life limit (`store.get`), a CA rekey (`Service.session`), or the removal
+  of its credential from the log (`authorize`, `standing`). Revoking a credential ends its sessions
+  at their next call, as `TestRevoke` says; that is right and is kept. Test
+  `TestSessionSurvivesAddCredential`: the session stays live through an `AddCredential`, and a
+  revoked credential's session is refused (negative control). It passes on main as well: the
+  guard documents that adding a key never signs another out, so the cause is not here.
+- What the client sees. `/mcp` is an invoking surface: the session is checked inside each call
+  (`Options.Authorize`, `authorize.go`), and a refused call becomes a tool result with `isError`
+  in an HTTP 200 (`protocol.toolError`, `call`). A client that fetches its headers from a command
+  (Claude Code's `headersHelper`, `cli/mcpheaders.go`) runs the command again on an HTTP 401, not
+  on a 200 tool error, so it keeps sending the dead session id. Our own `ahto mcp-proxy` already
+  re-signs in on that 200 (earlier section of this study); a direct client cannot. A fresh
+  `ahto mcp-headers` signs in again (it checks the kept session with GetSession), so the problem
+  shows only in a client that holds one connection's headers.
+- Why those calls. Every call that is not public reads the session on each call
+  (`authorize.go`, `errNoSession`); only a rpc declared `NEED_PUBLIC` is answered without one. The
+  list and watch calls need a session, so they are refused; calls that need none still work, which
+  fits "other calls succeed". The logs do not say which of the causes above ended the session
+  (revokes are journaled, not logged), so the reason it ended is not proven; the missing 401 is.
+  A long-lived stream does not keep the old session: `Recheck` asks again while it runs.
+- Decided and built: `Options.SessionError` (`identity.Service.SessionError`) is asked by the MCP
+  transports (`viewHandler`, so `/mcp` and `/sse`) for a request that carries a session, before the
+  transport runs. An unknown, ended, idle-out or revoked-credential session is answered HTTP 401
+  with the same problem body ("sign in first") and `WWW-Authenticate: Ahto-Session realm="ahto"`.
+  A request with no session, and a gateway with sign-in off, are untouched. The challenge scheme
+  is not `Bearer`, so a client does not start an OAuth discovery the gateway does not offer.
+  `Service.callerSession` is the one session lookup of `authorize` and of this check (it replaces
+  an inline copy). Tests: `TestMCPUnknownSessionIs401` (fails on main with 200),
+  `TestSessionSurvivesAddCredential`.
+- Cost: `BenchmarkSessionError` 96-100 ns/op, 0 B/op, 0 allocs/op, once per MCP HTTP request that
+  carries a session. `BenchmarkAuthorize`, `BenchmarkAuthorizeAdmin` and `BenchmarkSessionGet`
+  are unchanged against main (357 vs 413-484 ns/op, 4 B/op, 1 alloc; 12.5 vs 11.4 ns/op, 0 allocs;
+  the spread is machine noise, the code on that path is the same lookup).
+- Not proven live: a real Claude Code client re-running `headersHelper` on this 401 (its
+  documented behavior is to re-run the helper on 401; not exercised here). No gateway on the
+  owner's machine was touched.
