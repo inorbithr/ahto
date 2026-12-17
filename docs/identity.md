@@ -330,17 +330,25 @@ curl -sS -X POST "$ORIGIN/v1/identity/invites" -H "ahto-session: $ADMIN_SESSION"
 The answer holds the `token`, shown once, and the invite's `expires_at`. The invite works once. Send the token.
 
 **Tester: join with a device key and sign in.** Only the released `ahto` binary is needed, not Go or the repo.
-`ahto identity join` makes the key file (mode 0600, never printed, and refused if it already exists unless
-`--force`), redeems the invite over REST with proof that the key is yours, signs in and prints the session secret
-on stdout (everything else goes to stderr). The gateway's peer id is trusted on first use; `--peer <id>` pins it.
+Use only the `https` URL the admin sent: the command refuses plain `http` to another machine (the invite and the
+secret would cross the network in clear); `--insecure-http` lifts that for a lab only. `ahto identity join` makes
+the key file (mode 0600, never printed; an existing file is refused, and `--force` deletes it and its `.peer`
+file and makes new ones), redeems the invite over REST with proof that the key is yours, signs in and prints the
+session secret on stdout (everything else goes to stderr). The gateway's peer id is trusted on first use and
+remembered in `tester.key.peer` (0600): `login` then signs in only at that gateway and refuses another unless
+`--peer <id>` or `--force` says otherwise (`--peer <id>` at join pins it up front, before the invite is spent).
 A browser passkey is another way to sign in, but it gives a cookie, not a header secret: for the `ahto-session`
 header use the key.
 
 ```sh
-SESSION=$(ahto identity join --url "$ORIGIN" --invite "$TOKEN" --key tester.key)
+umask 077; mkdir -p ~/.config/ahto
+ahto identity join --url "$ORIGIN" --invite "$TOKEN" --key ~/.config/ahto/tester.key > ~/.config/ahto/demo.session
 # later, when the session ends, with the same key file:
-SESSION=$(ahto identity login --url "$ORIGIN" --key tester.key)
+ahto identity login --url "$ORIGIN" --key ~/.config/ahto/tester.key > ~/.config/ahto/demo.session
 ```
+
+Keep the secret in that 0600 file or pipe it straight into the command that makes the MCP header; never paste it
+into a chat or a shared config. The REST and MCP examples below read it with `SESSION=$(cat ~/.config/ahto/demo.session)`.
 
 A browser can instead open `$ORIGIN/#invite=<token>` and register a passkey. A session lasts as the network's
 policy says; `ahto identity login` signs in again with the key file.

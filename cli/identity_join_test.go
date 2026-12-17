@@ -66,6 +66,13 @@ func TestIdentityJoinLogin(t *testing.T) {
 			t.Fatalf("the secret opens no session: %v %v", err, &got)
 		}
 
+		peerFile := identity.PeerFile(file)
+		if fi, err := os.Stat(peerFile); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("peer file: %v %v", fi, err)
+		}
+		if b, _ := os.ReadFile(peerFile); strings.TrimSpace(string(b)) != aud {
+			t.Fatalf("the peer file holds %q, want %q", b, aud)
+		}
 		// A second join over the same file is refused and leaves the key alone.
 		before, _ := os.ReadFile(file)
 		if _, _, err := run("join", "--url", srv.URL, "--invite", invite(), "--key", file); err == nil || !strings.Contains(err.Error(), "--force") {
@@ -89,6 +96,29 @@ func TestIdentityJoinLogin(t *testing.T) {
 			t.Fatal("--force kept the old key")
 		}
 
+		// (M3) A wrong pin at join: refused before the invite is spent, which a right pin then redeems.
+		spare := invite()
+		pinFile := filepath.Join(filepath.Dir(file), "pinned.key")
+		if _, _, err := run("join", "--url", srv.URL, "--invite", spare, "--key", pinFile, "--peer", "12D3KooWwrong"); err == nil {
+			t.Fatal("join with a wrong pin")
+		}
+		if _, _, err := run("join", "--url", srv.URL, "--invite", spare, "--key", pinFile+"2", "--peer", aud); err != nil {
+			t.Fatalf("the invite was spent by the wrong-pin join: %v", err)
+		}
+		// (d) join --force replaces the sidecar with the key: a new key never inherits an old pin.
+		if err := os.Remove(peerFile); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(peerFile, []byte("12D3KooWold\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := run("join", "--url", srv.URL, "--invite", invite(), "--key", file, "--force"); err != nil {
+			t.Fatalf("join --force: %v", err)
+		}
+		if b, _ := os.ReadFile(peerFile); strings.TrimSpace(string(b)) != aud {
+			t.Fatalf("join --force kept the old pin: %q", b)
+		}
+
 		// login: a new session for the key, pinned or by trust on first use; a wrong peer, a missing key and a loose file are refused.
 		for _, extra := range [][]string{nil, {"--peer", aud}} {
 			out, _, err := run(append([]string{"login", "--url", srv.URL, "--key", file}, extra...)...)
@@ -102,6 +132,47 @@ func TestIdentityJoinLogin(t *testing.T) {
 		}
 		if out, _, err := run("login", "--url", srv.URL, "--key", file, "--peer", "12D3KooWwrong"); err == nil || out != "" {
 			t.Fatalf("login with a wrong peer: %q %v", out, err)
+		}
+		// (L4) A swapped gateway: the stored pin names another peer, so login is refused until --peer or --force says otherwise.
+		write := func(content string, mode os.FileMode) {
+			t.Helper()
+			_ = os.Remove(peerFile)
+			if err := os.WriteFile(peerFile, []byte(content), mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write("12D3KooWswapped\n", 0o600)
+		if out, _, err := run("login", "--url", srv.URL, "--key", file); err == nil || out != "" || !strings.Contains(err.Error(), "not the one pinned") {
+			t.Fatalf("login at a swapped gateway: %q %v", out, err)
+		}
+		if _, _, err := run("login", "--url", srv.URL, "--key", file, "--peer", aud); err != nil {
+			t.Fatalf("login with --peer over a stale pin: %v", err)
+		}
+		// (c) --force says it replaced the stored pin, and stores the one the gateway answers with.
+		if out, errText, err := run("login", "--url", srv.URL, "--key", file, "--force"); err != nil || out == "" || !strings.Contains(errText, "replaced the stored pin 12D3KooWswapped with "+aud) {
+			t.Fatalf("login --force: %q %q %v", out, errText, err)
+		}
+		if b, _ := os.ReadFile(peerFile); strings.TrimSpace(string(b)) != aud {
+			t.Fatalf("--force did not store the new pin: %q", b)
+		}
+		// (a) a sidecar others can write is refused, like the key.
+		write(aud+"\n", 0o666)
+		_ = os.Chmod(peerFile, 0o666)
+		if _, _, err := run("login", "--url", srv.URL, "--key", file); err == nil || !strings.Contains(err.Error(), "written by others") {
+			t.Fatalf("login with a writable .peer: %v", err)
+		}
+		// (b) no sidecar (a key made before it existed): ask the gateway, say so, and do not fail.
+		_ = os.Remove(peerFile)
+		if out, errText, err := run("login", "--url", srv.URL, "--key", file); err != nil || out == "" || !strings.Contains(errText, "asking the gateway") {
+			t.Fatalf("login with no .peer: %q %q %v", out, errText, err)
+		}
+		if _, err := os.Stat(peerFile); err == nil {
+			t.Fatal("login wrote a .peer file on its own")
+		}
+		write(aud+"\n", 0o600)
+		// (H1) plain http to another machine is refused before any request, with no flag.
+		if _, _, err := run("login", "--url", "http://203.0.113.5:1", "--key", file); err == nil || !strings.Contains(err.Error(), "insecure-http") {
+			t.Fatalf("plain http to another machine: %v", err)
 		}
 		if _, _, err := run("login", "--url", srv.URL, "--key", file+".none"); err == nil {
 			t.Fatal("login with no key file")

@@ -10,6 +10,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -19,6 +22,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 )
@@ -98,11 +102,14 @@ func JoinWithKey(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Sign
 // JoinHTTP is JoinWithKey over the gateway's HTTP/JSON routes at base: the person with the
 // device key k redeems the invite token, proving possession over a challenge of the gateway.
 // It answers the gateway's audience (its own peer id, from that challenge) so the caller can
-// sign in next and pin it. The session the join opens is dropped: sign in with k.
-func JoinHTTP(ctx context.Context, base string, k crypto.Signer, token string) (audience string, err error) {
+// sign in next and pin it. A peer given (a pinned peer id) is checked against the audience first. The session the join opens is dropped: sign in with k.
+func JoinHTTP(ctx context.Context, base string, k crypto.Signer, token, peer string) (audience string, err error) {
 	var ch identityv1.CreateSignInChallengeResponse
 	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin/challenge", "", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
 		return "", err
+	}
+	if peer != "" && ch.GetAudience() != peer {
+		return "", ErrOtherPeer // before k signs anything and before the invite is spent
 	}
 	key, sig, err := SignPossession(k, ch.GetNetworkFingerprint(), ch.GetNonce())
 	if err != nil {
@@ -172,6 +179,29 @@ func proveChallenge(ch *identityv1.CreateSignInChallengeResponse, k crypto.Signe
 	return SignKeyChallenge(k, ch.GetNetworkFingerprint(), ch.GetNonce(), "", peer)
 }
 
+// noRedirect is the client of every call here: it never follows a redirect, so a gateway (or
+// whoever answers for it) cannot send the invite token, a proof or the session header on to
+// another host, or from https to http. The redirect's own status is then the error.
+var noRedirect = &http.Client{
+	Timeout:       30 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// GatewayBase checks the base URL of a remote gateway a person typed: http or https with a
+// host, and https unless the host is this machine or insecure is set (an invite token and a
+// session secret would cross the network in clear). It answers the URL without a trailing slash.
+func GatewayBase(raw string, insecure bool) (string, error) {
+	raw = strings.TrimRight(raw, "/")
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.Scheme != "http" && u.Scheme != "https" {
+		return "", fmt.Errorf("%q is not the gateway's http(s) base URL", raw)
+	}
+	if !insecure && !loopback.HTTPSOrLocal(u) {
+		return "", fmt.Errorf("%s is plain http to another machine: the invite and the session secret would cross the network in clear; use the https URL (a lab may pass --insecure-http)", raw)
+	}
+	return raw, nil
+}
+
 // StatusError is a gateway's answer other than 200: its HTTP status and what it said.
 type StatusError struct {
 	Status  int
@@ -204,7 +234,7 @@ func CallJSON(ctx context.Context, method, url, session string, in, out proto.Me
 	if session != "" {
 		req.Header.Set(protocol.SessionHeader, session) // not a browser: the header, not the cookie
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := noRedirect.Do(req)
 	if err != nil {
 		return "", err
 	}

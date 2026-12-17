@@ -98,6 +98,7 @@ sess=$(ax identity join --url "$base" --invite "$token" --key "$work/tester.key"
 [[ -n $sess ]] || fail "no tester session"
 say "ok   the tester has a session"
 [[ $(stat -c %a "$work/tester.key" 2>/dev/null || stat -f %Lp "$work/tester.key") == 600 ]] || fail "the key file is not 0600"
+[[ -s $work/tester.key.peer ]] || fail "no peer file beside the key"
 ax identity join --url "$base" --invite "$token" --key "$work/tester.key" >/dev/null 2>&1 && fail "join overwrote the key file"
 again=$(ax identity login --url "$base" --key "$work/tester.key")
 [[ -n $again && $again != "$sess" ]] || fail "no second session from login"
