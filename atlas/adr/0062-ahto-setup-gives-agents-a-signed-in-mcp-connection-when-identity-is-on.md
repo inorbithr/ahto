@@ -425,3 +425,6 @@ failing every call that needs one. `viewHandler` now asks `Options.SessionError`
 revoked credential. A request with no session is unchanged. Adding a credential never ends a
 session; revoking one does. Study 0113.
 
+On a public gateway a dead session header now gets the 401 as well, where it used to be served as a
+visitor's reads; a request with no session header is still a visitor. Refreshing the header (the
+helper does it on the 401) or dropping it recovers the visitor's access.

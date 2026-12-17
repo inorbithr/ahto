@@ -38,7 +38,9 @@ func (s *Service) callerSession(c *protocol.Caller) (*session, bool) {
 // SessionError says why the session c sent cannot make a call: the session is unknown or
 // ended, its credential is revoked, or it is idle past its limit. A caller that sent no
 // session, or a gateway with sign-in off, gets nil (the call decides what such a caller
-// may do). protocol.Options.SessionError uses it to answer an MCP request with an HTTP 401,
+// may do). An idle session is refused here too (errReauth): idleOK in authorize lets an
+// idle session call GetSession and SignOut, but that does not cover MCP, and the 401 makes the
+// helper sign in again. protocol.Options.SessionError uses it to answer an MCP request with an HTTP 401,
 // which a client that fetches its headers from a command (Claude Code's headersHelper)
 // reads as "get new headers"; a tool error in a 200 it never does.
 func (s *Service) SessionError(c *protocol.Caller) error {
