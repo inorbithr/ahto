@@ -4686,7 +4686,7 @@ status, doctor and the helper agree on every fixture (one function behind all th
 - Not proven live: any of it; this section is a design. The terminal app's side (step 5) is not
   in this repository and is not read here.
 - A gateway with `allow_remote` or `public` set (the demo included) gets no repair (R2a 4); the `ahto setup` line stays the fallback there.
-- Open, for the owner (one ask): option A or B of R3. Option B adds a purpose-scoped bind step at pairing (RFC 0052 pairing, issue 1784 `purpose`).
+- Decided by the owner, 2026-12-17: option B of R3. The phone's Secure Enclave key is bound as a credential scoped to `agent_admit` only, under all five conditions of R3 (the gateway enforces the scope at the signer check; the bind entry is signed by an existing live owner credential on the desktop after the owner compares the fingerprint the phone shows; it can be revoked alone; non-exportable with biometry on each use; the phone renders what it signs from the canonical bytes). This adds a purpose-scoped bind step at pairing (RFC 0052 pairing, issue 1784 `purpose`). Option A is not built.
 - The reason `agent_key_unknown`: the gateway answers every refusal with one text on purpose
   (RFC 0047). A helper on a machine with no log copy (a container-only gateway reached by
   `--helper-prefix`) learns "refused" only; it still files the request, since filing leaks
