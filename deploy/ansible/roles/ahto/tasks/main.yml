@@ -55,17 +55,20 @@
     mode: "0755"
   when: ahto_manage_caddy | bool
 
-- name: Open ssh, http and https in ufw
+- name: Open ssh, http, https and ahto_ufw_extra in ufw
+  tags: ahto_relay
   community.general.ufw:
     rule: allow
     name: "{{ item.name | default(omit) }}"
     port: "{{ item.port | default(omit) }}"
     proto: "{{ item.proto | default(omit) }}"
-  loop:
-    - { name: OpenSSH }
-    - { port: "80", proto: tcp }
-    - { port: "443", proto: tcp }
+  loop: "{{ [{'name': 'OpenSSH'}, {'port': '80', 'proto': 'tcp'}, {'port': '443', 'proto': 'tcp'}] + ahto_ufw_extra }}"
   when: ahto_manage_firewall | bool
+
+# Tagged never and ahto_relay: only `--tags ahto_relay` runs it (with the ufw rule task above).
+- name: Add only the p2p relay to the existing ahto.yaml
+  ansible.builtin.import_tasks: relay.yml
+  tags: [never, ahto_relay]
 
 - name: Enable ufw
   community.general.ufw:

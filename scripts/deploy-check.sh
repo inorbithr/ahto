@@ -55,6 +55,9 @@ ansible_check() {
   yamllint -c deploy/ansible/.yamllint deploy/ansible
   (cd deploy/ansible && ansible-lint -c .ansible-lint playbooks roles tests)
   ansible-playbook -i deploy/ansible/inventory.example.ini --syntax-check deploy/ansible/playbooks/ahto.yml
+  # The rendered ahto.yaml has no p2p section by default and the relay's with the vars files.
+  (cd deploy/ansible && ansible-playbook -i localhost, tests/render-p2p.yml)
+  (cd deploy/ansible && ansible-playbook -i localhost, tests/relay-only.yml)
 }
 
 # One Ubuntu container with systemd, a stub binary that answers /healthz (tests/stub-ahto.py) and
