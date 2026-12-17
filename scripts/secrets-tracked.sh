@@ -16,3 +16,11 @@ if [ -n "$hits" ]; then
 	echo "$hits" | awk '{ printf "%s: tracked, but .gitleaks.toml hides it from every rule; git rm --cached it\n", $0 }'
 	exit 1
 fi
+
+# A commit that added one and a later commit that removed it would leave it in history,
+# where the same path entries hide it from the history scan too.
+past=$(git log --all --format=%h -- .env '.env.*' '.cache/*' ':!.env.example' | tr '\n' ' ')
+if [ -n "$past" ]; then
+	echo "secrets-tracked: .env, .env.* or .cache/ was committed in: $past" >&2
+	exit 1
+fi
