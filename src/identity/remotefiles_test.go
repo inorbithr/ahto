@@ -3,6 +3,7 @@ package identity
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -22,17 +23,22 @@ func TestRemoteFiles(t *testing.T) {
 	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 {
 		t.Fatalf("folder %v %v", fi, err)
 	}
-	for base, want := range map[string]string{"https://demo.example": "demo.example.key", "http://127.0.0.1:8088": "127.0.0.1_8088.key", "https://[::1]:9": "::1_9.key"} {
+	for base, want := range map[string]string{
+		"https://demo.example":      "demo.example.key",
+		"https://Demo.Example":      "demo.example.key",
+		"https://demo.example:443":  "demo.example.key",
+		"http://demo.example:80":    "demo.example.key",
+		"https://demo.example:8443": "demo.example_8443.key",
+		"http://127.0.0.1:8088":     "127.0.0.1_8088.key",
+		"http://demo.example:443":   "demo.example_443.key",
+	} {
 		got, err := DefaultKeyFile(dir, base)
-		if want == "::1_9.key" {
-			if err == nil {
-				t.Fatalf("%s named a key file %q", base, got)
-			}
-			continue
-		}
 		if err != nil || filepath.Base(got) != want {
 			t.Fatalf("DefaultKeyFile(%s) = %q %v, want %s", base, got, err, want)
 		}
+	}
+	if got, err := DefaultKeyFile(dir, "https://[::1]:9"); err == nil {
+		t.Fatalf("an IPv6 host named a key file %q", got)
 	}
 	key := filepath.Join(dir, "demo.example.key")
 	if _, ok, err := LoadSession(key); ok || err != nil {
@@ -68,5 +74,22 @@ func TestRemoteFiles(t *testing.T) {
 	}
 	if err := EnsurePrivateDir(link); err == nil {
 		t.Fatal("a symlink was accepted")
+	}
+}
+
+// Where the owner of a file cannot be read (not unix), the default folder and the kept session are
+// refused, with the way out; the seam stands in for that platform.
+func TestNoOwnerCheck(t *testing.T) {
+	old := ownerChecked
+	ownerChecked = false
+	t.Cleanup(func() { ownerChecked = old })
+	dir := t.TempDir()
+	for name, err := range map[string]error{
+		"EnsurePrivateDir": EnsurePrivateDir(dir),
+		"LoadSession":      func() error { _, _, err := LoadSession(filepath.Join(dir, "x.key")); return err }(),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "no owner check on this platform yet; pass --key and --print") {
+			t.Fatalf("%s: %v", name, err)
+		}
 	}
 }

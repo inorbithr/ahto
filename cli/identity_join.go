@@ -44,7 +44,7 @@ func identityJoinCommand() *ucli.Command {
 		Flags: []ucli.Flag{remoteURLFlag, remoteKeyFlag, remotePeerFlag, insecureFlag, printFlag,
 			&ucli.StringFlag{Name: "invite", Usage: "the invite token the admin sent (shown once, works once)"},
 			&ucli.StringFlag{Name: "code", Usage: "the invite's 6-digit code, when it has one; join asks for it without echo if you leave this out. - reads it from stdin; a digits value is visible in shell history and ps"},
-			&ucli.BoolFlag{Name: "force", Usage: "delete the file at --key and its <key>.peer if they exist and make new ones (the old key is lost)"},
+			&ucli.BoolFlag{Name: "force", Usage: "delete the key, its <key>.peer and its kept session if they exist and make new ones (the old key is lost)"},
 		},
 		Action: identityJoin,
 	}
@@ -98,8 +98,10 @@ func identityJoin(ctx context.Context, cmd *ucli.Command) error {
 		return fmt.Errorf("identity join: %w", err)
 	}
 	// A new key never inherits an old pin.
-	if err := os.Remove(identity.PeerFile(file)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("identity join: %w", err)
+	for _, old := range []string{identity.PeerFile(file), identity.SessionFile(file)} {
+		if err := os.Remove(old); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("identity join: %w", err)
+		}
 	}
 	k, _, err := p2p.LoadEd25519(file, true)
 	if err != nil {

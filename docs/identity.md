@@ -387,7 +387,15 @@ refused, and `--force` deletes it and its `.peer` and makes new ones. `ahto mcp-
 and, when the gateway ends it, signs in again with the key. `ahto mcp-headers --url "$ORIGIN"` prints it as the
 `ahto-session` header JSON (the same check and sign-in again), and `ahto identity session --url "$ORIGIN"` prints
 the bare secret for a header; none of them needs `cat` or a secret in shell history. Sign in again by hand with
-`ahto identity login --url "$ORIGIN"`.
+`ahto identity login --url "$ORIGIN"`. The host in the key's name is lowercased and a default port is left out, so
+`https://Demo.Example` and `https://demo.example:443` find one key. `join --force` removes the kept session with
+the key and its `.peer`.
+
+Two limits. The kept session is sent to the gateway before any check of its peer id: over `https` the certificate
+covers that, but over plain `http` to a loopback gateway a local process listening on that port could receive it
+(a pin proves nothing there, as a peer id is public). On Windows, and anywhere the owner of a file cannot be read,
+the default folder and the kept session are refused with "no owner check on this platform yet; pass --key and
+--print"; the explicit form below keeps working.
 
 The advanced form names the key itself, which is not kept beside a session: `ahto identity join --url "$ORIGIN"
 --invite "$TOKEN" --key ~/.config/ahto/tester.key` prints the secret on stdout (everything else goes to stderr),

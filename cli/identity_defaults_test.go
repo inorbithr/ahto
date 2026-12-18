@@ -189,6 +189,19 @@ func TestIdentityJoinDefaults(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		// A remote host with no kept key gets the way to join, from both commands.
+		var nokey bytes.Buffer
+		nk := MCPHeadersCommand()
+		nk.Writer = &nokey
+		if err := nk.Run(t.Context(), []string{"mcp-headers", "--url", "https://Nokey.Example/mcp"}); err == nil || !strings.Contains(err.Error(), "no key for Nokey.Example: run `ahto identity join --url https://Nokey.Example --invite <token>`") {
+			t.Fatalf("mcp-headers with no key: %v", err)
+		}
+		np := MCPProxyCommand()
+		np.Reader, np.Writer = strings.NewReader(""), &nokey
+		if err := np.Run(t.Context(), []string{"mcp-proxy", "--url", "https://nokey.example/mcp"}); err == nil || !strings.Contains(err.Error(), "no key for nokey.example") {
+			t.Fatalf("mcp-proxy with no key: %v", err)
+		}
+
 		// mcp-proxy --url uses the kept session with no typed secret, and signs in again when the gateway refuses it.
 		mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !strings.HasPrefix(r.URL.Path, "/mcp") {
@@ -236,6 +249,13 @@ func TestIdentityJoinDefaults(t *testing.T) {
 		}
 		if renewed, _, _ := identity.LoadSession(mcpKey); renewed == "ended" || !opens(renewed) {
 			t.Fatalf("the proxy did not keep a new session: %q", renewed)
+		}
+		// join --force removes the kept session with the key and its .peer, even when the join then fails.
+		if _, _, err := run("identity", "join", "--url", srv.URL, "--invite", "not-an-invite", "--force"); err == nil {
+			t.Fatal("a wrong invite joined")
+		}
+		if _, err := os.Stat(identity.SessionFile(key)); err == nil {
+			t.Fatal("join --force kept the old session")
 		}
 	})
 }

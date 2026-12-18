@@ -88,3 +88,11 @@ http to another machine and redirects stay refused (the proxy sets no redirect f
 (omitted when empty; added to the JSON in `identity.JoinHTTP` until the proto field lands with the invite-sharing
 work), and keeps it out of output and errors. When the gateway refuses an accept for want of it (400, "code"), `join` asks on
 the terminal without echo and retries; `--code -` reads stdin; a digits value is visible in history and `ps`.
+
+Follow-ups of the same day. The key's name lowercases the host and drops the scheme's own port, and `join
+--force` removes the kept session with the key and `.peer`. `remoteHeaders` sends the kept session before any
+pin check: over https the certificate covers it; over plain http to a loopback gateway a local process on that
+port could receive it, and checking the peer first would not help (a peer id is public, so any process can
+repeat it), so it is written down rather than checked. Where the owner of a file cannot be read (not unix,
+`ownerCheckKnown`), `EnsurePrivateDir` and `LoadSession` refuse with "no owner check on this platform yet; pass
+--key and --print", like the same rule elsewhere; an explicit `--key` keeps working.

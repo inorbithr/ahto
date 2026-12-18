@@ -19,6 +19,7 @@ import (
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // MCPProxyCommand is `ahto mcp-proxy`: an MCP server on stdio that forwards every message
@@ -79,6 +80,9 @@ func MCPProxyCommand() *ucli.Command {
 				base, file, err := remoteSessionOf(rawURL)
 				if err != nil {
 					return err
+				}
+				if file == "" && !protocol.LoopbackAddr(addr) && cmd.String("headers-helper") == "" {
+					return errNoKeyFor(base) // this machine's own key signs in on loopback only
 				}
 				if file != "" {
 					p.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

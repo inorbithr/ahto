@@ -12,6 +12,13 @@ import (
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
 )
 
+// ownerChecked says ownedByUs can tell who owns a file. Where it cannot (not unix) the kept
+// session and the default folder are refused rather than trusted; --key and --print still work.
+// A variable so a test can stand in for such a platform.
+var ownerChecked = ownerCheckKnown
+
+var errNoOwnerCheck = errors.New("identity: no owner check on this platform yet; pass --key and --print")
+
 // ConfigHome is the user's config folder: $XDG_CONFIG_HOME, else ~/.config (the folder the
 // settings file lives in too). "" when neither is known.
 func ConfigHome() string {
@@ -38,6 +45,9 @@ func RemoteDir() (string, error) {
 // folder (not a symlink), owned by this user and not writable by group or others: a key and a
 // session secret kept in it would otherwise be replaceable by someone else.
 func EnsurePrivateDir(dir string) error {
+	if !ownerChecked {
+		return errNoOwnerCheck
+	}
 	fi, err := os.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -60,14 +70,16 @@ func EnsurePrivateDir(dir string) error {
 }
 
 // DefaultKeyFile is the device key file of the gateway at base (as GatewayBase answers it) in
-// dir: <host>.key, with the port after an underscore when there is one, one key per gateway.
+// dir: <host>.key, one key per gateway. The host is lowercased and the port is left out when it
+// is the scheme's own (443 for https, 80 for http), so Demo.Example and demo.example:443 name
+// one file; any other port follows after an underscore.
 func DefaultKeyFile(dir, base string) (string, error) {
 	u, err := url.Parse(base)
 	if err != nil || u.Hostname() == "" {
 		return "", fmt.Errorf("identity: %q has no host", base)
 	}
-	name := u.Hostname()
-	if p := u.Port(); p != "" {
+	name := strings.ToLower(u.Hostname())
+	if p := u.Port(); p != "" && p != map[string]string{"https": "443", "http": "80"}[u.Scheme] {
 		name += "_" + p
 	}
 	if strings.ContainsAny(name, `/\:%`) || strings.HasPrefix(name, ".") {
@@ -89,6 +101,9 @@ func SaveSession(keyFile, secret string) error {
 // A file that is not a plain file, is not owned by this user or is open to group or others is
 // an error, like the key.
 func LoadSession(keyFile string) (secret string, ok bool, err error) {
+	if !ownerChecked {
+		return "", false, errNoOwnerCheck
+	}
 	path := SessionFile(keyFile)
 	fi, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {

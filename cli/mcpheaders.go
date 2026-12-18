@@ -64,7 +64,7 @@ func MCPHeadersCommand() *ucli.Command {
 				base, file, err := remoteSessionOf(u)
 				if err != nil || file == "" {
 					if err == nil {
-						err = fmt.Errorf("--url %s: no key kept for it; run `ahto identity join --url %s --invite ...` first", u, u)
+						err = errNoKeyFor(base)
 					}
 					return err
 				}
@@ -90,6 +90,15 @@ func MCPHeadersCommand() *ucli.Command {
 // remoteHeadersFlag is --url of mcp-headers: a gateway on another machine, joined with the
 // default key file, whose kept session is used instead of this node's key.
 var remoteHeadersFlag = &ucli.StringFlag{Name: "url", Usage: "the gateway's URL (its MCP endpoint is fine) when you joined it with `ahto identity join`: print its kept session, signing in again if it ended"}
+
+// errNoKeyFor is the answer for a remote gateway nothing was joined at.
+func errNoKeyFor(base string) error {
+	host := base
+	if u, err := url.Parse(base); err == nil {
+		host = u.Host
+	}
+	return fmt.Errorf("no key for %s: run `ahto identity join --url %s --invite <token>`", host, base)
+}
 
 // remoteSessionOf is the gateway base of a --url (an MCP endpoint's path and query dropped) and
 // the default key file kept for it by `ahto identity join`, "" when there is none. Plain http to
