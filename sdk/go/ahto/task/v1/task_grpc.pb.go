@@ -153,20 +153,23 @@ type TaskServiceClient interface {
 	// already holds it (atlas/rfc/0056, section of 2026-12-18). A role is one task under the
 	// project, made on the first claim. While another session holds a live lease the call
 	// is refused with FAILED_PRECONDITION "held by <session>, alive <time ago>"; after the
-	// lease ran out the claim takes the role and the change of holder is logged. A renewal
-	// writes no op: call it at least every 30 seconds, the lease holds 120.
+	// lease ran out the claim takes the role and the change of holder is logged. A new holder
+	// gets a lease token in the answer, once; the holder renews by claiming again with the
+	// token, and a renewal writes no op: call it at least every 30 seconds, the lease holds 120.
 	ClaimRole(ctx context.Context, in *ClaimRoleRequest, opts ...grpc.CallOption) (*ClaimRoleResponse, error)
-	// Gives the role up. Only the holder may; the next claim takes it at once.
+	// Gives the role up. Only the holder may, with its lease token; the next claim takes it
+	// at once.
 	ReleaseRole(ctx context.Context, in *ReleaseRoleRequest, opts ...grpc.CallOption) (*ReleaseRoleResponse, error)
 	// Takes the role from a holder whose lease is still live. Owner only (the admin
 	// grant); a reason is required, and the op names who did it and who lost the role.
 	TakeOverRole(ctx context.Context, in *TakeOverRoleRequest, opts ...grpc.CallOption) (*TakeOverRoleResponse, error)
-	// Appends one short line to the role's handoff log. Only the holder may, and only at
-	// its own epoch; a second session, or a holder that lost the role, is refused with
-	// who holds it. Text is masked for secrets, and cut at 400 characters.
+	// Appends one short line to the role's handoff log. Only the holder may, with its lease
+	// token, and only at its own epoch; a second session, or a holder that lost the role, is
+	// refused with who holds it. Text is masked for secrets, and cut at 400 characters.
 	NoteRole(ctx context.Context, in *NoteRoleRequest, opts ...grpc.CallOption) (*NoteRoleResponse, error)
 	// Reads a role: the holder, the lease, the hop and the log folded to its latest entry
-	// for each kind and key. The next holder reads it on start. Reading renews nothing.
+	// for each kind and key. The next holder reads it on start. Reading renews nothing. A
+	// caller with only the read grant gets the restricted view (see Role.restricted).
 	GetRole(ctx context.Context, in *GetRoleRequest, opts ...grpc.CallOption) (*GetRoleResponse, error)
 }
 
@@ -542,20 +545,23 @@ type TaskServiceServer interface {
 	// already holds it (atlas/rfc/0056, section of 2026-12-18). A role is one task under the
 	// project, made on the first claim. While another session holds a live lease the call
 	// is refused with FAILED_PRECONDITION "held by <session>, alive <time ago>"; after the
-	// lease ran out the claim takes the role and the change of holder is logged. A renewal
-	// writes no op: call it at least every 30 seconds, the lease holds 120.
+	// lease ran out the claim takes the role and the change of holder is logged. A new holder
+	// gets a lease token in the answer, once; the holder renews by claiming again with the
+	// token, and a renewal writes no op: call it at least every 30 seconds, the lease holds 120.
 	ClaimRole(context.Context, *ClaimRoleRequest) (*ClaimRoleResponse, error)
-	// Gives the role up. Only the holder may; the next claim takes it at once.
+	// Gives the role up. Only the holder may, with its lease token; the next claim takes it
+	// at once.
 	ReleaseRole(context.Context, *ReleaseRoleRequest) (*ReleaseRoleResponse, error)
 	// Takes the role from a holder whose lease is still live. Owner only (the admin
 	// grant); a reason is required, and the op names who did it and who lost the role.
 	TakeOverRole(context.Context, *TakeOverRoleRequest) (*TakeOverRoleResponse, error)
-	// Appends one short line to the role's handoff log. Only the holder may, and only at
-	// its own epoch; a second session, or a holder that lost the role, is refused with
-	// who holds it. Text is masked for secrets, and cut at 400 characters.
+	// Appends one short line to the role's handoff log. Only the holder may, with its lease
+	// token, and only at its own epoch; a second session, or a holder that lost the role, is
+	// refused with who holds it. Text is masked for secrets, and cut at 400 characters.
 	NoteRole(context.Context, *NoteRoleRequest) (*NoteRoleResponse, error)
 	// Reads a role: the holder, the lease, the hop and the log folded to its latest entry
-	// for each kind and key. The next holder reads it on start. Reading renews nothing.
+	// for each kind and key. The next holder reads it on start. Reading renews nothing. A
+	// caller with only the read grant gets the restricted view (see Role.restricted).
 	GetRole(context.Context, *GetRoleRequest) (*GetRoleResponse, error)
 	mustEmbedUnimplementedTaskServiceServer()
 }

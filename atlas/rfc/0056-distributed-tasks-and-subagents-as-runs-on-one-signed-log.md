@@ -557,13 +557,27 @@ with the tasks.
 2. **Its events are comment ops** with a `role` object in the body, in the one op log. Nothing
    new is signed, hashed or exported: the op id, the hlc, `peer_id`, `seq` and `sig` are the
    task ops'. `checkOp` checks a role event on import (its event, its session, its note kind).
-3. **The lease is one row of `schema_info` per role**, `role:<id>`: holder, epoch, last seen and
-   a count of log lines. It is written in the same transaction as the op that changes it, and
+3. **The lease is one row of `schema_info` per role**, `role:<id>`: holder, epoch, last seen,
+   a count of log lines and the hash of the lease token. It is written in the same transaction as the op that changes it, and
    a renewal writes only the row. Renewals are not ops: at one every 30 seconds they would be
    2,880 ops a day for each role, all noise to sync. The row is a cache of the ops where it can
    be (holder, epoch) and the only record where it cannot (the last renewal); with no row, the
-   ops give the holder and epoch and the last op's time is the last seen. An import deletes the
-   rows, so the ops decide.
+   ops give the holder and epoch and the last op's time is the last seen. After an import a row
+   stays when its epoch is the fold's or later, with the token hash it holds, and is dropped
+   when the imported ops moved the role past it.
+4. **A lease token, not a label, makes the holder.** `session` is a label for people. A claim
+   (and a takeover) that takes the role mints a random 32-byte token (`crypto/rand`, 64 hex
+   characters) and returns it in its own response and nowhere else. The node keeps only its
+   SHA-256 in the lease row; the token is in no op (ops export and sync), history, watch, export,
+   log line, refusal text or later answer, and the hashes are compared with
+   `crypto/subtle.ConstantTimeCompare`. A renewal (a claim by the holder), a note and a release
+   need the token: without it, or with a wrong one, they are refused (`role_not_holder`), whatever
+   the session label and epoch say. A claim by another session while the lease is live is refused
+   (`role_held`). The Go and MCP callers keep the token as a secret. `ahto task role claim` writes
+   it to a file only its owner can read (mode 0600, a file named by a hash under the state folder,
+   `role-tokens/`) and prints the path, never the token; renew, note and release read that file or
+   take `--token`. A lost token means waiting for the lease to lapse (120 s) or an owner's
+   takeover.
 
 ### The record
 
@@ -587,8 +601,8 @@ Term's op kind is the entry kind; here the op kind is fixed (comment), so the en
 ### Lease length, renewal and takeover
 
 - **Length.** 120 seconds from the holder's last claim, renewal or note (`RoleLease`).
-- **Renewal.** The holder calls `task_claim_role` again (`ahto task role claim`) at least every
-  30 seconds (`RoleRenew`); the lease survives three missed beats. A note renews too. A renewal
+- **Renewal.** The holder calls `task_claim_role` again with its token (`ahto task role claim`
+  reads the token file) at least every 30 seconds (`RoleRenew`); the lease survives three missed beats. A note renews too. A renewal
   answers the holder and the lease only.
 - **A second session** is refused while the lease is live: `FAILED_PRECONDITION`, guard
   `role_held`, "held by <name> (session abcd), alive 40s ago".
@@ -600,13 +614,42 @@ Term's op kind is the entry kind; here the op kind is fixed (comment), so the en
   names a reason, and works on a live lease. Its op holds `person` (who made the call at the
   gateway; `local` on this machine with no sign-in), `from`, `by` and the reason. An agent
   credential holds `tasks.write` and cannot do it.
-- **Fencing.** A note must come from the holder's session, and, when it names an epoch, from the
-  role's epoch. Anyone else is refused (`role_not_holder`, `role_stale`) with who holds it, so a
-  session that lost the role learns at its next call.
+- **Fencing.** A note and a release need the holder's token, and a note that names an epoch needs
+  the role's epoch. Anyone else is refused (`role_not_holder`, `role_stale`) with who holds it, so
+  a session that lost the role learns at its next call. The log names the holder as the role has
+  it, whatever label the call carried.
 - **One authority.** The lease is decided by the node that holds the store the claim reaches.
-  Two nodes that claim the same role while apart both succeed; a sync folds their ops in
-  (hlc, peer_id, seq) order, the later claim's epoch wins and the other holder is fenced at its
-  next write. Preventing that needs the authority checkpoint of 2.7 and is not built.
+  Two nodes that claim the same role while apart both succeed; after a sync `GetRole` shows the
+  two holders as a conflict (see "Ops that arrive by import or sync") and the first in log order
+  holds it. Preventing it needs the authority checkpoint of 2.7 and is not built.
+
+### Ops that arrive by import or sync
+
+The fold applies the rules a live call meets, so an op cannot do by import what a call could not
+(`foldRole`): a claim counts only on a free or lapsed lease, with epoch = previous + 1; a takeover
+only with epoch = previous + 1; a release and a note only from the holder at its epoch; anything
+else is ignored. The time of an op counts no later than now, so a date in the future cannot make
+a claim older or stretch a lease. Two different holders at the epoch the role has, from two nodes
+that claimed while apart, are a **conflict**: `GetRole` shows it (`conflict`: the epoch and the
+sessions, and the summary says CONFLICT) and the first in log order holds the role, not a winner
+picked by the clock. Importing keeps this node's lease row, with its token hash, when its epoch
+is the fold's or later.
+
+### Who sees a role
+
+A text field (session, name, node, pane, reason, text, why, key, references) holds no control
+character, a newline included: a call with one is refused, an imported role event with one is
+refused, and the CLI shows a stored one as `?`.
+
+`GetRole` has two views. A caller with `tasks.write` (or admin) sees the role in full. A caller
+with only the read grant sees the holder's **name**, the epoch, the lease times, `live` and a
+`restricted` mark, and not the session, node, pane, the conflict's sessions or the log entries.
+`ListHistory`, `WatchTasks` and `Export` leave role ops out for that caller, because the op body
+holds the log and who made a call (`person`); a task id never holds a slash, which is how a role's
+op is known. The gateway gives the server the caller's grant from its own context (the same
+grant check the task service's writes meet, `MayWriteTask`), never from a request field. With
+sign-in off every caller is the owner's own machine and sees everything, as in the rest of the
+local API. A scoped `tasks.write` grant gets the restricted view, since a role has no repository.
 
 ### What the log may hold
 
@@ -630,10 +673,10 @@ role):
 | Bench | ns/op | B/op | allocs/op |
 |---|---|---|---|
 | Nothing (no role call) | 0 | 0 | 0 |
-| `RoleRenew` (one transaction, no op) | 1.26 to 1.33 ms | 5,450 | 138 |
-| `RoleNote` (one op and the row) | 1.70 to 1.76 ms | 9,290 | 212 |
-| `AddCommentBaseline` (one op) | 1.21 to 1.29 ms | 15,230 | 324 |
-| `RoleGet100` (fold of 100 lines, the next holder's read) | 0.78 ms | 205,150 | 2,429 |
+| `RoleRenew` (one transaction, a token hash, no op) | 1.28 to 1.34 ms | 5,950 to 6,010 | 141 |
+| `RoleNote` (one op and the row) | 1.68 to 1.76 ms | 9,850 to 9,880 | 214 to 215 |
+| `AddCommentBaseline` (one op) | 1.22 to 1.29 ms | 15,210 | 324 |
+| `RoleGet100` (fold of 100 lines, the next holder's read) | 0.77 to 0.85 ms | 208,650 | 2,432 |
 
 A renewal is a read and an upsert of one row and a commit: about 1.3 ms each 30 seconds for each
 holder, 0.004 percent of a core. The copies left: the fold decodes each body once with
@@ -649,7 +692,7 @@ One op log (comments), one shape of op (Term's names), one lease row. `opsOf` no
 
 - The `tasks.md` view of issue #1793 lists roles (it will, once that copy exists).
 - A scoped `tasks.write` grant (a repository glob) is matched on a task's repository; a role has
-  none, so only a network-wide grant or admin reaches the role calls.
+  none, so only a network-wide grant or admin reaches the role calls in full.
 - Peers settling one holder over sync (2.7), and a `ListRoles` call for a client that wants every
   role of a project at once.
 

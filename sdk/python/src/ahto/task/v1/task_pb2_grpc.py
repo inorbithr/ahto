@@ -347,15 +347,17 @@ class TaskServiceServicer:
         already holds it (atlas/rfc/0056, section of 2026-12-18). A role is one task under the
         project, made on the first claim. While another session holds a live lease the call
         is refused with FAILED_PRECONDITION "held by <session>, alive <time ago>"; after the
-        lease ran out the claim takes the role and the change of holder is logged. A renewal
-        writes no op: call it at least every 30 seconds, the lease holds 120.
+        lease ran out the claim takes the role and the change of holder is logged. A new holder
+        gets a lease token in the answer, once; the holder renews by claiming again with the
+        token, and a renewal writes no op: call it at least every 30 seconds, the lease holds 120.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ReleaseRole(self, request, context):
-        """Gives the role up. Only the holder may; the next claim takes it at once.
+        """Gives the role up. Only the holder may, with its lease token; the next claim takes it
+        at once.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -370,9 +372,9 @@ class TaskServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def NoteRole(self, request, context):
-        """Appends one short line to the role's handoff log. Only the holder may, and only at
-        its own epoch; a second session, or a holder that lost the role, is refused with
-        who holds it. Text is masked for secrets, and cut at 400 characters.
+        """Appends one short line to the role's handoff log. Only the holder may, with its lease
+        token, and only at its own epoch; a second session, or a holder that lost the role, is
+        refused with who holds it. Text is masked for secrets, and cut at 400 characters.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -380,7 +382,8 @@ class TaskServiceServicer:
 
     def GetRole(self, request, context):
         """Reads a role: the holder, the lease, the hop and the log folded to its latest entry
-        for each kind and key. The next holder reads it on start. Reading renews nothing.
+        for each kind and key. The next holder reads it on start. Reading renews nothing. A
+        caller with only the read grant gets the restricted view (see Role.restricted).
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

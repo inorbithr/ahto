@@ -491,11 +491,11 @@ answers `PERMISSION_DENIED`: the tree is the owner's own.
 | `ListLate` | `GET /v1/tasks/late` | open tasks past their due day, or planned to end after it, paged |
 | `WatchTasks` | `GET /v1/tasks/watch` | a stream of new ops |
 | `Export`, `Import` | `GET /v1/tasks/export`, `POST /v1/tasks/import` | the whole op log in the `ahto.task.v1` format |
-| `ClaimRole` | `POST /v1/roles/claim` | take a role of a project, or renew the lease on it (120 s; renew at least every 30 s); refused with who holds it while another session's lease is live |
-| `ReleaseRole` | `POST /v1/roles/release` | give a role up (the holder only) |
+| `ClaimRole` | `POST /v1/roles/claim` | take a role of a project (the answer holds the lease token, once), or renew the lease with the token (120 s; renew at least every 30 s); refused with who holds it while another session's lease is live |
+| `ReleaseRole` | `POST /v1/roles/release` | give a role up (the holder only, with its token) |
 | `TakeOverRole` | `POST /v1/roles/takeover` | the owner takes a role from a live holder, with a reason that the log keeps (admin grant) |
-| `NoteRole` | `POST /v1/roles/notes` | one short line of the role's handoff log, from its holder; secrets are masked |
-| `GetRole` | `GET /v1/roles` | the holder, the lease and the log folded, for the next holder |
+| `NoteRole` | `POST /v1/roles/notes` | one short line of the role's handoff log, from its holder with its token; secrets are masked |
+| `GetRole` | `GET /v1/roles` | the holder, the lease and the log folded, for the next holder; a read-only caller sees the holder's name, the epoch and the lease times only |
 
 A role is the seat of a long-running agent session in a project: one holder at a time, kept
 with a lease, and a handoff log it writes for the next holder (RFC 0056, "A role with one

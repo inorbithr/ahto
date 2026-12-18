@@ -3,6 +3,8 @@ package task
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"sync/atomic"
 
 	"google.golang.org/grpc"
@@ -29,6 +31,9 @@ type Server struct {
 	// public is public mode (SetPublic): the tree is the owner's own, so every call is
 	// refused.
 	public atomic.Bool
+	// full says whether the caller of ctx has the full view of the roles (the tasks.write
+	// grant, or the owner's own machine with sign-in off). Nil: every caller has it.
+	full func(ctx context.Context) bool
 }
 
 // NewServer serves st. With a nil st every call answers UNAVAILABLE with down: only
@@ -37,6 +42,13 @@ func NewServer(st *Store, down error) *Server { return &Server{st: st, down: dow
 
 // WithIssues gives the server the issue sync that SyncIssues runs.
 func (s *Server) WithIssues(y *IssueSync) *Server { s.issues = y; return s }
+
+// WithRoleView sets who sees a role in full: fn is asked with the call's context, and a caller
+// it refuses gets the restricted view of GetRole and no role ops from ListHistory, WatchTasks
+// or Export. The gateway gives it the grant check; a node with sign-in off has none.
+func (s *Server) WithRoleView(fn func(ctx context.Context) bool) *Server { s.full = fn; return s }
+
+func (s *Server) fullRoles(ctx context.Context) bool { return s.full == nil || s.full(ctx) }
 
 // SetPublic turns public mode on or off.
 func (s *Server) SetPublic(on bool) { s.public.Store(on) }
@@ -178,7 +190,11 @@ func (s *Server) RemoveTask(ctx context.Context, req *taskv1.RemoveTaskRequest) 
 }
 
 func (s *Server) ListHistory(ctx context.Context, req *taskv1.ListHistoryRequest) (*taskv1.ListHistoryResponse, error) {
-	return call(s, ctx, req, (*Store).ListHistory)
+	resp, err := call(s, ctx, req, (*Store).ListHistory)
+	if err == nil && !s.fullRoles(ctx) {
+		resp.Ops = withoutRoleOps(resp.Ops)
+	}
+	return resp, err
 }
 
 func (s *Server) ListNext(ctx context.Context, req *taskv1.ListNextRequest) (*taskv1.ListNextResponse, error) {
@@ -186,7 +202,11 @@ func (s *Server) ListNext(ctx context.Context, req *taskv1.ListNextRequest) (*ta
 }
 
 func (s *Server) Export(ctx context.Context, req *taskv1.ExportRequest) (*taskv1.ExportResponse, error) {
-	return call(s, ctx, req, (*Store).Export)
+	resp, err := call(s, ctx, req, (*Store).Export)
+	if err == nil && !s.fullRoles(ctx) {
+		resp.Export.Ops = withoutRoleOps(resp.Export.Ops)
+	}
+	return resp, err
 }
 
 func (s *Server) Import(ctx context.Context, req *taskv1.ImportRequest) (*taskv1.ImportResponse, error) {
@@ -198,7 +218,11 @@ func (s *Server) WatchTasks(req *taskv1.WatchTasksRequest, stream grpc.ServerStr
 	if err != nil {
 		return err
 	}
+	full := s.fullRoles(stream.Context())
 	return st.Watch(stream.Context(), req, func(o *taskv1.Op) error {
+		if !full && isRoleOp(o) {
+			return nil
+		}
 		return stream.Send(&taskv1.WatchTasksResponse{Op: o})
 	})
 }
@@ -242,5 +266,17 @@ func (s *Server) NoteRole(ctx context.Context, req *taskv1.NoteRoleRequest) (*ta
 }
 
 func (s *Server) GetRole(ctx context.Context, req *taskv1.GetRoleRequest) (*taskv1.GetRoleResponse, error) {
-	return call(s, ctx, req, (*Store).GetRole)
+	st, err := s.store()
+	if err != nil {
+		return nil, err
+	}
+	return st.getRole(ctx, req, s.fullRoles(ctx))
+}
+
+// isRoleOp says whether an op is an event of a role: a task id never holds a slash.
+func isRoleOp(o *taskv1.Op) bool { return strings.Contains(o.GetTaskId(), "/") }
+
+// withoutRoleOps is ops less the events of roles.
+func withoutRoleOps(ops []*taskv1.Op) []*taskv1.Op {
+	return slices.DeleteFunc(slices.Clone(ops), isRoleOp)
 }

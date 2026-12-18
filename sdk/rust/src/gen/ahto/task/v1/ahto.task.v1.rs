@@ -928,6 +928,23 @@ pub struct Role {
     /// How many events the role has in the op log.
     #[prost(int32, tag="9")]
     pub ops: i32,
+    /// Two holders at one epoch, from two nodes that claimed while apart. Unset when the
+    /// log has none. The first in log order holds the role; the other's writes are ignored.
+    #[prost(message, optional, tag="10")]
+    pub conflict: ::core::option::Option<RoleConflict>,
+    /// The view of a caller that holds only the read grant: the holder's name, the epoch and
+    /// the lease times, with no session, node, pane, session names or log entries.
+    #[prost(bool, tag="11")]
+    pub restricted: bool,
+}
+/// RoleConflict says two sessions claimed one epoch.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RoleConflict {
+    #[prost(int64, tag="1")]
+    pub epoch: i64,
+    /// The sessions; empty in a restricted view.
+    #[prost(string, repeated, tag="2")]
+    pub sessions: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// RoleHolder is the session that holds a role.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1031,6 +1048,11 @@ pub struct ClaimRoleRequest {
     pub node: ::prost::alloc::string::String,
     #[prost(string, tag="6")]
     pub pane: ::prost::alloc::string::String,
+    /// The lease token of the holder, to renew the lease. A claim while another session's
+    /// lease is live is refused whatever the session label says, so a session that does not
+    /// have the token cannot keep or take the role.
+    #[prost(string, tag="7")]
+    pub token: ::prost::alloc::string::String,
 }
 /// ClaimRoleResponse is the output of ClaimRole.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1045,6 +1067,11 @@ pub struct ClaimRoleResponse {
     /// The role was taken from a holder whose lease had run out.
     #[prost(bool, tag="3")]
     pub took_over: bool,
+    /// The lease token of a new holder: 32 random bytes in hex, shown only here. The node
+    /// keeps its hash and no log, history, export or later answer holds the token. Keep it
+    /// as a secret; a lost token means waiting for the lease to lapse or an admin takeover.
+    #[prost(string, tag="4")]
+    pub token: ::prost::alloc::string::String,
 }
 /// ReleaseRoleRequest is the input of ReleaseRole.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1055,6 +1082,9 @@ pub struct ReleaseRoleRequest {
     pub name: ::prost::alloc::string::String,
     #[prost(string, tag="3")]
     pub session: ::prost::alloc::string::String,
+    /// The holder's lease token.
+    #[prost(string, tag="4")]
+    pub token: ::prost::alloc::string::String,
 }
 /// ReleaseRoleResponse is the output of ReleaseRole.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1080,6 +1110,9 @@ pub struct TakeOverRoleResponse {
     /// The session that lost the role, empty when nobody held it.
     #[prost(string, tag="2")]
     pub from_session: ::prost::alloc::string::String,
+    /// The new holder's lease token, as in ClaimRoleResponse.
+    #[prost(string, tag="3")]
+    pub token: ::prost::alloc::string::String,
 }
 /// NoteRoleRequest is the input of NoteRole.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1088,7 +1121,7 @@ pub struct NoteRoleRequest {
     pub project: ::prost::alloc::string::String,
     #[prost(string, tag="2")]
     pub name: ::prost::alloc::string::String,
-    /// The writing session; it must hold the role.
+    /// A label for the writing session, for people to read. The token decides who may write.
     #[prost(string, tag="3")]
     pub session: ::prost::alloc::string::String,
     /// The epoch the writer holds. 0 skips the check; a lower one is refused as stale.
@@ -1112,6 +1145,9 @@ pub struct NoteRoleRequest {
     pub blocked_on: ::prost::alloc::string::String,
     #[prost(string, tag="12")]
     pub task_id: ::prost::alloc::string::String,
+    /// The holder's lease token.
+    #[prost(string, tag="13")]
+    pub token: ::prost::alloc::string::String,
 }
 /// NoteRoleResponse is the output of NoteRole.
 #[derive(Clone, PartialEq, ::prost::Message)]

@@ -89,8 +89,7 @@ func (st *Store) Import(ctx context.Context, req *taskv1.ImportRequest) (*taskv1
 		if err := st.rebuild(ctx); err != nil {
 			return nil, err
 		}
-		// New ops may move a role: its lease rows are worked out again from the ops.
-		if _, err := st.db.ExecContext(ctx, `DELETE FROM schema_info WHERE key LIKE ?`, keyRolePrefix+"%"); err != nil {
+		if err := st.reconcileRoles(ctx); err != nil {
 			return nil, err
 		}
 		st.changed.Notify()

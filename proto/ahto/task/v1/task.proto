@@ -235,8 +235,9 @@ service TaskService {
   // already holds it (atlas/rfc/0056, section of 2026-12-18). A role is one task under the
   // project, made on the first claim. While another session holds a live lease the call
   // is refused with FAILED_PRECONDITION "held by <session>, alive <time ago>"; after the
-  // lease ran out the claim takes the role and the change of holder is logged. A renewal
-  // writes no op: call it at least every 30 seconds, the lease holds 120.
+  // lease ran out the claim takes the role and the change of holder is logged. A new holder
+  // gets a lease token in the answer, once; the holder renews by claiming again with the
+  // token, and a renewal writes no op: call it at least every 30 seconds, the lease holds 120.
   rpc ClaimRole(ClaimRoleRequest) returns (ClaimRoleResponse) {
     option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
     option (ahto.base.v1.tool) = {idempotent: true};
@@ -245,7 +246,8 @@ service TaskService {
       body: "*"
     };
   }
-  // Gives the role up. Only the holder may; the next claim takes it at once.
+  // Gives the role up. Only the holder may, with its lease token; the next claim takes it
+  // at once.
   rpc ReleaseRole(ReleaseRoleRequest) returns (ReleaseRoleResponse) {
     option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
     option (ahto.base.v1.tool) = {idempotent: true};
@@ -264,9 +266,9 @@ service TaskService {
       body: "*"
     };
   }
-  // Appends one short line to the role's handoff log. Only the holder may, and only at
-  // its own epoch; a second session, or a holder that lost the role, is refused with
-  // who holds it. Text is masked for secrets, and cut at 400 characters.
+  // Appends one short line to the role's handoff log. Only the holder may, with its lease
+  // token, and only at its own epoch; a second session, or a holder that lost the role, is
+  // refused with who holds it. Text is masked for secrets, and cut at 400 characters.
   rpc NoteRole(NoteRoleRequest) returns (NoteRoleResponse) {
     option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
     option (google.api.http) = {
@@ -275,7 +277,8 @@ service TaskService {
     };
   }
   // Reads a role: the holder, the lease, the hop and the log folded to its latest entry
-  // for each kind and key. The next holder reads it on start. Reading renews nothing.
+  // for each kind and key. The next holder reads it on start. Reading renews nothing. A
+  // caller with only the read grant gets the restricted view (see Role.restricted).
   rpc GetRole(GetRoleRequest) returns (GetRoleResponse) {
     option (ahto.options.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -1029,6 +1032,19 @@ message Role {
   repeated RoleEntry entries = 8;
   // How many events the role has in the op log.
   int32 ops = 9;
+  // Two holders at one epoch, from two nodes that claimed while apart. Unset when the
+  // log has none. The first in log order holds the role; the other's writes are ignored.
+  RoleConflict conflict = 10;
+  // The view of a caller that holds only the read grant: the holder's name, the epoch and
+  // the lease times, with no session, node, pane, session names or log entries.
+  bool restricted = 11;
+}
+
+// RoleConflict says two sessions claimed one epoch.
+message RoleConflict {
+  int64 epoch = 1;
+  // The sessions; empty in a restricted view.
+  repeated string sessions = 2;
 }
 
 // RoleHolder is the session that holds a role.
@@ -1102,6 +1118,10 @@ message ClaimRoleRequest {
   string holder_name = 4;
   string node = 5;
   string pane = 6;
+  // The lease token of the holder, to renew the lease. A claim while another session's
+  // lease is live is refused whatever the session label says, so a session that does not
+  // have the token cannot keep or take the role.
+  string token = 7;
 }
 
 // ClaimRoleResponse is the output of ClaimRole.
@@ -1113,6 +1133,10 @@ message ClaimRoleResponse {
   bool renewed = 2;
   // The role was taken from a holder whose lease had run out.
   bool took_over = 3;
+  // The lease token of a new holder: 32 random bytes in hex, shown only here. The node
+  // keeps its hash and no log, history, export or later answer holds the token. Keep it
+  // as a secret; a lost token means waiting for the lease to lapse or an admin takeover.
+  string token = 4;
 }
 
 // ReleaseRoleRequest is the input of ReleaseRole.
@@ -1120,6 +1144,8 @@ message ReleaseRoleRequest {
   string project = 1 [(google.api.field_behavior) = REQUIRED];
   string name = 2 [(google.api.field_behavior) = REQUIRED];
   string session = 3 [(google.api.field_behavior) = REQUIRED];
+  // The holder's lease token.
+  string token = 4 [(google.api.field_behavior) = REQUIRED];
 }
 
 // ReleaseRoleResponse is the output of ReleaseRole.
@@ -1140,13 +1166,15 @@ message TakeOverRoleResponse {
   Role role = 1;
   // The session that lost the role, empty when nobody held it.
   string from_session = 2;
+  // The new holder's lease token, as in ClaimRoleResponse.
+  string token = 3;
 }
 
 // NoteRoleRequest is the input of NoteRole.
 message NoteRoleRequest {
   string project = 1 [(google.api.field_behavior) = REQUIRED];
   string name = 2 [(google.api.field_behavior) = REQUIRED];
-  // The writing session; it must hold the role.
+  // A label for the writing session, for people to read. The token decides who may write.
   string session = 3 [(google.api.field_behavior) = REQUIRED];
   // The epoch the writer holds. 0 skips the check; a lower one is refused as stale.
   int64 epoch = 4;
@@ -1160,6 +1188,8 @@ message NoteRoleRequest {
   string state = 10;
   string blocked_on = 11;
   string task_id = 12;
+  // The holder's lease token.
+  string token = 13 [(google.api.field_behavior) = REQUIRED];
 }
 
 // NoteRoleResponse is the output of NoteRole.

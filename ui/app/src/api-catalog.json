@@ -1319,7 +1319,7 @@
     "name": "ClaimRole",
     "method": "POST",
     "path": "/v1/roles/claim",
-    "description": "Takes the role of a project for a session, or renews the lease when the session\nalready holds it (atlas/rfc/0056, section of 2026-12-18). A role is one task under the\nproject, made on the first claim. While another session holds a live lease the call\nis refused with FAILED_PRECONDITION \"held by \u003csession\u003e, alive \u003ctime ago\u003e\"; after the\nlease ran out the claim takes the role and the change of holder is logged. A renewal\nwrites no op: call it at least every 30 seconds, the lease holds 120."
+    "description": "Takes the role of a project for a session, or renews the lease when the session\nalready holds it (atlas/rfc/0056, section of 2026-12-18). A role is one task under the\nproject, made on the first claim. While another session holds a live lease the call\nis refused with FAILED_PRECONDITION \"held by \u003csession\u003e, alive \u003ctime ago\u003e\"; after the\nlease ran out the claim takes the role and the change of holder is logged. A new holder\ngets a lease token in the answer, once; the holder renews by claiming again with the\ntoken, and a renewal writes no op: call it at least every 30 seconds, the lease holds 120."
   },
   {
     "tag": "task",
@@ -1347,7 +1347,7 @@
     "name": "GetRole",
     "method": "GET",
     "path": "/v1/roles",
-    "description": "Reads a role: the holder, the lease, the hop and the log folded to its latest entry\nfor each kind and key. The next holder reads it on start. Reading renews nothing."
+    "description": "Reads a role: the holder, the lease, the hop and the log folded to its latest entry\nfor each kind and key. The next holder reads it on start. Reading renews nothing. A\ncaller with only the read grant gets the restricted view (see Role.restricted)."
   },
   {
     "tag": "task",
@@ -1410,7 +1410,7 @@
     "name": "NoteRole",
     "method": "POST",
     "path": "/v1/roles/notes",
-    "description": "Appends one short line to the role's handoff log. Only the holder may, and only at\nits own epoch; a second session, or a holder that lost the role, is refused with\nwho holds it. Text is masked for secrets, and cut at 400 characters."
+    "description": "Appends one short line to the role's handoff log. Only the holder may, with its lease\ntoken, and only at its own epoch; a second session, or a holder that lost the role, is\nrefused with who holds it. Text is masked for secrets, and cut at 400 characters."
   },
   {
     "tag": "task",
@@ -1424,7 +1424,7 @@
     "name": "ReleaseRole",
     "method": "POST",
     "path": "/v1/roles/release",
-    "description": "Gives the role up. Only the holder may; the next claim takes it at once."
+    "description": "Gives the role up. Only the holder may, with its lease token; the next claim takes it\nat once."
   },
   {
     "tag": "task",
