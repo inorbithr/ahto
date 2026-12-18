@@ -215,6 +215,8 @@
       register: ahto_identity_caddy
       when: ahto_manage_caddy | bool
 
+    # Every proxy to a loopback upstream (ahto) must overwrite the three headers, the imported site files' too:
+    # Caddy passes a client-sent CF-Connecting-IP or X-Real-IP on, and ahto trusts them from loopback.
     - name: Check what the installed Caddyfile adapts to (trusted_proxies strict, the three header_up), with no request sent
       ansible.builtin.shell:
         executable: /bin/bash
@@ -224,10 +226,12 @@
             ([.apps.http.servers[] | select((.trusted_proxies.ranges // []) | length > 0)
               | select(.trusted_proxies_strict == 1)] | length > 0)
             and
-            ([.. | objects | select(.handler? == "reverse_proxy") | (.headers.request.set // {})
-              | with_entries(.key |= ascii_downcase)
-              | select(has("cf-connecting-ip") and has("x-real-ip") and has("x-forwarded-for"))
-              | [."cf-connecting-ip"[0], ."x-real-ip"[0], ."x-forwarded-for"[0]] | all(test("client_ip"))] | any)'
+            ([.. | objects | select(.handler? == "reverse_proxy")
+              | select(any(.upstreams[]?; (.dial // "") | test("^(127[.]|localhost[:]|[[]::1[]])")))] as $rp
+             | ($rp | length > 0)
+               and ($rp | all((.headers.request.set // {}) | with_entries(.key |= ascii_downcase)
+                 | has("cf-connecting-ip") and has("x-real-ip") and has("x-forwarded-for")
+                 and ([."cf-connecting-ip"[0], ."x-real-ip"[0], ."x-forwarded-for"[0]] | all(test("client_ip")?)))))'
       changed_when: false
       when: ahto_manage_caddy | bool
 

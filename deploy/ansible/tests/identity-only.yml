@@ -75,10 +75,13 @@
           echo "$*" >> "$(dirname "$0")/caddy-calls"
           case "$1" in
             validate) ! grep -q INVALID "$3" ;;
-            adapt) # what caddy adapt prints for Caddyfile.j2, cut to the parts the run checks
+            adapt|adapt-second) # what caddy adapt prints for Caddyfile.j2, cut to the parts the run checks;
+              # adapt-second adds an imported site's proxy to ahto that keeps the client's headers
               ip='["{http.vars.client_ip}"]'
               set="{\"Cf-Connecting-Ip\":$ip,\"X-Real-Ip\":$ip,\"X-Forwarded-For\":$ip}"
-              rp="{\"handler\":\"reverse_proxy\",\"headers\":{\"request\":{\"set\":$set}}}"
+              up='"upstreams":[{"dial":"127.0.0.1:8080"}]'
+              rp="{\"handler\":\"reverse_proxy\",$up,\"headers\":{\"request\":{\"set\":$set}}}"
+              [ "$1" = adapt-second ] && rp="$rp,{\"handler\":\"reverse_proxy\",$up}"
               tp='"trusted_proxies":{"source":"static","ranges":["173.245.48.0/20"]},"trusted_proxies_strict":1'
               echo "{\"apps\":{\"http\":{\"servers\":{\"srv0\":{$tp,\"routes\":[{\"handle\":[$rp]}]}}}}}" ;;
             adapt-bad) echo '{"apps":{"http":{"servers":{"srv0":{"routes":[]}}}}}' ;;
@@ -357,6 +360,40 @@
               - "'caddy adapt' in ansible_failed_result.msg or 'adapts to' in ansible_failed_result.msg"
               - (after_adapt.results[0].content | b64decode) == original
               - (after_adapt.results[1].content | b64decode) == old_caddy
+            quiet: true
+
+    - name: Start from the original files again, before the second-proxy check
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "{{ item.dest }}"
+        mode: "0644"
+      loop:
+        - {dest: "{{ scratch.path }}/ahto.yaml", content: "{{ original }}"}
+        - {dest: "{{ scratch.path }}/Caddyfile", content: "{{ old_caddy }}"}
+      loop_control:
+        label: "{{ item.dest }}"
+
+    - name: A second proxy to ahto that keeps the client's address headers puts both files back
+      block:
+        - name: Run with caddy adapt answering a config with a second ahto proxy without the overwrites
+          ansible.builtin.include_tasks: ../roles/ahto/tasks/identity.yml
+          vars:
+            ahto_caddy_adapt: "{{ scratch.path }}/caddy-stub adapt-second --config %s"
+        - name: Must not get here either
+          ansible.builtin.fail:
+            msg: the second proxy without the overwrites was not noticed
+      rescue:
+        - name: Read what is on disk after the second-proxy check
+          ansible.builtin.slurp:
+            src: "{{ item }}"
+          loop: ["{{ scratch.path }}/ahto.yaml", "{{ scratch.path }}/Caddyfile"]
+          register: after_second
+        - name: Check the run named the adapt check, and both files are the originals again
+          ansible.builtin.assert:
+            that:
+              - "'adapts to' in ansible_failed_result.msg"
+              - (after_second.results[0].content | b64decode) == original
+              - (after_second.results[1].content | b64decode) == old_caddy
             quiet: true
 
     # 5. a host with the relay's p2p block
