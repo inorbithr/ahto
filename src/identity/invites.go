@@ -563,6 +563,11 @@ func (s *Service) inviteThrottled(ctx context.Context, step string, now time.Tim
 func (s *Service) pruneInvites() {
 	now := s.now()
 	snap := s.log.Snapshot()
+	if snap == nil {
+		// The log is not read yet (a restart): without it every record would look like one the log
+		// never got, so nothing is pruned until the next call.
+		return
+	}
 	_ = s.invites.edit(func(m map[string]inviteMeta) bool {
 		changed := false
 		for id, r := range m {
