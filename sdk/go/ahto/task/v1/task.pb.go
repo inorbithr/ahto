@@ -4606,8 +4606,10 @@ func (x *RoleLease) GetSeenAt() *timestamppb.Timestamp {
 type RoleRef struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// commit, pr, task, ask, artifact, rfc, adr, test or worktree.
-	Kind          string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	Ref           string `protobuf:"bytes,2,opt,name=ref,proto3" json:"ref,omitempty"`
+	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	// What it points to: a commit id, PR number, task id, ask id or path.
+	Ref string `protobuf:"bytes,2,opt,name=ref,proto3" json:"ref,omitempty"`
+	// A short title for people to read.
 	Title         string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4826,8 +4828,10 @@ type ClaimRoleRequest struct {
 	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
 	// How people read the session.
 	HolderName string `protobuf:"bytes,4,opt,name=holder_name,json=holderName,proto3" json:"holder_name,omitempty"`
-	Node       string `protobuf:"bytes,5,opt,name=node,proto3" json:"node,omitempty"`
-	Pane       string `protobuf:"bytes,6,opt,name=pane,proto3" json:"pane,omitempty"`
+	// The node the session runs on, for people to read.
+	Node string `protobuf:"bytes,5,opt,name=node,proto3" json:"node,omitempty"`
+	// The terminal pane the session runs in, for people to read.
+	Pane string `protobuf:"bytes,6,opt,name=pane,proto3" json:"pane,omitempty"`
 	// The lease token of the holder, to renew the lease. A claim while another session's
 	// lease is live is refused whatever the session label says, so a session that does not
 	// have the token cannot keep or take the role.
@@ -5004,10 +5008,13 @@ func (x *ClaimRoleResponse) GetToken() string {
 
 // ReleaseRoleRequest is the input of ReleaseRole.
 type ReleaseRoleRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Project string                 `protobuf:"bytes,1,opt,name=project,proto3" json:"project,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Session string                 `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The project, as a name or a root task's id, as given at the claim.
+	Project string `protobuf:"bytes,1,opt,name=project,proto3" json:"project,omitempty"`
+	// The role inside the project, for example lead.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// The holder's session id, a label for people to read; the token decides who holds.
+	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
 	// The holder's lease token.
 	Token string `protobuf:"bytes,4,opt,name=token,proto3" json:"token,omitempty"`
 	// The epoch the holder holds. Required: 0 or a wrong one is refused as stale.
@@ -5246,9 +5253,11 @@ func (x *TakeOverRoleResponse) GetToken() string {
 
 // NoteRoleRequest is the input of NoteRole.
 type NoteRoleRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Project string                 `protobuf:"bytes,1,opt,name=project,proto3" json:"project,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The project, as a name or a root task's id, as given at the claim.
+	Project string `protobuf:"bytes,1,opt,name=project,proto3" json:"project,omitempty"`
+	// The role inside the project, for example lead.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// A label for the writing session, for people to read. The token decides who may write.
 	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
 	// The epoch the writer holds. Required: 0 or a wrong one is refused as stale.
@@ -5256,13 +5265,19 @@ type NoteRoleRequest struct {
 	// One of the kinds of RoleEntry, or drop to remove the entry with this key.
 	Kind string `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
 	// Empty makes a new key, such as d-7.
-	Key       string     `protobuf:"bytes,6,opt,name=key,proto3" json:"key,omitempty"`
-	Text      string     `protobuf:"bytes,7,opt,name=text,proto3" json:"text,omitempty"`
-	Why       string     `protobuf:"bytes,8,opt,name=why,proto3" json:"why,omitempty"`
-	Refs      []*RoleRef `protobuf:"bytes,9,rep,name=refs,proto3" json:"refs,omitempty"`
-	State     string     `protobuf:"bytes,10,opt,name=state,proto3" json:"state,omitempty"`
-	BlockedOn string     `protobuf:"bytes,11,opt,name=blocked_on,json=blockedOn,proto3" json:"blocked_on,omitempty"`
-	TaskId    string     `protobuf:"bytes,12,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Key string `protobuf:"bytes,6,opt,name=key,proto3" json:"key,omitempty"`
+	// The entry's text, at most 400 characters; secret-looking values are masked.
+	Text string `protobuf:"bytes,7,opt,name=text,proto3" json:"text,omitempty"`
+	// Why, at most 400 characters; secret-looking values are masked.
+	Why string `protobuf:"bytes,8,opt,name=why,proto3" json:"why,omitempty"`
+	// What the entry points to, at most 8.
+	Refs []*RoleRef `protobuf:"bytes,9,rep,name=refs,proto3" json:"refs,omitempty"`
+	// The entry's state, one of the RoleEntry states.
+	State string `protobuf:"bytes,10,opt,name=state,proto3" json:"state,omitempty"`
+	// What the entry waits for, such as an ask id.
+	BlockedOn string `protobuf:"bytes,11,opt,name=blocked_on,json=blockedOn,proto3" json:"blocked_on,omitempty"`
+	// The task the entry is about, if any.
+	TaskId string `protobuf:"bytes,12,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
 	// The holder's lease token.
 	Token         string `protobuf:"bytes,13,opt,name=token,proto3" json:"token,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -5446,9 +5461,11 @@ func (x *NoteRoleResponse) GetMasked() bool {
 
 // GetRoleRequest is the input of GetRole.
 type GetRoleRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Project       string                 `protobuf:"bytes,1,opt,name=project,proto3" json:"project,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The project, as a name or a root task's id, as given at the claim.
+	Project string `protobuf:"bytes,1,opt,name=project,proto3" json:"project,omitempty"`
+	// The role inside the project, for example lead.
+	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

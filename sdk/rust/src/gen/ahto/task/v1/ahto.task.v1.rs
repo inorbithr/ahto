@@ -984,8 +984,10 @@ pub struct RoleRef {
     /// commit, pr, task, ask, artifact, rfc, adr, test or worktree.
     #[prost(string, tag="1")]
     pub kind: ::prost::alloc::string::String,
+    /// What it points to: a commit id, PR number, task id, ask id or path.
     #[prost(string, tag="2")]
     pub r#ref: ::prost::alloc::string::String,
+    /// A short title for people to read.
     #[prost(string, tag="3")]
     pub title: ::prost::alloc::string::String,
 }
@@ -1044,8 +1046,10 @@ pub struct ClaimRoleRequest {
     /// How people read the session.
     #[prost(string, tag="4")]
     pub holder_name: ::prost::alloc::string::String,
+    /// The node the session runs on, for people to read.
     #[prost(string, tag="5")]
     pub node: ::prost::alloc::string::String,
+    /// The terminal pane the session runs in, for people to read.
     #[prost(string, tag="6")]
     pub pane: ::prost::alloc::string::String,
     /// The lease token of the holder, to renew the lease. A claim while another session's
@@ -1081,10 +1085,13 @@ pub struct ClaimRoleResponse {
 /// ReleaseRoleRequest is the input of ReleaseRole.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ReleaseRoleRequest {
+    /// The project, as a name or a root task's id, as given at the claim.
     #[prost(string, tag="1")]
     pub project: ::prost::alloc::string::String,
+    /// The role inside the project, for example lead.
     #[prost(string, tag="2")]
     pub name: ::prost::alloc::string::String,
+    /// The holder's session id, a label for people to read; the token decides who holds.
     #[prost(string, tag="3")]
     pub session: ::prost::alloc::string::String,
     /// The holder's lease token.
@@ -1125,8 +1132,10 @@ pub struct TakeOverRoleResponse {
 /// NoteRoleRequest is the input of NoteRole.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct NoteRoleRequest {
+    /// The project, as a name or a root task's id, as given at the claim.
     #[prost(string, tag="1")]
     pub project: ::prost::alloc::string::String,
+    /// The role inside the project, for example lead.
     #[prost(string, tag="2")]
     pub name: ::prost::alloc::string::String,
     /// A label for the writing session, for people to read. The token decides who may write.
@@ -1141,16 +1150,22 @@ pub struct NoteRoleRequest {
     /// Empty makes a new key, such as d-7.
     #[prost(string, tag="6")]
     pub key: ::prost::alloc::string::String,
+    /// The entry's text, at most 400 characters; secret-looking values are masked.
     #[prost(string, tag="7")]
     pub text: ::prost::alloc::string::String,
+    /// Why, at most 400 characters; secret-looking values are masked.
     #[prost(string, tag="8")]
     pub why: ::prost::alloc::string::String,
+    /// What the entry points to, at most 8.
     #[prost(message, repeated, tag="9")]
     pub refs: ::prost::alloc::vec::Vec<RoleRef>,
+    /// The entry's state, one of the RoleEntry states.
     #[prost(string, tag="10")]
     pub state: ::prost::alloc::string::String,
+    /// What the entry waits for, such as an ask id.
     #[prost(string, tag="11")]
     pub blocked_on: ::prost::alloc::string::String,
+    /// The task the entry is about, if any.
     #[prost(string, tag="12")]
     pub task_id: ::prost::alloc::string::String,
     /// The holder's lease token.
@@ -1169,8 +1184,10 @@ pub struct NoteRoleResponse {
 /// GetRoleRequest is the input of GetRole.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetRoleRequest {
+    /// The project, as a name or a root task's id, as given at the claim.
     #[prost(string, tag="1")]
     pub project: ::prost::alloc::string::String,
+    /// The role inside the project, for example lead.
     #[prost(string, tag="2")]
     pub name: ::prost::alloc::string::String,
 }

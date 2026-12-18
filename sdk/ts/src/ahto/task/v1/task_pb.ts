@@ -2571,11 +2571,15 @@ export type RoleRef = Message<"ahto.task.v1.RoleRef"> & {
   kind: string;
 
   /**
+   * What it points to: a commit id, PR number, task id, ask id or path.
+   *
    * @generated from field: string ref = 2;
    */
   ref: string;
 
   /**
+   * A short title for people to read.
+   *
    * @generated from field: string title = 3;
    */
   title: string;
@@ -2722,11 +2726,15 @@ export type ClaimRoleRequest = Message<"ahto.task.v1.ClaimRoleRequest"> & {
   holderName: string;
 
   /**
+   * The node the session runs on, for people to read.
+   *
    * @generated from field: string node = 5;
    */
   node: string;
 
   /**
+   * The terminal pane the session runs in, for people to read.
+   *
    * @generated from field: string pane = 6;
    */
   pane: string;
@@ -2809,16 +2817,22 @@ export const ClaimRoleResponseSchema: GenMessage<ClaimRoleResponse> = /*@__PURE_
  */
 export type ReleaseRoleRequest = Message<"ahto.task.v1.ReleaseRoleRequest"> & {
   /**
+   * The project, as a name or a root task's id, as given at the claim.
+   *
    * @generated from field: string project = 1;
    */
   project: string;
 
   /**
+   * The role inside the project, for example lead.
+   *
    * @generated from field: string name = 2;
    */
   name: string;
 
   /**
+   * The holder's session id, a label for people to read; the token decides who holds.
+   *
    * @generated from field: string session = 3;
    */
   session: string;
@@ -2932,11 +2946,15 @@ export const TakeOverRoleResponseSchema: GenMessage<TakeOverRoleResponse> = /*@_
  */
 export type NoteRoleRequest = Message<"ahto.task.v1.NoteRoleRequest"> & {
   /**
+   * The project, as a name or a root task's id, as given at the claim.
+   *
    * @generated from field: string project = 1;
    */
   project: string;
 
   /**
+   * The role inside the project, for example lead.
+   *
    * @generated from field: string name = 2;
    */
   name: string;
@@ -2970,31 +2988,43 @@ export type NoteRoleRequest = Message<"ahto.task.v1.NoteRoleRequest"> & {
   key: string;
 
   /**
+   * The entry's text, at most 400 characters; secret-looking values are masked.
+   *
    * @generated from field: string text = 7;
    */
   text: string;
 
   /**
+   * Why, at most 400 characters; secret-looking values are masked.
+   *
    * @generated from field: string why = 8;
    */
   why: string;
 
   /**
+   * What the entry points to, at most 8.
+   *
    * @generated from field: repeated ahto.task.v1.RoleRef refs = 9;
    */
   refs: RoleRef[];
 
   /**
+   * The entry's state, one of the RoleEntry states.
+   *
    * @generated from field: string state = 10;
    */
   state: string;
 
   /**
+   * What the entry waits for, such as an ask id.
+   *
    * @generated from field: string blocked_on = 11;
    */
   blockedOn: string;
 
   /**
+   * The task the entry is about, if any.
+   *
    * @generated from field: string task_id = 12;
    */
   taskId: string;
@@ -3047,11 +3077,15 @@ export const NoteRoleResponseSchema: GenMessage<NoteRoleResponse> = /*@__PURE__*
  */
 export type GetRoleRequest = Message<"ahto.task.v1.GetRoleRequest"> & {
   /**
+   * The project, as a name or a root task's id, as given at the claim.
+   *
    * @generated from field: string project = 1;
    */
   project: string;
 
   /**
+   * The role inside the project, for example lead.
+   *
    * @generated from field: string name = 2;
    */
   name: string;

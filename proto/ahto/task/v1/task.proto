@@ -1075,7 +1075,9 @@ message RoleLease {
 message RoleRef {
   // commit, pr, task, ask, artifact, rfc, adr, test or worktree.
   string kind = 1;
+  // What it points to: a commit id, PR number, task id, ask id or path.
   string ref = 2;
+  // A short title for people to read.
   string title = 3;
 }
 
@@ -1116,7 +1118,9 @@ message ClaimRoleRequest {
   string session = 3 [(google.api.field_behavior) = REQUIRED];
   // How people read the session.
   string holder_name = 4;
+  // The node the session runs on, for people to read.
   string node = 5;
+  // The terminal pane the session runs in, for people to read.
   string pane = 6;
   // The lease token of the holder, to renew the lease. A claim while another session's
   // lease is live is refused whatever the session label says, so a session that does not
@@ -1145,8 +1149,11 @@ message ClaimRoleResponse {
 
 // ReleaseRoleRequest is the input of ReleaseRole.
 message ReleaseRoleRequest {
+  // The project, as a name or a root task's id, as given at the claim.
   string project = 1 [(google.api.field_behavior) = REQUIRED];
+  // The role inside the project, for example lead.
   string name = 2 [(google.api.field_behavior) = REQUIRED];
+  // The holder's session id, a label for people to read; the token decides who holds.
   string session = 3 [(google.api.field_behavior) = REQUIRED];
   // The holder's lease token.
   string token = 4 [(google.api.field_behavior) = REQUIRED];
@@ -1178,7 +1185,9 @@ message TakeOverRoleResponse {
 
 // NoteRoleRequest is the input of NoteRole.
 message NoteRoleRequest {
+  // The project, as a name or a root task's id, as given at the claim.
   string project = 1 [(google.api.field_behavior) = REQUIRED];
+  // The role inside the project, for example lead.
   string name = 2 [(google.api.field_behavior) = REQUIRED];
   // A label for the writing session, for people to read. The token decides who may write.
   string session = 3 [(google.api.field_behavior) = REQUIRED];
@@ -1188,11 +1197,17 @@ message NoteRoleRequest {
   string kind = 5 [(google.api.field_behavior) = REQUIRED];
   // Empty makes a new key, such as d-7.
   string key = 6;
+  // The entry's text, at most 400 characters; secret-looking values are masked.
   string text = 7;
+  // Why, at most 400 characters; secret-looking values are masked.
   string why = 8;
+  // What the entry points to, at most 8.
   repeated RoleRef refs = 9;
+  // The entry's state, one of the RoleEntry states.
   string state = 10;
+  // What the entry waits for, such as an ask id.
   string blocked_on = 11;
+  // The task the entry is about, if any.
   string task_id = 12;
   // The holder's lease token.
   string token = 13 [(google.api.field_behavior) = REQUIRED];
@@ -1207,7 +1222,9 @@ message NoteRoleResponse {
 
 // GetRoleRequest is the input of GetRole.
 message GetRoleRequest {
+  // The project, as a name or a root task's id, as given at the claim.
   string project = 1 [(google.api.field_behavior) = REQUIRED];
+  // The role inside the project, for example lead.
   string name = 2 [(google.api.field_behavior) = REQUIRED];
 }
 
