@@ -164,7 +164,11 @@ and reads the network of that id first, so a refused run (a share glob that woul
 nothing. After the restart the host asks, with no session: `/v1/identity/authority` and `/v1/identity/persons` answer 401,
 `/v1/p2p/networks` is refused, `/v1/source/repositories` answers 200 and lists every shared repository (an anonymous visitor
 still reads at visitor limits), one source read answers 200, and through the proxy (`curl --resolve <domain>:443:127.0.0.1
-https://<domain>/api/v1/identity/authority`; the Caddyfile sends `/api/*` to ahto) the same 401 comes back. A failure rolls back.
+https://<domain>/api/v1/identity/authority`; the Caddyfile sends `/api/*` to ahto) the same 401 comes back. Last, one POST to `/v1/identity/invites/peek` with no session and an invented 43-character token (never logged) must answer
+4xx `no such invite`, like any unknown invite, with no field that names a person; a 5xx or a named person fails the run. A failure rolls back.
+`--check` is a dry run: it reads the version and the node's public values, reports what it would change and changes, restarts and sends
+nothing (the post-checks, the peek and the restore are skipped). The demo Caddyfile serves the app at exactly `/invite` (the invite
+link `<origin>/invite#TOKEN`); `/invite/x` and every other path but the listed ones stay 404.
 The failure message names the first failing task and its message. If the run is cut off mid-block (a lost SSH session), put
 the files back by hand: `cp /etc/ahto/ahto.yaml.ahto_identity-<stamp>.bak /etc/ahto/ahto.yaml`, the same for
 `/etc/caddy/Caddyfile`, then `systemctl reload caddy; systemctl restart ahto`.

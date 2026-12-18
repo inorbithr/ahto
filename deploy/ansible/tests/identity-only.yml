@@ -10,7 +10,11 @@
 #   3. an empty (or missing) share list fails before anything changes;
 #   4. a failing health check puts ahto.yaml and the Caddyfile back from their backups;
 #   5. on a host with the relay's p2p block, the relay network stays, and a later relay run keeps the identity network;
-#   6. a hand-written p2p outside the block is refused and the file is left as it was.
+#   6. a hand-written p2p outside the block is refused and the file is left as it was;
+#   7. the post-check peek (one POST, no session, an invented token) is sent once per run, and a 5xx or an answer
+#      that names a person fails the run and restores both files;
+#   8. a --check run changes nothing on the scratch host (every file's hash, no key, no backup, no peek) and
+#      restores nothing.
 # Run by scripts/deploy-check.sh ansible.
 - name: Check the identity-only run
   hosts: localhost
@@ -251,6 +255,16 @@
           - keys.results | map(attribute='stat.exists') | list == [true, true, true]
           - keys.results[0].stat.mode == '0600'
           - keys.results[1].stat.mode == '0600'
+        quiet: true
+
+    - name: Read how many peeks the stub gateway got
+      ansible.builtin.slurp:
+        src: "{{ scratch.path }}/peeks"
+      register: peeks_first
+
+    - name: Check the first run peeked once, with an invented token
+      ansible.builtin.assert:
+        that: (peeks_first.content | b64decode).splitlines() | length == 1
         quiet: true
 
     # 2. second run
@@ -591,6 +605,138 @@
       vars:
         try_shares: ["github.com/missing/*"]
         expect_msg: a visitor does not see github.com/missing/*
+
+    # 11. the peek answers a 5xx, or names a person
+    - name: Make the stub gateway answer the peek with a 500
+      ansible.builtin.copy:
+        content: "500"
+        dest: "{{ scratch.path }}/peek-mode"
+        mode: "0644"
+
+    - name: A peek answered with a 5xx fails the run and restores both files
+      ansible.builtin.include_tasks: identity-expect-fail.yml
+      vars:
+        try_shares: ["github.com/acme/*"]
+        expect_msg: was answered 500
+
+    - name: Make the stub gateway answer the peek with a refusal that names a person
+      ansible.builtin.copy:
+        content: name
+        dest: "{{ scratch.path }}/peek-mode"
+        mode: "0644"
+
+    - name: A peek answer that names a person fails the run
+      ansible.builtin.include_tasks: identity-expect-fail.yml
+      vars:
+        try_shares: ["github.com/acme/*"]
+        expect_msg: naming a person
+
+    - name: The peek answers as an unknown token again
+      ansible.builtin.file:
+        path: "{{ scratch.path }}/peek-mode"
+        state: absent
+
+    # 12. a --check run changes nothing
+    - name: Start from the original files again, before the --check run
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "{{ item.dest }}"
+        mode: "0644"
+      loop:
+        - {dest: "{{ scratch.path }}/ahto.yaml", content: "{{ original }}"}
+        - {dest: "{{ scratch.path }}/Caddyfile", content: "{{ old_caddy }}"}
+      loop_control:
+        label: "{{ item.dest }}"
+
+    - name: Remove the keys and backups of the earlier cases (a fresh host)
+      ansible.builtin.shell: rm -rf home/.local/share/ahto/p2p *.ahto_identity-*.bak peeks
+      args:
+        chdir: "{{ scratch.path }}"
+      changed_when: true
+
+    # every file under the scratch host but the stubs' call logs and this check's own files, by hash, with its name
+    - name: Take a snapshot of the host
+      ansible.builtin.shell: >-
+        set -o pipefail; find . -type f ! -name calls ! -name caddy-calls ! -name port ! -name pid ! -name check.log
+        ! -name check-vars.json -exec shasum {} + | sort
+      args:
+        executable: /bin/bash
+        chdir: "{{ scratch.path }}"
+      register: snap_before
+      changed_when: false
+
+    - name: Count the stub's calls before
+      ansible.builtin.slurp:
+        src: "{{ scratch.path }}/calls"
+      register: calls_pre_check
+
+    # ansible_check_mode follows the command line, so the dry run is a child ansible-playbook --check on the same
+    # scratch values (written as JSON here).
+    - name: Write the scratch values for the child run
+      ansible.builtin.copy:
+        content: "{{ child_vars | to_nice_json }}"
+        dest: "{{ scratch.path }}/check-vars.json"
+        mode: "0644"
+      vars:
+        child_vars:
+          ahto_manage_services: false
+          ahto_relay_become: false
+          ahto_relay_home: "{{ ahto_relay_home }}"
+          ahto_bin: "{{ ahto_bin }}"
+          ahto_config_path: "{{ ahto_config_path }}"
+          ahto_caddyfile_path: "{{ ahto_caddyfile_path }}"
+          ahto_caddyfile_template: "{{ ahto_caddyfile_template }}"
+          ahto_caddy_validate: "{{ ahto_caddy_validate }}"
+          ahto_caddy_adapt: "{{ ahto_caddy_adapt }}"
+          ahto_domain: "{{ ahto_domain }}"
+          ahto_listen: "{{ ahto_listen }}"
+          ahto_relay_health_retries: 1
+          ahto_relay_health_delay: 0
+          ahto_identity_shares: "{{ ahto_identity_shares }}"
+          ahto_identity_proxy_url: "{{ ahto_identity_proxy_url }}"
+          ahto_identity_proxy_resolve: ""
+
+    - name: Run the identity tasks with --check
+      ansible.builtin.shell: >-
+        ansible-playbook -i localhost, --check {{ playbook_dir }}/identity-check-inner.yml
+        -e scratch_vars={{ scratch.path }}/check-vars.json > {{ scratch.path }}/check.log 2>&1; echo $?
+      register: check_run
+      changed_when: false
+
+    - name: Show the log of a --check run that failed
+      ansible.builtin.command: tail -n 40 {{ scratch.path }}/check.log
+      changed_when: false
+      failed_when: true
+      when: check_run.stdout | trim != '0'
+
+    - name: Take a snapshot again
+      ansible.builtin.shell: >-
+        set -o pipefail; find . -type f ! -name calls ! -name caddy-calls ! -name port ! -name pid ! -name check.log
+        ! -name check-vars.json -exec shasum {} + | sort
+      args:
+        executable: /bin/bash
+        chdir: "{{ scratch.path }}"
+      register: snap_after
+      changed_when: false
+
+    - name: Read the stub's calls
+      ansible.builtin.slurp:
+        src: "{{ scratch.path }}/calls"
+      register: calls_check
+
+    - name: Check the --check run changed nothing, sent no peek and only read
+      vars:
+        before: "{{ (calls_pre_check.content | b64decode).splitlines() | length }}"
+        new: "{{ (calls_check.content | b64decode).splitlines()[before | int :] }}"
+      ansible.builtin.assert:
+        that:
+          - snap_after.stdout == snap_before.stdout
+          # only reads reached the stub ahto: the version, the node's id and the network (no `init`)
+          - new | length == 3
+          - new | select('search', ' init ') | list | length == 0
+          # the peek was never sent
+          - not ((scratch.path ~ '/peeks') is exists)
+        quiet: true
 
     - name: Stop the stub gateway
       ansible.builtin.shell: kill "$(cat "{{ scratch.path }}/pid")"
