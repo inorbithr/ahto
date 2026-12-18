@@ -222,16 +222,30 @@
         executable: /bin/bash
         cmd: |
           set -o pipefail
-          {{ ahto_caddy_adapt | replace('%s', ahto_caddyfile_path | quote) }} 2>/dev/null | jq -e '
-            ([.apps.http.servers[] | select((.trusted_proxies.ranges // []) | length > 0)
-              | select(.trusted_proxies_strict == 1)] | length > 0)
-            and
-            ([.. | objects | select(.handler? == "reverse_proxy")
-              | select(any(.upstreams[]?; (.dial // "") | test("^(127[.]|localhost[:]|[[]::1[]])")))] as $rp
-             | ($rp | length > 0)
-               and ($rp | all((.headers.request.set // {}) | with_entries(.key |= ascii_downcase)
-                 | has("cf-connecting-ip") and has("x-real-ip") and has("x-forwarded-for")
-                 and ([."cf-connecting-ip"[0], ."x-real-ip"[0], ."x-forwarded-for"[0]] | all(test("client_ip")?)))))'
+          {{ ahto_caddy_adapt | replace('%s', ahto_caddyfile_path | quote) }} 2>/dev/null | python3 -c '
+          import json, re, sys
+          c = json.load(sys.stdin)
+          def walk(o):
+              if isinstance(o, dict):
+                  yield o
+                  for v in o.values():
+                      yield from walk(v)
+              elif isinstance(o, list):
+                  for v in o:
+                      yield from walk(v)
+          servers = ((c.get("apps") or {}).get("http") or {}).get("servers") or {}
+          strict = any((s.get("trusted_proxies") or {}).get("ranges") and s.get("trusted_proxies_strict") == 1
+                       for s in servers.values())
+          loop = re.compile(r"^(127\.|localhost:|\[::1\]|0\.0\.0\.0:)")
+          proxies = [o for o in walk(c) if o.get("handler") == "reverse_proxy"
+                     and any(loop.match(str((u or {}).get("dial") or "")) for u in o.get("upstreams") or [])]
+          def overwrites(o):
+              sets = {k.lower(): v for k, v in
+                      ((((o.get("headers") or {}).get("request") or {}).get("set")) or {}).items()}
+              return all(isinstance(sets.get(h), list) and sets[h] and "client_ip" in str(sets[h][0])
+                         for h in ("cf-connecting-ip", "x-real-ip", "x-forwarded-for"))
+          sys.exit(0 if strict and proxies and all(overwrites(o) for o in proxies) else 1)
+          '
       changed_when: false
       when: ahto_manage_caddy | bool
 
