@@ -22,6 +22,7 @@ import (
 	"github.com/inorbithr/ahto/src/internal/hidden"
 	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/internal/tick"
+	"github.com/inorbithr/ahto/src/sandbox"
 )
 
 // Limits of Watch.
@@ -67,6 +68,9 @@ type Service struct {
 	// ("identity", "p2p.phone"); GetInfo merges them into capabilities with the ones the
 	// binary registers (buildinfo.Capabilities). Nil means none.
 	Features func() []string
+	// Sandbox is the host's sandbox probe, for GetSandbox (sandbox.Probe, cached after its
+	// first run). Nil answers an empty report.
+	Sandbox func() *sandbox.Report
 	// NodeCredential is the gateway's own node key as a credential id in hex
 	// (identity.Service.Owner), for GetInfo. Nil, or "", leaves it out.
 	NodeCredential func() string
@@ -163,6 +167,28 @@ func (s *Service) GetInfo(ctx context.Context, _ *basev1.GetInfoRequest) (*basev
 	if s.SpillHits != nil {
 		total, hour := s.SpillHits()
 		out.SpillCapHits, out.SpillCapHitsLastHour = int32(total), int32(hour) //nolint:gosec // bounded record
+	}
+	return out, nil
+}
+
+// GetSandbox answers the host's sandbox probe. It reads the cached report and runs no
+// probe; a public gateway answers the names and statuses without the kernel and the reasons.
+func (s *Service) GetSandbox(context.Context, *basev1.GetSandboxRequest) (*basev1.GetSandboxResponse, error) {
+	out := &basev1.GetSandboxResponse{Os: runtime.GOOS, Arch: runtime.GOARCH}
+	if s.Sandbox == nil {
+		return out, nil
+	}
+	r := s.Sandbox()
+	out.Os, out.Arch, out.ProbedAt = r.OS, r.Arch, r.ProbedAt.Format(time.RFC3339)
+	if !s.Public {
+		out.Kernel = r.Kernel
+	}
+	out.Items = make([]*basev1.SandboxItem, len(r.Items))
+	for i, it := range r.Items {
+		out.Items[i] = &basev1.SandboxItem{Name: it.Name, Status: it.Status, Value: it.Value, Reason: it.Reason}
+		if s.Public {
+			out.Items[i].Value, out.Items[i].Reason = "", ""
+		}
 	}
 	return out, nil
 }

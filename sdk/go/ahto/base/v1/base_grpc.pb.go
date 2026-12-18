@@ -24,6 +24,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	BaseService_Ping_FullMethodName         = "/ahto.base.v1.BaseService/Ping"
 	BaseService_GetInfo_FullMethodName      = "/ahto.base.v1.BaseService/GetInfo"
+	BaseService_GetSandbox_FullMethodName   = "/ahto.base.v1.BaseService/GetSandbox"
 	BaseService_ListServices_FullMethodName = "/ahto.base.v1.BaseService/ListServices"
 	BaseService_CheckUpdate_FullMethodName  = "/ahto.base.v1.BaseService/CheckUpdate"
 	BaseService_WatchStatus_FullMethodName  = "/ahto.base.v1.BaseService/WatchStatus"
@@ -41,6 +42,14 @@ type BaseServiceClient interface {
 	// Returns the version, the environment, the build, the runtime and the listen
 	// settings of the running gateway.
 	GetInfo(ctx context.Context, in *GetInfoRequest, opts ...grpc.CallOption) (*GetInfoResponse, error)
+	// Says what the machine the gateway runs on offers for an OS-level agent sandbox: the
+	// kernel, the Landlock ABI, seccomp filter mode, unprivileged user namespaces, cgroup v2
+	// delegation and whether it runs in a container (Linux), sandbox-exec (macOS), and whether
+	// the Firecracker provider could run. It is read once at start-up and cached; asking
+	// costs no probe. It reports facts only: no run uses a sandbox from it yet, so it never
+	// says a sandbox is active (RFC 0061). A gateway in public mode answers the item names
+	// and statuses without the kernel and the reasons.
+	GetSandbox(ctx context.Context, in *GetSandboxRequest, opts ...grpc.CallOption) (*GetSandboxResponse, error)
 	// Lists the backends the gateway forwards to, with the services each one serves and
 	// whether its descriptors are loaded.
 	ListServices(ctx context.Context, in *ListServicesRequest, opts ...grpc.CallOption) (*ListServicesResponse, error)
@@ -83,6 +92,16 @@ func (c *baseServiceClient) GetInfo(ctx context.Context, in *GetInfoRequest, opt
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetInfoResponse)
 	err := c.cc.Invoke(ctx, BaseService_GetInfo_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *baseServiceClient) GetSandbox(ctx context.Context, in *GetSandboxRequest, opts ...grpc.CallOption) (*GetSandboxResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetSandboxResponse)
+	err := c.cc.Invoke(ctx, BaseService_GetSandbox_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -158,6 +177,14 @@ type BaseServiceServer interface {
 	// Returns the version, the environment, the build, the runtime and the listen
 	// settings of the running gateway.
 	GetInfo(context.Context, *GetInfoRequest) (*GetInfoResponse, error)
+	// Says what the machine the gateway runs on offers for an OS-level agent sandbox: the
+	// kernel, the Landlock ABI, seccomp filter mode, unprivileged user namespaces, cgroup v2
+	// delegation and whether it runs in a container (Linux), sandbox-exec (macOS), and whether
+	// the Firecracker provider could run. It is read once at start-up and cached; asking
+	// costs no probe. It reports facts only: no run uses a sandbox from it yet, so it never
+	// says a sandbox is active (RFC 0061). A gateway in public mode answers the item names
+	// and statuses without the kernel and the reasons.
+	GetSandbox(context.Context, *GetSandboxRequest) (*GetSandboxResponse, error)
 	// Lists the backends the gateway forwards to, with the services each one serves and
 	// whether its descriptors are loaded.
 	ListServices(context.Context, *ListServicesRequest) (*ListServicesResponse, error)
@@ -191,6 +218,9 @@ func (UnimplementedBaseServiceServer) Ping(context.Context, *PingRequest) (*Ping
 }
 func (UnimplementedBaseServiceServer) GetInfo(context.Context, *GetInfoRequest) (*GetInfoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetInfo not implemented")
+}
+func (UnimplementedBaseServiceServer) GetSandbox(context.Context, *GetSandboxRequest) (*GetSandboxResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSandbox not implemented")
 }
 func (UnimplementedBaseServiceServer) ListServices(context.Context, *ListServicesRequest) (*ListServicesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListServices not implemented")
@@ -257,6 +287,24 @@ func _BaseService_GetInfo_Handler(srv interface{}, ctx context.Context, dec func
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(BaseServiceServer).GetInfo(ctx, req.(*GetInfoRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _BaseService_GetSandbox_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSandboxRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(BaseServiceServer).GetSandbox(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: BaseService_GetSandbox_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(BaseServiceServer).GetSandbox(ctx, req.(*GetSandboxRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -333,6 +381,10 @@ var BaseService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetInfo",
 			Handler:    _BaseService_GetInfo_Handler,
+		},
+		{
+			MethodName: "GetSandbox",
+			Handler:    _BaseService_GetSandbox_Handler,
 		},
 		{
 			MethodName: "ListServices",

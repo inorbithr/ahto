@@ -838,6 +838,41 @@ These are requirements on the design above; each has a test in the test plan.
 4. **Seatbelt (macOS).** Profile generator, self-test, the tool-call exec log.
 5. **Default `auto`**, docs, the Windows-to-peer message.
 
+## Phase 0 built (2026-12-18)
+
+The probe is in, with no behaviour change: no run uses a sandbox, and `GetInfo` names no
+`agent-sandbox` capability, because section 7 says `agent-sandbox` and its children mean an
+active provider and a capability is never re-meant (ADR 0082). Phase 1 adds the names when a
+provider is active.
+
+**API shape.** `src/sandbox.Probe(Options) *Report` (cached, one lock and no allocation after the
+first call; `Run` is uncached). A `Report` holds `os`, `arch`, `kernel`, `probed_at` and `items`;
+an `Item` holds `name`, `status` (`ok` or `missing`), `value` and `reason`. Items on Linux:
+`landlock` (ABI from `landlock_create_ruleset` with `LANDLOCK_CREATE_RULESET_VERSION`), `seccomp`
+(`prctl(PR_SET_SECCOMP, FILTER, NULL)`: `EFAULT` means the mode exists), `userns` (a child that
+clones into a new user namespace; the sysctls explain a refusal), `cgroup2` (the unified
+hierarchy mounted and this process's own group writable), `container` (`ok` means inside a
+container: `src/internal/container`, now also behind `buildinfo.InstalledBy`); on macOS `seatbelt`
+(`/usr/bin/sandbox-exec` runs `/usr/bin/true` under `(version 1)(allow default)(deny network*)`);
+on every OS `firecracker` (`firecracker.Availability`, which is `Preflight` as one item: KVM, CPU
+flag, cgroup v2, the configured binaries). It is exposed as `BaseService.GetSandbox`
+(`GET /v1/base/sandbox`, `NEED_READ`, MCP tool `base_get_sandbox`; a public gateway drops the kernel
+and the reasons) and as `ahto sandbox probe [-o json]`. Warm-up runs in a goroutine at `ahto serve`.
+
+**Not done here.** The probe result in the run's first event (`runs.KindState`, phase `starting`,
+`agent.State`) is left to phase 1: that event is sent for every run, sandboxed or not, and in
+phase 0 it would show a probe for a run that uses none. It needs a field on `agent.State`.
+
+**Found (2026-12-18).** Linux 6.14 (Ubuntu), amd64: Landlock ABI 6, seccomp filter, user
+namespaces ok, no cgroup delegation for an ordinary login session, not in a container, no
+Firecracker binary named. The same binary inside a default `ubuntu:24.04` container (Docker
+28.3.2, default seccomp profile, root): Landlock ABI 6 and seccomp ok, so the Landlock syscalls
+are allowed by that default profile on that kernel (settles the first "not proven" row for this
+one Docker version and kernel; older Docker versions and kernels are still to run); user
+namespaces refused (the profile blocks `clone(CLONE_NEWUSER)`), cgroup v2 not writable, `/dev/kvm`
+absent. macOS 27 (arm64): `sandbox-exec` exists and runs `/usr/bin/true` under the self-test
+profile (not deprecated away on this release); no Landlock, no namespaces.
+
 ## Test plan
 
 Grouped, targeted, as the repository's rules ask; heavy ones on a Linux host.

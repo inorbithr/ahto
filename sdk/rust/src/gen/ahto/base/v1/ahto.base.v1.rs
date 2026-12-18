@@ -212,6 +212,48 @@ pub struct Surface {
     #[prost(string, tag="2")]
     pub path: ::prost::alloc::string::String,
 }
+/// GetSandboxRequest is the input of GetSandbox.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetSandboxRequest {
+}
+/// GetSandboxResponse is the output of GetSandbox: what the host offers, probed once.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GetSandboxResponse {
+    /// The operating system as Go names it: "linux", "darwin" or "windows".
+    #[prost(string, tag="1")]
+    pub os: ::prost::alloc::string::String,
+    /// The CPU architecture as Go names it, such as arm64.
+    #[prost(string, tag="2")]
+    pub arch: ::prost::alloc::string::String,
+    /// The kernel's name and release, such as "Linux 6.8.0-1" or "Darwin 25.1.0". Empty on a
+    /// public gateway.
+    #[prost(string, tag="3")]
+    pub kernel: ::prost::alloc::string::String,
+    /// When the probe ran, RFC 3339 in UTC. It ran once, at the first ask or at start-up.
+    #[prost(string, tag="4")]
+    pub probed_at: ::prost::alloc::string::String,
+    /// One entry per probed fact, in a fixed order: landlock, seccomp, userns, cgroup2 and
+    /// container on Linux, seatbelt on macOS, and firecracker everywhere.
+    #[prost(message, repeated, tag="5")]
+    pub items: ::prost::alloc::vec::Vec<SandboxItem>,
+}
+/// SandboxItem is one probed fact.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SandboxItem {
+    /// The fact: landlock, seccomp, userns, cgroup2, container, seatbelt or firecracker.
+    #[prost(string, tag="1")]
+    pub name: ::prost::alloc::string::String,
+    /// "ok" when the host offers it, "missing" when it does not. For container, "ok" means the
+    /// gateway runs inside a container (a fact to read, not a defect).
+    #[prost(string, tag="2")]
+    pub status: ::prost::alloc::string::String,
+    /// The short fact behind the status, such as "abi 4" or "docker". Empty when missing.
+    #[prost(string, tag="3")]
+    pub value: ::prost::alloc::string::String,
+    /// Why, in one sentence. Empty on a public gateway.
+    #[prost(string, tag="4")]
+    pub reason: ::prost::alloc::string::String,
+}
 /// ListServicesRequest is the input of ListServices.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListServicesRequest {

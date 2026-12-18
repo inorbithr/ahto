@@ -358,6 +358,9 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 			surfaces = append(surfaces, sf)
 		}
 	}
+	if cmd.Name == "serve" { // the host probe runs once, off the request path, so GetSandbox only reads it
+		go sandbox.Probe(sandboxProbeOptions(cfg))
+	}
 	opts := protocol.Options{
 		Version:         cmd.Root().Version,
 		Environment:     string(cfg.Env),
@@ -379,6 +382,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 			}
 			return out
 		},
+		Sandbox:     func() *sandbox.Report { return sandbox.Probe(sandboxProbeOptions(cfg)) },
 		Builtin:     fns.IsBuiltin,
 		ResolveRepo: src.ResolveRepo, // the one hook: identity's scoped roles and the pin both use it
 		NotReady: func() (string, string) { // the heads first, then the authority (sign-in needs its genesis)
