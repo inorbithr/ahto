@@ -1781,21 +1781,39 @@ owner's device signed it and a process that took no part can re-check it.
 | `key_id` | lower-case hex SHA-256 of the signer's key (KeyV2's form), the hash `device_key_hash` already commits to |
 
 **The signed object** is the answer form of this RFC (same domain `ahto-phone-answer-v1`, same
-digest, same strict parser) with five keys added to its closed set: `ask` (the ask id), `option` (the chosen
-option text, exactly as shown), and for a merge `repo` (`owner/repo`), `pr` (the number) and `head` (the full
-commit id, 40 or 64 lower-case hex digits). A kept merge go also has `v` (1), `nonce`, `signed_at` and
-`expires_at`. It needs no `item`, `hash` or `aud`: it is checked outside the app that asked.
+digest, same strict parser) with five keys added to its set: `ask`, `option`, `repo`, `pr` and `head`. A merge
+go has a CLOSED key set: `v` (1), `ask` (the ask id, ASCII, not empty), `code`, `option`, `repo`
+(`owner/repo`), `pr` (the number), `head` (the full commit id, 40 or 64 lower-case hex digits), `nonce` (ASCII,
+at least 16 bytes), `signed_at` and `expires_at`. Every other key is refused, `item`, `hash`, `aud`, `op`, `net`,
+`node`, `request_hash`, `edit_sha256` and `text` included: nothing of an ordinary answer is read by the check.
+`code` is the new code `merge` (`PhoneCodeMerge`), required, with no `text`. Only `merge` unlocks a merge: an
+ordinary `approve`, `allow_once` or any other code under the shared domain never does, and neither does a
+`deny` beside a "Merge" option. The `option` must equal exactly `Merge` or `Merge #<pr>` (the pull request
+asked), not begin with it. The text rule is the one of `PhoneAnswerText` (`phoneBadRune`: no control, format,
+line or paragraph separator or bidirectional character), and `ask`, `repo`, `nonce`, `head` are ASCII only.
+
+**What the device shows.** For a merge go the device draws its own fixed label, the repository and pull
+request (`repo#pr`) and the short head, all taken from the very fields it signs (`repo`, `pr`, `head`). It
+never draws the asker's label or title, so what the person read and what was signed cannot differ.
 
 **Where the keys come from.** The paired device keys ahto already knows: the phone's answer key pinned at the
 Admit click (above) and, for an answer on the Mac, the Mac's own device key. `ahto ask verify --keys <file>`
-reads them, one base64url key (KeyV2's form) per line. A key that is not in the file is refused.
+reads them, one base64url key (KeyV2's form) per line. A key that is not in the file is refused. The file is
+the whole trust root, so the command refuses one that is a link, is not owned by the user or can be written by
+group or others (`identity.CheckTrustFile`, the mode rule `LoadPeer` already applies to its sidecar). The
+guard runs `verify`, not the agent that wants the merge, and its keys come from the node's paired-device store
+or from key ids pinned in the guard's own config. A keys file the gated agent can write proves nothing.
 
 **What `ahto ask verify --record <file> --pr owner/repo#n --head <sha> --keys <file>` checks**, in order: the
 key id names a known key; the signature is valid over `DomainDigest("ahto-phone-answer-v1", signed)` and its
 s is the low one; the signed bytes parse by the strict rule (no unknown or repeated key, plain integers, no
-escape, `v` 1, a full head); the option starts with `Merge`; `repo`, `pr` and `head` equal the ones asked;
+escape, `v` 1, a full head); the code is `merge`; the option is exactly `Merge` or `Merge #<pr>`; `repo`, `pr` and `head` equal the ones asked;
 `now` is not after `expires_at`, and `signed_at` is not more than 2 minutes ahead. It exits 0 or prints one
 plain reason and exits 1.
+
+**The guard merges that head.** The guard reads the pull request's current head itself (not from the
+asker) and merges with `gh pr merge --match-head-commit <head>` (or the API `sha` field), so a push after the
+go makes the merge fail instead of landing other code.
 
 **Replay and expiry.** A window is at most 10 minutes (the ordinary limit above). A go names one head, so
 it cannot move to another head or pull request; replaying it for the same head repeats the same merge. A

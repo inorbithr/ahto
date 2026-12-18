@@ -14,6 +14,7 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
+	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/p2p"
 )
 
@@ -27,7 +28,7 @@ func AskCommand() *ucli.Command {
 			Name:  "verify",
 			Usage: "exit 0 only if a kept answer is the owner's device-signed go to merge one head",
 			Description: "The record is the JSON the owner's device kept (signed, signature, key_id). " +
-				"The keys file lists the paired device keys, one base64url key per line, # for notes. " +
+				"The keys file lists the paired device keys, one base64url key per line, # for notes; a link, a file that is not yours or one others can write is refused. " +
 				"On a refusal it prints one plain reason and exits 1.",
 			Flags: []ucli.Flag{
 				&ucli.StringFlag{Name: "record", Usage: "the kept answer file", Required: true},
@@ -64,6 +65,9 @@ func askVerify(_ context.Context, cmd *ucli.Command) error {
 
 // readDeviceKeys reads one base64url device key per line; a blank line and a # line are skipped.
 func readDeviceKeys(path string) ([][]byte, error) {
+	if err := identity.CheckTrustFile(path); err != nil {
+		return nil, err
+	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err

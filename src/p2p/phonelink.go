@@ -1182,6 +1182,9 @@ func verifyPhoneSigned(domain string, key, signed, sig []byte) bool {
 const (
 	PhoneCodeDenyWithReason = "deny_with_reason"
 	PhoneCodeReply          = "reply"
+	// PhoneCodeMerge is the code of a merge go (RFC 0052, "A kept answer an outside verifier
+	// re-checks"): it carries no text, and only it unlocks a merge.
+	PhoneCodeMerge = "merge"
 )
 
 // signedFields walks the top-level object of a signed answer by hand and returns the raw bytes of
@@ -1219,6 +1222,12 @@ func signedFields(signed []byte) (map[string]json.RawMessage, error) {
 		return nil, errors.New("the signed answer is not one JSON object")
 	}
 	return f, nil
+}
+
+// phoneBadRune is the one string rule of the signed answer (RFC 0052): a control or format
+// character, a line or paragraph separator and a bidirectional control are refused, never stripped.
+func phoneBadRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' || unicode.Is(unicode.Bidi_Control, r)
 }
 
 // PhoneAnswerText reads the text of a signed answer (RFC 0052) and applies its rules; call it
@@ -1267,7 +1276,7 @@ func PhoneAnswerText(signed []byte) (string, error) {
 		return "", fmt.Errorf("text is over %d characters", PhoneMaxText)
 	}
 	for _, r := range t {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' || unicode.Is(unicode.Bidi_Control, r) {
+		if phoneBadRune(r) {
 			return "", errors.New("text must be one paragraph without control, format or bidirectional characters")
 		}
 	}

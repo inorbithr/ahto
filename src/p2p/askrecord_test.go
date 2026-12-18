@@ -18,7 +18,7 @@ var updateAskGolden = flag.Bool("update-ask-golden", false, "rewrite testdata/as
 const (
 	askHeadA  = "0123456789abcdef0123456789abcdef01234567"
 	askHeadB  = "fedcba9876543210fedcba9876543210fedcba98"
-	askSigned = `{"ask":"apr_example01","expires_at":1797422460000,"head":"` + askHeadA + `","nonce":"AAECAwQFBgcICQoLDA0ODw","option":"Merge #1850","pr":1850,"repo":"inorbithr/ahto","signed_at":1797422400000,"v":1}`
+	askSigned = `{"ask":"apr_example01","code":"merge","expires_at":1797422460000,"head":"` + askHeadA + `","nonce":"AAECAwQFBgcICQoLDA0ODw","option":"Merge #1850","pr":1850,"repo":"inorbithr/ahto","signed_at":1797422400000,"v":1}`
 )
 
 var askNow = time.UnixMilli(1797422430000)
@@ -104,6 +104,27 @@ func TestVerifyAskRecord(t *testing.T) {
 		{"short head", askRecord(t, key, pub, with(askHeadA, askHeadA[:12]), nil), [][]byte{pub}, AskWant{want.Repo, want.PR, askHeadA[:12]}, askNow, "head is not a full lower-case hex commit id"},
 		{"unknown key in signed", askRecord(t, key, pub, with(`"v":1`, `"v":1,"z":1`), nil), [][]byte{pub}, want, askNow, `the key "z" is not one the answer has`},
 		{"missing repo", askRecord(t, key, pub, strings.Replace(askSigned, `"repo":"inorbithr/ahto",`, "", 1), nil), [][]byte{pub}, want, askNow, "the signed answer has no repo"},
+		{"code deny with a Merge option", askRecord(t, key, pub, with(`"code":"merge"`, `"code":"deny"`), nil), [][]byte{pub}, want, askNow, `the code "deny" is not "merge"`},
+		{"code approve", askRecord(t, key, pub, with(`"code":"merge"`, `"code":"approve"`), nil), [][]byte{pub}, want, askNow, `the code "approve" is not "merge"`},
+		{"no code", askRecord(t, key, pub, with(`"code":"merge",`, ""), nil), [][]byte{pub}, want, askNow, "the signed answer has no code"},
+		{"deny_with_reason with text", askRecord(t, key, pub, with(`"code":"merge"`, `"code":"deny_with_reason","text":"not now"`), nil), [][]byte{pub}, want, askNow, `the key "text" is not allowed in a merge go`},
+		{"option with a reason after it", askRecord(t, key, pub, with("Merge #1850", "Merge: no, hold"), nil), [][]byte{pub}, want, askNow, `the option "Merge: no, hold" is not a merge`},
+		{"option sharing only a prefix", askRecord(t, key, pub, with("Merge #1850", "Mergers are frozen, hold"), nil), [][]byte{pub}, want, askNow, `the option "Mergers are frozen, hold" is not a merge`},
+		{"option for another pr", askRecord(t, key, pub, with("Merge #1850", "Merge #1851"), nil), [][]byte{pub}, want, askNow, `the option "Merge #1851" is not a merge`},
+		{"option plain Merge", askRecord(t, key, pub, with("Merge #1850", "Merge"), nil), [][]byte{pub}, want, askNow, ""},
+		{"paragraph separator in the option", askRecord(t, key, pub, with("Merge #1850", "Merge\u2029Do not merge"), nil), [][]byte{pub}, want, askNow, "option has a control, format or separator character"},
+		{"combining mark in the option", askRecord(t, key, pub, with("Merge #1850", "Merge\u0338 #1850"), nil), [][]byte{pub}, want, askNow, "the option \"Merge\u0338 #1850\" is not a merge"},
+		{"empty ask", askRecord(t, key, pub, with(`"ask":"apr_example01"`, `"ask":""`), nil), [][]byte{pub}, want, askNow, "ask is required and nonce is at least 16 bytes"},
+		{"empty nonce", askRecord(t, key, pub, with(`"nonce":"AAECAwQFBgcICQoLDA0ODw"`, `"nonce":""`), nil), [][]byte{pub}, want, askNow, "ask is required and nonce is at least 16 bytes"},
+		{"non-ASCII ask", askRecord(t, key, pub, with("apr_example01", "apr_exämple01"), nil), [][]byte{pub}, want, askNow, "ask is not plain ASCII"},
+		{"extra key item", askRecord(t, key, pub, with(`"v":1`, `"v":1,"item":"x"`), nil), [][]byte{pub}, want, askNow, `the key "item" is not allowed in a merge go`},
+		{"extra key hash", askRecord(t, key, pub, with(`"v":1`, `"v":1,"hash":"x"`), nil), [][]byte{pub}, want, askNow, `the key "hash" is not allowed in a merge go`},
+		{"extra key aud", askRecord(t, key, pub, with(`"v":1`, `"v":1,"aud":"x"`), nil), [][]byte{pub}, want, askNow, `the key "aud" is not allowed in a merge go`},
+		{"extra key op", askRecord(t, key, pub, with(`"v":1`, `"v":1,"op":"x"`), nil), [][]byte{pub}, want, askNow, `the key "op" is not allowed in a merge go`},
+		{"extra key net", askRecord(t, key, pub, with(`"v":1`, `"v":1,"net":"x"`), nil), [][]byte{pub}, want, askNow, `the key "net" is not allowed in a merge go`},
+		{"extra key node", askRecord(t, key, pub, with(`"v":1`, `"v":1,"node":"x"`), nil), [][]byte{pub}, want, askNow, `the key "node" is not allowed in a merge go`},
+		{"extra key request_hash", askRecord(t, key, pub, with(`"v":1`, `"v":1,"request_hash":"x"`), nil), [][]byte{pub}, want, askNow, `the key "request_hash" is not allowed in a merge go`},
+		{"extra key edit_sha256", askRecord(t, key, pub, with(`"v":1`, `"v":1,"edit_sha256":"x"`), nil), [][]byte{pub}, want, askNow, `the key "edit_sha256" is not allowed in a merge go`},
 		{"not a record", []byte(`{}`), [][]byte{pub}, want, askNow, "the record is not a signed answer with signed, signature and key_id"},
 	}
 	for _, tc := range tests {

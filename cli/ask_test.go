@@ -28,7 +28,7 @@ func TestAskVerifyCommand(t *testing.T) {
 	}
 	head := "0123456789abcdef0123456789abcdef01234567"
 	now := time.Now()
-	signed := fmt.Sprintf(`{"ask":"apr_x","expires_at":%d,"head":%q,"nonce":"AAECAwQFBgcICQoLDA0ODw","option":"Merge #7","pr":7,"repo":"o/r","signed_at":%d,"v":1}`,
+	signed := fmt.Sprintf(`{"ask":"apr_x","code":"merge","expires_at":%d,"head":%q,"nonce":"AAECAwQFBgcICQoLDA0ODw","option":"Merge #7","pr":7,"repo":"o/r","signed_at":%d,"v":1}`,
 		now.Add(time.Minute).UnixMilli(), head, now.UnixMilli())
 	dg := p2p.DomainDigest(p2p.PhoneAnswerDomain, []byte(signed))
 	r, s, _ := ecdsa.Sign(rand.Reader, key, dg[:])
@@ -47,6 +47,23 @@ func TestAskVerifyCommand(t *testing.T) {
 	}
 	if err := os.WriteFile(keys, []byte("# paired phone\n"+base64.RawURLEncoding.EncodeToString(pub)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	// the keys file is the trust root: a link, or a file others can write, is refused
+	link := filepath.Join(dir, "keys-link")
+	if err := os.Symlink(keys, link); err != nil {
+		t.Fatal(err)
+	}
+	open := filepath.Join(dir, "keys-open")
+	if err := os.WriteFile(open, []byte(base64.RawURLEncoding.EncodeToString(pub)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(open, 0o664); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{"a link": link, "a group-writable file": open} {
+		if _, err := runCLI(t, "", "ask", "verify", "--record", recPath, "--keys", path, "--pr", "o/r#7", "--head", head); err == nil {
+			t.Errorf("%s as the keys file was accepted", name)
+		}
 	}
 	verify := func(pr, head string) (string, error) {
 		return runCLI(t, "", "ask", "verify", "--record", recPath, "--keys", keys, "--pr", pr, "--head", head)

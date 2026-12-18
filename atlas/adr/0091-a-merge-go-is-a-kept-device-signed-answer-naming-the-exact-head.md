@@ -5,7 +5,7 @@ title: A merge go is a kept, device-signed answer naming the exact head, and an 
 status: accepted
 date: 2026-12-18
 public: true
-summary: "An owner's answer unlocks a merge only as a record (signed answer bytes, signature, key id) that `ahto ask verify` re-checks offline against the paired device keys: option starting with Merge, repo, PR number and full head sha equal to the ones asked, inside its window. A click that is not signed by a device key unlocks nothing."
+summary: "An owner's answer unlocks a merge only as a record (signed answer bytes, signature, key id) that `ahto ask verify` re-checks offline against the paired device keys: option exactly Merge or Merge #<pr> under the code merge, repo, PR number and full head sha equal to the ones asked, inside its window. A click that is not signed by a device key unlocks nothing."
 ---
 
 ## Context
@@ -19,12 +19,20 @@ a process that did not take part, is a claim and not a proof (owner decision 202
 
 1. A go to merge is a kept answer: the signed bytes exactly as signed, the signature and the id of the
    signing key. The signed object names the ask id, the chosen option text and, for a merge, the repository,
-   the pull request number and the full head commit id. A go for one head is no go for another.
+   the pull request number and the full head commit id, under the dedicated code `merge`, in a closed key
+   set. Only the code `merge` unlocks a merge; an ordinary approve under the shared domain never does. The
+   option is exactly `Merge` or `Merge #<pr>`. The device shows a merge go with its own fixed label, `repo#pr`
+   and the short head, taken from the fields it signs, never the asker's label or title. A go for one head is
+   no go for another, and the guard reads the current head itself and merges with
+   `gh pr merge --match-head-commit <head>`.
 2. The check is one function, `p2p.VerifyAskRecord`, behind `ahto ask verify`. It reuses the signature
    check and the strict walk of the phone answer (`verifyPhoneSigned`, `signedFields`); it is not a second
    verifier. It runs with no gateway and no network, over a file of the paired device keys.
 3. The keys are the device keys the person paired (the phone's answer key pinned at the Admit click); the key
-   id is the hash a sign-in already commits to (SHA-256 of the key). An unknown key is a refusal.
+   id is the hash a sign-in already commits to (SHA-256 of the key). An unknown key is a refusal. The keys
+   file is the trust root: the command refuses a link, a file not owned by the user or one others can write.
+   The guard runs `verify`, not the agent, and takes the keys from the node's paired-device store or key ids
+   pinned in its own config; a keys file the gated agent can write proves nothing.
 4. A Mac answer needs its own device key (a Secure Enclave key behind Touch ID), paired and listed like the
    phone's. Until it exists, a Mac click unlocks no merge.
 5. A record has a window (at most 10 minutes) and a nonce; the head binding is the replay rule, since the
