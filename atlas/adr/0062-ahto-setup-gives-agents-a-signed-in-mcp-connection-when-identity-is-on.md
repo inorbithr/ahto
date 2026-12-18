@@ -451,3 +451,21 @@ to sign in once and invite the agent's own key.
   and no key is kept; `--agent-role owner` is never admitted here.
 - The error without any of this names both ways: the host with `identity.owner_key_file`, and
   `--helper-prefix "docker exec <container>"`.
+
+## Amendment 2026-12-18: the owner key is given once, and only to a pinned gateway
+
+- The owner key is taken as `ahto setup --identity on --owner-key <file>`: read for the admission
+  only, never written to the settings. `identity.owner_key_file` still works when it is set already
+  but is not advised. The docs and the no-sign-in error advise keeping that key off the agent user's
+  disk (removable media or another OS user).
+- The gateway is pinned from outside its listener before the owner key signs: `--gateway-peer`
+  (setting `identity.gateway_peer`; `ahto p2p id --network <n>` where the gateway runs) and
+  `--gateway-network` (`identity.gateway_network`; `ahto p2p network --network <n>`). Both go to
+  `SignInHTTP`, which checks the challenge before signing; without them setup refuses and says how
+  to get them. The audience the listener reports is no longer trusted: it would let whatever holds
+  the loopback port pass the challenge to another gateway of the network and get an owner session
+  there. The agent key's `.peer` pin is the given peer id.
+- The owner session is signed out right after the invite.
+- A join that succeeded keeps the agent key when the first sign-in or the session save fails (the
+  gateway holds its credential); the message says to run setup again. The key is removed only when
+  the join itself failed.

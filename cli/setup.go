@@ -95,6 +95,9 @@ func SetupCommand() *ucli.Command {
 			&ucli.StringFlag{Name: "tools", Usage: "the tools each agent's list shows: core+task is the core tools and the task group, written as ?tools= on the address (agents that call only listed tools, such as Claude Code, reach no others). An ahto entry already there is updated in place. Default: the gateway's own list (core)"},
 			&ucli.StringFlag{Name: "identity", Value: "auto", Usage: "does the gateway ask for a sign-in: auto (ask the gateway at --mcp-url), on or off"},
 			&ucli.StringFlag{Name: "helper-prefix", Usage: "run the headers helper through this command, for a gateway in a container (for example \"docker exec ahto\", which then runs ahto mcp-headers inside it). The stdio proxy runs through it too, so a docker or podman exec gets -i for it; any other prefix must pass stdin, which setup checks with an MCP handshake before it writes"},
+			&ucli.StringFlag{Name: "owner-key", Usage: "with identity on and the gateway in a container on this machine (no network key here): an admin key file of its network, read once to admit the agent's own key and never written to the settings. Needs --gateway-peer and --gateway-network. Keep that key off the agent user's disk afterwards (removable media, or another OS user)"},
+			&ucli.StringFlag{Name: "gateway-peer", Usage: "with --owner-key: the gateway's peer id, from where it runs (`ahto p2p id --network <n>`); the owner key signs for no other gateway (setting identity.gateway_peer)"},
+			&ucli.StringFlag{Name: "gateway-network", Usage: "with --owner-key: the gateway's network fingerprint, from where it runs (`ahto p2p network --network <n>`) (setting identity.gateway_network)"},
 			&ucli.StringFlag{Name: "agent-role", Value: "member", Usage: "with identity on, whose rights the agents' sessions carry: " + strings.Join(identity.AgentPresets(), ", ") + " (agent credentials, member reads only), a list of grants such as read,tasks.write, or owner (the node's key)"},
 			&ucli.BoolFlag{Name: "dry-run", Usage: "say what would change and change nothing"},
 			&ucli.BoolFlag{Name: "bundle", Usage: "download the public crawl bundle (ahto bundle fetch) without asking"},
@@ -165,8 +168,9 @@ func SetupCommand() *ucli.Command {
 			}
 			if s.identity && cmd.String("helper-prefix") == "" && !s.dry {
 				// A gateway elsewhere on this machine's loopback and no network key here: the
-				// agent gets a key of its own, admitted once by identity.owner_key_file.
-				if err := admitHostAgent(ctx, cfg, s.listen, s.agent, s.say); err != nil {
+				// agent gets a key of its own, admitted once by the --owner-key admin key.
+				pin := hostAdmitOf(cfg, cmd.String("owner-key"), cmd.String("gateway-peer"), cmd.String("gateway-network"))
+				if err := admitHostAgent(ctx, cfg, s.listen, s.agent, pin, s.say); err != nil {
 					return err
 				}
 				// One real sign-in, as the entry will make it, before anything is written or

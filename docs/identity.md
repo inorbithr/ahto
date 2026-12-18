@@ -279,13 +279,31 @@ Keep the key file as private as the node key: it signs in as the owner.
 
 ### Agents on a machine without the gateway's key
 
-When the gateway runs in a container, this machine has no network key. With `identity.owner_key_file`
-set to an admin key of that network, `ahto setup --identity on` signs in with it once, invites a key
-of the agent's own (member unless `--agent-role` says otherwise) and keeps that key 0600 in the config
-folder, like `ahto identity join`. The Claude Code helper (`ahto mcp-headers`) and `ahto mcp-proxy`
-then sign in with the agent key, never with the owner key, so an agent carries the agent role's
-rights and not the owner's. A key the gateway removed is not admitted again; delete its file to
-admit a new one.
+When the gateway runs in a container, this machine has no network key. Give `ahto setup --identity on`
+an admin key of that network once, and name the gateway from outside the port it listens on:
+
+```
+ahto setup --identity on --owner-key <admin key file> \
+  --gateway-peer <peer id> --gateway-network <fingerprint>
+```
+
+The peer id is what `ahto p2p id --network <n>` prints where the gateway runs, the fingerprint what
+`ahto p2p network --network <n>` prints (`identity.gateway_peer` and `identity.gateway_network` set
+them in the settings). The owner key signs only for a gateway whose sign-in challenge names that peer
+and network, so whatever else holds the port cannot pass the owner's signature on to another gateway of
+the network; with either missing, setup refuses and says how to get it. Setup then signs in once,
+invites a key of the agent's own (member unless `--agent-role` says otherwise), signs the owner session
+out and keeps the agent key 0600 in the config folder, like `ahto identity join`, with the pinned peer
+id beside it. If the gateway took the key but its first sign-in failed, the key is kept and running
+setup again signs in with it.
+
+The Claude Code helper (`ahto mcp-headers`) and `ahto mcp-proxy` then sign in with the agent key, never
+with the owner key, so an agent carries the agent role's rights and not the owner's. The owner key is
+read for that one step and never written to the settings: do not keep it where the agent user can read
+it. Put it on removable media or under another OS user, and take it away after setup.
+(`identity.owner_key_file` still works as the source of the key when it is set already, but setting it
+for this is not advised.) A key the gateway removed is not admitted again; delete its file to admit a
+new one.
 
 ### Is my sign-in working
 

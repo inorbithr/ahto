@@ -19,6 +19,14 @@ type Settings struct {
 	// it instead of the node key, so a node key that was revoked locks nobody out (ADR 0087).
 	// Empty, the node key signs in. `ahto identity add-key --new-key <file>` makes the file.
 	OwnerKeyFile string `yaml:"owner_key_file"`
+
+	// GatewayPeer and GatewayNetwork pin the gateway `ahto setup --identity on` admits an
+	// agent key at, when the gateway runs elsewhere on this machine (in a container): its
+	// peer id (`ahto p2p id --network <n>`, run where the gateway is) and its network's
+	// fingerprint (`ahto p2p network --network <n>`). The owner key signs only for a gateway
+	// that names both. The flags --gateway-peer and --gateway-network override them.
+	GatewayPeer    string `yaml:"gateway_peer"`
+	GatewayNetwork string `yaml:"gateway_network"`
 }
 
 // SSO is identity.sso: one entry per provider, off until its secret file is set.
