@@ -134,12 +134,17 @@ func admitHostAgent(ctx context.Context, cfg Settings, addr string, g *identity.
 		return plain(fmt.Errorf("the owner key (--owner-key): %w", err))
 	}
 	// The challenge must name the pinned peer and network before the owner key signs.
-	session, err := identity.SignInHTTP(ctx, base, owner, pin.network, pin.peer)
+	session, fp, err := identity.SignInHTTPNetwork(ctx, base, owner, pin.network, pin.peer)
 	switch {
 	case errors.Is(err, identity.ErrOtherPeer), errors.Is(err, identity.ErrOtherNetwork):
 		return plain(fmt.Errorf("the gateway at %s is not the one named by --gateway-peer and --gateway-network (%w): the owner key signed nothing", addr, err))
 	case err != nil:
 		return plain(fmt.Errorf("the gateway at %s refused the owner key (it may be revoked, or of another network): %w", addr, err))
+	}
+	if pin.network == "" {
+		// Only the peer was pinned: show the network the challenge named, to compare with the
+		// `sign-in fingerprint` of `ahto p2p network` on the gateway's machine. Public, never a key.
+		say("network: signed in to the network with sign-in fingerprint %s (pin it with --gateway-network)", fp)
 	}
 	var inv identityv1.CreateInviteResponse
 	_, err = identity.CallJSON(ctx, http.MethodPost, base+"/v1/identity/invites", session,
