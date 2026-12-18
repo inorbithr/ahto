@@ -108,6 +108,9 @@ type Service struct {
 	// Origins are the web origins passkeys are used from besides loopback ones
 	// (protocol.origins); a loopback gateway refuses every other origin itself.
 	Origins []string
+	// TesterLimits is protocol.limits.tester, which an invite page shows a tester: what a
+	// read-only person may do a second. The zero value shows none.
+	TesterLimits protocol.Tester
 	// SignIn is the provider sign-in (Google, GitHub; atlas/rfc/0059): the client secrets, the
 	// seed the sealed store derives from and this gateway's port. Nil leaves it off.
 	SignIn *SignInConfig
@@ -131,6 +134,8 @@ type Service struct {
 	root     *os.Root
 	secret   [32]byte // the challenge key, new each boot, so a restart voids every challenge
 	sessions *store
+	invites  *inviteMetas      // what this node keeps about each invite beside the log
+	invLimit *protocol.Limiter // invite tries per client address on a node that is not public
 	now      func() time.Time
 	audit    netIndex // the log as audit rows, read as it grows
 
@@ -165,6 +170,7 @@ type liveCode struct {
 func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
 	s := &Service{log: log, lease: lease, now: time.Now, used: map[[nonceLen]byte]int64{}}
 	s.sso.limit = protocol.NewLimiter(signInRate)
+	s.invLimit = protocol.NewLimiter(inviteRate)
 	_, _ = rand.Read(s.secret[:])
 	if log == nil {
 		return s, nil
@@ -181,6 +187,10 @@ func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
 		_ = root.Close()
 		return nil, err
 	}
+	if s.invites, err = openInviteMetas(root); err != nil {
+		_ = root.Close()
+		return nil, err
+	}
 	if s.counts, err = openCounters(root); err != nil {
 		_ = root.Close()
 		return nil, err
@@ -190,6 +200,7 @@ func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
 		return nil, err
 	}
 	s.root = root
+	s.pruneInvites()
 	s.startCuts()
 	return s, nil
 }

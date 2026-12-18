@@ -5,9 +5,10 @@
 // session menu in the top bar; neither means the sign-in page, since every route but /healthz then answers
 // 401. A later 401 (signed out in another tab, the session revoked or expired) asks again (api.ts fires
 // SIGNIN_EVENT). The one-time code `ahto ui` prints opens the page as `/#CODE`: the code leaves the address
-// before it is sent, so it never stays in the history. The invite link `ahto ui --phone` prints a QR of
-// opens it as `/#invite=TOKEN`: the token is stripped the same way and held in memory only, and a person
-// who is not signed in gets the one-button invite page (InvitePage) instead of the sign-in page.
+// before it is sent, so it never stays in the history. An invite link is `/invite#TOKEN` (the older
+// `/#invite=TOKEN`, which `ahto ui --phone` prints a QR of, is moved there in the browser, the fragment kept):
+// the token stays in the fragment, which no server sees, and a person who is not signed in gets the invite
+// page (InvitePage) instead of the sign-in page.
 import { cn } from "@inorbithr/ui/frame/cn";
 import { BookOpen, KeyRound, LogOut, Plus, X } from "lucide-react";
 import { createContext, type FormEvent, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
@@ -23,8 +24,13 @@ import {
   clientText,
   codeFromHash,
   codeInput,
+  durationDays,
+  INVITE_PATH,
   inviteFromHash,
+  type InvitePeek,
+  joinCommand,
   joinWithInvite,
+  peekInvite,
   type Credential,
   getAuthority,
   getSession,
@@ -50,16 +56,19 @@ import {
 } from "../identity.ts";
 import { go } from "../nav.ts";
 import { useOutageEpoch } from "../outage.ts";
-import { Avatar, EYEBROW, FIELD, outlineButton, Pill, primaryButton } from "../parts.tsx";
+import { Avatar, CopyButton, EYEBROW, FIELD, outlineButton, Pill, primaryButton } from "../parts.tsx";
 
-/** The code from `/#CODE` or the invite token from `/#invite=TOKEN`, taken when the app loads or the address
+/** The code from `/#CODE` or the invite token from `/invite#TOKEN` (or `/#invite=TOKEN`), taken when the app loads or the address
  *  changes to it (the link opened in a tab that already shows the sign-in page only changes the hash), and
  *  dropped from the address at once. */
 function takeHash(): { code: string | null; invite: string | null } {
   if (typeof location === "undefined") return { code: null, invite: null };
   const code = codeFromHash(location.hash);
-  const invite = inviteFromHash(location.hash);
-  if (code || invite) history.replaceState(history.state, "", location.pathname + location.search);
+  const invite = inviteFromHash(location.hash, location.pathname);
+  // The one link form is /invite#TOKEN (the old /#invite=TOKEN moves to the same path). Either way the token
+  // leaves the address at once, with no hash left, and is held in memory only.
+  if (invite) history.replaceState(history.state, "", INVITE_PATH + location.search);
+  else if (code) history.replaceState(history.state, "", location.pathname + location.search);
   return { code, invite };
 }
 const first = takeHash();
@@ -167,6 +176,7 @@ export function IdentityGate({ children }: { children: ReactNode }) {
   const signedIn = useCallback((a: SessionAnswer, how?: "code" | "passkey") => {
     setFailed("");
     setInvite(null);
+    if (location.pathname === INVITE_PATH) history.replaceState(history.state, "", "/");
     forgetGateway(); // what the gateway told before this sign-in may differ from what it tells this person
     setOffer(how === "code" && shouldOfferPasskey(location));
     setState(identityState(a, null));
@@ -181,7 +191,10 @@ export function IdentityGate({ children }: { children: ReactNode }) {
   }, []);
 
   if (!state) return <div className="bg-background h-dvh" />;
-  if (state.kind === "signin" && invite) return <InvitePage token={invite} onIn={signedIn} onOther={() => setInvite(null)} />;
+  if (state.kind === "signin" && invite) return <InvitePage token={invite} onIn={signedIn} onOther={() => {
+      setInvite(null);
+      history.replaceState(history.state, "", "/");
+    }} />;
   if (state.kind === "signin") return <SignInPage failed={failed} onIn={signedIn} />;
   if (state.kind === "in" && state.session.needs_reauth) return <SignInPage again={state.person} failed={failed} onIn={signedIn} onOut={out} />;
   if (state.kind !== "in") return <GateKind.Provider value={state.kind}>{children}</GateKind.Provider>;
@@ -315,41 +328,100 @@ export function SignInPage({ failed, again, onIn, onOut }: { failed: string; aga
   );
 }
 
-/** The whole window for a person who opened an invite link and is not signed in: one button, "Create passkey",
- *  which makes a passkey for this host and joins with it (identity.ts joinWithInvite). The invite is sealed and
- *  works once; a refused one (expired, used) says so and offers the usual sign-in page. */
+/** The window for a person who opened an invite link (`/invite#TOKEN`) and is not signed in. It peeks at the invite (no
+ *  secret comes back) and says who invited them, what they get, for how long, how to install ahto and the one join
+ *  command with a Copy button, beside "Create passkey", which makes a passkey for this host and joins with it
+ *  (identity.ts joinWithInvite). An invite with a code asks for it. A used, expired or withdrawn link says so and
+ *  offers the usual sign-in page. */
 export function InvitePage({ token, onIn, onOther }: { token: string; onIn: (a: SessionAnswer, how?: "code" | "passkey") => void; onOther: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [peek, setPeek] = useState<InvitePeek | null>(null);
+  const [code, setCode] = useState("");
   const can = canUsePasskey(location);
+  useEffect(() => {
+    let live = true;
+    peekInvite(token).then(
+      (p) => live && setPeek(p),
+      () => undefined, // no facts: the join below still says why if the link is no good
+    );
+    return () => {
+      live = false;
+    };
+  }, [token]);
+  const needsCode = peek?.state === "STATE_NEEDS_CODE";
+  const open = (peek === null || peek.state === "STATE_VALID" || needsCode);
+  const ready = !needsCode || /^[0-9]{6}$/.test(code);
   const join = async () => {
     setBusy(true);
     setError("");
     try {
-      onIn(await joinWithInvite(token, clientText(navigator.userAgent)), "passkey");
+      onIn(await joinWithInvite(token, clientText(navigator.userAgent), code), "passkey");
     } catch (e) {
       setError(signInError(e));
       setBusy(false);
     }
   };
+  const days = durationDays(peek?.access_ttl);
+  const rate = peek?.tester_requests_per_second;
+  const closed =
+    peek?.state === "STATE_USED"
+      ? `This invite was already used${peek.used_device_kind ? ` on a ${peek.used_device_kind}` : ""}. Ask for a new one.`
+      : peek?.state === "STATE_EXPIRED"
+        ? "This invite has expired. Ask for a new one."
+        : peek?.state === "STATE_REVOKED"
+          ? "This invite was withdrawn. Ask for a new one."
+          : "";
   return (
     <main className="bg-background text-foreground grid min-h-dvh place-items-center px-4 py-10">
-      <div className="w-full max-w-[22rem]">
+      <div className="w-full max-w-[26rem]">
         <div className="mb-6 flex flex-col items-center gap-3 text-center">
           <AhtoMark className="size-9" />
-          <h1 className="text-[19px] font-semibold tracking-[-0.01em]">Join ahto</h1>
-          <p className="text-muted-foreground text-[13px] leading-relaxed">You were invited to this gateway. Create a passkey on this device to join; next time you sign in with it.</p>
+          <h1 className="text-[19px] font-semibold tracking-[-0.01em]">You&apos;re invited to the ahto demo</h1>
+          {peek?.display_name ? <p className="text-muted-foreground text-[13px]">Invited by {peek.display_name}</p> : null}
         </div>
         <div className="bg-card space-y-4 rounded-xl border p-5 shadow-xs">
-          <button type="button" className={cn(primaryButton, "h-10 w-full")} disabled={!can || busy} onClick={() => void join()}>
-            <KeyRound aria-hidden />
-            {busy ? "Waiting for the passkey…" : "Create passkey"}
-          </button>
-          {can ? null : (
-            <p className="text-muted-foreground text-[12px] leading-relaxed">
-              This browser or address cannot make a passkey. Open the invite link in a browser with passkeys, at the gateway&apos;s https address.
+          {closed ? (
+            <p role="status" className="text-[13px] leading-relaxed">
+              {closed}
             </p>
-          )}
+          ) : null}
+          {open && peek ? (
+            <ul className="text-muted-foreground list-disc space-y-1 pl-4 text-[13px] leading-relaxed">
+              <li>{peek.read_only ? "Read-only access: you can look, not change anything." : "Access to this gateway."}</li>
+              {peek.read_only && rate ? <li>Up to {rate} requests a second.</li> : null}
+              <li>{days ? `Your access lasts ${days} days from when you join.` : "Your access has no set end."}</li>
+              {peek.expires_at ? <li>This link works once and ends {new Date(peek.expires_at).toLocaleString()}.</li> : null}
+            </ul>
+          ) : null}
+          {open && needsCode ? (
+            <label className="block text-[12.5px]">
+              The 6-digit code you were sent
+              <input className={cn(FIELD, "mt-1 w-full tracking-[0.3em]")} inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} />
+            </label>
+          ) : null}
+          {open ? (
+            <>
+              <button type="button" className={cn(primaryButton, "h-10 w-full")} disabled={!can || busy || !ready} onClick={() => void join()}>
+                <KeyRound aria-hidden />
+                {busy ? "Waiting for the passkey…" : "Create passkey"}
+              </button>
+              {can ? null : (
+                <p className="text-muted-foreground text-[12px] leading-relaxed">
+                  This browser or address cannot make a passkey. Open the invite link in a browser with passkeys, at the gateway&apos;s https address.
+                </p>
+              )}
+              {peek ? (
+              <div className="space-y-2 border-t pt-4">
+                <p className="text-[12.5px] font-medium">Or from a terminal</p>
+                <code className="bg-muted block rounded-md px-2.5 py-2 text-[12px] break-all">curl -fsSL https://ahto.dev/install.sh | sh</code>
+                <code className="bg-muted block rounded-md px-2.5 py-2 text-[12px] break-all">{joinCommand(location.origin, token)}</code>
+                <CopyButton text={joinCommand(location.origin, token)} label="Copy join command" />
+                {needsCode ? <p className="text-muted-foreground text-[12px]">The command asks for the 6-digit code you were sent.</p> : null}
+              </div>
+              ) : null}
+            </>
+          ) : null}
           {error ? (
             <p role="alert" className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-[12.5px] text-red-700 dark:text-red-300">
               {error}

@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"github.com/inorbithr/ahto/src/buildhealth"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,6 +38,22 @@ type fixture struct {
 	logger zerolog.Logger     // the gateway's; the zero value writes nothing
 	builds buildhealth.Log    // the build record the gateway answers
 	ca     ed25519.PrivateKey // the network CA key, for the entries only it signs
+	mu     sync.RWMutex       // guards clock for setClock
+}
+
+// nowLocked is the service clock: f.clock, read under a lock so a test may move it while the service's own
+// sweep runs (setClock).
+func (f *fixture) nowLocked() time.Time {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.clock
+}
+
+// setClock moves the clock the service reads.
+func (f *fixture) setClock(t time.Time) {
+	f.mu.Lock()
+	f.clock = t
+	f.mu.Unlock()
 }
 
 func newFixture(t testing.TB) *fixture { return newFixtureAt(t, time.Unix(1_800_000_000, 0)) }
@@ -70,7 +87,7 @@ func (f *fixture) boot(t testing.TB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.now = func() time.Time { return f.clock }
+	svc.now = f.nowLocked
 	svc.Origins = []string{origin}
 	svc.Self = testSelf
 	t.Cleanup(func() { _ = svc.Close() })

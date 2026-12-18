@@ -52,9 +52,40 @@ func (s *Service) Revoke(ctx context.Context, req *identityv1.RevokeRequest) (*i
 	resp := &identityv1.RevokeResponse{Seq: e.Index, Outcome: identityv1.RevokeResponse_OUTCOME_REMOVED}
 	if e.Kind == p2p.KindSuspend || e.Kind == p2p.KindRevokePerson {
 		s.receipt(resp, raw, e)
+		resp.ClosedSessions, resp.ClosedConnections = s.closed(ctx, resp.RemovalId)
 	}
 	return resp, nil
 }
+
+// closed is how many sessions and open connections this node closed for the removal id: its receipt
+// has them once the node's own cut is done, which follows the commit within moments. It waits for
+// that for a few seconds at most and answers what it has, 0 and 0 when the cut did not finish.
+func (s *Service) closed(ctx context.Context, id string) (sessions, conns int32) {
+	r := s.rcpt.get(id)
+	if r == nil {
+		return 0, 0
+	}
+	for deadline := time.Now().Add(closedWait); ; {
+		r.mu.Lock()
+		cut := r.selfCut
+		for _, ev := range r.events {
+			switch ev.GetStep() {
+			case identityv1.WatchRemovalResponse_STEP_SESSIONS_ENDED:
+				sessions = ev.GetN()
+			case identityv1.WatchRemovalResponse_STEP_STREAMS_CUT:
+				conns = ev.GetN()
+			}
+		}
+		r.mu.Unlock()
+		if cut || time.Now().After(deadline) || ctx.Err() != nil {
+			return sessions, conns
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// closedWait is how long Revoke waits for the node's own cut to report its counts.
+const closedWait = 3 * time.Second
 
 var (
 	errRateLimited   = status.Error(codes.ResourceExhausted, "too many removals this hour")

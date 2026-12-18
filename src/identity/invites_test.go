@@ -42,6 +42,11 @@ func (f *fixture) writes() { f.svc.Writer, f.svc.Key = logWriter{f.log}, f.admin
 // accept joins with token and a fresh dev key over a challenge of origin, proving the key
 // with sign; it returns the key, the answer and the session secret.
 func (f *fixture) accept(c context.Context, token string, dev crypto.Signer, sign func(fp string, nonce, key []byte) []byte) (*identityv1.AcceptInviteResponse, string, error) {
+	return f.acceptCode(c, token, "", dev, sign)
+}
+
+// acceptCode is accept with the invite's code.
+func (f *fixture) acceptCode(c context.Context, token, code string, dev crypto.Signer, sign func(fp string, nonce, key []byte) []byte) (*identityv1.AcceptInviteResponse, string, error) {
 	ch, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
 	if err != nil {
 		return nil, "", err
@@ -54,7 +59,7 @@ func (f *fixture) accept(c context.Context, token string, dev crypto.Signer, sig
 	}
 	var hdr metadata.MD
 	resp, err := f.client.AcceptInvite(c, &identityv1.AcceptInviteRequest{
-		Token: token, Nonce: ch.GetNonce(),
+		Token: token, Nonce: ch.GetNonce(), Code: code,
 		Credential: &identityv1.NewCredential{Key: &identityv1.NewCredential_DeviceKey{DeviceKey: &identityv1.DeviceKey{
 			KeyType: identityv1.KeyType(key[0]), PublicKey: key[1:], Signature: sig,
 		}}},
@@ -93,7 +98,7 @@ func TestInvite(t *testing.T) {
 	}
 	i := inv.GetInvite()
 	if i.GetRole() != identityv1.Role_ROLE_MEMBER || i.GetCreatedByPersonId() != "p1" || i.GetState() != identityv1.State_STATE_ACTIVE ||
-		i.GetExpiresAt().AsTime().Sub(f.clock) != inviteTTL || i.GetUsedByPersonId() != "" {
+		i.GetExpiresAt().AsTime().Sub(f.clock) != testerInviteTTL || i.GetUsedByPersonId() != "" {
 		t.Fatalf("invite %v", i)
 	}
 

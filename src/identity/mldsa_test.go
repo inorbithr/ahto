@@ -7,6 +7,7 @@ import (
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/p2p"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 // An ML-DSA-65 device key joins and signs in once the network has said every reader takes
@@ -19,7 +20,7 @@ func TestDeviceKeyMLDSA(t *testing.T) {
 	as := ctx(origin, sessionID(t, f.session(t, admin)))
 	invite := func() string {
 		t.Helper()
-		inv, err := f.client.CreateInvite(as, &identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER})
+		inv, err := f.client.CreateInvite(as, &identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER, AccessTtl: durationpb.New(0)}) // no end: a tester default would fence the log to reader 7
 		if err != nil {
 			t.Fatal(err)
 		}

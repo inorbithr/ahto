@@ -55,6 +55,9 @@ const (
 // limits each client address, and a backend sees none, so these two are the node's own cap.
 var signInRate = protocol.Rate{PerSecond: 1, Burst: 20}
 
+// inviteRate bounds the invite peeks and redemptions per client address on a node that is not public.
+var inviteRate = protocol.Rate{PerSecond: 2, Burst: 40}
+
 // The ErrorInfo reasons of a refused provider sign-in, as FinishProviderSignInResponse lists
 // them. Each names a fault of the caller's own request or of the rules, and never another
 // person.

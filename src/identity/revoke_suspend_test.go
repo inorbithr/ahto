@@ -22,7 +22,12 @@ type holderNet struct {
 
 func newHolderNet(t *testing.T) *holderNet {
 	t.Helper()
-	return newHolderNetAt(t, time.Now().Truncate(time.Second))
+	h := newHolderNetAt(t, time.Now().Truncate(time.Second))
+	// The service clock was fixed at the start while the log's entries kept the real one, so a test that
+	// crossed a second boundary (slow under -race) wrote an entry dated before the ones already in the log,
+	// which the log refuses. One clock, the real one, for both.
+	h.clockOn(t)
+	return h
 }
 
 // newHolderNetAt is newHolderNet with the log's clock at start, which a test of many removals

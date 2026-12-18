@@ -436,7 +436,7 @@ func admitKey(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, ad
 	}
 	k, _, err := p2p.LoadEd25519(keyPath, false)
 	if err == nil {
-		err = identity.JoinWithKey(ctx, cc, k, inv.GetToken())
+		err = identity.JoinWithKey(ctx, cc, k, inv.GetToken(), "")
 	}
 	if err != nil {
 		if !keep {
