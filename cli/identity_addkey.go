@@ -26,7 +26,7 @@ func IdentityCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "identity",
 		Category: "Gateway",
-		Usage:    "add a device key to this node's owner, show which key each sign-in path uses, or join and sign in at a remote gateway",
+		Usage:    "add a device key, show each sign-in path's key, or join a remote gateway",
 		Commands: []*ucli.Command{identityStatusCommand(), identityJoinCommand(), identityLoginCommand(), {
 			Name:  "add-key",
 			Usage: "add a device key, proved by the key, as a credential of this node's owner",
