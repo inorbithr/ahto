@@ -1182,7 +1182,53 @@ func verifyPhoneSigned(domain string, key, signed, sig []byte) bool {
 const (
 	PhoneCodeDenyWithReason = "deny_with_reason"
 	PhoneCodeReply          = "reply"
+	// PhoneCodeMerge is the code of a merge go (RFC 0052, "A kept answer an outside verifier
+	// re-checks"): it carries no text, and only it unlocks a merge.
+	PhoneCodeMerge = "merge"
 )
+
+// signedFields walks the top-level object of a signed answer by hand and returns the raw bytes of
+// each value: encoding/json is case-insensitive and keeps the last of two equal keys, so a repeated
+// or non-canonical key is refused here, and the raw bytes of each value are in hand for the escape
+// rule. The one walk behind PhoneAnswerText and VerifyAskRecord.
+func signedFields(signed []byte) (map[string]json.RawMessage, error) {
+	if !utf8.Valid(signed) { // encoding/json would turn a bad byte into U+FFFD
+		return nil, errors.New("the signed answer is not valid UTF-8")
+	}
+	d := json.NewDecoder(bytes.NewReader(signed))
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return nil, errors.New("the signed answer is not a JSON object")
+	}
+	f := make(map[string]json.RawMessage, 16)
+	for d.More() {
+		t, err := d.Token()
+		key, ok := t.(string)
+		if err != nil || !ok {
+			return nil, errors.New("the signed answer is not a JSON object")
+		}
+		if !phoneSignedKeys[key] {
+			return nil, fmt.Errorf("the key %q is not one the answer has", key)
+		}
+		if _, dup := f[key]; dup {
+			return nil, fmt.Errorf("the key %q is repeated", key)
+		}
+		var raw json.RawMessage
+		if err := d.Decode(&raw); err != nil {
+			return nil, errors.New("the signed answer is not JSON")
+		}
+		f[key] = raw
+	}
+	if t, err := d.Token(); err != nil || t != json.Delim('}') || d.More() {
+		return nil, errors.New("the signed answer is not one JSON object")
+	}
+	return f, nil
+}
+
+// phoneBadRune is the one string rule of the signed answer (RFC 0052): a control or format
+// character, a line or paragraph separator and a bidirectional control are refused, never stripped.
+func phoneBadRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' || unicode.Is(unicode.Bidi_Control, r)
+}
 
 // PhoneAnswerText reads the text of a signed answer (RFC 0052) and applies its rules; call it
 // after VerifyPhoneAnswer, which checks the signature over the same bytes. The text is required
@@ -1192,48 +1238,15 @@ const (
 // truth. It returns the text ("" for a code with none) or an error whose message is the plain
 // reason. The hub does not call it (it never reads the signed bytes); answers are rare.
 func PhoneAnswerText(signed []byte) (string, error) {
-	if !utf8.Valid(signed) { // encoding/json would turn a bad byte into U+FFFD
-		return "", errors.New("the signed answer is not valid UTF-8")
-	}
-	// Walk the top-level object by hand: encoding/json is case-insensitive and keeps the last
-	// of two equal keys, so a repeated or non-canonical key is refused here, and the raw bytes
-	// of each value are in hand for the escape rule.
-	d := json.NewDecoder(bytes.NewReader(signed))
-	if t, err := d.Token(); err != nil || t != json.Delim('{') {
-		return "", errors.New("the signed answer is not a JSON object")
+	f, err := signedFields(signed)
+	if err != nil {
+		return "", err
 	}
 	var code string
-	var rawText json.RawMessage
-	seen := make(map[string]bool, 16)
-	for d.More() {
-		t, err := d.Token()
-		key, ok := t.(string)
-		if err != nil || !ok {
-			return "", errors.New("the signed answer is not a JSON object")
-		}
-		if !phoneSignedKeys[key] {
-			return "", fmt.Errorf("the key %q is not one the answer has", key)
-		}
-		if seen[key] {
-			return "", fmt.Errorf("the key %q is repeated", key)
-		}
-		seen[key] = true
-		var raw json.RawMessage
-		if err := d.Decode(&raw); err != nil {
-			return "", errors.New("the signed answer is not JSON")
-		}
-		switch key {
-		case "code":
-			if json.Unmarshal(raw, &code) != nil {
-				return "", errors.New("code is not a string")
-			}
-		case "text":
-			rawText = raw
-		}
+	if raw, ok := f["code"]; ok && json.Unmarshal(raw, &code) != nil {
+		return "", errors.New("code is not a string")
 	}
-	if t, err := d.Token(); err != nil || t != json.Delim('}') || d.More() {
-		return "", errors.New("the signed answer is not one JSON object")
-	}
+	rawText := f["text"]
 	if code != PhoneCodeDenyWithReason && code != PhoneCodeReply {
 		if rawText != nil {
 			return "", fmt.Errorf("text is refused for the code %q", code)
@@ -1263,7 +1276,7 @@ func PhoneAnswerText(signed []byte) (string, error) {
 		return "", fmt.Errorf("text is over %d characters", PhoneMaxText)
 	}
 	for _, r := range t {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' || unicode.Is(unicode.Bidi_Control, r) {
+		if phoneBadRune(r) {
 			return "", errors.New("text must be one paragraph without control, format or bidirectional characters")
 		}
 	}
@@ -1272,7 +1285,9 @@ func PhoneAnswerText(signed []byte) (string, error) {
 
 // phoneSignedKeys are the keys of a signed answer (RFC 0052), exactly as written.
 var phoneSignedKeys = map[string]bool{"aud": true, "code": true, "edit_sha256": true, "expires_at": true, "hash": true,
-	"item": true, "net": true, "node": true, "nonce": true, "op": true, "request_hash": true, "signed_at": true, "text": true, "v": true}
+	"item": true, "net": true, "node": true, "nonce": true, "op": true, "request_hash": true, "signed_at": true, "text": true, "v": true,
+	// the kept answer of a go (RFC 0052, "A kept answer an outside verifier re-checks")
+	"ask": true, "option": true, "repo": true, "pr": true, "head": true}
 
 // PhoneLink is PhoneLinkService over one hub per network, the nodes the gateway runs. The hubs
 // follow the node list: Follow runs at every Swap, so a network a hot Reload starts gets its hub
