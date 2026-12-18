@@ -204,7 +204,7 @@ the request (admin, `3600s`) and the sign-out. Then the owner, alone:
 3. As that admin, make tester invites from their own machine (the call is `POST /v1/identity/invites` with the admin
    session, `docs/identity.md`, "Give a tester a key"); the token is shown only there.
 
-An agent never holds, moves or sees the node key, the CA key, the session or a token. An unused invite expires after the hour; run the step again for a new one. The node key's own session is the host's, so another tool that shares the
+An agent never holds, moves or sees the node key, the CA key, the session or a token. An unused invite expires after the hour; run the step again for a new one. If the step fails after the invite was made, an admin invite may be live until its ttl ends: delete `/root/ahto-admin-invite.token*` and run the step again. The node key's own session is the host's, so another tool that shares the
 `mcp-session` file on that host (an agent helper) signs in again by itself after the run.
 
 Secrets are never in the role. Environment files (`/etc/ahto/publish.env` for the bundle job,

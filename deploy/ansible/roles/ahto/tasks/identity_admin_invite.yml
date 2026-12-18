@@ -36,7 +36,7 @@
     hdr() { printf 'ahto-session: %s\n' "$session"; }
     end_session() {
       hdr | curl -sS -m 10 -o /dev/null -X POST -H @- "$url/v1/identity/signout" || true
-      rm -f "$cache"
+      rm -f "$cache" "$file.json"
     }
     trap end_session EXIT
     hdr | curl -fsS -m 15 -X POST -H @- -H 'content-type: application/json' \
