@@ -937,7 +937,7 @@ func storeLimits(cfg Settings) duckdb.StoreLimits {
 func taskOptions(cfg Settings) task.Options {
 	var o task.Options
 	if cfg.P2P.Enabled {
-		if n, err := cfg.P2P.Network(""); err == nil {
+		if n, err := keyNetwork(cfg.P2P); err == nil {
 			if key, id, err := p2p.LoadKey(cfg.P2P.KeyPath(n), false); err == nil {
 				o.PeerID, o.Sign = id.String(), key.Sign
 			}
@@ -1414,7 +1414,7 @@ func nodeStats(cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) *nod
 	if err != nil {
 		return nil
 	}
-	n, err := cfg.P2P.Network("")
+	n, err := keyNetwork(cfg.P2P)
 	if err != nil {
 		return nil
 	}

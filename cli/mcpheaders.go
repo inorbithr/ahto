@@ -353,7 +353,7 @@ func memberSession(ctx context.Context, cfg Settings, cc grpc.ClientConnInterfac
 // that holds the node's key and files, after the owner's sign-in here succeeded; the gateway
 // has no call that adds to the list.
 func listLocalAgent(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath string) error {
-	n, err := cfg.P2P.Network("")
+	n, err := keyNetwork(cfg.P2P)
 	if err != nil {
 		return fmt.Errorf("the node's own agent list cannot be placed: %w", err)
 	}
