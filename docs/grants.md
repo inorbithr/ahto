@@ -21,6 +21,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.agent.v1.AgentService.WatchRun` | runs.dispatch | read, stream |
 | `ahto.base.v1.BaseService.CheckUpdate` | read | read |
 | `ahto.base.v1.BaseService.GetInfo` | read | read |
+| `ahto.base.v1.BaseService.GetSandbox` | read | read |
 | `ahto.base.v1.BaseService.ListServices` | read | read |
 | `ahto.base.v1.BaseService.Ping` | read | read |
 | `ahto.base.v1.BaseService.Watch` | read | read, stream |

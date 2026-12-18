@@ -4,12 +4,14 @@ import (
 	"context"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	"github.com/inorbithr/ahto/src/buildinfo"
 	"github.com/inorbithr/ahto/src/inproc"
+	"github.com/inorbithr/ahto/src/sandbox"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -228,5 +230,67 @@ func TestGetInfoFeaturesJoinCapabilities(t *testing.T) {
 	slices.Sort(want)
 	if got := info.GetCapabilities(); !slices.Equal(got, slices.Compact(want)) || info.GetApiLevel() != buildinfo.APILevel {
 		t.Errorf("capabilities %v level %d, want %v", got, info.GetApiLevel(), want)
+	}
+}
+
+func sandboxReport() *sandbox.Report {
+	return &sandbox.Report{OS: "linux", Arch: "amd64", Kernel: "Linux 6.8.0", ProbedAt: time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC), Items: []sandbox.Item{
+		{Name: sandbox.ItemLandlock, Status: sandbox.StatusOK, Value: "abi 4", Reason: "landlock_create_ruleset reports ABI 4"},
+		{Name: sandbox.ItemUserNS, Status: sandbox.StatusMissing, Reason: "clone(CLONE_NEWUSER) is refused"},
+	}}
+}
+
+// GetSandbox answers the cached probe; a public gateway answers a caller who is no signed-in
+// person nothing, and a signed-in person the names and statuses without the kernel and the reasons; GetInfo names no sandbox capability, since none is active.
+func TestGetSandbox(t *testing.T) {
+	s := &Service{Sandbox: sandboxReport}
+	got, err := s.GetSandbox(t.Context(), &basev1.GetSandboxRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GetOs() != "linux" || got.GetKernel() != "Linux 6.8.0" || got.GetProbedAt() != "2026-12-18T09:00:00Z" || len(got.GetItems()) != 2 {
+		t.Fatalf("response %v", got)
+	}
+	if it := got.GetItems()[0]; it.GetName() != "landlock" || it.GetStatus() != "ok" || it.GetValue() != "abi 4" || it.GetReason() == "" {
+		t.Errorf("item %v", it)
+	}
+	s.Public = true
+	if anon, _ := s.GetSandbox(t.Context(), &basev1.GetSandboxRequest{}); anon.GetOs() != "" || anon.GetProbedAt() != "" || len(anon.GetItems()) != 0 {
+		t.Errorf("a public gateway answered a caller who is no person: %v", anon)
+	}
+	s.Person = func(context.Context) bool { return false }
+	if anon, _ := s.GetSandbox(t.Context(), &basev1.GetSandboxRequest{}); len(anon.GetItems()) != 0 {
+		t.Errorf("a caller who is no person: %v", anon)
+	}
+	s.Person = func(context.Context) bool { return true }
+	pub, _ := s.GetSandbox(t.Context(), &basev1.GetSandboxRequest{})
+	if len(pub.GetItems()) != 2 || pub.GetKernel() != "" || pub.GetItems()[0].GetStatus() != "ok" || pub.GetItems()[0].GetReason() != "" || pub.GetItems()[0].GetValue() != "" {
+		t.Errorf("public response %v", pub)
+	}
+	if got.GetItems()[0].GetReason() == "" {
+		t.Error("the public answer changed the cached report")
+	}
+	none, _ := (&Service{}).GetSandbox(t.Context(), &basev1.GetSandboxRequest{})
+	if len(none.GetItems()) != 0 {
+		t.Errorf("no probe set: %v", none)
+	}
+	info, _ := (&Service{Sandbox: sandboxReport}).GetInfo(t.Context(), &basev1.GetInfoRequest{})
+	for _, c := range info.GetCapabilities() {
+		if strings.HasPrefix(c, "agent-sandbox") {
+			t.Errorf("capability %q claims an active sandbox in phase 0", c)
+		}
+	}
+}
+
+// The hot path of a read of the probe: the cached report turned into the response.
+func BenchmarkGetSandbox(b *testing.B) {
+	r := sandboxReport()
+	s := &Service{Sandbox: func() *sandbox.Report { return r }}
+	ctx := context.Background()
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := s.GetSandbox(ctx, &basev1.GetSandboxRequest{}); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

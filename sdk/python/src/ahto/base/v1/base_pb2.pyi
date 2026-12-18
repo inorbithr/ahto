@@ -129,6 +129,36 @@ class Surface(_message.Message):
     path: str
     def __init__(self, name: _Optional[str] = ..., path: _Optional[str] = ...) -> None: ...
 
+class GetSandboxRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class GetSandboxResponse(_message.Message):
+    __slots__ = ("os", "arch", "kernel", "probed_at", "items")
+    OS_FIELD_NUMBER: _ClassVar[int]
+    ARCH_FIELD_NUMBER: _ClassVar[int]
+    KERNEL_FIELD_NUMBER: _ClassVar[int]
+    PROBED_AT_FIELD_NUMBER: _ClassVar[int]
+    ITEMS_FIELD_NUMBER: _ClassVar[int]
+    os: str
+    arch: str
+    kernel: str
+    probed_at: str
+    items: _containers.RepeatedCompositeFieldContainer[SandboxItem]
+    def __init__(self, os: _Optional[str] = ..., arch: _Optional[str] = ..., kernel: _Optional[str] = ..., probed_at: _Optional[str] = ..., items: _Optional[_Iterable[_Union[SandboxItem, _Mapping]]] = ...) -> None: ...
+
+class SandboxItem(_message.Message):
+    __slots__ = ("name", "status", "value", "reason")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    VALUE_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    status: str
+    value: str
+    reason: str
+    def __init__(self, name: _Optional[str] = ..., status: _Optional[str] = ..., value: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
+
 class ListServicesRequest(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...

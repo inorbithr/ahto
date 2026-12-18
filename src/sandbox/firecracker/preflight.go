@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/inorbithr/ahto/src/sandbox"
 )
 
 // Finding is one result of Preflight: what was checked and what to do when it failed.
@@ -176,4 +178,26 @@ func checkVersions(jailer, fc string) Finding {
 	}
 	f.Message = "firecracker and jailer " + fv
 	return f
+}
+
+// Availability is Preflight as one sandbox.Item for the host's probe (src/sandbox, RFC
+// 0061): ok when every check passes, and missing, with the failed checks' messages, when
+// one does not or when c names no Firecracker binary at all. It adds no check of its own.
+func Availability(c Config) sandbox.Item {
+	if runtime.GOOS != "linux" {
+		return sandbox.Item{Name: sandbox.ItemFirecracker, Status: sandbox.StatusMissing, Reason: "Firecracker runs on Linux with KVM only"}
+	}
+	var problems []string
+	if c.Firecracker == "" && c.Jailer == "" && c.HostSocket == "" {
+		problems = append(problems, "agents.dispatch.firecracker names no binary")
+	}
+	for _, f := range Preflight(c) {
+		if f.Problem {
+			problems = append(problems, f.Name+": "+f.Message)
+		}
+	}
+	if len(problems) > 0 {
+		return sandbox.Item{Name: sandbox.ItemFirecracker, Status: sandbox.StatusMissing, Reason: strings.Join(problems, "; ")}
+	}
+	return sandbox.Item{Name: sandbox.ItemFirecracker, Status: sandbox.StatusOK, Value: "kvm", Reason: "every Firecracker preflight check passes"}
 }
