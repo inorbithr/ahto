@@ -38,7 +38,7 @@ func LoadPeer(keyFile string) (peer string, ok bool, err error) {
 	if err != nil {
 		return "", false, err
 	}
-	if fi.Mode().Perm()&0o022 != 0 {
+	if writableByOthers(fi) {
 		return "", false, fmt.Errorf("identity: %s can be written by others (%v); chmod 600 it", path, fi.Mode().Perm())
 	}
 	b, err := os.ReadFile(path)
@@ -50,3 +50,6 @@ func LoadPeer(keyFile string) (peer string, ok bool, err error) {
 	}
 	return peer, true, nil
 }
+
+// writableByOthers is the one mode rule of a file the gateway trusts: group or others can write it.
+func writableByOthers(fi fs.FileInfo) bool { return fi.Mode().Perm()&0o022 != 0 }
