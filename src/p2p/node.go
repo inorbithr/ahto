@@ -88,11 +88,12 @@ type Node struct {
 
 	dialOK func(ma.Multiaddr) bool // an address this node may dial (dialableFor)
 
-	rstats  *relayStats
-	acl     *relayACL                 // who the hop let reserve
-	relay   *relayv2.Relay            // the hop of relay_service: always, else nil
-	relayed bool                      // a relay setting is on: streams may cross a relayed connection
-	hp      atomic.Pointer[host.Host] // h, for the relay peer source that runs while New is still returning
+	rstats   *relayStats
+	acl      *relayACL                 // who the hop let reserve
+	relay    *relayv2.Relay            // the hop of relay_service: always, else nil
+	phoneHub atomic.Pointer[PhoneHub]  // the phone link's hub, told the relay addresses on every enforce (phonerelays.go)
+	relayed  bool                      // a relay setting is on: streams may cross a relayed connection
+	hp       atomic.Pointer[host.Host] // h, for the relay peer source that runs while New is still returning
 
 	addrsMu sync.Mutex
 	known   map[peer.ID][]string // members' last-known addresses, as in the addrs file; under addrsMu
@@ -691,6 +692,9 @@ func (nd *Node) Enforce() int { return len(nd.enforce()) }
 func (nd *Node) enforce() []peer.ID {
 	p := nd.g.policy.Load()
 	var cut []peer.ID
+	if h := nd.phoneHub.Load(); h != nil {
+		h.SetRelayAddrs(nd.phoneRelayAddrs()) // a no-op unless the relays or their addresses changed
+	}
 	nd.pruneRouting()
 	if nd.g.lane != nil {
 		nd.g.lane.prune(p.Allowed)
