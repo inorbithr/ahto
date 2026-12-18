@@ -3258,8 +3258,10 @@ type StatusUpdate struct {
 	Status *PhoneStatus `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
 	// The gateway's peer id in the network: the publisher's Mac.
 	PublisherPeerId string `protobuf:"bytes,2,opt,name=publisher_peer_id,json=publisherPeerId,proto3" json:"publisher_peer_id,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The multiaddrs, each ending in /p2p/<relay peer id>, of this network's relays that a phone can dial from outside the home network (RFC 0051, "Relay addresses for the phone"): public addresses, or the ones the operator configured. At most 8, sorted, without duplicates; empty when the gateway knows none. The phone saves them per network and passes them as the relays when its node starts. Only the gateway's hello and status carry them.
+	RelayAddrs    []string `protobuf:"bytes,3,rep,name=relay_addrs,json=relayAddrs,proto3" json:"relay_addrs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StatusUpdate) Reset() {
@@ -3306,6 +3308,13 @@ func (x *StatusUpdate) GetPublisherPeerId() string {
 	return ""
 }
 
+func (x *StatusUpdate) GetRelayAddrs() []string {
+	if x != nil {
+		return x.RelayAddrs
+	}
+	return nil
+}
+
 // PhoneHello is the first frame in each direction on the phone stream.
 type PhoneHello struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3325,7 +3334,9 @@ type PhoneHello struct {
 	// the epoch of the table it holds. A resume_seq counts only under the same epoch.
 	Epoch uint64 `protobuf:"varint,7,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	// The phone's language as a BCP 47 tag ("en", "hr", "pt-BR"); empty when the app does not say. Only the phone's hello carries it; the gateway's leaves it empty.
-	Language      string `protobuf:"bytes,8,opt,name=language,proto3" json:"language,omitempty"`
+	Language string `protobuf:"bytes,8,opt,name=language,proto3" json:"language,omitempty"`
+	// The multiaddrs, each ending in /p2p/<relay peer id>, of this network's relays that a phone can dial from outside the home network (RFC 0051, "Relay addresses for the phone"): public addresses, or the ones the operator configured. At most 8, sorted, without duplicates; empty when the gateway knows none. The phone saves them per network and passes them as the relays when its node starts. Only the gateway's hello and status carry them.
+	RelayAddrs    []string `protobuf:"bytes,9,rep,name=relay_addrs,json=relayAddrs,proto3" json:"relay_addrs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3414,6 +3425,13 @@ func (x *PhoneHello) GetLanguage() string {
 		return x.Language
 	}
 	return ""
+}
+
+func (x *PhoneHello) GetRelayAddrs() []string {
+	if x != nil {
+		return x.RelayAddrs
+	}
+	return nil
 }
 
 // PhoneAnswerResult is what happened to an answer, for the phone.
@@ -5126,10 +5144,12 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\bsince_ms\x18\x03 \x01(\x03R\asinceMs\"k\n" +
 	"\fAgentsUpdate\x12/\n" +
 	"\x06agents\x18\x01 \x03(\v2\x17.ahto.p2p.v1.PhoneAgentR\x06agents\x12*\n" +
-	"\x11publisher_peer_id\x18\x02 \x01(\tR\x0fpublisherPeerId\"l\n" +
+	"\x11publisher_peer_id\x18\x02 \x01(\tR\x0fpublisherPeerId\"\x8d\x01\n" +
 	"\fStatusUpdate\x120\n" +
 	"\x06status\x18\x01 \x01(\v2\x18.ahto.p2p.v1.PhoneStatusR\x06status\x12*\n" +
-	"\x11publisher_peer_id\x18\x02 \x01(\tR\x0fpublisherPeerId\"\x8b\x02\n" +
+	"\x11publisher_peer_id\x18\x02 \x01(\tR\x0fpublisherPeerId\x12\x1f\n" +
+	"\vrelay_addrs\x18\x03 \x03(\tR\n" +
+	"relayAddrs\"\xac\x02\n" +
 	"\n" +
 	"PhoneHello\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12\x1d\n" +
@@ -5142,7 +5162,9 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\n" +
 	"resume_seq\x18\x06 \x01(\x04R\tresumeSeq\x12\x14\n" +
 	"\x05epoch\x18\a \x01(\x04R\x05epoch\x12\x1a\n" +
-	"\blanguage\x18\b \x01(\tR\blanguage\"\x80\x01\n" +
+	"\blanguage\x18\b \x01(\tR\blanguage\x12\x1f\n" +
+	"\vrelay_addrs\x18\t \x03(\tR\n" +
+	"relayAddrs\"\x80\x01\n" +
 	"\x11PhoneAnswerResult\x12\x1b\n" +
 	"\tanswer_id\x18\x01 \x01(\tR\banswerId\x126\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x1e.ahto.p2p.v1.PhoneAnswerStatusR\x06status\x12\x16\n" +

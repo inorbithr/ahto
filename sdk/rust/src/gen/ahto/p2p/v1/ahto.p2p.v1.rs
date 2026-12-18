@@ -1355,6 +1355,9 @@ pub struct StatusUpdate {
     /// The gateway's peer id in the network: the publisher's Mac.
     #[prost(string, tag="2")]
     pub publisher_peer_id: ::prost::alloc::string::String,
+    /// The multiaddrs, each ending in /p2p/<relay peer id>, of this network's relays that a phone can dial from outside the home network (RFC 0051, "Relay addresses for the phone"): public addresses, or the ones the operator configured. At most 8, sorted, without duplicates; empty when the gateway knows none. The phone saves them per network and passes them as the relays when its node starts. Only the gateway's hello and status carry them.
+    #[prost(string, repeated, tag="3")]
+    pub relay_addrs: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// PhoneHello is the first frame in each direction on the phone stream.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1384,6 +1387,9 @@ pub struct PhoneHello {
     /// The phone's language as a BCP 47 tag ("en", "hr", "pt-BR"); empty when the app does not say. Only the phone's hello carries it; the gateway's leaves it empty.
     #[prost(string, tag="8")]
     pub language: ::prost::alloc::string::String,
+    /// The multiaddrs, each ending in /p2p/<relay peer id>, of this network's relays that a phone can dial from outside the home network (RFC 0051, "Relay addresses for the phone"): public addresses, or the ones the operator configured. At most 8, sorted, without duplicates; empty when the gateway knows none. The phone saves them per network and passes them as the relays when its node starts. Only the gateway's hello and status carry them.
+    #[prost(string, repeated, tag="9")]
+    pub relay_addrs: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// PhoneAnswerResult is what happened to an answer, for the phone.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

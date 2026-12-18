@@ -533,15 +533,17 @@ class AgentsUpdate(_message.Message):
     def __init__(self, agents: _Optional[_Iterable[_Union[PhoneAgent, _Mapping]]] = ..., publisher_peer_id: _Optional[str] = ...) -> None: ...
 
 class StatusUpdate(_message.Message):
-    __slots__ = ("status", "publisher_peer_id")
+    __slots__ = ("status", "publisher_peer_id", "relay_addrs")
     STATUS_FIELD_NUMBER: _ClassVar[int]
     PUBLISHER_PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    RELAY_ADDRS_FIELD_NUMBER: _ClassVar[int]
     status: PhoneStatus
     publisher_peer_id: str
-    def __init__(self, status: _Optional[_Union[PhoneStatus, _Mapping]] = ..., publisher_peer_id: _Optional[str] = ...) -> None: ...
+    relay_addrs: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, status: _Optional[_Union[PhoneStatus, _Mapping]] = ..., publisher_peer_id: _Optional[str] = ..., relay_addrs: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class PhoneHello(_message.Message):
-    __slots__ = ("version", "install_id", "network", "node_peer_id", "node_time", "resume_seq", "epoch", "language")
+    __slots__ = ("version", "install_id", "network", "node_peer_id", "node_time", "resume_seq", "epoch", "language", "relay_addrs")
     VERSION_FIELD_NUMBER: _ClassVar[int]
     INSTALL_ID_FIELD_NUMBER: _ClassVar[int]
     NETWORK_FIELD_NUMBER: _ClassVar[int]
@@ -550,6 +552,7 @@ class PhoneHello(_message.Message):
     RESUME_SEQ_FIELD_NUMBER: _ClassVar[int]
     EPOCH_FIELD_NUMBER: _ClassVar[int]
     LANGUAGE_FIELD_NUMBER: _ClassVar[int]
+    RELAY_ADDRS_FIELD_NUMBER: _ClassVar[int]
     version: int
     install_id: str
     network: str
@@ -558,7 +561,8 @@ class PhoneHello(_message.Message):
     resume_seq: int
     epoch: int
     language: str
-    def __init__(self, version: _Optional[int] = ..., install_id: _Optional[str] = ..., network: _Optional[str] = ..., node_peer_id: _Optional[str] = ..., node_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., resume_seq: _Optional[int] = ..., epoch: _Optional[int] = ..., language: _Optional[str] = ...) -> None: ...
+    relay_addrs: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, version: _Optional[int] = ..., install_id: _Optional[str] = ..., network: _Optional[str] = ..., node_peer_id: _Optional[str] = ..., node_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., resume_seq: _Optional[int] = ..., epoch: _Optional[int] = ..., language: _Optional[str] = ..., relay_addrs: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class PhoneAnswerResult(_message.Message):
     __slots__ = ("answer_id", "status", "reason")

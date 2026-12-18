@@ -415,6 +415,9 @@ SH
   until agent_calls; do
     if [ $((SECONDS - start)) -ge 60 ]; then
       cat "$tmp/calls.out" >&2 2>/dev/null || true
+      # The container's own output says why it did not come back (an exit, a panic, a refused log).
+      docker ps -a --filter "name=^$c\$" --format '{{.Status}}' >&2 || true
+      docker logs --tail 120 "$c" 2>&1 | sed 's/^/container: /' >&2 || true
       fail 4 "no answer 60 s after the restart"
       break
     fi
