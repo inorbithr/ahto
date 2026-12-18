@@ -2,7 +2,8 @@
 # Identity-only run: `scripts/demo-server.sh <host> -e '{"ahto_identity_shares": ["<repo glob>"]}' --tags ahto_identity`
 # (README.md, "Sign-in on an existing public host"). Turns sign-in on at a host whose ahto.yaml is hand tuned,
 # and touches nothing else of it. In order, after a backup of ahto.yaml and the Caddyfile:
-#   1. Caddy: renders Caddyfile.j2 to a temp file, runs `caddy validate` on it, installs it, reloads caddy.
+#   1. Caddy: renders Caddyfile.j2 to a temp file, runs `caddy validate` on it, installs it, checks with
+#      `caddy adapt` that trusted_proxies (strict) and the three header_up values are in it, reloads caddy.
 #   2. The node's OWN identity network, made with the existing CLI, as the service user (the unit's user and
 #      environment, so the files land where the service looks): the node key (`p2p init`), the CA key and the
 #      log's first entry (`p2p ca init`). Each is made once and never replaced; no key is copied from anywhere,
@@ -212,6 +213,22 @@
         mode: "0644"
         validate: "{{ ahto_caddy_validate }}"
       register: ahto_identity_caddy
+      when: ahto_manage_caddy | bool
+
+    - name: Check what the installed Caddyfile adapts to (trusted_proxies strict, the three header_up), with no request sent
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -o pipefail
+          {{ ahto_caddy_adapt | replace('%s', ahto_caddyfile_path | quote) }} 2>/dev/null | jq -e '
+            ([.apps.http.servers[] | select((.trusted_proxies.ranges // []) | length > 0)
+              | select(.trusted_proxies_strict == 1)] | length > 0)
+            and
+            ([.. | objects | select(.handler? == "reverse_proxy") | (.headers.request.set // {})
+              | with_entries(.key |= ascii_downcase)
+              | select(has("cf-connecting-ip") and has("x-real-ip") and has("x-forwarded-for"))
+              | [."cf-connecting-ip"[0], ."x-real-ip"[0], ."x-forwarded-for"[0]] | all(test("client_ip"))] | any)'
+      changed_when: false
       when: ahto_manage_caddy | bool
 
     - name: Reload caddy

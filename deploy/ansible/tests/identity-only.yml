@@ -73,8 +73,17 @@
         content: |
           #!/bin/sh
           echo "$*" >> "$(dirname "$0")/caddy-calls"
-          [ "$1" = validate ] || exit 2
-          ! grep -q INVALID "$3"
+          case "$1" in
+            validate) ! grep -q INVALID "$3" ;;
+            adapt) # what caddy adapt prints for Caddyfile.j2, cut to the parts the run checks
+              ip='["{http.vars.client_ip}"]'
+              set="{\"Cf-Connecting-Ip\":$ip,\"X-Real-Ip\":$ip,\"X-Forwarded-For\":$ip}"
+              rp="{\"handler\":\"reverse_proxy\",\"headers\":{\"request\":{\"set\":$set}}}"
+              tp='"trusted_proxies":{"source":"static","ranges":["173.245.48.0/20"]},"trusted_proxies_strict":1'
+              echo "{\"apps\":{\"http\":{\"servers\":{\"srv0\":{$tp,\"routes\":[{\"handle\":[$rp]}]}}}}}" ;;
+            adapt-bad) echo '{"apps":{"http":{"servers":{"srv0":{"routes":[]}}}}}' ;;
+            *) exit 2 ;;
+          esac
 
     - name: Start the stub gateway
       ansible.builtin.command:
@@ -102,6 +111,7 @@
         ahto_caddyfile_path: "{{ scratch.path }}/Caddyfile"
         ahto_caddyfile_template: "{{ playbook_dir }}/../roles/ahto/templates/Caddyfile.j2"
         ahto_caddy_validate: "{{ scratch.path }}/caddy-stub validate --config %s"
+        ahto_caddy_adapt: "{{ scratch.path }}/caddy-stub adapt --config %s"
         ahto_domain: demo.example.org
         ahto_listen: "127.0.0.1:{{ gateway_port.content | b64decode }}"
         ahto_relay_health_retries: 1
@@ -313,6 +323,40 @@
               - "'First failure' in ansible_failed_result.msg"
               - (after_health.results[0].content | b64decode) == original
               - (after_health.results[1].content | b64decode) == old_caddy
+            quiet: true
+
+    - name: Start from the original files again, before the adapt check
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "{{ item.dest }}"
+        mode: "0644"
+      loop:
+        - {dest: "{{ scratch.path }}/ahto.yaml", content: "{{ original }}"}
+        - {dest: "{{ scratch.path }}/Caddyfile", content: "{{ old_caddy }}"}
+      loop_control:
+        label: "{{ item.dest }}"
+
+    - name: A Caddyfile whose adapted config lacks the client-address rules puts both files back
+      block:
+        - name: Run with caddy adapt answering a config without trusted_proxies or header_up
+          ansible.builtin.include_tasks: ../roles/ahto/tasks/identity.yml
+          vars:
+            ahto_caddy_adapt: "{{ scratch.path }}/caddy-stub adapt-bad --config %s"
+        - name: Must not get here
+          ansible.builtin.fail:
+            msg: the missing client-address rules were not noticed
+      rescue:
+        - name: Read what is on disk after the adapt check
+          ansible.builtin.slurp:
+            src: "{{ item }}"
+          loop: ["{{ scratch.path }}/ahto.yaml", "{{ scratch.path }}/Caddyfile"]
+          register: after_adapt
+        - name: Check the run named the adapt check, and both files are the originals
+          ansible.builtin.assert:
+            that:
+              - "'caddy adapt' in ansible_failed_result.msg or 'adapts to' in ansible_failed_result.msg"
+              - (after_adapt.results[0].content | b64decode) == original
+              - (after_adapt.results[1].content | b64decode) == old_caddy
             quiet: true
 
     # 5. a host with the relay's p2p block

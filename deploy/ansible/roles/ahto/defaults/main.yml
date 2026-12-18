@@ -180,6 +180,9 @@ ahto_identity_url: "http://{{ ahto_listen }}"
 ahto_caddyfile_path: /etc/caddy/Caddyfile
 ahto_caddyfile_template: Caddyfile.j2  # tests/identity-only.yml gives a path, as it runs the tasks outside the role
 ahto_caddy_validate: caddy validate --adapter caddyfile --config %s
+# The identity run reads back what the installed Caddyfile adapts to (no request sent) and checks the
+# client-address rules of #1821 are in it: trusted_proxies with strict, and the three header_up values.
+ahto_caddy_adapt: caddy adapt --adapter caddyfile --config %s
 
 # --- monitors (atlas/rfc/0057) ---
 # The checks the gateway runs, written as the monitors section of ahto.yaml (item keys: src/monitor/item.go).
