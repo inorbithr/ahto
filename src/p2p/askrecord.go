@@ -148,8 +148,8 @@ func parseAsk(signed []byte) (*AskAnswer, error) {
 	if a.Code != PhoneCodeMerge {
 		return nil, fmt.Errorf("the code %q is not %q", a.Code, PhoneCodeMerge)
 	}
-	if a.Ask == "" || len(a.Nonce) < askMinNonce {
-		return nil, fmt.Errorf("ask is required and nonce is at least %d bytes", askMinNonce)
+	if n, err := base64.RawURLEncoding.DecodeString(a.Nonce); a.Ask == "" || err != nil || len(n) < askMinNonce {
+		return nil, fmt.Errorf("ask is required and nonce is base64url of at least %d bytes", askMinNonce)
 	}
 	for _, e := range []struct {
 		dst *int64
@@ -177,7 +177,7 @@ func parseAsk(signed []byte) (*AskAnswer, error) {
 var askKeys = map[string]bool{"v": true, "ask": true, "option": true, "repo": true, "pr": true, "head": true,
 	"nonce": true, "signed_at": true, "expires_at": true, "code": true}
 
-// askMinNonce is the shortest nonce, the 16 random bytes of RFC 0052 as base64url (22 characters).
+// askMinNonce is the fewest bytes a nonce decodes to, the 16 random bytes of RFC 0052.
 const askMinNonce = 16
 
 // askASCII reports whether s is printable ASCII with no space.

@@ -65,6 +65,21 @@ func TestAskVerifyCommand(t *testing.T) {
 			t.Errorf("%s as the keys file was accepted", name)
 		}
 	}
+	// a keys file in a folder others can write is refused
+	loose := filepath.Join(dir, "loose")
+	if err := os.Mkdir(loose, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	inLoose := filepath.Join(loose, "keys")
+	if err := os.WriteFile(inLoose, []byte(base64.RawURLEncoding.EncodeToString(pub)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(loose, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runCLI(t, "", "ask", "verify", "--record", recPath, "--keys", inLoose, "--pr", "o/r#7", "--head", head); err == nil {
+		t.Error("a keys file in a folder others can write was accepted")
+	}
 	verify := func(pr, head string) (string, error) {
 		return runCLI(t, "", "ask", "verify", "--record", recPath, "--keys", keys, "--pr", pr, "--head", head)
 	}

@@ -1784,7 +1784,7 @@ owner's device signed it and a process that took no part can re-check it.
 digest, same strict parser) with five keys added to its set: `ask`, `option`, `repo`, `pr` and `head`. A merge
 go has a CLOSED key set: `v` (1), `ask` (the ask id, ASCII, not empty), `code`, `option`, `repo`
 (`owner/repo`), `pr` (the number), `head` (the full commit id, 40 or 64 lower-case hex digits), `nonce` (ASCII,
-at least 16 bytes), `signed_at` and `expires_at`. Every other key is refused, `item`, `hash`, `aud`, `op`, `net`,
+base64url of at least 16 bytes), `signed_at` and `expires_at`. Every other key is refused, `item`, `hash`, `aud`, `op`, `net`,
 `node`, `request_hash`, `edit_sha256` and `text` included: nothing of an ordinary answer is read by the check.
 `code` is the new code `merge` (`PhoneCodeMerge`), required, with no `text`. Only `merge` unlocks a merge: an
 ordinary `approve`, `allow_once` or any other code under the shared domain never does, and neither does a
@@ -1800,7 +1800,9 @@ never draws the asker's label or title, so what the person read and what was sig
 Admit click (above) and, for an answer on the Mac, the Mac's own device key. `ahto ask verify --keys <file>`
 reads them, one base64url key (KeyV2's form) per line. A key that is not in the file is refused. The file is
 the whole trust root, so the command refuses one that is a link, is not owned by the user or can be written by
-group or others (`identity.CheckTrustFile`, the mode rule `LoadPeer` already applies to its sidecar). The
+group or others, or that sits in a folder group or others can write (`identity.ReadTrustFile`: one open without
+following a link, the checks on that descriptor, the read from it; the mode rule `LoadPeer` applies to its sidecar).
+On a platform with no owner check the command refuses with "no owner check on this platform yet". The
 guard runs `verify`, not the agent that wants the merge, and its keys come from the node's paired-device store
 or from key ids pinned in the guard's own config. A keys file the gated agent can write proves nothing.
 

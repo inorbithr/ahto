@@ -30,7 +30,7 @@ a process that did not take part, is a claim and not a proof (owner decision 202
    verifier. It runs with no gateway and no network, over a file of the paired device keys.
 3. The keys are the device keys the person paired (the phone's answer key pinned at the Admit click); the key
    id is the hash a sign-in already commits to (SHA-256 of the key). An unknown key is a refusal. The keys
-   file is the trust root: the command refuses a link, a file not owned by the user or one others can write.
+   file is the trust root: the command opens it once without following a link and refuses a file not owned by the user, one others can write or one in a folder others can write. Where no owner check exists (not unix) it refuses: "no owner check on this platform yet".
    The guard runs `verify`, not the agent, and takes the keys from the node's paired-device store or key ids
    pinned in its own config; a keys file the gated agent can write proves nothing.
 4. A Mac answer needs its own device key (a Secure Enclave key behind Touch ID), paired and listed like the

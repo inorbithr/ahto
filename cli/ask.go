@@ -65,10 +65,7 @@ func askVerify(_ context.Context, cmd *ucli.Command) error {
 
 // readDeviceKeys reads one base64url device key per line; a blank line and a # line are skipped.
 func readDeviceKeys(path string) ([][]byte, error) {
-	if err := identity.CheckTrustFile(path); err != nil {
-		return nil, err
-	}
-	b, err := os.ReadFile(path)
+	b, err := identity.ReadTrustFile(path)
 	if err != nil {
 		return nil, err
 	}
