@@ -137,7 +137,11 @@ func admitHostAgent(ctx context.Context, cfg Settings, addr string, g *identity.
 	session, fp, err := identity.SignInHTTPNetwork(ctx, base, owner, pin.network, pin.peer)
 	switch {
 	case errors.Is(err, identity.ErrOtherPeer), errors.Is(err, identity.ErrOtherNetwork):
-		return plain(fmt.Errorf("the gateway at %s is not the one named by --gateway-peer and --gateway-network (%w): the owner key signed nothing", addr, err))
+		named := "--gateway-peer"
+		if pin.network != "" {
+			named += " and --gateway-network"
+		}
+		return plain(fmt.Errorf("the gateway at %s is not the one named by %s (%w): the owner key signed nothing", addr, named, err))
 	case err != nil:
 		return plain(fmt.Errorf("the gateway at %s refused the owner key (it may be revoked, or of another network): %w", addr, err))
 	}
