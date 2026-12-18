@@ -415,3 +415,47 @@ func BenchmarkPhoneRequestForward(b *testing.B) {
 		h.HandleFrame(c, frames[i%len(frames)])
 	}
 }
+
+// BenchmarkPhoneStatusFrame is the status the phones get: PublishStatus builds the StatusUpdate frame
+// and hands it to one connected phone (the writer's queue is drained each round). The two lines
+// alternate, so the frame always changes and is sent. It runs the same on a branch without relay
+// addresses.
+func BenchmarkPhoneStatusFrame(b *testing.B) {
+	h := NewPhoneHub("acme", "gw")
+	if _, err := h.Publish(&p2pv1.PublishItemsRequest{Snapshot: true, PairedPeers: []string{"phone"}}); err != nil {
+		b.Fatal(err)
+	}
+	h.watch = &phoneWatcher{ch: make(chan *p2pv1.WatchLinkResponse, phoneWatchQueue), taken: make(chan struct{})}
+	c, err := h.Attach("phone", "phone", "ios", false, 0)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for len(c.out) > 0 {
+		<-c.out
+	}
+	st := [2]*p2pv1.PhoneStatus{{State: "busy", Line: "two agents asking"}, {State: "busy", Line: "three agents asking"}}
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		if err := h.PublishStatus(st[i&1]); err != nil {
+			b.Fatal(err)
+		}
+		<-c.out
+	}
+}
+
+// BenchmarkPhoneHello is a phone's attach: the hello frame is built and queued, then the phone
+// goes (RFC 0052). The same code runs on a branch without relay addresses.
+func BenchmarkPhoneHello(b *testing.B) {
+	h := NewPhoneHub("acme", "gw")
+	if _, err := h.Publish(&p2pv1.PublishItemsRequest{Snapshot: true, PairedPeers: []string{"phone"}}); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		c, err := h.Attach("phone", "phone", "ios", false, 0)
+		if err != nil {
+			b.Fatal(err)
+		}
+		h.Detach(c)
+	}
+}

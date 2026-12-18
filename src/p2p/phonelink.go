@@ -227,7 +227,9 @@ type PhoneHub struct {
 	ring        []ringSlot                    // results in the order they were stored, a circle of PhoneMaxResults slots
 	rhead       int                           // the oldest slot
 	agents      published                     // the agents table as the phone gets it (RFC 0052, step 8)
-	state       published                     // the status value
+	state       published                     // the status value and the relay addresses, as one StatusUpdate frame
+	status      *p2pv1.PhoneStatus            // the app's status value, nil when none is held
+	relayAddrs  []string                      // the relay addresses for the phones (RFC 0051), set by the node
 	offers      published                     // what the Mac allows the phone to start (RFC 0052, "The phone may start work")
 	fingerprint atomic.Pointer[func() string] // the network fingerprint, for the sealed push; nil falls back to the network id
 	requests    atomic.Bool                   // p2p.phone.requests
@@ -311,7 +313,7 @@ func (h *PhoneHub) AttachResume(peer, name, deviceKind string, relayed bool, res
 	c := &PhoneConn{Peer: peer, Name: name, DeviceKind: deviceKind, Relayed: relayed, out: make(chan []byte, phoneOutQueue), done: make(chan struct{}), lastSeen: h.now()}
 	h.conns[c] = struct{}{}
 	c.offer(phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Hello{Hello: &p2pv1.PhoneHello{
-		Version: phoneHelloVersion, InstallId: h.install, Network: h.network, NodePeerId: h.gateway, Epoch: h.epoch, NodeTime: timestamppb.New(c.lastSeen)}}}))
+		Version: phoneHelloVersion, InstallId: h.install, Network: h.network, NodePeerId: h.gateway, Epoch: h.epoch, NodeTime: timestamppb.New(c.lastSeen), RelayAddrs: h.relayAddrs}}}))
 	if resume == 0 || resume != h.seq || epoch != h.epoch {
 		c.offer(h.snapshotFrame())
 	}
@@ -1375,6 +1377,8 @@ func (s *PhoneLink) Follow(nodes []*Node) {
 		} else {
 			h.setGateway(nd.Self().ID.String()) // a node rebuilt with another key
 		}
+		nd.phoneHub.Store(h)
+		h.SetRelayAddrs(nd.phoneRelayAddrs())
 		h.setFingerprint(nd.networkFingerprint)
 		h.terminals.Store(s.terminals)
 		h.setRequests(s.requests)
