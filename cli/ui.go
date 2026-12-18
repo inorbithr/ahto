@@ -245,12 +245,32 @@ func mintCode(ctx context.Context, base string) (*identityv1.CreateOneTimeCodeRe
 // nodeKey is this node's key on the network it serves, its credential in the log, and its
 // peer id, the audience of its own gateway's sign-in challenges.
 func nodeKey(cfg Settings) (ed25519.PrivateKey, string, error) {
-	n, err := cfg.P2P.Network("")
+	n, err := keyNetwork(cfg.P2P)
 	if err != nil {
 		return nil, "", err
 	}
 	k, id, err := p2p.LoadEd25519(cfg.P2P.KeyPath(n), false)
 	return k, id.String(), err
+}
+
+// keyNetwork is the network whose node key the command line signs in with: the only one, else the
+// one sign-in is served for (authority.member), so a node that also relays for another network
+// still finds its own key.
+func keyNetwork(s p2p.Settings) (p2p.Network, error) {
+	n, err := s.Network("")
+	if err == nil {
+		return n, nil
+	}
+	var signIn []p2p.Network
+	for _, m := range s.Networks {
+		if m.Authority.Member {
+			signIn = append(signIn, m)
+		}
+	}
+	if len(signIn) == 1 {
+		return signIn[0], nil
+	}
+	return p2p.Network{}, err
 }
 
 // postProto POSTs in to url as protobuf JSON and reads the answer into out, or the gateway's
