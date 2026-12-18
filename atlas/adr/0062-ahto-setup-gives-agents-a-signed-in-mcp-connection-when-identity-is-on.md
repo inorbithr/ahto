@@ -428,3 +428,26 @@ session; revoking one does. Study 0113.
 On a public gateway a dead session header now gets the 401 as well, where it used to be served as a
 visitor's reads; a request with no session header is still a visitor. Refreshing the header (the
 helper does it on the 401) or dropping it recovers the visitor's access.
+
+## 2026-12-18: a gateway in a container is set up from the host with the owner key file (study 0124)
+
+A machine with `identity.owner_key_file` and no network key, next to a gateway that runs elsewhere
+on its loopback (a container), used to fail with "asks for a sign-in, and this machine has no
+network key". The rule stays: an agent never carries the owner's rights. The owner key is used only
+to sign in once and invite the agent's own key.
+
+- `ahto setup --identity on` (role member unless `--agent-role` says otherwise) with no
+  `--helper-prefix`, no network key here, a loopback gateway and `identity.owner_key_file` set:
+  signs in with the owner key over HTTP, invites a key for the role's grants (the invite of
+  `admitKey`, one minute), joins with a new key and keeps it 0600 in the config folder as
+  `<host>.key` (`<host>.<role>.key` for another role) with its `.peer` and `.session`, the files
+  `ahto identity join` keeps. The owner key is not copied, kept or used again.
+- The helper written is the same `ahto mcp-headers --listen <addr> --member` (or `--grants`); with
+  no network key `mcpHeaders` signs in with that kept key's session, signing in again when the
+  gateway ended it. `mcp-proxy` goes through `mcpHeaders`, so it does too. `mcp-headers --url`
+  keeps working for the member key.
+- A key the gateway refuses (an owner removed it) is a plain error naming the file and is not
+  admitted again; an owner key that is no admin of the network, or is refused, is a plain error
+  and no key is kept; `--agent-role owner` is never admitted here.
+- The error without any of this names both ways: the host with `identity.owner_key_file`, and
+  `--helper-prefix "docker exec <container>"`.

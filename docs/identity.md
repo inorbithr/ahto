@@ -277,6 +277,16 @@ earlier, or by a gateway from before the guard, is recovered like this:
 If no admin credential is left at all, the network is recovered by its guardians (see Recovery).
 Keep the key file as private as the node key: it signs in as the owner.
 
+### Agents on a machine without the gateway's key
+
+When the gateway runs in a container, this machine has no network key. With `identity.owner_key_file`
+set to an admin key of that network, `ahto setup --identity on` signs in with it once, invites a key
+of the agent's own (member unless `--agent-role` says otherwise) and keeps that key 0600 in the config
+folder, like `ahto identity join`. The Claude Code helper (`ahto mcp-headers`) and `ahto mcp-proxy`
+then sign in with the agent key, never with the owner key, so an agent carries the agent role's
+rights and not the owner's. A key the gateway removed is not admitted again; delete its file to
+admit a new one.
+
 ### Is my sign-in working
 
 ```

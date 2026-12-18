@@ -164,6 +164,11 @@ func SetupCommand() *ucli.Command {
 				return err
 			}
 			if s.identity && cmd.String("helper-prefix") == "" && !s.dry {
+				// A gateway elsewhere on this machine's loopback and no network key here: the
+				// agent gets a key of its own, admitted once by identity.owner_key_file.
+				if err := admitHostAgent(ctx, cfg, s.listen, s.agent, s.say); err != nil {
+					return err
+				}
 				// One real sign-in, as the entry will make it, before anything is written or
 				// reported as added: an entry that cannot sign in is a failure, not a success.
 				if _, err := mcpHeaders(ctx, cfg, s.listen, s.agent); err != nil {
