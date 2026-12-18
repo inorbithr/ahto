@@ -1,0 +1,12 @@
+---
+# The service user's home, once, for the relay and identity runs (the unit runs as that user, so ahto keeps its
+# data below it). Sets ahto_service_home; the node's key files are in <home>/.local/share/ahto/p2p/.
+- name: Find the service user's home
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ ahto_relay_user }}"
+  when: ahto_relay_home | length == 0
+
+- name: Name the service user's home
+  ansible.builtin.set_fact:
+    ahto_service_home: "{{ (ahto_relay_home | length > 0) | ternary(ahto_relay_home, getent_passwd[ahto_relay_user][4]) }}"

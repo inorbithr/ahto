@@ -95,6 +95,10 @@ ansible_check() {
   # The rendered ahto.yaml has no p2p section by default and the relay's with the vars files.
   (cd deploy/ansible && ansible-playbook -i localhost, tests/render-p2p.yml)
   (cd deploy/ansible && ansible-playbook -i localhost, tests/relay-only.yml)
+  # The identity-only run: first run makes the network, second changes nothing, empty shares fail, a failed health check restores both files.
+  (cd deploy/ansible && ansible-playbook -i localhost, tests/identity-only.yml)
+  # The first-admin invite: the token reaches a 0600 file and no log, the node key's session is ended.
+  (cd deploy/ansible && ansible-playbook -i localhost, tests/identity-admin-invite.yml)
   # The rendered Caddyfile sets the client address itself (study 0123).
   (cd deploy/ansible && ansible-playbook -i localhost, tests/render-caddy.yml)
 }

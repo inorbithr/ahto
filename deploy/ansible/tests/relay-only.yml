@@ -152,7 +152,7 @@
           - parsed.p2p.networks[0].announce | length == 1
           - parsed.p2p.networks[0].listen | length == 2
           - backups.files | length == 1
-          - ahto_relay_config is not changed
+          - ahto_p2p_config is not changed
           - (stub.results[0].content | b64decode).splitlines() | select('search', ' p2p init --network demo$') | list | length == 1
           - (stub.results[0].content | b64decode).splitlines() | select('search', ' p2p id --network demo$') | list | length == 5
           - (stub.results[0].content | b64decode).splitlines()[0] is search('^--config ' ~ scratch.path ~ '/ahto.yaml p2p init')

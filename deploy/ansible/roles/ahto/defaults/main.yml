@@ -131,6 +131,58 @@ ahto_relay_become: true
 # secret). Empty on the first run, which only makes the key. Once the CA owner has admitted the node, set it
 # and run again: the file is copied next to the key, and ahto restarts if it changed.
 ahto_relay_members_file: ""
+# The service user's home, found once for the relay and identity runs (tasks/service_home.yml), and the
+# environment the node's own commands run in: the unit's, so keys land where the service looks.
+ahto_service_env:
+  AHTO_ENV: production
+  HOME: "{{ ahto_service_home }}"
+  XDG_DATA_HOME: ""
+# The marker of the one managed `p2p:` block at the end of ahto.yaml, written by the relay run and the
+# identity run (tasks/p2p_block.yml). An existing host's block carries this text: do not change it.
+ahto_p2p_marker: "# {mark} ANSIBLE MANAGED p2p relay (ahto_relay)"
+
+# --- identity-only run (README.md, "Sign-in on an existing public host"; tag ahto_identity) ---
+# Turns sign-in on at a host whose ahto.yaml is hand tuned: the node's own members network (the CA key
+# is made on the host and stays there), a `protocol.limits.tester` tier and the repos testers read.
+# The network id of the node's OWN identity network. It must not be a network the node only belongs to.
+ahto_identity_network_id: identity
+# The oldest ahto the run accepts, read with `ahto version` before anything changes: it must carry the public-node
+# authority check (#1816), member-only repositories (#1813), the tester tier (#1818) and the raw/arrow authorize fix.
+# All four are in v0.2.6-20 (origin/main 5a27f6f2, 2026-12-18). A tag with no commit count (v0.2.7) counts as 0.
+ahto_identity_min_version: v0.2.6-20
+# The first-admin invite step (tag ahto_identity_admin_invite): where the token is kept on the host (root, 0600) and
+# how long the one-use invite lives. The run never reads or prints the token.
+ahto_identity_admin_invite_file: /root/ahto-admin-invite.token
+ahto_identity_admin_invite_ttl: 3600s
+# The proxy path asked after the restart, as a visitor: with a domain, https://<domain>/api/v1/identity/authority
+# resolved to this host (the Caddyfile sends /api/* to ahto), else plain http on port 80. Empty url: not asked.
+ahto_identity_proxy_url: >-
+  {{ ('https://' ~ ahto_domain) if ahto_domain else 'http://127.0.0.1' }}/api/v1/identity/authority
+ahto_identity_proxy_resolve: "{{ (ahto_domain ~ ':443:127.0.0.1') if ahto_domain else '' }}"
+# Repos a tester may read, REQUIRED: a list of globs over repository keys (host/path, docs/p2p.md "Share"),
+# for example ["github.com/acme/*"], or of {repo, access: read}. A tester never gets `run`.
+ahto_identity_shares: []
+# The tester tier (atlas/adr/0090): the rates of a signed-in read-only person, per person.
+ahto_identity_tester:
+  requests: {per_second: 200, burst: 2000}
+  calls: {per_second: 200, burst: 2000}
+# The identity network listens on loopback only (ufw never opens it); a relay's own network keeps its listen.
+ahto_identity_listen: ["/ip4/127.0.0.1/tcp/4101"]
+# The p2p settings written when ahto.yaml has no p2p section yet. An existing section is kept as it is.
+ahto_identity_p2p_base:
+  enabled: true
+  nat: {port_map: false, autonat: false, hole_punching: false}
+  dht: false
+# Where /v1/identity/authority and /healthz are asked from the host after the restart.
+ahto_identity_url: "http://{{ ahto_listen }}"
+# The file a run keeps its Caddyfile in, and the check caddy runs on a new one before it is installed
+# (%s is the new file). The identity run uses both.
+ahto_caddyfile_path: /etc/caddy/Caddyfile
+ahto_caddyfile_template: Caddyfile.j2  # tests/identity-only.yml gives a path, as it runs the tasks outside the role
+ahto_caddy_validate: caddy validate --adapter caddyfile --config %s
+# The identity run reads back what the installed Caddyfile adapts to (no request sent) and checks the
+# client-address rules of #1821 are in it: trusted_proxies with strict, and the three header_up values.
+ahto_caddy_adapt: caddy adapt --adapter caddyfile --config %s
 
 # --- monitors (atlas/rfc/0057) ---
 # The checks the gateway runs, written as the monitors section of ahto.yaml (item keys: src/monitor/item.go).

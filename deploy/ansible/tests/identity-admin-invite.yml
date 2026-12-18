@@ -1,0 +1,177 @@
+---
+# The first-admin invite step (tasks/identity_admin_invite.yml, tag ahto_identity_admin_invite) against a stub ahto
+# and a stub gateway. A gateway with allow_remote mints no one-time code, so the owner's first admin is an invite
+# for the admin role made with the node key over loopback. The test runs the tasks in a child ansible-playbook with
+# -vvv and proves: the invite request was for the admin role, one short ttl (3600s); the token file is 0600 and holds
+# the stub token; neither the token nor the session secret is in the log of the run (-vvv included), in its output,
+# or in the expiry file; the node key's session was ended (signout) and the session file is gone; the run shows the
+# expiry and the file's path. A second case makes the session stay live and expects the run to fail.
+# Run by scripts/deploy-check.sh ansible.
+- name: Check the first-admin invite step
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Make a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: scratch
+
+    - name: Write a stub ahto that prints a stub session
+      ansible.builtin.copy:
+        dest: "{{ scratch.path }}/ahto-stub"
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          case "$*" in
+            *" mcp-headers"*) mkdir -p "$HOME/.local/share/ahto"; echo kept > "$HOME/.local/share/ahto/mcp-session"
+                              echo '{"ahto-session":"SESSIONSECRET123"}' ;;
+          esac
+
+    - name: Start the stub gateway
+      ansible.builtin.command:
+        argv: [python3, "{{ playbook_dir }}/stub-gateway.py", "{{ scratch.path }}"]
+      async: 300
+      poll: 0
+
+    - name: Wait for its port
+      ansible.builtin.wait_for:
+        path: "{{ scratch.path }}/port"
+
+    - name: Read its port
+      ansible.builtin.slurp:
+        src: "{{ scratch.path }}/port"
+      register: gw_port
+
+    - name: Write the values the child run gets
+      ansible.builtin.copy:
+        dest: "{{ scratch.path }}/vars.json"
+        mode: "0644"
+        content: "{{ values | to_json }}"
+      vars:
+        values:
+          ahto_bin: "{{ scratch.path }}/ahto-stub"
+          ahto_relay_become: false
+          ahto_relay_home: "{{ scratch.path }}/home"
+          ahto_config_path: "{{ scratch.path }}/ahto.yaml"
+          ahto_identity_url: "http://127.0.0.1:{{ gw_port.content | b64decode }}"
+          ahto_identity_admin_invite_file: "{{ scratch.path }}/root/ahto-admin-invite.token"
+
+    - name: Make the invite directory
+      ansible.builtin.file:
+        path: "{{ scratch.path }}/root"
+        state: directory
+        mode: "0700"
+
+    - name: Run the child playbook with -vvv, output to a file
+      ansible.builtin.shell: >-
+        ansible-playbook -i localhost, -vvv {{ playbook_dir }}/identity-admin-invite-inner.yml
+        -e scratch_vars={{ scratch.path }}/vars.json > {{ scratch.path }}/run.log 2>&1; echo $?
+      register: first_run
+      changed_when: true
+
+    - name: Show the log of a child run that failed
+      ansible.builtin.shell: set -o pipefail; grep -v 'TOKENSECRET456\|SESSIONSECRET123' {{ scratch.path }}/run.log | tail -40
+      args:
+        executable: /bin/bash
+      changed_when: false
+      failed_when: true
+      when: first_run.stdout | trim != '0'
+
+    - name: Look at the files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ scratch.path }}/root/ahto-admin-invite.token"
+        - "{{ scratch.path }}/root/ahto-admin-invite.token.expires"
+        - "{{ scratch.path }}/root/ahto-admin-invite.token.json"
+        - "{{ scratch.path }}/home/.local/share/ahto/mcp-session"
+        - "{{ scratch.path }}/signedout"
+      register: files
+
+    - name: Read the token file, the request the stub saw and the log
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop:
+        - "{{ scratch.path }}/root/ahto-admin-invite.token"
+        - "{{ scratch.path }}/invite-body"
+        - "{{ scratch.path }}/run.log"
+        - "{{ scratch.path }}/root/ahto-admin-invite.token.expires"
+      register: seen
+
+    - name: Check
+      vars:
+        log: "{{ seen.results[2].content | b64decode }}"
+      ansible.builtin.assert:
+        that:
+          - files.results[0].stat.exists
+          - files.results[0].stat.mode == '0600'
+          - files.results[1].stat.mode == '0600'
+          - not files.results[2].stat.exists
+          - not files.results[3].stat.exists
+          - files.results[4].stat.exists
+          - (seen.results[0].content | b64decode) | trim == 'TOKENSECRET456'
+          - "(seen.results[1].content | b64decode | from_json) == {'role': 'ROLE_ADMIN', 'ttl': '3600s'}"
+          - "'TOKENSECRET456' not in log"
+          - "'SESSIONSECRET123' not in log"
+          - "'2026-12-18T10:00:00Z' in log"
+          - "'ahto-admin-invite.token' in log"
+          - "'failed=0' in log"
+          - first_run.stdout | trim == '0'
+        fail_msg: the invite step leaked, or did not do what it says
+        quiet: true
+
+    # a session that stays live fails the run
+    - name: Values for the second run
+      ansible.builtin.copy:
+        content: "{{ values | to_json }}"
+        dest: "{{ scratch.path }}/vars2.json"
+        mode: "0644"
+      vars:
+        values:
+          ahto_bin: "{{ scratch.path }}/ahto-stub"
+          ahto_relay_become: false
+          ahto_relay_home: "{{ scratch.path }}/home"
+          ahto_config_path: "{{ scratch.path }}/ahto.yaml"
+          ahto_identity_url: "http://127.0.0.1:{{ gw_port.content | b64decode }}"
+          ahto_identity_admin_invite_file: "{{ scratch.path }}/root/second.token"
+
+    - name: Make the sign-out do nothing, and a new node-key session live
+      ansible.builtin.copy:
+        content: "1"
+        dest: "{{ scratch.path }}/no-signout"
+        mode: "0644"
+
+    - name: Remove the signedout flag
+      ansible.builtin.file:
+        path: "{{ scratch.path }}/signedout"
+        state: absent
+
+    - name: Run the child again; the invite works but the session cannot be ended
+      ansible.builtin.shell: >-
+        ansible-playbook -i localhost, {{ playbook_dir }}/identity-admin-invite-inner.yml
+        -e scratch_vars={{ scratch.path }}/vars2.json > {{ scratch.path }}/run2.log 2>&1; echo $?
+      register: second
+      changed_when: false
+
+    - name: Check the run failed and still did not show the token
+      ansible.builtin.slurp:
+        src: "{{ scratch.path }}/run2.log"
+      register: log2
+
+    - name: Check it
+      ansible.builtin.assert:
+        that:
+          - second.stdout | trim != '0'
+          - "'TOKENSECRET456' not in (log2.content | b64decode)"
+          - "'SESSIONSECRET123' not in (log2.content | b64decode)"
+        quiet: true
+
+    - name: Stop the stub gateway
+      ansible.builtin.shell: kill "$(cat "{{ scratch.path }}/pid")"
+      changed_when: true
+
+    - name: Remove the scratch directory
+      ansible.builtin.file:
+        path: "{{ scratch.path }}"
+        state: absent

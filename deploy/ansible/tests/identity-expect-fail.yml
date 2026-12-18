@@ -1,0 +1,29 @@
+---
+# Helper of tests/identity-only.yml: run tasks/identity.yml with the share list in try_shares and expect it to
+# refuse with a message holding expect_msg, leaving ahto.yaml as it is now.
+- name: Read ahto.yaml as it is
+  ansible.builtin.slurp:
+    src: "{{ ahto_config_path }}"
+  register: expect_before
+
+- name: Run and expect a refusal
+  block:
+    - name: Run the identity tasks
+      ansible.builtin.include_tasks: ../roles/ahto/tasks/identity.yml
+      vars:
+        ahto_identity_shares: "{{ try_shares }}"
+    - name: Must not get here
+      ansible.builtin.fail:
+        msg: "not refused: {{ try_shares }}"
+  rescue:
+    - name: Read it again
+      ansible.builtin.slurp:
+        src: "{{ ahto_config_path }}"
+      register: expect_after
+    - name: Check the refusal and that nothing changed
+      ansible.builtin.assert:
+        that:
+          - "expect_msg in ansible_failed_result.msg"
+          - expect_after.content == expect_before.content
+        fail_msg: "wrong refusal for {{ try_shares }}: {{ ansible_failed_result.msg | default('') }}"
+        quiet: true
