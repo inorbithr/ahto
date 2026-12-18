@@ -18,8 +18,8 @@ func TestEmbeddedDescriptors(t *testing.T) {
 		t.Fatal(err)
 	}
 	methods := d.(protoreflect.ServiceDescriptor).Methods()
-	if methods.Len() != 6 {
-		t.Fatalf("methods: %d, want 6", methods.Len())
+	if methods.Len() != 7 {
+		t.Fatalf("methods: %d, want 7", methods.Len())
 	}
 	for i := range methods.Len() {
 		m := methods.Get(i)

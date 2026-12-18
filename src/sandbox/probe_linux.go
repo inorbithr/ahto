@@ -100,7 +100,7 @@ func cgroupProbe(root, selfCgroup string) Item {
 		}
 	}
 	var controllers []string
-	if b, err := os.ReadFile(filepath.Join(own, "cgroup.controllers")); err == nil {
+	if b, err := os.ReadFile(filepath.Join(own, "cgroup.controllers")); err == nil { //nolint:gosec // own is Clean("/"+path) joined below the cgroup root: it cannot leave it, and the file is read only
 		controllers = strings.Fields(string(b))
 	}
 	writable := unix.Access(own, unix.W_OK) == nil
