@@ -17,7 +17,7 @@ import {
 } from "../agent-tap.ts";
 import { HEAD, LINK, Legend, ROW, SearchBox, SideList, SpanDetail, TABLE, Waterfall, type ListProps } from "./debugger.tsx";
 import { CARD } from "./lake.tsx";
-import { Kv, LeftPanel, RightPanel, Sec } from "./workbench.tsx";
+import { Kv, LeftPanel, RightPanel, Sec } from "./shell.tsx";
 
 type Q = Pick<ListProps, "params" | "set">;
 type View = "packets" | "sessions" | "efficiency";

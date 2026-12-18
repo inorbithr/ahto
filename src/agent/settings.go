@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/url"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,6 +53,13 @@ type Settings struct {
 	Enabled bool `yaml:"enabled"`
 	// Default is the agent a run without a name uses. Default claude.
 	Default string `yaml:"default"`
+	// RunAs is the user the agents' programs (claude, codex) run as, a name or a numeric
+	// uid, so they cannot read what the gateway's user owns: its keys, write token and
+	// sessions. The gateway needs CAP_SETUID, CAP_SETGID and CAP_CHOWN for it; a run it
+	// cannot start as that user fails, it never runs as the gateway's user. The user's home
+	// holds the CLI's sign-in (~/.claude). Empty runs them as the gateway's own user, as
+	// before. Unix only; AHTO_AGENTS_RUN_AS.
+	RunAs string `yaml:"run_as"`
 	// Claude runs the claude CLI.
 	Claude Config `yaml:"claude"`
 	// Codex runs the codex CLI.
@@ -79,6 +87,10 @@ type Settings struct {
 	MaxDetachedPerPerson int `yaml:"max_detached_per_person"`
 	// MaxDetached is the same for the whole gateway. Default DefaultMaxDetached.
 	MaxDetached int `yaml:"max_detached"`
+	// TaskRuns lets a run name the task it serves and the run that started it (task_id and
+	// parent_run_id of Run, Ask and Dispatch; RFC 0056 step 1). Off by default: the two
+	// fields are then ignored and a run is tied to no task. AHTO_AGENTS_TASK_RUNS.
+	TaskRuns bool `yaml:"task_runs"`
 }
 
 // The defaults of the caps on detached runs.
@@ -410,6 +422,9 @@ func (s *Settings) Validate() error {
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf("agents."+format, a...)) }
 	if !slices.Contains(Names, s.Default) && !s.isCustom(s.Default) {
 		bad("default: %q is not one of %v or a custom agent", s.Default, Names)
+	}
+	if s.RunAs != "" && runtime.GOOS == "windows" {
+		bad("run_as: running as another user needs a Unix system")
 	}
 	for _, n := range Names {
 		c := s.Get(n)

@@ -128,6 +128,25 @@ pub struct RunRequest {
     /// Off, ending the call stops the run.
     #[prost(bool, tag="14")]
     pub keep_running: bool,
+    /// The task this run serves (RFC 0056). It must be a task of this server's task store:
+    /// an unknown id is refused with NOT_FOUND (reason task_not_found), a run table that is
+    /// down or no task store with FAILED_PRECONDITION. With agents.task_runs off (the default)
+    /// this field and parent_run_id are ignored and the run is not tied to a task.
+    #[prost(string, tag="15")]
+    pub task_id: ::prost::alloc::string::String,
+    /// The run that starts this one, so the task shows a tree of runs. It must be a run of this
+    /// server's run table (NOT_FOUND, reason parent_run_not_found) on the same task: with
+    /// task_id empty the child takes the parent's task, with another task it is refused
+    /// (INVALID_ARGUMENT, reason parent_run_other_task). Ignored while agents.task_runs is off.
+    #[prost(string, tag="16")]
+    pub parent_run_id: ::prost::alloc::string::String,
+    /// Plain labels for the run record (RFC 0056): the tool family and where it runs, for
+    /// display. ahto keeps them as opaque text and never branches on them. At most 128 bytes each.
+    #[prost(string, tag="17")]
+    pub harness: ::prost::alloc::string::String,
+    /// Where the run executes (a machine or sandbox label), for display; same rules as harness.
+    #[prost(string, tag="18")]
+    pub host: ::prost::alloc::string::String,
 }
 /// RunResponse is one message of the Run stream.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -214,6 +233,25 @@ pub struct AskRequest {
     /// With on set: also give the run ahto's MCP at the peer; see RunRequest.mcp.
     #[prost(bool, tag="13")]
     pub mcp: bool,
+    /// The task this run serves (RFC 0056). It must be a task of this server's task store:
+    /// an unknown id is refused with NOT_FOUND (reason task_not_found), a run table that is
+    /// down or no task store with FAILED_PRECONDITION. With agents.task_runs off (the default)
+    /// this field and parent_run_id are ignored and the run is not tied to a task.
+    #[prost(string, tag="14")]
+    pub task_id: ::prost::alloc::string::String,
+    /// The run that starts this one, so the task shows a tree of runs. It must be a run of this
+    /// server's run table (NOT_FOUND, reason parent_run_not_found) on the same task: with
+    /// task_id empty the child takes the parent's task, with another task it is refused
+    /// (INVALID_ARGUMENT, reason parent_run_other_task). Ignored while agents.task_runs is off.
+    #[prost(string, tag="15")]
+    pub parent_run_id: ::prost::alloc::string::String,
+    /// Plain labels for the run record (RFC 0056): the tool family and where it runs, for
+    /// display. ahto keeps them as opaque text and never branches on them. At most 128 bytes each.
+    #[prost(string, tag="16")]
+    pub harness: ::prost::alloc::string::String,
+    /// Where the run executes (a machine or sandbox label), for display; same rules as harness.
+    #[prost(string, tag="17")]
+    pub host: ::prost::alloc::string::String,
 }
 /// AskResponse is the output of Ask.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -250,7 +288,7 @@ pub struct Event {
     pub usage: ::core::option::Option<Usage>,
     /// When the event happened, on the server.
     #[prost(message, optional, tag="5")]
-    pub time: ::core::option::Option<::prost_types::Timestamp>,
+    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The exit status of the agent's program, on the done event of a CLI agent whose
     /// program exited. Unset for a chat agent or a program a signal ended.
     #[prost(int32, optional, tag="6")]
@@ -367,7 +405,7 @@ pub struct DispatchRequest {
     pub run: ::core::option::Option<RunRequest>,
     /// Until when the caller holds the run; the peer refuses one that has passed.
     #[prost(message, optional, tag="2")]
-    pub lease_until: ::core::option::Option<::prost_types::Timestamp>,
+    pub lease_until: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The run's id in the caller's run table, for the peer's log.
     #[prost(string, tag="3")]
     pub caller_run_id: ::prost::alloc::string::String,
@@ -464,22 +502,22 @@ pub struct Run {
     pub state: ::prost::alloc::string::String,
     /// When it was made.
     #[prost(message, optional, tag="5")]
-    pub created_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub created_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The last time it entered queued.
     #[prost(message, optional, tag="6")]
-    pub queued_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub queued_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When a peer took it; unset until then.
     #[prost(message, optional, tag="7")]
-    pub assigned_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub assigned_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When it started running; unset until then.
     #[prost(message, optional, tag="8")]
-    pub started_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub started_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When it finished, failed or was lost; unset until then.
     #[prost(message, optional, tag="9")]
-    pub ended_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub ended_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Until when the peer holds it; unset unless assigned or running.
     #[prost(message, optional, tag="10")]
-    pub lease_until: ::core::option::Option<::prost_types::Timestamp>,
+    pub lease_until: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The exit code it ended with: the program's exit status, 0 for a chat agent that
     /// ended well, -1 when there was none. Unset until it ends, and for a lost run.
     #[prost(int32, optional, tag="11")]
@@ -524,7 +562,7 @@ pub struct Run {
     /// it lives, its start) plus runs.keep. Pruning runs hourly, so a row may outlive it by
     /// up to an hour.
     #[prost(message, optional, tag="24")]
-    pub kept_until: ::core::option::Option<::prost_types::Timestamp>,
+    pub kept_until: ::core::option::Option<::pbjson_types::Timestamp>,
     /// GetRun only: the run's whole final answer, up to runs.max_answer_kib; the answer event
     /// of ListRunEvents is cut at 8 KiB. Empty for a run with no answer, and when
     /// runs.max_answer_kib is 0.
@@ -548,6 +586,17 @@ pub struct Run {
     /// field reads true when its cost_usd is above 0 and false otherwise.
     #[prost(bool, tag="30")]
     pub cost_known: bool,
+    /// The run that started it (a subagent's parent), on the same task; empty for none.
+    #[prost(string, tag="31")]
+    pub parent_run_id: ::prost::alloc::string::String,
+    /// The run record's plain labels (RFC 0056), opaque to ahto: the tool family, a node or tab
+    /// label for display, and the notification the run waits for a person on.
+    #[prost(string, tag="32")]
+    pub harness: ::prost::alloc::string::String,
+    #[prost(string, tag="33")]
+    pub host: ::prost::alloc::string::String,
+    #[prost(string, tag="34")]
+    pub waiting_on: ::prost::alloc::string::String,
 }
 /// RunEvent is one entry of a run's log.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -560,7 +609,7 @@ pub struct RunEvent {
     pub seq: i64,
     /// When it happened, on the server.
     #[prost(message, optional, tag="3")]
-    pub time: ::core::option::Option<::prost_types::Timestamp>,
+    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// state for a change of state; prompt, text, tool_call, tool_result, usage, error, answer or patch for
     /// what the agent did; cancel for a CancelRun request; late_finish for how a run ended after it
     /// was marked lost or cancelled.
@@ -605,6 +654,13 @@ pub struct ListRunsRequest {
     /// Empty for all.
     #[prost(string, tag="5")]
     pub peer: ::prost::alloc::string::String,
+    /// Only the runs of this task: its run summary, oldest first by id. Each run's
+    /// parent_run_id places it in the task's tree of runs.
+    #[prost(string, tag="6")]
+    pub task_id: ::prost::alloc::string::String,
+    /// Only the runs started by this run.
+    #[prost(string, tag="7")]
+    pub parent_run_id: ::prost::alloc::string::String,
 }
 /// ListRunsResponse is the output of ListRuns.
 #[derive(Clone, PartialEq, ::prost::Message)]

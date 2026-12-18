@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/identity"
+	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
@@ -24,8 +26,8 @@ func IdentityCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "identity",
 		Category: "Gateway",
-		Usage:    "add a device key to this node's owner",
-		Commands: []*ucli.Command{{
+		Usage:    "add a device key, show each sign-in path's key, or join a remote gateway",
+		Commands: []*ucli.Command{identityStatusCommand(), identityJoinCommand(), identityLoginCommand(), identitySessionCommand(), {
 			Name:  "add-key",
 			Usage: "add a device key, proved by the key, as a credential of this node's owner",
 			Description: "Adds a key made in another app, such as the terminal app, so it signs in as the owner " +
@@ -41,10 +43,14 @@ func IdentityCommand() *ucli.Command {
 				"that was swapped for another cannot be \"confirmed\" by reading it back. Arguments are visible to other " +
 				"users in `ps`: `--from <file>` (or `-` for stdin) reads `key`, `signature`, `nonce`, `code` and " +
 				"`label` as `name: value` lines instead, and a flag overrides the line. The owner session this " +
-				"opens is ended when the command ends.",
+				"opens is ended when the command ends. `--new-key <file>` is the way back in when the node key " +
+				"was revoked: it makes an Ed25519 key file (never printed) and prints one block, `credential_id`, " +
+				"`nonce` and `signature`, that an admin client (the terminal app, with its own key) passes to " +
+				"AddCredential within five minutes; then set identity.owner_key_file to the file (docs/identity.md).",
 			Flags: []ucli.Flag{listenFlag,
 				&ucli.BoolFlag{Name: "begin", Usage: "print the challenge the app signs"},
 				&ucli.BoolFlag{Name: "finish", Usage: "add the key the app made"},
+				&ucli.StringFlag{Name: "new-key", Usage: "make an Ed25519 owner key file here (mode 0600) if it is missing, and print its credential id, a fresh nonce and its possession signature for an admin client to bind with AddCredential; sign in with it by setting identity.owner_key_file"},
 				&ucli.StringFlag{Name: "from", Usage: "a file (`-` for stdin) of `name: value` lines for key, signature, nonce, code and label, so none shows in the process list"},
 				&ucli.StringFlag{Name: "key", Usage: "the new key's id in hex: its type byte (01 Ed25519, 02 P-256, 03 ML-DSA-65), then the raw public key"},
 				&ucli.StringFlag{Name: "signature", Usage: "the new key's possession signature in hex (P-256 as r||s, 64 bytes)"},
@@ -58,8 +64,9 @@ func IdentityCommand() *ucli.Command {
 }
 
 func identityAddKey(ctx context.Context, cmd *ucli.Command) error {
-	if cmd.Bool("begin") == cmd.Bool("finish") {
-		return errors.New("identity add-key: give --begin or --finish")
+	newKey := cmd.String("new-key")
+	if newKey != "" && (cmd.Bool("begin") || cmd.Bool("finish")) || newKey == "" && cmd.Bool("begin") == cmd.Bool("finish") {
+		return errors.New("identity add-key: give --begin or --finish, or --new-key <file> alone")
 	}
 	base, err := gatewayBase(ctx, cmd)
 	if err != nil {
@@ -71,10 +78,13 @@ func identityAddKey(ctx context.Context, cmd *ucli.Command) error {
 		return fmt.Errorf("identity add-key: the gateway at %s is not on this machine", base)
 	}
 	w := cmd.Writer
-	if cmd.Bool("begin") {
+	if cmd.Bool("begin") || newKey != "" {
 		var ch identityv1.CreateSignInChallengeResponse
 		if err := postProto(ctx, base+"/v1/identity/signin/challenge", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
 			return err
+		}
+		if newKey != "" {
+			return printNewKey(w, newKey, &ch)
 		}
 		_, _ = fmt.Fprintf(w, "fingerprint: %s\nnonce: %s\nexpires: %s\nsign SHA-256(\"ahto-poc\" || fingerprint bytes || nonce || key id) with the new key, then run `ahto identity add-key --finish`\n",
 			ch.GetNetworkFingerprint(), hex.EncodeToString(ch.GetNonce()), ch.GetExpiresAt().AsTime().Local().Format(time.TimeOnly))
@@ -178,5 +188,30 @@ func endSession(ctx context.Context, base, session string) error {
 	if _, err := callProto(ctx, http.MethodPost, base+"/v1/identity/sessions/revoke", session, &identityv1.RevokeSessionRequest{Id: cur.GetSession().GetId()}, &none); err != nil {
 		return fmt.Errorf("identity add-key: ending the owner session: %w", err)
 	}
+	return nil
+}
+
+// printNewKey makes the key file at path when it is missing, signs the possession of that
+// key over challenge ch (identity.SignPossession) and prints the block an admin client
+// passes to AddCredential: credential_id (the type byte 01, then the public key, in hex),
+// nonce and signature, plus the network fingerprint, the expiry and the file. The private key
+// is never printed. A key file that exists is used as it is, so a rerun signs a fresh challenge.
+func printNewKey(w io.Writer, path string, ch *identityv1.CreateSignInChallengeResponse) error {
+	k, _, err := p2p.LoadEd25519(path, true)
+	if err != nil {
+		return fmt.Errorf("identity add-key: --new-key: %w", err)
+	}
+	key, sig, err := identity.SignPossession(k, ch.GetNetworkFingerprint(), ch.GetNonce())
+	if err != nil {
+		return fmt.Errorf("identity add-key: %w", err)
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = path
+	}
+	_, _ = fmt.Fprintf(w, "credential_id: %s\nnonce: %s\nsignature: %s\nnetwork_fingerprint: %s\nexpires: %s\nowner_key_file: %s\n"+
+		"bind it as the owner with AddCredential (device_key: key_type 1, public_key = credential_id without its first byte, this signature and nonce) within five minutes, then set identity.owner_key_file to the file\n",
+		hex.EncodeToString(key), hex.EncodeToString(ch.GetNonce()), hex.EncodeToString(sig), ch.GetNetworkFingerprint(),
+		ch.GetExpiresAt().AsTime().UTC().Format(time.RFC3339), abs)
 	return nil
 }

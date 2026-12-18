@@ -27,7 +27,7 @@ import type { Message, UnknownEnum } from "@bufbuild/protobuf";
  * Describes the file ahto/p2p/v1/phonelink.proto.
  */
 export const file_ahto_p2p_v1_phonelink: GenFile = /*@__PURE__*/
-  fileDesc("ChthaHRvL3AycC92MS9waG9uZWxpbmsucHJvdG8SC2FodG8ucDJwLnYxIpoBChNQdWJsaXNoSXRlbXNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSCwoDc2VxGAIgASgEEhAKCHNuYXBzaG90GAMgASgIEicKB3Vwc2VydHMYBCADKAsyFi5haHRvLnAycC52MS5QaG9uZUl0ZW0SFAoMcmVzb2x2ZWRfaWRzGAUgAygJEhQKDHBhaXJlZF9wZWVycxgGIAMoCSJvChRQdWJsaXNoSXRlbXNSZXNwb25zZRIUCgxhY2NlcHRlZF9zZXEYASABKAQSFgoOcGhvbmVzX3JlYWNoZWQYAiABKA0SKQoHcmVmdXNlZBgDIAMoCzIYLmFodG8ucDJwLnYxLlJlZnVzZWRJdGVtIikKC1JlZnVzZWRJdGVtEgoKAmlkGAEgASgJEg4KBnJlYXNvbhgCIAEoCSJIChBXYXRjaExpbmtSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSEgoKaW5zdGFsbF9pZBgCIAEoCRIPCgd2ZXJzaW9uGAMgASgJIvMBChFXYXRjaExpbmtSZXNwb25zZRIsCgVoZWxsbxgBIAEoCzIbLmFodG8ucDJwLnYxLldhdGNoTGlua0hlbGxvSAASOAoQZGV0YWlsX3JlcXVlc3RlZBgCIAEoCzIcLmFodG8ucDJwLnYxLkRldGFpbFJlcXVlc3RlZEgAEjYKD2Fuc3dlcl9yZWNlaXZlZBgDIAEoCzIbLmFodG8ucDJwLnYxLkFuc3dlclJlY2VpdmVkSAASNQoMcGVlcl9jaGFuZ2VkGAQgASgLMh0uYWh0by5wMnAudjEuUGhvbmVQZWVyQ2hhbmdlZEgAQgcKBWV2ZW50ImkKDldhdGNoTGlua0hlbGxvEhcKD2dhdGV3YXlfcGVlcl9pZBgBIAEoCRIPCgduZXR3b3JrGAIgASgJEi0KCW5vZGVfdGltZRgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiSQoPRGV0YWlsUmVxdWVzdGVkEhIKCnJlcXVlc3RfaWQYASABKAkSDwoHaXRlbV9pZBgCIAEoCRIRCglmcm9tX3BlZXIYAyABKAkiiwEKDkFuc3dlclJlY2VpdmVkEhEKCWZyb21fcGVlchgBIAEoCRIUCgxhbnN3ZXJfZnJhbWUYAiABKAwSLAoIcmVjZWl2ZWQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg8KB3JlbGF5ZWQYBCABKAgSEQoJYW5zd2VyX2lkGAUgASgJImoKEFBob25lUGVlckNoYW5nZWQSDwoHcGVlcl9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEiYKBXN0YXRlGAMgASgOMhcuYWh0by5wMnAudjEuUGhvbmVTdGF0ZRIPCgdyZWxheWVkGAQgASgIIpUBChRQdWJsaXNoRGV0YWlsUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEhIKCnJlcXVlc3RfaWQYAiABKAkSDwoHaXRlbV9pZBgDIAEoCRIqCgZkZXRhaWwYBCABKAsyGC5haHRvLnAycC52MS5QaG9uZURldGFpbEgAEhEKB3JlZnVzZWQYBSABKAlIAEIICgZyZXN1bHQiFwoVUHVibGlzaERldGFpbFJlc3BvbnNlIo0BChRSZXNvbHZlQW5zd2VyUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEhEKCWFuc3dlcl9pZBgCIAEoCRIRCglmcm9tX3BlZXIYAyABKAkSLgoGc3RhdHVzGAQgASgOMh4uYWh0by5wMnAudjEuUGhvbmVBbnN3ZXJTdGF0dXMSDgoGcmVhc29uGAUgASgJIhcKFVJlc29sdmVBbnN3ZXJSZXNwb25zZSIkChFMaXN0UGhvbmVzUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJIjwKEkxpc3RQaG9uZXNSZXNwb25zZRImCgZwaG9uZXMYASADKAsyFi5haHRvLnAycC52MS5QaG9uZVBlZXIiogEKCVBob25lUGVlchIPCgdwZWVyX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSEwoLZGV2aWNlX2tpbmQYAyABKAkSEQoJY29ubmVjdGVkGAQgASgIEg8KB3JlbGF5ZWQYBSABKAgSDgoGcnR0X21zGAYgASgNEi0KCWxhc3Rfc2VlbhgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAi1QIKCVBob25lSXRlbRIKCgJpZBgBIAEoCRIMCgRraW5kGAIgASgJEg0KBWxldmVsGAMgASgJEg8KB3Byb2plY3QYBCABKAkSCwoDdGFiGAUgASgJEg0KBXRpdGxlGAYgASgJEgwKBGxpbmUYByABKAkSKQoFc2luY2UYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg0KBWNvdW50GAkgASgNEiwKCGRlYWRsaW5lGAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIXCg9kZWFkbGluZV9hY3Rpb24YCyABKAkSLwoHYW5zd2VycxgMIAMoCzIeLmFodG8ucDJwLnYxLlBob25lQW5zd2VyT3B0aW9uEhIKCmhhc19kZXRhaWwYDSABKAgSDwoHbWFjaGluZRgOIAEoCRINCgVhZ2VudBgPIAEoCSIwChFQaG9uZUFuc3dlck9wdGlvbhIMCgRjb2RlGAEgASgJEg0KBWxhYmVsGAIgASgJIlMKC1Bob25lRGV0YWlsEg8KB2l0ZW1faWQYASABKAkSDAoEaGFzaBgCIAEoCRIRCgljYW5vbmljYWwYAyABKAwSEgoKZXhwaXJlc19hdBgEIAEoAyKMAQoLUGhvbmVBbnN3ZXISDwoHaXRlbV9pZBgBIAEoCRIRCglhbnN3ZXJfaWQYAiABKAkSDgoGc2lnbmVkGAMgASgMEhEKCXNpZ25hdHVyZRgEIAEoDBIoCgZzaWduZXIYBSABKA4yGC5haHRvLnAycC52MS5QaG9uZVNpZ25lchIMCgRlZGl0GAYgASgMImsKC0l0ZW1zVXBkYXRlEgsKA3NlcRgBIAEoBBIQCghzbmFwc2hvdBgCIAEoCBInCgd1cHNlcnRzGAMgAygLMhYuYWh0by5wMnAudjEuUGhvbmVJdGVtEhQKDHJlc29sdmVkX2lkcxgEIAMoCSKqAQoKUGhvbmVIZWxsbxIPCgd2ZXJzaW9uGAEgASgNEhIKCmluc3RhbGxfaWQYAiABKAkSDwoHbmV0d29yaxgDIAEoCRIUCgxub2RlX3BlZXJfaWQYBCABKAkSLQoJbm9kZV90aW1lGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBISCgpyZXN1bWVfc2VxGAYgASgEEg0KBWVwb2NoGAcgASgEImYKEVBob25lQW5zd2VyUmVzdWx0EhEKCWFuc3dlcl9pZBgBIAEoCRIuCgZzdGF0dXMYAiABKA4yHi5haHRvLnAycC52MS5QaG9uZUFuc3dlclN0YXR1cxIOCgZyZWFzb24YAyABKAki0wIKClBob25lRnJhbWUSKAoFaGVsbG8YASABKAsyFy5haHRvLnAycC52MS5QaG9uZUhlbGxvSAASKQoFaXRlbXMYAiABKAsyGC5haHRvLnAycC52MS5JdGVtc1VwZGF0ZUgAEjEKCmRldGFpbF9nZXQYAyABKAsyGy5haHRvLnAycC52MS5QaG9uZURldGFpbEdldEgAEi8KBmRldGFpbBgEIAEoCzIdLmFodG8ucDJwLnYxLlBob25lRGV0YWlsUmVwbHlIABIqCgZhbnN3ZXIYBSABKAsyGC5haHRvLnAycC52MS5QaG9uZUFuc3dlckgAEjAKBnJlc3VsdBgGIAEoCzIeLmFodG8ucDJwLnYxLlBob25lQW5zd2VyUmVzdWx0SAASJgoEcGluZxgHIAEoCzIWLmFodG8ucDJwLnYxLlBob25lUGluZ0gAQgYKBGJvZHkiNQoOUGhvbmVEZXRhaWxHZXQSEgoKcmVxdWVzdF9pZBgBIAEoCRIPCgdpdGVtX2lkGAIgASgJImEKEFBob25lRGV0YWlsUmVwbHkSEgoKcmVxdWVzdF9pZBgBIAEoCRIoCgZkZXRhaWwYAiABKAsyGC5haHRvLnAycC52MS5QaG9uZURldGFpbBIPCgdyZWZ1c2VkGAMgASgJIgsKCVBob25lUGluZyp7CgpQaG9uZVN0YXRlEhsKF1BIT05FX1NUQVRFX1VOU1BFQ0lGSUVEEAASGQoVUEhPTkVfU1RBVEVfQ09OTkVDVEVEEAESHAoYUEhPTkVfU1RBVEVfRElTQ09OTkVDVEVEEAISFwoTUEhPTkVfU1RBVEVfUkVWT0tFRBADKnsKEVBob25lQW5zd2VyU3RhdHVzEiMKH1BIT05FX0FOU1dFUl9TVEFUVVNfVU5TUEVDSUZJRUQQABIgChxQSE9ORV9BTlNXRVJfU1RBVFVTX0FDQ0VQVEVEEAESHwobUEhPTkVfQU5TV0VSX1NUQVRVU19SRUZVU0VEEAIqYQoLUGhvbmVTaWduZXISHAoYUEhPTkVfU0lHTkVSX1VOU1BFQ0lGSUVEEAASGQoVUEhPTkVfU0lHTkVSX1AyNTZfUkFXEAESGQoVUEhPTkVfU0lHTkVSX1dFQkFVVEhOEAIy0QUKEFBob25lTGlua1NlcnZpY2UShgEKDFB1Ymxpc2hJdGVtcxIgLmFodG8ucDJwLnYxLlB1Ymxpc2hJdGVtc1JlcXVlc3QaIS5haHRvLnAycC52MS5QdWJsaXNoSXRlbXNSZXNwb25zZSIxyPMYCYLT5JMCJzoBKiIiL3YxL3Bob25lL25ldHdvcmtzL3tuZXR3b3JrfS9pdGVtcxKLAQoJV2F0Y2hMaW5rEh0uYWh0by5wMnAudjEuV2F0Y2hMaW5rUmVxdWVzdBoeLmFodG8ucDJwLnYxLldhdGNoTGlua1Jlc3BvbnNlIj3C8xgCCADI8xgJ0PMYAYLT5JMCKRInL3YxL3Bob25lL25ldHdvcmtzL3tuZXR3b3JrfS9saW5rL3dhdGNoMAESiwEKDVB1Ymxpc2hEZXRhaWwSIS5haHRvLnAycC52MS5QdWJsaXNoRGV0YWlsUmVxdWVzdBoiLmFodG8ucDJwLnYxLlB1Ymxpc2hEZXRhaWxSZXNwb25zZSIzyPMYCYLT5JMCKToBKiIkL3YxL3Bob25lL25ldHdvcmtzL3tuZXR3b3JrfS9kZXRhaWxzEpMBCg1SZXNvbHZlQW5zd2VyEiEuYWh0by5wMnAudjEuUmVzb2x2ZUFuc3dlclJlcXVlc3QaIi5haHRvLnAycC52MS5SZXNvbHZlQW5zd2VyUmVzcG9uc2UiO8jzGAmC0+STAjE6ASoiLC92MS9waG9uZS9uZXR3b3Jrcy97bmV0d29ya30vYW5zd2VyczpyZXNvbHZlEoEBCgpMaXN0UGhvbmVzEh4uYWh0by5wMnAudjEuTGlzdFBob25lc1JlcXVlc3QaHy5haHRvLnAycC52MS5MaXN0UGhvbmVzUmVzcG9uc2UiMpACAcjzGAmC0+STAiUSIy92MS9waG9uZS9uZXR3b3Jrcy97bmV0d29ya30vcGhvbmVzQjRaMmdpdGh1Yi5jb20vaW5vcmJpdGhyL2FodG8vc2RrL2dvL2FodG8vcDJwL3YxO3AycHYxYgZwcm90bzM", [file_ahto_base_v1_options, file_ahto_options_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("ChthaHRvL3AycC92MS9waG9uZWxpbmsucHJvdG8SC2FodG8ucDJwLnYxIpoBChNQdWJsaXNoSXRlbXNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSCwoDc2VxGAIgASgEEhAKCHNuYXBzaG90GAMgASgIEicKB3Vwc2VydHMYBCADKAsyFi5haHRvLnAycC52MS5QaG9uZUl0ZW0SFAoMcmVzb2x2ZWRfaWRzGAUgAygJEhQKDHBhaXJlZF9wZWVycxgGIAMoCSJvChRQdWJsaXNoSXRlbXNSZXNwb25zZRIUCgxhY2NlcHRlZF9zZXEYASABKAQSFgoOcGhvbmVzX3JlYWNoZWQYAiABKA0SKQoHcmVmdXNlZBgDIAMoCzIYLmFodG8ucDJwLnYxLlJlZnVzZWRJdGVtIikKC1JlZnVzZWRJdGVtEgoKAmlkGAEgASgJEg4KBnJlYXNvbhgCIAEoCSJIChBXYXRjaExpbmtSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSEgoKaW5zdGFsbF9pZBgCIAEoCRIPCgd2ZXJzaW9uGAMgASgJIqYDChFXYXRjaExpbmtSZXNwb25zZRIsCgVoZWxsbxgBIAEoCzIbLmFodG8ucDJwLnYxLldhdGNoTGlua0hlbGxvSAASOAoQZGV0YWlsX3JlcXVlc3RlZBgCIAEoCzIcLmFodG8ucDJwLnYxLkRldGFpbFJlcXVlc3RlZEgAEjYKD2Fuc3dlcl9yZWNlaXZlZBgDIAEoCzIbLmFodG8ucDJwLnYxLkFuc3dlclJlY2VpdmVkSAASNQoMcGVlcl9jaGFuZ2VkGAQgASgLMh0uYWh0by5wMnAudjEuUGhvbmVQZWVyQ2hhbmdlZEgAEjwKEnRlcm1pbmFsX3JlcXVlc3RlZBgFIAEoCzIeLmFodG8ucDJwLnYxLlRlcm1pbmFsUmVxdWVzdGVkSAASOgoRdGVybWluYWxfcmVsZWFzZWQYBiABKAsyHS5haHRvLnAycC52MS5UZXJtaW5hbFJlbGVhc2VkSAASNwoQcmVxdWVzdF9yZWNlaXZlZBgHIAEoCzIbLmFodG8ucDJwLnYxLkFuc3dlclJlY2VpdmVkSABCBwoFZXZlbnQiXQoRVGVybWluYWxSZXF1ZXN0ZWQSEgoKcmVxdWVzdF9pZBgBIAEoCRITCgt0ZXJtaW5hbF9pZBgCIAEoCRIRCglmcm9tX3BlZXIYAyABKAkSDAoEbmFtZRgEIAEoCSJNChBUZXJtaW5hbFJlbGVhc2VkEhIKCnJlcXVlc3RfaWQYASABKAkSJQoDZW5kGAIgASgOMhguYWh0by5wMnAudjEuVGVybWluYWxFbmQiaQoOV2F0Y2hMaW5rSGVsbG8SFwoPZ2F0ZXdheV9wZWVyX2lkGAEgASgJEg8KB25ldHdvcmsYAiABKAkSLQoJbm9kZV90aW1lGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJJCg9EZXRhaWxSZXF1ZXN0ZWQSEgoKcmVxdWVzdF9pZBgBIAEoCRIPCgdpdGVtX2lkGAIgASgJEhEKCWZyb21fcGVlchgDIAEoCSKLAQoOQW5zd2VyUmVjZWl2ZWQSEQoJZnJvbV9wZWVyGAEgASgJEhQKDGFuc3dlcl9mcmFtZRgCIAEoDBIsCghyZWNlaXZlZBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHcmVsYXllZBgEIAEoCBIRCglhbnN3ZXJfaWQYBSABKAkifAoQUGhvbmVQZWVyQ2hhbmdlZBIPCgdwZWVyX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSJgoFc3RhdGUYAyABKA4yFy5haHRvLnAycC52MS5QaG9uZVN0YXRlEg8KB3JlbGF5ZWQYBCABKAgSEAoIbGFuZ3VhZ2UYBSABKAkilQEKFFB1Ymxpc2hEZXRhaWxSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSEgoKcmVxdWVzdF9pZBgCIAEoCRIPCgdpdGVtX2lkGAMgASgJEioKBmRldGFpbBgEIAEoCzIYLmFodG8ucDJwLnYxLlBob25lRGV0YWlsSAASEQoHcmVmdXNlZBgFIAEoCUgAQggKBnJlc3VsdCIXChVQdWJsaXNoRGV0YWlsUmVzcG9uc2UijQEKFFJlc29sdmVBbnN3ZXJSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSEQoJYW5zd2VyX2lkGAIgASgJEhEKCWZyb21fcGVlchgDIAEoCRIuCgZzdGF0dXMYBCABKA4yHi5haHRvLnAycC52MS5QaG9uZUFuc3dlclN0YXR1cxIOCgZyZWFzb24YBSABKAkiFwoVUmVzb2x2ZUFuc3dlclJlc3BvbnNlIiQKEUxpc3RQaG9uZXNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiPAoSTGlzdFBob25lc1Jlc3BvbnNlEiYKBnBob25lcxgBIAMoCzIWLmFodG8ucDJwLnYxLlBob25lUGVlciKiAQoJUGhvbmVQZWVyEg8KB3BlZXJfaWQYASABKAkSDAoEbmFtZRgCIAEoCRITCgtkZXZpY2Vfa2luZBgDIAEoCRIRCgljb25uZWN0ZWQYBCABKAgSDwoHcmVsYXllZBgFIAEoCBIOCgZydHRfbXMYBiABKA0SLQoJbGFzdF9zZWVuGAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCLnAgoJUGhvbmVJdGVtEgoKAmlkGAEgASgJEgwKBGtpbmQYAiABKAkSDQoFbGV2ZWwYAyABKAkSDwoHcHJvamVjdBgEIAEoCRILCgN0YWIYBSABKAkSDQoFdGl0bGUYBiABKAkSDAoEbGluZRgHIAEoCRIpCgVzaW5jZRgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFY291bnQYCSABKA0SLAoIZGVhZGxpbmUYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhcKD2RlYWRsaW5lX2FjdGlvbhgLIAEoCRIvCgdhbnN3ZXJzGAwgAygLMh4uYWh0by5wMnAudjEuUGhvbmVBbnN3ZXJPcHRpb24SEgoKaGFzX2RldGFpbBgNIAEoCBIPCgdtYWNoaW5lGA4gASgJEg0KBWFnZW50GA8gASgJEhAKCGFnZW50X2lkGBAgASgJIjAKEVBob25lQW5zd2VyT3B0aW9uEgwKBGNvZGUYASABKAkSDQoFbGFiZWwYAiABKAkiUwoLUGhvbmVEZXRhaWwSDwoHaXRlbV9pZBgBIAEoCRIMCgRoYXNoGAIgASgJEhEKCWNhbm9uaWNhbBgDIAEoDBISCgpleHBpcmVzX2F0GAQgASgDIp8BCgtQaG9uZUFuc3dlchIPCgdpdGVtX2lkGAEgASgJEhEKCWFuc3dlcl9pZBgCIAEoCRIOCgZzaWduZWQYAyABKAwSEQoJc2lnbmF0dXJlGAQgASgMEigKBnNpZ25lchgFIAEoDjIYLmFodG8ucDJwLnYxLlBob25lU2lnbmVyEgwKBGVkaXQYBiABKAwSEQoJYXNzZXJ0aW9uGAcgASgMImsKC0l0ZW1zVXBkYXRlEgsKA3NlcRgBIAEoBBIQCghzbmFwc2hvdBgCIAEoCBInCgd1cHNlcnRzGAMgAygLMhYuYWh0by5wMnAudjEuUGhvbmVJdGVtEhQKDHJlc29sdmVkX2lkcxgEIAMoCSJQChRQdWJsaXNoQWdlbnRzUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEicKBmFnZW50cxgCIAMoCzIXLmFodG8ucDJwLnYxLlBob25lQWdlbnQiFwoVUHVibGlzaEFnZW50c1Jlc3BvbnNlIlEKFFB1Ymxpc2hTdGF0dXNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSKAoGc3RhdHVzGAIgASgLMhguYWh0by5wMnAudjEuUGhvbmVTdGF0dXMiFwoVUHVibGlzaFN0YXR1c1Jlc3BvbnNlIlYKFFB1Ymxpc2hTaGFyZXNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSLQoJdGVybWluYWxzGAIgAygLMhouYWh0by5wMnAudjEuUGhvbmVUZXJtaW5hbCIXChVQdWJsaXNoU2hhcmVzUmVzcG9uc2UiWQoNUGhvbmVUZXJtaW5hbBITCgt0ZXJtaW5hbF9pZBgBIAEoCRINCgV0aXRsZRgCIAEoCRIQCghhZ2VudF9pZBgDIAEoCRISCgpleHBpcmVzX21zGAQgASgDImsKGFB1c2hUZXJtaW5hbEZyYW1lUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEikKBWZyYW1lGAIgASgLMhouYWh0by5wMnAudjEuVGVybWluYWxGcmFtZRITCgt0ZXJtaW5hbF9pZBgDIAEoCSJWChlQdXNoVGVybWluYWxGcmFtZVJlc3BvbnNlEhAKCGFjY2VwdGVkGAEgASgIEicKBWVuZGVkGAIgASgOMhguYWh0by5wMnAudjEuVGVybWluYWxFbmQiqAEKDVRlcm1pbmFsRnJhbWUSEwoLdGVybWluYWxfaWQYASABKAkSEgoKcmVxdWVzdF9pZBgCIAEoCRILCgNzZXEYAyABKAQSDAoEZGF0YRgEIAEoDBIQCghzbmFwc2hvdBgFIAEoCBIMCgRjb2xzGAYgASgNEgwKBHJvd3MYByABKA0SJQoDZW5kGAggASgOMhguYWh0by5wMnAudjEuVGVybWluYWxFbmQiIwoMVGVybWluYWxPcGVuEhMKC3Rlcm1pbmFsX2lkGAEgASgJIiMKDVRlcm1pbmFsQ2xvc2USEgoKcmVxdWVzdF9pZBgBIAEoCSJaCg5QaG9uZVRlcm1pbmFscxItCgl0ZXJtaW5hbHMYASADKAsyGi5haHRvLnAycC52MS5QaG9uZVRlcm1pbmFsEhkKEXB1Ymxpc2hlcl9wZWVyX2lkGAIgASgJIrcBCgpQaG9uZUFnZW50EgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHbWFjaGluZRgDIAEoCRIPCgdwcm9qZWN0GAQgASgJEiYKBXN0YXRlGAUgASgOMhcuYWh0by5wMnAudjEuQWdlbnRTdGF0ZRIQCghzaW5jZV9tcxgGIAEoAxITCgt0ZXJtaW5hbF9pZBgHIAEoCRIPCgdoYXJuZXNzGAggASgJEg0KBW1vZGVsGAkgASgJIjwKC1Bob25lU3RhdHVzEg0KBXN0YXRlGAEgASgJEgwKBGxpbmUYAiABKAkSEAoIc2luY2VfbXMYAyABKAMiUgoMQWdlbnRzVXBkYXRlEicKBmFnZW50cxgBIAMoCzIXLmFodG8ucDJwLnYxLlBob25lQWdlbnQSGQoRcHVibGlzaGVyX3BlZXJfaWQYAiABKAkiUwoMU3RhdHVzVXBkYXRlEigKBnN0YXR1cxgBIAEoCzIYLmFodG8ucDJwLnYxLlBob25lU3RhdHVzEhkKEXB1Ymxpc2hlcl9wZWVyX2lkGAIgASgJIrwBCgpQaG9uZUhlbGxvEg8KB3ZlcnNpb24YASABKA0SEgoKaW5zdGFsbF9pZBgCIAEoCRIPCgduZXR3b3JrGAMgASgJEhQKDG5vZGVfcGVlcl9pZBgEIAEoCRItCglub2RlX3RpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhIKCnJlc3VtZV9zZXEYBiABKAQSDQoFZXBvY2gYByABKAQSEAoIbGFuZ3VhZ2UYCCABKAkiZgoRUGhvbmVBbnN3ZXJSZXN1bHQSEQoJYW5zd2VyX2lkGAEgASgJEi4KBnN0YXR1cxgCIAEoDjIeLmFodG8ucDJwLnYxLlBob25lQW5zd2VyU3RhdHVzEg4KBnJlYXNvbhgDIAEoCSKZCAoKUGhvbmVGcmFtZRIoCgVoZWxsbxgBIAEoCzIXLmFodG8ucDJwLnYxLlBob25lSGVsbG9IABIpCgVpdGVtcxgCIAEoCzIYLmFodG8ucDJwLnYxLkl0ZW1zVXBkYXRlSAASMQoKZGV0YWlsX2dldBgDIAEoCzIbLmFodG8ucDJwLnYxLlBob25lRGV0YWlsR2V0SAASLwoGZGV0YWlsGAQgASgLMh0uYWh0by5wMnAudjEuUGhvbmVEZXRhaWxSZXBseUgAEioKBmFuc3dlchgFIAEoCzIYLmFodG8ucDJwLnYxLlBob25lQW5zd2VySAASMAoGcmVzdWx0GAYgASgLMh4uYWh0by5wMnAudjEuUGhvbmVBbnN3ZXJSZXN1bHRIABImCgRwaW5nGAcgASgLMhYuYWh0by5wMnAudjEuUGhvbmVQaW5nSAASKwoGYWdlbnRzGAggASgLMhkuYWh0by5wMnAudjEuQWdlbnRzVXBkYXRlSAASMgoNdGVybWluYWxfb3BlbhgJIAEoCzIZLmFodG8ucDJwLnYxLlRlcm1pbmFsT3BlbkgAEjQKDnRlcm1pbmFsX2Nsb3NlGAogASgLMhouYWh0by5wMnAudjEuVGVybWluYWxDbG9zZUgAEjAKCXRlcm1pbmFscxgLIAEoCzIbLmFodG8ucDJwLnYxLlBob25lVGVybWluYWxzSAASNAoOdGVybWluYWxfZnJhbWUYDCABKAsyGi5haHRvLnAycC52MS5UZXJtaW5hbEZyYW1lSAASKwoGc3RhdHVzGA0gASgLMhkuYWh0by5wMnAudjEuU3RhdHVzVXBkYXRlSAASMQoKcHVzaF90b2tlbhgOIAEoCzIbLmFodG8ucDJwLnYxLlBob25lUHVzaFRva2VuSAASPQoQYXR0ZXN0X2NoYWxsZW5nZRgPIAEoCzIhLmFodG8ucDJwLnYxLlBob25lQXR0ZXN0Q2hhbGxlbmdlSAASKgoGYXR0ZXN0GBAgASgLMhguYWh0by5wMnAudjEuUGhvbmVBdHRlc3RIABIsCgdyZXF1ZXN0GBEgASgLMhkuYWh0by5wMnAudjEuUGhvbmVSZXF1ZXN0SAASOQoOcmVxdWVzdF9yZXN1bHQYEiABKAsyHy5haHRvLnAycC52MS5QaG9uZVJlcXVlc3RSZXN1bHRIABIqCgZvZmZlcnMYEyABKAsyGC5haHRvLnAycC52MS5QaG9uZU9mZmVyc0gAEisKB3NpZ25faW4YFCABKAsyGC5haHRvLnAycC52MS5QaG9uZVNpZ25JbkgAEjgKDnNpZ25faW5fcmVzdWx0GBUgASgLMh4uYWh0by5wMnAudjEuUGhvbmVTaWduSW5SZXN1bHRIAEIGCgRib2R5IkIKC1Bob25lU2lnbkluEg0KBXN0YXRlGAEgASgJEgwKBGNvZGUYAiABKAkSFgoOY29tcGxldGlvbl9rZXkYAyABKAwiLwoRUGhvbmVTaWduSW5SZXN1bHQSCgoCb2sYASABKAgSDgoGcmVhc29uGAIgASgJIikKFFBob25lQXR0ZXN0Q2hhbGxlbmdlEhEKCWNoYWxsZW5nZRgBIAEoDCIyCgtQaG9uZUF0dGVzdBIOCgZrZXlfaWQYASABKAwSEwoLYXR0ZXN0YXRpb24YAiABKAwiRgoOUGhvbmVQdXNoVG9rZW4SDQoFdG9rZW4YASABKAwSEwoLZW52aXJvbm1lbnQYAiABKAkSEAoIc2VhbF9rZXkYAyABKAwiNQoOUGhvbmVEZXRhaWxHZXQSEgoKcmVxdWVzdF9pZBgBIAEoCRIPCgdpdGVtX2lkGAIgASgJImEKEFBob25lRGV0YWlsUmVwbHkSEgoKcmVxdWVzdF9pZBgBIAEoCRIoCgZkZXRhaWwYAiABKAsyGC5haHRvLnAycC52MS5QaG9uZURldGFpbBIPCgdyZWZ1c2VkGAMgASgJIgsKCVBob25lUGluZyJRChRQdWJsaXNoT2ZmZXJzUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEigKBm9mZmVycxgCIAEoCzIYLmFodG8ucDJwLnYxLlBob25lT2ZmZXJzIiwKFVB1Ymxpc2hPZmZlcnNSZXNwb25zZRITCgtyZXF1ZXN0c19vbhgBIAEoCCKVAQoaUmVzb2x2ZVBob25lUmVxdWVzdFJlcXVlc3QSDwoHbmV0d29yaxgBIAEoCRISCgpyZXF1ZXN0X2lkGAIgASgJEhEKCWZyb21fcGVlchgDIAEoCRIvCgZzdGF0dXMYBCABKA4yHy5haHRvLnAycC52MS5QaG9uZVJlcXVlc3RTdGF0dXMSDgoGcmVhc29uGAUgASgJIh0KG1Jlc29sdmVQaG9uZVJlcXVlc3RSZXNwb25zZSL2AQoMUGhvbmVSZXF1ZXN0EgoKAmlkGAEgASgJEisKBGtpbmQYAiABKA4yHS5haHRvLnAycC52MS5QaG9uZVJlcXVlc3RLaW5kEg4KBnRhcmdldBgDIAEoCRIMCgRuYW1lGAQgASgJEg8KB3Byb2plY3QYBSABKAkSDAoEdGV4dBgGIAEoCRIOCgZzdWJtaXQYByABKAgSDgoGc2lnbmVkGAggASgMEhEKCXNpZ25hdHVyZRgJIAEoDBIoCgZzaWduZXIYCiABKA4yGC5haHRvLnAycC52MS5QaG9uZVNpZ25lchITCgt0YXJnZXRfa2luZBgLIAEoCSJhChJQaG9uZVJlcXVlc3RSZXN1bHQSCgoCaWQYASABKAkSLwoGc3RhdHVzGAIgASgOMh8uYWh0by5wMnAudjEuUGhvbmVSZXF1ZXN0U3RhdHVzEg4KBnJlYXNvbhgDIAEoCSInCgpQaG9uZU9mZmVyEgoKAmlkGAEgASgJEg0KBWxhYmVsGAIgASgJIoECCgtQaG9uZU9mZmVycxIqCgl3b3JrZmxvd3MYASADKAsyFy5haHRvLnAycC52MS5QaG9uZU9mZmVyEiYKBXRvb2xzGAIgAygLMhcuYWh0by5wMnAudjEuUGhvbmVPZmZlchIpCghwcm9qZWN0cxgDIAMoCzIXLmFodG8ucDJwLnYxLlBob25lT2ZmZXISFgoOc3RhcnRfd29ya2Zsb3cYBCABKAgSEQoJbmV3X2FnZW50GAUgASgIEhcKD3NlbmRfdGV4dF9hZ2VudBgGIAEoCBIaChJzZW5kX3RleHRfdGVybWluYWwYByABKAgSEwoLcmVxdWVzdHNfb24YCCABKAgqewoKUGhvbmVTdGF0ZRIbChdQSE9ORV9TVEFURV9VTlNQRUNJRklFRBAAEhkKFVBIT05FX1NUQVRFX0NPTk5FQ1RFRBABEhwKGFBIT05FX1NUQVRFX0RJU0NPTk5FQ1RFRBACEhcKE1BIT05FX1NUQVRFX1JFVk9LRUQQAyp7ChFQaG9uZUFuc3dlclN0YXR1cxIjCh9QSE9ORV9BTlNXRVJfU1RBVFVTX1VOU1BFQ0lGSUVEEAASIAocUEhPTkVfQU5TV0VSX1NUQVRVU19BQ0NFUFRFRBABEh8KG1BIT05FX0FOU1dFUl9TVEFUVVNfUkVGVVNFRBACKmEKC1Bob25lU2lnbmVyEhwKGFBIT05FX1NJR05FUl9VTlNQRUNJRklFRBAAEhkKFVBIT05FX1NJR05FUl9QMjU2X1JBVxABEhkKFVBIT05FX1NJR05FUl9XRUJBVVRIThACKrwCCgtUZXJtaW5hbEVuZBIcChhURVJNSU5BTF9FTkRfVU5TUEVDSUZJRUQQABIZChVURVJNSU5BTF9FTkRfVU5TSEFSRUQQARIXChNURVJNSU5BTF9FTkRfQ0xPU0VEEAISGAoUVEVSTUlOQUxfRU5EX1NUT1BQRUQQAxIVChFURVJNSU5BTF9FTkRfU0xPVxAEEhgKFFRFUk1JTkFMX0VORF9SRVZPS0VEEAUSGAoUVEVSTUlOQUxfRU5EX0VYUElSRUQQBhIZChVURVJNSU5BTF9FTkRfRElTQUJMRUQQBxIcChhURVJNSU5BTF9FTkRfUEhPTkVfTElNSVQQCBIeChpURVJNSU5BTF9FTkRfTkVUV09SS19MSU1JVBAJEh0KGVRFUk1JTkFMX0VORF9BTFJFQURZX09QRU4QCiqGAQoKQWdlbnRTdGF0ZRIbChdBR0VOVF9TVEFURV9VTlNQRUNJRklFRBAAEhcKE0FHRU5UX1NUQVRFX1dPUktJTkcQARIUChBBR0VOVF9TVEFURV9JRExFEAISFAoQQUdFTlRfU1RBVEVfSEVMRBADEhYKEkFHRU5UX1NUQVRFX0FTS0lORxAEKqEBChBQaG9uZVJlcXVlc3RLaW5kEiIKHlBIT05FX1JFUVVFU1RfS0lORF9VTlNQRUNJRklFRBAAEiUKIVBIT05FX1JFUVVFU1RfS0lORF9TVEFSVF9XT1JLRkxPVxABEiAKHFBIT05FX1JFUVVFU1RfS0lORF9ORVdfQUdFTlQQAhIgChxQSE9ORV9SRVFVRVNUX0tJTkRfU0VORF9URVhUEAMqvgEKElBob25lUmVxdWVzdFN0YXR1cxIkCiBQSE9ORV9SRVFVRVNUX1NUQVRVU19VTlNQRUNJRklFRBAAEh8KG1BIT05FX1JFUVVFU1RfU1RBVFVTX1FVRVVFRBABEh0KGVBIT05FX1JFUVVFU1RfU1RBVFVTX0RPTkUQAhIgChxQSE9ORV9SRVFVRVNUX1NUQVRVU19SRUZVU0VEEAMSIAocUEhPTkVfUkVRVUVTVF9TVEFUVVNfRVhQSVJFRBAEMt8MChBQaG9uZUxpbmtTZXJ2aWNlEoYBCgxQdWJsaXNoSXRlbXMSIC5haHRvLnAycC52MS5QdWJsaXNoSXRlbXNSZXF1ZXN0GiEuYWh0by5wMnAudjEuUHVibGlzaEl0ZW1zUmVzcG9uc2UiMcjzGAmC0+STAic6ASoiIi92MS9waG9uZS9uZXR3b3Jrcy97bmV0d29ya30vaXRlbXMSiwEKCVdhdGNoTGluaxIdLmFodG8ucDJwLnYxLldhdGNoTGlua1JlcXVlc3QaHi5haHRvLnAycC52MS5XYXRjaExpbmtSZXNwb25zZSI9wvMYAggAyPMYCdDzGAGC0+STAikSJy92MS9waG9uZS9uZXR3b3Jrcy97bmV0d29ya30vbGluay93YXRjaDABEosBCg1QdWJsaXNoRGV0YWlsEiEuYWh0by5wMnAudjEuUHVibGlzaERldGFpbFJlcXVlc3QaIi5haHRvLnAycC52MS5QdWJsaXNoRGV0YWlsUmVzcG9uc2UiM8jzGAmC0+STAik6ASoiJC92MS9waG9uZS9uZXR3b3Jrcy97bmV0d29ya30vZGV0YWlscxKTAQoNUmVzb2x2ZUFuc3dlchIhLmFodG8ucDJwLnYxLlJlc29sdmVBbnN3ZXJSZXF1ZXN0GiIuYWh0by5wMnAudjEuUmVzb2x2ZUFuc3dlclJlc3BvbnNlIjvI8xgJgtPkkwIxOgEqIiwvdjEvcGhvbmUvbmV0d29ya3Mve25ldHdvcmt9L2Fuc3dlcnM6cmVzb2x2ZRKKAQoNUHVibGlzaEFnZW50cxIhLmFodG8ucDJwLnYxLlB1Ymxpc2hBZ2VudHNSZXF1ZXN0GiIuYWh0by5wMnAudjEuUHVibGlzaEFnZW50c1Jlc3BvbnNlIjLI8xgJgtPkkwIoOgEqIiMvdjEvcGhvbmUvbmV0d29ya3Mve25ldHdvcmt9L2FnZW50cxKKAQoNUHVibGlzaFN0YXR1cxIhLmFodG8ucDJwLnYxLlB1Ymxpc2hTdGF0dXNSZXF1ZXN0GiIuYWh0by5wMnAudjEuUHVibGlzaFN0YXR1c1Jlc3BvbnNlIjLI8xgJgtPkkwIoOgEqIiMvdjEvcGhvbmUvbmV0d29ya3Mve25ldHdvcmt9L3N0YXR1cxKKAQoNUHVibGlzaE9mZmVycxIhLmFodG8ucDJwLnYxLlB1Ymxpc2hPZmZlcnNSZXF1ZXN0GiIuYWh0by5wMnAudjEuUHVibGlzaE9mZmVyc1Jlc3BvbnNlIjLI8xgJgtPkkwIoOgEqIiMvdjEvcGhvbmUvbmV0d29ya3Mve25ldHdvcmt9L29mZmVycxKmAQoTUmVzb2x2ZVBob25lUmVxdWVzdBInLmFodG8ucDJwLnYxLlJlc29sdmVQaG9uZVJlcXVlc3RSZXF1ZXN0GiguYWh0by5wMnAudjEuUmVzb2x2ZVBob25lUmVxdWVzdFJlc3BvbnNlIjzI8xgJgtPkkwIyOgEqIi0vdjEvcGhvbmUvbmV0d29ya3Mve25ldHdvcmt9L3JlcXVlc3RzOnJlc29sdmUSigEKDVB1Ymxpc2hTaGFyZXMSIS5haHRvLnAycC52MS5QdWJsaXNoU2hhcmVzUmVxdWVzdBoiLmFodG8ucDJwLnYxLlB1Ymxpc2hTaGFyZXNSZXNwb25zZSIyyPMYCYLT5JMCKDoBKiIjL3YxL3Bob25lL25ldHdvcmtzL3tuZXR3b3JrfS9zaGFyZXMSrgEKEVB1c2hUZXJtaW5hbEZyYW1lEiUuYWh0by5wMnAudjEuUHVzaFRlcm1pbmFsRnJhbWVSZXF1ZXN0GiYuYWh0by5wMnAudjEuUHVzaFRlcm1pbmFsRnJhbWVSZXNwb25zZSJKyPMYCYLT5JMCQDoBKiI7L3YxL3Bob25lL25ldHdvcmtzL3tuZXR3b3JrfS90ZXJtaW5hbHMve3Rlcm1pbmFsX2lkfS9mcmFtZXMSgQEKCkxpc3RQaG9uZXMSHi5haHRvLnAycC52MS5MaXN0UGhvbmVzUmVxdWVzdBofLmFodG8ucDJwLnYxLkxpc3RQaG9uZXNSZXNwb25zZSIykAIByPMYCYLT5JMCJRIjL3YxL3Bob25lL25ldHdvcmtzL3tuZXR3b3JrfS9waG9uZXNCNFoyZ2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9wMnAvdjE7cDJwdjFiBnByb3RvMw", [file_ahto_base_v1_options, file_ahto_options_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * PublishItemsRequest is the input of PublishItems.
@@ -225,6 +225,31 @@ export type WatchLinkResponse = Message<"ahto.p2p.v1.WatchLinkResponse"> & {
      */
     value: PhonePeerChanged;
     case: "peerChanged";
+  } | {
+    /**
+     * A paired phone opened a shared terminal: stream it with PushTerminalFrame (RFC 0052, step 9).
+     *
+     * @generated from field: ahto.p2p.v1.TerminalRequested terminal_requested = 5;
+     */
+    value: TerminalRequested;
+    case: "terminalRequested";
+  } | {
+    /**
+     * The gateway ended a phone's terminal request: stop streaming it.
+     *
+     * @generated from field: ahto.p2p.v1.TerminalReleased terminal_released = 6;
+     */
+    value: TerminalReleased;
+    case: "terminalReleased";
+  } | {
+    /**
+     * A phone sent a signed request to start work (RFC 0052). Its answer_frame is a PhoneRequest exactly as the
+     * phone sent it and answer_id is the request id: resolve it with ResolvePhoneRequest.
+     *
+     * @generated from field: ahto.p2p.v1.AnswerReceived request_received = 7;
+     */
+    value: AnswerReceived;
+    case: "requestReceived";
   } | { case: undefined; value?: undefined };
 };
 
@@ -234,6 +259,74 @@ export type WatchLinkResponse = Message<"ahto.p2p.v1.WatchLinkResponse"> & {
  */
 export const WatchLinkResponseSchema: GenMessage<WatchLinkResponse> = /*@__PURE__*/
   messageDesc(file_ahto_p2p_v1_phonelink, 4);
+
+/**
+ * TerminalRequested says a paired phone opened a terminal the app shared. The app may still
+ * refuse it by pushing a frame with end UNSHARED for the request.
+ *
+ * @generated from message ahto.p2p.v1.TerminalRequested
+ */
+export type TerminalRequested = Message<"ahto.p2p.v1.TerminalRequested"> & {
+  /**
+   * Single use: every frame for this phone carries it.
+   *
+   * @generated from field: string request_id = 1;
+   */
+  requestId: string;
+
+  /**
+   * The shared terminal.
+   *
+   * @generated from field: string terminal_id = 2;
+   */
+  terminalId: string;
+
+  /**
+   * The phone, taken from the authenticated stream.
+   *
+   * @generated from field: string from_peer = 3;
+   */
+  fromPeer: string;
+
+  /**
+   * The phone's name, for the line "watched by" on the tab.
+   *
+   * @generated from field: string name = 4;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.TerminalRequested.
+ * Use `create(TerminalRequestedSchema)` to create a new message.
+ */
+export const TerminalRequestedSchema: GenMessage<TerminalRequested> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 5);
+
+/**
+ * TerminalReleased says a terminal request is over: the phone closed it, was revoked or left,
+ * the stream was too slow, or the gateway ended it.
+ *
+ * @generated from message ahto.p2p.v1.TerminalReleased
+ */
+export type TerminalReleased = Message<"ahto.p2p.v1.TerminalReleased"> & {
+  /**
+   * @generated from field: string request_id = 1;
+   */
+  requestId: string;
+
+  /**
+   * @generated from field: ahto.p2p.v1.TerminalEnd end = 2;
+   */
+  end: TerminalEnd;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.TerminalReleased.
+ * Use `create(TerminalReleasedSchema)` to create a new message.
+ */
+export const TerminalReleasedSchema: GenMessage<TerminalReleased> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 6);
 
 /**
  * WatchLinkHello opens a WatchLink stream.
@@ -268,7 +361,7 @@ export type WatchLinkHello = Message<"ahto.p2p.v1.WatchLinkHello"> & {
  * Use `create(WatchLinkHelloSchema)` to create a new message.
  */
 export const WatchLinkHelloSchema: GenMessage<WatchLinkHello> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 5);
+  messageDesc(file_ahto_p2p_v1_phonelink, 7);
 
 /**
  * DetailRequested says a phone wants the detail of an open item.
@@ -303,7 +396,7 @@ export type DetailRequested = Message<"ahto.p2p.v1.DetailRequested"> & {
  * Use `create(DetailRequestedSchema)` to create a new message.
  */
 export const DetailRequestedSchema: GenMessage<DetailRequested> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 6);
+  messageDesc(file_ahto_p2p_v1_phonelink, 8);
 
 /**
  * AnswerReceived is a phone's answer, untouched.
@@ -353,7 +446,7 @@ export type AnswerReceived = Message<"ahto.p2p.v1.AnswerReceived"> & {
  * Use `create(AnswerReceivedSchema)` to create a new message.
  */
 export const AnswerReceivedSchema: GenMessage<AnswerReceived> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 7);
+  messageDesc(file_ahto_p2p_v1_phonelink, 9);
 
 /**
  * PhonePeerChanged says a phone connected or went away.
@@ -388,6 +481,13 @@ export type PhonePeerChanged = Message<"ahto.p2p.v1.PhonePeerChanged"> & {
    * @generated from field: bool relayed = 4;
    */
   relayed: boolean;
+
+  /**
+   * The phone's language as a BCP 47 tag, as its hello gave it after validation; empty when unknown.
+   *
+   * @generated from field: string language = 5;
+   */
+  language: string;
 };
 
 /**
@@ -395,7 +495,7 @@ export type PhonePeerChanged = Message<"ahto.p2p.v1.PhonePeerChanged"> & {
  * Use `create(PhonePeerChangedSchema)` to create a new message.
  */
 export const PhonePeerChangedSchema: GenMessage<PhonePeerChanged> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 8);
+  messageDesc(file_ahto_p2p_v1_phonelink, 10);
 
 /**
  * PublishDetailRequest is the input of PublishDetail.
@@ -451,7 +551,7 @@ export type PublishDetailRequest = Message<"ahto.p2p.v1.PublishDetailRequest"> &
  * Use `create(PublishDetailRequestSchema)` to create a new message.
  */
 export const PublishDetailRequestSchema: GenMessage<PublishDetailRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 9);
+  messageDesc(file_ahto_p2p_v1_phonelink, 11);
 
 /**
  * PublishDetailResponse is the output of PublishDetail.
@@ -466,7 +566,7 @@ export type PublishDetailResponse = Message<"ahto.p2p.v1.PublishDetailResponse">
  * Use `create(PublishDetailResponseSchema)` to create a new message.
  */
 export const PublishDetailResponseSchema: GenMessage<PublishDetailResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 10);
+  messageDesc(file_ahto_p2p_v1_phonelink, 12);
 
 /**
  * ResolveAnswerRequest is the input of ResolveAnswer.
@@ -519,7 +619,7 @@ export type ResolveAnswerRequest = Message<"ahto.p2p.v1.ResolveAnswerRequest"> &
  * Use `create(ResolveAnswerRequestSchema)` to create a new message.
  */
 export const ResolveAnswerRequestSchema: GenMessage<ResolveAnswerRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 11);
+  messageDesc(file_ahto_p2p_v1_phonelink, 13);
 
 /**
  * ResolveAnswerResponse is the output of ResolveAnswer.
@@ -534,7 +634,7 @@ export type ResolveAnswerResponse = Message<"ahto.p2p.v1.ResolveAnswerResponse">
  * Use `create(ResolveAnswerResponseSchema)` to create a new message.
  */
 export const ResolveAnswerResponseSchema: GenMessage<ResolveAnswerResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 12);
+  messageDesc(file_ahto_p2p_v1_phonelink, 14);
 
 /**
  * ListPhonesRequest is the input of ListPhones.
@@ -555,7 +655,7 @@ export type ListPhonesRequest = Message<"ahto.p2p.v1.ListPhonesRequest"> & {
  * Use `create(ListPhonesRequestSchema)` to create a new message.
  */
 export const ListPhonesRequestSchema: GenMessage<ListPhonesRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 13);
+  messageDesc(file_ahto_p2p_v1_phonelink, 15);
 
 /**
  * ListPhonesResponse is the phones connected now.
@@ -576,7 +676,7 @@ export type ListPhonesResponse = Message<"ahto.p2p.v1.ListPhonesResponse"> & {
  * Use `create(ListPhonesResponseSchema)` to create a new message.
  */
 export const ListPhonesResponseSchema: GenMessage<ListPhonesResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 14);
+  messageDesc(file_ahto_p2p_v1_phonelink, 16);
 
 /**
  * PhonePeer is one phone on the link.
@@ -639,7 +739,7 @@ export type PhonePeer = Message<"ahto.p2p.v1.PhonePeer"> & {
  * Use `create(PhonePeerSchema)` to create a new message.
  */
 export const PhonePeerSchema: GenMessage<PhonePeer> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 15);
+  messageDesc(file_ahto_p2p_v1_phonelink, 17);
 
 /**
  * PhoneItem is one row of the list: a thing that waits for the person. It never carries
@@ -755,6 +855,14 @@ export type PhoneItem = Message<"ahto.p2p.v1.PhoneItem"> & {
    * @generated from field: string agent = 15;
    */
   agent: string;
+
+  /**
+   * The agent it belongs to, as PhoneAgent.id; may be empty. Not part of the signed detail or answer
+   * bytes; the row's 1 KiB cap bounds it, as it bounds the other text fields.
+   *
+   * @generated from field: string agent_id = 16;
+   */
+  agentId: string;
 };
 
 /**
@@ -762,7 +870,7 @@ export type PhoneItem = Message<"ahto.p2p.v1.PhoneItem"> & {
  * Use `create(PhoneItemSchema)` to create a new message.
  */
 export const PhoneItemSchema: GenMessage<PhoneItem> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 16);
+  messageDesc(file_ahto_p2p_v1_phonelink, 18);
 
 /**
  * PhoneAnswerOption is an answer a row allows.
@@ -771,7 +879,8 @@ export const PhoneItemSchema: GenMessage<PhoneItem> = /*@__PURE__*/
  */
 export type PhoneAnswerOption = Message<"ahto.p2p.v1.PhoneAnswerOption"> & {
   /**
-   * The code, for example allow_once, deny, approve.
+   * The code, for example allow_once, deny, approve, deny_with_reason or reply. The last two
+   * carry the person's own text in the signed message's text key (RFC 0052).
    *
    * @generated from field: string code = 1;
    */
@@ -790,7 +899,7 @@ export type PhoneAnswerOption = Message<"ahto.p2p.v1.PhoneAnswerOption"> & {
  * Use `create(PhoneAnswerOptionSchema)` to create a new message.
  */
 export const PhoneAnswerOptionSchema: GenMessage<PhoneAnswerOption> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 17);
+  messageDesc(file_ahto_p2p_v1_phonelink, 19);
 
 /**
  * PhoneDetail is what the phone draws when the person opens an item.
@@ -835,7 +944,7 @@ export type PhoneDetail = Message<"ahto.p2p.v1.PhoneDetail"> & {
  * Use `create(PhoneDetailSchema)` to create a new message.
  */
 export const PhoneDetailSchema: GenMessage<PhoneDetail> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 18);
+  messageDesc(file_ahto_p2p_v1_phonelink, 20);
 
 /**
  * PhoneAnswer is the phone's signed answer.
@@ -858,7 +967,8 @@ export type PhoneAnswer = Message<"ahto.p2p.v1.PhoneAnswer"> & {
   answerId: string;
 
   /**
-   * The signed message: canonical JSON, exactly as the phone signed it.
+   * The signed message: canonical JSON, exactly as the phone signed it. For the codes
+   * deny_with_reason and reply it holds the person's text (at most 500 characters) in its text key.
    *
    * @generated from field: bytes signed = 3;
    */
@@ -885,6 +995,14 @@ export type PhoneAnswer = Message<"ahto.p2p.v1.PhoneAnswer"> & {
    * @generated from field: bytes edit = 6;
    */
   edit: Uint8Array;
+
+  /**
+   * An App Attest assertion (CBOR: signature, authenticatorData) over the client data hash
+   * SHA-256(signed). Sent once the phone has attested; checked by the gateway per p2p.phone.attest.
+   *
+   * @generated from field: bytes assertion = 7;
+   */
+  assertion: Uint8Array;
 };
 
 /**
@@ -892,7 +1010,7 @@ export type PhoneAnswer = Message<"ahto.p2p.v1.PhoneAnswer"> & {
  * Use `create(PhoneAnswerSchema)` to create a new message.
  */
 export const PhoneAnswerSchema: GenMessage<PhoneAnswer> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 19);
+  messageDesc(file_ahto_p2p_v1_phonelink, 21);
 
 /**
  * ItemsUpdate is an item update as the phone gets it.
@@ -934,7 +1052,547 @@ export type ItemsUpdate = Message<"ahto.p2p.v1.ItemsUpdate"> & {
  * Use `create(ItemsUpdateSchema)` to create a new message.
  */
 export const ItemsUpdateSchema: GenMessage<ItemsUpdate> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 20);
+  messageDesc(file_ahto_p2p_v1_phonelink, 22);
+
+/**
+ * PublishAgentsRequest is the input of PublishAgents.
+ *
+ * @generated from message ahto.p2p.v1.PublishAgentsRequest
+ */
+export type PublishAgentsRequest = Message<"ahto.p2p.v1.PublishAgentsRequest"> & {
+  /**
+   * The network id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+
+  /**
+   * The whole table, at most 256 agents. An empty list empties the phone's table.
+   *
+   * @generated from field: repeated ahto.p2p.v1.PhoneAgent agents = 2;
+   */
+  agents: PhoneAgent[];
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PublishAgentsRequest.
+ * Use `create(PublishAgentsRequestSchema)` to create a new message.
+ */
+export const PublishAgentsRequestSchema: GenMessage<PublishAgentsRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 23);
+
+/**
+ * PublishAgentsResponse is the output of PublishAgents.
+ *
+ * @generated from message ahto.p2p.v1.PublishAgentsResponse
+ */
+export type PublishAgentsResponse = Message<"ahto.p2p.v1.PublishAgentsResponse"> & {
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PublishAgentsResponse.
+ * Use `create(PublishAgentsResponseSchema)` to create a new message.
+ */
+export const PublishAgentsResponseSchema: GenMessage<PublishAgentsResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 24);
+
+/**
+ * PublishStatusRequest is the input of PublishStatus.
+ *
+ * @generated from message ahto.p2p.v1.PublishStatusRequest
+ */
+export type PublishStatusRequest = Message<"ahto.p2p.v1.PublishStatusRequest"> & {
+  /**
+   * The network id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+
+  /**
+   * The status; unset or with an empty state it clears the value.
+   *
+   * @generated from field: ahto.p2p.v1.PhoneStatus status = 2;
+   */
+  status?: PhoneStatus | undefined;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PublishStatusRequest.
+ * Use `create(PublishStatusRequestSchema)` to create a new message.
+ */
+export const PublishStatusRequestSchema: GenMessage<PublishStatusRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 25);
+
+/**
+ * PublishStatusResponse is the output of PublishStatus.
+ *
+ * @generated from message ahto.p2p.v1.PublishStatusResponse
+ */
+export type PublishStatusResponse = Message<"ahto.p2p.v1.PublishStatusResponse"> & {
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PublishStatusResponse.
+ * Use `create(PublishStatusResponseSchema)` to create a new message.
+ */
+export const PublishStatusResponseSchema: GenMessage<PublishStatusResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 26);
+
+/**
+ * PublishSharesRequest is the input of PublishShares.
+ *
+ * @generated from message ahto.p2p.v1.PublishSharesRequest
+ */
+export type PublishSharesRequest = Message<"ahto.p2p.v1.PublishSharesRequest"> & {
+  /**
+   * The network id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+
+  /**
+   * The whole list, at most 32 terminals.
+   *
+   * @generated from field: repeated ahto.p2p.v1.PhoneTerminal terminals = 2;
+   */
+  terminals: PhoneTerminal[];
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PublishSharesRequest.
+ * Use `create(PublishSharesRequestSchema)` to create a new message.
+ */
+export const PublishSharesRequestSchema: GenMessage<PublishSharesRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 27);
+
+/**
+ * PublishSharesResponse is the output of PublishShares.
+ *
+ * @generated from message ahto.p2p.v1.PublishSharesResponse
+ */
+export type PublishSharesResponse = Message<"ahto.p2p.v1.PublishSharesResponse"> & {
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PublishSharesResponse.
+ * Use `create(PublishSharesResponseSchema)` to create a new message.
+ */
+export const PublishSharesResponseSchema: GenMessage<PublishSharesResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 28);
+
+/**
+ * PhoneTerminal is a terminal tab the person shared on the Mac. Titles are the person's data.
+ *
+ * @generated from message ahto.p2p.v1.PhoneTerminal
+ */
+export type PhoneTerminal = Message<"ahto.p2p.v1.PhoneTerminal"> & {
+  /**
+   * The app's terminal id, at most 128 bytes.
+   *
+   * @generated from field: string terminal_id = 1;
+   */
+  terminalId: string;
+
+  /**
+   * A display title, at most 60 characters.
+   *
+   * @generated from field: string title = 2;
+   */
+  title: string;
+
+  /**
+   * The agent running in the tab, as PhoneAgent.id; at most 128 bytes; may be empty.
+   *
+   * @generated from field: string agent_id = 3;
+   */
+  agentId: string;
+
+  /**
+   * When the share ends, Unix milliseconds; 0 means the app ends it.
+   *
+   * @generated from field: int64 expires_ms = 4;
+   */
+  expiresMs: bigint;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PhoneTerminal.
+ * Use `create(PhoneTerminalSchema)` to create a new message.
+ */
+export const PhoneTerminalSchema: GenMessage<PhoneTerminal> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 29);
+
+/**
+ * PushTerminalFrameRequest is the input of PushTerminalFrame.
+ *
+ * @generated from message ahto.p2p.v1.PushTerminalFrameRequest
+ */
+export type PushTerminalFrameRequest = Message<"ahto.p2p.v1.PushTerminalFrameRequest"> & {
+  /**
+   * The network id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+
+  /**
+   * The frame; its request_id says which phone gets it.
+   *
+   * @generated from field: ahto.p2p.v1.TerminalFrame frame = 2;
+   */
+  frame?: TerminalFrame | undefined;
+
+  /**
+   * Must equal frame.terminal_id (it is the REST path's id).
+   *
+   * @generated from field: string terminal_id = 3;
+   */
+  terminalId: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PushTerminalFrameRequest.
+ * Use `create(PushTerminalFrameRequestSchema)` to create a new message.
+ */
+export const PushTerminalFrameRequestSchema: GenMessage<PushTerminalFrameRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 30);
+
+/**
+ * PushTerminalFrameResponse is the output of PushTerminalFrame.
+ *
+ * @generated from message ahto.p2p.v1.PushTerminalFrameResponse
+ */
+export type PushTerminalFrameResponse = Message<"ahto.p2p.v1.PushTerminalFrameResponse"> & {
+  /**
+   * False: the request is gone (ended, revoked, unshared) or the phone is too slow; stop.
+   *
+   * @generated from field: bool accepted = 1;
+   */
+  accepted: boolean;
+
+  /**
+   * Why, when accepted is false.
+   *
+   * @generated from field: ahto.p2p.v1.TerminalEnd ended = 2;
+   */
+  ended: TerminalEnd;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PushTerminalFrameResponse.
+ * Use `create(PushTerminalFrameResponseSchema)` to create a new message.
+ */
+export const PushTerminalFrameResponseSchema: GenMessage<PushTerminalFrameResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 31);
+
+/**
+ * TerminalFrame is one batch of a shared terminal's output for one request.
+ *
+ * @generated from message ahto.p2p.v1.TerminalFrame
+ */
+export type TerminalFrame = Message<"ahto.p2p.v1.TerminalFrame"> & {
+  /**
+   * The shared terminal this frame belongs to, as the app published it.
+   *
+   * @generated from field: string terminal_id = 1;
+   */
+  terminalId: string;
+
+  /**
+   * From TerminalRequested; single use. Empty on a refusal the gateway sends before a request.
+   *
+   * @generated from field: string request_id = 2;
+   */
+  requestId: string;
+
+  /**
+   * 0 for the snapshot, then +1 per frame of this request. A phone that sees a gap reopens.
+   *
+   * @generated from field: uint64 seq = 3;
+   */
+  seq: bigint;
+
+  /**
+   * The output, at most 16 KiB.
+   *
+   * @generated from field: bytes data = 4;
+   */
+  data: Uint8Array;
+
+  /**
+   * The first frame: the rendered visible screen at cols by rows.
+   *
+   * @generated from field: bool snapshot = 5;
+   */
+  snapshot: boolean;
+
+  /**
+   * The terminal's width in columns when the frame was taken.
+   *
+   * @generated from field: uint32 cols = 6;
+   */
+  cols: number;
+
+  /**
+   * The terminal's height in rows when the frame was taken.
+   *
+   * @generated from field: uint32 rows = 7;
+   */
+  rows: number;
+
+  /**
+   * Set on the last frame only.
+   *
+   * @generated from field: ahto.p2p.v1.TerminalEnd end = 8;
+   */
+  end: TerminalEnd;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.TerminalFrame.
+ * Use `create(TerminalFrameSchema)` to create a new message.
+ */
+export const TerminalFrameSchema: GenMessage<TerminalFrame> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 32);
+
+/**
+ * TerminalOpen is the phone's request to watch a shared terminal.
+ *
+ * @generated from message ahto.p2p.v1.TerminalOpen
+ */
+export type TerminalOpen = Message<"ahto.p2p.v1.TerminalOpen"> & {
+  /**
+   * @generated from field: string terminal_id = 1;
+   */
+  terminalId: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.TerminalOpen.
+ * Use `create(TerminalOpenSchema)` to create a new message.
+ */
+export const TerminalOpenSchema: GenMessage<TerminalOpen> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 33);
+
+/**
+ * TerminalClose ends a request the phone opened.
+ *
+ * @generated from message ahto.p2p.v1.TerminalClose
+ */
+export type TerminalClose = Message<"ahto.p2p.v1.TerminalClose"> & {
+  /**
+   * @generated from field: string request_id = 1;
+   */
+  requestId: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.TerminalClose.
+ * Use `create(TerminalCloseSchema)` to create a new message.
+ */
+export const TerminalCloseSchema: GenMessage<TerminalClose> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 34);
+
+/**
+ * PhoneTerminals is the shared list as the phone gets it: always the whole list.
+ *
+ * @generated from message ahto.p2p.v1.PhoneTerminals
+ */
+export type PhoneTerminals = Message<"ahto.p2p.v1.PhoneTerminals"> & {
+  /**
+   * The shared terminals; empty when nothing is shared or the publisher is gone.
+   *
+   * @generated from field: repeated ahto.p2p.v1.PhoneTerminal terminals = 1;
+   */
+  terminals: PhoneTerminal[];
+
+  /**
+   * The gateway's peer id in the network: the publisher's Mac.
+   *
+   * @generated from field: string publisher_peer_id = 2;
+   */
+  publisherPeerId: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PhoneTerminals.
+ * Use `create(PhoneTerminalsSchema)` to create a new message.
+ */
+export const PhoneTerminalsSchema: GenMessage<PhoneTerminals> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 35);
+
+/**
+ * PhoneAgent is one agent the app holds: a tab with its state. Names and projects are the
+ * person's data: they go only to the phones the app pinned, never to a log or a metric.
+ *
+ * @generated from message ahto.p2p.v1.PhoneAgent
+ */
+export type PhoneAgent = Message<"ahto.p2p.v1.PhoneAgent"> & {
+  /**
+   * The app's tab id, stable while the tab lives; at most 128 bytes.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * The agent's name, at most 40 characters.
+   *
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * Display only, at most 40 characters; never used to route or authorise.
+   *
+   * @generated from field: string machine = 3;
+   */
+  machine: string;
+
+  /**
+   * A display name, at most 60 characters; never a full path.
+   *
+   * @generated from field: string project = 4;
+   */
+  project: string;
+
+  /**
+   * What the agent does now.
+   *
+   * @generated from field: ahto.p2p.v1.AgentState state = 5;
+   */
+  state: AgentState;
+
+  /**
+   * Since when, Unix milliseconds, as every time in the phone link.
+   *
+   * @generated from field: int64 since_ms = 6;
+   */
+  sinceMs: bigint;
+
+  /**
+   * Set only when the tab is shared (a later step); at most 128 bytes.
+   *
+   * @generated from field: string terminal_id = 7;
+   */
+  terminalId: string;
+
+  /**
+   * Opaque, at most 40 characters ("claude", "codex", a custom one): shown, never branched on.
+   *
+   * @generated from field: string harness = 8;
+   */
+  harness: string;
+
+  /**
+   * Opaque, at most 60 characters.
+   *
+   * @generated from field: string model = 9;
+   */
+  model: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PhoneAgent.
+ * Use `create(PhoneAgentSchema)` to create a new message.
+ */
+export const PhoneAgentSchema: GenMessage<PhoneAgent> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 36);
+
+/**
+ * PhoneStatus is one value the Mac shows the phone: an opaque state word and one masked line.
+ * The gateway reads neither.
+ *
+ * @generated from message ahto.p2p.v1.PhoneStatus
+ */
+export type PhoneStatus = Message<"ahto.p2p.v1.PhoneStatus"> & {
+  /**
+   * A snake case word, at most 32 bytes, for the phone to map to a symbol.
+   *
+   * @generated from field: string state = 1;
+   */
+  state: string;
+
+  /**
+   * One masked line, at most 160 characters.
+   *
+   * @generated from field: string line = 2;
+   */
+  line: string;
+
+  /**
+   * Since when, Unix milliseconds.
+   *
+   * @generated from field: int64 since_ms = 3;
+   */
+  sinceMs: bigint;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PhoneStatus.
+ * Use `create(PhoneStatusSchema)` to create a new message.
+ */
+export const PhoneStatusSchema: GenMessage<PhoneStatus> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 37);
+
+/**
+ * AgentsUpdate is the agents table as the phone gets it: always the whole snapshot.
+ *
+ * @generated from message ahto.p2p.v1.AgentsUpdate
+ */
+export type AgentsUpdate = Message<"ahto.p2p.v1.AgentsUpdate"> & {
+  /**
+   * The agents; empty when the publisher is gone.
+   *
+   * @generated from field: repeated ahto.p2p.v1.PhoneAgent agents = 1;
+   */
+  agents: PhoneAgent[];
+
+  /**
+   * The gateway's peer id in the network: the publisher's Mac.
+   *
+   * @generated from field: string publisher_peer_id = 2;
+   */
+  publisherPeerId: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.AgentsUpdate.
+ * Use `create(AgentsUpdateSchema)` to create a new message.
+ */
+export const AgentsUpdateSchema: GenMessage<AgentsUpdate> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 38);
+
+/**
+ * StatusUpdate is the status value as the phone gets it: the last value, whole.
+ *
+ * @generated from message ahto.p2p.v1.StatusUpdate
+ */
+export type StatusUpdate = Message<"ahto.p2p.v1.StatusUpdate"> & {
+  /**
+   * The status; unset when none is held (cleared, or the publisher is gone).
+   *
+   * @generated from field: ahto.p2p.v1.PhoneStatus status = 1;
+   */
+  status?: PhoneStatus | undefined;
+
+  /**
+   * The gateway's peer id in the network: the publisher's Mac.
+   *
+   * @generated from field: string publisher_peer_id = 2;
+   */
+  publisherPeerId: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.StatusUpdate.
+ * Use `create(StatusUpdateSchema)` to create a new message.
+ */
+export const StatusUpdateSchema: GenMessage<StatusUpdate> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 39);
 
 /**
  * PhoneHello is the first frame in each direction on the phone stream.
@@ -991,6 +1649,13 @@ export type PhoneHello = Message<"ahto.p2p.v1.PhoneHello"> & {
    * @generated from field: uint64 epoch = 7;
    */
   epoch: bigint;
+
+  /**
+   * The phone's language as a BCP 47 tag ("en", "hr", "pt-BR"); empty when the app does not say. Only the phone's hello carries it; the gateway's leaves it empty.
+   *
+   * @generated from field: string language = 8;
+   */
+  language: string;
 };
 
 /**
@@ -998,7 +1663,7 @@ export type PhoneHello = Message<"ahto.p2p.v1.PhoneHello"> & {
  * Use `create(PhoneHelloSchema)` to create a new message.
  */
 export const PhoneHelloSchema: GenMessage<PhoneHello> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 21);
+  messageDesc(file_ahto_p2p_v1_phonelink, 40);
 
 /**
  * PhoneAnswerResult is what happened to an answer, for the phone.
@@ -1033,7 +1698,7 @@ export type PhoneAnswerResult = Message<"ahto.p2p.v1.PhoneAnswerResult"> & {
  * Use `create(PhoneAnswerResultSchema)` to create a new message.
  */
 export const PhoneAnswerResultSchema: GenMessage<PhoneAnswerResult> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 22);
+  messageDesc(file_ahto_p2p_v1_phonelink, 41);
 
 /**
  * PhoneFrame is one message on the phone stream (hop 2), a 4 byte length then this.
@@ -1100,6 +1765,120 @@ export type PhoneFrame = Message<"ahto.p2p.v1.PhoneFrame"> & {
      */
     value: PhonePing;
     case: "ping";
+  } | {
+    /**
+     * The agents table, gateway to phone: on connect and on every change.
+     *
+     * @generated from field: ahto.p2p.v1.AgentsUpdate agents = 8;
+     */
+    value: AgentsUpdate;
+    case: "agents";
+  } | {
+    /**
+     * The phone opens a shared terminal (RFC 0052, step 9). The only terminal calls it may send.
+     *
+     * @generated from field: ahto.p2p.v1.TerminalOpen terminal_open = 9;
+     */
+    value: TerminalOpen;
+    case: "terminalOpen";
+  } | {
+    /**
+     * The phone closes a terminal request it opened.
+     *
+     * @generated from field: ahto.p2p.v1.TerminalClose terminal_close = 10;
+     */
+    value: TerminalClose;
+    case: "terminalClose";
+  } | {
+    /**
+     * The shared terminals, gateway to phone: on connect and on every change.
+     *
+     * @generated from field: ahto.p2p.v1.PhoneTerminals terminals = 11;
+     */
+    value: PhoneTerminals;
+    case: "terminals";
+  } | {
+    /**
+     * One batch of a shared terminal's output, gateway to phone, read-only.
+     *
+     * @generated from field: ahto.p2p.v1.TerminalFrame terminal_frame = 12;
+     */
+    value: TerminalFrame;
+    case: "terminalFrame";
+  } | {
+    /**
+     * The status value, gateway to phone: on connect and on every change.
+     *
+     * @generated from field: ahto.p2p.v1.StatusUpdate status = 13;
+     */
+    value: StatusUpdate;
+    case: "status";
+  } | {
+    /**
+     * The phone's APNs device token, phone to gateway, after the hello (RFC 0052, step 10).
+     *
+     * @generated from field: ahto.p2p.v1.PhonePushToken push_token = 14;
+     */
+    value: PhonePushToken;
+    case: "pushToken";
+  } | {
+    /**
+     * A fresh App Attest challenge, gateway to phone, sent at stream start when p2p.phone.attest
+     * is not off (RFC 0052, App Attest).
+     *
+     * @generated from field: ahto.p2p.v1.PhoneAttestChallenge attest_challenge = 15;
+     */
+    value: PhoneAttestChallenge;
+    case: "attestChallenge";
+  } | {
+    /**
+     * The phone's App Attest attestation of its key, phone to gateway, in answer to the challenge.
+     *
+     * @generated from field: ahto.p2p.v1.PhoneAttest attest = 16;
+     */
+    value: PhoneAttest;
+    case: "attest";
+  } | {
+    /**
+     * The phone asks the Mac to start work, phone to gateway (RFC 0052). Fields 15 and 16 are kept for the App Attest change.
+     *
+     * @generated from field: ahto.p2p.v1.PhoneRequest request = 17;
+     */
+    value: PhoneRequest;
+    case: "request";
+  } | {
+    /**
+     * What happened to a request, gateway to phone: one result, or two (QUEUED, then the last).
+     *
+     * @generated from field: ahto.p2p.v1.PhoneRequestResult request_result = 18;
+     */
+    value: PhoneRequestResult;
+    case: "requestResult";
+  } | {
+    /**
+     * What the Mac allows, gateway to phone: on connect and on every change.
+     *
+     * @generated from field: ahto.p2p.v1.PhoneOffers offers = 19;
+     */
+    value: PhoneOffers;
+    case: "offers";
+  } | {
+    /**
+     * The browser's answer to a sign-in the phone started (atlas/rfc/0059, 4.1), phone to
+     * gateway: the code and state its app link received, and the completion key the start gave.
+     *
+     * @generated from field: ahto.p2p.v1.PhoneSignIn sign_in = 20;
+     */
+    value: PhoneSignIn;
+    case: "signIn";
+  } | {
+    /**
+     * What happened to it, gateway to phone.
+     *
+     * @generated from field: ahto.p2p.v1.PhoneSignInResult sign_in_result = 21;
+     */
+    value: PhoneSignInResult;
+    case: "signInResult";
   } | { case: undefined; value?: undefined };
 };
 
@@ -1108,7 +1887,161 @@ export type PhoneFrame = Message<"ahto.p2p.v1.PhoneFrame"> & {
  * Use `create(PhoneFrameSchema)` to create a new message.
  */
 export const PhoneFrameSchema: GenMessage<PhoneFrame> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 23);
+  messageDesc(file_ahto_p2p_v1_phonelink, 42);
+
+/**
+ * PhoneSignIn is the phone relaying a provider's redirect to its paired Mac, whose gateway
+ * holds the PKCE verifier. The phone never holds the verifier, so a code lifted from it is
+ * useless. It is never logged.
+ *
+ * @generated from message ahto.p2p.v1.PhoneSignIn
+ */
+export type PhoneSignIn = Message<"ahto.p2p.v1.PhoneSignIn"> & {
+  /**
+   * The state the app link carried.
+   *
+   * @generated from field: string state = 1;
+   */
+  state: string;
+
+  /**
+   * The authorization code the app link carried.
+   *
+   * @generated from field: string code = 2;
+   */
+  code: string;
+
+  /**
+   * The completion key the Mac's StartProviderSignIn gave this phone's app.
+   *
+   * @generated from field: bytes completion_key = 3;
+   */
+  completionKey: Uint8Array;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PhoneSignIn.
+ * Use `create(PhoneSignInSchema)` to create a new message.
+ */
+export const PhoneSignInSchema: GenMessage<PhoneSignIn> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 43);
+
+/**
+ * PhoneSignInResult says whether the Mac took the relayed answer.
+ *
+ * @generated from message ahto.p2p.v1.PhoneSignInResult
+ */
+export type PhoneSignInResult = Message<"ahto.p2p.v1.PhoneSignInResult"> & {
+  /**
+   * True when the sign-in goes on; the app watches it on the Mac as for any sign-in.
+   *
+   * @generated from field: bool ok = 1;
+   */
+  ok: boolean;
+
+  /**
+   * Why not, one of the reasons of FinishProviderSignInResponse (state_unknown, state_expired).
+   *
+   * @generated from field: string reason = 2;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PhoneSignInResult.
+ * Use `create(PhoneSignInResultSchema)` to create a new message.
+ */
+export const PhoneSignInResultSchema: GenMessage<PhoneSignInResult> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 44);
+
+/**
+ * PhoneAttestChallenge is the gateway's single-use App Attest challenge for one phone stream.
+ *
+ * @generated from message ahto.p2p.v1.PhoneAttestChallenge
+ */
+export type PhoneAttestChallenge = Message<"ahto.p2p.v1.PhoneAttestChallenge"> & {
+  /**
+   * 32 random bytes, valid for this stream and one attestation only.
+   *
+   * @generated from field: bytes challenge = 1;
+   */
+  challenge: Uint8Array;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PhoneAttestChallenge.
+ * Use `create(PhoneAttestChallengeSchema)` to create a new message.
+ */
+export const PhoneAttestChallengeSchema: GenMessage<PhoneAttestChallenge> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 45);
+
+/**
+ * PhoneAttest is the phone's App Attest attestation. The client data hash it was made over is
+ * SHA-256(challenge || the phone's signing public key as the 65 byte uncompressed P-256 point).
+ *
+ * @generated from message ahto.p2p.v1.PhoneAttest
+ */
+export type PhoneAttest = Message<"ahto.p2p.v1.PhoneAttest"> & {
+  /**
+   * Apple's keyId, base64-decoded: 32 raw bytes, SHA-256 of the attested public key.
+   *
+   * @generated from field: bytes key_id = 1;
+   */
+  keyId: Uint8Array;
+
+  /**
+   * Apple's CBOR attestation object (format apple-appattest).
+   *
+   * @generated from field: bytes attestation = 2;
+   */
+  attestation: Uint8Array;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PhoneAttest.
+ * Use `create(PhoneAttestSchema)` to create a new message.
+ */
+export const PhoneAttestSchema: GenMessage<PhoneAttest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 46);
+
+/**
+ * PhonePushToken is the phone's APNs device token. The gateway keeps it for the phone's peer
+ * id and, when an item is published while that phone is not connected, sends one generic alert
+ * to it (p2p.phone.push). A new one replaces the old. It is never logged or sent to the app.
+ *
+ * @generated from message ahto.p2p.v1.PhonePushToken
+ */
+export type PhonePushToken = Message<"ahto.p2p.v1.PhonePushToken"> & {
+  /**
+   * The device token, 1 to 100 bytes.
+   *
+   * @generated from field: bytes token = 1;
+   */
+  token: Uint8Array;
+
+  /**
+   * "production" or "development": which APNs host the token belongs to. Anything else is refused.
+   *
+   * @generated from field: string environment = 2;
+   */
+  environment: string;
+
+  /**
+   * The phone's X25519 public key, exactly 32 bytes (RFC 0052, "The sealed push"). When it is
+   * there the push carries the item, sealed to it with HPKE; any other length is stored as no key
+   * and the push stays generic. Never logged.
+   *
+   * @generated from field: bytes seal_key = 3;
+   */
+  sealKey: Uint8Array;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PhonePushToken.
+ * Use `create(PhonePushTokenSchema)` to create a new message.
+ */
+export const PhonePushTokenSchema: GenMessage<PhonePushToken> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 47);
 
 /**
  * PhoneDetailGet asks for the detail of an item.
@@ -1136,7 +2069,7 @@ export type PhoneDetailGet = Message<"ahto.p2p.v1.PhoneDetailGet"> & {
  * Use `create(PhoneDetailGetSchema)` to create a new message.
  */
 export const PhoneDetailGetSchema: GenMessage<PhoneDetailGet> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 24);
+  messageDesc(file_ahto_p2p_v1_phonelink, 48);
 
 /**
  * PhoneDetailReply is a detail for a request, or why there is none.
@@ -1171,7 +2104,7 @@ export type PhoneDetailReply = Message<"ahto.p2p.v1.PhoneDetailReply"> & {
  * Use `create(PhoneDetailReplySchema)` to create a new message.
  */
 export const PhoneDetailReplySchema: GenMessage<PhoneDetailReply> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 25);
+  messageDesc(file_ahto_p2p_v1_phonelink, 49);
 
 /**
  * PhonePing keeps the stream awake.
@@ -1186,7 +2119,349 @@ export type PhonePing = Message<"ahto.p2p.v1.PhonePing"> & {
  * Use `create(PhonePingSchema)` to create a new message.
  */
 export const PhonePingSchema: GenMessage<PhonePing> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_phonelink, 26);
+  messageDesc(file_ahto_p2p_v1_phonelink, 50);
+
+/**
+ * PublishOffersRequest is the input of PublishOffers.
+ *
+ * @generated from message ahto.p2p.v1.PublishOffersRequest
+ */
+export type PublishOffersRequest = Message<"ahto.p2p.v1.PublishOffersRequest"> & {
+  /**
+   * The network id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+
+  /**
+   * What the Mac allows; an empty message turns every offer off.
+   *
+   * @generated from field: ahto.p2p.v1.PhoneOffers offers = 2;
+   */
+  offers?: PhoneOffers | undefined;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PublishOffersRequest.
+ * Use `create(PublishOffersRequestSchema)` to create a new message.
+ */
+export const PublishOffersRequestSchema: GenMessage<PublishOffersRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 51);
+
+/**
+ * PublishOffersResponse is the output of PublishOffers.
+ *
+ * @generated from message ahto.p2p.v1.PublishOffersResponse
+ */
+export type PublishOffersResponse = Message<"ahto.p2p.v1.PublishOffersResponse"> & {
+  /**
+   * p2p.phone.requests is on: the phones' requests are relayed to the app. Off, the phones were
+   * sent an empty PhoneOffers and a request is answered gateway_off.
+   *
+   * @generated from field: bool requests_on = 1;
+   */
+  requestsOn: boolean;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PublishOffersResponse.
+ * Use `create(PublishOffersResponseSchema)` to create a new message.
+ */
+export const PublishOffersResponseSchema: GenMessage<PublishOffersResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 52);
+
+/**
+ * ResolvePhoneRequestRequest is the input of ResolvePhoneRequest.
+ *
+ * @generated from message ahto.p2p.v1.ResolvePhoneRequestRequest
+ */
+export type ResolvePhoneRequestRequest = Message<"ahto.p2p.v1.ResolvePhoneRequestRequest"> & {
+  /**
+   * The network id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+
+  /**
+   * The request's id (RequestReceived.answer_id).
+   *
+   * @generated from field: string request_id = 2;
+   */
+  requestId: string;
+
+  /**
+   * The phone the request came from (RequestReceived.from_peer).
+   *
+   * @generated from field: string from_peer = 3;
+   */
+  fromPeer: string;
+
+  /**
+   * What the app did: QUEUED, DONE, REFUSED or EXPIRED.
+   *
+   * @generated from field: ahto.p2p.v1.PhoneRequestStatus status = 4;
+   */
+  status: PhoneRequestStatus;
+
+  /**
+   * Why: any snake case word (as ResolveAnswerRequest.reason), or empty for DONE and QUEUED.
+   *
+   * @generated from field: string reason = 5;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.ResolvePhoneRequestRequest.
+ * Use `create(ResolvePhoneRequestRequestSchema)` to create a new message.
+ */
+export const ResolvePhoneRequestRequestSchema: GenMessage<ResolvePhoneRequestRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 53);
+
+/**
+ * ResolvePhoneRequestResponse is the output of ResolvePhoneRequest.
+ *
+ * @generated from message ahto.p2p.v1.ResolvePhoneRequestResponse
+ */
+export type ResolvePhoneRequestResponse = Message<"ahto.p2p.v1.ResolvePhoneRequestResponse"> & {
+};
+
+/**
+ * Describes the message ahto.p2p.v1.ResolvePhoneRequestResponse.
+ * Use `create(ResolvePhoneRequestResponseSchema)` to create a new message.
+ */
+export const ResolvePhoneRequestResponseSchema: GenMessage<ResolvePhoneRequestResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 54);
+
+/**
+ * PhoneRequest is the phone asking the Mac to start something, phone to gateway. The gateway
+ * relays it untouched: the terminal app verifies the signature and decides.
+ *
+ * @generated from message ahto.p2p.v1.PhoneRequest
+ */
+export type PhoneRequest = Message<"ahto.p2p.v1.PhoneRequest"> & {
+  /**
+   * Equal to the signed nonce (16 random bytes, base64url, 22 characters); echoed in the result.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * START_WORKFLOW, NEW_AGENT or SEND_TEXT.
+   *
+   * @generated from field: ahto.p2p.v1.PhoneRequestKind kind = 2;
+   */
+  kind: PhoneRequestKind;
+
+  /**
+   * SEND_TEXT: a terminal id or a PhoneAgent.id; empty otherwise.
+   *
+   * @generated from field: string target = 3;
+   */
+  target: string;
+
+  /**
+   * An id from PhoneOffers: a workflow, or an agent tool for NEW_AGENT.
+   *
+   * @generated from field: string name = 4;
+   */
+  name: string;
+
+  /**
+   * An id from PhoneOffers; empty for SEND_TEXT.
+   *
+   * @generated from field: string project = 5;
+   */
+  project: string;
+
+  /**
+   * SEND_TEXT: one line, at most 1 KiB (1024 bytes); empty otherwise.
+   *
+   * @generated from field: string text = 6;
+   */
+  text: string;
+
+  /**
+   * SEND_TEXT to a terminal only: press Enter after the text.
+   *
+   * @generated from field: bool submit = 7;
+   */
+  submit: boolean;
+
+  /**
+   * The canonical JSON the phone signed, exactly as signed.
+   *
+   * @generated from field: bytes signed = 8;
+   */
+  signed: Uint8Array;
+
+  /**
+   * 64 bytes r || s, low s.
+   *
+   * @generated from field: bytes signature = 9;
+   */
+  signature: Uint8Array;
+
+  /**
+   * How it was signed, as PhoneAnswer.
+   *
+   * @generated from field: ahto.p2p.v1.PhoneSigner signer = 10;
+   */
+  signer: PhoneSigner;
+
+  /**
+   * SEND_TEXT only: "agent" or "terminal"; a copy of the signed target_kind.
+   *
+   * @generated from field: string target_kind = 11;
+   */
+  targetKind: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PhoneRequest.
+ * Use `create(PhoneRequestSchema)` to create a new message.
+ */
+export const PhoneRequestSchema: GenMessage<PhoneRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 55);
+
+/**
+ * PhoneRequestResult is the outcome of a request, gateway to phone (the app's answer is carried
+ * back like an answer's result).
+ *
+ * @generated from message ahto.p2p.v1.PhoneRequestResult
+ */
+export type PhoneRequestResult = Message<"ahto.p2p.v1.PhoneRequestResult"> & {
+  /**
+   * The request's id.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * QUEUED, DONE, REFUSED or EXPIRED.
+   *
+   * @generated from field: ahto.p2p.v1.PhoneRequestStatus status = 2;
+   */
+  status: PhoneRequestStatus;
+
+  /**
+   * A code from the refusal table of RFC 0052; empty for DONE.
+   *
+   * @generated from field: string reason = 3;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PhoneRequestResult.
+ * Use `create(PhoneRequestResultSchema)` to create a new message.
+ */
+export const PhoneRequestResultSchema: GenMessage<PhoneRequestResult> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 56);
+
+/**
+ * PhoneOffer is one id the phone may name in a request, with a short label.
+ *
+ * @generated from message ahto.p2p.v1.PhoneOffer
+ */
+export type PhoneOffer = Message<"ahto.p2p.v1.PhoneOffer"> & {
+  /**
+   * The id a request carries (at most 128 bytes).
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * A short label for the phone's screen (at most 60 characters).
+   *
+   * @generated from field: string label = 2;
+   */
+  label: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PhoneOffer.
+ * Use `create(PhoneOfferSchema)` to create a new message.
+ */
+export const PhoneOfferSchema: GenMessage<PhoneOffer> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 57);
+
+/**
+ * PhoneOffers is what the Mac allows, gateway to phone: on connect and on every change (last
+ * value, like StatusUpdate). Empty lists and no kind on while a switch is off.
+ *
+ * @generated from message ahto.p2p.v1.PhoneOffers
+ */
+export type PhoneOffers = Message<"ahto.p2p.v1.PhoneOffers"> & {
+  /**
+   * Workflows the phone may start.
+   *
+   * @generated from field: repeated ahto.p2p.v1.PhoneOffer workflows = 1;
+   */
+  workflows: PhoneOffer[];
+
+  /**
+   * Agent tools for NEW_AGENT.
+   *
+   * @generated from field: repeated ahto.p2p.v1.PhoneOffer tools = 2;
+   */
+  tools: PhoneOffer[];
+
+  /**
+   * Projects.
+   *
+   * @generated from field: repeated ahto.p2p.v1.PhoneOffer projects = 3;
+   */
+  projects: PhoneOffer[];
+
+  /**
+   * The app has switched on START_WORKFLOW.
+   *
+   * @generated from field: bool start_workflow = 4;
+   */
+  startWorkflow: boolean;
+
+  /**
+   * The app has switched on NEW_AGENT.
+   *
+   * @generated from field: bool new_agent = 5;
+   */
+  newAgent: boolean;
+
+  /**
+   * SEND_TEXT to an agent (a line delivered at its idle wait).
+   *
+   * @generated from field: bool send_text_agent = 6;
+   */
+  sendTextAgent: boolean;
+
+  /**
+   * SEND_TEXT typed into a terminal: remote command running, its own switch.
+   *
+   * @generated from field: bool send_text_terminal = 7;
+   */
+  sendTextTerminal: boolean;
+
+  /**
+   * p2p.phone.requests is on at the gateway. False while it is off, so the phone can grey out its
+   * request buttons before the user signs. Set by the gateway; whatever the app sends is replaced.
+   *
+   * @generated from field: bool requests_on = 8;
+   */
+  requestsOn: boolean;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PhoneOffers.
+ * Use `create(PhoneOffersSchema)` to create a new message.
+ */
+export const PhoneOffersSchema: GenMessage<PhoneOffers> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_phonelink, 58);
 
 /**
  * PhoneState is what happened to a phone's connection.
@@ -1319,6 +2594,263 @@ export const PhoneSignerSchema: GenEnum<PhoneSigner> = /*@__PURE__*/
   enumDesc(file_ahto_p2p_v1_phonelink, 2);
 
 /**
+ * TerminalEnd says why a terminal request ended. A phone treats a value it does not know as
+ * CLOSED: new reasons are only ever added at the end.
+ *
+ * @generated from enum ahto.p2p.v1.TerminalEnd
+ */
+export const TerminalEnd = {
+  /**
+   * Not an end.
+   *
+   * @generated from enum value: TERMINAL_END_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED: 0,
+
+  /**
+   * The terminal is not shared (any more), or the request was refused.
+   *
+   * @generated from enum value: TERMINAL_END_UNSHARED = 1;
+   */
+  UNSHARED: 1,
+
+  /**
+   * The phone or the app closed it.
+   *
+   * @generated from enum value: TERMINAL_END_CLOSED = 2;
+   */
+  CLOSED: 2,
+
+  /**
+   * The publisher is gone.
+   *
+   * @generated from enum value: TERMINAL_END_STOPPED = 3;
+   */
+  STOPPED: 3,
+
+  /**
+   * The phone is too slow or over the rate.
+   *
+   * @generated from enum value: TERMINAL_END_SLOW = 4;
+   */
+  SLOW: 4,
+
+  /**
+   * The phone is no longer paired.
+   *
+   * @generated from enum value: TERMINAL_END_REVOKED = 5;
+   */
+  REVOKED: 5,
+
+  /**
+   * The share ran out (its expires_ms passed) before the phone opened it.
+   *
+   * @generated from enum value: TERMINAL_END_EXPIRED = 6;
+   */
+  EXPIRED: 6,
+
+  /**
+   * Sharing terminals is off on this gateway (p2p.phone.terminals).
+   *
+   * @generated from enum value: TERMINAL_END_DISABLED = 7;
+   */
+  DISABLED: 7,
+
+  /**
+   * This phone already has the most views open.
+   *
+   * @generated from enum value: TERMINAL_END_PHONE_LIMIT = 8;
+   */
+  PHONE_LIMIT: 8,
+
+  /**
+   * The network already has the most views open.
+   *
+   * @generated from enum value: TERMINAL_END_NETWORK_LIMIT = 9;
+   */
+  NETWORK_LIMIT: 9,
+
+  /**
+   * This phone already has this terminal open: close that request first.
+   *
+   * @generated from enum value: TERMINAL_END_ALREADY_OPEN = 10;
+   */
+  ALREADY_OPEN: 10,
+} as const;
+
+/**
+ * TerminalEnd says why a terminal request ended. A phone treats a value it does not know as
+ * CLOSED: new reasons are only ever added at the end.
+ *
+ * @generated from enum ahto.p2p.v1.TerminalEnd
+ */
+export type TerminalEnd = (typeof TerminalEnd)[keyof typeof TerminalEnd] | UnknownEnum;
+
+/**
+ * Describes the enum ahto.p2p.v1.TerminalEnd.
+ */
+export const TerminalEndSchema: GenEnum<TerminalEnd> = /*@__PURE__*/
+  enumDesc(file_ahto_p2p_v1_phonelink, 3);
+
+/**
+ * AgentState is what an agent does.
+ *
+ * @generated from enum ahto.p2p.v1.AgentState
+ */
+export const AgentState = {
+  /**
+   * Not set; refused on publish.
+   *
+   * @generated from enum value: AGENT_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED: 0,
+
+  /**
+   * It works.
+   *
+   * @generated from enum value: AGENT_STATE_WORKING = 1;
+   */
+  WORKING: 1,
+
+  /**
+   * It waits for work.
+   *
+   * @generated from enum value: AGENT_STATE_IDLE = 2;
+   */
+  IDLE: 2,
+
+  /**
+   * It is held.
+   *
+   * @generated from enum value: AGENT_STATE_HELD = 3;
+   */
+  HELD: 3,
+
+  /**
+   * It asks the person.
+   *
+   * @generated from enum value: AGENT_STATE_ASKING = 4;
+   */
+  ASKING: 4,
+} as const;
+
+/**
+ * AgentState is what an agent does.
+ *
+ * @generated from enum ahto.p2p.v1.AgentState
+ */
+export type AgentState = (typeof AgentState)[keyof typeof AgentState] | UnknownEnum;
+
+/**
+ * Describes the enum ahto.p2p.v1.AgentState.
+ */
+export const AgentStateSchema: GenEnum<AgentState> = /*@__PURE__*/
+  enumDesc(file_ahto_p2p_v1_phonelink, 4);
+
+/**
+ * PhoneRequestKind is what a request asks the Mac to do.
+ *
+ * @generated from enum ahto.p2p.v1.PhoneRequestKind
+ */
+export const PhoneRequestKind = {
+  /**
+   * Not set.
+   *
+   * @generated from enum value: PHONE_REQUEST_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED: 0,
+
+  /**
+   * Start a workflow from the offers.
+   *
+   * @generated from enum value: PHONE_REQUEST_KIND_START_WORKFLOW = 1;
+   */
+  START_WORKFLOW: 1,
+
+  /**
+   * Open a new agent tab with a tool from the offers.
+   *
+   * @generated from enum value: PHONE_REQUEST_KIND_NEW_AGENT = 2;
+   */
+  NEW_AGENT: 2,
+
+  /**
+   * Send one line of text to an agent or a shared terminal.
+   *
+   * @generated from enum value: PHONE_REQUEST_KIND_SEND_TEXT = 3;
+   */
+  SEND_TEXT: 3,
+} as const;
+
+/**
+ * PhoneRequestKind is what a request asks the Mac to do.
+ *
+ * @generated from enum ahto.p2p.v1.PhoneRequestKind
+ */
+export type PhoneRequestKind = (typeof PhoneRequestKind)[keyof typeof PhoneRequestKind] | UnknownEnum;
+
+/**
+ * Describes the enum ahto.p2p.v1.PhoneRequestKind.
+ */
+export const PhoneRequestKindSchema: GenEnum<PhoneRequestKind> = /*@__PURE__*/
+  enumDesc(file_ahto_p2p_v1_phonelink, 5);
+
+/**
+ * PhoneRequestStatus is the outcome the phone is told.
+ *
+ * @generated from enum ahto.p2p.v1.PhoneRequestStatus
+ */
+export const PhoneRequestStatus = {
+  /**
+   * Not set.
+   *
+   * @generated from enum value: PHONE_REQUEST_STATUS_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED: 0,
+
+  /**
+   * The app accepted it and will deliver it at the agent's next idle wait; a second result follows.
+   *
+   * @generated from enum value: PHONE_REQUEST_STATUS_QUEUED = 1;
+   */
+  QUEUED: 1,
+
+  /**
+   * The app did the thing.
+   *
+   * @generated from enum value: PHONE_REQUEST_STATUS_DONE = 2;
+   */
+  DONE: 2,
+
+  /**
+   * The app or the gateway refused it; reason says why.
+   *
+   * @generated from enum value: PHONE_REQUEST_STATUS_REFUSED = 3;
+   */
+  REFUSED: 3,
+
+  /**
+   * expires_at was past.
+   *
+   * @generated from enum value: PHONE_REQUEST_STATUS_EXPIRED = 4;
+   */
+  EXPIRED: 4,
+} as const;
+
+/**
+ * PhoneRequestStatus is the outcome the phone is told.
+ *
+ * @generated from enum ahto.p2p.v1.PhoneRequestStatus
+ */
+export type PhoneRequestStatus = (typeof PhoneRequestStatus)[keyof typeof PhoneRequestStatus] | UnknownEnum;
+
+/**
+ * Describes the enum ahto.p2p.v1.PhoneRequestStatus.
+ */
+export const PhoneRequestStatusSchema: GenEnum<PhoneRequestStatus> = /*@__PURE__*/
+  enumDesc(file_ahto_p2p_v1_phonelink, 6);
+
+/**
  * PhoneLinkService carries items to the paired phone and the phone's signed answers back.
  *
  * @generated from service ahto.p2p.v1.PhoneLinkService
@@ -1383,6 +2915,104 @@ export const PhoneLinkService: GenService<{
     methodKind: "unary";
     input: typeof ResolveAnswerRequestSchema;
     output: typeof ResolveAnswerResponseSchema;
+  },
+  /**
+   * Replaces the agents table with the snapshot and sends it, as one AgentsUpdate, to the
+   * paired phones only. The table is the last snapshot: a phone that connects later gets it
+   * after the hello. It lives until the next call or the end of the publisher's WatchLink
+   * stream, when each paired phone is sent an empty table. Errors: INVALID_ARGUMENT for an
+   * empty network, an empty or long id, a repeated id, a field over its length or a state that
+   * is not set; RESOURCE_EXHAUSTED for more than 256 agents or a snapshot over one frame;
+   * FAILED_PRECONDITION without an open WatchLink stream on the network or with
+   * p2p.phone.agents off; NOT_FOUND for a network this node does not run.
+   *
+   * @generated from rpc ahto.p2p.v1.PhoneLinkService.PublishAgents
+   */
+  publishAgents: {
+    methodKind: "unary";
+    input: typeof PublishAgentsRequestSchema;
+    output: typeof PublishAgentsResponseSchema;
+  },
+  /**
+   * Keeps one status value, as the last value (like the item table), and sends it to the
+   * paired phones only. An unset or empty status clears it. The value lives until the next
+   * call or the end of the publisher's WatchLink stream. Errors as PublishAgents.
+   *
+   * @generated from rpc ahto.p2p.v1.PhoneLinkService.PublishStatus
+   */
+  publishStatus: {
+    methodKind: "unary";
+    input: typeof PublishStatusRequestSchema;
+    output: typeof PublishStatusResponseSchema;
+  },
+  /**
+   * Keeps what the Mac allows the phone to start (RFC 0052, "The phone may start work on the
+   * Mac"), as the last value, and sends it to the paired phones only, as one PhoneOffers. With
+   * p2p.phone.requests off the call is accepted and the phones are sent an empty PhoneOffers,
+   * whatever was given. The value lives until the next call or the end of the publisher's
+   * WatchLink stream. Errors: INVALID_ARGUMENT for an empty or long id, a repeated id in a list or a
+   * label over its length; RESOURCE_EXHAUSTED for more than 64 offers in a list; FAILED_PRECONDITION
+   * without an open WatchLink stream on the network; NOT_FOUND for a network this node does not run.
+   *
+   * @generated from rpc ahto.p2p.v1.PhoneLinkService.PublishOffers
+   */
+  publishOffers: {
+    methodKind: "unary";
+    input: typeof PublishOffersRequestSchema;
+    output: typeof PublishOffersResponseSchema;
+  },
+  /**
+   * Tells the phone what the app did with a request it was handed (a RequestReceived event of
+   * WatchLink): QUEUED, then later DONE, REFUSED or EXPIRED, or one of the last three at once.
+   * The gateway keeps the last result, so a phone that sends the same request again gets it and the
+   * app is not told twice; QUEUED keeps the request open for its second result. A result for a
+   * request that is not open is dropped and counted. The result is information for the phone only:
+   * the app's own state is the truth. Any caller with NEED_PHONE_LINK may resolve a request, the
+   * same model as ResolveAnswer: the phone link grant is the app's. The gateway dedupes on the
+   * unsigned request id only; replay defence rests on the app (id equal to the signed nonce,
+   * expires_at against its own clock, and a nonce store kept for at least the lookahead plus skew).
+   * Errors: INVALID_ARGUMENT for an unknown request or a status that is not set.
+   *
+   * @generated from rpc ahto.p2p.v1.PhoneLinkService.ResolvePhoneRequest
+   */
+  resolvePhoneRequest: {
+    methodKind: "unary";
+    input: typeof ResolvePhoneRequestRequestSchema;
+    output: typeof ResolvePhoneRequestResponseSchema;
+  },
+  /**
+   * Replaces the list of shared terminals (the tabs the person shared on the Mac, at most 32)
+   * and sends it, as one PhoneTerminals, to the paired phones only. An empty list ends every
+   * share and every open terminal request with UNSHARED. A terminal whose expires_ms has passed
+   * counts as not shared. The list lives until the next call or the end of the publisher's
+   * WatchLink stream. Errors: INVALID_ARGUMENT for an empty or long id, a repeated id, a text
+   * over its length or a negative expires_ms; RESOURCE_EXHAUSTED for more than 32 terminals;
+   * FAILED_PRECONDITION without an open WatchLink stream on the network or with
+   * p2p.phone.terminals off; NOT_FOUND for a network this node does not run.
+   *
+   * @generated from rpc ahto.p2p.v1.PhoneLinkService.PublishShares
+   */
+  publishShares: {
+    methodKind: "unary";
+    input: typeof PublishSharesRequestSchema;
+    output: typeof PublishSharesResponseSchema;
+  },
+  /**
+   * Hands one batch of a shared terminal's output to the one phone the request belongs to
+   * (read-only: nothing flows back). The frame's request_id comes from TerminalRequested and is
+   * single use; a frame for an unknown, ended or other terminal's request is dropped. The first
+   * frame of a request is the rendered screen (snapshot). accepted is false when the request is
+   * gone (ended, revoked, unshared) or the phone is too slow: stop sending, and read why in
+   * ended. A frame with end set is the last one. Errors: INVALID_ARGUMENT for an empty
+   * request_id, a terminal_id that differs from the frame's or data over 16 KiB;
+   * FAILED_PRECONDITION without an open WatchLink stream or with p2p.phone.terminals off.
+   *
+   * @generated from rpc ahto.p2p.v1.PhoneLinkService.PushTerminalFrame
+   */
+  pushTerminalFrame: {
+    methodKind: "unary";
+    input: typeof PushTerminalFrameRequestSchema;
+    output: typeof PushTerminalFrameResponseSchema;
   },
   /**
    * Lists the phones connected to the phone link now. No side effects.

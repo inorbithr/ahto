@@ -307,6 +307,9 @@ message Task {
   repeated string labels = 11;
   // Who does it, in any form the team uses.
   string assignee = 12;
+  // What assignee names, read from it (RFC 0056): "agent" when it starts with agent: (such
+  // as agent:reviewer), else "person"; empty when there is no assignee. Not stored.
+  string assignee_kind = 23;
   // The repository it is about, as ListRepositories gives its id. Empty is none.
   string repository_id = 13;
   // What must be true for it to be done, one line each.

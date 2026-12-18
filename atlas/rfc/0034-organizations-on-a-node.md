@@ -47,7 +47,9 @@ session while this session builds the backend.
     repository the request resolves to);
   - `agents.dispatch.repos` globs (RFC 0030) say which repositories a peer may run agents on.
   Both are about people and runs on this node, not about what leaves it.
-- **Repositories carry no owner, visibility or network** (`source.proto`, `Repository`).
+- **Repositories carry no owner, visibility or network** (`source.proto`, `Repository`). Since
+  2026-12-16 a node can still name repositories that never leave it: the node-local `never_share`
+  list (RFC 0062), asked inside `Shares.Allows`.
   `lake.locations` says where a repository's files live; it is not an access list.
 - **The demo server runs `public: true`** with no `p2p` section (`scripts/demo-server.sh`).
   Public mode lets anyone read through the gateway without a session.
@@ -410,3 +412,34 @@ nodes then showed the same log length.
 UI tests: `ui/app/test/networks-screens.test.ts` renders each screen (list, detail, create, invite,
 join) through Vite's SSR loader and `react-dom/server`, so the page's own components are tested,
 and checks each form's request through a fake fetch.
+
+## Update 2026-12-14: a member's reads ask the share list
+
+Decided: the same `Shares.Allows(network, repo, AccessRead)` is asked in the authorizer, once,
+for a read that rests on the network-wide member role alone. Such a member reads the
+repositories the node shares for reading, and a short table of node-level reads that carry no
+repository data (`nodeReads` in `src/identity/authorize.go`: `Ping`, `GetInfo`,
+`ListServices`, `WatchStatus`, `GetAuthorityStatus`). A call is allowed when every repository
+it names (the `repo`, `repository` and `repository_id` fields and each entry of `repositories`)
+resolves, through the `Resolve` hook the scoped roles already use, to one repository the node
+shares; the fields are then pinned to the ids. Every other read is refused for such a member
+with `PERMISSION_DENIED` until each service filters its answers to the shared set. Admins, a
+caller on this machine's socket and a scoped member grant covering the repository are not held
+to the list. The network is the one with `authority.member`, as for dispatch.
+
+Built: `Service.Shares` and `Service.Network` (wired in `cli/settings.go` from the same
+`Shares` the P2PService reports), `sharedRead` and `nodeReads` in `src/identity/authorize.go`,
+and `TestMemberReadFollowsShares`.
+
+Amendment 2026-12-16 (issue 1719): a credential on the node's own agent list
+(`identity.LocalAgents`, a file of this node, not an entry of the membership log) is not held
+to the share list for reads, as a caller on this machine is not. Other members keep the rule,
+and so does the same credential on another node. See study 0115.
+
+## Update 2026-12-16: a never-share list beats every share
+
+A node may hold repositories that must stay on it (private code on the owner's own devices). A wide
+`share` glob, a scoped grant, a remote admin and a bundle publish could have let one out. RFC 0062
+adds the node-local `never_share` list. `Shares.Allows` returns false for a listed repository
+before it reads any `share` entry, so no glob shares one; a `share` entry that names one outright
+refuses the config. The rest of this document stands. See RFC 0062 and ADR 0084.

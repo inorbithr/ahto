@@ -172,6 +172,33 @@ func (st *store) end(id [32]byte) (bool, error) {
 	return true, st.swapLocked(next)
 }
 
+// endWhere ends every session match takes, in one write, and reports how many it ended. A
+// removal ends all of a person's sessions with one file write, not one per session.
+func (st *store) endWhere(match func(*session) bool) (int, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	all := *st.all.Load()
+	var next map[[32]byte]*session
+	n := 0
+	for k, v := range all {
+		if !match(v) {
+			continue
+		}
+		if next == nil {
+			next = make(map[[32]byte]*session, len(all))
+			for k2, v2 := range all {
+				next[k2] = v2
+			}
+		}
+		delete(next, k)
+		n++
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	return n, st.swapLocked(next)
+}
+
 // of is the sessions of person, newest first; every session for "".
 func (st *store) of(person string) []*session {
 	var out []*session

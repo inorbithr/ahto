@@ -75,7 +75,13 @@ type Snapshot struct {
 	nInv      int
 	inv       layered[[32]byte, int] // index into invites, by token hash
 	rec       Recovery
-	pass      layered[string, Passkey] // by WebAuthn credential id (rawId), revoked ones too
+	cos       *Cosign                   // the co-sign state, nil until a holder set is written (cosign.go)
+	holderWho []string                  // the persons that hold a holder key (sso.go)
+	links     layered[string, linkRow]  // a person's link to a provider (sso.go)
+	susp      layered[string, suspRow]  // the suspension of a person's admission (sso.go)
+	subs      layered[string, subOwner] // by subject hash, who it is linked to (sso.go)
+	rules     []byte                    // the KindSsoRules message in force
+	pass      layered[string, Passkey]  // by WebAuthn credential id (rawId), revoked ones too
 	auth      PasskeyPolicy
 	roots     [][]byte // the attestation roots' DER public keys, as auth.Roots tags them
 	rot       Rotation
@@ -179,9 +185,20 @@ type Invite struct {
 	By      string   // the person who made it
 	Created int64    // unix seconds
 	Expires int64    // unix seconds; the invite admits no one from then on
+	Access  uint64   // seconds the roles last after the join, 0 for no end (InviteArg)
 	UsedBy  string   // the person who joined with it, "" while unused; an invite admits once
 	Revoked bool     // an admin closed it before anyone joined
 }
+
+// InviteArg is the arg of an invite entry: the roles in the low 32 bits and, in the high 32, how many
+// seconds those roles last after the person joins, 0 for no end. A role that ends is a grant with an
+// expiry (reader 7): the join gives it as one, and the person then holds nothing.
+func InviteArg(roles RoleSet, access time.Duration) uint64 {
+	return uint64(roles) | uint64(access/time.Second)<<32 //nolint:gosec // a positive duration under 2^32 seconds, checked by the caller
+}
+
+// SplitInviteArg is the roles and the access seconds an invite's arg holds.
+func SplitInviteArg(arg uint64) (RoleSet, uint64) { return RoleSet(arg & (1<<32 - 1)), arg >> 32 }
 
 // Invite is the invite whose token hashes to h.
 func (s *Snapshot) Invite(h [32]byte) (Invite, bool) {
@@ -590,40 +607,54 @@ type state struct {
 	admins    map[string]flips // per key, the indices at which it became an admin or stopped
 	keys      keys             // the strings below are keyed by, packed
 	people
-	gen       uint32 // the last principal's
-	peers     layered[peer.ID, binding]
-	creds     layered[string, binding]
-	idle      map[string]uint64
-	profile   string // from the last policy entry
-	outage    byte   // minutes, from the last policy entry
-	minReader uint64
-	time      uint64               // the last taken entry's time; the next is no earlier
-	invites   layered[int, Invite] // by the order they were made
-	nInv      int
-	inv       layered[[32]byte, int] // index into invites, by token hash
-	pass      layered[string, Passkey]
-	auth      PasskeyPolicy // from the last authenticators and attestation entries
-	roots     [][]byte      // the attestation roots' DER public keys
-	labels    []string      // the guardians' labels, parallel to guardians; nil when unnamed
-	signedAt  []int64       // parallel to guardians: each one's last quorum signature, entry time
-	quorums   []Quorum      // the open quorum requests, oldest first
-	rehearsed int64         // the entry time of the last rehearsal that reached k
-	genesisCA []byte        // the CA the genesis named, the pin a checkpoint must match
-	cas       [][]byte      // every CA the log has had, oldest first; the last is ca
-	rekeyAt   uint64        // the index of the last completed rekey, 0 for none
-	rekeyTime uint64        // that entry's time: a session made before it is void
-	fenced    [][]byte      // the admins the last rekey ended, tagged keys, sorted
-	rekey     *Quorum       // the open rekey request, nil for none
-	opened    []byte        // the guardian keys that opened a rekey since the last completed one, 32 bytes each
-	reader    uint64        // test hook: the reader version this node claims, 0 for ReaderVersion
-	maxKind   byte          // test hook: the highest kind this node knows, 0 for all
+	gen          uint32 // the last principal's
+	peers        layered[peer.ID, binding]
+	creds        layered[string, binding]
+	idle         map[string]uint64
+	profile      string // from the last policy entry
+	outage       byte   // minutes, from the last policy entry
+	minReader    uint64
+	time         uint64               // the last taken entry's time; the next is no earlier
+	invites      layered[int, Invite] // by the order they were made
+	nInv         int
+	inv          layered[[32]byte, int] // index into invites, by token hash
+	pass         layered[string, Passkey]
+	auth         PasskeyPolicy // from the last authenticators and attestation entries
+	roots        [][]byte      // the attestation roots' DER public keys
+	labels       []string      // the guardians' labels, parallel to guardians; nil when unnamed
+	signedAt     []int64       // parallel to guardians: each one's last quorum signature, entry time
+	quorums      []Quorum      // the open quorum requests, oldest first
+	rehearsed    int64         // the entry time of the last rehearsal that reached k
+	genesisCA    []byte        // the CA the genesis named, the pin a checkpoint must match
+	cas          [][]byte      // every CA the log has had, oldest first; the last is ca
+	rekeyAt      uint64        // the index of the last completed rekey, 0 for none
+	rekeyTime    uint64        // that entry's time: a session made before it is void
+	fenced       [][]byte      // the admins the last rekey ended, tagged keys, sorted
+	rekey        *Quorum       // the open rekey request, nil for none
+	holders      []byte        // the co-sign holder set, n x 32 key hashes (cosign.go)
+	holderK      int           // approvals that complete an action
+	holderDigest [32]byte      // of the set and k, which every payload names
+	actions      []*Action     // the open co-sign actions, oldest first
+	used         []usedRequest // the signed requests that opened an action, until their expiry
+	holderWho    []string      // the persons that hold a holder key, from the set's write (sso.go)
+	links        layered[string, linkRow]
+	subs         layered[string, subOwner] // by subject hash, who it is linked to
+	susp         layered[string, suspRow]  // by person key
+	rules        []byte                    // the KindSsoRules message in force
+	limAdmin     int                       // its removals_per_admin_hour, 0 for the default
+	limNet       int                       // its removals_per_network_hour
+	rate         rateState                 // the hour's ungated removals, by log time
+	opened       []byte                    // the guardian keys that opened a rekey since the last completed one, 32 bytes each
+	reader       uint64                    // test hook: the reader version this node claims, 0 for ReaderVersion
+	maxKind      byte                      // test hook: the highest kind this node knows, 0 for all
 }
 
 // newState is an empty state: the maps by string sorted, the rest hashed.
 func newState() state {
 	return state{admins: map[string]flips{}, idle: map[string]uint64{},
 		people: people{who: sorted[string, uint32](), gens: dense[principal]()}, peers: sorted[peer.ID, binding](),
-		creds: sorted[string, binding](), pass: sorted[string, Passkey]()}
+		creds: sorted[string, binding](), pass: sorted[string, Passkey](),
+		links: sorted[string, linkRow](), subs: sorted[string, subOwner](), susp: sorted[string, suspRow]()}
 }
 
 // newGen is the gen of a new principal.
@@ -666,9 +697,14 @@ func (s *state) snapshot() *Snapshot {
 		blocked: s.minReader > s.readerV(), cert: s.cert, certStale: s.certStale, guards: s.guardians, k: s.threshold,
 		outage: time.Duration(s.outage) * time.Minute, profile: s.profile, idle: maps.Clone(s.idle), nInv: s.nInv, auth: s.auth, roots: s.roots,
 		rec: Recovery{Labels: s.labels, SignedAt: slices.Clone(s.signedAt), Rehearsed: s.rehearsed, Open: slices.Clone(s.quorums), Rekey: s.rekey}}
+	if s.holders != nil {
+		n.cos = &Cosign{Holders: s.holders, K: s.holderK, Digest: s.holderDigest, Open: s.actions}
+	}
 	if n.idle == nil {
 		n.idle = map[string]uint64{}
 	}
+	n.holderWho, n.rules = s.holderWho, s.rules
+	n.links, n.susp, n.subs = s.links.share(), s.susp.share(), s.subs.share()
 	n.people = s.people.share() //nolint:staticcheck // QF1008: s.share() would read as the whole state's
 	n.peers, n.creds, n.pass = s.peers.share(), s.creds.share(), s.pass.share()
 	n.inv, n.invites = s.inv.share(), s.invites.share()
@@ -704,6 +740,12 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 	}
 	if (e.Kind == KindRekey || e.Kind == KindRekeyProof) && (e.Flags&FlagNonCritical != 0 || s.minReader < rekeyReader) {
 		return errors.New("a rekey entry is never non-critical, and needs KindMinReader 4 first")
+	}
+	if (e.Kind == KindHolders || e.Kind == KindAction || e.Kind == KindApprove) && (e.Flags&FlagNonCritical != 0 || s.minReader < cosignReader) {
+		return errors.New("a co-sign entry is never non-critical, and needs KindMinReader 9 first")
+	}
+	if ssoKind(e.Kind) && (e.Flags&FlagNonCritical != 0 || s.minReader < ssoReader) {
+		return errors.New("a sign-in or suspension entry is never non-critical, and needs KindMinReader 10 first")
 	}
 	if n := fieldCount[e.Kind]; e.N < n || e.N > n+2 {
 		return fmt.Errorf("kind %d has %d fields, want %d and an optional actor and note", e.Kind, e.N, n)
@@ -793,6 +835,11 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return errors.New("no person id")
 		}
 		p, ok := s.person(f0)
+		if ok && s.minReader >= ssoReader && s.susp.len() > 0 {
+			if r, held := s.susp.get(p.who); held && r.state == suspended && r.adm == p.adm {
+				return errors.New("the person is suspended: a holder lifts it, or k approvals remove them")
+			}
+		}
 		if !ok || !p.live {
 			p = principal{gen: s.newGen(), who: p.who}
 		}
@@ -850,8 +897,24 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return fmt.Errorf("an ungrant of a join needs KindMinReader %d first", ungrantJoinReader)
 		}
 		r := p.union(g.glob, g.h)
-		if g.glob == "" && p.roles&RoleAdmin != 0 && r&RoleAdmin == 0 && s.lastAdmin(string(f0), "", e.Time) {
-			return ErrLastAdmin
+		var spent [32]byte
+		var gated bool
+		if g.glob == "" && p.roles&RoleAdmin != 0 && r&RoleAdmin == 0 {
+			// Taking network.admin away is class D while a holder set stands: a role-only
+			// ungrant, not a suspension (RFC 0059, D6).
+			if s.minReader >= ssoReader && len(s.holders) > 0 {
+				var ok bool
+				if spent, ok = s.approved(OpDigest(KindUngrant, f0, f1), e.Time); !ok {
+					return ErrNeedsApproval
+				}
+				gated = true
+			}
+			if s.lastAdmin(string(f0), "", e.Time) {
+				return ErrLastAdmin
+			}
+		}
+		if gated {
+			s.use(spent)
 		}
 		p.grants = slices.Delete(slices.Clone(p.grants), i, i+1)
 		p.timed = slices.ContainsFunc(p.grants, func(g roleGrant) bool { return g.exp != 0 })
@@ -865,19 +928,68 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		switch e.Kind {
 		case KindRevokePerson:
 			if p, ok := s.person(f0); ok && bytes.Equal(p.adm[:], f1) {
+				var spent [32]byte
+				var gated bool
+				if s.minReader >= ssoReader {
+					// The class D split by target (RFC 0059, D6): an admin or a holder needs k
+					// approvals once a holder set stands, anyone else is counted and limited.
+					var err error
+					if spent, gated, err = s.classDRevoke(e, p); err != nil {
+						return err
+					}
+					if !gated && p.live {
+						if err := s.rateCheck(e); err != nil {
+							return err
+						}
+					}
+				}
 				if s.lastAdmin(string(f0), "", e.Time) {
 					return ErrLastAdmin
 				}
+				if gated {
+					s.use(spent)
+				} else if s.minReader >= ssoReader && p.live {
+					s.rateCount(e)
+				}
+				if r, ok := s.susp.get(p.who); ok && r.adm == p.adm {
+					r.state = removed
+					s.susp.set(p.who, r)
+				}
 				p.live = false
 				s.put(p)
+				s.voidActions(e.Time, func(a *Action) bool { return slices.Contains(a.Persons, string(f0)) })
 			}
 		case KindRevokeCredential:
 			if b, ok := getString(s.creds, f0); ok && bytes.Equal(b.adm[:], f1) {
+				var spent [32]byte
+				var gated bool
+				if s.minReader >= ssoReader && b.live {
+					// A device or a key is ungated and limited; the key of a holder is not: with
+					// it one admin could leave fewer than k holders (RFC 0059, D6).
+					if hash := sha256.Sum256(f0); len(s.holders) > 0 && keyIndex(s.holders, string(hash[:])) >= 0 {
+						var ok bool
+						if spent, ok = s.approved(OpDigest(KindRevokeCredential, f0, f1), e.Time); !ok {
+							return ErrNeedsApproval
+						}
+						gated = true
+					} else if err := s.rateCheck(e); err != nil {
+						return err
+					}
+				}
 				if s.lastAdmin("", string(f0), e.Time) {
 					return ErrLastAdmin
 				}
+				if gated {
+					s.use(spent)
+				} else if s.minReader >= ssoReader && b.live {
+					s.rateCount(e)
+				}
 				b.live = false
 				s.creds.set(s.keys.of(f0), b)
+				if len(s.actions) > 0 {
+					hash := sha256.Sum256(f0)
+					s.voidActions(e.Time, func(a *Action) bool { return keyIndex(a.Signers, string(hash[:])) >= 0 })
+				}
 			}
 		default:
 			if b, ok := s.peers.get(peer.ID(f0)); ok && bytes.Equal(b.adm[:], f1) {
@@ -923,15 +1035,19 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		}
 		return s.setPolicy(e, next, roots)
 	case KindInvite:
-		if len(f0) != sha256.Size || e.Arg == 0 || e.Arg>>32 != 0 || e.Expires <= e.Time {
+		roles, access := SplitInviteArg(e.Arg)
+		if len(f0) != sha256.Size || roles == 0 || e.Expires <= e.Time {
 			return errors.New("an invite is a token hash, some roles and an expiry after its time")
+		}
+		if access != 0 && (s.minReader < expiryReader || roles&RoleAdmin != 0) {
+			return errors.New("a role that ends needs KindMinReader 7 first, and network.admin does not end")
 		}
 		_, dup := s.invite(f0)
 		if _, ok := s.person(f1); dup || !ok {
 			return errors.New("the invite is in the log already, or its maker is not a person")
 		}
 		s.inv.set([32]byte(f0), s.nInv)
-		s.invites.set(s.nInv, Invite{Hash: [32]byte(f0), Roles: RoleSet(e.Arg), By: string(f1), Created: int64(e.Time), Expires: int64(e.Expires)})
+		s.invites.set(s.nInv, Invite{Hash: [32]byte(f0), Roles: roles, Access: access, By: string(f1), Created: int64(e.Time), Expires: int64(e.Expires)})
 		s.nInv++
 	case KindJoin:
 		// One entry admits the person, binds the credential and spends the invite, so a join
@@ -949,7 +1065,11 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		case len(f1) == 0 || had:
 			return errors.New("no person id, or one the log has already")
 		}
-		p := principal{adm: h, live: true, roles: v.Roles, grants: []roleGrant{{h: h, roles: v.Roles}}, exp: e.Expires}
+		var end uint64 // a role that ends is a grant with an expiry, counted from the join
+		if v.Access != 0 {
+			end = e.Time + v.Access
+		}
+		p := principal{adm: h, live: true, roles: v.Roles, grants: []roleGrant{{h: h, roles: v.Roles, exp: end}}, exp: e.Expires, timed: end != 0}
 		who, err := s.bind(e, h, f1, p, 2)
 		if err != nil {
 			return err
@@ -974,6 +1094,14 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		return s.startRekey(e, h)
 	case KindRekeyProof:
 		return s.proveRekey(e)
+	case KindHolders:
+		return s.setHolders(e)
+	case KindAction:
+		return s.openAction(e, h)
+	case KindApprove:
+		return s.approveAction(e)
+	case KindLink, KindSsoRules, KindSuspend, KindLift:
+		return s.applySSO(e, h)
 	}
 	return nil
 }
@@ -1069,7 +1197,9 @@ type LogV2 struct {
 	head    [32]byte
 	st      state
 	snap    atomic.Pointer[Snapshot]
-	changed atomic.Pointer[func()]
+	hooksMu sync.Mutex // serializes OnChange and its removers
+	hookSeq uint64
+	changed atomic.Pointer[[]hook] // the OnChange hooks, copied on every change so publish reads them without a lock
 	trust   atomic.Pointer[Trust]
 	skipped int // the entries the last load took on trust
 	cp      atomic.Pointer[Checkpoint]
@@ -1235,22 +1365,51 @@ func (l *LogV2) pretend(reader uint64, maxKind byte) {
 // Snapshot is the current authorization snapshot, nil while the log is empty.
 func (l *LogV2) Snapshot() *Snapshot { return l.snap.Load() }
 
-// OnChange makes f run after every new snapshot is published, replacing the f before; nil
-// removes it. f runs with the log locked, so it must not block or call the log.
-func (l *LogV2) OnChange(f func()) {
-	if f == nil {
-		l.changed.Store(nil)
-		return
-	}
-	l.changed.Store(&f)
+// hook is one OnChange function and the id its remover finds it by.
+type hook struct {
+	id uint64
+	f  func()
 }
 
-// publish makes s the current snapshot and tells the OnChange hook.
+// OnChange adds f to the functions that run, in the order they were added, after every new
+// snapshot is published (RFC 0059, D5: the node's enforcement and the identity service's cut
+// of a removed person's sessions and streams both ride it). It returns the func that takes f
+// away again. f runs with the log locked, so it must not block or call the log; a nil f is
+// ignored.
+func (l *LogV2) OnChange(f func()) (remove func()) {
+	if f == nil {
+		return func() {}
+	}
+	l.hooksMu.Lock()
+	defer l.hooksMu.Unlock()
+	l.hookSeq++
+	id := l.hookSeq
+	var cur []hook
+	if p := l.changed.Load(); p != nil {
+		cur = *p
+	}
+	next := append(slices.Clone(cur), hook{id: id, f: f})
+	l.changed.Store(&next)
+	return func() {
+		l.hooksMu.Lock()
+		defer l.hooksMu.Unlock()
+		var cur []hook
+		if p := l.changed.Load(); p != nil {
+			cur = *p
+		}
+		next := slices.DeleteFunc(slices.Clone(cur), func(h hook) bool { return h.id == id })
+		l.changed.Store(&next)
+	}
+}
+
+// publish makes s the current snapshot and tells the OnChange hooks.
 func (l *LogV2) publish(s *Snapshot) {
 	warnWeakSet(l.network, l.snap.Load(), s)
 	l.snap.Store(s)
-	if f := l.changed.Load(); f != nil {
-		(*f)()
+	if p := l.changed.Load(); p != nil {
+		for _, h := range *p {
+			h.f()
+		}
 	}
 }
 

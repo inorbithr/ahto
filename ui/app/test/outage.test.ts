@@ -115,6 +115,21 @@ test("an abort ends the wait between tries", async () => {
   await assert.rejects(p, (e: unknown) => e instanceof DOMException && e.name === "AbortError");
 });
 
+test("holdForRetry waits on its tick with no signal, and stops on abort", async () => {
+  const t = manual();
+  gatewayDown();
+  let done = false;
+  const p = holdForRetry().then((v) => ((done = true), v));
+  await settle();
+  assert.equal(done, false, "no signal: it waits for the tick");
+  t.fire();
+  assert.equal(await p, true);
+  const ctl = new AbortController();
+  const q = holdForRetry(ctl.signal);
+  ctl.abort();
+  await assert.rejects(q, (e: unknown) => e instanceof DOMException && e.name === "AbortError");
+});
+
 // ── One outage for every read ────────────────────────────────────────────────
 
 /** Timers that wait to be fired by the test; `fire()` runs the oldest one. */

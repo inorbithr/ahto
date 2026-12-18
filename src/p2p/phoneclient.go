@@ -34,6 +34,7 @@ type PhoneSession struct {
 	network string
 	node    peer.AddrInfo
 	install string
+	opts    DialPhoneOpts // sent again by Redial
 
 	st      network.Stream
 	hello   *p2pv1.PhoneHello // the Mac's
@@ -45,6 +46,7 @@ type PhoneSession struct {
 	mu    sync.Mutex
 	seq   uint64 // the last item seq received
 	epoch uint64 // the Mac's table epoch from its hello
+	chal  []byte // the last App Attest challenge received
 	stop  chan struct{}
 	once  sync.Once
 }
@@ -55,8 +57,16 @@ type PhoneSession struct {
 // (<relay>/p2p-circuit/p2p/<mac>): the stream is opened with the limited connection allowance,
 // which a direct connection never consults. The Mac's hello is read before it returns.
 // DialPhone sends no table epoch, so the Mac always sends the table; DialPhoneResume resumes.
-func DialPhone(ctx context.Context, h host.Host, network string, node peer.AddrInfo, installID string, resumeSeq uint64) (*PhoneSession, error) {
-	return DialPhoneResume(ctx, h, network, node, installID, resumeSeq, 0)
+func DialPhone(ctx context.Context, h host.Host, network string, node peer.AddrInfo, installID string, resumeSeq uint64, opts DialPhoneOpts) (*PhoneSession, error) {
+	return DialPhoneResume(ctx, h, network, node, installID, resumeSeq, 0, opts)
+}
+
+// DialPhoneOpts are the optional fields of the phone's hello: a new one is added here, so the
+// dial functions keep their signature.
+type DialPhoneOpts struct {
+	// Language is the phone's language as a BCP 47 tag ("en", "pt-BR"); empty when the app does not
+	// say. The Mac keeps it only when it is a plain tag (see phoneLanguage).
+	Language string
 }
 
 // errPhoneDial is what leaves a failed dial: libp2p's own errors can carry the Mac's addresses,
@@ -72,7 +82,7 @@ func dialErr(ctx context.Context) error {
 
 // DialPhoneResume is DialPhone for a phone that also holds the Mac's table epoch (Epoch of the
 // session it had): with the same epoch and the Mac's own seq no table is resent.
-func DialPhoneResume(ctx context.Context, h host.Host, network string, node peer.AddrInfo, installID string, resumeSeq, epoch uint64) (*PhoneSession, error) {
+func DialPhoneResume(ctx context.Context, h host.Host, network string, node peer.AddrInfo, installID string, resumeSeq, epoch uint64, opts DialPhoneOpts) (*PhoneSession, error) {
 	if len(node.Addrs) > 0 {
 		if err := h.Connect(ctx, node); err != nil {
 			return nil, dialErr(ctx)
@@ -84,10 +94,10 @@ func DialPhoneResume(ctx context.Context, h host.Host, network string, node peer
 	}
 	stopReset := context.AfterFunc(ctx, func() { _ = st.Reset() }) // a ctx without a deadline still ends the hello read
 	defer stopReset()
-	s := &PhoneSession{h: h, network: network, node: node, install: installID, st: st, opened: time.Now(), seq: resumeSeq,
+	s := &PhoneSession{h: h, network: network, node: node, install: installID, opts: opts, st: st, opened: time.Now(), seq: resumeSeq,
 		relayed: st.Conn().Stat().Limited, stop: make(chan struct{})}
 	if err := s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Hello{Hello: &p2pv1.PhoneHello{
-		Version: phoneHelloVersion, InstallId: installID, Network: network, ResumeSeq: resumeSeq, Epoch: epoch}}}); err != nil {
+		Version: phoneHelloVersion, InstallId: installID, Network: network, ResumeSeq: resumeSeq, Epoch: epoch, Language: opts.Language}}}); err != nil {
 		_ = st.Reset()
 		return nil, err
 	}
@@ -144,7 +154,25 @@ func (s *PhoneSession) Recv() (*p2pv1.PhoneFrame, error) {
 		s.seq = max(s.seq, it.GetSeq())
 		s.mu.Unlock()
 	}
+	if ch := f.GetAttestChallenge(); ch != nil {
+		s.mu.Lock()
+		s.chal = ch.GetChallenge()
+		s.mu.Unlock()
+	}
 	return &f, nil
+}
+
+// AttestChallenge is the App Attest challenge the Mac sent on this stream (from Recv), nil before
+// it arrives or when p2p.phone.attest is off. It is single use: attest once with it.
+func (s *PhoneSession) AttestChallenge() []byte { s.mu.Lock(); defer s.mu.Unlock(); return s.chal }
+
+// SendAttest sends the phone's App Attest attestation, made over the challenge and the phone's signing
+// key. A key id that is not 32 bytes or an empty or over-long object is an error that sends nothing.
+func (s *PhoneSession) SendAttest(a *p2pv1.PhoneAttest) error {
+	if len(a.GetKeyId()) != 32 || len(a.GetAttestation()) == 0 || len(a.GetAttestation()) > phoneMaxAttest {
+		return errors.New("p2p: an attestation has a 32 byte key id and an object of at most 16 KiB")
+	}
+	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Attest{Attest: a}})
 }
 
 // SendAnswer sends one signed answer. A retry after a cut sends the same answer again on the new
@@ -153,9 +181,38 @@ func (s *PhoneSession) SendAnswer(a *p2pv1.PhoneAnswer) error {
 	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Answer{Answer: a}})
 }
 
+// SendRequest sends one signed request to start work on the Mac (RFC 0052). The result, or the two
+// of a queued line, comes from Recv as a PhoneRequestResult with the request's id; a retry after a cut
+// sends the same request again on the new session and gets the stored result. The Mac's own state is
+// the truth: the result is information for the phone.
+func (s *PhoneSession) SendRequest(r *p2pv1.PhoneRequest) error {
+	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Request{Request: r}})
+}
+
 // GetDetail asks for the detail of an item; the reply comes from Recv with the same request id.
 func (s *PhoneSession) GetDetail(requestID, itemID string) error {
 	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: requestID, ItemId: itemID}}})
+}
+
+// SendPushToken sends the phone's APNs device token (RFC 0052, step 10), after the hello. It is
+// checked as the Mac checks it (1 to 100 bytes; environment production or development), and a bad
+// one is an error that sends nothing. Send it again whenever the token changes: the Mac keeps the last.
+func (s *PhoneSession) SendPushToken(t *p2pv1.PhonePushToken) error {
+	if !validPushToken(t.GetToken(), t.GetEnvironment()) {
+		return errors.New("p2p: a push token is 1 to 100 bytes and its environment production or development")
+	}
+	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_PushToken{PushToken: t}})
+}
+
+// OpenTerminal asks to watch a terminal the Mac shared. The answer is a TerminalFrame with the
+// snapshot, or one with end UNSHARED, from Recv. A phone has no way to type into one.
+func (s *PhoneSession) OpenTerminal(terminalID string) error {
+	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_TerminalOpen{TerminalOpen: &p2pv1.TerminalOpen{TerminalId: terminalID}}})
+}
+
+// CloseTerminal ends a view opened with OpenTerminal, by the request id of its frames.
+func (s *PhoneSession) CloseTerminal(requestID string) error {
+	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_TerminalClose{TerminalClose: &p2pv1.TerminalClose{RequestId: requestID}}})
 }
 
 func (s *PhoneSession) send(f *p2pv1.PhoneFrame) error {
@@ -206,7 +263,7 @@ func (s *PhoneSession) Due() <-chan time.Time {
 // Redial opens the next stream to the same Mac with this one's last item seq, before this one
 // is closed: make before break. The caller reads the new session's frames, then Closes this one.
 func (s *PhoneSession) Redial(ctx context.Context) (*PhoneSession, error) {
-	return DialPhoneResume(ctx, s.h, s.network, s.node, s.install, s.Seq(), s.epoch)
+	return DialPhoneResume(ctx, s.h, s.network, s.node, s.install, s.Seq(), s.epoch, s.opts)
 }
 
 // Close ends the stream.

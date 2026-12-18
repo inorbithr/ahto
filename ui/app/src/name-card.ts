@@ -3,7 +3,6 @@
 // by blob, so the answer never changes and is kept for the session); what the card says comes from the
 // explain_symbol function, kept per commit, path and name.
 // Written for ahto on 2026-11-28.
-import { batchTable, callFunction } from "./functions.ts";
 import { getFile, getText, runQuery, sharedRead } from "./source.ts";
 
 /** A name the pointer can rest on: a definition, a reference or a call, placed on its line in UTF-16 columns. */
@@ -292,10 +291,13 @@ export async function loadCard(repo: string, commit: string, file: string, t: Ta
   // A kept read is returned before sharedRead so this call's abort below never drops a read another hover started.
   if (cards.has(key)) return cards.get(key) as Promise<Card>;
   const p = sharedRead(cards, key, () =>
-    callFunction("explain_symbol", { repository: repo, commit, args }, signal).then((r) => {
-      if (r.error) throw new Error(r.error.message || r.error.code || "explain_symbol failed");
-      return { ...cardOf(args.name, batchTable(r.rows).rows), byNameOnly: !args.path };
-    }),
+    // functions.ts (and the function protobuf it reads) loads with the first card, not with the entry.
+    import("./functions.ts").then(({ batchTable, callFunction }) =>
+      callFunction("explain_symbol", { repository: repo, commit, args }, signal).then((r) => {
+        if (r.error) throw new Error(r.error.message || r.error.code || "explain_symbol failed");
+        return { ...cardOf(args.name, batchTable(r.rows).rows), byNameOnly: !args.path };
+      }),
+    ),
   );
   // Forgotten at once on abort, so a hover back on the name asks again rather than getting the aborted call.
   signal?.addEventListener("abort", () => cards.get(key) === p && cards.delete(key), { once: true });

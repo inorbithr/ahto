@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -320,9 +321,9 @@ type memberCase struct {
 }
 
 // trial runs c count times (a fresh connection each time) and returns the successes and the
-// sorted latencies of the successful ones.
-func trial(c memberCase, count int, perTry time.Duration, between func()) (ok int, lat []time.Duration, lastErr error) {
-	for range count {
+// sorted latencies of the successful ones, and one line per failed try.
+func trial(c memberCase, count int, perTry time.Duration, between func()) (ok int, lat []time.Duration, errs []string) {
+	for i := range count {
 		between()
 		ctx, cancel := context.WithTimeout(context.Background(), perTry)
 		t0 := time.Now()
@@ -330,12 +331,12 @@ func trial(c memberCase, count int, perTry time.Duration, between func()) (ok in
 			ok++
 			lat = append(lat, time.Since(t0))
 		} else {
-			lastErr = err
+			errs = append(errs, fmt.Sprintf("try %d after %v: %.1500v", i, time.Since(t0).Round(time.Millisecond), strings.ReplaceAll(err.Error(), "\n", ";")))
 		}
 		cancel()
 	}
 	slices.Sort(lat)
-	return ok, lat, lastErr
+	return ok, lat, errs
 }
 
 // quant is relay_perf_test.go's pct, which does not take an empty list (every try may fail).
@@ -433,7 +434,11 @@ func TestStrangerMembers(t *testing.T) {
 			only(m.kid.h, m.nat.ID())
 			rc := ma.StringCast(quicAddr + "/p2p/" + rid.String() + "/p2p-circuit")
 			only(m.kid.h, rid, quicAddr)
-			return m.kid.h.Connect(ctx, peer.AddrInfo{ID: m.nat.ID(), Addrs: []ma.Multiaddr{rc}})
+			err := m.kid.h.Connect(ctx, peer.AddrInfo{ID: m.nat.ID(), Addrs: []ma.Multiaddr{rc}})
+			if err != nil { // the relay opens the last hop only over a connection it already has to the NAT node
+				err = fmt.Errorf("%w [relay to NAT node: %v, relay reservations %d, NAT node conns to phone %d, to relay %d, all %d]", err, m.relay.h.Network().Connectedness(m.nat.ID()), m.relay.RelayStats().Reservations, len(m.nat.h.Network().ConnsToPeer(m.kid.ID())), len(m.nat.h.Network().ConnsToPeer(rid)), len(m.nat.h.Network().Conns()))
+			}
+			return err
 		}}, func() {
 			drop(m.kid)()
 			for range 200 { // the relay frees a dropped circuit a moment later (see TestRelaySoak)
@@ -453,8 +458,8 @@ func TestStrangerMembers(t *testing.T) {
 			}
 			ok, lat, lerr := trial(c.memberCase, tries, 8*time.Second, between)
 			t.Logf("MEMBER %-6s %-52s success %d/%d p50 %v p95 %v max %v", label, c.name, ok, tries, quant(lat, .5), quant(lat, .95), quant(lat, 1))
-			if lerr != nil {
-				t.Logf("  last error: %.2000v", lerr)
+			for _, e := range lerr {
+				t.Logf("  failed %s", e)
 			}
 		}
 	}

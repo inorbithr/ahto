@@ -66,6 +66,33 @@ step and a short wait for the relay to hold the entry. Nothing here is built.
     Recommendation: v1 pairs only against a directly dialable admin address (public IP, port
     mapping, or the same Wi-Fi); a relay pairing lane is a later RFC, because it makes every
     relay an announce door for non-members.
+    **Proposed answer, 2026-12-12 (a proposal for the owner to decide, not a decision; nothing
+    is built).** The invite is the pass.
+    - A small pass protocol on a relay node verifies the invite with the existing invite package
+      (`invite.Open` in `src/p2p/invite/invite.go`: the CA's signature, the expiry, the genesis
+      fingerprint) and the revoked-invite set of step 6c. A valid invite lets exactly that one
+      peer through the relay's gater (`gater` in `src/p2p/gater.go`, which today refuses a
+      stranger at `InterceptSecured`) and through `relayACL.AllowConnect` (`src/p2p/relay.go`)
+      to the invite's admin only: one circuit, spent on first use. Every other destination stays
+      refused by `Policy.allowCircuit`.
+    - The pass runs under the limits the relay already has (`relayOptions`, the
+      `relayCircuitsPerPeer`, `relayCircuitTime` and `relayCircuitBytes` values in
+      `src/p2p/relay.go`) and under the per-IP connection rate (`connRate.allow` in
+      `src/p2p/connrate.go`).
+    - A customer who wants their own control puts their existing firewall in front of the relay
+      port. ahto builds no firewall of its own.
+    - Order: the phone link over the relay (RFC 0052 step 1, merged) first, relay pairing after.
+    - Threats. (a) A leaked invite: anyone holding it gets one circuit to the admin, who still
+      compares the six digits and admits by hand; invites expire and can be revoked. Residual: a
+      pairing slot is used. (b) The relay as an oracle for invite validity: a pass attempt would
+      reveal whether an invite verifies, so every refusal is answered the same way and at the
+      same cost, and attempts are rate-limited per IP. Residual: timing and rate differences an
+      attacker could still measure over many attempts. (c) Slot exhaustion: holders of valid
+      invites fill the relay's reservation and pairing slots; passes are capped per invite and
+      per relay and spent on first use. Residual: a holder of many valid invites can still
+      occupy the per-relay cap until the passes expire.
+    - Not changed: members-only relay use for everything else; the join protocol's own checks
+      (the compare code and the admission by an admin); the defaults, which stay off.
 17. Who may reject a join request, and does a standing invite's pending cap count per invite or
     per network? Recommendation: an admin can dismiss a request (`DismissJoinRequest`), which
     frees its slot; the pending cap is per invite (3) and per network (16).
@@ -1415,6 +1442,7 @@ stays for a path outside the data directory, a link and a non-regular file.
 2026-12-12 (second connection of a joining peer): `pairing.register` keeps a pairing connection that carries a join in flight and refuses the same peer's newcomer (the gater closes only that one); an idle pairing connection is still replaced by the newcomer. Fixes #1572; study 0078. The TLA+ spec models requests, not connections, and is unchanged.
 - 2026-12-13 (a revoked peer learns why, issue 1596, study 0098): the cut of a revoked peer is no longer silent. `cutIfDenied` opens one stream on the connection the peer already has, protocol `/ahto/<network>/revoked/1.0.0`, sends the CA-signed `revoke` entry (JSON, one entry, at most 4 KiB), waits at most 2 s (`RevokedNoticeTimeout`) for the peer to close, then closes the peer. The node never dials for it and reads nothing from the peer but its close; a peer without the handler is closed at once. A node or phone that calls `Node.OnRevoked` checks the entry with `Log.VerifyRevoked`: action revoke, this network, this peer, signed by the CA or an admin the log holds, and not older than the node's own latest admission; nothing is appended, so a behind log is enough. Not chosen: letting the revoked peer sync once (it opens the members protocol and every later entry on a connection the gater refuses) and a bare reason on the phone stream (nothing to verify). Opens nothing else: during the window the members, phone and other streams are refused as before and a reconnect is refused after; works over a circuit (`limitedProtocols` has `revoked`) and the relay ACL and reservation cut are unchanged. No TLA+ spec changes: the log, its entries and its rules are as they were; the notice carries an entry and changes no state. Follow-ups: a phone offline at the cut (a bounded notice-only connection), the v2 log's revokes, a delegated admin's revoke when the phone lacks the delegation.
 - 2026-12-13 (a revoked peer learns why, review fixes): the notice is a hint, never a verdict. An old CA-signed revoke still verifies on a phone that was admitted again but has not synced the re-admit yet (`VerifyRevoked` only knows the phone's own log). A receiver therefore re-syncs the membership log before it logs out or wipes anything, and never deletes or replaces a key on the notice alone. In the window the authority group's handlers (lease, co-sign, raft accept) also refuse the peer: `Layer.Gate` takes the node's `Allowed` as a second condition of `voter`, wired in `authorityMember`.
+- 2026-12-13 (a joining computer sends its own join request, issue 1626, study 0105): `P2PService.AnnounceJoin{network, invite, name, device_kind}` returns `{compare_code, admin_peer_id}` and calls `Node.announce` (what `Node.Announce` is), the one join path the phone library uses, so the admin lists the request with the same code through `ListJoinRequests` and `WatchJoinRequests`. The joiner dials the bootstrap addresses the invite names (`InviteInfo.Bootstrap`, new). `DeviceKind` gets `DEVICE_KIND_COMPUTER = 5` (the enum had phone, tablet, laptop and server only) and `DeviceKinds` the same name. The joiner's refusals are typed through `protocol.ReasonStatus`: `invite_unknown`, `invite_expired`, `invite_revoked`, `join_name_refused`, `join_rate_limited`, `join_requests_full` (the admin's reasons, mapped to a code), and three new ones: `already_member` (the joiner's log names it live), `network_not_running` (restart case below) and `admin_unreachable`. The grant is `network.admin`, the need `JoinNetwork` has. Restart: `JoinNetwork` reloads the gateway in process (section 2), so the network runs and AnnounceJoin works at once; when that reload failed `JoinNetwork` answered `restart_required` and the network is only saved, so AnnounceJoin answers `network_not_running` with metadata `restart_required` (the saved settings are read through `Ops.Saved`) and works after the restart. Status: `GetJoinStatus{network}` on the same service, chosen over a field on `ListNetworks` because the joiner may ask the admin, which a list read must not do, and over a watch because a person polls at the speed of the admin's own limit; one `Node.JoinStatus` keeps the last announce and answers it. It returns admitted when the joiner's own log names it live (no wire), else, at most once per `JoinPeerInterval` (the admin's per-peer limit), it opens a pairing connection and a join stream whose kind byte is 255 (`joinQueryKind`): the admin answers pending (it lists the request), declined (its log names the peer revoked, `ahto p2p revoke <peer id>`) or expired (neither). An admitted peer is no pairing peer, so the admin never answers admitted; the log reaching the joiner does. A decline reaches the joiner only while an invite is live on the admin (the pairing gate), after that the joiner reports expired at the request's end (the invite's expiry or `JoinRequestLife`, whichever is first). Declined is the log's own revoke: there is no separate decline call; the admin clients' Decline button would sign that entry (follow-up). Spec: `InviteJoin.tla` notes the query reads only and adds no action.
 
 ## Client API gaps found by a desktop client (2026-12-13, issue #1583, study 0099)
 
@@ -1427,3 +1455,20 @@ A desktop client run against a scratch build on loopback (2026-12-12) found five
 - **Left out: a client join request (Node.Announce).** `Node.Announce` has no caller outside tests because the joiner must run a node in the network (the dial needs the joiner's key, the saved network and its host), while `JoinNetwork` returns `restart_required`. Proposed shape: after the restart, `JoinNetworkRequest` gains `name` and `device_kind`, the running node calls `Announce` to the invite's bootstrap admin and `JoinNetworkResponse` (or a `GetJoinStatus`) returns the compare code; `ahto p2p join --announce` runs it. That choice (who dials, and when) is not made here.
 
 The TLA+ specs (`atlas/specs/`) model join requests, grants and the authority, not these calls or the listen settings; none changes (RFC 0036). Proof is in the pull request.
+
+- 2026-12-12: question 16 has a proposed answer (the invite is the pass on a relay, with threat notes); a proposal for the owner to decide. Docs only, nothing built.
+- 2026-12-16 (an admitted phone is not dialed, issue 1620, study 0114): the gateway dialed an admitted phone every round and logged "member not reached ... set announce on it", though a phone announces no address and dials out. The log keeps no device kind, so `AdmitMember` gives an admit that answers a pending phone join request the existing `client` role (with `member` when none was named), and `dialMembers` skips a live client member with one debug line the first time. A phone admitted earlier keeps `member` until it is admitted again. Tests: `TestDialSkipsClientMember`, `TestWithClientRole`, `TestAdmitMemberGivesAPhoneTheClientRole`. No TLA+ spec changes: the log, its entries and its rules are as they were.
+- 2026-12-16 (decline a join request, a re-announce after a restart, issue 1650, study 0105): `P2PService.DeclineJoinRequest{network, peer_id}` (admin grant) signs the revoke entry `ahto p2p revoke` signs, through the new `Ops.Revoke` (the one `signEntry` of the command line), drops the request, wakes the watchers and reloads the log, so the joiner's next `GetJoinStatus` reads declined (`answerJoinQuery` already read a revoked peer as declined). Typed refusals: `join_request_unknown` (NOT_FOUND), `already_member` (FAILED_PRECONDITION, the log admitted the peer), `not_admin` (FAILED_PRECONDITION, no CA key on this node). The per-peer announce limit lets a peer through when it has a waiting request under the same name and, once the invite is opened, the same invite id (`pairing.waiting`); the new exchange replaces the old request, so both sides show a fresh compare code (the old code cannot be repeated: it hashes the joiner's nonce, which a restart lost). Another name or invite, and every peer with no waiting request, still get `join_rate_limited`. Not built: keeping the joiner's record across a restart.
+
+## Addendum 2026-12-17: a relay-only run for a host set up another way
+
+The deploy role writes the whole `ahto.yaml` from its template, so `--tags ahto_config` on a host with hand-tuned
+values (parse workers, query memory, dated comments) would replace them. Decision: `--tags ahto_relay` (tagged
+`never` as well, so a normal run skips it) adds or updates one marked `p2p:` block at the end of the existing file with
+`blockinfile`, after a backup; every other line stays byte for byte. The block comes from `ahto_p2p_section`, the same
+value the template uses (one merge of `ahto_p2p_relay` and `ahto_p2p_network`). The result must parse as YAML and have
+exactly one top-level `p2p:` (checked on the controller) before ahto restarts (the repo has no `ahto check` of a config file to call). ahto
+restarts only when the file changed; if `/healthz` does not answer in 30 tries 2 s apart the backup is restored, ahto
+restarted and the run fails. The ufw rule task carries the tag so 4100 opens in the same run. Proof:
+`deploy/ansible/tests/relay-only.yml` (kept lines, added block, backup, no change on a second run, a second `p2p:` key
+refused), run by `scripts/deploy-check.sh ansible`. Not proven on a host: the restart, the wait and the rollback with a real systemd.

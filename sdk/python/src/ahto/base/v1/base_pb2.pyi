@@ -28,7 +28,7 @@ class GetInfoRequest(_message.Message):
     def __init__(self) -> None: ...
 
 class GetInfoResponse(_message.Message):
-    __slots__ = ("version", "environment", "go_version", "os", "arch", "started_at", "commit", "build_time", "listen", "allow_remote", "tls", "surfaces", "public", "local", "denied_rpcs", "parsed_languages", "restarts_recent", "last_unclean_stop", "grants", "builds", "spill_cap_hits", "spill_cap_hits_last_hour", "writes_need_token", "keeps_request_record")
+    __slots__ = ("version", "environment", "go_version", "os", "arch", "started_at", "commit", "build_time", "listen", "allow_remote", "tls", "surfaces", "public", "local", "denied_rpcs", "parsed_languages", "restarts_recent", "last_unclean_stop", "grants", "builds", "spill_cap_hits", "spill_cap_hits_last_hour", "writes_need_token", "keeps_request_record", "channel", "installed_by", "build_origin", "signer", "api_level", "capabilities", "node_credential_id")
     VERSION_FIELD_NUMBER: _ClassVar[int]
     ENVIRONMENT_FIELD_NUMBER: _ClassVar[int]
     GO_VERSION_FIELD_NUMBER: _ClassVar[int]
@@ -53,6 +53,13 @@ class GetInfoResponse(_message.Message):
     SPILL_CAP_HITS_LAST_HOUR_FIELD_NUMBER: _ClassVar[int]
     WRITES_NEED_TOKEN_FIELD_NUMBER: _ClassVar[int]
     KEEPS_REQUEST_RECORD_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
+    INSTALLED_BY_FIELD_NUMBER: _ClassVar[int]
+    BUILD_ORIGIN_FIELD_NUMBER: _ClassVar[int]
+    SIGNER_FIELD_NUMBER: _ClassVar[int]
+    API_LEVEL_FIELD_NUMBER: _ClassVar[int]
+    CAPABILITIES_FIELD_NUMBER: _ClassVar[int]
+    NODE_CREDENTIAL_ID_FIELD_NUMBER: _ClassVar[int]
     version: str
     environment: str
     go_version: str
@@ -77,7 +84,14 @@ class GetInfoResponse(_message.Message):
     spill_cap_hits_last_hour: int
     writes_need_token: bool
     keeps_request_record: bool
-    def __init__(self, version: _Optional[str] = ..., environment: _Optional[str] = ..., go_version: _Optional[str] = ..., os: _Optional[str] = ..., arch: _Optional[str] = ..., started_at: _Optional[str] = ..., commit: _Optional[str] = ..., build_time: _Optional[str] = ..., listen: _Optional[str] = ..., allow_remote: _Optional[bool] = ..., tls: _Optional[bool] = ..., surfaces: _Optional[_Iterable[_Union[Surface, _Mapping]]] = ..., public: _Optional[bool] = ..., local: _Optional[bool] = ..., denied_rpcs: _Optional[_Iterable[str]] = ..., parsed_languages: _Optional[_Iterable[_Union[ParsedLanguage, _Mapping]]] = ..., restarts_recent: _Optional[int] = ..., last_unclean_stop: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ..., builds: _Optional[_Iterable[_Union[BuildHealth, _Mapping]]] = ..., spill_cap_hits: _Optional[int] = ..., spill_cap_hits_last_hour: _Optional[int] = ..., writes_need_token: _Optional[bool] = ..., keeps_request_record: _Optional[bool] = ...) -> None: ...
+    channel: str
+    installed_by: str
+    build_origin: str
+    signer: str
+    api_level: int
+    capabilities: _containers.RepeatedScalarFieldContainer[str]
+    node_credential_id: str
+    def __init__(self, version: _Optional[str] = ..., environment: _Optional[str] = ..., go_version: _Optional[str] = ..., os: _Optional[str] = ..., arch: _Optional[str] = ..., started_at: _Optional[str] = ..., commit: _Optional[str] = ..., build_time: _Optional[str] = ..., listen: _Optional[str] = ..., allow_remote: _Optional[bool] = ..., tls: _Optional[bool] = ..., surfaces: _Optional[_Iterable[_Union[Surface, _Mapping]]] = ..., public: _Optional[bool] = ..., local: _Optional[bool] = ..., denied_rpcs: _Optional[_Iterable[str]] = ..., parsed_languages: _Optional[_Iterable[_Union[ParsedLanguage, _Mapping]]] = ..., restarts_recent: _Optional[int] = ..., last_unclean_stop: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ..., builds: _Optional[_Iterable[_Union[BuildHealth, _Mapping]]] = ..., spill_cap_hits: _Optional[int] = ..., spill_cap_hits_last_hour: _Optional[int] = ..., writes_need_token: _Optional[bool] = ..., keeps_request_record: _Optional[bool] = ..., channel: _Optional[str] = ..., installed_by: _Optional[str] = ..., build_origin: _Optional[str] = ..., signer: _Optional[str] = ..., api_level: _Optional[int] = ..., capabilities: _Optional[_Iterable[str]] = ..., node_credential_id: _Optional[str] = ...) -> None: ...
 
 class BuildHealth(_message.Message):
     __slots__ = ("kind", "name", "failures_since_start", "consecutive_failures", "last_ok", "last_failure", "last_outcome")
@@ -114,6 +128,36 @@ class Surface(_message.Message):
     name: str
     path: str
     def __init__(self, name: _Optional[str] = ..., path: _Optional[str] = ...) -> None: ...
+
+class GetSandboxRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class GetSandboxResponse(_message.Message):
+    __slots__ = ("os", "arch", "kernel", "probed_at", "items")
+    OS_FIELD_NUMBER: _ClassVar[int]
+    ARCH_FIELD_NUMBER: _ClassVar[int]
+    KERNEL_FIELD_NUMBER: _ClassVar[int]
+    PROBED_AT_FIELD_NUMBER: _ClassVar[int]
+    ITEMS_FIELD_NUMBER: _ClassVar[int]
+    os: str
+    arch: str
+    kernel: str
+    probed_at: str
+    items: _containers.RepeatedCompositeFieldContainer[SandboxItem]
+    def __init__(self, os: _Optional[str] = ..., arch: _Optional[str] = ..., kernel: _Optional[str] = ..., probed_at: _Optional[str] = ..., items: _Optional[_Iterable[_Union[SandboxItem, _Mapping]]] = ...) -> None: ...
+
+class SandboxItem(_message.Message):
+    __slots__ = ("name", "status", "value", "reason")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    VALUE_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    status: str
+    value: str
+    reason: str
+    def __init__(self, name: _Optional[str] = ..., status: _Optional[str] = ..., value: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class ListServicesRequest(_message.Message):
     __slots__ = ()

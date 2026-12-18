@@ -15,7 +15,11 @@
 # needs docker and network; run by .github/workflows/helm-kind.yml, never on a
 # developer Mac). `scripts/deploy-check.sh agent-path` walks a new agent's path against a gateway
 # in a container (AHTO_IMAGE=<image>; see agent_path below; `mise run agent:path`).
-# `mise run deploy:terraform`, `mise run deploy:ansible`, `mise run helm:check`
+# `scripts/deploy-check.sh claude-image` checks the binary of a claude image target
+# (AHTO_IMAGE=<image>; see claude_image below; `mise run claude-image:check`).
+# `scripts/deploy-check.sh ansible` first resolves uv, yamllint, ansible-lint, ansible-playbook
+# and ansible-galaxy to real binaries outside the mise shims and stops at once if one is missing
+# (ansible_guard, issue 1803). `mise run deploy:terraform`, `mise run deploy:ansible`, `mise run helm:check`
 # and `mise run helm:kind` run them with the tools pinned in mise.toml. To add a helper, add its
 # case below and a task in mise.toml (deploy/README.md).
 set -euo pipefail
@@ -38,11 +42,46 @@ terraform_check() {
   done < <(find deploy/terraform -name '*.tf' -not -path '*/.terraform/*' -exec dirname {} \; | sort -u)
 }
 
-ansible_check() {
-  local t
-  for t in yamllint ansible-lint ansible-playbook ansible-galaxy; do
-    command -v "$t" >/dev/null || { echo "$t is not installed (mise run deploy:ansible installs it)" >&2; exit 1; }
+# resolve_tool <name> prints the path of a real binary for <name> on PATH, skipping every mise
+# shims directory (a directory named shims, $MISE_SHIMS_DIR, and anything whose link points at
+# mise). A shim of a tool that is not installed runs `mise`, which runs the shim again: on
+# 2026-12-17 `mise run deploy:ansible` with its pinned uv missing started processes until the
+# per-user limit (issue 1803). Exit 1 and no output when there is none.
+resolve_tool() {
+  local d c IFS=:
+  for d in $PATH; do
+    [ -n "$d" ] || continue
+    case $d in */shims | */shims/) continue ;; esac
+    [ -z "${MISE_SHIMS_DIR:-}" ] || [ "${d%/}" != "${MISE_SHIMS_DIR%/}" ] || continue
+    c=$d/$1
+    [ -f "$c" ] && [ -x "$c" ] || continue
+    case $(readlink "$c" 2>/dev/null || true) in */mise | mise) continue ;; esac
+    printf '%s\n' "$c"
+    return 0
   done
+  return 1
+}
+
+# ansible_guard resolves every tool the check calls to a real binary before any is run, and
+# drops the shims directories from PATH so a child (uv, pipx, ansible) cannot reach a shim either.
+# A missing tool stops the check at once with its name. `scripts/deploy-check.sh ansible-guard`
+# runs only this (scripts/deploy-check-test.sh).
+ansible_guard() {
+  local t d clean='' IFS
+  for t in uv yamllint ansible-lint ansible-playbook ansible-galaxy; do
+    resolve_tool "$t" >/dev/null || { echo "$t is not installed as a real binary outside the mise shims (mise run deploy:ansible installs it; it will not call a shim, which can recurse)" >&2; exit 1; }
+  done
+  IFS=:
+  for d in $PATH; do
+    case $d in */shims | */shims/) continue ;; esac
+    [ -z "${MISE_SHIMS_DIR:-}" ] || [ "${d%/}" != "${MISE_SHIMS_DIR%/}" ] || continue
+    clean=${clean:+$clean:}$d
+  done
+  export PATH=$clean
+}
+
+ansible_check() {
+  ansible_guard
   # The collections the role calls, into a scratch directory (nothing is installed system-wide).
   local cols
   cols=$(mktemp -d)
@@ -53,6 +92,15 @@ ansible_check() {
   yamllint -c deploy/ansible/.yamllint deploy/ansible
   (cd deploy/ansible && ansible-lint -c .ansible-lint playbooks roles tests)
   ansible-playbook -i deploy/ansible/inventory.example.ini --syntax-check deploy/ansible/playbooks/ahto.yml
+  # The rendered ahto.yaml has no p2p section by default and the relay's with the vars files.
+  (cd deploy/ansible && ansible-playbook -i localhost, tests/render-p2p.yml)
+  (cd deploy/ansible && ansible-playbook -i localhost, tests/relay-only.yml)
+  # The identity-only run: first run makes the network, second changes nothing, empty shares fail, a failed health check restores both files.
+  (cd deploy/ansible && ansible-playbook -i localhost, tests/identity-only.yml)
+  # The first-admin invite: the token reaches a 0600 file and no log, the node key's session is ended.
+  (cd deploy/ansible && ansible-playbook -i localhost, tests/identity-admin-invite.yml)
+  # The rendered Caddyfile sets the client address itself (study 0123).
+  (cd deploy/ansible && ansible-playbook -i localhost, tests/render-caddy.yml)
 }
 
 # One Ubuntu container with systemd, a stub binary that answers /healthz (tests/stub-ahto.py) and
@@ -394,12 +442,109 @@ SH
   echo "agent-path: all 5 steps passed on $img"
 }
 
+# The binary of the claude image target (claude-release, claude-source): file capabilities
+# CAP_SETUID, CAP_SETGID and CAP_CHOWN, mode 0750 and root:ahto, runnable by the user ahto and
+# refused with "permission denied" to the user agent (Dockerfile, stage claude-cap-release).
+# getcap is installed in a throwaway root container, so it needs network. Needs docker only.
+claude_image() {
+  local img=${AHTO_IMAGE:-}
+  [ -n "$img" ] || { echo "claude-image: set AHTO_IMAGE=<image built from a claude-* target>" >&2; exit 2; }
+  local bin=/usr/local/bin/ahto out ran
+  out=$(docker run --rm --user root --entrypoint sh "$img" -c \
+    "apk add -q --no-cache libcap-getcap >/dev/null && getcap $bin && stat -c '%a %U:%G' $bin") \
+    || { echo "claude-image: could not read the binary's capabilities and mode: $out" >&2; exit 1; }
+  local cap=${out%%$'\n'*} mode=${out##*$'\n'} c
+  for c in cap_setuid cap_setgid cap_chown; do
+    case $cap in *"$c"*) ;; *) echo "claude-image: $bin lacks $c: $cap" >&2; exit 1 ;; esac
+  done
+  case $cap in *[=+]ep*) ;; *) echo "claude-image: $bin capabilities are not effective and permitted: $cap" >&2; exit 1 ;; esac
+  [ "$mode" = "750 root:ahto" ] || { echo "claude-image: $bin is '$mode', want '750 root:ahto'" >&2; exit 1; }
+  docker run --rm --user ahto --entrypoint "$bin" "$img" version >/dev/null 2>&1 \
+    || docker run --rm --user ahto --entrypoint "$bin" "$img" --version >/dev/null \
+    || { echo "claude-image: the user ahto cannot run $bin" >&2; exit 1; }
+  # The agent user is refused on two paths. (1) The shell path: a process of the agent user,
+  # inside the container, starts the binary through a shell. This is the test of an agent in the
+  # container. (2) The entrypoint start with CAP_DAC_OVERRIDE dropped: it tests the file mode
+  # (750 root:ahto), not a path an agent can reach. runc execs a container's first process after
+  # the user switch but with the runtime's default capabilities, CAP_DAC_OVERRIDE among them, so
+  # with them kept that one exec passes the mode (seen 2026-12-17, issue 1773).
+  local ways=("shell" "entrypoint") way
+  for way in "${ways[@]}"; do
+    if [ "$way" = shell ]; then
+      out=$(docker run --rm --user agent --entrypoint sh "$img" -c "$bin --version" 2>&1) && ran=1 || ran=0
+    else
+      out=$(docker run --rm --user agent --cap-drop DAC_OVERRIDE --entrypoint "$bin" "$img" --version 2>&1) && ran=1 || ran=0
+    fi
+    [ "$ran" = 0 ] || { echo "claude-image: the user agent ran $bin ($way): $out" >&2; exit 1; }
+    case $out in *[Pp]ermission\ denied*) ;; *) echo "claude-image: the user agent failed ($way), but not with permission denied: $out" >&2; exit 1 ;; esac
+  done
+  # AHTO_CLAUDE_IMAGE_FAULT is the negative control: a shell line run as root on the stub image.
+  # It is refused unless AHTO_CLAUDE_IMAGE_NEGATIVE_CONTROL=1 is set too, so a fault that leaks
+  # into CI or a release fails the job at once instead of weakening the check. Two faults that
+  # the check must catch (each makes it exit 1):
+  #   a file capability on the stub's shell: apk add -q --no-cache libcap-setcap && setcap cap_net_bind_service+eip /bin/busybox
+  #   another uid for the agent user: sed -i 's/:10002:/:10003:/' /etc/passwd && chown -R 10003 /data/agent
+  if [ -n "${AHTO_CLAUDE_IMAGE_FAULT:-}" ] && [ "${AHTO_CLAUDE_IMAGE_NEGATIVE_CONTROL:-}" != 1 ]; then
+    echo "claude-image: AHTO_CLAUDE_IMAGE_FAULT is set without AHTO_CLAUDE_IMAGE_NEGATIVE_CONTROL=1; it is only for the negative control" >&2
+    exit 2
+  fi
+  claude_run_caps "$img" "${AHTO_CLAUDE_IMAGE_FAULT:-}" || exit 1
+  echo "claude-image: the gateway starts the agent program as agent with no capabilities (CapInh, CapPrm, CapEff, CapAmb 0)"
+  echo "claude-image: capabilities $cap, mode $mode, ahto runs it, agent is refused on $img"
+}
+
+# The real path: the gateway (the ahto user, with the file capabilities) starts the agent program
+# as the agent user for one run, `ahto agent run`, and the program, a stub at /usr/local/bin/claude
+# in a throwaway image made from $1, records its user and the four capability sets of
+# its own /proc/$$/status. All four must be 0 and the user agent. $2 is a shell line the stub image
+# runs as root after the stub is written: empty for the check, and a fault for the negative
+# control (the stub given file capabilities, for example). Everything it makes is named with
+# this process's id and removed at the end.
+claude_run_caps() (
+  # A subshell, so its EXIT trap runs when it ends and never replaces the caller's trap.
+  local img=$1 fault=$2 n=ahto-claude-image-$$ out
+  # shellcheck disable=SC2064
+  trap "docker rm -f '$n' >/dev/null 2>&1 || true; docker rmi -f '$n' >/dev/null 2>&1 || true" EXIT
+  docker rm -f "$n" >/dev/null 2>&1 || true
+  # The stub: --version for the gateway's check; for a run it writes what it holds into the
+  # agent's home (the only place the agent user can write) and answers like an agent that is done.
+  local ctx
+  ctx=$(mktemp -d)
+  cat >"$ctx/claude" <<'STUB'
+#!/bin/sh
+case "$1" in --version) echo "2.1.341 (stub)"; exit 0;; esac
+# $$ is this shell, the agent program itself; a child's /proc/self would be another process.
+{ grep -E '^Cap(Inh|Prm|Eff|Amb)' /proc/$$/status; awk '/^Uid:/ {print $2}' /proc/$$/status; } > /data/agent/caps
+echo '{"type":"result","result":"ok"}'
+STUB
+  printf 'FROM %s\nUSER root\nCOPY claude /usr/local/bin/claude\nRUN chmod 0755 /usr/local/bin/claude && %s\nUSER ahto\n' "$img" "${fault:-true}" >"$ctx/Dockerfile"
+  docker build -q -t "$n" "$ctx" >/dev/null || { rm -rf "$ctx"; echo "claude-image: could not build the stub image" >&2; exit 1; }
+  rm -rf "$ctx"
+  # Loopback and no remote clients, so the run needs no sign-in (the image opens the gateway to
+  # the network, which makes a run need an admin).
+  docker run -d --name "$n" -e AHTO_AGENTS_ENABLED=true -e AHTO_PROTOCOL_ALLOW_REMOTE=false "$n" \
+    serve --listen 127.0.0.1:8099 --no-ui --otlp-listen off >/dev/null
+  local i
+  for i in $(seq 1 30); do docker exec "$n" wget -q -O /dev/null http://127.0.0.1:8099/healthz 2>/dev/null && break; sleep 1; done
+  docker exec "$n" sh -c 'git init -q /data/proj && cd /data/proj && git config user.email a@example.com && git config user.name a && echo x >f && git add f && git commit -q -m m' \
+    || { echo "claude-image: could not make the sample repository" >&2; exit 1; }
+  out=$(docker exec "$n" ahto agent --listen 127.0.0.1:8099 run claude /data/proj "say ok" 2>&1) \
+    || { echo "claude-image: the gateway's run of the stub failed: $out" >&2; exit 1; }
+  out=$(docker exec -u agent "$n" cat /data/agent/caps 2>&1) \
+    || { echo "claude-image: the stub left no record (the gateway did not run it as agent): $out" >&2; exit 1; }
+  local want
+  want=$(printf 'CapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nCapAmb:\t0000000000000000\n10002')
+  [ "$out" = "$want" ] || { echo "claude-image: the agent program holds capabilities or runs as another user: $out" >&2; exit 1; }
+)
+
 case ${1:-} in
   terraform) terraform_check ;;
   ansible) ansible_check ;;
+  ansible-guard) ansible_guard ;;
   ansible-docker) ansible_docker ;;
   helm) helm_check ;;
   helm-kind) helm_kind ;;
   agent-path) agent_path ;;
-  *) echo "usage: $0 terraform|ansible|ansible-docker|helm|helm-kind|agent-path" >&2; exit 2 ;;
+  claude-image) claude_image ;;
+  *) echo "usage: $0 terraform|ansible|ansible-guard|ansible-docker|helm|helm-kind|agent-path|claude-image" >&2; exit 2 ;;
 esac

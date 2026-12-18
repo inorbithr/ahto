@@ -10,6 +10,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/protocol/clientidem"
 	"github.com/inorbithr/ahto/src/records"
+	"github.com/inorbithr/ahto/src/ui"
 )
 
 // outputFlag is -o, --output on every command that prints records (atlas/rfc/0004,
@@ -41,7 +42,26 @@ func printRecords(cmd *ucli.Command, recs any, doc any, t table) error {
 	if n, _ := cmd.Root().Metadata[notesMeta].(*clientidem.Notes); n.WasReplayed() && cmd.String("output") == "json" {
 		doc = markReplayed(recs, doc)
 	}
+	if r := fancyOut(cmd); r != nil {
+		t.HeaderStyle = func(h string) string { return r.Paint(ui.Muted, h) }
+	}
 	return records.Write(cmd.Writer, cmd.String("output"), recs, doc, t)
+}
+
+// outOptions is how fancyOut detects a terminal: the defaults, and a test sets TTY and Env.
+var outOptions ui.Options
+
+// fancyOut is a renderer on the command's stdout when it prints text to a terminal that
+// takes colour (a terminal, NO_COLOR empty, TERM not dumb: ui.Colors), and nil for a pipe, a
+// file, json, jsonl, csv or a test buffer, which keep today's plain bytes.
+func fancyOut(cmd *ucli.Command) *ui.Renderer {
+	if cmd.String("output") != "text" {
+		return nil
+	}
+	if r := ui.New(cmd.Writer, outOptions); r.Mode() == ui.Fancy {
+		return r
+	}
+	return nil
 }
 
 // markReplayed is the json answer with "replayed": true as its first field, when the

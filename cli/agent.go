@@ -437,19 +437,24 @@ func localSession(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface
 // errNoNodeKey says this node has no network key to sign in with.
 var errNoNodeKey = errors.New("no network key: nothing to sign in with")
 
-// ownerSignIn is the one place this node's own key signs in as the owner of a gateway on
-// this machine at addr, through sign (gRPC for localSession, HTTP for ownerSession). It
-// returns "" when identity is off or the gateway is elsewhere, errNoNodeKey when there is
-// no key, and any other error as it is (NOT_FOUND "no genesis yet" included).
+// ownerSignIn is the one place this node's owner key signs in as the owner of a gateway on
+// this machine at addr, through sign (gRPC for localSession, HTTP for ownerSession): the
+// key of identity.owner_key_file, else the node's own (ownerKey). It returns "" when
+// identity is off or the gateway is elsewhere, errNoNodeKey when there is no key, and any
+// other error as it is (NOT_FOUND "no genesis yet" included). A refusal comes with the
+// cause the local log gives, when it gives one (explainRefusal).
 func ownerSignIn(cfg Settings, addr string, sign func(k crypto.Signer, self string) (string, error)) (string, error) {
 	if !protocol.LoopbackAddr(addr) {
 		return "", nil
 	}
-	k, self, err := nodeKey(cfg)
+	k, self, err := ownerKey(cfg)
 	if err != nil {
-		return "", errNoNodeKey
+		return "", err
 	}
-	s, _, err := signInOutcome(sign(k, self))
+	s, refused, err := signInOutcome(sign(k, self))
+	if refused {
+		err = explainRefusal(cfg, k, err)
+	}
 	return s, err
 }
 

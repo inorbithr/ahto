@@ -635,3 +635,27 @@ func TestOpenAPIValid(t *testing.T) {
 		}
 	}
 }
+
+// With Options.Authorize set, a surface that does not say how it authorizes is not served: it
+// answers 403 for everyone, while the same surface is served when sign-in is off.
+func TestMountRefusesUnauthorizedSurface(t *testing.T) {
+	plain := NewSurface("plain", "/plain/", func(*Gateway) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "plain-answer") })
+	})
+	allow := func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "", nil }
+
+	_, off := serveWith(t, Settings{}, Options{Surfaces: []Surface{plain}})
+	if code, body := do(t, "GET", off+"/plain/x", ""); code != http.StatusOK || body != "plain-answer" {
+		t.Errorf("sign-in off: %d %s", code, body)
+	}
+	_, on := serveWith(t, Settings{}, Options{Surfaces: []Surface{plain}, Authorize: allow})
+	if code, body := do(t, "GET", on+"/plain/x", ""); code != http.StatusForbidden || strings.Contains(body, "plain-answer") {
+		t.Errorf("sign-in on: %d %s", code, body)
+	}
+	// The built-in surfaces still answer, and so does the document and the health check.
+	for _, p := range []string{"/healthz", "/openapi.json", "/v1/base/ping"} {
+		if code, _ := do(t, "GET", on+p, ""); code != http.StatusOK {
+			t.Errorf("GET %s with sign-in on: %d", p, code)
+		}
+	}
+}

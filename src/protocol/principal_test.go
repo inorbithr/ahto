@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
@@ -68,6 +69,34 @@ func TestAuthorizeCaller(t *testing.T) {
 	}
 }
 
+// Options.Redact is asked once for each call Authorize let through and edits the answer every
+// surface sends; a call it returns nil for is answered as the backend sent it.
+func TestRedactEditsAnswers(t *testing.T) {
+	asked := 0
+	_, url := serveWith(t, Settings{}, Options{
+		Authorize: func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "p1", nil },
+		Redact: func(_ *Caller, rpc *transcode.Rpc) func(proto.Message) {
+			asked++
+			if rpc.Short != "base.Ping" {
+				return nil
+			}
+			return func(m proto.Message) {
+				r := m.ProtoReflect()
+				r.Set(r.Descriptor().Fields().ByName("message"), protoreflect.ValueOfString("redacted"))
+			}
+		},
+	})
+	if _, body := do(t, "GET", url+"/v1/base/ping?message=hi", ""); !strings.Contains(body, "redacted") || strings.Contains(body, "hi") {
+		t.Errorf("the answer was not edited: %s", body)
+	}
+	if _, body := do(t, "GET", url+"/v1/base/info", ""); strings.Contains(body, "redacted") {
+		t.Errorf("a call Redact declined was edited: %s", body)
+	}
+	if asked != 2 {
+		t.Errorf("Redact asked %d times for 2 calls", asked)
+	}
+}
+
 func must[T any](v T, err error) T {
 	if err != nil {
 		panic(err)
@@ -111,6 +140,31 @@ func TestCallerLoopbackMetadata(t *testing.T) {
 		}
 		if got := md.Get(MDSurface); len(got) != 1 || got[0] != SurfaceMCP {
 			t.Errorf("surface: %q", got)
+		}
+	}
+}
+
+// A request that carries the gateway's own metadata names as headers (a client of another
+// machine can send any header) does not make its caller a loopback one: the backend's metadata
+// is built from the Caller the gateway derived from the socket, and the client's headers are
+// not copied into it.
+func TestForgedLoopbackHeaderIgnored(t *testing.T) {
+	r := httptest.NewRequestWithContext(t.Context(), "GET", "/v1/x", nil)
+	r.Header.Set(MDLoopback, "1")
+	r.Header.Set(MDPerson, "p1")
+	r.Header.Set(MDAddr, "198.51.100.77")
+	c := callerOf(httptest.NewRecorder(), r, false)
+	md, _ := metadata.FromOutgoingContext(c.outgoing(r.Context(), "", SurfaceREST))
+	if got := md.Get(MDLoopback); len(got) != 0 {
+		t.Errorf("forged loopback header reached the backend: %q", got)
+	}
+	if got := md.Get(MDPerson); len(got) != 1 || got[0] != "" {
+		t.Errorf("forged person header reached the backend: %q", got)
+	}
+	// The address the limiter keys is the gateway's own, never a client's header named ahto-addr.
+	for _, v := range md.Get(MDAddr) {
+		if v == "198.51.100.77" {
+			t.Errorf("forged ahto-addr header reached the backend: %q", md.Get(MDAddr))
 		}
 	}
 }

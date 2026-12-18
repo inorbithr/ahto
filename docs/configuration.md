@@ -281,6 +281,7 @@ agents:
   default: claude
   max_detached_per_person: 2   # runs one person keeps going after their call (keep_running); 0 turns it off
   max_detached: 8              # the same for the whole gateway
+  task_runs: false             # a run may name its task (task_id) and parent run (parent_run_id); off ignores both
 debug:
   path: ~/.local/share/ahto/debug/debug.duckdb   # the default is debug/debug.duckdb in ahto's data folder
   retention_days: 7                              # 1 to 90

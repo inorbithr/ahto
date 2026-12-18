@@ -39,12 +39,12 @@ import {
   underFeeds,
   type Level,
 } from "../security-data.ts";
-import { findingsAddress, getPosture, listFindings, postureAddress, type FindingQuery } from "../source.ts";
+import { findingsAddress, getPosture, listFindings, postureAddress, type FindingQuery } from "../security-source.ts";
 import type { GetPostureResponse, ListFindingsResponse } from "../gen/ahto/security/v1/security_pb.ts";
 import { intervalText, untilText } from "../sync.ts";
 import { CARD, LENS_TILES, RepoCard, RepoState, activeJob, lensAt, openAdd, useJobs } from "./lake.tsx";
 import { FeedsBanner, StatusMark, SeverityBar, SeverityLegend } from "./security-charts.tsx";
-import { shortName } from "./workbench.tsx";
+import { shortName } from "./shell.tsx";
 
 // ── The docs entry ──────────────────────────────────────────────────────────────────────────────────────
 

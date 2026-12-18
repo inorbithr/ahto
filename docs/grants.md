@@ -21,6 +21,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.agent.v1.AgentService.WatchRun` | runs.dispatch | read, stream |
 | `ahto.base.v1.BaseService.CheckUpdate` | read | read |
 | `ahto.base.v1.BaseService.GetInfo` | read | read |
+| `ahto.base.v1.BaseService.GetSandbox` | read | read |
 | `ahto.base.v1.BaseService.ListServices` | read | read |
 | `ahto.base.v1.BaseService.Ping` | read | read |
 | `ahto.base.v1.BaseService.Watch` | read | read, stream |
@@ -60,17 +61,23 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.identity.v1.IdentityService.AcceptInvite` | public | write |
 | `ahto.identity.v1.IdentityService.AddCredential` | session | write |
 | `ahto.identity.v1.IdentityService.AdmitWorkload` | network.admin | write |
+| `ahto.identity.v1.IdentityService.BindDeviceKey` | public | write |
 | `ahto.identity.v1.IdentityService.CancelQuorumRequest` | network.admin | write |
 | `ahto.identity.v1.IdentityService.CheckpointLog` | network.admin | write |
+| `ahto.identity.v1.IdentityService.CompleteSignIn` | public | write |
+| `ahto.identity.v1.IdentityService.ConfirmRemovalStep` | session | write |
 | `ahto.identity.v1.IdentityService.CreateInvite` | network.admin | write |
 | `ahto.identity.v1.IdentityService.CreateOneTimeCode` | public | write |
 | `ahto.identity.v1.IdentityService.CreateSignInChallenge` | public | write |
 | `ahto.identity.v1.IdentityService.ExportAuditEvents` | network.admin | read, stream |
+| `ahto.identity.v1.IdentityService.FinishProviderSignIn` | public | write |
 | `ahto.identity.v1.IdentityService.GetAuthorityStatus` | read | read |
 | `ahto.identity.v1.IdentityService.GetNetworkPolicy` | read | read |
 | `ahto.identity.v1.IdentityService.GetPerson` | session | read |
+| `ahto.identity.v1.IdentityService.GetRemoval` | network.admin | read |
 | `ahto.identity.v1.IdentityService.GetSession` | session | read |
 | `ahto.identity.v1.IdentityService.GrantRole` | network.admin | write |
+| `ahto.identity.v1.IdentityService.LiftSuspension` | session | write |
 | `ahto.identity.v1.IdentityService.ListAuditEvents` | network.admin | read |
 | `ahto.identity.v1.IdentityService.ListCredentials` | session | read |
 | `ahto.identity.v1.IdentityService.ListGuardians` | network.admin | read |
@@ -86,12 +93,25 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.identity.v1.IdentityService.SetNetworkPolicy` | network.admin | write |
 | `ahto.identity.v1.IdentityService.SignOut` | session | write |
 | `ahto.identity.v1.IdentityService.SignQuorumRequest` | session | write |
+| `ahto.identity.v1.IdentityService.StartProviderSignIn` | public | write |
 | `ahto.identity.v1.IdentityService.StartRecoveryRehearsal` | network.admin | write |
 | `ahto.identity.v1.IdentityService.VerifySignIn` | public | write |
+| `ahto.identity.v1.IdentityService.WatchRemoval` | network.admin | read, stream |
+| `ahto.identity.v1.IdentityService.WatchSignIn` | public | read, stream |
+| `ahto.monitor.v1.MonitorService.AddMonitor` | network.admin | write |
+| `ahto.monitor.v1.MonitorService.GetMonitor` | read | read |
+| `ahto.monitor.v1.MonitorService.GetSeries` | read | read |
+| `ahto.monitor.v1.MonitorService.GetSummary` | read | read |
+| `ahto.monitor.v1.MonitorService.ListMonitors` | read | read |
+| `ahto.monitor.v1.MonitorService.ListRuns` | read | read |
+| `ahto.monitor.v1.MonitorService.RemoveMonitor` | network.admin | write |
 | `ahto.p2p.v1.P2PService.AdmitMember` | network.admin | write |
+| `ahto.p2p.v1.P2PService.AnnounceJoin` | network.admin | write |
 | `ahto.p2p.v1.P2PService.CreateInvite` | network.admin | write |
 | `ahto.p2p.v1.P2PService.CreateNetwork` | network.admin | write |
+| `ahto.p2p.v1.P2PService.DeclineJoinRequest` | network.admin | write |
 | `ahto.p2p.v1.P2PService.FinishJoin` | network.admin | write |
+| `ahto.p2p.v1.P2PService.GetJoinStatus` | network.admin | read |
 | `ahto.p2p.v1.P2PService.GetMemberAt` | network.admin | read |
 | `ahto.p2p.v1.P2PService.GetSelf` | network.read | read |
 | `ahto.p2p.v1.P2PService.JoinNetwork` | network.admin | write |
@@ -105,10 +125,18 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.p2p.v1.P2PService.WatchJoinRequests` | network.admin | read, stream |
 | `ahto.p2p.v1.P2PService.WatchPeers` | network.admin | read, stream |
 | `ahto.p2p.v1.PhoneLinkService.ListPhones` | phone.link | read |
+| `ahto.p2p.v1.PhoneLinkService.PublishAgents` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.PublishDetail` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.PublishItems` | phone.link | write |
+| `ahto.p2p.v1.PhoneLinkService.PublishOffers` | phone.link | write |
+| `ahto.p2p.v1.PhoneLinkService.PublishShares` | phone.link | write |
+| `ahto.p2p.v1.PhoneLinkService.PublishStatus` | phone.link | write |
+| `ahto.p2p.v1.PhoneLinkService.PushTerminalFrame` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.ResolveAnswer` | phone.link | write |
+| `ahto.p2p.v1.PhoneLinkService.ResolvePhoneRequest` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.WatchLink` | phone.link | write, stream |
+| `ahto.picture.v1.PictureService.Check` | network.admin | read |
+| `ahto.picture.v1.PictureService.Make` | network.admin | read |
 | `ahto.security.v1.SecurityService.GetAdvisory` | read | read |
 | `ahto.security.v1.SecurityService.GetPosture` | read | read |
 | `ahto.security.v1.SecurityService.GetSources` | read | read |

@@ -12,6 +12,8 @@ import (
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/inorbithr/ahto/src/bundle"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/objstore"
@@ -206,6 +208,9 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 		return err
 	}
 	defer func() { _ = l.Close() }()
+	if err := refuseBarred(ctx, l); err != nil {
+		return err
+	}
 	version := cmd.String("ahto-version")
 	if version == "" {
 		version = cmd.Root().Version
@@ -270,16 +275,38 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	return state.Save(statePath)
 }
 
+// refuseBarred is the bundle's way out through the one exposure rule (atlas/rfc/0062): a lake
+// that holds a repository on never_share, removed or not (its rows stay until a gc), is not
+// published. The error names the repository on the owner's own terminal and nothing leaves.
+func refuseBarred(ctx context.Context, l *lake.Lake) error {
+	cfg, _ := config.FromContext[Settings](ctx)
+	if len(cfg.NeverShare) == 0 {
+		return nil
+	}
+	never := p2p.NewShares(nil)
+	if err := never.SetNever(cfg.NeverShare); err != nil {
+		return err
+	}
+	c, err := crawl.LoadCatalog(l)
+	if err != nil {
+		return err
+	}
+	for _, r := range c.Repos() {
+		if never.Barred(r.IdentityKey) {
+			return fmt.Errorf("bundle: the lake holds %s, which is on never_share: it is not published (atlas/rfc/0062)", r.IdentityKey)
+		}
+	}
+	return nil
+}
+
 // errNoBundleKey is the one "nothing to trust" case, apart from a key that does not parse.
 var errNoBundleKey = errors.New("no trusted publisher key: pass --key ed25519:<base64> (repeat for more) or set " + envBundleKeys)
 
 // bundleKeys is every key `bundle fetch` trusts: the flag, the environment, then the build's.
 func bundleKeys(flag []string) ([]ed25519.PublicKey, error) {
 	all := append([]string(nil), flag...)
-	all = append(all, strings.FieldsFunc(os.Getenv(envBundleKeys), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' })...)
-	if publisherKey != "" {
-		all = append(all, publisherKey)
-	}
+	all = append(all, keyList(os.Getenv(envBundleKeys))...)
+	all = append(all, compiledKeys()...)
 	var keys []ed25519.PublicKey
 	for _, k := range all {
 		pub, err := p2p.ParseCA(k)
@@ -288,9 +315,19 @@ func bundleKeys(flag []string) ([]ed25519.PublicKey, error) {
 		}
 		keys = append(keys, pub)
 	}
-	if len(keys) == 0 {
+	// One key signs bundles and releases, so one revoked list covers both (RFC 0054).
+	revoked, err := compiledRevoked()
+	if err != nil {
+		return nil, fmt.Errorf("this build's revoked list is unreadable: %w", err)
+	}
+	left := bundle.Unrevoked(keys, revoked)
+	if len(left) == 0 {
+		if len(keys) > 0 {
+			return nil, errors.New("every publisher key given is on this build's revoked list; get a build with the new key (CREDENTIALS.md, section: If the publisher key leaks)")
+		}
 		return nil, errNoBundleKey
 	}
+	keys = left
 	return keys, nil
 }
 

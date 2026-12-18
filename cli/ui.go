@@ -84,17 +84,10 @@ func openLink(w io.Writer, link string) {
 	}
 }
 
-// stdoutIsTerminal reports whether stdout is a terminal, not a pipe, a log or `docker exec`
-// without a tty.
-func stdoutIsTerminal() bool {
-	fi, err := os.Stdout.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
-}
-
 // canOpenBrowser reports whether opening a browser can plausibly work: output is a
 // terminal, this is not a container, and on Linux a display exists.
 func canOpenBrowser() bool {
-	if !stdoutIsTerminal() {
+	if !stdoutTTY() {
 		return false
 	}
 	if _, err := os.Stat("/.dockerenv"); err == nil {

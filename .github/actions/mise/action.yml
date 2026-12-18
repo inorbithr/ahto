@@ -1,0 +1,39 @@
+name: mise
+description: >-
+  Install mise (pinned) and its tools. The mise binary comes from a cache keyed by its version, so a
+  job does not depend on the unauthenticated github.com download every time (issue 1743), and one
+  failed install is retried once. The action verifies a cached binary against mise's signed
+  checksums before it runs it, so a poisoned cache entry is rejected, not executed.
+inputs:
+  install_args:
+    description: Tools to install, as for `mise install` (empty installs everything in mise.toml).
+    default: ''
+  version:
+    description: The mise version to install and cache. Bump it here, in one place.
+    default: 2026.12.9
+
+runs:
+  using: composite
+  steps:
+    # The action's own bin directory: mise, its version record and the signed checksums.
+    - id: restore
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.os == 'Windows' && format('{0}\mise\bin', env.LOCALAPPDATA) || '~/.local/share/mise/bin' }}
+        key: mise-bin-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version }}
+    - id: first
+      continue-on-error: true
+      uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      with:
+        version: ${{ inputs.version }}
+        install_args: ${{ inputs.install_args }}
+        cache: false
+    - if: steps.first.outcome == 'failure'
+      shell: bash
+      run: sleep 20
+    - if: steps.first.outcome == 'failure'
+      uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      with:
+        version: ${{ inputs.version }}
+        install_args: ${{ inputs.install_args }}
+        cache: false

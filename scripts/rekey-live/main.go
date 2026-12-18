@@ -10,6 +10,8 @@
 // log refuses an entry past the wall-clock bound:
 //
 //	rekey-live future <key file> <network id> <draft base64>
+//
+// A tester joins with `ahto identity join` and signs in again with `ahto identity login` (docs/identity.md).
 package main
 
 import (

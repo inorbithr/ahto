@@ -582,6 +582,61 @@ A bug found and fixed before any push: in a burst, the editor's value-sync effec
 
 Void: an earlier reading ("no gain when typing", 81 commits on both sides) came from a build that still had that bug and from runs where two measure loops overlapped. A timer clock (a 100 ms trailing timer) was tried in code but not measured, so it is not shipped.
 
+## Follow-up 2026-12-13: the people and history lists windowed, the folder listing not (PR D)
+
+Asked: draw the long lists the way the probe and hit lists are (`useRowList`, `useBand`, `FilterBox` from `row-window.ts`): the people table, the history list and the folder listing. Found (django, 3,209 people, 390x844, 4x CPU, Fast 3G): each list at its end held 5,174 to 6,116 DOM nodes.
+
+Changed: `row-list.tsx` now holds `FilterBox`, `Gap` and `ListGap`, folded out of `debugger.tsx` where the probe table carried its own copies; `row-window.ts` takes any scrolling element. The history list uses `useRowList` (the people table did in rounds 1 and 2; see round 3); the people table has a filter box (the first 300 matches are listed, as before). The query editor's `latest` prop is now a stable callback, so its sync effect no longer runs on every render (`test/lists-window.test.ts`).
+
+Round 1 (band of 10 rows each side, step 5) cut the nodes but lost on CPU: in a fling of 600 px per step the band left its drawn rows on every step, so React committed 22 to 116 times against 2 to 17. Cause: the band was recomputed on every scroll frame and the overscan (10 rows, about 400 px) was less than one step. Fix in `useBand`: the band is held while the viewport stays inside it (no state change, no render), and when it leaves, the new band is a screen of rows each side (never under the old 10). Row keys are the commits' and people's own, so React reuses rows.
+
+Round 2, one loop, base and branch interleaved, median of 5. Fling: 30 steps of 600 px (people, tree) or 40 steps of 800 px (commits). Slow: 30 steps of 120 px, 100 ms apart, which reads like a person.
+
+| list, scenario | DOM nodes base / branch | script ms | task ms | React commits | heap MB |
+|--|--|--|--|--|--|
+| people, fling | 5610 / 2577 | 99 / 167 | 874 / 981 | 3 / 12 | 20.7 / 15.3 |
+| people, slow | 5610 / 2644 | 103 / 112 | 838 / 783 | 3 / 8 | 13.5 / 22.3 |
+| tree (tests/), fling | 6116 / 3729 | 11 / 82 | 664 / 801 | 3 / 15 | 14.2 / 16.3 |
+| tree (tests/), slow | 6116 / 3923 | 11 / 27 | 565 / 600 | 2 / 5 | 14.6 / 19.2 |
+| commits, fling | 5174 / 1842 | 431 / 474 | 1303 / 1420 | 16 / 63 | 18.2 / 10.5 |
+| commits, slow | 5174 / 1993 | 438 / 333 | 1247 / 981 | 16 / 24 | 18.3 / 14.0 |
+
+Decision. The folder listing loses on script and task in both scenarios (its rows cost 11 ms on base), so it is drawn whole again; the window code is removed from `views/code.tsx`. The history list wins the slow scroll clearly (script -24 percent, task -21 percent, nodes -62 percent, heap -4 MB) and costs +10 percent script and +9 percent task in the fling. The people table ties the slow scroll on script (112 against 103 ms, within run noise) and is 7 percent better on task, with 53 percent fewer nodes; in the fling it costs 68 ms more script and 107 ms more task. Both stay windowed because a person scrolls the slow way and the node count is the lasting gain; the fling cost remains and is stated in the PR.
+
+Found and fixed: a blank row with a span of 4 columns in the people table added a phantom column on a phone, which halved the Person column; the span is now 3.
+
+Round 3 (supersedes the people decision above). Cause found with a CPU profile of the people fling (sampling at 200 us, 4x CPU): on base the scroll costs 3 ms of script; on the round 2 branch it cost 100 ms, of which `getBoundingClientRect` was 55 ms self time. `useRowList`'s measuring effect read the height of every drawn row after every render, a forced layout per render. Fix in `useRowList`: a row's height is read once, when its row first enters the band (a cache by row index, cleared when the list's length or the window's width changes), and the effect runs when the band moves, not on every render; nothing reads layout in the scroll handler. After the fix `getBoundingClientRect` is 10 ms in the same profile; what remains is React and the browser's layout and style for the rows the scroll creates (layout 72 ms and style 32 ms against 0 on base, where all 300 rows were drawn at load).
+
+Heap. The round 2 slow-scroll heap (13.5 against 22.3 MB) was not retained memory. `Performance.getMetrics` `JSHeapUsedSize` counts garbage not yet collected, and a windowed list allocates more short-lived row objects as it moves. After a forced GC (`HeapProfiler.collectGarbage`, now taken in `measure.mjs` as `heapGC`) the branch holds less than base: people slow 12.0 base against 10.1 branch, three runs before the final loop 12, 11.5, 12 against 10.1, 10, 10. No heap snapshot diff was needed to name an owner: nothing grows. Heap in the table below is the one after GC.
+
+One loop, five runs each, base and branch interleaved, 390x844, 4x CPU, Fast 3G for the load, django for people and commits, a faked 500-probe answer for the Debugger lists (as in PR 8 and PR 9). Median. Each cell is base / branch. The people rows describe the window variant that was dropped: what ships draws the people table whole, as main does (main already slices people to 300 rows), so its numbers are main's.
+
+| list, scenario | DOM nodes | script ms | task ms | React commits | heap MB after GC |
+|--|--|--|--|--|--|
+| people, fling (dropped window variant) | 5610 / 2578 | 96 / 152 | 858 / 926 | 3 / 12 | 11.8 / 10.0 |
+| people, slow (dropped window variant) | 5610 / 2645 | 92 / 103 | 803 / 730 | 3 / 9 | 12.0 / 10.1 |
+| commits, fling | 5174 / 1843 | 426 / 401 | 1283 / 1248 | 16 / 45 | 11.1 / 8.4 |
+| commits, slow | 5174 / 1994 | 447 / 318 | 1254 / 979 | 16 / 25 | 11.0 / 8.5 |
+| probe list (500), fling | 804 / 939 | 343 / 250 | 1343 / 1038 | 101 / 46 | 7.0 / 7.1 |
+| probe list (500), slow | 804 / 939 | 235 / 173 | 963 / 744 | 68 / 34 | 7.1 / 7.1 |
+| hit list (500), fling | 586 / 657 | 115 / 77 | 364 / 266 | 35 / 15 | 5.8 / 5.9 |
+| hit list (500), slow | 665 / 841 | 83 / 19 | 245 / 90 | 31 / 3 | 5.8 / 5.8 |
+
+Decision. Kept only where it wins or ties on script, task and heap: the history list (wins everywhere, nodes -64 and -61 percent), and the probe and hit lists, which the shared `useBand` change also reaches: script and task fall (the held band halves the React commits), heap ties, and the drawn nodes rise by 17 percent (probes) and 11 to 26 percent (hits) because the band is now a screen of rows each side, not 10 rows. The people table loses the fling on script (152 against 96 ms) and task (926 against 858 ms) even with the fix: the window moves the cost of drawing 300 rows from load to the scroll, and a fling touches them all. Its window is dropped (all rows drawn, as on main) and the filter box stays: it is the feature, and it works over the whole list. `useRowList` stays for the history, probe and hit lists; no parameter was needed to keep the old tuning for the probe and hit lists, since they did not regress on time.
+
+Screenshots at the top of the people, history, probe and hit lists, base against branch, are byte-identical (390x844).
+
+Not measured: a fast phone with no throttle, touch scrolling.
+
+Round 4 (review of the head 075e0b88). Changed, none of it on the scroll path, so no new measurement: the band, the cache and the draw are as measured in round 3.
+
+- Resize. `useBand`'s measure returned early while the viewport stayed inside the held band, and `useRowList`'s effect ran only when the band moved, so a narrower window (rows wrap, every height changes) never cleared the height cache. The resize handler now drops the held band, and the hook keeps the width in a state (once a frame) that is a dependency of the measuring effect. The cache and hold logic are pure functions now (`holdsBand`, `newHeights`, `syncHeights`, `noteHeight`, `meanHeight`), tested in `test/lists-window.test.ts`: held inside the band, drawn anew on leaving, cleared on a change of length or width.
+- Heights are kept by row key (`data-k`, the commit id in the history; the index elsewhere), and an entry noted again with a height more than 1 px different replaces the old one. A row is still read only when it first enters, so a late change (a font that loads, a wrap) is corrected at the next resize or length change, not at once.
+- History. The list has the filter box (past 60 commits: subject, author or id, over every loaded commit), rows carry `aria-setsize` and `aria-posinset` when rows are left out, and a row that takes focus stays drawn when the band moves away (the focused row is the lit row). The browser's find in page still sees only the drawn commits; the box is the way to search all.
+- The filter. It follows once a frame (`useTyped` in `row-list.tsx`: the box shows each key at once, the list of up to 3,209 rows refilters once per frame), and the one matcher (`rowsMatching`) compares by `nameKey`, as the people merge does: "jose" finds "José". The probe and hit lists use the same hook and matcher.
+- The proof table above: the people rows are the dropped variant; the shipped people table is main's.
+- Not done: a builder change in `query.tsx` that sets the text to what the page already holds while the editor holds other, not yet heard text writes the same `value`, so the editor's sync effect does not run. It needs a key frame between two builder changes; noted, not tested.
+
 ## Follow-up 2026-12-13: people with a limit (PR 13), not built
 
 Asked: pass a limit to `usePeople` where only the top N and the totals are shown, so the 586 KB of authors on go stop gating the board (M12). Found: there is no such place. Every caller shows a count of merged people, and `mergePeople` runs in the browser over the whole list.
@@ -608,3 +663,85 @@ Measured with the answer of each repository (the server's `total` against the pe
 In plain words: a limit would show go as 3,016 people where the page shows 2,825 now, and some top commit counts would be lower, because a person who committed under two names or addresses is two rows on the server and one after the merge, and the second row falls outside the limit. That changes what a person sees, so the change was not made. `readPeople` (Home) already lives with this: it shows the server's total and unmerged rows, and merges across repositories only.
 
 What would make it safe: the server merging (one person per email and name, the same rule as `mergePeople`) and answering the merged total, so the top N and the count are right in one small call; PR 1625 (`active` beside `total`) is the neighbouring change on the same call. Until then the Overview and its inspector keep the full list. Nothing was built or measured here; no code changed.
+
+## Follow-up 2026-12-13: the Overview's tabs (PR 12, item C)
+
+Asked: a click on an Overview tab re-renders only the tab shown; people read once. Measured on the built app (390 x 844, 4x CPU throttle, Fast 3G, django lake, five clicks Activity, Hot spots, People, Security, Overview).
+
+Found. `Overview` (views/lenses.tsx) rebuilt every tab's subtree on every render: the `trends` element, `Areas`, `HotSpots`, the Activity grid, the People table and the Security summary were fresh JSX each render, and the numbers they read (`lines`, `size`, `inScope`, `total`, `mine`, `mineIn(scoped)`, `folders`) were worked out again each time, over all files and all commits. A tab click re-renders `Overview` (the address changes), so each click did all of it. `usePeople` is called three times (the scope's window and the two comparison windows); the three addresses differ, so three reads are needed, and the network answer is already kept by address (`plain`). What repeated was the merge: `mergePeople(peopleFrom(answer))` over 3,209 authors, once per hook instance, and again in the inspector (`OverviewSide`) and the search for the same answer.
+
+Built. Each tab's element is a `useMemo` over its own data, never over `tab`, with the actions it calls (`pickMonth`, `pickYear`, the "all files" link) held in a ref behind stable callbacks. The derived numbers are memoized. `mergedAuthors(answer)` (lake-data.ts) merges once per kept answer (a `WeakMap`); `usePeople` and the search use it. A tab not shown is unmounted, as before.
+
+Tried and dropped: React's `Activity` to keep each visited tab mounted and hidden. Median of 5, base / Activity / memo only:
+
+| scenario | script ms | TBT ms | React commits | task ms | heap after GC MB | DOM nodes |
+|--|--|--|--|--|--|--|
+| 5 tab clicks | 657 / 719 / 445 | 188 / 62 / 48 | 32 / 34 / 33 | 1448 / 1510 / 1229 | 10.4 / 15.4 / 10.2 | 1897 / 9966 / 1897 |
+| 10 clicks (each tab twice) | 1503 / 1003 / 933 | 641 / 57 / 165 | 58 / 66 / 61 | 2728 / 2140 / 2022 | 10.6 / 15.3 / 10.3 | 1897 / 9966 / 1897 |
+
+The shipped build against main, one clean interleaved loop, median of 5:
+
+| scenario | script ms | TBT ms | React commits | task ms | heap after GC MB | DOM nodes |
+|--|--|--|--|--|--|--|
+| 5 tab clicks | 627 -> 445 | 169 -> 55 | 32 -> 33 | 1401 -> 1241 | 10.4 -> 10.0 | 1897 -> 1897 |
+| 10 clicks | 1444 -> 894 | 553 -> 147 | 60 -> 61 | 2573 -> 1952 | 10.6 -> 10.3 | 1897 -> 1897 |
+| cold load of the Overview (script, TBT, commits, task) | 245 -> 250 | 116 -> 125 | 22 -> 22 | 444 -> 459 | 10.1 -> 10.6 | 1753 -> 1753 |
+
+The cold load is the same within the run's noise. The CPU profile of the five clicks names what fell: the Overview's own render (`$` in the lenses chunk) went from 91 ms self to 29 ms (one profile of five clicks each; minified React names differ between builds, so the reconciler's rows are not compared one by one, and its main render function stays near 140 ms) because the tab shown is still mounted each click. The commit count did not fall (32 -> 33): a click still commits a few times (the address, the hash listener, the tab's own loads). Screenshots of every tab at 390 and 1280 px, direct and after clicking through all tabs, are byte-identical in 28 of 30 pairs; the two People shots at 390 px differ in 1 and 57 edge pixels (at most 20 of 255 levels, same size).
+
+Keeping tabs mounted did not beat memoizing on script or task time even on a revisit, and it drew five times the nodes and 5 MB more heap, so it was dropped. Row-window.ts: `useRowList`'s effect returned early for a seen key before `noteHeight`, so `noteHeight`'s replace (a height that changed by over 1 px) never ran for a seen row. It now reads the rows that came into the band since the last read (`entered`), so a row that left and came back is read and replaced when it changed; rows that stayed in the band are not read.
+
+Not done: a unit test that renders `Overview` twice and counts the hidden tabs' work needs a DOM; the app has none in its tests (no new dependency was added). The tests cover `mergedAuthors` (one merge per answer), `entered` and `noteHeight`.
+
+Round 2 (2026-12-13, review of PR 1658). Four changes. (1) `useRowList`'s read filter is now `unread(h, prev, i, key)`: a row is read when it entered the band or when its key has no height yet. Before, `entered` alone skipped a re-sort or a filter that kept the length, because the rows at the same indices carried new keys and nothing had entered the band. (2) The tab panels are built by `panelCache` (`overview-panels.ts`), a plain cache of one panel per tab: a panel is built only when its tab is shown and kept while its deps are the same, so a hidden tab's builder does not run (counted in `test/overview-tabs.test.ts`). The `HotSpots` panel is stateless (no filter, sort, expanded row or scroll of its own; `Panel` and `Areas` hold none either, and the page scrolls in the shared outer box), so remounting it between Overview and Hot spots resets nothing a person sees. (3) The click-actions ref is written in an effect, not in render. (4) Fling, scrolling the commits list (six pages loaded) down and back up, same method (390 x 844, 4x CPU, Fast 3G, django lake, one interleaved loop, median of 5), main -> branch: script 506 -> 536 ms, task 1616 -> 1663 ms, layout and style 180 -> 187 ms, React commits 65 -> 66, DOM nodes 1990 -> 1990, heap after GC 8.7 -> 8.7 MB, TBT 0 -> 0. The runs overlap (script 489-545 against 474-572), so the change neither helps nor costs a fling; it is a correctness fix.
+
+## Follow-up 2026-12-14: debug.ts and the generated protobuf load with their routes (#1552)
+
+Issue #1552: `debug.ts` (101 KB of source, with the 78 KB API catalog) and the generated protobuf sat in the entry chunk although #1549 made the pages lazy. The cause was the shell, not the pages: `views/workbench.tsx` (probe list under the tree), `views/code-file.tsx` (the Add probe form and its reads) and `views/code-history.tsx` (`rowsMatching`) imported `debug.ts`; `source.ts` imported `security_pb.ts` (91 KB of source) for six security reads; `selection-bar.ts` and `name-card.ts` imported `functions.ts` and with it `function_pb.ts` and `service_pb.ts` (57 KB); `charts.tsx` imported `LEVEL_TEXT` from `security-data.ts`, which holds the security enums.
+
+What was built, with no new loader pattern (the same `lazy()` and `import()` the pages use):
+- `debug-lite.ts` holds what the entry needs of the Debugger: `debuggerAt`, `DebugTab`, `debugOff`, `rowsMatching`, `siteProblem`. `debug.ts` re-exports them, so the Debugger and the tests keep one address.
+- `views/repo-probes.tsx` (the repository probe list) and `views/code-probe.tsx` (the probe form) are `lazy()` imports in `workbench.tsx` and `code-file.tsx`. `useProbeBuild` stays a hook in `code-file.tsx` and reads through `import("../debug.ts")` inside its loads, so the module loads with the first probe read on a Go file with the Debugger on.
+- `security-source.ts` holds the six security reads that were in `source.ts`; `security-level.ts` holds `Level`, `LEVELS` and `LEVEL_TEXT` (re-exported by `security-data.ts`). Every importer of the security reads is a lazy page.
+- `selection-bar.ts` and `name-card.ts` call `import("./functions.ts")` inside the async read that needs it.
+- `test/lazy-routes.test.ts` walks the static imports from `main.tsx` (type-only imports and `import()` skipped) and fails if `debug.ts`, `security-source.ts`, `security-data.ts`, `functions.ts`, the two new lazy files or any `security_pb`, `function_pb`, `service_pb` or `debug_pb` module is in the entry.
+
+What had to stay in the entry: `source_pb.ts` (188 KB of source) and its small extension modules (`options_pb`, `http_pb`, `annotations_pb`, `field_behavior_pb`), because `source.ts` parses every repository, tree, history and file answer with its schemas on every route, and `@bufbuild/protobuf` with its descriptor runtime (`descriptor_pb`, 66 KB). Splitting `source_pb.ts` by schema is not possible here: `protoc-gen-es` emits one module per proto file with one file descriptor, so a schema cannot be separated from its file. Not tried: splitting the source proto file itself.
+
+Measured (same machine, built with `vite build`, `vite preview --port 8295`, no API, Chrome 390x844, 4x CPU, 1.6 Mbit/s and 562.5 ms latency as in the method above, cache off, median of 3):
+
+| | before (main) | after |
+|---|---|---|
+| entry `index-*.js` raw | 959,315 | 779,574 (-179,741, -18.7%) |
+| entry gzip -9 | 307,563 | 244,892 (-62,671, -20.4%) |
+| `debug-*.js` chunk raw / gzip | in the entry | 116,103 / 37,435 |
+| `functions-*.js` (client, new split) raw / gzip | in the entry | 19,269 / 8,081 |
+| FCP `#/home`, `#/code`, `#/debugger` (ms) | 1404, 1408, 1404 | 1416, 1424, 1428 |
+| wire KB `#/home`, `#/code`, `#/debugger` | 349, 328, 382 | 348, 266, 361 |
+
+Reading it. The entry is 180 KB smaller raw and 63 KB smaller gzipped, and the Code route (repository page) downloads 62 KB less and the Debugger 21 KB less. Mobile FCP does not move (1.40 to 1.43 s both ways): since #1549 the first paint is the wordmark in `index.html` with the entry's CSS, which does not wait for the script, so a smaller script cannot make it earlier; the gain is in bytes and in parse and run time after the first paint. Home ships the same bytes as before (348 against 349 KB) because its own chunk needs the Debugger and security reads. Lighthouse was not used; the Playwright setup is the one of this study.
+
+## Follow-up 2026-12-14: the workbench and the lake shell load with their routes (#1551)
+
+Issue #1551: `views/lake.tsx` was imported statically by the shell and by every page, while `views/workbench.tsx` imported its `LakeRepos` with `import()`; the build said `[INEFFECTIVE_DYNAMIC_IMPORT] src/views/lake.tsx is dynamically imported by src/views/workbench.tsx but also statically imported by ...`, and both files (about 4,900 lines) stayed in the entry. The cause was one file doing two jobs. `workbench.tsx` held the window every page draws in (`Shell`, `TopBar`, `RepoMenu`, `StatusFooter`, `LakeDot`, `RightPanel`, `LeftPanel`, `Kv`, `Sec`, `shortName`, `useWorkbenchKeys`, the lazy `SearchDialog`, `RailItem`, `At`, `NotYet`) and the repository workbench itself; `lake.tsx` held the lake shell (`LakeShell`, `LensAtLake`, jobs, the add dialog) and the Repositories page `LakeRepos`.
+
+What was built, with the lazy-route mechanism the pages already use (`LOAD` and `lazyPage` in `app.tsx`; no new loader):
+- `views/shell.tsx` holds the 27 declarations (about 620 lines) that the shell and the pages share, moved as they were. Their dependency closure was computed from the syntax tree: nothing in it needs the rest of `workbench.tsx`, so the move is a cut, not a rewrite. Every importer (the pages, `pages.tsx`, `search.tsx`, `lake.tsx`) now imports those names from `shell.tsx`.
+- `views/workbench.tsx` (the repository workbench and `WorkbenchPage`) is `LOAD.code` in `app.tsx`, so it loads when `#/code` opens.
+- `views/lake-repos.tsx` holds `LakeRepos` and the 11 declarations only it uses (about 680 lines); `workbench.tsx` imports it with `lazy()`. `lake.tsx` keeps the lake shell and what the pages share (`CARD`, `BTN`, `useLake`, `RepoCard`, `openAdd`, ...), and nothing imports it dynamically any more.
+- `test/lazy-routes.test.ts` fails if `views/workbench.tsx` or `views/lake-repos.tsx` is in the entry's static import graph, or if either stops being a lazy import; the walk must still reach `views/shell.tsx` and `views/lake.tsx`.
+
+What stays in the entry: `shell.tsx` and `lake.tsx`, because `LakeShell` is the frame of every route (rail, top bar, status bar, the add-repository dialog, the jobs poll). Moving them out would put the frame behind a chunk load and delay the first paint; `lake.tsx` therefore still reaches `code.tsx` for `useRepos`.
+
+Measured (same machine, `vite build` of origin/main and of the branch, `vite preview --port 8295`, no API, Chrome 390x844, 4x CPU, 1.6 Mbit/s and 562.5 ms latency, cache off, median of 3):
+
+| | before (main) | after |
+|---|---|---|
+| entry `index-*.js` raw / gzip -9 | 779,354 / 244,857 | 725,143 / 229,092 (-54,211 / -15,765) |
+| `workbench-*.js` raw / gzip | in the entry | 41,956 / 14,632 |
+| `lake-repos-*.js` raw / gzip | in the entry | 14,082 / 5,067 |
+| FCP `#/home`, `#/code`, `#/debugger` (ms) | 1408, 1412, 1416 | 1416, 1416, 1408 |
+| wire KB `#/home`, `#/code`, `#/debugger` | 348, 267, 361 | 333, 268, 347 |
+| build warnings | `INEFFECTIVE_DYNAMIC_IMPORT` (lake.tsx), chunk size, `MODULE_LEVEL_DIRECTIVE` | chunk size, `MODULE_LEVEL_DIRECTIVE` |
+
+Reading it. The entry is 54 KB smaller raw and 16 KB smaller gzipped; Home downloads 15 KB less and the Debugger 14 KB less. `#/code` is the route that needs the workbench file and the Repositories page, so it downloads the same (267 against 268 KB). Mobile FCP does not move (1.41 s both ways) for the reason given in the follow-up of 2026-12-12: the first paint is the wordmark in `index.html`. Lighthouse was not used; the Playwright setup is the one of this study.

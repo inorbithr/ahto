@@ -35,6 +35,10 @@ const (
 	tagDetail = 3<<3 | 2
 	tagAnswer = 5<<3 | 2
 	tagPing   = 7<<3 | 2
+	tagPush   = 14<<3 | 2 // the phone's APNs token (RFC 0052, step 10)
+	// A request is field 17: its tag is the varint 0x8a 0x01 (a field over 15 takes two bytes).
+	tagRequest  = 0x8a
+	tagRequest2 = 0x01
 )
 
 // Variables so a test can shorten them.
@@ -47,9 +51,22 @@ var (
 // newPhoneRate is one stream's limiter: the node's cellLimit (connrate.go) over a single slot,
 // perSecond charges a second with burst of them at once. One goroutine owns it, so the slot is
 // never contended.
-func newPhoneRate(perSecond, burst int) *cellLimit {
+func newPhoneRate(perSecond, burst int, slots ...int) *cellLimit {
 	i := time.Second / time.Duration(perSecond)
-	return newCellLimit(i, i*time.Duration(burst), 1)
+	n := 1
+	if len(slots) > 0 {
+		n = slots[0]
+	}
+	return newCellLimit(i, i*time.Duration(burst), n)
+}
+
+// phoneRateSlots sizes the hub's per-phone limiter: keys share slots by a seeded hash, so it is
+// fixed whatever peers there are (at most phoneMaxPeers paired).
+const phoneRateSlots = 256
+
+// requestAllowed charges one request to the phone's budget, shared by all its streams.
+func (h *PhoneHub) requestAllowed(peer string) bool {
+	return h.reqRate.allow(h.reqRate.str(peer), int64(time.Since(h.reqRate.start)))
 }
 
 // phoneAdmit is one stream's admission: a live member of any role the log gives (client or
@@ -128,7 +145,9 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 		_ = st.Reset()
 		return
 	}
+	hub.SetLanguage(c, hello.GetHello().GetLanguage())
 	defer hub.Detach(c)
+	hub.sendChallenge(c) // App Attest, when p2p.phone.attest is not off
 
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
@@ -149,7 +168,9 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 				}
 				buf = AppendFrame(buf[:0], f)
 				_ = st.SetWriteDeadline(time.Now().Add(phoneWriteTimeout))
-				if _, err := checked.Write(buf); err != nil {
+				_, err := checked.Write(buf)
+				c.termTaken(f)
+				if err != nil {
 					_ = st.Reset()
 					return
 				}
@@ -194,7 +215,26 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 				_ = st.Reset() // a flood
 				return
 			}
-		case tagDetail:
+		case tagRequest:
+			if n < 2 || frame[1] != tagRequest2 { // field 17 and no other
+				_ = st.Reset()
+				return
+			}
+			if !hub.requestAllowed(c.Peer) { // over the phone's flood limit, all its streams together: told, and no queue slot is used
+				hub.RefuseRequest(c, frame, phoneReasonRateLimited)
+				continue
+			}
+		case tagPush:
+			if n > phoneMaxSmall || !details.allowOne(now) {
+				_ = st.Reset()
+				return
+			}
+		case tagAttest:
+			if n > phoneMaxAttest || n < 2 || frame[1] != 0x01 || !details.allowOne(now) {
+				_ = st.Reset()
+				return
+			}
+		case tagDetail, tagTermOpen, tagTermClose: // the phone's only terminal messages; any other tag, a frame or input, resets
 			if n > phoneMaxSmall || !details.allowOne(now) {
 				_ = st.Reset()
 				return

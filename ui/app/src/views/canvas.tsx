@@ -147,7 +147,7 @@ import { localStore } from "../local.ts";
 import { EYEBROW, GLASS, KeyHint, Note } from "../parts.tsx";
 import { findFiles, getTree, runQuery } from "../source.ts";
 import { readFile } from "./code-file.tsx";
-import { CANVAS_ADD, Kv, RightPanel, Sec, type At } from "./workbench.tsx";
+import { CANVAS_ADD, Kv, RightPanel, Sec, type At } from "./shell.tsx";
 
 const KEY = (repo: string) => `ahto.canvas.v3.${repo}`;
 /** The first board's key: its notes and pinned files and folders are carried over (readBoard). */

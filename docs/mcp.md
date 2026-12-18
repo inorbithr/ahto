@@ -67,6 +67,7 @@ A tool's name starts with its group.
 | `base` | The gateway itself: version, services, update check, status. | `base_get_info` with `{}` |
 | `p2p` | Networks of your own machines. See [networking](networking.md). | `p2p_list_networks` with `{}` |
 | `decide` | Answers a set of questions about a state in one call. | `decide_decide` with `{"questions": {...}}` |
+| `monitor` | HTTP and TCP checks the gateway runs on a timer, with their up and down history. | `monitor_list_monitors` with `{}` |
 
 Every call goes to the server as `tools/call` with the tool's `name` and its `arguments`. Pass the repository id that `source_list_repositories` gives. The `source_*` and `security_*` tools take it as `repo`; the built-ins take `repository`; either name works for any tool.
 
@@ -493,6 +494,25 @@ VS Code, Gemini CLI and Grok Build cannot run a command for their headers, so th
 `/mcp` with the same headers (Codex and Grok in `config.toml`, Cursor and Gemini in their JSON,
 VS Code through `code --add-mcp`). An old plain HTTP entry at the gateway is replaced by it;
 one that points elsewhere is left alone.
+
+`ahto mcp-proxy` stays connected through a gateway restart, so an agent tab or an app that runs
+it as its MCP command does not have to be restarted. When the gateway refuses its session (401,
+403, 404, or the unauthenticated tool result) it signs in again and repeats the call once. When
+the gateway does not answer, a call waits up to 20 seconds with a growing pause, then gets one
+error that says what is down, since when and that the proxy keeps trying (a tool call that may
+already have reached the gateway is not repeated). Started while the gateway is down, it
+answers `initialize` itself, answers `tools/list` from the last list it saw (kept in the data
+folder, without any header) and sends `notifications/tools/list_changed` when the tools differ
+once the gateway is back. Flags: `--url` (keeps `?tools=`), `--headers-helper '<cmd>'` (a
+command that prints the headers as JSON, run at start and on every sign-in again, without a
+shell, for a gateway in a container: `--headers-helper 'docker exec -u ahto ahto ahto
+mcp-headers --listen 127.0.0.1:8088'`), `--client <label>` (the User-Agent, shown in the
+gateway's call log), and `--status-file <path>` (`{url, state, since, why, last_ok, pid,
+client}`, state `up`, `down` or `signing-in`, rewritten on each change and removed at exit).
+The proxy handles one message at a time, so a call that waits for a gateway that is down
+also holds up the messages behind it (a ping, a cancel) for up to 20 seconds. A call answered
+502 is not repeated, as it may have run.
+Headers stay in memory: never in an argument, a file, stderr or a log.
 A machine that cannot sign in (the gateway runs in a container and this host has no network
 key) is told so: `ahto mcp-headers` and `ahto mcp-proxy` ask the gateway whether it wants a
 sign-in and, when it does, fail with the command to run (`ahto setup --identity on
@@ -541,6 +561,18 @@ ahto setup --agent claude --mcp-url http://127.0.0.1:8088/mcp --helper-prefix "d
 writes `docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088` as the helper: the host and
 port of `--mcp-url`, so it dials the port the gateway was started on, not the container's
 `protocol.listen`. Without `--helper-prefix` the helper is this binary with the same `--listen`.
+With `--helper-prefix` and no `--mcp-url`, setup reads `protocol.listen` where the prefix runs
+(`<prefix> ahto config`, as the gateway's user) and uses that address, not this host's own listen
+port; it stops with the way out (`--mcp-url`) when it cannot read it.
+Before it keeps an existing Claude Code entry's headers helper, setup runs that helper once and
+sends one `tools/list` with its headers. A helper the gateway refuses (it fails, or the answer is
+unauthenticated, "sign in first": a revoked key) is replaced by a helper for the agent credential of
+`--agent-role`, after that new helper has passed the same call; a helper that works is kept as before,
+and a run with `--agent-role owner` never writes the node's key for an agent.
+`ahto doctor` lists every way this machine signs in (the command line, a container's ahto, each Claude
+Code entry that points at ahto, each `ahto mcp-proxy` relay) with the fingerprint of its key and whether
+the log has it live or revoked, and prints the `ahto setup` line for a path that is revoked or uses the
+gateway's own node key.
 `ahto mcp-proxy` for the other agents gets the same `--url`. A `--mcp-url` with no port means
 the scheme's port (80 for http, 443 for https). Run `ahto setup` again to repair an entry an older version wrote with no `--listen`, or another
 one: the helper is replaced in its scope. Only the exact shape setup writes is touched:

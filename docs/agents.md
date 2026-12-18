@@ -30,9 +30,52 @@ others are off until you set them.
 | `ollama` | off | a model on this machine (`http://127.0.0.1:11434/v1`, model `qwen3-coder:30b`, or `qwen3:1.7b` on a small machine), needs no key |
 | `deepseek` | on, ready once a key is set | the DeepSeek API through its Anthropic-compatible endpoint (`https://api.deepseek.com/anthropic`, model `deepseek-flash`), run by the `claude` program; needs `api_key` or `AHTO_AGENTS_DEEPSEEK_API_KEY` |
 
+### Agents in a container
+
+The image `ahto` has no agent program. The image target `claude-release` (or `claude-source`) is
+the same image plus the vendor's `claude` program, pinned to one version and checked by SHA-256
+when the image is built, about 300 MB larger. It sets `AHTO_AGENTS_RUN_AS=agent`: `agents.run_as`
+names the user the agents' programs run as, so a run cannot read what the gateway's user owns
+(its node key, write token and sessions, all mode 0600 in 0700 folders). The gateway starts the
+program as that user, needs CAP_SETUID, CAP_SETGID and CAP_CHOWN for it (the image gives them to
+the `ahto` file), and refuses the run when it cannot; it never falls back to its own user. The
+program's home is `/data/agent`, on the data volume, owned by `agent` and mode 0700, made by the
+image as root: the sign-in (`~/.claude/.credentials.json`) lives there and survives a container
+swap that keeps the volume. The gateway never creates, chmods or chowns it and refuses a run when
+it is a symbolic link, a file, not `agent`'s or open to others. A volume made by another image has
+none; make it once: `docker run --rm --user root --entrypoint install -v <volume>:/data <claude
+image> -d -o agent -g agent -m 0700 /data/agent`. Start the container with the default
+capabilities (not `--cap-drop ALL`, which must keep SETUID, SETGID and CHOWN, and not
+`--security-opt no-new-privileges`, which switches the file capabilities off).
+
+A data volume made before `run_as` was on keeps its old mode, 0755. When you turn `run_as` on for
+such a volume, run `chmod 0711 /data` once (for example `docker run --rm --user root --entrypoint
+chmod -v <volume>:/data <claude image> 0711 /data`): the `agent` user can then pass through
+`/data` to its home, `/data/agent`, but cannot list or read the rest.
+
+Never mount the docker socket into this image: the socket is root on the host for anyone who reaches it, the `agent` user included.
+
+**Known limit: the loopback.** The agent's program shares the container's network with the
+gateway, which needs no sign-in on loopback, so the program can call the gateway's API there,
+writes included (the gateway's own page even hands out the write token). Use this image only for
+repositories you trust until that is closed; the options (a unix-socket peer check, or a second
+container for the program) are compared in `atlas/studies/0065`. Opt-in image, never the default.
+
+Sign in once, inside the running container, as the `agent` user (the CLI prints a link and asks
+for the code the browser shows, so no browser is needed in the container):
+
+```sh
+docker exec -it -u agent <container> claude auth login
+docker exec -u agent <container> claude auth status --text
+```
+
+Then `GET /v1/agents` shows `claude` ready. A subscription sign-in ends after a while;
+`claude auth status --text` shows when. Sign in again the same way.
+
 Every agent takes the same keys, and a key that does nothing for an agent is refused at start:
 `enabled`, `auth` (`subscription`, `api_key` or `none`), `model`, `models`, `ask_model`, `binary`, `base_url`,
 `api_key`, `protocol`, `sandbox`, `timeout` (10 minutes when unset) and `sandbox_mcp` (`claude` only, see below).
+`agents.run_as` (`AHTO_AGENTS_RUN_AS`) is one key for all agents, not one per agent: the user their programs run as, a name or a uid, never root or the gateway's own user (Unix only; empty runs them as the gateway's user).
 
 **Pinned models.** `model` is the default and `models` the allowed ids; the default must be in
 the list. `claude` ships `claude-haiku-5-5`, `claude-sonnet-5-5` and `claude-opus-5-5`, with
@@ -173,6 +216,19 @@ gateway `agents.max_detached` (default 8); 0 turns it off. One more is refused w
 `cap` (`person` or `gateway`), `limit` and `count`, and for the gateway cap also
 `person_limit` and `person_count`. `ListRuns` answers `detached` with the caller's count, the
 gateway's count and both limits. A run without `keep_running` is not counted.
+
+### A run tied to a task
+
+With `agents.task_runs` on (off by default), `Run`, `Ask` and `Dispatch` take a `task_id` and a
+`parent_run_id`, and the run record keeps them with two plain labels, `harness` and `host`,
+that ahto shows and never reads. `task_id` must be a task of this server's task store
+(`NOT_FOUND`, reason `task_not_found`); `parent_run_id` must be a run of this server on the
+same task (`parent_run_not_found`, `parent_run_other_task`), and a child that names no task
+takes its parent's. `ListRuns` with `task_id` is the task's run summary, and with
+`parent_run_id` the children of one run; each run's `parent_run_id` places it in the tree.
+With the setting off the fields are ignored and the run is tied to no task. A task's
+`assignee_kind` reads `agent` for an assignee such as `agent:reviewer` and `person` for any
+other. RFC 0056 step 1.
 
 ### Watching a run
 
@@ -405,6 +461,20 @@ is `https`, or plain `http` to a loopback host; `ca_file` is the CA of the peer'
 (the system roots when unset). The laptop's gateway signs in at the peer with its node key, and
 only to a challenge that names the peer's network fingerprint and its `peer_id`. The signature
 names that peer, so no other gateway can sign in with it.
+
+### What this machine offers
+
+`ahto sandbox probe` (`-o json` for the machine-readable form) says what the machine offers for an
+OS-level agent sandbox, and a running gateway answers the same report as `GetSandbox`
+(`GET /v1/base/sandbox`, MCP tool `base_get_sandbox`; the same read permission as `GetInfo`). On
+Linux it reports the kernel, the Landlock ABI, seccomp filter mode, unprivileged user namespaces,
+cgroup v2 delegation and whether it runs in a container; on macOS whether `sandbox-exec` runs a
+minimal profile; on every OS whether the Firecracker provider could run. Each item is `ok` or
+`missing`, with the reason. It is read once at start-up. It reports facts only: no run uses an OS
+sandbox yet, so `GetInfo` names no `agent-sandbox` capability (RFC 0061). A public gateway answers
+a caller who is not a signed-in person an empty response, and a signed-in person the names and
+statuses without the kernel, values and reasons. The probe's child processes run with an empty
+environment.
 
 ### Host requirements
 

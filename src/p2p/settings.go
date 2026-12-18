@@ -78,6 +78,53 @@ type Phone struct {
 	// Enabled serves PhoneLinkService on the gateway, for the terminal app on this machine.
 	// Default off.
 	Enabled bool `yaml:"enabled"`
+	// Agents lets the terminal app publish its agents table and a status value to the paired
+	// phones (PublishAgents, PublishStatus). They are names and projects, so it is its own
+	// switch beside Enabled. Default off.
+	Agents bool `yaml:"agents"`
+	// Push sends a generic APNs alert to a paired phone that is away when an item is published
+	// (RFC 0052, step 10). Off by default.
+	Push PushSettings `yaml:"push"`
+	// Terminals lets the terminal app share tabs read-only with the paired phones
+	// (PublishShares, PushTerminalFrame). Terminal output is the person's data, so it is its
+	// own switch. Default off.
+	Terminals bool `yaml:"terminals"`
+	// Attest is the App Attest mode: off (no challenge, nothing checked), warn (checked, a failure is
+	// logged and counted, the answer goes on) or require (an answer without a valid assertion is
+	// refused). Empty means warn. It takes effect only with AttestAppID set.
+	Attest string `yaml:"attest"`
+	// AttestAppID is the app App Attest must name: "<team id>.<bundle id>". Empty leaves App Attest off.
+	AttestAppID string `yaml:"attest_app_id"`
+	// Requests lets a paired phone's signed request to start work (a workflow, a new agent tab, a
+	// line of text) reach the terminal app, which verifies and decides (RFC 0052, "The phone may start
+	// work on the Mac"). It is the gateway's second lock: the app has its own switch. Default off.
+	Requests bool `yaml:"requests"`
+}
+
+// AttestMode is the effective App Attest mode: the setting, warn when empty.
+func (p Phone) AttestMode() string {
+	if p.Attest == "" {
+		return AttestWarn
+	}
+	return p.Attest
+}
+
+// Capabilities names the phone link switches that are on, for GetInfo: "p2p.phone" when
+// the link is served, with "p2p.phone.agents" and "p2p.phone.terminals" for its two
+// sub-switches. Nothing while p2p itself is off (validation already refuses a sub-switch
+// without its parent, so the parents are checked here only to stay honest on unvalidated settings).
+func (s Settings) Capabilities() []string {
+	if !s.Enabled || !s.Phone.Enabled {
+		return nil
+	}
+	out := []string{"p2p.phone"}
+	if s.Phone.Agents {
+		out = append(out, "p2p.phone.agents")
+	}
+	if s.Phone.Terminals {
+		out = append(out, "p2p.phone.terminals")
+	}
+	return out
 }
 
 // NAT says how a node gets through NAT.
@@ -463,6 +510,12 @@ func (s Settings) AuthorityDir(n Network) string {
 	return s.file(f)
 }
 
+// LocalAgentsPath is the file of this node's own agent credentials (identity.LocalAgents),
+// in AuthorityDir. It is a file of this node, not an entry of the membership log.
+func (s Settings) LocalAgentsPath(n Network) string {
+	return filepath.Join(s.AuthorityDir(n), "local-agents")
+}
+
 // GenesisPath is the founding log `ahto p2p ca init` writes for an authority member, the
 // entries its group starts with (RFC 0014): genesis in AuthorityDir.
 func (s Settings) GenesisPath(n Network) string {
@@ -597,6 +650,34 @@ func (s Settings) Validate() error {
 	}
 	if s.Phone.Enabled && !s.Enabled {
 		bad("phone.enabled", "needs p2p.enabled: true")
+	}
+	if s.Phone.Agents && !s.Phone.Enabled {
+		bad("phone.agents", "needs p2p.phone.enabled: true")
+	}
+	switch s.Phone.Attest {
+	case "", AttestOff, AttestWarn, AttestRequire:
+	default:
+		bad("phone.attest", "is off, warn or require")
+	}
+	if s.Phone.Attest != "" && !s.Phone.Enabled {
+		bad("phone.attest", "needs p2p.phone.enabled: true")
+	}
+	if s.Phone.AttestAppID != "" && !s.Phone.Enabled {
+		bad("phone.attest_app_id", "needs p2p.phone.enabled: true")
+	}
+	if s.Phone.Enabled {
+		if err := attestRootsError(s.Phone.AttestAppID, s.Phone.AttestMode(), appleAppAttestRootPEM); err != nil {
+			bad("phone.attest_app_id", "%s", err)
+		}
+	}
+	if s.Phone.Push.Enabled && !s.Phone.Enabled {
+		bad("phone.push.enabled", "needs p2p.phone.enabled: true")
+	}
+	if s.Phone.Terminals && !s.Phone.Enabled {
+		bad("phone.terminals", "needs p2p.phone.enabled: true")
+	}
+	if s.Phone.Requests && !s.Phone.Enabled {
+		bad("phone.requests", "needs p2p.phone.enabled: true")
 	}
 	if s.Enabled && s.Dir == "" {
 		bad("dir", "not set and no home directory to default to")

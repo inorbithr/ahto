@@ -1,0 +1,50 @@
+---
+# Renders the role's ahto.yaml.j2 on this machine and checks the p2p section: absent with the defaults,
+# present (repo vars file + a host's ahto_p2p_network) when both are given. No host is touched.
+# Run by scripts/deploy-check.sh ansible; or: ansible-playbook tests/render-p2p.yml
+- name: Check the rendered p2p section
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    host_network:  # what a host's off-repo file holds (documentation address, placeholder key)
+      id: demo
+      ca: "ed25519:placeholder"
+      announce: ["/ip4/203.0.113.10/udp/4100/quic-v1", "/ip4/203.0.113.10/tcp/4100"]
+  tasks:
+    - name: Load the role defaults
+      ansible.builtin.include_vars:
+        file: ../roles/ahto/defaults/main.yml
+
+    - name: Render with the defaults
+      ansible.builtin.set_fact:
+        plain: "{{ lookup('ansible.builtin.template', '../roles/ahto/templates/ahto.yaml.j2') | from_yaml }}"
+
+    - name: Load the repo's relay vars and the host's network
+      ansible.builtin.include_vars:
+        file: ../vars/demo-relay.yml
+
+    - name: Add the host's network
+      ansible.builtin.set_fact:
+        ahto_p2p_network: "{{ host_network }}"
+
+    - name: Render with both
+      ansible.builtin.set_fact:
+        both: "{{ lookup('ansible.builtin.template', '../roles/ahto/templates/ahto.yaml.j2') | from_yaml }}"
+
+    - name: Check
+      ansible.builtin.assert:
+        that:
+          - "'p2p' not in plain"
+          - "'p2p' in both"
+          - both.p2p.enabled and both.p2p.mode == 'server'
+          - both.p2p.nat.relay_service == 'always'
+          - both.p2p.nat.relay_limits.member_session
+          - both.p2p.networks | length == 1
+          - both.p2p.networks[0].id == 'demo'
+          - both.p2p.networks[0].listen | length == 2
+          - both.p2p.networks[0].announce[0] == '/ip4/203.0.113.10/udp/4100/quic-v1'
+          - "'network' not in both.p2p"
+          - both.public
+          - ahto_ufw_extra | length == 2
+        quiet: true

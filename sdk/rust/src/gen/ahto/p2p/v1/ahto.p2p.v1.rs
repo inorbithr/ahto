@@ -203,7 +203,7 @@ pub struct Member {
     pub roles: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// When its admission ends. Unset when it never does.
     #[prost(message, optional, tag="4")]
-    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Whether the log revoked it.
     #[prost(bool, tag="5")]
     pub revoked: bool,
@@ -229,7 +229,7 @@ pub struct GetMemberAtRequest {
     pub peer_id: ::prost::alloc::string::String,
     /// The time to look at. Required.
     #[prost(message, optional, tag="3")]
-    pub at: ::core::option::Option<::prost_types::Timestamp>,
+    pub at: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// GetMemberAtResponse is what the log held about one peer at a time.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -251,7 +251,7 @@ pub struct GetMemberAtResponse {
     pub roles: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// When its admission ended, as the log then said. Unset when it never did.
     #[prost(message, optional, tag="6")]
-    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// CreateInviteRequest is the input of CreateInvite.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -281,7 +281,7 @@ pub struct CreateInviteResponse {
     pub fingerprint: ::prost::alloc::string::String,
     /// When the invite stops being valid.
     #[prost(message, optional, tag="5")]
-    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires: ::core::option::Option<::pbjson_types::Timestamp>,
     /// True when the network has a pre-shared key. The invite never carries it: the joining
     /// node returns a grant key (JoinNetworkResponse), and the admin's `admit --grant <key>`
     /// prints the key sealed to that node.
@@ -376,7 +376,7 @@ pub struct AdmitMemberRequest {
     pub invite_id: ::prost::alloc::string::String,
     /// When the membership ends. Unset is never.
     #[prost(message, optional, tag="6")]
-    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires: ::core::option::Option<::pbjson_types::Timestamp>,
     /// For a network with a pre-shared key: the grant key JoinNetwork returned on the joining
     /// node. The key is sealed to that node.
     #[prost(string, tag="7")]
@@ -407,7 +407,7 @@ pub struct AdmitMemberResponse {
     pub roles: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// The member's expiry after the entry. Unset when never.
     #[prost(message, optional, tag="5")]
-    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The log's length after the entry.
     #[prost(int64, tag="6")]
     pub log_entries: i64,
@@ -417,7 +417,7 @@ pub struct AdmitMemberResponse {
     pub grant: ::prost::alloc::string::String,
     /// When the grant stops opening. Unset without a grant.
     #[prost(message, optional, tag="8")]
-    pub grant_expires: ::core::option::Option<::prost_types::Timestamp>,
+    pub grant_expires: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// PublishLogRequest is the input of PublishLog.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -490,7 +490,7 @@ pub struct RevokeInviteRequest {
     /// The invite's own expiry, when the caller knows it: the revoked id is dropped then. Unset,
     /// or later than 168 hours from now, it is 168 hours from now.
     #[prost(message, optional, tag="3")]
-    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// RevokeInviteResponse is the output of RevokeInvite.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -500,7 +500,7 @@ pub struct RevokeInviteResponse {
     pub pending_dropped: u32,
     /// When the node forgets the revoked id.
     #[prost(message, optional, tag="2")]
-    pub until: ::core::option::Option<::prost_types::Timestamp>,
+    pub until: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// LeaveNetworkRequest is the input of LeaveNetwork. It deletes files.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -553,10 +553,10 @@ pub struct JoinRequest {
     pub compare_code: ::prost::alloc::string::String,
     /// When the request arrived.
     #[prost(message, optional, tag="6")]
-    pub received: ::core::option::Option<::prost_types::Timestamp>,
+    pub received: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When it goes: its invite's expiry, or 10 minutes after it arrived, whichever is sooner.
     #[prost(message, optional, tag="7")]
-    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The device's answer key (a P-256 key, X9.63 uncompressed, base64url) when it sent one, with
     /// a proof that it holds it (RFC 0052). The compare code covers it. Empty for other devices.
     #[prost(string, tag="8")]
@@ -564,6 +564,58 @@ pub struct JoinRequest {
     /// The first 32 hex characters of SHA-256 of the key bytes. Empty without a key.
     #[prost(string, tag="9")]
     pub key_id: ::prost::alloc::string::String,
+}
+/// AnnounceJoinRequest is the input of AnnounceJoin. It holds secrets.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AnnounceJoinRequest {
+    /// The network id, as JoinNetwork returned it.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The invite JoinNetwork took.
+    #[prost(string, tag="2")]
+    pub invite: ::prost::alloc::string::String,
+    /// The name the admin sees: at most 64 bytes of NFC text with no control character.
+    #[prost(string, tag="3")]
+    pub name: ::prost::alloc::string::String,
+    /// What this device is. Required; a desktop client sends DEVICE_KIND_COMPUTER.
+    #[prost(enumeration="DeviceKind", tag="4")]
+    pub device_kind: i32,
+}
+/// AnnounceJoinResponse is the output of AnnounceJoin.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AnnounceJoinResponse {
+    /// The six digits to compare with the admin's request.
+    #[prost(string, tag="1")]
+    pub compare_code: ::prost::alloc::string::String,
+    /// The peer ID of the admin that took the request.
+    #[prost(string, tag="2")]
+    pub admin_peer_id: ::prost::alloc::string::String,
+}
+/// GetJoinStatusRequest is the input of GetJoinStatus.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetJoinStatusRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+}
+/// GetJoinStatusResponse is the output of GetJoinStatus.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetJoinStatusResponse {
+    /// Unspecified when this node has sent no request.
+    #[prost(enumeration="JoinState", tag="1")]
+    pub state: i32,
+    /// The six digits of the last request.
+    #[prost(string, tag="2")]
+    pub compare_code: ::prost::alloc::string::String,
+    /// The admin the request went to.
+    #[prost(string, tag="3")]
+    pub admin_peer_id: ::prost::alloc::string::String,
+    /// When the request was sent.
+    #[prost(message, optional, tag="4")]
+    pub announced: ::core::option::Option<::pbjson_types::Timestamp>,
+    /// When the admin was last asked, unset when it was not.
+    #[prost(message, optional, tag="5")]
+    pub checked: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// ListJoinRequestsRequest is the input of ListJoinRequests.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -586,6 +638,26 @@ pub struct WatchJoinRequestsRequest {
     #[prost(string, tag="1")]
     pub network: ::prost::alloc::string::String,
 }
+/// DeclineJoinRequestRequest is the input of DeclineJoinRequest.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DeclineJoinRequestRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The peer ID of the waiting request (JoinRequest.peer_id).
+    #[prost(string, tag="2")]
+    pub peer_id: ::prost::alloc::string::String,
+}
+/// DeclineJoinRequestResponse is the output of DeclineJoinRequest.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DeclineJoinRequestResponse {
+    /// The declined peer.
+    #[prost(string, tag="1")]
+    pub peer_id: ::prost::alloc::string::String,
+    /// The revoke entry's index in the log.
+    #[prost(int64, tag="2")]
+    pub entry_index: i64,
+}
 /// WatchJoinRequestsResponse is the waiting requests of a network, whole, each time they change.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct WatchJoinRequestsResponse {
@@ -602,6 +674,8 @@ pub enum DeviceKind {
     Tablet = 2,
     Laptop = 3,
     Server = 4,
+    /// A computer whose kind is not told further: a desktop client joining by AnnounceJoin.
+    Computer = 5,
 }
 impl DeviceKind {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -615,6 +689,7 @@ impl DeviceKind {
             Self::Tablet => "DEVICE_KIND_TABLET",
             Self::Laptop => "DEVICE_KIND_LAPTOP",
             Self::Server => "DEVICE_KIND_SERVER",
+            Self::Computer => "DEVICE_KIND_COMPUTER",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -625,6 +700,49 @@ impl DeviceKind {
             "DEVICE_KIND_TABLET" => Some(Self::Tablet),
             "DEVICE_KIND_LAPTOP" => Some(Self::Laptop),
             "DEVICE_KIND_SERVER" => Some(Self::Server),
+            "DEVICE_KIND_COMPUTER" => Some(Self::Computer),
+            _ => None,
+        }
+    }
+}
+/// JoinState is where a join request stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum JoinState {
+    Unspecified = 0,
+    /// Announced, and the admin lists it, or could not be asked now.
+    Pending = 1,
+    /// This node's log names it as a live member.
+    Admitted = 2,
+    /// The admin's log names it revoked: the admin turned it down. The admin cannot tell a
+    /// decline from an older revoke or expiry of the same peer, so a formerly revoked or
+    /// expired member that announces again reads declined at once.
+    Declined = 3,
+    /// The admin no longer lists it and the invite is over.
+    Expired = 4,
+}
+impl JoinState {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "JOIN_STATE_UNSPECIFIED",
+            Self::Pending => "JOIN_STATE_PENDING",
+            Self::Admitted => "JOIN_STATE_ADMITTED",
+            Self::Declined => "JOIN_STATE_DECLINED",
+            Self::Expired => "JOIN_STATE_EXPIRED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "JOIN_STATE_UNSPECIFIED" => Some(Self::Unspecified),
+            "JOIN_STATE_PENDING" => Some(Self::Pending),
+            "JOIN_STATE_ADMITTED" => Some(Self::Admitted),
+            "JOIN_STATE_DECLINED" => Some(Self::Declined),
+            "JOIN_STATE_EXPIRED" => Some(Self::Expired),
             _ => None,
         }
     }
@@ -691,7 +809,7 @@ pub struct WatchLinkRequest {
 /// WatchLinkResponse is one thing for the app to act on.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WatchLinkResponse {
-    #[prost(oneof="watch_link_response::Event", tags="1, 2, 3, 4")]
+    #[prost(oneof="watch_link_response::Event", tags="1, 2, 3, 4, 5, 6, 7")]
     pub event: ::core::option::Option<watch_link_response::Event>,
 }
 /// Nested message and enum types in `WatchLinkResponse`.
@@ -710,7 +828,43 @@ pub mod watch_link_response {
         /// A phone connected or went away.
         #[prost(message, tag="4")]
         PeerChanged(super::PhonePeerChanged),
+        /// A paired phone opened a shared terminal: stream it with PushTerminalFrame (RFC 0052, step 9).
+        #[prost(message, tag="5")]
+        TerminalRequested(super::TerminalRequested),
+        /// The gateway ended a phone's terminal request: stop streaming it.
+        #[prost(message, tag="6")]
+        TerminalReleased(super::TerminalReleased),
+        /// A phone sent a signed request to start work (RFC 0052). Its answer_frame is a PhoneRequest exactly as the
+        /// phone sent it and answer_id is the request id: resolve it with ResolvePhoneRequest.
+        #[prost(message, tag="7")]
+        RequestReceived(super::AnswerReceived),
     }
+}
+/// TerminalRequested says a paired phone opened a terminal the app shared. The app may still
+/// refuse it by pushing a frame with end UNSHARED for the request.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TerminalRequested {
+    /// Single use: every frame for this phone carries it.
+    #[prost(string, tag="1")]
+    pub request_id: ::prost::alloc::string::String,
+    /// The shared terminal.
+    #[prost(string, tag="2")]
+    pub terminal_id: ::prost::alloc::string::String,
+    /// The phone, taken from the authenticated stream.
+    #[prost(string, tag="3")]
+    pub from_peer: ::prost::alloc::string::String,
+    /// The phone's name, for the line "watched by" on the tab.
+    #[prost(string, tag="4")]
+    pub name: ::prost::alloc::string::String,
+}
+/// TerminalReleased says a terminal request is over: the phone closed it, was revoked or left,
+/// the stream was too slow, or the gateway ended it.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TerminalReleased {
+    #[prost(string, tag="1")]
+    pub request_id: ::prost::alloc::string::String,
+    #[prost(enumeration="TerminalEnd", tag="2")]
+    pub end: i32,
 }
 /// WatchLinkHello opens a WatchLink stream.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -723,7 +877,7 @@ pub struct WatchLinkHello {
     pub network: ::prost::alloc::string::String,
     /// The gateway's clock.
     #[prost(message, optional, tag="3")]
-    pub node_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub node_time: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// DetailRequested says a phone wants the detail of an open item.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -749,7 +903,7 @@ pub struct AnswerReceived {
     pub answer_frame: ::prost::alloc::vec::Vec<u8>,
     /// When the gateway read it.
     #[prost(message, optional, tag="3")]
-    pub received: ::core::option::Option<::prost_types::Timestamp>,
+    pub received: ::core::option::Option<::pbjson_types::Timestamp>,
     /// True when it came over a relayed connection.
     #[prost(bool, tag="4")]
     pub relayed: bool,
@@ -773,6 +927,9 @@ pub struct PhonePeerChanged {
     /// True when the connection is relayed.
     #[prost(bool, tag="4")]
     pub relayed: bool,
+    /// The phone's language as a BCP 47 tag, as its hello gave it after validation; empty when unknown.
+    #[prost(string, tag="5")]
+    pub language: ::prost::alloc::string::String,
 }
 /// PublishDetailRequest is the input of PublishDetail.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -869,7 +1026,7 @@ pub struct PhonePeer {
     pub rtt_ms: u32,
     /// The last frame from it.
     #[prost(message, optional, tag="7")]
-    pub last_seen: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_seen: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// PhoneItem is one row of the list: a thing that waits for the person. It never carries
 /// content, only kind, names, counts, times and one masked line of at most 160 characters.
@@ -900,13 +1057,13 @@ pub struct PhoneItem {
     pub line: ::prost::alloc::string::String,
     /// Since when it waits. A Timestamp: the only times on a row are Timestamps.
     #[prost(message, optional, tag="8")]
-    pub since: ::core::option::Option<::prost_types::Timestamp>,
+    pub since: ::core::option::Option<::pbjson_types::Timestamp>,
     /// How many it stands for.
     #[prost(uint32, tag="9")]
     pub count: u32,
     /// When it stops waiting.
     #[prost(message, optional, tag="10")]
-    pub deadline: ::core::option::Option<::prost_types::Timestamp>,
+    pub deadline: ::core::option::Option<::pbjson_types::Timestamp>,
     /// What happens at the deadline: deny, ask_on_mac, or empty.
     #[prost(string, tag="11")]
     pub deadline_action: ::prost::alloc::string::String,
@@ -923,11 +1080,16 @@ pub struct PhoneItem {
     /// The agent it belongs to.
     #[prost(string, tag="15")]
     pub agent: ::prost::alloc::string::String,
+    /// The agent it belongs to, as PhoneAgent.id; may be empty. Not part of the signed detail or answer
+    /// bytes; the row's 1 KiB cap bounds it, as it bounds the other text fields.
+    #[prost(string, tag="16")]
+    pub agent_id: ::prost::alloc::string::String,
 }
 /// PhoneAnswerOption is an answer a row allows.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PhoneAnswerOption {
-    /// The code, for example allow_once, deny, approve.
+    /// The code, for example allow_once, deny, approve, deny_with_reason or reply. The last two
+    /// carry the person's own text in the signed message's text key (RFC 0052).
     #[prost(string, tag="1")]
     pub code: ::prost::alloc::string::String,
     /// The label the phone draws.
@@ -962,7 +1124,8 @@ pub struct PhoneAnswer {
     /// The answer's id: the op inside signed.
     #[prost(string, tag="2")]
     pub answer_id: ::prost::alloc::string::String,
-    /// The signed message: canonical JSON, exactly as the phone signed it.
+    /// The signed message: canonical JSON, exactly as the phone signed it. For the codes
+    /// deny_with_reason and reply it holds the person's text (at most 500 characters) in its text key.
     #[prost(bytes="vec", tag="3")]
     pub signed: ::prost::alloc::vec::Vec<u8>,
     /// The signature, 64 bytes r || s, low s.
@@ -975,6 +1138,10 @@ pub struct PhoneAnswer {
     /// message, which covers it by edit_sha256; PhoneDetail never carries it.
     #[prost(bytes="vec", tag="6")]
     pub edit: ::prost::alloc::vec::Vec<u8>,
+    /// An App Attest assertion (CBOR: signature, authenticatorData) over the client data hash
+    /// SHA-256(signed). Sent once the phone has attested; checked by the gateway per p2p.phone.attest.
+    #[prost(bytes="vec", tag="7")]
+    pub assertion: ::prost::alloc::vec::Vec<u8>,
 }
 /// ItemsUpdate is an item update as the phone gets it.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -991,6 +1158,203 @@ pub struct ItemsUpdate {
     /// Items to remove.
     #[prost(string, repeated, tag="4")]
     pub resolved_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// PublishAgentsRequest is the input of PublishAgents.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PublishAgentsRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The whole table, at most 256 agents. An empty list empties the phone's table.
+    #[prost(message, repeated, tag="2")]
+    pub agents: ::prost::alloc::vec::Vec<PhoneAgent>,
+}
+/// PublishAgentsResponse is the output of PublishAgents.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PublishAgentsResponse {
+}
+/// PublishStatusRequest is the input of PublishStatus.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PublishStatusRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The status; unset or with an empty state it clears the value.
+    #[prost(message, optional, tag="2")]
+    pub status: ::core::option::Option<PhoneStatus>,
+}
+/// PublishStatusResponse is the output of PublishStatus.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PublishStatusResponse {
+}
+/// PublishSharesRequest is the input of PublishShares.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PublishSharesRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The whole list, at most 32 terminals.
+    #[prost(message, repeated, tag="2")]
+    pub terminals: ::prost::alloc::vec::Vec<PhoneTerminal>,
+}
+/// PublishSharesResponse is the output of PublishShares.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PublishSharesResponse {
+}
+/// PhoneTerminal is a terminal tab the person shared on the Mac. Titles are the person's data.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneTerminal {
+    /// The app's terminal id, at most 128 bytes.
+    #[prost(string, tag="1")]
+    pub terminal_id: ::prost::alloc::string::String,
+    /// A display title, at most 60 characters.
+    #[prost(string, tag="2")]
+    pub title: ::prost::alloc::string::String,
+    /// The agent running in the tab, as PhoneAgent.id; at most 128 bytes; may be empty.
+    #[prost(string, tag="3")]
+    pub agent_id: ::prost::alloc::string::String,
+    /// When the share ends, Unix milliseconds; 0 means the app ends it.
+    #[prost(int64, tag="4")]
+    pub expires_ms: i64,
+}
+/// PushTerminalFrameRequest is the input of PushTerminalFrame.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PushTerminalFrameRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The frame; its request_id says which phone gets it.
+    #[prost(message, optional, tag="2")]
+    pub frame: ::core::option::Option<TerminalFrame>,
+    /// Must equal frame.terminal_id (it is the REST path's id).
+    #[prost(string, tag="3")]
+    pub terminal_id: ::prost::alloc::string::String,
+}
+/// PushTerminalFrameResponse is the output of PushTerminalFrame.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PushTerminalFrameResponse {
+    /// False: the request is gone (ended, revoked, unshared) or the phone is too slow; stop.
+    #[prost(bool, tag="1")]
+    pub accepted: bool,
+    /// Why, when accepted is false.
+    #[prost(enumeration="TerminalEnd", tag="2")]
+    pub ended: i32,
+}
+/// TerminalFrame is one batch of a shared terminal's output for one request.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TerminalFrame {
+    /// The shared terminal this frame belongs to, as the app published it.
+    #[prost(string, tag="1")]
+    pub terminal_id: ::prost::alloc::string::String,
+    /// From TerminalRequested; single use. Empty on a refusal the gateway sends before a request.
+    #[prost(string, tag="2")]
+    pub request_id: ::prost::alloc::string::String,
+    /// 0 for the snapshot, then +1 per frame of this request. A phone that sees a gap reopens.
+    #[prost(uint64, tag="3")]
+    pub seq: u64,
+    /// The output, at most 16 KiB.
+    #[prost(bytes="vec", tag="4")]
+    pub data: ::prost::alloc::vec::Vec<u8>,
+    /// The first frame: the rendered visible screen at cols by rows.
+    #[prost(bool, tag="5")]
+    pub snapshot: bool,
+    /// The terminal's width in columns when the frame was taken.
+    #[prost(uint32, tag="6")]
+    pub cols: u32,
+    /// The terminal's height in rows when the frame was taken.
+    #[prost(uint32, tag="7")]
+    pub rows: u32,
+    /// Set on the last frame only.
+    #[prost(enumeration="TerminalEnd", tag="8")]
+    pub end: i32,
+}
+/// TerminalOpen is the phone's request to watch a shared terminal.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TerminalOpen {
+    #[prost(string, tag="1")]
+    pub terminal_id: ::prost::alloc::string::String,
+}
+/// TerminalClose ends a request the phone opened.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TerminalClose {
+    #[prost(string, tag="1")]
+    pub request_id: ::prost::alloc::string::String,
+}
+/// PhoneTerminals is the shared list as the phone gets it: always the whole list.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PhoneTerminals {
+    /// The shared terminals; empty when nothing is shared or the publisher is gone.
+    #[prost(message, repeated, tag="1")]
+    pub terminals: ::prost::alloc::vec::Vec<PhoneTerminal>,
+    /// The gateway's peer id in the network: the publisher's Mac.
+    #[prost(string, tag="2")]
+    pub publisher_peer_id: ::prost::alloc::string::String,
+}
+/// PhoneAgent is one agent the app holds: a tab with its state. Names and projects are the
+/// person's data: they go only to the phones the app pinned, never to a log or a metric.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneAgent {
+    /// The app's tab id, stable while the tab lives; at most 128 bytes.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    /// The agent's name, at most 40 characters.
+    #[prost(string, tag="2")]
+    pub name: ::prost::alloc::string::String,
+    /// Display only, at most 40 characters; never used to route or authorise.
+    #[prost(string, tag="3")]
+    pub machine: ::prost::alloc::string::String,
+    /// A display name, at most 60 characters; never a full path.
+    #[prost(string, tag="4")]
+    pub project: ::prost::alloc::string::String,
+    /// What the agent does now.
+    #[prost(enumeration="AgentState", tag="5")]
+    pub state: i32,
+    /// Since when, Unix milliseconds, as every time in the phone link.
+    #[prost(int64, tag="6")]
+    pub since_ms: i64,
+    /// Set only when the tab is shared (a later step); at most 128 bytes.
+    #[prost(string, tag="7")]
+    pub terminal_id: ::prost::alloc::string::String,
+    /// Opaque, at most 40 characters ("claude", "codex", a custom one): shown, never branched on.
+    #[prost(string, tag="8")]
+    pub harness: ::prost::alloc::string::String,
+    /// Opaque, at most 60 characters.
+    #[prost(string, tag="9")]
+    pub model: ::prost::alloc::string::String,
+}
+/// PhoneStatus is one value the Mac shows the phone: an opaque state word and one masked line.
+/// The gateway reads neither.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneStatus {
+    /// A snake case word, at most 32 bytes, for the phone to map to a symbol.
+    #[prost(string, tag="1")]
+    pub state: ::prost::alloc::string::String,
+    /// One masked line, at most 160 characters.
+    #[prost(string, tag="2")]
+    pub line: ::prost::alloc::string::String,
+    /// Since when, Unix milliseconds.
+    #[prost(int64, tag="3")]
+    pub since_ms: i64,
+}
+/// AgentsUpdate is the agents table as the phone gets it: always the whole snapshot.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct AgentsUpdate {
+    /// The agents; empty when the publisher is gone.
+    #[prost(message, repeated, tag="1")]
+    pub agents: ::prost::alloc::vec::Vec<PhoneAgent>,
+    /// The gateway's peer id in the network: the publisher's Mac.
+    #[prost(string, tag="2")]
+    pub publisher_peer_id: ::prost::alloc::string::String,
+}
+/// StatusUpdate is the status value as the phone gets it: the last value, whole.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StatusUpdate {
+    /// The status; unset when none is held (cleared, or the publisher is gone).
+    #[prost(message, optional, tag="1")]
+    pub status: ::core::option::Option<PhoneStatus>,
+    /// The gateway's peer id in the network: the publisher's Mac.
+    #[prost(string, tag="2")]
+    pub publisher_peer_id: ::prost::alloc::string::String,
 }
 /// PhoneHello is the first frame in each direction on the phone stream.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1009,7 +1373,7 @@ pub struct PhoneHello {
     pub node_peer_id: ::prost::alloc::string::String,
     /// The gateway's clock.
     #[prost(message, optional, tag="5")]
-    pub node_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub node_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The last item seq the phone has.
     #[prost(uint64, tag="6")]
     pub resume_seq: u64,
@@ -1017,6 +1381,9 @@ pub struct PhoneHello {
     /// the epoch of the table it holds. A resume_seq counts only under the same epoch.
     #[prost(uint64, tag="7")]
     pub epoch: u64,
+    /// The phone's language as a BCP 47 tag ("en", "hr", "pt-BR"); empty when the app does not say. Only the phone's hello carries it; the gateway's leaves it empty.
+    #[prost(string, tag="8")]
+    pub language: ::prost::alloc::string::String,
 }
 /// PhoneAnswerResult is what happened to an answer, for the phone.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1034,7 +1401,7 @@ pub struct PhoneAnswerResult {
 /// PhoneFrame is one message on the phone stream (hop 2), a 4 byte length then this.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PhoneFrame {
-    #[prost(oneof="phone_frame::Body", tags="1, 2, 3, 4, 5, 6, 7")]
+    #[prost(oneof="phone_frame::Body", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21")]
     pub body: ::core::option::Option<phone_frame::Body>,
 }
 /// Nested message and enum types in `PhoneFrame`.
@@ -1062,7 +1429,111 @@ pub mod phone_frame {
         /// Keeps the stream awake.
         #[prost(message, tag="7")]
         Ping(super::PhonePing),
+        /// The agents table, gateway to phone: on connect and on every change.
+        #[prost(message, tag="8")]
+        Agents(super::AgentsUpdate),
+        /// The phone opens a shared terminal (RFC 0052, step 9). The only terminal calls it may send.
+        #[prost(message, tag="9")]
+        TerminalOpen(super::TerminalOpen),
+        /// The phone closes a terminal request it opened.
+        #[prost(message, tag="10")]
+        TerminalClose(super::TerminalClose),
+        /// The shared terminals, gateway to phone: on connect and on every change.
+        #[prost(message, tag="11")]
+        Terminals(super::PhoneTerminals),
+        /// One batch of a shared terminal's output, gateway to phone, read-only.
+        #[prost(message, tag="12")]
+        TerminalFrame(super::TerminalFrame),
+        /// The status value, gateway to phone: on connect and on every change.
+        #[prost(message, tag="13")]
+        Status(super::StatusUpdate),
+        /// The phone's APNs device token, phone to gateway, after the hello (RFC 0052, step 10).
+        #[prost(message, tag="14")]
+        PushToken(super::PhonePushToken),
+        /// A fresh App Attest challenge, gateway to phone, sent at stream start when p2p.phone.attest
+        /// is not off (RFC 0052, App Attest).
+        #[prost(message, tag="15")]
+        AttestChallenge(super::PhoneAttestChallenge),
+        /// The phone's App Attest attestation of its key, phone to gateway, in answer to the challenge.
+        #[prost(message, tag="16")]
+        Attest(super::PhoneAttest),
+        /// The phone asks the Mac to start work, phone to gateway (RFC 0052). Fields 15 and 16 are kept for the App Attest change.
+        #[prost(message, tag="17")]
+        Request(super::PhoneRequest),
+        /// What happened to a request, gateway to phone: one result, or two (QUEUED, then the last).
+        #[prost(message, tag="18")]
+        RequestResult(super::PhoneRequestResult),
+        /// What the Mac allows, gateway to phone: on connect and on every change.
+        #[prost(message, tag="19")]
+        Offers(super::PhoneOffers),
+        /// The browser's answer to a sign-in the phone started (atlas/rfc/0059, 4.1), phone to
+        /// gateway: the code and state its app link received, and the completion key the start gave.
+        #[prost(message, tag="20")]
+        SignIn(super::PhoneSignIn),
+        /// What happened to it, gateway to phone.
+        #[prost(message, tag="21")]
+        SignInResult(super::PhoneSignInResult),
     }
+}
+/// PhoneSignIn is the phone relaying a provider's redirect to its paired Mac, whose gateway
+/// holds the PKCE verifier. The phone never holds the verifier, so a code lifted from it is
+/// useless. It is never logged.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneSignIn {
+    /// The state the app link carried.
+    #[prost(string, tag="1")]
+    pub state: ::prost::alloc::string::String,
+    /// The authorization code the app link carried.
+    #[prost(string, tag="2")]
+    pub code: ::prost::alloc::string::String,
+    /// The completion key the Mac's StartProviderSignIn gave this phone's app.
+    #[prost(bytes="vec", tag="3")]
+    pub completion_key: ::prost::alloc::vec::Vec<u8>,
+}
+/// PhoneSignInResult says whether the Mac took the relayed answer.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneSignInResult {
+    /// True when the sign-in goes on; the app watches it on the Mac as for any sign-in.
+    #[prost(bool, tag="1")]
+    pub ok: bool,
+    /// Why not, one of the reasons of FinishProviderSignInResponse (state_unknown, state_expired).
+    #[prost(string, tag="2")]
+    pub reason: ::prost::alloc::string::String,
+}
+/// PhoneAttestChallenge is the gateway's single-use App Attest challenge for one phone stream.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneAttestChallenge {
+    /// 32 random bytes, valid for this stream and one attestation only.
+    #[prost(bytes="vec", tag="1")]
+    pub challenge: ::prost::alloc::vec::Vec<u8>,
+}
+/// PhoneAttest is the phone's App Attest attestation. The client data hash it was made over is
+/// SHA-256(challenge || the phone's signing public key as the 65 byte uncompressed P-256 point).
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneAttest {
+    /// Apple's keyId, base64-decoded: 32 raw bytes, SHA-256 of the attested public key.
+    #[prost(bytes="vec", tag="1")]
+    pub key_id: ::prost::alloc::vec::Vec<u8>,
+    /// Apple's CBOR attestation object (format apple-appattest).
+    #[prost(bytes="vec", tag="2")]
+    pub attestation: ::prost::alloc::vec::Vec<u8>,
+}
+/// PhonePushToken is the phone's APNs device token. The gateway keeps it for the phone's peer
+/// id and, when an item is published while that phone is not connected, sends one generic alert
+/// to it (p2p.phone.push). A new one replaces the old. It is never logged or sent to the app.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhonePushToken {
+    /// The device token, 1 to 100 bytes.
+    #[prost(bytes="vec", tag="1")]
+    pub token: ::prost::alloc::vec::Vec<u8>,
+    /// "production" or "development": which APNs host the token belongs to. Anything else is refused.
+    #[prost(string, tag="2")]
+    pub environment: ::prost::alloc::string::String,
+    /// The phone's X25519 public key, exactly 32 bytes (RFC 0052, "The sealed push"). When it is
+    /// there the push carries the item, sealed to it with HPKE; any other length is stored as no key
+    /// and the push stays generic. Never logged.
+    #[prost(bytes="vec", tag="3")]
+    pub seal_key: ::prost::alloc::vec::Vec<u8>,
 }
 /// PhoneDetailGet asks for the detail of an item.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1090,6 +1561,139 @@ pub struct PhoneDetailReply {
 /// PhonePing keeps the stream awake.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PhonePing {
+}
+/// PublishOffersRequest is the input of PublishOffers.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PublishOffersRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// What the Mac allows; an empty message turns every offer off.
+    #[prost(message, optional, tag="2")]
+    pub offers: ::core::option::Option<PhoneOffers>,
+}
+/// PublishOffersResponse is the output of PublishOffers.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PublishOffersResponse {
+    /// p2p.phone.requests is on: the phones' requests are relayed to the app. Off, the phones were
+    /// sent an empty PhoneOffers and a request is answered gateway_off.
+    #[prost(bool, tag="1")]
+    pub requests_on: bool,
+}
+/// ResolvePhoneRequestRequest is the input of ResolvePhoneRequest.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ResolvePhoneRequestRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The request's id (RequestReceived.answer_id).
+    #[prost(string, tag="2")]
+    pub request_id: ::prost::alloc::string::String,
+    /// The phone the request came from (RequestReceived.from_peer).
+    #[prost(string, tag="3")]
+    pub from_peer: ::prost::alloc::string::String,
+    /// What the app did: QUEUED, DONE, REFUSED or EXPIRED.
+    #[prost(enumeration="PhoneRequestStatus", tag="4")]
+    pub status: i32,
+    /// Why: any snake case word (as ResolveAnswerRequest.reason), or empty for DONE and QUEUED.
+    #[prost(string, tag="5")]
+    pub reason: ::prost::alloc::string::String,
+}
+/// ResolvePhoneRequestResponse is the output of ResolvePhoneRequest.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ResolvePhoneRequestResponse {
+}
+/// PhoneRequest is the phone asking the Mac to start something, phone to gateway. The gateway
+/// relays it untouched: the terminal app verifies the signature and decides.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneRequest {
+    /// Equal to the signed nonce (16 random bytes, base64url, 22 characters); echoed in the result.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    /// START_WORKFLOW, NEW_AGENT or SEND_TEXT.
+    #[prost(enumeration="PhoneRequestKind", tag="2")]
+    pub kind: i32,
+    /// SEND_TEXT: a terminal id or a PhoneAgent.id; empty otherwise.
+    #[prost(string, tag="3")]
+    pub target: ::prost::alloc::string::String,
+    /// An id from PhoneOffers: a workflow, or an agent tool for NEW_AGENT.
+    #[prost(string, tag="4")]
+    pub name: ::prost::alloc::string::String,
+    /// An id from PhoneOffers; empty for SEND_TEXT.
+    #[prost(string, tag="5")]
+    pub project: ::prost::alloc::string::String,
+    /// SEND_TEXT: one line, at most 1 KiB (1024 bytes); empty otherwise.
+    #[prost(string, tag="6")]
+    pub text: ::prost::alloc::string::String,
+    /// SEND_TEXT to a terminal only: press Enter after the text.
+    #[prost(bool, tag="7")]
+    pub submit: bool,
+    /// The canonical JSON the phone signed, exactly as signed.
+    #[prost(bytes="vec", tag="8")]
+    pub signed: ::prost::alloc::vec::Vec<u8>,
+    /// 64 bytes r || s, low s.
+    #[prost(bytes="vec", tag="9")]
+    pub signature: ::prost::alloc::vec::Vec<u8>,
+    /// How it was signed, as PhoneAnswer.
+    #[prost(enumeration="PhoneSigner", tag="10")]
+    pub signer: i32,
+    /// SEND_TEXT only: "agent" or "terminal"; a copy of the signed target_kind.
+    #[prost(string, tag="11")]
+    pub target_kind: ::prost::alloc::string::String,
+}
+/// PhoneRequestResult is the outcome of a request, gateway to phone (the app's answer is carried
+/// back like an answer's result).
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneRequestResult {
+    /// The request's id.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    /// QUEUED, DONE, REFUSED or EXPIRED.
+    #[prost(enumeration="PhoneRequestStatus", tag="2")]
+    pub status: i32,
+    /// A code from the refusal table of RFC 0052; empty for DONE.
+    #[prost(string, tag="3")]
+    pub reason: ::prost::alloc::string::String,
+}
+/// PhoneOffer is one id the phone may name in a request, with a short label.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneOffer {
+    /// The id a request carries (at most 128 bytes).
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    /// A short label for the phone's screen (at most 60 characters).
+    #[prost(string, tag="2")]
+    pub label: ::prost::alloc::string::String,
+}
+/// PhoneOffers is what the Mac allows, gateway to phone: on connect and on every change (last
+/// value, like StatusUpdate). Empty lists and no kind on while a switch is off.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PhoneOffers {
+    /// Workflows the phone may start.
+    #[prost(message, repeated, tag="1")]
+    pub workflows: ::prost::alloc::vec::Vec<PhoneOffer>,
+    /// Agent tools for NEW_AGENT.
+    #[prost(message, repeated, tag="2")]
+    pub tools: ::prost::alloc::vec::Vec<PhoneOffer>,
+    /// Projects.
+    #[prost(message, repeated, tag="3")]
+    pub projects: ::prost::alloc::vec::Vec<PhoneOffer>,
+    /// The app has switched on START_WORKFLOW.
+    #[prost(bool, tag="4")]
+    pub start_workflow: bool,
+    /// The app has switched on NEW_AGENT.
+    #[prost(bool, tag="5")]
+    pub new_agent: bool,
+    /// SEND_TEXT to an agent (a line delivered at its idle wait).
+    #[prost(bool, tag="6")]
+    pub send_text_agent: bool,
+    /// SEND_TEXT typed into a terminal: remote command running, its own switch.
+    #[prost(bool, tag="7")]
+    pub send_text_terminal: bool,
+    /// p2p.phone.requests is on at the gateway. False while it is off, so the phone can grey out its
+    /// request buttons before the user signs. Set by the gateway; whatever the app sends is replaced.
+    #[prost(bool, tag="8")]
+    pub requests_on: bool,
 }
 /// PhoneState is what happened to a phone's connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
@@ -1190,6 +1794,191 @@ impl PhoneSigner {
             "PHONE_SIGNER_UNSPECIFIED" => Some(Self::Unspecified),
             "PHONE_SIGNER_P256_RAW" => Some(Self::P256Raw),
             "PHONE_SIGNER_WEBAUTHN" => Some(Self::Webauthn),
+            _ => None,
+        }
+    }
+}
+/// TerminalEnd says why a terminal request ended. A phone treats a value it does not know as
+/// CLOSED: new reasons are only ever added at the end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum TerminalEnd {
+    /// Not an end.
+    Unspecified = 0,
+    /// The terminal is not shared (any more), or the request was refused.
+    Unshared = 1,
+    /// The phone or the app closed it.
+    Closed = 2,
+    /// The publisher is gone.
+    Stopped = 3,
+    /// The phone is too slow or over the rate.
+    Slow = 4,
+    /// The phone is no longer paired.
+    Revoked = 5,
+    /// The share ran out (its expires_ms passed) before the phone opened it.
+    Expired = 6,
+    /// Sharing terminals is off on this gateway (p2p.phone.terminals).
+    Disabled = 7,
+    /// This phone already has the most views open.
+    PhoneLimit = 8,
+    /// The network already has the most views open.
+    NetworkLimit = 9,
+    /// This phone already has this terminal open: close that request first.
+    AlreadyOpen = 10,
+}
+impl TerminalEnd {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "TERMINAL_END_UNSPECIFIED",
+            Self::Unshared => "TERMINAL_END_UNSHARED",
+            Self::Closed => "TERMINAL_END_CLOSED",
+            Self::Stopped => "TERMINAL_END_STOPPED",
+            Self::Slow => "TERMINAL_END_SLOW",
+            Self::Revoked => "TERMINAL_END_REVOKED",
+            Self::Expired => "TERMINAL_END_EXPIRED",
+            Self::Disabled => "TERMINAL_END_DISABLED",
+            Self::PhoneLimit => "TERMINAL_END_PHONE_LIMIT",
+            Self::NetworkLimit => "TERMINAL_END_NETWORK_LIMIT",
+            Self::AlreadyOpen => "TERMINAL_END_ALREADY_OPEN",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "TERMINAL_END_UNSPECIFIED" => Some(Self::Unspecified),
+            "TERMINAL_END_UNSHARED" => Some(Self::Unshared),
+            "TERMINAL_END_CLOSED" => Some(Self::Closed),
+            "TERMINAL_END_STOPPED" => Some(Self::Stopped),
+            "TERMINAL_END_SLOW" => Some(Self::Slow),
+            "TERMINAL_END_REVOKED" => Some(Self::Revoked),
+            "TERMINAL_END_EXPIRED" => Some(Self::Expired),
+            "TERMINAL_END_DISABLED" => Some(Self::Disabled),
+            "TERMINAL_END_PHONE_LIMIT" => Some(Self::PhoneLimit),
+            "TERMINAL_END_NETWORK_LIMIT" => Some(Self::NetworkLimit),
+            "TERMINAL_END_ALREADY_OPEN" => Some(Self::AlreadyOpen),
+            _ => None,
+        }
+    }
+}
+/// AgentState is what an agent does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum AgentState {
+    /// Not set; refused on publish.
+    Unspecified = 0,
+    /// It works.
+    Working = 1,
+    /// It waits for work.
+    Idle = 2,
+    /// It is held.
+    Held = 3,
+    /// It asks the person.
+    Asking = 4,
+}
+impl AgentState {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "AGENT_STATE_UNSPECIFIED",
+            Self::Working => "AGENT_STATE_WORKING",
+            Self::Idle => "AGENT_STATE_IDLE",
+            Self::Held => "AGENT_STATE_HELD",
+            Self::Asking => "AGENT_STATE_ASKING",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "AGENT_STATE_UNSPECIFIED" => Some(Self::Unspecified),
+            "AGENT_STATE_WORKING" => Some(Self::Working),
+            "AGENT_STATE_IDLE" => Some(Self::Idle),
+            "AGENT_STATE_HELD" => Some(Self::Held),
+            "AGENT_STATE_ASKING" => Some(Self::Asking),
+            _ => None,
+        }
+    }
+}
+/// PhoneRequestKind is what a request asks the Mac to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum PhoneRequestKind {
+    /// Not set.
+    Unspecified = 0,
+    /// Start a workflow from the offers.
+    StartWorkflow = 1,
+    /// Open a new agent tab with a tool from the offers.
+    NewAgent = 2,
+    /// Send one line of text to an agent or a shared terminal.
+    SendText = 3,
+}
+impl PhoneRequestKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "PHONE_REQUEST_KIND_UNSPECIFIED",
+            Self::StartWorkflow => "PHONE_REQUEST_KIND_START_WORKFLOW",
+            Self::NewAgent => "PHONE_REQUEST_KIND_NEW_AGENT",
+            Self::SendText => "PHONE_REQUEST_KIND_SEND_TEXT",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PHONE_REQUEST_KIND_UNSPECIFIED" => Some(Self::Unspecified),
+            "PHONE_REQUEST_KIND_START_WORKFLOW" => Some(Self::StartWorkflow),
+            "PHONE_REQUEST_KIND_NEW_AGENT" => Some(Self::NewAgent),
+            "PHONE_REQUEST_KIND_SEND_TEXT" => Some(Self::SendText),
+            _ => None,
+        }
+    }
+}
+/// PhoneRequestStatus is the outcome the phone is told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum PhoneRequestStatus {
+    /// Not set.
+    Unspecified = 0,
+    /// The app accepted it and will deliver it at the agent's next idle wait; a second result follows.
+    Queued = 1,
+    /// The app did the thing.
+    Done = 2,
+    /// The app or the gateway refused it; reason says why.
+    Refused = 3,
+    /// expires_at was past.
+    Expired = 4,
+}
+impl PhoneRequestStatus {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "PHONE_REQUEST_STATUS_UNSPECIFIED",
+            Self::Queued => "PHONE_REQUEST_STATUS_QUEUED",
+            Self::Done => "PHONE_REQUEST_STATUS_DONE",
+            Self::Refused => "PHONE_REQUEST_STATUS_REFUSED",
+            Self::Expired => "PHONE_REQUEST_STATUS_EXPIRED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PHONE_REQUEST_STATUS_UNSPECIFIED" => Some(Self::Unspecified),
+            "PHONE_REQUEST_STATUS_QUEUED" => Some(Self::Queued),
+            "PHONE_REQUEST_STATUS_DONE" => Some(Self::Done),
+            "PHONE_REQUEST_STATUS_REFUSED" => Some(Self::Refused),
+            "PHONE_REQUEST_STATUS_EXPIRED" => Some(Self::Expired),
             _ => None,
         }
     }

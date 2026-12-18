@@ -15,6 +15,7 @@ import (
 // Policy says which peers may connect to a node. It is built from one network's
 // settings and swapped whole when the config is reloaded.
 type Policy struct {
+	network   string // the id of the network the policy is for
 	self      peer.ID
 	enabled   map[peer.ID]string // peer list entries that are on, with their names
 	disabled  map[peer.ID]string // peer list entries that are off
@@ -28,6 +29,7 @@ type Policy struct {
 // so ids that do not parse are skipped here.
 func NewPolicy(self peer.ID, n Network, l *Log) *Policy {
 	p := &Policy{
+		network:   n.ID,
 		self:      self,
 		log:       l,
 		enabled:   map[peer.ID]string{},
@@ -158,17 +160,20 @@ func (p *Policy) Allowed(id peer.ID) bool {
 	return p.bootstrap[id]
 }
 
-// decided reports whether a membership log names id, live or revoked: its join request, if
-// any, is settled.
-func (p *Policy) decided(id peer.ID) bool {
+// standing is what the membership logs say of id: named, and live when it still may connect.
+func (p *Policy) standing(id peer.ID) (live, named bool) {
 	now := time.Now()
 	for _, v := range p.views() {
-		if _, _, named := v.admits(id, now); named {
-			return true
+		if _, live, named := v.admits(id, now); named {
+			return live, true
 		}
 	}
-	return false
+	return false, false
 }
+
+// decided reports whether a membership log names id, live or revoked: its join request, if
+// any, is settled.
+func (p *Policy) decided(id peer.ID) bool { _, named := p.standing(id); return named }
 
 // Name is the peer list label of id, else its name in the membership log.
 func (p *Policy) Name(id peer.ID) string {

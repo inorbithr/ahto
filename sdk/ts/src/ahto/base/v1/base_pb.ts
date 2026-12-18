@@ -17,7 +17,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ahto/base/v1/base.proto.
  */
 export const file_ahto_base_v1_base: GenFile = /*@__PURE__*/
-  fileDesc("ChdhaHRvL2Jhc2UvdjEvYmFzZS5wcm90bxIMYWh0by5iYXNlLnYxIh4KC1BpbmdSZXF1ZXN0Eg8KB21lc3NhZ2UYASABKAkiLQoMUGluZ1Jlc3BvbnNlEg8KB21lc3NhZ2UYASABKAkSDAoEdGltZRgCIAEoCSIQCg5HZXRJbmZvUmVxdWVzdCLHBAoPR2V0SW5mb1Jlc3BvbnNlEg8KB3ZlcnNpb24YASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkSEgoKZ29fdmVyc2lvbhgDIAEoCRIKCgJvcxgEIAEoCRIMCgRhcmNoGAUgASgJEhIKCnN0YXJ0ZWRfYXQYBiABKAkSDgoGY29tbWl0GAcgASgJEhIKCmJ1aWxkX3RpbWUYCCABKAkSDgoGbGlzdGVuGAkgASgJEhQKDGFsbG93X3JlbW90ZRgKIAEoCBILCgN0bHMYCyABKAgSJwoIc3VyZmFjZXMYDCADKAsyFS5haHRvLmJhc2UudjEuU3VyZmFjZRIOCgZwdWJsaWMYDSABKAgSDQoFbG9jYWwYDiABKAgSEwoLZGVuaWVkX3JwY3MYDyADKAkSNgoQcGFyc2VkX2xhbmd1YWdlcxgQIAMoCzIcLmFodG8uYmFzZS52MS5QYXJzZWRMYW5ndWFnZRIXCg9yZXN0YXJ0c19yZWNlbnQYESABKAUSGQoRbGFzdF91bmNsZWFuX3N0b3AYEiABKAkSDgoGZ3JhbnRzGBMgAygJEikKBmJ1aWxkcxgUIAMoCzIZLmFodG8uYmFzZS52MS5CdWlsZEhlYWx0aBIWCg5zcGlsbF9jYXBfaGl0cxgVIAEoBRIgChhzcGlsbF9jYXBfaGl0c19sYXN0X2hvdXIYFiABKAUSGQoRd3JpdGVzX25lZWRfdG9rZW4YFyABKAgSHAoUa2VlcHNfcmVxdWVzdF9yZWNvcmQYGCABKAgiogEKC0J1aWxkSGVhbHRoEgwKBGtpbmQYASABKAkSDAoEbmFtZRgCIAEoCRIcChRmYWlsdXJlc19zaW5jZV9zdGFydBgDIAEoBRIcChRjb25zZWN1dGl2ZV9mYWlsdXJlcxgEIAEoBRIPCgdsYXN0X29rGAUgASgJEhQKDGxhc3RfZmFpbHVyZRgGIAEoCRIUCgxsYXN0X291dGNvbWUYByABKAkiQgoOUGFyc2VkTGFuZ3VhZ2USDAoEbmFtZRgBIAEoCRIOCgZwYXJzZXIYAiABKAkSEgoKZXh0ZW5zaW9ucxgDIAMoCSIlCgdTdXJmYWNlEgwKBG5hbWUYASABKAkSDAoEcGF0aBgCIAEoCSIVChNMaXN0U2VydmljZXNSZXF1ZXN0Ij8KFExpc3RTZXJ2aWNlc1Jlc3BvbnNlEicKCGJhY2tlbmRzGAEgAygLMhUuYWh0by5iYXNlLnYxLkJhY2tlbmQiWAoHQmFja2VuZBIMCgRuYW1lGAEgASgJEg8KB2FkZHJlc3MYAiABKAkSEAoIc2VydmljZXMYAyADKAkSDQoFcmVhZHkYBCABKAgSDQoFZXJyb3IYBSABKAkiMgoMV2F0Y2hSZXF1ZXN0Eg0KBWNvdW50GAEgASgFEhMKC2ludGVydmFsX21zGAIgASgFIi8KDVdhdGNoUmVzcG9uc2USEAoIc2VxdWVuY2UYASABKAUSDAoEdGltZRgCIAEoCSIUChJXYXRjaFN0YXR1c1JlcXVlc3QirAEKE1dhdGNoU3RhdHVzUmVzcG9uc2USKwoEaW5mbxgBIAEoCzIdLmFodG8uYmFzZS52MS5HZXRJbmZvUmVzcG9uc2USJwoIYmFja2VuZHMYAiADKAsyFS5haHRvLmJhc2UudjEuQmFja2VuZBI/CglhdXRob3JpdHkYAyABKAsyLC5haHRvLmlkZW50aXR5LnYxLkdldEF1dGhvcml0eVN0YXR1c1Jlc3BvbnNlIiUKEkNoZWNrVXBkYXRlUmVxdWVzdBIPCgdyZWZyZXNoGAEgASgIIqoBChNDaGVja1VwZGF0ZVJlc3BvbnNlEg8KB2N1cnJlbnQYASABKAkSDgoGbGF0ZXN0GAIgASgJEhMKC2xhdGVzdF90aW1lGAMgASgJEhgKEHVwZGF0ZV9hdmFpbGFibGUYBCABKAgSDQoFa25vd24YBSABKAgSDwoHaW5zdGFsbBgGIAEoCRIUCgxjaGVja2VkX3RpbWUYByABKAkSDQoFZXJyb3IYCCABKAkymAUKC0Jhc2VTZXJ2aWNlElgKBFBpbmcSGS5haHRvLmJhc2UudjEuUGluZ1JlcXVlc3QaGi5haHRvLmJhc2UudjEuUGluZ1Jlc3BvbnNlIhnI8xgDgtPkkwIPEg0vdjEvYmFzZS9waW5nEmEKB0dldEluZm8SHC5haHRvLmJhc2UudjEuR2V0SW5mb1JlcXVlc3QaHS5haHRvLmJhc2UudjEuR2V0SW5mb1Jlc3BvbnNlIhnI8xgDgtPkkwIPEg0vdjEvYmFzZS9pbmZvEnQKDExpc3RTZXJ2aWNlcxIhLmFodG8uYmFzZS52MS5MaXN0U2VydmljZXNSZXF1ZXN0GiIuYWh0by5iYXNlLnYxLkxpc3RTZXJ2aWNlc1Jlc3BvbnNlIh3I8xgDgtPkkwITEhEvdjEvYmFzZS9zZXJ2aWNlcxJvCgtDaGVja1VwZGF0ZRIgLmFodG8uYmFzZS52MS5DaGVja1VwZGF0ZVJlcXVlc3QaIS5haHRvLmJhc2UudjEuQ2hlY2tVcGRhdGVSZXNwb25zZSIbyPMYA4LT5JMCERIPL3YxL2Jhc2UvdXBkYXRlEnsKC1dhdGNoU3RhdHVzEiAuYWh0by5iYXNlLnYxLldhdGNoU3RhdHVzUmVxdWVzdBohLmFodG8uYmFzZS52MS5XYXRjaFN0YXR1c1Jlc3BvbnNlIiXI8xgD0PMYAYLT5JMCFxIVL3YxL2Jhc2Uvc3RhdHVzL3dhdGNoMAESaAoFV2F0Y2gSGi5haHRvLmJhc2UudjEuV2F0Y2hSZXF1ZXN0GhsuYWh0by5iYXNlLnYxLldhdGNoUmVzcG9uc2UiJJACAcjzGAPQ8xgBgtPkkwITOgEqIg4vdjEvYmFzZS93YXRjaDABQjZaNGdpdGh1Yi5jb20vaW5vcmJpdGhyL2FodG8vc2RrL2dvL2FodG8vYmFzZS92MTtiYXNldjFiBnByb3RvMw", [file_ahto_options_v1_options, file_ahto_identity_v1_identity, file_google_api_annotations]);
+  fileDesc("ChdhaHRvL2Jhc2UvdjEvYmFzZS5wcm90bxIMYWh0by5iYXNlLnYxIh4KC1BpbmdSZXF1ZXN0Eg8KB21lc3NhZ2UYASABKAkiLQoMUGluZ1Jlc3BvbnNlEg8KB21lc3NhZ2UYASABKAkSDAoEdGltZRgCIAEoCSIQCg5HZXRJbmZvUmVxdWVzdCLZBQoPR2V0SW5mb1Jlc3BvbnNlEg8KB3ZlcnNpb24YASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkSEgoKZ29fdmVyc2lvbhgDIAEoCRIKCgJvcxgEIAEoCRIMCgRhcmNoGAUgASgJEhIKCnN0YXJ0ZWRfYXQYBiABKAkSDgoGY29tbWl0GAcgASgJEhIKCmJ1aWxkX3RpbWUYCCABKAkSDgoGbGlzdGVuGAkgASgJEhQKDGFsbG93X3JlbW90ZRgKIAEoCBILCgN0bHMYCyABKAgSJwoIc3VyZmFjZXMYDCADKAsyFS5haHRvLmJhc2UudjEuU3VyZmFjZRIOCgZwdWJsaWMYDSABKAgSDQoFbG9jYWwYDiABKAgSEwoLZGVuaWVkX3JwY3MYDyADKAkSNgoQcGFyc2VkX2xhbmd1YWdlcxgQIAMoCzIcLmFodG8uYmFzZS52MS5QYXJzZWRMYW5ndWFnZRIXCg9yZXN0YXJ0c19yZWNlbnQYESABKAUSGQoRbGFzdF91bmNsZWFuX3N0b3AYEiABKAkSDgoGZ3JhbnRzGBMgAygJEikKBmJ1aWxkcxgUIAMoCzIZLmFodG8uYmFzZS52MS5CdWlsZEhlYWx0aBIWCg5zcGlsbF9jYXBfaGl0cxgVIAEoBRIgChhzcGlsbF9jYXBfaGl0c19sYXN0X2hvdXIYFiABKAUSGQoRd3JpdGVzX25lZWRfdG9rZW4YFyABKAgSHAoUa2VlcHNfcmVxdWVzdF9yZWNvcmQYGCABKAgSDwoHY2hhbm5lbBgZIAEoCRIUCgxpbnN0YWxsZWRfYnkYGiABKAkSFAoMYnVpbGRfb3JpZ2luGBsgASgJEg4KBnNpZ25lchgcIAEoCRIRCglhcGlfbGV2ZWwYHSABKAUSFAoMY2FwYWJpbGl0aWVzGB4gAygJEhoKEm5vZGVfY3JlZGVudGlhbF9pZBgfIAEoCSKiAQoLQnVpbGRIZWFsdGgSDAoEa2luZBgBIAEoCRIMCgRuYW1lGAIgASgJEhwKFGZhaWx1cmVzX3NpbmNlX3N0YXJ0GAMgASgFEhwKFGNvbnNlY3V0aXZlX2ZhaWx1cmVzGAQgASgFEg8KB2xhc3Rfb2sYBSABKAkSFAoMbGFzdF9mYWlsdXJlGAYgASgJEhQKDGxhc3Rfb3V0Y29tZRgHIAEoCSJCCg5QYXJzZWRMYW5ndWFnZRIMCgRuYW1lGAEgASgJEg4KBnBhcnNlchgCIAEoCRISCgpleHRlbnNpb25zGAMgAygJIiUKB1N1cmZhY2USDAoEbmFtZRgBIAEoCRIMCgRwYXRoGAIgASgJIhMKEUdldFNhbmRib3hSZXF1ZXN0InsKEkdldFNhbmRib3hSZXNwb25zZRIKCgJvcxgBIAEoCRIMCgRhcmNoGAIgASgJEg4KBmtlcm5lbBgDIAEoCRIRCglwcm9iZWRfYXQYBCABKAkSKAoFaXRlbXMYBSADKAsyGS5haHRvLmJhc2UudjEuU2FuZGJveEl0ZW0iSgoLU2FuZGJveEl0ZW0SDAoEbmFtZRgBIAEoCRIOCgZzdGF0dXMYAiABKAkSDQoFdmFsdWUYAyABKAkSDgoGcmVhc29uGAQgASgJIhUKE0xpc3RTZXJ2aWNlc1JlcXVlc3QiPwoUTGlzdFNlcnZpY2VzUmVzcG9uc2USJwoIYmFja2VuZHMYASADKAsyFS5haHRvLmJhc2UudjEuQmFja2VuZCJYCgdCYWNrZW5kEgwKBG5hbWUYASABKAkSDwoHYWRkcmVzcxgCIAEoCRIQCghzZXJ2aWNlcxgDIAMoCRINCgVyZWFkeRgEIAEoCBINCgVlcnJvchgFIAEoCSIyCgxXYXRjaFJlcXVlc3QSDQoFY291bnQYASABKAUSEwoLaW50ZXJ2YWxfbXMYAiABKAUiLwoNV2F0Y2hSZXNwb25zZRIQCghzZXF1ZW5jZRgBIAEoBRIMCgR0aW1lGAIgASgJIhQKEldhdGNoU3RhdHVzUmVxdWVzdCKsAQoTV2F0Y2hTdGF0dXNSZXNwb25zZRIrCgRpbmZvGAEgASgLMh0uYWh0by5iYXNlLnYxLkdldEluZm9SZXNwb25zZRInCghiYWNrZW5kcxgCIAMoCzIVLmFodG8uYmFzZS52MS5CYWNrZW5kEj8KCWF1dGhvcml0eRgDIAEoCzIsLmFodG8uaWRlbnRpdHkudjEuR2V0QXV0aG9yaXR5U3RhdHVzUmVzcG9uc2UiJQoSQ2hlY2tVcGRhdGVSZXF1ZXN0Eg8KB3JlZnJlc2gYASABKAgiqgEKE0NoZWNrVXBkYXRlUmVzcG9uc2USDwoHY3VycmVudBgBIAEoCRIOCgZsYXRlc3QYAiABKAkSEwoLbGF0ZXN0X3RpbWUYAyABKAkSGAoQdXBkYXRlX2F2YWlsYWJsZRgEIAEoCBINCgVrbm93bhgFIAEoCBIPCgdpbnN0YWxsGAYgASgJEhQKDGNoZWNrZWRfdGltZRgHIAEoCRINCgVlcnJvchgIIAEoCTKKBgoLQmFzZVNlcnZpY2USWAoEUGluZxIZLmFodG8uYmFzZS52MS5QaW5nUmVxdWVzdBoaLmFodG8uYmFzZS52MS5QaW5nUmVzcG9uc2UiGcjzGAOC0+STAg8SDS92MS9iYXNlL3BpbmcSYQoHR2V0SW5mbxIcLmFodG8uYmFzZS52MS5HZXRJbmZvUmVxdWVzdBodLmFodG8uYmFzZS52MS5HZXRJbmZvUmVzcG9uc2UiGcjzGAOC0+STAg8SDS92MS9iYXNlL2luZm8ScAoKR2V0U2FuZGJveBIfLmFodG8uYmFzZS52MS5HZXRTYW5kYm94UmVxdWVzdBogLmFodG8uYmFzZS52MS5HZXRTYW5kYm94UmVzcG9uc2UiH5ACAcjzGAOC0+STAhISEC92MS9iYXNlL3NhbmRib3gSdAoMTGlzdFNlcnZpY2VzEiEuYWh0by5iYXNlLnYxLkxpc3RTZXJ2aWNlc1JlcXVlc3QaIi5haHRvLmJhc2UudjEuTGlzdFNlcnZpY2VzUmVzcG9uc2UiHcjzGAOC0+STAhMSES92MS9iYXNlL3NlcnZpY2VzEm8KC0NoZWNrVXBkYXRlEiAuYWh0by5iYXNlLnYxLkNoZWNrVXBkYXRlUmVxdWVzdBohLmFodG8uYmFzZS52MS5DaGVja1VwZGF0ZVJlc3BvbnNlIhvI8xgDgtPkkwIREg8vdjEvYmFzZS91cGRhdGUSewoLV2F0Y2hTdGF0dXMSIC5haHRvLmJhc2UudjEuV2F0Y2hTdGF0dXNSZXF1ZXN0GiEuYWh0by5iYXNlLnYxLldhdGNoU3RhdHVzUmVzcG9uc2UiJcjzGAPQ8xgBgtPkkwIXEhUvdjEvYmFzZS9zdGF0dXMvd2F0Y2gwARJoCgVXYXRjaBIaLmFodG8uYmFzZS52MS5XYXRjaFJlcXVlc3QaGy5haHRvLmJhc2UudjEuV2F0Y2hSZXNwb25zZSIkkAIByPMYA9DzGAGC0+STAhM6ASoiDi92MS9iYXNlL3dhdGNoMAFCNlo0Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9iYXNlL3YxO2Jhc2V2MWIGcHJvdG8z", [file_ahto_options_v1_options, file_ahto_identity_v1_identity, file_google_api_annotations]);
 
 /**
  * PingRequest is the input of Ping.
@@ -134,8 +134,8 @@ export type GetInfoResponse = Message<"ahto.base.v1.GetInfoResponse"> & {
 
   /**
    * The commit and the commit time the binary was built from, when the build stamped
-   * them (go build in a git checkout). Empty otherwise: scripts/build.sh and go run
-   * leave them out, and the version then carries the commit.
+   * them (go build in a git checkout, or scripts/build.sh). Empty otherwise: go run leaves
+   * them out, and the version then carries the commit.
    *
    * @generated from field: string commit = 7;
    */
@@ -289,6 +289,64 @@ export type GetInfoResponse = Message<"ahto.base.v1.GetInfoResponse"> & {
    * @generated from field: bool keeps_request_record = 24;
    */
   keepsRequestRecord: boolean;
+
+  /**
+   * The channel the build was made for: "stable", "edge", or "source" for a build from
+   * source (RFC 0054). Compile-time data; the same as the channel entry of `ahto version -o json`.
+   *
+   * @generated from field: string channel = 25;
+   */
+  channel: string;
+
+  /**
+   * How the binary was installed, best effort from its path and the build: "script",
+   * "homebrew", "apt", "container", "source" or "manual".
+   *
+   * @generated from field: string installed_by = 26;
+   */
+  installedBy: string;
+
+  /**
+   * Who built the binary: "ci" or "local".
+   *
+   * @generated from field: string build_origin = 27;
+   */
+  buildOrigin: string;
+
+  /**
+   * The Developer ID Team ID the binary is signed with, or "none".
+   *
+   * @generated from field: string signer = 28;
+   */
+  signer: string;
+
+  /**
+   * One integer, raised when behavior a client such as Term can see changes. A client names the
+   * lowest and the highest level it was written for: below the lowest it asks the person to
+   * update ahto; above the highest it runs and uses only the capabilities it knows. 0 from a
+   * gateway that is older than the field.
+   *
+   * @generated from field: int32 api_level = 29;
+   */
+  apiLevel: number;
+
+  /**
+   * The optional things this build does, sorted ("upgrade", "version-fields"). A client
+   * enables only what it finds here and ignores a name it does not know.
+   *
+   * @generated from field: repeated string capabilities = 30;
+   */
+  capabilities: string[];
+
+  /**
+   * The serving gateway's own node key as a credential id: hex, the type byte (01 for
+   * Ed25519) then the public key, the form ListCredentials and Revoke use. A client marks
+   * that credential "this gateway's key" and does not offer to remove it: Revoke refuses it
+   * (reason own_node_key). Empty when the gateway serves no identity.
+   *
+   * @generated from field: string node_credential_id = 31;
+   */
+  nodeCredentialId: string;
 };
 
 /**
@@ -426,6 +484,115 @@ export const SurfaceSchema: GenMessage<Surface> = /*@__PURE__*/
   messageDesc(file_ahto_base_v1_base, 6);
 
 /**
+ * GetSandboxRequest is the input of GetSandbox.
+ *
+ * @generated from message ahto.base.v1.GetSandboxRequest
+ */
+export type GetSandboxRequest = Message<"ahto.base.v1.GetSandboxRequest"> & {
+};
+
+/**
+ * Describes the message ahto.base.v1.GetSandboxRequest.
+ * Use `create(GetSandboxRequestSchema)` to create a new message.
+ */
+export const GetSandboxRequestSchema: GenMessage<GetSandboxRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_base_v1_base, 7);
+
+/**
+ * GetSandboxResponse is the output of GetSandbox: what the host offers, probed once.
+ *
+ * @generated from message ahto.base.v1.GetSandboxResponse
+ */
+export type GetSandboxResponse = Message<"ahto.base.v1.GetSandboxResponse"> & {
+  /**
+   * The operating system as Go names it: "linux", "darwin" or "windows".
+   *
+   * @generated from field: string os = 1;
+   */
+  os: string;
+
+  /**
+   * The CPU architecture as Go names it, such as arm64.
+   *
+   * @generated from field: string arch = 2;
+   */
+  arch: string;
+
+  /**
+   * The kernel's name and release, such as "Linux 6.8.0-1" or "Darwin 25.1.0". Empty on a
+   * public gateway.
+   *
+   * @generated from field: string kernel = 3;
+   */
+  kernel: string;
+
+  /**
+   * When the probe ran, RFC 3339 in UTC. It ran once, at the first ask or at start-up.
+   *
+   * @generated from field: string probed_at = 4;
+   */
+  probedAt: string;
+
+  /**
+   * One entry per probed fact, in a fixed order: landlock, seccomp, userns, cgroup2 and
+   * container on Linux, seatbelt on macOS, and firecracker everywhere.
+   *
+   * @generated from field: repeated ahto.base.v1.SandboxItem items = 5;
+   */
+  items: SandboxItem[];
+};
+
+/**
+ * Describes the message ahto.base.v1.GetSandboxResponse.
+ * Use `create(GetSandboxResponseSchema)` to create a new message.
+ */
+export const GetSandboxResponseSchema: GenMessage<GetSandboxResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_base_v1_base, 8);
+
+/**
+ * SandboxItem is one probed fact.
+ *
+ * @generated from message ahto.base.v1.SandboxItem
+ */
+export type SandboxItem = Message<"ahto.base.v1.SandboxItem"> & {
+  /**
+   * The fact: landlock, seccomp, userns, cgroup2, container, seatbelt or firecracker.
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * "ok" when the host offers it, "missing" when it does not. For container, "ok" means the
+   * gateway runs inside a container (a fact to read, not a defect).
+   *
+   * @generated from field: string status = 2;
+   */
+  status: string;
+
+  /**
+   * The short fact behind the status, such as "abi 4" or "docker". Empty when missing.
+   *
+   * @generated from field: string value = 3;
+   */
+  value: string;
+
+  /**
+   * Why, in one sentence. Empty on a public gateway.
+   *
+   * @generated from field: string reason = 4;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message ahto.base.v1.SandboxItem.
+ * Use `create(SandboxItemSchema)` to create a new message.
+ */
+export const SandboxItemSchema: GenMessage<SandboxItem> = /*@__PURE__*/
+  messageDesc(file_ahto_base_v1_base, 9);
+
+/**
  * ListServicesRequest is the input of ListServices.
  *
  * @generated from message ahto.base.v1.ListServicesRequest
@@ -438,7 +605,7 @@ export type ListServicesRequest = Message<"ahto.base.v1.ListServicesRequest"> & 
  * Use `create(ListServicesRequestSchema)` to create a new message.
  */
 export const ListServicesRequestSchema: GenMessage<ListServicesRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 7);
+  messageDesc(file_ahto_base_v1_base, 10);
 
 /**
  * ListServicesResponse is the output of ListServices.
@@ -459,7 +626,7 @@ export type ListServicesResponse = Message<"ahto.base.v1.ListServicesResponse"> 
  * Use `create(ListServicesResponseSchema)` to create a new message.
  */
 export const ListServicesResponseSchema: GenMessage<ListServicesResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 8);
+  messageDesc(file_ahto_base_v1_base, 11);
 
 /**
  * Backend is one gRPC server the gateway forwards to.
@@ -508,7 +675,7 @@ export type Backend = Message<"ahto.base.v1.Backend"> & {
  * Use `create(BackendSchema)` to create a new message.
  */
 export const BackendSchema: GenMessage<Backend> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 9);
+  messageDesc(file_ahto_base_v1_base, 12);
 
 /**
  * WatchRequest is the input of Watch.
@@ -536,7 +703,7 @@ export type WatchRequest = Message<"ahto.base.v1.WatchRequest"> & {
  * Use `create(WatchRequestSchema)` to create a new message.
  */
 export const WatchRequestSchema: GenMessage<WatchRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 10);
+  messageDesc(file_ahto_base_v1_base, 13);
 
 /**
  * WatchResponse is one tick of Watch.
@@ -564,7 +731,7 @@ export type WatchResponse = Message<"ahto.base.v1.WatchResponse"> & {
  * Use `create(WatchResponseSchema)` to create a new message.
  */
 export const WatchResponseSchema: GenMessage<WatchResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 11);
+  messageDesc(file_ahto_base_v1_base, 14);
 
 /**
  * WatchStatusRequest is the input of WatchStatus.
@@ -579,7 +746,7 @@ export type WatchStatusRequest = Message<"ahto.base.v1.WatchStatusRequest"> & {
  * Use `create(WatchStatusRequestSchema)` to create a new message.
  */
 export const WatchStatusRequestSchema: GenMessage<WatchStatusRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 12);
+  messageDesc(file_ahto_base_v1_base, 15);
 
 /**
  * WatchStatusResponse is the whole status of the gateway, sent first and on each change.
@@ -616,7 +783,7 @@ export type WatchStatusResponse = Message<"ahto.base.v1.WatchStatusResponse"> & 
  * Use `create(WatchStatusResponseSchema)` to create a new message.
  */
 export const WatchStatusResponseSchema: GenMessage<WatchStatusResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 13);
+  messageDesc(file_ahto_base_v1_base, 16);
 
 /**
  * CheckUpdateRequest is the input of CheckUpdate.
@@ -637,7 +804,7 @@ export type CheckUpdateRequest = Message<"ahto.base.v1.CheckUpdateRequest"> & {
  * Use `create(CheckUpdateRequestSchema)` to create a new message.
  */
 export const CheckUpdateRequestSchema: GenMessage<CheckUpdateRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 14);
+  messageDesc(file_ahto_base_v1_base, 17);
 
 /**
  * CheckUpdateResponse is the output of CheckUpdate.
@@ -710,7 +877,7 @@ export type CheckUpdateResponse = Message<"ahto.base.v1.CheckUpdateResponse"> & 
  * Use `create(CheckUpdateResponseSchema)` to create a new message.
  */
 export const CheckUpdateResponseSchema: GenMessage<CheckUpdateResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 15);
+  messageDesc(file_ahto_base_v1_base, 18);
 
 /**
  * BaseService answers questions about the running gateway.
@@ -738,6 +905,23 @@ export const BaseService: GenService<{
     methodKind: "unary";
     input: typeof GetInfoRequestSchema;
     output: typeof GetInfoResponseSchema;
+  },
+  /**
+   * Says what the machine the gateway runs on offers for an OS-level agent sandbox: the
+   * kernel, the Landlock ABI, seccomp filter mode, unprivileged user namespaces, cgroup v2
+   * delegation and whether it runs in a container (Linux), sandbox-exec (macOS), and whether
+   * the Firecracker provider could run. It is read once at start-up and cached; asking
+   * costs no probe. It reports facts only: no run uses a sandbox from it yet, so it never
+   * says a sandbox is active (RFC 0061). A gateway in public mode answers a caller who is
+   * not a signed-in person an empty response, and a signed-in person the item names and
+   * statuses without the kernel, the values and the reasons.
+   *
+   * @generated from rpc ahto.base.v1.BaseService.GetSandbox
+   */
+  getSandbox: {
+    methodKind: "unary";
+    input: typeof GetSandboxRequestSchema;
+    output: typeof GetSandboxResponseSchema;
   },
   /**
    * Lists the backends the gateway forwards to, with the services each one serves and

@@ -195,9 +195,12 @@ func (s *Server) dispatchTo(ctx context.Context, h *hold, req task, job string, 
 		name = s.reg.Default()
 	}
 	lease := s.lease()
-	rec, err := s.begin(ctx, runs.New{
-		Agent: name, BaseCommit: req.GetCommit(), Provider: cmp.Or(req.GetProvider(), DefaultProvider), Repo: req.GetRepoUrl(),
-	}, on, req.GetModel())
+	n, err := s.tie(ctx, req)
+	if err != nil {
+		return nil, "", err
+	}
+	n.Agent, n.BaseCommit, n.Provider, n.Repo = name, req.GetCommit(), cmp.Or(req.GetProvider(), DefaultProvider), req.GetRepoUrl()
+	rec, err := s.begin(ctx, n, on, req.GetModel())
 	if err != nil {
 		return nil, "", err
 	}
@@ -467,7 +470,9 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 		return err
 	}
 	defer release()
-	rec, err := s.begin(ctx, runs.New{Agent: Claude, BaseCommit: run.GetCommit(), Provider: pname, Repo: run.GetRepoUrl()}, s.peer(), model)
+	row := s.label(run)
+	row.Agent, row.BaseCommit, row.Provider, row.Repo = Claude, run.GetCommit(), pname, run.GetRepoUrl()
+	rec, err := s.begin(ctx, row, s.peer(), model)
 	if err != nil {
 		return err
 	}
@@ -567,6 +572,9 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 // shareErr is nil when this node shares repo (an identity key) with the dispatch network
 // for run access. Dispatch asks it before the run starts and the fetch asks it again.
 func (s *Server) shareErr(repo string) error {
+	if s.dispatch.Shares.Barred(repo) {
+		return status.Errorf(codes.PermissionDenied, "repository %s is private to this node (never_share)", repo)
+	}
 	if s.dispatch.Shares.Allows(s.dispatch.Network, repo, p2p.AccessRun) {
 		return nil
 	}

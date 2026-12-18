@@ -49,6 +49,13 @@ pub mod ahto {
             // @@protoc_insertion_point(ahto.identity.v1)
         }
     }
+    pub mod monitor {
+        // @@protoc_insertion_point(attribute:ahto.monitor.v1)
+        pub mod v1 {
+            include!("ahto/monitor/v1/ahto.monitor.v1.rs");
+            // @@protoc_insertion_point(ahto.monitor.v1)
+        }
+    }
     pub mod options {
         // @@protoc_insertion_point(attribute:ahto.options.v1)
         pub mod v1 {
@@ -61,6 +68,13 @@ pub mod ahto {
         pub mod v1 {
             include!("ahto/p2p/v1/ahto.p2p.v1.rs");
             // @@protoc_insertion_point(ahto.p2p.v1)
+        }
+    }
+    pub mod picture {
+        // @@protoc_insertion_point(attribute:ahto.picture.v1)
+        pub mod v1 {
+            include!("ahto/picture/v1/ahto.picture.v1.rs");
+            // @@protoc_insertion_point(ahto.picture.v1)
         }
     }
     pub mod security {

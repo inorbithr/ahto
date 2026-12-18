@@ -150,6 +150,17 @@ func clientKeyOf(ctx context.Context) string {
 	return ""
 }
 
+// testerNow is the tester a call on a connection is limited as. The upgrade request named one, or
+// none; a connection that began as a tester's asks again for each call, so a person revoked, ended
+// or suspended since falls to the client rate at once. A connection that began with none never asks.
+func (g *Gateway) testerNow(ctx context.Context) string {
+	v := visitOf(ctx)
+	if v == nil || v.tester == "" {
+		return ""
+	}
+	return g.opts.Tester(CallerOf(ctx))
+}
+
 // mqttHook turns a publish to "rpc/<name>" into a call.
 type mqttHook struct {
 	mqtt.HookBase
@@ -273,7 +284,7 @@ func (c mqttCall) run() {
 		c.fail(err)
 		return
 	}
-	v, err := callVisit(c.client, c.key, HeaderIdempotencyKey)
+	v, err := callVisit(c.client, "", c.key, HeaderIdempotencyKey)
 	if err != nil {
 		c.fail(err)
 		return

@@ -44,8 +44,8 @@ pub struct GetInfoResponse {
     #[prost(string, tag="6")]
     pub started_at: ::prost::alloc::string::String,
     /// The commit and the commit time the binary was built from, when the build stamped
-    /// them (go build in a git checkout). Empty otherwise: scripts/build.sh and go run
-    /// leave them out, and the version then carries the commit.
+    /// them (go build in a git checkout, or scripts/build.sh). Empty otherwise: go run leaves
+    /// them out, and the version then carries the commit.
     #[prost(string, tag="7")]
     pub commit: ::prost::alloc::string::String,
     /// The time of the commit the binary was built from, as RFC 3339; empty when the build
@@ -130,6 +130,36 @@ pub struct GetInfoResponse {
     /// a restart between the tries could apply the write twice. False when the field is absent.
     #[prost(bool, tag="24")]
     pub keeps_request_record: bool,
+    /// The channel the build was made for: "stable", "edge", or "source" for a build from
+    /// source (RFC 0054). Compile-time data; the same as the channel entry of `ahto version -o json`.
+    #[prost(string, tag="25")]
+    pub channel: ::prost::alloc::string::String,
+    /// How the binary was installed, best effort from its path and the build: "script",
+    /// "homebrew", "apt", "container", "source" or "manual".
+    #[prost(string, tag="26")]
+    pub installed_by: ::prost::alloc::string::String,
+    /// Who built the binary: "ci" or "local".
+    #[prost(string, tag="27")]
+    pub build_origin: ::prost::alloc::string::String,
+    /// The Developer ID Team ID the binary is signed with, or "none".
+    #[prost(string, tag="28")]
+    pub signer: ::prost::alloc::string::String,
+    /// One integer, raised when behavior a client such as Term can see changes. A client names the
+    /// lowest and the highest level it was written for: below the lowest it asks the person to
+    /// update ahto; above the highest it runs and uses only the capabilities it knows. 0 from a
+    /// gateway that is older than the field.
+    #[prost(int32, tag="29")]
+    pub api_level: i32,
+    /// The optional things this build does, sorted ("upgrade", "version-fields"). A client
+    /// enables only what it finds here and ignores a name it does not know.
+    #[prost(string, repeated, tag="30")]
+    pub capabilities: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The serving gateway's own node key as a credential id: hex, the type byte (01 for
+    /// Ed25519) then the public key, the form ListCredentials and Revoke use. A client marks
+    /// that credential "this gateway's key" and does not offer to remove it: Revoke refuses it
+    /// (reason own_node_key). Empty when the gateway serves no identity.
+    #[prost(string, tag="31")]
+    pub node_credential_id: ::prost::alloc::string::String,
 }
 /// BuildHealth is what one kind of background build (a search index, a code index, a
 /// warm-up) has done since the process started. It carries no error text, path or size.
@@ -181,6 +211,48 @@ pub struct Surface {
     /// Where it is mounted. Empty for grpc, which is told by its content type.
     #[prost(string, tag="2")]
     pub path: ::prost::alloc::string::String,
+}
+/// GetSandboxRequest is the input of GetSandbox.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetSandboxRequest {
+}
+/// GetSandboxResponse is the output of GetSandbox: what the host offers, probed once.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GetSandboxResponse {
+    /// The operating system as Go names it: "linux", "darwin" or "windows".
+    #[prost(string, tag="1")]
+    pub os: ::prost::alloc::string::String,
+    /// The CPU architecture as Go names it, such as arm64.
+    #[prost(string, tag="2")]
+    pub arch: ::prost::alloc::string::String,
+    /// The kernel's name and release, such as "Linux 6.8.0-1" or "Darwin 25.1.0". Empty on a
+    /// public gateway.
+    #[prost(string, tag="3")]
+    pub kernel: ::prost::alloc::string::String,
+    /// When the probe ran, RFC 3339 in UTC. It ran once, at the first ask or at start-up.
+    #[prost(string, tag="4")]
+    pub probed_at: ::prost::alloc::string::String,
+    /// One entry per probed fact, in a fixed order: landlock, seccomp, userns, cgroup2 and
+    /// container on Linux, seatbelt on macOS, and firecracker everywhere.
+    #[prost(message, repeated, tag="5")]
+    pub items: ::prost::alloc::vec::Vec<SandboxItem>,
+}
+/// SandboxItem is one probed fact.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SandboxItem {
+    /// The fact: landlock, seccomp, userns, cgroup2, container, seatbelt or firecracker.
+    #[prost(string, tag="1")]
+    pub name: ::prost::alloc::string::String,
+    /// "ok" when the host offers it, "missing" when it does not. For container, "ok" means the
+    /// gateway runs inside a container (a fact to read, not a defect).
+    #[prost(string, tag="2")]
+    pub status: ::prost::alloc::string::String,
+    /// The short fact behind the status, such as "abi 4" or "docker". Empty when missing.
+    #[prost(string, tag="3")]
+    pub value: ::prost::alloc::string::String,
+    /// Why, in one sentence. Empty on a public gateway.
+    #[prost(string, tag="4")]
+    pub reason: ::prost::alloc::string::String,
 }
 /// ListServicesRequest is the input of ListServices.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]

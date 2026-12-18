@@ -10,6 +10,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -19,6 +22,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 )
@@ -61,6 +65,18 @@ func SignIn(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Signer, n
 	return v[0], nil
 }
 
+// SignPossession is k's proof that it holds its key, for a challenge of the network with
+// this fingerprint and this nonce: the key as the log keeps it (type byte first) and the
+// signature over SHA-256(PossessionText) that AddCredential and AcceptInvite check.
+func SignPossession(k crypto.Signer, fingerprint string, nonce []byte) (key, sig []byte, err error) {
+	if key, err = p2p.KeyV2(k); err != nil {
+		return nil, nil, err
+	}
+	digest := sha256.Sum256(PossessionText(fingerprint, nonce, key))
+	sig, err = k.Sign(rand.Reader, digest[:], crypto.Hash(0))
+	return key, sig, err
+}
+
 // JoinWithKey joins the network behind cc with the invite token and the device key k, which
 // proves it holds the key over a challenge of the gateway (PossessionText). The new person
 // holds the role the invite names. The session the join opens is dropped: sign in with k.
@@ -70,12 +86,7 @@ func JoinWithKey(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Sign
 	if err != nil {
 		return err
 	}
-	key, err := p2p.KeyV2(k)
-	if err != nil {
-		return err
-	}
-	digest := sha256.Sum256(PossessionText(ch.GetNetworkFingerprint(), ch.GetNonce(), key))
-	sig, err := k.Sign(rand.Reader, digest[:], crypto.Hash(0))
+	key, sig, err := SignPossession(k, ch.GetNetworkFingerprint(), ch.GetNonce())
 	if err != nil {
 		return err
 	}
@@ -86,6 +97,58 @@ func JoinWithKey(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Sign
 		}}},
 	})
 	return err
+}
+
+// JoinHTTP is JoinWithKey over the gateway's HTTP/JSON routes at base: the person with the
+// device key k redeems the invite token, proving possession over a challenge of the gateway.
+// It answers the gateway's audience (its own peer id, from that challenge) so the caller can
+// sign in next and pin it. A peer given (a pinned peer id) is checked against the audience first. The session the join opens is dropped: sign in with k.
+//
+// A code (the invite's second factor, when the sender gave one) is sent in the accept body as "code".
+// The field is not in the proto yet, so it is added to the JSON; a gateway that ignores it is not harmed.
+// The code is never put in an error or a log line here.
+func JoinHTTP(ctx context.Context, base string, k crypto.Signer, token, code, peer string) (audience string, err error) {
+	var ch identityv1.CreateSignInChallengeResponse
+	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin/challenge", "", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
+		return "", err
+	}
+	if peer != "" && ch.GetAudience() != peer {
+		return "", ErrOtherPeer // before k signs anything and before the invite is spent
+	}
+	key, sig, err := SignPossession(k, ch.GetNetworkFingerprint(), ch.GetNonce())
+	if err != nil {
+		return "", err
+	}
+	in := &identityv1.AcceptInviteRequest{Token: token, Nonce: ch.GetNonce(), Credential: &identityv1.NewCredential{
+		Key: &identityv1.NewCredential_DeviceKey{DeviceKey: &identityv1.DeviceKey{KeyType: identityv1.KeyType(key[0]), PublicKey: key[1:], Signature: sig}}}}
+	body, err := protojson.Marshal(in)
+	if err != nil {
+		return "", err
+	}
+	if code != "" {
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(body, &m); err != nil {
+			return "", err
+		}
+		m["code"], _ = json.Marshal(code)
+		if body, err = json.Marshal(m); err != nil {
+			return "", err
+		}
+	}
+	if _, err := callBody(ctx, http.MethodPost, base+"/v1/identity/invites/accept", "", body, &identityv1.AcceptInviteResponse{}); err != nil {
+		return "", err
+	}
+	return ch.GetAudience(), nil
+}
+
+// AudienceHTTP is the peer id the gateway at base names as the audience of its sign-in
+// challenges: what a client with no pinned peer trusts on first use.
+func AudienceHTTP(ctx context.Context, base string) (string, error) {
+	var ch identityv1.CreateSignInChallengeResponse
+	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin/challenge", "", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
+		return "", err
+	}
+	return ch.GetAudience(), nil
 }
 
 // SignInHTTP is SignIn over the gateway's HTTP/JSON routes at base (for example
@@ -134,6 +197,29 @@ func proveChallenge(ch *identityv1.CreateSignInChallengeResponse, k crypto.Signe
 	return SignKeyChallenge(k, ch.GetNetworkFingerprint(), ch.GetNonce(), "", peer)
 }
 
+// noRedirect is the client of every call here: it never follows a redirect, so a gateway (or
+// whoever answers for it) cannot send the invite token, a proof or the session header on to
+// another host, or from https to http. The redirect's own status is then the error.
+var noRedirect = &http.Client{
+	Timeout:       30 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// GatewayBase checks the base URL of a remote gateway a person typed: http or https with a
+// host, and https unless the host is this machine or insecure is set (an invite token and a
+// session secret would cross the network in clear). It answers the URL without a trailing slash.
+func GatewayBase(raw string, insecure bool) (string, error) {
+	raw = strings.TrimRight(raw, "/")
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.Scheme != "http" && u.Scheme != "https" {
+		return "", fmt.Errorf("%q is not the gateway's http(s) base URL", raw)
+	}
+	if !insecure && !loopback.HTTPSOrLocal(u) {
+		return "", fmt.Errorf("%s is plain http to another machine: the invite and the session secret would cross the network in clear; use the https URL (a lab may pass --insecure-http)", raw)
+	}
+	return raw, nil
+}
+
 // StatusError is a gateway's answer other than 200: its HTTP status and what it said.
 type StatusError struct {
 	Status  int
@@ -150,13 +236,21 @@ func (e *StatusError) Error() string { return e.Message }
 // returns the session secret the gateway set in its session cookie, "" for none. A refusal
 // is a *StatusError carrying the HTTP status and the gateway's problem message.
 func CallJSON(ctx context.Context, method, url, session string, in, out proto.Message) (string, error) {
-	var rd io.Reader
+	var b []byte
 	if in != nil {
-		b, err := protojson.Marshal(in)
-		if err != nil {
+		var err error
+		if b, err = protojson.Marshal(in); err != nil {
 			return "", err
 		}
-		rd = bytes.NewReader(b)
+	}
+	return callBody(ctx, method, url, session, b, out)
+}
+
+// callBody is CallJSON with the request body already made (nil for none).
+func callBody(ctx context.Context, method, url, session string, body []byte, out proto.Message) (string, error) {
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, url, rd)
 	if err != nil {
@@ -166,18 +260,18 @@ func CallJSON(ctx context.Context, method, url, session string, in, out proto.Me
 	if session != "" {
 		req.Header.Set(protocol.SessionHeader, session) // not a browser: the header, not the cookie
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := noRedirect.Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = res.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	answer, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
 		return "", err
 	}
 	if res.StatusCode != http.StatusOK {
 		var p protocol.Problem
-		if json.Unmarshal(body, &p) != nil || p.Message == "" {
+		if json.Unmarshal(answer, &p) != nil || p.Message == "" {
 			return "", &StatusError{Status: res.StatusCode, Message: fmt.Sprintf("identity: %s: %s", req.URL.Path, res.Status)}
 		}
 		return "", &StatusError{Status: res.StatusCode, Message: "identity: " + p.Message, Code: p.Code}
@@ -187,5 +281,5 @@ func CallJSON(ctx context.Context, method, url, session string, in, out proto.Me
 			session = c.Value
 		}
 	}
-	return session, protojson.Unmarshal(body, out)
+	return session, protojson.Unmarshal(answer, out)
 }

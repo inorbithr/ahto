@@ -5,7 +5,8 @@
 # <sums_name> lists the full assets (every <asset_prefix>-*-* file but the light ones, which
 # start with <light_prefix>-) plus get.sh and get.ps1. <light_sums_name> lists the light
 # archives, written only when <light result> is "success" (the light release is all or none;
-# any other result leaves it out and warns). Used by the publish job of
+# any other result leaves it out and warns; "skip" leaves it out without a warning, for the
+# job that signs the release statement, which covers SHA256SUMS only). Used by the publish job of
 # .github/workflows/release.yml and proved by scripts/release-sums-test.sh.
 set -euo pipefail
 
@@ -24,6 +25,6 @@ cat "$sums_name"
 if [ "$light_result" = success ]; then
   sha256sum "$light_prefix"-* >"$light_sums_name"
   cat "$light_sums_name"
-else
+elif [ "$light_result" != skip ]; then
   echo "::warning::light job result is $light_result: the release has the full assets only"
 fi
