@@ -1,0 +1,459 @@
+package task
+
+import (
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/rs/zerolog"
+	"google.golang.org/grpc/metadata"
+
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
+	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/testmcp"
+)
+
+// fakeNow is a wall clock the test moves.
+type fakeNow struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (f *fakeNow) now() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.t }
+func (f *fakeNow) add(d time.Duration) {
+	f.mu.Lock()
+	f.t = f.t.Add(d)
+	f.mu.Unlock()
+}
+
+func roleStore(t testing.TB, path string, clk *fakeNow) *Store {
+	t.Helper()
+	if path == "" {
+		path = filepath.Join(t.TempDir(), "tasks.duckdb")
+	}
+	st, err := Open(t.Context(), Settings{Path: path}, Options{Now: clk.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
+func newClock() *fakeNow { return &fakeNow{t: time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)} }
+
+func claim(session string) *taskv1.ClaimRoleRequest {
+	return &taskv1.ClaimRoleRequest{Project: "term", Name: "lead", Session: session, HolderName: "agent " + session}
+}
+
+func note(session, kind, text string) *taskv1.NoteRoleRequest {
+	return &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: session, Kind: kind, Text: text}
+}
+
+func TestRoleOneHolderThenExpiry(t *testing.T) {
+	clk := newClock()
+	st := roleStore(t, "", clk)
+	ctx := t.Context()
+
+	first, err := st.ClaimRole(ctx, claim("s-one"))
+	if err != nil || first.GetRole().GetLease().GetEpoch() != 1 || first.GetRenewed() {
+		t.Fatalf("first claim = %v, %v", first, err)
+	}
+	clk.add(40 * time.Second)
+	_, err = st.ClaimRole(ctx, claim("s-two"))
+	if guardOf(err) != ruleRoleHeld || !strings.Contains(err.Error(), "held by agent s-one (session s-one), alive 40s ago") {
+		t.Fatalf("second claim while live = %v", err)
+	}
+
+	// A renewal pushes the end out and writes no op.
+	clk.add(60 * time.Second)
+	renewed, err := st.ClaimRole(ctx, claim("s-one"))
+	if err != nil || !renewed.GetRenewed() || !renewed.GetRole().GetLive() {
+		t.Fatalf("renewal = %v, %v", renewed, err)
+	}
+	if got, _ := st.GetRole(ctx, &taskv1.GetRoleRequest{Project: "term", Name: "lead"}); got.GetRole().GetOps() != first.GetRole().GetOps() {
+		t.Fatalf("a renewal wrote an op: %d ops, then %d", first.GetRole().GetOps(), got.GetRole().GetOps())
+	}
+	clk.add(100 * time.Second) // 200 s after the claim, 100 after the renewal
+	if _, err := st.ClaimRole(ctx, claim("s-two")); guardOf(err) != ruleRoleHeld {
+		t.Fatalf("claim 100 s after a renewal = %v", err)
+	}
+
+	clk.add(21 * time.Second) // 121 s after the renewal
+	took, err := st.ClaimRole(ctx, claim("s-two"))
+	if err != nil || !took.GetTookOver() || took.GetRole().GetHolder().GetSession() != "s-two" ||
+		took.GetRole().GetLease().GetEpoch() != 2 || took.GetRole().GetHop() != 1 {
+		t.Fatalf("claim after expiry = %v, %v", took, err)
+	}
+	// The one that lost it is fenced.
+	_, err = st.NoteRole(ctx, note("s-one", "note", "still here"))
+	if guardOf(err) != ruleRoleNotHolder {
+		t.Fatalf("note by the old holder = %v", err)
+	}
+}
+
+func TestRoleForcedTakeoverIsLogged(t *testing.T) {
+	clk := newClock()
+	st := roleStore(t, "", clk)
+	if _, err := st.ClaimRole(t.Context(), claim("s-one")); err != nil {
+		t.Fatal(err)
+	}
+	owner := metadata.NewIncomingContext(t.Context(), metadata.Pairs(protocol.MDPerson, "owner@example.org"))
+	if _, err := st.TakeOverRole(owner, &taskv1.TakeOverRoleRequest{Claim: claim("s-two")}); err == nil {
+		t.Fatal("a takeover without a reason was taken")
+	}
+	out, err := st.TakeOverRole(owner, &taskv1.TakeOverRoleRequest{Claim: claim("s-two"), Reason: "s-one is stuck"})
+	if err != nil || out.GetFromSession() != "s-one" || out.GetRole().GetHolder().GetSession() != "s-two" || !out.GetRole().GetLive() {
+		t.Fatalf("takeover = %v, %v", out, err)
+	}
+	h, err := st.ListHistory(t.Context(), &taskv1.ListHistoryRequest{TaskId: "term/lead", PageSize: 1})
+	if err != nil || len(h.GetOps()) != 1 {
+		t.Fatalf("history = %v, %v", h, err)
+	}
+	var b body
+	if err := jsonUnmarshal(h.GetOps()[0].GetBody(), &b); err != nil {
+		t.Fatal(err)
+	}
+	ev := b.Role
+	if ev == nil || ev.Event != "takeover" || ev.Person != "owner@example.org" || ev.From != "s-one" || ev.By != "s-two" || ev.Reason != "s-one is stuck" || ev.Epoch != 2 {
+		t.Fatalf("takeover event = %+v", ev)
+	}
+	// The loser's next write names who holds the role.
+	if _, err := st.NoteRole(t.Context(), note("s-one", "note", "x")); guardOf(err) != ruleRoleNotHolder || !strings.Contains(err.Error(), "agent s-two") {
+		t.Fatalf("note by the loser = %v", err)
+	}
+}
+
+func TestRoleLogSurvivesRestartAndReadsBack(t *testing.T) {
+	clk := newClock()
+	path := filepath.Join(t.TempDir(), "tasks.duckdb")
+	st, err := Open(t.Context(), Settings{Path: path}, Options{Now: clk.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if _, err := st.ClaimRole(ctx, claim("s-one")); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []*taskv1.NoteRoleRequest{
+		{Kind: "objective", Key: "o-1", Text: "ship the role record"},
+		{Kind: "decision", Key: "d-1", Text: "lease is 120 s", Why: "three missed beats"},
+		{Kind: "pending", Key: "p-1", Text: "ask the owner about the merge", State: "blocked", BlockedOn: "apr_123", Refs: []*taskv1.RoleRef{{Kind: "ask", Ref: "apr_123"}}},
+		{Kind: "pending", Key: "p-2", Text: "write the docs", State: "ready"},
+		{Kind: "done", Key: "p-2", Text: "docs written", Refs: []*taskv1.RoleRef{{Kind: "pr", Ref: "#1"}}},
+		{Kind: "note", Key: "n-1", Text: "temporary"},
+		{Kind: "drop", Key: "n-1"},
+	} {
+		n.Project, n.Name, n.Session = "term", "lead", "s-one"
+		if _, err := st.NoteRole(ctx, n); err != nil {
+			t.Fatalf("note %s: %v", n.Kind, err)
+		}
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The next session starts after the lease ran out, on a node that restarted.
+	clk.add(10 * time.Minute)
+	st2 := roleStore(t, path, clk)
+	got, err := st2.GetRole(ctx, &taskv1.GetRoleRequest{Project: "term", Name: "lead"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := got.GetRole()
+	if r.GetHolder().GetSession() != "s-one" || r.GetLive() || !strings.Contains(got.GetSummary(), "lapsed") {
+		t.Fatalf("role after restart = %v / %q", r, got.GetSummary())
+	}
+	var keys []string
+	for _, e := range r.GetEntries() {
+		keys = append(keys, e.GetKind()+"/"+e.GetKey())
+	}
+	// done closed pending p-2; drop removed n-1.
+	if want := "objective/o-1 decision/d-1 pending/p-1 done/p-2"; strings.Join(keys, " ") != want {
+		t.Fatalf("entries = %q, want %q", strings.Join(keys, " "), want)
+	}
+	if e := r.GetEntries()[2]; e.GetBlockedOn() != "apr_123" || e.GetBy() != "s-one" || e.GetEpoch() != 1 {
+		t.Fatalf("pending entry = %v", e)
+	}
+	next, err := st2.ClaimRole(ctx, claim("s-two"))
+	if err != nil || !next.GetTookOver() || len(next.GetRole().GetEntries()) != 4 {
+		t.Fatalf("next holder = %v, %v", next, err)
+	}
+}
+
+func TestRoleRestartKeepsARenewedLease(t *testing.T) {
+	clk := newClock()
+	path := filepath.Join(t.TempDir(), "tasks.duckdb")
+	st, err := Open(t.Context(), Settings{Path: path}, Options{Now: clk.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ClaimRole(t.Context(), claim("s-one")); err != nil {
+		t.Fatal(err)
+	}
+	clk.add(100 * time.Second)
+	if _, err := st.ClaimRole(t.Context(), claim("s-one")); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	clk.add(100 * time.Second)
+	st2 := roleStore(t, path, clk)
+	if _, err := st2.ClaimRole(t.Context(), claim("s-two")); guardOf(err) != ruleRoleHeld {
+		t.Fatalf("claim 100 s after a renewal that a restart came between = %v", err)
+	}
+}
+
+func TestRoleLogNeverKeepsASecret(t *testing.T) {
+	clk := newClock()
+	st := roleStore(t, "", clk)
+	ctx := t.Context()
+	if _, err := st.ClaimRole(ctx, claim("s-one")); err != nil {
+		t.Fatal(err)
+	}
+	// Built at run time: the repository's own secret scan reads this file too.
+	token := "ghp_" + "R4tY8uI2oP6a" + "S9dF3gH7jK1l" + "Z5xC0vB8nM2q"
+	pw := "t7Kq9Zx" + "W2mRvB5n" + "Lc8Yd3Pf"
+	lines := []string{
+		"pushed with " + token + " and it worked",
+		"AWS_SECRET_ACCESS_KEY=" + pw,
+		"password: " + pw,
+		"Authorization: Bearer " + token,
+	}
+	for _, l := range lines {
+		out, err := st.NoteRole(ctx, note("s-one", "note", l))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !out.GetMasked() {
+			t.Errorf("%q was not masked: %q", l, out.GetEntry().GetText())
+		}
+	}
+	out, err := st.NoteRole(ctx, &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: "s-one", Kind: "decision",
+		Text: "use the vault", Why: "the token was " + token, Refs: []*taskv1.RoleRef{{Kind: "commit", Ref: "abc1234", Title: "uses " + token}}})
+	if err != nil || !out.GetMasked() {
+		t.Fatalf("why and a reference title: %v, %v", out, err)
+	}
+	ex, err := st.Export(ctx, &taskv1.ExportRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range ex.GetExport().GetOps() {
+		for _, s := range []string{token, pw} {
+			if strings.Contains(o.GetBody(), s) {
+				t.Fatalf("op %s keeps a secret: %s", o.GetOpId(), o.GetBody())
+			}
+		}
+	}
+	// What is not a secret stays as written, and a long text is cut.
+	ok, _ := st.NoteRole(ctx, note("s-one", "done", "merged abc1234567 as PR #12"))
+	if ok.GetMasked() || ok.GetEntry().GetText() != "merged abc1234567 as PR #12" {
+		t.Fatalf("plain text changed: %v", ok)
+	}
+	long, _ := st.NoteRole(ctx, note("s-one", "note", strings.Repeat("word ", 200)))
+	if n := len([]rune(long.GetEntry().GetText())); n != 400 {
+		t.Fatalf("text is %d characters", n)
+	}
+}
+
+func TestRoleRefusals(t *testing.T) {
+	clk := newClock()
+	st := roleStore(t, "", clk)
+	ctx := t.Context()
+	if _, err := st.NoteRole(ctx, note("s-one", "note", "x")); guardOf(err) != ruleRoleNotHolder {
+		t.Fatalf("note on a role nobody holds = %v", err)
+	}
+	if _, err := st.ClaimRole(ctx, claim("s-one")); err != nil {
+		t.Fatal(err)
+	}
+	stale := note("s-one", "note", "x")
+	stale.Epoch = 9
+	if _, err := st.NoteRole(ctx, stale); guardOf(err) != ruleRoleStale {
+		t.Fatalf("a note at the wrong epoch = %v", err)
+	}
+	for _, bad := range []*taskv1.NoteRoleRequest{note("s-one", "poem", "x"), note("s-one", "note", ""), {Project: "term", Name: "lead", Session: "s-one", Kind: "drop"},
+		{Project: "term", Name: "lead", Session: "s-one", Kind: "pending", Text: "x", State: "someday"}} {
+		if _, err := st.NoteRole(ctx, bad); err == nil {
+			t.Errorf("accepted %v", bad)
+		}
+	}
+	if _, err := st.ClaimRole(ctx, &taskv1.ClaimRoleRequest{Project: "a/b", Name: "lead", Session: "s"}); err == nil {
+		t.Error("a slash in the project was accepted")
+	}
+	if _, err := st.ReleaseRole(ctx, &taskv1.ReleaseRoleRequest{Project: "term", Name: "lead", Session: "s-two"}); guardOf(err) != ruleRoleNotHolder {
+		t.Fatalf("release by a stranger = %v", err)
+	}
+	if _, err := st.ReleaseRole(ctx, &taskv1.ReleaseRoleRequest{Project: "term", Name: "lead", Session: "s-one"}); err != nil {
+		t.Fatal(err)
+	}
+	// Released: the next claim needs no expiry, and is not a takeover.
+	out, err := st.ClaimRole(ctx, claim("s-two"))
+	if err != nil || out.GetTookOver() || out.GetRole().GetLease().GetEpoch() != 2 {
+		t.Fatalf("claim after release = %v, %v", out, err)
+	}
+}
+
+func TestRoleOpsTravelAndRebuildTheLease(t *testing.T) {
+	clk := newClock()
+	src := roleStore(t, "", clk)
+	ctx := t.Context()
+	if _, err := src.ClaimRole(ctx, claim("s-one")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.NoteRole(ctx, note("s-one", "decision", "keep it small")); err != nil {
+		t.Fatal(err)
+	}
+	// A role is no task: no list of work holds it.
+	if l, _ := src.ListTasks(ctx, &taskv1.ListTasksRequest{PageSize: 10}); len(l.GetTasks()) != 0 {
+		t.Fatalf("a role shows as a task: %v", l.GetTasks())
+	}
+	ex, err := src.Export(ctx, &taskv1.ExportRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := roleStore(t, "", clk)
+	if _, err := dst.Import(ctx, &taskv1.ImportRequest{Export: ex.GetExport()}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := dst.GetRole(ctx, &taskv1.GetRoleRequest{Project: "term", Name: "lead"})
+	if err != nil || got.GetRole().GetHolder().GetSession() != "s-one" || len(got.GetRole().GetEntries()) != 1 || !got.GetRole().GetLive() {
+		t.Fatalf("imported role = %v, %v", got, err)
+	}
+	// The ops are as checked on import: a changed role event is refused.
+	bad := ex.GetExport()
+	bad.Ops[1].Body = strings.Replace(bad.Ops[1].GetBody(), `"event":"note"`, `"event":"crown"`, 1)
+	if _, err := roleStore(t, "", clk).Import(ctx, &taskv1.ImportRequest{Export: bad}); err == nil {
+		t.Fatal("a changed role op was imported")
+	}
+}
+
+// Many sessions claim at once: exactly one holds.
+func TestRoleOneWinnerUnderRace(t *testing.T) {
+	clk := newClock()
+	st := roleStore(t, "", clk)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	won := 0
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := st.ClaimRole(t.Context(), claim(string(rune('a'+i)))); err == nil {
+				mu.Lock()
+				won++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if won != 1 {
+		t.Fatalf("%d sessions won the role", won)
+	}
+}
+
+// The hot path is the holder's heartbeat (a claim by the session that holds the role,
+// every RoleRenew) and its notes; AddComment is the nearest write that exists without a
+// role, so the notes are read against it.
+func BenchmarkRoleRenew(b *testing.B) {
+	clk := newClock()
+	st := roleStore(b, "", clk)
+	req := claim("s-one")
+	if _, err := st.ClaimRole(b.Context(), req); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := st.ClaimRole(b.Context(), req); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkRoleNote(b *testing.B) {
+	clk := newClock()
+	st := roleStore(b, "", clk)
+	if _, err := st.ClaimRole(b.Context(), claim("s-one")); err != nil {
+		b.Fatal(err)
+	}
+	req := note("s-one", "note", "short state line with a pull request #12")
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := st.NoteRole(b.Context(), req); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkAddCommentBaseline(b *testing.B) {
+	st := openStore(b)
+	t := add(b, st, "", "project")
+	req := &taskv1.AddCommentRequest{TaskId: t.GetId(), Text: "short state line with a pull request #12"}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := st.AddComment(b.Context(), req); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkRoleGet100(b *testing.B) {
+	clk := newClock()
+	st := roleStore(b, "", clk)
+	if _, err := st.ClaimRole(b.Context(), claim("s-one")); err != nil {
+		b.Fatal(err)
+	}
+	for i := range 100 {
+		n := note("s-one", "note", "line")
+		n.Key = "n-" + string(rune('a'+i%26)) + string(rune('a'+i/26))
+		if _, err := st.NoteRole(b.Context(), n); err != nil {
+			b.Fatal(err)
+		}
+	}
+	req := &taskv1.GetRoleRequest{Project: "term", Name: "lead"}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := st.GetRole(b.Context(), req); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// Over MCP: two sessions claim a role, the second is refused with who holds it, the holder
+// writes the log, and the next reader gets it back.
+func TestRoleOverMCP(t *testing.T) {
+	local, err := NewServer(openStore(t), nil).Local()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: "test", Logger: zerolog.Nop(), Local: []protocol.Local{local}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Close)
+	hs := httptest.NewServer(g.Router())
+	t.Cleanup(hs.Close)
+	session := testmcp.Session(t, hs.URL+"/mcp", nil)
+	call := func(tool string, args map[string]any) (string, bool) {
+		t.Helper()
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil || len(res.Content) == 0 {
+			t.Fatalf("%s %v: %v", tool, args, err)
+		}
+		return res.Content[0].(*mcp.TextContent).Text, res.IsError
+	}
+	if out, bad := call("task_claim_role", map[string]any{"project": "term", "name": "lead", "session": "s-one", "holder_name": "Lead"}); bad || !strings.Contains(out, `"s-one"`) {
+		t.Fatalf("claim: %v %s", bad, out)
+	}
+	if out, bad := call("task_claim_role", map[string]any{"project": "term", "name": "lead", "session": "s-two"}); !bad || !strings.Contains(out, "held by Lead (session s-one), alive") {
+		t.Fatalf("second claim: %v %s", bad, out)
+	}
+	if out, bad := call("task_note_role", map[string]any{"project": "term", "name": "lead", "session": "s-one", "kind": "pending", "key": "p-1",
+		"text": "wait for apr_123", "state": "blocked", "blocked_on": "apr_123"}); bad {
+		t.Fatalf("note: %s", out)
+	}
+	if out, bad := call("task_get_role", map[string]any{"project": "term", "name": "lead"}); bad || !strings.Contains(out, "apr_123") || !strings.Contains(out, "held by Lead") {
+		t.Fatalf("get: %v %s", bad, out)
+	}
+}

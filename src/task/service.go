@@ -224,3 +224,23 @@ func (s *Server) SyncIssues(ctx context.Context, req *taskv1.SyncIssuesRequest) 
 	}
 	return s.issues.Pass(ctx, req.GetTaskId())
 }
+
+func (s *Server) ClaimRole(ctx context.Context, req *taskv1.ClaimRoleRequest) (*taskv1.ClaimRoleResponse, error) {
+	return call(s, ctx, req, (*Store).ClaimRole)
+}
+
+func (s *Server) ReleaseRole(ctx context.Context, req *taskv1.ReleaseRoleRequest) (*taskv1.ReleaseRoleResponse, error) {
+	return call(s, ctx, req, (*Store).ReleaseRole)
+}
+
+func (s *Server) TakeOverRole(ctx context.Context, req *taskv1.TakeOverRoleRequest) (*taskv1.TakeOverRoleResponse, error) {
+	return call(s, ctx, req, (*Store).TakeOverRole)
+}
+
+func (s *Server) NoteRole(ctx context.Context, req *taskv1.NoteRoleRequest) (*taskv1.NoteRoleResponse, error) {
+	return call(s, ctx, req, (*Store).NoteRole)
+}
+
+func (s *Server) GetRole(ctx context.Context, req *taskv1.GetRoleRequest) (*taskv1.GetRoleResponse, error) {
+	return call(s, ctx, req, (*Store).GetRole)
+}

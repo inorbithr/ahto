@@ -23,6 +23,9 @@ const (
 	ruleMissing         = "missing"           // a task the write names is not there
 	ruleState           = "state"             // a state a task cannot be added in
 	ruleParentClosed    = "parent_closed"     // an open child added under a done or dropped parent
+	ruleRoleHeld        = "role_held"         // a claim while another session's lease is live
+	ruleRoleNotHolder   = "role_not_holder"   // a write to a role by a session that does not hold it
+	ruleRoleStale       = "role_stale"        // a write at an epoch the role has left behind
 )
 
 var forceable = map[string]bool{ruleOpenChildren: true, ruleDependencies: true, ruleEvidence: true, ruleReason: true}

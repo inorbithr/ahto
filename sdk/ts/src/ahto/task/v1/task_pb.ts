@@ -27,7 +27,7 @@ import type { Message, UnknownEnum } from "@bufbuild/protobuf";
  * Describes the file ahto/task/v1/task.proto.
  */
 export const file_ahto_task_v1_task: GenFile = /*@__PURE__*/
-  fileDesc("ChdhaHRvL3Rhc2svdjEvdGFzay5wcm90bxIMYWh0by50YXNrLnYxIvIDCgRUYXNrEgoKAmlkGAEgASgJEhEKCXBhcmVudF9pZBgCIAEoCRIMCgRyYW5rGAMgASgJEg0KBXRpdGxlGAQgASgJEgwKBGJvZHkYBSABKAkSIgoFc3RhdGUYBiABKA4yEy5haHRvLnRhc2sudjEuU3RhdGUSDAoEc2l6ZRgHIAEoCRINCgVob3VycxgIIAEoARIQCghzdGFydF9vbhgJIAEoCRIOCgZkdWVfb24YCiABKAkSDgoGbGFiZWxzGAsgAygJEhAKCGFzc2lnbmVlGAwgASgJEhUKDWFzc2lnbmVlX2tpbmQYFyABKAkSFQoNcmVwb3NpdG9yeV9pZBgNIAEoCRISCgphY2NlcHRhbmNlGA4gAygJEhAKCGV2aWRlbmNlGA8gAygJEgoKAnByGBAgASgJEg8KB2RlbGV0ZWQYESABKAgSDwoHdmVyc2lvbhgSIAEoCRIuCgpjcmVhdGVkX2F0GBMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBISCgpjcmVhdGVkX2J5GBQgASgJEi4KCnVwZGF0ZWRfYXQYFSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiUKBWlzc3VlGBYgASgLMhYuYWh0by50YXNrLnYxLklzc3VlUmVmInIKCElzc3VlUmVmEgwKBGtpbmQYASABKAkSDAoEcmVwbxgCIAEoCRIOCgZudW1iZXIYAyABKAMSCwoDdXJsGAQgASgJEi0KCG9ic2VydmVkGAUgASgLMhsuYWh0by50YXNrLnYxLklzc3VlT2JzZXJ2ZWQimgEKDUlzc3VlT2JzZXJ2ZWQSDQoFc3RhdGUYASABKAkSCgoCcHIYAiABKAkSKwoHcmVhZF9hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoJc3luY2VkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBISCgpsYXN0X2Vycm9yGAUgASgJIlwKBlJvbGx1cBINCgV0b3RhbBgBIAEoBRIMCgRkb25lGAIgASgFEg8KB2Ryb3BwZWQYAyABKAUSDQoFaG91cnMYBCABKAESFQoNbGF0ZXN0X2R1ZV9vbhgFIAEoCSJ/CgRMaW5rEg8KB2Zyb21faWQYASABKAkSDQoFdG9faWQYAiABKAkSJAoEa2luZBgDIAEoDjIWLmFodG8udGFzay52MS5MaW5rS2luZBINCgV0aXRsZRgEIAEoCRIiCgVzdGF0ZRgFIAEoDjITLmFodG8udGFzay52MS5TdGF0ZSLFAQoCT3ASDQoFb3BfaWQYASABKAkSDwoHcGVlcl9pZBgCIAEoCRILCgNzZXEYAyABKAMSCwoDaGxjGAQgASgJEg8KB3Rhc2tfaWQYBSABKAkSIgoEa2luZBgGIAEoDjIULmFodG8udGFzay52MS5PcEtpbmQSDAoEYm9keRgHIAEoCRILCgNzaWcYCCABKAwSJgoCYXQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg0KBWFjdG9yGAogASgJIk4KB1JlZnVzYWwSDQoFZ3VhcmQYASABKAkSDwoHbWVzc2FnZRgCIAEoCRIRCglmb3JjZWFibGUYAyABKAgSEAoIdGFza19pZHMYBCADKAkiLwoIQ29uZmxpY3QSIwoHY3VycmVudBgBIAEoCzISLmFodG8udGFzay52MS5UYXNrIuABChBMaXN0VGFza3NSZXF1ZXN0EhEKCXBhcmVudF9pZBgBIAEoCRINCgVkZXB0aBgCIAEoBRINCgVyb290cxgDIAEoCBIjCgZzdGF0ZXMYBCADKA4yEy5haHRvLnRhc2sudjEuU3RhdGUSDQoFbGFiZWwYBSABKAkSFQoNcmVwb3NpdG9yeV9pZBgGIAEoCRIQCghhc3NpZ25lZRgHIAEoCRIXCg9pbmNsdWRlX2RlbGV0ZWQYCCABKAgSEQoJcGFnZV9zaXplGAkgASgFEhIKCnBhZ2VfdG9rZW4YCiABKAkiXgoRTGlzdFRhc2tzUmVzcG9uc2USIQoFdGFza3MYASADKAsyEi5haHRvLnRhc2sudjEuVGFzaxIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSDQoFdG90YWwYAyABKAUiIQoOR2V0VGFza1JlcXVlc3QSDwoCaWQYASABKAlCA+BBAiLZAQoPR2V0VGFza1Jlc3BvbnNlEiAKBHRhc2sYASABKAsyEi5haHRvLnRhc2sudjEuVGFzaxIgCgRwYXRoGAIgAygLMhIuYWh0by50YXNrLnYxLlRhc2sSEAoIY2hpbGRyZW4YAyABKAUSFQoNb3Blbl9jaGlsZHJlbhgEIAEoBRIkCgZyb2xsdXAYBSABKAsyFC5haHRvLnRhc2sudjEuUm9sbHVwEiEKBWxpbmtzGAYgAygLMhIuYWh0by50YXNrLnYxLkxpbmsSEAoIY29tbWVudHMYByABKAUiawoOR2V0VHJlZVJlcXVlc3QSCgoCaWQYASABKAkSDQoFZGVwdGgYAiABKAUSFwoPaW5jbHVkZV9kZWxldGVkGAMgASgIEhEKCXBhZ2Vfc2l6ZRgEIAEoBRISCgpwYWdlX3Rva2VuGAUgASgJImAKD0dldFRyZWVSZXNwb25zZRIlCgVub2RlcxgBIAMoCzIWLmFodG8udGFzay52MS5UcmVlTm9kZRIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSDQoFdG90YWwYAyABKAUiYQoIVHJlZU5vZGUSIAoEdGFzaxgBIAEoCzISLmFodG8udGFzay52MS5UYXNrEg0KBWRlcHRoGAIgASgFEiQKBnJvbGx1cBgDIAEoCzIULmFodG8udGFzay52MS5Sb2xsdXAi1wIKDkFkZFRhc2tSZXF1ZXN0EhEKCXBhcmVudF9pZBgBIAEoCRISCgV0aXRsZRgCIAEoCUID4EECEgwKBGJvZHkYAyABKAkSIgoFc3RhdGUYBCABKA4yEy5haHRvLnRhc2sudjEuU3RhdGUSDAoEc2l6ZRgFIAEoCRINCgVob3VycxgGIAEoARIQCghzdGFydF9vbhgHIAEoCRIOCgZkdWVfb24YCCABKAkSDgoGbGFiZWxzGAkgAygJEhAKCGFzc2lnbmVlGAogASgJEhUKDXJlcG9zaXRvcnlfaWQYCyABKAkSEgoKYWNjZXB0YW5jZRgMIAMoCRIRCgliZWZvcmVfaWQYDSABKAkSEAoIYWZ0ZXJfaWQYDiABKAkSJQoFaXNzdWUYDyABKAsyFi5haHRvLnRhc2sudjEuSXNzdWVSZWYSFAoMaXNzdWVfY3JlYXRlGBAgASgIIkgKD0FkZFRhc2tSZXNwb25zZRIgCgR0YXNrGAEgASgLMhIuYWh0by50YXNrLnYxLlRhc2sSEwoLaXNzdWVfZXJyb3IYAiABKAkiKQoWQ3JlYXRlVGFza0lzc3VlUmVxdWVzdBIPCgJpZBgBIAEoCUID4EECIkwKF0NyZWF0ZVRhc2tJc3N1ZVJlc3BvbnNlEiAKBHRhc2sYASABKAsyEi5haHRvLnRhc2sudjEuVGFzaxIPCgdjcmVhdGVkGAIgASgIIpsBChFVcGRhdGVUYXNrUmVxdWVzdBIPCgJpZBgBIAEoCUID4EECEhgKEGV4cGVjdGVkX3ZlcnNpb24YAiABKAkSJQoEdGFzaxgDIAEoCzISLmFodG8udGFzay52MS5UYXNrQgPgQQISNAoLdXBkYXRlX21hc2sYBCABKAsyGi5nb29nbGUucHJvdG9idWYuRmllbGRNYXNrQgPgQQIiNgoSVXBkYXRlVGFza1Jlc3BvbnNlEiAKBHRhc2sYASABKAsyEi5haHRvLnRhc2sudjEuVGFzayIkChFTeW5jSXNzdWVzUmVxdWVzdBIPCgd0YXNrX2lkGAEgASgJImUKElN5bmNJc3N1ZXNSZXNwb25zZRIPCgd2aXNpdGVkGAEgASgFEgwKBHJlYWQYAiABKAUSDwoHd3JpdHRlbhgDIAEoBRIPCgdza2lwcGVkGAQgASgFEg4KBmVycm9ycxgFIAMoCSJ0Cg9Nb3ZlVGFza1JlcXVlc3QSDwoCaWQYASABKAlCA+BBAhIYChBleHBlY3RlZF92ZXJzaW9uGAIgASgJEhEKCXBhcmVudF9pZBgDIAEoCRIRCgliZWZvcmVfaWQYBCABKAkSEAoIYWZ0ZXJfaWQYBSABKAkiNAoQTW92ZVRhc2tSZXNwb25zZRIgCgR0YXNrGAEgASgLMhIuYWh0by50YXNrLnYxLlRhc2siqQEKD1NldFN0YXRlUmVxdWVzdBIPCgJpZBgBIAEoCUID4EECEhgKEGV4cGVjdGVkX3ZlcnNpb24YAiABKAkSJwoFc3RhdGUYAyABKA4yEy5haHRvLnRhc2sudjEuU3RhdGVCA+BBAhIOCgZyZWFzb24YBCABKAkSEAoIZXZpZGVuY2UYBSADKAkSCgoCcHIYBiABKAkSFAoMZm9yY2VfcmVhc29uGAcgASgJIjQKEFNldFN0YXRlUmVzcG9uc2USIAoEdGFzaxgBIAEoCzISLmFodG8udGFzay52MS5UYXNrImUKDkFkZExpbmtSZXF1ZXN0EhQKB2Zyb21faWQYASABKAlCA+BBAhISCgV0b19pZBgCIAEoCUID4EECEikKBGtpbmQYAyABKA4yFi5haHRvLnRhc2sudjEuTGlua0tpbmRCA+BBAiIzCg9BZGRMaW5rUmVzcG9uc2USIAoEbGluaxgBIAEoCzISLmFodG8udGFzay52MS5MaW5rImgKEVJlbW92ZUxpbmtSZXF1ZXN0EhQKB2Zyb21faWQYASABKAlCA+BBAhISCgV0b19pZBgCIAEoCUID4EECEikKBGtpbmQYAyABKA4yFi5haHRvLnRhc2sudjEuTGlua0tpbmRCA+BBAiIUChJSZW1vdmVMaW5rUmVzcG9uc2UiPAoRQWRkQ29tbWVudFJlcXVlc3QSFAoHdGFza19pZBgBIAEoCUID4EECEhEKBHRleHQYAiABKAlCA+BBAiIyChJBZGRDb21tZW50UmVzcG9uc2USHAoCb3AYASABKAsyEC5haHRvLnRhc2sudjEuT3AiTgoRUmVtb3ZlVGFza1JlcXVlc3QSDwoCaWQYASABKAlCA+BBAhIYChBleHBlY3RlZF92ZXJzaW9uGAIgASgJEg4KBnJlYXNvbhgDIAEoCSIlChJSZW1vdmVUYXNrUmVzcG9uc2USDwoHcmVtb3ZlZBgBIAEoBSKCAQoSTGlzdEhpc3RvcnlSZXF1ZXN0Eg8KB3Rhc2tfaWQYASABKAkSDwoHc3VidHJlZRgCIAEoCBIjCgVraW5kcxgDIAMoDjIULmFodG8udGFzay52MS5PcEtpbmQSEQoJcGFnZV9zaXplGAQgASgFEhIKCnBhZ2VfdG9rZW4YBSABKAkiTQoTTGlzdEhpc3RvcnlSZXNwb25zZRIdCgNvcHMYASADKAsyEC5haHRvLnRhc2sudjEuT3ASFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIoMBCg9MaXN0TmV4dFJlcXVlc3QSEQoJcGFyZW50X2lkGAEgASgJEhAKCGFzc2lnbmVlGAIgASgJEg0KBWxhYmVsGAMgASgJEhUKDXJlcG9zaXRvcnlfaWQYBCABKAkSEQoJcGFnZV9zaXplGAUgASgFEhIKCnBhZ2VfdG9rZW4YBiABKAkiXAoQTGlzdE5leHRSZXNwb25zZRIhCgV0YXNrcxgBIAMoCzISLmFodG8udGFzay52MS5UYXNrEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCRIMCgRoaW50GAMgASgJInMKEFBsYW5UYXNrc1JlcXVlc3QSDwoHcm9vdF9pZBgBIAEoCRIVCg1ob3Vyc19wZXJfZGF5GAIgASgBEhAKCHN0YXJ0X29uGAMgASgJEhEKCXBhZ2Vfc2l6ZRgEIAEoBRISCgpwYWdlX3Rva2VuGAUgASgJIroBChFQbGFuVGFza3NSZXNwb25zZRIjCgRkYXlzGAEgAygLMhUuYWh0by50YXNrLnYxLlBsYW5EYXkSIgoGbWlzc2VzGAIgAygLMhIuYWh0by50YXNrLnYxLk1pc3MSDwoHcGxhbm5lZBgDIAEoBRITCgt1bmVzdGltYXRlZBgEIAEoBRIPCgdlbmRzX29uGAUgASgJEhcKD25leHRfcGFnZV90b2tlbhgGIAEoCRIMCgRoaW50GAcgASgJIkwKB1BsYW5EYXkSCwoDZGF5GAEgASgJEg0KBWhvdXJzGAIgASgBEiUKBWl0ZW1zGAMgAygLMhYuYWh0by50YXNrLnYxLlBsYW5JdGVtIlcKCFBsYW5JdGVtEg8KB3Rhc2tfaWQYASABKAkSDQoFdGl0bGUYAiABKAkSDQoFaG91cnMYAyABKAESDAoEZW5kcxgEIAEoCBIOCgZkdWVfb24YBSABKAkiawoETWlzcxIgCgR0YXNrGAEgASgLMhIuYWh0by50YXNrLnYxLlRhc2sSDgoGcmVhc29uGAIgASgJEg8KB2VuZHNfb24YAyABKAkSEAoIdGFza19pZHMYBCADKAkSDgoGZHVlX29uGAUgASgJIkkKD0dldENoYWluUmVxdWVzdBIPCgdyb290X2lkGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJIn4KEEdldENoYWluUmVzcG9uc2USIQoFdGFza3MYASADKAsyEi5haHRvLnRhc2sudjEuVGFzaxINCgVob3VycxgCIAEoARIRCgljeWNsZV9pZHMYAyADKAkSFwoPbmV4dF9wYWdlX3Rva2VuGAQgASgJEgwKBGhpbnQYBSABKAkicgoPTGlzdExhdGVSZXF1ZXN0Eg8KB3Jvb3RfaWQYASABKAkSFQoNaG91cnNfcGVyX2RheRgCIAEoARIQCghzdGFydF9vbhgDIAEoCRIRCglwYWdlX3NpemUYBCABKAUSEgoKcGFnZV90b2tlbhgFIAEoCSJcChBMaXN0TGF0ZVJlc3BvbnNlEiEKBXRhc2tzGAEgAygLMhIuYWh0by50YXNrLnYxLk1pc3MSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEgwKBGhpbnQYAyABKAkiNwoRV2F0Y2hUYXNrc1JlcXVlc3QSDwoHdGFza19pZBgBIAEoCRIRCglhZnRlcl9obGMYAiABKAkiMgoSV2F0Y2hUYXNrc1Jlc3BvbnNlEhwKAm9wGAEgASgLMhAuYWh0by50YXNrLnYxLk9wIg8KDUV4cG9ydFJlcXVlc3QiOgoORXhwb3J0UmVzcG9uc2USKAoGZXhwb3J0GAEgASgLMhguYWh0by50YXNrLnYxLlRhc2tFeHBvcnQifQoKVGFza0V4cG9ydBIOCgZmb3JtYXQYASABKAkSDwoHcGVlcl9pZBgCIAEoCRIvCgtleHBvcnRlZF9hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASHQoDb3BzGAQgAygLMhAuYWh0by50YXNrLnYxLk9wIj4KDUltcG9ydFJlcXVlc3QSLQoGZXhwb3J0GAEgASgLMhguYWh0by50YXNrLnYxLlRhc2tFeHBvcnRCA+BBAiI/Cg5JbXBvcnRSZXNwb25zZRINCgVhZGRlZBgBIAEoBRIPCgdza2lwcGVkGAIgASgFEg0KBXRhc2tzGAMgASgFKogBCgVTdGF0ZRIVChFTVEFURV9VTlNQRUNJRklFRBAAEhEKDVNUQVRFX0JBQ0tMT0cQARIPCgtTVEFURV9SRUFEWRACEg8KC1NUQVRFX0RPSU5HEAMSEAoMU1RBVEVfUkVWSUVXEAQSDgoKU1RBVEVfRE9ORRAFEhEKDVNUQVRFX0RST1BQRUQQBipwCghMaW5rS2luZBIZChVMSU5LX0tJTkRfVU5TUEVDSUZJRUQQABIYChRMSU5LX0tJTkRfREVQRU5EU19PThABEhUKEUxJTktfS0lORF9SRUxBVEVTEAISGAoUTElOS19LSU5EX0RVUExJQ0FURVMQAyq6AQoGT3BLaW5kEhcKE09QX0tJTkRfVU5TUEVDSUZJRUQQABISCg5PUF9LSU5EX0NSRUFURRABEg8KC09QX0tJTkRfU0VUEAISEAoMT1BfS0lORF9NT1ZFEAMSEQoNT1BfS0lORF9TVEFURRAEEhAKDE9QX0tJTkRfTElOSxAFEhIKDk9QX0tJTkRfVU5MSU5LEAYSEwoPT1BfS0lORF9DT01NRU5UEAcSEgoOT1BfS0lORF9ERUxFVEUQCDLyEgoLVGFza1NlcnZpY2USZgoJTGlzdFRhc2tzEh4uYWh0by50YXNrLnYxLkxpc3RUYXNrc1JlcXVlc3QaHy5haHRvLnRhc2sudjEuTGlzdFRhc2tzUmVzcG9uc2UiGJACAcjzGAOC0+STAgsSCS92MS90YXNrcxJlCgdHZXRUYXNrEhwuYWh0by50YXNrLnYxLkdldFRhc2tSZXF1ZXN0Gh0uYWh0by50YXNrLnYxLkdldFRhc2tSZXNwb25zZSIdkAIByPMYA4LT5JMCEBIOL3YxL3Rhc2tzL3tpZH0SZQoHR2V0VHJlZRIcLmFodG8udGFzay52MS5HZXRUcmVlUmVxdWVzdBodLmFodG8udGFzay52MS5HZXRUcmVlUmVzcG9uc2UiHZACAcjzGAOC0+STAhASDi92MS90YXNrcy90cmVlEmAKB0FkZFRhc2sSHC5haHRvLnRhc2sudjEuQWRkVGFza1JlcXVlc3QaHS5haHRvLnRhc2sudjEuQWRkVGFza1Jlc3BvbnNlIhjI8xgEgtPkkwIOOgEqIgkvdjEvdGFza3MSdAoKVXBkYXRlVGFzaxIfLmFodG8udGFzay52MS5VcGRhdGVUYXNrUmVxdWVzdBogLmFodG8udGFzay52MS5VcGRhdGVUYXNrUmVzcG9uc2UiI8LzGAIQAMjzGASC0+STAhM6ASoyDi92MS90YXNrcy97aWR9EnMKCE1vdmVUYXNrEh0uYWh0by50YXNrLnYxLk1vdmVUYXNrUmVxdWVzdBoeLmFodG8udGFzay52MS5Nb3ZlVGFza1Jlc3BvbnNlIijC8xgCEADI8xgEgtPkkwIYOgEqIhMvdjEvdGFza3Mve2lkfS9tb3ZlEnQKCFNldFN0YXRlEh0uYWh0by50YXNrLnYxLlNldFN0YXRlUmVxdWVzdBoeLmFodG8udGFzay52MS5TZXRTdGF0ZVJlc3BvbnNlIinC8xgCEADI8xgEgtPkkwIZOgEqIhQvdjEvdGFza3Mve2lkfS9zdGF0ZRJ2CgdBZGRMaW5rEhwuYWh0by50YXNrLnYxLkFkZExpbmtSZXF1ZXN0Gh0uYWh0by50YXNrLnYxLkFkZExpbmtSZXNwb25zZSIuwvMYAhgByPMYBILT5JMCHjoBKiIZL3YxL3Rhc2tzL3tmcm9tX2lkfS9saW5rcxKGAQoKUmVtb3ZlTGluaxIfLmFodG8udGFzay52MS5SZW1vdmVMaW5rUmVxdWVzdBogLmFodG8udGFzay52MS5SZW1vdmVMaW5rUmVzcG9uc2UiNcLzGAIYAcjzGASC0+STAiU6ASoiIC92MS90YXNrcy97ZnJvbV9pZH0vbGlua3MvcmVtb3ZlEnwKCkFkZENvbW1lbnQSHy5haHRvLnRhc2sudjEuQWRkQ29tbWVudFJlcXVlc3QaIC5haHRvLnRhc2sudjEuQWRkQ29tbWVudFJlc3BvbnNlIivI8xgEgtPkkwIhOgEqIhwvdjEvdGFza3Mve3Rhc2tfaWR9L2NvbW1lbnRzEnEKClJlbW92ZVRhc2sSHy5haHRvLnRhc2sudjEuUmVtb3ZlVGFza1JlcXVlc3QaIC5haHRvLnRhc2sudjEuUmVtb3ZlVGFza1Jlc3BvbnNlIiDC8xgCEAHI8xgHgtPkkwIQKg4vdjEvdGFza3Mve2lkfRJ0CgtMaXN0SGlzdG9yeRIgLmFodG8udGFzay52MS5MaXN0SGlzdG9yeVJlcXVlc3QaIS5haHRvLnRhc2sudjEuTGlzdEhpc3RvcnlSZXNwb25zZSIgkAIByPMYA4LT5JMCExIRL3YxL3Rhc2tzL2hpc3RvcnkSaAoITGlzdE5leHQSHS5haHRvLnRhc2sudjEuTGlzdE5leHRSZXF1ZXN0Gh4uYWh0by50YXNrLnYxLkxpc3ROZXh0UmVzcG9uc2UiHZACAcjzGAOC0+STAhASDi92MS90YXNrcy9uZXh0EmsKCVBsYW5UYXNrcxIeLmFodG8udGFzay52MS5QbGFuVGFza3NSZXF1ZXN0Gh8uYWh0by50YXNrLnYxLlBsYW5UYXNrc1Jlc3BvbnNlIh2QAgHI8xgDgtPkkwIQEg4vdjEvdGFza3MvcGxhbhJpCghHZXRDaGFpbhIdLmFodG8udGFzay52MS5HZXRDaGFpblJlcXVlc3QaHi5haHRvLnRhc2sudjEuR2V0Q2hhaW5SZXNwb25zZSIekAIByPMYA4LT5JMCERIPL3YxL3Rhc2tzL2NoYWluEmgKCExpc3RMYXRlEh0uYWh0by50YXNrLnYxLkxpc3RMYXRlUmVxdWVzdBoeLmFodG8udGFzay52MS5MaXN0TGF0ZVJlc3BvbnNlIh2QAgHI8xgDgtPkkwIQEg4vdjEvdGFza3MvbGF0ZRJ1CgpXYXRjaFRhc2tzEh8uYWh0by50YXNrLnYxLldhdGNoVGFza3NSZXF1ZXN0GiAuYWh0by50YXNrLnYxLldhdGNoVGFza3NSZXNwb25zZSIikAIByPMYA9DzGAGC0+STAhESDy92MS90YXNrcy93YXRjaDABEn0KClN5bmNJc3N1ZXMSHy5haHRvLnRhc2sudjEuU3luY0lzc3Vlc1JlcXVlc3QaIC5haHRvLnRhc2sudjEuU3luY0lzc3Vlc1Jlc3BvbnNlIizC8xgEEAAYAcjzGAeC0+STAho6ASoiFS92MS90YXNrcy9zeW5jLWlzc3VlcxKLAQoPQ3JlYXRlVGFza0lzc3VlEiQuYWh0by50YXNrLnYxLkNyZWF0ZVRhc2tJc3N1ZVJlcXVlc3QaJS5haHRvLnRhc2sudjEuQ3JlYXRlVGFza0lzc3VlUmVzcG9uc2UiK8LzGAQQABgByPMYB4LT5JMCGToBKiIUL3YxL3Rhc2tzL3tpZH0vaXNzdWUSZAoGRXhwb3J0EhsuYWh0by50YXNrLnYxLkV4cG9ydFJlcXVlc3QaHC5haHRvLnRhc2sudjEuRXhwb3J0UmVzcG9uc2UiH5ACAcjzGAOC0+STAhISEC92MS90YXNrcy9leHBvcnQSbAoGSW1wb3J0EhsuYWh0by50YXNrLnYxLkltcG9ydFJlcXVlc3QaHC5haHRvLnRhc2sudjEuSW1wb3J0UmVzcG9uc2UiJ8LzGAQQABgByPMYB4LT5JMCFToBKiIQL3YxL3Rhc2tzL2ltcG9ydEI2WjRnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL3Rhc2svdjE7dGFza3YxYgZwcm90bzM", [file_ahto_base_v1_options, file_ahto_options_v1_options, file_google_api_annotations, file_google_api_field_behavior, file_google_protobuf_field_mask, file_google_protobuf_timestamp]);
+  fileDesc("ChdhaHRvL3Rhc2svdjEvdGFzay5wcm90bxIMYWh0by50YXNrLnYxIvIDCgRUYXNrEgoKAmlkGAEgASgJEhEKCXBhcmVudF9pZBgCIAEoCRIMCgRyYW5rGAMgASgJEg0KBXRpdGxlGAQgASgJEgwKBGJvZHkYBSABKAkSIgoFc3RhdGUYBiABKA4yEy5haHRvLnRhc2sudjEuU3RhdGUSDAoEc2l6ZRgHIAEoCRINCgVob3VycxgIIAEoARIQCghzdGFydF9vbhgJIAEoCRIOCgZkdWVfb24YCiABKAkSDgoGbGFiZWxzGAsgAygJEhAKCGFzc2lnbmVlGAwgASgJEhUKDWFzc2lnbmVlX2tpbmQYFyABKAkSFQoNcmVwb3NpdG9yeV9pZBgNIAEoCRISCgphY2NlcHRhbmNlGA4gAygJEhAKCGV2aWRlbmNlGA8gAygJEgoKAnByGBAgASgJEg8KB2RlbGV0ZWQYESABKAgSDwoHdmVyc2lvbhgSIAEoCRIuCgpjcmVhdGVkX2F0GBMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBISCgpjcmVhdGVkX2J5GBQgASgJEi4KCnVwZGF0ZWRfYXQYFSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiUKBWlzc3VlGBYgASgLMhYuYWh0by50YXNrLnYxLklzc3VlUmVmInIKCElzc3VlUmVmEgwKBGtpbmQYASABKAkSDAoEcmVwbxgCIAEoCRIOCgZudW1iZXIYAyABKAMSCwoDdXJsGAQgASgJEi0KCG9ic2VydmVkGAUgASgLMhsuYWh0by50YXNrLnYxLklzc3VlT2JzZXJ2ZWQimgEKDUlzc3VlT2JzZXJ2ZWQSDQoFc3RhdGUYASABKAkSCgoCcHIYAiABKAkSKwoHcmVhZF9hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoJc3luY2VkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBISCgpsYXN0X2Vycm9yGAUgASgJIlwKBlJvbGx1cBINCgV0b3RhbBgBIAEoBRIMCgRkb25lGAIgASgFEg8KB2Ryb3BwZWQYAyABKAUSDQoFaG91cnMYBCABKAESFQoNbGF0ZXN0X2R1ZV9vbhgFIAEoCSJ/CgRMaW5rEg8KB2Zyb21faWQYASABKAkSDQoFdG9faWQYAiABKAkSJAoEa2luZBgDIAEoDjIWLmFodG8udGFzay52MS5MaW5rS2luZBINCgV0aXRsZRgEIAEoCRIiCgVzdGF0ZRgFIAEoDjITLmFodG8udGFzay52MS5TdGF0ZSLFAQoCT3ASDQoFb3BfaWQYASABKAkSDwoHcGVlcl9pZBgCIAEoCRILCgNzZXEYAyABKAMSCwoDaGxjGAQgASgJEg8KB3Rhc2tfaWQYBSABKAkSIgoEa2luZBgGIAEoDjIULmFodG8udGFzay52MS5PcEtpbmQSDAoEYm9keRgHIAEoCRILCgNzaWcYCCABKAwSJgoCYXQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg0KBWFjdG9yGAogASgJIk4KB1JlZnVzYWwSDQoFZ3VhcmQYASABKAkSDwoHbWVzc2FnZRgCIAEoCRIRCglmb3JjZWFibGUYAyABKAgSEAoIdGFza19pZHMYBCADKAkiLwoIQ29uZmxpY3QSIwoHY3VycmVudBgBIAEoCzISLmFodG8udGFzay52MS5UYXNrIuABChBMaXN0VGFza3NSZXF1ZXN0EhEKCXBhcmVudF9pZBgBIAEoCRINCgVkZXB0aBgCIAEoBRINCgVyb290cxgDIAEoCBIjCgZzdGF0ZXMYBCADKA4yEy5haHRvLnRhc2sudjEuU3RhdGUSDQoFbGFiZWwYBSABKAkSFQoNcmVwb3NpdG9yeV9pZBgGIAEoCRIQCghhc3NpZ25lZRgHIAEoCRIXCg9pbmNsdWRlX2RlbGV0ZWQYCCABKAgSEQoJcGFnZV9zaXplGAkgASgFEhIKCnBhZ2VfdG9rZW4YCiABKAkiXgoRTGlzdFRhc2tzUmVzcG9uc2USIQoFdGFza3MYASADKAsyEi5haHRvLnRhc2sudjEuVGFzaxIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSDQoFdG90YWwYAyABKAUiIQoOR2V0VGFza1JlcXVlc3QSDwoCaWQYASABKAlCA+BBAiLZAQoPR2V0VGFza1Jlc3BvbnNlEiAKBHRhc2sYASABKAsyEi5haHRvLnRhc2sudjEuVGFzaxIgCgRwYXRoGAIgAygLMhIuYWh0by50YXNrLnYxLlRhc2sSEAoIY2hpbGRyZW4YAyABKAUSFQoNb3Blbl9jaGlsZHJlbhgEIAEoBRIkCgZyb2xsdXAYBSABKAsyFC5haHRvLnRhc2sudjEuUm9sbHVwEiEKBWxpbmtzGAYgAygLMhIuYWh0by50YXNrLnYxLkxpbmsSEAoIY29tbWVudHMYByABKAUiawoOR2V0VHJlZVJlcXVlc3QSCgoCaWQYASABKAkSDQoFZGVwdGgYAiABKAUSFwoPaW5jbHVkZV9kZWxldGVkGAMgASgIEhEKCXBhZ2Vfc2l6ZRgEIAEoBRISCgpwYWdlX3Rva2VuGAUgASgJImAKD0dldFRyZWVSZXNwb25zZRIlCgVub2RlcxgBIAMoCzIWLmFodG8udGFzay52MS5UcmVlTm9kZRIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSDQoFdG90YWwYAyABKAUiYQoIVHJlZU5vZGUSIAoEdGFzaxgBIAEoCzISLmFodG8udGFzay52MS5UYXNrEg0KBWRlcHRoGAIgASgFEiQKBnJvbGx1cBgDIAEoCzIULmFodG8udGFzay52MS5Sb2xsdXAi1wIKDkFkZFRhc2tSZXF1ZXN0EhEKCXBhcmVudF9pZBgBIAEoCRISCgV0aXRsZRgCIAEoCUID4EECEgwKBGJvZHkYAyABKAkSIgoFc3RhdGUYBCABKA4yEy5haHRvLnRhc2sudjEuU3RhdGUSDAoEc2l6ZRgFIAEoCRINCgVob3VycxgGIAEoARIQCghzdGFydF9vbhgHIAEoCRIOCgZkdWVfb24YCCABKAkSDgoGbGFiZWxzGAkgAygJEhAKCGFzc2lnbmVlGAogASgJEhUKDXJlcG9zaXRvcnlfaWQYCyABKAkSEgoKYWNjZXB0YW5jZRgMIAMoCRIRCgliZWZvcmVfaWQYDSABKAkSEAoIYWZ0ZXJfaWQYDiABKAkSJQoFaXNzdWUYDyABKAsyFi5haHRvLnRhc2sudjEuSXNzdWVSZWYSFAoMaXNzdWVfY3JlYXRlGBAgASgIIkgKD0FkZFRhc2tSZXNwb25zZRIgCgR0YXNrGAEgASgLMhIuYWh0by50YXNrLnYxLlRhc2sSEwoLaXNzdWVfZXJyb3IYAiABKAkiKQoWQ3JlYXRlVGFza0lzc3VlUmVxdWVzdBIPCgJpZBgBIAEoCUID4EECIkwKF0NyZWF0ZVRhc2tJc3N1ZVJlc3BvbnNlEiAKBHRhc2sYASABKAsyEi5haHRvLnRhc2sudjEuVGFzaxIPCgdjcmVhdGVkGAIgASgIIpsBChFVcGRhdGVUYXNrUmVxdWVzdBIPCgJpZBgBIAEoCUID4EECEhgKEGV4cGVjdGVkX3ZlcnNpb24YAiABKAkSJQoEdGFzaxgDIAEoCzISLmFodG8udGFzay52MS5UYXNrQgPgQQISNAoLdXBkYXRlX21hc2sYBCABKAsyGi5nb29nbGUucHJvdG9idWYuRmllbGRNYXNrQgPgQQIiNgoSVXBkYXRlVGFza1Jlc3BvbnNlEiAKBHRhc2sYASABKAsyEi5haHRvLnRhc2sudjEuVGFzayIkChFTeW5jSXNzdWVzUmVxdWVzdBIPCgd0YXNrX2lkGAEgASgJImUKElN5bmNJc3N1ZXNSZXNwb25zZRIPCgd2aXNpdGVkGAEgASgFEgwKBHJlYWQYAiABKAUSDwoHd3JpdHRlbhgDIAEoBRIPCgdza2lwcGVkGAQgASgFEg4KBmVycm9ycxgFIAMoCSJ0Cg9Nb3ZlVGFza1JlcXVlc3QSDwoCaWQYASABKAlCA+BBAhIYChBleHBlY3RlZF92ZXJzaW9uGAIgASgJEhEKCXBhcmVudF9pZBgDIAEoCRIRCgliZWZvcmVfaWQYBCABKAkSEAoIYWZ0ZXJfaWQYBSABKAkiNAoQTW92ZVRhc2tSZXNwb25zZRIgCgR0YXNrGAEgASgLMhIuYWh0by50YXNrLnYxLlRhc2siqQEKD1NldFN0YXRlUmVxdWVzdBIPCgJpZBgBIAEoCUID4EECEhgKEGV4cGVjdGVkX3ZlcnNpb24YAiABKAkSJwoFc3RhdGUYAyABKA4yEy5haHRvLnRhc2sudjEuU3RhdGVCA+BBAhIOCgZyZWFzb24YBCABKAkSEAoIZXZpZGVuY2UYBSADKAkSCgoCcHIYBiABKAkSFAoMZm9yY2VfcmVhc29uGAcgASgJIjQKEFNldFN0YXRlUmVzcG9uc2USIAoEdGFzaxgBIAEoCzISLmFodG8udGFzay52MS5UYXNrImUKDkFkZExpbmtSZXF1ZXN0EhQKB2Zyb21faWQYASABKAlCA+BBAhISCgV0b19pZBgCIAEoCUID4EECEikKBGtpbmQYAyABKA4yFi5haHRvLnRhc2sudjEuTGlua0tpbmRCA+BBAiIzCg9BZGRMaW5rUmVzcG9uc2USIAoEbGluaxgBIAEoCzISLmFodG8udGFzay52MS5MaW5rImgKEVJlbW92ZUxpbmtSZXF1ZXN0EhQKB2Zyb21faWQYASABKAlCA+BBAhISCgV0b19pZBgCIAEoCUID4EECEikKBGtpbmQYAyABKA4yFi5haHRvLnRhc2sudjEuTGlua0tpbmRCA+BBAiIUChJSZW1vdmVMaW5rUmVzcG9uc2UiPAoRQWRkQ29tbWVudFJlcXVlc3QSFAoHdGFza19pZBgBIAEoCUID4EECEhEKBHRleHQYAiABKAlCA+BBAiIyChJBZGRDb21tZW50UmVzcG9uc2USHAoCb3AYASABKAsyEC5haHRvLnRhc2sudjEuT3AiTgoRUmVtb3ZlVGFza1JlcXVlc3QSDwoCaWQYASABKAlCA+BBAhIYChBleHBlY3RlZF92ZXJzaW9uGAIgASgJEg4KBnJlYXNvbhgDIAEoCSIlChJSZW1vdmVUYXNrUmVzcG9uc2USDwoHcmVtb3ZlZBgBIAEoBSKCAQoSTGlzdEhpc3RvcnlSZXF1ZXN0Eg8KB3Rhc2tfaWQYASABKAkSDwoHc3VidHJlZRgCIAEoCBIjCgVraW5kcxgDIAMoDjIULmFodG8udGFzay52MS5PcEtpbmQSEQoJcGFnZV9zaXplGAQgASgFEhIKCnBhZ2VfdG9rZW4YBSABKAkiTQoTTGlzdEhpc3RvcnlSZXNwb25zZRIdCgNvcHMYASADKAsyEC5haHRvLnRhc2sudjEuT3ASFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIoMBCg9MaXN0TmV4dFJlcXVlc3QSEQoJcGFyZW50X2lkGAEgASgJEhAKCGFzc2lnbmVlGAIgASgJEg0KBWxhYmVsGAMgASgJEhUKDXJlcG9zaXRvcnlfaWQYBCABKAkSEQoJcGFnZV9zaXplGAUgASgFEhIKCnBhZ2VfdG9rZW4YBiABKAkiXAoQTGlzdE5leHRSZXNwb25zZRIhCgV0YXNrcxgBIAMoCzISLmFodG8udGFzay52MS5UYXNrEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCRIMCgRoaW50GAMgASgJInMKEFBsYW5UYXNrc1JlcXVlc3QSDwoHcm9vdF9pZBgBIAEoCRIVCg1ob3Vyc19wZXJfZGF5GAIgASgBEhAKCHN0YXJ0X29uGAMgASgJEhEKCXBhZ2Vfc2l6ZRgEIAEoBRISCgpwYWdlX3Rva2VuGAUgASgJIroBChFQbGFuVGFza3NSZXNwb25zZRIjCgRkYXlzGAEgAygLMhUuYWh0by50YXNrLnYxLlBsYW5EYXkSIgoGbWlzc2VzGAIgAygLMhIuYWh0by50YXNrLnYxLk1pc3MSDwoHcGxhbm5lZBgDIAEoBRITCgt1bmVzdGltYXRlZBgEIAEoBRIPCgdlbmRzX29uGAUgASgJEhcKD25leHRfcGFnZV90b2tlbhgGIAEoCRIMCgRoaW50GAcgASgJIkwKB1BsYW5EYXkSCwoDZGF5GAEgASgJEg0KBWhvdXJzGAIgASgBEiUKBWl0ZW1zGAMgAygLMhYuYWh0by50YXNrLnYxLlBsYW5JdGVtIlcKCFBsYW5JdGVtEg8KB3Rhc2tfaWQYASABKAkSDQoFdGl0bGUYAiABKAkSDQoFaG91cnMYAyABKAESDAoEZW5kcxgEIAEoCBIOCgZkdWVfb24YBSABKAkiawoETWlzcxIgCgR0YXNrGAEgASgLMhIuYWh0by50YXNrLnYxLlRhc2sSDgoGcmVhc29uGAIgASgJEg8KB2VuZHNfb24YAyABKAkSEAoIdGFza19pZHMYBCADKAkSDgoGZHVlX29uGAUgASgJIkkKD0dldENoYWluUmVxdWVzdBIPCgdyb290X2lkGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJIn4KEEdldENoYWluUmVzcG9uc2USIQoFdGFza3MYASADKAsyEi5haHRvLnRhc2sudjEuVGFzaxINCgVob3VycxgCIAEoARIRCgljeWNsZV9pZHMYAyADKAkSFwoPbmV4dF9wYWdlX3Rva2VuGAQgASgJEgwKBGhpbnQYBSABKAkicgoPTGlzdExhdGVSZXF1ZXN0Eg8KB3Jvb3RfaWQYASABKAkSFQoNaG91cnNfcGVyX2RheRgCIAEoARIQCghzdGFydF9vbhgDIAEoCRIRCglwYWdlX3NpemUYBCABKAUSEgoKcGFnZV90b2tlbhgFIAEoCSJcChBMaXN0TGF0ZVJlc3BvbnNlEiEKBXRhc2tzGAEgAygLMhIuYWh0by50YXNrLnYxLk1pc3MSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEgwKBGhpbnQYAyABKAkiNwoRV2F0Y2hUYXNrc1JlcXVlc3QSDwoHdGFza19pZBgBIAEoCRIRCglhZnRlcl9obGMYAiABKAkiMgoSV2F0Y2hUYXNrc1Jlc3BvbnNlEhwKAm9wGAEgASgLMhAuYWh0by50YXNrLnYxLk9wIg8KDUV4cG9ydFJlcXVlc3QiOgoORXhwb3J0UmVzcG9uc2USKAoGZXhwb3J0GAEgASgLMhguYWh0by50YXNrLnYxLlRhc2tFeHBvcnQifQoKVGFza0V4cG9ydBIOCgZmb3JtYXQYASABKAkSDwoHcGVlcl9pZBgCIAEoCRIvCgtleHBvcnRlZF9hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASHQoDb3BzGAQgAygLMhAuYWh0by50YXNrLnYxLk9wIj4KDUltcG9ydFJlcXVlc3QSLQoGZXhwb3J0GAEgASgLMhguYWh0by50YXNrLnYxLlRhc2tFeHBvcnRCA+BBAiI/Cg5JbXBvcnRSZXNwb25zZRINCgVhZGRlZBgBIAEoBRIPCgdza2lwcGVkGAIgASgFEg0KBXRhc2tzGAMgASgFItcBCgRSb2xlEg8KB3Byb2plY3QYASABKAkSDAoEbmFtZRgCIAEoCRIMCgRyb2xlGAMgASgJEigKBmhvbGRlchgEIAEoCzIYLmFodG8udGFzay52MS5Sb2xlSG9sZGVyEiYKBWxlYXNlGAUgASgLMhcuYWh0by50YXNrLnYxLlJvbGVMZWFzZRILCgNob3AYBiABKAUSDAoEbGl2ZRgHIAEoCBIoCgdlbnRyaWVzGAggAygLMhcuYWh0by50YXNrLnYxLlJvbGVFbnRyeRILCgNvcHMYCSABKAUicgoKUm9sZUhvbGRlchIPCgdzZXNzaW9uGAEgASgJEgwKBG5hbWUYAiABKAkSDAoEbm9kZRgDIAEoCRIMCgRwYW5lGAQgASgJEikKBXNpbmNlGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJyCglSb2xlTGVhc2USKQoFdW50aWwYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg0KBWVwb2NoGAIgASgDEisKB3NlZW5fYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIjMKB1JvbGVSZWYSDAoEa2luZBgBIAEoCRILCgNyZWYYAiABKAkSDQoFdGl0bGUYAyABKAki+gEKCVJvbGVFbnRyeRIMCgRraW5kGAEgASgJEgsKA2tleRgCIAEoCRIMCgR0ZXh0GAMgASgJEgsKA3doeRgEIAEoCRIjCgRyZWZzGAUgAygLMhUuYWh0by50YXNrLnYxLlJvbGVSZWYSDQoFc3RhdGUYBiABKAkSEgoKYmxvY2tlZF9vbhgHIAEoCRIPCgd0YXNrX2lkGAggASgJEgoKAmJ5GAkgASgJEgwKBG5hbWUYCiABKAkSDQoFZXBvY2gYCyABKAMSJgoCYXQYDCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg0KBW9wX2lkGA0gASgJIoIBChBDbGFpbVJvbGVSZXF1ZXN0EhQKB3Byb2plY3QYASABKAlCA+BBAhIRCgRuYW1lGAIgASgJQgPgQQISFAoHc2Vzc2lvbhgDIAEoCUID4EECEhMKC2hvbGRlcl9uYW1lGAQgASgJEgwKBG5vZGUYBSABKAkSDAoEcGFuZRgGIAEoCSJZChFDbGFpbVJvbGVSZXNwb25zZRIgCgRyb2xlGAEgASgLMhIuYWh0by50YXNrLnYxLlJvbGUSDwoHcmVuZXdlZBgCIAEoCBIRCgl0b29rX292ZXIYAyABKAgiUwoSUmVsZWFzZVJvbGVSZXF1ZXN0EhQKB3Byb2plY3QYASABKAlCA+BBAhIRCgRuYW1lGAIgASgJQgPgQQISFAoHc2Vzc2lvbhgDIAEoCUID4EECIjcKE1JlbGVhc2VSb2xlUmVzcG9uc2USIAoEcm9sZRgBIAEoCzISLmFodG8udGFzay52MS5Sb2xlIl4KE1Rha2VPdmVyUm9sZVJlcXVlc3QSMgoFY2xhaW0YASABKAsyHi5haHRvLnRhc2sudjEuQ2xhaW1Sb2xlUmVxdWVzdEID4EECEhMKBnJlYXNvbhgCIAEoCUID4EECIk4KFFRha2VPdmVyUm9sZVJlc3BvbnNlEiAKBHJvbGUYASABKAsyEi5haHRvLnRhc2sudjEuUm9sZRIUCgxmcm9tX3Nlc3Npb24YAiABKAki8wEKD05vdGVSb2xlUmVxdWVzdBIUCgdwcm9qZWN0GAEgASgJQgPgQQISEQoEbmFtZRgCIAEoCUID4EECEhQKB3Nlc3Npb24YAyABKAlCA+BBAhINCgVlcG9jaBgEIAEoAxIRCgRraW5kGAUgASgJQgPgQQISCwoDa2V5GAYgASgJEgwKBHRleHQYByABKAkSCwoDd2h5GAggASgJEiMKBHJlZnMYCSADKAsyFS5haHRvLnRhc2sudjEuUm9sZVJlZhINCgVzdGF0ZRgKIAEoCRISCgpibG9ja2VkX29uGAsgASgJEg8KB3Rhc2tfaWQYDCABKAkiSgoQTm90ZVJvbGVSZXNwb25zZRImCgVlbnRyeRgBIAEoCzIXLmFodG8udGFzay52MS5Sb2xlRW50cnkSDgoGbWFza2VkGAIgASgIIjkKDkdldFJvbGVSZXF1ZXN0EhQKB3Byb2plY3QYASABKAlCA+BBAhIRCgRuYW1lGAIgASgJQgPgQQIiRAoPR2V0Um9sZVJlc3BvbnNlEiAKBHJvbGUYASABKAsyEi5haHRvLnRhc2sudjEuUm9sZRIPCgdzdW1tYXJ5GAIgASgJKogBCgVTdGF0ZRIVChFTVEFURV9VTlNQRUNJRklFRBAAEhEKDVNUQVRFX0JBQ0tMT0cQARIPCgtTVEFURV9SRUFEWRACEg8KC1NUQVRFX0RPSU5HEAMSEAoMU1RBVEVfUkVWSUVXEAQSDgoKU1RBVEVfRE9ORRAFEhEKDVNUQVRFX0RST1BQRUQQBipwCghMaW5rS2luZBIZChVMSU5LX0tJTkRfVU5TUEVDSUZJRUQQABIYChRMSU5LX0tJTkRfREVQRU5EU19PThABEhUKEUxJTktfS0lORF9SRUxBVEVTEAISGAoUTElOS19LSU5EX0RVUExJQ0FURVMQAyq6AQoGT3BLaW5kEhcKE09QX0tJTkRfVU5TUEVDSUZJRUQQABISCg5PUF9LSU5EX0NSRUFURRABEg8KC09QX0tJTkRfU0VUEAISEAoMT1BfS0lORF9NT1ZFEAMSEQoNT1BfS0lORF9TVEFURRAEEhAKDE9QX0tJTkRfTElOSxAFEhIKDk9QX0tJTkRfVU5MSU5LEAYSEwoPT1BfS0lORF9DT01NRU5UEAcSEgoOT1BfS0lORF9ERUxFVEUQCDKvFwoLVGFza1NlcnZpY2USZgoJTGlzdFRhc2tzEh4uYWh0by50YXNrLnYxLkxpc3RUYXNrc1JlcXVlc3QaHy5haHRvLnRhc2sudjEuTGlzdFRhc2tzUmVzcG9uc2UiGJACAcjzGAOC0+STAgsSCS92MS90YXNrcxJlCgdHZXRUYXNrEhwuYWh0by50YXNrLnYxLkdldFRhc2tSZXF1ZXN0Gh0uYWh0by50YXNrLnYxLkdldFRhc2tSZXNwb25zZSIdkAIByPMYA4LT5JMCEBIOL3YxL3Rhc2tzL3tpZH0SZQoHR2V0VHJlZRIcLmFodG8udGFzay52MS5HZXRUcmVlUmVxdWVzdBodLmFodG8udGFzay52MS5HZXRUcmVlUmVzcG9uc2UiHZACAcjzGAOC0+STAhASDi92MS90YXNrcy90cmVlEmAKB0FkZFRhc2sSHC5haHRvLnRhc2sudjEuQWRkVGFza1JlcXVlc3QaHS5haHRvLnRhc2sudjEuQWRkVGFza1Jlc3BvbnNlIhjI8xgEgtPkkwIOOgEqIgkvdjEvdGFza3MSdAoKVXBkYXRlVGFzaxIfLmFodG8udGFzay52MS5VcGRhdGVUYXNrUmVxdWVzdBogLmFodG8udGFzay52MS5VcGRhdGVUYXNrUmVzcG9uc2UiI8LzGAIQAMjzGASC0+STAhM6ASoyDi92MS90YXNrcy97aWR9EnMKCE1vdmVUYXNrEh0uYWh0by50YXNrLnYxLk1vdmVUYXNrUmVxdWVzdBoeLmFodG8udGFzay52MS5Nb3ZlVGFza1Jlc3BvbnNlIijC8xgCEADI8xgEgtPkkwIYOgEqIhMvdjEvdGFza3Mve2lkfS9tb3ZlEnQKCFNldFN0YXRlEh0uYWh0by50YXNrLnYxLlNldFN0YXRlUmVxdWVzdBoeLmFodG8udGFzay52MS5TZXRTdGF0ZVJlc3BvbnNlIinC8xgCEADI8xgEgtPkkwIZOgEqIhQvdjEvdGFza3Mve2lkfS9zdGF0ZRJ2CgdBZGRMaW5rEhwuYWh0by50YXNrLnYxLkFkZExpbmtSZXF1ZXN0Gh0uYWh0by50YXNrLnYxLkFkZExpbmtSZXNwb25zZSIuwvMYAhgByPMYBILT5JMCHjoBKiIZL3YxL3Rhc2tzL3tmcm9tX2lkfS9saW5rcxKGAQoKUmVtb3ZlTGluaxIfLmFodG8udGFzay52MS5SZW1vdmVMaW5rUmVxdWVzdBogLmFodG8udGFzay52MS5SZW1vdmVMaW5rUmVzcG9uc2UiNcLzGAIYAcjzGASC0+STAiU6ASoiIC92MS90YXNrcy97ZnJvbV9pZH0vbGlua3MvcmVtb3ZlEnwKCkFkZENvbW1lbnQSHy5haHRvLnRhc2sudjEuQWRkQ29tbWVudFJlcXVlc3QaIC5haHRvLnRhc2sudjEuQWRkQ29tbWVudFJlc3BvbnNlIivI8xgEgtPkkwIhOgEqIhwvdjEvdGFza3Mve3Rhc2tfaWR9L2NvbW1lbnRzEnEKClJlbW92ZVRhc2sSHy5haHRvLnRhc2sudjEuUmVtb3ZlVGFza1JlcXVlc3QaIC5haHRvLnRhc2sudjEuUmVtb3ZlVGFza1Jlc3BvbnNlIiDC8xgCEAHI8xgHgtPkkwIQKg4vdjEvdGFza3Mve2lkfRJ0CgtMaXN0SGlzdG9yeRIgLmFodG8udGFzay52MS5MaXN0SGlzdG9yeVJlcXVlc3QaIS5haHRvLnRhc2sudjEuTGlzdEhpc3RvcnlSZXNwb25zZSIgkAIByPMYA4LT5JMCExIRL3YxL3Rhc2tzL2hpc3RvcnkSaAoITGlzdE5leHQSHS5haHRvLnRhc2sudjEuTGlzdE5leHRSZXF1ZXN0Gh4uYWh0by50YXNrLnYxLkxpc3ROZXh0UmVzcG9uc2UiHZACAcjzGAOC0+STAhASDi92MS90YXNrcy9uZXh0EmsKCVBsYW5UYXNrcxIeLmFodG8udGFzay52MS5QbGFuVGFza3NSZXF1ZXN0Gh8uYWh0by50YXNrLnYxLlBsYW5UYXNrc1Jlc3BvbnNlIh2QAgHI8xgDgtPkkwIQEg4vdjEvdGFza3MvcGxhbhJpCghHZXRDaGFpbhIdLmFodG8udGFzay52MS5HZXRDaGFpblJlcXVlc3QaHi5haHRvLnRhc2sudjEuR2V0Q2hhaW5SZXNwb25zZSIekAIByPMYA4LT5JMCERIPL3YxL3Rhc2tzL2NoYWluEmgKCExpc3RMYXRlEh0uYWh0by50YXNrLnYxLkxpc3RMYXRlUmVxdWVzdBoeLmFodG8udGFzay52MS5MaXN0TGF0ZVJlc3BvbnNlIh2QAgHI8xgDgtPkkwIQEg4vdjEvdGFza3MvbGF0ZRJ1CgpXYXRjaFRhc2tzEh8uYWh0by50YXNrLnYxLldhdGNoVGFza3NSZXF1ZXN0GiAuYWh0by50YXNrLnYxLldhdGNoVGFza3NSZXNwb25zZSIikAIByPMYA9DzGAGC0+STAhESDy92MS90YXNrcy93YXRjaDABEn0KClN5bmNJc3N1ZXMSHy5haHRvLnRhc2sudjEuU3luY0lzc3Vlc1JlcXVlc3QaIC5haHRvLnRhc2sudjEuU3luY0lzc3Vlc1Jlc3BvbnNlIizC8xgEEAAYAcjzGAeC0+STAho6ASoiFS92MS90YXNrcy9zeW5jLWlzc3VlcxKLAQoPQ3JlYXRlVGFza0lzc3VlEiQuYWh0by50YXNrLnYxLkNyZWF0ZVRhc2tJc3N1ZVJlcXVlc3QaJS5haHRvLnRhc2sudjEuQ3JlYXRlVGFza0lzc3VlUmVzcG9uc2UiK8LzGAQQABgByPMYB4LT5JMCGToBKiIUL3YxL3Rhc2tzL3tpZH0vaXNzdWUSZAoGRXhwb3J0EhsuYWh0by50YXNrLnYxLkV4cG9ydFJlcXVlc3QaHC5haHRvLnRhc2sudjEuRXhwb3J0UmVzcG9uc2UiH5ACAcjzGAOC0+STAhISEC92MS90YXNrcy9leHBvcnQSbAoGSW1wb3J0EhsuYWh0by50YXNrLnYxLkltcG9ydFJlcXVlc3QaHC5haHRvLnRhc2sudjEuSW1wb3J0UmVzcG9uc2UiJ8LzGAQQABgByPMYB4LT5JMCFToBKiIQL3YxL3Rhc2tzL2ltcG9ydBJyCglDbGFpbVJvbGUSHi5haHRvLnRhc2sudjEuQ2xhaW1Sb2xlUmVxdWVzdBofLmFodG8udGFzay52MS5DbGFpbVJvbGVSZXNwb25zZSIkwvMYAhgByPMYBILT5JMCFDoBKiIPL3YxL3JvbGVzL2NsYWltEnoKC1JlbGVhc2VSb2xlEiAuYWh0by50YXNrLnYxLlJlbGVhc2VSb2xlUmVxdWVzdBohLmFodG8udGFzay52MS5SZWxlYXNlUm9sZVJlc3BvbnNlIibC8xgCGAHI8xgEgtPkkwIWOgEqIhEvdjEvcm9sZXMvcmVsZWFzZRJ+CgxUYWtlT3ZlclJvbGUSIS5haHRvLnRhc2sudjEuVGFrZU92ZXJSb2xlUmVxdWVzdBoiLmFodG8udGFzay52MS5UYWtlT3ZlclJvbGVSZXNwb25zZSInwvMYAhAByPMYB4LT5JMCFzoBKiISL3YxL3JvbGVzL3Rha2VvdmVyEmkKCE5vdGVSb2xlEh0uYWh0by50YXNrLnYxLk5vdGVSb2xlUmVxdWVzdBoeLmFodG8udGFzay52MS5Ob3RlUm9sZVJlc3BvbnNlIh7I8xgEgtPkkwIUOgEqIg8vdjEvcm9sZXMvbm90ZXMSYAoHR2V0Um9sZRIcLmFodG8udGFzay52MS5HZXRSb2xlUmVxdWVzdBodLmFodG8udGFzay52MS5HZXRSb2xlUmVzcG9uc2UiGJACAcjzGAOC0+STAgsSCS92MS9yb2xlc0I2WjRnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL3Rhc2svdjE7dGFza3YxYgZwcm90bzM", [file_ahto_base_v1_options, file_ahto_options_v1_options, file_google_api_annotations, file_google_api_field_behavior, file_google_protobuf_field_mask, file_google_protobuf_timestamp]);
 
 /**
  * Task is one task, as the ops add it up.
@@ -2355,6 +2355,645 @@ export const ImportResponseSchema: GenMessage<ImportResponse> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 54);
 
 /**
+ * Role is the record of one role of a project: who holds it, until when, and what the
+ * holder wrote for the next holder. The field names follow Ahto Term's lead record (its
+ * RFC 0026) so that a client shows either one without a second mapping.
+ *
+ * @generated from message ahto.task.v1.Role
+ */
+export type Role = Message<"ahto.task.v1.Role"> & {
+  /**
+   * The project, as the caller named it.
+   *
+   * @generated from field: string project = 1;
+   */
+  project: string;
+
+  /**
+   * The role's name inside the project, for example lead.
+   *
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * The role's id: the project, a slash, the name.
+   *
+   * @generated from field: string role = 3;
+   */
+  role: string;
+
+  /**
+   * Who holds it. Unset while nobody does.
+   *
+   * @generated from field: ahto.task.v1.RoleHolder holder = 4;
+   */
+  holder?: RoleHolder | undefined;
+
+  /**
+   * @generated from field: ahto.task.v1.RoleLease lease = 5;
+   */
+  lease?: RoleLease | undefined;
+
+  /**
+   * Changes of holder so far, the first claim not counted.
+   *
+   * @generated from field: int32 hop = 6;
+   */
+  hop: number;
+
+  /**
+   * Whether the holder's lease is live now.
+   *
+   * @generated from field: bool live = 7;
+   */
+  live: boolean;
+
+  /**
+   * The log folded to the latest entry of each kind and key, oldest first.
+   *
+   * @generated from field: repeated ahto.task.v1.RoleEntry entries = 8;
+   */
+  entries: RoleEntry[];
+
+  /**
+   * How many events the role has in the op log.
+   *
+   * @generated from field: int32 ops = 9;
+   */
+  ops: number;
+};
+
+/**
+ * Describes the message ahto.task.v1.Role.
+ * Use `create(RoleSchema)` to create a new message.
+ */
+export const RoleSchema: GenMessage<Role> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 55);
+
+/**
+ * RoleHolder is the session that holds a role.
+ *
+ * @generated from message ahto.task.v1.RoleHolder
+ */
+export type RoleHolder = Message<"ahto.task.v1.RoleHolder"> & {
+  /**
+   * The agent's session id.
+   *
+   * @generated from field: string session = 1;
+   */
+  session: string;
+
+  /**
+   * How people read the session: a tab or an agent name.
+   *
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * The node or machine the session runs on.
+   *
+   * @generated from field: string node = 3;
+   */
+  node: string;
+
+  /**
+   * The pane of a terminal app the session sits in (Ahto Term's pane key).
+   *
+   * @generated from field: string pane = 4;
+   */
+  pane: string;
+
+  /**
+   * Since when the session holds the role.
+   *
+   * @generated from field: google.protobuf.Timestamp since = 5;
+   */
+  since?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message ahto.task.v1.RoleHolder.
+ * Use `create(RoleHolderSchema)` to create a new message.
+ */
+export const RoleHolderSchema: GenMessage<RoleHolder> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 56);
+
+/**
+ * RoleLease is the time left on a holder's claim.
+ *
+ * @generated from message ahto.task.v1.RoleLease
+ */
+export type RoleLease = Message<"ahto.task.v1.RoleLease"> & {
+  /**
+   * The lease ends here unless it is renewed: 120 seconds after the last renewal.
+   *
+   * @generated from field: google.protobuf.Timestamp until = 1;
+   */
+  until?: Timestamp | undefined;
+
+  /**
+   * Raised by one at every change of holder. A write names the epoch it holds.
+   *
+   * @generated from field: int64 epoch = 2;
+   */
+  epoch: bigint;
+
+  /**
+   * When the holder last renewed or wrote.
+   *
+   * @generated from field: google.protobuf.Timestamp seen_at = 3;
+   */
+  seenAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message ahto.task.v1.RoleLease.
+ * Use `create(RoleLeaseSchema)` to create a new message.
+ */
+export const RoleLeaseSchema: GenMessage<RoleLease> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 57);
+
+/**
+ * RoleRef points at what an entry is about.
+ *
+ * @generated from message ahto.task.v1.RoleRef
+ */
+export type RoleRef = Message<"ahto.task.v1.RoleRef"> & {
+  /**
+   * commit, pr, task, ask, artifact, rfc, adr, test or worktree.
+   *
+   * @generated from field: string kind = 1;
+   */
+  kind: string;
+
+  /**
+   * @generated from field: string ref = 2;
+   */
+  ref: string;
+
+  /**
+   * @generated from field: string title = 3;
+   */
+  title: string;
+};
+
+/**
+ * Describes the message ahto.task.v1.RoleRef.
+ * Use `create(RoleRefSchema)` to create a new message.
+ */
+export const RoleRefSchema: GenMessage<RoleRef> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 58);
+
+/**
+ * RoleEntry is one line of the handoff log.
+ *
+ * @generated from message ahto.task.v1.RoleEntry
+ */
+export type RoleEntry = Message<"ahto.task.v1.RoleEntry"> & {
+  /**
+   * objective, decision, done, pending, constraint, note, link, monitor or worker.
+   *
+   * @generated from field: string kind = 1;
+   */
+  kind: string;
+
+  /**
+   * The stable id of the item; an entry with the same kind and key replaces the older.
+   *
+   * @generated from field: string key = 2;
+   */
+  key: string;
+
+  /**
+   * At most 400 characters, masked.
+   *
+   * @generated from field: string text = 3;
+   */
+  text: string;
+
+  /**
+   * Why, for a decision or a constraint.
+   *
+   * @generated from field: string why = 4;
+   */
+  why: string;
+
+  /**
+   * @generated from field: repeated ahto.task.v1.RoleRef refs = 5;
+   */
+  refs: RoleRef[];
+
+  /**
+   * For a pending item: ready, doing, blocked or done.
+   *
+   * @generated from field: string state = 6;
+   */
+  state: string;
+
+  /**
+   * What a blocked item waits on: an approval id, a task id or a worker session.
+   *
+   * @generated from field: string blocked_on = 7;
+   */
+  blockedOn: string;
+
+  /**
+   * The ahto task of a pending item.
+   *
+   * @generated from field: string task_id = 8;
+   */
+  taskId: string;
+
+  /**
+   * The writing session.
+   *
+   * @generated from field: string by = 9;
+   */
+  by: string;
+
+  /**
+   * The writer's name as people read it.
+   *
+   * @generated from field: string name = 10;
+   */
+  name: string;
+
+  /**
+   * The writer's epoch.
+   *
+   * @generated from field: int64 epoch = 11;
+   */
+  epoch: bigint;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp at = 12;
+   */
+  at?: Timestamp | undefined;
+
+  /**
+   * @generated from field: string op_id = 13;
+   */
+  opId: string;
+};
+
+/**
+ * Describes the message ahto.task.v1.RoleEntry.
+ * Use `create(RoleEntrySchema)` to create a new message.
+ */
+export const RoleEntrySchema: GenMessage<RoleEntry> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 59);
+
+/**
+ * ClaimRoleRequest is the input of ClaimRole and TakeOverRole.
+ *
+ * @generated from message ahto.task.v1.ClaimRoleRequest
+ */
+export type ClaimRoleRequest = Message<"ahto.task.v1.ClaimRoleRequest"> & {
+  /**
+   * The project, as a name or a root task's id. The same string must be used every time.
+   *
+   * @generated from field: string project = 1;
+   */
+  project: string;
+
+  /**
+   * The role inside the project, for example lead.
+   *
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * The claiming agent's session id.
+   *
+   * @generated from field: string session = 3;
+   */
+  session: string;
+
+  /**
+   * How people read the session.
+   *
+   * @generated from field: string holder_name = 4;
+   */
+  holderName: string;
+
+  /**
+   * @generated from field: string node = 5;
+   */
+  node: string;
+
+  /**
+   * @generated from field: string pane = 6;
+   */
+  pane: string;
+};
+
+/**
+ * Describes the message ahto.task.v1.ClaimRoleRequest.
+ * Use `create(ClaimRoleRequestSchema)` to create a new message.
+ */
+export const ClaimRoleRequestSchema: GenMessage<ClaimRoleRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 60);
+
+/**
+ * ClaimRoleResponse is the output of ClaimRole.
+ *
+ * @generated from message ahto.task.v1.ClaimRoleResponse
+ */
+export type ClaimRoleResponse = Message<"ahto.task.v1.ClaimRoleResponse"> & {
+  /**
+   * The role after the call. A new holder gets the log too, to read on start; a renewal
+   * answers the holder and the lease only.
+   *
+   * @generated from field: ahto.task.v1.Role role = 1;
+   */
+  role?: Role | undefined;
+
+  /**
+   * The session already held the role: only its lease was renewed.
+   *
+   * @generated from field: bool renewed = 2;
+   */
+  renewed: boolean;
+
+  /**
+   * The role was taken from a holder whose lease had run out.
+   *
+   * @generated from field: bool took_over = 3;
+   */
+  tookOver: boolean;
+};
+
+/**
+ * Describes the message ahto.task.v1.ClaimRoleResponse.
+ * Use `create(ClaimRoleResponseSchema)` to create a new message.
+ */
+export const ClaimRoleResponseSchema: GenMessage<ClaimRoleResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 61);
+
+/**
+ * ReleaseRoleRequest is the input of ReleaseRole.
+ *
+ * @generated from message ahto.task.v1.ReleaseRoleRequest
+ */
+export type ReleaseRoleRequest = Message<"ahto.task.v1.ReleaseRoleRequest"> & {
+  /**
+   * @generated from field: string project = 1;
+   */
+  project: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string session = 3;
+   */
+  session: string;
+};
+
+/**
+ * Describes the message ahto.task.v1.ReleaseRoleRequest.
+ * Use `create(ReleaseRoleRequestSchema)` to create a new message.
+ */
+export const ReleaseRoleRequestSchema: GenMessage<ReleaseRoleRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 62);
+
+/**
+ * ReleaseRoleResponse is the output of ReleaseRole.
+ *
+ * @generated from message ahto.task.v1.ReleaseRoleResponse
+ */
+export type ReleaseRoleResponse = Message<"ahto.task.v1.ReleaseRoleResponse"> & {
+  /**
+   * @generated from field: ahto.task.v1.Role role = 1;
+   */
+  role?: Role | undefined;
+};
+
+/**
+ * Describes the message ahto.task.v1.ReleaseRoleResponse.
+ * Use `create(ReleaseRoleResponseSchema)` to create a new message.
+ */
+export const ReleaseRoleResponseSchema: GenMessage<ReleaseRoleResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 63);
+
+/**
+ * TakeOverRoleRequest is the input of TakeOverRole.
+ *
+ * @generated from message ahto.task.v1.TakeOverRoleRequest
+ */
+export type TakeOverRoleRequest = Message<"ahto.task.v1.TakeOverRoleRequest"> & {
+  /**
+   * The new holder, as in ClaimRole.
+   *
+   * @generated from field: ahto.task.v1.ClaimRoleRequest claim = 1;
+   */
+  claim?: ClaimRoleRequest | undefined;
+
+  /**
+   * Why the owner takes the role. Kept in the log.
+   *
+   * @generated from field: string reason = 2;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message ahto.task.v1.TakeOverRoleRequest.
+ * Use `create(TakeOverRoleRequestSchema)` to create a new message.
+ */
+export const TakeOverRoleRequestSchema: GenMessage<TakeOverRoleRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 64);
+
+/**
+ * TakeOverRoleResponse is the output of TakeOverRole.
+ *
+ * @generated from message ahto.task.v1.TakeOverRoleResponse
+ */
+export type TakeOverRoleResponse = Message<"ahto.task.v1.TakeOverRoleResponse"> & {
+  /**
+   * @generated from field: ahto.task.v1.Role role = 1;
+   */
+  role?: Role | undefined;
+
+  /**
+   * The session that lost the role, empty when nobody held it.
+   *
+   * @generated from field: string from_session = 2;
+   */
+  fromSession: string;
+};
+
+/**
+ * Describes the message ahto.task.v1.TakeOverRoleResponse.
+ * Use `create(TakeOverRoleResponseSchema)` to create a new message.
+ */
+export const TakeOverRoleResponseSchema: GenMessage<TakeOverRoleResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 65);
+
+/**
+ * NoteRoleRequest is the input of NoteRole.
+ *
+ * @generated from message ahto.task.v1.NoteRoleRequest
+ */
+export type NoteRoleRequest = Message<"ahto.task.v1.NoteRoleRequest"> & {
+  /**
+   * @generated from field: string project = 1;
+   */
+  project: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * The writing session; it must hold the role.
+   *
+   * @generated from field: string session = 3;
+   */
+  session: string;
+
+  /**
+   * The epoch the writer holds. 0 skips the check; a lower one is refused as stale.
+   *
+   * @generated from field: int64 epoch = 4;
+   */
+  epoch: bigint;
+
+  /**
+   * One of the kinds of RoleEntry, or drop to remove the entry with this key.
+   *
+   * @generated from field: string kind = 5;
+   */
+  kind: string;
+
+  /**
+   * Empty makes a new key, such as d-7.
+   *
+   * @generated from field: string key = 6;
+   */
+  key: string;
+
+  /**
+   * @generated from field: string text = 7;
+   */
+  text: string;
+
+  /**
+   * @generated from field: string why = 8;
+   */
+  why: string;
+
+  /**
+   * @generated from field: repeated ahto.task.v1.RoleRef refs = 9;
+   */
+  refs: RoleRef[];
+
+  /**
+   * @generated from field: string state = 10;
+   */
+  state: string;
+
+  /**
+   * @generated from field: string blocked_on = 11;
+   */
+  blockedOn: string;
+
+  /**
+   * @generated from field: string task_id = 12;
+   */
+  taskId: string;
+};
+
+/**
+ * Describes the message ahto.task.v1.NoteRoleRequest.
+ * Use `create(NoteRoleRequestSchema)` to create a new message.
+ */
+export const NoteRoleRequestSchema: GenMessage<NoteRoleRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 66);
+
+/**
+ * NoteRoleResponse is the output of NoteRole.
+ *
+ * @generated from message ahto.task.v1.NoteRoleResponse
+ */
+export type NoteRoleResponse = Message<"ahto.task.v1.NoteRoleResponse"> & {
+  /**
+   * @generated from field: ahto.task.v1.RoleEntry entry = 1;
+   */
+  entry?: RoleEntry | undefined;
+
+  /**
+   * Whether text, why or a ref held something that looked like a secret and was masked.
+   *
+   * @generated from field: bool masked = 2;
+   */
+  masked: boolean;
+};
+
+/**
+ * Describes the message ahto.task.v1.NoteRoleResponse.
+ * Use `create(NoteRoleResponseSchema)` to create a new message.
+ */
+export const NoteRoleResponseSchema: GenMessage<NoteRoleResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 67);
+
+/**
+ * GetRoleRequest is the input of GetRole.
+ *
+ * @generated from message ahto.task.v1.GetRoleRequest
+ */
+export type GetRoleRequest = Message<"ahto.task.v1.GetRoleRequest"> & {
+  /**
+   * @generated from field: string project = 1;
+   */
+  project: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message ahto.task.v1.GetRoleRequest.
+ * Use `create(GetRoleRequestSchema)` to create a new message.
+ */
+export const GetRoleRequestSchema: GenMessage<GetRoleRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 68);
+
+/**
+ * GetRoleResponse is the output of GetRole.
+ *
+ * @generated from message ahto.task.v1.GetRoleResponse
+ */
+export type GetRoleResponse = Message<"ahto.task.v1.GetRoleResponse"> & {
+  /**
+   * @generated from field: ahto.task.v1.Role role = 1;
+   */
+  role?: Role | undefined;
+
+  /**
+   * A sentence for a person: "held by <name> (session abcd), alive 40s ago" or "free".
+   *
+   * @generated from field: string summary = 2;
+   */
+  summary: string;
+};
+
+/**
+ * Describes the message ahto.task.v1.GetRoleResponse.
+ * Use `create(GetRoleResponseSchema)` to create a new message.
+ */
+export const GetRoleResponseSchema: GenMessage<GetRoleResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 69);
+
+/**
  * State is where a task stands.
  *
  * @generated from enum ahto.task.v1.State
@@ -2806,6 +3445,65 @@ export const TaskService: GenService<{
     methodKind: "unary";
     input: typeof ImportRequestSchema;
     output: typeof ImportResponseSchema;
+  },
+  /**
+   * Takes the role of a project for a session, or renews the lease when the session
+   * already holds it (atlas/rfc/0056, section of 2026-12-18). A role is one task under the
+   * project, made on the first claim. While another session holds a live lease the call
+   * is refused with FAILED_PRECONDITION "held by <session>, alive <time ago>"; after the
+   * lease ran out the claim takes the role and the change of holder is logged. A renewal
+   * writes no op: call it at least every 30 seconds, the lease holds 120.
+   *
+   * @generated from rpc ahto.task.v1.TaskService.ClaimRole
+   */
+  claimRole: {
+    methodKind: "unary";
+    input: typeof ClaimRoleRequestSchema;
+    output: typeof ClaimRoleResponseSchema;
+  },
+  /**
+   * Gives the role up. Only the holder may; the next claim takes it at once.
+   *
+   * @generated from rpc ahto.task.v1.TaskService.ReleaseRole
+   */
+  releaseRole: {
+    methodKind: "unary";
+    input: typeof ReleaseRoleRequestSchema;
+    output: typeof ReleaseRoleResponseSchema;
+  },
+  /**
+   * Takes the role from a holder whose lease is still live. Owner only (the admin
+   * grant); a reason is required, and the op names who did it and who lost the role.
+   *
+   * @generated from rpc ahto.task.v1.TaskService.TakeOverRole
+   */
+  takeOverRole: {
+    methodKind: "unary";
+    input: typeof TakeOverRoleRequestSchema;
+    output: typeof TakeOverRoleResponseSchema;
+  },
+  /**
+   * Appends one short line to the role's handoff log. Only the holder may, and only at
+   * its own epoch; a second session, or a holder that lost the role, is refused with
+   * who holds it. Text is masked for secrets, and cut at 400 characters.
+   *
+   * @generated from rpc ahto.task.v1.TaskService.NoteRole
+   */
+  noteRole: {
+    methodKind: "unary";
+    input: typeof NoteRoleRequestSchema;
+    output: typeof NoteRoleResponseSchema;
+  },
+  /**
+   * Reads a role: the holder, the lease, the hop and the log folded to its latest entry
+   * for each kind and key. The next holder reads it on start. Reading renews nothing.
+   *
+   * @generated from rpc ahto.task.v1.TaskService.GetRole
+   */
+  getRole: {
+    methodKind: "unary";
+    input: typeof GetRoleRequestSchema;
+    output: typeof GetRoleResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_ahto_task_v1_task, 0);

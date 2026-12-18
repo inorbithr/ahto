@@ -1316,6 +1316,13 @@
   },
   {
     "tag": "task",
+    "name": "ClaimRole",
+    "method": "POST",
+    "path": "/v1/roles/claim",
+    "description": "Takes the role of a project for a session, or renews the lease when the session\nalready holds it (atlas/rfc/0056, section of 2026-12-18). A role is one task under the\nproject, made on the first claim. While another session holds a live lease the call\nis refused with FAILED_PRECONDITION \"held by \u003csession\u003e, alive \u003ctime ago\u003e\"; after the\nlease ran out the claim takes the role and the change of holder is logged. A renewal\nwrites no op: call it at least every 30 seconds, the lease holds 120."
+  },
+  {
+    "tag": "task",
     "name": "CreateTaskIssue",
     "method": "POST",
     "path": "/v1/tasks/{id}/issue",
@@ -1334,6 +1341,13 @@
     "method": "GET",
     "path": "/v1/tasks/chain",
     "description": "Gets the longest chain of open tasks under root_id by hours: each task in it waits\nfor the one before (it depends on it, or it is its parent). The first task is the\none to start first. Paged with page_size and page_token."
+  },
+  {
+    "tag": "task",
+    "name": "GetRole",
+    "method": "GET",
+    "path": "/v1/roles",
+    "description": "Reads a role: the holder, the lease, the hop and the log folded to its latest entry\nfor each kind and key. The next holder reads it on start. Reading renews nothing."
   },
   {
     "tag": "task",
@@ -1393,10 +1407,24 @@
   },
   {
     "tag": "task",
+    "name": "NoteRole",
+    "method": "POST",
+    "path": "/v1/roles/notes",
+    "description": "Appends one short line to the role's handoff log. Only the holder may, and only at\nits own epoch; a second session, or a holder that lost the role, is refused with\nwho holds it. Text is masked for secrets, and cut at 400 characters."
+  },
+  {
+    "tag": "task",
     "name": "PlanTasks",
     "method": "GET",
     "path": "/v1/tasks/plan",
     "description": "Plans the open tasks of root_id and its subtree into days from start_on, at\nhours_per_day: dependencies first, then soonest due (a task is as urgent as the\nmost urgent task waiting on it), a parent after its open children, no task before\nits own start_on. Answers what each day holds (days with nothing planned are left\nout) and, on the first page, what cannot fit: tasks the plan ends after their due\nday, tasks already overdue, tasks whose dependencies loop and tasks past the\nhorizon. A task without hours takes none and is counted in unestimated. Every day\ncounts as a work day. Paged by day with page_size and page_token."
+  },
+  {
+    "tag": "task",
+    "name": "ReleaseRole",
+    "method": "POST",
+    "path": "/v1/roles/release",
+    "description": "Gives the role up. Only the holder may; the next claim takes it at once."
   },
   {
     "tag": "task",
@@ -1425,6 +1453,13 @@
     "method": "POST",
     "path": "/v1/tasks/sync-issues",
     "description": "Runs one pass of the issue sync (atlas/rfc/0046): reads each linked issue on an\nallowed repository (settings tasks.issues.repos) and moves the task as the issue and\nits pull request moved, and mirrors a dropped or done task back to the issue. With\ntask_id, only that task."
+  },
+  {
+    "tag": "task",
+    "name": "TakeOverRole",
+    "method": "POST",
+    "path": "/v1/roles/takeover",
+    "description": "Takes the role from a holder whose lease is still live. Owner only (the admin\ngrant); a reason is required, and the op names who did it and who lost the role."
   },
   {
     "tag": "task",

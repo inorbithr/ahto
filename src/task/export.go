@@ -89,6 +89,10 @@ func (st *Store) Import(ctx context.Context, req *taskv1.ImportRequest) (*taskv1
 		if err := st.rebuild(ctx); err != nil {
 			return nil, err
 		}
+		// New ops may move a role: its lease rows are worked out again from the ops.
+		if _, err := st.db.ExecContext(ctx, `DELETE FROM schema_info WHERE key LIKE ?`, keyRolePrefix+"%"); err != nil {
+			return nil, err
+		}
 		st.changed.Notify()
 	}
 	var n int
@@ -136,6 +140,10 @@ func checkOp(o *op) error {
 	case "link", "unlink":
 		if !slices.Contains(linkKinds, b.LinkKind) || b.ToID == "" {
 			return fmt.Errorf("link kind %q or to_id %q is not one", b.LinkKind, b.ToID)
+		}
+	case "comment":
+		if b.Role != nil {
+			return checkRoleEvent(b.Role)
 		}
 	}
 	for _, d := range []*string{b.StartOn, b.DueOn} {
