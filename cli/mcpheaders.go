@@ -187,6 +187,15 @@ func mcpHeaders(ctx context.Context, cfg Settings, addr string, agent *identity.
 	if !protocol.LoopbackAddr(addr) {
 		return nil, fmt.Errorf("mcp-headers signs in only to a gateway on this machine, not %s: run it where the gateway and the node key are", addr)
 	}
+	if agent != nil {
+		// No network key here (the gateway runs in a container): the agent key that ahto setup
+		// admitted with identity.owner_key_file signs in. With none kept, the usual path says why.
+		if _, _, err := nodeKey(cfg); err != nil {
+			if h, ok, err := hostAgentHeaders(ctx, cfg, addr, agent); ok || err != nil {
+				return h, err
+			}
+		}
+	}
 	conn, err := gatewayConn(addr, cfg.Protocol.TLS.CertFile, "")
 	if err != nil {
 		return nil, err
@@ -245,7 +254,9 @@ func identityOn(ctx context.Context, cfg Settings, addr string) (bool, error) {
 // has no key to make one: the gateway's node key lives where the gateway runs.
 func errNoSignIn(addr string) error {
 	return plain(fmt.Errorf("the gateway at %s asks for a sign-in, and this machine has no network key to sign in with (the gateway runs elsewhere, such as in a container): "+
-		"set the agent up again with the helper run where the gateway is, ahto setup --identity on --helper-prefix \"docker exec <container>\" (it admits the agent's own member key there)", addr))
+		"set the agent up again, either here with an admin key of that network used once: ahto setup --identity on --owner-key <admin key file> --gateway-peer <peer id> --gateway-network <fingerprint> "+
+		"(it admits the agent's own key at the gateway and keeps it in the config folder; take the admin key off this user's disk afterwards, onto removable media or another OS user), "+
+		"or with the helper run where the gateway is, ahto setup --identity on --helper-prefix \"docker exec <container>\" (it admits the agent's own member key there)", addr))
 }
 
 // cachedSession is what the session file keeps: the secret and the gateway it is for.
