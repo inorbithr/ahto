@@ -87,7 +87,7 @@ func (f *fixture) boot(t testing.TB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.now = f.nowLocked
+	svc.setNow(f.nowLocked)
 	svc.Origins = []string{origin}
 	svc.Self = testSelf
 	t.Cleanup(func() { _ = svc.Close() })

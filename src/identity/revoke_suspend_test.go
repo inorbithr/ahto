@@ -105,7 +105,7 @@ func (h *holderNet) clockOn(t *testing.T) {
 	t.Helper()
 	now := func() time.Time { return time.Now().Add(time.Duration(h.off.Load())) }
 	t.Cleanup(p2p.SetClockForTest(now))
-	h.svc.now = now
+	h.svc.setNow(now)
 }
 
 // personNow adds a person with one device at the service's clock, so a test that moves the
