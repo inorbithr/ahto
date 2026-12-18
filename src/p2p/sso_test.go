@@ -508,6 +508,55 @@ func TestRevokeClassByTarget(t *testing.T) {
 	}
 }
 
+// The final removal of a suspended admin is refused with k-1 approvals and completes once the
+// k-th stands, after the act-after window; the snapshot then says the revoke took effect.
+func TestFinalRemovalCompletesAtK(t *testing.T) {
+	f := newSSOFull(t)
+	f.withHolders(t) // n 4, k 3
+	if err := f.try(f.suspendOf("adm2")); err != nil {
+		t.Fatal(err)
+	}
+	op := OpDigest(KindRevokePerson, []byte("adm2"), f.personAdm["adm2"])
+	exp := uint64(clock().Unix()) + 3600
+	sig, err := SignDomain(f.keys["adm"], domainRequest, RequestMessage("acme", exp, op, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := f.log.Add(f.admin, Draft{Kind: KindAction, Expires: exp, F: [][]byte{f.tagged["adm"], op[:], nil, sig}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := sha256.Sum256(raw)
+	lastTime := func() uint64 {
+		open := f.snap().Cosign().Open
+		a := open[len(open)-1]
+		return uint64(a.Times[len(a.Times)-1]) + uint64(ActWindowD/time.Second) //nolint:gosec // a stored entry time
+	}
+	for i, who := range f.holders[:f.k] {
+		if uint64(i) == f.k-1 {
+			d := f.revokeOf("adm2")
+			d.Time = lastTime()
+			if err := f.try(d); !errors.Is(err, ErrNeedsApproval) {
+				t.Fatalf("with %d of %d approvals: %v", i, f.k, err)
+			}
+		}
+		if err := f.approve(t, id, who); err != nil {
+			t.Fatalf("%s: %v", who, err)
+		}
+	}
+	d := f.revokeOf("adm2")
+	d.Time = lastTime()
+	if err := f.try(d); err != nil {
+		t.Fatalf("the final removal with %d approvals: %v", f.k, err)
+	}
+	if !f.snap().RevokeStands("adm2", f.personAdm["adm2"]) {
+		t.Fatal("the snapshot does not show the removal")
+	}
+	if f.snap().RevokeStands("adm2", make([]byte, 32)) {
+		t.Fatal("a revoke of another admission stands")
+	}
+}
+
 // Below reader 10 every revoke is as it was: an admin's revoke needs no approval, and the
 // predicate says ungated.
 func TestRevokeClassBelowFence(t *testing.T) {
@@ -660,5 +709,44 @@ func TestSsoRefusedChangesNothing(t *testing.T) {
 	}
 	if !bytes.Equal(before, f.log.st.encode()) {
 		t.Fatal("a refused entry changed the state")
+	}
+}
+
+// A lift never brings a removed person back (RFC 0059, SsoLink.tla LiftNeverRevives): once the
+// k approvals remove a suspended person, the holder's signature over the suspension ends no
+// suspension, the person's keys stay dead, and an admission of the same name again is a new person
+// that the old signature does not reach either.
+func TestLiftNeverRevivesRemovedPerson(t *testing.T) {
+	f := newSSOFull(t)
+	f.withHolders(t)
+	if err := f.try(f.suspendOf("adm2")); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := f.snap().Suspension("adm2")
+	sig, err := SignDomain(f.keys["h1"], LiftDomain, LiftPayload("acme", "adm2", s.Admission, s.Entry))
+	if err != nil {
+		t.Fatal(err)
+	}
+	liftWithOld := Draft{Kind: KindLift, F: [][]byte{[]byte("adm2"), s.Admission[:], f.tagged["h1"], sig}}
+
+	at := f.approved(t, "h4", OpDigest(KindRevokePerson, []byte("adm2"), f.personAdm["adm2"]))
+	d := f.revokeOf("adm2")
+	d.Time = at
+	if err := f.try(d); err != nil {
+		t.Fatalf("the final removal: %v", err)
+	}
+	if err := f.try(liftWithOld); err == nil {
+		t.Fatal("a lift brought a removed person back")
+	}
+	if _, ok := f.snap().Credential(f.tagged["adm2"]); ok {
+		t.Fatal("a removed person's credential counts")
+	}
+	if _, ok := f.snap().Suspension("adm2"); ok {
+		t.Fatal("a removed person is still listed as suspended")
+	}
+	// The same name admitted again is a new person; the old lift does not reach it.
+	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("adm2"), []byte("adm2")}})
+	if err := f.try(liftWithOld); err == nil {
+		t.Fatal("the old lift reached the person admitted again")
 	}
 }

@@ -107,6 +107,21 @@ func (s *Snapshot) PersonRemoval(person string) Removal {
 	return removalOf(s.rot.MinReader, holders, s.holderWho, p)
 }
 
+// RevokeStands says whether a KindRevokePerson that names the admission adm took effect in
+// this snapshot: the person is gone, or the admission is the one the snapshot holds and it is
+// no longer live. A revoke of an admission that was since replaced ends nothing (apply), so
+// the person's new sessions and streams stay.
+func (s *Snapshot) RevokeStands(person string, adm []byte) bool {
+	if s == nil {
+		return true
+	}
+	p, ok := s.person([]byte(person))
+	if !ok {
+		return true
+	}
+	return bytes.Equal(p.adm[:], adm) && !p.live
+}
+
 // linkRow is a person's link to one provider: the subject hash, the unix seconds of the
 // provider check, and the gen of the principal it belongs to (a person admitted again after
 // a removal is a new principal, with no link).
@@ -159,6 +174,47 @@ func (s *Snapshot) Link(person, provider string) (Link, bool) {
 	}
 	return Link{Subject: r.sub, At: r.at}, true
 }
+
+// SubjectState is what a snapshot says of a subject hash.
+type SubjectState byte
+
+const (
+	// SubjectFree is a hash no person was ever linked to.
+	SubjectFree SubjectState = iota
+	// SubjectLive is a hash linked to a live person.
+	SubjectLive
+	// SubjectSuspended is a hash linked to a person who is suspended.
+	SubjectSuspended
+	// SubjectRemoved is a hash whose person was removed: the account is not admitted again
+	// without an admin, as a new person.
+	SubjectRemoved
+)
+
+// Subject says whom the subject hash is linked to and how that person stands.
+func (s *Snapshot) Subject(sub []byte) (person string, st SubjectState) {
+	if s == nil {
+		return "", SubjectFree
+	}
+	o, ok := getString(s.subs, sub)
+	if !ok {
+		return "", SubjectFree
+	}
+	p, ok := s.person([]byte(o.who))
+	switch {
+	case !ok || p.gen != o.gen:
+		return o.who, SubjectRemoved
+	case p.live:
+		return o.who, SubjectLive
+	case standing(s.susp, p):
+		return o.who, SubjectSuspended
+	}
+	return o.who, SubjectRemoved
+}
+
+// HasLinks reports whether any provider link was ever made. The authority refuses a sign-in
+// while its subject key is missing and this is true, so a lost key never makes a second person
+// of one account.
+func (s *Snapshot) HasLinks() bool { return s != nil && s.subs.len() > 0 }
 
 // Suspension is the standing suspension of a person.
 type Suspension struct {

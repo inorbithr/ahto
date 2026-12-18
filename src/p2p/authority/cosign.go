@@ -43,7 +43,7 @@ var (
 // returned func stops it.
 func (g *Guardian) Serve(ly *Layer) func() {
 	p := p2p.Proto(ly.network, "cosign")
-	ly.h.SetStreamHandler(p, func(s network.Stream) {
+	p2p.ServeStream(ly.h, ly.network, "cosign", func(s network.Stream) {
 		if !ly.voter(s.Conn().RemotePeer()) {
 			_ = s.Reset()
 			return

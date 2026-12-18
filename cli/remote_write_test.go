@@ -304,6 +304,7 @@ type installConfig struct {
 	name, yaml, public string
 	env                map[string]string
 	wantPublic         bool // the install's config makes the gateway public
+	wantMonitorsDenied bool // the config denies monitor.AddMonitor and monitor.RemoveMonitor (the role's ahto_rpcs_deny)
 }
 
 // roleTemplate is the logic of templates/ahto.yaml.j2, its lines other than comments. The test
@@ -317,13 +318,16 @@ var roleTemplate = []string{
 	`{% if ahto_monitors %}`,
 	`{% set cfg = cfg | combine({'monitors': {'allow_private': ahto_monitors_allow_private, 'items': ahto_monitors}}, recursive=True) %}`,
 	`{% endif %}`,
+	`{% if ahto_p2p_relay %}`,
+	`{% set cfg = cfg | combine({'p2p': ahto_p2p_section}, recursive=True) %}`,
+	`{% endif %}`,
 	`{% set cfg = cfg | combine(ahto_config_overrides, recursive=True) %}`,
 	`{{ cfg | to_nice_yaml(indent=2, sort_keys=False) }}`,
 }
 
 // roleConfig is the ahto.yaml the demo role writes from its defaults: ahto_config_base with
-// each "{{ var }}" replaced by that default, then the read-only deny list, then the monitors, then
-// ahto_config_overrides, each merged recursively (a list is replaced), as the template says.
+// each "{{ var }}" replaced by that default, then the read-only deny list, then the monitors, then the
+// p2p relay (empty by default, so it adds nothing), then ahto_config_overrides, each merged recursively (a list is replaced), as the template says.
 func roleConfig(t *testing.T, defaults, template []byte) string {
 	t.Helper()
 	var lines []string
@@ -414,6 +418,17 @@ func roleConfig(t *testing.T, defaults, template []byte) string {
 	if items, _ := vars["ahto_monitors"].([]any); len(items) > 0 {
 		cfg = combine(cfg, map[string]any{"monitors": map[string]any{"allow_private": vars["ahto_monitors_allow_private"], "items": expand(items)}})
 	}
+	if relay := asMap(expand(vars["ahto_p2p_relay"])); len(relay) > 0 {
+		network := combine(asMap(relay["network"]), asMap(expand(vars["ahto_p2p_network"])))
+		p2p := map[string]any{}
+		for k, v := range relay {
+			if k != "network" {
+				p2p[k] = v
+			}
+		}
+		p2p["networks"] = []any{network}
+		cfg = combine(cfg, map[string]any{"p2p": p2p})
+	}
 	cfg = combine(cfg, asMap(expand(vars["ahto_config_overrides"])))
 	// The webhook's secret file is placed on the server by its owner, never by the role: a
 	// stand-in takes its path here, so the config loads as it does there.
@@ -467,7 +482,7 @@ func installConfigs(t *testing.T) []installConfig {
 		t.Fatal(err)
 	}
 	return []installConfig{
-		{name: "demo role", yaml: demo, wantPublic: true},
+		{name: "demo role", yaml: demo, wantPublic: true, wantMonitorsDenied: true},
 		{name: "container image", env: image},
 		{name: "helm chart", yaml: string(chart), env: image},
 	}
@@ -521,6 +536,20 @@ func TestInstallDefaultsStartClosed(t *testing.T) {
 				}
 				if rec := call(http.MethodPost, "/v1/tasks", protocol.WriteHeader, tok); strings.Contains(rec.Body.String(), protocol.ReasonRemoteWrite) {
 					t.Errorf("a write with the token was refused by the gate: %d %s", rec.Code, rec.Body)
+				}
+				// The role denies the monitor writes: the rpcs do not exist, token or not (405: the
+				// path only takes the read), so a change to the rpc names that stops the deny matching fails here. The read stays.
+				if ic.wantMonitorsDenied {
+					for _, c := range [][2]string{{http.MethodPost, "/v1/monitors"}, {http.MethodDelete, "/v1/monitors/x"}} {
+						for _, hdr := range [][]string{nil, {protocol.WriteHeader, tok}} {
+							if rec := call(c[0], c[1], hdr...); rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+								t.Errorf("%s %s (header %v) on the demo: %d %s, want 404 or 405", c[0], c[1], hdr != nil, rec.Code, rec.Body)
+							}
+						}
+					}
+					if rec := call(http.MethodGet, "/v1/monitors"); rec.Code != http.StatusOK {
+						t.Errorf("the monitor list on the demo: %d %s", rec.Code, rec.Body)
+					}
 				}
 				if rec := call(http.MethodGet, "/v1/functions"); rec.Code != http.StatusOK {
 					t.Errorf("a read: %d %s", rec.Code, rec.Body)

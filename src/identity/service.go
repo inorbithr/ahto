@@ -16,6 +16,7 @@ import (
 	"errors"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
@@ -107,6 +108,23 @@ type Service struct {
 	// Origins are the web origins passkeys are used from besides loopback ones
 	// (protocol.origins); a loopback gateway refuses every other origin itself.
 	Origins []string
+	// SignIn is the provider sign-in (Google, GitHub; atlas/rfc/0059): the client secrets, the
+	// seed the sealed store derives from and this gateway's port. Nil leaves it off.
+	SignIn *SignInConfig
+
+	// Kick ends, now, the open streams of a person that the recheck no longer lets through, and
+	// says how many it ended (protocol.Gateway.Kick). The runs a caller dispatched are streams
+	// too, so the same call cuts them. Nil: none.
+	Kick func(person string) int
+	// CutDevices closes the device connections the log no longer allows, at once, and says how
+	// many it closed (the node's own enforce). Nil: none.
+	CutDevices func() int
+	// SendAck tells the authority that this node applied a removal and cut (p2p.Node.SendRemovalAck
+	// to the leader). It must not block. Nil on a node that keeps its receipt alone.
+	SendAck func(p2p.RemovalAck)
+	// Peers are the peers connected now and the ones the log names that are not, by peer id, for
+	// the receipt of a removal this node wrote. Nil: this node alone.
+	Peers func() (connected, offline []string)
 
 	log      *p2p.LogV2
 	lease    Lease
@@ -122,6 +140,18 @@ type Service struct {
 	journal *journal                 // this node's audit events
 	mirror  *mirror                  // the audit copy for a SIEM and the retention; nil until Keep
 	codes   [liveCodes]liveCode      // the live one-time codes, in memory only
+
+	sso signIns // the provider sign-ins that are open, in memory only
+
+	rcpt     receipts       // the removals this node saw, for GetRemoval and WatchRemoval
+	waitCap  time.Duration  // 0 is removalCap; a test shortens it
+	writing  atomic.Int32   // removals this node is writing and has not yet claimed the receipt of
+	wake     chan struct{}  // OnChange has a new snapshot to cut for
+	quit     chan struct{}  // closed to stop the cutting goroutine
+	seen     uint64         // entries the cutting goroutine has read
+	unhook   func()         // takes its hook off the log
+	cuts     sync.WaitGroup // the cutting goroutine
+	stopOnce sync.Once
 }
 
 // liveCode is a one-time code and its expiry; an empty code is a free slot.
@@ -134,6 +164,7 @@ type liveCode struct {
 // disk.
 func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
 	s := &Service{log: log, lease: lease, now: time.Now, used: map[[nonceLen]byte]int64{}}
+	s.sso.limit = protocol.NewLimiter(signInRate)
 	_, _ = rand.Read(s.secret[:])
 	if log == nil {
 		return s, nil
@@ -159,6 +190,7 @@ func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
 		return nil, err
 	}
 	s.root = root
+	s.startCuts()
 	return s, nil
 }
 
@@ -167,6 +199,7 @@ func (s *Service) Close() error {
 	if s.root == nil {
 		return nil
 	}
+	s.stopCuts()
 	err := s.mirror.close(s)
 	s.mirror = nil
 	return errors.Join(err, s.journal.close(s.now()), s.counts.close(), s.root.Close())
@@ -286,10 +319,27 @@ func parseID(h string) (id [32]byte, ok bool) {
 	return id, err == nil
 }
 
+// throttled is the refusal of a sign-in step on a public node once its bucket is empty: the start
+// and finish of a sign-in and an invite's redemption are what a guesser or a crowd of strangers
+// presses on. Another node (loopback, a team) is not held to it. The bucket and its rate are
+// signInRate's, the one the provider sign-in uses (RFC 0032), kept per client address so a stranger cannot drain it for the owner.
+func (s *Service) throttled(ctx context.Context, step string, now time.Time) error {
+	if !s.Public {
+		return nil
+	}
+	if wait := s.sso.limit.Take(step+"|"+protocol.FromGateway(ctx, protocol.MDAddr), now); wait > 0 {
+		return status.Errorf(codes.ResourceExhausted, "too many %s; try again in %d seconds", step, int(wait.Seconds())+1)
+	}
+	return nil
+}
+
 // CreateSignInChallenge is a nonce for the caller's origin, good for five minutes.
 func (s *Service) CreateSignInChallenge(ctx context.Context, _ *identityv1.CreateSignInChallengeRequest) (*identityv1.CreateSignInChallengeResponse, error) {
 	if !s.on() {
 		return nil, errOff
+	}
+	if err := s.throttled(ctx, "sign-in starts", s.now()); err != nil {
+		return nil, err
 	}
 	fp, err := s.Fingerprint()
 	if err != nil {
@@ -354,6 +404,9 @@ func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignIn
 		return nil, errOff
 	}
 	now := s.now()
+	if err := s.throttled(ctx, "sign-in attempts", now); err != nil {
+		return nil, err
+	}
 	action := "session.sign_in"
 	var g p2p.Grant
 	var key []byte

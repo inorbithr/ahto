@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"hash"
 	"math/big"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -115,6 +116,14 @@ const RekeyReader = rekeyReader
 const rekeyReader = 4
 
 var maxReader uint64 = expiryReader
+
+// SetClockForTest makes the log read its wall clock from now, for a test of another package that
+// moves time on to test the hourly limit of removals. The returned func puts the clock back.
+func SetClockForTest(now func() time.Time) (restore func()) {
+	was := clock
+	clock = now
+	return func() { clock = was }
+}
 
 // AllowReaderForTest lets a test in another package write KindMinReader up to ReaderVersion,
 // which no service writes yet. The returned func puts the limit back.

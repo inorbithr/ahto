@@ -186,6 +186,9 @@ func TestRevokedWindowOpensNothingElse(t *testing.T) {
 	r := newPhoneRig(t)
 	s := r.mustDial(t, 0)
 	mustRecv(t, s)
+	if n := len(r.hub.Phones()); n != 1 {
+		t.Fatalf("the hub holds %d phone streams before the revoke, want 1", n)
+	}
 	held := make(chan struct{})
 	r.kid.h.SetStreamHandler(r.relay.revokedProto(), func(st network.Stream) { <-held; _ = st.Reset() }) // takes it and never answers
 	t.Cleanup(func() { close(held) })
@@ -221,7 +224,11 @@ func TestRevokedWindowOpensNothingElse(t *testing.T) {
 	if d < RevokedNoticeTimeout-200*time.Millisecond || d > RevokedNoticeTimeout+2*time.Second {
 		t.Fatalf("the window lasted %v, bound %v", d, RevokedNoticeTimeout)
 	}
-	wantReset(t, s, "the open phone stream") // it carries nothing to the peer in the window: every write asks the policy
+	// The node's own side of the open phone stream: the hub drops it with the connection. What the
+	// peer sees is not asserted: a peer that holds the notice stream unread (as this one does) is
+	// not told of the close by the transport for about 28 s on macOS, so a wait on its Recv
+	// measures the operating system, not the node (issue 1795, study 0094).
+	testwait.Eventually(t, "the hub dropped the phone stream", func() bool { return len(r.hub.Phones()) == 0 })
 	testwait.Eventually(t, "the notice is no longer in flight", func() bool { _, busy := r.relay.telling.Load(r.kid.ID()); return !busy })
 	if _, err := r.dial(t, r.kid, 0); err == nil {
 		t.Fatal("a revoked peer reconnected after the window")

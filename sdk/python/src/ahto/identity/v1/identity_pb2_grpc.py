@@ -115,6 +115,26 @@ class IdentityServiceStub:
                 request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.RevokeRequest.SerializeToString,
                 response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.RevokeResponse.FromString,
                 _registered_method=True)
+        self.LiftSuspension = channel.unary_unary(
+                '/ahto.identity.v1.IdentityService/LiftSuspension',
+                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.LiftSuspensionRequest.SerializeToString,
+                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.LiftSuspensionResponse.FromString,
+                _registered_method=True)
+        self.WatchRemoval = channel.unary_stream(
+                '/ahto.identity.v1.IdentityService/WatchRemoval',
+                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchRemovalRequest.SerializeToString,
+                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchRemovalResponse.FromString,
+                _registered_method=True)
+        self.GetRemoval = channel.unary_unary(
+                '/ahto.identity.v1.IdentityService/GetRemoval',
+                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.GetRemovalRequest.SerializeToString,
+                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.GetRemovalResponse.FromString,
+                _registered_method=True)
+        self.ConfirmRemovalStep = channel.unary_unary(
+                '/ahto.identity.v1.IdentityService/ConfirmRemovalStep',
+                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ConfirmRemovalStepRequest.SerializeToString,
+                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ConfirmRemovalStepResponse.FromString,
+                _registered_method=True)
         self.GetNetworkPolicy = channel.unary_unary(
                 '/ahto.identity.v1.IdentityService/GetNetworkPolicy',
                 request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.GetNetworkPolicyRequest.SerializeToString,
@@ -169,6 +189,31 @@ class IdentityServiceStub:
                 '/ahto.identity.v1.IdentityService/ExportAuditEvents',
                 request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ExportAuditEventsRequest.SerializeToString,
                 response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ExportAuditEventsResponse.FromString,
+                _registered_method=True)
+        self.StartProviderSignIn = channel.unary_unary(
+                '/ahto.identity.v1.IdentityService/StartProviderSignIn',
+                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.StartProviderSignInRequest.SerializeToString,
+                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.StartProviderSignInResponse.FromString,
+                _registered_method=True)
+        self.FinishProviderSignIn = channel.unary_unary(
+                '/ahto.identity.v1.IdentityService/FinishProviderSignIn',
+                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.FinishProviderSignInRequest.SerializeToString,
+                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.FinishProviderSignInResponse.FromString,
+                _registered_method=True)
+        self.CompleteSignIn = channel.unary_unary(
+                '/ahto.identity.v1.IdentityService/CompleteSignIn',
+                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CompleteSignInRequest.SerializeToString,
+                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CompleteSignInResponse.FromString,
+                _registered_method=True)
+        self.WatchSignIn = channel.unary_stream(
+                '/ahto.identity.v1.IdentityService/WatchSignIn',
+                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchSignInRequest.SerializeToString,
+                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchSignInResponse.FromString,
+                _registered_method=True)
+        self.BindDeviceKey = channel.unary_unary(
+                '/ahto.identity.v1.IdentityService/BindDeviceKey',
+                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.BindDeviceKeyRequest.SerializeToString,
+                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.BindDeviceKeyResponse.FromString,
                 _registered_method=True)
 
 
@@ -380,6 +425,45 @@ class IdentityServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def LiftSuspension(self, request, context):
+        """Ends a suspension (RFC 0059): any live, non-suspended holder who is not the person, with no
+        admin role needed, lifts it with its own signature, written as KindLift. Call it first with
+        no signature to get the payload to sign (a draft, as CheckpointLog has), then with the
+        holder's signature over that payload under the domain it names. The caller's session must
+        be signed in with the holder key. FAILED_PRECONDITION when the person is not suspended or
+        the key is no holder in force.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def WatchRemoval(self, request, context):
+        """Streams the receipt of a removal or a suspension as it happens: the entry committed, the
+        sessions ended, the streams cut, then each peer that holds the entry and has cut the
+        person's devices, ending with DONE when every connected peer confirmed or DONE_PARTIAL at
+        the 10 second cap, which lists the peers that did not. Admins only.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetRemoval(self, request, context):
+        """The receipt of a removal or a suspension as this node holds it, for later. A node that was
+        not up when it happened answers what the log says (who, why, when) and no peer steps.
+        Admins only.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ConfirmRemovalStep(self, request, context):
+        """The admin's own client reports a step it did, so far only STEP_SHARED_SESSIONS_CLOSED.
+        Any signed-in caller may report; the receipt keeps who did not.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def GetNetworkPolicy(self, request, context):
         """Returns the network-wide rules: the session profile and its timeouts, the outage
         policy and the passkey authenticator rules. Takes no input.
@@ -493,6 +577,54 @@ class IdentityServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def StartProviderSignIn(self, request, context):
+        """Starts a sign-in with Google or GitHub (atlas/rfc/0059, 4.1). The gateway makes the PKCE
+        verifier and the browser's return address, the authority makes the state and the nonce;
+        the answer says where the browser goes (begin_url) and what the app watches (sign_in_id).
+        The app sends the hash of the device key it will bind; no other key can. No session.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def FinishProviderSignIn(self, request, context):
+        """The gateway hands the authority the code its callback received and the PKCE verifier it
+        kept; the authority exchanges them with the provider and applies the network's rules. An
+        app never calls it (the state is not the app's). No session.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CompleteSignIn(self, request, context):
+        """The code and state a listener of the app's own (a gateway in a container), or the phone
+        through its paired Mac, brought back from the browser. The same function as the gateway's
+        GET /signin/callback. It needs the completion key. No session.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def WatchSignIn(self, request, context):
+        """The result of a sign-in, as events: waiting for the browser, exchanging, bind a device
+        key, pending approval, refused, expired. The app never sees a code, a verifier or a
+        provider token. The sign_in_id (256 random bits) is the capability. No session.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def BindDeviceKey(self, request, context):
+        """Binds a device key to the person a provider sign-in proved, with the binding token the
+        watch gave and a possession proof over a nonce of CreateSignInChallenge. A newcomer is
+        made a person first (an invite, a join and a link, as one sequence of log entries); a
+        known person gains a credential and a fresh link. The key must hash to the
+        device_key_hash given at the start. Signs the person in. No session.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_IdentityServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -596,6 +728,26 @@ def add_IdentityServiceServicer_to_server(servicer, server):
                     request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.RevokeRequest.FromString,
                     response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.RevokeResponse.SerializeToString,
             ),
+            'LiftSuspension': grpc.unary_unary_rpc_method_handler(
+                    servicer.LiftSuspension,
+                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.LiftSuspensionRequest.FromString,
+                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.LiftSuspensionResponse.SerializeToString,
+            ),
+            'WatchRemoval': grpc.unary_stream_rpc_method_handler(
+                    servicer.WatchRemoval,
+                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchRemovalRequest.FromString,
+                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchRemovalResponse.SerializeToString,
+            ),
+            'GetRemoval': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetRemoval,
+                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.GetRemovalRequest.FromString,
+                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.GetRemovalResponse.SerializeToString,
+            ),
+            'ConfirmRemovalStep': grpc.unary_unary_rpc_method_handler(
+                    servicer.ConfirmRemovalStep,
+                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ConfirmRemovalStepRequest.FromString,
+                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ConfirmRemovalStepResponse.SerializeToString,
+            ),
             'GetNetworkPolicy': grpc.unary_unary_rpc_method_handler(
                     servicer.GetNetworkPolicy,
                     request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.GetNetworkPolicyRequest.FromString,
@@ -650,6 +802,31 @@ def add_IdentityServiceServicer_to_server(servicer, server):
                     servicer.ExportAuditEvents,
                     request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ExportAuditEventsRequest.FromString,
                     response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ExportAuditEventsResponse.SerializeToString,
+            ),
+            'StartProviderSignIn': grpc.unary_unary_rpc_method_handler(
+                    servicer.StartProviderSignIn,
+                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.StartProviderSignInRequest.FromString,
+                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.StartProviderSignInResponse.SerializeToString,
+            ),
+            'FinishProviderSignIn': grpc.unary_unary_rpc_method_handler(
+                    servicer.FinishProviderSignIn,
+                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.FinishProviderSignInRequest.FromString,
+                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.FinishProviderSignInResponse.SerializeToString,
+            ),
+            'CompleteSignIn': grpc.unary_unary_rpc_method_handler(
+                    servicer.CompleteSignIn,
+                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CompleteSignInRequest.FromString,
+                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CompleteSignInResponse.SerializeToString,
+            ),
+            'WatchSignIn': grpc.unary_stream_rpc_method_handler(
+                    servicer.WatchSignIn,
+                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchSignInRequest.FromString,
+                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchSignInResponse.SerializeToString,
+            ),
+            'BindDeviceKey': grpc.unary_unary_rpc_method_handler(
+                    servicer.BindDeviceKey,
+                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.BindDeviceKeyRequest.FromString,
+                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.BindDeviceKeyResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -1204,6 +1381,114 @@ class IdentityService:
             _registered_method=True)
 
     @staticmethod
+    def LiftSuspension(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.identity.v1.IdentityService/LiftSuspension',
+            ahto_dot_identity_dot_v1_dot_identity__pb2.LiftSuspensionRequest.SerializeToString,
+            ahto_dot_identity_dot_v1_dot_identity__pb2.LiftSuspensionResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def WatchRemoval(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/ahto.identity.v1.IdentityService/WatchRemoval',
+            ahto_dot_identity_dot_v1_dot_identity__pb2.WatchRemovalRequest.SerializeToString,
+            ahto_dot_identity_dot_v1_dot_identity__pb2.WatchRemovalResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetRemoval(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.identity.v1.IdentityService/GetRemoval',
+            ahto_dot_identity_dot_v1_dot_identity__pb2.GetRemovalRequest.SerializeToString,
+            ahto_dot_identity_dot_v1_dot_identity__pb2.GetRemovalResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ConfirmRemovalStep(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.identity.v1.IdentityService/ConfirmRemovalStep',
+            ahto_dot_identity_dot_v1_dot_identity__pb2.ConfirmRemovalStepRequest.SerializeToString,
+            ahto_dot_identity_dot_v1_dot_identity__pb2.ConfirmRemovalStepResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
     def GetNetworkPolicy(request,
             target,
             options=(),
@@ -1490,6 +1775,141 @@ class IdentityService:
             '/ahto.identity.v1.IdentityService/ExportAuditEvents',
             ahto_dot_identity_dot_v1_dot_identity__pb2.ExportAuditEventsRequest.SerializeToString,
             ahto_dot_identity_dot_v1_dot_identity__pb2.ExportAuditEventsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def StartProviderSignIn(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.identity.v1.IdentityService/StartProviderSignIn',
+            ahto_dot_identity_dot_v1_dot_identity__pb2.StartProviderSignInRequest.SerializeToString,
+            ahto_dot_identity_dot_v1_dot_identity__pb2.StartProviderSignInResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def FinishProviderSignIn(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.identity.v1.IdentityService/FinishProviderSignIn',
+            ahto_dot_identity_dot_v1_dot_identity__pb2.FinishProviderSignInRequest.SerializeToString,
+            ahto_dot_identity_dot_v1_dot_identity__pb2.FinishProviderSignInResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CompleteSignIn(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.identity.v1.IdentityService/CompleteSignIn',
+            ahto_dot_identity_dot_v1_dot_identity__pb2.CompleteSignInRequest.SerializeToString,
+            ahto_dot_identity_dot_v1_dot_identity__pb2.CompleteSignInResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def WatchSignIn(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/ahto.identity.v1.IdentityService/WatchSignIn',
+            ahto_dot_identity_dot_v1_dot_identity__pb2.WatchSignInRequest.SerializeToString,
+            ahto_dot_identity_dot_v1_dot_identity__pb2.WatchSignInResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def BindDeviceKey(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.identity.v1.IdentityService/BindDeviceKey',
+            ahto_dot_identity_dot_v1_dot_identity__pb2.BindDeviceKeyRequest.SerializeToString,
+            ahto_dot_identity_dot_v1_dot_identity__pb2.BindDeviceKeyResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -355,9 +355,12 @@ description = "Check deploy/terraform: fmt, init -backend=false, validate, tflin
 tools = { terraform = "1.17.3", tflint = "0.66.0" }
 run = "scripts/deploy-check.sh terraform"
 
+# uv 0.12.23 is the one that installs with the release attestation check on; 0.13.12 failed it
+# (2026-12-17) and the missing pin made mise fall through to its own shim (issue 1803). The
+# script refuses a shim before it runs anything (scripts/deploy-check-test.sh).
 [tasks."deploy:ansible"]
 description = "Check deploy/ansible: yamllint, ansible-lint, syntax check"
-tools = { uv = "0.13.12", "pipx:ansible-core" = "2.22.1", "pipx:ansible-lint" = "26.11.1", "pipx:yamllint" = "1.38.0" }
+tools = { uv = "0.12.23", "pipx:ansible-core" = "2.22.1", "pipx:ansible-lint" = "26.11.1", "pipx:yamllint" = "1.38.0" }
 run = "scripts/deploy-check.sh ansible"
 
 # The converge runs in the container, so it pins no tools here (ansible-core is installed in the
@@ -411,6 +414,10 @@ run = "scripts/scratch-run-test.sh"
 [tasks."sandbox:live-check:test"]
 description = "Prove the sandbox workflow's live-test check: each live host test must pass, a skipped or missing one fails"
 run = "scripts/sandbox-live-check-test.sh"
+
+[tasks."deploy:check:test"]
+description = "Prove deploy-check.sh refuses a recursing mise shim for uv and the ansible tools within seconds (fake shims only)"
+run = "scripts/deploy-check-test.sh"
 
 [tasks."deploy:wait:test"]
 description = "Prove the deploy's readiness wait: ready after a delay, never ready, closed port, no listen key"
@@ -469,8 +476,8 @@ run = "scripts/merge-markers.sh"
 # fetches every open pull request's branch, and one branch's finding must fail that
 # branch's check, not every other one. Each branch is scanned by its own check.
 [tasks.secrets]
-description = "Scan the git history that HEAD reaches and the working tree for secrets (gitleaks)"
-run = ["gitleaks git --redact --no-banner --log-opts=HEAD .", "gitleaks dir --redact --no-banner ."]
+description = "Fail on a tracked .env, .env.* (not .env.example) or .cache/ file, then scan the git history that HEAD reaches and the working tree for secrets (gitleaks)"
+run = ["scripts/secrets-tracked.sh", "gitleaks git --redact --no-banner --log-opts=HEAD .", "gitleaks dir --redact --no-banner ."]
 
 # ---- ui (ui/app; atlas/studies/0003) ----
 

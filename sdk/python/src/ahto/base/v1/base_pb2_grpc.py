@@ -25,6 +25,11 @@ class BaseServiceStub:
                 request_serializer=ahto_dot_base_dot_v1_dot_base__pb2.GetInfoRequest.SerializeToString,
                 response_deserializer=ahto_dot_base_dot_v1_dot_base__pb2.GetInfoResponse.FromString,
                 _registered_method=True)
+        self.GetSandbox = channel.unary_unary(
+                '/ahto.base.v1.BaseService/GetSandbox',
+                request_serializer=ahto_dot_base_dot_v1_dot_base__pb2.GetSandboxRequest.SerializeToString,
+                response_deserializer=ahto_dot_base_dot_v1_dot_base__pb2.GetSandboxResponse.FromString,
+                _registered_method=True)
         self.ListServices = channel.unary_unary(
                 '/ahto.base.v1.BaseService/ListServices',
                 request_serializer=ahto_dot_base_dot_v1_dot_base__pb2.ListServicesRequest.SerializeToString,
@@ -61,6 +66,20 @@ class BaseServiceServicer:
     def GetInfo(self, request, context):
         """Returns the version, the environment, the build, the runtime and the listen
         settings of the running gateway.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetSandbox(self, request, context):
+        """Says what the machine the gateway runs on offers for an OS-level agent sandbox: the
+        kernel, the Landlock ABI, seccomp filter mode, unprivileged user namespaces, cgroup v2
+        delegation and whether it runs in a container (Linux), sandbox-exec (macOS), and whether
+        the Firecracker provider could run. It is read once at start-up and cached; asking
+        costs no probe. It reports facts only: no run uses a sandbox from it yet, so it never
+        says a sandbox is active (RFC 0061). A gateway in public mode answers a caller who is
+        not a signed-in person an empty response, and a signed-in person the item names and
+        statuses without the kernel, the values and the reasons.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -116,6 +135,11 @@ def add_BaseServiceServicer_to_server(servicer, server):
                     servicer.GetInfo,
                     request_deserializer=ahto_dot_base_dot_v1_dot_base__pb2.GetInfoRequest.FromString,
                     response_serializer=ahto_dot_base_dot_v1_dot_base__pb2.GetInfoResponse.SerializeToString,
+            ),
+            'GetSandbox': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetSandbox,
+                    request_deserializer=ahto_dot_base_dot_v1_dot_base__pb2.GetSandboxRequest.FromString,
+                    response_serializer=ahto_dot_base_dot_v1_dot_base__pb2.GetSandboxResponse.SerializeToString,
             ),
             'ListServices': grpc.unary_unary_rpc_method_handler(
                     servicer.ListServices,
@@ -193,6 +217,33 @@ class BaseService:
             '/ahto.base.v1.BaseService/GetInfo',
             ahto_dot_base_dot_v1_dot_base__pb2.GetInfoRequest.SerializeToString,
             ahto_dot_base_dot_v1_dot_base__pb2.GetInfoResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetSandbox(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.base.v1.BaseService/GetSandbox',
+            ahto_dot_base_dot_v1_dot_base__pb2.GetSandboxRequest.SerializeToString,
+            ahto_dot_base_dot_v1_dot_base__pb2.GetSandboxResponse.FromString,
             options,
             channel_credentials,
             insecure,

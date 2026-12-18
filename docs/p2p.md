@@ -374,8 +374,16 @@ from behind NAT. Only the demo's operator deploys this; the steps are:
 1. **Make the CA offline.** On a machine that is not the demo node, set up the network and run
    `ahto p2p ca init`. Keep `<id>.ca.key` there.
 2. **Make the demo node's key** with `ahto p2p init --network <id>` on the demo node, and
-   `admit` its peer ID with `--role bootstrap --role relay` on the CA machine. Copy the log to
-   the demo node or `publish` it once it runs.
+   `admit` its peer ID with `--role bootstrap --role relay` on the CA machine. A new node must
+   be seeded by copy: a node with an empty log refuses every peer, so `publish --to` it is
+   refused ("this node is not on its list") until the node holds a log that lists it. Copy the
+   network's `<id>.members` (the CA-signed log, public data) into the node's p2p directory and
+   restart ahto.
+   The relay-only deploy run (`--tags ahto_relay`) does both halves, in two runs: run 1 makes the
+   key (as the `ahto` user, once), prints the peer ID and turns p2p on (ahto starts with a key and
+   no log, and refuses peers); the CA owner admits that ID; run 2 with
+   `-e ahto_relay_members_file=<path to <id>.members>` copies the log next to the key (mode 0640)
+   and restarts ahto.
 3. **Configure the demo node:**
 
    ```yaml
@@ -393,9 +401,15 @@ from behind NAT. Only the demo's operator deploys this; the steps are:
          announce: ["/ip4/203.0.113.10/udp/4100/quic-v1", "/ip4/203.0.113.10/tcp/4100"]
    ```
 
-   Open UDP and TCP 4100 to it. Today that is by hand (`ufw allow 4100/tcp` and `ufw allow 4100/udp`,
-   no `limit`): the deploy role opens only SSH, 80 and 443 and has no port variable yet. Keep `public: true` for the site: a public gateway without
+   The deploy role does both. `deploy/ansible/vars/demo-relay.yml` holds the shared part (UDP and TCP 4100,
+   plain allow, no `limit`, and the `p2p:` settings above); the network id, CA key and announce addresses go in an
+   extra-vars file kept outside the repo, at a path the operator chooses (for example `~/<private dir>/demo-relay-host.yml`), as `ahto_p2p_network`; it holds only those three, no secrets. Run `scripts/demo-server.sh root@<host> -e
+   @vars/demo-relay.yml -e @<host file>` (the script runs in `deploy/ansible`, so the repo file is `@vars/...`; the host file's path must be absolute) (`deploy/ansible/README.md`); rebuilding the host is the same command again. On a host that was set up another way, `DOMAIN=<the demo domain> scripts/demo-server.sh root@<host> -e @vars/demo-relay.yml -e @<host file> --tags ahto_relay` adds only the relay (the `p2p:` block of its `ahto.yaml`, and the firewall rule) and keeps the rest of its config. Without them the role opens
+   only SSH, 80 and 443 and writes no `p2p:` section. Keep `public: true` for the site: a public gateway without
    sign-in does not serve P2PService, and the demo node shares nothing.
+   To turn sign-in on at that host later, `--tags ahto_identity` ([identity](identity.md), "Turn it on at an existing public host")
+   adds the node's own network, kept apart from the `demo` network it relays for, to the same `p2p:` block; a later
+   `--tags ahto_relay` run keeps it.
 4. **Invite a laptop.** On the CA machine, `ahto p2p invite --network demo --bootstrap
    /ip4/203.0.113.10/udp/4100/quic-v1/p2p/<demo peer id>`. The laptop runs `ahto p2p join`,
    the CA machine admits the peer ID it prints and publishes, and the laptop restarts

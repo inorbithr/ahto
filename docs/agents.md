@@ -462,6 +462,20 @@ is `https`, or plain `http` to a loopback host; `ca_file` is the CA of the peer'
 only to a challenge that names the peer's network fingerprint and its `peer_id`. The signature
 names that peer, so no other gateway can sign in with it.
 
+### What this machine offers
+
+`ahto sandbox probe` (`-o json` for the machine-readable form) says what the machine offers for an
+OS-level agent sandbox, and a running gateway answers the same report as `GetSandbox`
+(`GET /v1/base/sandbox`, MCP tool `base_get_sandbox`; the same read permission as `GetInfo`). On
+Linux it reports the kernel, the Landlock ABI, seccomp filter mode, unprivileged user namespaces,
+cgroup v2 delegation and whether it runs in a container; on macOS whether `sandbox-exec` runs a
+minimal profile; on every OS whether the Firecracker provider could run. Each item is `ok` or
+`missing`, with the reason. It is read once at start-up. It reports facts only: no run uses an OS
+sandbox yet, so `GetInfo` names no `agent-sandbox` capability (RFC 0061). A public gateway answers
+a caller who is not a signed-in person an empty response, and a signed-in person the names and
+statuses without the kernel, values and reasons. The probe's child processes run with an empty
+environment.
+
 ### Host requirements
 
 Check these on the peer before you build anything. `ahto doctor` checks the first three

@@ -19,6 +19,7 @@ import (
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // MCPProxyCommand is `ahto mcp-proxy`: an MCP server on stdio that forwards every message
@@ -41,7 +42,9 @@ func MCPProxyCommand() *ucli.Command {
 			"is down it answers initialize itself and tools/list from the last list it saw (kept in the data\n" +
 			"folder, no secret in it), and sends notifications/tools/list_changed when the tools differ later.\n" +
 			"--headers-helper runs a command that prints the headers (JSON), at start and on every sign-in again,\n" +
-			"for a gateway in a container whose keys this machine does not hold; the headers stay in memory.",
+			"for a gateway in a container whose keys this machine does not hold; the headers stay in memory.\n" +
+			"With --url at a gateway joined by `ahto identity join` (its key is in the config folder) it uses the\n" +
+			"session kept there and signs in again with that key when the gateway ends it; no secret is typed.",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "url", Usage: "the gateway's MCP endpoint, with ?tools= if it has one (default: http://<--listen or protocol.listen>/mcp)"},
 			listenFlag,
@@ -71,6 +74,20 @@ func MCPProxyCommand() *ucli.Command {
 			}
 			p.headers = func(ctx context.Context) (map[string]string, error) {
 				return proxyHeaders(ctx, cfg, addr, agent)
+			}
+			// A gateway joined with `ahto identity join` has its session kept in the config folder.
+			if rawURL := cmd.String("url"); rawURL != "" && agent == nil {
+				base, file, err := remoteSessionOf(rawURL)
+				if err != nil {
+					return err
+				}
+				if file == "" && !protocol.LoopbackAddr(addr) && cmd.String("headers-helper") == "" {
+					return errNoKeyFor(base) // this machine's own key signs in on loopback only
+				}
+				if file != "" {
+					p.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+					p.headers = func(ctx context.Context) (map[string]string, error) { return remoteHeaders(ctx, base, file) }
+				}
 			}
 			helper := cmd.String("headers-helper")
 			if helper != "" {

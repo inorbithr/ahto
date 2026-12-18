@@ -61,7 +61,7 @@ var requestFixtures = []requestFixture{
 	},
 }
 
-func fixtureKey(t *testing.T) (*ecdsa.PrivateKey, []byte) {
+func fixtureKey(t testing.TB) (*ecdsa.PrivateKey, []byte) {
 	t.Helper()
 	d, _ := hex.DecodeString(fxPrivate)
 	k, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), d)

@@ -6,6 +6,58 @@ This page covers the part of [networking](networking.md) that is about people: w
 how to bring someone in, and how a network is recovered. It is built and has tests; the commands and calls below come from the code and its protocol file, and the sign-in flow was not run end to end for this page. The design is
 [RFC 0014](../atlas/rfc/0014-enterprise-identity-and-membership-log-v2.md).
 
+## A public node
+
+A node run with `public: true` that turns sign-in on keeps three rules (RFC 0059, section 14):
+
+- It refuses to start unless the network with `authority.member: true` is one this node founded: the CA key file for the network (`<id>.ca.key` in `p2p.dir`) must exist and match the network's `ca`. A bootstrap or relay entry of someone else's network (id, `ca`, announce, listen) holds no such key and is refused. It also refuses a network that is the same as another of its `p2p.networks` (same `id` or `ca`). Give the node a network of its own for sign-in; it may still belong to others as a relay or bootstrap member.
+- The `P2PService`, `PhoneLinkService` and picture rpcs stay out of its catalog with sign-in on, as they do with it off, and the debugger stays denied except `GetNodeStats` for an admin. Use the CLI on the machine for peer administration. With `protocol.allow_remote` and no `public`, they stay out only while sign-in is off.
+- Its session cookie is `HttpOnly`, `SameSite=Strict` and `Secure`, a write with the cookie must come from the node's own origin, sign-in starts, finishes and invite redemptions are rate limited per client address (so a stranger cannot drain the bucket for the owner), and the admin listener is never started.
+
+The reverse proxy in front of a public node must send `X-Forwarded-For` (or `CF-Connecting-IP` / `X-Real-IP`), or be listed in `protocol.trusted_proxies`. Without it the gateway sees a request from this machine: the session cookie is not marked `Secure` and every visitor shares one rate-limit key. The deploy check for a node with sign-in on verifies that `Set-Cookie` carries `Secure` through the real proxy.
+
+The proxy must also decide the client address itself. The gateway trusts `CF-Connecting-IP`, then `X-Real-IP`, from a proxy on this machine, so a request that reaches the proxy directly (around Cloudflare) could forge either and get a fresh rate-limit bucket every time, which voids the visitor limits, the sign-in throttle and the tester tier. The demo's Caddyfile (`deploy/ansible/roles/ahto/templates/Caddyfile.j2`) trusts only Cloudflare's published ranges (the role variable `ahto_cloudflare_ranges`, with its source and date) as proxies, so Caddy's `{client_ip}` is the real client for a request through Cloudflare and the socket peer for any other. It then overwrites `CF-Connecting-IP`, `X-Real-IP` and `X-Forwarded-For` with `{client_ip}` before ahto sees the request; a client-sent value is never passed on. `scripts/deploy-check.sh ansible` renders the file and asserts all three overwrites (`deploy/ansible/tests/render-caddy.yml`). A proxy of your own needs the same rule: set the address headers from the socket, never pass them on.
+
+After a deploy, run `scripts/demo-header-check.sh https://<origin>` from outside. It sends probes without and then with a different forged `CF-Connecting-IP`, `X-Real-IP` and `X-Forwarded-For` each, and fails unless both runs hit 429 after the same number of answers (one bucket). It also fails on any `Set-Cookie` without `Secure` and `HttpOnly`; a sign-in start sets no cookie, so the flags of the session cookie itself are covered by the gateway's tests, not by this script.
+
+### Turn it on at an existing public host
+
+A host whose `ahto.yaml` is hand tuned gets sign-in with one opt-in deploy run that changes only what sign-in needs
+(`deploy/ansible/README.md`, "Sign-in on an existing public host"):
+
+```sh
+DOMAIN=<the demo domain> scripts/demo-server.sh root@<host> --tags ahto_identity \
+  -e '{"ahto_identity_shares": ["github.com/acme/*"]}'
+```
+
+It backs up `ahto.yaml` and the Caddyfile, installs the Caddyfile above (validated first), makes the node's own network once
+with `ahto p2p init` and `ahto p2p ca init` as the service user (the CA key is made on the host and never leaves it), adds that
+network (`authority.member: true`, the `share` list) to the `p2p:` block and `protocol.limits.tester` to `protocol:`, restarts
+ahto and checks from the host that an identity call with no session answers 401 (with sign-in off the route is 404) and that
+`ahto identity status` shows the node key signing in. If anything fails, both files are put back and ahto is restarted on them.
+It reads `ahto version` first and refuses a binary older than `ahto_identity_min_version`, and after the restart it also
+checks, with no session, that `/v1/identity/persons` is refused, that `/v1/source/repositories` still answers 200 with every
+shared repository and one source read answers 200, and that the proxy path answers the same 401.
+A second run changes nothing. The tuned keys of `ahto.yaml` stay byte for byte; the run refuses a file with its own `p2p:`
+outside the relay run's block, a `protocol.limits:` without `tester`, or a network of the same id with another `ca`.
+
+**The first admin and tester invites.** `ahto ui` mints no one-time code on this host: a gateway with `protocol.allow_remote`
+mints none (`cli/settings.go:399`, `src/identity/service.go:511`), and that is by design. The founder is the node key, an owner
+with the admin role (`p2p ca init`, `cli/p2p_members.go:568`). The owner gets in with an admin invite, made by the node key over
+loopback and kept in a root file no agent reads:
+
+```sh
+DOMAIN=<the demo domain> scripts/demo-server.sh root@<host> --tags ahto_identity_admin_invite
+```
+
+The step (`deploy/ansible/roles/ahto/tasks/identity_admin_invite.yml`) signs the node key in on the host, makes a one-use invite
+for the admin role with a one-hour `ttl`, writes the token from curl straight to `/root/ahto-admin-invite.token` (0600), signs
+the session out and deletes its file; no result, log or `-vvv` output holds the token, and the run prints only the expiry and
+the path. The owner then: (1) `ssh <host> sudo cat /root/ahto-admin-invite.token` and `sudo rm /root/ahto-admin-invite.token*`;
+(2) opens `https://<domain>/#invite=<token>` and registers a passkey (that person is an admin); (3) as that admin makes tester
+invites with `POST /v1/identity/invites` ([Give a tester a key](#give-a-tester-a-key)), where the token is shown only to them.
+Only invites for roles are made this way; no code path lets a remote caller mint a code or an invite.
+
 ## When it applies
 
 Sign-in is on when both of these hold:
@@ -225,6 +277,42 @@ earlier, or by a gateway from before the guard, is recovered like this:
 If no admin credential is left at all, the network is recovered by its guardians (see Recovery).
 Keep the key file as private as the node key: it signs in as the owner.
 
+### Is my sign-in working
+
+```
+ahto identity status            # one line per sign-in path, the lines `ahto doctor` prints
+ahto identity status -o json    # the same, for a script or an agent
+ahto identity status --helper-prefix "docker exec ahto"   # also a container's ahto
+```
+
+It lists every way this machine signs in: the command line (`identity.owner_key_file`, else the
+node key), a container's ahto, each Claude Code MCP entry and relay that points at ahto. It reads
+this machine's keys and its copy of the membership log; it asks the gateway nothing, so it runs
+offline. It never prints a key, only the fingerprint. It exits non-zero when a path is refused.
+`ahto doctor` prints the same lines in its sign-in section, from the same code.
+
+The JSON is a list, one object per path, in the order `doctor` prints them. The shape is stable;
+fields are only added.
+
+| field | meaning |
+| --- | --- |
+| `name` | the path, as `doctor` names it (`sign-in: host CLI`, `sign-in: MCP entry ahto (user) <url>`, ...) |
+| `level` | `ok`, `warn` or `error`, as `doctor` |
+| `message` | the text line, as `doctor` prints it |
+| `key.fingerprint` | the key's fingerprint (absent when there is no key) |
+| `key.source` | what names the key: `the node key`, `identity.owner_key_file`, `agent credential <role>`, `no network key here (...)`, `a fixed header` |
+| `key.node_key` | present and true when it is the gateway's own node key |
+| `key.state` | `live`, `revoked`, `unknown` (the log is not on that machine) or `none` |
+| `key.revoked_at`, `key.revoked_time` | the log entry that revoked it and its time (RFC 3339, UTC); only when revoked |
+| `key.file` | an agent credential's key file path, never its content |
+| `works` | `true` the path works, `false` it is refused, `null` not known from here |
+| `reason` | why, when it is not a plain yes: `revoked`, `unverified` (the log is not on that machine, so only the gateway knows), `no_key` (no network key here), `not_made` (an agent credential not made yet), `node_key` (works, but an agent should not use it), `helper_refused` and `helper_failed` (the entry's own helper), `unreadable` (the container's ahto could not be asked), `fixed_header` (no sign-in) |
+| `fix` | what to run, when something is wrong |
+
+A revoked owner key reads `works: false`, `reason: revoked`, its `revoked_at` and `revoked_time`,
+and a `fix` that points at the way back in above. A credential's `purpose` is not part of this
+yet (RFC 0047, 2026-12-17 note).
+
 ## Bring someone in
 
 An admin creates an invite; the person accepts it with their own device key or a passkey and
@@ -232,7 +320,7 @@ becomes a member. The calls are on the gateway's REST API under `/v1/identity`:
 
 | Call | What it does |
 |---|---|
-| `POST /v1/identity/invites`, `GET /v1/identity/invites` | make an invite, list invites |
+| `POST /v1/identity/invites`, `GET /v1/identity/invites` | make an invite (7 days by default, up to 30; `access_ttl` ends the roles after the join, see [Give a tester a key](#give-a-tester-a-key)), list invites |
 | `POST /v1/identity/invites/accept` | the invited person accepts |
 | `GET /v1/identity/persons`, `/persons/{id}` | list people (admins see everyone, others see themselves) |
 | `POST /v1/identity/roles/grant`, `/roles/revoke` | give or take the role `admin` or `member`, or grants by name (see [Grants](#grants)), network-wide or on a resource pattern |
@@ -246,6 +334,115 @@ becomes a member. The calls are on the gateway's REST API under `/v1/identity`:
 The network keeps at least one admin: the last one cannot be taken away. Every call is checked
 against the log and is denied unless a rule allows it. The full request and response shapes are
 in `proto/ahto/identity/v1/identity.proto`.
+
+## Give a tester a key
+
+A tester is a person who may read what a visitor may and nothing else, with ten times the visitor's rate
+limits on a gateway that sets them (PRD 0017, ADR 0090). It is the `member` role (the grant `read`) alone, with
+an access that ends. Nothing else is new: the same invite, the same `POST /v1/identity/invites/accept` and the
+same revoke as in [Bring someone in](#bring-someone-in). `scripts/tester-live.sh` runs this whole path against a
+scratch public gateway; the commands below are its own.
+
+**The gateway sets the tier.** Without it a read-only member is limited like any client. On the demo:
+
+```yaml
+protocol:
+  limits:
+    tester: {requests: {per_second: 200, burst: 2000}, calls: {per_second: 200, burst: 2000}}
+```
+
+A field left out is ten times the client's (20 per second, burst 200). The limit on all clients together
+(`protocol.limits.global`) still caps the calls, and a tester's counted per person: all their keys share one
+bucket, and never the address. A query's time (`lake.limits.query_time`, 10 seconds) and the queries at once
+(`lake.limits.query_running`, 4) are shared with every visitor and are not raised.
+
+**Admin: make the invite.** Identity on. `ttl` is how long the invite can be used (up to 30 days; the default
+is 7) and `access_ttl` how long the roles last after the person joins (up to a year; unset is for ever):
+
+```sh
+curl -sS -X POST "$ORIGIN/v1/identity/invites" -H "ahto-session: $ADMIN_SESSION" \
+  -H 'content-type: application/json' \
+  -d '{"role":"ROLE_MEMBER","ttl":"2592000s","access_ttl":"2592000s"}'
+```
+
+The answer holds the `token`, shown once, and the invite's `expires_at`. The invite works once. Send the token.
+
+**Tester: join with a device key and sign in.** Only the released `ahto` binary is needed, not Go or the repo.
+Use only the `https` URL the admin sent: the command refuses plain `http` to another machine (the invite and the
+secret would cross the network in clear); `--insecure-http` lifts that for a lab only. Two lines are the whole
+setup:
+
+```sh
+ahto identity join --url "$ORIGIN" --invite "$TOKEN"
+claude mcp add ahto -- ahto mcp-proxy --url "$ORIGIN/mcp"
+```
+
+`join` makes `~/.config/ahto` (mode 0700; it refuses a symlink or a folder others can write) and, for this
+gateway, the key `<host>.key` (0600, never printed) with the gateway's peer id in `<host>.key.peer` (0600), and
+redeems the invite over REST with proof that the key is yours. It signs in and keeps the session secret in
+`<host>.session` (0600, written atomically); the secret is printed only with `--print`. When the invite came with a
+6-digit code, `join` asks for it on the terminal without echo and retries; `--code -` reads it from stdin for a
+script, and `--code <digits>` works but is visible in shell history and `ps`. The code is never printed or logged. An existing key is
+refused, and `--force` deletes it and its `.peer` and makes new ones. `ahto mcp-proxy --url` reads the kept session
+and, when the gateway ends it, signs in again with the key. `ahto mcp-headers --url "$ORIGIN"` prints it as the
+`ahto-session` header JSON (the same check and sign-in again), and `ahto identity session --url "$ORIGIN"` prints
+the bare secret for a header; none of them needs `cat` or a secret in shell history. Sign in again by hand with
+`ahto identity login --url "$ORIGIN"`. The host in the key's name is lowercased and a default port is left out, so
+`https://Demo.Example` and `https://demo.example:443` find one key. `join --force` removes the kept session with
+the key and its `.peer`.
+
+Two limits. The kept session is sent to the gateway before any check of its peer id: over `https` the certificate
+covers that, but over plain `http` to a loopback gateway a local process listening on that port could receive it
+(a pin proves nothing there, as a peer id is public). On Windows, and anywhere the owner of a file cannot be read,
+the default folder and the kept session are refused with "no owner check on this platform yet; pass --key and
+--print"; the explicit form below keeps working.
+
+The advanced form names the key itself, which is not kept beside a session: `ahto identity join --url "$ORIGIN"
+--invite "$TOKEN" --key ~/.config/ahto/tester.key` prints the secret on stdout (everything else goes to stderr),
+and `ahto identity login --url "$ORIGIN" --key ~/.config/ahto/tester.key` does the same later (`umask 077` first
+if you redirect it into a file). The gateway's peer id is trusted on first use and remembered in `<key>.peer`:
+`login` then signs in only at that gateway and refuses another unless `--peer <id>` or `--force` says otherwise
+(`--peer <id>` at join pins it up front, before the invite is spent). A browser passkey is another way to sign in,
+but it gives a cookie, not a header secret: for the `ahto-session` header use the key.
+
+Never paste the secret into a chat or a shared config. The REST example below reads it with
+`SESSION=$(ahto identity session --url "$ORIGIN")`.
+
+A browser can instead open `$ORIGIN/#invite=<token>` and register a passkey. A session lasts as the network's
+policy says; `ahto identity login` signs in again with the key file.
+
+**REST.** The secret in a header on every call:
+
+```sh
+curl -sS "$ORIGIN/v1/source/repositories" -H "ahto-session: $SESSION"
+```
+
+**MCP.** The same header on the `/mcp` connection. Claude Code:
+
+```sh
+claude mcp add --transport http ahto "$ORIGIN/mcp" --header "ahto-session: $SESSION"
+```
+
+A client that cannot take a header runs `ahto mcp-proxy --url "$ORIGIN/mcp"` (the line above), which uses the
+session kept by `join`; `--headers-helper` is for a command of your own that prints the headers
+([the MCP guide](mcp.md#when-the-gateway-has-sign-in-on)).
+
+**Command line.** `ahto mcp-headers` and `ahto setup` sign in as the owner of a gateway on the same machine; for
+a gateway on another machine use `ahto mcp-headers --url`, `ahto mcp-proxy --url` or REST and MCP above.
+
+**What a tester can do.** Read what the node shares (its share list and `never_share` hold for them as for any
+member; on the demo, the public repositories) and see their own person and sessions, no one else's. They cannot
+write, add a repository, start an agent, make an invite or grant a role: those calls answer `needs ...; you hold
+read`. A tester may add a key of their own (`AddCredential`); a second key joins the same person, so it gets no
+second bucket and no new end date.
+
+**When it ends.** The role is a grant with an expiry, counted from the join. After `access_ttl` the person
+still exists and their keys still sign in, but they hold nothing: every call is refused with `needs read; you
+hold nothing`, and the rate limit is the visitor's. A revoke does it at once: `POST /v1/identity/revoke` with the
+person (or the credential id) signs out its sessions and stops the key; an invite not yet used is revoked the
+same way. A suspended or revoked person is refused with 401, and a request that still sends their old session
+header is limited as a visitor, by address. A WebSocket asks again for each call, so an open socket loses the tester
+rate when the tester ends.
 
 ## Grants
 
