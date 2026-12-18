@@ -297,6 +297,8 @@ out and keeps the agent key 0600 in the config folder, like `ahto identity join`
 id beside it. If the gateway took the key but its first sign-in failed, the key is kept and running
 setup again signs in with it.
 
+Run setup only while the gateway's container is up and holds its port: check `ahto p2p id` there first. The pin stops a pass-on to another gateway, but not to the pinned gateway itself when something else holds the port and that gateway is reachable by another route.
+
 The Claude Code helper (`ahto mcp-headers`) and `ahto mcp-proxy` then sign in with the agent key, never
 with the owner key, so an agent carries the agent role's rights and not the owner's. The owner key is
 read for that one step and never written to the settings: do not keep it where the agent user can read
