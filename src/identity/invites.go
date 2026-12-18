@@ -443,7 +443,7 @@ var errCodeElsewhere = status.Error(codes.FailedPrecondition, "use the gateway t
 // Every other try takes one of codeTries under the lock before the code is compared, so parallel tries
 // cannot all be compared, and a wrong one at none left, or the last, burns the invite: it is closed in
 // the log too, so no node takes it. A right code is admitted only if the invite is not burned when it
-// is re-checked under the lock; release hands the admission back when the join then fails.
+// is re-checked under the lock; release hands the admission, and the try the right code took, back when the join then fails.
 func (s *Service) redeemCode(id, by string, h [32]byte, needs bool, code string) (release func(), err error) {
 	release = func() {}
 	if !needs {
@@ -489,7 +489,16 @@ func (s *Service) redeemCode(id, by string, h [32]byte, needs bool, code string)
 		}); err != nil || !ok {
 			return release, errInvite
 		}
-		return func() { _ = s.invites.update(id, func(m *inviteMeta) bool { m.Admit = false; return true }) }, nil
+		// A join that then fails gives the admission back and the try the right code took: only wrong codes count.
+		return func() {
+			_ = s.invites.update(id, func(m *inviteMeta) bool {
+				m.Admit = false
+				if !m.Burned && m.Left < codeTries {
+					m.Left++
+				}
+				return true
+			})
+		}, nil
 	}
 	var left int
 	var burned bool

@@ -257,12 +257,18 @@ func (s *Service) startCuts() {
 		}
 	})
 	s.cuts.Go(func() {
+		// The same goroutine sweeps the records of ended invites, so they go within an hour of their
+		// grace even on a node nobody lists invites on (ADR 0092).
+		tick := time.NewTicker(invitePruneEvery)
+		defer tick.Stop()
 		for {
 			select {
 			case <-s.quit:
 				return
 			case <-s.wake:
 				s.cutNew()
+			case <-tick.C:
+				s.pruneInvites()
 			}
 		}
 	})

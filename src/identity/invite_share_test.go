@@ -672,3 +672,61 @@ func TestInviteDeadLinkNotedOnce(t *testing.T) {
 		t.Errorf("refused events = %d (%v), want 1", len(ev.GetEvents()), err)
 	}
 }
+
+// A right code followed by a join that fails (the log is down) gives its try back: only wrong codes use
+// up the five, and the right code still works once the log is back.
+func TestInviteRightCodeFailedJoinKeepsTries(t *testing.T) {
+	f, as := shareFixture(t)
+	cr, err := f.client.CreateInvite(as, &identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER, RequireCode: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := cr.GetInvite().GetId()
+	for range 2 {
+		if _, _, err := f.acceptCode(ctx(origin, ""), cr.GetToken(), "000000", newDevice(t), possession); status.Code(err) != codes.Unauthenticated {
+			t.Fatalf("a wrong code: %v", err)
+		}
+	}
+	if left := f.svc.invites.get(id).Left; left != codeTries-2 {
+		t.Fatalf("tries left = %d, want %d", left, codeTries-2)
+	}
+	f.svc.Writer = failWriter{}
+	for range 4 { // more failed joins than tries would be if each kept its own
+		if _, _, err := f.acceptCode(ctx(origin, ""), cr.GetToken(), cr.GetCode(), newDevice(t), possession); err == nil {
+			t.Fatal("a join succeeded with the log down")
+		}
+	}
+	if m := f.svc.invites.get(id); m.Left != codeTries-2 || m.Burned || m.Admit {
+		t.Errorf("after failed joins: left %d burned %v admit %v, want %d, false, false", m.Left, m.Burned, m.Admit, codeTries-2)
+	}
+	f.writes()
+	if _, _, err := f.acceptCode(ctx(origin, ""), cr.GetToken(), cr.GetCode(), newDevice(t), possession); err != nil {
+		t.Errorf("the right code once the log is back: %v", err)
+	}
+}
+
+// A service that keeps running sweeps the records of ended invites on its own, with no call to list or
+// create: the clock moves past the grace and the record goes.
+func TestInviteRecordsSweptWhileRunning(t *testing.T) {
+	old := invitePruneEvery
+	invitePruneEvery = 5 * time.Millisecond
+	t.Cleanup(func() { invitePruneEvery = old })
+	f, as := shareFixture(t)
+	cr, err := f.client.CreateInvite(as, &identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER, InviteeEmail: "sam@example.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := cr.GetInvite().GetId()
+	time.Sleep(30 * time.Millisecond)
+	if f.svc.invites.get(id).IEmail == "" {
+		t.Fatal("an open invite's record was swept")
+	}
+	f.setClock(f.nowLocked().Add(testerInviteTTL + inviteGrace + time.Hour)) // the invite expired, and its grace is over
+	for range 400 {
+		if f.svc.invites.get(id).IEmail == "" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("the record outlived its grace on a running service")
+}

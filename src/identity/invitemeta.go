@@ -18,6 +18,9 @@ import (
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
 )
 
+// invitePruneEvery is how often a running service sweeps the records of ended invites; a test shortens it.
+var invitePruneEvery = time.Hour
+
 const (
 	// inviteMetaFile holds what this node keeps about an invite beside the membership log: the
 	// sender's name, the invitee, the state of its code, the device that used it. The log is
