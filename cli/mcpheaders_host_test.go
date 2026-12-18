@@ -289,7 +289,6 @@ func TestHostAgentKeyNeedsThePin(t *testing.T) {
 		w.mu.Unlock()
 		for name, pin := range map[string]hostAdmit{
 			"no peer":       {ownerKeyFile: hs.ownerFile, network: hs.pin.network},
-			"no network":    {ownerKeyFile: hs.ownerFile, peer: hs.pin.peer},
 			"other peer":    {ownerKeyFile: hs.ownerFile, peer: "12D3KooWOtherPeer", network: hs.pin.network},
 			"other network": {ownerKeyFile: hs.ownerFile, peer: hs.pin.peer, network: "00ff"},
 		} {
@@ -300,6 +299,16 @@ func TestHostAgentKeyNeedsThePin(t *testing.T) {
 			if strings.HasPrefix(name, "no ") && !strings.Contains(err.Error(), "ahto p2p id --network") {
 				t.Fatalf("%s: the refusal does not say how to get the pin: %v", name, err)
 			}
+		}
+		// The sign-in fingerprint `ahto p2p network` prints is the one the challenge names.
+		if n, err := keyNetwork(hs.cfg.P2P); err != nil {
+			t.Fatal(err)
+		} else if fp := signInFingerprint(hs.cfg.P2P, n); fp != hs.pin.network {
+			t.Fatalf("p2p network prints sign-in fingerprint %q, the challenge names %q", fp, hs.pin.network)
+		}
+		// The peer id alone is enough: the challenge is for that node only.
+		if err := admitHostAgent(ctx, hs.cfg, hs.addr, &memberGrants, hostAdmit{ownerKeyFile: hs.ownerFile, peer: hs.pin.peer}, func(string, ...any) {}); err != nil || !fileExists(file) {
+			t.Fatalf("peer pin only: %v (key kept %v)", err, fileExists(file))
 		}
 		// The pin from settings fills what a flag leaves out.
 		cfg := hs.cfg

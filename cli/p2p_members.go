@@ -722,6 +722,23 @@ func signEntryHeld(s p2p.Settings, n p2p.Network, key crypto.PrivKey, id peer.ID
 	return signed{Added: added, Member: m, LogPath: logPath, Len: l.Len(), Extra: extra}, nil
 }
 
+// signInFingerprint is the fingerprint a sign-in challenge of network n names (the identity
+// log's genesis, the one `ahto setup --gateway-network` pins), "" when this node holds none.
+func signInFingerprint(s p2p.Settings, n p2p.Network) string {
+	var ca []byte
+	if n.CA != "" {
+		var err error
+		if ca, err = p2p.ParseCA(n.CA); err != nil {
+			return ""
+		}
+	}
+	l, err := p2p.LoadLogV2(s.GenesisPath(n), n.ID, ca)
+	if err != nil {
+		return ""
+	}
+	return l.Fingerprint()
+}
+
 // p2pShowNetwork prints the local log.
 func p2pShowNetwork(ctx context.Context, cmd *ucli.Command) error {
 	s, n, err := p2pNetwork(ctx, cmd)
@@ -739,7 +756,11 @@ func p2pShowNetwork(ctx context.Context, cmd *ucli.Command) error {
 		return err
 	}
 	_, head := l.Head()
-	_, _ = fmt.Fprintf(w, "network: %s\nca: %s\nfingerprint: %s\nentries: %d, head %s\nlog: %s\n\n", n.ID, l.CA(), l.Fingerprint(), l.Len(), head, logPath)
+	_, _ = fmt.Fprintf(w, "network: %s\nca: %s\nfingerprint: %s\nentries: %d, head %s\nlog: %s\n", n.ID, l.CA(), l.Fingerprint(), l.Len(), head, logPath)
+	if fp := signInFingerprint(s, n); fp != "" {
+		_, _ = fmt.Fprintf(w, "sign-in fingerprint: %s\n", fp)
+	}
+	_, _ = fmt.Fprintln(w)
 	return writeTable(w, membersTable(l.Members(), time.Now()))
 }
 

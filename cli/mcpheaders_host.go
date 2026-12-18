@@ -90,8 +90,8 @@ func hostAdmitOf(cfg Settings, ownerKey, peer, network string) hostAdmit {
 // errNoGatewayPin says how to get the pin the owner key needs before it signs.
 func errNoGatewayPin(addr string) error {
 	return plain(fmt.Errorf("the owner key signs only for a gateway you name from outside the port at %s, so another gateway behind that port cannot get an owner session: "+
-		"pass its peer id and its network fingerprint, --gateway-peer <id> (run `ahto p2p id --network <n>` where the gateway runs) "+
-		"and --gateway-network <fingerprint> (`ahto p2p network --network <n>` prints it)", addr))
+		"pass its peer id, --gateway-peer <id> (run `ahto p2p id --network <n>` where the gateway runs); "+
+		"--gateway-network <fingerprint> also pins the network (the `sign-in fingerprint` that `ahto p2p network --network <n>` prints there)", addr))
 }
 
 // admitHostAgent is the step of `ahto setup` for a gateway on this machine's loopback with
@@ -126,7 +126,7 @@ func admitHostAgent(ctx context.Context, cfg Settings, addr string, g *identity.
 		say("agent key: %s is kept for %s", file, addr)
 		return nil
 	}
-	if pin.peer == "" || pin.network == "" {
+	if pin.peer == "" {
 		return errNoGatewayPin(addr)
 	}
 	owner, _, err := p2p.LoadEd25519(pin.ownerKeyFile, false)
