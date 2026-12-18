@@ -175,6 +175,10 @@ ahto_identity_p2p_base:
   dht: false
 # Where /v1/identity/authority and /healthz are asked from the host after the restart.
 ahto_identity_url: "http://{{ ahto_listen }}"
+# The post-check peek: an invented token (43 base64url characters, an unknown invite) and the refusal an unknown
+# invite gets (src/identity/invites.go PeekInvite).
+ahto_identity_peek_probe_token: "{{ 'invented-probe' | hash('sha256') | b64encode | regex_replace('[+/=]', '') | truncate(43, true, '') }}"
+ahto_identity_peek_refusal: no such invite
 # The file a run keeps its Caddyfile in, and the check caddy runs on a new one before it is installed
 # (%s is the new file). The identity run uses both.
 ahto_caddyfile_path: /etc/caddy/Caddyfile

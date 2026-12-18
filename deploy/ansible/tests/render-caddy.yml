@@ -2,7 +2,9 @@
 # Renders the role's Caddyfile.j2 on this machine and checks that Caddy decides the client address:
 # the Cloudflare ranges are the only trusted proxies, and CF-Connecting-IP, X-Real-IP and X-Forwarded-For
 # are overwritten with {client_ip} before ahto sees the request, so a forged one gets no fresh rate-limit
-# bucket (atlas/study 0123). No host is touched. Run by scripts/deploy-check.sh ansible; or:
+# bucket (atlas/study 0123); and, when docker is there, serves the rendered file from a scratch ui folder in a throwaway
+# caddy container and asks which paths answer (the invite link /invite is the app, /invite/x and /foo are 404).
+# No host is touched. Run by scripts/deploy-check.sh ansible; or:
 # ansible-playbook tests/render-caddy.yml [-e caddyfile_out=/path] (the file can then go to `caddy validate`).
 - name: Check the rendered Caddyfile
   hosts: localhost
@@ -42,3 +44,110 @@
           - caddyfile | regex_findall('header_up (CF-Connecting-IP|X-Real-IP|X-Forwarded-For) \{client_ip\}') | length == 3
           - caddyfile.index('trusted_proxies') < caddyfile.index('(demo)')
         quiet: true
+
+    # The paths, asked of a real caddy (skipped when there is no docker on this machine).
+    - name: Look for docker
+      ansible.builtin.command: docker version --format {% raw %}'{{.Server.Version}}'{% endraw %}
+      register: docker_ok
+      changed_when: false
+      failed_when: false
+
+    - name: Serve the rendered file and ask for paths
+      when: docker_ok.rc == 0
+      block:
+        - name: Make a scratch folder
+          ansible.builtin.tempfile:
+            state: directory
+          register: serve
+
+        - name: Make the ui folder
+          ansible.builtin.file:
+            path: "{{ serve.path }}/ahto/ui"
+            state: directory
+            mode: "0755"
+
+        - name: Render without a domain (one :80 site) and write a small ui folder
+          ansible.builtin.copy:
+            content: "{{ item.content }}"
+            dest: "{{ serve.path }}/{{ item.dest }}"
+            mode: "0644"
+          loop:
+            - {dest: Caddyfile, content: "{{ lookup('ansible.builtin.template', '../roles/ahto/templates/Caddyfile.j2') }}"}
+            - {dest: ahto/ui/index.html, content: "<html>the app</html>\n"}
+            - {dest: ahto/ui/404.html, content: "<html>not found</html>\n"}
+          vars:
+            ahto_domain: ""
+          loop_control:
+            label: "{{ item.dest }}"
+
+        # No bind mounts (a remote docker daemon cannot see this machine's folders): create, copy in, start.
+        - name: Create the caddy container
+          ansible.builtin.command:
+            argv: [docker, create, --publish, "127.0.0.1::80", "caddy:2"]
+          register: caddy_run
+          changed_when: true
+
+        - name: Copy the rendered file and the ui folder in
+          ansible.builtin.command:
+            argv: [docker, cp, "{{ serve.path }}/{{ item.src }}", "{{ caddy_run.stdout | trim }}:{{ item.dest }}"]
+          loop:
+            - {src: Caddyfile, dest: /etc/caddy/Caddyfile}
+            - {src: ahto, dest: /opt/ahto}
+          loop_control:
+            label: "{{ item.src }}"
+          changed_when: true
+
+        - name: Start caddy
+          ansible.builtin.command:
+            argv: [docker, start, "{{ caddy_run.stdout | trim }}"]
+          changed_when: true
+
+        - name: Find its port
+          ansible.builtin.command:
+            argv: [docker, port, "{{ caddy_run.stdout | trim }}", "80/tcp"]
+          register: caddy_port
+          changed_when: false
+          until: caddy_port.rc == 0
+          retries: 10
+          delay: 1
+
+        - name: Ask for each path
+          ansible.builtin.uri:
+            url: "http://{{ (caddy_port.stdout_lines | first).split(' -> ') | last }}{{ item.path }}"
+            status_code: "{{ item.status }}"
+            return_content: true
+          register: asked
+          until: asked.status is defined and asked.status == item.status
+          retries: 10
+          delay: 1
+          loop:
+            - {path: /, status: 200}
+            - {path: /invite, status: 200}
+            - {path: /invite/x, status: 404}
+            - {path: /invitex, status: 404}
+            - {path: /foo, status: 404}
+            - {path: /index.html, status: 200}
+          loop_control:
+            label: "{{ item.path }}"
+
+        - name: Check the invite link is the app, never cached, and the others are not
+          ansible.builtin.assert:
+            that:
+              - asked.results[1].content == asked.results[0].content
+              - asked.results[1].content is search('the app')
+              - asked.results[1].cache_control == 'no-cache'
+              - asked.results[2].content is search('not found')
+              - asked.results[3].content is search('not found')
+              - asked.results[4].content is search('not found')
+            quiet: true
+      always:
+        - name: Stop caddy
+          ansible.builtin.command:
+            argv: [docker, rm, --force, "{{ caddy_run.stdout | trim }}"]
+          when: caddy_run.stdout is defined
+          changed_when: true
+        - name: Remove the scratch folder
+          ansible.builtin.file:
+            path: "{{ serve.path }}"
+            state: absent
+          when: serve.path is defined

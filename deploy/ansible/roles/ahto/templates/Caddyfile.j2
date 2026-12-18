@@ -74,11 +74,15 @@
 	}
 	# The app (its own pages are #/ addresses), sitemap.xml, robots.txt, the icons. They are
 	# checked on every load, so a deploy shows at once. Any other path is a 404, not the app
-	# with a 200, which search engines would count as a page.
+	# with a 200, which search engines would count as a page. The one exception is the invite
+	# link, <origin>/invite#TOKEN: exactly /invite is the app (the token is in the fragment, so
+	# it never reaches this server); /invite/x and /invitex stay 404.
 	handle {
 		root * /opt/ahto/ui
 		header Cache-Control "no-cache"
 		route {
+			@invite path /invite
+			rewrite @invite /index.html
 			@html {
 				path *.html
 				not path /index.html

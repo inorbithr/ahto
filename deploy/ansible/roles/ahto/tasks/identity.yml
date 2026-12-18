@@ -62,6 +62,8 @@
   environment: "{{ ahto_service_env }}"
   register: ahto_identity_version_out
   changed_when: false
+  # A read only: it runs under --check too, so the version gate and the from_json below have their input.
+  check_mode: false
 
 - name: Refuse a binary older than the minimum (it must carry the public-node fixes)
   vars:
@@ -162,11 +164,16 @@
   loop: [id, network]
   register: ahto_identity_read
   changed_when: false
+  # Reads only (they print public values): they run under --check too. A host that has no key yet
+  # (the dry run skips `p2p init`) answers nothing, which only a dry run accepts.
+  check_mode: false
+  ignore_errors: "{{ ansible_check_mode }}"
 
 - name: Name the network
   ansible.builtin.set_fact:
     ahto_identity_peer: "{{ ahto_identity_read.results[0].stdout | trim }}"
-    ahto_identity_ca: "{{ ahto_identity_read.results[1].stdout | regex_search('(?m)^ca: (\\S+)', '\\1') | first }}"
+    ahto_identity_ca: >-
+      {{ (ahto_identity_read.results[1].stdout | regex_search('(?m)^ca: (\S+)', '\1') or ['(made by the run)']) | first }}
   no_log: true
 
 - name: Name the network's entry
@@ -247,7 +254,7 @@
           sys.exit(0 if strict and proxies and all(overwrites(o) for o in proxies) else 1)
           '
       changed_when: false
-      when: ahto_manage_caddy | bool
+      when: ahto_manage_caddy | bool and not ansible_check_mode
 
     - name: Reload caddy
       ansible.builtin.systemd_service:
@@ -290,116 +297,158 @@
           {{ ahto_identity_caddy is changed or ahto_p2p_config is changed or ahto_identity_tester_config is changed
              or ahto_identity_founded is changed }}
 
-    - name: Check the file, restart ahto and wait for /healthz
-      ansible.builtin.include_tasks: verify.yml
-      vars:
-        ahto_verify_restart: "{{ ahto_identity_changed }}"
+    # Under --check nothing was written above, so the checks below (which ask the live gateway after a restart)
+    # have nothing to ask: they, the restart and the rescue's restore are skipped, and the run reports what it would
+    # change.
+    - name: Restart, check the result and ask the gateway (not in a --check run)
+      when: not ansible_check_mode
+      block:
+        - name: Check the file, restart ahto and wait for /healthz
+          ansible.builtin.include_tasks: verify.yml
+          vars:
+            ahto_verify_restart: "{{ ahto_identity_changed }}"
 
-    - name: Read the file again
-      ansible.builtin.slurp:
-        src: "{{ ahto_config_path }}"
-      register: ahto_identity_after
-      no_log: true
+        - name: Read the file again
+          ansible.builtin.slurp:
+            src: "{{ ahto_config_path }}"
+          register: ahto_identity_after
+          no_log: true
 
-    - name: Check the tuned keys are as they were and the identity keys are in
-      vars:
-        before: "{{ ahto_identity_orig }}"
-        after: "{{ ahto_identity_after.content | b64decode | from_yaml }}"
-        ids: "{{ after.p2p.networks | map(attribute='id') | list }}"
-        top_before: "{{ before | dict2items | rejectattr('key', 'in', ['p2p', 'protocol']) | items2dict }}"
-        top_after: "{{ after | dict2items | rejectattr('key', 'in', ['p2p', 'protocol']) | items2dict }}"
-        protocol_before: "{{ before.protocol | dict2items | rejectattr('key', 'equalto', 'limits') | items2dict }}"
-        protocol_after: "{{ after.protocol | dict2items | rejectattr('key', 'equalto', 'limits') | items2dict }}"
-      ansible.builtin.assert:
-        that:
-          - top_after == top_before
-          - protocol_after == protocol_before
-          - after.protocol.limits.tester == (before.protocol.limits.tester | default(ahto_identity_tester))
-          - ahto_identity_network_id in ids
-          - (after.p2p.networks | selectattr('id', 'equalto', ahto_identity_network_id) | first).authority.member
-          - before.p2p is not defined or before.p2p.networks | map(attribute='id') | difference(ids) | length == 0
-        quiet: true
-      no_log: true
+        - name: Check the tuned keys are as they were and the identity keys are in
+          vars:
+            before: "{{ ahto_identity_orig }}"
+            after: "{{ ahto_identity_after.content | b64decode | from_yaml }}"
+            ids: "{{ after.p2p.networks | map(attribute='id') | list }}"
+            top_before: "{{ before | dict2items | rejectattr('key', 'in', ['p2p', 'protocol']) | items2dict }}"
+            top_after: "{{ after | dict2items | rejectattr('key', 'in', ['p2p', 'protocol']) | items2dict }}"
+            protocol_before: "{{ before.protocol | dict2items | rejectattr('key', 'equalto', 'limits') | items2dict }}"
+            protocol_after: "{{ after.protocol | dict2items | rejectattr('key', 'equalto', 'limits') | items2dict }}"
+          ansible.builtin.assert:
+            that:
+              - top_after == top_before
+              - protocol_after == protocol_before
+              - after.protocol.limits.tester == (before.protocol.limits.tester | default(ahto_identity_tester))
+              - ahto_identity_network_id in ids
+              - (after.p2p.networks | selectattr('id', 'equalto', ahto_identity_network_id) | first).authority.member
+              - before.p2p is not defined or before.p2p.networks | map(attribute='id') | difference(ids) | length == 0
+            quiet: true
+          no_log: true
 
-    - name: Wait for /healthz
-      ansible.builtin.uri:
-        url: "{{ ahto_healthz_url }}"
-      register: ahto_identity_health
-      until: ahto_identity_health.status == 200
-      retries: "{{ ahto_relay_health_retries }}"
-      delay: "{{ ahto_relay_health_delay }}"
+        - name: Wait for /healthz
+          ansible.builtin.uri:
+            url: "{{ ahto_healthz_url }}"
+          register: ahto_identity_health
+          until: ahto_identity_health.status == 200
+          retries: "{{ ahto_relay_health_retries }}"
+          delay: "{{ ahto_relay_health_delay }}"
 
-    - name: Ask the gateway from this host, with no session, what a signed-out caller gets
-      ansible.builtin.uri:
-        url: "{{ ahto_identity_url }}{{ item.path }}"
-        status_code: "{{ item.status }}"
-        return_content: true
-      loop:
-        - {path: /v1/identity/authority, status: [401]}
-        - {path: /v1/identity/persons, status: [401]}
-        - {path: /v1/p2p/networks, status: [401, 403, 404]}
-        - {path: "/v1/source/repositories?page_size=1000", status: [200]}
-      loop_control:
-        label: "{{ item.path }}"
-      register: ahto_identity_probe
+        - name: Ask the gateway from this host, with no session, what a signed-out caller gets
+          ansible.builtin.uri:
+            url: "{{ ahto_identity_url }}{{ item.path }}"
+            status_code: "{{ item.status }}"
+            return_content: true
+          loop:
+            - {path: /v1/identity/authority, status: [401]}
+            - {path: /v1/identity/persons, status: [401]}
+            - {path: /v1/p2p/networks, status: [401, 403, 404]}
+            - {path: "/v1/source/repositories?page_size=1000", status: [200]}
+          loop_control:
+            label: "{{ item.path }}"
+          register: ahto_identity_probe
 
-    - name: Name the repositories a visitor sees
-      ansible.builtin.set_fact:
-        ahto_identity_visible: "{{ ahto_identity_probe.results[3].json.repositories | default([]) | map(attribute='name') | list }}"
+        - name: Name the repositories a visitor sees
+          ansible.builtin.set_fact:
+            ahto_identity_visible: "{{ ahto_identity_probe.results[3].json.repositories | default([]) | map(attribute='name') | list }}"
 
-    - name: Name the shared globs no visitor sees (an exact name must be listed; a glob needs one repository under its prefix)
-      ansible.builtin.set_fact:
-        ahto_identity_missing: >-
-          {%- set out = [] -%}
-          {%- for g in ahto_identity_share_globs -%}
-          {%- set under = ahto_identity_visible | select('match', g.split('*')[0] | regex_escape) | list -%}
-          {%- if not (('*' in g and under | length > 0) or g in ahto_identity_visible) -%}
-          {%- set _ = out.append(g) -%}
-          {%- endif -%}
-          {%- endfor -%}
-          {{- out | to_json -}}
+        - name: Name the shared globs no visitor sees (an exact name must be listed; a glob needs one repository under its prefix)
+          ansible.builtin.set_fact:
+            ahto_identity_missing: >-
+              {%- set out = [] -%}
+              {%- for g in ahto_identity_share_globs -%}
+              {%- set under = ahto_identity_visible | select('match', g.split('*')[0] | regex_escape) | list -%}
+              {%- if not (('*' in g and under | length > 0) or g in ahto_identity_visible) -%}
+              {%- set _ = out.append(g) -%}
+              {%- endif -%}
+              {%- endfor -%}
+              {{- out | to_json -}}
 
-    - name: Check a visitor sees every shared repository
-      ansible.builtin.assert:
-        that: (ahto_identity_missing | from_json) | length == 0
-        fail_msg: "a visitor does not see {{ ahto_identity_missing | from_json | join(', ') }}"
-        quiet: true
+        - name: Check a visitor sees every shared repository
+          ansible.builtin.assert:
+            that: (ahto_identity_missing | from_json) | length == 0
+            fail_msg: "a visitor does not see {{ ahto_identity_missing | from_json | join(', ') }}"
+            quiet: true
 
-    - name: Read one source answer as a visitor on the first listed repository (no session)
-      ansible.builtin.uri:
-        url: "{{ ahto_identity_url }}/v1/source/refs?repo={{ ahto_identity_visible[0] | urlencode }}"
-        status_code: [200]
+        - name: Read one source answer as a visitor on the first listed repository (no session)
+          ansible.builtin.uri:
+            url: "{{ ahto_identity_url }}/v1/source/refs?repo={{ ahto_identity_visible[0] | urlencode }}"
+            status_code: [200]
 
-    - name: Ask ahto whether the node key signs in (the host's own CLI, the key is not printed)
-      ansible.builtin.command:
-        argv: "{{ [ahto_bin, '--config', ahto_config_path, 'identity', 'status', '-o', 'json'] }}"
-      become: "{{ ahto_relay_become }}"
-      become_user: "{{ ahto_relay_user }}"
-      environment: "{{ ahto_service_env }}"
-      register: ahto_identity_status
-      changed_when: false
+        - name: Ask ahto whether the node key signs in (the host's own CLI, the key is not printed)
+          ansible.builtin.command:
+            argv: "{{ [ahto_bin, '--config', ahto_config_path, 'identity', 'status', '-o', 'json'] }}"
+          become: "{{ ahto_relay_become }}"
+          become_user: "{{ ahto_relay_user }}"
+          environment: "{{ ahto_service_env }}"
+          register: ahto_identity_status
+          changed_when: false
 
-    - name: Ask through the proxy, as a visitor (curl --resolve on the host, so no DNS is needed)
-      ansible.builtin.command:
-        argv: >-
-          {{ ['curl', '-sS', '-m', '10', '-w', ' %{http_code}']
-             + ((ahto_identity_proxy_resolve | length > 0) | ternary(['--resolve', ahto_identity_proxy_resolve], []))
-             + [ahto_identity_proxy_url] }}
-      register: ahto_identity_proxy
-      changed_when: false
-      when: ahto_identity_proxy_url | length > 0
+        - name: Ask through the proxy, as a visitor (curl --resolve on the host, so no DNS is needed)
+          ansible.builtin.command:
+            argv: >-
+              {{ ['curl', '-sS', '-m', '10', '-w', ' %{http_code}']
+                 + ((ahto_identity_proxy_resolve | length > 0) | ternary(['--resolve', ahto_identity_proxy_resolve], []))
+                 + [ahto_identity_proxy_url] }}
+          register: ahto_identity_proxy
+          changed_when: false
+          when: ahto_identity_proxy_url | length > 0
 
-    - name: Check sign-in is on and the proxy path answers like the gateway
-      ansible.builtin.assert:
-        that:
-          - ahto_identity_probe.results[0].json.code == 'unauthenticated'
-          - (ahto_identity_status.stdout | from_json | first).works
-          - >-
-            ahto_identity_proxy_url | length == 0 or
-            (ahto_identity_proxy.stdout is search('unauthenticated') and ahto_identity_proxy.stdout.endswith(' 401'))
-        fail_msg: sign-in is not on, the node key does not sign in, or the proxy path does not answer like the gateway
-        quiet: true
+        - name: Check sign-in is on and the proxy path answers like the gateway
+          ansible.builtin.assert:
+            that:
+              - ahto_identity_probe.results[0].json.code == 'unauthenticated'
+              - (ahto_identity_status.stdout | from_json | first).works
+              - >-
+                ahto_identity_proxy_url | length == 0 or
+                (ahto_identity_proxy.stdout is search('unauthenticated') and ahto_identity_proxy.stdout.endswith(' 401'))
+            fail_msg: sign-in is not on, the node key does not sign in, or the proxy path does not answer like the gateway
+            quiet: true
+
+        # One POST, no session, an invented token (43 base64url characters, 32 bytes, in no invite log): a gateway
+        # with sign-in on answers the same "no such invite" it gives any unknown token, and its answer names no one.
+        # It is the only write-shaped call of the run (a peek takes one throttle token), so a --check run never
+        # sends it (this whole block is skipped under --check). no_log keeps the token out of every log.
+        - name: Peek at an invented invite token, with no session
+          ansible.builtin.uri:
+            url: "{{ ahto_identity_url }}/v1/identity/invites/peek"
+            method: POST
+            body_format: json
+            body: {token: "{{ ahto_identity_peek_probe_token }}"}
+            status_code: "{{ range(100, 600) | list }}"
+            return_content: true
+          register: ahto_identity_peek
+          no_log: true
+
+        - name: Check the peek is refused like an unknown invite and names no one
+          vars:
+            named: "{{ ahto_identity_peek.json | default({}) | dict2items | map(attribute='key') | map('lower')
+              | select('in', ['display_name', 'displayname', 'name', 'email', 'person', 'person_id', 'user']) | list }}"
+          ansible.builtin.assert:
+            that:
+              - ahto_identity_peek.status < 500
+              - ahto_identity_peek.status >= 400
+              - (ahto_identity_peek.json | default({})).message | default('') == ahto_identity_peek_refusal
+              - named | length == 0
+            fail_msg: >-
+              an invented invite token (not logged) peeked at with no session was answered {{ ahto_identity_peek.status }}
+              {{ 'naming a person' if named | length > 0 else 'and not with the refusal an unknown invite gets' }}
+            quiet: true
   rescue:
+    # A dry run restores nothing (it wrote nothing): it only says what failed.
+    - name: Say what failed in a --check run
+      ansible.builtin.fail:
+        msg: "a --check run stopped: {{ ansible_failed_task.name | default('') }}: {{ ansible_failed_result.msg | default('') }}"
+      when: ansible_check_mode
+
     - name: Restore both files, reload caddy, restart ahto
       ansible.builtin.include_tasks: restore.yml
       vars:
@@ -424,7 +473,8 @@
 - name: Summary
   ansible.builtin.debug:
     msg: >-
-      sign-in is on (ahto {{ ahto_identity_deployed }}): network {{ ahto_identity_network_id }} (ca {{ ahto_identity_ca }}),
+      {{ 'dry run, nothing changed: sign-in would be on' if ansible_check_mode else 'sign-in is on' }}
+      (ahto {{ ahto_identity_deployed }}): network {{ ahto_identity_network_id }} (ca {{ ahto_identity_ca }}),
       tester tier requests {{ ahto_identity_tester.requests.per_second }}/s burst {{ ahto_identity_tester.requests.burst }},
       calls {{ ahto_identity_tester.calls.per_second }}/s burst {{ ahto_identity_tester.calls.burst }},
       {{ ahto_identity_share_globs | length }} shared repo glob(s), read only.

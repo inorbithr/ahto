@@ -1,0 +1,15 @@
+---
+# Run by tests/identity-only.yml with --check: the identity tasks and nothing else, on the scratch host (a real
+# --check run, since ansible_check_mode follows the command line, not a task keyword).
+- name: Run the identity tasks as a dry run
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Load the role defaults and the relay vars
+      ansible.builtin.include_vars: "{{ item }}"
+      loop: [../roles/ahto/defaults/main.yml, ../vars/demo-relay.yml]
+    - name: Set the scratch values (loaded after the defaults, so they win)
+      ansible.builtin.include_vars: "{{ scratch_vars }}"
+    - name: Run the identity tasks
+      ansible.builtin.include_tasks: ../roles/ahto/tasks/identity.yml
