@@ -471,7 +471,10 @@ Linux it reports the kernel, the Landlock ABI, seccomp filter mode, unprivileged
 cgroup v2 delegation and whether it runs in a container; on macOS whether `sandbox-exec` runs a
 minimal profile; on every OS whether the Firecracker provider could run. Each item is `ok` or
 `missing`, with the reason. It is read once at start-up. It reports facts only: no run uses an OS
-sandbox yet, so `GetInfo` names no `agent-sandbox` capability (RFC 0061).
+sandbox yet, so `GetInfo` names no `agent-sandbox` capability (RFC 0061). A public gateway answers
+a caller who is not a signed-in person an empty response, and a signed-in person the names and
+statuses without the kernel, values and reasons. The probe's child processes run with an empty
+environment.
 
 ### Host requirements
 

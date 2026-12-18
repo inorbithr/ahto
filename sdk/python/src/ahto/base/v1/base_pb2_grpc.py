@@ -77,8 +77,9 @@ class BaseServiceServicer:
         delegation and whether it runs in a container (Linux), sandbox-exec (macOS), and whether
         the Firecracker provider could run. It is read once at start-up and cached; asking
         costs no probe. It reports facts only: no run uses a sandbox from it yet, so it never
-        says a sandbox is active (RFC 0061). A gateway in public mode answers the item names
-        and statuses without the kernel and the reasons.
+        says a sandbox is active (RFC 0061). A gateway in public mode answers a caller who is
+        not a signed-in person an empty response, and a signed-in person the item names and
+        statuses without the kernel, the values and the reasons.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

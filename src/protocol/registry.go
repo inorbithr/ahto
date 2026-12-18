@@ -281,7 +281,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList, Public: opts.Public,
 			Denied: g.Denied, Authority: opts.Authority, Grants: opts.Grants, Parsed: opts.Parsed,
 			RestartsRecent: opts.RestartsRecent, LastUncleanStop: opts.LastUncleanStop,
-			WritesNeedToken: g.WritesNeedToken, KeepsRecord: g.KeepsRecord, Features: opts.Features, Sandbox: opts.Sandbox, NodeCredential: opts.NodeCredential,
+			WritesNeedToken: g.WritesNeedToken, KeepsRecord: g.KeepsRecord, Features: opts.Features, Sandbox: opts.Sandbox, Person: func(ctx context.Context) bool { return FromGateway(ctx, MDPerson) != "" }, NodeCredential: opts.NodeCredential,
 			Builds: opts.Builds, SpillHits: opts.SpillHits, NamesVisible: opts.NamesVisible,
 		},
 		Files: files,

@@ -71,6 +71,10 @@ type Service struct {
 	// Sandbox is the host's sandbox probe, for GetSandbox (sandbox.Probe, cached after its
 	// first run). Nil answers an empty report.
 	Sandbox func() *sandbox.Report
+	// Person says whether the caller of ctx is a signed-in person (the gateway's person
+	// metadata is set). GetSandbox answers a public gateway's other callers nothing. Nil
+	// means no caller is.
+	Person func(ctx context.Context) bool
 	// NodeCredential is the gateway's own node key as a credential id in hex
 	// (identity.Service.Owner), for GetInfo. Nil, or "", leaves it out.
 	NodeCredential func() string
@@ -172,8 +176,13 @@ func (s *Service) GetInfo(ctx context.Context, _ *basev1.GetInfoRequest) (*basev
 }
 
 // GetSandbox answers the host's sandbox probe. It reads the cached report and runs no
-// probe; a public gateway answers the names and statuses without the kernel and the reasons.
-func (s *Service) GetSandbox(context.Context, *basev1.GetSandboxRequest) (*basev1.GetSandboxResponse, error) {
+// probe. A public gateway answers a caller who is not a signed-in person an empty response
+// (the host's facts are not for a visitor), and a signed-in person the names and statuses
+// without the kernel, the values and the reasons.
+func (s *Service) GetSandbox(ctx context.Context, _ *basev1.GetSandboxRequest) (*basev1.GetSandboxResponse, error) {
+	if s.Public && (s.Person == nil || !s.Person(ctx)) {
+		return &basev1.GetSandboxResponse{}, nil
+	}
 	out := &basev1.GetSandboxResponse{Os: runtime.GOOS, Arch: runtime.GOARCH}
 	if s.Sandbox == nil {
 		return out, nil

@@ -3,7 +3,6 @@ package sandbox
 import (
 	"context"
 	"os"
-	"os/exec"
 	"time"
 )
 
@@ -24,7 +23,8 @@ func seatbeltProbe(tool, prog string) Item {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, tool, "-p", selfTestProfile, prog).CombinedOutput() //nolint:gosec // tool and prog are constants of this file, or a test's own path
+	cmd, _ := probeCommand(ctx, []string{tool}, "-p", selfTestProfile, prog) // tool exists: Stat above
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		msg := err.Error()
 		if len(out) > 0 {

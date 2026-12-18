@@ -240,8 +240,8 @@ func sandboxReport() *sandbox.Report {
 	}}
 }
 
-// GetSandbox answers the cached probe; a public gateway keeps the names and statuses and
-// drops the kernel and the reasons; GetInfo names no sandbox capability, since none is active.
+// GetSandbox answers the cached probe; a public gateway answers a caller who is no signed-in
+// person nothing, and a signed-in person the names and statuses without the kernel and the reasons; GetInfo names no sandbox capability, since none is active.
 func TestGetSandbox(t *testing.T) {
 	s := &Service{Sandbox: sandboxReport}
 	got, err := s.GetSandbox(t.Context(), &basev1.GetSandboxRequest{})
@@ -255,8 +255,16 @@ func TestGetSandbox(t *testing.T) {
 		t.Errorf("item %v", it)
 	}
 	s.Public = true
+	if anon, _ := s.GetSandbox(t.Context(), &basev1.GetSandboxRequest{}); anon.GetOs() != "" || anon.GetProbedAt() != "" || len(anon.GetItems()) != 0 {
+		t.Errorf("a public gateway answered a caller who is no person: %v", anon)
+	}
+	s.Person = func(context.Context) bool { return false }
+	if anon, _ := s.GetSandbox(t.Context(), &basev1.GetSandboxRequest{}); len(anon.GetItems()) != 0 {
+		t.Errorf("a caller who is no person: %v", anon)
+	}
+	s.Person = func(context.Context) bool { return true }
 	pub, _ := s.GetSandbox(t.Context(), &basev1.GetSandboxRequest{})
-	if pub.GetKernel() != "" || pub.GetItems()[0].GetStatus() != "ok" || pub.GetItems()[0].GetReason() != "" || pub.GetItems()[0].GetValue() != "" {
+	if len(pub.GetItems()) != 2 || pub.GetKernel() != "" || pub.GetItems()[0].GetStatus() != "ok" || pub.GetItems()[0].GetReason() != "" || pub.GetItems()[0].GetValue() != "" {
 		t.Errorf("public response %v", pub)
 	}
 	if got.GetItems()[0].GetReason() == "" {

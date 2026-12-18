@@ -1,8 +1,11 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
@@ -207,4 +210,18 @@ func (r *Report) String() string {
 		fmt.Fprintf(&b, "%-12s %-8s %s\n", i.Name, i.Status, i.Reason)
 	}
 	return b.String()
+}
+
+// probeCommand is the one way a probe starts a child: the first of paths (all absolute) that
+// exists, run with an empty environment, so the gateway's variables (tokens, keys) never reach
+// a probe child and PATH decides nothing. ok is false when none exists.
+func probeCommand(ctx context.Context, paths []string, args ...string) (cmd *exec.Cmd, ok bool) {
+	for _, p := range paths {
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+			cmd = exec.CommandContext(ctx, p, args...) //nolint:gosec // p is one of the absolute constants the caller names
+			cmd.Env = []string{}
+			return cmd, true
+		}
+	}
+	return nil, false
 }

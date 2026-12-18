@@ -856,8 +856,9 @@ container: `src/internal/container`, now also behind `buildinfo.InstalledBy`); o
 (`/usr/bin/sandbox-exec` runs `/usr/bin/true` under `(version 1)(allow default)(deny network*)`);
 on every OS `firecracker` (`firecracker.Availability`, which is `Preflight` as one item: KVM, CPU
 flag, cgroup v2, the configured binaries). It is exposed as `BaseService.GetSandbox`
-(`GET /v1/base/sandbox`, `NEED_READ`, MCP tool `base_get_sandbox`; a public gateway drops the kernel
-and the reasons) and as `ahto sandbox probe [-o json]`. Warm-up runs in a goroutine at `ahto serve`.
+(`GET /v1/base/sandbox`, `NEED_READ`, MCP tool `base_get_sandbox`; a public gateway answers a caller who is not a signed-in person an empty response, and a
+signed-in person the names and statuses without the kernel and the reasons; probe children start
+from `/bin/true` or `/usr/bin/true` with an empty environment) and as `ahto sandbox probe [-o json]`. Warm-up runs in a goroutine at `ahto serve`.
 
 **Not done here.** The probe result in the run's first event (`runs.KindState`, phase `starting`,
 `agent.State`) is left to phase 1: that event is sent for every run, sandboxed or not, and in

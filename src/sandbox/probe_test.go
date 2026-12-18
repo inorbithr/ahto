@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"os"
 	"strings"
 	"syscall"
 	"testing"
@@ -77,5 +78,22 @@ func BenchmarkProbeCached(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		Probe(Options{})
+	}
+}
+
+// A probe child starts from an absolute path with an empty environment, whatever the
+// gateway's own environment holds.
+func TestProbeCommandHasEmptyEnv(t *testing.T) {
+	t.Setenv("AHTO_SECRET_FOR_TEST", "x")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, ok := probeCommand(t.Context(), []string{"/nonexistent/first", exe, "/nonexistent/last"}, "-x")
+	if !ok || cmd.Path != exe || cmd.Env == nil || len(cmd.Env) != 0 {
+		t.Fatalf("command %+v ok=%v: want the first existing path and a non-nil empty env", cmd, ok)
+	}
+	if _, ok := probeCommand(t.Context(), []string{"/nonexistent/a", "/nonexistent/b"}); ok {
+		t.Error("a command was made from paths that do not exist")
 	}
 }

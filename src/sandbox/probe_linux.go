@@ -3,7 +3,6 @@ package sandbox
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -70,15 +69,19 @@ func userNSProbe() Item {
 	return userNSItem(unpriv, maxNS, apparmor, ran, err)
 }
 
-// tryUserNS runs `true` in a new user namespace. ran is false when no `true` was found.
+// trueBinaries are where `true` lives, by absolute path (a PATH lookup would let the
+// environment choose the program).
+var trueBinaries = []string{"/bin/true", "/usr/bin/true"}
+
+// tryUserNS runs `true` in a new user namespace, with an empty environment. ran is false
+// when neither /bin/true nor /usr/bin/true exists.
 func tryUserNS() (ran bool, err error) {
-	path, lerr := exec.LookPath("true")
-	if lerr != nil {
-		return false, nil
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, path)
+	cmd, ok := probeCommand(ctx, trueBinaries)
+	if !ok {
+		return false, nil
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWUSER}
 	return true, cmd.Run()
 }
