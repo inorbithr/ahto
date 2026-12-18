@@ -351,11 +351,11 @@ maximums are 30 days to use it and a year of access.
 `CreateInvite` also takes `display_name` (the sender, shown on the page), `invitee_name` and `invitee_email`
 (shown to admins in the list only) and `require_code`. With `require_code` the answer holds a 6-digit `code`,
 once, to send by another channel; the node keeps only a salted hash, a join must give it, and five wrong tries
-burn the invite. The answer also holds the `link`. `ListInvites` shows each invite's `phase` (sent, used,
+burn the invite. The invite's log entry carries only a needs-a-code flag, so a node that did not make the invite (or lost its record) refuses it with "use the gateway that made this invite". The answer also holds the `link`. `ListInvites` shows each invite's `phase` (sent, used,
 expired, revoked, burned), when and from what it was used, and whether the person is still in force. `Revoke` of
 a person closes their sessions and open connections and answers `closed_sessions` and `closed_connections`; an
 unused invite is revoked by `invite_id`. The node writes `invite.used`, `invite.refused`, `invite.code_wrong`
-and `invite.burned` to its audit journal for the sender's client to show (ADR 0092).
+and `invite.burned` to its audit journal for the sender's client to show (ADR 0092). What the node keeps about an invite beside the log (the sender, the invitee's name and email, the device) is dropped seven days after the invite ends and when the person who used it is removed. Peeks and joins are limited per client address on every node.
 
 ## Give a tester a key
 

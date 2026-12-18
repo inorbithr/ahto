@@ -301,6 +301,7 @@ func (s *Service) cutNew() {
 			// admission's sessions and streams stay.
 			if s.log.Snapshot().RevokeStands(string(w.e.F[0]), w.e.F[1]) {
 				s.cutPerson(w, start)
+				s.eraseInvites(string(w.e.F[0])) // what the node kept of their invite goes with them
 			}
 		case p2p.KindRevokeCredential:
 			s.cutCredential(w.e.F[0])

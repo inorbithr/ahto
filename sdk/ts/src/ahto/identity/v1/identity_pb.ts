@@ -1713,14 +1713,16 @@ export type Invite = Message<"ahto.identity.v1.Invite"> & {
   accessExpiresAt?: Timestamp | undefined;
 
   /**
-   * Who it is for, as the creator typed it: the invitee's name and email. Optional, kept on
-   * this node beside the log, shown to admins in this list only, never on the invite page.
+   * Who it is for, as the creator typed it. Optional, kept on this node beside the log, shown
+   * to admins in this list only, never on the invite page.
    *
    * @generated from field: string invitee_name = 18;
    */
   inviteeName: string;
 
   /**
+   * The invitee's email, kept and shown as invitee_name is.
+   *
    * @generated from field: string invitee_email = 19;
    */
   inviteeEmail: string;
@@ -1848,14 +1850,16 @@ export type CreateInviteRequest = Message<"ahto.identity.v1.CreateInviteRequest"
   requireCode: boolean;
 
   /**
-   * Who the invite is for: a name (at most 64 bytes) and an email (at most 254 bytes, with an
-   * @). Optional; kept beside the log on this node and shown to admins in ListInvites only.
+   * Who the invite is for: a name, at most 64 bytes. Optional; kept beside the log on this node
+   * and shown to admins in ListInvites only.
    *
    * @generated from field: string invitee_name = 8;
    */
   inviteeName: string;
 
   /**
+   * The invitee's email: at most 254 bytes, with an @. Optional; kept and shown as the name is.
+   *
    * @generated from field: string invitee_email = 9;
    */
   inviteeEmail: string;
@@ -5417,7 +5421,9 @@ export const IdentityService: GenService<{
    * the kind of device that used it and nothing more. Needs no session; shows no token, code,
    * person, address or email. The token is in the body, never in a URL, and the page keeps it
    * in the link's fragment. Limited per client address like AcceptInvite. NOT_FOUND for a
-   * token that is no invite, whatever is wrong with it; RESOURCE_EXHAUSTED past the limit.
+   * token that is no invite, whatever is wrong with it; FAILED_PRECONDITION for an invite that
+   * needs a code on a node that holds no hash of it (use the gateway that made it);
+   * RESOURCE_EXHAUSTED past the limit.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.PeekInvite
    */
@@ -5433,8 +5439,9 @@ export const IdentityService: GenService<{
    * and the invite's code when it has one. Needs no session. UNAUTHENTICATED when the invite
    * is unknown, used, revoked, burned or expired, or the code is wrong (a wrong code counts
    * toward a small limit that burns the invite); INVALID_ARGUMENT when the invite needs a
-   * code and none is given; FAILED_PRECONDITION when it was used meanwhile or the key is a
-   * credential already.
+   * code and none is given; FAILED_PRECONDITION when it was used meanwhile, the key is a
+   * credential already, or the invite needs a code and this node holds no hash of it (use the
+   * gateway that made it).
    *
    * @generated from rpc ahto.identity.v1.IdentityService.AcceptInvite
    */

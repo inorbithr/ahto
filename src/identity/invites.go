@@ -154,19 +154,21 @@ func (s *Service) CreateInvite(ctx context.Context, req *identityv1.CreateInvite
 		if access < 0 || access > grantMax || roles&RoleAdmin != 0 {
 			return nil, status.Errorf(codes.InvalidArgument, "access_ttl is up to %v, and network.admin does not end", grantMax)
 		}
-		// A node that does not read a grant's expiry would keep the role for ever, so the log is
-		// fenced to the reader that does first, once, as GrantRole does (atlas/rfc/0047, D9).
-		if s.log.Snapshot().Rotation().MinReader < p2p.ExpiryReader {
-			if _, err := s.write(p2p.Draft{Kind: p2p.KindMinReader, Arg: p2p.ExpiryReader}, cur.cred, "needed by an invite whose roles end"); err != nil {
-				return nil, err
-			}
+	}
+	// A node that does not read a grant's expiry would keep the role for ever, and one that does not
+	// read the code flag would admit without it, so the log is fenced to the reader that does first,
+	// once, as GrantRole does (atlas/rfc/0047, D9).
+	if (access != 0 || req.GetRequireCode()) && s.log.Snapshot().Rotation().MinReader < p2p.ExpiryReader {
+		if _, err := s.write(p2p.Draft{Kind: p2p.KindMinReader, Arg: p2p.ExpiryReader}, cur.cred, "needed by an invite whose roles end or that needs a code"); err != nil {
+			return nil, err
 		}
 	}
+	s.pruneInvites()
 	var token [32]byte
 	_, _ = rand.Read(token[:])
 	h := sha256.Sum256(token[:])
 	id := hex.EncodeToString(h[:])
-	meta := inviteMeta{Name: req.GetDisplayName(), IName: req.GetInviteeName(), IEmail: req.GetInviteeEmail()}
+	meta := inviteMeta{At: s.now().Unix(), Name: req.GetDisplayName(), IName: req.GetInviteeName(), IEmail: req.GetInviteeEmail()}
 	var code string
 	if req.GetRequireCode() {
 		var salt, hash []byte
@@ -174,15 +176,17 @@ func (s *Service) CreateInvite(ctx context.Context, req *identityv1.CreateInvite
 		if code, salt, hash, err = newCode(); err != nil {
 			return nil, status.Error(codes.Internal, "the invite's code could not be made")
 		}
-		meta.Needs, meta.Salt, meta.Hash, meta.Left = true, hex.EncodeToString(salt), hex.EncodeToString(hash), codeTries
+		meta.Salt, meta.Hash, meta.Left = hex.EncodeToString(salt), hex.EncodeToString(hash), codeTries
 	}
-	// The record comes first: an invite that is in the log without its code would admit without it.
+	// The record comes first, so an invite is never in the log without its code; the log's own flag
+	// makes a node with no record refuse it too. A log write that fails takes the record back.
 	if err := s.invites.update(id, func(m *inviteMeta) bool { *m = meta; return true }); err != nil {
 		return nil, status.Error(codes.Internal, "the invite's record could not be kept")
 	}
 	now := s.now()
 	exp := now.Add(ttl).Unix()
-	if _, err := s.write(p2p.Draft{Kind: p2p.KindInvite, Arg: p2p.InviteArg(roles, access), Expires: uint64(exp), F: [][]byte{h[:], []byte(cur.person)}}, cur.cred, ""); err != nil {
+	if _, err := s.write(p2p.Draft{Kind: p2p.KindInvite, Arg: p2p.InviteArgCode(roles, access, req.GetRequireCode()), Expires: uint64(exp), F: [][]byte{h[:], []byte(cur.person)}}, cur.cred, ""); err != nil {
+		_ = s.invites.drop(id)
 		return nil, err
 	}
 	inv, _ := s.log.Snapshot().Invite(h)
@@ -211,6 +215,7 @@ func (s *Service) ListInvites(ctx context.Context, req *identityv1.ListInvitesRe
 	if err != nil {
 		return nil, err
 	}
+	s.pruneInvites()
 	all := s.log.Snapshot().Invites()
 	resp := &identityv1.ListInvitesResponse{TotalSize: int64(len(all))}
 	for _, inv := range paging.Slice(all, from, size) {
@@ -246,7 +251,7 @@ func (s *Service) invitePB(inv p2p.Invite) *identityv1.Invite {
 		Id: id, Role: rolePB(inv.Roles), Grants: grantNames(inv.Roles), CreatedByPersonId: inv.By,
 		CreatedAt: timestamppb.New(time.Unix(inv.Created, 0)), ExpiresAt: timestamppb.New(time.Unix(inv.Expires, 0)),
 		State: identityv1.State_STATE_ACTIVE, UsedByPersonId: inv.UsedBy,
-		DisplayName: m.Name, InviteeName: m.IName, InviteeEmail: m.IEmail, CodeRequired: m.Needs, Phase: invitePhase(inv, m, s.now()), UsedClient: m.Client,
+		DisplayName: m.Name, InviteeName: m.IName, InviteeEmail: m.IEmail, CodeRequired: inv.Code, Phase: invitePhase(inv, m, s.now()), UsedClient: m.Client,
 	}
 	if inv.Access != 0 {
 		pb.AccessTtl = durationpb.New(time.Duration(inv.Access) * time.Second) //nolint:gosec // under 2^32 seconds
@@ -279,7 +284,7 @@ func (s *Service) PeekInvite(ctx context.Context, req *identityv1.PeekInviteRequ
 		return nil, errOff
 	}
 	now := s.now()
-	if err := s.throttled(ctx, "invite peeks", now); err != nil {
+	if err := s.inviteThrottled(ctx, "invite peeks", now); err != nil {
 		return nil, err
 	}
 	errNone := status.Error(codes.NotFound, "no such invite")
@@ -299,6 +304,9 @@ func (s *Service) PeekInvite(ctx context.Context, req *identityv1.PeekInviteRequ
 		s.inviteDead(id, inv.By, phase)
 		_ = s.invites.update(id, func(m *inviteMeta) bool { m.Tried = true; return true })
 	}
+	if phase == identityv1.Invite_PHASE_SENT && inv.Code && m.Hash == "" {
+		return nil, errCodeElsewhere // the node that made it holds the code's hash; this one cannot check it
+	}
 	resp := &identityv1.PeekInviteResponse{
 		DisplayName: m.Name, ExpiresAt: timestamppb.New(time.Unix(inv.Expires, 0)),
 		Role: rolePB(inv.Roles), Grants: grantNames(inv.Roles), ReadOnly: readOnly(inv.Roles),
@@ -312,7 +320,7 @@ func (s *Service) PeekInvite(ctx context.Context, req *identityv1.PeekInviteRequ
 		resp.State = identityv1.PeekInviteResponse_STATE_REVOKED
 	case identityv1.Invite_PHASE_SENT:
 		resp.State = identityv1.PeekInviteResponse_STATE_VALID
-		if m.Needs {
+		if inv.Code {
 			resp.State = identityv1.PeekInviteResponse_STATE_NEEDS_CODE
 		}
 	}
@@ -365,7 +373,7 @@ func (s *Service) AcceptInvite(ctx context.Context, req *identityv1.AcceptInvite
 		return nil, status.Errorf(codes.InvalidArgument, "a display name is at most %d bytes of UTF-8 with no control characters", maxName)
 	}
 	now := s.now()
-	if err := s.throttled(ctx, "invite redemptions", now); err != nil {
+	if err := s.inviteThrottled(ctx, "invite redemptions", now); err != nil {
 		return nil, err
 	}
 	fp, err := s.challenged(ctx, req.GetNonce(), now)
@@ -387,17 +395,26 @@ func (s *Service) AcceptInvite(ctx context.Context, req *identityv1.AcceptInvite
 		return nil, errInvite
 	}
 	if phase := invitePhase(inv, s.invites.get(id), now); phase != identityv1.Invite_PHASE_SENT {
-		s.inviteDead(id, inv.By, phase)
+		if phase == identityv1.Invite_PHASE_BURNED && !inv.Revoked {
+			_ = s.burn(id, inv.By, h) // an earlier burn did not commit: close the invite in the log too
+		}
+		if !s.invites.get(id).TriedJ { // a dead link is noted once, not on every try
+			s.inviteDead(id, inv.By, phase)
+			_ = s.invites.update(id, func(m *inviteMeta) bool { m.TriedJ = true; return true })
+		}
 		return nil, errInvite
 	}
-	if err := s.redeemCode(id, inv.By, h, req.GetCode()); err != nil {
+	release, err := s.redeemCode(id, inv.By, h, inv.Code, req.GetCode())
+	if err != nil {
 		return nil, err
 	}
 	if err := s.spend(req.GetNonce(), now); err != nil {
+		release()
 		return nil, err
 	}
 	person := joinID(req.GetNonce())
 	if _, err := s.write(p2p.Draft{Kind: p2p.KindJoin, Arg: nk.flags, F: append([][]byte{h[:], []byte(person)}, nk.f...)}, nil, ""); err != nil {
+		release()
 		if status.Code(err) == codes.FailedPrecondition {
 			return nil, status.Error(codes.FailedPrecondition, "the log refused the join: the invite was used meanwhile, or the key is a credential already")
 		}
@@ -410,48 +427,180 @@ func (s *Service) AcceptInvite(ctx context.Context, req *identityv1.AcceptInvite
 		return nil, err
 	}
 	// The code has done its work; the device is what the sender sees. A lost write only leaves both blank.
-	_ = s.invites.update(id, func(m *inviteMeta) bool { m.Salt, m.Hash, m.Client = "", "", n.client; return true })
+	_ = s.invites.update(id, func(m *inviteMeta) bool { m.Salt, m.Hash, m.Client, m.End = "", "", n.client, now.Unix(); return true })
 	s.noteInvite("invite.used", person, id, inv.By, "", "ok")
 	return &identityv1.AcceptInviteResponse{
 		Person: s.personPB(person), Session: s.sessionPB(n, true),
 	}, nil
 }
 
-// redeemCode checks the code of an invite that has one. A missing code is a mistake of the client
-// and counts for nothing. A wrong one counts toward codeTries, and the last burns the invite: it
-// is closed in the log too, so no node takes it, and it never admits again. Only the hash is read.
-func (s *Service) redeemCode(id, by string, h [32]byte, code string) error {
-	m := s.invites.get(id)
-	if m.Hash == "" {
-		return nil
+// errCodeElsewhere is the refusal of an invite that needs a code on a node that holds no hash of it:
+// another gateway of the network, or this one after its record was lost. It fails closed.
+var errCodeElsewhere = status.Error(codes.FailedPrecondition, "use the gateway that made this invite")
+
+// redeemCode checks the code of an invite whose log entry says it needs one (needs). A node with no
+// hash refuses it (errCodeElsewhere); a missing code is a mistake of the client and counts for nothing.
+// Every other try takes one of codeTries under the lock before the code is compared, so parallel tries
+// cannot all be compared, and a wrong one at none left, or the last, burns the invite: it is closed in
+// the log too, so no node takes it. A right code is admitted only if the invite is not burned when it
+// is re-checked under the lock; release hands the admission back when the join then fails.
+func (s *Service) redeemCode(id, by string, h [32]byte, needs bool, code string) (release func(), err error) {
+	release = func() {}
+	if !needs {
+		return release, nil
+	}
+	if m := s.invites.get(id); m.Hash == "" && !m.Burned {
+		return release, errCodeElsewhere
 	}
 	if code == "" {
-		return status.Errorf(codes.InvalidArgument, "this invite needs its %d-digit code", codeDigits)
+		return release, status.Errorf(codes.InvalidArgument, "this invite needs its %d-digit code", codeDigits)
 	}
-	if m.matches(code) {
-		return nil
+	var mine inviteMeta
+	var refused, burnNow bool
+	if err := s.invites.update(id, func(m *inviteMeta) bool {
+		switch {
+		case m.Burned || m.Admit || m.Hash == "":
+			refused = true
+			return false
+		case m.Left <= 0:
+			m.Burned, m.Salt, m.Hash, m.End, burnNow = true, "", "", s.now().Unix(), true
+			return true
+		}
+		m.Left--
+		mine = *m
+		return true
+	}); err != nil {
+		return release, status.Error(codes.Internal, "the invite's record could not be kept")
+	}
+	switch {
+	case burnNow:
+		return release, s.burnErr(id, by, h)
+	case refused:
+		return release, errInvite
+	}
+	if mine.matches(code) {
+		var ok bool
+		if err := s.invites.update(id, func(m *inviteMeta) bool {
+			if m.Burned || m.Admit {
+				return false
+			}
+			m.Admit, ok = true, true
+			return true
+		}); err != nil || !ok {
+			return release, errInvite
+		}
+		return func() { _ = s.invites.update(id, func(m *inviteMeta) bool { m.Admit = false; return true }) }, nil
 	}
 	var left int
 	var burned bool
 	if err := s.invites.update(id, func(m *inviteMeta) bool {
-		if m.Hash == "" || m.Burned {
+		if m.Burned || m.Admit {
 			return false
 		}
-		if m.Left--; m.Left <= 0 {
-			m.Burned, m.Salt, m.Hash = true, "", ""
+		left = m.Left
+		if m.Left <= 0 {
+			m.Burned, m.Salt, m.Hash, m.End, burned = true, "", "", s.now().Unix(), true
 		}
-		left, burned = m.Left, m.Burned
 		return true
 	}); err != nil {
-		return status.Error(codes.Internal, "the invite's record could not be kept")
+		return release, status.Error(codes.Internal, "the invite's record could not be kept")
 	}
-	if !burned {
-		s.noteInvite("invite.code_wrong", "", id, by, fmt.Sprintf("left=%d", left), "denied")
-		return status.Errorf(codes.Unauthenticated, "the code is wrong; %d tries left", left)
+	if burned {
+		return release, s.burnErr(id, by, h)
 	}
-	_, _ = s.write(p2p.Draft{Kind: p2p.KindRevokeInvite, F: [][]byte{h[:]}}, nil, "the code was tried too often")
-	s.noteInvite("invite.burned", "", id, by, "", "denied")
+	s.noteInvite("invite.code_wrong", "", id, by, fmt.Sprintf("left=%d", left), "denied")
+	return release, status.Errorf(codes.Unauthenticated, "the code is wrong; %d tries left", left)
+}
+
+// burnErr burns the invite and answers what the caller of a burning try gets: errInvite, or the
+// error that kept the burn from the log (the invite stays closed on this node and the next try
+// writes it again).
+func (s *Service) burnErr(id, by string, h [32]byte) error {
+	if err := s.burn(id, by, h); err != nil {
+		return err
+	}
 	return errInvite
+}
+
+// burn closes the invite in the log, so that every node refuses it, and journals it. It returns the
+// error of the log write instead of dropping it: a burn is never only local.
+func (s *Service) burn(id, by string, h [32]byte) error {
+	if inv, ok := s.log.Snapshot().Invite(h); ok && inv.Revoked {
+		return nil
+	}
+	if _, err := s.write(p2p.Draft{Kind: p2p.KindRevokeInvite, F: [][]byte{h[:]}}, nil, "the code was tried too often"); err != nil {
+		return err
+	}
+	s.noteInvite("invite.burned", "", id, by, "", "denied")
+	return nil
+}
+
+// inviteThrottled limits an invite call per client address: on a public node by the sign-in bucket
+// (throttled), on any other node by a bucket of its own, so a guesser cannot press on an invite
+// anywhere. Another node (loopback, a team) gets a roomier rate, since a crowd is not expected there.
+func (s *Service) inviteThrottled(ctx context.Context, step string, now time.Time) error {
+	if s.Public {
+		return s.throttled(ctx, step, now)
+	}
+	if wait := s.invLimit.Take(step+"|"+protocol.FromGateway(ctx, protocol.MDAddr), now); wait > 0 {
+		return status.Errorf(codes.ResourceExhausted, "too many %s; try again in %d seconds", step, int(wait.Seconds())+1)
+	}
+	return nil
+}
+
+// pruneInvites drops the records the node no longer needs: an invite that ended (used, revoked,
+// burned or expired) inviteGrace ago, and one the log never got (a record whose log write was lost).
+// The sender's name and the invitee's name and email do not outlive the invite by more than that.
+func (s *Service) pruneInvites() {
+	now := s.now()
+	snap := s.log.Snapshot()
+	_ = s.invites.edit(func(m map[string]inviteMeta) bool {
+		changed := false
+		for id, r := range m {
+			b, err := hex.DecodeString(id)
+			inv, ok := p2p.Invite{}, false
+			if err == nil && len(b) == sha256.Size {
+				inv, ok = snap.Invite([32]byte(b))
+			}
+			if !ok {
+				if now.Unix()-r.At > int64(orphanWait/time.Second) {
+					delete(m, id)
+					changed = true
+				}
+				continue
+			}
+			phase := invitePhase(inv, r, now)
+			end := r.End
+			switch {
+			case phase == identityv1.Invite_PHASE_SENT:
+				continue
+			case phase == identityv1.Invite_PHASE_EXPIRED:
+				end = inv.Expires
+			case end == 0:
+				r.End = now.Unix() // first seen ended: the grace counts from here
+				m[id], changed = r, true
+				continue
+			}
+			if now.Unix() >= end+int64(inviteGrace/time.Second) {
+				delete(m, id)
+				changed = true
+			}
+		}
+		return changed
+	})
+}
+
+// eraseInvites drops the records of the invites person joined with, when they are removed.
+func (s *Service) eraseInvites(person string) {
+	var ids []string
+	for _, inv := range s.log.Snapshot().Invites() {
+		if inv.UsedBy == person {
+			ids = append(ids, hex.EncodeToString(inv.Hash[:]))
+		}
+	}
+	if len(ids) > 0 {
+		_ = s.invites.drop(ids...)
+	}
 }
 
 // AddCredential binds one more device key or passkey to the caller, proved over a

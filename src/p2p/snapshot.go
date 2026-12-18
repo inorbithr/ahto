@@ -186,6 +186,7 @@ type Invite struct {
 	Created int64    // unix seconds
 	Expires int64    // unix seconds; the invite admits no one from then on
 	Access  uint64   // seconds the roles last after the join, 0 for no end (InviteArg)
+	Code    bool     // the invite needs a second factor the issuing node checks (InviteArgCode); the log holds no code or hash
 	UsedBy  string   // the person who joined with it, "" while unused; an invite admits once
 	Revoked bool     // an admin closed it before anyone joined
 }
@@ -197,8 +198,26 @@ func InviteArg(roles RoleSet, access time.Duration) uint64 {
 	return uint64(roles) | uint64(access/time.Second)<<32 //nolint:gosec // a positive duration under 2^32 seconds, checked by the caller
 }
 
+// inviteCodeBit is the top bit of an invite's arg: the invite needs a code. The log keeps only this
+// flag, never the code or a hash of it, so a node that holds no hash knows it must refuse the join.
+const inviteCodeBit = 1 << 63
+
+// InviteArgCode is InviteArg with the needs-a-code flag. The access seconds keep the 31 bits below it.
+func InviteArgCode(roles RoleSet, access time.Duration, code bool) uint64 {
+	arg := InviteArg(roles, access)
+	if code {
+		arg |= inviteCodeBit
+	}
+	return arg
+}
+
 // SplitInviteArg is the roles and the access seconds an invite's arg holds.
-func SplitInviteArg(arg uint64) (RoleSet, uint64) { return RoleSet(arg & (1<<32 - 1)), arg >> 32 }
+func SplitInviteArg(arg uint64) (RoleSet, uint64) {
+	return RoleSet(arg & (1<<32 - 1)), arg >> 32 & (1<<31 - 1)
+}
+
+// InviteNeedsCode says whether an invite's arg carries the needs-a-code flag.
+func InviteNeedsCode(arg uint64) bool { return arg&inviteCodeBit != 0 }
 
 // Invite is the invite whose token hashes to h.
 func (s *Snapshot) Invite(h [32]byte) (Invite, bool) {
@@ -1039,15 +1058,16 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if len(f0) != sha256.Size || roles == 0 || e.Expires <= e.Time {
 			return errors.New("an invite is a token hash, some roles and an expiry after its time")
 		}
-		if access != 0 && (s.minReader < expiryReader || roles&RoleAdmin != 0) {
-			return errors.New("a role that ends needs KindMinReader 7 first, and network.admin does not end")
+		code := InviteNeedsCode(e.Arg)
+		if access != 0 && roles&RoleAdmin != 0 || (access != 0 || code) && s.minReader < expiryReader {
+			return errors.New("a role that ends, or a code, needs KindMinReader 7 first, and network.admin does not end")
 		}
 		_, dup := s.invite(f0)
 		if _, ok := s.person(f1); dup || !ok {
 			return errors.New("the invite is in the log already, or its maker is not a person")
 		}
 		s.inv.set([32]byte(f0), s.nInv)
-		s.invites.set(s.nInv, Invite{Hash: [32]byte(f0), Roles: roles, Access: access, By: string(f1), Created: int64(e.Time), Expires: int64(e.Expires)})
+		s.invites.set(s.nInv, Invite{Hash: [32]byte(f0), Roles: roles, Access: access, Code: code, By: string(f1), Created: int64(e.Time), Expires: int64(e.Expires)})
 		s.nInv++
 	case KindJoin:
 		// One entry admits the person, binds the credential and spends the invite, so a join

@@ -165,7 +165,9 @@ type IdentityServiceClient interface {
 	// the kind of device that used it and nothing more. Needs no session; shows no token, code,
 	// person, address or email. The token is in the body, never in a URL, and the page keeps it
 	// in the link's fragment. Limited per client address like AcceptInvite. NOT_FOUND for a
-	// token that is no invite, whatever is wrong with it; RESOURCE_EXHAUSTED past the limit.
+	// token that is no invite, whatever is wrong with it; FAILED_PRECONDITION for an invite that
+	// needs a code on a node that holds no hash of it (use the gateway that made it);
+	// RESOURCE_EXHAUSTED past the limit.
 	PeekInvite(ctx context.Context, in *PeekInviteRequest, opts ...grpc.CallOption) (*PeekInviteResponse, error)
 	// Joins the network with an invite: creates the person and their first credential,
 	// starts a session and returns both. Pass the invite's token, a nonce from
@@ -173,8 +175,9 @@ type IdentityServiceClient interface {
 	// and the invite's code when it has one. Needs no session. UNAUTHENTICATED when the invite
 	// is unknown, used, revoked, burned or expired, or the code is wrong (a wrong code counts
 	// toward a small limit that burns the invite); INVALID_ARGUMENT when the invite needs a
-	// code and none is given; FAILED_PRECONDITION when it was used meanwhile or the key is a
-	// credential already.
+	// code and none is given; FAILED_PRECONDITION when it was used meanwhile, the key is a
+	// credential already, or the invite needs a code and this node holds no hash of it (use the
+	// gateway that made it).
 	AcceptInvite(ctx context.Context, in *AcceptInviteRequest, opts ...grpc.CallOption) (*AcceptInviteResponse, error)
 	// Grants a role (admin or member) to a person or a workload and returns the grant.
 	// resource is a glob over a repository name, and empty means the whole network. Admins
@@ -832,7 +835,9 @@ type IdentityServiceServer interface {
 	// the kind of device that used it and nothing more. Needs no session; shows no token, code,
 	// person, address or email. The token is in the body, never in a URL, and the page keeps it
 	// in the link's fragment. Limited per client address like AcceptInvite. NOT_FOUND for a
-	// token that is no invite, whatever is wrong with it; RESOURCE_EXHAUSTED past the limit.
+	// token that is no invite, whatever is wrong with it; FAILED_PRECONDITION for an invite that
+	// needs a code on a node that holds no hash of it (use the gateway that made it);
+	// RESOURCE_EXHAUSTED past the limit.
 	PeekInvite(context.Context, *PeekInviteRequest) (*PeekInviteResponse, error)
 	// Joins the network with an invite: creates the person and their first credential,
 	// starts a session and returns both. Pass the invite's token, a nonce from
@@ -840,8 +845,9 @@ type IdentityServiceServer interface {
 	// and the invite's code when it has one. Needs no session. UNAUTHENTICATED when the invite
 	// is unknown, used, revoked, burned or expired, or the code is wrong (a wrong code counts
 	// toward a small limit that burns the invite); INVALID_ARGUMENT when the invite needs a
-	// code and none is given; FAILED_PRECONDITION when it was used meanwhile or the key is a
-	// credential already.
+	// code and none is given; FAILED_PRECONDITION when it was used meanwhile, the key is a
+	// credential already, or the invite needs a code and this node holds no hash of it (use the
+	// gateway that made it).
 	AcceptInvite(context.Context, *AcceptInviteRequest) (*AcceptInviteResponse, error)
 	// Grants a role (admin or member) to a person or a workload and returns the grant.
 	// resource is a glob over a repository name, and empty means the whole network. Admins

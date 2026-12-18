@@ -259,7 +259,6 @@ test("the link form is /invite#TOKEN: read at that path with or without invite=,
   assert.equal(durationDays("7776000s"), 90);
   assert.equal(durationDays(undefined), 0);
   assert.equal(joinCommand("https://demo.example", TOKEN), `ahto identity join --url https://demo.example --invite ${TOKEN}`);
-  assert.equal(joinCommand("https://demo.example", TOKEN, "123456"), `ahto identity join --url https://demo.example --invite ${TOKEN} --code 123456`);
 });
 
 test("joinPersonId is the hex of the first 16 bytes of SHA-256('ahto/person/v1\\n' + nonce), as joinID in Go", async () => {

@@ -518,7 +518,7 @@ test("an invite link: the token is read and stripped from the address, the page 
     loc.hash = `#invite=${token}`;
     win.dispatchEvent(new Event("hashchange"));
     await settle(20);
-    assert.deepEqual(replaced.at(-1)?.slice(1), ["", "/"], "the token is gone from the address at once, with no hash left");
+    assert.deepEqual(replaced.at(-1)?.slice(1), ["", "/invite"], "the token is gone from the address at once, with no hash left");
     assert.ok(!JSON.stringify(replaced).includes(token), "and is in no history entry");
     const held = h.out as El & { props: { token?: string } };
     assert.equal((held.type as { name?: string }).name, "InvitePage", "the gate shows the invite page, not the sign-in page");
@@ -537,7 +537,7 @@ test("an invite link: the token is read and stripped from the address, the page 
     assert.equal(alert.length, 1, "the expired or used invite says so");
     assert.ok(!textOf(ip.out).includes("one-time code"), "no one-time-code wording");
     assert.equal(joined.length, 0);
-    assert.deepEqual(calls.filter((c) => c.startsWith("/identity/") && c !== "/identity/session"), ["/identity/signin/challenge", "/identity/invites/accept"]);
+    assert.deepEqual(calls.filter((c) => c.startsWith("/identity/") && c !== "/identity/session"), ["/identity/invites/peek", "/identity/signin/challenge", "/identity/invites/accept"]); // the page peeks once, then joins
     // A good invite: the page hands the signed-in answer to the gate, as a passkey sign-in (so no second offer).
     acceptStatus = 200;
     find(ip.out, (e) => e.type === "button" && textOf(e.props.children) === "Create passkey")[0].props.onClick?.();
@@ -578,7 +578,7 @@ test("the token is stripped on the initial load, through the real takeHash impor
   let h: ReturnType<typeof mini.mount> | undefined;
   try {
     assert.equal(replaced.length, 1, "the address was rewritten once, at import");
-    assert.deepEqual(replaced[0].slice(1), ["", "/?a=1"], "to the path and query, with no hash left");
+    assert.deepEqual(replaced[0].slice(1), ["", "/invite?a=1"], "to the invite path and query, with no hash left");
     assert.ok(!JSON.stringify(replaced).includes(token), "the token is in no history entry");
     h = freshMini.mount(fresh.IdentityGate as unknown as (p: { children: string }) => unknown, { children: "app" });
     await settle(20);

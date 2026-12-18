@@ -290,8 +290,8 @@ export type InvitePeek = {
 export const peekInvite = (token: string) => post<InvitePeek>("/v1/identity/invites/peek", { token });
 /** Whole days of a protobuf Duration ("7776000s"); 0 for none. */
 export const durationDays = (d?: string) => Math.round(Number.parseFloat(d ?? "0") / 86400) || 0;
-/** The command a tester runs in a terminal to join with the link's token. */
-export const joinCommand = (origin: string, token: string, code = "") => `ahto identity join --url ${origin} --invite ${token}${code ? ` --code ${code}` : ""}`;
+/** The command a tester runs in a terminal to join with the link's token. An invite with a code is asked for it there. */
+export const joinCommand = (origin: string, token: string) => `ahto identity join --url ${origin} --invite ${token}`;
 /** What a person types into the code field: spaces and dashes dropped, upper case, at most eight. */
 export const codeInput = (s: string) =>
   s

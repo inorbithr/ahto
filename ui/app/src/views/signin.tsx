@@ -65,8 +65,9 @@ function takeHash(): { code: string | null; invite: string | null } {
   if (typeof location === "undefined") return { code: null, invite: null };
   const code = codeFromHash(location.hash);
   const invite = inviteFromHash(location.hash, location.pathname);
-  // The one link form is /invite#TOKEN: an old /#invite=TOKEN moves there, the fragment kept.
-  if (invite) history.replaceState(history.state, "", `${INVITE_PATH}#${invite}`);
+  // The one link form is /invite#TOKEN (the old /#invite=TOKEN moves to the same path). Either way the token
+  // leaves the address at once, with no hash left, and is held in memory only.
+  if (invite) history.replaceState(history.state, "", INVITE_PATH + location.search);
   else if (code) history.replaceState(history.state, "", location.pathname + location.search);
   return { code, invite };
 }
@@ -336,21 +337,20 @@ export function InvitePage({ token, onIn, onOther }: { token: string; onIn: (a: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [peek, setPeek] = useState<InvitePeek | null>(null);
-  const [gone, setGone] = useState(false);
   const [code, setCode] = useState("");
   const can = canUsePasskey(location);
   useEffect(() => {
     let live = true;
     peekInvite(token).then(
       (p) => live && setPeek(p),
-      () => live && setGone(true),
+      () => undefined, // no facts: the join below still says why if the link is no good
     );
     return () => {
       live = false;
     };
   }, [token]);
   const needsCode = peek?.state === "STATE_NEEDS_CODE";
-  const open = !gone && (peek === null || peek.state === "STATE_VALID" || needsCode);
+  const open = (peek === null || peek.state === "STATE_VALID" || needsCode);
   const ready = !needsCode || /^[0-9]{6}$/.test(code);
   const join = async () => {
     setBusy(true);
@@ -364,9 +364,8 @@ export function InvitePage({ token, onIn, onOther }: { token: string; onIn: (a: 
   };
   const days = durationDays(peek?.access_ttl);
   const rate = peek?.tester_requests_per_second;
-  const closed = gone
-    ? "This invite link is not valid. Ask for a new one."
-    : peek?.state === "STATE_USED"
+  const closed =
+    peek?.state === "STATE_USED"
       ? `This invite was already used${peek.used_device_kind ? ` on a ${peek.used_device_kind}` : ""}. Ask for a new one.`
       : peek?.state === "STATE_EXPIRED"
         ? "This invite has expired. Ask for a new one."
@@ -405,19 +404,22 @@ export function InvitePage({ token, onIn, onOther }: { token: string; onIn: (a: 
             <>
               <button type="button" className={cn(primaryButton, "h-10 w-full")} disabled={!can || busy || !ready} onClick={() => void join()}>
                 <KeyRound aria-hidden />
-                {busy ? "Waiting for the passkey…" : "Join with a passkey"}
+                {busy ? "Waiting for the passkey…" : "Create passkey"}
               </button>
               {can ? null : (
                 <p className="text-muted-foreground text-[12px] leading-relaxed">
                   This browser or address cannot make a passkey. Open the invite link in a browser with passkeys, at the gateway&apos;s https address.
                 </p>
               )}
+              {peek ? (
               <div className="space-y-2 border-t pt-4">
                 <p className="text-[12.5px] font-medium">Or from a terminal</p>
                 <code className="bg-muted block rounded-md px-2.5 py-2 text-[12px] break-all">curl -fsSL https://ahto.dev/install.sh | sh</code>
-                <code className="bg-muted block rounded-md px-2.5 py-2 text-[12px] break-all">{joinCommand(location.origin, token, needsCode ? "<code>" : "")}</code>
-                <CopyButton text={joinCommand(location.origin, token, needsCode && ready ? code : needsCode ? "<code>" : "")} label="Copy join command" />
+                <code className="bg-muted block rounded-md px-2.5 py-2 text-[12px] break-all">{joinCommand(location.origin, token)}</code>
+                <CopyButton text={joinCommand(location.origin, token)} label="Copy join command" />
+                {needsCode ? <p className="text-muted-foreground text-[12px]">The command asks for the 6-digit code you were sent.</p> : null}
               </div>
+              ) : null}
             </>
           ) : null}
           {error ? (

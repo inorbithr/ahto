@@ -3890,9 +3890,10 @@ type Invite struct {
 	PersonState State `protobuf:"varint,16,opt,name=person_state,json=personState,proto3,enum=ahto.identity.v1.State" json:"person_state,omitempty"`
 	// When the access ends, once used and when access_ttl is set.
 	AccessExpiresAt *timestamppb.Timestamp `protobuf:"bytes,17,opt,name=access_expires_at,json=accessExpiresAt,proto3" json:"access_expires_at,omitempty"`
-	// Who it is for, as the creator typed it: the invitee's name and email. Optional, kept on
-	// this node beside the log, shown to admins in this list only, never on the invite page.
-	InviteeName   string `protobuf:"bytes,18,opt,name=invitee_name,json=inviteeName,proto3" json:"invitee_name,omitempty"`
+	// Who it is for, as the creator typed it. Optional, kept on this node beside the log, shown
+	// to admins in this list only, never on the invite page.
+	InviteeName string `protobuf:"bytes,18,opt,name=invitee_name,json=inviteeName,proto3" json:"invitee_name,omitempty"`
+	// The invitee's email, kept and shown as invitee_name is.
 	InviteeEmail  string `protobuf:"bytes,19,opt,name=invitee_email,json=inviteeEmail,proto3" json:"invitee_email,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4075,9 +4076,10 @@ type CreateInviteRequest struct {
 	// Make a 6-digit code the person must give to use the invite, a second factor sent by
 	// another channel than the link. Returned once; only a salted hash is kept.
 	RequireCode bool `protobuf:"varint,7,opt,name=require_code,json=requireCode,proto3" json:"require_code,omitempty"`
-	// Who the invite is for: a name (at most 64 bytes) and an email (at most 254 bytes, with an
-	// @). Optional; kept beside the log on this node and shown to admins in ListInvites only.
-	InviteeName   string `protobuf:"bytes,8,opt,name=invitee_name,json=inviteeName,proto3" json:"invitee_name,omitempty"`
+	// Who the invite is for: a name, at most 64 bytes. Optional; kept beside the log on this node
+	// and shown to admins in ListInvites only.
+	InviteeName string `protobuf:"bytes,8,opt,name=invitee_name,json=inviteeName,proto3" json:"invitee_name,omitempty"`
+	// The invitee's email: at most 254 bytes, with an @. Optional; kept and shown as the name is.
 	InviteeEmail  string `protobuf:"bytes,9,opt,name=invitee_email,json=inviteeEmail,proto3" json:"invitee_email,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

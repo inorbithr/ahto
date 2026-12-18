@@ -708,10 +708,11 @@ pub struct Invite {
     /// When the access ends, once used and when access_ttl is set.
     #[prost(message, optional, tag="17")]
     pub access_expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
-    /// Who it is for, as the creator typed it: the invitee's name and email. Optional, kept on
-    /// this node beside the log, shown to admins in this list only, never on the invite page.
+    /// Who it is for, as the creator typed it. Optional, kept on this node beside the log, shown
+    /// to admins in this list only, never on the invite page.
     #[prost(string, tag="18")]
     pub invitee_name: ::prost::alloc::string::String,
+    /// The invitee's email, kept and shown as invitee_name is.
     #[prost(string, tag="19")]
     pub invitee_email: ::prost::alloc::string::String,
 }
@@ -789,10 +790,11 @@ pub struct CreateInviteRequest {
     /// another channel than the link. Returned once; only a salted hash is kept.
     #[prost(bool, tag="7")]
     pub require_code: bool,
-    /// Who the invite is for: a name (at most 64 bytes) and an email (at most 254 bytes, with an
-    /// @). Optional; kept beside the log on this node and shown to admins in ListInvites only.
+    /// Who the invite is for: a name, at most 64 bytes. Optional; kept beside the log on this node
+    /// and shown to admins in ListInvites only.
     #[prost(string, tag="8")]
     pub invitee_name: ::prost::alloc::string::String,
+    /// The invitee's email: at most 254 bytes, with an @. Optional; kept and shown as the name is.
     #[prost(string, tag="9")]
     pub invitee_email: ::prost::alloc::string::String,
 }

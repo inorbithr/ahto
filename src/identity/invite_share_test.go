@@ -2,16 +2,21 @@ package identity
 
 import (
 	"context"
+	"crypto"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -375,5 +380,295 @@ func TestInviteNoSecretInJournal(t *testing.T) {
 				t.Errorf("the code is in %q", field[0])
 			}
 		}
+	}
+}
+
+// A code is enforced from the log's own flag, so a node with the same log but no record of the code
+// (another gateway of the network, or this one after the file was lost) refuses the invite with no
+// code, and peeks it as unusable, instead of admitting without one.
+func TestInviteCodeFailsClosedWithoutRecord(t *testing.T) {
+	f, as := shareFixture(t)
+	cr, err := f.client.CreateInvite(as, &identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER, RequireCode: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cr.GetInvite().GetCodeRequired() {
+		t.Fatal("the log does not say the invite needs a code")
+	}
+	f.dir = t.TempDir() // a second service on the same log, with its own folder
+	f.boot(t)
+	f.writes()
+	if _, err := f.peek(cr.GetToken()); status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("peek on the other node: %v, want FailedPrecondition", err)
+	}
+	for _, code := range []string{"", "000000", cr.GetCode()} {
+		if _, _, err := f.acceptCode(ctx(origin, ""), cr.GetToken(), code, newDevice(t), possession); status.Code(err) != codes.FailedPrecondition {
+			t.Errorf("a join with code %q on the other node: %v, want FailedPrecondition", code, err)
+		}
+	}
+	inv, _ := f.log.Snapshot().Invite([32]byte(mustHex(t, cr.GetInvite().GetId())))
+	if inv.UsedBy != "" {
+		t.Error("the invite was used on a node that holds no code")
+	}
+}
+
+// Parallel wrong codes are counted before they are compared: at most codeTries are answered as wrong
+// and the burn closes the invite in the log, a right code in the same burst admits only if it was
+// redeemed before the burn, and never once the invite is burned.
+func TestInviteCodeTriesRace(t *testing.T) {
+	for trial := 0; trial < 6; trial++ {
+		f, as := shareFixture(t) // a fresh node each time: the per-address limit is not what is under test
+		cr, err := f.client.CreateInvite(as, &identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER, RequireCode: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		wrong := 0
+		var rightErr error
+		start := make(chan struct{})
+		for i := 0; i < 20; i++ {
+			code := fmt.Sprintf("%06d", i)
+			if code == cr.GetCode() {
+				code = "999999"
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				_, _, err := f.acceptCode(ctx(origin, ""), cr.GetToken(), code, newDevice(t), possession)
+				if status.Code(err) == codes.Unauthenticated && strings.Contains(err.Error(), "code is wrong") {
+					mu.Lock()
+					wrong++
+					mu.Unlock()
+				}
+			}()
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, _, rightErr = f.acceptCode(ctx(origin, ""), cr.GetToken(), cr.GetCode(), newDevice(t), possession)
+		}()
+		close(start)
+		wg.Wait()
+		if wrong > codeTries {
+			t.Errorf("trial %d: %d answers said the code is wrong, want at most %d", trial, wrong, codeTries)
+		}
+		inv, _ := f.log.Snapshot().Invite([32]byte(mustHex(t, cr.GetInvite().GetId())))
+		m := f.svc.invites.get(cr.GetInvite().GetId())
+		if rightErr == nil && (m.Burned || inv.Revoked) {
+			t.Errorf("trial %d: the right code admitted although the invite burned", trial)
+		}
+		if rightErr != nil && inv.UsedBy != "" {
+			t.Errorf("trial %d: the right code was refused but the invite was used", trial)
+		}
+		if rightErr != nil && !inv.Revoked && !m.Burned && wrong < codeTries {
+			t.Errorf("trial %d: right code refused (%v) with only %d wrong answers", trial, rightErr, wrong)
+		}
+	}
+}
+
+// failWriter is a membership log that cannot be written.
+type failWriter struct{}
+
+func (failWriter) Add(crypto.Signer, p2p.Draft, time.Duration) ([]byte, error) {
+	return nil, errors.New("down")
+}
+
+// A burn that cannot be written to the log is not dropped: the caller gets the error, the invite stays
+// closed on this node, and the next try writes the burn.
+func TestInviteBurnReachesTheLog(t *testing.T) {
+	f, as := shareFixture(t)
+	cr, err := f.client.CreateInvite(as, &identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER, RequireCode: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := cr.GetInvite().GetId()
+	f.svc.Writer = failWriter{}
+	var last error
+	for range codeTries {
+		_, _, last = f.acceptCode(ctx(origin, ""), cr.GetToken(), "000000", newDevice(t), possession)
+	}
+	if status.Code(last) != codes.Unavailable {
+		t.Fatalf("the burning try: %v, want the log's error (Unavailable)", last)
+	}
+	if inv, _ := f.log.Snapshot().Invite([32]byte(mustHex(t, id))); inv.Revoked {
+		t.Fatal("the log was written although the writer is down")
+	}
+	f.writes()
+	if _, _, err := f.acceptCode(ctx(origin, ""), cr.GetToken(), cr.GetCode(), newDevice(t), possession); status.Code(err) != codes.Unauthenticated {
+		t.Errorf("the right code after the burn: %v", err)
+	}
+	if inv, _ := f.log.Snapshot().Invite([32]byte(mustHex(t, id))); !inv.Revoked {
+		t.Error("the next try did not write the burn to the log")
+	}
+}
+
+// The node's records do not outlive their invites: one is dropped seven days after its invite ends
+// (used, expired, revoked or burned), one the log never got is dropped, and a record whose log
+// write failed is taken back at once.
+func TestInviteRecordsAreErased(t *testing.T) {
+	f, as := shareFixture(t)
+	mk := func(req *identityv1.CreateInviteRequest) *identityv1.CreateInviteResponse {
+		req.Role = identityv1.Role_ROLE_MEMBER
+		req.InviteeName, req.InviteeEmail, req.DisplayName = "Sam", "sam@example.test", "Dana"
+		cr, err := f.client.CreateInvite(as, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cr
+	}
+	used, expired, revoked, open := mk(&identityv1.CreateInviteRequest{}), mk(&identityv1.CreateInviteRequest{}), mk(&identityv1.CreateInviteRequest{}), mk(&identityv1.CreateInviteRequest{Ttl: durationpb.New(30 * day)})
+	if _, _, err := f.accept(ctx(origin, ""), used.GetToken(), newDevice(t), possession); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.client.Revoke(as, &identityv1.RevokeRequest{Target: &identityv1.RevokeRequest_InviteId{InviteId: revoked.GetInvite().GetId()}}); err != nil {
+		t.Fatal(err)
+	}
+	has := func(cr *identityv1.CreateInviteResponse) bool {
+		return f.svc.invites.get(cr.GetInvite().GetId()).IEmail != ""
+	}
+	list := func() {
+		t.Helper()
+		if _, err := f.client.ListInvites(as, &identityv1.ListInvitesRequest{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list()
+	for name, cr := range map[string]*identityv1.CreateInviteResponse{"used": used, "expired": expired, "revoked": revoked, "open": open} {
+		if !has(cr) {
+			t.Errorf("%s: the record is gone at once", name)
+		}
+	}
+	// The grace is seven days after an end. The used and the revoked invite ended on day 0, the 72 hour
+	// ones on day 3.
+	f.clock = f.clock.Add(6 * day)
+	list()
+	if !has(used) || !has(revoked) || !has(expired) {
+		t.Errorf("a record was dropped inside its grace: used %v revoked %v expired %v", has(used), has(revoked), has(expired))
+	}
+	f.clock = f.clock.Add(2 * day) // day 8
+	list()
+	if has(used) || has(revoked) {
+		t.Errorf("an ended invite's record outlived its grace: used %v revoked %v", has(used), has(revoked))
+	}
+	if !has(expired) {
+		t.Error("an expired invite's record was dropped before its grace ended")
+	}
+	f.clock = f.clock.Add(3 * day) // day 11
+	list()
+	if has(expired) {
+		t.Error("an expired invite's record outlived its grace")
+	}
+	if !has(open) {
+		t.Error("an open invite lost its record")
+	}
+	// The log keeps what it kept: the rows are still listed, only the node's extras are gone.
+	if l, _ := f.client.ListInvites(as, &identityv1.ListInvitesRequest{}); len(l.GetInvites()) != 4 {
+		t.Errorf("the list has %d rows, want 4", len(l.GetInvites()))
+	}
+
+	// A record with no invite in the log (a crash between the two writes) goes after a short wait.
+	if err := f.svc.invites.update("ab", func(m *inviteMeta) bool { m.IEmail, m.At = "x@example.test", f.clock.Unix(); return true }); err != nil {
+		t.Fatal(err)
+	}
+	list()
+	if f.svc.invites.get("ab").IEmail == "" {
+		t.Error("a fresh orphan record was dropped at once")
+	}
+	f.clock = f.clock.Add(time.Hour)
+	list()
+	if f.svc.invites.get("ab").IEmail != "" {
+		t.Error("an orphan record was kept")
+	}
+
+	// A log write that fails takes the record back.
+	before := len(f.svc.invites.ids())
+	f.svc.Writer = failWriter{}
+	if _, err := f.client.CreateInvite(as, &identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER, InviteeEmail: "y@example.test"}); err == nil {
+		t.Fatal("an invite was made with the log down")
+	}
+	if n := len(f.svc.invites.ids()); n != before {
+		t.Errorf("a failed create left %d records, want %d", n, before)
+	}
+}
+
+// Removing a person drops what the node kept of the invite they joined with.
+func TestInviteRecordGoesWithThePerson(t *testing.T) {
+	f, as := shareFixture(t)
+	cr, err := f.client.CreateInvite(as, &identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER, InviteeName: "Sam", InviteeEmail: "sam@example.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, _, err := f.accept(ctx(origin, ""), cr.GetToken(), newDevice(t), possession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := cr.GetInvite().GetId()
+	if f.svc.invites.get(id).IEmail == "" {
+		t.Fatal("no record before the removal")
+	}
+	if _, err := f.client.Revoke(as, revokePerson(resp.GetPerson().GetId())); err != nil {
+		t.Fatal(err)
+	}
+	for range 300 {
+		if f.svc.invites.get(id).IEmail == "" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("the invitee's record outlived the person")
+}
+
+// On a node that is not public, peeks and joins are limited per client address too.
+func TestInviteCallsLimitedOnAnyNode(t *testing.T) {
+	f, _ := shareFixture(t)
+	if f.svc.Public {
+		t.Fatal("the fixture is public")
+	}
+	from := func(addr string) context.Context {
+		return metadata.NewIncomingContext(context.Background(), metadata.Pairs(protocol.MDAddr, addr))
+	}
+	unknown := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	limited := false
+	for range inviteRate.Burst + 5 {
+		if _, err := f.svc.PeekInvite(from("203.0.113.7"), &identityv1.PeekInviteRequest{Token: unknown}); status.Code(err) == codes.ResourceExhausted {
+			limited = true
+		}
+	}
+	if !limited {
+		t.Error("peeks are not limited on a node that is not public")
+	}
+	if _, err := f.svc.PeekInvite(from("198.51.100.9"), &identityv1.PeekInviteRequest{Token: unknown}); status.Code(err) == codes.ResourceExhausted {
+		t.Error("one address drained another's bucket")
+	}
+	limited = false
+	for range inviteRate.Burst + 5 {
+		if _, err := f.svc.AcceptInvite(from("203.0.113.7"), &identityv1.AcceptInviteRequest{}); status.Code(err) == codes.ResourceExhausted {
+			limited = true
+		}
+	}
+	if !limited {
+		t.Error("joins are not limited on a node that is not public")
+	}
+}
+
+// Many tries on one dead link write one audit event for the join, not one per try.
+func TestInviteDeadLinkNotedOnce(t *testing.T) {
+	f, as := shareFixture(t)
+	cr, err := f.client.CreateInvite(as, &identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.accept(ctx(origin, ""), cr.GetToken(), newDevice(t), possession); err != nil {
+		t.Fatal(err)
+	}
+	for range 8 {
+		_, _, _ = f.accept(ctx(origin, ""), cr.GetToken(), newDevice(t), possession)
+	}
+	ev, err := f.client.ListAuditEvents(as, &identityv1.ListAuditEventsRequest{Action: "invite.refused", PageSize: 200})
+	if err != nil || len(ev.GetEvents()) != 1 {
+		t.Errorf("refused events = %d (%v), want 1", len(ev.GetEvents()), err)
 	}
 }

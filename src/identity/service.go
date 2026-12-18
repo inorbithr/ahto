@@ -134,7 +134,8 @@ type Service struct {
 	root     *os.Root
 	secret   [32]byte // the challenge key, new each boot, so a restart voids every challenge
 	sessions *store
-	invites  *inviteMetas // what this node keeps about each invite beside the log
+	invites  *inviteMetas      // what this node keeps about each invite beside the log
+	invLimit *protocol.Limiter // invite tries per client address on a node that is not public
 	now      func() time.Time
 	audit    netIndex // the log as audit rows, read as it grows
 
@@ -169,6 +170,7 @@ type liveCode struct {
 func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
 	s := &Service{log: log, lease: lease, now: time.Now, used: map[[nonceLen]byte]int64{}}
 	s.sso.limit = protocol.NewLimiter(signInRate)
+	s.invLimit = protocol.NewLimiter(inviteRate)
 	_, _ = rand.Read(s.secret[:])
 	if log == nil {
 		return s, nil
@@ -198,6 +200,7 @@ func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
 		return nil, err
 	}
 	s.root = root
+	s.pruneInvites()
 	s.startCuts()
 	return s, nil
 }
