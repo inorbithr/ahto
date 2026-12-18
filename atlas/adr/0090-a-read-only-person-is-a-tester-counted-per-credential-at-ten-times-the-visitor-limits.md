@@ -69,3 +69,22 @@ The secret goes to stdout alone, the key file is written 0600 and is never overw
 gateway's peer id is trusted on first use unless `--peer` pins it. `scripts/tester-live.sh` drives the path with
 the CLI. Not done: a session kept in a file for `ahto mcp-headers --url` and `ahto mcp-proxy` (a follow-up); the
 header secret is what a tester passes today. A browser passkey still gives a cookie, not a header secret.
+
+## Note, 2026-12-18: defaults, so a tester runs one join line (issue 1826)
+
+The tester's steps were `umask 077; mkdir -p ~/.config/ahto`, a join with `--key` and the secret redirected into
+a file, then `cat` of that file into an MCP header. Now `ahto identity join --url --invite` alone makes the folder
+(0700; a symlink, a foreign owner or a folder group or others can write is refused: `identity.EnsurePrivateDir`),
+uses `<config>/ahto/<host>.key` (`identity.DefaultKeyFile`, the port after an underscore) and keeps the session in
+`<host>.session` beside it (`identity.SaveSession`, atomic, 0600, read back by `LoadSession`, which refuses a loose
+file); the secret is printed only with `--print`. `login` takes the same defaults. An explicit `--key` behaves as
+before: the secret goes to stdout and no session is kept. `ahto identity session --url` prints the kept secret.
+`ahto mcp-proxy --url` and `ahto mcp-headers --url` use the kept session when a key for that host exists: a
+session the gateway answers 401, 403 or 404 for is replaced by signing in again with the key at the peer pinned in
+`<key>.peer` (`remoteHeaders`, one sign-in path shared with join and login); a gateway that does not answer keeps
+the session. The config folder is one helper, `identity.ConfigHome`, which the settings file now uses too. Plain
+http to another machine and redirects stay refused (the proxy sets no redirect following in this mode).
+`ahto identity join --code <6 digits>` sends the invite's optional second factor in the accept body as `code`
+(omitted when empty; added to the JSON in `identity.JoinHTTP` until the proto field lands with the invite-sharing
+work), and keeps it out of output and errors. When the gateway refuses an accept for want of it (400, "code"), `join` asks on
+the terminal without echo and retries; `--code -` reads stdin; a digits value is visible in history and `ps`.

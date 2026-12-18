@@ -369,24 +369,36 @@ The answer holds the `token`, shown once, and the invite's `expires_at`. The inv
 
 **Tester: join with a device key and sign in.** Only the released `ahto` binary is needed, not Go or the repo.
 Use only the `https` URL the admin sent: the command refuses plain `http` to another machine (the invite and the
-secret would cross the network in clear); `--insecure-http` lifts that for a lab only. `ahto identity join` makes
-the key file (mode 0600, never printed; an existing file is refused, and `--force` deletes it and its `.peer`
-file and makes new ones), redeems the invite over REST with proof that the key is yours, signs in and prints the
-session secret on stdout (everything else goes to stderr). The gateway's peer id is trusted on first use and
-remembered in `tester.key.peer` (0600): `login` then signs in only at that gateway and refuses another unless
-`--peer <id>` or `--force` says otherwise (`--peer <id>` at join pins it up front, before the invite is spent).
-A browser passkey is another way to sign in, but it gives a cookie, not a header secret: for the `ahto-session`
-header use the key.
+secret would cross the network in clear); `--insecure-http` lifts that for a lab only. Two lines are the whole
+setup:
 
 ```sh
-umask 077; mkdir -p ~/.config/ahto
-ahto identity join --url "$ORIGIN" --invite "$TOKEN" --key ~/.config/ahto/tester.key > ~/.config/ahto/demo.session
-# later, when the session ends, with the same key file:
-ahto identity login --url "$ORIGIN" --key ~/.config/ahto/tester.key > ~/.config/ahto/demo.session
+ahto identity join --url "$ORIGIN" --invite "$TOKEN"
+claude mcp add ahto -- ahto mcp-proxy --url "$ORIGIN/mcp"
 ```
 
-Keep the secret in that 0600 file or pipe it straight into the command that makes the MCP header; never paste it
-into a chat or a shared config. The REST and MCP examples below read it with `SESSION=$(cat ~/.config/ahto/demo.session)`.
+`join` makes `~/.config/ahto` (mode 0700; it refuses a symlink or a folder others can write) and, for this
+gateway, the key `<host>.key` (0600, never printed) with the gateway's peer id in `<host>.key.peer` (0600), and
+redeems the invite over REST with proof that the key is yours. It signs in and keeps the session secret in
+`<host>.session` (0600, written atomically); the secret is printed only with `--print`. When the invite came with a
+6-digit code, `join` asks for it on the terminal without echo and retries; `--code -` reads it from stdin for a
+script, and `--code <digits>` works but is visible in shell history and `ps`. The code is never printed or logged. An existing key is
+refused, and `--force` deletes it and its `.peer` and makes new ones. `ahto mcp-proxy --url` reads the kept session
+and, when the gateway ends it, signs in again with the key. `ahto mcp-headers --url "$ORIGIN"` prints it as the
+`ahto-session` header JSON (the same check and sign-in again), and `ahto identity session --url "$ORIGIN"` prints
+the bare secret for a header; none of them needs `cat` or a secret in shell history. Sign in again by hand with
+`ahto identity login --url "$ORIGIN"`.
+
+The advanced form names the key itself, which is not kept beside a session: `ahto identity join --url "$ORIGIN"
+--invite "$TOKEN" --key ~/.config/ahto/tester.key` prints the secret on stdout (everything else goes to stderr),
+and `ahto identity login --url "$ORIGIN" --key ~/.config/ahto/tester.key` does the same later (`umask 077` first
+if you redirect it into a file). The gateway's peer id is trusted on first use and remembered in `<key>.peer`:
+`login` then signs in only at that gateway and refuses another unless `--peer <id>` or `--force` says otherwise
+(`--peer <id>` at join pins it up front, before the invite is spent). A browser passkey is another way to sign in,
+but it gives a cookie, not a header secret: for the `ahto-session` header use the key.
+
+Never paste the secret into a chat or a shared config. The REST example below reads it with
+`SESSION=$(ahto identity session --url "$ORIGIN")`.
 
 A browser can instead open `$ORIGIN/#invite=<token>` and register a passkey. A session lasts as the network's
 policy says; `ahto identity login` signs in again with the key file.
@@ -403,11 +415,12 @@ curl -sS "$ORIGIN/v1/source/repositories" -H "ahto-session: $SESSION"
 claude mcp add --transport http ahto "$ORIGIN/mcp" --header "ahto-session: $SESSION"
 ```
 
-A client that cannot take a header can run `ahto mcp-proxy --url "$ORIGIN/mcp" --headers-helper '<a command
-that prints {"ahto-session":"<secret>"}>'` ([the MCP guide](mcp.md#when-the-gateway-has-sign-in-on)).
+A client that cannot take a header runs `ahto mcp-proxy --url "$ORIGIN/mcp"` (the line above), which uses the
+session kept by `join`; `--headers-helper` is for a command of your own that prints the headers
+([the MCP guide](mcp.md#when-the-gateway-has-sign-in-on)).
 
-**Command line.** `ahto mcp-headers` and `ahto setup` sign in as the owner of a gateway on the same machine, so
-there is no command-line sign-in for a tester on another machine yet (follow-up); use REST or MCP above.
+**Command line.** `ahto mcp-headers` and `ahto setup` sign in as the owner of a gateway on the same machine; for
+a gateway on another machine use `ahto mcp-headers --url`, `ahto mcp-proxy --url` or REST and MCP above.
 
 **What a tester can do.** Read what the node shares (its share list and `never_share` hold for them as for any
 member; on the demo, the public repositories) and see their own person and sessions, no one else's. They cannot
