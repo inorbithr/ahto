@@ -221,6 +221,9 @@ func InviteNeedsCode(arg uint64) bool { return arg&inviteCodeBit != 0 }
 
 // Invite is the invite whose token hashes to h.
 func (s *Snapshot) Invite(h [32]byte) (Invite, bool) {
+	if s == nil {
+		return Invite{}, false
+	}
 	i, ok := s.inv.get(h)
 	if !ok {
 		return Invite{}, false
@@ -230,6 +233,9 @@ func (s *Snapshot) Invite(h [32]byte) (Invite, bool) {
 
 // Invites is every invite in the order they were made, in a new slice.
 func (s *Snapshot) Invites() []Invite {
+	if s == nil {
+		return nil
+	}
 	out := make([]Invite, s.nInv)
 	for i, v := range s.invites.all() {
 		out[i] = v
