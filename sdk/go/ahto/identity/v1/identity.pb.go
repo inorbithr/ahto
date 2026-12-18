@@ -13,8 +13,9 @@
 // secret never appears in a message: the gateway sets it as a cookie (HTTP) or as the
 // ahto-session metadata (gRPC). Lists page as ADR 0004 says.
 //
-// Only CreateSignInChallenge, VerifySignIn, CreateOneTimeCode and AcceptInvite are
-// callable without a session. The server's `public: true` never opens any other method of
+// Only CreateSignInChallenge, VerifySignIn, CreateOneTimeCode, AcceptInvite and the
+// provider sign-in calls (StartProviderSignIn, FinishProviderSignIn, CompleteSignIn,
+// WatchSignIn, BindDeviceKey) are callable without a session. The server's `public: true` never opens any other method of
 // this service.
 
 package identityv1
@@ -950,6 +951,126 @@ func (x AuditEvent_Scope) Number() protoreflect.EnumNumber {
 // Deprecated: Use AuditEvent_Scope.Descriptor instead.
 func (AuditEvent_Scope) EnumDescriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{83, 1}
+}
+
+type WatchSignInResponse_State int32
+
+const (
+	WatchSignInResponse_STATE_UNSPECIFIED     WatchSignInResponse_State = 0
+	WatchSignInResponse_STATE_WAITING_BROWSER WatchSignInResponse_State = 1
+	// The gateway has the code, the authority is checking.
+	WatchSignInResponse_STATE_EXCHANGING WatchSignInResponse_State = 2
+	// binding_token is set.
+	WatchSignInResponse_STATE_BIND_DEVICE WatchSignInResponse_State = 3
+	// request_id is set; the watch stays open until an admin decides.
+	WatchSignInResponse_STATE_PENDING_APPROVAL WatchSignInResponse_State = 4
+	// reason is set.
+	WatchSignInResponse_STATE_REFUSED WatchSignInResponse_State = 5
+	WatchSignInResponse_STATE_EXPIRED WatchSignInResponse_State = 6
+)
+
+// Enum value maps for WatchSignInResponse_State.
+var (
+	WatchSignInResponse_State_name = map[int32]string{
+		0: "STATE_UNSPECIFIED",
+		1: "STATE_WAITING_BROWSER",
+		2: "STATE_EXCHANGING",
+		3: "STATE_BIND_DEVICE",
+		4: "STATE_PENDING_APPROVAL",
+		5: "STATE_REFUSED",
+		6: "STATE_EXPIRED",
+	}
+	WatchSignInResponse_State_value = map[string]int32{
+		"STATE_UNSPECIFIED":      0,
+		"STATE_WAITING_BROWSER":  1,
+		"STATE_EXCHANGING":       2,
+		"STATE_BIND_DEVICE":      3,
+		"STATE_PENDING_APPROVAL": 4,
+		"STATE_REFUSED":          5,
+		"STATE_EXPIRED":          6,
+	}
+)
+
+func (x WatchSignInResponse_State) Enum() *WatchSignInResponse_State {
+	p := new(WatchSignInResponse_State)
+	*p = x
+	return p
+}
+
+func (x WatchSignInResponse_State) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (WatchSignInResponse_State) Descriptor() protoreflect.EnumDescriptor {
+	return file_ahto_identity_v1_identity_proto_enumTypes[16].Descriptor()
+}
+
+func (WatchSignInResponse_State) Type() protoreflect.EnumType {
+	return &file_ahto_identity_v1_identity_proto_enumTypes[16]
+}
+
+func (x WatchSignInResponse_State) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use WatchSignInResponse_State.Descriptor instead.
+func (WatchSignInResponse_State) EnumDescriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{96, 0}
+}
+
+type FinishProviderSignInResponse_Outcome int32
+
+const (
+	FinishProviderSignInResponse_OUTCOME_UNSPECIFIED FinishProviderSignInResponse_Outcome = 0
+	// Bind a device key now with BindDeviceKey.
+	FinishProviderSignInResponse_OUTCOME_BIND_DEVICE FinishProviderSignInResponse_Outcome = 1
+	// An admin must approve first.
+	FinishProviderSignInResponse_OUTCOME_PENDING_APPROVAL FinishProviderSignInResponse_Outcome = 2
+	// The rules refuse; reason says why in words that name no one else.
+	FinishProviderSignInResponse_OUTCOME_REFUSED FinishProviderSignInResponse_Outcome = 3
+)
+
+// Enum value maps for FinishProviderSignInResponse_Outcome.
+var (
+	FinishProviderSignInResponse_Outcome_name = map[int32]string{
+		0: "OUTCOME_UNSPECIFIED",
+		1: "OUTCOME_BIND_DEVICE",
+		2: "OUTCOME_PENDING_APPROVAL",
+		3: "OUTCOME_REFUSED",
+	}
+	FinishProviderSignInResponse_Outcome_value = map[string]int32{
+		"OUTCOME_UNSPECIFIED":      0,
+		"OUTCOME_BIND_DEVICE":      1,
+		"OUTCOME_PENDING_APPROVAL": 2,
+		"OUTCOME_REFUSED":          3,
+	}
+)
+
+func (x FinishProviderSignInResponse_Outcome) Enum() *FinishProviderSignInResponse_Outcome {
+	p := new(FinishProviderSignInResponse_Outcome)
+	*p = x
+	return p
+}
+
+func (x FinishProviderSignInResponse_Outcome) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FinishProviderSignInResponse_Outcome) Descriptor() protoreflect.EnumDescriptor {
+	return file_ahto_identity_v1_identity_proto_enumTypes[17].Descriptor()
+}
+
+func (FinishProviderSignInResponse_Outcome) Type() protoreflect.EnumType {
+	return &file_ahto_identity_v1_identity_proto_enumTypes[17]
+}
+
+func (x FinishProviderSignInResponse_Outcome) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FinishProviderSignInResponse_Outcome.Descriptor instead.
+func (FinishProviderSignInResponse_Outcome) EnumDescriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{98, 0}
 }
 
 // CreateSignInChallengeRequest is the input of CreateSignInChallenge. It takes no fields.
@@ -3621,7 +3742,10 @@ type Invite struct {
 	UsedByPersonId string `protobuf:"bytes,8,opt,name=used_by_person_id,json=usedByPersonId,proto3" json:"used_by_person_id,omitempty"`
 	// The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. Every
 	// grant the person who accepts it gets.
-	Grants        []string `protobuf:"bytes,9,rep,name=grants,proto3" json:"grants,omitempty"`
+	Grants []string `protobuf:"bytes,9,rep,name=grants,proto3" json:"grants,omitempty"`
+	// How long the roles last after the person joins; unset means no end. After it the
+	// person holds nothing.
+	AccessTtl     *durationpb.Duration `protobuf:"bytes,10,opt,name=access_ttl,json=accessTtl,proto3" json:"access_ttl,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3712,6 +3836,13 @@ func (x *Invite) GetGrants() []string {
 	return nil
 }
 
+func (x *Invite) GetAccessTtl() *durationpb.Duration {
+	if x != nil {
+		return x.AccessTtl
+	}
+	return nil
+}
+
 // CreateInviteRequest is the input of CreateInvite.
 type CreateInviteRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3722,7 +3853,11 @@ type CreateInviteRequest struct {
 	Ttl *durationpb.Duration `protobuf:"bytes,3,opt,name=ttl,proto3" json:"ttl,omitempty"`
 	// The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. The person
 	// who accepts it gets role and these together.
-	Grants        []string `protobuf:"bytes,4,rep,name=grants,proto3" json:"grants,omitempty"`
+	Grants []string `protobuf:"bytes,4,rep,name=grants,proto3" json:"grants,omitempty"`
+	// How long the roles last after the person joins, up to a year; unset means no end. The
+	// join gives them as a grant that expires (atlas/rfc/0047), so after it the person holds
+	// nothing and the credential stays. Not for network.admin.
+	AccessTtl     *durationpb.Duration `protobuf:"bytes,5,opt,name=access_ttl,json=accessTtl,proto3" json:"access_ttl,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3774,6 +3909,13 @@ func (x *CreateInviteRequest) GetTtl() *durationpb.Duration {
 func (x *CreateInviteRequest) GetGrants() []string {
 	if x != nil {
 		return x.Grants
+	}
+	return nil
+}
+
+func (x *CreateInviteRequest) GetAccessTtl() *durationpb.Duration {
+	if x != nil {
+		return x.AccessTtl
 	}
 	return nil
 }
@@ -7252,6 +7394,781 @@ func (x *SignInRules) GetRemovalsPerNetworkHour() int32 {
 	return 0
 }
 
+// StartProviderSignInRequest starts a sign-in with an outside account (atlas/rfc/0059, 4.1).
+type StartProviderSignInRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The outside account that signs the person in: google or github, as the network's rules turn on.
+	Provider Provider `protobuf:"varint,1,opt,name=provider,proto3,enum=ahto.identity.v1.Provider" json:"provider,omitempty"`
+	// Set only by a gateway that forwards for a client to a remote authority; an app leaves
+	// both empty, and a request from an app with either set is INVALID_ARGUMENT.
+	RedirectUri string `protobuf:"bytes,2,opt,name=redirect_uri,json=redirectUri,proto3" json:"redirect_uri,omitempty"`
+	// base64url SHA-256 of the gateway's PKCE verifier (S256), set only by a gateway that forwards.
+	CodeChallenge string `protobuf:"bytes,3,opt,name=code_challenge,json=codeChallenge,proto3" json:"code_challenge,omitempty"`
+	// What the device is called ("Anna's MacBook"), for the admin's pending list.
+	DeviceLabel string `protobuf:"bytes,4,opt,name=device_label,json=deviceLabel,proto3" json:"device_label,omitempty"`
+	// True when the sign-in is for the phone app: the provider's mobile client and its app
+	// link are used (ProviderConfig), and the phone relays the browser's answer to its Mac.
+	Mobile bool `protobuf:"varint,5,opt,name=mobile,proto3" json:"mobile,omitempty"`
+	// SHA-256 of the key the app will bind, as the log keeps it: the key type byte, then the
+	// public key. BindDeviceKey refuses any other key. Required.
+	DeviceKeyHash []byte `protobuf:"bytes,6,opt,name=device_key_hash,json=deviceKeyHash,proto3" json:"device_key_hash,omitempty"`
+	// The port of a one-shot listener the app opens on 127.0.0.1 for /signin/callback (1024 to
+	// 65535), when its loopback is not the gateway's. 0 is the gateway's own route.
+	CallbackPort  int32 `protobuf:"varint,7,opt,name=callback_port,json=callbackPort,proto3" json:"callback_port,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartProviderSignInRequest) Reset() {
+	*x = StartProviderSignInRequest{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[91]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartProviderSignInRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartProviderSignInRequest) ProtoMessage() {}
+
+func (x *StartProviderSignInRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[91]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartProviderSignInRequest.ProtoReflect.Descriptor instead.
+func (*StartProviderSignInRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{91}
+}
+
+func (x *StartProviderSignInRequest) GetProvider() Provider {
+	if x != nil {
+		return x.Provider
+	}
+	return Provider_PROVIDER_UNSPECIFIED
+}
+
+func (x *StartProviderSignInRequest) GetRedirectUri() string {
+	if x != nil {
+		return x.RedirectUri
+	}
+	return ""
+}
+
+func (x *StartProviderSignInRequest) GetCodeChallenge() string {
+	if x != nil {
+		return x.CodeChallenge
+	}
+	return ""
+}
+
+func (x *StartProviderSignInRequest) GetDeviceLabel() string {
+	if x != nil {
+		return x.DeviceLabel
+	}
+	return ""
+}
+
+func (x *StartProviderSignInRequest) GetMobile() bool {
+	if x != nil {
+		return x.Mobile
+	}
+	return false
+}
+
+func (x *StartProviderSignInRequest) GetDeviceKeyHash() []byte {
+	if x != nil {
+		return x.DeviceKeyHash
+	}
+	return nil
+}
+
+func (x *StartProviderSignInRequest) GetCallbackPort() int32 {
+	if x != nil {
+		return x.CallbackPort
+	}
+	return 0
+}
+
+type StartProviderSignInResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The provider's page. Set in an answer to a gateway, never to an app, which opens
+	// begin_url: the begin route sets the cookie the callback needs and then redirects here.
+	AuthorizationUrl string `protobuf:"bytes,1,opt,name=authorization_url,json=authorizationUrl,proto3" json:"authorization_url,omitempty"`
+	// The unguessable value that ties the callback to this start. Never sent to an app.
+	State     string                 `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	// What the app passes to WatchSignIn. Random, not the state, and never in a URL.
+	SignInId string `protobuf:"bytes,4,opt,name=sign_in_id,json=signInId,proto3" json:"sign_in_id,omitempty"`
+	// 256 random bits for the starting caller only. CompleteSignIn must carry it; the
+	// gateway's own loopback route does not need it. Never in a URL, a log line or argv.
+	CompletionKey []byte `protobuf:"bytes,5,opt,name=completion_key,json=completionKey,proto3" json:"completion_key,omitempty"`
+	// http://127.0.0.1:<port>/signin/begin/<single-use nonce>: what the app opens in the
+	// browser.
+	BeginUrl      string `protobuf:"bytes,6,opt,name=begin_url,json=beginUrl,proto3" json:"begin_url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartProviderSignInResponse) Reset() {
+	*x = StartProviderSignInResponse{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[92]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartProviderSignInResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartProviderSignInResponse) ProtoMessage() {}
+
+func (x *StartProviderSignInResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[92]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartProviderSignInResponse.ProtoReflect.Descriptor instead.
+func (*StartProviderSignInResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{92}
+}
+
+func (x *StartProviderSignInResponse) GetAuthorizationUrl() string {
+	if x != nil {
+		return x.AuthorizationUrl
+	}
+	return ""
+}
+
+func (x *StartProviderSignInResponse) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *StartProviderSignInResponse) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+func (x *StartProviderSignInResponse) GetSignInId() string {
+	if x != nil {
+		return x.SignInId
+	}
+	return ""
+}
+
+func (x *StartProviderSignInResponse) GetCompletionKey() []byte {
+	if x != nil {
+		return x.CompletionKey
+	}
+	return nil
+}
+
+func (x *StartProviderSignInResponse) GetBeginUrl() string {
+	if x != nil {
+		return x.BeginUrl
+	}
+	return ""
+}
+
+type CompleteSignInRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The state the provider's redirect carried (the authority made it; the app never saw it in a URL it opened).
+	State string `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	// The authorization code the provider's redirect carried. Never logged.
+	Code string `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	// The completion_key of StartProviderSignIn. A wrong or missing one is state_unknown and
+	// leaves the state usable.
+	CompletionKey []byte `protobuf:"bytes,3,opt,name=completion_key,json=completionKey,proto3" json:"completion_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteSignInRequest) Reset() {
+	*x = CompleteSignInRequest{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[93]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteSignInRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteSignInRequest) ProtoMessage() {}
+
+func (x *CompleteSignInRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[93]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteSignInRequest.ProtoReflect.Descriptor instead.
+func (*CompleteSignInRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{93}
+}
+
+func (x *CompleteSignInRequest) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *CompleteSignInRequest) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *CompleteSignInRequest) GetCompletionKey() []byte {
+	if x != nil {
+		return x.CompletionKey
+	}
+	return nil
+}
+
+type CompleteSignInResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteSignInResponse) Reset() {
+	*x = CompleteSignInResponse{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[94]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteSignInResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteSignInResponse) ProtoMessage() {}
+
+func (x *CompleteSignInResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[94]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteSignInResponse.ProtoReflect.Descriptor instead.
+func (*CompleteSignInResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{94}
+}
+
+type WatchSignInRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The sign_in_id StartProviderSignIn gave: 256 random bits, the capability to watch that one sign-in.
+	SignInId      string `protobuf:"bytes,1,opt,name=sign_in_id,json=signInId,proto3" json:"sign_in_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchSignInRequest) Reset() {
+	*x = WatchSignInRequest{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[95]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchSignInRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchSignInRequest) ProtoMessage() {}
+
+func (x *WatchSignInRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[95]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchSignInRequest.ProtoReflect.Descriptor instead.
+func (*WatchSignInRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{95}
+}
+
+func (x *WatchSignInRequest) GetSignInId() string {
+	if x != nil {
+		return x.SignInId
+	}
+	return ""
+}
+
+// WatchSignInResponse is one step of a provider sign-in.
+type WatchSignInResponse struct {
+	state            protoimpl.MessageState    `protogen:"open.v1"`
+	State            WatchSignInResponse_State `protobuf:"varint,1,opt,name=state,proto3,enum=ahto.identity.v1.WatchSignInResponse_State" json:"state,omitempty"`
+	BindingToken     string                    `protobuf:"bytes,2,opt,name=binding_token,json=bindingToken,proto3" json:"binding_token,omitempty"`
+	BindingExpiresAt *timestamppb.Timestamp    `protobuf:"bytes,3,opt,name=binding_expires_at,json=bindingExpiresAt,proto3" json:"binding_expires_at,omitempty"`
+	RequestId        string                    `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// One of the reasons of FinishProviderSignInResponse.
+	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	// What the provider told the authority, so the person sees which account signed in.
+	AccountLabel string `protobuf:"bytes,6,opt,name=account_label,json=accountLabel,proto3" json:"account_label,omitempty"`
+	// For the welcome screen; any may be empty.
+	PersonName    string `protobuf:"bytes,7,opt,name=person_name,json=personName,proto3" json:"person_name,omitempty"`
+	Role          string `protobuf:"bytes,8,opt,name=role,proto3" json:"role,omitempty"`
+	NetworkName   string `protobuf:"bytes,9,opt,name=network_name,json=networkName,proto3" json:"network_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchSignInResponse) Reset() {
+	*x = WatchSignInResponse{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[96]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchSignInResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchSignInResponse) ProtoMessage() {}
+
+func (x *WatchSignInResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[96]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchSignInResponse.ProtoReflect.Descriptor instead.
+func (*WatchSignInResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{96}
+}
+
+func (x *WatchSignInResponse) GetState() WatchSignInResponse_State {
+	if x != nil {
+		return x.State
+	}
+	return WatchSignInResponse_STATE_UNSPECIFIED
+}
+
+func (x *WatchSignInResponse) GetBindingToken() string {
+	if x != nil {
+		return x.BindingToken
+	}
+	return ""
+}
+
+func (x *WatchSignInResponse) GetBindingExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.BindingExpiresAt
+	}
+	return nil
+}
+
+func (x *WatchSignInResponse) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *WatchSignInResponse) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *WatchSignInResponse) GetAccountLabel() string {
+	if x != nil {
+		return x.AccountLabel
+	}
+	return ""
+}
+
+func (x *WatchSignInResponse) GetPersonName() string {
+	if x != nil {
+		return x.PersonName
+	}
+	return ""
+}
+
+func (x *WatchSignInResponse) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *WatchSignInResponse) GetNetworkName() string {
+	if x != nil {
+		return x.NetworkName
+	}
+	return ""
+}
+
+// FinishProviderSignInRequest is the gateway's to the authority; no app calls it.
+type FinishProviderSignInRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The state of the sign-in the callback belongs to.
+	State string `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	// The authorization code the callback received. The provider's token is never in a request.
+	Code string `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	// The PKCE verifier whose hash was the challenge.
+	CodeVerifier  string `protobuf:"bytes,3,opt,name=code_verifier,json=codeVerifier,proto3" json:"code_verifier,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FinishProviderSignInRequest) Reset() {
+	*x = FinishProviderSignInRequest{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[97]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FinishProviderSignInRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FinishProviderSignInRequest) ProtoMessage() {}
+
+func (x *FinishProviderSignInRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[97]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FinishProviderSignInRequest.ProtoReflect.Descriptor instead.
+func (*FinishProviderSignInRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{97}
+}
+
+func (x *FinishProviderSignInRequest) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *FinishProviderSignInRequest) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *FinishProviderSignInRequest) GetCodeVerifier() string {
+	if x != nil {
+		return x.CodeVerifier
+	}
+	return ""
+}
+
+type FinishProviderSignInResponse struct {
+	state   protoimpl.MessageState               `protogen:"open.v1"`
+	Outcome FinishProviderSignInResponse_Outcome `protobuf:"varint,1,opt,name=outcome,proto3,enum=ahto.identity.v1.FinishProviderSignInResponse_Outcome" json:"outcome,omitempty"`
+	// For BIND_DEVICE: 256 random bits the authority made, good for five minutes. Not a
+	// provider token.
+	BindingToken     string                 `protobuf:"bytes,2,opt,name=binding_token,json=bindingToken,proto3" json:"binding_token,omitempty"`
+	BindingExpiresAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=binding_expires_at,json=bindingExpiresAt,proto3" json:"binding_expires_at,omitempty"`
+	RequestId        string                 `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// For REFUSED: one of domain_not_allowed, org_or_team_required, email_not_verified,
+	// provider_not_enabled, person_removed, person_suspended, role_not_allowed, state_unknown,
+	// state_expired, code_refused, provider_unavailable, secret_missing.
+	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	// "ana@acme.example", "github: ana-dev": shown to the person who signed in and to admins,
+	// never written to the log.
+	AccountLabel  string `protobuf:"bytes,6,opt,name=account_label,json=accountLabel,proto3" json:"account_label,omitempty"`
+	PersonName    string `protobuf:"bytes,7,opt,name=person_name,json=personName,proto3" json:"person_name,omitempty"`
+	Role          string `protobuf:"bytes,8,opt,name=role,proto3" json:"role,omitempty"`
+	NetworkName   string `protobuf:"bytes,9,opt,name=network_name,json=networkName,proto3" json:"network_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FinishProviderSignInResponse) Reset() {
+	*x = FinishProviderSignInResponse{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[98]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FinishProviderSignInResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FinishProviderSignInResponse) ProtoMessage() {}
+
+func (x *FinishProviderSignInResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[98]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FinishProviderSignInResponse.ProtoReflect.Descriptor instead.
+func (*FinishProviderSignInResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{98}
+}
+
+func (x *FinishProviderSignInResponse) GetOutcome() FinishProviderSignInResponse_Outcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return FinishProviderSignInResponse_OUTCOME_UNSPECIFIED
+}
+
+func (x *FinishProviderSignInResponse) GetBindingToken() string {
+	if x != nil {
+		return x.BindingToken
+	}
+	return ""
+}
+
+func (x *FinishProviderSignInResponse) GetBindingExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.BindingExpiresAt
+	}
+	return nil
+}
+
+func (x *FinishProviderSignInResponse) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *FinishProviderSignInResponse) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *FinishProviderSignInResponse) GetAccountLabel() string {
+	if x != nil {
+		return x.AccountLabel
+	}
+	return ""
+}
+
+func (x *FinishProviderSignInResponse) GetPersonName() string {
+	if x != nil {
+		return x.PersonName
+	}
+	return ""
+}
+
+func (x *FinishProviderSignInResponse) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *FinishProviderSignInResponse) GetNetworkName() string {
+	if x != nil {
+		return x.NetworkName
+	}
+	return ""
+}
+
+type BindDeviceKeyRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The binding token the watch gave: 256 random bits, five minutes, spent by one bind.
+	BindingToken string `protobuf:"bytes,1,opt,name=binding_token,json=bindingToken,proto3" json:"binding_token,omitempty"`
+	// The nonce of CreateSignInChallenge that the new key signed (PossessionText), never
+	// derived from the binding token.
+	Nonce []byte `protobuf:"bytes,2,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	// A new person's display name, as the names policy allows.
+	DisplayName string `protobuf:"bytes,3,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// The device key (a P-256 key from the Secure Enclave, or any KeyType) and its proof.
+	Credential    *NewCredential `protobuf:"bytes,4,opt,name=credential,proto3" json:"credential,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BindDeviceKeyRequest) Reset() {
+	*x = BindDeviceKeyRequest{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[99]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BindDeviceKeyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BindDeviceKeyRequest) ProtoMessage() {}
+
+func (x *BindDeviceKeyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[99]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BindDeviceKeyRequest.ProtoReflect.Descriptor instead.
+func (*BindDeviceKeyRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{99}
+}
+
+func (x *BindDeviceKeyRequest) GetBindingToken() string {
+	if x != nil {
+		return x.BindingToken
+	}
+	return ""
+}
+
+func (x *BindDeviceKeyRequest) GetNonce() []byte {
+	if x != nil {
+		return x.Nonce
+	}
+	return nil
+}
+
+func (x *BindDeviceKeyRequest) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *BindDeviceKeyRequest) GetCredential() *NewCredential {
+	if x != nil {
+		return x.Credential
+	}
+	return nil
+}
+
+type BindDeviceKeyResponse struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Person *Person                `protobuf:"bytes,1,opt,name=person,proto3" json:"person,omitempty"`
+	// The secret is a cookie, never here, as for VerifySignIn.
+	Session    *Session    `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
+	Credential *Credential `protobuf:"bytes,3,opt,name=credential,proto3" json:"credential,omitempty"`
+	// False when the key was bound already (a re-sign-in).
+	Added         bool `protobuf:"varint,4,opt,name=added,proto3" json:"added,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BindDeviceKeyResponse) Reset() {
+	*x = BindDeviceKeyResponse{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[100]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BindDeviceKeyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BindDeviceKeyResponse) ProtoMessage() {}
+
+func (x *BindDeviceKeyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[100]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BindDeviceKeyResponse.ProtoReflect.Descriptor instead.
+func (*BindDeviceKeyResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{100}
+}
+
+func (x *BindDeviceKeyResponse) GetPerson() *Person {
+	if x != nil {
+		return x.Person
+	}
+	return nil
+}
+
+func (x *BindDeviceKeyResponse) GetSession() *Session {
+	if x != nil {
+		return x.Session
+	}
+	return nil
+}
+
+func (x *BindDeviceKeyResponse) GetCredential() *Credential {
+	if x != nil {
+		return x.Credential
+	}
+	return nil
+}
+
+func (x *BindDeviceKeyResponse) GetAdded() bool {
+	if x != nil {
+		return x.Added
+	}
+	return false
+}
+
 // Which authenticators a passkey may come from. A set that leaves it out keeps the
 // network's.
 type NetworkPolicy_Authenticators struct {
@@ -7273,7 +8190,7 @@ type NetworkPolicy_Authenticators struct {
 
 func (x *NetworkPolicy_Authenticators) Reset() {
 	*x = NetworkPolicy_Authenticators{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[91]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7285,7 +8202,7 @@ func (x *NetworkPolicy_Authenticators) String() string {
 func (*NetworkPolicy_Authenticators) ProtoMessage() {}
 
 func (x *NetworkPolicy_Authenticators) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[91]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7533,7 +8450,7 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12F\n" +
 	"\x0etransport_role\x18\x03 \x01(\x0e2\x1f.ahto.identity.v1.TransportRoleR\rtransportRole\"O\n" +
 	"\x15AdmitWorkloadResponse\x126\n" +
-	"\bworkload\x18\x01 \x01(\v2\x1a.ahto.identity.v1.WorkloadR\bworkload\"\xe9\x02\n" +
+	"\bworkload\x18\x01 \x01(\v2\x1a.ahto.identity.v1.WorkloadR\bworkload\"\xa3\x03\n" +
 	"\x06Invite\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12*\n" +
 	"\x04role\x18\x02 \x01(\x0e2\x16.ahto.identity.v1.RoleR\x04role\x12/\n" +
@@ -7544,11 +8461,16 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"expires_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12-\n" +
 	"\x05state\x18\a \x01(\x0e2\x17.ahto.identity.v1.StateR\x05state\x12)\n" +
 	"\x11used_by_person_id\x18\b \x01(\tR\x0eusedByPersonId\x12\x16\n" +
-	"\x06grants\x18\t \x03(\tR\x06grantsJ\x04\b\x03\x10\x04R\x04note\"\x92\x01\n" +
+	"\x06grants\x18\t \x03(\tR\x06grants\x128\n" +
+	"\n" +
+	"access_ttl\x18\n" +
+	" \x01(\v2\x19.google.protobuf.DurationR\taccessTtlJ\x04\b\x03\x10\x04R\x04note\"\xcc\x01\n" +
 	"\x13CreateInviteRequest\x12*\n" +
 	"\x04role\x18\x01 \x01(\x0e2\x16.ahto.identity.v1.RoleR\x04role\x12+\n" +
 	"\x03ttl\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x03ttl\x12\x16\n" +
-	"\x06grants\x18\x04 \x03(\tR\x06grantsJ\x04\b\x02\x10\x03R\x04note\"^\n" +
+	"\x06grants\x18\x04 \x03(\tR\x06grants\x128\n" +
+	"\n" +
+	"access_ttl\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\taccessTtlJ\x04\b\x02\x10\x03R\x04note\"^\n" +
 	"\x14CreateInviteResponse\x120\n" +
 	"\x06invite\x18\x01 \x01(\v2\x18.ahto.identity.v1.InviteR\x06invite\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\"P\n" +
@@ -7865,7 +8787,87 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\fgone_min_gap\x18\v \x01(\v2\x19.google.protobuf.DurationR\n" +
 	"goneMinGap\x125\n" +
 	"\x17removals_per_admin_hour\x18\f \x01(\x05R\x14removalsPerAdminHour\x129\n" +
-	"\x19removals_per_network_hour\x18\r \x01(\x05R\x16removalsPerNetworkHour*d\n" +
+	"\x19removals_per_network_hour\x18\r \x01(\x05R\x16removalsPerNetworkHour\"\xa6\x02\n" +
+	"\x1aStartProviderSignInRequest\x126\n" +
+	"\bprovider\x18\x01 \x01(\x0e2\x1a.ahto.identity.v1.ProviderR\bprovider\x12!\n" +
+	"\fredirect_uri\x18\x02 \x01(\tR\vredirectUri\x12%\n" +
+	"\x0ecode_challenge\x18\x03 \x01(\tR\rcodeChallenge\x12!\n" +
+	"\fdevice_label\x18\x04 \x01(\tR\vdeviceLabel\x12\x16\n" +
+	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12&\n" +
+	"\x0fdevice_key_hash\x18\x06 \x01(\fR\rdeviceKeyHash\x12#\n" +
+	"\rcallback_port\x18\a \x01(\x05R\fcallbackPort\"\xfd\x01\n" +
+	"\x1bStartProviderSignInResponse\x12+\n" +
+	"\x11authorization_url\x18\x01 \x01(\tR\x10authorizationUrl\x12\x14\n" +
+	"\x05state\x18\x02 \x01(\tR\x05state\x129\n" +
+	"\n" +
+	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x1c\n" +
+	"\n" +
+	"sign_in_id\x18\x04 \x01(\tR\bsignInId\x12%\n" +
+	"\x0ecompletion_key\x18\x05 \x01(\fR\rcompletionKey\x12\x1b\n" +
+	"\tbegin_url\x18\x06 \x01(\tR\bbeginUrl\"h\n" +
+	"\x15CompleteSignInRequest\x12\x14\n" +
+	"\x05state\x18\x01 \x01(\tR\x05state\x12\x12\n" +
+	"\x04code\x18\x02 \x01(\tR\x04code\x12%\n" +
+	"\x0ecompletion_key\x18\x03 \x01(\fR\rcompletionKey\"\x18\n" +
+	"\x16CompleteSignInResponse\"2\n" +
+	"\x12WatchSignInRequest\x12\x1c\n" +
+	"\n" +
+	"sign_in_id\x18\x01 \x01(\tR\bsignInId\"\xa6\x04\n" +
+	"\x13WatchSignInResponse\x12A\n" +
+	"\x05state\x18\x01 \x01(\x0e2+.ahto.identity.v1.WatchSignInResponse.StateR\x05state\x12#\n" +
+	"\rbinding_token\x18\x02 \x01(\tR\fbindingToken\x12H\n" +
+	"\x12binding_expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x10bindingExpiresAt\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\x12#\n" +
+	"\raccount_label\x18\x06 \x01(\tR\faccountLabel\x12\x1f\n" +
+	"\vperson_name\x18\a \x01(\tR\n" +
+	"personName\x12\x12\n" +
+	"\x04role\x18\b \x01(\tR\x04role\x12!\n" +
+	"\fnetwork_name\x18\t \x01(\tR\vnetworkName\"\xa8\x01\n" +
+	"\x05State\x12\x15\n" +
+	"\x11STATE_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15STATE_WAITING_BROWSER\x10\x01\x12\x14\n" +
+	"\x10STATE_EXCHANGING\x10\x02\x12\x15\n" +
+	"\x11STATE_BIND_DEVICE\x10\x03\x12\x1a\n" +
+	"\x16STATE_PENDING_APPROVAL\x10\x04\x12\x11\n" +
+	"\rSTATE_REFUSED\x10\x05\x12\x11\n" +
+	"\rSTATE_EXPIRED\x10\x06\"l\n" +
+	"\x1bFinishProviderSignInRequest\x12\x14\n" +
+	"\x05state\x18\x01 \x01(\tR\x05state\x12\x12\n" +
+	"\x04code\x18\x02 \x01(\tR\x04code\x12#\n" +
+	"\rcode_verifier\x18\x03 \x01(\tR\fcodeVerifier\"\x83\x04\n" +
+	"\x1cFinishProviderSignInResponse\x12P\n" +
+	"\aoutcome\x18\x01 \x01(\x0e26.ahto.identity.v1.FinishProviderSignInResponse.OutcomeR\aoutcome\x12#\n" +
+	"\rbinding_token\x18\x02 \x01(\tR\fbindingToken\x12H\n" +
+	"\x12binding_expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x10bindingExpiresAt\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\x12#\n" +
+	"\raccount_label\x18\x06 \x01(\tR\faccountLabel\x12\x1f\n" +
+	"\vperson_name\x18\a \x01(\tR\n" +
+	"personName\x12\x12\n" +
+	"\x04role\x18\b \x01(\tR\x04role\x12!\n" +
+	"\fnetwork_name\x18\t \x01(\tR\vnetworkName\"n\n" +
+	"\aOutcome\x12\x17\n" +
+	"\x13OUTCOME_UNSPECIFIED\x10\x00\x12\x17\n" +
+	"\x13OUTCOME_BIND_DEVICE\x10\x01\x12\x1c\n" +
+	"\x18OUTCOME_PENDING_APPROVAL\x10\x02\x12\x13\n" +
+	"\x0fOUTCOME_REFUSED\x10\x03\"\xb5\x01\n" +
+	"\x14BindDeviceKeyRequest\x12#\n" +
+	"\rbinding_token\x18\x01 \x01(\tR\fbindingToken\x12\x14\n" +
+	"\x05nonce\x18\x02 \x01(\fR\x05nonce\x12!\n" +
+	"\fdisplay_name\x18\x03 \x01(\tR\vdisplayName\x12?\n" +
+	"\n" +
+	"credential\x18\x04 \x01(\v2\x1f.ahto.identity.v1.NewCredentialR\n" +
+	"credential\"\xd2\x01\n" +
+	"\x15BindDeviceKeyResponse\x120\n" +
+	"\x06person\x18\x01 \x01(\v2\x18.ahto.identity.v1.PersonR\x06person\x123\n" +
+	"\asession\x18\x02 \x01(\v2\x19.ahto.identity.v1.SessionR\asession\x12<\n" +
+	"\n" +
+	"credential\x18\x03 \x01(\v2\x1c.ahto.identity.v1.CredentialR\n" +
+	"credential\x12\x14\n" +
+	"\x05added\x18\x04 \x01(\bR\x05added*d\n" +
 	"\aKeyType\x12\x18\n" +
 	"\x14KEY_TYPE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10KEY_TYPE_ED25519\x10\x01\x12\x11\n" +
@@ -7894,7 +8896,7 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\bProvider\x12\x18\n" +
 	"\x14PROVIDER_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fPROVIDER_GOOGLE\x10\x01\x12\x13\n" +
-	"\x0fPROVIDER_GITHUB\x10\x022\xe5&\n" +
+	"\x0fPROVIDER_GITHUB\x10\x022\xef,\n" +
 	"\x0fIdentityService\x12\xa6\x01\n" +
 	"\x15CreateSignInChallenge\x12..ahto.identity.v1.CreateSignInChallengeRequest\x1a/.ahto.identity.v1.CreateSignInChallengeResponse\",\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/identity/signin/challenge\x12\x81\x01\n" +
 	"\fVerifySignIn\x12%.ahto.identity.v1.VerifySignInRequest\x1a&.ahto.identity.v1.VerifySignInResponse\"\"\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/identity/signin\x12\x95\x01\n" +
@@ -7933,7 +8935,12 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x13CancelQuorumRequest\x12,.ahto.identity.v1.CancelQuorumRequestRequest\x1a-.ahto.identity.v1.CancelQuorumRequestResponse\".\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02$:\x01*\"\x1f/v1/identity/quorum/{id}/cancel\x12t\n" +
 	"\aRekeyCA\x12 .ahto.identity.v1.RekeyCARequest\x1a!.ahto.identity.v1.RekeyCAResponse\"$\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1a:\x01*\"\x15/v1/identity/ca/rekey\x12\x89\x01\n" +
 	"\x0fListAuditEvents\x12(.ahto.identity.v1.ListAuditEventsRequest\x1a).ahto.identity.v1.ListAuditEventsResponse\"!\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/identity/audit\x90\x02\x01\x12\x98\x01\n" +
-	"\x11ExportAuditEvents\x12*.ahto.identity.v1.ExportAuditEventsRequest\x1a+.ahto.identity.v1.ExportAuditEventsResponse\"(\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/identity/audit/export\x90\x02\x010\x01B>Z<github.com/inorbithr/ahto/sdk/go/ahto/identity/v1;identityv1b\x06proto3"
+	"\x11ExportAuditEvents\x12*.ahto.identity.v1.ExportAuditEventsRequest\x1a+.ahto.identity.v1.ExportAuditEventsResponse\"(\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/identity/audit/export\x90\x02\x010\x01\x12\x9e\x01\n" +
+	"\x13StartProviderSignIn\x12,.ahto.identity.v1.StartProviderSignInRequest\x1a-.ahto.identity.v1.StartProviderSignInResponse\"*\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02 :\x01*\"\x1b/v1/identity/provider/start\x12\xa2\x01\n" +
+	"\x14FinishProviderSignIn\x12-.ahto.identity.v1.FinishProviderSignInRequest\x1a..ahto.identity.v1.FinishProviderSignInResponse\"+\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02!:\x01*\"\x1c/v1/identity/provider/finish\x12\x92\x01\n" +
+	"\x0eCompleteSignIn\x12'.ahto.identity.v1.CompleteSignInRequest\x1a(.ahto.identity.v1.CompleteSignInResponse\"-\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02#:\x01*\"\x1e/v1/identity/provider/complete\x12\x9e\x01\n" +
+	"\vWatchSignIn\x12$.ahto.identity.v1.WatchSignInRequest\x1a%.ahto.identity.v1.WatchSignInResponse\"@\xc8\xf3\x18\x01\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x022\x120/v1/identity/provider/signins/{sign_in_id}/watch0\x01\x12\x8b\x01\n" +
+	"\rBindDeviceKey\x12&.ahto.identity.v1.BindDeviceKeyRequest\x1a'.ahto.identity.v1.BindDeviceKeyResponse\")\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\x1f:\x01*\"\x1a/v1/identity/provider/bindB>Z<github.com/inorbithr/ahto/sdk/go/ahto/identity/v1;identityv1b\x06proto3"
 
 var (
 	file_ahto_identity_v1_identity_proto_rawDescOnce sync.Once
@@ -7947,8 +8954,8 @@ func file_ahto_identity_v1_identity_proto_rawDescGZIP() []byte {
 	return file_ahto_identity_v1_identity_proto_rawDescData
 }
 
-var file_ahto_identity_v1_identity_proto_enumTypes = make([]protoimpl.EnumInfo, 16)
-var file_ahto_identity_v1_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 92)
+var file_ahto_identity_v1_identity_proto_enumTypes = make([]protoimpl.EnumInfo, 18)
+var file_ahto_identity_v1_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 102)
 var file_ahto_identity_v1_identity_proto_goTypes = []any{
 	(KeyType)(0),       // 0: ahto.identity.v1.KeyType
 	(Role)(0),          // 1: ahto.identity.v1.Role
@@ -7966,292 +8973,326 @@ var file_ahto_identity_v1_identity_proto_goTypes = []any{
 	(QuorumRequest_State)(0),                   // 13: ahto.identity.v1.QuorumRequest.State
 	(AuditEvent_Outcome)(0),                    // 14: ahto.identity.v1.AuditEvent.Outcome
 	(AuditEvent_Scope)(0),                      // 15: ahto.identity.v1.AuditEvent.Scope
-	(*CreateSignInChallengeRequest)(nil),       // 16: ahto.identity.v1.CreateSignInChallengeRequest
-	(*CreateSignInChallengeResponse)(nil),      // 17: ahto.identity.v1.CreateSignInChallengeResponse
-	(*VerifySignInRequest)(nil),                // 18: ahto.identity.v1.VerifySignInRequest
-	(*KeySignature)(nil),                       // 19: ahto.identity.v1.KeySignature
-	(*WebAuthnAssertion)(nil),                  // 20: ahto.identity.v1.WebAuthnAssertion
-	(*VerifySignInResponse)(nil),               // 21: ahto.identity.v1.VerifySignInResponse
-	(*CreateOneTimeCodeRequest)(nil),           // 22: ahto.identity.v1.CreateOneTimeCodeRequest
-	(*CreateOneTimeCodeResponse)(nil),          // 23: ahto.identity.v1.CreateOneTimeCodeResponse
-	(*Session)(nil),                            // 24: ahto.identity.v1.Session
-	(*GetSessionRequest)(nil),                  // 25: ahto.identity.v1.GetSessionRequest
-	(*GetSessionResponse)(nil),                 // 26: ahto.identity.v1.GetSessionResponse
-	(*ListSessionsRequest)(nil),                // 27: ahto.identity.v1.ListSessionsRequest
-	(*ListSessionsResponse)(nil),               // 28: ahto.identity.v1.ListSessionsResponse
-	(*RevokeSessionRequest)(nil),               // 29: ahto.identity.v1.RevokeSessionRequest
-	(*RevokeSessionResponse)(nil),              // 30: ahto.identity.v1.RevokeSessionResponse
-	(*SignOutRequest)(nil),                     // 31: ahto.identity.v1.SignOutRequest
-	(*SignOutResponse)(nil),                    // 32: ahto.identity.v1.SignOutResponse
-	(*GetAuthorityStatusRequest)(nil),          // 33: ahto.identity.v1.GetAuthorityStatusRequest
-	(*GetAuthorityStatusResponse)(nil),         // 34: ahto.identity.v1.GetAuthorityStatusResponse
-	(*AuthorityNode)(nil),                      // 35: ahto.identity.v1.AuthorityNode
-	(*Person)(nil),                             // 36: ahto.identity.v1.Person
-	(*Grant)(nil),                              // 37: ahto.identity.v1.Grant
-	(*ListPersonsRequest)(nil),                 // 38: ahto.identity.v1.ListPersonsRequest
-	(*ListPersonsResponse)(nil),                // 39: ahto.identity.v1.ListPersonsResponse
-	(*GetPersonRequest)(nil),                   // 40: ahto.identity.v1.GetPersonRequest
-	(*GetPersonResponse)(nil),                  // 41: ahto.identity.v1.GetPersonResponse
-	(*Credential)(nil),                         // 42: ahto.identity.v1.Credential
-	(*ListCredentialsRequest)(nil),             // 43: ahto.identity.v1.ListCredentialsRequest
-	(*ListCredentialsResponse)(nil),            // 44: ahto.identity.v1.ListCredentialsResponse
-	(*NewCredential)(nil),                      // 45: ahto.identity.v1.NewCredential
-	(*DeviceKey)(nil),                          // 46: ahto.identity.v1.DeviceKey
-	(*WebAuthnRegistration)(nil),               // 47: ahto.identity.v1.WebAuthnRegistration
-	(*AddCredentialRequest)(nil),               // 48: ahto.identity.v1.AddCredentialRequest
-	(*AddCredentialResponse)(nil),              // 49: ahto.identity.v1.AddCredentialResponse
-	(*Workload)(nil),                           // 50: ahto.identity.v1.Workload
-	(*ListWorkloadsRequest)(nil),               // 51: ahto.identity.v1.ListWorkloadsRequest
-	(*ListWorkloadsResponse)(nil),              // 52: ahto.identity.v1.ListWorkloadsResponse
-	(*AdmitWorkloadRequest)(nil),               // 53: ahto.identity.v1.AdmitWorkloadRequest
-	(*AdmitWorkloadResponse)(nil),              // 54: ahto.identity.v1.AdmitWorkloadResponse
-	(*Invite)(nil),                             // 55: ahto.identity.v1.Invite
-	(*CreateInviteRequest)(nil),                // 56: ahto.identity.v1.CreateInviteRequest
-	(*CreateInviteResponse)(nil),               // 57: ahto.identity.v1.CreateInviteResponse
-	(*ListInvitesRequest)(nil),                 // 58: ahto.identity.v1.ListInvitesRequest
-	(*ListInvitesResponse)(nil),                // 59: ahto.identity.v1.ListInvitesResponse
-	(*AcceptInviteRequest)(nil),                // 60: ahto.identity.v1.AcceptInviteRequest
-	(*AcceptInviteResponse)(nil),               // 61: ahto.identity.v1.AcceptInviteResponse
-	(*GrantRoleRequest)(nil),                   // 62: ahto.identity.v1.GrantRoleRequest
-	(*GrantRoleResponse)(nil),                  // 63: ahto.identity.v1.GrantRoleResponse
-	(*RevokeRoleRequest)(nil),                  // 64: ahto.identity.v1.RevokeRoleRequest
-	(*RevokeRoleResponse)(nil),                 // 65: ahto.identity.v1.RevokeRoleResponse
-	(*RevokeRequest)(nil),                      // 66: ahto.identity.v1.RevokeRequest
-	(*RevokeResponse)(nil),                     // 67: ahto.identity.v1.RevokeResponse
-	(*LiftSuspensionRequest)(nil),              // 68: ahto.identity.v1.LiftSuspensionRequest
-	(*LiftSuspensionResponse)(nil),             // 69: ahto.identity.v1.LiftSuspensionResponse
-	(*Suspension)(nil),                         // 70: ahto.identity.v1.Suspension
-	(*WatchRemovalRequest)(nil),                // 71: ahto.identity.v1.WatchRemovalRequest
-	(*GetRemovalRequest)(nil),                  // 72: ahto.identity.v1.GetRemovalRequest
-	(*GetRemovalResponse)(nil),                 // 73: ahto.identity.v1.GetRemovalResponse
-	(*WatchRemovalResponse)(nil),               // 74: ahto.identity.v1.WatchRemovalResponse
-	(*RemovalReceipt)(nil),                     // 75: ahto.identity.v1.RemovalReceipt
-	(*ConfirmRemovalStepRequest)(nil),          // 76: ahto.identity.v1.ConfirmRemovalStepRequest
-	(*ConfirmRemovalStepResponse)(nil),         // 77: ahto.identity.v1.ConfirmRemovalStepResponse
-	(*NetworkPolicy)(nil),                      // 78: ahto.identity.v1.NetworkPolicy
-	(*GetNetworkPolicyRequest)(nil),            // 79: ahto.identity.v1.GetNetworkPolicyRequest
-	(*GetNetworkPolicyResponse)(nil),           // 80: ahto.identity.v1.GetNetworkPolicyResponse
-	(*SetNetworkPolicyRequest)(nil),            // 81: ahto.identity.v1.SetNetworkPolicyRequest
-	(*SetNetworkPolicyResponse)(nil),           // 82: ahto.identity.v1.SetNetworkPolicyResponse
-	(*Guardian)(nil),                           // 83: ahto.identity.v1.Guardian
-	(*QuorumRequest)(nil),                      // 84: ahto.identity.v1.QuorumRequest
-	(*ListGuardiansRequest)(nil),               // 85: ahto.identity.v1.ListGuardiansRequest
-	(*ListGuardiansResponse)(nil),              // 86: ahto.identity.v1.ListGuardiansResponse
-	(*SetGuardiansRequest)(nil),                // 87: ahto.identity.v1.SetGuardiansRequest
-	(*SetGuardiansResponse)(nil),               // 88: ahto.identity.v1.SetGuardiansResponse
-	(*StartRecoveryRehearsalRequest)(nil),      // 89: ahto.identity.v1.StartRecoveryRehearsalRequest
-	(*StartRecoveryRehearsalResponse)(nil),     // 90: ahto.identity.v1.StartRecoveryRehearsalResponse
-	(*CheckpointLogRequest)(nil),               // 91: ahto.identity.v1.CheckpointLogRequest
-	(*CheckpointLogResponse)(nil),              // 92: ahto.identity.v1.CheckpointLogResponse
-	(*RekeyCARequest)(nil),                     // 93: ahto.identity.v1.RekeyCARequest
-	(*RekeyCAResponse)(nil),                    // 94: ahto.identity.v1.RekeyCAResponse
-	(*SignQuorumRequestRequest)(nil),           // 95: ahto.identity.v1.SignQuorumRequestRequest
-	(*SignQuorumRequestResponse)(nil),          // 96: ahto.identity.v1.SignQuorumRequestResponse
-	(*CancelQuorumRequestRequest)(nil),         // 97: ahto.identity.v1.CancelQuorumRequestRequest
-	(*CancelQuorumRequestResponse)(nil),        // 98: ahto.identity.v1.CancelQuorumRequestResponse
-	(*AuditEvent)(nil),                         // 99: ahto.identity.v1.AuditEvent
-	(*ListAuditEventsRequest)(nil),             // 100: ahto.identity.v1.ListAuditEventsRequest
-	(*ListAuditEventsResponse)(nil),            // 101: ahto.identity.v1.ListAuditEventsResponse
-	(*ExportAuditEventsRequest)(nil),           // 102: ahto.identity.v1.ExportAuditEventsRequest
-	(*ExportAuditEventsResponse)(nil),          // 103: ahto.identity.v1.ExportAuditEventsResponse
-	(*ProviderConfig)(nil),                     // 104: ahto.identity.v1.ProviderConfig
-	(*OrgRule)(nil),                            // 105: ahto.identity.v1.OrgRule
-	(*SignInRules)(nil),                        // 106: ahto.identity.v1.SignInRules
-	(*NetworkPolicy_Authenticators)(nil),       // 107: ahto.identity.v1.NetworkPolicy.Authenticators
-	(*timestamppb.Timestamp)(nil),              // 108: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),                // 109: google.protobuf.Duration
+	(WatchSignInResponse_State)(0),             // 16: ahto.identity.v1.WatchSignInResponse.State
+	(FinishProviderSignInResponse_Outcome)(0),  // 17: ahto.identity.v1.FinishProviderSignInResponse.Outcome
+	(*CreateSignInChallengeRequest)(nil),       // 18: ahto.identity.v1.CreateSignInChallengeRequest
+	(*CreateSignInChallengeResponse)(nil),      // 19: ahto.identity.v1.CreateSignInChallengeResponse
+	(*VerifySignInRequest)(nil),                // 20: ahto.identity.v1.VerifySignInRequest
+	(*KeySignature)(nil),                       // 21: ahto.identity.v1.KeySignature
+	(*WebAuthnAssertion)(nil),                  // 22: ahto.identity.v1.WebAuthnAssertion
+	(*VerifySignInResponse)(nil),               // 23: ahto.identity.v1.VerifySignInResponse
+	(*CreateOneTimeCodeRequest)(nil),           // 24: ahto.identity.v1.CreateOneTimeCodeRequest
+	(*CreateOneTimeCodeResponse)(nil),          // 25: ahto.identity.v1.CreateOneTimeCodeResponse
+	(*Session)(nil),                            // 26: ahto.identity.v1.Session
+	(*GetSessionRequest)(nil),                  // 27: ahto.identity.v1.GetSessionRequest
+	(*GetSessionResponse)(nil),                 // 28: ahto.identity.v1.GetSessionResponse
+	(*ListSessionsRequest)(nil),                // 29: ahto.identity.v1.ListSessionsRequest
+	(*ListSessionsResponse)(nil),               // 30: ahto.identity.v1.ListSessionsResponse
+	(*RevokeSessionRequest)(nil),               // 31: ahto.identity.v1.RevokeSessionRequest
+	(*RevokeSessionResponse)(nil),              // 32: ahto.identity.v1.RevokeSessionResponse
+	(*SignOutRequest)(nil),                     // 33: ahto.identity.v1.SignOutRequest
+	(*SignOutResponse)(nil),                    // 34: ahto.identity.v1.SignOutResponse
+	(*GetAuthorityStatusRequest)(nil),          // 35: ahto.identity.v1.GetAuthorityStatusRequest
+	(*GetAuthorityStatusResponse)(nil),         // 36: ahto.identity.v1.GetAuthorityStatusResponse
+	(*AuthorityNode)(nil),                      // 37: ahto.identity.v1.AuthorityNode
+	(*Person)(nil),                             // 38: ahto.identity.v1.Person
+	(*Grant)(nil),                              // 39: ahto.identity.v1.Grant
+	(*ListPersonsRequest)(nil),                 // 40: ahto.identity.v1.ListPersonsRequest
+	(*ListPersonsResponse)(nil),                // 41: ahto.identity.v1.ListPersonsResponse
+	(*GetPersonRequest)(nil),                   // 42: ahto.identity.v1.GetPersonRequest
+	(*GetPersonResponse)(nil),                  // 43: ahto.identity.v1.GetPersonResponse
+	(*Credential)(nil),                         // 44: ahto.identity.v1.Credential
+	(*ListCredentialsRequest)(nil),             // 45: ahto.identity.v1.ListCredentialsRequest
+	(*ListCredentialsResponse)(nil),            // 46: ahto.identity.v1.ListCredentialsResponse
+	(*NewCredential)(nil),                      // 47: ahto.identity.v1.NewCredential
+	(*DeviceKey)(nil),                          // 48: ahto.identity.v1.DeviceKey
+	(*WebAuthnRegistration)(nil),               // 49: ahto.identity.v1.WebAuthnRegistration
+	(*AddCredentialRequest)(nil),               // 50: ahto.identity.v1.AddCredentialRequest
+	(*AddCredentialResponse)(nil),              // 51: ahto.identity.v1.AddCredentialResponse
+	(*Workload)(nil),                           // 52: ahto.identity.v1.Workload
+	(*ListWorkloadsRequest)(nil),               // 53: ahto.identity.v1.ListWorkloadsRequest
+	(*ListWorkloadsResponse)(nil),              // 54: ahto.identity.v1.ListWorkloadsResponse
+	(*AdmitWorkloadRequest)(nil),               // 55: ahto.identity.v1.AdmitWorkloadRequest
+	(*AdmitWorkloadResponse)(nil),              // 56: ahto.identity.v1.AdmitWorkloadResponse
+	(*Invite)(nil),                             // 57: ahto.identity.v1.Invite
+	(*CreateInviteRequest)(nil),                // 58: ahto.identity.v1.CreateInviteRequest
+	(*CreateInviteResponse)(nil),               // 59: ahto.identity.v1.CreateInviteResponse
+	(*ListInvitesRequest)(nil),                 // 60: ahto.identity.v1.ListInvitesRequest
+	(*ListInvitesResponse)(nil),                // 61: ahto.identity.v1.ListInvitesResponse
+	(*AcceptInviteRequest)(nil),                // 62: ahto.identity.v1.AcceptInviteRequest
+	(*AcceptInviteResponse)(nil),               // 63: ahto.identity.v1.AcceptInviteResponse
+	(*GrantRoleRequest)(nil),                   // 64: ahto.identity.v1.GrantRoleRequest
+	(*GrantRoleResponse)(nil),                  // 65: ahto.identity.v1.GrantRoleResponse
+	(*RevokeRoleRequest)(nil),                  // 66: ahto.identity.v1.RevokeRoleRequest
+	(*RevokeRoleResponse)(nil),                 // 67: ahto.identity.v1.RevokeRoleResponse
+	(*RevokeRequest)(nil),                      // 68: ahto.identity.v1.RevokeRequest
+	(*RevokeResponse)(nil),                     // 69: ahto.identity.v1.RevokeResponse
+	(*LiftSuspensionRequest)(nil),              // 70: ahto.identity.v1.LiftSuspensionRequest
+	(*LiftSuspensionResponse)(nil),             // 71: ahto.identity.v1.LiftSuspensionResponse
+	(*Suspension)(nil),                         // 72: ahto.identity.v1.Suspension
+	(*WatchRemovalRequest)(nil),                // 73: ahto.identity.v1.WatchRemovalRequest
+	(*GetRemovalRequest)(nil),                  // 74: ahto.identity.v1.GetRemovalRequest
+	(*GetRemovalResponse)(nil),                 // 75: ahto.identity.v1.GetRemovalResponse
+	(*WatchRemovalResponse)(nil),               // 76: ahto.identity.v1.WatchRemovalResponse
+	(*RemovalReceipt)(nil),                     // 77: ahto.identity.v1.RemovalReceipt
+	(*ConfirmRemovalStepRequest)(nil),          // 78: ahto.identity.v1.ConfirmRemovalStepRequest
+	(*ConfirmRemovalStepResponse)(nil),         // 79: ahto.identity.v1.ConfirmRemovalStepResponse
+	(*NetworkPolicy)(nil),                      // 80: ahto.identity.v1.NetworkPolicy
+	(*GetNetworkPolicyRequest)(nil),            // 81: ahto.identity.v1.GetNetworkPolicyRequest
+	(*GetNetworkPolicyResponse)(nil),           // 82: ahto.identity.v1.GetNetworkPolicyResponse
+	(*SetNetworkPolicyRequest)(nil),            // 83: ahto.identity.v1.SetNetworkPolicyRequest
+	(*SetNetworkPolicyResponse)(nil),           // 84: ahto.identity.v1.SetNetworkPolicyResponse
+	(*Guardian)(nil),                           // 85: ahto.identity.v1.Guardian
+	(*QuorumRequest)(nil),                      // 86: ahto.identity.v1.QuorumRequest
+	(*ListGuardiansRequest)(nil),               // 87: ahto.identity.v1.ListGuardiansRequest
+	(*ListGuardiansResponse)(nil),              // 88: ahto.identity.v1.ListGuardiansResponse
+	(*SetGuardiansRequest)(nil),                // 89: ahto.identity.v1.SetGuardiansRequest
+	(*SetGuardiansResponse)(nil),               // 90: ahto.identity.v1.SetGuardiansResponse
+	(*StartRecoveryRehearsalRequest)(nil),      // 91: ahto.identity.v1.StartRecoveryRehearsalRequest
+	(*StartRecoveryRehearsalResponse)(nil),     // 92: ahto.identity.v1.StartRecoveryRehearsalResponse
+	(*CheckpointLogRequest)(nil),               // 93: ahto.identity.v1.CheckpointLogRequest
+	(*CheckpointLogResponse)(nil),              // 94: ahto.identity.v1.CheckpointLogResponse
+	(*RekeyCARequest)(nil),                     // 95: ahto.identity.v1.RekeyCARequest
+	(*RekeyCAResponse)(nil),                    // 96: ahto.identity.v1.RekeyCAResponse
+	(*SignQuorumRequestRequest)(nil),           // 97: ahto.identity.v1.SignQuorumRequestRequest
+	(*SignQuorumRequestResponse)(nil),          // 98: ahto.identity.v1.SignQuorumRequestResponse
+	(*CancelQuorumRequestRequest)(nil),         // 99: ahto.identity.v1.CancelQuorumRequestRequest
+	(*CancelQuorumRequestResponse)(nil),        // 100: ahto.identity.v1.CancelQuorumRequestResponse
+	(*AuditEvent)(nil),                         // 101: ahto.identity.v1.AuditEvent
+	(*ListAuditEventsRequest)(nil),             // 102: ahto.identity.v1.ListAuditEventsRequest
+	(*ListAuditEventsResponse)(nil),            // 103: ahto.identity.v1.ListAuditEventsResponse
+	(*ExportAuditEventsRequest)(nil),           // 104: ahto.identity.v1.ExportAuditEventsRequest
+	(*ExportAuditEventsResponse)(nil),          // 105: ahto.identity.v1.ExportAuditEventsResponse
+	(*ProviderConfig)(nil),                     // 106: ahto.identity.v1.ProviderConfig
+	(*OrgRule)(nil),                            // 107: ahto.identity.v1.OrgRule
+	(*SignInRules)(nil),                        // 108: ahto.identity.v1.SignInRules
+	(*StartProviderSignInRequest)(nil),         // 109: ahto.identity.v1.StartProviderSignInRequest
+	(*StartProviderSignInResponse)(nil),        // 110: ahto.identity.v1.StartProviderSignInResponse
+	(*CompleteSignInRequest)(nil),              // 111: ahto.identity.v1.CompleteSignInRequest
+	(*CompleteSignInResponse)(nil),             // 112: ahto.identity.v1.CompleteSignInResponse
+	(*WatchSignInRequest)(nil),                 // 113: ahto.identity.v1.WatchSignInRequest
+	(*WatchSignInResponse)(nil),                // 114: ahto.identity.v1.WatchSignInResponse
+	(*FinishProviderSignInRequest)(nil),        // 115: ahto.identity.v1.FinishProviderSignInRequest
+	(*FinishProviderSignInResponse)(nil),       // 116: ahto.identity.v1.FinishProviderSignInResponse
+	(*BindDeviceKeyRequest)(nil),               // 117: ahto.identity.v1.BindDeviceKeyRequest
+	(*BindDeviceKeyResponse)(nil),              // 118: ahto.identity.v1.BindDeviceKeyResponse
+	(*NetworkPolicy_Authenticators)(nil),       // 119: ahto.identity.v1.NetworkPolicy.Authenticators
+	(*timestamppb.Timestamp)(nil),              // 120: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),                // 121: google.protobuf.Duration
 }
 var file_ahto_identity_v1_identity_proto_depIdxs = []int32{
-	108, // 0: ahto.identity.v1.CreateSignInChallengeResponse.expires_at:type_name -> google.protobuf.Timestamp
-	19,  // 1: ahto.identity.v1.VerifySignInRequest.key:type_name -> ahto.identity.v1.KeySignature
-	20,  // 2: ahto.identity.v1.VerifySignInRequest.passkey:type_name -> ahto.identity.v1.WebAuthnAssertion
-	24,  // 3: ahto.identity.v1.VerifySignInResponse.session:type_name -> ahto.identity.v1.Session
-	36,  // 4: ahto.identity.v1.VerifySignInResponse.person:type_name -> ahto.identity.v1.Person
-	19,  // 5: ahto.identity.v1.CreateOneTimeCodeRequest.key:type_name -> ahto.identity.v1.KeySignature
-	108, // 6: ahto.identity.v1.CreateOneTimeCodeResponse.expires_at:type_name -> google.protobuf.Timestamp
-	108, // 7: ahto.identity.v1.Session.created_at:type_name -> google.protobuf.Timestamp
-	108, // 8: ahto.identity.v1.Session.last_used_at:type_name -> google.protobuf.Timestamp
-	108, // 9: ahto.identity.v1.Session.idle_expires_at:type_name -> google.protobuf.Timestamp
-	108, // 10: ahto.identity.v1.Session.expires_at:type_name -> google.protobuf.Timestamp
-	24,  // 11: ahto.identity.v1.GetSessionResponse.session:type_name -> ahto.identity.v1.Session
-	36,  // 12: ahto.identity.v1.GetSessionResponse.person:type_name -> ahto.identity.v1.Person
-	24,  // 13: ahto.identity.v1.ListSessionsResponse.sessions:type_name -> ahto.identity.v1.Session
+	120, // 0: ahto.identity.v1.CreateSignInChallengeResponse.expires_at:type_name -> google.protobuf.Timestamp
+	21,  // 1: ahto.identity.v1.VerifySignInRequest.key:type_name -> ahto.identity.v1.KeySignature
+	22,  // 2: ahto.identity.v1.VerifySignInRequest.passkey:type_name -> ahto.identity.v1.WebAuthnAssertion
+	26,  // 3: ahto.identity.v1.VerifySignInResponse.session:type_name -> ahto.identity.v1.Session
+	38,  // 4: ahto.identity.v1.VerifySignInResponse.person:type_name -> ahto.identity.v1.Person
+	21,  // 5: ahto.identity.v1.CreateOneTimeCodeRequest.key:type_name -> ahto.identity.v1.KeySignature
+	120, // 6: ahto.identity.v1.CreateOneTimeCodeResponse.expires_at:type_name -> google.protobuf.Timestamp
+	120, // 7: ahto.identity.v1.Session.created_at:type_name -> google.protobuf.Timestamp
+	120, // 8: ahto.identity.v1.Session.last_used_at:type_name -> google.protobuf.Timestamp
+	120, // 9: ahto.identity.v1.Session.idle_expires_at:type_name -> google.protobuf.Timestamp
+	120, // 10: ahto.identity.v1.Session.expires_at:type_name -> google.protobuf.Timestamp
+	26,  // 11: ahto.identity.v1.GetSessionResponse.session:type_name -> ahto.identity.v1.Session
+	38,  // 12: ahto.identity.v1.GetSessionResponse.person:type_name -> ahto.identity.v1.Person
+	26,  // 13: ahto.identity.v1.ListSessionsResponse.sessions:type_name -> ahto.identity.v1.Session
 	6,   // 14: ahto.identity.v1.GetAuthorityStatusResponse.lease_state:type_name -> ahto.identity.v1.GetAuthorityStatusResponse.LeaseState
-	108, // 15: ahto.identity.v1.GetAuthorityStatusResponse.lease_expires_at:type_name -> google.protobuf.Timestamp
-	108, // 16: ahto.identity.v1.GetAuthorityStatusResponse.last_verified_at:type_name -> google.protobuf.Timestamp
-	108, // 17: ahto.identity.v1.GetAuthorityStatusResponse.serve_last_verified_until:type_name -> google.protobuf.Timestamp
-	108, // 18: ahto.identity.v1.GetAuthorityStatusResponse.certificate_not_after:type_name -> google.protobuf.Timestamp
-	35,  // 19: ahto.identity.v1.GetAuthorityStatusResponse.nodes:type_name -> ahto.identity.v1.AuthorityNode
+	120, // 15: ahto.identity.v1.GetAuthorityStatusResponse.lease_expires_at:type_name -> google.protobuf.Timestamp
+	120, // 16: ahto.identity.v1.GetAuthorityStatusResponse.last_verified_at:type_name -> google.protobuf.Timestamp
+	120, // 17: ahto.identity.v1.GetAuthorityStatusResponse.serve_last_verified_until:type_name -> google.protobuf.Timestamp
+	120, // 18: ahto.identity.v1.GetAuthorityStatusResponse.certificate_not_after:type_name -> google.protobuf.Timestamp
+	37,  // 19: ahto.identity.v1.GetAuthorityStatusResponse.nodes:type_name -> ahto.identity.v1.AuthorityNode
 	4,   // 20: ahto.identity.v1.GetAuthorityStatusResponse.outage:type_name -> ahto.identity.v1.OutagePolicy
-	37,  // 21: ahto.identity.v1.Person.grants:type_name -> ahto.identity.v1.Grant
+	39,  // 21: ahto.identity.v1.Person.grants:type_name -> ahto.identity.v1.Grant
 	3,   // 22: ahto.identity.v1.Person.state:type_name -> ahto.identity.v1.State
-	108, // 23: ahto.identity.v1.Person.created_at:type_name -> google.protobuf.Timestamp
-	70,  // 24: ahto.identity.v1.Person.suspended:type_name -> ahto.identity.v1.Suspension
+	120, // 23: ahto.identity.v1.Person.created_at:type_name -> google.protobuf.Timestamp
+	72,  // 24: ahto.identity.v1.Person.suspended:type_name -> ahto.identity.v1.Suspension
 	1,   // 25: ahto.identity.v1.Grant.role:type_name -> ahto.identity.v1.Role
-	108, // 26: ahto.identity.v1.Grant.expires_at:type_name -> google.protobuf.Timestamp
-	36,  // 27: ahto.identity.v1.ListPersonsResponse.persons:type_name -> ahto.identity.v1.Person
-	36,  // 28: ahto.identity.v1.GetPersonResponse.person:type_name -> ahto.identity.v1.Person
+	120, // 26: ahto.identity.v1.Grant.expires_at:type_name -> google.protobuf.Timestamp
+	38,  // 27: ahto.identity.v1.ListPersonsResponse.persons:type_name -> ahto.identity.v1.Person
+	38,  // 28: ahto.identity.v1.GetPersonResponse.person:type_name -> ahto.identity.v1.Person
 	7,   // 29: ahto.identity.v1.Credential.kind:type_name -> ahto.identity.v1.Credential.Kind
 	0,   // 30: ahto.identity.v1.Credential.key_type:type_name -> ahto.identity.v1.KeyType
 	2,   // 31: ahto.identity.v1.Credential.transport_role:type_name -> ahto.identity.v1.TransportRole
 	3,   // 32: ahto.identity.v1.Credential.state:type_name -> ahto.identity.v1.State
-	108, // 33: ahto.identity.v1.Credential.created_at:type_name -> google.protobuf.Timestamp
-	108, // 34: ahto.identity.v1.Credential.last_used_at:type_name -> google.protobuf.Timestamp
-	42,  // 35: ahto.identity.v1.ListCredentialsResponse.credentials:type_name -> ahto.identity.v1.Credential
-	46,  // 36: ahto.identity.v1.NewCredential.device_key:type_name -> ahto.identity.v1.DeviceKey
-	47,  // 37: ahto.identity.v1.NewCredential.passkey:type_name -> ahto.identity.v1.WebAuthnRegistration
+	120, // 33: ahto.identity.v1.Credential.created_at:type_name -> google.protobuf.Timestamp
+	120, // 34: ahto.identity.v1.Credential.last_used_at:type_name -> google.protobuf.Timestamp
+	44,  // 35: ahto.identity.v1.ListCredentialsResponse.credentials:type_name -> ahto.identity.v1.Credential
+	48,  // 36: ahto.identity.v1.NewCredential.device_key:type_name -> ahto.identity.v1.DeviceKey
+	49,  // 37: ahto.identity.v1.NewCredential.passkey:type_name -> ahto.identity.v1.WebAuthnRegistration
 	0,   // 38: ahto.identity.v1.DeviceKey.key_type:type_name -> ahto.identity.v1.KeyType
 	2,   // 39: ahto.identity.v1.DeviceKey.transport_role:type_name -> ahto.identity.v1.TransportRole
-	45,  // 40: ahto.identity.v1.AddCredentialRequest.credential:type_name -> ahto.identity.v1.NewCredential
-	42,  // 41: ahto.identity.v1.AddCredentialResponse.credential:type_name -> ahto.identity.v1.Credential
+	47,  // 40: ahto.identity.v1.AddCredentialRequest.credential:type_name -> ahto.identity.v1.NewCredential
+	44,  // 41: ahto.identity.v1.AddCredentialResponse.credential:type_name -> ahto.identity.v1.Credential
 	2,   // 42: ahto.identity.v1.Workload.transport_role:type_name -> ahto.identity.v1.TransportRole
 	3,   // 43: ahto.identity.v1.Workload.state:type_name -> ahto.identity.v1.State
-	37,  // 44: ahto.identity.v1.Workload.grants:type_name -> ahto.identity.v1.Grant
-	108, // 45: ahto.identity.v1.Workload.created_at:type_name -> google.protobuf.Timestamp
-	50,  // 46: ahto.identity.v1.ListWorkloadsResponse.workloads:type_name -> ahto.identity.v1.Workload
+	39,  // 44: ahto.identity.v1.Workload.grants:type_name -> ahto.identity.v1.Grant
+	120, // 45: ahto.identity.v1.Workload.created_at:type_name -> google.protobuf.Timestamp
+	52,  // 46: ahto.identity.v1.ListWorkloadsResponse.workloads:type_name -> ahto.identity.v1.Workload
 	2,   // 47: ahto.identity.v1.AdmitWorkloadRequest.transport_role:type_name -> ahto.identity.v1.TransportRole
-	50,  // 48: ahto.identity.v1.AdmitWorkloadResponse.workload:type_name -> ahto.identity.v1.Workload
+	52,  // 48: ahto.identity.v1.AdmitWorkloadResponse.workload:type_name -> ahto.identity.v1.Workload
 	1,   // 49: ahto.identity.v1.Invite.role:type_name -> ahto.identity.v1.Role
-	108, // 50: ahto.identity.v1.Invite.created_at:type_name -> google.protobuf.Timestamp
-	108, // 51: ahto.identity.v1.Invite.expires_at:type_name -> google.protobuf.Timestamp
+	120, // 50: ahto.identity.v1.Invite.created_at:type_name -> google.protobuf.Timestamp
+	120, // 51: ahto.identity.v1.Invite.expires_at:type_name -> google.protobuf.Timestamp
 	3,   // 52: ahto.identity.v1.Invite.state:type_name -> ahto.identity.v1.State
-	1,   // 53: ahto.identity.v1.CreateInviteRequest.role:type_name -> ahto.identity.v1.Role
-	109, // 54: ahto.identity.v1.CreateInviteRequest.ttl:type_name -> google.protobuf.Duration
-	55,  // 55: ahto.identity.v1.CreateInviteResponse.invite:type_name -> ahto.identity.v1.Invite
-	55,  // 56: ahto.identity.v1.ListInvitesResponse.invites:type_name -> ahto.identity.v1.Invite
-	45,  // 57: ahto.identity.v1.AcceptInviteRequest.credential:type_name -> ahto.identity.v1.NewCredential
-	36,  // 58: ahto.identity.v1.AcceptInviteResponse.person:type_name -> ahto.identity.v1.Person
-	24,  // 59: ahto.identity.v1.AcceptInviteResponse.session:type_name -> ahto.identity.v1.Session
-	1,   // 60: ahto.identity.v1.GrantRoleRequest.role:type_name -> ahto.identity.v1.Role
-	109, // 61: ahto.identity.v1.GrantRoleRequest.ttl:type_name -> google.protobuf.Duration
-	37,  // 62: ahto.identity.v1.GrantRoleResponse.grant:type_name -> ahto.identity.v1.Grant
-	108, // 63: ahto.identity.v1.RevokeResponse.committed_at:type_name -> google.protobuf.Timestamp
-	8,   // 64: ahto.identity.v1.RevokeResponse.outcome:type_name -> ahto.identity.v1.RevokeResponse.Outcome
-	109, // 65: ahto.identity.v1.RevokeResponse.retry_after:type_name -> google.protobuf.Duration
-	108, // 66: ahto.identity.v1.Suspension.since:type_name -> google.protobuf.Timestamp
-	108, // 67: ahto.identity.v1.Suspension.lifted_at:type_name -> google.protobuf.Timestamp
-	75,  // 68: ahto.identity.v1.GetRemovalResponse.receipt:type_name -> ahto.identity.v1.RemovalReceipt
-	9,   // 69: ahto.identity.v1.WatchRemovalResponse.step:type_name -> ahto.identity.v1.WatchRemovalResponse.Step
-	108, // 70: ahto.identity.v1.RemovalReceipt.requested_at:type_name -> google.protobuf.Timestamp
-	108, // 71: ahto.identity.v1.RemovalReceipt.committed_at:type_name -> google.protobuf.Timestamp
-	74,  // 72: ahto.identity.v1.RemovalReceipt.events:type_name -> ahto.identity.v1.WatchRemovalResponse
-	70,  // 73: ahto.identity.v1.RemovalReceipt.suspension:type_name -> ahto.identity.v1.Suspension
-	9,   // 74: ahto.identity.v1.ConfirmRemovalStepRequest.step:type_name -> ahto.identity.v1.WatchRemovalResponse.Step
-	10,  // 75: ahto.identity.v1.NetworkPolicy.session_profile:type_name -> ahto.identity.v1.NetworkPolicy.SessionProfile
-	109, // 76: ahto.identity.v1.NetworkPolicy.idle_timeout:type_name -> google.protobuf.Duration
-	109, // 77: ahto.identity.v1.NetworkPolicy.absolute_timeout:type_name -> google.protobuf.Duration
-	4,   // 78: ahto.identity.v1.NetworkPolicy.outage:type_name -> ahto.identity.v1.OutagePolicy
-	11,  // 79: ahto.identity.v1.NetworkPolicy.names:type_name -> ahto.identity.v1.NetworkPolicy.Names
-	109, // 80: ahto.identity.v1.NetworkPolicy.epoch_lifetime:type_name -> google.protobuf.Duration
-	107, // 81: ahto.identity.v1.NetworkPolicy.authenticators:type_name -> ahto.identity.v1.NetworkPolicy.Authenticators
-	78,  // 82: ahto.identity.v1.GetNetworkPolicyResponse.policy:type_name -> ahto.identity.v1.NetworkPolicy
-	78,  // 83: ahto.identity.v1.SetNetworkPolicyRequest.policy:type_name -> ahto.identity.v1.NetworkPolicy
-	78,  // 84: ahto.identity.v1.SetNetworkPolicyResponse.policy:type_name -> ahto.identity.v1.NetworkPolicy
-	0,   // 85: ahto.identity.v1.Guardian.key_type:type_name -> ahto.identity.v1.KeyType
-	108, // 86: ahto.identity.v1.Guardian.last_signed_at:type_name -> google.protobuf.Timestamp
-	12,  // 87: ahto.identity.v1.QuorumRequest.kind:type_name -> ahto.identity.v1.QuorumRequest.Kind
-	13,  // 88: ahto.identity.v1.QuorumRequest.state:type_name -> ahto.identity.v1.QuorumRequest.State
-	108, // 89: ahto.identity.v1.QuorumRequest.expires_at:type_name -> google.protobuf.Timestamp
-	83,  // 90: ahto.identity.v1.ListGuardiansResponse.guardians:type_name -> ahto.identity.v1.Guardian
-	108, // 91: ahto.identity.v1.ListGuardiansResponse.last_rehearsal_at:type_name -> google.protobuf.Timestamp
-	84,  // 92: ahto.identity.v1.ListGuardiansResponse.open_requests:type_name -> ahto.identity.v1.QuorumRequest
-	83,  // 93: ahto.identity.v1.SetGuardiansRequest.guardians:type_name -> ahto.identity.v1.Guardian
-	84,  // 94: ahto.identity.v1.SetGuardiansResponse.request:type_name -> ahto.identity.v1.QuorumRequest
-	84,  // 95: ahto.identity.v1.StartRecoveryRehearsalResponse.request:type_name -> ahto.identity.v1.QuorumRequest
-	84,  // 96: ahto.identity.v1.RekeyCAResponse.request:type_name -> ahto.identity.v1.QuorumRequest
-	84,  // 97: ahto.identity.v1.SignQuorumRequestResponse.request:type_name -> ahto.identity.v1.QuorumRequest
-	84,  // 98: ahto.identity.v1.CancelQuorumRequestResponse.request:type_name -> ahto.identity.v1.QuorumRequest
-	108, // 99: ahto.identity.v1.AuditEvent.time:type_name -> google.protobuf.Timestamp
-	14,  // 100: ahto.identity.v1.AuditEvent.outcome:type_name -> ahto.identity.v1.AuditEvent.Outcome
-	15,  // 101: ahto.identity.v1.AuditEvent.scope:type_name -> ahto.identity.v1.AuditEvent.Scope
-	108, // 102: ahto.identity.v1.ListAuditEventsRequest.since:type_name -> google.protobuf.Timestamp
-	108, // 103: ahto.identity.v1.ListAuditEventsRequest.until:type_name -> google.protobuf.Timestamp
-	99,  // 104: ahto.identity.v1.ListAuditEventsResponse.events:type_name -> ahto.identity.v1.AuditEvent
-	108, // 105: ahto.identity.v1.ExportAuditEventsRequest.since:type_name -> google.protobuf.Timestamp
-	108, // 106: ahto.identity.v1.ExportAuditEventsRequest.until:type_name -> google.protobuf.Timestamp
-	99,  // 107: ahto.identity.v1.ExportAuditEventsResponse.event:type_name -> ahto.identity.v1.AuditEvent
-	5,   // 108: ahto.identity.v1.ProviderConfig.provider:type_name -> ahto.identity.v1.Provider
-	104, // 109: ahto.identity.v1.SignInRules.providers:type_name -> ahto.identity.v1.ProviderConfig
-	105, // 110: ahto.identity.v1.SignInRules.org_rules:type_name -> ahto.identity.v1.OrgRule
-	109, // 111: ahto.identity.v1.SignInRules.check_every:type_name -> google.protobuf.Duration
-	109, // 112: ahto.identity.v1.SignInRules.resign_grace:type_name -> google.protobuf.Duration
-	109, // 113: ahto.identity.v1.SignInRules.unknown_cap:type_name -> google.protobuf.Duration
-	109, // 114: ahto.identity.v1.SignInRules.gone_min_gap:type_name -> google.protobuf.Duration
-	16,  // 115: ahto.identity.v1.IdentityService.CreateSignInChallenge:input_type -> ahto.identity.v1.CreateSignInChallengeRequest
-	18,  // 116: ahto.identity.v1.IdentityService.VerifySignIn:input_type -> ahto.identity.v1.VerifySignInRequest
-	22,  // 117: ahto.identity.v1.IdentityService.CreateOneTimeCode:input_type -> ahto.identity.v1.CreateOneTimeCodeRequest
-	25,  // 118: ahto.identity.v1.IdentityService.GetSession:input_type -> ahto.identity.v1.GetSessionRequest
-	27,  // 119: ahto.identity.v1.IdentityService.ListSessions:input_type -> ahto.identity.v1.ListSessionsRequest
-	29,  // 120: ahto.identity.v1.IdentityService.RevokeSession:input_type -> ahto.identity.v1.RevokeSessionRequest
-	31,  // 121: ahto.identity.v1.IdentityService.SignOut:input_type -> ahto.identity.v1.SignOutRequest
-	33,  // 122: ahto.identity.v1.IdentityService.GetAuthorityStatus:input_type -> ahto.identity.v1.GetAuthorityStatusRequest
-	38,  // 123: ahto.identity.v1.IdentityService.ListPersons:input_type -> ahto.identity.v1.ListPersonsRequest
-	40,  // 124: ahto.identity.v1.IdentityService.GetPerson:input_type -> ahto.identity.v1.GetPersonRequest
-	43,  // 125: ahto.identity.v1.IdentityService.ListCredentials:input_type -> ahto.identity.v1.ListCredentialsRequest
-	48,  // 126: ahto.identity.v1.IdentityService.AddCredential:input_type -> ahto.identity.v1.AddCredentialRequest
-	51,  // 127: ahto.identity.v1.IdentityService.ListWorkloads:input_type -> ahto.identity.v1.ListWorkloadsRequest
-	53,  // 128: ahto.identity.v1.IdentityService.AdmitWorkload:input_type -> ahto.identity.v1.AdmitWorkloadRequest
-	56,  // 129: ahto.identity.v1.IdentityService.CreateInvite:input_type -> ahto.identity.v1.CreateInviteRequest
-	58,  // 130: ahto.identity.v1.IdentityService.ListInvites:input_type -> ahto.identity.v1.ListInvitesRequest
-	60,  // 131: ahto.identity.v1.IdentityService.AcceptInvite:input_type -> ahto.identity.v1.AcceptInviteRequest
-	62,  // 132: ahto.identity.v1.IdentityService.GrantRole:input_type -> ahto.identity.v1.GrantRoleRequest
-	64,  // 133: ahto.identity.v1.IdentityService.RevokeRole:input_type -> ahto.identity.v1.RevokeRoleRequest
-	66,  // 134: ahto.identity.v1.IdentityService.Revoke:input_type -> ahto.identity.v1.RevokeRequest
-	68,  // 135: ahto.identity.v1.IdentityService.LiftSuspension:input_type -> ahto.identity.v1.LiftSuspensionRequest
-	71,  // 136: ahto.identity.v1.IdentityService.WatchRemoval:input_type -> ahto.identity.v1.WatchRemovalRequest
-	72,  // 137: ahto.identity.v1.IdentityService.GetRemoval:input_type -> ahto.identity.v1.GetRemovalRequest
-	76,  // 138: ahto.identity.v1.IdentityService.ConfirmRemovalStep:input_type -> ahto.identity.v1.ConfirmRemovalStepRequest
-	79,  // 139: ahto.identity.v1.IdentityService.GetNetworkPolicy:input_type -> ahto.identity.v1.GetNetworkPolicyRequest
-	81,  // 140: ahto.identity.v1.IdentityService.SetNetworkPolicy:input_type -> ahto.identity.v1.SetNetworkPolicyRequest
-	85,  // 141: ahto.identity.v1.IdentityService.ListGuardians:input_type -> ahto.identity.v1.ListGuardiansRequest
-	87,  // 142: ahto.identity.v1.IdentityService.SetGuardians:input_type -> ahto.identity.v1.SetGuardiansRequest
-	89,  // 143: ahto.identity.v1.IdentityService.StartRecoveryRehearsal:input_type -> ahto.identity.v1.StartRecoveryRehearsalRequest
-	91,  // 144: ahto.identity.v1.IdentityService.CheckpointLog:input_type -> ahto.identity.v1.CheckpointLogRequest
-	95,  // 145: ahto.identity.v1.IdentityService.SignQuorumRequest:input_type -> ahto.identity.v1.SignQuorumRequestRequest
-	97,  // 146: ahto.identity.v1.IdentityService.CancelQuorumRequest:input_type -> ahto.identity.v1.CancelQuorumRequestRequest
-	93,  // 147: ahto.identity.v1.IdentityService.RekeyCA:input_type -> ahto.identity.v1.RekeyCARequest
-	100, // 148: ahto.identity.v1.IdentityService.ListAuditEvents:input_type -> ahto.identity.v1.ListAuditEventsRequest
-	102, // 149: ahto.identity.v1.IdentityService.ExportAuditEvents:input_type -> ahto.identity.v1.ExportAuditEventsRequest
-	17,  // 150: ahto.identity.v1.IdentityService.CreateSignInChallenge:output_type -> ahto.identity.v1.CreateSignInChallengeResponse
-	21,  // 151: ahto.identity.v1.IdentityService.VerifySignIn:output_type -> ahto.identity.v1.VerifySignInResponse
-	23,  // 152: ahto.identity.v1.IdentityService.CreateOneTimeCode:output_type -> ahto.identity.v1.CreateOneTimeCodeResponse
-	26,  // 153: ahto.identity.v1.IdentityService.GetSession:output_type -> ahto.identity.v1.GetSessionResponse
-	28,  // 154: ahto.identity.v1.IdentityService.ListSessions:output_type -> ahto.identity.v1.ListSessionsResponse
-	30,  // 155: ahto.identity.v1.IdentityService.RevokeSession:output_type -> ahto.identity.v1.RevokeSessionResponse
-	32,  // 156: ahto.identity.v1.IdentityService.SignOut:output_type -> ahto.identity.v1.SignOutResponse
-	34,  // 157: ahto.identity.v1.IdentityService.GetAuthorityStatus:output_type -> ahto.identity.v1.GetAuthorityStatusResponse
-	39,  // 158: ahto.identity.v1.IdentityService.ListPersons:output_type -> ahto.identity.v1.ListPersonsResponse
-	41,  // 159: ahto.identity.v1.IdentityService.GetPerson:output_type -> ahto.identity.v1.GetPersonResponse
-	44,  // 160: ahto.identity.v1.IdentityService.ListCredentials:output_type -> ahto.identity.v1.ListCredentialsResponse
-	49,  // 161: ahto.identity.v1.IdentityService.AddCredential:output_type -> ahto.identity.v1.AddCredentialResponse
-	52,  // 162: ahto.identity.v1.IdentityService.ListWorkloads:output_type -> ahto.identity.v1.ListWorkloadsResponse
-	54,  // 163: ahto.identity.v1.IdentityService.AdmitWorkload:output_type -> ahto.identity.v1.AdmitWorkloadResponse
-	57,  // 164: ahto.identity.v1.IdentityService.CreateInvite:output_type -> ahto.identity.v1.CreateInviteResponse
-	59,  // 165: ahto.identity.v1.IdentityService.ListInvites:output_type -> ahto.identity.v1.ListInvitesResponse
-	61,  // 166: ahto.identity.v1.IdentityService.AcceptInvite:output_type -> ahto.identity.v1.AcceptInviteResponse
-	63,  // 167: ahto.identity.v1.IdentityService.GrantRole:output_type -> ahto.identity.v1.GrantRoleResponse
-	65,  // 168: ahto.identity.v1.IdentityService.RevokeRole:output_type -> ahto.identity.v1.RevokeRoleResponse
-	67,  // 169: ahto.identity.v1.IdentityService.Revoke:output_type -> ahto.identity.v1.RevokeResponse
-	69,  // 170: ahto.identity.v1.IdentityService.LiftSuspension:output_type -> ahto.identity.v1.LiftSuspensionResponse
-	74,  // 171: ahto.identity.v1.IdentityService.WatchRemoval:output_type -> ahto.identity.v1.WatchRemovalResponse
-	73,  // 172: ahto.identity.v1.IdentityService.GetRemoval:output_type -> ahto.identity.v1.GetRemovalResponse
-	77,  // 173: ahto.identity.v1.IdentityService.ConfirmRemovalStep:output_type -> ahto.identity.v1.ConfirmRemovalStepResponse
-	80,  // 174: ahto.identity.v1.IdentityService.GetNetworkPolicy:output_type -> ahto.identity.v1.GetNetworkPolicyResponse
-	82,  // 175: ahto.identity.v1.IdentityService.SetNetworkPolicy:output_type -> ahto.identity.v1.SetNetworkPolicyResponse
-	86,  // 176: ahto.identity.v1.IdentityService.ListGuardians:output_type -> ahto.identity.v1.ListGuardiansResponse
-	88,  // 177: ahto.identity.v1.IdentityService.SetGuardians:output_type -> ahto.identity.v1.SetGuardiansResponse
-	90,  // 178: ahto.identity.v1.IdentityService.StartRecoveryRehearsal:output_type -> ahto.identity.v1.StartRecoveryRehearsalResponse
-	92,  // 179: ahto.identity.v1.IdentityService.CheckpointLog:output_type -> ahto.identity.v1.CheckpointLogResponse
-	96,  // 180: ahto.identity.v1.IdentityService.SignQuorumRequest:output_type -> ahto.identity.v1.SignQuorumRequestResponse
-	98,  // 181: ahto.identity.v1.IdentityService.CancelQuorumRequest:output_type -> ahto.identity.v1.CancelQuorumRequestResponse
-	94,  // 182: ahto.identity.v1.IdentityService.RekeyCA:output_type -> ahto.identity.v1.RekeyCAResponse
-	101, // 183: ahto.identity.v1.IdentityService.ListAuditEvents:output_type -> ahto.identity.v1.ListAuditEventsResponse
-	103, // 184: ahto.identity.v1.IdentityService.ExportAuditEvents:output_type -> ahto.identity.v1.ExportAuditEventsResponse
-	150, // [150:185] is the sub-list for method output_type
-	115, // [115:150] is the sub-list for method input_type
-	115, // [115:115] is the sub-list for extension type_name
-	115, // [115:115] is the sub-list for extension extendee
-	0,   // [0:115] is the sub-list for field type_name
+	121, // 53: ahto.identity.v1.Invite.access_ttl:type_name -> google.protobuf.Duration
+	1,   // 54: ahto.identity.v1.CreateInviteRequest.role:type_name -> ahto.identity.v1.Role
+	121, // 55: ahto.identity.v1.CreateInviteRequest.ttl:type_name -> google.protobuf.Duration
+	121, // 56: ahto.identity.v1.CreateInviteRequest.access_ttl:type_name -> google.protobuf.Duration
+	57,  // 57: ahto.identity.v1.CreateInviteResponse.invite:type_name -> ahto.identity.v1.Invite
+	57,  // 58: ahto.identity.v1.ListInvitesResponse.invites:type_name -> ahto.identity.v1.Invite
+	47,  // 59: ahto.identity.v1.AcceptInviteRequest.credential:type_name -> ahto.identity.v1.NewCredential
+	38,  // 60: ahto.identity.v1.AcceptInviteResponse.person:type_name -> ahto.identity.v1.Person
+	26,  // 61: ahto.identity.v1.AcceptInviteResponse.session:type_name -> ahto.identity.v1.Session
+	1,   // 62: ahto.identity.v1.GrantRoleRequest.role:type_name -> ahto.identity.v1.Role
+	121, // 63: ahto.identity.v1.GrantRoleRequest.ttl:type_name -> google.protobuf.Duration
+	39,  // 64: ahto.identity.v1.GrantRoleResponse.grant:type_name -> ahto.identity.v1.Grant
+	120, // 65: ahto.identity.v1.RevokeResponse.committed_at:type_name -> google.protobuf.Timestamp
+	8,   // 66: ahto.identity.v1.RevokeResponse.outcome:type_name -> ahto.identity.v1.RevokeResponse.Outcome
+	121, // 67: ahto.identity.v1.RevokeResponse.retry_after:type_name -> google.protobuf.Duration
+	120, // 68: ahto.identity.v1.Suspension.since:type_name -> google.protobuf.Timestamp
+	120, // 69: ahto.identity.v1.Suspension.lifted_at:type_name -> google.protobuf.Timestamp
+	77,  // 70: ahto.identity.v1.GetRemovalResponse.receipt:type_name -> ahto.identity.v1.RemovalReceipt
+	9,   // 71: ahto.identity.v1.WatchRemovalResponse.step:type_name -> ahto.identity.v1.WatchRemovalResponse.Step
+	120, // 72: ahto.identity.v1.RemovalReceipt.requested_at:type_name -> google.protobuf.Timestamp
+	120, // 73: ahto.identity.v1.RemovalReceipt.committed_at:type_name -> google.protobuf.Timestamp
+	76,  // 74: ahto.identity.v1.RemovalReceipt.events:type_name -> ahto.identity.v1.WatchRemovalResponse
+	72,  // 75: ahto.identity.v1.RemovalReceipt.suspension:type_name -> ahto.identity.v1.Suspension
+	9,   // 76: ahto.identity.v1.ConfirmRemovalStepRequest.step:type_name -> ahto.identity.v1.WatchRemovalResponse.Step
+	10,  // 77: ahto.identity.v1.NetworkPolicy.session_profile:type_name -> ahto.identity.v1.NetworkPolicy.SessionProfile
+	121, // 78: ahto.identity.v1.NetworkPolicy.idle_timeout:type_name -> google.protobuf.Duration
+	121, // 79: ahto.identity.v1.NetworkPolicy.absolute_timeout:type_name -> google.protobuf.Duration
+	4,   // 80: ahto.identity.v1.NetworkPolicy.outage:type_name -> ahto.identity.v1.OutagePolicy
+	11,  // 81: ahto.identity.v1.NetworkPolicy.names:type_name -> ahto.identity.v1.NetworkPolicy.Names
+	121, // 82: ahto.identity.v1.NetworkPolicy.epoch_lifetime:type_name -> google.protobuf.Duration
+	119, // 83: ahto.identity.v1.NetworkPolicy.authenticators:type_name -> ahto.identity.v1.NetworkPolicy.Authenticators
+	80,  // 84: ahto.identity.v1.GetNetworkPolicyResponse.policy:type_name -> ahto.identity.v1.NetworkPolicy
+	80,  // 85: ahto.identity.v1.SetNetworkPolicyRequest.policy:type_name -> ahto.identity.v1.NetworkPolicy
+	80,  // 86: ahto.identity.v1.SetNetworkPolicyResponse.policy:type_name -> ahto.identity.v1.NetworkPolicy
+	0,   // 87: ahto.identity.v1.Guardian.key_type:type_name -> ahto.identity.v1.KeyType
+	120, // 88: ahto.identity.v1.Guardian.last_signed_at:type_name -> google.protobuf.Timestamp
+	12,  // 89: ahto.identity.v1.QuorumRequest.kind:type_name -> ahto.identity.v1.QuorumRequest.Kind
+	13,  // 90: ahto.identity.v1.QuorumRequest.state:type_name -> ahto.identity.v1.QuorumRequest.State
+	120, // 91: ahto.identity.v1.QuorumRequest.expires_at:type_name -> google.protobuf.Timestamp
+	85,  // 92: ahto.identity.v1.ListGuardiansResponse.guardians:type_name -> ahto.identity.v1.Guardian
+	120, // 93: ahto.identity.v1.ListGuardiansResponse.last_rehearsal_at:type_name -> google.protobuf.Timestamp
+	86,  // 94: ahto.identity.v1.ListGuardiansResponse.open_requests:type_name -> ahto.identity.v1.QuorumRequest
+	85,  // 95: ahto.identity.v1.SetGuardiansRequest.guardians:type_name -> ahto.identity.v1.Guardian
+	86,  // 96: ahto.identity.v1.SetGuardiansResponse.request:type_name -> ahto.identity.v1.QuorumRequest
+	86,  // 97: ahto.identity.v1.StartRecoveryRehearsalResponse.request:type_name -> ahto.identity.v1.QuorumRequest
+	86,  // 98: ahto.identity.v1.RekeyCAResponse.request:type_name -> ahto.identity.v1.QuorumRequest
+	86,  // 99: ahto.identity.v1.SignQuorumRequestResponse.request:type_name -> ahto.identity.v1.QuorumRequest
+	86,  // 100: ahto.identity.v1.CancelQuorumRequestResponse.request:type_name -> ahto.identity.v1.QuorumRequest
+	120, // 101: ahto.identity.v1.AuditEvent.time:type_name -> google.protobuf.Timestamp
+	14,  // 102: ahto.identity.v1.AuditEvent.outcome:type_name -> ahto.identity.v1.AuditEvent.Outcome
+	15,  // 103: ahto.identity.v1.AuditEvent.scope:type_name -> ahto.identity.v1.AuditEvent.Scope
+	120, // 104: ahto.identity.v1.ListAuditEventsRequest.since:type_name -> google.protobuf.Timestamp
+	120, // 105: ahto.identity.v1.ListAuditEventsRequest.until:type_name -> google.protobuf.Timestamp
+	101, // 106: ahto.identity.v1.ListAuditEventsResponse.events:type_name -> ahto.identity.v1.AuditEvent
+	120, // 107: ahto.identity.v1.ExportAuditEventsRequest.since:type_name -> google.protobuf.Timestamp
+	120, // 108: ahto.identity.v1.ExportAuditEventsRequest.until:type_name -> google.protobuf.Timestamp
+	101, // 109: ahto.identity.v1.ExportAuditEventsResponse.event:type_name -> ahto.identity.v1.AuditEvent
+	5,   // 110: ahto.identity.v1.ProviderConfig.provider:type_name -> ahto.identity.v1.Provider
+	106, // 111: ahto.identity.v1.SignInRules.providers:type_name -> ahto.identity.v1.ProviderConfig
+	107, // 112: ahto.identity.v1.SignInRules.org_rules:type_name -> ahto.identity.v1.OrgRule
+	121, // 113: ahto.identity.v1.SignInRules.check_every:type_name -> google.protobuf.Duration
+	121, // 114: ahto.identity.v1.SignInRules.resign_grace:type_name -> google.protobuf.Duration
+	121, // 115: ahto.identity.v1.SignInRules.unknown_cap:type_name -> google.protobuf.Duration
+	121, // 116: ahto.identity.v1.SignInRules.gone_min_gap:type_name -> google.protobuf.Duration
+	5,   // 117: ahto.identity.v1.StartProviderSignInRequest.provider:type_name -> ahto.identity.v1.Provider
+	120, // 118: ahto.identity.v1.StartProviderSignInResponse.expires_at:type_name -> google.protobuf.Timestamp
+	16,  // 119: ahto.identity.v1.WatchSignInResponse.state:type_name -> ahto.identity.v1.WatchSignInResponse.State
+	120, // 120: ahto.identity.v1.WatchSignInResponse.binding_expires_at:type_name -> google.protobuf.Timestamp
+	17,  // 121: ahto.identity.v1.FinishProviderSignInResponse.outcome:type_name -> ahto.identity.v1.FinishProviderSignInResponse.Outcome
+	120, // 122: ahto.identity.v1.FinishProviderSignInResponse.binding_expires_at:type_name -> google.protobuf.Timestamp
+	47,  // 123: ahto.identity.v1.BindDeviceKeyRequest.credential:type_name -> ahto.identity.v1.NewCredential
+	38,  // 124: ahto.identity.v1.BindDeviceKeyResponse.person:type_name -> ahto.identity.v1.Person
+	26,  // 125: ahto.identity.v1.BindDeviceKeyResponse.session:type_name -> ahto.identity.v1.Session
+	44,  // 126: ahto.identity.v1.BindDeviceKeyResponse.credential:type_name -> ahto.identity.v1.Credential
+	18,  // 127: ahto.identity.v1.IdentityService.CreateSignInChallenge:input_type -> ahto.identity.v1.CreateSignInChallengeRequest
+	20,  // 128: ahto.identity.v1.IdentityService.VerifySignIn:input_type -> ahto.identity.v1.VerifySignInRequest
+	24,  // 129: ahto.identity.v1.IdentityService.CreateOneTimeCode:input_type -> ahto.identity.v1.CreateOneTimeCodeRequest
+	27,  // 130: ahto.identity.v1.IdentityService.GetSession:input_type -> ahto.identity.v1.GetSessionRequest
+	29,  // 131: ahto.identity.v1.IdentityService.ListSessions:input_type -> ahto.identity.v1.ListSessionsRequest
+	31,  // 132: ahto.identity.v1.IdentityService.RevokeSession:input_type -> ahto.identity.v1.RevokeSessionRequest
+	33,  // 133: ahto.identity.v1.IdentityService.SignOut:input_type -> ahto.identity.v1.SignOutRequest
+	35,  // 134: ahto.identity.v1.IdentityService.GetAuthorityStatus:input_type -> ahto.identity.v1.GetAuthorityStatusRequest
+	40,  // 135: ahto.identity.v1.IdentityService.ListPersons:input_type -> ahto.identity.v1.ListPersonsRequest
+	42,  // 136: ahto.identity.v1.IdentityService.GetPerson:input_type -> ahto.identity.v1.GetPersonRequest
+	45,  // 137: ahto.identity.v1.IdentityService.ListCredentials:input_type -> ahto.identity.v1.ListCredentialsRequest
+	50,  // 138: ahto.identity.v1.IdentityService.AddCredential:input_type -> ahto.identity.v1.AddCredentialRequest
+	53,  // 139: ahto.identity.v1.IdentityService.ListWorkloads:input_type -> ahto.identity.v1.ListWorkloadsRequest
+	55,  // 140: ahto.identity.v1.IdentityService.AdmitWorkload:input_type -> ahto.identity.v1.AdmitWorkloadRequest
+	58,  // 141: ahto.identity.v1.IdentityService.CreateInvite:input_type -> ahto.identity.v1.CreateInviteRequest
+	60,  // 142: ahto.identity.v1.IdentityService.ListInvites:input_type -> ahto.identity.v1.ListInvitesRequest
+	62,  // 143: ahto.identity.v1.IdentityService.AcceptInvite:input_type -> ahto.identity.v1.AcceptInviteRequest
+	64,  // 144: ahto.identity.v1.IdentityService.GrantRole:input_type -> ahto.identity.v1.GrantRoleRequest
+	66,  // 145: ahto.identity.v1.IdentityService.RevokeRole:input_type -> ahto.identity.v1.RevokeRoleRequest
+	68,  // 146: ahto.identity.v1.IdentityService.Revoke:input_type -> ahto.identity.v1.RevokeRequest
+	70,  // 147: ahto.identity.v1.IdentityService.LiftSuspension:input_type -> ahto.identity.v1.LiftSuspensionRequest
+	73,  // 148: ahto.identity.v1.IdentityService.WatchRemoval:input_type -> ahto.identity.v1.WatchRemovalRequest
+	74,  // 149: ahto.identity.v1.IdentityService.GetRemoval:input_type -> ahto.identity.v1.GetRemovalRequest
+	78,  // 150: ahto.identity.v1.IdentityService.ConfirmRemovalStep:input_type -> ahto.identity.v1.ConfirmRemovalStepRequest
+	81,  // 151: ahto.identity.v1.IdentityService.GetNetworkPolicy:input_type -> ahto.identity.v1.GetNetworkPolicyRequest
+	83,  // 152: ahto.identity.v1.IdentityService.SetNetworkPolicy:input_type -> ahto.identity.v1.SetNetworkPolicyRequest
+	87,  // 153: ahto.identity.v1.IdentityService.ListGuardians:input_type -> ahto.identity.v1.ListGuardiansRequest
+	89,  // 154: ahto.identity.v1.IdentityService.SetGuardians:input_type -> ahto.identity.v1.SetGuardiansRequest
+	91,  // 155: ahto.identity.v1.IdentityService.StartRecoveryRehearsal:input_type -> ahto.identity.v1.StartRecoveryRehearsalRequest
+	93,  // 156: ahto.identity.v1.IdentityService.CheckpointLog:input_type -> ahto.identity.v1.CheckpointLogRequest
+	97,  // 157: ahto.identity.v1.IdentityService.SignQuorumRequest:input_type -> ahto.identity.v1.SignQuorumRequestRequest
+	99,  // 158: ahto.identity.v1.IdentityService.CancelQuorumRequest:input_type -> ahto.identity.v1.CancelQuorumRequestRequest
+	95,  // 159: ahto.identity.v1.IdentityService.RekeyCA:input_type -> ahto.identity.v1.RekeyCARequest
+	102, // 160: ahto.identity.v1.IdentityService.ListAuditEvents:input_type -> ahto.identity.v1.ListAuditEventsRequest
+	104, // 161: ahto.identity.v1.IdentityService.ExportAuditEvents:input_type -> ahto.identity.v1.ExportAuditEventsRequest
+	109, // 162: ahto.identity.v1.IdentityService.StartProviderSignIn:input_type -> ahto.identity.v1.StartProviderSignInRequest
+	115, // 163: ahto.identity.v1.IdentityService.FinishProviderSignIn:input_type -> ahto.identity.v1.FinishProviderSignInRequest
+	111, // 164: ahto.identity.v1.IdentityService.CompleteSignIn:input_type -> ahto.identity.v1.CompleteSignInRequest
+	113, // 165: ahto.identity.v1.IdentityService.WatchSignIn:input_type -> ahto.identity.v1.WatchSignInRequest
+	117, // 166: ahto.identity.v1.IdentityService.BindDeviceKey:input_type -> ahto.identity.v1.BindDeviceKeyRequest
+	19,  // 167: ahto.identity.v1.IdentityService.CreateSignInChallenge:output_type -> ahto.identity.v1.CreateSignInChallengeResponse
+	23,  // 168: ahto.identity.v1.IdentityService.VerifySignIn:output_type -> ahto.identity.v1.VerifySignInResponse
+	25,  // 169: ahto.identity.v1.IdentityService.CreateOneTimeCode:output_type -> ahto.identity.v1.CreateOneTimeCodeResponse
+	28,  // 170: ahto.identity.v1.IdentityService.GetSession:output_type -> ahto.identity.v1.GetSessionResponse
+	30,  // 171: ahto.identity.v1.IdentityService.ListSessions:output_type -> ahto.identity.v1.ListSessionsResponse
+	32,  // 172: ahto.identity.v1.IdentityService.RevokeSession:output_type -> ahto.identity.v1.RevokeSessionResponse
+	34,  // 173: ahto.identity.v1.IdentityService.SignOut:output_type -> ahto.identity.v1.SignOutResponse
+	36,  // 174: ahto.identity.v1.IdentityService.GetAuthorityStatus:output_type -> ahto.identity.v1.GetAuthorityStatusResponse
+	41,  // 175: ahto.identity.v1.IdentityService.ListPersons:output_type -> ahto.identity.v1.ListPersonsResponse
+	43,  // 176: ahto.identity.v1.IdentityService.GetPerson:output_type -> ahto.identity.v1.GetPersonResponse
+	46,  // 177: ahto.identity.v1.IdentityService.ListCredentials:output_type -> ahto.identity.v1.ListCredentialsResponse
+	51,  // 178: ahto.identity.v1.IdentityService.AddCredential:output_type -> ahto.identity.v1.AddCredentialResponse
+	54,  // 179: ahto.identity.v1.IdentityService.ListWorkloads:output_type -> ahto.identity.v1.ListWorkloadsResponse
+	56,  // 180: ahto.identity.v1.IdentityService.AdmitWorkload:output_type -> ahto.identity.v1.AdmitWorkloadResponse
+	59,  // 181: ahto.identity.v1.IdentityService.CreateInvite:output_type -> ahto.identity.v1.CreateInviteResponse
+	61,  // 182: ahto.identity.v1.IdentityService.ListInvites:output_type -> ahto.identity.v1.ListInvitesResponse
+	63,  // 183: ahto.identity.v1.IdentityService.AcceptInvite:output_type -> ahto.identity.v1.AcceptInviteResponse
+	65,  // 184: ahto.identity.v1.IdentityService.GrantRole:output_type -> ahto.identity.v1.GrantRoleResponse
+	67,  // 185: ahto.identity.v1.IdentityService.RevokeRole:output_type -> ahto.identity.v1.RevokeRoleResponse
+	69,  // 186: ahto.identity.v1.IdentityService.Revoke:output_type -> ahto.identity.v1.RevokeResponse
+	71,  // 187: ahto.identity.v1.IdentityService.LiftSuspension:output_type -> ahto.identity.v1.LiftSuspensionResponse
+	76,  // 188: ahto.identity.v1.IdentityService.WatchRemoval:output_type -> ahto.identity.v1.WatchRemovalResponse
+	75,  // 189: ahto.identity.v1.IdentityService.GetRemoval:output_type -> ahto.identity.v1.GetRemovalResponse
+	79,  // 190: ahto.identity.v1.IdentityService.ConfirmRemovalStep:output_type -> ahto.identity.v1.ConfirmRemovalStepResponse
+	82,  // 191: ahto.identity.v1.IdentityService.GetNetworkPolicy:output_type -> ahto.identity.v1.GetNetworkPolicyResponse
+	84,  // 192: ahto.identity.v1.IdentityService.SetNetworkPolicy:output_type -> ahto.identity.v1.SetNetworkPolicyResponse
+	88,  // 193: ahto.identity.v1.IdentityService.ListGuardians:output_type -> ahto.identity.v1.ListGuardiansResponse
+	90,  // 194: ahto.identity.v1.IdentityService.SetGuardians:output_type -> ahto.identity.v1.SetGuardiansResponse
+	92,  // 195: ahto.identity.v1.IdentityService.StartRecoveryRehearsal:output_type -> ahto.identity.v1.StartRecoveryRehearsalResponse
+	94,  // 196: ahto.identity.v1.IdentityService.CheckpointLog:output_type -> ahto.identity.v1.CheckpointLogResponse
+	98,  // 197: ahto.identity.v1.IdentityService.SignQuorumRequest:output_type -> ahto.identity.v1.SignQuorumRequestResponse
+	100, // 198: ahto.identity.v1.IdentityService.CancelQuorumRequest:output_type -> ahto.identity.v1.CancelQuorumRequestResponse
+	96,  // 199: ahto.identity.v1.IdentityService.RekeyCA:output_type -> ahto.identity.v1.RekeyCAResponse
+	103, // 200: ahto.identity.v1.IdentityService.ListAuditEvents:output_type -> ahto.identity.v1.ListAuditEventsResponse
+	105, // 201: ahto.identity.v1.IdentityService.ExportAuditEvents:output_type -> ahto.identity.v1.ExportAuditEventsResponse
+	110, // 202: ahto.identity.v1.IdentityService.StartProviderSignIn:output_type -> ahto.identity.v1.StartProviderSignInResponse
+	116, // 203: ahto.identity.v1.IdentityService.FinishProviderSignIn:output_type -> ahto.identity.v1.FinishProviderSignInResponse
+	112, // 204: ahto.identity.v1.IdentityService.CompleteSignIn:output_type -> ahto.identity.v1.CompleteSignInResponse
+	114, // 205: ahto.identity.v1.IdentityService.WatchSignIn:output_type -> ahto.identity.v1.WatchSignInResponse
+	118, // 206: ahto.identity.v1.IdentityService.BindDeviceKey:output_type -> ahto.identity.v1.BindDeviceKeyResponse
+	167, // [167:207] is the sub-list for method output_type
+	127, // [127:167] is the sub-list for method input_type
+	127, // [127:127] is the sub-list for extension type_name
+	127, // [127:127] is the sub-list for extension extendee
+	0,   // [0:127] is the sub-list for field type_name
 }
 
 func init() { file_ahto_identity_v1_identity_proto_init() }
@@ -8279,8 +9320,8 @@ func file_ahto_identity_v1_identity_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_identity_v1_identity_proto_rawDesc), len(file_ahto_identity_v1_identity_proto_rawDesc)),
-			NumEnums:      16,
-			NumMessages:   92,
+			NumEnums:      18,
+			NumMessages:   102,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

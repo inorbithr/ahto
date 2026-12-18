@@ -80,3 +80,17 @@ Change (tests only; `Node.Self().Listen` already shows the bound address, so no 
 Duplicates left: `loopNode.addr` (`cli/p2p_multinode_test.go`) and `addr` (`src/p2p/p2p_test.go`) both build a TCP listen address with the peer ID from `Self().Listen`. They sit in different packages, whose test files cannot be imported, and sharing them would mean an exported non-test helper, so they stay as two small copies. `bindError` stays in `cli` (it checks the requested transports; the p2p tests need the empty-set check only).
 
 Proof: runs under load on the Linux host are in the pull request. Not reproduced from a red run here; the cause is read from the CI log and the code.
+
+# Addendum 2026-12-17: TestRevokedWindowOpensNothingElse waited for the OS to tell a holding peer (issue 1795)
+
+The issue read the line "the window lasted 2.0027s (bound 2s)" as a failed wall-clock bound. It is a `t.Logf`; the assertion is `bound-200ms <= d <= bound+2s` (1.8 s to 4 s), so 2.0027 s never failed it, and the code sets its own deadline (`RevokedNoticeTimeout`, `revoked.go`) with no injected clock in the package. The only failure was the next line, "the open phone stream: the stream stayed open": a separate cause, not a consequence of the timing.
+
+Reproduced on the Mac, unloaded (2026-12-17): `go test -count=8 -run TestRevokedWindowOpensNothingElse` failed 3 of 8; the Linux host passed 288 of 288 (24 binaries at GOMAXPROCS=2, race) and 50 of 50. In a failing run the node's side was closed (`Connectedness` NotConnected, no connection to the peer) while the peer's side still showed one open TCP connection; it learned of the close about 28 s later (the yamux keep-alive), never within the 3 s `wantReset` allows. A matrix of 5 runs per case isolated the trigger: with the peer's notice handler holding the stream unread (the test's `held`, "takes it and never answers"), the peer was not told in 6 of 10 runs; without it, in 0 of 10, with or without a phone stream. The node's close completed (no goroutine stuck in a close); why a holding peer misses the TCP close on macOS was not found.
+
+Decision: test fix. The test now asserts the node's own side of the open phone stream (the hub holds one before the revoke and none after the cut) instead of waiting on the peer's `Recv`, which measures the operating system. The product is unchanged. Not proven: whether libp2p or the OS keeps the close from a peer holding an unread stream (macOS only so far); a real revoked peer that holds the notice stream learns of the cut late, though the node refuses it everything meanwhile.
+
+# Addendum 2026-12-17: TestParentProbes timed out starting ps under load (main run 50141242068)
+
+Main CI on 5ea1dae1, a deploy-role change that does not touch `src/debug`, failed `TestParentProbes` in `src/debug/rewrite/toolexec` with `psComm ""` after 2.02 s. The probe helpers (`lsof`, `ps`) run under a 2 s `probeTimeout`. On a runner busy with the whole test job, starting `ps` took longer than that, so the probe returned empty. It was not wrong.
+
+Decision: test fix. `probeTimeout` becomes a package var, and the test raises it to 30 s for its own run, then restores it. No test in the package runs in parallel. The test checks what the probes find, not how fast they answer. The production bound stays 2 s.

@@ -1,0 +1,34 @@
+---
+# The rescue of the relay and identity runs: put each backed-up file back, run the caller's own undo (the file
+# named by ahto_restore_undo, if any), restart ahto and reload caddy on the old files, and fail the run.
+# In: ahto_restore_files (a list of {backup, dest}; an empty backup is skipped), ahto_restore_msg,
+# ahto_restore_restart (bool), ahto_restore_caddy (bool, reload caddy).
+- name: Restore the backups
+  ansible.builtin.copy:
+    src: "{{ item.backup }}"
+    dest: "{{ item.dest }}"
+    remote_src: true
+    mode: preserve
+  loop: "{{ ahto_restore_files | selectattr('backup', 'truthy') | list }}"
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Undo what the run added besides the files
+  ansible.builtin.include_tasks: "{{ ahto_restore_undo }}"
+  when: ahto_restore_undo | default('') | length > 0
+
+- name: Reload caddy on the old Caddyfile
+  ansible.builtin.systemd_service:
+    name: caddy.service
+    state: reloaded
+  when: ahto_restore_caddy | default(false) | bool and ahto_manage_services | bool
+
+- name: Restart ahto on the old files
+  ansible.builtin.systemd_service:
+    name: ahto.service
+    state: restarted
+  when: ahto_restore_restart | bool and ahto_manage_services | bool
+
+- name: Fail the run
+  ansible.builtin.fail:
+    msg: "{{ ahto_restore_msg }}{{ (' First failure: ' ~ ahto_restore_why) if ahto_restore_why | default('') | length > 0 else '' }}"

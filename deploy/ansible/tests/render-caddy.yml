@@ -1,0 +1,44 @@
+---
+# Renders the role's Caddyfile.j2 on this machine and checks that Caddy decides the client address:
+# the Cloudflare ranges are the only trusted proxies, and CF-Connecting-IP, X-Real-IP and X-Forwarded-For
+# are overwritten with {client_ip} before ahto sees the request, so a forged one gets no fresh rate-limit
+# bucket (atlas/study 0123). No host is touched. Run by scripts/deploy-check.sh ansible; or:
+# ansible-playbook tests/render-caddy.yml [-e caddyfile_out=/path] (the file can then go to `caddy validate`).
+- name: Check the rendered Caddyfile
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    caddyfile_out: ""
+  tasks:
+    - name: Load the role defaults
+      ansible.builtin.include_vars:
+        file: ../roles/ahto/defaults/main.yml
+
+    - name: Render with a domain
+      ansible.builtin.set_fact:
+        caddyfile: "{{ lookup('ansible.builtin.template', '../roles/ahto/templates/Caddyfile.j2') }}"
+        ahto_domain: demo.example.org
+
+    - name: Keep the rendered file when asked
+      ansible.builtin.copy:
+        content: "{{ caddyfile }}"
+        dest: "{{ caddyfile_out }}"
+        mode: "0644"
+      when: caddyfile_out | length > 0
+
+    - name: Check
+      ansible.builtin.assert:
+        that:
+          - "'trusted_proxies static ' + (ahto_cloudflare_ranges | join(' ')) in caddyfile"
+          - ahto_cloudflare_ranges | length > 0
+          - "'trusted_proxies_strict' in caddyfile"
+          - "'client_ip_headers CF-Connecting-IP X-Forwarded-For' in caddyfile"
+          - "'header_up CF-Connecting-IP {client_ip}' in caddyfile"
+          - "'header_up X-Real-IP {client_ip}' in caddyfile"
+          - "'header_up X-Forwarded-For {client_ip}' in caddyfile"
+          # one proxy, so every header_up of the client address sits in it (none is passed through)
+          - caddyfile | regex_findall('reverse_proxy ') | length == 1
+          - caddyfile | regex_findall('header_up (CF-Connecting-IP|X-Real-IP|X-Forwarded-For) \{client_ip\}') | length == 3
+          - caddyfile.index('trusted_proxies') < caddyfile.index('(demo)')
+        quiet: true

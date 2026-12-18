@@ -25,6 +25,20 @@ service BaseService {
     option (google.api.http) = {get: "/v1/base/info"};
   }
 
+  // Says what the machine the gateway runs on offers for an OS-level agent sandbox: the
+  // kernel, the Landlock ABI, seccomp filter mode, unprivileged user namespaces, cgroup v2
+  // delegation and whether it runs in a container (Linux), sandbox-exec (macOS), and whether
+  // the Firecracker provider could run. It is read once at start-up and cached; asking
+  // costs no probe. It reports facts only: no run uses a sandbox from it yet, so it never
+  // says a sandbox is active (RFC 0061). A gateway in public mode answers a caller who is
+  // not a signed-in person an empty response, and a signed-in person the item names and
+  // statuses without the kernel, the values and the reasons.
+  rpc GetSandbox(GetSandboxRequest) returns (GetSandboxResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/base/sandbox"};
+  }
+
   // Lists the backends the gateway forwards to, with the services each one serves and
   // whether its descriptors are loaded.
   rpc ListServices(ListServicesRequest) returns (ListServicesResponse) {
@@ -229,6 +243,38 @@ message Surface {
   string name = 1;
   // Where it is mounted. Empty for grpc, which is told by its content type.
   string path = 2;
+}
+
+// GetSandboxRequest is the input of GetSandbox.
+message GetSandboxRequest {}
+
+// GetSandboxResponse is the output of GetSandbox: what the host offers, probed once.
+message GetSandboxResponse {
+  // The operating system as Go names it: "linux", "darwin" or "windows".
+  string os = 1;
+  // The CPU architecture as Go names it, such as arm64.
+  string arch = 2;
+  // The kernel's name and release, such as "Linux 6.8.0-1" or "Darwin 25.1.0". Empty on a
+  // public gateway.
+  string kernel = 3;
+  // When the probe ran, RFC 3339 in UTC. It ran once, at the first ask or at start-up.
+  string probed_at = 4;
+  // One entry per probed fact, in a fixed order: landlock, seccomp, userns, cgroup2 and
+  // container on Linux, seatbelt on macOS, and firecracker everywhere.
+  repeated SandboxItem items = 5;
+}
+
+// SandboxItem is one probed fact.
+message SandboxItem {
+  // The fact: landlock, seccomp, userns, cgroup2, container, seatbelt or firecracker.
+  string name = 1;
+  // "ok" when the host offers it, "missing" when it does not. For container, "ok" means the
+  // gateway runs inside a container (a fact to read, not a defect).
+  string status = 2;
+  // The short fact behind the status, such as "abi 4" or "docker". Empty when missing.
+  string value = 3;
+  // Why, in one sentence. Empty on a public gateway.
+  string reason = 4;
 }
 
 // ListServicesRequest is the input of ListServices.

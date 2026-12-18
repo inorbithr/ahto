@@ -67,8 +67,9 @@ func mainModuleDir(cwd, gowork string) string {
 	return root
 }
 
-// probeTimeout bounds each helper process (lsof, ps) a lookup starts.
-const probeTimeout = 2 * time.Second
+// probeTimeout bounds each helper process (lsof, ps) a lookup starts. A var so a test on a
+// loaded runner can wait longer; nothing else writes it.
+var probeTimeout = 2 * time.Second
 
 // parentExe is the executable of process pid: /proc on Linux, ps elsewhere.
 func parentExe(pid int) string {

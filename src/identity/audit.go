@@ -104,6 +104,12 @@ type auditRow struct {
 	at             int64  // a node row's offset in its file
 }
 
+// invite is what a join through an invite entry gives: its roles, and for how long (0 for no end).
+type invite struct {
+	roles  p2p.RoleSet
+	access uint64 // seconds from the join
+}
+
 // netIndex is the log's entries as audit rows. Each call reads only the entries appended
 // since the last, and starts over when the log is no longer the one it read.
 type netIndex struct {
@@ -113,10 +119,10 @@ type netIndex struct {
 	rows   []auditRow
 	people map[string]string // credential key to person id
 
-	persons map[string]*personRow    // person id to what the log says of them (persons.go)
-	invites map[[32]byte]p2p.RoleSet // invite entry hash to the roles a join through it gets
-	owner   string                   // the first person the log admits
-	reader  uint64                   // the log's minimum reader so far, which says whether a grant's expiry counts
+	persons map[string]*personRow // person id to what the log says of them (persons.go)
+	invites map[[32]byte]invite   // invite entry hash to what a join through it gets
+	owner   string                // the first person the log admits
+	reader  uint64                // the log's minimum reader so far, which says whether a grant's expiry counts
 
 	workloads map[string]*workloadRow // peer id bytes to the workload the log admitted (workloads.go)
 }
@@ -134,7 +140,7 @@ func (x *netIndex) update(log *p2p.LogV2) []auditRow {
 func (x *netIndex) read(log *p2p.LogV2) {
 	if h, ok := log.HeadAt(x.n); !ok || h != x.head || x.people == nil {
 		x.n, x.head, x.rows, x.people = 0, [sha256.Size]byte{}, nil, map[string]string{}
-		x.persons, x.invites, x.owner, x.reader = map[string]*personRow{}, map[[32]byte]p2p.RoleSet{}, "", 0
+		x.persons, x.invites, x.owner, x.reader = map[string]*personRow{}, map[[32]byte]invite{}, "", 0
 		x.workloads = map[string]*workloadRow{}
 	}
 	for w := range walkLog(log, x.n) {

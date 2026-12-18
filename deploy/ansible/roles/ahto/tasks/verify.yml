@@ -1,0 +1,32 @@
+---
+# After a change to ahto.yaml: check the file on the controller (it parses and has one top-level p2p key),
+# restart ahto and wait for /healthz. In: ahto_verify_restart (bool, restart only when something changed).
+# Any failure ends the caller's block, whose rescue restores the backups (tasks/restore.yml).
+- name: Read the result
+  ansible.builtin.slurp:
+    src: "{{ ahto_config_path }}"
+  register: ahto_verify_file
+  no_log: true
+
+- name: Check it parses and has one top-level p2p key
+  ansible.builtin.assert:
+    that:
+      - ahto_verify_file.content | b64decode | from_yaml is mapping
+      - (ahto_verify_file.content | b64decode).splitlines() | select('match', '^p2p:') | list | length == 1
+    quiet: true
+  no_log: true
+
+- name: Restart ahto
+  ansible.builtin.systemd_service:
+    name: ahto.service
+    state: restarted
+  when: ahto_verify_restart | bool and ahto_manage_services | bool
+
+- name: Wait for /healthz
+  ansible.builtin.uri:
+    url: "{{ ahto_healthz_url }}"
+  register: ahto_verify_health
+  until: ahto_verify_health.status == 200
+  retries: "{{ ahto_relay_health_retries }}"
+  delay: "{{ ahto_relay_health_delay }}"
+  when: ahto_verify_restart | bool and ahto_manage_services | bool

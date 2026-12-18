@@ -152,6 +152,7 @@ func TestForgedLoopbackHeaderIgnored(t *testing.T) {
 	r := httptest.NewRequestWithContext(t.Context(), "GET", "/v1/x", nil)
 	r.Header.Set(MDLoopback, "1")
 	r.Header.Set(MDPerson, "p1")
+	r.Header.Set(MDAddr, "198.51.100.77")
 	c := callerOf(httptest.NewRecorder(), r, false)
 	md, _ := metadata.FromOutgoingContext(c.outgoing(r.Context(), "", SurfaceREST))
 	if got := md.Get(MDLoopback); len(got) != 0 {
@@ -159,6 +160,12 @@ func TestForgedLoopbackHeaderIgnored(t *testing.T) {
 	}
 	if got := md.Get(MDPerson); len(got) != 1 || got[0] != "" {
 		t.Errorf("forged person header reached the backend: %q", got)
+	}
+	// The address the limiter keys is the gateway's own, never a client's header named ahto-addr.
+	for _, v := range md.Get(MDAddr) {
+		if v == "198.51.100.77" {
+			t.Errorf("forged ahto-addr header reached the backend: %q", md.Get(MDAddr))
+		}
 	}
 }
 

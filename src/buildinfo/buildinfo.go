@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/inorbithr/ahto/src/internal/container"
 	"github.com/inorbithr/ahto/src/internal/datadir"
 	"github.com/inorbithr/ahto/src/upgrade"
 )
@@ -196,16 +197,8 @@ func readProbe() probe {
 	return p
 }
 
-// inContainer is true when Docker (/.dockerenv), Podman (/run/.containerenv) or Kubernetes
-// (KUBERNETES_SERVICE_HOST) says so.
-func inContainer() bool {
-	for _, f := range []string{"/.dockerenv", "/run/.containerenv"} {
-		if _, err := os.Stat(f); err == nil {
-			return true
-		}
-	}
-	return os.Getenv("KUBERNETES_SERVICE_HOST") != ""
-}
+// inContainer is true when Docker, Podman or Kubernetes says so (src/internal/container).
+func inContainer() bool { return container.Kind() != "" }
 
 var probed = sync.OnceValue(readProbe)
 

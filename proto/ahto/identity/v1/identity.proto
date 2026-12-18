@@ -9,8 +9,9 @@ syntax = "proto3";
 // secret never appears in a message: the gateway sets it as a cookie (HTTP) or as the
 // ahto-session metadata (gRPC). Lists page as ADR 0004 says.
 //
-// Only CreateSignInChallenge, VerifySignIn, CreateOneTimeCode and AcceptInvite are
-// callable without a session. The server's `public: true` never opens any other method of
+// Only CreateSignInChallenge, VerifySignIn, CreateOneTimeCode, AcceptInvite and the
+// provider sign-in calls (StartProviderSignIn, FinishProviderSignIn, CompleteSignIn,
+// WatchSignIn, BindDeviceKey) are callable without a session. The server's `public: true` never opens any other method of
 // this service.
 package ahto.identity.v1;
 
@@ -385,6 +386,58 @@ service IdentityService {
     option (ahto.options.v1.needs) = NEED_ADMIN;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/audit/export"};
+  }
+
+  // Starts a sign-in with Google or GitHub (atlas/rfc/0059, 4.1). The gateway makes the PKCE
+  // verifier and the browser's return address, the authority makes the state and the nonce;
+  // the answer says where the browser goes (begin_url) and what the app watches (sign_in_id).
+  // The app sends the hash of the device key it will bind; no other key can. No session.
+  rpc StartProviderSignIn(StartProviderSignInRequest) returns (StartProviderSignInResponse) {
+    option (ahto.options.v1.needs) = NEED_PUBLIC;
+    option (google.api.http) = {
+      post: "/v1/identity/provider/start"
+      body: "*"
+    };
+  }
+  // The gateway hands the authority the code its callback received and the PKCE verifier it
+  // kept; the authority exchanges them with the provider and applies the network's rules. An
+  // app never calls it (the state is not the app's). No session.
+  rpc FinishProviderSignIn(FinishProviderSignInRequest) returns (FinishProviderSignInResponse) {
+    option (ahto.options.v1.needs) = NEED_PUBLIC;
+    option (google.api.http) = {
+      post: "/v1/identity/provider/finish"
+      body: "*"
+    };
+  }
+  // The code and state a listener of the app's own (a gateway in a container), or the phone
+  // through its paired Mac, brought back from the browser. The same function as the gateway's
+  // GET /signin/callback. It needs the completion key. No session.
+  rpc CompleteSignIn(CompleteSignInRequest) returns (CompleteSignInResponse) {
+    option (ahto.options.v1.needs) = NEED_PUBLIC;
+    option (google.api.http) = {
+      post: "/v1/identity/provider/complete"
+      body: "*"
+    };
+  }
+  // The result of a sign-in, as events: waiting for the browser, exchanging, bind a device
+  // key, pending approval, refused, expired. The app never sees a code, a verifier or a
+  // provider token. The sign_in_id (256 random bits) is the capability. No session.
+  rpc WatchSignIn(WatchSignInRequest) returns (stream WatchSignInResponse) {
+    option (ahto.options.v1.needs) = NEED_PUBLIC;
+    option (ahto.options.v1.long_lived) = true;
+    option (google.api.http) = {get: "/v1/identity/provider/signins/{sign_in_id}/watch"};
+  }
+  // Binds a device key to the person a provider sign-in proved, with the binding token the
+  // watch gave and a possession proof over a nonce of CreateSignInChallenge. A newcomer is
+  // made a person first (an invite, a join and a link, as one sequence of log entries); a
+  // known person gains a credential and a fresh link. The key must hash to the
+  // device_key_hash given at the start. Signs the person in. No session.
+  rpc BindDeviceKey(BindDeviceKeyRequest) returns (BindDeviceKeyResponse) {
+    option (ahto.options.v1.needs) = NEED_PUBLIC;
+    option (google.api.http) = {
+      post: "/v1/identity/provider/bind"
+      body: "*"
+    };
   }
 }
 
@@ -898,6 +951,9 @@ message Invite {
   // The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. Every
   // grant the person who accepts it gets.
   repeated string grants = 9;
+  // How long the roles last after the person joins; unset means no end. After it the
+  // person holds nothing.
+  google.protobuf.Duration access_ttl = 10;
 }
 
 // CreateInviteRequest is the input of CreateInvite.
@@ -912,6 +968,10 @@ message CreateInviteRequest {
   // The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. The person
   // who accepts it gets role and these together.
   repeated string grants = 4;
+  // How long the roles last after the person joins, up to a year; unset means no end. The
+  // join gives them as a grant that expires (atlas/rfc/0047), so after it the person holds
+  // nothing and the credential stays. Not for network.admin.
+  google.protobuf.Duration access_ttl = 5;
 }
 
 // CreateInviteResponse is the output of CreateInvite.
@@ -1589,4 +1649,148 @@ message SignInRules {
   // and all signers together (0 means 10).
   int32 removals_per_admin_hour = 12;
   int32 removals_per_network_hour = 13;
+}
+
+// StartProviderSignInRequest starts a sign-in with an outside account (atlas/rfc/0059, 4.1).
+message StartProviderSignInRequest {
+  // The outside account that signs the person in: google or github, as the network's rules turn on.
+  Provider provider = 1;
+  // Set only by a gateway that forwards for a client to a remote authority; an app leaves
+  // both empty, and a request from an app with either set is INVALID_ARGUMENT.
+  string redirect_uri = 2;
+  // base64url SHA-256 of the gateway's PKCE verifier (S256), set only by a gateway that forwards.
+  string code_challenge = 3;
+  // What the device is called ("Anna's MacBook"), for the admin's pending list.
+  string device_label = 4;
+  // True when the sign-in is for the phone app: the provider's mobile client and its app
+  // link are used (ProviderConfig), and the phone relays the browser's answer to its Mac.
+  bool mobile = 5;
+  // SHA-256 of the key the app will bind, as the log keeps it: the key type byte, then the
+  // public key. BindDeviceKey refuses any other key. Required.
+  bytes device_key_hash = 6;
+  // The port of a one-shot listener the app opens on 127.0.0.1 for /signin/callback (1024 to
+  // 65535), when its loopback is not the gateway's. 0 is the gateway's own route.
+  int32 callback_port = 7;
+}
+
+message StartProviderSignInResponse {
+  // The provider's page. Set in an answer to a gateway, never to an app, which opens
+  // begin_url: the begin route sets the cookie the callback needs and then redirects here.
+  string authorization_url = 1;
+  // The unguessable value that ties the callback to this start. Never sent to an app.
+  string state = 2;
+  google.protobuf.Timestamp expires_at = 3;
+  // What the app passes to WatchSignIn. Random, not the state, and never in a URL.
+  string sign_in_id = 4;
+  // 256 random bits for the starting caller only. CompleteSignIn must carry it; the
+  // gateway's own loopback route does not need it. Never in a URL, a log line or argv.
+  bytes completion_key = 5;
+  // http://127.0.0.1:<port>/signin/begin/<single-use nonce>: what the app opens in the
+  // browser.
+  string begin_url = 6;
+}
+
+message CompleteSignInRequest {
+  // The state the provider's redirect carried (the authority made it; the app never saw it in a URL it opened).
+  string state = 1;
+  // The authorization code the provider's redirect carried. Never logged.
+  string code = 2;
+  // The completion_key of StartProviderSignIn. A wrong or missing one is state_unknown and
+  // leaves the state usable.
+  bytes completion_key = 3;
+}
+
+message CompleteSignInResponse {}
+
+message WatchSignInRequest {
+  // The sign_in_id StartProviderSignIn gave: 256 random bits, the capability to watch that one sign-in.
+  string sign_in_id = 1;
+}
+
+// WatchSignInResponse is one step of a provider sign-in.
+message WatchSignInResponse {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_WAITING_BROWSER = 1;
+    // The gateway has the code, the authority is checking.
+    STATE_EXCHANGING = 2;
+    // binding_token is set.
+    STATE_BIND_DEVICE = 3;
+    // request_id is set; the watch stays open until an admin decides.
+    STATE_PENDING_APPROVAL = 4;
+    // reason is set.
+    STATE_REFUSED = 5;
+    STATE_EXPIRED = 6;
+  }
+  State state = 1;
+  string binding_token = 2;
+  google.protobuf.Timestamp binding_expires_at = 3;
+  string request_id = 4;
+  // One of the reasons of FinishProviderSignInResponse.
+  string reason = 5;
+  // What the provider told the authority, so the person sees which account signed in.
+  string account_label = 6;
+  // For the welcome screen; any may be empty.
+  string person_name = 7;
+  string role = 8;
+  string network_name = 9;
+}
+
+// FinishProviderSignInRequest is the gateway's to the authority; no app calls it.
+message FinishProviderSignInRequest {
+  // The state of the sign-in the callback belongs to.
+  string state = 1;
+  // The authorization code the callback received. The provider's token is never in a request.
+  string code = 2;
+  // The PKCE verifier whose hash was the challenge.
+  string code_verifier = 3;
+}
+
+message FinishProviderSignInResponse {
+  enum Outcome {
+    OUTCOME_UNSPECIFIED = 0;
+    // Bind a device key now with BindDeviceKey.
+    OUTCOME_BIND_DEVICE = 1;
+    // An admin must approve first.
+    OUTCOME_PENDING_APPROVAL = 2;
+    // The rules refuse; reason says why in words that name no one else.
+    OUTCOME_REFUSED = 3;
+  }
+  Outcome outcome = 1;
+  // For BIND_DEVICE: 256 random bits the authority made, good for five minutes. Not a
+  // provider token.
+  string binding_token = 2;
+  google.protobuf.Timestamp binding_expires_at = 3;
+  string request_id = 4;
+  // For REFUSED: one of domain_not_allowed, org_or_team_required, email_not_verified,
+  // provider_not_enabled, person_removed, person_suspended, role_not_allowed, state_unknown,
+  // state_expired, code_refused, provider_unavailable, secret_missing.
+  string reason = 5;
+  // "ana@acme.example", "github: ana-dev": shown to the person who signed in and to admins,
+  // never written to the log.
+  string account_label = 6;
+  string person_name = 7;
+  string role = 8;
+  string network_name = 9;
+}
+
+message BindDeviceKeyRequest {
+  // The binding token the watch gave: 256 random bits, five minutes, spent by one bind.
+  string binding_token = 1;
+  // The nonce of CreateSignInChallenge that the new key signed (PossessionText), never
+  // derived from the binding token.
+  bytes nonce = 2;
+  // A new person's display name, as the names policy allows.
+  string display_name = 3;
+  // The device key (a P-256 key from the Secure Enclave, or any KeyType) and its proof.
+  NewCredential credential = 4;
+}
+
+message BindDeviceKeyResponse {
+  Person person = 1;
+  // The secret is a cookie, never here, as for VerifySignIn.
+  Session session = 2;
+  Credential credential = 3;
+  // False when the key was bound already (a re-sign-in).
+  bool added = 4;
 }

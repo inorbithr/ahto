@@ -1,0 +1,51 @@
+# Study 0123: a public node with sign-in on dropped its deny lists and could take a joined network as its authority
+
+Date: 2026-12-17. Refs: RFC 0059 section 14, issue #1811, ADR 0071.
+
+## What broke
+
+Found while preparing sign-in for the public demo, by reading the code at origin/main (2026-12-17):
+
+- `cli/settings.go` (gateway): the P2P, phone-link and picture denies were added only when `m == nil` (sign-in off). With sign-in on, a public node listed peer IDs, addresses and members to any role holding a read.
+- `cli/settings.go` (Validate): nothing refused `authority.member` on a network the node had only joined. Sign-in then follows that network's log, so its admins admin the node.
+- `src/protocol/principal.go` (`setSession`): the cookie was Secure only when the hop to the node was TLS (`c.TLS`), so behind a TLS-ending proxy it was not Secure.
+- `src/identity/service.go`: the key sign-in start, finish and the invite redemption had no bucket of their own.
+
+## Why
+
+Each rule was written for a node with sign-in off or on loopback; turning sign-in on at a public node was not a case anyone had run.
+
+## Fix
+
+`publicAuthority` in `Validate`, `denyP2P`, `Caller.remotePublic`, `Service.throttled`; tests per property (cli/publicidentity_test.go, src/identity/publicsafety_test.go, src/protocol/publicsession_test.go).
+
+## Unproven
+
+A real browser sign-in behind the demo's proxy; "joined" is read as "lists bootstrap peers" because relay is a node-wide setting.
+
+## Note 2026-12-17: the proxy could be bypassed to forge the client address
+
+`clientOf` (`src/protocol/limit.go`) takes `CF-Connecting-IP`, then `X-Real-IP`, from a loopback socket peer before the last `X-Forwarded-For` hop. The demo's Caddyfile passed the request's headers through, so a request that reached Caddy directly (around Cloudflare) could set either header and get a new rate-limit bucket per request: the visitor limits, the per-client sign-in throttle and the tester tier were then open to anyone who could reach the origin.
+
+Fix: the Caddyfile trusts only Cloudflare's published ranges (`ahto_cloudflare_ranges`, read 2026-12-17 from cloudflare.com/ips-v4 and ips-v6) with `trusted_proxies_strict` and `client_ip_headers CF-Connecting-IP X-Forwarded-For`, and overwrites `CF-Connecting-IP`, `X-Real-IP` and `X-Forwarded-For` with `{client_ip}` in the reverse proxy. `deploy/ansible/tests/render-caddy.yml` asserts the render; `scripts/demo-header-check.sh` checks it from outside.
+
+Proof (scratch ahto behind Caddy 2.11.8 on a build host, own data dir, loopback ports, request bucket 10 at once then 1 a second): the rendered Caddyfile, 40 probes without forged headers got 10 answers before the first 429, and 40 probes each with a different forged CF-Connecting-IP, X-Real-IP and X-Forwarded-For got 10 as well. The same Caddyfile with 127.0.0.1/32 added to the trusted ranges (a stand-in for a request arriving from Cloudflare) let the forged probes through: 40 of 40, so the check does catch a proxy that believes the headers. `caddy validate` accepts the render.
+
+Not proven: the run through Cloudflare itself (the demo host was not touched); the session cookie's flags from outside (a sign-in finish needs an enrolled key). Seen on the way: a client that reaches ahto directly on loopback with no address header at all has no client key, so no request bucket applies; only a proxy that always sets the headers, as this one now does, keeps it bounded.
+
+## Note 2026-12-18: an identity-only deploy run turns sign-in on without touching a tuned host's config
+
+What was asked: a tagged, opt-in run for an existing public host, modelled on the relay-only run (`tasks/relay.yml`, tag `ahto_relay`), that turns sign-in on and leaves the hand-tuned `ahto.yaml` alone.
+
+What was found (code at origin/main 5a27f6f2, read 2026-12-18): sign-in has no switch of its own; it is on when `p2p` runs a network whose `authority.member` this node holds, and `publicAuthority` (`cli/settings.go`) refuses to start a public node whose sign-in network it did not found (`holdsOwnCA`). The flow that makes such a network is the one `scripts/tester-live.sh` uses: `p2p init`, `p2p ca init` (prints the `ca`), config with `ca` and `authority`, `p2p ca init` again (founds the group). `ahto p2p status` is not served on a public node, so the checks from the host are: `GET /v1/identity/authority` with no session answers 401 `unauthenticated` with sign-in on and 404 with it off (both seen on a scratch gateway, 2026-12-18), and `ahto identity status -o json` shows `works: true` for the node key. A gateway that answers `/healthz` has passed `publicAuthority`, which runs as the settings load; ahto logs no line of its own for it.
+
+Decided: `tasks/identity.yml` (tag `ahto_identity`, with `never`) extends the relay pattern. One implementation of the shared parts: `tasks/p2p_block.yml` (the one managed `p2p:` block, keeping the networks it already holds, so the relay run and the identity run compose), `tasks/verify.yml` (parse check, restart, `/healthz`), `tasks/restore.yml` (put files back, restart, reload caddy) and `tasks/service_home.yml`; `relay.yml` now uses all four. The Caddyfile is installed with the template module's `validate` (a temp file, then `caddy validate`). A `protocol.limits` block cannot be merged into a nested key by text, so the run adds `limits.tester` only under a `protocol:` that has no `limits:` yet and refuses otherwise.
+
+Built: the run, `tests/identity-only.yml` (first run, second run changes nothing, empty shares fail, a failed health check restores both files, the tuned bytes stay, the relay block's network stays), the README and `docs/identity.md` sections.
+
+Proof of the real thing (scratch container on a build host, own data dir, real ahto build and Caddy 2.11.8): see the PR.
+
+Not proven: the run against the real demo host, a browser sign-in behind Cloudflare, the session cookie's flags from outside.
+
+Added 2026-12-18 after review: the run reads `ahto version` and refuses a binary below `ahto_identity_min_version` (v0.2.6-20, which carries #1816, #1813, #1818 and the raw/arrow authorize fix); the network and keys are checked before any file changes; a visitor probe (`/v1/source/repositories` 200 with every shared repository, one source read 200), signed-out refusals and the same 401 through the proxy follow the restart. First admin: a gateway with `allow_remote` mints no one-time code (`src/identity/service.go:511`, `:540`), so the opt-in tag `ahto_identity_admin_invite` has the node key (the founder) make a one-use, one-hour admin invite over loopback and keep it in a root 0600 file; the session is signed out and its file deleted; the token appears in no output (tested with `-vvv`). Seen in a scratch lab: the real binary minted the admin invite (43 character token). Not proven: redeeming it and registering a passkey from a browser.
+

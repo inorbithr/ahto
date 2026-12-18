@@ -8,7 +8,7 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are thirteen backends, all inside the process, and 143 rpcs (`/readyz`
+With no configuration there are thirteen backends, all inside the process, and 144 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
 [sign-in](identity.md) on adds a fourteenth backend, the identity service (`cli/settings.go`). The
@@ -601,6 +601,7 @@ protocol:
   limits:                       # per client; the defaults are on
     requests: {per_second: 20, burst: 200}      # HTTP requests, any surface
     calls: {per_second: 20, burst: 200}         # rpc calls, so a batch or a socket counts each one
+    tester: {requests: {per_second: 200, burst: 2000}, calls: {per_second: 200, burst: 2000}}  # off unless set: a signed-in read-only person, per person and never per address
     global: {per_second: 1000, burst: 2000}     # rpc calls of all clients together
     streams: 8                                  # open long-lived streams (Watch* and Run, see Rate limits) one person (or one client) holds at once
     wrong_token: {per_second: 0.083, burst: 5}  # wrong write tokens, per client
@@ -663,6 +664,13 @@ gets:
 
 - 429 with `Retry-After` and `too many requests` (or `too many calls`) over HTTP,
 - a `resource_exhausted` error over JSON-RPC, GraphQL, WebSocket, MQTT and MCP.
+
+A signed-in person who may only read (a tester, [identity](identity.md#give-a-tester-a-key)) can be
+counted by person and never by address, at `protocol.limits.tester` (`requests` and `calls`). It is off
+until the gateway sets any of it; a field left out of a set tester is ten times the client's, and it is off
+when the client's is off. `global` still caps their calls with everyone else's. A revoked, ended or
+unknown session is limited as a visitor. WebSocket calls take the tester rate and ask again for each call;
+MQTT calls stay at the client rate.
 
 Wrong write tokens have their own limit (`protocol.limits.wrong_token`, 5 at once, then one
 every 12 seconds, per client). The token is compared first, in constant time: a correct token

@@ -1766,3 +1766,65 @@ app's hop, not the phone's; a reader that does not know a field skips it. Study 
 - 2026-12-17: the sealed push built (issue #1768, branch `feat/p2p-encrypted-push`): `seal_key` on
   `PhonePushToken`, HPKE seal of the newest new item, collapse id from the key, network and item.
   See "The sealed push". The generic push is unchanged for a phone with no key.
+
+## A kept answer an outside verifier re-checks (added 2026-12-18)
+
+Implements ADR 0091 for PRD 0013. Decided 2026-12-18: an owner's answer can unlock a merge only if the
+owner's device signed it and a process that took no part can re-check it.
+
+**The record.** One JSON object, kept by the app next to the ask:
+
+| Field | Meaning |
+| --- | --- |
+| `signed` | the canonical JSON the device signed, as a string, byte for byte |
+| `signature` | r \|\| s, 64 bytes, base64url, low s |
+| `key_id` | lower-case hex SHA-256 of the signer's key (KeyV2's form), the hash `device_key_hash` already commits to |
+
+**The signed object** is the answer form of this RFC (same domain `ahto-phone-answer-v1`, same
+digest, same strict parser) with five keys added to its set: `ask`, `option`, `repo`, `pr` and `head`. A merge
+go has a CLOSED key set: `v` (1), `ask` (the ask id, ASCII, not empty), `code`, `option`, `repo`
+(`owner/repo`), `pr` (the number), `head` (the full commit id, 40 or 64 lower-case hex digits), `nonce` (ASCII,
+base64url of at least 16 bytes), `signed_at` and `expires_at`. Every other key is refused, `item`, `hash`, `aud`, `op`, `net`,
+`node`, `request_hash`, `edit_sha256` and `text` included: nothing of an ordinary answer is read by the check.
+`code` is the new code `merge` (`PhoneCodeMerge`), required, with no `text`. Only `merge` unlocks a merge: an
+ordinary `approve`, `allow_once` or any other code under the shared domain never does, and neither does a
+`deny` beside a "Merge" option. The `option` must equal exactly `Merge` or `Merge #<pr>` (the pull request
+asked), not begin with it. The text rule is the one of `PhoneAnswerText` (`phoneBadRune`: no control, format,
+line or paragraph separator or bidirectional character), and `ask`, `repo`, `nonce`, `head` are ASCII only.
+
+**What the device shows.** For a merge go the device draws its own fixed label, the repository and pull
+request (`repo#pr`) and the short head, all taken from the very fields it signs (`repo`, `pr`, `head`). It
+never draws the asker's label or title, so what the person read and what was signed cannot differ.
+
+**Where the keys come from.** The paired device keys ahto already knows: the phone's answer key pinned at the
+Admit click (above) and, for an answer on the Mac, the Mac's own device key. `ahto ask verify --keys <file>`
+reads them, one base64url key (KeyV2's form) per line. A key that is not in the file is refused. The file is
+the whole trust root, so the command refuses one that is a link, is not owned by the user or can be written by
+group or others, or that sits in a folder group or others can write (`identity.ReadTrustFile`: one open without
+following a link, the checks on that descriptor, the read from it; the mode rule `LoadPeer` applies to its sidecar).
+On a platform with no owner check the command refuses with "no owner check on this platform yet". The
+guard runs `verify`, not the agent that wants the merge, and its keys come from the node's paired-device store
+or from key ids pinned in the guard's own config. A keys file the gated agent can write proves nothing.
+
+**What `ahto ask verify --record <file> --pr owner/repo#n --head <sha> --keys <file>` checks**, in order: the
+key id names a known key; the signature is valid over `DomainDigest("ahto-phone-answer-v1", signed)` and its
+s is the low one; the signed bytes parse by the strict rule (no unknown or repeated key, plain integers, no
+escape, `v` 1, a full head); the code is `merge`; the option is exactly `Merge` or `Merge #<pr>`; `repo`, `pr` and `head` equal the ones asked;
+`now` is not after `expires_at`, and `signed_at` is not more than 2 minutes ahead. It exits 0 or prints one
+plain reason and exits 1.
+
+**The guard merges that head.** The guard reads the pull request's current head itself (not from the
+asker) and merges with `gh pr merge --match-head-commit <head>` (or the API `sha` field), so a push after the
+go makes the merge fail instead of landing other code.
+
+**Replay and expiry.** A window is at most 10 minutes (the ordinary limit above). A go names one head, so
+it cannot move to another head or pull request; replaying it for the same head repeats the same merge. A
+list of used nonces is a follow-up.
+
+**A Mac answer needs its own device key.** A click on the Mac is no signature. The Mac answers as a device
+only with a key of its own (a Secure Enclave key behind Touch ID), paired and listed like the phone's; until
+then a Mac click is not a go. Term keeping the signed bytes and signature of each answer, and adding that
+key, are Term's steps; ahto ships the verifier and the format.
+
+**Code.** `p2p.VerifyAskRecord` (src/p2p/askrecord.go) over `verifyPhoneSigned` and `signedFields`, the walk
+that `PhoneAnswerText` now shares; `ahto ask verify` (cli/ask.go). Golden record: src/p2p/testdata/ask-record.v1.json.

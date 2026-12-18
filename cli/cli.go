@@ -23,6 +23,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/logger"
 	"github.com/inorbithr/ahto/src/perf"
 	"github.com/inorbithr/ahto/src/protocol/clientidem"
@@ -62,7 +63,7 @@ func New(version string) *ucli.Command {
 			// Gateway
 			MCPToolsCommand(), WriteTokenCommand(), DebugTokenCommand(), UICommand(), IdentityCommand(), NodeCommand(), MigrateCommand(), MCPHeadersCommand(), MCPProxyCommand(), MonitorCommand(),
 			// Agents and peers
-			AgentCommand(), TaskCommand(), DecideCommand(), P2PCommand(),
+			AgentCommand(), TaskCommand(), DecideCommand(), AskCommand(), P2PCommand(),
 			// Look after ahto
 			DoctorCommand(), InstallCheckCommand(), SelfReviewCommand(), VersionCommand(), ConfigCommand[Settings](), UpgradeCommand(), ReleaseCommand(),
 			// Tools
@@ -447,13 +448,9 @@ func SavedFile(prefix string, env config.Environment) string {
 	if env == config.Test {
 		return ""
 	}
-	dir := os.Getenv("XDG_CONFIG_HOME")
+	dir := identity.ConfigHome()
 	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return ""
-		}
-		dir = filepath.Join(home, ".config")
+		return ""
 	}
 	return filepath.Join(dir, strings.ToLower(strings.TrimSuffix(prefix, "_")), "settings.yaml")
 }
