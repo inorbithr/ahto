@@ -821,7 +821,7 @@ class RoleEntry(_message.Message):
     def __init__(self, kind: _Optional[str] = ..., key: _Optional[str] = ..., text: _Optional[str] = ..., why: _Optional[str] = ..., refs: _Optional[_Iterable[_Union[RoleRef, _Mapping]]] = ..., state: _Optional[str] = ..., blocked_on: _Optional[str] = ..., task_id: _Optional[str] = ..., by: _Optional[str] = ..., name: _Optional[str] = ..., epoch: _Optional[int] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., op_id: _Optional[str] = ...) -> None: ...
 
 class ClaimRoleRequest(_message.Message):
-    __slots__ = ("project", "name", "session", "holder_name", "node", "pane", "token")
+    __slots__ = ("project", "name", "session", "holder_name", "node", "pane", "token", "epoch")
     PROJECT_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     SESSION_FIELD_NUMBER: _ClassVar[int]
@@ -829,6 +829,7 @@ class ClaimRoleRequest(_message.Message):
     NODE_FIELD_NUMBER: _ClassVar[int]
     PANE_FIELD_NUMBER: _ClassVar[int]
     TOKEN_FIELD_NUMBER: _ClassVar[int]
+    EPOCH_FIELD_NUMBER: _ClassVar[int]
     project: str
     name: str
     session: str
@@ -836,7 +837,8 @@ class ClaimRoleRequest(_message.Message):
     node: str
     pane: str
     token: str
-    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., session: _Optional[str] = ..., holder_name: _Optional[str] = ..., node: _Optional[str] = ..., pane: _Optional[str] = ..., token: _Optional[str] = ...) -> None: ...
+    epoch: int
+    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., session: _Optional[str] = ..., holder_name: _Optional[str] = ..., node: _Optional[str] = ..., pane: _Optional[str] = ..., token: _Optional[str] = ..., epoch: _Optional[int] = ...) -> None: ...
 
 class ClaimRoleResponse(_message.Message):
     __slots__ = ("role", "renewed", "took_over", "token")
@@ -851,16 +853,18 @@ class ClaimRoleResponse(_message.Message):
     def __init__(self, role: _Optional[_Union[Role, _Mapping]] = ..., renewed: _Optional[bool] = ..., took_over: _Optional[bool] = ..., token: _Optional[str] = ...) -> None: ...
 
 class ReleaseRoleRequest(_message.Message):
-    __slots__ = ("project", "name", "session", "token")
+    __slots__ = ("project", "name", "session", "token", "epoch")
     PROJECT_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     SESSION_FIELD_NUMBER: _ClassVar[int]
     TOKEN_FIELD_NUMBER: _ClassVar[int]
+    EPOCH_FIELD_NUMBER: _ClassVar[int]
     project: str
     name: str
     session: str
     token: str
-    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., session: _Optional[str] = ..., token: _Optional[str] = ...) -> None: ...
+    epoch: int
+    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., session: _Optional[str] = ..., token: _Optional[str] = ..., epoch: _Optional[int] = ...) -> None: ...
 
 class ReleaseRoleResponse(_message.Message):
     __slots__ = ("role",)

@@ -1053,6 +1053,10 @@ pub struct ClaimRoleRequest {
     /// have the token cannot keep or take the role.
     #[prost(string, tag="7")]
     pub token: ::prost::alloc::string::String,
+    /// The epoch the token was given at (role.lease.epoch of the claim). Required with a token,
+    /// to renew: 0 or a wrong one is refused as stale.
+    #[prost(int64, tag="8")]
+    pub epoch: i64,
 }
 /// ClaimRoleResponse is the output of ClaimRole.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1070,6 +1074,7 @@ pub struct ClaimRoleResponse {
     /// The lease token of a new holder: 32 random bytes in hex, shown only here. The node
     /// keeps its hash and no log, history, export or later answer holds the token. Keep it
     /// as a secret; a lost token means waiting for the lease to lapse or an admin takeover.
+    /// The epoch to send with it is in role.lease.epoch.
     #[prost(string, tag="4")]
     pub token: ::prost::alloc::string::String,
 }
@@ -1085,6 +1090,9 @@ pub struct ReleaseRoleRequest {
     /// The holder's lease token.
     #[prost(string, tag="4")]
     pub token: ::prost::alloc::string::String,
+    /// The epoch the holder holds. Required: 0 or a wrong one is refused as stale.
+    #[prost(int64, tag="5")]
+    pub epoch: i64,
 }
 /// ReleaseRoleResponse is the output of ReleaseRole.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1124,7 +1132,7 @@ pub struct NoteRoleRequest {
     /// A label for the writing session, for people to read. The token decides who may write.
     #[prost(string, tag="3")]
     pub session: ::prost::alloc::string::String,
-    /// The epoch the writer holds. 0 skips the check; a lower one is refused as stale.
+    /// The epoch the writer holds. Required: 0 or a wrong one is refused as stale.
     #[prost(int64, tag="4")]
     pub epoch: i64,
     /// One of the kinds of RoleEntry, or drop to remove the entry with this key.

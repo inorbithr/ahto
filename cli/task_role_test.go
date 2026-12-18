@@ -36,7 +36,11 @@ func TestTaskRoleCommand(t *testing.T) {
 		t.Fatalf("token file: %v, %v", fi, err)
 	}
 	raw, _ := os.ReadFile(path[1])
-	token := strings.TrimSpace(string(raw))
+	fields := strings.Fields(string(raw))
+	if len(fields) != 2 || fields[1] != "1" {
+		t.Fatalf("token file holds %q: want the token and its epoch", raw)
+	}
+	token := fields[0]
 	if len(token) != 64 {
 		t.Fatalf("token file holds %q", raw)
 	}
@@ -61,6 +65,10 @@ func TestTaskRoleCommand(t *testing.T) {
 	}
 	if _, err := runCLI(t, conf, "task", "role", "note", "term", "lead", "--session", "s-one", "--token", strings.Repeat("0", 64), "stray"); err == nil || !strings.Contains(err.Error(), "token is missing or wrong") {
 		t.Fatalf("a note with a wrong token: %v", err)
+	}
+	ahto("role", "note", "term", "lead", "--session", "s-other", "--token", token, "--kind", "decision", "--key", "d-1", "from the token alone")
+	if _, err := runCLI(t, conf, "task", "role", "note", "term", "lead", "--session", "s-one", "--epoch", "9", "wrong epoch"); err == nil || !strings.Contains(err.Error(), "role_stale") {
+		t.Fatalf("a note at a wrong epoch: %v", err)
 	}
 	ahto("role", "note", "term", "lead", "--session", "s-one", "--kind", "pending", "--key", "p-1", "--state", "blocked",
 		"--blocked-on", "apr_123", "--ref", "ask:apr_123", "waiting", "for", "the", "owner")

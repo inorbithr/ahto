@@ -42,7 +42,7 @@ func TestRoleTokenDecidesWhoHolds(t *testing.T) {
 		}
 	}
 	// Another label with the right token is the holder: the label is only for people.
-	if out, err := st.ClaimRole(ctx, &taskv1.ClaimRoleRequest{Project: "term", Name: "lead", Session: "renamed", Token: good}); err != nil || !out.GetRenewed() || out.GetToken() != "" {
+	if out, err := st.ClaimRole(ctx, &taskv1.ClaimRoleRequest{Project: "term", Name: "lead", Session: "renamed", Token: good, Epoch: 1}); err != nil || !out.GetRenewed() || out.GetToken() != "" {
 		t.Fatalf("renew with the token = %v, %v", out, err)
 	}
 	if _, err := st.NoteRole(ctx, &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: "renamed", Epoch: 1, Kind: "note", Text: "ok", Token: good}); err != nil {
@@ -53,7 +53,7 @@ func TestRoleTokenDecidesWhoHolds(t *testing.T) {
 	if e := got.GetRole().GetEntries(); len(e) != 1 || e[0].GetBy() != "s-one" {
 		t.Fatalf("entries = %v", e)
 	}
-	if _, err := st.ReleaseRole(ctx, &taskv1.ReleaseRoleRequest{Project: "term", Name: "lead", Session: "s-one", Token: good}); err != nil {
+	if _, err := st.ReleaseRole(ctx, &taskv1.ReleaseRoleRequest{Project: "term", Name: "lead", Session: "s-one", Token: good, Epoch: 1}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -68,11 +68,11 @@ func TestRoleTokenIsShownOnceAndNeverKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	tok1 := first.GetToken()
-	renew, _ := st.ClaimRole(ctx, &taskv1.ClaimRoleRequest{Project: "term", Name: "lead", Session: "s-one", Token: tok1})
-	if _, err := st.NoteRole(ctx, &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: "s-one", Kind: "note", Text: "a line", Token: tok1}); err != nil {
+	renew, _ := st.ClaimRole(ctx, &taskv1.ClaimRoleRequest{Project: "term", Name: "lead", Session: "s-one", Token: tok1, Epoch: 1})
+	if _, err := st.NoteRole(ctx, &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: "s-one", Kind: "note", Epoch: 1, Text: "a line", Token: tok1}); err != nil {
 		t.Fatal(err)
 	}
-	_, refused := st.NoteRole(ctx, &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: "s-one", Kind: "note", Text: "a line", Token: tok1 + "x"})
+	_, refused := st.NoteRole(ctx, &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: "s-one", Kind: "note", Epoch: 1, Text: "a line", Token: tok1 + "x"})
 	tk, err := st.TakeOverRole(ctx, &taskv1.TakeOverRoleRequest{Claim: claim("s-two"), Reason: "test"})
 	if err != nil {
 		t.Fatal(err)
@@ -231,7 +231,7 @@ func TestRoleRefusesControlCharacters(t *testing.T) {
 			"blocked_on": {Kind: "pending", Text: "x", BlockedOn: v},
 			"ref":        {Kind: "note", Text: "x", Refs: []*taskv1.RoleRef{{Kind: "pr", Ref: "1", Title: v}}},
 		} {
-			n.Project, n.Name, n.Session, n.Token = "term", "lead", "s-one", out.GetToken()
+			n.Project, n.Name, n.Session, n.Token, n.Epoch = "term", "lead", "s-one", out.GetToken(), 1
 			if _, err := st.NoteRole(ctx, n); err == nil {
 				t.Errorf("a note with %q in %s was taken", v, field)
 			}
@@ -252,7 +252,7 @@ func TestRoleReadOnlyView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.NoteRole(ctx, &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: "x", Kind: "decision", Text: "log line", Token: out.GetToken()}); err != nil {
+	if _, err := st.NoteRole(ctx, &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: "x", Kind: "decision", Epoch: 1, Text: "log line", Token: out.GetToken()}); err != nil {
 		t.Fatal(err)
 	}
 	var full bool
@@ -291,5 +291,41 @@ func TestRoleReadOnlyView(t *testing.T) {
 	h, _ = srv.ListHistory(ctx, &taskv1.ListHistoryRequest{PageSize: 100})
 	if len(h.GetOps()) != 2 {
 		t.Fatalf("full history = %d ops", len(h.GetOps()))
+	}
+}
+
+// The epoch is required with the token on a note, a release and a renewal: 0, or a wrong one,
+// is stale.
+func TestRoleEpochIsRequired(t *testing.T) {
+	clk := newClock()
+	st := roleStore(t, "", clk)
+	ctx := t.Context()
+	first, err := st.ClaimRole(ctx, &taskv1.ClaimRoleRequest{Project: "term", Name: "lead", Session: "s-one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := first.GetToken()
+	for _, e := range []int64{0, 2, -1} {
+		n := &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: "s-one", Kind: "note", Text: "x", Token: tok, Epoch: e}
+		if _, err := st.NoteRole(ctx, n); guardOf(err) != ruleRoleStale {
+			t.Errorf("note at epoch %d = %v", e, err)
+		}
+		r := &taskv1.ReleaseRoleRequest{Project: "term", Name: "lead", Session: "s-one", Token: tok, Epoch: e}
+		if _, err := st.ReleaseRole(ctx, r); guardOf(err) != ruleRoleStale {
+			t.Errorf("release at epoch %d = %v", e, err)
+		}
+		c := &taskv1.ClaimRoleRequest{Project: "term", Name: "lead", Session: "s-one", Token: tok, Epoch: e}
+		if _, err := st.ClaimRole(ctx, c); guardOf(err) != ruleRoleStale {
+			t.Errorf("renew at epoch %d = %v", e, err)
+		}
+	}
+	// A wrong token is still not the holder, whatever the epoch.
+	n := &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: "s-one", Kind: "note", Text: "x", Token: "no", Epoch: 1}
+	if _, err := st.NoteRole(ctx, n); guardOf(err) != ruleRoleNotHolder {
+		t.Errorf("wrong token = %v", err)
+	}
+	n.Token = tok
+	if _, err := st.NoteRole(ctx, n); err != nil {
+		t.Fatal(err)
 	}
 }

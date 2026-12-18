@@ -361,6 +361,12 @@ func (rs *roleState) heldByView(now time.Time, session bool) string {
 	return fmt.Sprintf("held by %s, alive %s", name, ago(now, rs.Seen))
 }
 
+// staleEpoch refuses a write whose epoch is not the role's. The epoch is required: it is the
+// one the claim gave, in role.lease.epoch.
+func staleEpoch(got int64, rs *roleState, now time.Time) error {
+	return refusal(ruleRoleStale, fmt.Sprintf("epoch %d is not the role's, %d (send the epoch the claim returned): %s", got, rs.Epoch, rs.heldBy(now)))
+}
+
 // takeSeat makes h the holder in a write: epoch + 1, one claim or takeover op.
 func (w *writer) takeSeat(id string, rs *roleState, h *roleHolder, event, reason, person string, now time.Time) (token string, err error) {
 	token, hash, err := mintToken()
@@ -402,6 +408,9 @@ func (st *Store) ClaimRole(ctx context.Context, req *taskv1.ClaimRoleRequest) (*
 		}
 		switch {
 		case rs.tokenOK(req.GetToken()):
+			if req.GetEpoch() != rs.Epoch {
+				return staleEpoch(req.GetEpoch(), rs, now)
+			}
 			// Only the lease moves: a renewal is a row, never an op.
 			rs.Seen, resp.Renewed = now, true
 			renewed = roleView(id, rs, now)
@@ -493,6 +502,9 @@ func (st *Store) ReleaseRole(ctx context.Context, req *taskv1.ReleaseRoleRequest
 		if !rs.tokenOK(req.GetToken()) {
 			return refusal(ruleRoleNotHolder, "only the holder may release, with its lease token: "+rs.heldBy(now))
 		}
+		if req.GetEpoch() != rs.Epoch {
+			return staleEpoch(req.GetEpoch(), rs, now)
+		}
 		ev := &roleEvent{Event: "release", By: rs.Holder.Session, Epoch: rs.Epoch, Person: who(ctx)}
 		if _, err := w.append(id, "comment", &body{Text: "released by " + rs.Holder.Session, Role: ev}); err != nil {
 			return err
@@ -530,8 +542,8 @@ func (st *Store) NoteRole(ctx context.Context, req *taskv1.NoteRoleRequest) (*ta
 			return refusal(ruleRoleNotHolder, "nobody holds "+id+": claim it first")
 		case !rs.tokenOK(req.GetToken()):
 			return refusal(ruleRoleNotHolder, "the lease token is missing or wrong: "+rs.heldBy(now))
-		case req.GetEpoch() != 0 && req.GetEpoch() != rs.Epoch:
-			return refusal(ruleRoleStale, fmt.Sprintf("epoch %d is not the role's, %d: %s", req.GetEpoch(), rs.Epoch, rs.heldBy(now)))
+		case req.GetEpoch() != rs.Epoch:
+			return staleEpoch(req.GetEpoch(), rs, now)
 		case rs.Notes >= roleEntriesMax:
 			return invalid("the log of %s holds %d lines: hand the role over", id, rs.Notes)
 		}

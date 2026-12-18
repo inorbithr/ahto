@@ -571,12 +571,13 @@ with the tasks.
    SHA-256 in the lease row; the token is in no op (ops export and sync), history, watch, export,
    log line, refusal text or later answer, and the hashes are compared with
    `crypto/subtle.ConstantTimeCompare`. A renewal (a claim by the holder), a note and a release
-   need the token: without it, or with a wrong one, they are refused (`role_not_holder`), whatever
-   the session label and epoch say. A claim by another session while the lease is live is refused
+   need the token and the epoch the claim returned (`role.lease.epoch`): without the token, or with a
+   wrong one, they are refused (`role_not_holder`), whatever the session label says; the epoch is
+   required, and 0 or a wrong one is refused (`role_stale`). A claim by another session while the lease is live is refused
    (`role_held`). The Go and MCP callers keep the token as a secret. `ahto task role claim` writes
-   it to a file only its owner can read (mode 0600, a file named by a hash under the state folder,
-   `role-tokens/`) and prints the path, never the token; renew, note and release read that file or
-   take `--token`. A lost token means waiting for the lease to lapse (120 s) or an owner's
+   it, with its epoch, to a file only its owner can read (mode 0600, a file named by a hash under
+   the state folder, `role-tokens/`) and prints the path, never the token; renew, note and release read that file or
+   take `--token` (the epoch is then `--epoch` or read with `GetRole`). A lost token means waiting for the lease to lapse (120 s) or an owner's
    takeover.
 
 ### The record
@@ -614,8 +615,7 @@ Term's op kind is the entry kind; here the op kind is fixed (comment), so the en
   names a reason, and works on a live lease. Its op holds `person` (who made the call at the
   gateway; `local` on this machine with no sign-in), `from`, `by` and the reason. An agent
   credential holds `tasks.write` and cannot do it.
-- **Fencing.** A note and a release need the holder's token, and a note that names an epoch needs
-  the role's epoch. Anyone else is refused (`role_not_holder`, `role_stale`) with who holds it, so
+- **Fencing.** A note and a release need the holder's token and the role's epoch (required). Anyone else is refused (`role_not_holder`, `role_stale`) with who holds it, so
   a session that lost the role learns at its next call. The log names the holder as the role has
   it, whatever label the call carried.
 - **One authority.** The lease is decided by the node that holds the store the claim reaches.

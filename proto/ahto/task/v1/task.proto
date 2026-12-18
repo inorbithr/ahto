@@ -1122,6 +1122,9 @@ message ClaimRoleRequest {
   // lease is live is refused whatever the session label says, so a session that does not
   // have the token cannot keep or take the role.
   string token = 7;
+  // The epoch the token was given at (role.lease.epoch of the claim). Required with a token,
+  // to renew: 0 or a wrong one is refused as stale.
+  int64 epoch = 8;
 }
 
 // ClaimRoleResponse is the output of ClaimRole.
@@ -1136,6 +1139,7 @@ message ClaimRoleResponse {
   // The lease token of a new holder: 32 random bytes in hex, shown only here. The node
   // keeps its hash and no log, history, export or later answer holds the token. Keep it
   // as a secret; a lost token means waiting for the lease to lapse or an admin takeover.
+  // The epoch to send with it is in role.lease.epoch.
   string token = 4;
 }
 
@@ -1146,6 +1150,8 @@ message ReleaseRoleRequest {
   string session = 3 [(google.api.field_behavior) = REQUIRED];
   // The holder's lease token.
   string token = 4 [(google.api.field_behavior) = REQUIRED];
+  // The epoch the holder holds. Required: 0 or a wrong one is refused as stale.
+  int64 epoch = 5 [(google.api.field_behavior) = REQUIRED];
 }
 
 // ReleaseRoleResponse is the output of ReleaseRole.
@@ -1176,8 +1182,8 @@ message NoteRoleRequest {
   string name = 2 [(google.api.field_behavior) = REQUIRED];
   // A label for the writing session, for people to read. The token decides who may write.
   string session = 3 [(google.api.field_behavior) = REQUIRED];
-  // The epoch the writer holds. 0 skips the check; a lower one is refused as stale.
-  int64 epoch = 4;
+  // The epoch the writer holds. Required: 0 or a wrong one is refused as stale.
+  int64 epoch = 4 [(google.api.field_behavior) = REQUIRED];
   // One of the kinds of RoleEntry, or drop to remove the entry with this key.
   string kind = 5 [(google.api.field_behavior) = REQUIRED];
   // Empty makes a new key, such as d-7.

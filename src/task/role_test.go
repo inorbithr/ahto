@@ -51,25 +51,30 @@ func newClock() *fakeNow { return &fakeNow{t: time.Date(2026, 12, 18, 9, 0, 0, 0
 // session's latest, as a real client keeps its token.
 var tokens sync.Map
 
-func tokenOfSession(session string) string {
-	v, _ := tokens.Load(session)
-	s, _ := v.(string)
-	return s
+type lease struct {
+	token string
+	epoch int64
 }
 
+func leaseOf(session string) lease { v, _ := tokens.Load(session); l, _ := v.(lease); return l }
+
+func tokenOfSession(session string) string { return leaseOf(session).token }
+
+func epochOfSession(session string) int64 { return leaseOf(session).epoch }
+
 func claim(session string) *taskv1.ClaimRoleRequest {
-	return &taskv1.ClaimRoleRequest{Project: "term", Name: "lead", Session: session, HolderName: "agent " + session, Token: tokenOfSession(session)}
+	return &taskv1.ClaimRoleRequest{Project: "term", Name: "lead", Session: session, HolderName: "agent " + session, Token: tokenOfSession(session), Epoch: epochOfSession(session)}
 }
 
 func note(session, kind, text string) *taskv1.NoteRoleRequest {
-	return &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: session, Kind: kind, Text: text, Token: tokenOfSession(session)}
+	return &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: session, Kind: kind, Text: text, Token: tokenOfSession(session), Epoch: epochOfSession(session)}
 }
 
 // claimT is ClaimRole that keeps the token it is given.
 func claimT(st *Store, ctx context.Context, req *taskv1.ClaimRoleRequest) (*taskv1.ClaimRoleResponse, error) {
 	out, err := st.ClaimRole(ctx, req)
 	if out.GetToken() != "" {
-		tokens.Store(req.GetSession(), out.GetToken())
+		tokens.Store(req.GetSession(), lease{out.GetToken(), out.GetRole().GetLease().GetEpoch()})
 	}
 	return out, err
 }
@@ -77,7 +82,7 @@ func claimT(st *Store, ctx context.Context, req *taskv1.ClaimRoleRequest) (*task
 func takeT(st *Store, ctx context.Context, req *taskv1.TakeOverRoleRequest) (*taskv1.TakeOverRoleResponse, error) {
 	out, err := st.TakeOverRole(ctx, req)
 	if out.GetToken() != "" {
-		tokens.Store(req.GetClaim().GetSession(), out.GetToken())
+		tokens.Store(req.GetClaim().GetSession(), lease{out.GetToken(), out.GetRole().GetLease().GetEpoch()})
 	}
 	return out, err
 }
@@ -176,7 +181,7 @@ func TestRoleLogSurvivesRestartAndReadsBack(t *testing.T) {
 		{Kind: "note", Key: "n-1", Text: "temporary"},
 		{Kind: "drop", Key: "n-1"},
 	} {
-		n.Project, n.Name, n.Session, n.Token = "term", "lead", "s-one", tokenOfSession("s-one")
+		n.Project, n.Name, n.Session, n.Token, n.Epoch = "term", "lead", "s-one", tokenOfSession("s-one"), epochOfSession("s-one")
 		if _, err := st.NoteRole(ctx, n); err != nil {
 			t.Fatalf("note %s: %v", n.Kind, err)
 		}
@@ -260,7 +265,7 @@ func TestRoleLogNeverKeepsASecret(t *testing.T) {
 			t.Errorf("%q was not masked: %q", l, out.GetEntry().GetText())
 		}
 	}
-	out, err := st.NoteRole(ctx, &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: "s-one", Kind: "decision", Token: tokenOfSession("s-one"),
+	out, err := st.NoteRole(ctx, &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: "s-one", Kind: "decision", Token: tokenOfSession("s-one"), Epoch: epochOfSession("s-one"),
 		Text: "use the vault", Why: "the token was " + token, Refs: []*taskv1.RoleRef{{Kind: "commit", Ref: "abc1234", Title: "uses " + token}}})
 	if err != nil || !out.GetMasked() {
 		t.Fatalf("why and a reference title: %v, %v", out, err)
@@ -314,7 +319,7 @@ func TestRoleRefusals(t *testing.T) {
 	if _, err := st.ReleaseRole(ctx, &taskv1.ReleaseRoleRequest{Project: "term", Name: "lead", Session: "s-two"}); guardOf(err) != ruleRoleNotHolder {
 		t.Fatalf("release by a stranger = %v", err)
 	}
-	if _, err := st.ReleaseRole(ctx, &taskv1.ReleaseRoleRequest{Project: "term", Name: "lead", Session: "s-one", Token: tokenOfSession("s-one")}); err != nil {
+	if _, err := st.ReleaseRole(ctx, &taskv1.ReleaseRoleRequest{Project: "term", Name: "lead", Session: "s-one", Token: tokenOfSession("s-one"), Epoch: epochOfSession("s-one")}); err != nil {
 		t.Fatal(err)
 	}
 	// Released: the next claim needs no expiry, and is not a takeover.
@@ -481,7 +486,7 @@ func TestRoleOverMCP(t *testing.T) {
 		t.Fatalf("second claim: %v %s", bad, out)
 	}
 	if out, bad := call("task_note_role", map[string]any{"project": "term", "name": "lead", "session": "s-one", "kind": "pending", "key": "p-1",
-		"text": "wait for apr_123", "state": "blocked", "blocked_on": "apr_123", "token": claimed.Token}); bad {
+		"text": "wait for apr_123", "state": "blocked", "blocked_on": "apr_123", "token": claimed.Token, "epoch": 1}); bad {
 		t.Fatalf("note: %s", out)
 	}
 	if out, bad := call("task_get_role", map[string]any{"project": "term", "name": "lead"}); bad || !strings.Contains(out, "apr_123") || !strings.Contains(out, "held by Lead") || strings.Contains(out, claimed.Token) {

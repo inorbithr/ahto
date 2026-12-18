@@ -66,8 +66,9 @@ func tokenFile(project, name, session string) (string, error) {
 	return filepath.Join(dir, hex.EncodeToString(sum[:12])+".token"), nil
 }
 
-// keepToken writes the token to its file and answers the path.
-func keepToken(project, name, session, token string) (string, error) {
+// keepToken writes the token and the epoch it was given at to the session's file, two lines,
+// and answers the path.
+func keepToken(project, name, session, token string, epoch int64) (string, error) {
 	path, err := tokenFile(project, name, session)
 	if err != nil {
 		return "", err
@@ -75,27 +76,46 @@ func keepToken(project, name, session, token string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(path, []byte(token+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(token+"\n"+strconv.FormatInt(epoch, 10)+"\n"), 0o600); err != nil {
 		return "", err
 	}
 	return path, os.Chmod(path, 0o600)
 }
 
-// tokenOf is --token, else the file the claim wrote; empty when there is neither.
-func tokenOf(cmd *ucli.Command, project, name string) string {
-	if t := strings.TrimSpace(cmd.String("token")); t != "" {
-		return t
+// creds are the token and the epoch of this session's hold: --token and --epoch, else the
+// file the claim wrote; with a token and no epoch the epoch is read with GetRole. The token is
+// empty when there is none.
+func creds(ctx context.Context, cmd *ucli.Command, tc taskv1.TaskServiceClient, project, name string) (token string, epoch int64, err error) {
+	token, epoch = strings.TrimSpace(cmd.String("token")), cmd.Int64("epoch")
+	if token == "" {
+		if path, perr := tokenFile(project, name, cmd.String("session")); perr == nil {
+			raw, _ := os.ReadFile(path) //nolint:gosec // the file this command wrote
+			lines := strings.Fields(string(raw))
+			if len(lines) > 0 {
+				token = lines[0]
+			}
+			if len(lines) > 1 && epoch == 0 {
+				epoch, _ = strconv.ParseInt(lines[1], 10, 64)
+			}
+		}
 	}
-	path, err := tokenFile(project, name, cmd.String("session"))
-	if err != nil {
-		return ""
+	if token != "" && epoch == 0 {
+		got, err := tc.GetRole(ctx, &taskv1.GetRoleRequest{Project: project, Name: name})
+		if err != nil {
+			return "", 0, err
+		}
+		epoch = got.GetRole().GetLease().GetEpoch()
 	}
-	raw, _ := os.ReadFile(path) //nolint:gosec // the file this command wrote
-	return strings.TrimSpace(string(raw))
+	return token, epoch, nil
 }
 
-func tokenFlag() ucli.Flag {
-	return &ucli.StringFlag{Name: "token", Usage: "the lease token (default: the file the claim wrote for this session)"}
+var errNoToken = errors.New("no lease token for this session: claim the role first, or pass --token")
+
+func tokenFlags() []ucli.Flag {
+	return []ucli.Flag{
+		&ucli.StringFlag{Name: "token", Usage: "the lease token (default: the file the claim wrote for this session)"},
+		&ucli.Int64Flag{Name: "epoch", Usage: "the epoch the token was given at (default: the file, else read from the role)"},
+	}
 }
 
 // printable is s with each control character shown as ?, so a stored value cannot move the
@@ -115,7 +135,7 @@ func claimOf(cmd *ucli.Command, verb string) (*taskv1.ClaimRoleRequest, error) {
 		return nil, err
 	}
 	return &taskv1.ClaimRoleRequest{Project: project, Name: name, Session: cmd.String("session"),
-		HolderName: cmd.String("name"), Node: cmd.String("node"), Pane: cmd.String("pane"), Token: tokenOf(cmd, project, name)}, nil
+		HolderName: cmd.String("name"), Node: cmd.String("node"), Pane: cmd.String("pane")}, nil
 }
 
 func roleShow() *ucli.Command {
@@ -146,20 +166,24 @@ func roleClaim() *ucli.Command {
 		Usage:       "take a role, or renew your lease on it",
 		Description: "Refused while another session's lease is live: the answer says who holds it and when it was last alive. After the lease ran out the claim takes the role. Run it again at least every 30 seconds to keep the role.",
 		ArgsUsage:   "<project> <name>",
-		Flags:       append(holderFlags(), tokenFlag(), outputFlag()),
+		Flags:       append(append(holderFlags(), tokenFlags()...), outputFlag()),
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			req, err := claimOf(cmd, "claim")
 			if err != nil {
 				return err
 			}
 			return withTasks(ctx, cmd, func(tc taskv1.TaskServiceClient) error {
+				var err error
+				if req.Token, req.Epoch, err = creds(ctx, cmd, tc, req.GetProject(), req.GetName()); err != nil {
+					return err
+				}
 				out, err := tc.ClaimRole(ctx, req)
 				if err != nil {
 					return err
 				}
 				how := "claimed"
 				if t := out.GetToken(); t != "" {
-					path, err := keepToken(req.GetProject(), req.GetName(), req.GetSession(), t)
+					path, err := keepToken(req.GetProject(), req.GetName(), req.GetSession(), t, out.GetRole().GetLease().GetEpoch())
 					if err != nil {
 						return fmt.Errorf("the role is yours but its lease token could not be kept: %w; release it by waiting for the lease to lapse", err)
 					}
@@ -183,18 +207,21 @@ func roleRelease() *ucli.Command {
 		Name:      "release",
 		Usage:     "give a role up",
 		ArgsUsage: "<project> <name>",
-		Flags:     []ucli.Flag{sessionFlag(), tokenFlag(), outputFlag()},
+		Flags:     append(append([]ucli.Flag{sessionFlag()}, tokenFlags()...), outputFlag()),
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			project, name, err := roleArgs(cmd, "release")
 			if err != nil {
 				return err
 			}
-			token := tokenOf(cmd, project, name)
-			if token == "" {
-				return errors.New("no lease token for this session: claim the role first, or pass --token")
-			}
 			return withTasks(ctx, cmd, func(tc taskv1.TaskServiceClient) error {
-				out, err := tc.ReleaseRole(ctx, &taskv1.ReleaseRoleRequest{Project: project, Name: name, Session: cmd.String("session"), Token: token})
+				token, epoch, err := creds(ctx, cmd, tc, project, name)
+				if err != nil {
+					return err
+				}
+				if token == "" {
+					return errNoToken
+				}
+				out, err := tc.ReleaseRole(ctx, &taskv1.ReleaseRoleRequest{Project: project, Name: name, Session: cmd.String("session"), Token: token, Epoch: epoch})
 				if err != nil {
 					return err
 				}
@@ -226,7 +253,7 @@ func roleTakeover() *ucli.Command {
 					how += " from session " + printable(f)
 				}
 				if t := out.GetToken(); t != "" {
-					path, err := keepToken(claim.GetProject(), claim.GetName(), claim.GetSession(), t)
+					path, err := keepToken(claim.GetProject(), claim.GetName(), claim.GetSession(), t, out.GetRole().GetLease().GetEpoch())
 					if err != nil {
 						return fmt.Errorf("the role is yours but its lease token could not be kept: %w", err)
 					}
@@ -248,7 +275,7 @@ func roleNote() *ucli.Command {
 			"--ref is kind:ref (commit, pr, task, ask, artifact, rfc, adr, test or worktree), for example --ref ask:apr_123; repeat it, at most eight.",
 		ArgsUsage: "<project> <name> [text]",
 		Flags: []ucli.Flag{
-			sessionFlag(), tokenFlag(),
+			sessionFlag(), tokenFlags()[0], tokenFlags()[1],
 			&ucli.StringFlag{Name: "kind", Value: "note", Usage: "what the line is"},
 			&ucli.StringFlag{Name: "key", Usage: "the item's id; a line with the same kind and key replaces the older (empty makes one)"},
 			&ucli.StringFlag{Name: "why", Usage: "why, for a decision or a constraint"},
@@ -256,17 +283,12 @@ func roleNote() *ucli.Command {
 			&ucli.StringFlag{Name: "blocked-on", Usage: "an approval id, a task id or a worker session"},
 			&ucli.StringFlag{Name: "task", Usage: "the ahto task of a pending item"},
 			&ucli.StringSliceFlag{Name: "ref", Usage: "kind:ref; repeat for more"},
-			&ucli.Int64Flag{Name: "epoch", Usage: "the epoch you hold; a lower one is refused as stale"},
 			outputFlag(),
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			project, name, err := roleArgs(cmd, "note")
 			if err != nil {
 				return err
-			}
-			token := tokenOf(cmd, project, name)
-			if token == "" {
-				return errors.New("no lease token for this session: claim the role first, or pass --token")
 			}
 			var refs []*taskv1.RoleRef
 			for _, r := range cmd.StringSlice("ref") {
@@ -276,10 +298,17 @@ func roleNote() *ucli.Command {
 				}
 				refs = append(refs, &taskv1.RoleRef{Kind: kind, Ref: ref})
 			}
-			req := &taskv1.NoteRoleRequest{Project: project, Name: name, Session: cmd.String("session"), Epoch: cmd.Int64("epoch"),
+			req := &taskv1.NoteRoleRequest{Project: project, Name: name, Session: cmd.String("session"),
 				Kind: cmd.String("kind"), Key: cmd.String("key"), Text: strings.Join(cmd.Args().Slice()[min(2, cmd.Args().Len()):], " "),
-				Why: cmd.String("why"), Refs: refs, State: cmd.String("state"), BlockedOn: cmd.String("blocked-on"), TaskId: cmd.String("task"), Token: token}
+				Why: cmd.String("why"), Refs: refs, State: cmd.String("state"), BlockedOn: cmd.String("blocked-on"), TaskId: cmd.String("task")}
 			return withTasks(ctx, cmd, func(tc taskv1.TaskServiceClient) error {
+				var err error
+				if req.Token, req.Epoch, err = creds(ctx, cmd, tc, project, name); err != nil {
+					return err
+				}
+				if req.Token == "" {
+					return errNoToken
+				}
 				out, err := tc.NoteRole(ctx, req)
 				if err != nil {
 					return err

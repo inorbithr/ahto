@@ -4831,7 +4831,10 @@ type ClaimRoleRequest struct {
 	// The lease token of the holder, to renew the lease. A claim while another session's
 	// lease is live is refused whatever the session label says, so a session that does not
 	// have the token cannot keep or take the role.
-	Token         string `protobuf:"bytes,7,opt,name=token,proto3" json:"token,omitempty"`
+	Token string `protobuf:"bytes,7,opt,name=token,proto3" json:"token,omitempty"`
+	// The epoch the token was given at (role.lease.epoch of the claim). Required with a token,
+	// to renew: 0 or a wrong one is refused as stale.
+	Epoch         int64 `protobuf:"varint,8,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4915,6 +4918,13 @@ func (x *ClaimRoleRequest) GetToken() string {
 	return ""
 }
 
+func (x *ClaimRoleRequest) GetEpoch() int64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
 // ClaimRoleResponse is the output of ClaimRole.
 type ClaimRoleResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -4928,6 +4938,7 @@ type ClaimRoleResponse struct {
 	// The lease token of a new holder: 32 random bytes in hex, shown only here. The node
 	// keeps its hash and no log, history, export or later answer holds the token. Keep it
 	// as a secret; a lost token means waiting for the lease to lapse or an admin takeover.
+	// The epoch to send with it is in role.lease.epoch.
 	Token         string `protobuf:"bytes,4,opt,name=token,proto3" json:"token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4998,7 +5009,9 @@ type ReleaseRoleRequest struct {
 	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Session string                 `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
 	// The holder's lease token.
-	Token         string `protobuf:"bytes,4,opt,name=token,proto3" json:"token,omitempty"`
+	Token string `protobuf:"bytes,4,opt,name=token,proto3" json:"token,omitempty"`
+	// The epoch the holder holds. Required: 0 or a wrong one is refused as stale.
+	Epoch         int64 `protobuf:"varint,5,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5059,6 +5072,13 @@ func (x *ReleaseRoleRequest) GetToken() string {
 		return x.Token
 	}
 	return ""
+}
+
+func (x *ReleaseRoleRequest) GetEpoch() int64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
 }
 
 // ReleaseRoleResponse is the output of ReleaseRole.
@@ -5231,7 +5251,7 @@ type NoteRoleRequest struct {
 	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// A label for the writing session, for people to read. The token decides who may write.
 	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
-	// The epoch the writer holds. 0 skips the check; a lower one is refused as stale.
+	// The epoch the writer holds. Required: 0 or a wrong one is refused as stale.
 	Epoch int64 `protobuf:"varint,4,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	// One of the kinds of RoleEntry, or drop to remove the entry with this key.
 	Kind string `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
@@ -5881,7 +5901,7 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	" \x01(\tR\x04name\x12\x14\n" +
 	"\x05epoch\x18\v \x01(\x03R\x05epoch\x12*\n" +
 	"\x02at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x13\n" +
-	"\x05op_id\x18\r \x01(\tR\x04opId\"\xc8\x01\n" +
+	"\x05op_id\x18\r \x01(\tR\x04opId\"\xde\x01\n" +
 	"\x10ClaimRoleRequest\x12\x1d\n" +
 	"\aproject\x18\x01 \x01(\tB\x03\xe0A\x02R\aproject\x12\x17\n" +
 	"\x04name\x18\x02 \x01(\tB\x03\xe0A\x02R\x04name\x12\x1d\n" +
@@ -5890,17 +5910,19 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"holderName\x12\x12\n" +
 	"\x04node\x18\x05 \x01(\tR\x04node\x12\x12\n" +
 	"\x04pane\x18\x06 \x01(\tR\x04pane\x12\x14\n" +
-	"\x05token\x18\a \x01(\tR\x05token\"\x88\x01\n" +
+	"\x05token\x18\a \x01(\tR\x05token\x12\x14\n" +
+	"\x05epoch\x18\b \x01(\x03R\x05epoch\"\x88\x01\n" +
 	"\x11ClaimRoleResponse\x12&\n" +
 	"\x04role\x18\x01 \x01(\v2\x12.ahto.task.v1.RoleR\x04role\x12\x18\n" +
 	"\arenewed\x18\x02 \x01(\bR\arenewed\x12\x1b\n" +
 	"\ttook_over\x18\x03 \x01(\bR\btookOver\x12\x14\n" +
-	"\x05token\x18\x04 \x01(\tR\x05token\"\x86\x01\n" +
+	"\x05token\x18\x04 \x01(\tR\x05token\"\xa1\x01\n" +
 	"\x12ReleaseRoleRequest\x12\x1d\n" +
 	"\aproject\x18\x01 \x01(\tB\x03\xe0A\x02R\aproject\x12\x17\n" +
 	"\x04name\x18\x02 \x01(\tB\x03\xe0A\x02R\x04name\x12\x1d\n" +
 	"\asession\x18\x03 \x01(\tB\x03\xe0A\x02R\asession\x12\x19\n" +
-	"\x05token\x18\x04 \x01(\tB\x03\xe0A\x02R\x05token\"=\n" +
+	"\x05token\x18\x04 \x01(\tB\x03\xe0A\x02R\x05token\x12\x19\n" +
+	"\x05epoch\x18\x05 \x01(\x03B\x03\xe0A\x02R\x05epoch\"=\n" +
 	"\x13ReleaseRoleResponse\x12&\n" +
 	"\x04role\x18\x01 \x01(\v2\x12.ahto.task.v1.RoleR\x04role\"m\n" +
 	"\x13TakeOverRoleRequest\x129\n" +
@@ -5909,12 +5931,12 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\x14TakeOverRoleResponse\x12&\n" +
 	"\x04role\x18\x01 \x01(\v2\x12.ahto.task.v1.RoleR\x04role\x12!\n" +
 	"\ffrom_session\x18\x02 \x01(\tR\vfromSession\x12\x14\n" +
-	"\x05token\x18\x03 \x01(\tR\x05token\"\xe3\x02\n" +
+	"\x05token\x18\x03 \x01(\tR\x05token\"\xe8\x02\n" +
 	"\x0fNoteRoleRequest\x12\x1d\n" +
 	"\aproject\x18\x01 \x01(\tB\x03\xe0A\x02R\aproject\x12\x17\n" +
 	"\x04name\x18\x02 \x01(\tB\x03\xe0A\x02R\x04name\x12\x1d\n" +
-	"\asession\x18\x03 \x01(\tB\x03\xe0A\x02R\asession\x12\x14\n" +
-	"\x05epoch\x18\x04 \x01(\x03R\x05epoch\x12\x17\n" +
+	"\asession\x18\x03 \x01(\tB\x03\xe0A\x02R\asession\x12\x19\n" +
+	"\x05epoch\x18\x04 \x01(\x03B\x03\xe0A\x02R\x05epoch\x12\x17\n" +
 	"\x04kind\x18\x05 \x01(\tB\x03\xe0A\x02R\x04kind\x12\x10\n" +
 	"\x03key\x18\x06 \x01(\tR\x03key\x12\x12\n" +
 	"\x04text\x18\a \x01(\tR\x04text\x12\x10\n" +
