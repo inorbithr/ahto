@@ -17,7 +17,7 @@ func TestEveryRpcDeclaresANeed(t *testing.T) {
 	// The identity rpcs a signed-in person calls on its own, and the ones a visitor without
 	// a session may: named here so adding one is a visible change.
 	session := []string{"GetSession", "SignOut", "SignQuorumRequest", "RevokeSession", "AddCredential", "GetPerson", "ListCredentials", "ListSessions", "LiftSuspension", "ConfirmRemovalStep"}
-	public := []string{"CreateSignInChallenge", "VerifySignIn", "CreateOneTimeCode", "AcceptInvite",
+	public := []string{"CreateSignInChallenge", "VerifySignIn", "CreateOneTimeCode", "AcceptInvite", "PeekInvite",
 		"StartProviderSignIn", "FinishProviderSignIn", "CompleteSignIn", "WatchSignIn", "BindDeviceKey"} // RFC 0059
 	rpcs := CatalogRpcs()
 	if len(rpcs) < 150 {

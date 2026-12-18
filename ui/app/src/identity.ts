@@ -214,11 +214,11 @@ export async function joinPersonId(nonce: Uint8Array<ArrayBuffer>, digest = (b: 
 /** Join the network from an invite link with a new passkey (RFC 0014, simplified sign-in): a challenge, a passkey
  *  whose user handle is the id the join will give the person, then AcceptInvite, which spends the invite and
  *  signs the person in. No name is asked for: the log keeps none (src/identity/invites.go). */
-export async function joinWithInvite(token: string, label: string): Promise<SessionAnswer> {
+export async function joinWithInvite(token: string, label: string, code = ""): Promise<SessionAnswer> {
   const ch = await createChallenge();
   const id = await joinPersonId(bytesOf(ch.nonce));
   const passkey = await registerPasskey(ch, id, label);
-  const answer = await post<SessionAnswer>("/v1/identity/invites/accept", { token, nonce: ch.nonce, display_name: "", credential: { label, passkey } });
+  const answer = await post<SessionAnswer>("/v1/identity/invites/accept", { token, nonce: ch.nonce, display_name: "", code, credential: { label, passkey } });
   rememberPasskey();
   return answer;
 }
@@ -262,15 +262,36 @@ export function codeFromHash(hash: string): string | null {
   const m = /^#([A-Za-z2-7]{8})$/.exec(hash.trim());
   return m ? m[1].toUpperCase() : null;
 }
-/** The invite token in the address `ahto ui --phone` prints a QR of (`https://host/#invite=TOKEN`): 32 random bytes as
- *  unpadded base64url, 43 characters. Anything else is not read as an invite. */
-export function inviteFromHash(hash: string): string | null {
-  const m = /^#invite=([A-Za-z0-9_-]{43})$/.exec(hash.trim());
+/** The invite link is `/invite#TOKEN`: 32 random bytes as unpadded base64url, 43 characters, in the fragment so a
+ *  server log never holds it. The older `/#invite=TOKEN` (`ahto ui --phone` printed it) is still read, and the gate
+ *  moves it to `/invite#TOKEN` without sending it anywhere. Anything else is not read as an invite. */
+export const INVITE_PATH = "/invite";
+export function inviteFromHash(hash: string, path = ""): string | null {
+  const m = path === INVITE_PATH ? /^#(?:invite=)?([A-Za-z0-9_-]{43})$/.exec(hash.trim()) : /^#invite=([A-Za-z0-9_-]{43})$/.exec(hash.trim());
   return m ? m[1] : null;
 }
-/** Whether an address hash is an invite link (`#invite=...`, whatever follows): the gate takes and drops it, and the
+/** Whether an address is an invite link (`/invite#...` or `#invite=...`, whatever follows): the gate takes it, and the
  *  router, the nav and `useHashQuery` skip it so a signed-in tab never routes to "invite=...". */
-export const isInviteHash = (hash: string) => hash.startsWith("#invite=");
+export const isInviteHash = (hash: string) => hash.startsWith("#invite=") || (typeof location !== "undefined" && location.pathname === INVITE_PATH);
+
+/** What an invite link may show its holder (PeekInvite): a state and public facts, no secret, no person. */
+export type InvitePeek = {
+  state: "STATE_VALID" | "STATE_NEEDS_CODE" | "STATE_USED" | "STATE_EXPIRED" | "STATE_REVOKED";
+  display_name?: string;
+  expires_at?: string;
+  read_only?: boolean;
+  /** A protobuf Duration as JSON: seconds with an "s". */
+  access_ttl?: string;
+  tester_requests_per_second?: number;
+  tester_calls_per_second?: number;
+  used_device_kind?: string;
+};
+/** Checks an invite by its token without spending it. The token travels in the body, never in a URL. */
+export const peekInvite = (token: string) => post<InvitePeek>("/v1/identity/invites/peek", { token });
+/** Whole days of a protobuf Duration ("7776000s"); 0 for none. */
+export const durationDays = (d?: string) => Math.round(Number.parseFloat(d ?? "0") / 86400) || 0;
+/** The command a tester runs in a terminal to join with the link's token. */
+export const joinCommand = (origin: string, token: string, code = "") => `ahto identity join --url ${origin} --invite ${token}${code ? ` --code ${code}` : ""}`;
 /** What a person types into the code field: spaces and dashes dropped, upper case, at most eight. */
 export const codeInput = (s: string) =>
   s
@@ -357,6 +378,7 @@ export function signInError(e: unknown): string {
   const t = serverText(e);
   if (/one-time code is not valid/i.test(t)) return "That code is not valid. Codes work once and for a few minutes: run ahto ui for a new one.";
   if (/reauthenticate first|last five minutes/i.test(t)) return "Adding a passkey needs a recent sign-in. Sign out and in again, then add it.";
+  if (/code is wrong/i.test(t)) return "That code is not right. Check the six digits you were sent.";
   if (/invite is not valid/i.test(t)) return "This invite link has expired or was already used. Ask for a new one.";
   if (/challenge has expired/i.test(t)) return "The request took too long. Try again.";
   if (/used meanwhile/i.test(t)) return "This invite was used meanwhile. Ask for a new one.";

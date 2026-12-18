@@ -14,6 +14,8 @@ import {
   identityState,
   inviteFromHash,
   isInviteHash,
+  durationDays,
+  joinCommand,
   ForeignOriginError,
   joinPersonId,
   joinWithInvite,
@@ -247,6 +249,17 @@ test("inviteFromHash reads only #invite= with a 43-character base64url token, an
   assert.equal(inviteFromHash("#ABCD2345"), null, "a one-time code is not an invite");
   assert.equal(codeFromHash(`#invite=${TOKEN}`), null, "and an invite is not a code");
   assert.equal(inviteFromHash(""), null);
+});
+
+test("the link form is /invite#TOKEN: read at that path with or without invite=, and only #invite= elsewhere", () => {
+  assert.equal(inviteFromHash(`#${TOKEN}`, "/invite"), TOKEN);
+  assert.equal(inviteFromHash(`#invite=${TOKEN}`, "/invite"), TOKEN, "the old form works there too");
+  assert.equal(inviteFromHash(`#${TOKEN}`, "/"), null, "a bare token is no invite off /invite");
+  assert.equal(inviteFromHash(`#${TOKEN}x`, "/invite"), null);
+  assert.equal(durationDays("7776000s"), 90);
+  assert.equal(durationDays(undefined), 0);
+  assert.equal(joinCommand("https://demo.example", TOKEN), `ahto identity join --url https://demo.example --invite ${TOKEN}`);
+  assert.equal(joinCommand("https://demo.example", TOKEN, "123456"), `ahto identity join --url https://demo.example --invite ${TOKEN} --code 123456`);
 });
 
 test("joinPersonId is the hex of the first 16 bytes of SHA-256('ahto/person/v1\\n' + nonce), as joinID in Go", async () => {

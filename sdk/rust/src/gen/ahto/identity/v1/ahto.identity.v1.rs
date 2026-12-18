@@ -652,7 +652,8 @@ pub struct AdmitWorkloadResponse {
     #[prost(message, optional, tag="1")]
     pub workload: ::core::option::Option<Workload>,
 }
-/// An invite to join the network, as the log holds it. The token is never here.
+/// An invite to join the network, as the log holds it, with what this node keeps beside the log
+/// (the sender's name, the code's state, the device). The token and the code are never here.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Invite {
     /// The invite's id: the hex SHA-256 of its token.
@@ -684,6 +685,82 @@ pub struct Invite {
     /// person holds nothing.
     #[prost(message, optional, tag="10")]
     pub access_ttl: ::core::option::Option<::pbjson_types::Duration>,
+    /// The name of the sender, as the creator typed it, shown on the invite page. Kept on this
+    /// node beside the log, never in it, so it can be erased. Empty for none.
+    #[prost(string, tag="11")]
+    pub display_name: ::prost::alloc::string::String,
+    /// The invite needs a 6-digit code to be used.
+    #[prost(bool, tag="12")]
+    pub code_required: bool,
+    /// Where the invite is: sent, used, expired, revoked or burned.
+    #[prost(enumeration="invite::Phase", tag="13")]
+    pub phase: i32,
+    /// When the person joined, once used.
+    #[prost(message, optional, tag="14")]
+    pub used_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    /// What the person joined from (the client text the gateway saw), once used. Kept on the
+    /// node that took the join.
+    #[prost(string, tag="15")]
+    pub used_client: ::prost::alloc::string::String,
+    /// Whether the person who joined is still in force, revoked or past their access, once used.
+    #[prost(enumeration="State", tag="16")]
+    pub person_state: i32,
+    /// When the access ends, once used and when access_ttl is set.
+    #[prost(message, optional, tag="17")]
+    pub access_expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    /// Who it is for, as the creator typed it: the invitee's name and email. Optional, kept on
+    /// this node beside the log, shown to admins in this list only, never on the invite page.
+    #[prost(string, tag="18")]
+    pub invitee_name: ::prost::alloc::string::String,
+    #[prost(string, tag="19")]
+    pub invitee_email: ::prost::alloc::string::String,
+}
+/// Nested message and enum types in `Invite`.
+pub mod invite {
+    /// Where the invite is in its life.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[repr(i32)]
+    pub enum Phase {
+        Unspecified = 0,
+        /// Sent and open: nobody has used it and it has not expired.
+        Sent = 1,
+        /// Someone joined with it; used_at and used_client say when and from what.
+        Used = 2,
+        /// Its redemption window ended unused.
+        Expired = 3,
+        /// An admin closed it before anyone joined.
+        Revoked = 4,
+        /// Too many wrong codes closed it.
+        Burned = 5,
+    }
+    impl Phase {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "PHASE_UNSPECIFIED",
+                Self::Sent => "PHASE_SENT",
+                Self::Used => "PHASE_USED",
+                Self::Expired => "PHASE_EXPIRED",
+                Self::Revoked => "PHASE_REVOKED",
+                Self::Burned => "PHASE_BURNED",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "PHASE_UNSPECIFIED" => Some(Self::Unspecified),
+                "PHASE_SENT" => Some(Self::Sent),
+                "PHASE_USED" => Some(Self::Used),
+                "PHASE_EXPIRED" => Some(Self::Expired),
+                "PHASE_REVOKED" => Some(Self::Revoked),
+                "PHASE_BURNED" => Some(Self::Burned),
+                _ => None,
+            }
+        }
+    }
 }
 /// CreateInviteRequest is the input of CreateInvite.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -704,6 +781,20 @@ pub struct CreateInviteRequest {
     /// nothing and the credential stays. Not for network.admin.
     #[prost(message, optional, tag="5")]
     pub access_ttl: ::core::option::Option<::pbjson_types::Duration>,
+    /// The name of the sender, shown on the invite page: at most 64 bytes of UTF-8 with no
+    /// control characters. Kept beside the log on this node, not in it. Empty for none.
+    #[prost(string, tag="6")]
+    pub display_name: ::prost::alloc::string::String,
+    /// Make a 6-digit code the person must give to use the invite, a second factor sent by
+    /// another channel than the link. Returned once; only a salted hash is kept.
+    #[prost(bool, tag="7")]
+    pub require_code: bool,
+    /// Who the invite is for: a name (at most 64 bytes) and an email (at most 254 bytes, with an
+    /// @). Optional; kept beside the log on this node and shown to admins in ListInvites only.
+    #[prost(string, tag="8")]
+    pub invitee_name: ::prost::alloc::string::String,
+    #[prost(string, tag="9")]
+    pub invitee_email: ::prost::alloc::string::String,
 }
 /// CreateInviteResponse is the output of CreateInvite.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -714,6 +805,15 @@ pub struct CreateInviteResponse {
     /// Shown once. Only its hash is kept.
     #[prost(string, tag="2")]
     pub token: ::prost::alloc::string::String,
+    /// The link to send: <origin>/invite#<token>. The token is in the fragment, so a browser
+    /// never sends it to a server. The origin is the caller's browser origin or the gateway's
+    /// one configured origin; when neither is known the link is the path alone ("/invite#...")
+    /// and the caller puts its own base in front.
+    #[prost(string, tag="3")]
+    pub link: ::prost::alloc::string::String,
+    /// The 6-digit code when require_code was set, else empty. Shown once. Only its hash is kept.
+    #[prost(string, tag="4")]
+    pub code: ::prost::alloc::string::String,
 }
 /// ListInvitesRequest is the input of ListInvites.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -738,6 +838,93 @@ pub struct ListInvitesResponse {
     #[prost(int64, tag="3")]
     pub total_size: i64,
 }
+/// PeekInviteRequest is the input of PeekInvite.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PeekInviteRequest {
+    /// The invite's token, as the link's fragment holds it. Not spent, and not kept.
+    #[prost(string, tag="1")]
+    pub token: ::prost::alloc::string::String,
+}
+/// PeekInviteResponse is what an invite link may show its holder. No secret and no person.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PeekInviteResponse {
+    #[prost(enumeration="peek_invite_response::State", tag="1")]
+    pub state: i32,
+    /// The name of the sender; empty when none was given.
+    #[prost(string, tag="2")]
+    pub display_name: ::prost::alloc::string::String,
+    /// When the link stops working for joining.
+    #[prost(message, optional, tag="3")]
+    pub expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    /// The role the person gets.
+    #[prost(enumeration="Role", tag="4")]
+    pub role: i32,
+    /// The grants by name the person gets.
+    #[prost(string, repeated, tag="5")]
+    pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Whether the person gets read and nothing else (a tester).
+    #[prost(bool, tag="6")]
+    pub read_only: bool,
+    /// How long the access lasts after joining; unset means no end.
+    #[prost(message, optional, tag="7")]
+    pub access_ttl: ::core::option::Option<::pbjson_types::Duration>,
+    /// A tester's requests and calls a second, from protocol.limits.tester; 0 when the gateway
+    /// sets no tester tier.
+    #[prost(double, tag="8")]
+    pub tester_requests_per_second: f64,
+    #[prost(double, tag="9")]
+    pub tester_calls_per_second: f64,
+    /// For a used link: the kind of device that used it ("phone", "computer" or "command line"),
+    /// never an address or a name.
+    #[prost(string, tag="10")]
+    pub used_device_kind: ::prost::alloc::string::String,
+}
+/// Nested message and enum types in `PeekInviteResponse`.
+pub mod peek_invite_response {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[repr(i32)]
+    pub enum State {
+        Unspecified = 0,
+        /// Open: it can be used now.
+        Valid = 1,
+        /// Open, and the person must give its 6-digit code.
+        NeedsCode = 2,
+        /// Someone joined with it already.
+        Used = 3,
+        /// Its window ended unused.
+        Expired = 4,
+        /// An admin closed it, or too many wrong codes did.
+        Revoked = 5,
+    }
+    impl State {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "STATE_UNSPECIFIED",
+                Self::Valid => "STATE_VALID",
+                Self::NeedsCode => "STATE_NEEDS_CODE",
+                Self::Used => "STATE_USED",
+                Self::Expired => "STATE_EXPIRED",
+                Self::Revoked => "STATE_REVOKED",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "STATE_UNSPECIFIED" => Some(Self::Unspecified),
+                "STATE_VALID" => Some(Self::Valid),
+                "STATE_NEEDS_CODE" => Some(Self::NeedsCode),
+                "STATE_USED" => Some(Self::Used),
+                "STATE_EXPIRED" => Some(Self::Expired),
+                "STATE_REVOKED" => Some(Self::Revoked),
+                _ => None,
+            }
+        }
+    }
+}
 /// AcceptInviteRequest is the input of AcceptInvite.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AcceptInviteRequest {
@@ -753,6 +940,9 @@ pub struct AcceptInviteRequest {
     /// The person's first credential.
     #[prost(message, optional, tag="4")]
     pub credential: ::core::option::Option<NewCredential>,
+    /// The invite's 6-digit code, when it has one.
+    #[prost(string, tag="5")]
+    pub code: ::prost::alloc::string::String,
 }
 /// AcceptInviteResponse is the output of AcceptInvite.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -867,6 +1057,12 @@ pub struct RevokeResponse {
     pub approvals_needed: i32,
     #[prost(int32, tag="7")]
     pub approvals_have: i32,
+    /// For a person's removal: how many of their sessions and how many open connections (streams
+    /// and MCP connections) this node closed, counted when it answers. 0 for any other target.
+    #[prost(int32, tag="8")]
+    pub closed_sessions: i32,
+    #[prost(int32, tag="9")]
+    pub closed_connections: i32,
 }
 /// Nested message and enum types in `RevokeResponse`.
 pub mod revoke_response {

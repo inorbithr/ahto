@@ -98,13 +98,15 @@ func TestTesterInviteReadRevoke(t *testing.T) {
 	g, _ := f.gateway(t)
 	as := ctx(origin, sessionID(t, f.session(t, f.person(t, "p1", RoleAdmin, ""))))
 
-	// The default invite life is 7 days for every role; the tester invite names 30; a ttl over 30 is refused.
+	// The default invite life is 7 days, 72 hours for a tester (read and nothing else); the tester invite
+	// may name 30; a ttl over 30 is refused.
 	for _, r := range []struct {
 		req  *identityv1.CreateInviteRequest
 		want time.Duration
 	}{
-		{&identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER}, 7 * day},
-		{&identityv1.CreateInviteRequest{Grants: []string{"read"}}, 7 * day},
+		{&identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER}, 3 * day},
+		{&identityv1.CreateInviteRequest{Grants: []string{"read"}}, 3 * day},
+		{&identityv1.CreateInviteRequest{Grants: []string{"read", "tasks.write"}}, 7 * day},
 		{&identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER, Ttl: durationpb.New(30 * day)}, 30 * day},
 	} {
 		inv, err := f.client.CreateInvite(as, r.req)

@@ -321,6 +321,7 @@ becomes a member. The calls are on the gateway's REST API under `/v1/identity`:
 | Call | What it does |
 |---|---|
 | `POST /v1/identity/invites`, `GET /v1/identity/invites` | make an invite (7 days by default, up to 30; `access_ttl` ends the roles after the join, see [Give a tester a key](#give-a-tester-a-key)), list invites |
+| `POST /v1/identity/invites/peek` | the invite page checks a token without spending it (no session; see [Share a link](#share-a-link)) |
 | `POST /v1/identity/invites/accept` | the invited person accepts |
 | `GET /v1/identity/persons`, `/persons/{id}` | list people (admins see everyone, others see themselves) |
 | `POST /v1/identity/roles/grant`, `/roles/revoke` | give or take the role `admin` or `member`, or grants by name (see [Grants](#grants)), network-wide or on a resource pattern |
@@ -334,6 +335,27 @@ becomes a member. The calls are on the gateway's REST API under `/v1/identity`:
 The network keeps at least one admin: the last one cannot be taken away. Every call is checked
 against the log and is denied unless a rule allows it. The full request and response shapes are
 in `proto/ahto/identity/v1/identity.proto`.
+
+## Share a link
+
+An invite is shared as `https://<origin>/invite#<token>`. The token is in the fragment, so a browser never
+sends it and no server log holds it; the older `/#invite=<token>` still works and moves to this form in the
+browser. The page says who invited the person, what they get (read only, the tester rate, how long the access
+lasts, when the link ends), how to install `ahto`, the one join command with a Copy button, and a passkey
+join. A used, expired or withdrawn link says so (a used one names the kind of device, never an address).
+
+A read-only invite (the role member) is a link that works once for 72 hours and gives 90 days of access from
+the join when the request names neither `ttl` nor `access_ttl`; other invites keep 7 days and no end. The
+maximums are 30 days to use it and a year of access.
+
+`CreateInvite` also takes `display_name` (the sender, shown on the page), `invitee_name` and `invitee_email`
+(shown to admins in the list only) and `require_code`. With `require_code` the answer holds a 6-digit `code`,
+once, to send by another channel; the node keeps only a salted hash, a join must give it, and five wrong tries
+burn the invite. The answer also holds the `link`. `ListInvites` shows each invite's `phase` (sent, used,
+expired, revoked, burned), when and from what it was used, and whether the person is still in force. `Revoke` of
+a person closes their sessions and open connections and answers `closed_sessions` and `closed_connections`; an
+unused invite is revoked by `invite_id`. The node writes `invite.used`, `invite.refused`, `invite.code_wrong`
+and `invite.burned` to its audit journal for the sender's client to show (ADR 0092).
 
 ## Give a tester a key
 

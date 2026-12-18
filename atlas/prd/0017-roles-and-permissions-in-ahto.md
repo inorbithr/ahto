@@ -80,3 +80,7 @@ the session (REST, gRPC, JSON-RPC, MCP; WebSocket calls too, asked again per cal
 rate), cannot write, and falls back to a visitor's limit or is refused once revoked or ended. Not built here:
 a command-line sign-in to a remote gateway, and a per-person share of the query places. The demo needs identity
 on, which is a separate step.
+
+## Update 2026-12-18: sharing a tester's access
+
+A tester is invited with a link, `/invite#TOKEN`, that works once for 72 hours and gives 90 days of read-only access by default (maximums: 30 days to use it, a year of access). The page says who invited them, what they get and how to join; an optional 6-digit code is a second factor. An admin makes, lists and revokes these over the API (the terminal app's Share sheet); a revoke closes the person's sessions and connections and says how many. See ADR 0092 and RFC 0059 section 15.

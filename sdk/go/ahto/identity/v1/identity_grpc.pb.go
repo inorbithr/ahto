@@ -13,7 +13,7 @@
 // secret never appears in a message: the gateway sets it as a cookie (HTTP) or as the
 // ahto-session metadata (gRPC). Lists page as ADR 0004 says.
 //
-// Only CreateSignInChallenge, VerifySignIn, CreateOneTimeCode, AcceptInvite and the
+// Only CreateSignInChallenge, VerifySignIn, CreateOneTimeCode, AcceptInvite, PeekInvite and the
 // provider sign-in calls (StartProviderSignIn, FinishProviderSignIn, CompleteSignIn,
 // WatchSignIn, BindDeviceKey) are callable without a session. The server's `public: true` never opens any other method of
 // this service.
@@ -49,6 +49,7 @@ const (
 	IdentityService_AdmitWorkload_FullMethodName          = "/ahto.identity.v1.IdentityService/AdmitWorkload"
 	IdentityService_CreateInvite_FullMethodName           = "/ahto.identity.v1.IdentityService/CreateInvite"
 	IdentityService_ListInvites_FullMethodName            = "/ahto.identity.v1.IdentityService/ListInvites"
+	IdentityService_PeekInvite_FullMethodName             = "/ahto.identity.v1.IdentityService/PeekInvite"
 	IdentityService_AcceptInvite_FullMethodName           = "/ahto.identity.v1.IdentityService/AcceptInvite"
 	IdentityService_GrantRole_FullMethodName              = "/ahto.identity.v1.IdentityService/GrantRole"
 	IdentityService_RevokeRole_FullMethodName             = "/ahto.identity.v1.IdentityService/RevokeRole"
@@ -158,12 +159,22 @@ type IdentityServiceClient interface {
 	// page_size 0 means 50, at most 200; next_page_token reads on, and total_size counts
 	// them all.
 	ListInvites(ctx context.Context, in *ListInvitesRequest, opts ...grpc.CallOption) (*ListInvitesResponse, error)
+	// Checks an invite by its token without spending it, for the invite page: one state (valid,
+	// needs_code, used, expired or revoked) and the public facts of the invite: who sent it,
+	// what it gives, how long the access lasts and when the link ends. For a used link it names
+	// the kind of device that used it and nothing more. Needs no session; shows no token, code,
+	// person, address or email. The token is in the body, never in a URL, and the page keeps it
+	// in the link's fragment. Limited per client address like AcceptInvite. NOT_FOUND for a
+	// token that is no invite, whatever is wrong with it; RESOURCE_EXHAUSTED past the limit.
+	PeekInvite(ctx context.Context, in *PeekInviteRequest, opts ...grpc.CallOption) (*PeekInviteResponse, error)
 	// Joins the network with an invite: creates the person and their first credential,
 	// starts a session and returns both. Pass the invite's token, a nonce from
-	// CreateSignInChallenge that the credential signed, a display_name and the credential.
-	// Needs no session. UNAUTHENTICATED when the invite is unknown, used, revoked or
-	// expired; FAILED_PRECONDITION when it was used meanwhile or the key is a credential
-	// already.
+	// CreateSignInChallenge that the credential signed, a display_name and the credential,
+	// and the invite's code when it has one. Needs no session. UNAUTHENTICATED when the invite
+	// is unknown, used, revoked, burned or expired, or the code is wrong (a wrong code counts
+	// toward a small limit that burns the invite); INVALID_ARGUMENT when the invite needs a
+	// code and none is given; FAILED_PRECONDITION when it was used meanwhile or the key is a
+	// credential already.
 	AcceptInvite(ctx context.Context, in *AcceptInviteRequest, opts ...grpc.CallOption) (*AcceptInviteResponse, error)
 	// Grants a role (admin or member) to a person or a workload and returns the grant.
 	// resource is a glob over a repository name, and empty means the whole network. Admins
@@ -449,6 +460,16 @@ func (c *identityServiceClient) ListInvites(ctx context.Context, in *ListInvites
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListInvitesResponse)
 	err := c.cc.Invoke(ctx, IdentityService_ListInvites_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *identityServiceClient) PeekInvite(ctx context.Context, in *PeekInviteRequest, opts ...grpc.CallOption) (*PeekInviteResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PeekInviteResponse)
+	err := c.cc.Invoke(ctx, IdentityService_PeekInvite_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -805,12 +826,22 @@ type IdentityServiceServer interface {
 	// page_size 0 means 50, at most 200; next_page_token reads on, and total_size counts
 	// them all.
 	ListInvites(context.Context, *ListInvitesRequest) (*ListInvitesResponse, error)
+	// Checks an invite by its token without spending it, for the invite page: one state (valid,
+	// needs_code, used, expired or revoked) and the public facts of the invite: who sent it,
+	// what it gives, how long the access lasts and when the link ends. For a used link it names
+	// the kind of device that used it and nothing more. Needs no session; shows no token, code,
+	// person, address or email. The token is in the body, never in a URL, and the page keeps it
+	// in the link's fragment. Limited per client address like AcceptInvite. NOT_FOUND for a
+	// token that is no invite, whatever is wrong with it; RESOURCE_EXHAUSTED past the limit.
+	PeekInvite(context.Context, *PeekInviteRequest) (*PeekInviteResponse, error)
 	// Joins the network with an invite: creates the person and their first credential,
 	// starts a session and returns both. Pass the invite's token, a nonce from
-	// CreateSignInChallenge that the credential signed, a display_name and the credential.
-	// Needs no session. UNAUTHENTICATED when the invite is unknown, used, revoked or
-	// expired; FAILED_PRECONDITION when it was used meanwhile or the key is a credential
-	// already.
+	// CreateSignInChallenge that the credential signed, a display_name and the credential,
+	// and the invite's code when it has one. Needs no session. UNAUTHENTICATED when the invite
+	// is unknown, used, revoked, burned or expired, or the code is wrong (a wrong code counts
+	// toward a small limit that burns the invite); INVALID_ARGUMENT when the invite needs a
+	// code and none is given; FAILED_PRECONDITION when it was used meanwhile or the key is a
+	// credential already.
 	AcceptInvite(context.Context, *AcceptInviteRequest) (*AcceptInviteResponse, error)
 	// Grants a role (admin or member) to a person or a workload and returns the grant.
 	// resource is a glob over a repository name, and empty means the whole network. Admins
@@ -989,6 +1020,9 @@ func (UnimplementedIdentityServiceServer) CreateInvite(context.Context, *CreateI
 }
 func (UnimplementedIdentityServiceServer) ListInvites(context.Context, *ListInvitesRequest) (*ListInvitesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListInvites not implemented")
+}
+func (UnimplementedIdentityServiceServer) PeekInvite(context.Context, *PeekInviteRequest) (*PeekInviteResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PeekInvite not implemented")
 }
 func (UnimplementedIdentityServiceServer) AcceptInvite(context.Context, *AcceptInviteRequest) (*AcceptInviteResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method AcceptInvite not implemented")
@@ -1367,6 +1401,24 @@ func _IdentityService_ListInvites_Handler(srv interface{}, ctx context.Context, 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(IdentityServiceServer).ListInvites(ctx, req.(*ListInvitesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IdentityService_PeekInvite_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PeekInviteRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).PeekInvite(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_PeekInvite_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).PeekInvite(ctx, req.(*PeekInviteRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1852,6 +1904,10 @@ var IdentityService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListInvites",
 			Handler:    _IdentityService_ListInvites_Handler,
+		},
+		{
+			MethodName: "PeekInvite",
+			Handler:    _IdentityService_PeekInvite_Handler,
 		},
 		{
 			MethodName: "AcceptInvite",

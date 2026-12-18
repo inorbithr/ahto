@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/internal/paging"
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/protocol"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -28,10 +30,17 @@ const (
 	// inviteTTL is an invite's life when the request names none; inviteMax caps it.
 	inviteTTL = 7 * 24 * time.Hour
 	inviteMax = 30 * 24 * time.Hour
+	// A tester invite (read and nothing else, atlas/adr/0092) is a link that works once for
+	// testerInviteTTL, and gives testerAccess from the join, when the request names none. An
+	// admin may name more, up to inviteMax and grantMax.
+	testerInviteTTL = 72 * time.Hour
+	testerAccess    = 90 * 24 * time.Hour
 	// commitWait bounds one entry's commit through the authority group.
 	commitWait = 5 * time.Second
 	// maxName caps a display name, in bytes of UTF-8 (RFC 0014, chunk d4).
 	maxName = 64
+	// maxEmail caps an invitee's email (RFC 5321's longest address).
+	maxEmail = 254
 )
 
 // Writer commits a membership entry through the network's authority group
@@ -121,15 +130,27 @@ func (s *Service) CreateInvite(ctx context.Context, req *identityv1.CreateInvite
 	if err != nil {
 		return nil, err
 	}
+	if !p2p.Text(req.GetDisplayName(), maxName) {
+		return nil, status.Errorf(codes.InvalidArgument, "a display name is at most %d bytes of UTF-8 with no control characters", maxName)
+	}
+	if em := req.GetInviteeEmail(); !p2p.Text(req.GetInviteeName(), maxName) || !p2p.Text(em, maxEmail) || em != "" && !strings.Contains(em, "@") {
+		return nil, status.Errorf(codes.InvalidArgument, "invitee_name is at most %d bytes and invitee_email an address of at most %d, both text", maxName, maxEmail)
+	}
+	tester := readOnly(roles) // a tester: read and nothing else
 	ttl := req.GetTtl().AsDuration()
 	switch {
 	case ttl < 0 || ttl > inviteMax:
 		return nil, status.Errorf(codes.InvalidArgument, "an invite lives up to %v", inviteMax)
+	case ttl == 0 && tester:
+		ttl = testerInviteTTL
 	case ttl == 0:
 		ttl = inviteTTL
 	}
 	access := req.GetAccessTtl().AsDuration()
-	if req.GetAccessTtl() != nil && access != 0 {
+	if req.GetAccessTtl() == nil && tester {
+		access = testerAccess // unset ends: a tester's access never lasts for ever by omission
+	}
+	if access != 0 {
 		if access < 0 || access > grantMax || roles&RoleAdmin != 0 {
 			return nil, status.Errorf(codes.InvalidArgument, "access_ttl is up to %v, and network.admin does not end", grantMax)
 		}
@@ -140,19 +161,44 @@ func (s *Service) CreateInvite(ctx context.Context, req *identityv1.CreateInvite
 				return nil, err
 			}
 		}
-	} else {
-		access = 0
 	}
 	var token [32]byte
 	_, _ = rand.Read(token[:])
 	h := sha256.Sum256(token[:])
+	id := hex.EncodeToString(h[:])
+	meta := inviteMeta{Name: req.GetDisplayName(), IName: req.GetInviteeName(), IEmail: req.GetInviteeEmail()}
+	var code string
+	if req.GetRequireCode() {
+		var salt, hash []byte
+		var err error
+		if code, salt, hash, err = newCode(); err != nil {
+			return nil, status.Error(codes.Internal, "the invite's code could not be made")
+		}
+		meta.Needs, meta.Salt, meta.Hash, meta.Left = true, hex.EncodeToString(salt), hex.EncodeToString(hash), codeTries
+	}
+	// The record comes first: an invite that is in the log without its code would admit without it.
+	if err := s.invites.update(id, func(m *inviteMeta) bool { *m = meta; return true }); err != nil {
+		return nil, status.Error(codes.Internal, "the invite's record could not be kept")
+	}
 	now := s.now()
 	exp := now.Add(ttl).Unix()
 	if _, err := s.write(p2p.Draft{Kind: p2p.KindInvite, Arg: p2p.InviteArg(roles, access), Expires: uint64(exp), F: [][]byte{h[:], []byte(cur.person)}}, cur.cred, ""); err != nil {
 		return nil, err
 	}
 	inv, _ := s.log.Snapshot().Invite(h)
-	return &identityv1.CreateInviteResponse{Invite: s.invitePB(inv), Token: base64.RawURLEncoding.EncodeToString(token[:])}, nil
+	tok := base64.RawURLEncoding.EncodeToString(token[:])
+	return &identityv1.CreateInviteResponse{Invite: s.invitePB(inv), Token: tok, Link: s.inviteLink(ctx, tok), Code: code}, nil
+}
+
+// inviteLink is the link to send for token: <origin>/invite#<token>, the token in the
+// fragment, which a browser never sends to a server. The origin is the caller's browser origin,
+// else the one origin the gateway is configured for; with neither, the path alone.
+func (s *Service) inviteLink(ctx context.Context, token string) string {
+	origin := protocol.FromGateway(ctx, protocol.MDOrigin)
+	if origin == "" && len(s.Origins) == 1 {
+		origin = s.Origins[0]
+	}
+	return strings.TrimSuffix(origin, "/") + "/invite#" + token
 }
 
 // ListInvites is the network's invites, oldest first, open and used. The gateway lets
@@ -174,14 +220,33 @@ func (s *Service) ListInvites(ctx context.Context, req *identityv1.ListInvitesRe
 	return resp, nil
 }
 
+// invitePhase is where an invite is in its life.
+func invitePhase(inv p2p.Invite, m inviteMeta, now time.Time) identityv1.Invite_Phase {
+	switch {
+	case inv.UsedBy != "":
+		return identityv1.Invite_PHASE_USED
+	case m.Burned:
+		return identityv1.Invite_PHASE_BURNED
+	case inv.Revoked:
+		return identityv1.Invite_PHASE_REVOKED
+	case now.Unix() >= inv.Expires:
+		return identityv1.Invite_PHASE_EXPIRED
+	}
+	return identityv1.Invite_PHASE_SENT
+}
+
 // invitePB is an invite as the API shows it: active while it admits someone, revoked once
 // an admin closed it, expired once it no longer admits anyone otherwise,
-// used_by_person_id saying when that is because someone joined.
+// used_by_person_id saying when that is because someone joined. phase and the fields after it
+// say the same in more detail, with what this node keeps beside the log.
 func (s *Service) invitePB(inv p2p.Invite) *identityv1.Invite {
+	id := hex.EncodeToString(inv.Hash[:])
+	m := s.invites.get(id)
 	pb := &identityv1.Invite{
-		Id: hex.EncodeToString(inv.Hash[:]), Role: rolePB(inv.Roles), Grants: grantNames(inv.Roles), CreatedByPersonId: inv.By,
+		Id: id, Role: rolePB(inv.Roles), Grants: grantNames(inv.Roles), CreatedByPersonId: inv.By,
 		CreatedAt: timestamppb.New(time.Unix(inv.Created, 0)), ExpiresAt: timestamppb.New(time.Unix(inv.Expires, 0)),
 		State: identityv1.State_STATE_ACTIVE, UsedByPersonId: inv.UsedBy,
+		DisplayName: m.Name, InviteeName: m.IName, InviteeEmail: m.IEmail, CodeRequired: m.Needs, Phase: invitePhase(inv, m, s.now()), UsedClient: m.Client,
 	}
 	if inv.Access != 0 {
 		pb.AccessTtl = durationpb.New(time.Duration(inv.Access) * time.Second) //nolint:gosec // under 2^32 seconds
@@ -192,7 +257,98 @@ func (s *Service) invitePB(inv p2p.Invite) *identityv1.Invite {
 	case inv.UsedBy != "" || s.now().Unix() >= inv.Expires:
 		pb.State = identityv1.State_STATE_EXPIRED
 	}
+	if inv.UsedBy != "" {
+		p := s.personPB(inv.UsedBy)
+		pb.PersonState, pb.UsedAt = p.GetState(), p.GetCreatedAt()
+		if inv.Access != 0 && pb.UsedAt != nil {
+			pb.AccessExpiresAt = timestamppb.New(pb.UsedAt.AsTime().Add(time.Duration(inv.Access) * time.Second)) //nolint:gosec // as above
+		}
+	}
 	return pb
+}
+
+// PeekInvite is what an invite link shows its holder, with no session: a state and the invite's
+// public facts (the sender's name, what it gives, how long the access lasts, when the link ends).
+// It does not spend the invite. The token is in the body, so no URL or log holds it; it is hashed
+// here and looked up by the hash. The answer holds no token, code, person, address or email. It is
+// limited per client address like a redemption, and a token is 256 bits, so neither guessing one
+// nor walking the space finds an invite; an unknown or malformed token is the same NOT_FOUND. A dead
+// link, tried once, is noted for the sender.
+func (s *Service) PeekInvite(ctx context.Context, req *identityv1.PeekInviteRequest) (*identityv1.PeekInviteResponse, error) {
+	if !s.on() {
+		return nil, errOff
+	}
+	now := s.now()
+	if err := s.throttled(ctx, "invite peeks", now); err != nil {
+		return nil, err
+	}
+	errNone := status.Error(codes.NotFound, "no such invite")
+	token, err := base64.RawURLEncoding.DecodeString(req.GetToken())
+	if err != nil || len(token) != 32 {
+		return nil, errNone
+	}
+	h := sha256.Sum256(token)
+	inv, ok := s.log.Snapshot().Invite(h)
+	if !ok {
+		return nil, errNone
+	}
+	id := hex.EncodeToString(h[:])
+	m := s.invites.get(id)
+	phase := invitePhase(inv, m, now)
+	if phase != identityv1.Invite_PHASE_SENT && !m.Tried {
+		s.inviteDead(id, inv.By, phase)
+		_ = s.invites.update(id, func(m *inviteMeta) bool { m.Tried = true; return true })
+	}
+	resp := &identityv1.PeekInviteResponse{
+		DisplayName: m.Name, ExpiresAt: timestamppb.New(time.Unix(inv.Expires, 0)),
+		Role: rolePB(inv.Roles), Grants: grantNames(inv.Roles), ReadOnly: readOnly(inv.Roles),
+	}
+	switch phase {
+	case identityv1.Invite_PHASE_USED:
+		resp.State, resp.UsedDeviceKind = identityv1.PeekInviteResponse_STATE_USED, deviceKind(m.Client)
+	case identityv1.Invite_PHASE_EXPIRED:
+		resp.State = identityv1.PeekInviteResponse_STATE_EXPIRED
+	case identityv1.Invite_PHASE_REVOKED, identityv1.Invite_PHASE_BURNED:
+		resp.State = identityv1.PeekInviteResponse_STATE_REVOKED
+	case identityv1.Invite_PHASE_SENT:
+		resp.State = identityv1.PeekInviteResponse_STATE_VALID
+		if m.Needs {
+			resp.State = identityv1.PeekInviteResponse_STATE_NEEDS_CODE
+		}
+	}
+	if inv.Access != 0 {
+		resp.AccessTtl = durationpb.New(time.Duration(inv.Access) * time.Second) //nolint:gosec // under 2^32 seconds
+	}
+	if resp.ReadOnly && s.TesterLimits.On() {
+		resp.TesterRequestsPerSecond, resp.TesterCallsPerSecond = s.TesterLimits.Requests.PerSecond, s.TesterLimits.Calls.PerSecond
+	}
+	return resp, nil
+}
+
+// deviceKind is the coarse kind of client text: all an invite page says of who used a link.
+func deviceKind(client string) string {
+	switch {
+	case client == "":
+		return ""
+	case strings.Contains(client, "iOS") || strings.Contains(client, "Android") || strings.Contains(client, "iPhone"):
+		return "phone"
+	case strings.Contains(client, "Mozilla") || strings.Contains(client, " on ") || strings.Contains(client, "Browser"):
+		return "computer"
+	}
+	return "command line"
+}
+
+// inviteDead journals a try on an invite that no longer admits anyone (the audit event the sender's
+// client shows): target is the invite's id, never its token, and the reason names the phase and
+// the sender.
+func (s *Service) inviteDead(id, by string, phase identityv1.Invite_Phase) {
+	s.noteInvite("invite.refused", "", id, by, strings.ToLower(strings.TrimPrefix(phase.String(), "PHASE_")), "denied")
+}
+
+// noteInvite journals one event about an invite: what happened, to whom, on which invite (by
+// its id), created by whom, and a short detail. Never the token or the code.
+func (s *Service) noteInvite(action, person, id, by, detail, outcome string) {
+	s.journal.note(s.now(), record{Action: action, Person: person, Target: id, Outcome: outcome, Reason: "created_by=" + by + " " + detail})
 }
 
 // AcceptInvite joins the network with an invite: one log entry creates the person, binds
@@ -225,8 +381,17 @@ func (s *Service) AcceptInvite(ctx context.Context, req *identityv1.AcceptInvite
 		return nil, errInvite
 	}
 	h := sha256.Sum256(token)
-	if inv, ok := s.log.Snapshot().Invite(h); !ok || inv.UsedBy != "" || inv.Revoked || now.Unix() >= inv.Expires {
+	id := hex.EncodeToString(h[:])
+	inv, ok := s.log.Snapshot().Invite(h)
+	if !ok {
 		return nil, errInvite
+	}
+	if phase := invitePhase(inv, s.invites.get(id), now); phase != identityv1.Invite_PHASE_SENT {
+		s.inviteDead(id, inv.By, phase)
+		return nil, errInvite
+	}
+	if err := s.redeemCode(id, inv.By, h, req.GetCode()); err != nil {
+		return nil, err
 	}
 	if err := s.spend(req.GetNonce(), now); err != nil {
 		return nil, err
@@ -244,9 +409,49 @@ func (s *Service) AcceptInvite(ctx context.Context, req *identityv1.AcceptInvite
 	if err != nil {
 		return nil, err
 	}
+	// The code has done its work; the device is what the sender sees. A lost write only leaves both blank.
+	_ = s.invites.update(id, func(m *inviteMeta) bool { m.Salt, m.Hash, m.Client = "", "", n.client; return true })
+	s.noteInvite("invite.used", person, id, inv.By, "", "ok")
 	return &identityv1.AcceptInviteResponse{
 		Person: s.personPB(person), Session: s.sessionPB(n, true),
 	}, nil
+}
+
+// redeemCode checks the code of an invite that has one. A missing code is a mistake of the client
+// and counts for nothing. A wrong one counts toward codeTries, and the last burns the invite: it
+// is closed in the log too, so no node takes it, and it never admits again. Only the hash is read.
+func (s *Service) redeemCode(id, by string, h [32]byte, code string) error {
+	m := s.invites.get(id)
+	if m.Hash == "" {
+		return nil
+	}
+	if code == "" {
+		return status.Errorf(codes.InvalidArgument, "this invite needs its %d-digit code", codeDigits)
+	}
+	if m.matches(code) {
+		return nil
+	}
+	var left int
+	var burned bool
+	if err := s.invites.update(id, func(m *inviteMeta) bool {
+		if m.Hash == "" || m.Burned {
+			return false
+		}
+		if m.Left--; m.Left <= 0 {
+			m.Burned, m.Salt, m.Hash = true, "", ""
+		}
+		left, burned = m.Left, m.Burned
+		return true
+	}); err != nil {
+		return status.Error(codes.Internal, "the invite's record could not be kept")
+	}
+	if !burned {
+		s.noteInvite("invite.code_wrong", "", id, by, fmt.Sprintf("left=%d", left), "denied")
+		return status.Errorf(codes.Unauthenticated, "the code is wrong; %d tries left", left)
+	}
+	_, _ = s.write(p2p.Draft{Kind: p2p.KindRevokeInvite, F: [][]byte{h[:]}}, nil, "the code was tried too often")
+	s.noteInvite("invite.burned", "", id, by, "", "denied")
+	return errInvite
 }
 
 // AddCredential binds one more device key or passkey to the caller, proved over a

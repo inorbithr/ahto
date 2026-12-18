@@ -395,7 +395,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	}
 	if m != nil {
 		opts.NodeCredential = func() string { return hex.EncodeToString(m.owner) }
-		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins
+		m.svc.Public, m.svc.Origins, m.svc.TesterLimits = cfg.Public, cfg.Protocol.Origins, cfg.Protocol.Limits.Tester
 		m.svc.Owner, m.svc.Remote = m.owner, cfg.Protocol.AllowRemote // a gateway open to remote callers mints no one-time code
 		m.svc.Builtin = fns.IsBuiltin
 		m.svc.AnyRepoKey = src.AnyRepoKey

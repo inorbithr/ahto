@@ -95,6 +95,11 @@ class IdentityServiceStub:
                 request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ListInvitesRequest.SerializeToString,
                 response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ListInvitesResponse.FromString,
                 _registered_method=True)
+        self.PeekInvite = channel.unary_unary(
+                '/ahto.identity.v1.IdentityService/PeekInvite',
+                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.PeekInviteRequest.SerializeToString,
+                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.PeekInviteResponse.FromString,
+                _registered_method=True)
         self.AcceptInvite = channel.unary_unary(
                 '/ahto.identity.v1.IdentityService/AcceptInvite',
                 request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.AcceptInviteRequest.SerializeToString,
@@ -378,13 +383,28 @@ class IdentityServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def PeekInvite(self, request, context):
+        """Checks an invite by its token without spending it, for the invite page: one state (valid,
+        needs_code, used, expired or revoked) and the public facts of the invite: who sent it,
+        what it gives, how long the access lasts and when the link ends. For a used link it names
+        the kind of device that used it and nothing more. Needs no session; shows no token, code,
+        person, address or email. The token is in the body, never in a URL, and the page keeps it
+        in the link's fragment. Limited per client address like AcceptInvite. NOT_FOUND for a
+        token that is no invite, whatever is wrong with it; RESOURCE_EXHAUSTED past the limit.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def AcceptInvite(self, request, context):
         """Joins the network with an invite: creates the person and their first credential,
         starts a session and returns both. Pass the invite's token, a nonce from
-        CreateSignInChallenge that the credential signed, a display_name and the credential.
-        Needs no session. UNAUTHENTICATED when the invite is unknown, used, revoked or
-        expired; FAILED_PRECONDITION when it was used meanwhile or the key is a credential
-        already.
+        CreateSignInChallenge that the credential signed, a display_name and the credential,
+        and the invite's code when it has one. Needs no session. UNAUTHENTICATED when the invite
+        is unknown, used, revoked, burned or expired, or the code is wrong (a wrong code counts
+        toward a small limit that burns the invite); INVALID_ARGUMENT when the invite needs a
+        code and none is given; FAILED_PRECONDITION when it was used meanwhile or the key is a
+        credential already.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -707,6 +727,11 @@ def add_IdentityServiceServicer_to_server(servicer, server):
                     servicer.ListInvites,
                     request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ListInvitesRequest.FromString,
                     response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ListInvitesResponse.SerializeToString,
+            ),
+            'PeekInvite': grpc.unary_unary_rpc_method_handler(
+                    servicer.PeekInvite,
+                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.PeekInviteRequest.FromString,
+                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.PeekInviteResponse.SerializeToString,
             ),
             'AcceptInvite': grpc.unary_unary_rpc_method_handler(
                     servicer.AcceptInvite,
@@ -1262,6 +1287,33 @@ class IdentityService:
             '/ahto.identity.v1.IdentityService/ListInvites',
             ahto_dot_identity_dot_v1_dot_identity__pb2.ListInvitesRequest.SerializeToString,
             ahto_dot_identity_dot_v1_dot_identity__pb2.ListInvitesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PeekInvite(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.identity.v1.IdentityService/PeekInvite',
+            ahto_dot_identity_dot_v1_dot_identity__pb2.PeekInviteRequest.SerializeToString,
+            ahto_dot_identity_dot_v1_dot_identity__pb2.PeekInviteResponse.FromString,
             options,
             channel_credentials,
             insecure,

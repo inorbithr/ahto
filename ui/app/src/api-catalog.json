@@ -354,7 +354,7 @@
     "name": "AcceptInvite",
     "method": "POST",
     "path": "/v1/identity/invites/accept",
-    "description": "Joins the network with an invite: creates the person and their first credential,\nstarts a session and returns both. Pass the invite's token, a nonce from\nCreateSignInChallenge that the credential signed, a display_name and the credential.\nNeeds no session. UNAUTHENTICATED when the invite is unknown, used, revoked or\nexpired; FAILED_PRECONDITION when it was used meanwhile or the key is a credential\nalready.",
+    "description": "Joins the network with an invite: creates the person and their first credential,\nstarts a session and returns both. Pass the invite's token, a nonce from\nCreateSignInChallenge that the credential signed, a display_name and the credential,\nand the invite's code when it has one. Needs no session. UNAUTHENTICATED when the invite\nis unknown, used, revoked, burned or expired, or the code is wrong (a wrong code counts\ntoward a small limit that burns the invite); INVALID_ARGUMENT when the invite needs a\ncode and none is given; FAILED_PRECONDITION when it was used meanwhile or the key is a\ncredential already.",
     "secret": true
   },
   {
@@ -564,6 +564,14 @@
     "method": "GET",
     "path": "/v1/identity/workloads",
     "description": "Lists the workloads, that is the service principals such as build nodes. A workload\nis never a person. Paged: page_size 0 means 50, at most 200; next_page_token reads\non.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
+    "name": "PeekInvite",
+    "method": "POST",
+    "path": "/v1/identity/invites/peek",
+    "description": "Checks an invite by its token without spending it, for the invite page: one state (valid,\nneeds_code, used, expired or revoked) and the public facts of the invite: who sent it,\nwhat it gives, how long the access lasts and when the link ends. For a used link it names\nthe kind of device that used it and nothing more. Needs no session; shows no token, code,\nperson, address or email. The token is in the body, never in a URL, and the page keeps it\nin the link's fragment. Limited per client address like AcceptInvite. NOT_FOUND for a\ntoken that is no invite, whatever is wrong with it; RESOURCE_EXHAUSTED past the limit.",
     "secret": true
   },
   {

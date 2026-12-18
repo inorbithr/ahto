@@ -516,6 +516,32 @@ pub mod identity_service_client {
                 );
             self.inner.unary(req, path, codec).await
         }
+        pub async fn peek_invite(
+            &mut self,
+            request: impl tonic::IntoRequest<super::PeekInviteRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::PeekInviteResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.identity.v1.IdentityService/PeekInvite",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("ahto.identity.v1.IdentityService", "PeekInvite"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
         pub async fn accept_invite(
             &mut self,
             request: impl tonic::IntoRequest<super::AcceptInviteRequest>,
@@ -1285,6 +1311,13 @@ pub mod identity_service_server {
             request: tonic::Request<super::ListInvitesRequest>,
         ) -> std::result::Result<
             tonic::Response<super::ListInvitesResponse>,
+            tonic::Status,
+        >;
+        async fn peek_invite(
+            &self,
+            request: tonic::Request<super::PeekInviteRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::PeekInviteResponse>,
             tonic::Status,
         >;
         async fn accept_invite(
@@ -2270,6 +2303,51 @@ pub mod identity_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = ListInvitesSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.identity.v1.IdentityService/PeekInvite" => {
+                    #[allow(non_camel_case_types)]
+                    struct PeekInviteSvc<T: IdentityService>(pub Arc<T>);
+                    impl<
+                        T: IdentityService,
+                    > tonic::server::UnaryService<super::PeekInviteRequest>
+                    for PeekInviteSvc<T> {
+                        type Response = super::PeekInviteResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::PeekInviteRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as IdentityService>::peek_invite(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = PeekInviteSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(
