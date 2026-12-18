@@ -146,6 +146,19 @@ ahto_p2p_marker: "# {mark} ANSIBLE MANAGED p2p relay (ahto_relay)"
 # is made on the host and stays there), a `protocol.limits.tester` tier and the repos testers read.
 # The network id of the node's OWN identity network. It must not be a network the node only belongs to.
 ahto_identity_network_id: identity
+# The oldest ahto the run accepts, read with `ahto version` before anything changes: it must carry the public-node
+# authority check (#1816), member-only repositories (#1813), the tester tier (#1818) and the raw/arrow authorize fix.
+# All four are in v0.2.6-20 (origin/main 5a27f6f2, 2026-12-18). A tag with no commit count (v0.2.7) counts as 0.
+ahto_identity_min_version: v0.2.6-20
+# The first-admin invite step (tag ahto_identity_admin_invite): where the token is kept on the host (root, 0600) and
+# how long the one-use invite lives. The run never reads or prints the token.
+ahto_identity_admin_invite_file: /root/ahto-admin-invite.token
+ahto_identity_admin_invite_ttl: 3600s
+# The proxy path asked after the restart, as a visitor: with a domain, https://<domain>/api/v1/identity/authority
+# resolved to this host (the Caddyfile sends /api/* to ahto), else plain http on port 80. Empty url: not asked.
+ahto_identity_proxy_url: >-
+  {{ ('https://' ~ ahto_domain) if ahto_domain else 'http://127.0.0.1' }}/api/v1/identity/authority
+ahto_identity_proxy_resolve: "{{ (ahto_domain ~ ':443:127.0.0.1') if ahto_domain else '' }}"
 # Repos a tester may read, REQUIRED: a list of globs over repository keys (host/path, docs/p2p.md "Share"),
 # for example ["github.com/acme/*"], or of {repo, access: read}. A tester never gets `run`.
 ahto_identity_shares: []

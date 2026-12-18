@@ -75,6 +75,11 @@
   ansible.builtin.import_tasks: identity.yml
   tags: [never, ahto_identity]
 
+# Tagged never and ahto_identity_admin_invite: only that tag runs it, after the identity run.
+- name: Make the first admin's invite and keep its token in a root file
+  ansible.builtin.import_tasks: identity_admin_invite.yml
+  tags: [never, ahto_identity_admin_invite]
+
 - name: Enable ufw
   community.general.ufw:
     state: enabled

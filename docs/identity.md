@@ -35,8 +35,28 @@ with `ahto p2p init` and `ahto p2p ca init` as the service user (the CA key is m
 network (`authority.member: true`, the `share` list) to the `p2p:` block and `protocol.limits.tester` to `protocol:`, restarts
 ahto and checks from the host that an identity call with no session answers 401 (with sign-in off the route is 404) and that
 `ahto identity status` shows the node key signing in. If anything fails, both files are put back and ahto is restarted on them.
+It reads `ahto version` first and refuses a binary older than `ahto_identity_min_version`, and after the restart it also
+checks, with no session, that `/v1/identity/persons` is refused, that `/v1/source/repositories` still answers 200 with every
+shared repository and one source read answers 200, and that the proxy path answers the same 401.
 A second run changes nothing. The tuned keys of `ahto.yaml` stay byte for byte; the run refuses a file with its own `p2p:`
 outside the relay run's block, a `protocol.limits:` without `tester`, or a network of the same id with another `ca`.
+
+**The first admin and tester invites.** `ahto ui` mints no one-time code on this host: a gateway with `protocol.allow_remote`
+mints none (`cli/settings.go:399`, `src/identity/service.go:511`), and that is by design. The founder is the node key, an owner
+with the admin role (`p2p ca init`, `cli/p2p_members.go:568`). The owner gets in with an admin invite, made by the node key over
+loopback and kept in a root file no agent reads:
+
+```sh
+DOMAIN=<the demo domain> scripts/demo-server.sh root@<host> --tags ahto_identity_admin_invite
+```
+
+The step (`deploy/ansible/roles/ahto/tasks/identity_admin_invite.yml`) signs the node key in on the host, makes a one-use invite
+for the admin role with a one-hour `ttl`, writes the token from curl straight to `/root/ahto-admin-invite.token` (0600), signs
+the session out and deletes its file; no result, log or `-vvv` output holds the token, and the run prints only the expiry and
+the path. The owner then: (1) `ssh <host> sudo cat /root/ahto-admin-invite.token` and `sudo rm /root/ahto-admin-invite.token*`;
+(2) opens `https://<domain>/#invite=<token>` and registers a passkey (that person is an admin); (3) as that admin makes tester
+invites with `POST /v1/identity/invites` ([Give a tester a key](#give-a-tester-a-key)), where the token is shown only to them.
+Only invites for roles are made this way; no code path lets a remote caller mint a code or an invite.
 
 ## When it applies
 

@@ -154,14 +154,58 @@ set the same way. In order, after copying `ahto.yaml` and the Caddyfile to `<fil
    401 `unauthenticated` (with sign-in off the route does not exist, 404) and `ahto identity status` must show the node key
    signs in. ahto checks its settings as it starts (`publicAuthority`, `docs/identity.md` "A public node"): a public node
    whose sign-in network is not one it founded does not start, so a gateway that answers has passed it.
-5. **Summary**: the network id and CA, the tester tier and the number of shared globs.
+5. **Summary**: the network id, CA and deployed ahto version, the tester tier and the number of shared globs.
+
+Before anything changes the run reads `ahto version` as the service user and refuses a binary older than
+`ahto_identity_min_version` (default `v0.2.6-20`, the first line with the public-node authority check #1816,
+member-only repositories #1813, the tester tier #1818 and the raw/arrow authorize fix). It also makes the node's keys
+and reads the network of that id first, so a refused run (a share glob that would share everything: `*`, `**`, a leading
+`*`, or no `host/path`; a network of the same id that is not this node's own) changes no file and reloads and restarts
+nothing. After the restart the host asks, with no session: `/v1/identity/authority` and `/v1/identity/persons` answer 401,
+`/v1/p2p/networks` is refused, `/v1/source/repositories` answers 200 and lists every shared repository (an anonymous visitor
+still reads at visitor limits), one source read answers 200, and through the proxy (`curl --resolve <domain>:443:127.0.0.1
+https://<domain>/api/v1/identity/authority`; the Caddyfile sends `/api/*` to ahto) the same 401 comes back. A failure rolls back.
+The failure message names the first failing task and its message. If the run is cut off mid-block (a lost SSH session), put
+the files back by hand: `cp /etc/ahto/ahto.yaml.ahto_identity-<stamp>.bak /etc/ahto/ahto.yaml`, the same for
+`/etc/caddy/Caddyfile`, then `systemctl reload caddy; systemctl restart ahto`.
 
 If any step fails, `ahto.yaml` and the Caddyfile are put back from their backups, caddy is reloaded, ahto is restarted on them
 and the run fails with that said. The key files stay (the next run finds them, and a run never makes a key twice). A second
 run changes nothing, restarts nothing and leaves no backup. If the host also has the relay block, run the relay tag again
-whenever you like: it keeps the identity network. Afterwards, `ahto ui` on the host prints the owner's one-time code, and
+whenever you like: it keeps the identity network. Afterwards the first admin comes from the invite step below, and
 `scripts/demo-header-check.sh https://<origin>` from outside checks that the proxy decides the client address.
 `tests/identity-only.yml` checks this on scratch files with stubbed binaries (`scripts/deploy-check.sh ansible`).
+
+#### The first admin and tester invites (the owner's steps)
+
+`ahto ui` cannot print a one-time code on this host: a gateway with `protocol.allow_remote` mints none (`cli/settings.go:399`
+sets `Remote`; `src/identity/service.go:511` and `:540` refuse; `cli/ui.go` says so), and that stays. The founder is the node
+key: `p2p ca init` makes it the owner, a person with the admin role (`cli/p2p_members.go:568`). The way in is an invite for
+the admin role (`CreateInvite`, admin only, `src/identity/invites.go:115`; an admin invite takes no `access_ttl` but its own
+`ttl` applies), which the node key may make over loopback, as `scripts/tester-live.sh` does. The opt-in tag
+`ahto_identity_admin_invite` (`tasks/identity_admin_invite.yml`) does it so that nobody who runs the playbook sees the token:
+
+```bash
+DOMAIN=<the demo domain> scripts/demo-server.sh root@<host> --tags ahto_identity_admin_invite
+```
+
+One shell step on the host, as root with `umask 077`: `ahto mcp-headers` signs the node key in as the service user (the
+session stays in a shell variable and goes to curl on stdin, never in an argument), `POST /v1/identity/invites` makes an invite
+with `ROLE_ADMIN`, one use and `ahto_identity_admin_invite_ttl` (default `3600s`), and curl writes the answer to a 0600 file;
+the token goes to `ahto_identity_admin_invite_file` (default `/root/ahto-admin-invite.token`, root, 0600) and its expiry to
+`<file>.expires`. The step has `no_log` and no `register`, so the token is in no result, callback or `-vvv` log. The same step
+then signs the session out (`POST /v1/identity/signout`, `src/identity/sessions.go:150`), checks that the session is refused
+(401), and deletes the session file `ahto mcp-headers` kept (`mcp-session`). The run shows the expiry and the file's path,
+never its content. `tests/identity-admin-invite.yml` greps the `-vvv` log for the token and the session, checks the modes,
+the request (admin, `3600s`) and the sign-out. Then the owner, alone:
+
+1. `ssh <host> sudo cat /root/ahto-admin-invite.token`, then `ssh <host> sudo rm /root/ahto-admin-invite.token*`.
+2. Open `https://<domain>/#invite=<token>` in their own browser and register a passkey: that person is an admin.
+3. As that admin, make tester invites from their own machine (the call is `POST /v1/identity/invites` with the admin
+   session, `docs/identity.md`, "Give a tester a key"); the token is shown only there.
+
+An agent never holds, moves or sees the node key, the CA key, the session or a token. An unused invite expires after the hour; run the step again for a new one. The node key's own session is the host's, so another tool that shares the
+`mcp-session` file on that host (an agent helper) signs in again by itself after the run.
 
 Secrets are never in the role. Environment files (`/etc/ahto/publish.env` for the bundle job,
 `/etc/ahto/alert.env`, optional, for failure alerts) are yours to create on the host.

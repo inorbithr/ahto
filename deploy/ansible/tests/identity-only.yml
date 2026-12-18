@@ -61,6 +61,9 @@
             *" p2p id "*) echo 12D3KooWStub ;;
             *" p2p network "*) printf 'network: %s\nca: ed25519:StubCA\nfingerprint: 00\n' "$net" ;;
             *" identity status "*) echo '[{"name": "sign-in: host CLI", "level": "ok", "works": true}]' ;;
+            "version "*)
+              v=v0.2.6-20-g5a27f6f2; [ ! -f "$(dirname "$0")/version" ] || v=$(cat "$(dirname "$0")/version")
+              echo "[{\"name\": \"ahto\", \"version\": \"$v\"}, {\"name\": \"go\", \"version\": \"1\"}]" ;;
           esac
 
     - name: Write a stub caddy that refuses a file with INVALID in it
@@ -104,6 +107,8 @@
         ahto_relay_health_retries: 1
         ahto_relay_health_delay: 0
         ahto_identity_shares: ["github.com/acme/*", "github.com/inorbit/docs"]
+        ahto_identity_proxy_url: "http://127.0.0.1:{{ gateway_port.content | b64decode }}/api/v1/identity/authority"
+        ahto_identity_proxy_resolve: ""
         ahto_p2p_network: {id: demo, ca: "ed25519:placeholder", announce: ["/ip4/203.0.113.10/udp/4100/quic-v1"]}
 
     - name: Write the existing config and Caddyfile
@@ -211,7 +216,8 @@
           - calls | select('search', ' p2p init --network identity$') | list | length == 1
           - calls | select('search', ' p2p ca init --network identity$') | list | length == 2
           - calls | select('search', ' identity status -o json$') | list | length == 1
-          - calls[0] is search('^--config ' ~ scratch.path ~ '/ahto.yaml p2p init')
+          - calls | select('search', ' p2p init ') | first is search('^--config ' ~ scratch.path ~ '/ahto.yaml p2p init')
+          - calls[0] == 'version -o json'
           - first_caddy_changed
           - (first.results[1].content | b64decode) is search('trusted_proxies static')
           - (first.results[1].content | b64decode) is search('header_up X-Real-IP {client_ip}')
@@ -258,8 +264,8 @@
           - not ahto_identity_changed
           - calls | select('search', ' p2p init --network identity$') | list | length == 1
           - calls | select('search', ' p2p ca init --network identity$') | list | length == 2
-          # the second run reads (id, network, identity status) and makes nothing
-          - calls | length == (first.results[2].content | b64decode).splitlines() | length + 3
+          # the second run reads (version, id, network, identity status) and makes nothing
+          - calls | length == (first.results[2].content | b64decode).splitlines() | length + 4
         quiet: true
 
     - name: Count the backups (the first run's two stay, the second run, which changed nothing, left none)
@@ -304,6 +310,7 @@
           ansible.builtin.assert:
             that:
               - "'sign-in was not turned on' in ansible_failed_result.msg"
+              - "'First failure' in ansible_failed_result.msg"
               - (after_health.results[0].content | b64decode) == original
               - (after_health.results[1].content | b64decode) == old_caddy
             quiet: true
@@ -378,6 +385,131 @@
           ansible.builtin.assert:
             that: "(own.content | b64decode) == original ~ 'p2p: {enabled: true}' ~ '\\n'"
             quiet: true
+
+    # 7 (red team). a network of the same id with another ca stops the run and leaves the files as they were
+    - name: Start from the relay state
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "{{ item.dest }}"
+        mode: "0644"
+      loop:
+        - {dest: "{{ scratch.path }}/ahto.yaml", content: "{{ original }}"}
+        - {dest: "{{ scratch.path }}/Caddyfile", content: "{{ old_caddy }}"}
+      loop_control:
+        label: "{{ item.dest }}"
+    - name: Run the relay tasks
+      ansible.builtin.include_tasks: ../roles/ahto/tasks/relay.yml
+    - name: Read the relay state
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop: ["{{ scratch.path }}/ahto.yaml", "{{ scratch.path }}/Caddyfile"]
+      register: rt_before
+    - name: Same id, other ca
+      block:
+        - name: Run the identity tasks with the relay network's id
+          ansible.builtin.include_tasks: ../roles/ahto/tasks/identity.yml
+          vars:
+            ahto_identity_network_id: demo
+        - name: Must not get here
+          ansible.builtin.fail:
+            msg: RT the same-id other-ca network was taken
+      rescue:
+        - name: Read it back
+          ansible.builtin.slurp:
+            src: "{{ item }}"
+          loop: ["{{ scratch.path }}/ahto.yaml", "{{ scratch.path }}/Caddyfile"]
+          register: rt_after
+        - name: Check the run stopped and both files are as before
+          ansible.builtin.assert:
+            that:
+              - "'RT the same-id' not in ansible_failed_result.msg"
+              - "'another ca' in ansible_failed_result.msg"
+              - rt_after.results[0].content == rt_before.results[0].content
+              - rt_after.results[1].content == rt_before.results[1].content
+            quiet: true
+
+    # 7b. the same-id run made no CA key and ran no CLI step but the version
+    - name: Read the calls
+      ansible.builtin.slurp:
+        src: "{{ scratch.path }}/calls"
+      register: calls_after_case7
+
+    - name: Check no CA key was made for the relay's network id
+      ansible.builtin.assert:
+        that: (calls_after_case7.content | b64decode).splitlines() | select('search', ' p2p ca init --network demo$') | list | length == 0
+        quiet: true
+
+    # 8. a binary older than the minimum
+    - name: Start from the original files again
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "{{ item.dest }}"
+        mode: "0644"
+      loop:
+        - {dest: "{{ scratch.path }}/ahto.yaml", content: "{{ original }}"}
+        - {dest: "{{ scratch.path }}/Caddyfile", content: "{{ old_caddy }}"}
+      loop_control:
+        label: "{{ item.dest }}"
+
+    - name: The stub ahto says it is older
+      ansible.builtin.copy:
+        content: "v0.2.5-3-gabcdef0\n"
+        dest: "{{ scratch.path }}/version"
+        mode: "0644"
+
+    - name: Count the calls before
+      ansible.builtin.slurp:
+        src: "{{ scratch.path }}/calls"
+      register: calls_before_old
+
+    - name: Refused, with nothing changed and no other call than the version
+      ansible.builtin.include_tasks: identity-expect-fail.yml
+      vars:
+        try_shares: ["github.com/acme/*"]
+        expect_msg: older than v0.2.6-20
+
+    - name: Read the calls after
+      ansible.builtin.slurp:
+        src: "{{ scratch.path }}/calls"
+      register: calls_after_old
+
+    - name: Check only the version was asked, and Caddyfile is as it was
+      ansible.builtin.slurp:
+        src: "{{ scratch.path }}/Caddyfile"
+      register: caddy_old
+
+    - name: Check
+      ansible.builtin.assert:
+        that:
+          - (calls_after_old.content | b64decode).splitlines() | length == (calls_before_old.content | b64decode).splitlines() | length + 1
+          - (caddy_old.content | b64decode) == old_caddy
+        quiet: true
+
+    - name: The stub ahto is new again
+      ansible.builtin.file:
+        path: "{{ scratch.path }}/version"
+        state: absent
+
+    # 9. share globs that would share everything
+    - name: Refuse a glob that shares everything or has no host
+      ansible.builtin.include_tasks: identity-expect-fail.yml
+      vars:
+        try_shares: "{{ item }}"
+        expect_msg: pass the repos testers may read
+      loop:
+        - ["*"]
+        - ["**"]
+        - ["*/x"]
+        - ["github.com/acme/*", "*"]
+        - ["nohost"]
+        - ["/abs/path"]
+
+    # 10. an anonymous visitor must still see every shared repository
+    - name: A shared glob a visitor does not see fails the run and restores both files
+      ansible.builtin.include_tasks: identity-expect-fail.yml
+      vars:
+        try_shares: ["github.com/missing/*"]
+        expect_msg: a visitor does not see github.com/missing/*
 
     - name: Stop the stub gateway
       ansible.builtin.shell: kill "$(cat "{{ scratch.path }}/pid")"

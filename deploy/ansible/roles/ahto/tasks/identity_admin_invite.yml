@@ -1,0 +1,82 @@
+---
+# First-admin invite: `scripts/demo-server.sh <host> --tags ahto_identity_admin_invite` (tag with `never`; README.md,
+# "Sign-in on an existing public host"). A gateway with protocol.allow_remote set mints no one-time code (so `ahto ui`
+# cannot print one: src/identity/service.go, CreateOneTimeCode), and that stays. The owner's way in is an invite
+# for the admin role, which the node's own key (the founder, an owner credential in the membership log) may make over
+# loopback, as scripts/tester-live.sh does. This run makes one and keeps the token away from everyone who runs it:
+#   1. One shell step, as root on the host, with umask 077: signs the node key in over loopback (`ahto mcp-headers` as
+#      the service user; the session secret lives in a shell variable and is passed to curl on stdin, never in an
+#      argument), makes an invite with role admin, one use, a short ttl (ahto_identity_admin_invite_ttl, 1h), and
+#      writes the token from curl straight into a 0600 root file (ahto_identity_admin_invite_file). The task has
+#      no_log and NO register: a registered result keeps its output through callbacks and -vvv.
+#   2. The same step ends the node-key session (POST /v1/identity/signout), checks that the session is now refused
+#      (401) and deletes the session file `ahto mcp-headers` kept. If the session is still live the step fails.
+#   3. The run shows only the invite's expiry and the token file's path, never its content.
+# The owner reads the file over their own SSH, deletes it, and opens https://<domain>/#invite=<token> to register a
+# passkey as the admin. Nothing here reads the token back, and the run's output, results and logs never hold it.
+- name: Find the service user's home
+  ansible.builtin.include_tasks: service_home.yml
+
+- name: Make the admin invite, keep its token in a root file, end the node key's session
+  vars:
+    run_as: "{{ ('runuser -u ' ~ ahto_relay_user ~ ' -- ') if ahto_relay_become | bool else '' }}"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    umask 077
+    file={{ ahto_identity_admin_invite_file | quote }}
+    url={{ ahto_identity_url | quote }}
+    cache={{ (ahto_service_home ~ '/.local/share/ahto/mcp-session') | quote }}
+    as_service() {
+      {{ run_as }}env HOME={{ ahto_service_home | quote }} XDG_DATA_HOME= \
+        AHTO_ENV=production "$@"
+    }
+    rm -f "$file" "$file.expires" "$file.json" "$cache"
+    session=$(as_service {{ ahto_bin | quote }} --config {{ ahto_config_path | quote }} mcp-headers | jq -r '."ahto-session" // empty')
+    [ -n "$session" ]
+    hdr() { printf 'ahto-session: %s\n' "$session"; }
+    end_session() {
+      hdr | curl -sS -m 10 -o /dev/null -X POST -H @- "$url/v1/identity/signout" || true
+      rm -f "$cache"
+    }
+    trap end_session EXIT
+    hdr | curl -fsS -m 15 -X POST -H @- -H 'content-type: application/json' \
+      -d '{"role":"ROLE_ADMIN","ttl":"{{ ahto_identity_admin_invite_ttl }}"}' "$url/v1/identity/invites" > "$file.json"
+    jq -r '.token // empty' "$file.json" > "$file"
+    jq -r '.invite.expires_at // .invite.expiresAt // empty' "$file.json" > "$file.expires"
+    rm -f "$file.json"
+    [ -s "$file" ]
+    chmod 600 "$file" "$file.expires"
+    trap - EXIT
+    end_session
+    code=$(hdr | curl -sS -m 10 -o /dev/null -w '%{http_code}' -H @- "$url/v1/identity/session")
+    [ "$code" = 401 ] || { echo "the node key's session is still live (HTTP $code)" >&2; exit 1; }
+  args:
+    executable: /bin/bash
+  no_log: true
+  changed_when: true
+
+- name: Read the invite's expiry and look at the token file (its content is not read)
+  ansible.builtin.stat:
+    path: "{{ ahto_identity_admin_invite_file }}"
+  register: ahto_identity_admin_invite_stat
+
+- name: Read the expiry
+  ansible.builtin.slurp:
+    src: "{{ ahto_identity_admin_invite_file }}.expires"
+  register: ahto_identity_admin_invite_expires
+
+- name: Check the token file is root's and private
+  ansible.builtin.assert:
+    that:
+      - ahto_identity_admin_invite_stat.stat.exists
+      - ahto_identity_admin_invite_stat.stat.mode == '0600'
+      - ahto_identity_admin_invite_stat.stat.size > 0
+    quiet: true
+
+- name: Say where the invite is (never what it is)
+  ansible.builtin.debug:
+    msg: >-
+      an admin invite for the first admin is in {{ ahto_identity_admin_invite_file }} (0600, root, one use, expires
+      {{ ahto_identity_admin_invite_expires.content | b64decode | trim }}); the node key's session is ended and its file
+      is gone. The owner reads it with their own SSH (ssh <host> sudo cat {{ ahto_identity_admin_invite_file }}), deletes
+      it (sudo rm {{ ahto_identity_admin_invite_file }}*), and opens https://<domain>/#invite=<token> to register a passkey.

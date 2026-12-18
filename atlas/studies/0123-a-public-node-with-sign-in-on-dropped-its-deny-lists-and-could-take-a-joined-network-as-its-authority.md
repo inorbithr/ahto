@@ -46,3 +46,6 @@ Built: the run, `tests/identity-only.yml` (first run, second run changes nothing
 Proof of the real thing (scratch container on a build host, own data dir, real ahto build and Caddy 2.11.8): see the PR.
 
 Not proven: the run against the real demo host, a browser sign-in behind Cloudflare, the session cookie's flags from outside.
+
+Added 2026-12-18 after review: the run reads `ahto version` and refuses a binary below `ahto_identity_min_version` (v0.2.6-20, which carries #1816, #1813, #1818 and the raw/arrow authorize fix); the network and keys are checked before any file changes; a visitor probe (`/v1/source/repositories` 200 with every shared repository, one source read 200), signed-out refusals and the same 401 through the proxy follow the restart. First admin: a gateway with `allow_remote` mints no one-time code (`src/identity/service.go:511`, `:540`), so the opt-in tag `ahto_identity_admin_invite` has the node key (the founder) make a one-use, one-hour admin invite over loopback and keep it in a root 0600 file; the session is signed out and its file deleted; the token appears in no output (tested with `-vvv`). Seen in a scratch lab: the real binary minted the admin invite (43 character token). Not proven: redeeming it and registering a passkey from a browser.
+

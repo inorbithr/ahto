@@ -31,4 +31,4 @@
 
 - name: Fail the run
   ansible.builtin.fail:
-    msg: "{{ ahto_restore_msg }}"
+    msg: "{{ ahto_restore_msg }}{{ (' First failure: ' ~ ahto_restore_why) if ahto_restore_why | default('') | length > 0 else '' }}"
