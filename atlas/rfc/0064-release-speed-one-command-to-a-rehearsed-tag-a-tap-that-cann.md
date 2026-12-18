@@ -107,9 +107,10 @@ post-release smoke test, a one-command release or a Mac gateway update.
   the "Known changes" list in `docs/releases/README.md` is empty (`scripts/release-notes.sh`);
   start the rehearsal (`gh workflow run release.yml -f tag=...`); wait for it; print the commit
   and the rehearsal link.
-- **Approval.** It then files one ask with `approvals_create`: tag, commit, rehearsal run, the
-  highlights and the token check of part 2. The ask reaches the owner as a notification on a
-  device. The script waits for the decision. An agent can read it and never signs it.
+- **Approval.** It then files one ask in Term's Notifications: tag, commit, rehearsal run, the
+  highlights and the token check of part 2. The owner's go is signed on a device for that exact
+  commit, and the script checks the signature against that commit before it tags. The script
+  waits for the decision. An agent can read it and never signs it.
 - **Tag.** On approval the script checks that the approved commit is still the head of main and
   that the rehearsal ran on that same commit, then makes the annotated tag and pushes it. A
   commit that moved since the approval ends the run: the approval was for one commit.
@@ -158,8 +159,10 @@ post-release smoke test, a one-command release or a Mac gateway update.
   from the container `:latest`, the MSI, winget and apt (`release.yml:579`, `:771`, and
   `docs/development.md`, "Release highlights"). The tap skips it too. Only the 10 newest canary
   releases are kept; a nightly job deletes the rest and their tags.
-- **Signing.** The `sign` job is reused as it is (`release.yml:304`), in the `release`
-  environment, with `AHTO_PUBLISH_KEY`. It needs the deployment rule for `main` on that
+- **Signing.** The `sign` job is reused (`release.yml:304`), in the `release` environment.
+  Which key signs is an open owner decision (open question 2), and no canary is built before it
+  is made. With the same `AHTO_PUBLISH_KEY`, everything merged to main gets a release-key
+  signature, and only the `channel` field keeps a canary off stable. It needs the deployment rule for `main` on that
   environment, which `CREDENTIALS.md` already lists as the owner's open step. Until it exists
   canary cannot sign. The statement carries `channel: canary`, so a canary file never installs
   as stable (RFC 0054, section 1).
@@ -246,9 +249,9 @@ already specs, so part 3 checks `atlas/specs/` and changes the spec only if a ru
 ## Risks
 
 - **Canary builds cost runner minutes.** Mitigation: one per window, ten kept, numbers in the PR.
-- **A canary signed by the release key widens the blast radius if that key leaks.** It is the
-  same key and the same revocation path (`CREDENTIALS.md`). Mitigation: the statement carries
-  its channel, so canary never passes as stable. Open question 2 asks about a separate key.
+- **A canary signed by the release key puts a release-key signature on every merge to main.**
+  A bad merge, or a leak of that key, then reaches every binary that trusts it, and only the
+  `channel` field keeps a canary off stable. Mitigation: a separate canary key (open question 2).
 - **Auto-merge on the tap can merge a bad formula.** Mitigation: the tap's own checks, and the
   smoke test runs a real `brew install` after.
 - **Hosted runners are flaky** (image changes, slow brew). Mitigation: one retry of the install
@@ -261,11 +264,14 @@ already specs, so part 3 checks `atlas/specs/` and changes the spec only if a ru
 
 1. **Canary and edge: two channels or one?** Recommended: keep both. `edge` is chosen by a
    person and `canary` is automatic; folding is cheaper but loses that line.
-2. **Which key signs canary?** Recommended: the existing key, so binaries trust nothing new. A
-   separate key limits the blast radius and needs a second compiled-in key. The owner's call.
+2. **OPEN OWNER DECISION, before any canary is built: which key signs canary?** A separate
+   canary key, which the owner creates, limits the blast radius and needs a second compiled-in
+   key; the supervisor recommends it. The same `AHTO_PUBLISH_KEY` trusts nothing new, but signs
+   everything merged to main. No agent creates or picks a key.
 3. **Can the tap job merge its own pull request?** It needs the tap's branch rules to allow
-   auto-merge with the token's rights. If not, the fallback is one approval for the owner and a
-   failure after 24 hours.
+   auto-merge with the token's rights. If the token needs more rights, the owner changes the
+   token; an agent never does. If not, the fallback is one approval for the owner and a failure
+   after 24 hours.
 4. **Does the rehearsal reuse the canary build?** It saves the longest part of the rehearsal, and
    needs a rule that the canary and the tag are the same commit.
 5. **Script, mise task or subcommand for the Mac update?** Recommended: script first, subcommand
