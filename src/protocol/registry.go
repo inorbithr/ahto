@@ -34,6 +34,7 @@ import (
 	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/protocol/record"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
+	"github.com/inorbithr/ahto/src/sandbox"
 )
 
 const (
@@ -79,6 +80,9 @@ type Options struct {
 	// Features names the optional things the settings switch on, for GetInfo capabilities
 	// (base.Service.Features). Nil means none.
 	Features func() []string
+	// Sandbox is the host's sandbox probe, for GetSandbox (base.Service.Sandbox). Nil means
+	// an empty report.
+	Sandbox func() *sandbox.Report
 	// NodeCredential is the gateway's own node key as a credential id in hex, for GetInfo
 	// node_credential_id. Nil leaves it out.
 	NodeCredential func() string
@@ -277,7 +281,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList, Public: opts.Public,
 			Denied: g.Denied, Authority: opts.Authority, Grants: opts.Grants, Parsed: opts.Parsed,
 			RestartsRecent: opts.RestartsRecent, LastUncleanStop: opts.LastUncleanStop,
-			WritesNeedToken: g.WritesNeedToken, KeepsRecord: g.KeepsRecord, Features: opts.Features, NodeCredential: opts.NodeCredential,
+			WritesNeedToken: g.WritesNeedToken, KeepsRecord: g.KeepsRecord, Features: opts.Features, Sandbox: opts.Sandbox, Person: func(ctx context.Context) bool { return FromGateway(ctx, MDPerson) != "" }, NodeCredential: opts.NodeCredential,
 			Builds: opts.Builds, SpillHits: opts.SpillHits, NamesVisible: opts.NamesVisible,
 		},
 		Files: files,

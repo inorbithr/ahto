@@ -17,7 +17,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ahto/base/v1/base.proto.
  */
 export const file_ahto_base_v1_base: GenFile = /*@__PURE__*/
-  fileDesc("ChdhaHRvL2Jhc2UvdjEvYmFzZS5wcm90bxIMYWh0by5iYXNlLnYxIh4KC1BpbmdSZXF1ZXN0Eg8KB21lc3NhZ2UYASABKAkiLQoMUGluZ1Jlc3BvbnNlEg8KB21lc3NhZ2UYASABKAkSDAoEdGltZRgCIAEoCSIQCg5HZXRJbmZvUmVxdWVzdCLZBQoPR2V0SW5mb1Jlc3BvbnNlEg8KB3ZlcnNpb24YASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkSEgoKZ29fdmVyc2lvbhgDIAEoCRIKCgJvcxgEIAEoCRIMCgRhcmNoGAUgASgJEhIKCnN0YXJ0ZWRfYXQYBiABKAkSDgoGY29tbWl0GAcgASgJEhIKCmJ1aWxkX3RpbWUYCCABKAkSDgoGbGlzdGVuGAkgASgJEhQKDGFsbG93X3JlbW90ZRgKIAEoCBILCgN0bHMYCyABKAgSJwoIc3VyZmFjZXMYDCADKAsyFS5haHRvLmJhc2UudjEuU3VyZmFjZRIOCgZwdWJsaWMYDSABKAgSDQoFbG9jYWwYDiABKAgSEwoLZGVuaWVkX3JwY3MYDyADKAkSNgoQcGFyc2VkX2xhbmd1YWdlcxgQIAMoCzIcLmFodG8uYmFzZS52MS5QYXJzZWRMYW5ndWFnZRIXCg9yZXN0YXJ0c19yZWNlbnQYESABKAUSGQoRbGFzdF91bmNsZWFuX3N0b3AYEiABKAkSDgoGZ3JhbnRzGBMgAygJEikKBmJ1aWxkcxgUIAMoCzIZLmFodG8uYmFzZS52MS5CdWlsZEhlYWx0aBIWCg5zcGlsbF9jYXBfaGl0cxgVIAEoBRIgChhzcGlsbF9jYXBfaGl0c19sYXN0X2hvdXIYFiABKAUSGQoRd3JpdGVzX25lZWRfdG9rZW4YFyABKAgSHAoUa2VlcHNfcmVxdWVzdF9yZWNvcmQYGCABKAgSDwoHY2hhbm5lbBgZIAEoCRIUCgxpbnN0YWxsZWRfYnkYGiABKAkSFAoMYnVpbGRfb3JpZ2luGBsgASgJEg4KBnNpZ25lchgcIAEoCRIRCglhcGlfbGV2ZWwYHSABKAUSFAoMY2FwYWJpbGl0aWVzGB4gAygJEhoKEm5vZGVfY3JlZGVudGlhbF9pZBgfIAEoCSKiAQoLQnVpbGRIZWFsdGgSDAoEa2luZBgBIAEoCRIMCgRuYW1lGAIgASgJEhwKFGZhaWx1cmVzX3NpbmNlX3N0YXJ0GAMgASgFEhwKFGNvbnNlY3V0aXZlX2ZhaWx1cmVzGAQgASgFEg8KB2xhc3Rfb2sYBSABKAkSFAoMbGFzdF9mYWlsdXJlGAYgASgJEhQKDGxhc3Rfb3V0Y29tZRgHIAEoCSJCCg5QYXJzZWRMYW5ndWFnZRIMCgRuYW1lGAEgASgJEg4KBnBhcnNlchgCIAEoCRISCgpleHRlbnNpb25zGAMgAygJIiUKB1N1cmZhY2USDAoEbmFtZRgBIAEoCRIMCgRwYXRoGAIgASgJIhUKE0xpc3RTZXJ2aWNlc1JlcXVlc3QiPwoUTGlzdFNlcnZpY2VzUmVzcG9uc2USJwoIYmFja2VuZHMYASADKAsyFS5haHRvLmJhc2UudjEuQmFja2VuZCJYCgdCYWNrZW5kEgwKBG5hbWUYASABKAkSDwoHYWRkcmVzcxgCIAEoCRIQCghzZXJ2aWNlcxgDIAMoCRINCgVyZWFkeRgEIAEoCBINCgVlcnJvchgFIAEoCSIyCgxXYXRjaFJlcXVlc3QSDQoFY291bnQYASABKAUSEwoLaW50ZXJ2YWxfbXMYAiABKAUiLwoNV2F0Y2hSZXNwb25zZRIQCghzZXF1ZW5jZRgBIAEoBRIMCgR0aW1lGAIgASgJIhQKEldhdGNoU3RhdHVzUmVxdWVzdCKsAQoTV2F0Y2hTdGF0dXNSZXNwb25zZRIrCgRpbmZvGAEgASgLMh0uYWh0by5iYXNlLnYxLkdldEluZm9SZXNwb25zZRInCghiYWNrZW5kcxgCIAMoCzIVLmFodG8uYmFzZS52MS5CYWNrZW5kEj8KCWF1dGhvcml0eRgDIAEoCzIsLmFodG8uaWRlbnRpdHkudjEuR2V0QXV0aG9yaXR5U3RhdHVzUmVzcG9uc2UiJQoSQ2hlY2tVcGRhdGVSZXF1ZXN0Eg8KB3JlZnJlc2gYASABKAgiqgEKE0NoZWNrVXBkYXRlUmVzcG9uc2USDwoHY3VycmVudBgBIAEoCRIOCgZsYXRlc3QYAiABKAkSEwoLbGF0ZXN0X3RpbWUYAyABKAkSGAoQdXBkYXRlX2F2YWlsYWJsZRgEIAEoCBINCgVrbm93bhgFIAEoCBIPCgdpbnN0YWxsGAYgASgJEhQKDGNoZWNrZWRfdGltZRgHIAEoCRINCgVlcnJvchgIIAEoCTKYBQoLQmFzZVNlcnZpY2USWAoEUGluZxIZLmFodG8uYmFzZS52MS5QaW5nUmVxdWVzdBoaLmFodG8uYmFzZS52MS5QaW5nUmVzcG9uc2UiGcjzGAOC0+STAg8SDS92MS9iYXNlL3BpbmcSYQoHR2V0SW5mbxIcLmFodG8uYmFzZS52MS5HZXRJbmZvUmVxdWVzdBodLmFodG8uYmFzZS52MS5HZXRJbmZvUmVzcG9uc2UiGcjzGAOC0+STAg8SDS92MS9iYXNlL2luZm8SdAoMTGlzdFNlcnZpY2VzEiEuYWh0by5iYXNlLnYxLkxpc3RTZXJ2aWNlc1JlcXVlc3QaIi5haHRvLmJhc2UudjEuTGlzdFNlcnZpY2VzUmVzcG9uc2UiHcjzGAOC0+STAhMSES92MS9iYXNlL3NlcnZpY2VzEm8KC0NoZWNrVXBkYXRlEiAuYWh0by5iYXNlLnYxLkNoZWNrVXBkYXRlUmVxdWVzdBohLmFodG8uYmFzZS52MS5DaGVja1VwZGF0ZVJlc3BvbnNlIhvI8xgDgtPkkwIREg8vdjEvYmFzZS91cGRhdGUSewoLV2F0Y2hTdGF0dXMSIC5haHRvLmJhc2UudjEuV2F0Y2hTdGF0dXNSZXF1ZXN0GiEuYWh0by5iYXNlLnYxLldhdGNoU3RhdHVzUmVzcG9uc2UiJcjzGAPQ8xgBgtPkkwIXEhUvdjEvYmFzZS9zdGF0dXMvd2F0Y2gwARJoCgVXYXRjaBIaLmFodG8uYmFzZS52MS5XYXRjaFJlcXVlc3QaGy5haHRvLmJhc2UudjEuV2F0Y2hSZXNwb25zZSIkkAIByPMYA9DzGAGC0+STAhM6ASoiDi92MS9iYXNlL3dhdGNoMAFCNlo0Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9iYXNlL3YxO2Jhc2V2MWIGcHJvdG8z", [file_ahto_options_v1_options, file_ahto_identity_v1_identity, file_google_api_annotations]);
+  fileDesc("ChdhaHRvL2Jhc2UvdjEvYmFzZS5wcm90bxIMYWh0by5iYXNlLnYxIh4KC1BpbmdSZXF1ZXN0Eg8KB21lc3NhZ2UYASABKAkiLQoMUGluZ1Jlc3BvbnNlEg8KB21lc3NhZ2UYASABKAkSDAoEdGltZRgCIAEoCSIQCg5HZXRJbmZvUmVxdWVzdCLZBQoPR2V0SW5mb1Jlc3BvbnNlEg8KB3ZlcnNpb24YASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkSEgoKZ29fdmVyc2lvbhgDIAEoCRIKCgJvcxgEIAEoCRIMCgRhcmNoGAUgASgJEhIKCnN0YXJ0ZWRfYXQYBiABKAkSDgoGY29tbWl0GAcgASgJEhIKCmJ1aWxkX3RpbWUYCCABKAkSDgoGbGlzdGVuGAkgASgJEhQKDGFsbG93X3JlbW90ZRgKIAEoCBILCgN0bHMYCyABKAgSJwoIc3VyZmFjZXMYDCADKAsyFS5haHRvLmJhc2UudjEuU3VyZmFjZRIOCgZwdWJsaWMYDSABKAgSDQoFbG9jYWwYDiABKAgSEwoLZGVuaWVkX3JwY3MYDyADKAkSNgoQcGFyc2VkX2xhbmd1YWdlcxgQIAMoCzIcLmFodG8uYmFzZS52MS5QYXJzZWRMYW5ndWFnZRIXCg9yZXN0YXJ0c19yZWNlbnQYESABKAUSGQoRbGFzdF91bmNsZWFuX3N0b3AYEiABKAkSDgoGZ3JhbnRzGBMgAygJEikKBmJ1aWxkcxgUIAMoCzIZLmFodG8uYmFzZS52MS5CdWlsZEhlYWx0aBIWCg5zcGlsbF9jYXBfaGl0cxgVIAEoBRIgChhzcGlsbF9jYXBfaGl0c19sYXN0X2hvdXIYFiABKAUSGQoRd3JpdGVzX25lZWRfdG9rZW4YFyABKAgSHAoUa2VlcHNfcmVxdWVzdF9yZWNvcmQYGCABKAgSDwoHY2hhbm5lbBgZIAEoCRIUCgxpbnN0YWxsZWRfYnkYGiABKAkSFAoMYnVpbGRfb3JpZ2luGBsgASgJEg4KBnNpZ25lchgcIAEoCRIRCglhcGlfbGV2ZWwYHSABKAUSFAoMY2FwYWJpbGl0aWVzGB4gAygJEhoKEm5vZGVfY3JlZGVudGlhbF9pZBgfIAEoCSKiAQoLQnVpbGRIZWFsdGgSDAoEa2luZBgBIAEoCRIMCgRuYW1lGAIgASgJEhwKFGZhaWx1cmVzX3NpbmNlX3N0YXJ0GAMgASgFEhwKFGNvbnNlY3V0aXZlX2ZhaWx1cmVzGAQgASgFEg8KB2xhc3Rfb2sYBSABKAkSFAoMbGFzdF9mYWlsdXJlGAYgASgJEhQKDGxhc3Rfb3V0Y29tZRgHIAEoCSJCCg5QYXJzZWRMYW5ndWFnZRIMCgRuYW1lGAEgASgJEg4KBnBhcnNlchgCIAEoCRISCgpleHRlbnNpb25zGAMgAygJIiUKB1N1cmZhY2USDAoEbmFtZRgBIAEoCRIMCgRwYXRoGAIgASgJIhMKEUdldFNhbmRib3hSZXF1ZXN0InsKEkdldFNhbmRib3hSZXNwb25zZRIKCgJvcxgBIAEoCRIMCgRhcmNoGAIgASgJEg4KBmtlcm5lbBgDIAEoCRIRCglwcm9iZWRfYXQYBCABKAkSKAoFaXRlbXMYBSADKAsyGS5haHRvLmJhc2UudjEuU2FuZGJveEl0ZW0iSgoLU2FuZGJveEl0ZW0SDAoEbmFtZRgBIAEoCRIOCgZzdGF0dXMYAiABKAkSDQoFdmFsdWUYAyABKAkSDgoGcmVhc29uGAQgASgJIhUKE0xpc3RTZXJ2aWNlc1JlcXVlc3QiPwoUTGlzdFNlcnZpY2VzUmVzcG9uc2USJwoIYmFja2VuZHMYASADKAsyFS5haHRvLmJhc2UudjEuQmFja2VuZCJYCgdCYWNrZW5kEgwKBG5hbWUYASABKAkSDwoHYWRkcmVzcxgCIAEoCRIQCghzZXJ2aWNlcxgDIAMoCRINCgVyZWFkeRgEIAEoCBINCgVlcnJvchgFIAEoCSIyCgxXYXRjaFJlcXVlc3QSDQoFY291bnQYASABKAUSEwoLaW50ZXJ2YWxfbXMYAiABKAUiLwoNV2F0Y2hSZXNwb25zZRIQCghzZXF1ZW5jZRgBIAEoBRIMCgR0aW1lGAIgASgJIhQKEldhdGNoU3RhdHVzUmVxdWVzdCKsAQoTV2F0Y2hTdGF0dXNSZXNwb25zZRIrCgRpbmZvGAEgASgLMh0uYWh0by5iYXNlLnYxLkdldEluZm9SZXNwb25zZRInCghiYWNrZW5kcxgCIAMoCzIVLmFodG8uYmFzZS52MS5CYWNrZW5kEj8KCWF1dGhvcml0eRgDIAEoCzIsLmFodG8uaWRlbnRpdHkudjEuR2V0QXV0aG9yaXR5U3RhdHVzUmVzcG9uc2UiJQoSQ2hlY2tVcGRhdGVSZXF1ZXN0Eg8KB3JlZnJlc2gYASABKAgiqgEKE0NoZWNrVXBkYXRlUmVzcG9uc2USDwoHY3VycmVudBgBIAEoCRIOCgZsYXRlc3QYAiABKAkSEwoLbGF0ZXN0X3RpbWUYAyABKAkSGAoQdXBkYXRlX2F2YWlsYWJsZRgEIAEoCBINCgVrbm93bhgFIAEoCBIPCgdpbnN0YWxsGAYgASgJEhQKDGNoZWNrZWRfdGltZRgHIAEoCRINCgVlcnJvchgIIAEoCTKKBgoLQmFzZVNlcnZpY2USWAoEUGluZxIZLmFodG8uYmFzZS52MS5QaW5nUmVxdWVzdBoaLmFodG8uYmFzZS52MS5QaW5nUmVzcG9uc2UiGcjzGAOC0+STAg8SDS92MS9iYXNlL3BpbmcSYQoHR2V0SW5mbxIcLmFodG8uYmFzZS52MS5HZXRJbmZvUmVxdWVzdBodLmFodG8uYmFzZS52MS5HZXRJbmZvUmVzcG9uc2UiGcjzGAOC0+STAg8SDS92MS9iYXNlL2luZm8ScAoKR2V0U2FuZGJveBIfLmFodG8uYmFzZS52MS5HZXRTYW5kYm94UmVxdWVzdBogLmFodG8uYmFzZS52MS5HZXRTYW5kYm94UmVzcG9uc2UiH5ACAcjzGAOC0+STAhISEC92MS9iYXNlL3NhbmRib3gSdAoMTGlzdFNlcnZpY2VzEiEuYWh0by5iYXNlLnYxLkxpc3RTZXJ2aWNlc1JlcXVlc3QaIi5haHRvLmJhc2UudjEuTGlzdFNlcnZpY2VzUmVzcG9uc2UiHcjzGAOC0+STAhMSES92MS9iYXNlL3NlcnZpY2VzEm8KC0NoZWNrVXBkYXRlEiAuYWh0by5iYXNlLnYxLkNoZWNrVXBkYXRlUmVxdWVzdBohLmFodG8uYmFzZS52MS5DaGVja1VwZGF0ZVJlc3BvbnNlIhvI8xgDgtPkkwIREg8vdjEvYmFzZS91cGRhdGUSewoLV2F0Y2hTdGF0dXMSIC5haHRvLmJhc2UudjEuV2F0Y2hTdGF0dXNSZXF1ZXN0GiEuYWh0by5iYXNlLnYxLldhdGNoU3RhdHVzUmVzcG9uc2UiJcjzGAPQ8xgBgtPkkwIXEhUvdjEvYmFzZS9zdGF0dXMvd2F0Y2gwARJoCgVXYXRjaBIaLmFodG8uYmFzZS52MS5XYXRjaFJlcXVlc3QaGy5haHRvLmJhc2UudjEuV2F0Y2hSZXNwb25zZSIkkAIByPMYA9DzGAGC0+STAhM6ASoiDi92MS9iYXNlL3dhdGNoMAFCNlo0Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9iYXNlL3YxO2Jhc2V2MWIGcHJvdG8z", [file_ahto_options_v1_options, file_ahto_identity_v1_identity, file_google_api_annotations]);
 
 /**
  * PingRequest is the input of Ping.
@@ -484,6 +484,115 @@ export const SurfaceSchema: GenMessage<Surface> = /*@__PURE__*/
   messageDesc(file_ahto_base_v1_base, 6);
 
 /**
+ * GetSandboxRequest is the input of GetSandbox.
+ *
+ * @generated from message ahto.base.v1.GetSandboxRequest
+ */
+export type GetSandboxRequest = Message<"ahto.base.v1.GetSandboxRequest"> & {
+};
+
+/**
+ * Describes the message ahto.base.v1.GetSandboxRequest.
+ * Use `create(GetSandboxRequestSchema)` to create a new message.
+ */
+export const GetSandboxRequestSchema: GenMessage<GetSandboxRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_base_v1_base, 7);
+
+/**
+ * GetSandboxResponse is the output of GetSandbox: what the host offers, probed once.
+ *
+ * @generated from message ahto.base.v1.GetSandboxResponse
+ */
+export type GetSandboxResponse = Message<"ahto.base.v1.GetSandboxResponse"> & {
+  /**
+   * The operating system as Go names it: "linux", "darwin" or "windows".
+   *
+   * @generated from field: string os = 1;
+   */
+  os: string;
+
+  /**
+   * The CPU architecture as Go names it, such as arm64.
+   *
+   * @generated from field: string arch = 2;
+   */
+  arch: string;
+
+  /**
+   * The kernel's name and release, such as "Linux 6.8.0-1" or "Darwin 25.1.0". Empty on a
+   * public gateway.
+   *
+   * @generated from field: string kernel = 3;
+   */
+  kernel: string;
+
+  /**
+   * When the probe ran, RFC 3339 in UTC. It ran once, at the first ask or at start-up.
+   *
+   * @generated from field: string probed_at = 4;
+   */
+  probedAt: string;
+
+  /**
+   * One entry per probed fact, in a fixed order: landlock, seccomp, userns, cgroup2 and
+   * container on Linux, seatbelt on macOS, and firecracker everywhere.
+   *
+   * @generated from field: repeated ahto.base.v1.SandboxItem items = 5;
+   */
+  items: SandboxItem[];
+};
+
+/**
+ * Describes the message ahto.base.v1.GetSandboxResponse.
+ * Use `create(GetSandboxResponseSchema)` to create a new message.
+ */
+export const GetSandboxResponseSchema: GenMessage<GetSandboxResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_base_v1_base, 8);
+
+/**
+ * SandboxItem is one probed fact.
+ *
+ * @generated from message ahto.base.v1.SandboxItem
+ */
+export type SandboxItem = Message<"ahto.base.v1.SandboxItem"> & {
+  /**
+   * The fact: landlock, seccomp, userns, cgroup2, container, seatbelt or firecracker.
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * "ok" when the host offers it, "missing" when it does not. For container, "ok" means the
+   * gateway runs inside a container (a fact to read, not a defect).
+   *
+   * @generated from field: string status = 2;
+   */
+  status: string;
+
+  /**
+   * The short fact behind the status, such as "abi 4" or "docker". Empty when missing.
+   *
+   * @generated from field: string value = 3;
+   */
+  value: string;
+
+  /**
+   * Why, in one sentence. Empty on a public gateway.
+   *
+   * @generated from field: string reason = 4;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message ahto.base.v1.SandboxItem.
+ * Use `create(SandboxItemSchema)` to create a new message.
+ */
+export const SandboxItemSchema: GenMessage<SandboxItem> = /*@__PURE__*/
+  messageDesc(file_ahto_base_v1_base, 9);
+
+/**
  * ListServicesRequest is the input of ListServices.
  *
  * @generated from message ahto.base.v1.ListServicesRequest
@@ -496,7 +605,7 @@ export type ListServicesRequest = Message<"ahto.base.v1.ListServicesRequest"> & 
  * Use `create(ListServicesRequestSchema)` to create a new message.
  */
 export const ListServicesRequestSchema: GenMessage<ListServicesRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 7);
+  messageDesc(file_ahto_base_v1_base, 10);
 
 /**
  * ListServicesResponse is the output of ListServices.
@@ -517,7 +626,7 @@ export type ListServicesResponse = Message<"ahto.base.v1.ListServicesResponse"> 
  * Use `create(ListServicesResponseSchema)` to create a new message.
  */
 export const ListServicesResponseSchema: GenMessage<ListServicesResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 8);
+  messageDesc(file_ahto_base_v1_base, 11);
 
 /**
  * Backend is one gRPC server the gateway forwards to.
@@ -566,7 +675,7 @@ export type Backend = Message<"ahto.base.v1.Backend"> & {
  * Use `create(BackendSchema)` to create a new message.
  */
 export const BackendSchema: GenMessage<Backend> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 9);
+  messageDesc(file_ahto_base_v1_base, 12);
 
 /**
  * WatchRequest is the input of Watch.
@@ -594,7 +703,7 @@ export type WatchRequest = Message<"ahto.base.v1.WatchRequest"> & {
  * Use `create(WatchRequestSchema)` to create a new message.
  */
 export const WatchRequestSchema: GenMessage<WatchRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 10);
+  messageDesc(file_ahto_base_v1_base, 13);
 
 /**
  * WatchResponse is one tick of Watch.
@@ -622,7 +731,7 @@ export type WatchResponse = Message<"ahto.base.v1.WatchResponse"> & {
  * Use `create(WatchResponseSchema)` to create a new message.
  */
 export const WatchResponseSchema: GenMessage<WatchResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 11);
+  messageDesc(file_ahto_base_v1_base, 14);
 
 /**
  * WatchStatusRequest is the input of WatchStatus.
@@ -637,7 +746,7 @@ export type WatchStatusRequest = Message<"ahto.base.v1.WatchStatusRequest"> & {
  * Use `create(WatchStatusRequestSchema)` to create a new message.
  */
 export const WatchStatusRequestSchema: GenMessage<WatchStatusRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 12);
+  messageDesc(file_ahto_base_v1_base, 15);
 
 /**
  * WatchStatusResponse is the whole status of the gateway, sent first and on each change.
@@ -674,7 +783,7 @@ export type WatchStatusResponse = Message<"ahto.base.v1.WatchStatusResponse"> & 
  * Use `create(WatchStatusResponseSchema)` to create a new message.
  */
 export const WatchStatusResponseSchema: GenMessage<WatchStatusResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 13);
+  messageDesc(file_ahto_base_v1_base, 16);
 
 /**
  * CheckUpdateRequest is the input of CheckUpdate.
@@ -695,7 +804,7 @@ export type CheckUpdateRequest = Message<"ahto.base.v1.CheckUpdateRequest"> & {
  * Use `create(CheckUpdateRequestSchema)` to create a new message.
  */
 export const CheckUpdateRequestSchema: GenMessage<CheckUpdateRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 14);
+  messageDesc(file_ahto_base_v1_base, 17);
 
 /**
  * CheckUpdateResponse is the output of CheckUpdate.
@@ -768,7 +877,7 @@ export type CheckUpdateResponse = Message<"ahto.base.v1.CheckUpdateResponse"> & 
  * Use `create(CheckUpdateResponseSchema)` to create a new message.
  */
 export const CheckUpdateResponseSchema: GenMessage<CheckUpdateResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 15);
+  messageDesc(file_ahto_base_v1_base, 18);
 
 /**
  * BaseService answers questions about the running gateway.
@@ -796,6 +905,23 @@ export const BaseService: GenService<{
     methodKind: "unary";
     input: typeof GetInfoRequestSchema;
     output: typeof GetInfoResponseSchema;
+  },
+  /**
+   * Says what the machine the gateway runs on offers for an OS-level agent sandbox: the
+   * kernel, the Landlock ABI, seccomp filter mode, unprivileged user namespaces, cgroup v2
+   * delegation and whether it runs in a container (Linux), sandbox-exec (macOS), and whether
+   * the Firecracker provider could run. It is read once at start-up and cached; asking
+   * costs no probe. It reports facts only: no run uses a sandbox from it yet, so it never
+   * says a sandbox is active (RFC 0061). A gateway in public mode answers a caller who is
+   * not a signed-in person an empty response, and a signed-in person the item names and
+   * statuses without the kernel, the values and the reasons.
+   *
+   * @generated from rpc ahto.base.v1.BaseService.GetSandbox
+   */
+  getSandbox: {
+    methodKind: "unary";
+    input: typeof GetSandboxRequestSchema;
+    output: typeof GetSandboxResponseSchema;
   },
   /**
    * Lists the backends the gateway forwards to, with the services each one serves and
