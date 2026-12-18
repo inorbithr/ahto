@@ -249,19 +249,40 @@ func (s *Server) SyncIssues(ctx context.Context, req *taskv1.SyncIssuesRequest) 
 	return s.issues.Pass(ctx, req.GetTaskId())
 }
 
+// roleWrite refuses a caller that has no unscoped tasks.write: a role has no repository for a
+// repository-scoped grant to match.
+func (s *Server) roleWrite(ctx context.Context) error {
+	if !s.fullRoles(ctx) {
+		return status.Error(codes.PermissionDenied, "a role needs the tasks.write grant for every repository: a grant scoped to repositories does not reach it")
+	}
+	return nil
+}
+
 func (s *Server) ClaimRole(ctx context.Context, req *taskv1.ClaimRoleRequest) (*taskv1.ClaimRoleResponse, error) {
+	if err := s.roleWrite(ctx); err != nil {
+		return nil, err
+	}
 	return call(s, ctx, req, (*Store).ClaimRole)
 }
 
 func (s *Server) ReleaseRole(ctx context.Context, req *taskv1.ReleaseRoleRequest) (*taskv1.ReleaseRoleResponse, error) {
+	if err := s.roleWrite(ctx); err != nil {
+		return nil, err
+	}
 	return call(s, ctx, req, (*Store).ReleaseRole)
 }
 
 func (s *Server) TakeOverRole(ctx context.Context, req *taskv1.TakeOverRoleRequest) (*taskv1.TakeOverRoleResponse, error) {
+	if err := s.roleWrite(ctx); err != nil {
+		return nil, err
+	}
 	return call(s, ctx, req, (*Store).TakeOverRole)
 }
 
 func (s *Server) NoteRole(ctx context.Context, req *taskv1.NoteRoleRequest) (*taskv1.NoteRoleResponse, error) {
+	if err := s.roleWrite(ctx); err != nil {
+		return nil, err
+	}
 	return call(s, ctx, req, (*Store).NoteRole)
 }
 

@@ -635,6 +635,22 @@ sessions, and the summary says CONFLICT) and the first in log order holds the ro
 picked by the clock. Importing keeps this node's lease row, with its token hash, when its epoch
 is the fold's or later.
 
+Import refuses the **whole** import when any op, of any kind, is dated more than 5 minutes ahead
+of this node's wall clock (not of the log's clock, which an earlier import may already have
+moved). The error names the op by its index and id and its date, and nothing is stored, so one
+node's ops are never split. The check runs before the node's clock observes the ops, so a
+future-dated op cannot carry the node's clock with it. The fold's clamp to now stays as a second
+layer. Import is the only entry for ops from another node today; peer sync (steps 9 to 11) must
+use the same check. A holder that renews with its token after its lease lapsed, while nobody else
+claimed, keeps the role.
+
+### Who may write a role
+
+Claim, note, release and takeover need the `tasks.write` grant for every repository (or admin
+for a takeover). A role has no repository, so a caller whose `tasks.write` is scoped to
+repositories is refused (`PERMISSION_DENIED`); the server asks the same grant check as the full
+view (`MayWriteTask` with no task).
+
 ### Who sees a role
 
 A text field (session, name, node, pane, reason, text, why, key, references) holds no control

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
@@ -327,5 +329,108 @@ func TestRoleEpochIsRequired(t *testing.T) {
 	n.Token = tok
 	if _, err := st.NoteRole(ctx, n); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An import with an op dated ahead of the wall clock is refused whole, for any op kind, before
+// the node's clock sees it; the local holder goes on renewing with its token.
+func TestImportRefusesFutureOps(t *testing.T) {
+	clk := newClock()
+	a := roleStore(t, "", clk)
+	ctx := t.Context()
+	first, err := a.ClaimRole(ctx, claim("s-one"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	renew := &taskv1.ClaimRoleRequest{Project: "term", Name: "lead", Session: "s-one", Token: first.GetToken(), Epoch: 1}
+
+	// A node whose clock is in 2100 writes a role takeover and a plain task.
+	far := &fakeNow{t: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)}
+	b := roleStore(t, "", far)
+	if _, err := b.ClaimRole(ctx, claim("s-x")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.TakeOverRole(ctx, &taskv1.TakeOverRoleRequest{Claim: claim("s-evil"), Reason: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	add(t, b, "", "a task from the future")
+	ex, _ := b.Export(ctx, &taskv1.ExportRequest{})
+
+	// The first op is a good one; the refusal is of the whole import and names the op.
+	good, _ := a.Export(ctx, &taskv1.ExportRequest{})
+	mixed := &taskv1.TaskExport{Format: Format, Ops: append(append([]*taskv1.Op{}, good.GetExport().GetOps()...), ex.GetExport().GetOps()...)}
+	before := len(good.GetExport().GetOps())
+	for name, e := range map[string]*taskv1.TaskExport{"future only": ex.GetExport(), "mixed": mixed} {
+		_, err := a.Import(ctx, &taskv1.ImportRequest{Export: e})
+		if err == nil || !strings.Contains(err.Error(), "is dated 2100-") || !strings.Contains(err.Error(), "nothing was imported") || !strings.Contains(err.Error(), "op ") {
+			t.Fatalf("%s: import = %v", name, err)
+		}
+	}
+	after, _ := a.Export(ctx, &taskv1.ExportRequest{})
+	if len(after.GetExport().GetOps()) != before {
+		t.Fatalf("a refused import stored ops: %d, then %d", before, len(after.GetExport().GetOps()))
+	}
+	// The node's clock did not move: its next op is dated now.
+	clk.add(10 * time.Second)
+	if out, err := a.ClaimRole(ctx, renew); err != nil || !out.GetRenewed() {
+		t.Fatalf("renew after the refused import = %v, %v", out, err)
+	}
+	n, err := a.NoteRole(ctx, &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: "s-one", Kind: "note", Text: "still mine", Token: first.GetToken(), Epoch: 1})
+	if err != nil || n.GetEntry().GetAt().AsTime().Year() != 2026 {
+		t.Fatalf("note after the refused import = %v, %v", n, err)
+	}
+	got, _ := a.GetRole(ctx, &taskv1.GetRoleRequest{Project: "term", Name: "lead"})
+	if got.GetRole().GetHolder().GetSession() != "s-one" {
+		t.Fatalf("holder = %v", got.GetRole().GetHolder())
+	}
+	// Four minutes ahead is inside the margin.
+	near := &fakeNow{t: clk.now().Add(4 * time.Minute)}
+	c := roleStore(t, "", near)
+	add(t, c, "", "a task a little ahead")
+	exc, _ := c.Export(ctx, &taskv1.ExportRequest{})
+	if _, err := a.Import(ctx, &taskv1.ImportRequest{Export: exc.GetExport()}); err != nil {
+		t.Fatalf("an op 4 minutes ahead: %v", err)
+	}
+}
+
+// A repository-scoped tasks.write caller is refused for roles.
+func TestRoleWritesNeedUnscopedGrant(t *testing.T) {
+	clk := newClock()
+	st := roleStore(t, "", clk)
+	ctx := t.Context()
+	tok := ""
+	var ok bool
+	srv := NewServer(st, nil).WithRoleView(func(context.Context) bool { return ok })
+	ok = true
+	out, err := srv.ClaimRole(ctx, claim("s-one"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok = out.GetToken()
+	ok = false
+	calls := map[string]func() error{
+		"claim": func() error { _, err := srv.ClaimRole(ctx, claim("s-two")); return err },
+		"note": func() error {
+			_, err := srv.NoteRole(ctx, &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: "s-one", Kind: "note", Text: "x", Token: tok, Epoch: 1})
+			return err
+		},
+		"release": func() error {
+			_, err := srv.ReleaseRole(ctx, &taskv1.ReleaseRoleRequest{Project: "term", Name: "lead", Session: "s-one", Token: tok, Epoch: 1})
+			return err
+		},
+		"takeover": func() error {
+			_, err := srv.TakeOverRole(ctx, &taskv1.TakeOverRoleRequest{Claim: claim("s-two"), Reason: "x"})
+			return err
+		},
+	}
+	for name, call := range calls {
+		if err := call(); status.Code(err) != codes.PermissionDenied {
+			t.Errorf("%s by a scoped caller = %v", name, err)
+		}
+	}
+	// Nothing changed: the holder still renews.
+	ok = true
+	if out, err := srv.ClaimRole(ctx, &taskv1.ClaimRoleRequest{Project: "term", Name: "lead", Session: "s-one", Token: tok, Epoch: 1}); err != nil || !out.GetRenewed() {
+		t.Fatalf("renew = %v, %v", out, err)
 	}
 }
