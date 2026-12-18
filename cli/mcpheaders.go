@@ -4,7 +4,10 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,12 +50,30 @@ func MCPHeadersCommand() *ucli.Command {
 			"--grants says which rights that credential holds: member (the default, same as --member), tasks\n" +
 			"(read and tasks.write), source (read and source.write), network (read and network.read, the P2P listing calls), phone (read and phone.link, the phone link calls) or a list of grant names; each has a key and a session of its own.\n" +
 			"It runs where the node's key and config are. For a gateway in a container, run it there:\n" +
-			"docker exec ahto ahto mcp-headers (ahto setup --helper-prefix \"docker exec ahto\" writes that).",
-		Flags: []ucli.Flag{listenFlag, memberFlag, grantsFlag},
+			"docker exec ahto ahto mcp-headers (ahto setup --helper-prefix \"docker exec ahto\" writes that).\n" +
+			"With --url <gateway> it is for a gateway on another machine you joined (`ahto identity join`): it prints the\n" +
+			"session kept for that gateway and, when the gateway no longer knows it, signs in again with the key and keeps the new one.",
+		Flags: []ucli.Flag{listenFlag, memberFlag, grantsFlag, remoteHeadersFlag},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
 			agent, err := agentGrantsOf(cmd)
 			if err != nil {
+				return err
+			}
+			if u := cmd.String("url"); u != "" {
+				base, file, err := remoteSessionOf(u)
+				if err != nil || file == "" {
+					if err == nil {
+						err = errNoKeyFor(base)
+					}
+					return err
+				}
+				h, err := remoteHeaders(ctx, base, file)
+				if err != nil {
+					return err
+				}
+				b, _ := json.Marshal(h)
+				_, err = fmt.Fprintf(cmd.Root().Writer, "%s\n", b)
 				return err
 			}
 			h, err := mcpHeaders(ctx, cfg, gatewayTarget(cfg, cmd), agent)
@@ -64,6 +85,73 @@ func MCPHeadersCommand() *ucli.Command {
 			return err
 		},
 	}
+}
+
+// remoteHeadersFlag is --url of mcp-headers: a gateway on another machine, joined with the
+// default key file, whose kept session is used instead of this node's key.
+var remoteHeadersFlag = &ucli.StringFlag{Name: "url", Usage: "the gateway's URL (its MCP endpoint is fine) when you joined it with `ahto identity join`: print its kept session, signing in again if it ended"}
+
+// errNoKeyFor is the answer for a remote gateway nothing was joined at.
+func errNoKeyFor(base string) error {
+	host := base
+	if u, err := url.Parse(base); err == nil {
+		host = u.Host
+	}
+	return fmt.Errorf("no key for %s: run `ahto identity join --url %s --invite <token>`", host, base)
+}
+
+// remoteSessionOf is the gateway base of a --url (an MCP endpoint's path and query dropped) and
+// the default key file kept for it by `ahto identity join`, "" when there is none. Plain http to
+// another machine is refused, as join and login refuse it.
+func remoteSessionOf(raw string) (base, file string, err error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "", "", fmt.Errorf("--url %q is not an http(s) address", raw)
+	}
+	base = u.Scheme + "://" + u.Host
+	// A host with no key file name, no config folder or no key there: nothing joined, so none kept.
+	if file, err = savedKeyFile(base); err != nil || !fileExists(file) {
+		return base, "", nil //nolint:nilerr // see above
+	}
+	if base, err = identity.GatewayBase(base, false); err != nil {
+		return "", "", err
+	}
+	return base, file, nil
+}
+
+// remoteHeaders is the ahto-session header of the gateway at base from the session kept beside
+// the key file. A session the gateway no longer knows (or none kept) is replaced by signing in
+// again with the key, at the gateway pinned in <key>.peer, and kept. The secret is never printed
+// by anything but the caller's JSON on stdout.
+func remoteHeaders(ctx context.Context, base, file string) (map[string]string, error) {
+	if s, ok, err := identity.LoadSession(file); err != nil {
+		return nil, err
+	} else if ok {
+		var got identityv1.GetSessionResponse
+		_, err := identity.CallJSON(ctx, http.MethodGet, base+"/v1/identity/session", s, nil, &got)
+		var se *identity.StatusError
+		switch {
+		case err == nil:
+			return map[string]string{protocol.SessionHeader: s}, nil
+		case !errors.As(err, &se) || se.Status != http.StatusUnauthorized && se.Status != http.StatusForbidden && se.Status != http.StatusNotFound:
+			return nil, err // the gateway did not answer: the session may be fine
+		}
+	}
+	peer, have, err := identity.LoadPeer(file)
+	if err != nil {
+		return nil, err
+	}
+	if !have {
+		return nil, fmt.Errorf("no %s: run `ahto identity login --url %s`", identity.PeerFile(file), base)
+	}
+	s, err := signInRemote(ctx, base, file, peer)
+	if err != nil {
+		return nil, fmt.Errorf("sign in again at %s: %w", base, err)
+	}
+	if err := identity.SaveSession(file, s); err != nil {
+		return nil, err
+	}
+	return map[string]string{protocol.SessionHeader: s}, nil
 }
 
 // memberFlag picks the agent credential (a member who only reads) over the node's key.

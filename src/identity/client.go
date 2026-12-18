@@ -103,7 +103,11 @@ func JoinWithKey(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Sign
 // device key k redeems the invite token, proving possession over a challenge of the gateway.
 // It answers the gateway's audience (its own peer id, from that challenge) so the caller can
 // sign in next and pin it. A peer given (a pinned peer id) is checked against the audience first. The session the join opens is dropped: sign in with k.
-func JoinHTTP(ctx context.Context, base string, k crypto.Signer, token, peer string) (audience string, err error) {
+//
+// A code (the invite's second factor, when the sender gave one) is sent in the accept body as "code".
+// The field is not in the proto yet, so it is added to the JSON; a gateway that ignores it is not harmed.
+// The code is never put in an error or a log line here.
+func JoinHTTP(ctx context.Context, base string, k crypto.Signer, token, code, peer string) (audience string, err error) {
 	var ch identityv1.CreateSignInChallengeResponse
 	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin/challenge", "", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
 		return "", err
@@ -117,7 +121,21 @@ func JoinHTTP(ctx context.Context, base string, k crypto.Signer, token, peer str
 	}
 	in := &identityv1.AcceptInviteRequest{Token: token, Nonce: ch.GetNonce(), Credential: &identityv1.NewCredential{
 		Key: &identityv1.NewCredential_DeviceKey{DeviceKey: &identityv1.DeviceKey{KeyType: identityv1.KeyType(key[0]), PublicKey: key[1:], Signature: sig}}}}
-	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/invites/accept", "", in, &identityv1.AcceptInviteResponse{}); err != nil {
+	body, err := protojson.Marshal(in)
+	if err != nil {
+		return "", err
+	}
+	if code != "" {
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(body, &m); err != nil {
+			return "", err
+		}
+		m["code"], _ = json.Marshal(code)
+		if body, err = json.Marshal(m); err != nil {
+			return "", err
+		}
+	}
+	if _, err := callBody(ctx, http.MethodPost, base+"/v1/identity/invites/accept", "", body, &identityv1.AcceptInviteResponse{}); err != nil {
 		return "", err
 	}
 	return ch.GetAudience(), nil
@@ -218,13 +236,21 @@ func (e *StatusError) Error() string { return e.Message }
 // returns the session secret the gateway set in its session cookie, "" for none. A refusal
 // is a *StatusError carrying the HTTP status and the gateway's problem message.
 func CallJSON(ctx context.Context, method, url, session string, in, out proto.Message) (string, error) {
-	var rd io.Reader
+	var b []byte
 	if in != nil {
-		b, err := protojson.Marshal(in)
-		if err != nil {
+		var err error
+		if b, err = protojson.Marshal(in); err != nil {
 			return "", err
 		}
-		rd = bytes.NewReader(b)
+	}
+	return callBody(ctx, method, url, session, b, out)
+}
+
+// callBody is CallJSON with the request body already made (nil for none).
+func callBody(ctx context.Context, method, url, session string, body []byte, out proto.Message) (string, error) {
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, url, rd)
 	if err != nil {
@@ -239,13 +265,13 @@ func CallJSON(ctx context.Context, method, url, session string, in, out proto.Me
 		return "", err
 	}
 	defer func() { _ = res.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	answer, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
 		return "", err
 	}
 	if res.StatusCode != http.StatusOK {
 		var p protocol.Problem
-		if json.Unmarshal(body, &p) != nil || p.Message == "" {
+		if json.Unmarshal(answer, &p) != nil || p.Message == "" {
 			return "", &StatusError{Status: res.StatusCode, Message: fmt.Sprintf("identity: %s: %s", req.URL.Path, res.Status)}
 		}
 		return "", &StatusError{Status: res.StatusCode, Message: "identity: " + p.Message, Code: p.Code}
@@ -255,5 +281,5 @@ func CallJSON(ctx context.Context, method, url, session string, in, out proto.Me
 			session = c.Value
 		}
 	}
-	return session, protojson.Unmarshal(body, out)
+	return session, protojson.Unmarshal(answer, out)
 }
