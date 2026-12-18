@@ -715,11 +715,14 @@ func TestStuckRecordWriteEndsAtItsBound(t *testing.T) {
 	}
 }
 
-// BenchmarkInvoke is one unary call through Gateway.Invoke, unkeyed and keyed.
+// BenchmarkInvoke is one unary call through Gateway.Invoke, unkeyed and keyed, as a client the call
+// limiter counts by address ("limited") and, on a gateway that names testers, by person ("tester").
 func BenchmarkInvoke(b *testing.B) {
 	var runs atomic.Int32
 	var set Settings
 	set.Limits.Idempotency.MaxKeys, set.Limits.Idempotency.MaxKeysPerCaller = 1<<30, 1<<30
+	set.Limits.Calls = Rate{PerSecond: 1e9, Burst: 1 << 30}
+	set.Limits.Global = Rate{Off: true}
 	g, err := New(b.Context(), set, Options{Local: []Local{echoCounting(b, "echo", &runs)}, Version: "test", Environment: "development", Logger: zerolog.Nop()})
 	if err != nil {
 		b.Fatal(err)
@@ -731,17 +734,19 @@ func BenchmarkInvoke(b *testing.B) {
 	}
 	req := sayMsg(rpc, "a")
 	var seq atomic.Int64
-	for _, keyed := range []bool{false, true} {
-		name := "unkeyed"
-		if keyed {
-			name = "keyed"
-		}
-		b.Run(name, func(b *testing.B) {
+	for _, c := range []struct {
+		name           string
+		keyed          bool
+		client, tester string
+	}{{"unkeyed", false, "", ""}, {"keyed", true, "", ""}, {"limited", false, "203.0.113.1", ""}, {"tester", false, "203.0.113.1", "alice"}} {
+		b.Run(c.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				ctx := b.Context()
-				if keyed {
+				if c.keyed {
 					ctx = context.WithValue(ctx, visitKey{}, &visit{key: strconv.FormatInt(seq.Add(1), 10)})
+				} else if c.client != "" {
+					ctx = context.WithValue(ctx, visitKey{}, &visit{client: c.client, tester: c.tester})
 				}
 				s, err := g.Invoke(ctx, SurfaceREST, rpc, req)
 				if err != nil {

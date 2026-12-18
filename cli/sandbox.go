@@ -14,6 +14,8 @@ import (
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/sandbox"
 	"github.com/inorbithr/ahto/src/sandbox/firecracker"
 )
 
@@ -25,7 +27,39 @@ func SandboxCommand() *ucli.Command {
 		Name:     "sandbox",
 		Usage:    "run the root sandbox host, stop it, or run a command in a guest of it",
 		Category: "Tools",
-		Commands: []*ucli.Command{sandboxHostCommand(), sandboxStopCommand(), sandboxExecCommand()},
+		Commands: []*ucli.Command{sandboxHostCommand(), sandboxStopCommand(), sandboxExecCommand(), sandboxProbeCommand()},
+	}
+}
+
+// sandboxProbeOptions is what the host's sandbox probe takes from the settings: the
+// Firecracker provider's own preflight (firecracker.Availability) for the files
+// agents.dispatch.firecracker names.
+func sandboxProbeOptions(cfg Settings) sandbox.Options {
+	fc := cfg.Agents.Dispatch.Firecracker
+	return sandbox.Options{Firecracker: func() sandbox.Item { return firecracker.Availability(fc) }}
+}
+
+// sandboxProbeCommand returns "sandbox probe": what this machine offers for an OS-level
+// agent sandbox, the report GetSandbox (base_get_sandbox) answers. It changes nothing.
+func sandboxProbeCommand() *ucli.Command {
+	return &ucli.Command{
+		Name:  "probe",
+		Usage: "say what this machine offers for an OS-level agent sandbox (Landlock, seccomp, user namespaces, Seatbelt, Firecracker)",
+		Description: `Probes the kernel, the Landlock ABI, seccomp filter mode, unprivileged user
+namespaces, cgroup v2 delegation and whether this runs in a container (Linux), sandbox-exec
+(macOS) and the Firecracker provider's host needs. It reports facts and starts no sandbox;
+a gateway answers the same report as GetSandbox.`,
+		Flags: []ucli.Flag{outputFlag()},
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			cfg, _ := config.FromContext[Settings](ctx)
+			r := sandbox.Probe(sandboxProbeOptions(cfg))
+			t := table{Header: []string{"ITEM", "STATUS", "VALUE", "REASON"}}
+			t.Rows = append(t.Rows, []string{"kernel", "ok", r.Kernel, r.OS + "/" + r.Arch})
+			for _, i := range r.Items {
+				t.Rows = append(t.Rows, []string{i.Name, i.Status, i.Value, i.Reason})
+			}
+			return printRecords(cmd, r.Items, r, t)
+		},
 	}
 }
 

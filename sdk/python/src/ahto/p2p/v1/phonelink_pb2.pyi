@@ -571,7 +571,7 @@ class PhoneAnswerResult(_message.Message):
     def __init__(self, answer_id: _Optional[str] = ..., status: _Optional[_Union[PhoneAnswerStatus, str]] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class PhoneFrame(_message.Message):
-    __slots__ = ("hello", "items", "detail_get", "detail", "answer", "result", "ping", "agents", "terminal_open", "terminal_close", "terminals", "terminal_frame", "status", "push_token", "attest_challenge", "attest", "request", "request_result", "offers")
+    __slots__ = ("hello", "items", "detail_get", "detail", "answer", "result", "ping", "agents", "terminal_open", "terminal_close", "terminals", "terminal_frame", "status", "push_token", "attest_challenge", "attest", "request", "request_result", "offers", "sign_in", "sign_in_result")
     HELLO_FIELD_NUMBER: _ClassVar[int]
     ITEMS_FIELD_NUMBER: _ClassVar[int]
     DETAIL_GET_FIELD_NUMBER: _ClassVar[int]
@@ -591,6 +591,8 @@ class PhoneFrame(_message.Message):
     REQUEST_FIELD_NUMBER: _ClassVar[int]
     REQUEST_RESULT_FIELD_NUMBER: _ClassVar[int]
     OFFERS_FIELD_NUMBER: _ClassVar[int]
+    SIGN_IN_FIELD_NUMBER: _ClassVar[int]
+    SIGN_IN_RESULT_FIELD_NUMBER: _ClassVar[int]
     hello: PhoneHello
     items: ItemsUpdate
     detail_get: PhoneDetailGet
@@ -610,7 +612,27 @@ class PhoneFrame(_message.Message):
     request: PhoneRequest
     request_result: PhoneRequestResult
     offers: PhoneOffers
-    def __init__(self, hello: _Optional[_Union[PhoneHello, _Mapping]] = ..., items: _Optional[_Union[ItemsUpdate, _Mapping]] = ..., detail_get: _Optional[_Union[PhoneDetailGet, _Mapping]] = ..., detail: _Optional[_Union[PhoneDetailReply, _Mapping]] = ..., answer: _Optional[_Union[PhoneAnswer, _Mapping]] = ..., result: _Optional[_Union[PhoneAnswerResult, _Mapping]] = ..., ping: _Optional[_Union[PhonePing, _Mapping]] = ..., agents: _Optional[_Union[AgentsUpdate, _Mapping]] = ..., terminal_open: _Optional[_Union[TerminalOpen, _Mapping]] = ..., terminal_close: _Optional[_Union[TerminalClose, _Mapping]] = ..., terminals: _Optional[_Union[PhoneTerminals, _Mapping]] = ..., terminal_frame: _Optional[_Union[TerminalFrame, _Mapping]] = ..., status: _Optional[_Union[StatusUpdate, _Mapping]] = ..., push_token: _Optional[_Union[PhonePushToken, _Mapping]] = ..., attest_challenge: _Optional[_Union[PhoneAttestChallenge, _Mapping]] = ..., attest: _Optional[_Union[PhoneAttest, _Mapping]] = ..., request: _Optional[_Union[PhoneRequest, _Mapping]] = ..., request_result: _Optional[_Union[PhoneRequestResult, _Mapping]] = ..., offers: _Optional[_Union[PhoneOffers, _Mapping]] = ...) -> None: ...
+    sign_in: PhoneSignIn
+    sign_in_result: PhoneSignInResult
+    def __init__(self, hello: _Optional[_Union[PhoneHello, _Mapping]] = ..., items: _Optional[_Union[ItemsUpdate, _Mapping]] = ..., detail_get: _Optional[_Union[PhoneDetailGet, _Mapping]] = ..., detail: _Optional[_Union[PhoneDetailReply, _Mapping]] = ..., answer: _Optional[_Union[PhoneAnswer, _Mapping]] = ..., result: _Optional[_Union[PhoneAnswerResult, _Mapping]] = ..., ping: _Optional[_Union[PhonePing, _Mapping]] = ..., agents: _Optional[_Union[AgentsUpdate, _Mapping]] = ..., terminal_open: _Optional[_Union[TerminalOpen, _Mapping]] = ..., terminal_close: _Optional[_Union[TerminalClose, _Mapping]] = ..., terminals: _Optional[_Union[PhoneTerminals, _Mapping]] = ..., terminal_frame: _Optional[_Union[TerminalFrame, _Mapping]] = ..., status: _Optional[_Union[StatusUpdate, _Mapping]] = ..., push_token: _Optional[_Union[PhonePushToken, _Mapping]] = ..., attest_challenge: _Optional[_Union[PhoneAttestChallenge, _Mapping]] = ..., attest: _Optional[_Union[PhoneAttest, _Mapping]] = ..., request: _Optional[_Union[PhoneRequest, _Mapping]] = ..., request_result: _Optional[_Union[PhoneRequestResult, _Mapping]] = ..., offers: _Optional[_Union[PhoneOffers, _Mapping]] = ..., sign_in: _Optional[_Union[PhoneSignIn, _Mapping]] = ..., sign_in_result: _Optional[_Union[PhoneSignInResult, _Mapping]] = ...) -> None: ...
+
+class PhoneSignIn(_message.Message):
+    __slots__ = ("state", "code", "completion_key")
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    CODE_FIELD_NUMBER: _ClassVar[int]
+    COMPLETION_KEY_FIELD_NUMBER: _ClassVar[int]
+    state: str
+    code: str
+    completion_key: bytes
+    def __init__(self, state: _Optional[str] = ..., code: _Optional[str] = ..., completion_key: _Optional[bytes] = ...) -> None: ...
+
+class PhoneSignInResult(_message.Message):
+    __slots__ = ("ok", "reason")
+    OK_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    ok: bool
+    reason: str
+    def __init__(self, ok: _Optional[bool] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class PhoneAttestChallenge(_message.Message):
     __slots__ = ("challenge",)
@@ -627,12 +649,14 @@ class PhoneAttest(_message.Message):
     def __init__(self, key_id: _Optional[bytes] = ..., attestation: _Optional[bytes] = ...) -> None: ...
 
 class PhonePushToken(_message.Message):
-    __slots__ = ("token", "environment")
+    __slots__ = ("token", "environment", "seal_key")
     TOKEN_FIELD_NUMBER: _ClassVar[int]
     ENVIRONMENT_FIELD_NUMBER: _ClassVar[int]
+    SEAL_KEY_FIELD_NUMBER: _ClassVar[int]
     token: bytes
     environment: str
-    def __init__(self, token: _Optional[bytes] = ..., environment: _Optional[str] = ...) -> None: ...
+    seal_key: bytes
+    def __init__(self, token: _Optional[bytes] = ..., environment: _Optional[str] = ..., seal_key: _Optional[bytes] = ...) -> None: ...
 
 class PhoneDetailGet(_message.Message):
     __slots__ = ("request_id", "item_id")

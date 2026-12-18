@@ -1401,7 +1401,7 @@ pub struct PhoneAnswerResult {
 /// PhoneFrame is one message on the phone stream (hop 2), a 4 byte length then this.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PhoneFrame {
-    #[prost(oneof="phone_frame::Body", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19")]
+    #[prost(oneof="phone_frame::Body", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21")]
     pub body: ::core::option::Option<phone_frame::Body>,
 }
 /// Nested message and enum types in `PhoneFrame`.
@@ -1466,7 +1466,39 @@ pub mod phone_frame {
         /// What the Mac allows, gateway to phone: on connect and on every change.
         #[prost(message, tag="19")]
         Offers(super::PhoneOffers),
+        /// The browser's answer to a sign-in the phone started (atlas/rfc/0059, 4.1), phone to
+        /// gateway: the code and state its app link received, and the completion key the start gave.
+        #[prost(message, tag="20")]
+        SignIn(super::PhoneSignIn),
+        /// What happened to it, gateway to phone.
+        #[prost(message, tag="21")]
+        SignInResult(super::PhoneSignInResult),
     }
+}
+/// PhoneSignIn is the phone relaying a provider's redirect to its paired Mac, whose gateway
+/// holds the PKCE verifier. The phone never holds the verifier, so a code lifted from it is
+/// useless. It is never logged.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneSignIn {
+    /// The state the app link carried.
+    #[prost(string, tag="1")]
+    pub state: ::prost::alloc::string::String,
+    /// The authorization code the app link carried.
+    #[prost(string, tag="2")]
+    pub code: ::prost::alloc::string::String,
+    /// The completion key the Mac's StartProviderSignIn gave this phone's app.
+    #[prost(bytes="vec", tag="3")]
+    pub completion_key: ::prost::alloc::vec::Vec<u8>,
+}
+/// PhoneSignInResult says whether the Mac took the relayed answer.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneSignInResult {
+    /// True when the sign-in goes on; the app watches it on the Mac as for any sign-in.
+    #[prost(bool, tag="1")]
+    pub ok: bool,
+    /// Why not, one of the reasons of FinishProviderSignInResponse (state_unknown, state_expired).
+    #[prost(string, tag="2")]
+    pub reason: ::prost::alloc::string::String,
 }
 /// PhoneAttestChallenge is the gateway's single-use App Attest challenge for one phone stream.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1497,6 +1529,11 @@ pub struct PhonePushToken {
     /// "production" or "development": which APNs host the token belongs to. Anything else is refused.
     #[prost(string, tag="2")]
     pub environment: ::prost::alloc::string::String,
+    /// The phone's X25519 public key, exactly 32 bytes (RFC 0052, "The sealed push"). When it is
+    /// there the push carries the item, sealed to it with HPKE; any other length is stored as no key
+    /// and the push stays generic. Never logged.
+    #[prost(bytes="vec", tag="3")]
+    pub seal_key: ::prost::alloc::vec::Vec<u8>,
 }
 /// PhoneDetailGet asks for the detail of an item.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

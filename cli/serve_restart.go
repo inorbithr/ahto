@@ -91,7 +91,7 @@ func withRestartedAt(env []string, now time.Time) []string {
 	return append(out, restartedEnv+"="+strconv.FormatInt(now.Unix(), 10))
 }
 
-func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil } //nolint:gosec // paths are the user's own (config folder, settings file)
 
 // detectSupervisor names what runs the gateway from facts the process has: systemd sets
 // INVOCATION_ID for every unit, Kubernetes sets KUBERNETES_SERVICE_HOST in a pod, a

@@ -615,6 +615,113 @@ pub mod identity_service_client {
                 .insert(GrpcMethod::new("ahto.identity.v1.IdentityService", "Revoke"));
             self.inner.unary(req, path, codec).await
         }
+        pub async fn lift_suspension(
+            &mut self,
+            request: impl tonic::IntoRequest<super::LiftSuspensionRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::LiftSuspensionResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.identity.v1.IdentityService/LiftSuspension",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("ahto.identity.v1.IdentityService", "LiftSuspension"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn watch_removal(
+            &mut self,
+            request: impl tonic::IntoRequest<super::WatchRemovalRequest>,
+        ) -> std::result::Result<
+            tonic::Response<tonic::codec::Streaming<super::WatchRemovalResponse>>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.identity.v1.IdentityService/WatchRemoval",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("ahto.identity.v1.IdentityService", "WatchRemoval"),
+                );
+            self.inner.server_streaming(req, path, codec).await
+        }
+        pub async fn get_removal(
+            &mut self,
+            request: impl tonic::IntoRequest<super::GetRemovalRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetRemovalResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.identity.v1.IdentityService/GetRemoval",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("ahto.identity.v1.IdentityService", "GetRemoval"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn confirm_removal_step(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ConfirmRemovalStepRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ConfirmRemovalStepResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.identity.v1.IdentityService/ConfirmRemovalStep",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "ahto.identity.v1.IdentityService",
+                        "ConfirmRemovalStep",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
         pub async fn get_network_policy(
             &mut self,
             request: impl tonic::IntoRequest<super::GetNetworkPolicyRequest>,
@@ -920,6 +1027,142 @@ pub mod identity_service_client {
                 );
             self.inner.server_streaming(req, path, codec).await
         }
+        pub async fn start_provider_sign_in(
+            &mut self,
+            request: impl tonic::IntoRequest<super::StartProviderSignInRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::StartProviderSignInResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.identity.v1.IdentityService/StartProviderSignIn",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "ahto.identity.v1.IdentityService",
+                        "StartProviderSignIn",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn finish_provider_sign_in(
+            &mut self,
+            request: impl tonic::IntoRequest<super::FinishProviderSignInRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::FinishProviderSignInResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.identity.v1.IdentityService/FinishProviderSignIn",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "ahto.identity.v1.IdentityService",
+                        "FinishProviderSignIn",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn complete_sign_in(
+            &mut self,
+            request: impl tonic::IntoRequest<super::CompleteSignInRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::CompleteSignInResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.identity.v1.IdentityService/CompleteSignIn",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("ahto.identity.v1.IdentityService", "CompleteSignIn"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn watch_sign_in(
+            &mut self,
+            request: impl tonic::IntoRequest<super::WatchSignInRequest>,
+        ) -> std::result::Result<
+            tonic::Response<tonic::codec::Streaming<super::WatchSignInResponse>>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.identity.v1.IdentityService/WatchSignIn",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("ahto.identity.v1.IdentityService", "WatchSignIn"),
+                );
+            self.inner.server_streaming(req, path, codec).await
+        }
+        pub async fn bind_device_key(
+            &mut self,
+            request: impl tonic::IntoRequest<super::BindDeviceKeyRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::BindDeviceKeyResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.identity.v1.IdentityService/BindDeviceKey",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("ahto.identity.v1.IdentityService", "BindDeviceKey"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
     }
 }
 /// Generated server implementations.
@@ -1069,6 +1312,40 @@ pub mod identity_service_server {
             &self,
             request: tonic::Request<super::RevokeRequest>,
         ) -> std::result::Result<tonic::Response<super::RevokeResponse>, tonic::Status>;
+        async fn lift_suspension(
+            &self,
+            request: tonic::Request<super::LiftSuspensionRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::LiftSuspensionResponse>,
+            tonic::Status,
+        >;
+        /// Server streaming response type for the WatchRemoval method.
+        type WatchRemovalStream: tonic::codegen::tokio_stream::Stream<
+                Item = std::result::Result<super::WatchRemovalResponse, tonic::Status>,
+            >
+            + std::marker::Send
+            + 'static;
+        async fn watch_removal(
+            &self,
+            request: tonic::Request<super::WatchRemovalRequest>,
+        ) -> std::result::Result<
+            tonic::Response<Self::WatchRemovalStream>,
+            tonic::Status,
+        >;
+        async fn get_removal(
+            &self,
+            request: tonic::Request<super::GetRemovalRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetRemovalResponse>,
+            tonic::Status,
+        >;
+        async fn confirm_removal_step(
+            &self,
+            request: tonic::Request<super::ConfirmRemovalStepRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ConfirmRemovalStepResponse>,
+            tonic::Status,
+        >;
         async fn get_network_policy(
             &self,
             request: tonic::Request<super::GetNetworkPolicyRequest>,
@@ -1150,6 +1427,47 @@ pub mod identity_service_server {
             request: tonic::Request<super::ExportAuditEventsRequest>,
         ) -> std::result::Result<
             tonic::Response<Self::ExportAuditEventsStream>,
+            tonic::Status,
+        >;
+        async fn start_provider_sign_in(
+            &self,
+            request: tonic::Request<super::StartProviderSignInRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::StartProviderSignInResponse>,
+            tonic::Status,
+        >;
+        async fn finish_provider_sign_in(
+            &self,
+            request: tonic::Request<super::FinishProviderSignInRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::FinishProviderSignInResponse>,
+            tonic::Status,
+        >;
+        async fn complete_sign_in(
+            &self,
+            request: tonic::Request<super::CompleteSignInRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::CompleteSignInResponse>,
+            tonic::Status,
+        >;
+        /// Server streaming response type for the WatchSignIn method.
+        type WatchSignInStream: tonic::codegen::tokio_stream::Stream<
+                Item = std::result::Result<super::WatchSignInResponse, tonic::Status>,
+            >
+            + std::marker::Send
+            + 'static;
+        async fn watch_sign_in(
+            &self,
+            request: tonic::Request<super::WatchSignInRequest>,
+        ) -> std::result::Result<
+            tonic::Response<Self::WatchSignInStream>,
+            tonic::Status,
+        >;
+        async fn bind_device_key(
+            &self,
+            request: tonic::Request<super::BindDeviceKeyRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::BindDeviceKeyResponse>,
             tonic::Status,
         >;
     }
@@ -2147,6 +2465,192 @@ pub mod identity_service_server {
                     };
                     Box::pin(fut)
                 }
+                "/ahto.identity.v1.IdentityService/LiftSuspension" => {
+                    #[allow(non_camel_case_types)]
+                    struct LiftSuspensionSvc<T: IdentityService>(pub Arc<T>);
+                    impl<
+                        T: IdentityService,
+                    > tonic::server::UnaryService<super::LiftSuspensionRequest>
+                    for LiftSuspensionSvc<T> {
+                        type Response = super::LiftSuspensionResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::LiftSuspensionRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as IdentityService>::lift_suspension(&inner, request)
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = LiftSuspensionSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.identity.v1.IdentityService/WatchRemoval" => {
+                    #[allow(non_camel_case_types)]
+                    struct WatchRemovalSvc<T: IdentityService>(pub Arc<T>);
+                    impl<
+                        T: IdentityService,
+                    > tonic::server::ServerStreamingService<super::WatchRemovalRequest>
+                    for WatchRemovalSvc<T> {
+                        type Response = super::WatchRemovalResponse;
+                        type ResponseStream = T::WatchRemovalStream;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::ResponseStream>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::WatchRemovalRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as IdentityService>::watch_removal(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = WatchRemovalSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.server_streaming(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.identity.v1.IdentityService/GetRemoval" => {
+                    #[allow(non_camel_case_types)]
+                    struct GetRemovalSvc<T: IdentityService>(pub Arc<T>);
+                    impl<
+                        T: IdentityService,
+                    > tonic::server::UnaryService<super::GetRemovalRequest>
+                    for GetRemovalSvc<T> {
+                        type Response = super::GetRemovalResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::GetRemovalRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as IdentityService>::get_removal(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = GetRemovalSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.identity.v1.IdentityService/ConfirmRemovalStep" => {
+                    #[allow(non_camel_case_types)]
+                    struct ConfirmRemovalStepSvc<T: IdentityService>(pub Arc<T>);
+                    impl<
+                        T: IdentityService,
+                    > tonic::server::UnaryService<super::ConfirmRemovalStepRequest>
+                    for ConfirmRemovalStepSvc<T> {
+                        type Response = super::ConfirmRemovalStepResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::ConfirmRemovalStepRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as IdentityService>::confirm_removal_step(
+                                        &inner,
+                                        request,
+                                    )
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = ConfirmRemovalStepSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
                 "/ahto.identity.v1.IdentityService/GetNetworkPolicy" => {
                     #[allow(non_camel_case_types)]
                     struct GetNetworkPolicySvc<T: IdentityService>(pub Arc<T>);
@@ -2655,6 +3159,242 @@ pub mod identity_service_server {
                                 max_encoding_message_size,
                             );
                         let res = grpc.server_streaming(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.identity.v1.IdentityService/StartProviderSignIn" => {
+                    #[allow(non_camel_case_types)]
+                    struct StartProviderSignInSvc<T: IdentityService>(pub Arc<T>);
+                    impl<
+                        T: IdentityService,
+                    > tonic::server::UnaryService<super::StartProviderSignInRequest>
+                    for StartProviderSignInSvc<T> {
+                        type Response = super::StartProviderSignInResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::StartProviderSignInRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as IdentityService>::start_provider_sign_in(
+                                        &inner,
+                                        request,
+                                    )
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = StartProviderSignInSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.identity.v1.IdentityService/FinishProviderSignIn" => {
+                    #[allow(non_camel_case_types)]
+                    struct FinishProviderSignInSvc<T: IdentityService>(pub Arc<T>);
+                    impl<
+                        T: IdentityService,
+                    > tonic::server::UnaryService<super::FinishProviderSignInRequest>
+                    for FinishProviderSignInSvc<T> {
+                        type Response = super::FinishProviderSignInResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::FinishProviderSignInRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as IdentityService>::finish_provider_sign_in(
+                                        &inner,
+                                        request,
+                                    )
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = FinishProviderSignInSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.identity.v1.IdentityService/CompleteSignIn" => {
+                    #[allow(non_camel_case_types)]
+                    struct CompleteSignInSvc<T: IdentityService>(pub Arc<T>);
+                    impl<
+                        T: IdentityService,
+                    > tonic::server::UnaryService<super::CompleteSignInRequest>
+                    for CompleteSignInSvc<T> {
+                        type Response = super::CompleteSignInResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::CompleteSignInRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as IdentityService>::complete_sign_in(&inner, request)
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = CompleteSignInSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.identity.v1.IdentityService/WatchSignIn" => {
+                    #[allow(non_camel_case_types)]
+                    struct WatchSignInSvc<T: IdentityService>(pub Arc<T>);
+                    impl<
+                        T: IdentityService,
+                    > tonic::server::ServerStreamingService<super::WatchSignInRequest>
+                    for WatchSignInSvc<T> {
+                        type Response = super::WatchSignInResponse;
+                        type ResponseStream = T::WatchSignInStream;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::ResponseStream>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::WatchSignInRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as IdentityService>::watch_sign_in(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = WatchSignInSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.server_streaming(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.identity.v1.IdentityService/BindDeviceKey" => {
+                    #[allow(non_camel_case_types)]
+                    struct BindDeviceKeySvc<T: IdentityService>(pub Arc<T>);
+                    impl<
+                        T: IdentityService,
+                    > tonic::server::UnaryService<super::BindDeviceKeyRequest>
+                    for BindDeviceKeySvc<T> {
+                        type Response = super::BindDeviceKeyResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::BindDeviceKeyRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as IdentityService>::bind_device_key(&inner, request)
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = BindDeviceKeySvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
                         Ok(res)
                     };
                     Box::pin(fut)

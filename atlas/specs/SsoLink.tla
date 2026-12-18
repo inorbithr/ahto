@@ -12,6 +12,9 @@
 (*     person does not count, so the account may link to a new person.     *)
 (*   - A person admitted again after a removal is a new person (a new      *)
 (*     gen): the old person's links are not theirs.                        *)
+(*   - A lift ends a suspension and nothing else: it never brings back a   *)
+(*     removed person (state.lift: the person must be suspended under the  *)
+(*     admission the lift names). LiftNeverRevives says it.                *)
 (*                                                                         *)
 (* Abstractions: a person is a slot with a generation; a link row belongs  *)
 (* to the generation that made it. One provider; signatures are perfect;   *)
@@ -23,9 +26,10 @@ CONSTANTS
     Persons,   \* person slots
     Subjects,  \* subject hashes
     MaxGen,    \* the most times a slot is admitted
-    Check      \* TRUE: a link is refused while another standing person holds the hash (the code)
+    Check,     \* TRUE: a link is refused while another standing person holds the hash (the code)
+    CheckLift  \* TRUE: a lift needs a suspended person (the code); FALSE: it also takes a removed one
 
-ASSUME MaxGen \in Nat \ {0} /\ Check \in BOOLEAN
+ASSUME MaxGen \in Nat \ {0} /\ Check \in BOOLEAN /\ CheckLift \in BOOLEAN
 
 VARIABLES
     phase,   \* per slot: "none", "live", "susp" or "gone"
@@ -53,7 +57,8 @@ Link(p, s) ==
     /\ UNCHANGED <<phase, gen>>
 
 Suspend(p) == /\ phase[p] = "live" /\ phase' = [phase EXCEPT ![p] = "susp"] /\ UNCHANGED <<gen, links>>
-Lift(p)    == /\ phase[p] = "susp" /\ phase' = [phase EXCEPT ![p] = "live"] /\ UNCHANGED <<gen, links>>
+Lift(p)    == /\ (phase[p] = "susp" \/ (~CheckLift /\ phase[p] = "gone"))
+              /\ phase' = [phase EXCEPT ![p] = "live"] /\ UNCHANGED <<gen, links>>
 Remove(p)  == /\ phase[p] \in {"live", "susp"} /\ phase' = [phase EXCEPT ![p] = "gone"] /\ UNCHANGED <<gen, links>>
 
 Next == \E p \in Persons : Admit(p) \/ Suspend(p) \/ Lift(p) \/ Remove(p) \/ \E s \in Subjects : Link(p, s)
@@ -71,4 +76,7 @@ OneSubjectOneLivePerson == \A s \in Subjects : Cardinality(Holders(s)) <= 1
 
 \* A removed person's link frees the subject: it can be linked again, by a new person.
 RemovedFreesSubject == \A s \in Subjects : \A p \in Persons : phase[p] = "gone" => p \notin Holders(s)
+
+\* A removed person is live again only by an admission, which is a new generation: never by a lift.
+LiftNeverRevives == [][\A p \in Persons : (phase[p] = "gone" /\ phase'[p] = "live") => gen'[p] = gen[p] + 1]_vars
 =============================================================================

@@ -53,6 +53,8 @@ such a volume, run `chmod 0711 /data` once (for example `docker run --rm --user 
 chmod -v <volume>:/data <claude image> 0711 /data`): the `agent` user can then pass through
 `/data` to its home, `/data/agent`, but cannot list or read the rest.
 
+Never mount the docker socket into this image: the socket is root on the host for anyone who reaches it, the `agent` user included.
+
 **Known limit: the loopback.** The agent's program shares the container's network with the
 gateway, which needs no sign-in on loopback, so the program can call the gateway's API there,
 writes included (the gateway's own page even hands out the write token). Use this image only for
@@ -459,6 +461,20 @@ is `https`, or plain `http` to a loopback host; `ca_file` is the CA of the peer'
 (the system roots when unset). The laptop's gateway signs in at the peer with its node key, and
 only to a challenge that names the peer's network fingerprint and its `peer_id`. The signature
 names that peer, so no other gateway can sign in with it.
+
+### What this machine offers
+
+`ahto sandbox probe` (`-o json` for the machine-readable form) says what the machine offers for an
+OS-level agent sandbox, and a running gateway answers the same report as `GetSandbox`
+(`GET /v1/base/sandbox`, MCP tool `base_get_sandbox`; the same read permission as `GetInfo`). On
+Linux it reports the kernel, the Landlock ABI, seccomp filter mode, unprivileged user namespaces,
+cgroup v2 delegation and whether it runs in a container; on macOS whether `sandbox-exec` runs a
+minimal profile; on every OS whether the Firecracker provider could run. Each item is `ok` or
+`missing`, with the reason. It is read once at start-up. It reports facts only: no run uses an OS
+sandbox yet, so `GetInfo` names no `agent-sandbox` capability (RFC 0061). A public gateway answers
+a caller who is not a signed-in person an empty response, and a signed-in person the names and
+statuses without the kernel, values and reasons. The probe's child processes run with an empty
+environment.
 
 ### Host requirements
 

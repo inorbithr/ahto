@@ -13,8 +13,9 @@
 // secret never appears in a message: the gateway sets it as a cookie (HTTP) or as the
 // ahto-session metadata (gRPC). Lists page as ADR 0004 says.
 //
-// Only CreateSignInChallenge, VerifySignIn, CreateOneTimeCode and AcceptInvite are
-// callable without a session. The server's `public: true` never opens any other method of
+// Only CreateSignInChallenge, VerifySignIn, CreateOneTimeCode, AcceptInvite and the
+// provider sign-in calls (StartProviderSignIn, FinishProviderSignIn, CompleteSignIn,
+// WatchSignIn, BindDeviceKey) are callable without a session. The server's `public: true` never opens any other method of
 // this service.
 
 package identityv1
@@ -52,6 +53,10 @@ const (
 	IdentityService_GrantRole_FullMethodName              = "/ahto.identity.v1.IdentityService/GrantRole"
 	IdentityService_RevokeRole_FullMethodName             = "/ahto.identity.v1.IdentityService/RevokeRole"
 	IdentityService_Revoke_FullMethodName                 = "/ahto.identity.v1.IdentityService/Revoke"
+	IdentityService_LiftSuspension_FullMethodName         = "/ahto.identity.v1.IdentityService/LiftSuspension"
+	IdentityService_WatchRemoval_FullMethodName           = "/ahto.identity.v1.IdentityService/WatchRemoval"
+	IdentityService_GetRemoval_FullMethodName             = "/ahto.identity.v1.IdentityService/GetRemoval"
+	IdentityService_ConfirmRemovalStep_FullMethodName     = "/ahto.identity.v1.IdentityService/ConfirmRemovalStep"
 	IdentityService_GetNetworkPolicy_FullMethodName       = "/ahto.identity.v1.IdentityService/GetNetworkPolicy"
 	IdentityService_SetNetworkPolicy_FullMethodName       = "/ahto.identity.v1.IdentityService/SetNetworkPolicy"
 	IdentityService_ListGuardians_FullMethodName          = "/ahto.identity.v1.IdentityService/ListGuardians"
@@ -63,6 +68,11 @@ const (
 	IdentityService_RekeyCA_FullMethodName                = "/ahto.identity.v1.IdentityService/RekeyCA"
 	IdentityService_ListAuditEvents_FullMethodName        = "/ahto.identity.v1.IdentityService/ListAuditEvents"
 	IdentityService_ExportAuditEvents_FullMethodName      = "/ahto.identity.v1.IdentityService/ExportAuditEvents"
+	IdentityService_StartProviderSignIn_FullMethodName    = "/ahto.identity.v1.IdentityService/StartProviderSignIn"
+	IdentityService_FinishProviderSignIn_FullMethodName   = "/ahto.identity.v1.IdentityService/FinishProviderSignIn"
+	IdentityService_CompleteSignIn_FullMethodName         = "/ahto.identity.v1.IdentityService/CompleteSignIn"
+	IdentityService_WatchSignIn_FullMethodName            = "/ahto.identity.v1.IdentityService/WatchSignIn"
+	IdentityService_BindDeviceKey_FullMethodName          = "/ahto.identity.v1.IdentityService/BindDeviceKey"
 )
 
 // IdentityServiceClient is the client API for IdentityService service.
@@ -175,6 +185,25 @@ type IdentityServiceClient interface {
 	// personal data: it is kept in the log for good. Admins only. FAILED_PRECONDITION when
 	// it would revoke the last admin or an invite that is used already.
 	Revoke(ctx context.Context, in *RevokeRequest, opts ...grpc.CallOption) (*RevokeResponse, error)
+	// Ends a suspension (RFC 0059): any live, non-suspended holder who is not the person, with no
+	// admin role needed, lifts it with its own signature, written as KindLift. Call it first with
+	// no signature to get the payload to sign (a draft, as CheckpointLog has), then with the
+	// holder's signature over that payload under the domain it names. The caller's session must
+	// be signed in with the holder key. FAILED_PRECONDITION when the person is not suspended or
+	// the key is no holder in force.
+	LiftSuspension(ctx context.Context, in *LiftSuspensionRequest, opts ...grpc.CallOption) (*LiftSuspensionResponse, error)
+	// Streams the receipt of a removal or a suspension as it happens: the entry committed, the
+	// sessions ended, the streams cut, then each peer that holds the entry and has cut the
+	// person's devices, ending with DONE when every connected peer confirmed or DONE_PARTIAL at
+	// the 10 second cap, which lists the peers that did not. Admins only.
+	WatchRemoval(ctx context.Context, in *WatchRemovalRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchRemovalResponse], error)
+	// The receipt of a removal or a suspension as this node holds it, for later. A node that was
+	// not up when it happened answers what the log says (who, why, when) and no peer steps.
+	// Admins only.
+	GetRemoval(ctx context.Context, in *GetRemovalRequest, opts ...grpc.CallOption) (*GetRemovalResponse, error)
+	// The admin's own client reports a step it did, so far only STEP_SHARED_SESSIONS_CLOSED.
+	// Any signed-in caller may report; the receipt keeps who did not.
+	ConfirmRemovalStep(ctx context.Context, in *ConfirmRemovalStepRequest, opts ...grpc.CallOption) (*ConfirmRemovalStepResponse, error)
 	// Returns the network-wide rules: the session profile and its timeouts, the outage
 	// policy and the passkey authenticator rules. Takes no input.
 	GetNetworkPolicy(ctx context.Context, in *GetNetworkPolicyRequest, opts ...grpc.CallOption) (*GetNetworkPolicyResponse, error)
@@ -233,6 +262,29 @@ type IdentityServiceClient interface {
 	// or an archive. Admins only. Server stream: it ends after the last event up to until
 	// (or now).
 	ExportAuditEvents(ctx context.Context, in *ExportAuditEventsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ExportAuditEventsResponse], error)
+	// Starts a sign-in with Google or GitHub (atlas/rfc/0059, 4.1). The gateway makes the PKCE
+	// verifier and the browser's return address, the authority makes the state and the nonce;
+	// the answer says where the browser goes (begin_url) and what the app watches (sign_in_id).
+	// The app sends the hash of the device key it will bind; no other key can. No session.
+	StartProviderSignIn(ctx context.Context, in *StartProviderSignInRequest, opts ...grpc.CallOption) (*StartProviderSignInResponse, error)
+	// The gateway hands the authority the code its callback received and the PKCE verifier it
+	// kept; the authority exchanges them with the provider and applies the network's rules. An
+	// app never calls it (the state is not the app's). No session.
+	FinishProviderSignIn(ctx context.Context, in *FinishProviderSignInRequest, opts ...grpc.CallOption) (*FinishProviderSignInResponse, error)
+	// The code and state a listener of the app's own (a gateway in a container), or the phone
+	// through its paired Mac, brought back from the browser. The same function as the gateway's
+	// GET /signin/callback. It needs the completion key. No session.
+	CompleteSignIn(ctx context.Context, in *CompleteSignInRequest, opts ...grpc.CallOption) (*CompleteSignInResponse, error)
+	// The result of a sign-in, as events: waiting for the browser, exchanging, bind a device
+	// key, pending approval, refused, expired. The app never sees a code, a verifier or a
+	// provider token. The sign_in_id (256 random bits) is the capability. No session.
+	WatchSignIn(ctx context.Context, in *WatchSignInRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSignInResponse], error)
+	// Binds a device key to the person a provider sign-in proved, with the binding token the
+	// watch gave and a possession proof over a nonce of CreateSignInChallenge. A newcomer is
+	// made a person first (an invite, a join and a link, as one sequence of log entries); a
+	// known person gains a credential and a fresh link. The key must hash to the
+	// device_key_hash given at the start. Signs the person in. No session.
+	BindDeviceKey(ctx context.Context, in *BindDeviceKeyRequest, opts ...grpc.CallOption) (*BindDeviceKeyResponse, error)
 }
 
 type identityServiceClient struct {
@@ -443,6 +495,55 @@ func (c *identityServiceClient) Revoke(ctx context.Context, in *RevokeRequest, o
 	return out, nil
 }
 
+func (c *identityServiceClient) LiftSuspension(ctx context.Context, in *LiftSuspensionRequest, opts ...grpc.CallOption) (*LiftSuspensionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(LiftSuspensionResponse)
+	err := c.cc.Invoke(ctx, IdentityService_LiftSuspension_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *identityServiceClient) WatchRemoval(ctx context.Context, in *WatchRemovalRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchRemovalResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &IdentityService_ServiceDesc.Streams[0], IdentityService_WatchRemoval_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchRemovalRequest, WatchRemovalResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type IdentityService_WatchRemovalClient = grpc.ServerStreamingClient[WatchRemovalResponse]
+
+func (c *identityServiceClient) GetRemoval(ctx context.Context, in *GetRemovalRequest, opts ...grpc.CallOption) (*GetRemovalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetRemovalResponse)
+	err := c.cc.Invoke(ctx, IdentityService_GetRemoval_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *identityServiceClient) ConfirmRemovalStep(ctx context.Context, in *ConfirmRemovalStepRequest, opts ...grpc.CallOption) (*ConfirmRemovalStepResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ConfirmRemovalStepResponse)
+	err := c.cc.Invoke(ctx, IdentityService_ConfirmRemovalStep_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *identityServiceClient) GetNetworkPolicy(ctx context.Context, in *GetNetworkPolicyRequest, opts ...grpc.CallOption) (*GetNetworkPolicyResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetNetworkPolicyResponse)
@@ -545,7 +646,7 @@ func (c *identityServiceClient) ListAuditEvents(ctx context.Context, in *ListAud
 
 func (c *identityServiceClient) ExportAuditEvents(ctx context.Context, in *ExportAuditEventsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ExportAuditEventsResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &IdentityService_ServiceDesc.Streams[0], IdentityService_ExportAuditEvents_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &IdentityService_ServiceDesc.Streams[1], IdentityService_ExportAuditEvents_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -561,6 +662,65 @@ func (c *identityServiceClient) ExportAuditEvents(ctx context.Context, in *Expor
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type IdentityService_ExportAuditEventsClient = grpc.ServerStreamingClient[ExportAuditEventsResponse]
+
+func (c *identityServiceClient) StartProviderSignIn(ctx context.Context, in *StartProviderSignInRequest, opts ...grpc.CallOption) (*StartProviderSignInResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StartProviderSignInResponse)
+	err := c.cc.Invoke(ctx, IdentityService_StartProviderSignIn_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *identityServiceClient) FinishProviderSignIn(ctx context.Context, in *FinishProviderSignInRequest, opts ...grpc.CallOption) (*FinishProviderSignInResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FinishProviderSignInResponse)
+	err := c.cc.Invoke(ctx, IdentityService_FinishProviderSignIn_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *identityServiceClient) CompleteSignIn(ctx context.Context, in *CompleteSignInRequest, opts ...grpc.CallOption) (*CompleteSignInResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CompleteSignInResponse)
+	err := c.cc.Invoke(ctx, IdentityService_CompleteSignIn_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *identityServiceClient) WatchSignIn(ctx context.Context, in *WatchSignInRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSignInResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &IdentityService_ServiceDesc.Streams[2], IdentityService_WatchSignIn_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchSignInRequest, WatchSignInResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type IdentityService_WatchSignInClient = grpc.ServerStreamingClient[WatchSignInResponse]
+
+func (c *identityServiceClient) BindDeviceKey(ctx context.Context, in *BindDeviceKeyRequest, opts ...grpc.CallOption) (*BindDeviceKeyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BindDeviceKeyResponse)
+	err := c.cc.Invoke(ctx, IdentityService_BindDeviceKey_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
 
 // IdentityServiceServer is the server API for IdentityService service.
 // All implementations must embed UnimplementedIdentityServiceServer
@@ -672,6 +832,25 @@ type IdentityServiceServer interface {
 	// personal data: it is kept in the log for good. Admins only. FAILED_PRECONDITION when
 	// it would revoke the last admin or an invite that is used already.
 	Revoke(context.Context, *RevokeRequest) (*RevokeResponse, error)
+	// Ends a suspension (RFC 0059): any live, non-suspended holder who is not the person, with no
+	// admin role needed, lifts it with its own signature, written as KindLift. Call it first with
+	// no signature to get the payload to sign (a draft, as CheckpointLog has), then with the
+	// holder's signature over that payload under the domain it names. The caller's session must
+	// be signed in with the holder key. FAILED_PRECONDITION when the person is not suspended or
+	// the key is no holder in force.
+	LiftSuspension(context.Context, *LiftSuspensionRequest) (*LiftSuspensionResponse, error)
+	// Streams the receipt of a removal or a suspension as it happens: the entry committed, the
+	// sessions ended, the streams cut, then each peer that holds the entry and has cut the
+	// person's devices, ending with DONE when every connected peer confirmed or DONE_PARTIAL at
+	// the 10 second cap, which lists the peers that did not. Admins only.
+	WatchRemoval(*WatchRemovalRequest, grpc.ServerStreamingServer[WatchRemovalResponse]) error
+	// The receipt of a removal or a suspension as this node holds it, for later. A node that was
+	// not up when it happened answers what the log says (who, why, when) and no peer steps.
+	// Admins only.
+	GetRemoval(context.Context, *GetRemovalRequest) (*GetRemovalResponse, error)
+	// The admin's own client reports a step it did, so far only STEP_SHARED_SESSIONS_CLOSED.
+	// Any signed-in caller may report; the receipt keeps who did not.
+	ConfirmRemovalStep(context.Context, *ConfirmRemovalStepRequest) (*ConfirmRemovalStepResponse, error)
 	// Returns the network-wide rules: the session profile and its timeouts, the outage
 	// policy and the passkey authenticator rules. Takes no input.
 	GetNetworkPolicy(context.Context, *GetNetworkPolicyRequest) (*GetNetworkPolicyResponse, error)
@@ -730,6 +909,29 @@ type IdentityServiceServer interface {
 	// or an archive. Admins only. Server stream: it ends after the last event up to until
 	// (or now).
 	ExportAuditEvents(*ExportAuditEventsRequest, grpc.ServerStreamingServer[ExportAuditEventsResponse]) error
+	// Starts a sign-in with Google or GitHub (atlas/rfc/0059, 4.1). The gateway makes the PKCE
+	// verifier and the browser's return address, the authority makes the state and the nonce;
+	// the answer says where the browser goes (begin_url) and what the app watches (sign_in_id).
+	// The app sends the hash of the device key it will bind; no other key can. No session.
+	StartProviderSignIn(context.Context, *StartProviderSignInRequest) (*StartProviderSignInResponse, error)
+	// The gateway hands the authority the code its callback received and the PKCE verifier it
+	// kept; the authority exchanges them with the provider and applies the network's rules. An
+	// app never calls it (the state is not the app's). No session.
+	FinishProviderSignIn(context.Context, *FinishProviderSignInRequest) (*FinishProviderSignInResponse, error)
+	// The code and state a listener of the app's own (a gateway in a container), or the phone
+	// through its paired Mac, brought back from the browser. The same function as the gateway's
+	// GET /signin/callback. It needs the completion key. No session.
+	CompleteSignIn(context.Context, *CompleteSignInRequest) (*CompleteSignInResponse, error)
+	// The result of a sign-in, as events: waiting for the browser, exchanging, bind a device
+	// key, pending approval, refused, expired. The app never sees a code, a verifier or a
+	// provider token. The sign_in_id (256 random bits) is the capability. No session.
+	WatchSignIn(*WatchSignInRequest, grpc.ServerStreamingServer[WatchSignInResponse]) error
+	// Binds a device key to the person a provider sign-in proved, with the binding token the
+	// watch gave and a possession proof over a nonce of CreateSignInChallenge. A newcomer is
+	// made a person first (an invite, a join and a link, as one sequence of log entries); a
+	// known person gains a credential and a fresh link. The key must hash to the
+	// device_key_hash given at the start. Signs the person in. No session.
+	BindDeviceKey(context.Context, *BindDeviceKeyRequest) (*BindDeviceKeyResponse, error)
 	mustEmbedUnimplementedIdentityServiceServer()
 }
 
@@ -800,6 +1002,18 @@ func (UnimplementedIdentityServiceServer) RevokeRole(context.Context, *RevokeRol
 func (UnimplementedIdentityServiceServer) Revoke(context.Context, *RevokeRequest) (*RevokeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Revoke not implemented")
 }
+func (UnimplementedIdentityServiceServer) LiftSuspension(context.Context, *LiftSuspensionRequest) (*LiftSuspensionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method LiftSuspension not implemented")
+}
+func (UnimplementedIdentityServiceServer) WatchRemoval(*WatchRemovalRequest, grpc.ServerStreamingServer[WatchRemovalResponse]) error {
+	return status.Error(codes.Unimplemented, "method WatchRemoval not implemented")
+}
+func (UnimplementedIdentityServiceServer) GetRemoval(context.Context, *GetRemovalRequest) (*GetRemovalResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetRemoval not implemented")
+}
+func (UnimplementedIdentityServiceServer) ConfirmRemovalStep(context.Context, *ConfirmRemovalStepRequest) (*ConfirmRemovalStepResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ConfirmRemovalStep not implemented")
+}
 func (UnimplementedIdentityServiceServer) GetNetworkPolicy(context.Context, *GetNetworkPolicyRequest) (*GetNetworkPolicyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetNetworkPolicy not implemented")
 }
@@ -832,6 +1046,21 @@ func (UnimplementedIdentityServiceServer) ListAuditEvents(context.Context, *List
 }
 func (UnimplementedIdentityServiceServer) ExportAuditEvents(*ExportAuditEventsRequest, grpc.ServerStreamingServer[ExportAuditEventsResponse]) error {
 	return status.Error(codes.Unimplemented, "method ExportAuditEvents not implemented")
+}
+func (UnimplementedIdentityServiceServer) StartProviderSignIn(context.Context, *StartProviderSignInRequest) (*StartProviderSignInResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StartProviderSignIn not implemented")
+}
+func (UnimplementedIdentityServiceServer) FinishProviderSignIn(context.Context, *FinishProviderSignInRequest) (*FinishProviderSignInResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method FinishProviderSignIn not implemented")
+}
+func (UnimplementedIdentityServiceServer) CompleteSignIn(context.Context, *CompleteSignInRequest) (*CompleteSignInResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CompleteSignIn not implemented")
+}
+func (UnimplementedIdentityServiceServer) WatchSignIn(*WatchSignInRequest, grpc.ServerStreamingServer[WatchSignInResponse]) error {
+	return status.Error(codes.Unimplemented, "method WatchSignIn not implemented")
+}
+func (UnimplementedIdentityServiceServer) BindDeviceKey(context.Context, *BindDeviceKeyRequest) (*BindDeviceKeyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method BindDeviceKey not implemented")
 }
 func (UnimplementedIdentityServiceServer) mustEmbedUnimplementedIdentityServiceServer() {}
 func (UnimplementedIdentityServiceServer) testEmbeddedByValue()                         {}
@@ -1214,6 +1443,71 @@ func _IdentityService_Revoke_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
+func _IdentityService_LiftSuspension_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(LiftSuspensionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).LiftSuspension(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_LiftSuspension_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).LiftSuspension(ctx, req.(*LiftSuspensionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IdentityService_WatchRemoval_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchRemovalRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(IdentityServiceServer).WatchRemoval(m, &grpc.GenericServerStream[WatchRemovalRequest, WatchRemovalResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type IdentityService_WatchRemovalServer = grpc.ServerStreamingServer[WatchRemovalResponse]
+
+func _IdentityService_GetRemoval_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetRemovalRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).GetRemoval(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_GetRemoval_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).GetRemoval(ctx, req.(*GetRemovalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IdentityService_ConfirmRemovalStep_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConfirmRemovalStepRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).ConfirmRemovalStep(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_ConfirmRemovalStep_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).ConfirmRemovalStep(ctx, req.(*ConfirmRemovalStepRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _IdentityService_GetNetworkPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetNetworkPolicyRequest)
 	if err := dec(in); err != nil {
@@ -1405,6 +1699,89 @@ func _IdentityService_ExportAuditEvents_Handler(srv interface{}, stream grpc.Ser
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type IdentityService_ExportAuditEventsServer = grpc.ServerStreamingServer[ExportAuditEventsResponse]
 
+func _IdentityService_StartProviderSignIn_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StartProviderSignInRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).StartProviderSignIn(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_StartProviderSignIn_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).StartProviderSignIn(ctx, req.(*StartProviderSignInRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IdentityService_FinishProviderSignIn_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FinishProviderSignInRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).FinishProviderSignIn(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_FinishProviderSignIn_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).FinishProviderSignIn(ctx, req.(*FinishProviderSignInRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IdentityService_CompleteSignIn_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CompleteSignInRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).CompleteSignIn(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_CompleteSignIn_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).CompleteSignIn(ctx, req.(*CompleteSignInRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IdentityService_WatchSignIn_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchSignInRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(IdentityServiceServer).WatchSignIn(m, &grpc.GenericServerStream[WatchSignInRequest, WatchSignInResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type IdentityService_WatchSignInServer = grpc.ServerStreamingServer[WatchSignInResponse]
+
+func _IdentityService_BindDeviceKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(BindDeviceKeyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).BindDeviceKey(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_BindDeviceKey_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).BindDeviceKey(ctx, req.(*BindDeviceKeyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // IdentityService_ServiceDesc is the grpc.ServiceDesc for IdentityService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1493,6 +1870,18 @@ var IdentityService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _IdentityService_Revoke_Handler,
 		},
 		{
+			MethodName: "LiftSuspension",
+			Handler:    _IdentityService_LiftSuspension_Handler,
+		},
+		{
+			MethodName: "GetRemoval",
+			Handler:    _IdentityService_GetRemoval_Handler,
+		},
+		{
+			MethodName: "ConfirmRemovalStep",
+			Handler:    _IdentityService_ConfirmRemovalStep_Handler,
+		},
+		{
 			MethodName: "GetNetworkPolicy",
 			Handler:    _IdentityService_GetNetworkPolicy_Handler,
 		},
@@ -1532,11 +1921,37 @@ var IdentityService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "ListAuditEvents",
 			Handler:    _IdentityService_ListAuditEvents_Handler,
 		},
+		{
+			MethodName: "StartProviderSignIn",
+			Handler:    _IdentityService_StartProviderSignIn_Handler,
+		},
+		{
+			MethodName: "FinishProviderSignIn",
+			Handler:    _IdentityService_FinishProviderSignIn_Handler,
+		},
+		{
+			MethodName: "CompleteSignIn",
+			Handler:    _IdentityService_CompleteSignIn_Handler,
+		},
+		{
+			MethodName: "BindDeviceKey",
+			Handler:    _IdentityService_BindDeviceKey_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
+			StreamName:    "WatchRemoval",
+			Handler:       _IdentityService_WatchRemoval_Handler,
+			ServerStreams: true,
+		},
+		{
 			StreamName:    "ExportAuditEvents",
 			Handler:       _IdentityService_ExportAuditEvents_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "WatchSignIn",
+			Handler:       _IdentityService_WatchSignIn_Handler,
 			ServerStreams: true,
 		},
 	},

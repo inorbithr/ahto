@@ -110,12 +110,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	if own && m.Name() == "RekeyCA" && s.rekeyByKey(rekeyRequest(req)) {
 		return "", nil // a guardian's own key proves the step, no session (RFC 0014)
 	}
-	var cur *session
-	stale := false
-	if c != nil && c.HasSession {
-		idle, life := s.limits()
-		cur, stale = s.session(c.Session, idle, life)
-	}
+	cur, stale := s.callerSession(c)
 	if cur == nil {
 		// A visitor of a public gateway may call what only reads and needs only read.
 		if s.Public && !own && need == optionsv1.Need_NEED_READ && protocol.ChangesNothing(rpc, req, s.Builtin) {

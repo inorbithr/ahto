@@ -11,10 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	ma "github.com/multiformats/go-multiaddr"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
@@ -123,16 +125,6 @@ func TestP2PServeReloadsPeers(t *testing.T) {
 	bs, bID := client("b", "acme")
 	cs, cID := client("c", "beta")
 
-	freePort := func() int {
-		l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = l.Close() }()
-		return l.Addr().(*net.TCPAddr).Port
-	}
-	acmePort, betaPort := freePort(), freePort()
-
 	cfgPath := filepath.Join(dir, "ahto.yaml")
 	// acme gets one share until the reload, which takes it away with c.
 	share := func(on bool) string {
@@ -148,15 +140,15 @@ func TestP2PServeReloadsPeers(t *testing.T) {
   nat: {port_map: false, autonat: false, hole_punching: false}
   networks:
     - id: acme
-      listen: [/ip4/127.0.0.1/tcp/%d]
+      listen: [/ip4/127.0.0.1/tcp/0]
       peers:
         - {id: %s, name: laptop-1}
       share: [%s]
     - id: beta
-      listen: [/ip4/127.0.0.1/tcp/%d]
+      listen: [/ip4/127.0.0.1/tcp/0]
       peers:
         - {id: %s, name: laptop-2, enabled: %t}
-`, keys, acmePort, bID, share(enabled), betaPort, cID, enabled)
+`, keys, bID, share(enabled), cID, enabled)
 	}
 	writeConfig(t, cfgPath, config(true))
 
@@ -218,6 +210,26 @@ func TestP2PServeReloadsPeers(t *testing.T) {
 				}
 				return out
 			}
+
+			// The networks listen on port 0; the ports are what the nodes bound, read back
+			// from the service so no other node can take one between a pick and the bind.
+			boundPort := func(network string) int {
+				var self p2pv1.GetSelfResponse
+				if code := get("/v1/p2p/networks/"+network+"/self", &self); code != http.StatusOK {
+					t.Fatalf("%s self: %d", network, code)
+				}
+				for _, l := range self.GetListen() {
+					if m, err := ma.NewMultiaddr(l); err == nil {
+						if v, err := m.ValueForProtocol(ma.P_TCP); err == nil {
+							port, _ := strconv.Atoi(v)
+							return port
+						}
+					}
+				}
+				t.Fatalf("%s bound no tcp address: %v", network, self.GetListen())
+				return 0
+			}
+			acmePort, betaPort := boundPort("acme"), boundPort("beta")
 
 			// Each peer gets into its own network.
 			b, err := dial(ctx, bs, "acme", acmePort, aID)

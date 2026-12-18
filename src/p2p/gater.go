@@ -15,6 +15,7 @@ import (
 // Policy says which peers may connect to a node. It is built from one network's
 // settings and swapped whole when the config is reloaded.
 type Policy struct {
+	network   string // the id of the network the policy is for
 	self      peer.ID
 	enabled   map[peer.ID]string // peer list entries that are on, with their names
 	disabled  map[peer.ID]string // peer list entries that are off
@@ -28,6 +29,7 @@ type Policy struct {
 // so ids that do not parse are skipped here.
 func NewPolicy(self peer.ID, n Network, l *Log) *Policy {
 	p := &Policy{
+		network:   n.ID,
 		self:      self,
 		log:       l,
 		enabled:   map[peer.ID]string{},

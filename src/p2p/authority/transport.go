@@ -37,7 +37,7 @@ func (l *Layer) Gate(allowed func(peer.ID) bool) { l.gate.Store(&allowed) }
 // Listen opens the layer on h for the group whose log is log. boot is the voter set until
 // the log holds an epoch certificate, the same list Raft is bootstrapped with.
 func Listen(h host.Host, network string, log *p2p.LogV2, boot ...peer.ID) (*Layer, error) {
-	ln, err := gostream.Listen(h, p2p.Proto(network, "authority"))
+	ln, err := p2p.ListenStream(h, network, "authority")
 	if err != nil {
 		return nil, err
 	}

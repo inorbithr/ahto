@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/inorbithr/ahto/src/sandbox"
 )
 
 func pfWrite(t *testing.T, name, body string, mode os.FileMode) string {
@@ -101,5 +103,17 @@ func TestPreflight(t *testing.T) {
 		if !names[n] {
 			t.Errorf("no %s check in %+v", n, fs)
 		}
+	}
+}
+
+// Availability is missing, with the reason, on a host that cannot run Firecracker or when no
+// binary is named, and never invents a pass.
+func TestAvailabilityNamesTheMissing(t *testing.T) {
+	it := Availability(Config{})
+	if it.Name != sandbox.ItemFirecracker || it.OK() || it.Reason == "" {
+		t.Errorf("empty config: %+v", it)
+	}
+	if runtime.GOOS == "linux" && !strings.Contains(it.Reason, "names no binary") {
+		t.Errorf("reason %q", it.Reason)
 	}
 }

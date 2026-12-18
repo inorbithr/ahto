@@ -1452,6 +1452,69 @@ detail, the phone gets `refused: bad_picture` and the app gets `InvalidArgument`
 The picture is inside the hash like any section. A `page` picture's images still have to fit the
 64 KiB detail; carrying them by hash in their own frames is issue 1723, not built.
 
+## The sealed push (amended 2026-12-17, issue #1768; step 10 stays the generic push)
+
+**Asked.** A generic push says only "a question is waiting". The owner chose that a push may also name
+its network and item and open that item, with the text carried **encrypted** (not in the clear
+alert, which Apple and any relay between could read). The phone team agreed the contract below.
+
+**What it changes.** Nothing for a phone that sends no key: its push is byte for byte the step 10
+push, collapse id `ahto-ask`. For a phone that sends one, the push also carries the newest item of
+the publish that woke it, sealed to the phone, and the phone's notification extension (mutable
+content) opens it and shows or routes to that item.
+
+1. **The key.** `PhonePushToken` gains `bytes seal_key = 3`: an X25519 public key, exactly 32
+   bytes. Any other length (none, 31, 33) is stored as no key; the token itself still counts and
+   the push is generic. The key is kept next to the token in `<p2p.dir>/<network>.phone-push.json`
+   (0600, same replace and drop rules as the token) and is never logged.
+2. **The seal.** Go standard library `crypto/hpke` (Go 1.27), RFC 9180 base mode: DHKEM(X25519,
+   HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305. `info` is `ahto phone push v1`, `aad` empty. The
+   output is base64 (standard alphabet) of `enc[32] || ciphertext`. No new dependency (ADR 0008).
+   The plaintext is the JSON `{"v":1,"network":<network fingerprint>,"project":..,"title":..,"item":<id>,"kind":..}`.
+   The network is the fingerprint of the log (the genesis hash, `Node.fingerprint`, the same value
+   the join and status paths use), not the local network id; a hub with no node behind it (a test)
+   seals an empty network (the network id is not the fingerprint, so a phone could not match it) and the phone opens the generic way.
+3. **The payload.** With a key: `{"aps":{"alert":{"body":"Ahto: a question is waiting"},"sound":"default","interruption-level":"time-sensitive","mutable-content":1},"ahto":"<base64>"}`.
+   The alert text stays the fixed `PushText`, so a phone that cannot open the seal still shows the
+   generic alert. The whole JSON is at most 4096 bytes (APNs' limit): the **title** is cut, on a
+   UTF-8 rune boundary, to the longest prefix that fits (a binary search on the encoded size, run
+   only for a title that is too long, because JSON escapes make the size differ from the bytes). If
+   the other fields alone do not fit, or the key is not a usable point, the push falls back to the
+   generic one rather than sending nothing.
+4. **The collapse id.** With a key: `"ahto-" +` the first 32 hex characters of SHA-256(`seal_key`
+   `||` network fingerprint as UTF-8 `||` item id as UTF-8). Two pushes for one item on one phone
+   replace each other at Apple; two different items do not collapse into one; the id is not
+   linkable to a phone without its public key. Without a key: `ahto-ask`.
+5. **Unchanged.** At most one push per phone per minute (the gate runs before the build). The push
+   names the **newest new item of the publish that triggered it** (the last upsert not already in
+   the table); a publish with no new item sends none.
+   The item is named as it was at publish time: an item resolved between the publish and the send
+   is still named, and the phone, finding it gone, opens the project. Collapse ids are per item, so
+   pushes for different items stack on the phone instead of replacing each other; the one push per
+   phone per minute cap still bounds how many can pile up. The queue, the 410 and `BadDeviceToken`
+   drop, the topic handling and the no-logging rule are step 10's.
+
+**What a reader of the wire learns.** Apple sees the generic alert, the payload size (a title cut to
+fit makes long titles the same size), the collapse id (stable per phone, network and item, not
+readable without the public key) and the time. The item text, project, id and network fingerprint
+are inside the seal. The gateway holds only the public key, so a stolen token store lets no one read a push. Forward secrecy per push holds as HPKE uses a
+fresh ephemeral key each time; a stolen phone key opens its old pushes, which the phone team
+mitigates by keeping the key in the Secure Enclave or keychain.
+
+**Build.** `src/p2p/phonepush.go` (`pushItem.build`, `pushToken.Seal`, `pushTokens.set` and `wake`
+take the key and the item), `phonelink.go` (`publishLocked` returns the newest new item; `Follow`
+gives each hub the node's fingerprint), `proto/ahto/p2p/v1/phonelink.proto` (`seal_key`). Tests:
+`TestPhonePushSealedRoundTrip`, `TestPhonePushSealNegativeControl`, `TestPhonePushBadSealKeyIsGeneric`,
+`TestPhonePushSealedSizeBound`, `TestPhonePushSealFallsBackToGeneric`, `TestPhonePushGoldenVector`;
+the step 10 tests are unchanged and pass. The golden vector the phone team matches is
+`src/p2p/testdata/phone-push-seal.v1.json`: a fixed recipient key, an `enc || ciphertext` that must
+open to the plaintext, and the collapse id (the ciphertext of a real push is random, so the vector
+pins the open side). Bench: `BenchmarkPhonePushBuild` (generic, sealed, sealed with a 20 KB title)
+and `BenchmarkPhonePublishAway` (the publish path) against main, numbers in the PR.
+
+**Not proven.** A real APNs delivery to a phone and the extension opening it; the phone side is the
+phone team's.
+
 ## Status log
 
 - 2026-12-12: proposed. Facts read on origin/main head 6c19ee91 (the relay step of RFC 0051 is
@@ -1700,3 +1763,68 @@ app's hop, not the phone's; a reader that does not know a field skips it. Study 
   next `PublishOffers`. Tests: `TestPhoneOffersRequestsOn` and the
   relay and off tests. Bench `PhoneItemsFanout` main vs branch unchanged (the offers path has no
   bench of its own and is not a hot path).
+- 2026-12-17: the sealed push built (issue #1768, branch `feat/p2p-encrypted-push`): `seal_key` on
+  `PhonePushToken`, HPKE seal of the newest new item, collapse id from the key, network and item.
+  See "The sealed push". The generic push is unchanged for a phone with no key.
+
+## A kept answer an outside verifier re-checks (added 2026-12-18)
+
+Implements ADR 0091 for PRD 0013. Decided 2026-12-18: an owner's answer can unlock a merge only if the
+owner's device signed it and a process that took no part can re-check it.
+
+**The record.** One JSON object, kept by the app next to the ask:
+
+| Field | Meaning |
+| --- | --- |
+| `signed` | the canonical JSON the device signed, as a string, byte for byte |
+| `signature` | r \|\| s, 64 bytes, base64url, low s |
+| `key_id` | lower-case hex SHA-256 of the signer's key (KeyV2's form), the hash `device_key_hash` already commits to |
+
+**The signed object** is the answer form of this RFC (same domain `ahto-phone-answer-v1`, same
+digest, same strict parser) with five keys added to its set: `ask`, `option`, `repo`, `pr` and `head`. A merge
+go has a CLOSED key set: `v` (1), `ask` (the ask id, ASCII, not empty), `code`, `option`, `repo`
+(`owner/repo`), `pr` (the number), `head` (the full commit id, 40 or 64 lower-case hex digits), `nonce` (ASCII,
+base64url of at least 16 bytes), `signed_at` and `expires_at`. Every other key is refused, `item`, `hash`, `aud`, `op`, `net`,
+`node`, `request_hash`, `edit_sha256` and `text` included: nothing of an ordinary answer is read by the check.
+`code` is the new code `merge` (`PhoneCodeMerge`), required, with no `text`. Only `merge` unlocks a merge: an
+ordinary `approve`, `allow_once` or any other code under the shared domain never does, and neither does a
+`deny` beside a "Merge" option. The `option` must equal exactly `Merge` or `Merge #<pr>` (the pull request
+asked), not begin with it. The text rule is the one of `PhoneAnswerText` (`phoneBadRune`: no control, format,
+line or paragraph separator or bidirectional character), and `ask`, `repo`, `nonce`, `head` are ASCII only.
+
+**What the device shows.** For a merge go the device draws its own fixed label, the repository and pull
+request (`repo#pr`) and the short head, all taken from the very fields it signs (`repo`, `pr`, `head`). It
+never draws the asker's label or title, so what the person read and what was signed cannot differ.
+
+**Where the keys come from.** The paired device keys ahto already knows: the phone's answer key pinned at the
+Admit click (above) and, for an answer on the Mac, the Mac's own device key. `ahto ask verify --keys <file>`
+reads them, one base64url key (KeyV2's form) per line. A key that is not in the file is refused. The file is
+the whole trust root, so the command refuses one that is a link, is not owned by the user or can be written by
+group or others, or that sits in a folder group or others can write (`identity.ReadTrustFile`: one open without
+following a link, the checks on that descriptor, the read from it; the mode rule `LoadPeer` applies to its sidecar).
+On a platform with no owner check the command refuses with "no owner check on this platform yet". The
+guard runs `verify`, not the agent that wants the merge, and its keys come from the node's paired-device store
+or from key ids pinned in the guard's own config. A keys file the gated agent can write proves nothing.
+
+**What `ahto ask verify --record <file> --pr owner/repo#n --head <sha> --keys <file>` checks**, in order: the
+key id names a known key; the signature is valid over `DomainDigest("ahto-phone-answer-v1", signed)` and its
+s is the low one; the signed bytes parse by the strict rule (no unknown or repeated key, plain integers, no
+escape, `v` 1, a full head); the code is `merge`; the option is exactly `Merge` or `Merge #<pr>`; `repo`, `pr` and `head` equal the ones asked;
+`now` is not after `expires_at`, and `signed_at` is not more than 2 minutes ahead. It exits 0 or prints one
+plain reason and exits 1.
+
+**The guard merges that head.** The guard reads the pull request's current head itself (not from the
+asker) and merges with `gh pr merge --match-head-commit <head>` (or the API `sha` field), so a push after the
+go makes the merge fail instead of landing other code.
+
+**Replay and expiry.** A window is at most 10 minutes (the ordinary limit above). A go names one head, so
+it cannot move to another head or pull request; replaying it for the same head repeats the same merge. A
+list of used nonces is a follow-up.
+
+**A Mac answer needs its own device key.** A click on the Mac is no signature. The Mac answers as a device
+only with a key of its own (a Secure Enclave key behind Touch ID), paired and listed like the phone's; until
+then a Mac click is not a go. Term keeping the signed bytes and signature of each answer, and adding that
+key, are Term's steps; ahto ships the verifier and the format.
+
+**Code.** `p2p.VerifyAskRecord` (src/p2p/askrecord.go) over `verifyPhoneSigned` and `signedFields`, the walk
+that `PhoneAnswerText` now shares; `ahto ask verify` (cli/ask.go). Golden record: src/p2p/testdata/ask-record.v1.json.
