@@ -62,7 +62,7 @@ func New(version string) *ucli.Command {
 			// Gateway
 			MCPToolsCommand(), WriteTokenCommand(), DebugTokenCommand(), UICommand(), IdentityCommand(), NodeCommand(), MigrateCommand(), MCPHeadersCommand(), MCPProxyCommand(), MonitorCommand(),
 			// Agents and peers
-			AgentCommand(), TaskCommand(), DecideCommand(), P2PCommand(),
+			AgentCommand(), TaskCommand(), DecideCommand(), AskCommand(), P2PCommand(),
 			// Look after ahto
 			DoctorCommand(), InstallCheckCommand(), SelfReviewCommand(), VersionCommand(), ConfigCommand[Settings](), UpgradeCommand(), ReleaseCommand(),
 			// Tools
