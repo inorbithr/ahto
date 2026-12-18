@@ -21,3 +21,6 @@ func fileID(fi fs.FileInfo) (ino, dev uint64) {
 	}
 	return 0, 0
 }
+
+// ownerCheckKnown says whether ownedByUs reads the owner here.
+const ownerCheckKnown = true

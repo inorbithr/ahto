@@ -57,7 +57,7 @@ func TestJoinHTTPWrongPinSpendsNothing(t *testing.T) {
 	}))
 	defer srv.Close()
 	_, k, _ := ed25519.GenerateKey(rand.Reader)
-	if _, err := JoinHTTP(context.Background(), srv.URL, k, "tok", "12D3KooWother"); !errors.Is(err, ErrOtherPeer) {
+	if _, err := JoinHTTP(context.Background(), srv.URL, k, "tok", "", "12D3KooWother"); !errors.Is(err, ErrOtherPeer) {
 		t.Fatalf("err = %v, want ErrOtherPeer", err)
 	}
 	if accepts.Load() != 0 {
