@@ -86,7 +86,6 @@ type Node struct {
 
 	skipped map[peer.ID]struct{} // client members the dial loop logged as skipped; same owner as tried
 
-
 	rstats   *relayStats
 	acl      *relayACL                 // who the hop let reserve
 	relay    *relayv2.Relay            // the hop of relay_service: always, else nil
