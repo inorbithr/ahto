@@ -328,6 +328,13 @@ this machine's keys and its copy of the membership log; it asks the gateway noth
 offline. It never prints a key, only the fingerprint. It exits non-zero when a path is refused.
 `ahto doctor` prints the same lines in its sign-in section, from the same code.
 
+When a path's key is revoked (or is the node key), the `fix` is the setup line that moves it to an
+agent key. For a Claude Code MCP entry it is `ahto setup --identity on --agent claude --agent-role
+<role> --mcp-url <the entry's address>`: the role is the entry's own, and `tasks` for an entry that
+signs in as the owner. It adds `--gateway-peer PEER_ID` when no agent key for that role is kept on
+this machine (replace `PEER_ID` with what `ahto p2p id --network <network>` prints where the gateway
+runs). For the container CLI and the other paths the role is `member` unless the path has one.
+
 The JSON is a list, one object per path, in the order `doctor` prints them. The shape is stable;
 fields are only added.
 

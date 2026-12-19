@@ -54,8 +54,9 @@ func boolp(b bool) *bool { return &b }
 
 // localKeyReport is the key this machine's ahto signs in with for role: "owner" (the command
 // line's owner key, identity.owner_key_file else the node key), or an agent credential's key
-// (the key of its grants, "member" for the default).
-func localKeyReport(cfg Settings, role string) keyReport {
+// (the key of its grants, "member" for the default). mcpURL is the gateway an agent credential
+// is for: the key file `ahto setup` kept for that address (hostAgentKeyFile) is looked at first.
+func localKeyReport(cfg Settings, role, mcpURL string) keyReport {
 	if role == "" || role == "owner" {
 		k, _, err := ownerKey(cfg)
 		if err != nil {
@@ -75,6 +76,9 @@ func localKeyReport(cfg Settings, role string) keyReport {
 		return r
 	}
 	path := lakedir.AgentKey(role)
+	if f := keptAgentKeyFile(cfg, role, mcpURL); f != "" {
+		path = f
+	}
 	if path == "" {
 		return keyReport{State: "none", Source: "agent credential " + role + " (no data folder)"}
 	}
@@ -85,6 +89,28 @@ func localKeyReport(cfg Settings, role string) keyReport {
 	r := keyOf(cfg, k.Public().(ed25519.PublicKey))
 	r.Source, r.File = "agent credential "+role, path
 	return r
+}
+
+// keptAgentKeyFile is the key file setup kept on this machine for the agent credential role at
+// the gateway of mcpURL (hostAgentKeyFile, the path admitHostAgent and hostAgentHeaders use), or
+// "" when there is none: no address, no such role, or no file there.
+func keptAgentKeyFile(cfg Settings, role, mcpURL string) string {
+	if mcpURL == "" {
+		return ""
+	}
+	addr, err := urlDialAddr(mcpURL)
+	if err != nil {
+		return ""
+	}
+	g, err := identity.ParseAgentGrants(role)
+	if err != nil {
+		return ""
+	}
+	f, err := hostAgentKeyFile(gatewayBaseOf(cfg, addr), &g)
+	if err != nil || !fileExists(f) {
+		return ""
+	}
+	return f
 }
 
 // keyOf is the report of the Ed25519 key pub on the node's own log (logRevoke, the lookup the
@@ -189,7 +215,7 @@ func (d *signinDoctor) tryHelper(c pathStatus, p entryPath) pathStatus {
 // line is the status of one path: the key at prefix (this machine when empty) for role.
 func (d *signinDoctor) line(name string, prefix []string, role, url string, host bool) pathStatus {
 	c := pathStatus{check: check{Name: name}}
-	r, err := d.report(prefix, role)
+	r, err := d.report(prefix, role, url)
 	if err != nil {
 		c.Level, c.Message = git.CheckWarn, "could not read the key there: "+ui.Clean(err.Error())
 		c.Reason = "unreadable"
@@ -249,17 +275,18 @@ func (d *signinDoctor) fix(prefix []string, role, url string, host bool) string 
 		// An MCP entry: the line that moves it to an agent key kept on this machine. A
 		// --helper-prefix here would only read the container's key again, the revoked one.
 		role = entryRoleFor(role)
-		line := "fix: ahto setup --identity on --agent claude --agent-role " + role + " --mcp-url " + shellQuote(url)
-		if r, err := d.report(nil, role); err != nil || r.State == "none" {
-			line += " --gateway-peer <peer id from ahto p2p id --network <n>>" // no agent key is kept: setup admits one and pins the gateway it signs for
+		line := "fix: ahto setup --identity on --agent claude --agent-role " + shellQuote(role) + " --mcp-url " + shellQuote(url)
+		if r, err := d.report(nil, role, url); err != nil || r.State == "none" {
+			// No agent key is kept: setup admits one and pins the gateway it signs for.
+			line += " --gateway-peer PEER_ID  # replace PEER_ID with what ahto p2p id --network NETWORK prints where the gateway runs"
 		}
-		return line
+		return ui.Clean(line)
 	}
-	line := "fix: ahto setup --identity on --agent-role " + agentRoleFor(role)
+	line := "fix: ahto setup --identity on --agent-role " + shellQuote(agentRoleFor(role))
 	if len(prefix) > 0 {
 		line += " --helper-prefix " + shellQuote(strings.Join(prefix, " "))
 	}
-	return line
+	return ui.Clean(line)
 }
 
 // entryRoleFor is the --agent-role to suggest for an MCP entry: its own role, or tasks when it
@@ -281,14 +308,17 @@ func agentRoleFor(role string) string {
 }
 
 // report is the key report for role at prefix, asked once.
-func (d *signinDoctor) report(prefix []string, role string) (keyReport, error) {
+func (d *signinDoctor) report(prefix []string, role, url string) (keyReport, error) {
 	k := strings.Join(prefix, " ") + "|" + role
+	if len(prefix) == 0 {
+		k += "|" + url // a key kept here depends on the gateway; a container's answer does not
+	}
 	if r, ok := d.seen[k]; ok {
 		return r, nil
 	}
 	var r keyReport
 	if len(prefix) == 0 {
-		r = localKeyReport(d.cfg, role)
+		r = localKeyReport(d.cfg, role, url)
 	} else {
 		argv := append(slices.Clone(asGatewayUserArgs(prefix)), "ahto", "doctor", "--key-of", role)
 		out, err := d.run(argv)

@@ -650,7 +650,8 @@ const (
 // checkHelper reads h against the helper this run would write. It is ahto's only when it is
 // `<head> mcp-headers`, then an optional `--listen X` (or `--listen=X`), then an optional
 // `--member` or `--grants X`, and nothing else, where <head> is the new helper's own. The role is never
-// changed: a helper with another --member or --grants setting is kept.
+// changed: a helper with another --member or --grants setting is kept, unless the gateway refuses it
+// or it does not run: then refresh replaces it with this run's role, after the new helper handshakes.
 func (s *agentSetup) checkHelper(h string) (helperKind, string) {
 	i := strings.Index(s.helper, " mcp-headers")
 	if i < 0 || s.listen == "" {
@@ -680,21 +681,24 @@ func (s *agentSetup) checkHelper(h string) (helperKind, string) {
 	return helperCurrent, ""
 }
 
-// ahtoShaped is whether h has the shape ahto writes, whatever runs it: `[prefix] ahto mcp-headers`,
-// then --listen and a role as helperFlags reads them, and nothing else. checkHelper compares with
-// the helper this run would write (another prefix is "someone else's" there); a helper that did
-// not run is replaced when it is ahto's by shape, since the run's agent helper is checked first.
+// ahtoShaped is whether h is the shape setup writes for an ahto helper, whatever address or
+// role: `ahto mcp-headers` by name, or `docker|podman exec [-u <user>] <container> ahto
+// mcp-headers`, then --listen and a role as helperFlags reads them, and nothing else. checkHelper
+// compares with the helper this run would write (another prefix is "someone else's" there); a
+// helper that did not run is replaced when it is ahto's by shape, since the run's agent helper
+// handshakes first. A path to another binary, a flag before exec (-H, --context), docker run,
+// -e, -w, and a shell in between are not setup's.
 func ahtoShaped(h string) bool {
 	i := strings.Index(h, " mcp-headers")
 	if i < 0 {
 		return false
 	}
 	head := strings.Fields(h[:i])
-	if len(head) == 0 || filepath.Base(head[len(head)-1]) != "ahto" {
+	if len(head) == 0 || head[len(head)-1] != "ahto" {
 		return false
 	}
-	if b := filepath.Base(head[0]); len(head) > 1 && b != "docker" && b != "podman" {
-		return false // ssh box ahto, sudo ahto: another command wraps it, so it is not one setup wrote
+	if len(head) > 1 && !shapedExec(head) {
+		return false
 	}
 	_, have, f := helperFlags(h[i+len(" mcp-headers"):])
 	if have != "owner" {
@@ -703,6 +707,35 @@ func ahtoShaped(h string) bool {
 		}
 	}
 	return len(f) == 0
+}
+
+// shapedExec is whether the words head (a prefix and the binary's name) are `docker|podman exec`
+// with at most the user and tty flags setup adds, and one container before ahto.
+func shapedExec(head []string) bool {
+	f := strings.Fields(splitHead(head)) // the prefix: docker or podman, and no -i
+	if is, _ := execFlag(f, 'i', "--interactive"); !is {
+		return false
+	}
+	for _, fl := range []struct {
+		short byte
+		long  string
+	}{{'e', "--env"}, {'w', "--workdir"}} {
+		if _, has := execFlag(f, fl.short, fl.long); has {
+			return false
+		}
+	}
+	rest := f[2:]
+	for len(rest) > 0 {
+		switch a := rest[0]; {
+		case a == "-u" || a == "--user":
+			rest = rest[min(2, len(rest)):]
+		case strings.HasPrefix(a, "--user=") || a == "-t" || a == "--tty" || a == "--interactive":
+			rest = rest[1:]
+		default:
+			return len(rest) == 1 && !strings.HasPrefix(a, "-")
+		}
+	}
+	return false
 }
 
 // helperFlags reads what follows `mcp-headers` in a helper (or in an mcp-proxy command's

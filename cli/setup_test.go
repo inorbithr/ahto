@@ -1293,3 +1293,25 @@ func TestSetupReplacesABrokenHelperAtTheToolsAddress(t *testing.T) {
 		t.Errorf("the second run changed something:\n%s\n%s", got, out)
 	}
 }
+
+// ahtoShaped is the shapes setup writes, and nothing a user could have put another way.
+func TestAhtoShaped(t *testing.T) {
+	for h, want := range map[string]bool{
+		"ahto mcp-headers --listen 127.0.0.1:8088":                           true,
+		"docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088 --member": true,
+		"docker exec -u ahto ahto ahto mcp-headers --listen 127.0.0.1:8088":  true,
+		"podman exec --user=ahto ctr ahto mcp-headers --grants tasks":        true,
+		"/Users/x/bin/ahto mcp-headers":                                      false,
+		"docker -H ssh://prod exec ahto ahto mcp-headers":                    false,
+		"docker --context remote exec -e K=v ctr ahto mcp-headers --member":  false,
+		"docker run --rm -v /k:/k img ahto mcp-headers":                      false,
+		"docker exec ctr sh -c ahto mcp-headers":                             false,
+		"docker exec -e K=v ctr ahto mcp-headers":                            false,
+		"ssh box ahto mcp-headers --listen 127.0.0.1:8088":                   false,
+		"docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088 --extra":  false,
+	} {
+		if got := ahtoShaped(h); got != want {
+			t.Errorf("ahtoShaped(%q) = %v, want %v", h, got, want)
+		}
+	}
+}

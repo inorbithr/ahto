@@ -149,6 +149,10 @@ func TestIdentityStatusReasons(t *testing.T) {
 // The golden JSON of the doctor fixture: the documented shape, field by field. The node key's
 // fingerprint is random per run, so it is shown as <node>.
 func TestIdentityStatusGoldenJSON(t *testing.T) {
+	// The fix lines depend on whether an agent key is kept here: none, whatever this machine has.
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
 	cfg, _, _, claude := doctorFixture(t)
 	sd := &signinDoctor{cfg: cfg, claudeJSON: claude, run: fixtureRunner(nil)}
 	js, _ := runStatus(t, sd, "-o", "json")

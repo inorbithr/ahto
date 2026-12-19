@@ -17,6 +17,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/p2p"
 )
@@ -257,5 +258,58 @@ func TestDoctorFixMovesAnEntryToAnAgentKey(t *testing.T) {
 	if got, want := sd.fix(strings.Fields("docker exec ahto"), "member", url, false),
 		"fix: ahto setup --identity on --agent claude --agent-role member --mcp-url "+shellQuote(url); got != want {
 		t.Errorf("an agent key kept: %q, want %q", got, want)
+	}
+}
+
+// A tasks key that setup kept at hostAgentKeyFile (the config folder, named after the gateway
+// and the role) is reported as kept, not "not made yet".
+func TestDoctorSeesTheKeyFileSetupKept(t *testing.T) {
+	cfg, _, _, _ := doctorFixture(t)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	const url = "http://127.0.0.1:8088/mcp?tools=core+task"
+	sd := &signinDoctor{cfg: cfg}
+	if r, err := sd.report(nil, "tasks", url); err != nil || !strings.Contains(r.Source, "not made yet") {
+		t.Fatalf("before the key exists: %+v %v", r, err)
+	}
+	g, _ := identity.ParseAgentGrants("tasks")
+	file, err := hostAgentKeyFile(gatewayBaseOf(cfg, "127.0.0.1:8088"), &g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := p2p.LoadEd25519(file, true); err != nil {
+		t.Fatal(err)
+	}
+	sd = &signinDoctor{cfg: cfg}
+	r, err := sd.report(nil, "tasks", url)
+	if err != nil || strings.Contains(r.Source, "not made yet") || r.File != file || r.Fingerprint == "" {
+		t.Errorf("a kept key at %s: %+v %v", file, r, err)
+	}
+	if sd.line("x", nil, "tasks", url, false).Reason == "not_made" {
+		t.Error("the entry line still says the credential is not made")
+	}
+}
+
+// A role read from a stored helper is quoted, and escape bytes are cleaned, in the fix line.
+func TestDoctorFixQuotesAndCleansTheRole(t *testing.T) {
+	cfg, _, _, _ := doctorFixture(t)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	sd := &signinDoctor{cfg: cfg}
+	for _, role := range []string{";id", "$(id)", "a\x1b[31mb"} {
+		for _, url := range []string{"http://127.0.0.1:8088/mcp", ""} {
+			got := sd.fix(nil, role, url, false)
+			if strings.ContainsRune(got, 0x1b) || strings.Contains(got, " ;id") || strings.Contains(got, " $(id)") {
+				t.Errorf("role %q url %q: %q", role, url, got)
+			}
+			if role != "a\x1b[31mb" && !strings.Contains(got, "'"+role+"'") {
+				t.Errorf("role %q is not quoted: %q", role, got)
+			}
+		}
 	}
 }
