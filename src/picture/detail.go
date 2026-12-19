@@ -1,6 +1,9 @@
 package picture
 
-import "bytes"
+import (
+	"bytes"
+	"math"
+)
 
 var (
 	visualKey = []byte("visual")
@@ -63,7 +66,8 @@ func CheckDetail(canonical []byte) error {
 		seenSections = true
 		_, rf := c.elems("sections", MaxUnits, func(i int) *Refusal {
 			var body []byte
-			var visual, hasKind, hasBody, bodyIsText bool
+			var visual, hasKind, hasBody, bodyIsText, hasArtifact, hasVersion bool
+			var artifactBad *Refusal // what is wrong with artifact or version, said only if the section is visual
 			rf := c.walk(func(key []byte) *Refusal {
 				switch string(key) {
 				case "kind":
@@ -96,6 +100,46 @@ func CheckDetail(canonical []byte) error {
 						return out
 					}
 					return rf
+				case "artifact": // set only when the picture came from an artifact, with its version
+					if hasArtifact {
+						out = ref(CodeDuplicateKey, "artifact", "section %d has the key \"artifact\" twice", i+1)
+						return out
+					}
+					hasArtifact = true
+					if c.peek() != '"' {
+						_, _, rf := c.skip(0)
+						artifactBad = ref(CodeBadType, "artifact", "the artifact of visual section %d must be a text", i+1)
+						return rf
+					}
+					a, rf := c.str("artifact", MaxID)
+					switch {
+					case rf != nil && rf.Code == CodeNotJSON:
+						return rf
+					case rf != nil:
+						artifactBad = rf
+					case len(a) == 0:
+						artifactBad = ref(CodeBadValue, "artifact", "the artifact of visual section %d is empty", i+1)
+					}
+					return nil
+				case "version":
+					if hasVersion {
+						out = ref(CodeDuplicateKey, "version", "section %d has the key \"version\" twice", i+1)
+						return out
+					}
+					hasVersion = true
+					if d := c.peek(); d < '0' || d > '9' {
+						_, _, rf := c.skip(0)
+						artifactBad = ref(CodeBadType, "version", "the version of visual section %d must be a whole number from 1", i+1)
+						return rf
+					}
+					v, rf := c.whole("version")
+					switch {
+					case rf != nil && rf.Code == CodeNotJSON:
+						return rf
+					case rf != nil || v < 1 || v > math.MaxUint32:
+						artifactBad = ref(CodeBadValue, "version", "the version of visual section %d must be a whole number from 1", i+1)
+					}
+					return nil
 				}
 				_, _, rf := c.skip(0)
 				return rf
@@ -105,6 +149,13 @@ func CheckDetail(canonical []byte) error {
 			}
 			if !visual {
 				return nil
+			}
+			if artifactBad == nil && hasArtifact != hasVersion {
+				artifactBad = ref(CodeMissing, "artifact", "visual section %d needs both artifact and version, or neither", i+1)
+			}
+			if artifactBad != nil {
+				out = artifactBad
+				return out
 			}
 			if !bodyIsText {
 				out = ref(CodeMissing, "body", "visual section %d has no text body", i+1)

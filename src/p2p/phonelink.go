@@ -81,6 +81,11 @@ const (
 	phoneReasonRateLimited = "rate_limited"
 	phoneReasonExpired     = "expired"
 	phoneReasonTimeout     = "timeout"
+	// An artifact_comment the gateway refuses on its own (RFC 0052, 2026-12-19).
+	phoneReasonBadArtifact = "bad_artifact" // no artifact name, or over 128 bytes
+	phoneReasonBadVersion  = "bad_version"  // version 0 or absent
+	phoneReasonBadElement  = "bad_element"  // no element, a kind other than node or edge, or an id empty or over 128 bytes
+	phoneReasonBadReplyTo  = "bad_reply_to" // reply_to over 128 bytes or not starting cmt-
 )
 
 // PhoneConn is one phone's stream as the hub sees it: the stream handler (RFC 0052 step 3)
@@ -776,7 +781,7 @@ func (h *PhoneHub) refuseInFlight(reason string) {
 	}
 	for k, p := range h.reqPending { // a request the app never settled: the Mac's own state is the truth, so tell the phone nothing was done
 		h.closeReq(k)
-		p.conn.offer(requestResultFrame(k.id, p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_REFUSED, phoneReasonNoApp))
+		p.conn.offer(requestResultFrame(k.id, p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_REFUSED, phoneReasonNoApp, ""))
 	}
 }
 
@@ -1004,7 +1009,7 @@ func (h *PhoneHub) sweep(now time.Time) {
 	for k, p := range h.reqPending {
 		if now.Sub(p.at) >= phoneResultTTL { // past the 11 minutes a result is kept (a line may wait 5 for its second result): the record goes, the Mac's state is the truth
 			h.closeReq(k)
-			p.conn.offer(requestResultFrame(k.id, p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_EXPIRED, phoneReasonTimeout)) // never silence
+			p.conn.offer(requestResultFrame(k.id, p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_EXPIRED, phoneReasonTimeout, "")) // never silence
 		}
 	}
 }

@@ -1828,3 +1828,81 @@ key, are Term's steps; ahto ships the verifier and the format.
 
 **Code.** `p2p.VerifyAskRecord` (src/p2p/askrecord.go) over `verifyPhoneSigned` and `signedFields`, the walk
 that `PhoneAnswerText` now shares; `ahto ask verify` (cli/ask.go). Golden record: src/p2p/testdata/ask-record.v1.json.
+
+## The phone comments on an artifact picture element (decided 2026-12-19, issue #1873)
+
+Implements ADR 0008 for PRD 0013. Decided 2026-12-19 (issue #1873): artifact comments from the phone get
+their own switch in `PhoneOffers`, off by default; they are not the existing send-text-to-agent switch.
+The gateway side is built; the terminal app and the phone are not.
+
+**What it is.** A fifth request kind, `artifact_comment` (enum `PHONE_REQUEST_KIND_ARTIFACT_COMMENT = 4`):
+the paired phone comments on one element (a node or an edge) of a picture that came from an artifact.
+Face ID before each send, the same signature, the same relay as the other kinds; no new route.
+
+**Proto (`proto/ahto/p2p/v1/phonelink.proto`, numbers checked 2026-12-19 on origin/main).**
+
+| Message | Field | Number |
+| --- | --- | --- |
+| `PhoneRequestKind` | `PHONE_REQUEST_KIND_ARTIFACT_COMMENT` | 4 |
+| `PhoneRequest` | `artifact` (string) | 12 |
+| `PhoneRequest` | `version` (uint32, 1-based) | 13 |
+| `PhoneRequest` | `element` (`ArtifactElement`) | 14 |
+| `PhoneRequest` | `reply_to` (string, optional, a `cmt-` id) | 15 |
+| `ArtifactElement` | `kind` ("node" or "edge"), `id` | 1, 2 |
+| `PhoneOffers` | `artifact_comment` (bool) | 9 |
+
+The comment's words are the existing `text` field (at most 1 KiB, no control characters: the `send_text`
+rules). An edge id is `from->to`; a step of a sequence is an edge named by its number.
+
+**Signed bytes.** The signed kind string is `artifact_comment` (the lower case of the enum name, as
+`send_text` is for `SEND_TEXT`). Five keys join the canonical JSON, all inside the signature, keys sorted
+bytewise: `artifact`, `element_id`, `element_kind`, `reply_to` (absent when empty), and `version` (a plain
+base-10 integer). The text stays out, as always, only `text_sha256`. Order of the whole object:
+`artifact, aud, device_id, element_id, element_kind, expires_at, kind, name?, net, node, nonce, project?,
+reply_to?, submit?, target?, target_kind?, text_sha256, v, version`. `PhoneRequestSigned.Bytes` refuses an
+`artifact_comment` with a missing artifact or element, a `version` of 0, an element kind other than
+`node` or `edge`, a `reply_to` that does not start `cmt-`, or any of `name`, `project`, `target`,
+`target_kind`, `submit`; and it refuses the five new keys on any other kind. The app verifies, as for the
+other kinds (`VerifyPhoneRequest` is the one verifier and the gateway never reads the signed bytes); the
+app also checks that the proto copies equal the signed values.
+
+**The switch.** `PhoneOffers.artifact_comment` is true only while the terminal app's own "Comment on
+artifacts" switch is on (off by default); absent reads as off. While `p2p.phone.requests` is off the
+phones get the empty `PhoneOffers` (`requests_on` false), so this flag is false too; nothing new was
+needed for that.
+
+**Gateway checks (extending the `too_large`/`bad_request` column).** After its switch, the size, the id and
+before the expiry, the gateway reads the request's bytes in place (no decode) and, for this kind only:
+`artifact` 1 to 128 bytes, `version` from 1, `element.kind` exactly `node` or `edge`, `element.id` 1 to
+128 bytes, `reply_to` empty or `cmt-` then at most 128 bytes in all. The kind is read as an int32 (as every decoder reads an enum), so a kind with bits above 32 set is still
+checked; and once the kind is `artifact_comment`, a malformed outer wire is refused `bad_request` (fail
+closed). The text is bounded by the existing `too_large` (1024 bytes). Whether the artifact, the version or the element exists is the app's decision.
+
+| `reason` | From | Meaning |
+| --- | --- | --- |
+| `bad_artifact` | gateway | `artifact_comment` with no artifact name, or one over 128 bytes |
+| `bad_version` | gateway | `artifact_comment` with `version` 0 or absent |
+| `bad_element` | gateway | `artifact_comment` with no element, a kind other than `node` or `edge`, or an id empty or over 128 bytes |
+| `bad_reply_to` | gateway | `reply_to` over 128 bytes or not starting `cmt-` |
+| `switched_off` | app | "Comment on artifacts" is off (as for the other kinds) |
+| `not_offered`, `no_such_target` | app | the artifact, its version or the element is unknown: app's call |
+
+**A refusal's words (added 2026-12-19, agreed with the phone and terminal-app sides).**
+`PhoneRequestResult` gains `string detail = 4` and `ResolvePhoneRequestRequest` gains `string detail = 6`
+to carry it. It holds the words the phone shows for a refusal: optional, at most 200 characters (runes), no
+control, format or bidirectional character, never text the person typed. Only the terminal app sets it. The
+gateway copies it from `ResolvePhoneRequest` into the result untouched (and keeps it in the stored result a
+retry gets), and never sets one: `gateway_off`, `too_large`, `bad_*`, `expired`, `no_app`, `timeout` carry
+none. A detail over 200 characters, invalid UTF-8 or with such a character is refused to the app as
+`InvalidArgument`, like a `reason` that is not snake case: the request stays open and nothing is sent,
+nothing is cut. `reason` stays the code the phone acts on; an empty `detail` means the phone uses its own words.
+
+**The ask's visual section.** A section of kind `visual` in a detail's `canonical` (RFC 0060) may carry
+`artifact` (text, 1 to 128 bytes) and `version` (whole number from 1), only when its picture came from an
+artifact; the phone reads them to offer the comment button and to fill the request. `picture.CheckDetail`
+refuses, as `bad_picture`, a visual section with only one of the two, an empty or longer artifact, a
+version that is 0, not a whole number or over 2^32-1, or a key twice. A section that is not `visual` is not
+read for them. The keys sit inside `canonical`, so the hash covers them.
+
+**Cost.** `request()` makes one in-place pass over the request's bytes to read the kind (no allocation
+added; `BenchmarkPhoneRequestForward` 264 B/op, 2 allocs/op before and after, about 60 ns/op slower).
