@@ -17,6 +17,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/p2p"
 )
 
@@ -112,7 +113,8 @@ func TestDoctorListsEverySignInPath(t *testing.T) {
 	const url = "http://127.0.0.1:8088/mcp"
 	node := got["sign-in: MCP entry ahto (user) "+url]
 	if node.Level != git.CheckError || !strings.Contains(node.Message, "revoked at log entry 7") ||
-		!strings.Contains(node.Message, "ahto setup --identity on --agent-role member --mcp-url "+url+" --helper-prefix 'docker exec -u ahto ahto'") {
+		!strings.Contains(node.Message, "ahto setup --identity on --agent claude --agent-role tasks --mcp-url "+url+" --gateway-peer ") ||
+		strings.Contains(node.Message, "--helper-prefix") {
 		t.Errorf("the entry on the node key: %+v", node)
 	}
 	if c := got["sign-in: MCP entry ahto-agent (user) "+url+"?tools=core"]; c.Level != git.CheckOK || !strings.Contains(c.Message, "key 1111-2222-3333-4444") || !strings.Contains(c.Message, "live") {
@@ -229,5 +231,31 @@ func TestDoctorTriesTheEntryHelpers(t *testing.T) {
 		if got.Level != tc.level || !strings.Contains(got.Message, tc.said) {
 			t.Errorf("%v: %+v", tc.err, got)
 		}
+	}
+}
+
+// The fix line for an entry on a revoked key moves it to an agent key (setup, not a
+// --helper-prefix, which would read the revoked key again), in the entry's own role, and names
+// --gateway-peer only when no agent key is kept on this machine.
+func TestDoctorFixMovesAnEntryToAnAgentKey(t *testing.T) {
+	cfg, _, _, _ := doctorFixture(t)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	const url = "http://127.0.0.1:8088/mcp?tools=core+task"
+	sd := &signinDoctor{cfg: cfg}
+	if got, want := sd.fix(strings.Fields("docker exec ahto"), "owner", url, false),
+		"fix: ahto setup --identity on --agent claude --agent-role tasks --mcp-url "+shellQuote(url)+" --gateway-peer "; !strings.HasPrefix(got, want) {
+		t.Errorf("no agent key kept: %q", got)
+	}
+	path := lakedir.AgentKey("member")
+	if path == "" {
+		t.Skip("no data folder")
+	}
+	if _, _, err := p2p.LoadEd25519(path, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sd.fix(strings.Fields("docker exec ahto"), "member", url, false),
+		"fix: ahto setup --identity on --agent claude --agent-role member --mcp-url "+shellQuote(url); got != want {
+		t.Errorf("an agent key kept: %q, want %q", got, want)
 	}
 }

@@ -245,14 +245,30 @@ func (d *signinDoctor) fix(prefix []string, role, url string, host bool) string 
 	if host {
 		return "bind another key with ahto identity add-key --new-key <file> and set identity.owner_key_file to it (docs/identity.md#locked-out-of-the-cli)"
 	}
-	line := "fix: ahto setup --identity on --agent-role " + agentRoleFor(role)
 	if url != "" {
-		line += " --mcp-url " + shellQuote(url)
+		// An MCP entry: the line that moves it to an agent key kept on this machine. A
+		// --helper-prefix here would only read the container's key again, the revoked one.
+		role = entryRoleFor(role)
+		line := "fix: ahto setup --identity on --agent claude --agent-role " + role + " --mcp-url " + shellQuote(url)
+		if r, err := d.report(nil, role); err != nil || r.State == "none" {
+			line += " --gateway-peer <peer id from ahto p2p id --network <n>>" // no agent key is kept: setup admits one and pins the gateway it signs for
+		}
+		return line
 	}
+	line := "fix: ahto setup --identity on --agent-role " + agentRoleFor(role)
 	if len(prefix) > 0 {
 		line += " --helper-prefix " + shellQuote(strings.Join(prefix, " "))
 	}
 	return line
+}
+
+// entryRoleFor is the --agent-role to suggest for an MCP entry: its own role, or tasks when it
+// signs in as the owner (the node key, which an agent never gets).
+func entryRoleFor(role string) string {
+	if role == "" || role == "owner" {
+		return "tasks"
+	}
+	return role
 }
 
 // agentRoleFor is the --agent-role to suggest: the role the path had, except that an owner path

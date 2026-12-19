@@ -520,6 +520,11 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 		kind, why := s.checkHelper(h)
 		refusal, failure := s.probeHelper(h, e.url)
 		switch {
+		case failure != "" && s.agent != nil && (kind != helperOther || ahtoShaped(h)):
+			// A helper ahto wrote that does not run (a node key the network revoked, a container
+			// that cannot reach it) is treated like a refused one: the agent helper handshakes
+			// first, and only then does it replace the entry.
+			refused = "did not run: " + failure
 		case failure != "":
 			return keep(" (its headers helper did not run, so it was not replaced: " + failure + ")")
 		case kind == helperOther && refusal != "":
@@ -531,7 +536,7 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 			if s.agent == nil {
 				return keep(" (its headers helper was refused: " + refusal + "; --agent-role owner signs in with the node's key, which an agent never gets, so run setup again with an agent role)")
 			}
-			refused = refusal
+			refused = "was refused: " + refusal
 		case kind == helperCurrent && !stale:
 			return keep(" (it already has a headers helper)")
 		}
@@ -556,7 +561,7 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 		// (the credential cannot be admitted, the container is down) leaves the entry as it was.
 		argv, _ := splitCommand(s.helper)
 		if err := s.handshake(s.endpoint(), argv); err != nil {
-			return keep(" (its headers helper was refused: " + refused + "; the agent credential helper " + s.helper + " did not work either: " + err.Error() + ")")
+			return keep(" (its headers helper " + refused + "; the agent credential helper " + s.helper + " did not work either: " + err.Error() + ")")
 		}
 	}
 	args := s.addArgs(agent, tok, e.scope)
@@ -568,7 +573,7 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 	}
 	s.say("%s: replaced the MCP server ahto in the %s scope; it now has %s at %s", agent, e.scope, s.authName(), s.endpoint())
 	if refused != "" {
-		s.say("%s: its old headers helper was refused (%s); the new one signs in with the agent credential %s, never the node's key", agent, refused, s.roleName())
+		s.say("%s: its old headers helper %s; the new one signs in with the agent credential %s, never the node's key", agent, refused, s.roleName())
 	}
 	return true, nil
 }
@@ -673,6 +678,31 @@ func (s *agentSetup) checkHelper(h string) (helperKind, string) {
 		return helperStale, ""
 	}
 	return helperCurrent, ""
+}
+
+// ahtoShaped is whether h has the shape ahto writes, whatever runs it: `[prefix] ahto mcp-headers`,
+// then --listen and a role as helperFlags reads them, and nothing else. checkHelper compares with
+// the helper this run would write (another prefix is "someone else's" there); a helper that did
+// not run is replaced when it is ahto's by shape, since the run's agent helper is checked first.
+func ahtoShaped(h string) bool {
+	i := strings.Index(h, " mcp-headers")
+	if i < 0 {
+		return false
+	}
+	head := strings.Fields(h[:i])
+	if len(head) == 0 || filepath.Base(head[len(head)-1]) != "ahto" {
+		return false
+	}
+	if b := filepath.Base(head[0]); len(head) > 1 && b != "docker" && b != "podman" {
+		return false // ssh box ahto, sudo ahto: another command wraps it, so it is not one setup wrote
+	}
+	_, have, f := helperFlags(h[i+len(" mcp-headers"):])
+	if have != "owner" {
+		if _, err := identity.ParseAgentGrants(strings.Trim(have, `'"`)); err != nil {
+			return false
+		}
+	}
+	return len(f) == 0
 }
 
 // helperFlags reads what follows `mcp-headers` in a helper (or in an mcp-proxy command's
