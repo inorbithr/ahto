@@ -24,14 +24,23 @@
 # sign-in bucket, src/identity/service.go). It sets no header of its own (Retry-After is
 # standard, an edge sends it too, so it proves nothing). A 429 without that body, such as an edge
 # or CDN rule keyed on the real client address, would stop all runs at the same count whatever the
-# proxy passed on, so it is "other": the run ends "nothing proven" (exit 2). The histograms show
+# proxy passed on, so it is "other": the run ends "nothing proven". The histograms show
 # the split, "429 gateway xN, other xM".
+#
+# A run that ends "nothing proven" records its verdict and the script goes on with the next run,
+# so one refused run does not hide the others. The exit code is the worst of all runs: 1 (fail)
+# beats 2 (nothing proven), which beats 0 (pass). For the first answer of a run that is neither
+# EXPECT nor 429 one "diag" line names the status, the Server header, cf-ray, cf-mitigated and the
+# first 120 bytes of the body (control characters stripped), to say who refused. Set-Cookie
+# values are never printed.
 #
 # The probe is a sign-in start (POST /api/v1/identity/signin/challenge): a public node with
 # sign-in on bounds it per client (20 at once, then 1 a second), and every request is bound by
 # protocol.limits.requests too. Set PROBE for another path, EXPECT for its success code (default
 # 200), N (default 60), SETTLE (default 25 seconds, more than the bucket takes to refill), SLACK
-# (default 2). It sends up to N*3 requests, no secret and no write. Exit codes: 0 pass, 1 fail,
+# (default 2). MODE picks the runs: all (default, plain, forged and cf-only: up to N*3 requests),
+# forged (plain and forged: up to N*2), cf (plain and cf-only: up to N*2) or plain (up to N). The
+# plain run always runs, it gives K. No secret and no write. Exit codes: 0 pass, 1 fail,
 # 2 nothing proven. Run it against a node you own.
 set -euo pipefail
 
@@ -42,6 +51,8 @@ n=${N:-60}
 settle=${SETTLE:-25}
 slack=${SLACK:-2}
 expect=${EXPECT:-200}
+mode=${MODE:-all}
+case "$mode" in all | plain | forged | cf) ;; *) echo "MODE must be all, plain, forged or cf, not '$mode'" >&2; exit 64 ;; esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -53,12 +64,25 @@ is_gateway_429() {
   grep -Eq '^\{"code":"resource_exhausted","message":"too many (requests from this client|sign-in starts)(;|")' "$1"
 }
 
+# hval <name> prints the value of the first response header <name> of the last probe ("-" if none),
+# control characters stripped. It never reads Set-Cookie.
+hval() {
+  local v
+  v=$(grep -i -m1 "^$1:" "$tmp/h" | cut -d: -f2- | LC_ALL=C tr -d '[:cntrl:]' | sed 's/^ *//' || true)
+  echo "${v:--}"
+}
+
+# diag <mode> <code> prints one line on stderr for an answer that is neither EXPECT nor 429.
+diag() {
+  echo "diag $1: first unexpected answer: status $2, server=$(hval server), cf-ray=$(hval cf-ray), cf-mitigated=$(hval cf-mitigated), body=\"$(head -c 120 "$tmp/body" | LC_ALL=C tr -d '[:cntrl:]')\"" >&2
+}
+
 # probe_run <mode> (plain, forged or cf) stops at the first 429 or after N probes. It writes one
 # status code per line to $tmp/codes.<mode>, prints how many of them were EXPECT (the answers)
 # and appends every Set-Cookie line to $tmp/cookies. A 429 also adds "gateway" or "other" to
 # $tmp/429.<mode> by its body (is_gateway_429).
 probe_run() {
-  local mode=$1 i code ok=0 hdr args
+  local mode=$1 i code ok=0 hdr args shown=0
   : >"$tmp/codes.$mode"
   : >"$tmp/429.$mode"
   for ((i = 1; i <= n; i++)); do
@@ -75,7 +99,12 @@ probe_run() {
       if is_gateway_429 "$tmp/body"; then echo gateway >>"$tmp/429.$mode"; else echo other >>"$tmp/429.$mode"; fi
       break
     fi
-    [ "$code" != "$expect" ] || ok=$((ok + 1))
+    if [ "$code" = "$expect" ]; then
+      ok=$((ok + 1))
+    elif [ "$shown" = 0 ]; then
+      shown=1
+      diag "$mode" "$code"
+    fi
   done
   echo "$ok"
 }
@@ -98,64 +127,88 @@ other() {
   echo $((n + m))
 }
 
+# rc is the worst verdict so far: 1 (fail) beats 2 (nothing proven) beats 0 (pass).
+rc=0
+worse() { if [ "$1" = 1 ] || [ "$rc" = 0 ]; then rc=$1; fi; }
 nothing_proven() {
   echo "NOTHING PROVEN (b): $1; this is neither a pass nor a fail, check the route, EXPECT, a 429 from an edge in front of the gateway and the headers the edge drops" >&2
-  exit 2
+  worse 2
 }
+# usable <mode> <answers> is true when the run proves something: only EXPECT or the gateway's own 429, and an answer.
+usable() { [ "$(other "$1")" -eq 0 ] && [ "$2" -gt 0 ]; }
+absdiff() { echo $(($1 > $2 ? $1 - $2 : $2 - $1)); }
 
 : >"$tmp/cookies"
-fail=0
+forged=- cf=-
 plain=$(probe_run plain)
 echo "plain:  $plain answers ($expect) before the first 429 (of $n); statuses: $(histogram plain)"
-if [ "$(other plain)" -gt 0 ] || [ "$plain" -eq 0 ]; then
+plain_ok=1
+if ! usable plain "$plain"; then
+  plain_ok=0
   nothing_proven "the plain run got statuses other than $expect or the gateway's own 429, or no $expect answer at all"
 fi
-if [ "$plain" -ge "$n" ]; then
+if [ "$plain_ok" = 1 ] && [ "$plain" -ge "$n" ]; then
   echo "FAIL: no 429 in $n probes without forged headers; raise N or PROBE a limited route, nothing was proven" >&2
   exit 1
 fi
-echo "waiting ${settle}s for the bucket to refill"
-sleep "$settle"
-forged=$(probe_run forged)
-echo "forged: $forged answers ($expect) before the first 429 (of $n), each with its own CF-Connecting-IP, X-Real-IP and X-Forwarded-For; statuses: $(histogram forged)"
-if [ "$(other forged)" -gt 0 ] || [ "$forged" -eq 0 ]; then
-  nothing_proven "the forged run got statuses other than $expect or the gateway's own 429, or no $expect answer at all, so its answer count says nothing about the bucket"
-fi
-echo "waiting ${settle}s for the bucket to refill"
-sleep "$settle"
-cf=$(probe_run cf)
-echo "cf-only: $cf answers ($expect) before the first 429 (of $n), each with its own CF-Connecting-IP only; statuses: $(histogram cf)"
-if [ "$(other cf)" -gt 0 ] || [ "$cf" -eq 0 ]; then
-  nothing_proven "the CF-Connecting-IP-only run got statuses other than $expect or the gateway's own 429, or no $expect answer at all"
-fi
-absdiff() { echo $(($1 > $2 ? $1 - $2 : $2 - $1)); }
-if [ "$(absdiff "$forged" "$plain")" -gt "$slack" ]; then
-  echo "FAIL (b): forged client headers changed the bucket ($plain vs $forged answers): the proxy passes a client-sent address on" >&2
-  if [ "$(absdiff "$cf" "$plain")" -gt "$slack" ]; then
-    echo "  CF-Connecting-IP alone changes the bucket ($plain vs $cf answers)" >&2
+forged_ok=0 cf_ok=0
+if [ "$mode" = all ] || [ "$mode" = forged ]; then
+  echo "waiting ${settle}s for the bucket to refill"
+  sleep "$settle"
+  forged=$(probe_run forged)
+  echo "forged: $forged answers ($expect) before the first 429 (of $n), each with its own CF-Connecting-IP, X-Real-IP and X-Forwarded-For; statuses: $(histogram forged)"
+  if usable forged "$forged"; then
+    forged_ok=1
   else
-    echo "  CF-Connecting-IP alone does not ($plain vs $cf answers): X-Real-IP or X-Forwarded-For is the one the proxy trusts" >&2
+    nothing_proven "the forged run got statuses other than $expect or the gateway's own 429, or no $expect answer at all, so its answer count says nothing about the bucket"
   fi
-  fail=1
-elif [ "$(absdiff "$cf" "$plain")" -gt "$slack" ]; then
-  echo "FAIL (b): CF-Connecting-IP alone changed the bucket ($plain vs $cf answers)" >&2
-  fail=1
-else
-  echo "ok (b): one bucket, forged headers get no fresh budget"
+fi
+if [ "$mode" = all ] || [ "$mode" = cf ]; then
+  echo "waiting ${settle}s for the bucket to refill"
+  sleep "$settle"
+  cf=$(probe_run cf)
+  echo "cf-only: $cf answers ($expect) before the first 429 (of $n), each with its own CF-Connecting-IP only; statuses: $(histogram cf)"
+  if usable cf "$cf"; then
+    cf_ok=1
+  else
+    nothing_proven "the CF-Connecting-IP-only run got statuses other than $expect or the gateway's own 429, or no $expect answer at all"
+  fi
+fi
+if [ "$plain_ok" = 1 ]; then
+  if [ "$forged_ok" = 1 ] && [ "$(absdiff "$forged" "$plain")" -gt "$slack" ]; then
+    echo "FAIL (b): forged client headers changed the bucket ($plain vs $forged answers): the proxy passes a client-sent address on" >&2
+    if [ "$cf_ok" = 0 ]; then
+      echo "  the CF-Connecting-IP-only run proved nothing or did not run" >&2
+    elif [ "$(absdiff "$cf" "$plain")" -gt "$slack" ]; then
+      echo "  CF-Connecting-IP alone changes the bucket ($plain vs $cf answers)" >&2
+    else
+      echo "  CF-Connecting-IP alone does not ($plain vs $cf answers): X-Real-IP or X-Forwarded-For is the one the proxy trusts" >&2
+    fi
+    worse 1
+  elif [ "$cf_ok" = 1 ] && [ "$(absdiff "$cf" "$plain")" -gt "$slack" ]; then
+    echo "FAIL (b): CF-Connecting-IP alone changed the bucket ($plain vs $cf answers)" >&2
+    worse 1
+  elif [ "$mode" = all ] && [ "$forged_ok" = 1 ] && [ "$cf_ok" = 1 ]; then
+    echo "ok (b): one bucket, forged headers get no fresh budget"
+  elif [ "$mode" = forged ] && [ "$forged_ok" = 1 ]; then
+    echo "ok (b, MODE=forged): one bucket, forged headers get no fresh budget"
+  elif [ "$mode" = cf ] && [ "$cf_ok" = 1 ]; then
+    echo "ok (b, MODE=cf): one bucket, CF-Connecting-IP alone gets no fresh budget"
+  fi
 fi
 
 if [ -s "$tmp/cookies" ]; then
   # A cookie answer must carry Secure and HttpOnly.
   if grep -vi 'secure' "$tmp/cookies" | grep -q . || grep -vi 'httponly' "$tmp/cookies" | grep -q .; then
     echo "FAIL (a): a Set-Cookie without Secure or HttpOnly was answered" >&2
-    fail=1
+    worse 1
   else
     echo "ok (a): every Set-Cookie carries Secure and HttpOnly"
   fi
 elif [ "${COOKIE_REQUIRED:-}" = 1 ]; then
   echo "FAIL (a): no Set-Cookie was answered and COOKIE_REQUIRED=1" >&2
-  fail=1
+  worse 1
 else
   echo "note (a): no Set-Cookie was answered (a sign-in start sets none); the cookie's flags were not exercised from outside"
 fi
-exit "$fail"
+exit "$rc"
