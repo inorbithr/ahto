@@ -319,6 +319,12 @@ reads the file once, and writes it at most once.
 **Not proven live.** The sync is exercised by appending the founder's entries to a member
 log (the call the FSM makes), not through a running two-node raft group.
 
+## A member entry without a ca warns at start (2026-12-20, issue 1878 item 3)
+
+**Found.** `authorityMember` accepts `authority.member: true` with no `ca` (and no CA key on the node), so the log is built without a CA and the node trusts the first founding record it sees. `Validate` must keep accepting that entry, because `ahto p2p ca init` runs against it before the ca exists.
+
+**Decided.** No change to `Validate`, and no refusal to start. `authorityMember` logs one warning per network at start when the CA it ends up with is empty (a node that holds the CA key derives it, so it does not warn). `ahto p2p network` has no warnings list, so no new surface is added. Study 0132.
+
 ## Not in this plan
 
 - A public stats endpoint, a stream, or a history of snapshots over time.
