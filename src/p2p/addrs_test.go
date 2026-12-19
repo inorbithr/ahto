@@ -330,7 +330,7 @@ func TestPeerLoopbackAddrsDropped(t *testing.T) {
 	nw := Network{ID: "acme", Peers: []Peer{{ID: a.String(), Name: "a"}, {ID: b.String(), Name: "b"}}}
 	nb := start(t, sb, nw)
 	// Make nb a node with a non-loopback address of its own, as a pod or a LAN host is.
-	nb.dialOK = dialableFor(func() []ma.Multiaddr { return mas(t, "/ip4/127.0.0.1/tcp/1", "/ip4/10.0.0.5/tcp/1") }, nil)
+	nb.setDialOK(dialableFor(func() []ma.Multiaddr { return mas(t, "/ip4/127.0.0.1/tcp/1", "/ip4/10.0.0.5/tcp/1") }, nil))
 	nb.h.Peerstore().AddAddrs(a, mas(t, "/ip4/127.0.0.1/tcp/4100", "/ip4/10.0.0.5/tcp/1"), time.Hour)
 	if n := nb.pruneAddrs(a); n != 0 {
 		t.Fatalf("pruneAddrs kept %d addresses: %v", n, nb.h.Peerstore().Addrs(a))
@@ -377,9 +377,8 @@ func TestBootstrapLoopbackWithLANNode(t *testing.T) {
 	nb := start(t, sb, Network{ID: "acme", Peers: peers, Bootstrap: []string{boot}})
 	pb := tcpPort(t, nb)
 	lan := mas(t, "/ip4/10.0.0.5/tcp/1") // the host's LAN address, whether or not it has one
-	nb.dialOK = dialableFor(func() []ma.Multiaddr { return append(lan, mas(t, "/ip4/127.0.0.1/tcp/"+fmt.Sprint(pb))...) },
-		func() []ma.Multiaddr { return mas(t, "/ip4/127.0.0.1/tcp/"+fmt.Sprint(pa)) })
-	nb.g.addrOK.Store(&nb.dialOK)
+	nb.setDialOK(dialableFor(func() []ma.Multiaddr { return append(lan, mas(t, "/ip4/127.0.0.1/tcp/"+fmt.Sprint(pb))...) },
+		func() []ma.Multiaddr { return mas(t, "/ip4/127.0.0.1/tcp/"+fmt.Sprint(pa)) }))
 	if err := nb.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}

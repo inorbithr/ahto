@@ -43,3 +43,10 @@ Not run against a real container gateway. The tests use an in-process gateway wi
 - Proof: a dry run of `scripts/deploy.sh` with stub ssh, systemctl, runuser, curl and a fake ahto that refuses `config` unless run as the unit's user: the wait and the version line ran as the unit's user; with an empty User= they ran as root.
 - Unproven: a real host (not run); whether the unit's user can use the working directory `/opt/ahto/src` as its cwd (bash only warns when it cannot).
 - Recommendation, no product change here: `ahto config` is a print command and should not run the public-node CA check; the check belongs to the paths that serve (`serve`, setup). Left for a follow-up.
+
+## One challenge fetch, 2026-12-19 (issue #1852)
+
+- Found: `SignInHTTPNetwork` (added with the fingerprint print above) and `ChallengeProofHTTP` each carried their own copy of the challenge request and the network and peer checks; `JoinHTTP` and `AudienceHTTP` carried two more copies of the request alone (`src/identity/client.go`). The other callers of the route (`cli/identity_addkey.go` via `postProto`, `cli/setup.go` via `identity.CallJSON`) fetch the challenge for their own purposes (print the key, read the audience) and are left as they are; they are a follow-up if the owner wants the request in one place across packages.
+- Fix: one unexported `fetchChallengeHTTP` (the request) used by all four, and one unexported `challengeProofHTTP` (fetch plus `proveChallenge`) used by `SignInHTTPNetwork` and `ChallengeProofHTTP`. Error texts and the "no fingerprint answered when the challenge is refused" behaviour are unchanged; no new exported API.
+- Proof: the existing sign-in and identity tests pass unchanged; `TestSignInHTTPNetworkAndChallengeProofShareTheChallengeFetch` counts the challenge requests (one per call) and checks both send the same method, path and body. No benchmark covers these functions (sign-in is not a hot path); allocations are the same per call (one response message, as before).
+- Unproven: against a real gateway.

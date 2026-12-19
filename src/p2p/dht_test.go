@@ -374,7 +374,7 @@ func TestDialSkipsClientMember(t *testing.T) {
 	nd := start(t, s, net)
 	var buf bytes.Buffer
 	nd.lg = zerolog.New(&buf).Level(zerolog.DebugLevel)
-	nd.dialOK = func(ma.Multiaddr) bool { return true } // a refused loopback port stands for an unreachable address
+	nd.setDialOK(func(ma.Multiaddr) bool { return true }) // a refused loopback port stands for an unreachable address
 	dead := mas(t, "/ip4/127.0.0.1/tcp/1")
 	nd.h.Peerstore().AddAddrs(phone, dead, peerstore.TempAddrTTL)
 	nd.h.Peerstore().AddAddrs(desktop, dead, peerstore.TempAddrTTL)
