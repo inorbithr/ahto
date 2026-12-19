@@ -254,52 +254,22 @@ func (h *PhoneHub) request(c *PhoneConn, req []byte, now time.Time) {
 func artifactCommentRefusal(req []byte) string {
 	var kind, version uint64
 	var artifact, element, replyTo []byte
-	var malformed bool // the outer wire broke: a refusal if the kind read before it is artifact_comment
-scan:
-	for m := req; len(m) > 0; {
-		num, typ, n := protowire.ConsumeTag(m)
-		if n < 0 {
-			malformed = true
-			break
-		}
-		m = m[n:]
+	// A malformed outer wire is a refusal if the kind read before it is artifact_comment.
+	malformed := walkFields(req, func(num protowire.Number, typ protowire.Type, v []byte, n uint64) bool {
 		switch {
-		case typ == protowire.VarintType && (num == 2 || num == 13):
-			v, n := protowire.ConsumeVarint(m)
-			if n < 0 {
-				malformed = true
-				break scan
-			}
-			if num == 2 {
-				kind = v
-			} else {
-				version = v
-			}
-			m = m[n:]
-			continue
-		case typ == protowire.BytesType && (num == 12 || num == 14 || num == 15):
-			v, n := protowire.ConsumeBytes(m)
-			if n < 0 {
-				malformed = true
-				break scan
-			}
-			switch num {
-			case 12:
-				artifact = v
-			case 14:
-				element = v
-			default:
-				replyTo = v
-			}
-			m = m[n:]
-			continue
+		case typ == protowire.VarintType && num == 2:
+			kind = n
+		case typ == protowire.VarintType && num == 13:
+			version = n
+		case typ == protowire.BytesType && num == 12:
+			artifact = v
+		case typ == protowire.BytesType && num == 14:
+			element = v
+		case typ == protowire.BytesType && num == 15:
+			replyTo = v
 		}
-		if n = protowire.ConsumeFieldValue(num, typ, m); n < 0 {
-			malformed = true
-			break
-		}
-		m = m[n:]
-	}
+		return true
+	}) != nil
 	// An enum is read as an int32 by every decoder: the bits above 32 are dropped, so 4|1<<32 is
 	// ARTIFACT_COMMENT to the app and must be one here.
 	if int32(kind) != phoneCommentKind {
@@ -315,29 +285,18 @@ scan:
 		return phoneReasonBadVersion
 	}
 	var ek, id []byte
-	for m := element; len(m) > 0; {
-		num, typ, n := protowire.ConsumeTag(m)
-		if n < 0 {
-			return phoneReasonBadElement
-		}
-		m = m[n:]
-		if typ == protowire.BytesType && (num == 1 || num == 2) {
-			v, n := protowire.ConsumeBytes(m)
-			if n < 0 {
-				return phoneReasonBadElement
-			}
-			if num == 1 {
+	if walkFields(element, func(num protowire.Number, typ protowire.Type, v []byte, _ uint64) bool {
+		if typ == protowire.BytesType {
+			switch num {
+			case 1:
 				ek = v
-			} else {
+			case 2:
 				id = v
 			}
-			m = m[n:]
-			continue
 		}
-		if n = protowire.ConsumeFieldValue(num, typ, m); n < 0 {
-			return phoneReasonBadElement
-		}
-		m = m[n:]
+		return true
+	}) != nil {
+		return phoneReasonBadElement
 	}
 	if (string(ek) != PhoneElementNode && string(ek) != PhoneElementEdge) || len(id) == 0 || len(id) > phoneMaxArtifact {
 		return phoneReasonBadElement

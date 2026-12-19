@@ -962,35 +962,57 @@ func newAnswerEvent(c *PhoneConn, id string, ans []byte, now time.Time, req bool
 	return &e.resp
 }
 
-// scanFields returns the last values of the bytes fields a and b of the encoded message m, and
-// whether either one appears twice. It stops at the first malformed field and keeps what it read.
-func scanFields(m []byte, a, b protowire.Number) (av, bv []byte, repeated bool) {
+// walkFields is the one reader of a protobuf message's outer wire for the phone request checks:
+// it calls fn for each field in order with its number and wire type. For a varint field n is the
+// value; for a bytes field v is the payload, a slice of m (no copy). Any other type is skipped
+// whole, groups included, and fn sees it with no value. fn returns false to stop early. A tag or
+// value that is malformed or runs past the end of m ends the walk with an error, after fn has
+// seen every field before it, so a caller decides whether that fails open or closed.
+func walkFields(m []byte, fn func(num protowire.Number, typ protowire.Type, v []byte, n uint64) bool) error {
 	for len(m) > 0 {
 		num, typ, n := protowire.ConsumeTag(m)
 		if n < 0 {
-			break
+			return protowire.ParseError(n)
 		}
 		m = m[n:]
-		if typ == protowire.BytesType && (num == a || num == b) {
-			v, n := protowire.ConsumeBytes(m)
-			if n < 0 {
-				break
-			}
-			m = m[n:]
-			if num == a {
-				repeated = repeated || av != nil
-				av = v
-			} else {
-				repeated = repeated || bv != nil
-				bv = v
-			}
-			continue
+		var v []byte
+		var x uint64
+		switch typ {
+		case protowire.VarintType:
+			x, n = protowire.ConsumeVarint(m)
+		case protowire.BytesType:
+			v, n = protowire.ConsumeBytes(m)
+		default:
+			n = protowire.ConsumeFieldValue(num, typ, m)
 		}
-		if n = protowire.ConsumeFieldValue(num, typ, m); n < 0 {
-			break
+		if n < 0 {
+			return protowire.ParseError(n)
 		}
 		m = m[n:]
+		if !fn(num, typ, v, x) {
+			return nil
+		}
 	}
+	return nil
+}
+
+// scanFields returns the last values of the bytes fields a and b of the encoded message m, and
+// whether either one appears twice. It stops at the first malformed field and keeps what it read.
+func scanFields(m []byte, a, b protowire.Number) (av, bv []byte, repeated bool) {
+	_ = walkFields(m, func(num protowire.Number, typ protowire.Type, v []byte, _ uint64) bool {
+		if typ != protowire.BytesType {
+			return true
+		}
+		switch num {
+		case a:
+			repeated = repeated || av != nil
+			av = v
+		case b:
+			repeated = repeated || bv != nil
+			bv = v
+		}
+		return true
+	})
 	return av, bv, repeated
 }
 

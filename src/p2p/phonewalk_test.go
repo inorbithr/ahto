@@ -1,0 +1,125 @@
+package p2p
+
+import (
+	"bytes"
+	"testing"
+
+	"google.golang.org/protobuf/encoding/protowire"
+)
+
+// The two scans over a phone request (scanFields for the id and text, artifactCommentRefusal for
+// the comment fields) read the outer wire through one walker. Each case feeds the same bytes to
+// both entry points and pins what they did before the walker: scanFields keeps what it read before
+// the break; artifactCommentRefusal refuses a broken wire only after kind 4, and a broken element
+// as bad_element.
+func TestPhoneRequestScansMalformedWire(t *testing.T) {
+	str := func(num protowire.Number, s string) []byte {
+		return protowire.AppendString(protowire.AppendTag(nil, num, protowire.BytesType), s)
+	}
+	vint := func(num protowire.Number, v uint64) []byte {
+		return protowire.AppendVarint(protowire.AppendTag(nil, num, protowire.VarintType), v)
+	}
+	cat := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+	comment := func(kind uint64) []byte { // a good comment's fields, with the kind chosen
+		return cat(str(1, "r1"), vint(2, kind), str(12, "art"), vint(13, 1), str(14, string(cat(str(1, "node"), str(2, "n")))))
+	}
+	over10 := bytes.Repeat([]byte{0xff}, 11)
+	tail := map[string][]byte{
+		"truncated tag":        {0x80},
+		"truncated length":     {0x0a, 0x80},
+		"length past the end":  {0x0a, 0x7f, 'x'},
+		"varint over 10 bytes": append([]byte{0x10}, over10...),
+		"start group":          {0x0b, 0x08},                    // field 1 group never closed
+		"end group alone":      {0x0c},                          // field 1 end group
+		"field number 0":       {0x00, 0x01},                    // tag 0 is not a field
+		"fixed32 cut":          {0x0d, 1, 2},                    // field 1 fixed32 with 2 bytes
+		"fixed64 cut":          {0x09, 1, 2, 3},                 // field 1 fixed64 with 3 bytes
+		"text past the end":    {0x32, 0x05, 'a'},               // field 6 (text) claims 5 bytes
+		"id varint over 10":    append([]byte{0x08}, over10...), // field 1 as a varint
+	}
+	for name, bad := range tail {
+		// scanFields keeps the id read before the break and sees no repeat.
+		id, text, rep := scanFields(cat(str(1, "r1"), bad), 1, 6)
+		if string(id) != "r1" || text != nil || rep {
+			t.Errorf("%s: scanFields = %q %q %v, want r1 nil false", name, id, text, rep)
+		}
+		// artifactCommentRefusal: kind 4 first, then the broken tail, is bad_request.
+		if got := artifactCommentRefusal(cat(comment(4), bad)); got != phoneReasonBadRequest {
+			t.Errorf("%s: kind 4 refusal = %q, want bad_request", name, got)
+		}
+		// The wide kind 4|1<<32 is read as 4.
+		if got := artifactCommentRefusal(cat(comment(4|1<<32), bad)); got != phoneReasonBadRequest {
+			t.Errorf("%s: wide kind refusal = %q, want bad_request", name, got)
+		}
+		// Any other kind keeps "" whatever follows: the check only guards kind 4.
+		for _, k := range []uint64{0, 1, 2, 3, 5, 1 << 32} {
+			if got := artifactCommentRefusal(cat(comment(k), bad)); got != "" {
+				t.Errorf("%s: kind %d refusal = %q, want empty", name, k, got)
+			}
+		}
+		// A broken tail before the kind hides the kind from the scan: no kind 4 was read.
+		if got := artifactCommentRefusal(cat(bad, comment(4))); got != "" {
+			t.Errorf("%s: tail before kind = %q, want empty", name, got)
+		}
+	}
+	// An element that breaks is bad_element, for each break.
+	for name, bad := range tail {
+		el := cat(str(1, "node"), str(2, "n"), bad)
+		req := cat(str(1, "r1"), vint(2, 4), str(12, "art"), vint(13, 1), str(14, string(el)))
+		if got := artifactCommentRefusal(req); got != phoneReasonBadElement {
+			t.Errorf("element %s: refusal = %q, want bad_element", name, got)
+		}
+	}
+	// Wrong wire types for the checked fields are skipped, so the field reads as absent.
+	for name, tc := range map[string]struct {
+		req  []byte
+		want string
+	}{
+		"kind as bytes":       {cat(str(1, "r"), str(2, "\x04"), str(12, "a"), vint(13, 1)), ""},
+		"artifact as varint":  {cat(vint(2, 4), vint(12, 7), vint(13, 1), str(14, string(cat(str(1, "node"), str(2, "n"))))), phoneReasonBadArtifact},
+		"version as bytes":    {cat(vint(2, 4), str(12, "a"), str(13, "\x01"), str(14, string(cat(str(1, "node"), str(2, "n"))))), phoneReasonBadVersion},
+		"element as varint":   {cat(vint(2, 4), str(12, "a"), vint(13, 1), vint(14, 1)), phoneReasonBadElement},
+		"element kind varint": {cat(vint(2, 4), str(12, "a"), vint(13, 1), str(14, string(cat(vint(1, 1), str(2, "n"))))), phoneReasonBadElement},
+		"reply_to as varint":  {cat(comment(4), vint(15, 1)), ""},
+		"good":                {comment(4), ""},
+	} {
+		if got := artifactCommentRefusal(tc.req); got != tc.want {
+			t.Errorf("%s: refusal = %q, want %q", name, got, tc.want)
+		}
+	}
+	// A group around the fields is skipped whole and the fields after it are still read.
+	group := cat(protowire.AppendTag(nil, 9, protowire.StartGroupType), vint(1, 1), protowire.AppendTag(nil, 9, protowire.EndGroupType))
+	if got := artifactCommentRefusal(cat(group, comment(4))); got != "" {
+		t.Errorf("group then good comment = %q, want empty", got)
+	}
+	if id, _, _ := scanFields(cat(group, str(1, "r1")), 1, 6); string(id) != "r1" {
+		t.Errorf("group then id: scanFields id = %q", id)
+	}
+	// A repeated id or text is reported; the last value wins.
+	if id, text, rep := scanFields(cat(str(1, "a"), str(6, "t"), str(1, "b")), 1, 6); string(id) != "b" || string(text) != "t" || !rep {
+		t.Errorf("repeat: %q %q %v", id, text, rep)
+	}
+}
+
+// walkFields stops when fn says so and hands out slices of the message, not copies.
+func TestWalkFieldsStopsAndSlices(t *testing.T) {
+	m := protowire.AppendVarint(protowire.AppendTag(nil, 1, protowire.VarintType), 9)
+	m = protowire.AppendString(protowire.AppendTag(m, 2, protowire.BytesType), "hello")
+	seen := 0
+	err := walkFields(m, func(num protowire.Number, typ protowire.Type, v []byte, n uint64) bool {
+		seen++
+		return false
+	})
+	if err != nil || seen != 1 {
+		t.Fatalf("early stop: err %v seen %d", err, seen)
+	}
+	var got []byte
+	if err := walkFields(m, func(num protowire.Number, typ protowire.Type, v []byte, n uint64) bool {
+		if typ == protowire.BytesType {
+			got = v
+		}
+		return true
+	}); err != nil || string(got) != "hello" || &got[0] != &m[len(m)-5] {
+		t.Fatalf("slice: err %v got %q", err, got)
+	}
+}

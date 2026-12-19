@@ -1906,3 +1906,11 @@ read for them. The keys sit inside `canonical`, so the hash covers them.
 
 **Cost.** `request()` makes one in-place pass over the request's bytes to read the kind (no allocation
 added; `BenchmarkPhoneRequestForward` 264 B/op, 2 allocs/op before and after, about 60 ns/op slower).
+
+**One walker for the request scans (2026-12-19, issue #1881).** The id/text scan (`scanFields`) and the
+comment check (`artifactCommentRefusal`, including its element pass) read the wire through one function,
+`walkFields`, so the bounds and malformed-wire handling live in one place. Behaviour is unchanged: the
+id/text scan still keeps what it read before a malformed field (so a malformed wire after the id is
+relayed for every kind except `artifact_comment`, which is refused `bad_request` once its kind has been
+read); a broken element is `bad_element`; the int32 kind compare stays. `BenchmarkPhoneRequestForward`:
+264 B/op, 2 allocs/op before and after.
