@@ -423,13 +423,12 @@ func pathOf(e mcpEntry) (entryPath, bool) {
 	p := entryPath{kind: "MCP entry", name: e.name + " (" + e.scope + ")", url: e.url, role: "owner"}
 	switch {
 	case e.helper != "":
-		i := strings.Index(e.helper, " mcp-headers")
-		if i < 0 {
+		hp, ok := readHelper(e.helper)
+		if !ok {
 			return p, false // another command: not an ahto helper
 		}
 		p.helper = e.helper
-		p.prefix = splitHead(strings.Fields(e.helper[:i]))
-		_, p.role, _ = helperFlags(e.helper[i+len(" mcp-headers"):])
+		p.prefix, p.role = splitHead(hp.head), hp.role
 	case slices.Contains(e.args, "mcp-proxy"):
 		p.kind = "relay"
 		words := append([]string{e.command}, e.args...)
@@ -475,13 +474,8 @@ func splitHead(w []string) string {
 // are, a preset or a list of grants as its key (identity.ParseAgentGrants, the one ahto setup
 // writes it with).
 func roleKey(role string) string {
-	if role == "owner" || role == "member" {
-		return role
-	}
-	if g, err := identity.ParseAgentGrants(strings.Trim(role, `'"`)); err == nil {
-		return g.Key
-	}
-	return role
+	k, _ := grantsKey(role)
+	return k
 }
 
 // claudeJSONPath is Claude Code's config file for home, the one ahto setup edits.
