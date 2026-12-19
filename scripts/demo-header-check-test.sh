@@ -2,7 +2,11 @@
 # demo-header-check-test.sh proves scripts/demo-header-check.sh counts only the gateway's own 429
 # (#1857) against a stub on a free loopback port (python3 and curl): a gateway-style 429 (the
 # gateway's problem body) passes, an edge-style 429 (a bare body, with Retry-After) is "nothing
-# proven" (exit 2), and a stub that keys its bucket on a forged header fails (exit 1). Run by the
+# proven" (exit 2), and a stub that keys its bucket on a forged header fails (exit 1). A stub that
+# refuses forged X-Forwarded-For with a 403 from "Cloudflare" leaves the forged run "nothing proven"
+# but the cf-only run still runs (exit 2, the diag line names server and cf-ray, no cookie value is
+# printed), MODE=cf runs only the plain and cf-only runs (exit 0), and MODE=plain says it proved
+# nothing about (b) (exit 2). Run by the
 # demo:header:test entry of ci/checks.json. The server and the temp dir are gone when it ends.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -15,9 +19,11 @@ srv=
 cleanup() { [[ -n $srv ]] && { kill "$srv" 2>/dev/null; wait "$srv" 2>/dev/null; }; rm -rf "$w"; }
 trap cleanup EXIT
 # The stub answers 200 to the first 5 POSTs of a bucket key in a 3 second window, then 429. The mode
-# is read from $1/mode on every request: gateway (key = peer, the gateway's request-limit body),
+# is read from $1/mode on every request ("<mode> <run number>", a new run number empties the buckets): gateway (key = peer, the gateway's request-limit body),
 # signin (key = peer, the sign-in start body), edge (key = peer, bare 429 with Retry-After) and
-# forged (key = CF-Connecting-IP when sent: a proxy that believes the client).
+# forged (key = CF-Connecting-IP when sent: a proxy that believes the client) and edgeblock (key =
+# peer; a request with X-Forwarded-For gets a 403 with Server: cloudflare, a cf-ray and a Secure,
+# HttpOnly cookie whose value must never be printed).
 cat >"$w/srv.py" <<'P'
 import http.server, sys, time
 d = sys.argv[1]
@@ -30,11 +36,22 @@ BODY = {
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        mode = open(d + "/mode").read().strip()
-        if mode != last[0]:
+        raw = open(d + "/mode").read().strip()
+        mode = raw.split()[0]
+        if raw != last[0]:
             seen.clear()
-            last[0] = mode
+            last[0] = raw
         key = self.client_address[0]
+        if mode == "edgeblock" and self.headers.get("X-Forwarded-For"):
+            body = b"Attention Required\r\n\x07 blocked"
+            self.send_response_only(403)
+            self.send_header("Server", "cloudflare")
+            self.send_header("CF-RAY", "abc123-AMS")
+            self.send_header("Set-Cookie", "sid=SECRETVALUE; Secure; HttpOnly")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if mode == "forged" and self.headers.get("CF-Connecting-IP"):
             key = self.headers["CF-Connecting-IP"]
         now = time.time()
@@ -66,19 +83,29 @@ for _ in $(seq 1 100); do [[ -s $w/port ]] && break; sleep 0.1; done
 [[ -s $w/port ]] || { echo "demo-header-check-test: FAIL: stub did not start" >&2; exit 1; }
 url=http://127.0.0.1:$(cat "$w/port")
 fails=0
-# run <mode> <want exit> <text the output must carry>
+gen=0
+# run <stub mode> <want exit> <text the output must carry> [MODE for the script] [text it must not carry]
 run() {
-	local mode=$1 want=$2 text=$3 out rc
-	echo "$mode" >"$w/mode"
-	out=$(N=12 SETTLE=4 scripts/demo-header-check.sh "$url" 2>&1); rc=$?
-	echo "--- $mode (exit $rc)"; echo "$out"
+	local mode=$1 want=$2 text=$3 sel=${4:-all} absent=${5:-} out rc
+	gen=$((gen + 1)); echo "$mode $gen" >"$w/mode"
+	out=$(MODE=$sel N=12 SETTLE=4 scripts/demo-header-check.sh "$url" 2>&1); rc=$?
+	echo "--- $mode MODE=$sel (exit $rc)"; echo "$out"
 	if [[ $rc -ne $want ]] || ! grep -qF -- "$text" <<<"$out"; then
 		echo "demo-header-check-test: FAIL: $mode: want exit $want with '$text'" >&2; fails=$((fails + 1))
+	fi
+	if [[ -n $absent ]] && grep -qF -- "$absent" <<<"$out"; then
+		echo "demo-header-check-test: FAIL: $mode MODE=$sel: output carries '$absent'" >&2; fails=$((fails + 1))
 	fi
 }
 run gateway 0 "429 gateway x1, other x0"
 run signin 0 "ok (b): one bucket"
 run edge 2 "429 gateway x0, other x1"
 run forged 1 "FAIL (b): forged client headers changed the bucket"
+# The forged run is refused by the edge: nothing proven, but the cf-only run still runs and the diag
+# line says who refused (server, cf-ray, the body with its control characters stripped).
+run edgeblock 2 "cf-only: 5 answers" all SECRETVALUE
+run edgeblock 2 'diag forged: first unexpected answer: status 403, server=cloudflare, cf-ray=abc123-AMS, cf-mitigated=-, body="Attention Required blocked"'
+run edgeblock 0 "ok (b, MODE=cf)" cf "forged:"
+run edgeblock 2 "note (b, MODE=plain): only the baseline ran" plain "cf-only:"
 [[ $fails -eq 0 ]] || exit 1
 echo "demo-header-check-test: ok"
