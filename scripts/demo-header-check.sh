@@ -46,6 +46,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 # is_gateway_429 <body file> is true when the body is the gateway's own rate-limit problem answer.
+# It leaves out "too many calls from this client" on purpose: that is the global call bucket
+# (src/protocol/limit.go admitCall), one bucket for every client, so it stops plain and forged runs
+# at the same count and would pass the check falsely. A global 429 counts as other: nothing proven.
 is_gateway_429() {
   grep -Eq '^\{"code":"resource_exhausted","message":"too many (requests from this client|sign-in starts)(;|")' "$1"
 }

@@ -62,7 +62,7 @@ s.serve_forever()
 P
 echo gateway >"$w/mode"
 python3 -I "$w/srv.py" "$w" & srv=$!
-for _ in $(seq 1 50); do [[ -s $w/port ]] && break; sleep 0.1; done
+for _ in $(seq 1 100); do [[ -s $w/port ]] && break; sleep 0.1; done
 [[ -s $w/port ]] || { echo "demo-header-check-test: FAIL: stub did not start" >&2; exit 1; }
 url=http://127.0.0.1:$(cat "$w/port")
 fails=0
