@@ -248,6 +248,9 @@ func TestDoctorFixMovesAnEntryToAnAgentKey(t *testing.T) {
 		"fix: ahto setup --identity on --agent claude --agent-role tasks --mcp-url "+shellQuote(url)+" --gateway-peer "; !strings.HasPrefix(got, want) {
 		t.Errorf("no agent key kept: %q", got)
 	}
+	if got := sd.fix(strings.Fields("docker exec ahto"), "owner", url, false); strings.Contains(got, "#") || !strings.Contains(got, " --gateway-peer PEER_ID\nreplace PEER_ID with ") {
+		t.Errorf("the PEER_ID hint is not on its own line, or is a comment: %q", got)
+	}
 	path := lakedir.AgentKey("member")
 	if path == "" {
 		t.Skip("no data folder")

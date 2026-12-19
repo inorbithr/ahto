@@ -276,11 +276,13 @@ func (d *signinDoctor) fix(prefix []string, role, url string, host bool) string 
 		// --helper-prefix here would only read the container's key again, the revoked one.
 		role = entryRoleFor(role)
 		line := "fix: ahto setup --identity on --agent claude --agent-role " + shellQuote(role) + " --mcp-url " + shellQuote(url)
+		line = ui.Clean(line)
 		if r, err := d.report(nil, role, url); err != nil || r.State == "none" {
-			// No agent key is kept: setup admits one and pins the gateway it signs for.
-			line += " --gateway-peer PEER_ID  # replace PEER_ID with what ahto p2p id --network NETWORK prints where the gateway runs"
+			// No agent key is kept: setup admits one and pins the gateway it signs for. The hint
+			// is its own line, not a comment: zsh does not read # as one at its prompt.
+			line += " --gateway-peer PEER_ID\nreplace PEER_ID with what ahto p2p id --network NETWORK prints where the gateway runs"
 		}
-		return ui.Clean(line)
+		return line
 	}
 	line := "fix: ahto setup --identity on --agent-role " + shellQuote(agentRoleFor(role))
 	if len(prefix) > 0 {

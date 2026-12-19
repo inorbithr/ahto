@@ -682,7 +682,7 @@ func (s *agentSetup) checkHelper(h string) (helperKind, string) {
 }
 
 // ahtoShaped is whether h is the shape setup writes for an ahto helper, whatever address or
-// role: `ahto mcp-headers` by name, or `docker|podman exec [-u <user>] <container> ahto
+// role: `ahto mcp-headers` by name or by the path of the binary setup wrote, or `docker|podman exec [-u <user>] <container> ahto
 // mcp-headers`, then --listen and a role as helperFlags reads them, and nothing else. checkHelper
 // compares with the helper this run would write (another prefix is "someone else's" there); a
 // helper that did not run is replaced when it is ahto's by shape, since the run's agent helper
@@ -694,10 +694,16 @@ func ahtoShaped(h string) bool {
 		return false
 	}
 	head := strings.Fields(h[:i])
-	if len(head) == 0 || head[len(head)-1] != "ahto" {
+	if len(head) == 0 {
 		return false
 	}
-	if len(head) > 1 && !shapedExec(head) {
+	if len(head) == 1 {
+		// ahto by name, or the quoted path of the binary an older setup wrote (shellQuote of
+		// os.Executable), which may be gone after an upgrade.
+		if filepath.Base(strings.Trim(head[0], `'"`)) != "ahto" {
+			return false
+		}
+	} else if head[len(head)-1] != "ahto" || !shapedExec(head) {
 		return false
 	}
 	_, have, f := helperFlags(h[i+len(" mcp-headers"):])
