@@ -34,17 +34,18 @@ src=$(cd - >/dev/null && pwd)/scripts/unit-env.sh
 # shellcheck source=/dev/null
 . "$src"
 
-# 1. A plain value, a space, a *, a quote, a backslash, an empty value, a tab: each arrives whole
+# 1. A plain value, a space, a *, a quote, a backslash, an empty value, a raw tab, \$ and \`: each arrives whole
 # through runuser and env, the way the deploy passes them.
 # shellcheck disable=SC2089,SC2090 # the quotes are the point: they are systemd's own
-STUB_ENV='AHTO_ENV=production "NOTE=a b  c" GLOB=* "Q=say \"hi\"" "BS=a\\b" EMPTY= "TAB=a\tb"'
+STUB_ENV=$'AHTO_ENV=production "NOTE=a b  c" GLOB=* "Q=say \\"hi\\"" "BS=a\\\\b" EMPTY= "TAB=a\tb" "PW=a\\$b\\`c"'
 # shellcheck disable=SC2090 # as above
 export STUB_ENV
 unit_env ahto
-[[ ${#unitenv[@]} == 7 ]] || { echo "FAIL: ${#unitenv[@]} elements, want 7" >&2; exit 1; }
+[[ ${#unitenv[@]} == 8 ]] || { echo "FAIL: ${#unitenv[@]} elements, want 8" >&2; exit 1; }
 # shellcheck disable=SC2016 # the child shell expands these
-got=$(runuser -u svc -- env "${unitenv[@]}" sh -c 'printf "[%s][%s][%s][%s][%s][%s][%s]" "$AHTO_ENV" "$NOTE" "$GLOB" "$Q" "$BS" "$EMPTY" "$TAB"')
-want=$(printf '[production][a b  c][*][say "hi"][a\\b][][a\tb]')
+got=$(runuser -u svc -- env "${unitenv[@]}" sh -c 'printf "[%s][%s][%s][%s][%s][%s][%s][%s]" "$AHTO_ENV" "$NOTE" "$GLOB" "$Q" "$BS" "$EMPTY" "$TAB" "$PW"')
+# shellcheck disable=SC2016 # a literal $ and backtick are the point
+want=$(printf '[production][a b  c][*][say "hi"][a\\b][][a\tb][a$b`c]')
 [[ $got == "$want" ]] || { echo "FAIL: got $got, want $want" >&2; exit 1; }
 
 # 2. No environment at all: an empty array, and env still runs.

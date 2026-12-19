@@ -5,7 +5,9 @@
 # or globbing: a value with a space or a * arrives as it is.
 #
 # `systemctl show -p Environment` prints the assignments separated by spaces, and wraps one that
-# holds a space or a quote in double quotes with backslash escapes (\" \\ \n \t). This reads
+# holds a space or a quote in double quotes. From systemd 247 a backslash goes only before " \ ` and $,
+# and a control character is printed raw inside the quotes; \n and \t are read too. systemd 245 and
+# older print no quotes at all, so a value with a space would split: the hosts run 247 or later. This reads
 # exactly that and refuses anything else (another escape, an element without NAME=). It does not
 # read EnvironmentFile=: the unit has none (deploy/ansible/roles/ahto/templates/ahto.service.j2),
 # so a unit that has one is refused instead of half read.
@@ -29,7 +31,7 @@ unit_env() {
 				case $c in
 				n) cur+=$'\n' ;;
 				t) cur+=$'\t' ;;
-				'"' | \\) cur+=$c ;;
+				'"' | \\ | '$' | '`') cur+=$c ;;
 				*)
 					echo "unit-env: the unit's Environment has the escape \\$c, which this reader does not know" >&2
 					return 1
