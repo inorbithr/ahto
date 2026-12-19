@@ -41,13 +41,14 @@ func cleanFolders(folders []string) ([]string, error) {
 
 // boundFolder finds the live task bound to folder: the one whose folders hold the longest
 // path that is folder or a parent directory of it, by whole path segments (/a/b holds
-// /a/b/c, not /a/bc). It answers "" when no task is bound. folder is clean.
+// /a/b/c, not /a/bc; the separator is the platform's, so C:\\a holds C:\\a\\b). It answers "" when no task is bound. folder is clean.
 func (st *Store) boundFolder(ctx context.Context, folder string) (string, error) {
 	var id string
+	sep := string(filepath.Separator)
 	err := st.db.QueryRowContext(ctx, `SELECT id FROM (
 			SELECT id, unnest(folders) AS f FROM tasks WHERE NOT deleted
-		) WHERE f = ? OR starts_with(?, CASE WHEN f = '/' THEN '/' ELSE f || '/' END)
-		ORDER BY length(f) DESC, id LIMIT 1`, folder, folder).Scan(&id)
+		) WHERE f = ? OR starts_with(?, CASE WHEN ends_with(f, ?) THEN f ELSE f || ? END)
+		ORDER BY length(f) DESC, id LIMIT 1`, folder, folder, sep, sep).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
