@@ -419,6 +419,10 @@ run = "scripts/sandbox-live-check-test.sh"
 description = "Prove deploy-check.sh refuses a recursing mise shim for uv and the ansible tools within seconds (fake shims only)"
 run = "scripts/deploy-check-test.sh"
 
+[tasks."deploy:env:test"]
+description = "Prove the deploy reads the unit's Environment into an array: a value with a space or a * arrives whole (stub systemctl and runuser), EnvironmentFile= and odd escapes are refused"
+run = "scripts/unit-env-test.sh"
+
 [tasks."deploy:wait:test"]
 description = "Prove the deploy's readiness wait: ready after a delay, never ready, closed port, no listen key"
 run = "scripts/wait-ready-test.sh"

@@ -244,12 +244,17 @@ func TestDoctorFixMovesAnEntryToAnAgentKey(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	const url = "http://127.0.0.1:8088/mcp?tools=core+task"
 	sd := &signinDoctor{cfg: cfg}
-	if got, want := sd.fix(strings.Fields("docker exec ahto"), "owner", url, false),
-		"fix: ahto setup --identity on --agent claude --agent-role tasks --mcp-url "+shellQuote(url)+" --gateway-peer "; !strings.HasPrefix(got, want) {
-		t.Errorf("no agent key kept: %q", got)
+	got, hint := sd.fix(strings.Fields("docker exec ahto"), "owner", url, false)
+	if want := "fix: ahto setup --identity on --agent claude --agent-role tasks --mcp-url " + shellQuote(url) + " --gateway-peer PEER_ID"; got != want {
+		t.Errorf("no agent key kept: %q, want %q", got, want)
 	}
-	if got := sd.fix(strings.Fields("docker exec ahto"), "owner", url, false); strings.Contains(got, "#") || !strings.Contains(got, " --gateway-peer PEER_ID\nreplace PEER_ID with ") {
-		t.Errorf("the PEER_ID hint is not on its own line, or is a comment: %q", got)
+	if strings.ContainsAny(got, "\n#") || !strings.HasPrefix(hint, "replace PEER_ID with ") || strings.Contains(hint, "#") {
+		t.Errorf("the command is not alone, or the hint is a comment: %q, %q", got, hint)
+	}
+	// The path's fix field holds the command alone; the message carries the hint on its own line.
+	line := sd.line("x", nil, "owner", url, false)
+	if strings.ContainsAny(line.Fix, "\n#") || !strings.HasSuffix(line.Fix, " --gateway-peer PEER_ID") || !strings.Contains(line.Message, " --gateway-peer PEER_ID\n"+hint) {
+		t.Errorf("fix %q, message %q", line.Fix, line.Message)
 	}
 	path := lakedir.AgentKey("member")
 	if path == "" {
@@ -258,9 +263,9 @@ func TestDoctorFixMovesAnEntryToAnAgentKey(t *testing.T) {
 	if _, _, err := p2p.LoadEd25519(path, true); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := sd.fix(strings.Fields("docker exec ahto"), "member", url, false),
-		"fix: ahto setup --identity on --agent claude --agent-role member --mcp-url "+shellQuote(url); got != want {
-		t.Errorf("an agent key kept: %q, want %q", got, want)
+	got, hint = sd.fix(strings.Fields("docker exec ahto"), "member", url, false)
+	if want := "fix: ahto setup --identity on --agent claude --agent-role member --mcp-url " + shellQuote(url); got != want || hint != "" {
+		t.Errorf("an agent key kept: %q, %q, want %q and no hint", got, hint, want)
 	}
 }
 
@@ -306,7 +311,7 @@ func TestDoctorFixQuotesAndCleansTheRole(t *testing.T) {
 	sd := &signinDoctor{cfg: cfg}
 	for _, role := range []string{";id", "$(id)", "a\x1b[31mb"} {
 		for _, url := range []string{"http://127.0.0.1:8088/mcp", ""} {
-			got := sd.fix(nil, role, url, false)
+			got, _ := sd.fix(nil, role, url, false)
 			if strings.ContainsRune(got, 0x1b) || strings.Contains(got, " ;id") || strings.Contains(got, " $(id)") {
 				t.Errorf("role %q url %q: %q", role, url, got)
 			}
