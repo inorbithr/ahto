@@ -296,3 +296,7 @@ membership was not checked.
 - Per-repository or per-query costs; the bench reports cost per question.
 - Windows numbers beyond what the standard library gives.
 - Hardware attestation of the measurement.
+
+## Fingerprint on a node with two logs (2026-12-19, issue 1851)
+
+On an identity node that also holds a v1 log, the document's `fingerprint` is the invite and membership one (`Node.fingerprint`), the one ListNetworks answers and `--fingerprint` compares with, not the sign-in fingerprint. See ADR 0093 and study 0127.
