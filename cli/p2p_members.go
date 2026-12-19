@@ -724,8 +724,8 @@ func signEntryHeld(s p2p.Settings, n p2p.Network, key crypto.PrivKey, id peer.ID
 
 // signInFingerprint is the fingerprint a sign-in challenge of network n names (the identity
 // log's genesis, the one `ahto setup --gateway-network` pins), "" when this node holds none:
-// a member node that did not found the network has no genesis file, its identity log lives
-// in its authority group's files.
+// the founder wrote the genesis file, a member keeps it when its identity log first commits
+// (keepGenesis), so a member whose group has not synced yet holds none.
 func signInFingerprint(s p2p.Settings, n p2p.Network) string {
 	var ca []byte
 	if n.CA != "" {
@@ -764,7 +764,7 @@ func p2pShowNetwork(ctx context.Context, cmd *ucli.Command) error {
 		_, _ = fmt.Fprintf(w, "sign-in fingerprint: %s\n", fp)
 	case n.Authority.Member:
 		// A member keeps the identity log only through its authority group, not as a file.
-		_, _ = fmt.Fprintf(w, "sign-in fingerprint: not kept on this node (only the node that founded the network holds its genesis file); ahto setup prints the one the gateway signs in to\n")
+		_, _ = fmt.Fprintf(w, "sign-in fingerprint: not kept on this node yet (a member keeps it once its authority group has synced the identity log); ahto setup prints the one the gateway signs in to\n")
 	}
 	_, _ = fmt.Fprintln(w)
 	return writeTable(w, membersTable(l.Members(), time.Now()))

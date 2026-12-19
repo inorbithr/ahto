@@ -48,7 +48,9 @@ func TestP2PNetworkPrintsTheSignInFingerprint(t *testing.T) {
 		t.Fatalf("signInFingerprint %q, printed %q", got, v2[1])
 	}
 
-	// A member: the log of the network is here, the identity log's genesis file is not.
+	// A member: the log of the network is here; the identity log's entries arrive by sync
+	// (what the authority group's FSM does with each committed entry), and the genesis is kept
+	// once the log first holds one, so the member prints the founder's sign-in fingerprint.
 	ms := p2p.Settings{Dir: member, Networks: []p2p.Network{{ID: "acme", Authority: p2p.Authority{Member: true}}}}
 	ms.SetDefaults()
 	log, err := os.ReadFile(s.LogPath(s.Networks[0]))
@@ -61,8 +63,51 @@ func TestP2PNetworkPrintsTheSignInFingerprint(t *testing.T) {
 	if err := os.WriteFile(ms.LogPath(ms.Networks[0]), log, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out = run(cfg("member", member), "network", "--network", "acme")
-	if !strings.Contains(out, "sign-in fingerprint: not kept on this node") || strings.Contains(out, "sign-in fingerprint: "+v1[1]) {
-		t.Fatalf("a member must not print a sign-in fingerprint:\n%s", out)
+	memberCfg := cfg("member", member)
+	out = run(memberCfg, "network", "--network", "acme")
+	if !strings.Contains(out, "sign-in fingerprint: not kept on this node yet") || strings.Contains(out, "sign-in fingerprint: "+v1[1]) {
+		t.Fatalf("a member with no synced identity log must not print a sign-in fingerprint:\n%s", out)
+	}
+	founded, err := p2p.LoadLogV2(s.GenesisPath(s.Networks[0]), "acme", nil)
+	if err != nil || founded.Len() < 2 {
+		t.Fatalf("founding log: %v (%d entries)", err, founded.Len())
+	}
+	ml := p2p.NewLogV2("acme", nil)
+	keepGenesis(ms.GenesisPath(ms.Networks[0]), "acme", ml)
+	for i, raw := range founded.Since(0) {
+		if _, err := ml.AppendCommitted(raw); err != nil {
+			t.Fatalf("entry %d: %v", i, err)
+		}
+	}
+	waitFor(t, "the genesis file", func() bool { _, err := os.Stat(ms.GenesisPath(ms.Networks[0])); return err == nil })
+	out = run(memberCfg, "network", "--network", "acme")
+	if !strings.Contains(out, "sign-in fingerprint: "+v2[1]+"\n") {
+		t.Fatalf("the member must print the founder's sign-in fingerprint %s:\n%s", v2[1], out)
+	}
+	if got := signInFingerprint(ms, ms.Networks[0]); got != founded.Fingerprint() {
+		t.Fatalf("member reads %q, founder %q", got, founded.Fingerprint())
+	}
+
+	// Written once, never over a different genesis: another network's genesis is refused and
+	// the file stays as it was; the same one is kept as it is.
+	path := ms.GenesisPath(ms.Networks[0])
+	before, _ := os.ReadFile(path)
+	if kept, err := ml.KeepGenesis(path); !kept || err != nil {
+		t.Fatalf("the same genesis again: kept %v, %v", kept, err)
+	}
+	other := filepath.Join(dir, "other")
+	otherCfg := cfg("other", other)
+	run(otherCfg, "ca", "init")
+	os2 := p2p.Settings{Dir: other, Networks: []p2p.Network{{ID: "acme", Authority: p2p.Authority{Member: true}}}}
+	os2.SetDefaults()
+	ol, err := p2p.LoadLogV2(os2.GenesisPath(os2.Networks[0]), "acme", nil)
+	if err != nil || ol.Fingerprint() == ml.Fingerprint() {
+		t.Fatalf("a second network must have its own genesis: %v", err)
+	}
+	if _, err := ol.KeepGenesis(path); err == nil || !strings.Contains(err.Error(), "not overwriting") {
+		t.Fatalf("a different genesis must be refused loudly, got %v", err)
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
+		t.Fatal("the refused genesis changed the file")
 	}
 }

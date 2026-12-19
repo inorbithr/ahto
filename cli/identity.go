@@ -6,10 +6,12 @@ import (
 	"crypto/ed25519"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/hashicorp/raft"
@@ -21,6 +23,7 @@ import (
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/p2p/authority"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/safego"
 )
 
 // member is the gateway's identity (RFC 0014): the identity service over the network's v2
@@ -77,6 +80,7 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 	}
 	log := p2p.NewLogV2(n.ID, ca)
 	nd.Follow(log) // the gater lets in whom this log admits, and drops whom it revokes
+	keepGenesis(s.GenesisPath(n), n.ID, log)
 	ly, err := authority.Listen(nd.Host(), n.ID, log, boot...)
 	if err != nil {
 		return nil, err
@@ -127,6 +131,31 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 	svc.Checkpoints = g // an offline-signed checkpoint needs no CA key here
 	wireRemoval(svc, nd, g, boot)
 	return &member{network: n.ID, svc: svc, log: log, group: g, owner: owner, key: nk, close: func() { stop(); _ = svc.Close() }}, nil
+}
+
+// keepGenesis keeps the genesis entry of log at path once the log first holds one, so
+// `ahto p2p network` prints the sign-in fingerprint on a member node, where the genesis
+// arrives by sync, as it does on the node that founded the network (signInFingerprint reads
+// the one file). The log's hook only starts the one write; a commit costs one atomic load
+// afterwards. A genesis that differs from the one already at path is logged and left alone.
+func keepGenesis(path, network string, log *p2p.LogV2) {
+	var busy, done atomic.Bool
+	log.OnChange(func() {
+		if done.Load() || busy.Swap(true) {
+			return
+		}
+		safego.Go("p2p keep genesis", func() {
+			kept, err := log.KeepGenesis(path)
+			if err != nil {
+				slog.Error("p2p: the identity log's genesis is not kept", "network", network, "path", path, "err", err)
+			}
+			if kept {
+				done.Store(true)
+				return
+			}
+			busy.Store(false)
+		})
+	})
 }
 
 // caHolder is the CA key of network n when this node is run as the CA holder
