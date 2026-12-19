@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"path/filepath"
 	"slices"
@@ -275,9 +276,71 @@ func newEpoch() uint64 {
 	return binary.BigEndian.Uint64(b[:])>>2 + 1
 }
 
+var phoneFrameErrOnce sync.Once
+
+// phoneFrame encodes one frame. A string field that is not valid UTF-8 does not encode; the
+// callers echo only ids that are (echoID), so an error is a bug: it is logged once and the
+// frame is dropped (offer takes nil as nothing to send).
 func phoneFrame(f *p2pv1.PhoneFrame) []byte {
-	b, _ := proto.Marshal(f) // a message of generated types always encodes
+	b, err := proto.Marshal(f)
+	if err != nil {
+		phoneFrameErrOnce.Do(func() { slog.Error("p2p: encoding a phone frame", "err", err) })
+		return nil
+	}
 	return b
+}
+
+// echoID is the id a refusal echoes to the phone: cut to phoneMaxID bytes on a rune boundary, and
+// empty if it is not valid UTF-8 (a string field must be).
+func echoID(id []byte) string {
+	if len(id) > phoneMaxID {
+		cut := phoneMaxID
+		for cut > 0 && !utf8.RuneStart(id[cut]) {
+			cut--
+		}
+		id = id[:cut]
+	}
+	if !utf8.Valid(id) {
+		return ""
+	}
+	return string(id)
+}
+
+var errInvalidUTF8 = errors.New("a string field is not valid UTF-8")
+
+// scanAnswer reads, in one walk of the answer's wire, the item id and answer id (once each: a
+// repeat is reported), and the signed bytes and assertion. It fails on a malformed wire or on a
+// string field (item_id, answer_id) that is not valid UTF-8: a decoder rejects both.
+func scanAnswer(m []byte) (item, id, signed, assertion []byte, repeated bool, err error) {
+	var badUTF8 bool
+	err = walkFields(m, func(num protowire.Number, typ protowire.Type, v []byte, _ uint64) bool {
+		if typ != protowire.BytesType {
+			return true
+		}
+		switch num {
+		case 1:
+			repeated = repeated || item != nil
+			item = v
+		case 2:
+			repeated = repeated || id != nil
+			id = v
+		case 3:
+			signed = v
+		case 7:
+			assertion = v
+		default:
+			return true
+		}
+		if num <= 2 && !utf8.Valid(v) {
+			badUTF8 = true
+			return false
+		}
+		return true
+	})
+	if err == nil && badUTF8 {
+		err = errInvalidUTF8
+	}
+	return
 }
 
 func resultFrame(id string, st p2pv1.PhoneAnswerStatus, reason string) []byte {
@@ -867,19 +930,15 @@ func (h *PhoneHub) answer(c *PhoneConn, ans []byte, now time.Time) {
 	// The whole answer is scanned: protobuf takes the last value of a repeated field, so a
 	// frame that names an item or an id twice is refused rather than read one way here and
 	// another way by the app.
-	item, id, repeated, wireErr := scanFieldsErr(ans, 1, 2)
-	signed, assertion, _ := scanFields(ans, 3, 7)
-	refuse := func(reason string) {
-		if len(id) > phoneMaxID { // the id is echoed, so it is capped
-			id = id[:phoneMaxID]
-		}
-		c.offer(resultFrame(string(id), p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_REFUSED, reason))
+	item, id, signed, assertion, repeated, wireErr := scanAnswer(ans)
+	refuse := func(reason string) { // the id is echoed, so it is capped and valid UTF-8
+		c.offer(resultFrame(echoID(id), p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_REFUSED, reason))
 	}
 	if len(ans) > PhoneMaxAnswer {
 		refuse(phoneReasonTooLarge)
 		return
 	}
-	if wireErr != nil || repeated || len(item) == 0 || len(id) == 0 || len(id) > phoneMaxID { // a malformed wire is refused, as a request is
+	if wireErr != nil || repeated || len(item) == 0 || len(id) == 0 || len(id) > phoneMaxID { // a malformed wire or a non-UTF-8 string is refused, as a request is
 		refuse(phoneReasonBadFrame)
 		return
 	}
@@ -999,13 +1058,7 @@ func walkFields(m []byte, fn func(num protowire.Number, typ protowire.Type, v []
 // scanFields returns the last values of the bytes fields a and b of the encoded message m, and
 // whether either one appears twice. It stops at the first malformed field and keeps what it read.
 func scanFields(m []byte, a, b protowire.Number) (av, bv []byte, repeated bool) {
-	av, bv, repeated, _ = scanFieldsErr(m, a, b)
-	return av, bv, repeated
-}
-
-// scanFieldsErr is scanFields that also returns the walk's error: non-nil when m is malformed.
-func scanFieldsErr(m []byte, a, b protowire.Number) (av, bv []byte, repeated bool, err error) {
-	err = walkFields(m, func(num protowire.Number, typ protowire.Type, v []byte, _ uint64) bool {
+	_ = walkFields(m, func(num protowire.Number, typ protowire.Type, v []byte, _ uint64) bool {
 		if typ != protowire.BytesType {
 			return true
 		}
@@ -1019,7 +1072,7 @@ func scanFieldsErr(m []byte, a, b protowire.Number) (av, bv []byte, repeated boo
 		}
 		return true
 	})
-	return av, bv, repeated, err
+	return av, bv, repeated
 }
 
 // sweep forgets what the app never answered or resolved within a result's life.

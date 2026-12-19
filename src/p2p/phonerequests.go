@@ -183,12 +183,9 @@ func requestResultFrame(id string, st p2pv1.PhoneRequestStatus, reason, detail s
 // a repeat of one it has a result for, and the queue. The signature, the expiry and the text are
 // the app's. Under h.mu.
 func (h *PhoneHub) request(c *PhoneConn, req []byte, now time.Time) {
-	id, text, repeated, wireErr := scanFieldsErr(req, 1, 6) // the id and the text, once each
-	refuse := func(reason string) {
-		if len(id) > phoneMaxID { // the id is echoed, so it is capped
-			id = id[:phoneMaxID]
-		}
-		c.offer(requestResultFrame(string(id), p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_REFUSED, reason, ""))
+	id, text, repeated, wireErr := scanRequest(req) // the id and the text, once each
+	refuse := func(reason string) {                 // the id is echoed, so it is capped and valid UTF-8
+		c.offer(requestResultFrame(echoID(id), p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_REFUSED, reason, ""))
 	}
 	switch {
 	case !h.requests.Load():
@@ -197,7 +194,7 @@ func (h *PhoneHub) request(c *PhoneConn, req []byte, now time.Time) {
 	case len(req) > PhoneMaxRequest || len(text) > PhoneMaxRequestText:
 		refuse(phoneReasonTooLarge)
 		return
-	case wireErr != nil || repeated || len(id) == 0 || len(id) > phoneMaxID: // a malformed wire is refused for every kind
+	case wireErr != nil || repeated || len(id) == 0 || len(id) > phoneMaxID: // a malformed wire or a non-UTF-8 string is refused for every kind
 		refuse(phoneReasonBadRequest)
 		return
 	}
@@ -444,4 +441,49 @@ func (h *PhoneHub) PublishOffers(offers *p2pv1.PhoneOffers) error {
 	}
 	h.set(&h.offers, frame, true)
 	return nil
+}
+
+// requestStrings are the fields PhoneRequest declares as string: id, target, name, project, text,
+// target_kind, artifact, reply_to. A decoder rejects any of them that is not valid UTF-8.
+const requestStrings = 1<<1 | 1<<3 | 1<<4 | 1<<5 | 1<<6 | 1<<11 | 1<<12 | 1<<15
+
+// scanRequest reads, in one walk, the id and the text (once each: a repeat is reported) and fails
+// on a malformed wire, or on a string field of the request or of its element that is not valid UTF-8.
+func scanRequest(req []byte) (id, text []byte, repeated bool, err error) {
+	var badUTF8 bool
+	err = walkFields(req, func(num protowire.Number, typ protowire.Type, v []byte, _ uint64) bool {
+		if typ != protowire.BytesType {
+			return true
+		}
+		switch {
+		case num == 14: // ArtifactElement: kind and id are strings
+			badUTF8 = !elementStringsValid(v)
+		case num < 64 && requestStrings>>num&1 != 0:
+			badUTF8 = !utf8.Valid(v)
+		}
+		switch num {
+		case 1:
+			repeated = repeated || id != nil
+			id = v
+		case 6:
+			repeated = repeated || text != nil
+			text = v
+		}
+		return !badUTF8
+	})
+	if err == nil && badUTF8 {
+		err = errInvalidUTF8
+	}
+	return id, text, repeated, err
+}
+
+// elementStringsValid is false if an ArtifactElement's kind or id is not valid UTF-8. A malformed
+// element is left to the comment check.
+func elementStringsValid(m []byte) bool {
+	ok := true
+	_ = walkFields(m, func(num protowire.Number, typ protowire.Type, v []byte, _ uint64) bool {
+		ok = ok && (typ != protowire.BytesType || num > 2 || utf8.Valid(v))
+		return ok
+	})
+	return ok
 }

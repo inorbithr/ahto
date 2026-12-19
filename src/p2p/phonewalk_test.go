@@ -3,6 +3,7 @@ package p2p
 import (
 	"bytes"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -196,5 +197,71 @@ func TestPhoneAnswerMalformedWireTakesNothing(t *testing.T) {
 		if e := a.h.attest.Load().m["phone"]; e == nil || e.Counter != 0 {
 			t.Errorf("%s: attest counter moved: %+v", name, e)
 		}
+	}
+}
+
+// A request or answer whose string fields are not valid UTF-8 is refused: the wire is well formed,
+// but a decoder rejects the frame, so the gateway must not relay it or open a slot for it.
+func TestPhoneStringFieldsMustBeUTF8(t *testing.T) {
+	badText := []byte{0xff, 0xfe}
+	field := func(num protowire.Number, v []byte) []byte {
+		return protowire.AppendBytes(protowire.AppendTag(nil, num, protowire.BytesType), v)
+	}
+	reqExpiry := field(8, signedExpiring(time.Now().Add(30*time.Second).UnixMilli(), 300))
+	for _, num := range []protowire.Number{1, 3, 4, 5, 6, 11, 12, 15} {
+		h, c, app := requestHub(t, true)
+		req := bytes.Join([][]byte{field(1, []byte("u1")), field(num, badText), reqExpiry}, nil)
+		h.HandleFrame(c, field(17, req))
+		r := phoneFrameOf(t, c).GetRequestResult()
+		if r.GetStatus() != stRefused || r.GetReason() != "bad_request" || (num != 1 && r.GetId() != "u1") || (num == 1 && r.GetId() != "") {
+			t.Errorf("request field %d: result %v", num, r)
+		}
+		noEvent(t, app)
+		if n := h.reqOpen["phone"]; n != 0 || len(h.reqPending) != 0 {
+			t.Errorf("request field %d took a slot: open %d pending %d", num, n, len(h.reqPending))
+		}
+	}
+	for _, num := range []protowire.Number{1, 2} { // the element's strings
+		h, c, app := requestHub(t, true)
+		el := field(num, badText)
+		req := bytes.Join([][]byte{field(1, []byte("u1")), field(14, el), reqExpiry}, nil)
+		h.HandleFrame(c, field(17, req))
+		wantResult(t, c, "u1", stRefused, "bad_request")
+		noEvent(t, app)
+	}
+	for _, num := range []protowire.Number{1, 2} { // an answer's item_id and answer_id
+		a := newAttestHub(t, AttestRequire, "")
+		a.attested(t)
+		signed := []byte(`{"code":"allow_once","item":"a","op":"u2","v":1}`)
+		ans := map[protowire.Number][]byte{1: []byte("a"), 2: []byte("u2"), 3: signed, 7: a.d.assert(t, signed, 1, testAppID)}
+		ans[num] = []byte{0xff, 'i', 'd'}
+		body := bytes.Join([][]byte{field(1, ans[1]), field(2, ans[2]), field(3, ans[3]), field(7, ans[7])}, nil)
+		a.h.HandleFrame(a.c, field(5, body))
+		var f p2pv1.PhoneFrame
+		if err := proto.Unmarshal(<-a.c.out, &f); err != nil || f.GetResult().GetReason() != phoneReasonBadFrame {
+			t.Errorf("answer field %d: frame %v err %v, want bad_frame", num, &f, err)
+		}
+		a.h.mu.Lock()
+		slots, per := len(a.h.pending), a.h.perItem["a"]
+		a.h.mu.Unlock()
+		if len(a.w.ch) != 0 || slots != 0 || per != 0 || a.h.attest.Load().m["phone"].Counter != 0 {
+			t.Errorf("answer field %d took a slot or reached the app", num)
+		}
+	}
+}
+
+// An id over the cap is echoed cut on a rune boundary, so the refusal always encodes.
+func TestPhoneRefusalEchoesIDOnRuneBoundary(t *testing.T) {
+	long := strings.Repeat("a", phoneMaxID-1) + "é" // the 2-byte rune straddles the cut
+	field := func(num protowire.Number, v []byte) []byte {
+		return protowire.AppendBytes(protowire.AppendTag(nil, num, protowire.BytesType), v)
+	}
+	h, c, _ := requestHub(t, true)
+	h.HandleFrame(c, field(17, field(1, []byte(long))))
+	wantResult(t, c, long[:phoneMaxID-1], stRefused, "bad_request")
+	h.HandleFrame(c, field(5, bytes.Join([][]byte{field(1, []byte("a")), field(2, []byte(long))}, nil)))
+	var f p2pv1.PhoneFrame
+	if err := proto.Unmarshal(<-c.out, &f); err != nil || f.GetResult().GetAnswerId() != long[:phoneMaxID-1] {
+		t.Fatalf("answer refusal: %v, %v", &f, err)
 	}
 }

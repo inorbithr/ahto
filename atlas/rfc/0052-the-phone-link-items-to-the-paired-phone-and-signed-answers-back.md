@@ -1912,5 +1912,6 @@ comment check (`artifactCommentRefusal`, including its element pass) read the wi
 `walkFields`, so the bounds and malformed-wire handling live in one place. A phone request whose wire is
 malformed is refused `bad_request`, for every kind, before anything is relayed to the app; a phone answer
 whose wire is malformed is refused, as a request is (`bad_frame`), before it takes a pending slot, a
-per-item count or an attest counter step. A broken element is `bad_element`; the int32 kind compare stays.
+per-item count or an attest counter step. A request or answer whose string fields are not valid UTF-8 is refused too (the same codes), and a refusal echoes
+only an id that is valid UTF-8, cut on a rune boundary. A broken element is `bad_element`; the int32 kind compare stays.
 `BenchmarkPhoneRequestForward`: 264 B/op, 2 allocs/op before and after. Study 0130.
