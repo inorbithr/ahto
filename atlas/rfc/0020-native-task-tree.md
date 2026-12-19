@@ -648,6 +648,16 @@ Chunk 4 (P2P) is taken up in RFC 0049, phase 2: signed operation sync between pe
   package one in `write.go`. Test: `TestFolderScope` in `src/task/folder_test.go` (two bound
   projects with children, a nested binding, `/x/croaix` with its hint, the refusals,
   `ListNext` scoped the same, and folders surviving export and import).
+- **Built (2026-12-19, merged onto main 4d0af163).** The branch was merged with main: the
+  migration is now `00021_task_folders.sql` (main took 00020 for `run_task_parent`), and
+  `Task.folders` is field 24 (main took 23 for `assignee_kind`); the other new fields are
+  `AddTaskRequest.folders` 17, `ListTasksRequest.folder` 11, `ListTasksResponse.hint` 4,
+  `ListNextRequest.folder` 7. `BenchmarkListTasksFolder` in `src/task/folder_test.go` lists one
+  project of five (200 tasks each): main's `parent_id` list 4.37 ms, 144010 B, 2058 allocs per
+  op; on this branch the same list 4.48 ms, 152330 B, 2220 allocs (the extra `folders` column
+  scanned per row), and the folder list 4.69 ms, 152392 B, 2227 allocs, so finding the bound
+  project costs about 7 allocs. RFC 0020 on main had been cut to its last section by #1680;
+  this change restores the full text from `bbd4dd46` and keeps the RFC 0056 amendment at the end.
 
 ## Amended by RFC 0056 (2026-12-14)
 
