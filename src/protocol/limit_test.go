@@ -5,9 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -695,6 +701,142 @@ func serveBehindProxy(t *testing.T, s Settings, o Options) (*Gateway, string) {
 	s.AllowRemote = true
 	o.Authorize = func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "", nil }
 	return serveWith(t, s, o)
+}
+
+// serveBehindCaddy runs a real Caddy in front of a gateway with the header rules of the
+// deploy role's Caddyfile (the global block and the demo snippet, read from the template and
+// changed only in the trusted ranges, the upstream and two switches that keep a test off the
+// network), and returns the proxy's URL. trusted is Caddy's trusted_proxies for the test: the
+// test client is 127.0.0.1, so it is a trusted peer when trusted holds it. The test skips
+// where no working caddy is on PATH.
+func serveBehindCaddy(t *testing.T, trusted string, s Settings) string {
+	t.Helper()
+	bin, err := exec.LookPath("caddy")
+	if err == nil {
+		err = exec.CommandContext(t.Context(), bin, "version").Run()
+	}
+	if err != nil {
+		t.Skip("no working caddy on PATH")
+	}
+	_, gw := serveBehindProxy(t, s, Options{})
+	gu, _ := url.Parse(gw)
+	listen := func() string {
+		l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = l.Close() }()
+		return l.Addr().String()
+	}
+	front := listen()
+
+	raw, err := os.ReadFile("../../deploy/ansible/roles/ahto/templates/Caddyfile.j2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf, _, ok := strings.Cut(string(raw), "{% if ahto_domain %}")
+	if !ok {
+		t.Fatal("the Caddyfile template has no {% if ahto_domain %}: update this test")
+	}
+	for _, r := range [][2]string{
+		{"{{ ahto_cloudflare_ranges | join(' ') }}", trusted},
+		{"reverse_proxy 127.0.0.1:8080", "reverse_proxy " + gu.Host},
+		{"{\n\tservers {", "{\n\tadmin off\n\tauto_https off\n\tservers {"},
+	} {
+		if !strings.Contains(conf, r[0]) {
+			t.Fatalf("the Caddyfile template no longer has %q: update this test", r[0])
+		}
+		conf = strings.Replace(conf, r[0], r[1], 1)
+	}
+	conf += "http://" + front + " {\n\timport demo\n}\n"
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "Caddyfile")
+	if err := os.WriteFile(file, []byte(conf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), bin, "run", "--config", file, "--adapter", "caddyfile")
+	cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+dir, "XDG_CONFIG_HOME="+dir, "HOME="+dir)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	for range 100 {
+		if c, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", front); err == nil {
+			_ = c.Close()
+			return "http://" + front
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("caddy did not listen")
+	return ""
+}
+
+// The proxy's client-address rule, proven without the CDN in front: real Caddy with the
+// deploy Caddyfile's rules, a gateway with a per-client bucket of 3 requests behind it (the
+// bucket every per-client limit uses, sign-in starts included: clientOf). Each shape sends
+// four requests and reports which answered 200; a shared bucket refuses the fourth.
+func TestProxyClientAddressRule(t *testing.T) {
+	s := Settings{Limits: Limits{Requests: Rate{PerSecond: 0.001, Burst: 3}}}
+	ping := "/api/v1/base/ping?message=hi"
+	// run sends four requests with the headers hdr(i) gives and returns the four statuses.
+	run := func(t *testing.T, front string, hdr func(i int) []string) (codes [4]int) {
+		t.Helper()
+		for i := range codes {
+			codes[i], _, _ = send(t, "GET", front+ping, "", hdr(i)...)
+		}
+		return codes
+	}
+	forged := func(i int) []string {
+		return []string{"CF-Connecting-IP", fmt.Sprintf("198.51.100.%d", 10+i), "X-Real-IP", fmt.Sprintf("198.51.100.%d", 20+i), "X-Forwarded-For", fmt.Sprintf("198.51.100.%d, 198.51.100.%d", 30+i, 40+i)}
+	}
+	shared := [4]int{200, 200, 200, http.StatusTooManyRequests}
+
+	t.Run("an untrusted peer forging all three headers is one bucket, its own address", func(t *testing.T) {
+		front := serveBehindCaddy(t, "203.0.113.0/24", s)
+		if got := run(t, front, forged); got != shared {
+			t.Errorf("four forged requests: %v, want one shared bucket %v", got, shared)
+		}
+		// The same bucket a request that forges nothing is in.
+		if code, _, _ := send(t, "GET", front+ping, ""); code != http.StatusTooManyRequests {
+			t.Errorf("an unforged request from the same peer: %d, want 429 (the shared bucket)", code)
+		}
+	})
+
+	t.Run("a trusted peer's CF-Connecting-IP wins over a forged leftmost X-Forwarded-For", func(t *testing.T) {
+		front := serveBehindCaddy(t, "127.0.0.1/32", s)
+		hdr := func(i int) []string {
+			return []string{"CF-Connecting-IP", "203.0.113.7", "X-Forwarded-For", fmt.Sprintf("198.51.100.%d, 203.0.113.99", 10+i)}
+		}
+		if got := run(t, front, hdr); got != shared {
+			t.Errorf("one real address, a new forged X-Forwarded-For each time: %v, want one bucket %v", got, shared)
+		}
+		if code, _, _ := send(t, "GET", front+ping, "", "CF-Connecting-IP", "203.0.113.8"); code != 200 {
+			t.Errorf("another real address: %d, want its own bucket", code)
+		}
+	})
+
+	// Finding, not a guarantee: strict mode reads X-Forwarded-For from the right and takes the
+	// first address outside the trusted ranges. From a trusted peer that sends no
+	// CF-Connecting-IP, a forged single entry is that address, so each forged value is its own
+	// bucket. Cloudflare always sets CF-Connecting-IP and appends the real client to
+	// X-Forwarded-For, so this shape needs a peer inside the trusted ranges that is not the
+	// CDN's own edge for this request; the test pins what Caddy does so a change shows.
+	t.Run("a trusted peer without CF-Connecting-IP: a forged X-Forwarded-For is taken as the client", func(t *testing.T) {
+		front := serveBehindCaddy(t, "127.0.0.1/32", s)
+		hdr := func(i int) []string { return []string{"X-Forwarded-For", fmt.Sprintf("198.51.100.%d", 10+i)} }
+		if got := run(t, front, hdr); got != [4]int{200, 200, 200, 200} {
+			t.Errorf("four forged X-Forwarded-For values: %v; if this is now %v, strict mode protects the shape: update the study and the Caddyfile note", got, shared)
+		}
+		// With the real client appended after the forged entry (what a CDN does), the forgery is
+		// to the left and ignored.
+		appended := func(i int) []string {
+			return []string{"X-Forwarded-For", fmt.Sprintf("198.51.100.%d, 203.0.113.50", 10+i)}
+		}
+		if got := run(t, front, appended); got != shared {
+			t.Errorf("forged then real: %v, want one bucket %v", got, shared)
+		}
+	})
 }
 
 // KeyedMethod is the gateway's keyed rule for a gRPC method path: a write is keyed, a read, a
