@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# demo-header-check-test.sh proves scripts/demo-header-check.sh counts only the gateway's own 429
+# (#1857) against a stub on a free loopback port (python3 and curl): a gateway-style 429 (the
+# gateway's problem body) passes, an edge-style 429 (a bare body, with Retry-After) is "nothing
+# proven" (exit 2), and a stub that keys its bucket on a forged header fails (exit 1). Run by the
+# demo:header:test entry of ci/checks.json. The server and the temp dir are gone when it ends.
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+if ! command -v python3 >/dev/null || ! command -v curl >/dev/null; then
+	[[ -n ${CI:-} ]] && { echo "demo-header-check-test: FAIL: python3 or curl missing in CI" >&2; exit 1; }
+	echo "demo-header-check-test: python3 or curl missing, skipped"; exit 0
+fi
+w=$(mktemp -d); chmod 700 "$w"
+srv=
+cleanup() { [[ -n $srv ]] && { kill "$srv" 2>/dev/null; wait "$srv" 2>/dev/null; }; rm -rf "$w"; }
+trap cleanup EXIT
+# The stub answers 200 to the first 5 POSTs of a bucket key in a 3 second window, then 429. The mode
+# is read from $1/mode on every request: gateway (key = peer, the gateway's request-limit body),
+# signin (key = peer, the sign-in start body), edge (key = peer, bare 429 with Retry-After) and
+# forged (key = CF-Connecting-IP when sent: a proxy that believes the client).
+cat >"$w/srv.py" <<'P'
+import http.server, sys, time
+d = sys.argv[1]
+seen = {}
+last = [None]
+BODY = {
+    "gateway": b'{"code":"resource_exhausted","message":"too many requests from this client; try again in 1s"}',
+    "signin": b'{"code":"resource_exhausted","message":"too many sign-in starts; try again in 2 seconds"}',
+}
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        mode = open(d + "/mode").read().strip()
+        if mode != last[0]:
+            seen.clear()
+            last[0] = mode
+        key = self.client_address[0]
+        if mode == "forged" and self.headers.get("CF-Connecting-IP"):
+            key = self.headers["CF-Connecting-IP"]
+        now = time.time()
+        start, n = seen.get(key, (now, 0))
+        if now - start > 3:
+            start, n = now, 0
+        seen[key] = (start, n + 1)
+        if n < 5:
+            code, body, extra = 200, b"{}", {}
+        else:
+            code, extra = 429, {}
+            body = BODY.get(mode, BODY["gateway"])
+            if mode == "edge":
+                body, extra = b"Too Many Requests", {"Retry-After": "3"}
+        self.send_response(code)
+        for k, v in extra.items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a): pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H)
+open(d + "/port", "w").write(str(s.server_port))
+s.serve_forever()
+P
+echo gateway >"$w/mode"
+python3 -I "$w/srv.py" "$w" & srv=$!
+for _ in $(seq 1 100); do [[ -s $w/port ]] && break; sleep 0.1; done
+[[ -s $w/port ]] || { echo "demo-header-check-test: FAIL: stub did not start" >&2; exit 1; }
+url=http://127.0.0.1:$(cat "$w/port")
+fails=0
+# run <mode> <want exit> <text the output must carry>
+run() {
+	local mode=$1 want=$2 text=$3 out rc
+	echo "$mode" >"$w/mode"
+	out=$(N=12 SETTLE=4 scripts/demo-header-check.sh "$url" 2>&1); rc=$?
+	echo "--- $mode (exit $rc)"; echo "$out"
+	if [[ $rc -ne $want ]] || ! grep -qF -- "$text" <<<"$out"; then
+		echo "demo-header-check-test: FAIL: $mode: want exit $want with '$text'" >&2; fails=$((fails + 1))
+	fi
+}
+run gateway 0 "429 gateway x1, other x0"
+run signin 0 "ok (b): one bucket"
+run edge 2 "429 gateway x0, other x1"
+run forged 1 "FAIL (b): forged client headers changed the bucket"
+[[ $fails -eq 0 ]] || exit 1
+echo "demo-header-check-test: ok"
