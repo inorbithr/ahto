@@ -662,12 +662,9 @@ func (s *agentSetup) checkHelper(h string) (helperKind, string) {
 		return helperOther, "its command is not " + s.helper[:i+len(" mcp-headers")] + ", so it is not one ahto wrote"
 	}
 	got, have, f := helperFlags(rest)
-	if have != "owner" {
-		g, err := identity.ParseAgentGrants(strings.Trim(have, `'"`))
-		if err != nil {
-			return helperOther, "its --grants value is not one ahto wrote"
-		}
-		have = g.Key
+	have, ok = grantsKey(have)
+	if !ok {
+		return helperOther, "its --grants value is not one ahto wrote"
 	}
 	if len(f) > 0 {
 		return helperOther, "it has more than --listen and --member or --grants (" + strings.Join(f, " ") + "), so it is not one ahto wrote"
@@ -689,14 +686,11 @@ func (s *agentSetup) checkHelper(h string) (helperKind, string) {
 // handshakes first. A path to another binary, a flag before exec (-H, --context), docker run,
 // -e, -w, and a shell in between are not setup's.
 func ahtoShaped(h string) bool {
-	i := strings.Index(h, " mcp-headers")
-	if i < 0 {
+	hp, ok := readHelper(h)
+	if !ok || len(hp.head) == 0 {
 		return false
 	}
-	head := strings.Fields(h[:i])
-	if len(head) == 0 {
-		return false
-	}
+	head := hp.head
 	if len(head) == 1 {
 		// ahto by name, or the quoted path of the binary an older setup wrote (shellQuote of
 		// os.Executable), which may be gone after an upgrade.
@@ -706,13 +700,43 @@ func ahtoShaped(h string) bool {
 	} else if head[len(head)-1] != "ahto" || !shapedExec(head) {
 		return false
 	}
-	_, have, f := helperFlags(h[i+len(" mcp-headers"):])
-	if have != "owner" {
-		if _, err := identity.ParseAgentGrants(strings.Trim(have, `'"`)); err != nil {
-			return false
-		}
+	_, ok = grantsKey(hp.role)
+	return ok && len(hp.extra) == 0
+}
+
+// helperParts is a stored `<head> mcp-headers [--listen X] [role]` helper read once: the words
+// before mcp-headers, and what helperFlags makes of the rest. ahtoShaped, ahto doctor's
+// pathOf and the entry readers all go through readHelper.
+type helperParts struct {
+	head   []string
+	listen string
+	role   string // as written (see helperFlags)
+	extra  []string
+}
+
+// readHelper splits h at " mcp-headers"; false when h has none (another command).
+func readHelper(h string) (helperParts, bool) {
+	i := strings.Index(h, " mcp-headers")
+	if i < 0 {
+		return helperParts{}, false
 	}
-	return len(f) == 0
+	hp := helperParts{head: strings.Fields(h[:i])}
+	hp.listen, hp.role, hp.extra = helperFlags(h[i+len(" mcp-headers"):])
+	return hp, true
+}
+
+// grantsKey is the credential key of a role as helperFlags returns it: owner and member as
+// they are, a preset or a list of grants as the key identity.ParseAgentGrants gives it. false
+// for a grants value ahto would not have written.
+func grantsKey(role string) (string, bool) {
+	if role == "owner" || role == "member" {
+		return role, true
+	}
+	g, err := identity.ParseAgentGrants(strings.Trim(role, `'"`))
+	if err != nil {
+		return role, false
+	}
+	return g.Key, true
 }
 
 // shapedExec is whether the words head (a prefix and the binary's name) are `docker|podman exec`

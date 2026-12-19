@@ -1317,3 +1317,44 @@ func TestAhtoShaped(t *testing.T) {
 		}
 	}
 }
+
+// TestReadHelper is the one recogniser both setup and doctor read a stored helper through:
+// its head words, address and role key, and whether ahto would have written it.
+func TestReadHelper(t *testing.T) {
+	for _, c := range []struct {
+		h      string
+		ok     bool
+		prefix string
+		listen string
+		role   string
+		shaped bool
+	}{
+		{"ahto mcp-headers --listen 127.0.0.1:8088", true, "", "127.0.0.1:8088", "owner", true},
+		{"docker exec -u ahto ctr ahto mcp-headers --listen=h:1 --member", true, "docker exec -u ahto ctr", "h:1", "member", true},
+		{"podman exec ctr ahto mcp-headers --grants tasks", true, "podman exec ctr", "", "tasks", true},
+		{"docker exec -i ctr ahto mcp-headers", true, "docker exec ctr", "", "owner", true},
+		{"ahto mcp-headers --grants bogus!", true, "", "", "bogus!", false},
+		{"ahto mcp-headers --other x", true, "", "", "owner", false},
+		{"/usr/bin/other --token x", false, "", "", "", false},
+	} {
+		hp, ok := readHelper(c.h)
+		if ok != c.ok {
+			t.Errorf("readHelper(%q) ok = %v, want %v", c.h, ok, c.ok)
+			continue
+		}
+		if ok {
+			if got := splitHead(hp.head); got != c.prefix {
+				t.Errorf("%q prefix = %q, want %q", c.h, got, c.prefix)
+			}
+			if hp.listen != c.listen {
+				t.Errorf("%q listen = %q, want %q", c.h, hp.listen, c.listen)
+			}
+			if got := roleKey(hp.role); got != c.role && c.shaped {
+				t.Errorf("%q role = %q, want %q", c.h, got, c.role)
+			}
+		}
+		if got := ahtoShaped(c.h); got != c.shaped {
+			t.Errorf("ahtoShaped(%q) = %v, want %v", c.h, got, c.shaped)
+		}
+	}
+}
