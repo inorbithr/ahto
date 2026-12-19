@@ -306,7 +306,7 @@ func echoID(id []byte) string {
 	return string(id)
 }
 
-var errInvalidUTF8 = errors.New("a string field is not valid UTF-8")
+var errBadField = errors.New("a field is malformed or a string field is not valid UTF-8")
 
 // scanAnswer reads, in one walk of the answer's wire, the item id and answer id (once each: a
 // repeat is reported), and the signed bytes and assertion. It fails on a malformed wire or on a
@@ -338,7 +338,7 @@ func scanAnswer(m []byte) (item, id, signed, assertion []byte, repeated bool, er
 		return true
 	})
 	if err == nil && badUTF8 {
-		err = errInvalidUTF8
+		err = errBadField
 	}
 	return
 }

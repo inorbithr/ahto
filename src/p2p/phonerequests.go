@@ -450,16 +450,16 @@ const requestStrings = 1<<1 | 1<<3 | 1<<4 | 1<<5 | 1<<6 | 1<<11 | 1<<12 | 1<<15
 // scanRequest reads, in one walk, the id and the text (once each: a repeat is reported) and fails
 // on a malformed wire, or on a string field of the request or of its element that is not valid UTF-8.
 func scanRequest(req []byte) (id, text []byte, repeated bool, err error) {
-	var badUTF8 bool
+	var badField bool
 	err = walkFields(req, func(num protowire.Number, typ protowire.Type, v []byte, _ uint64) bool {
 		if typ != protowire.BytesType {
 			return true
 		}
 		switch {
-		case num == 14: // ArtifactElement: kind and id are strings
-			badUTF8 = !elementStringsValid(v)
+		case num == 14: // ArtifactElement: decoded whatever the kind; its kind and id are strings
+			badField = !elementStringsValid(v)
 		case num < 64 && requestStrings>>num&1 != 0:
-			badUTF8 = !utf8.Valid(v)
+			badField = !utf8.Valid(v)
 		}
 		switch num {
 		case 1:
@@ -469,21 +469,22 @@ func scanRequest(req []byte) (id, text []byte, repeated bool, err error) {
 			repeated = repeated || text != nil
 			text = v
 		}
-		return !badUTF8
+		return !badField
 	})
-	if err == nil && badUTF8 {
-		err = errInvalidUTF8
+	if err == nil && badField {
+		err = errBadField
 	}
 	return id, text, repeated, err
 }
 
-// elementStringsValid is false if an ArtifactElement's kind or id is not valid UTF-8. A malformed
-// element is left to the comment check.
+// elementStringsValid is false if an ArtifactElement is malformed or its kind or id is not valid UTF-8.
 func elementStringsValid(m []byte) bool {
 	ok := true
-	_ = walkFields(m, func(num protowire.Number, typ protowire.Type, v []byte, _ uint64) bool {
+	if walkFields(m, func(num protowire.Number, typ protowire.Type, v []byte, _ uint64) bool {
 		ok = ok && (typ != protowire.BytesType || num > 2 || utf8.Valid(v))
 		return ok
-	})
+	}) != nil {
+		return false
+	}
 	return ok
 }

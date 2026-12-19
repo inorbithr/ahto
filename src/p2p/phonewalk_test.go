@@ -265,3 +265,28 @@ func TestPhoneRefusalEchoesIDOnRuneBoundary(t *testing.T) {
 		t.Fatalf("answer refusal: %v, %v", &f, err)
 	}
 }
+
+// An element that is malformed inside is refused bad_request whatever the kind: a decoder parses
+// the nested message for every kind, so it is not relayed.
+func TestPhoneMalformedElementRefusedForEveryKind(t *testing.T) {
+	field := func(num protowire.Number, v []byte) []byte {
+		return protowire.AppendBytes(protowire.AppendTag(nil, num, protowire.BytesType), v)
+	}
+	expiry := field(8, signedExpiring(time.Now().Add(30*time.Second).UnixMilli(), 300))
+	for _, kind := range []uint64{0, 1, 3, 4, 9} { // 1 is start_workflow
+		for _, bad := range malformedTails() {
+			h, c, app := requestHub(t, true)
+			req := bytes.Join([][]byte{field(1, []byte("e1")), protowire.AppendVarint(protowire.AppendTag(nil, 2, protowire.VarintType), kind),
+				field(12, []byte("art")), field(14, bad), expiry}, nil)
+			h.HandleFrame(c, field(17, req))
+			wantResult(t, c, "e1", stRefused, "bad_request")
+			noEvent(t, app)
+		}
+	}
+	// The case from the review: element bytes 0x0a 0x05 'n' (a length past the end).
+	h, c, app := requestHub(t, true)
+	req := bytes.Join([][]byte{field(1, []byte("e2")), field(14, []byte{0x0a, 0x05, 'n'}), expiry}, nil)
+	h.HandleFrame(c, field(17, req))
+	wantResult(t, c, "e2", stRefused, "bad_request")
+	noEvent(t, app)
+}
