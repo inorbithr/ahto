@@ -196,7 +196,7 @@ func (s *Shares) Allows(network, repo string, a Access) bool {
 		return false
 	}
 	for _, r := range (*m)[network] {
-		if r.access >= a && repoglob.Match(r.glob, repo) {
+		if r.access >= a && repoglob.Repo(r.glob, repo) {
 			return true
 		}
 	}

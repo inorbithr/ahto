@@ -132,6 +132,35 @@ func TestSharesNeverBarsWideGlob(t *testing.T) {
 	}
 }
 
+// A lower-case never_share entry bars a key crawled in mixed case, at every way out: owner and
+// repo names are not case-sensitive (issue 1870).
+func TestSharesNeverIgnoresCase(t *testing.T) {
+	s := NewShares([]Network{{ID: "acme", Share: []Share{{Repo: "*/*/*", Access: "run"}}}})
+	if err := s.SetNever([]string{"github.com/acme/*", "github.com/one/private"}); err != nil {
+		t.Fatal(err)
+	}
+	for repo, barred := range map[string]bool{
+		"github.com/Acme/app":    true,
+		"github.com/acme/App":    true,
+		"GitHub.com/acme/app":    true,
+		"github.com/One/Private": true,
+		"github.com/Other/app":   false,
+	} {
+		if got := s.Barred(repo); got != barred {
+			t.Errorf("Barred(%q) = %v, want %v", repo, got, barred)
+		}
+		if got := s.Allows("acme", repo, AccessRead); got == barred {
+			t.Errorf("Allows(%q) = %v with Barred %v", repo, got, barred)
+		}
+	}
+	if s.Barred("github.com/Acme/app/deep") { // * stays one segment
+		t.Error("* crossed a slash")
+	}
+	if err := CheckNeverShare([]string{"github.com/acme/*"}, []Network{{ID: "acme", Share: []Share{{Repo: "github.com/Acme/app", Access: "read"}}}}, nil); err == nil {
+		t.Error("a share naming a barred repository in other case started")
+	}
+}
+
 func TestCheckNeverShare(t *testing.T) {
 	never := []string{"example.com/acme/private", "example.com/closed/*"}
 	nets := func(repo string) []Network {

@@ -41,3 +41,7 @@ scoped grant, a remote admin, a dispatch list and, later, peer fetch (RFC 0061).
 - A change to the list needs a restart or a SIGHUP reload of the p2p settings.
 - The lake files themselves stay readable by anyone on the machine; the list is about what leaves
   through ahto.
+
+## Update 2026-12-19: globs ignore ASCII case
+
+A never_share glob, a share glob, a scoped grant and agents.dispatch.repos match the repository identity key without regard to ASCII case (`repoglob.Repo`, `repoglob.Any`), so `github.com/acme/*` bars `github.com/Acme/app` (issue 1870, Study 0126). `*` still stops at `/`; stored keys are not rewritten. Ref names, file paths and rpc names keep the byte-exact `repoglob.Match`.
