@@ -46,8 +46,8 @@ type Func func(ctx context.Context, req Request) ([]Layer, error)
 func (f Func) Layers(ctx context.Context, req Request) ([]Layer, error) { return f(ctx, req) }
 
 // Load builds the settings of type T for env: T's SetDefaults(Environment) if
-// it has one, then each layer in order, then T's Validate() error if it has
-// one.
+// it has one, then each layer in order, then T's ValidateContext(ctx) error, else
+// its Validate() error, if it has one.
 //
 // A key that T does not have is an error, so a misspelt key is not ignored.
 // A layer that names an environment in its "env" key is refused when another
@@ -77,10 +77,17 @@ func load[T any](ctx context.Context, env Environment, sources []Source) (T, []L
 			applied = append(applied, l)
 		}
 	}
-	if v, ok := any(&cfg).(interface{ Validate() error }); ok {
-		if err := v.Validate(); err != nil {
-			return zero, nil, err
-		}
+	// A type that validates with the context (a check that reads host state a print-only
+	// command has no need of) does it with ctx, else with Validate.
+	var verr error
+	switch v := any(&cfg).(type) {
+	case interface{ ValidateContext(context.Context) error }:
+		verr = v.ValidateContext(ctx)
+	case interface{ Validate() error }:
+		verr = v.Validate()
+	}
+	if verr != nil {
+		return zero, nil, verr
 	}
 	return cfg, applied, nil
 }
