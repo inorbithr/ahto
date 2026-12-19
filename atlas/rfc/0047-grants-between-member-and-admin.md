@@ -1362,6 +1362,22 @@ alike to an enrolled one).
 - Cost of the change on the success path: two integer compares (`p2p.KnownSigLen`), 0 added
   allocations; `BenchmarkVerifyKey` is 19 allocs/op and 1216 B/op on main and on the branch.
 
+### Timing gap closed (2026-12-16, issue #1624)
+
+Decided: close it. When the credential lookup misses (unknown or revoked key), `verify` runs the
+same signature check against a dummy public key of the claimed type (ed25519, P-256 or ML-DSA-65,
+chosen from the credential id's type tag and the signature length), made once on first use
+(`src/identity/dummykey.go`). Both failure paths now cost one `p2p.VerifyDomain`. The answer is
+unchanged; the dummy never signs anything and is never enrolled. The signature check that runs for
+a miss cannot succeed, and `!ok` is still part of the refusal condition.
+
+Success path: the dummy is touched only on a miss. `BenchmarkVerifyKey` on main and on the change:
+about 28 microseconds, 1216 B/op, 19 allocs/op, both (5 runs each, one machine).
+`TestSignInUnknownKeyStillVerifies` counts verify calls (one for an unknown key against a key that
+is not the caller's, one for a wrong signature against the enrolled key) instead of timing them.
+Not measured: the residual timing difference of the hash and key parse between key types, and the
+lookup itself (a map read). Neither depends on a signature.
+
 ## 2026-12-12: a device key is added by approval on the gateway's own page (C6, Proposed)
 
 Status: Proposed, 2026-12-12. Design only: no code, no proto change, no log change. Backend in
@@ -1664,3 +1680,33 @@ Each is recommended; none is decided.
 - Q6. An invite that puts the accepter in a group (`CreateInviteRequest.group_id`) with this
   RFC, or as a follow-up (recommended: follow-up; the invite entry carries role bits only).
 - Q7. Is a "Guest" a group with a scoped read grant? Recommended yes; no separate role.
+
+## 2026-12-17: `ahto identity status`, which key each sign-in path uses and whether it works
+
+Asked (issue 1784, first half): one answer, for a person, a script or an agent, to "who does
+this machine sign in as, and does it work". The second half, a `purpose` on a credential, needs a
+log-entry field (reader version, reader fence, spec check, RFC 0014) and its own design; it is not
+decided here.
+
+Found (2026-12-17): `ahto doctor` already builds the report, one line per sign-in path
+(`signinDoctor` in `cli/signinpaths.go`: `keyReport`, `localKeyReport`, `keyOf`, `logRevoke` in
+`cli/ownerkey.go`), and a container answers it through the hidden `doctor --key-of`. The key lookup
+exists in `cli/doctor.go`, `cli/signinpaths.go` and `cli/ownerkey.go` (`explainRefusal` shares
+`logRevoke`); `cli/mcpheaders.go` only reads the refusal and holds no lookup of its own.
+
+Decided: one record per path, `pathStatus`, built once by `signinDoctor.statuses()`. `doctor`
+prints its `check` part (unchanged, byte for byte) and `ahto identity status` prints the same
+lines, or the whole record with `-o json`. It reads this machine's keys and log only: no gateway
+call, no request-time path. It exits non-zero when a path is refused. The hidden `doctor --key-of`
+stays, so a newer doctor can still ask an older container; `keyReport` gained `revoked_time`.
+
+JSON fields, one object per path (documented in `docs/identity.md#is-my-sign-in-working`):
+`name`, `level`, `message` (as `doctor`); `key` with `fingerprint`, `source`, `node_key`, `state`
+(`live`, `revoked`, `unknown`, `none`), `revoked_at`, `revoked_time`, `file`; `works` (`true`,
+`false`, `null` when it is not known from here); `reason` (`revoked`, `unverified`, `no_key`,
+`not_made`, `node_key`, `helper_refused`, `helper_failed`, `unreadable`, `fixed_header`); `fix`.
+Fields are only added. Never a key or a token.
+
+Not built yet: the gateway-side reasons (expired, suspended, person removed, identity off,
+gateway unreachable) need a call to the gateway as the owner and are a follow-up; the `purpose`
+field; folding `--key-of` into `identity status` once no older container is in use.

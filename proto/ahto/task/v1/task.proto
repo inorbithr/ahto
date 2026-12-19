@@ -235,6 +235,60 @@ service TaskService {
       body: "*"
     };
   }
+
+  // Takes the role of a project for a session, or renews the lease when the session
+  // already holds it (atlas/rfc/0056, section of 2026-12-18). A role is one task under the
+  // project, made on the first claim. While another session holds a live lease the call
+  // is refused with FAILED_PRECONDITION "held by <session>, alive <time ago>"; after the
+  // lease ran out the claim takes the role and the change of holder is logged. A new holder
+  // gets a lease token in the answer, once; the holder renews by claiming again with the
+  // token, and a renewal writes no op: call it at least every 30 seconds, the lease holds 120.
+  rpc ClaimRole(ClaimRoleRequest) returns (ClaimRoleResponse) {
+    option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
+    option (ahto.base.v1.tool) = {idempotent: true};
+    option (google.api.http) = {
+      post: "/v1/roles/claim"
+      body: "*"
+    };
+  }
+  // Gives the role up. Only the holder may, with its lease token; the next claim takes it
+  // at once.
+  rpc ReleaseRole(ReleaseRoleRequest) returns (ReleaseRoleResponse) {
+    option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
+    option (ahto.base.v1.tool) = {idempotent: true};
+    option (google.api.http) = {
+      post: "/v1/roles/release"
+      body: "*"
+    };
+  }
+  // Takes the role from a holder whose lease is still live. Owner only (the admin
+  // grant); a reason is required, and the op names who did it and who lost the role.
+  rpc TakeOverRole(TakeOverRoleRequest) returns (TakeOverRoleResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.base.v1.tool) = {destructive: true};
+    option (google.api.http) = {
+      post: "/v1/roles/takeover"
+      body: "*"
+    };
+  }
+  // Appends one short line to the role's handoff log. Only the holder may, with its lease
+  // token, and only at its own epoch; a second session, or a holder that lost the role, is
+  // refused with who holds it. Text is masked for secrets, and cut at 400 characters.
+  rpc NoteRole(NoteRoleRequest) returns (NoteRoleResponse) {
+    option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
+    option (google.api.http) = {
+      post: "/v1/roles/notes"
+      body: "*"
+    };
+  }
+  // Reads a role: the holder, the lease, the hop and the log folded to its latest entry
+  // for each kind and key. The next holder reads it on start. Reading renews nothing. A
+  // caller with only the read grant gets the restricted view (see Role.restricted).
+  rpc GetRole(GetRoleRequest) returns (GetRoleResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/roles"};
+  }
 }
 
 // State is where a task stands.
@@ -312,6 +366,9 @@ message Task {
   repeated string labels = 11;
   // Who does it, in any form the team uses.
   string assignee = 12;
+  // What assignee names, read from it (RFC 0056): "agent" when it starts with agent: (such
+  // as agent:reviewer), else "person"; empty when there is no assignee. Not stored.
+  string assignee_kind = 23;
   // The repository it is about, as ListRepositories gives its id. Empty is none.
   string repository_id = 13;
   // What must be true for it to be done, one line each.
@@ -336,7 +393,7 @@ message Task {
   // The absolute folder paths this task is about, usually set on a project (a root) as
   // its checkout or working folder, such as /Users/me/company/croai. A ListTasks or
   // ListNext with folder finds the task by them. Stored cleaned, without a trailing slash.
-  repeated string folders = 23;
+  repeated string folders = 24;
 }
 
 // IssueRef is the link from a task to a forge issue. The link is task data: it travels
@@ -977,4 +1034,228 @@ message ImportResponse {
   int32 skipped = 2;
   // The tasks the store holds after the import, removed ones left out.
   int32 tasks = 3;
+}
+
+// Role is the record of one role of a project: who holds it, until when, and what the
+// holder wrote for the next holder. The field names follow Ahto Term's lead record (its
+// RFC 0026) so that a client shows either one without a second mapping.
+message Role {
+  // The project, as the caller named it.
+  string project = 1;
+  // The role's name inside the project, for example lead.
+  string name = 2;
+  // The role's id: the project, a slash, the name.
+  string role = 3;
+  // Who holds it. Unset while nobody does.
+  RoleHolder holder = 4;
+  RoleLease lease = 5;
+  // Changes of holder so far, the first claim not counted.
+  int32 hop = 6;
+  // Whether the holder's lease is live now.
+  bool live = 7;
+  // The log folded to the latest entry of each kind and key, oldest first.
+  repeated RoleEntry entries = 8;
+  // How many events the role has in the op log.
+  int32 ops = 9;
+  // Two holders at one epoch, from two nodes that claimed while apart. Unset when the
+  // log has none. The first in log order holds the role; the other's writes are ignored.
+  RoleConflict conflict = 10;
+  // The view of a caller that holds only the read grant: the holder's name, the epoch and
+  // the lease times, with no session, node, pane, session names or log entries.
+  bool restricted = 11;
+}
+
+// RoleConflict says two sessions claimed one epoch.
+message RoleConflict {
+  int64 epoch = 1;
+  // The sessions; empty in a restricted view.
+  repeated string sessions = 2;
+}
+
+// RoleHolder is the session that holds a role.
+message RoleHolder {
+  // The agent's session id.
+  string session = 1;
+  // How people read the session: a tab or an agent name.
+  string name = 2;
+  // The node or machine the session runs on.
+  string node = 3;
+  // The pane of a terminal app the session sits in (Ahto Term's pane key).
+  string pane = 4;
+  // Since when the session holds the role.
+  google.protobuf.Timestamp since = 5;
+}
+
+// RoleLease is the time left on a holder's claim.
+message RoleLease {
+  // The lease ends here unless it is renewed: 120 seconds after the last renewal.
+  google.protobuf.Timestamp until = 1;
+  // Raised by one at every change of holder. A write names the epoch it holds.
+  int64 epoch = 2;
+  // When the holder last renewed or wrote.
+  google.protobuf.Timestamp seen_at = 3;
+}
+
+// RoleRef points at what an entry is about.
+message RoleRef {
+  // commit, pr, task, ask, artifact, rfc, adr, test or worktree.
+  string kind = 1;
+  // What it points to: a commit id, PR number, task id, ask id or path.
+  string ref = 2;
+  // A short title for people to read.
+  string title = 3;
+}
+
+// RoleEntry is one line of the handoff log.
+message RoleEntry {
+  // objective, decision, done, pending, constraint, note, link, monitor or worker.
+  string kind = 1;
+  // The stable id of the item; an entry with the same kind and key replaces the older.
+  string key = 2;
+  // At most 400 characters, masked.
+  string text = 3;
+  // Why, for a decision or a constraint.
+  string why = 4;
+  repeated RoleRef refs = 5;
+  // For a pending item: ready, doing, blocked or done.
+  string state = 6;
+  // What a blocked item waits on: an approval id, a task id or a worker session.
+  string blocked_on = 7;
+  // The ahto task of a pending item.
+  string task_id = 8;
+  // The writing session.
+  string by = 9;
+  // The writer's name as people read it.
+  string name = 10;
+  // The writer's epoch.
+  int64 epoch = 11;
+  google.protobuf.Timestamp at = 12;
+  string op_id = 13;
+}
+
+// ClaimRoleRequest is the input of ClaimRole and TakeOverRole.
+message ClaimRoleRequest {
+  // The project, as a name or a root task's id. The same string must be used every time.
+  string project = 1 [(google.api.field_behavior) = REQUIRED];
+  // The role inside the project, for example lead.
+  string name = 2 [(google.api.field_behavior) = REQUIRED];
+  // The claiming agent's session id.
+  string session = 3 [(google.api.field_behavior) = REQUIRED];
+  // How people read the session.
+  string holder_name = 4;
+  // The node the session runs on, for people to read.
+  string node = 5;
+  // The terminal pane the session runs in, for people to read.
+  string pane = 6;
+  // The lease token of the holder, to renew the lease. A claim while another session's
+  // lease is live is refused whatever the session label says, so a session that does not
+  // have the token cannot keep or take the role.
+  string token = 7;
+  // The epoch the token was given at (role.lease.epoch of the claim). Required with a token,
+  // to renew: 0 or a wrong one is refused as stale.
+  int64 epoch = 8;
+}
+
+// ClaimRoleResponse is the output of ClaimRole.
+message ClaimRoleResponse {
+  // The role after the call. A new holder gets the log too, to read on start; a renewal
+  // answers the holder and the lease only.
+  Role role = 1;
+  // The session already held the role: only its lease was renewed.
+  bool renewed = 2;
+  // The role was taken from a holder whose lease had run out.
+  bool took_over = 3;
+  // The lease token of a new holder: 32 random bytes in hex, shown only here. The node
+  // keeps its hash and no log, history, export or later answer holds the token. Keep it
+  // as a secret; a lost token means waiting for the lease to lapse or an admin takeover.
+  // The epoch to send with it is in role.lease.epoch.
+  string token = 4;
+}
+
+// ReleaseRoleRequest is the input of ReleaseRole.
+message ReleaseRoleRequest {
+  // The project, as a name or a root task's id, as given at the claim.
+  string project = 1 [(google.api.field_behavior) = REQUIRED];
+  // The role inside the project, for example lead.
+  string name = 2 [(google.api.field_behavior) = REQUIRED];
+  // The holder's session id, a label for people to read; the token decides who holds.
+  string session = 3 [(google.api.field_behavior) = REQUIRED];
+  // The holder's lease token.
+  string token = 4 [(google.api.field_behavior) = REQUIRED];
+  // The epoch the holder holds. Required: 0 or a wrong one is refused as stale.
+  int64 epoch = 5 [(google.api.field_behavior) = REQUIRED];
+}
+
+// ReleaseRoleResponse is the output of ReleaseRole.
+message ReleaseRoleResponse {
+  Role role = 1;
+}
+
+// TakeOverRoleRequest is the input of TakeOverRole.
+message TakeOverRoleRequest {
+  // The new holder, as in ClaimRole.
+  ClaimRoleRequest claim = 1 [(google.api.field_behavior) = REQUIRED];
+  // Why the owner takes the role. Kept in the log.
+  string reason = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// TakeOverRoleResponse is the output of TakeOverRole.
+message TakeOverRoleResponse {
+  Role role = 1;
+  // The session that lost the role, empty when nobody held it.
+  string from_session = 2;
+  // The new holder's lease token, as in ClaimRoleResponse.
+  string token = 3;
+}
+
+// NoteRoleRequest is the input of NoteRole.
+message NoteRoleRequest {
+  // The project, as a name or a root task's id, as given at the claim.
+  string project = 1 [(google.api.field_behavior) = REQUIRED];
+  // The role inside the project, for example lead.
+  string name = 2 [(google.api.field_behavior) = REQUIRED];
+  // A label for the writing session, for people to read. The token decides who may write.
+  string session = 3 [(google.api.field_behavior) = REQUIRED];
+  // The epoch the writer holds. Required: 0 or a wrong one is refused as stale.
+  int64 epoch = 4 [(google.api.field_behavior) = REQUIRED];
+  // One of the kinds of RoleEntry, or drop to remove the entry with this key.
+  string kind = 5 [(google.api.field_behavior) = REQUIRED];
+  // Empty makes a new key, such as d-7.
+  string key = 6;
+  // The entry's text, at most 400 characters; secret-looking values are masked.
+  string text = 7;
+  // Why, at most 400 characters; secret-looking values are masked.
+  string why = 8;
+  // What the entry points to, at most 8.
+  repeated RoleRef refs = 9;
+  // The entry's state, one of the RoleEntry states.
+  string state = 10;
+  // What the entry waits for, such as an ask id.
+  string blocked_on = 11;
+  // The task the entry is about, if any.
+  string task_id = 12;
+  // The holder's lease token.
+  string token = 13 [(google.api.field_behavior) = REQUIRED];
+}
+
+// NoteRoleResponse is the output of NoteRole.
+message NoteRoleResponse {
+  RoleEntry entry = 1;
+  // Whether text, why or a ref held something that looked like a secret and was masked.
+  bool masked = 2;
+}
+
+// GetRoleRequest is the input of GetRole.
+message GetRoleRequest {
+  // The project, as a name or a root task's id, as given at the claim.
+  string project = 1 [(google.api.field_behavior) = REQUIRED];
+  // The role inside the project, for example lead.
+  string name = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// GetRoleResponse is the output of GetRole.
+message GetRoleResponse {
+  Role role = 1;
+  // A sentence for a person: "held by <name> (session abcd), alive 40s ago" or "free".
+  string summary = 2;
 }

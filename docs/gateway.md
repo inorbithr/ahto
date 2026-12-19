@@ -8,10 +8,10 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are eleven backends, all inside the process, and 133 rpcs (`/readyz`
+With no configuration there are thirteen backends, all inside the process, and 149 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
-[sign-in](identity.md) on adds a twelfth backend, the identity service (`cli/settings.go`). The
+[sign-in](identity.md) on adds a fourteenth backend, the identity service (`cli/settings.go`). The
 debugger's rpcs (`debug.*`) have no sign-in, so a public gateway, or one that allows remote
 callers (`protocol.allow_remote`), denies them: they leave the catalog and `GetInfo` lists them
 in `denied_rpcs`. `source` reads the lake: see
@@ -256,7 +256,7 @@ until one appears.
 | `FindFiles` | `GET /v1/source/files/find` | `repo`, `commit`, `text` (a part of the path, any case; empty is every file), `exclude` (a part no path may hold, any case; empty drops none), `limit` (default 50, at most 1,000) | yes |
 | `GetActivity` | `GET /v1/source/activity` | `repo`, `commit`, `path` (empty is the whole repository), `bucket` (`hour`, `day`, `week`, `month` or `year`; empty is `month`) | yes |
 | `ListFileStats` | `GET /v1/source/files/stats` | `repo`, `commit`, `path` (a folder or a file; empty is every file), `limit` (default 50, at most 1,000) | yes |
-| `ListAuthors` | `GET /v1/source/authors` | `repo`, `commit`, `path` (empty is the whole repository) | yes |
+| `ListAuthors` | `GET /v1/source/authors` | `repo`, `commit`, `path` (empty is the whole repository), `since`, `until`, `limit` (the most authors to answer; 0 is every author), `active_since` (RFC 3339; `active` in the answer counts the authors with a commit at or after it) | yes |
 | `GetUpkeep` | `GET /v1/source/upkeep` | `repo`, `commit`, `path`, `as_of` (RFC 3339; empty is now) | no |
 | `GetBlame` | `GET /v1/source/blame` | `repo`, `commit`, `path` (a file) | yes |
 | `RunQuery` | `POST /v1/source/query` | `sql` (one `SELECT` or `WITH`), `limit` (rows, default 1,000, at most 100,000), `timeout` (default 10 s, at most 60 s) | no |
@@ -323,6 +323,8 @@ message; a `permission_denied` with no reason, such as a read refused to a membe
   refused with `resource_exhausted` and when to retry (see below); a correct token is never limited.
 
 `GetInfo` also says which build answers: `channel`, `installed_by`, `build_origin`, `signer`, `api_level` and `capabilities` (the same values as `ahto version -o json`, with the range rule a client applies: [commands](commands.md#ahto-version)).
+
+`api_level` is one integer, 1 today, raised by one only when behavior a client can see changes (a field removed or re-meant, a call changed); a new call, field or capability never raises it. `capabilities` is sorted and says what this gateway has on: the names the binary registers (`version-fields`, `upgrade`) and what its settings switch on, read when the gateway starts: `identity` (sign-in is served), `p2p.phone` (`p2p.phone.enabled` with `p2p.enabled`), `p2p.phone.agents` and `p2p.phone.terminals` (their own switches). A client uses a feature only when its name is in the list and ignores names it does not know. The rule is ADR 0082.
 
 `GetInfo.keeps_request_record` is true when the gateway keeps its idempotency record on disk (see "Idempotency keys"), so a client may send a keyed write again after a lost connection.
 
@@ -394,6 +396,10 @@ The developer workbench boards of the web app read five more rpcs:
   committed), `MAILMAP`, `SIGNED_OFF_BY`, `EMAIL`, `COMMITTER` or `UNKNOWN`.
   MCP answers leave out `COMMIT` to stay small; an absent `name_source` there means
   `COMMIT`.
+  `total` counts every author, `limit` or not, and with `active_since` `active` counts those
+  with a change at or after it, in the same call: a page that shows both numbers asks for
+  `limit=8&active_since=...` and lists eight authors, not all of them. For the whole history
+  of the default branch's head the call reads the kept list and walks no commits.
   `authors` in `ListFileStats` and `GetTree` counts a person once when the repository's
   `.mailmap` joins several emails.
 - `GetUpkeep` says whether `path` is still kept up, from the same authors: the last
@@ -485,6 +491,18 @@ answers `PERMISSION_DENIED`: the tree is the owner's own.
 | `ListLate` | `GET /v1/tasks/late` | open tasks past their due day, or planned to end after it, paged |
 | `WatchTasks` | `GET /v1/tasks/watch` | a stream of new ops |
 | `Export`, `Import` | `GET /v1/tasks/export`, `POST /v1/tasks/import` | the whole op log in the `ahto.task.v1` format |
+| `ClaimRole` | `POST /v1/roles/claim` | take a role of a project (the answer holds the lease token, once), or renew the lease with the token (120 s; renew at least every 30 s); refused with who holds it while another session's lease is live |
+| `ReleaseRole` | `POST /v1/roles/release` | give a role up (the holder only, with its token) |
+| `TakeOverRole` | `POST /v1/roles/takeover` | the owner takes a role from a live holder, with a reason that the log keeps (admin grant) |
+| `NoteRole` | `POST /v1/roles/notes` | one short line of the role's handoff log, from its holder with its token; secrets are masked |
+| `GetRole` | `GET /v1/roles` | the holder, the lease and the log folded, for the next holder; a read-only caller sees the holder's name, the epoch and the lease times only |
+
+A role is the seat of a long-running agent session in a project: one holder at a time, kept
+with a lease, and a handoff log it writes for the next holder (RFC 0056, "A role with one
+holder, a lease and a handoff log"). Its events are comment ops in the same log, so they export,
+import and sync with the tasks; the role itself is no task and no list counts it. The same calls
+are `ahto task role show|claim|release|takeover|note` and the MCP tools `task_get_role`,
+`task_claim_role`, `task_release_role`, `task_take_over_role` and `task_note_role`.
 
 States are `backlog`, `ready`, `doing`, `review`, `done` and `dropped`. A rollup counts the
 subtree below a task, not the task itself: total, done, dropped, hours and the latest due day.
@@ -604,6 +622,7 @@ protocol:
   limits:                       # per client; the defaults are on
     requests: {per_second: 20, burst: 200}      # HTTP requests, any surface
     calls: {per_second: 20, burst: 200}         # rpc calls, so a batch or a socket counts each one
+    tester: {requests: {per_second: 200, burst: 2000}, calls: {per_second: 200, burst: 2000}}  # off unless set: a signed-in read-only person, per person and never per address
     global: {per_second: 1000, burst: 2000}     # rpc calls of all clients together
     streams: 8                                  # open long-lived streams (Watch* and Run, see Rate limits) one person (or one client) holds at once
     wrong_token: {per_second: 0.083, burst: 5}  # wrong write tokens, per client
@@ -626,7 +645,14 @@ gRPC, MCP, WebSocket and MQTT. Reads, a signed-in gateway and a gateway without 
 as before. With no `protocol.write_token` set, `ahto serve` mints one at the first start and keeps
 it at 0600 under the data dir, as for a loopback gateway; `ahto write-token` prints it (in a
 container, `docker exec <name> ahto write-token`). The web app the gateway serves is not handed
-the token and has no field to enter it, so with sign-in off a browser reads only.
+the token, so it asks for it: a refused write opens a small prompt with a password field (the
+refusal's words, "Use token", Cancel), and Settings > Security has a row "Write token for this
+browser tab" with the same field, "Held for this tab" or "None held", and "Forget". The token is
+kept for that tab only (tab memory and `sessionStorage`), so a reload keeps it, a new tab does not
+have it and closing the tab forgets it. It is sent only in the `Ahto-Write` header (the `/ws` auth
+frame for the socket) and is never shown, put in an address, `localStorage`, a log or the bug-report
+text. A token the gateway refuses is forgotten at once. The page does not repeat a refused write: enter
+the token, then repeat the change. The field is not offered on a public gateway.
 `function.Test` is read-only (it keeps nothing) but runs the module the caller sends, so on
 such a gateway it needs the token too; a public gateway refuses it either way.
 
@@ -659,6 +685,13 @@ gets:
 
 - 429 with `Retry-After` and `too many requests` (or `too many calls`) over HTTP,
 - a `resource_exhausted` error over JSON-RPC, GraphQL, WebSocket, MQTT and MCP.
+
+A signed-in person who may only read (a tester, [identity](identity.md#give-a-tester-a-key)) can be
+counted by person and never by address, at `protocol.limits.tester` (`requests` and `calls`). It is off
+until the gateway sets any of it; a field left out of a set tester is ten times the client's, and it is off
+when the client's is off. `global` still caps their calls with everyone else's. A revoked, ended or
+unknown session is limited as a visitor. WebSocket calls take the tester rate and ask again for each call;
+MQTT calls stay at the client rate.
 
 Wrong write tokens have their own limit (`protocol.limits.wrong_token`, 5 at once, then one
 every 12 seconds, per client). The token is compared first, in constant time: a correct token
@@ -759,7 +792,7 @@ g, err := protocol.New(ctx, settings, protocol.Options{
     // A gRPC service served from inside the process, with no port.
     Local: []protocol.Local{{Name: "orders", Desc: &ordersv1.OrderService_ServiceDesc, Impl: &orders.Service{}}},
     // A surface of your own. A built-in name replaces that surface.
-    Surfaces: []protocol.Surface{protocol.NewSurface("hello", "/hello", func(g *protocol.Gateway) http.Handler {
+    Surfaces: []protocol.Surface{protocol.NewInvokingSurface("hello", "/hello", func(g *protocol.Gateway) http.Handler {
         return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
             rpc, _ := g.Lookup("orders.ListOrders")
             req, _ := protocol.Decode(rpc, nil)
@@ -769,6 +802,14 @@ g, err := protocol.New(ctx, settings, protocol.Options{
     })},
 })
 ```
+
+A surface that does not call an rpc through `Gateway.Call` or `Invoke` says which rpc each of
+its routes reads, with `protocol.NewRoutedSurface(name, path, route, handler)`: with sign-in on
+the gateway authorizes that rpc for the request before the handler runs, as it does for REST,
+and the handler serves the request it was authorized for (`protocol.Authorized`).
+`NewInvokingSurface` marks a handler whose every call goes through `Call` or `Invoke`, and
+`NewPublicSurface` one that answers the same to everyone. A surface made with `NewSurface`
+declares nothing, so it is not served (403) while sign-in is on.
 
 A service with its own settings embeds the base `config.Config` in its struct and loads it
 with `config.Load`, so it gets the same layers.

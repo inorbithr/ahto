@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/inorbithr/ahto/src/identity"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	ucli "github.com/urfave/cli/v3"
+
 	"github.com/inorbithr/ahto/skills"
 )
 
@@ -24,6 +27,9 @@ const setupToken = "test-write-token"
 // claude mcp get fails unless claudeHas, and every run is recorded.
 func fakeSetup(t *testing.T, onPath ...string) (*agentSetup, *bytes.Buffer, *[]string) {
 	t.Helper()
+	// keptHelper reads Claude Code's file from CLAUDE_CONFIG_DIR when it is set (a developer's
+	// shell often sets it), not from the fake home the tests write to.
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	home := t.TempDir()
 	var out bytes.Buffer
 	var calls []string
@@ -386,7 +392,7 @@ func TestSetupHelperPrefixKeepsTheMCPURLPort(t *testing.T) {
 	if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil {
 		t.Fatal(err)
 	}
-	if want := "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088"; s.helper != want {
+	if want := "docker exec -u ahto ahto ahto mcp-headers --listen 127.0.0.1:8088"; s.helper != want {
 		t.Errorf("helper %q, want %q", s.helper, want)
 	}
 }
@@ -404,7 +410,7 @@ func TestSetupClaudeEntryScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"claude mcp get ahto",
-		`claude mcp add-json --scope user ahto {"headersHelper":"docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088","type":"http","url":"http://127.0.0.1:8088/mcp"}`}
+		`claude mcp add-json --scope user ahto {"headersHelper":"docker exec -u ahto ahto ahto mcp-headers --listen 127.0.0.1:8088","type":"http","url":"http://127.0.0.1:8088/mcp"}`}
 	if got := strings.Join(*calls, "\n"); got != strings.Join(want, "\n") {
 		t.Errorf("commands:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))
 	}
@@ -438,7 +444,7 @@ func TestSetupHelperAddressFromTheURL(t *testing.T) {
 // address of --mcp-url: setup replaces it in its scope. Only the exact shapes setup writes
 // are touched, and the role is never changed (#1128).
 func TestSetupRepairsAHelperWithTheWrongAddress(t *testing.T) {
-	const prefix = "docker exec ahto ahto mcp-headers"
+	const prefix = "docker exec -u ahto ahto ahto mcp-headers"
 	for _, tc := range []struct {
 		name, helper string
 		role         string // this run's --agent-role: "" is owner
@@ -516,10 +522,10 @@ func TestSetupRepairsAHelperWithTheWrongAddress(t *testing.T) {
 func TestSetupChoosesAuth(t *testing.T) {
 	s, _, _ := fakeSetup(t, "claude")
 	s.probe = func(context.Context, string) (bool, error) { return true, nil }
-	if err := s.chooseAuth(t.Context(), "auto", "docker exec ahto"); err != nil || !s.identity || s.helper != "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8080" {
+	if err := s.chooseAuth(t.Context(), "auto", "docker exec ahto"); err != nil || !s.identity || s.helper != "docker exec -u ahto ahto ahto mcp-headers --listen 127.0.0.1:8080" {
 		t.Fatalf("auto on, prefix: %v %v %q", err, s.identity, s.helper)
 	}
-	if got := strings.Join(s.proxy, " "); got != "docker exec -i ahto ahto mcp-proxy --url http://127.0.0.1:8080/mcp" {
+	if got := strings.Join(s.proxy, " "); got != "docker exec -i -u ahto ahto ahto mcp-proxy --url http://127.0.0.1:8080/mcp" {
 		t.Fatalf("proxy: %q", got)
 	}
 	s.identity = false
@@ -528,13 +534,13 @@ func TestSetupChoosesAuth(t *testing.T) {
 	}
 	member, _ := identity.ParseAgentGrants("member")
 	s.identity, s.agent = false, &member
-	if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil || s.helper != "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8080 --member" ||
+	if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil || s.helper != "docker exec -u ahto ahto ahto mcp-headers --listen 127.0.0.1:8080 --member" ||
 		!slices.Equal(s.proxy[len(s.proxy)-2:], []string{"http://127.0.0.1:8080/mcp", "--member"}) {
 		t.Fatalf("member: %v %q %v", err, s.helper, s.proxy)
 	}
 	tasks, _ := identity.ParseAgentGrants("tasks")
 	s.identity, s.agent = false, &tasks
-	if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil || s.helper != "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8080 --grants tasks" ||
+	if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil || s.helper != "docker exec -u ahto ahto ahto mcp-headers --listen 127.0.0.1:8080 --grants tasks" ||
 		!slices.Equal(s.proxy[len(s.proxy)-3:], []string{"http://127.0.0.1:8080/mcp", "--grants", "tasks"}) {
 		t.Fatalf("tasks: %v %q %v", err, s.helper, s.proxy)
 	}
@@ -687,23 +693,31 @@ func TestSetupToolsUpdatesTheEntryInPlace(t *testing.T) {
 		name     string
 		identity bool
 		get      string
+		stored   string // the helper in Claude Code's file, when it is current
 		want     []string
 	}{
-		{"claude, bare entry", true, claudeGet("User", bare), []string{
+		{"claude, bare entry", true, claudeGet("User", bare), "", []string{
 			"claude mcp remove ahto --scope user",
 			`claude mcp add-json --scope user ahto {"headersHelper":"H","type":"http","url":"` + want + `"}`}},
-		{"claude, another tools value", true, claudeGet("Local", bare+"?tools=source"), []string{
+		{"claude, another tools value", true, claudeGet("Local", bare+"?tools=source"), "", []string{
 			"claude mcp remove ahto --scope local",
 			`claude mcp add-json --scope local ahto {"headersHelper":"H","type":"http","url":"` + want + `"}`}},
-		{"claude, already there", true, claudeGet("User", want), nil},
-		{"claude, token entry", false, claudeGet("User", bare, "Ahto-Write: "+setupToken), []string{
+		{"claude, already there", true, claudeGet("User", want), "ahto mcp-headers --listen 127.0.0.1:8080", nil},
+		{"claude, token entry", false, claudeGet("User", bare, "Ahto-Write: "+setupToken), "", []string{
 			"claude mcp remove ahto --scope user",
 			"claude mcp add --scope user --transport http ahto " + want + " --header Ahto-Write: " + setupToken}},
-		{"claude, another gateway", true, claudeGet("User", "http://10.0.0.5:8088/mcp"), nil},
+		{"claude, another gateway", true, claudeGet("User", "http://10.0.0.5:8088/mcp"), "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, out, calls := fakeSetup(t, "claude")
 			s.identity, s.helper, s.tools = tc.identity, "H", "core+task"
+			if tc.stored != "" {
+				// A current helper as keptHelper reads it: checkHelper finds it ahto's, for this address.
+				s.helper, s.listen = tc.stored, "127.0.0.1:8080"
+				if err := os.WriteFile(filepath.Join(s.home, ".claude.json"), []byte(`{"mcpServers":{"ahto":{"headersHelper":"`+tc.stored+`"}}}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			s.capture = func(name string, args ...string) (string, error) {
 				*calls = append(*calls, name+" "+strings.Join(args, " "))
 				return tc.get, nil
@@ -1055,4 +1069,292 @@ func TestSetupAntigravity(t *testing.T) {
 			t.Errorf("not rewritten:\n%s", b)
 		}
 	})
+}
+
+// The helper runs as the user that owns the gateway's files, whatever the image's default user is.
+func TestAsGatewayUser(t *testing.T) {
+	for in, want := range map[string]string{
+		"docker exec ahto":           "docker exec -u ahto ahto",
+		"podman exec -i ahto":        "podman exec -u ahto -i ahto",
+		"docker exec -u root ahto":   "docker exec -u root ahto",
+		"docker exec -iu 10001 ahto": "docker exec -iu 10001 ahto",
+		"docker exec --user=x ahto":  "docker exec --user=x ahto",
+		"docker exec -e A=u ahto":    "docker exec -u ahto -e A=u ahto",
+		"ssh host docker exec ahto":  "ssh host docker exec ahto",
+	} {
+		if got := asGatewayUser(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A kept headers helper is tried once. One the gateway refuses (unauthenticated, "sign in
+// first") is replaced by the helper for this run's agent credential; one that works is kept
+// (the negative control); a replacement that is refused too leaves the entry as it was; and an
+// owner run never writes the node's key for an agent.
+func TestSetupReplacesARefusedHelper(t *testing.T) {
+	const prefix = "docker exec -u ahto ahto ahto mcp-headers --listen 127.0.0.1:8088"
+	for _, tc := range []struct {
+		name, stored, role string
+		refuse             func(helper string) bool // the gateway refuses a helper
+		fail               string                   // the helper does not run: "stored" (the old one only) or "all"
+		replaced           bool
+		said               string
+	}{
+		{"owner helper refused, member now", prefix, "member", func(h string) bool { return !strings.Contains(h, "--member") }, "", true, "signs in with the agent credential member, never the node's key"},
+		{"the same helper works", prefix + " --member", "member", func(string) bool { return false }, "", false, "already has a headers helper"},
+		{"owner helper works, kept as before", prefix, "member", func(string) bool { return false }, "", false, "never changes the role"},
+		{"refused, and the replacement too", prefix, "member", func(string) bool { return true }, "", false, "did not work either"},
+		{"refused, owner run", prefix, "", func(string) bool { return true }, "", false, "never gets"},
+		{"the helper fails to run, the agent one works", prefix, "member", func(string) bool { return false }, "stored", true, "its old headers helper did not run: "},
+		{"the helper fails to run, the agent one too", prefix, "member", func(string) bool { return false }, "all", false, "did not work either"},
+		{"the helper fails to run, owner run", prefix, "", func(string) bool { return false }, "all", false, "did not run, so it was not replaced"},
+		{"someone else's helper fails to run", "ssh box ahto mcp-headers --listen 127.0.0.1:8088", "member", func(string) bool { return false }, "stored", false, "did not run, so it was not replaced"},
+		{"someone else's helper, refused", "ssh box ahto mcp-headers --listen 127.0.0.1:8088", "member", func(string) bool { return true }, "", false, "not one ahto wrote"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, out, calls := fakeSetup(t, "claude")
+			s.url = "http://127.0.0.1:8088/mcp"
+			if tc.role != "" {
+				g, _ := identity.ParseAgentGrants(tc.role)
+				s.agent = &g
+			}
+			if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil {
+				t.Fatal(err)
+			}
+			var tried []string
+			s.handshake = func(url string, argv []string) error {
+				tried = append(tried, strings.Join(argv, " "))
+				if tc.fail == "all" || (tc.fail == "stored" && strings.Join(argv, " ") == tc.stored) {
+					return fmt.Errorf("%w: the headers helper failed (exit 1)", errHelperFailed)
+				}
+				if tc.refuse(strings.Join(argv, " ")) {
+					return fmt.Errorf("%w: the gateway answered unauthenticated (sign in first)", errHelperRefused)
+				}
+				return nil
+			}
+			entry, _ := json.Marshal(map[string]any{"type": "http", "url": s.url, "headersHelper": tc.stored})
+			if err := os.WriteFile(filepath.Join(s.home, ".claude.json"), []byte(`{"mcpServers":{"ahto":`+string(entry)+`}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s.capture = func(name string, args ...string) (string, error) {
+				*calls = append(*calls, name+" "+strings.Join(args, " "))
+				return claudeGet("User", s.url), nil
+			}
+			if err := s.setup(t.Context(), []string{"claude"}); err != nil {
+				t.Fatal(err)
+			}
+			added, removed := "", false
+			for _, c := range *calls {
+				if strings.HasPrefix(c, "claude mcp add-json") {
+					added = c
+				}
+				removed = removed || strings.HasPrefix(c, "claude mcp remove")
+			}
+			if (added != "") != tc.replaced || removed != tc.replaced {
+				t.Fatalf("replaced=%v removed=%v, want %v: %q", added != "", removed, tc.replaced, *calls)
+			}
+			if tc.replaced && !strings.Contains(added, "mcp-headers --listen 127.0.0.1:8088 --member") {
+				t.Errorf("the new helper is not the member's: %s", added)
+			}
+			if !strings.Contains(out.String(), tc.said) {
+				t.Errorf("the output does not say %q:\n%s", tc.said, out)
+			}
+			if len(tried) == 0 || tried[0] != tc.stored {
+				t.Errorf("the stored helper was not tried first: %q", tried)
+			}
+		})
+	}
+}
+
+// Without --mcp-url, --helper-prefix reads protocol.listen from the target the prefix reaches
+// (`<prefix> ahto config`, as the gateway's own user), not the host's own listen port, and
+// fails with the way out when it cannot.
+func TestSetupReadsThePortThroughThePrefix(t *testing.T) {
+	var ran []string
+	capture := func(listen string, err error) func(string, ...string) (string, error) {
+		return func(name string, args ...string) (string, error) {
+			ran = append(ran, name+" "+strings.Join(args, " "))
+			return "log:\n  level: info\nprotocol:\n  listen: " + listen + "\n  tls: {}\n", err
+		}
+	}
+	u, err := prefixedMCPURL("docker exec ahto", capture("0.0.0.0:8088", nil))
+	if err != nil || u != "http://127.0.0.1:8088/mcp" {
+		t.Fatalf("%q %v", u, err)
+	}
+	if len(ran) != 1 || ran[0] != "docker exec -u ahto ahto ahto config" {
+		t.Errorf("ran %q", ran)
+	}
+	if u, err := prefixedMCPURL("podman exec -u root box", capture("127.0.0.1:9000", nil)); err != nil || u != "http://127.0.0.1:9000/mcp" {
+		t.Errorf("podman, own user: %q %v", u, err)
+	}
+	if _, err := prefixedMCPURL("docker exec ahto", capture("", nil)); err == nil || !strings.Contains(err.Error(), "--mcp-url") {
+		t.Errorf("no listen: %v", err)
+	}
+	if _, err := prefixedMCPURL("docker exec ahto", capture("", errors.New("no such container"))); err == nil || !strings.Contains(err.Error(), "--mcp-url") {
+		t.Errorf("a failed prefix: %v", err)
+	}
+}
+
+// The Action itself: with a fake docker on PATH and no --mcp-url, setup reports the address it
+// read there and not this host's own listen port.
+func TestSetupCommandTakesTheURLFromThePrefix(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\necho 'protocol:\n  listen: 0.0.0.0:8123'\n"
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil { //nolint:gosec // a fake command for the test
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "conf"))
+	var out bytes.Buffer
+	root := &ucli.Command{Name: "ahto", Writer: &out, ErrWriter: &out, Commands: []*ucli.Command{SetupCommand()}}
+	_ = root.Run(t.Context(), []string{"ahto", "setup", "--helper-prefix", "docker exec ahto", "--identity", "off", "--dry-run", "--agent", "claude"})
+	if !strings.Contains(out.String(), "mcp-url: http://127.0.0.1:8123/mcp") {
+		t.Errorf("setup did not take the address from the prefix:\n%s", out.String())
+	}
+}
+
+// The owner's case, end to end in one run: a user-scope entry at the --tools address whose
+// ahto-written headers helper (a docker exec with a revoked node key) does not run. With
+// --mcp-url at the gateway, --agent-role tasks and --tools core+task, setup tries the agent
+// helper first and then replaces the entry in its scope; a second run changes nothing.
+func TestSetupReplacesABrokenHelperAtTheToolsAddress(t *testing.T) {
+	const stored = "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088"
+	s, out, calls := fakeSetup(t, "claude")
+	s.url, s.tools = "http://127.0.0.1:8088/mcp", "core+task"
+	g, _ := identity.ParseAgentGrants("tasks")
+	s.agent = &g
+	if err := s.chooseAuth(t.Context(), "on", ""); err != nil {
+		t.Fatal(err)
+	}
+	var tried []string
+	s.handshake = func(url string, argv []string) error {
+		h := strings.Join(argv, " ")
+		tried = append(tried, url+" "+h)
+		if h == stored {
+			return fmt.Errorf("%w: the headers helper failed (exit 1)", errHelperFailed)
+		}
+		return nil
+	}
+	write := func(helper string) {
+		entry, _ := json.Marshal(map[string]any{"type": "http", "url": s.endpoint(), "headersHelper": helper})
+		if err := os.WriteFile(filepath.Join(s.home, ".claude.json"), []byte(`{"mcpServers":{"ahto":`+string(entry)+`}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(stored)
+	s.capture = func(name string, args ...string) (string, error) {
+		*calls = append(*calls, name+" "+strings.Join(args, " "))
+		return claudeGet("User", s.endpoint()), nil
+	}
+	s.run = func(name string, args ...string) error {
+		*calls = append(*calls, name+" "+strings.Join(args, " "))
+		if len(args) > 1 && args[1] == "add-json" {
+			var e struct {
+				Helper string `json:"headersHelper"`
+			}
+			_ = json.Unmarshal([]byte(args[len(args)-1]), &e)
+			write(e.Helper)
+		}
+		return nil
+	}
+	if err := s.setup(t.Context(), []string{"claude"}); err != nil {
+		t.Fatal(err)
+	}
+	var remove, add int
+	for i, c := range *calls {
+		switch {
+		case strings.HasPrefix(c, "claude mcp remove ahto --scope user"):
+			remove = i + 1
+		case strings.HasPrefix(c, "claude mcp add-json --scope user ahto") && strings.Contains(c, "--grants tasks"):
+			add = i + 1
+		}
+	}
+	if remove == 0 || add != remove+1 {
+		t.Fatalf("the entry was not replaced in its scope in one run: %q\n%s", *calls, out)
+	}
+	if len(tried) != 2 || !strings.HasSuffix(tried[0], stored) || !strings.Contains(tried[1], "--grants tasks") || !strings.HasPrefix(tried[1], s.endpoint()) {
+		t.Errorf("the old helper, then the agent one, were not tried in order: %q", tried)
+	}
+	if !strings.Contains(out.String(), "its old headers helper did not run") {
+		t.Errorf("the output does not say why:\n%s", out)
+	}
+
+	// The second run, with the helper it wrote: no call but the read.
+	*calls = nil
+	out.Reset()
+	if err := s.setup(t.Context(), []string{"claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(*calls, "\n"); got != "claude mcp get ahto" {
+		t.Errorf("the second run changed something:\n%s\n%s", got, out)
+	}
+}
+
+// ahtoShaped is the shapes setup writes, and nothing a user could have put another way.
+func TestAhtoShaped(t *testing.T) {
+	for h, want := range map[string]bool{
+		"ahto mcp-headers --listen 127.0.0.1:8088":                                     true,
+		"docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088 --member":           true,
+		"docker exec -u ahto ahto ahto mcp-headers --listen 127.0.0.1:8088":            true,
+		"podman exec --user=ahto ctr ahto mcp-headers --grants tasks":                  true,
+		"/opt/homebrew/Cellar/ahto/0.2.7/bin/ahto mcp-headers --listen 127.0.0.1:8088": true,
+		"'/Users/x/bin/ahto' mcp-headers --listen 127.0.0.1:8088":                      true,
+		"/Users/x/bin/ahto-wrapper mcp-headers":                                        false,
+		"docker -H ssh://prod exec ahto ahto mcp-headers":                              false,
+		"docker --context remote exec -e K=v ctr ahto mcp-headers --member":            false,
+		"docker run --rm -v /k:/k img ahto mcp-headers":                                false,
+		"docker exec ctr sh -c ahto mcp-headers":                                       false,
+		"docker exec -e K=v ctr ahto mcp-headers":                                      false,
+		"ssh box ahto mcp-headers --listen 127.0.0.1:8088":                             false,
+		"docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088 --extra":            false,
+	} {
+		if got := ahtoShaped(h); got != want {
+			t.Errorf("ahtoShaped(%q) = %v, want %v", h, got, want)
+		}
+	}
+}
+
+// TestReadHelper is the one recogniser both setup and doctor read a stored helper through:
+// its head words, address and role key, and whether ahto would have written it.
+func TestReadHelper(t *testing.T) {
+	for _, c := range []struct {
+		h      string
+		ok     bool
+		prefix string
+		listen string
+		role   string
+		shaped bool
+	}{
+		{"ahto mcp-headers --listen 127.0.0.1:8088", true, "", "127.0.0.1:8088", "owner", true},
+		{"docker exec -u ahto ctr ahto mcp-headers --listen=h:1 --member", true, "docker exec -u ahto ctr", "h:1", "member", true},
+		{"podman exec ctr ahto mcp-headers --grants tasks", true, "podman exec ctr", "", "tasks", true},
+		{"docker exec -i ctr ahto mcp-headers", true, "docker exec ctr", "", "owner", true},
+		{"ahto mcp-headers --grants bogus!", true, "", "", "bogus!", false},
+		{"ahto mcp-headers --other x", true, "", "", "owner", false},
+		{"/usr/bin/other --token x", false, "", "", "", false},
+	} {
+		hp, ok := readHelper(c.h)
+		if ok != c.ok {
+			t.Errorf("readHelper(%q) ok = %v, want %v", c.h, ok, c.ok)
+			continue
+		}
+		if ok {
+			if got := splitHead(hp.head); got != c.prefix {
+				t.Errorf("%q prefix = %q, want %q", c.h, got, c.prefix)
+			}
+			if hp.listen != c.listen {
+				t.Errorf("%q listen = %q, want %q", c.h, hp.listen, c.listen)
+			}
+			if got := roleKey(hp.role); got != c.role && c.shaped {
+				t.Errorf("%q role = %q, want %q", c.h, got, c.role)
+			}
+		}
+		if got := ahtoShaped(c.h); got != c.shaped {
+			t.Errorf("ahtoShaped(%q) = %v, want %v", c.h, got, c.shaped)
+		}
+	}
 }

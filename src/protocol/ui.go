@@ -160,7 +160,7 @@ func uiFile(ui fs.FS, name, token string, w http.ResponseWriter, r *http.Request
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
 	if strings.HasPrefix(name, "assets/") {
-		h.Set("Cache-Control", "public, max-age=31536000, immutable")
+		h.Set("Cache-Control", ImmutableCache)
 	} else {
 		h.Set("Cache-Control", "no-cache")
 	}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -39,8 +40,10 @@ import (
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/logger"
+	"github.com/inorbithr/ahto/src/monitor"
 	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/picture/pictureservice"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/record/duck"
 	"github.com/inorbithr/ahto/src/runs"
@@ -63,6 +66,12 @@ type Settings struct {
 	// helps on the owner's machine, such as DuckDB's text for a failed query. Off by
 	// default; AHTO_PUBLIC turns it on.
 	Public bool `yaml:"public"`
+
+	// NeverShare are repository identity-key globs (host/path) that no share glob, scoped
+	// grant, dispatch list, bundle publish or peer fetch may let out of this node, kept apart
+	// from the membership log because it describes this node's own data (atlas/rfc/0062). The
+	// owner on this machine still reads them. Empty by default; a change is taken on a reload (SIGHUP) and is checked by Validate first.
+	NeverShare []string `yaml:"never_share"`
 
 	// Protocol is the gateway.
 	Protocol protocol.Settings `yaml:"protocol"`
@@ -102,6 +111,15 @@ type Settings struct {
 
 	// SelfReview is the nightly self-review switch; see atlas/rfc/0040. Off by default.
 	SelfReview selfreview.Settings `yaml:"self_review"`
+
+	// Identity is the node's sign-in settings: the company sign-in providers' client secret
+	// files (atlas/rfc/0059) and the command line's own owner key (ownerKey, ADR 0087); see
+	// package identity.
+	Identity identity.Settings `yaml:"identity"`
+
+	// Monitors are the checks the gateway runs on a timer and keeps a series of; see
+	// package monitor and atlas/rfc/0057. With none, nothing runs and no file is made.
+	Monitors monitor.Settings `yaml:"monitors"`
 }
 
 // PublicMode reports public mode, for what runs before the gateway is built (startPerf).
@@ -118,13 +136,75 @@ func (s *Settings) SetDefaults(env config.Environment) {
 	s.Tasks.SetDefaults()
 	s.Debug.SetDefaults()
 	s.Runs.SetDefaults()
+	s.Monitors.SetDefaults()
 }
 
-// Validate reports every problem of the settings.
-func (s Settings) Validate() error {
+// printOnlyKey marks a context whose command only prints the settings (printOnly).
+type printOnlyKey struct{}
+
+// printOnly reports whether ctx belongs to a command that only prints the settings. Before sets it
+// for `config`, so the loader skips the checks that read this machine's key files.
+func printOnly(ctx context.Context) bool { v, _ := ctx.Value(printOnlyKey{}).(bool); return v }
+
+// Validate reports every problem of the settings, with the host-state checks.
+func (s Settings) Validate() error { return s.ValidateContext(context.Background()) }
+
+// ValidateContext is Validate; for a print-only command (printOnly) it leaves out the check of the
+// CA key file, which lives in one user's data dir (the shape checks stay).
+func (s Settings) ValidateContext(ctx context.Context) error {
 	// The query engine may read every file under lake.dir (query.Engine.LockDown), so
 	// the run table, which holds prompts and tool output, must live elsewhere.
-	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir))
+	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir), s.Monitors.Validate(), p2p.CheckNeverShare(s.NeverShare, s.P2P.Networks, s.Agents.Dispatch.Repos), s.neverNeedsSignIn(), s.publicAuthority(!printOnly(ctx)))
+}
+
+// neverNeedsSignIn refuses never_share on a gateway others reach (public, or protocol.allow_remote)
+// with sign-in off: without identity it cannot tell a remote caller from the owner, so the list
+// would bar nothing there (atlas/rfc/0062). Sign-in is on when p2p runs a network whose
+// authority member this node is.
+func (s Settings) neverNeedsSignIn() error {
+	if len(s.NeverShare) == 0 || (!s.Public && !s.Protocol.AllowRemote) {
+		return nil
+	}
+	if s.P2P.Enabled && slices.ContainsFunc(s.P2P.Networks, func(n p2p.Network) bool { return n.Authority.Member }) {
+		return nil
+	}
+	return errors.New("never_share is set on a gateway others reach (public or protocol.allow_remote) with sign-in off, where it would bar nothing: turn sign-in on (p2p authority member) or keep the gateway on loopback")
+}
+
+// publicAuthority keeps a public node's sign-in apart from any network it only belongs to (atlas/rfc/0059,
+// section 14). A public node that is also a relay or bootstrap member of a network someone else runs must
+// never take that network's membership log as its identity: whoever admins that network would then admin
+// the node, and every person it signs in would join that network. So the network whose authority.member is
+// set must be one this node founded, shown by the CA key it holds: the key file at p2p's CAKeyPath must
+// load and its public key must be the network's ca. A bootstrap node's entry (id, ca, announce, listen) has
+// no bootstrap list either, so the list proves nothing. No other network of the node may be the same one
+// (same id or ca). Key material is never printed. holdsKey false skips the CA key check, for a command
+// that only prints the settings, which may run as another user than the node's.
+func (s Settings) publicAuthority(holdsKey bool) error {
+	if !s.Public || !s.P2P.Enabled {
+		return nil
+	}
+	var errs []error
+	for i, n := range s.P2P.Networks {
+		if !n.Authority.Member {
+			continue
+		}
+		if holdsKey && !s.holdsOwnCA(n) {
+			errs = append(errs, fmt.Errorf("p2p.networks[%d] (%s): a public node's sign-in network must be one this node founded, but this node holds no CA key that matches its ca (%s): a public node that relays for another network must not use that network as its identity; give the node its own network for sign-in", i, n.ID, s.P2P.CAKeyPath(n)))
+		}
+		for j, o := range s.P2P.Networks {
+			if j != i && (o.ID == n.ID || n.CA != "" && o.CA == n.CA) {
+				errs = append(errs, fmt.Errorf("p2p.networks[%d] (%s) is the same network as p2p.networks[%d] (%s): a public node's sign-in network must not be one of its other p2p networks", i, n.ID, j, o.ID))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// holdsOwnCA reports whether the CA key file of n loads and its public key is n's ca.
+func (s Settings) holdsOwnCA(n p2p.Network) bool {
+	k, _, err := p2p.LoadEd25519(s.P2P.CAKeyPath(n), false)
+	return err == nil && n.CA != "" && p2p.FormatCA(k.Public().(ed25519.PublicKey)) == n.CA
 }
 
 // debuggerOnly are the Debugger's RPCs no MCP client may call. A probe goes live only
@@ -197,11 +277,25 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		closeBack()
 		return nil, nil, nil, err
 	}
+	mons, err := monitorService(ctx, cmd, cfg, set, m)
+	if err != nil {
+		closeBack()
+		return nil, nil, nil, err
+	}
+	closeBack0 := closeBack
+	closeBack = func() { mons.Close(); closeBack0() }
 	ts, peer, closeTasks := taskService(ctx, cmd, cfg, func(name string) (string, bool) {
 		_, key, ok := src.ResolveRepo(name)
 		return key, ok
 	})
 	ts.SetPublic(cfg.Public)
+	// The full view of a role is the tasks.write grant's; with sign-in off every caller is
+	// the owner's own machine and has it.
+	ts.WithRoleView(func(ctx context.Context) bool { return m == nil || m.svc.MayWriteTask(ctx, "") })
+	ags.SetTasks(func(ctx context.Context, id string) (bool, error) { // a run ties to a task the caller may write
+		_, ok := ts.RepositoryOf(id)
+		return ok && (m == nil || m.svc.MayWriteTask(ctx, id)), nil
+	})
 	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, dec, src, m, peer), dispatch(ctx, cmd, cfg, ags, m, net, src.ResolveRepo)
 	closeRuns := func() { closeDispatch(); closeTable() }
 	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src, memberSnapshot(m))
@@ -226,10 +320,11 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		net = p2p.NewServer(nil, nil)
 	}
 	net.WithOps(p2pOps(ctx))
-	if m == nil && (cfg.Public || cfg.Protocol.AllowRemote) {
-		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), p2p.Name+".*", p2p.PhoneLinkName+".*") // the phone link follows the same rule (RFC 0052, issue #1574)
+	if denyP2P(cfg, m != nil) {
+		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), p2p.Name+".*", p2p.PhoneLinkName+".*", pictureservice.Name+".*") // the phone link follows the same rule (RFC 0052, issue #1574), and so does the picture service (RFC 0060)
 	}
 	cfg.Protocol.MCP.Deny = append(slices.Clip(cfg.Protocol.MCP.Deny), debuggerOnly...)
+	cfg.Protocol.MCP.Deny = append(cfg.Protocol.MCP.Deny, pictureservice.Name+".*") // the terminal app's loopback channel, not an agent tool (RFC 0060)
 	var calls *protocol.CallLog
 	if !cfg.Public && !cfg.Protocol.AllowRemote {
 		calls = protocol.NewCallLog()
@@ -247,7 +342,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	closeSources := closeBack
 	closeBack = func() { closeDebug(); closeSources(); closeRuns(); closeTasks() }
 	local := make([]protocol.Local, 0, 10)
-	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, src.Deps().Local, fns.Local, set.Local, ags.Local, dec.Local, ts.Local, dbg.Local, net.Local} {
+	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, src.Deps().Local, fns.Local, set.Local, ags.Local, dec.Local, ts.Local, dbg.Local, net.Local, mons.Local, pictureservice.New().Local} {
 		one, err := l()
 		if err != nil {
 			closeBack()
@@ -267,6 +362,20 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		}
 		local = append(local, one)
 	}
+	surfaces := append(src.Surfaces(), fns.Surfaces()...)
+	if m != nil { // the browser's two routes of the provider sign-in, on the one mux (RFC 0059)
+		sf, err := wireSignIn(cfg, m, ph)
+		if err != nil {
+			closeBack()
+			return nil, nil, nil, err
+		}
+		if sf != nil {
+			surfaces = append(surfaces, sf)
+		}
+	}
+	if cmd.Name == "serve" { // the host probe runs once, off the request path, so GetSandbox only reads it
+		go sandbox.Probe(sandboxProbeOptions(cfg))
+	}
 	opts := protocol.Options{
 		Version:         cmd.Root().Version,
 		Environment:     string(cfg.Env),
@@ -277,12 +386,20 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		LastUncleanStop: restartsFrom(ctx).LastUncleanText(),
 		Builds:          src.BuildLog().Builds,
 		SpillHits:       src.BuildLog().SpillCapHits,
-		Surfaces:        append(src.Surfaces(), fns.Surfaces()...),
+		Surfaces:        surfaces,
 		Binary:          src.Binaries(),
 		UI:              webApp(cmd),
 		Calls:           calls,
-		Builtin:         fns.IsBuiltin,
-		ResolveRepo:     src.ResolveRepo, // the one hook: identity's scoped roles and the pin both use it
+		Features: func() []string { // what the settings switch on, for GetInfo capabilities
+			out := cfg.P2P.Capabilities()
+			if m != nil {
+				out = append(out, "identity")
+			}
+			return out
+		},
+		Sandbox:     func() *sandbox.Report { return sandbox.Probe(sandboxProbeOptions(cfg)) },
+		Builtin:     fns.IsBuiltin,
+		ResolveRepo: src.ResolveRepo, // the one hook: identity's scoped roles and the pin both use it
 		NotReady: func() (string, string) { // the heads first, then the authority (sign-in needs its genesis)
 			if r := src.Loading(); r != "" {
 				return source.Name, r
@@ -296,16 +413,18 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		},
 	}
 	if m != nil {
-		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins
-		if !cfg.Protocol.AllowRemote {
-			m.svc.Owner = m.owner // a gateway open to remote callers mints no one-time code
-		}
+		opts.NodeCredential = func() string { return hex.EncodeToString(m.owner) }
+		m.svc.Public, m.svc.Origins, m.svc.TesterLimits = cfg.Public, cfg.Protocol.Origins, cfg.Protocol.Limits.Tester
+		m.svc.Owner, m.svc.Remote = m.owner, cfg.Protocol.AllowRemote // a gateway open to remote callers mints no one-time code
 		m.svc.Builtin = fns.IsBuiltin
-		m.svc.Resolve = opts.ResolveRepo // a scoped role holds for the repository a call resolves to
-		m.svc.TaskRepo = ts.RepositoryOf // and a scoped tasks.write for the tasks of the repositories its glob matches
+		m.svc.AnyRepoKey = src.AnyRepoKey
+		m.svc.Resolve = opts.ResolveRepo                      // a scoped role holds for the repository a call resolves to
+		m.svc.Shares, m.svc.Network = net.Shares(), m.network // a member reads what the share list gives its network
+		m.svc.TaskRepo = ts.RepositoryOf                      // and a scoped tasks.write for the tasks of the repositories its glob matches
 		local = append(local, m.svc.Local())
 		opts.Authorize, opts.Hide, opts.Holds, opts.Recheck, opts.Authority, opts.Grants = m.svc.Authorize, m.svc.Hide, m.svc.Holds, m.svc.Reauthorize, m.svc.AuthorityStatus, m.svc.Grants
-		opts.NamesVisible = m.svc.MayListRepositories
+		opts.NamesVisible, opts.Redact, opts.SessionError = m.svc.MayListRepositories, m.svc.Redact, m.svc.SessionError
+		opts.Tester = m.svc.Tester
 	}
 	opts.Local = local
 	// Only `ahto serve` keeps the request record in a file (it holds the file lock, as for
@@ -329,7 +448,13 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		closeBack()
 		return nil, nil, nil, err
 	}
+	if m != nil {
+		m.svc.Kick = g.Kick // a removal ends the person's open streams at once, not at the next recheck
+	}
 	start = func() <-chan struct{} {
+		if cmd.Name == "serve" { // only `ahto serve` runs checks: bench and the other in-process gateways make none
+			mons.Start(ctx)
+		}
 		src.Start()
 		fns.Start(ctx)
 		if !cmd.Bool("stdio") {
@@ -598,6 +723,15 @@ func logLost(lost []runs.Run, err error) {
 	}
 }
 
+// denyP2P reports whether the gateway leaves the P2P, phone-link and picture services out of its
+// catalog: on a public node always, sign-in on or off (a role does not make a public node's peer
+// IDs, addresses and members any safer to list, and the admin who needs them has the CLI on the
+// machine, atlas/rfc/0059 section of 2026-12-17), and with protocol.allow_remote while sign-in
+// is off, where nothing says who is an admin.
+func denyP2P(cfg Settings, signIn bool) bool {
+	return cfg.Public || (cfg.Protocol.AllowRemote && !signIn)
+}
+
 // debugDeny names the debugger rpcs a public or remote gateway leaves out of its
 // catalog: all of them without sign-in, and with it every unary and streaming rpc but
 // GetNodeStats, which an admin may read.
@@ -818,7 +952,7 @@ func storeLimits(cfg Settings) duckdb.StoreLimits {
 func taskOptions(cfg Settings) task.Options {
 	var o task.Options
 	if cfg.P2P.Enabled {
-		if n, err := cfg.P2P.Network(""); err == nil {
+		if n, err := keyNetwork(cfg.P2P); err == nil {
 			if key, id, err := p2p.LoadKey(cfg.P2P.KeyPath(n), false); err == nil {
 				o.PeerID, o.Sign = id.String(), key.Sign
 			}
@@ -1295,12 +1429,15 @@ func nodeStats(cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) *nod
 	if err != nil {
 		return nil
 	}
-	n, err := cfg.P2P.Network("")
+	n, err := keyNetwork(cfg.P2P)
 	if err != nil {
 		return nil
 	}
+	// The network's fingerprint is the one ListNetworks names and `node stats verify` matches
+	// (invite and membership log: the v1 genesis hash, else the v2 one), not the sign-in
+	// fingerprint a node with both logs also holds (m.svc.Fingerprint), issue #1851.
 	fp := func() (string, error) { return net.Fingerprint(n.ID) }
-	if m != nil {
+	if net == nil {
 		fp = m.svc.Fingerprint
 	}
 	return &nodestats.Collector{

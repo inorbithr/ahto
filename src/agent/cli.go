@@ -27,6 +27,10 @@ type cliAgentBase struct {
 	// run's proxy; empty means any. An older CLI is refused in API key mode.
 	minKey string
 
+	// runAs is agents.run_as: the user the program runs as (runas.go). Empty runs it as
+	// the gateway's own user.
+	runAs string
+
 	verMu   sync.Mutex
 	ver     string // the CLI's --version line
 	verRead bool   // ver is set
@@ -36,6 +40,26 @@ type cliAgentBase struct {
 // the CLI sends as its API key. The real key stays in ahto; the proxy accepts only the
 // token and swaps the real key in on the way out. The zero value means no proxy.
 type keyRoute struct{ url, token string }
+
+// setRunAs is called by the registry with agents.run_as.
+func (b *cliAgentBase) setRunAs(spec string) { b.runAs = spec }
+
+// runUser resolves agents.run_as and makes its home; nil, nil when it is not set.
+func (b *cliAgentBase) runUser() (*runUser, error) {
+	if b.runAs == "" {
+		return nil, nil
+	}
+	u, err := lookupRunUser(b.runAs)
+	if err == nil {
+		if err = u.checkHome(); err != nil {
+			err = fmt.Errorf("agent: run_as home %s: %w", u.home, err)
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrNotReady, err)
+	}
+	return u, nil
+}
 
 func (b *cliAgentBase) Info() Info {
 	return Info{Name: b.name, Kind: cmp.Or(b.kind, KindCLI), Auth: b.cfg.Auth, Model: b.cfg.Model, Sandbox: b.cfg.Sandbox, Enabled: b.on, AskModel: b.cfg.AskModel, Models: b.cfg.Models, Timeout: b.cfg.Timeout}
@@ -103,6 +127,19 @@ func (b *cliAgentBase) keyVersion(ctx context.Context) error {
 // start resolves the binary and starts one run of it. done, when not nil, is called once
 // when the run ends, or at once when it cannot start.
 func (b *cliAgentBase) start(ctx context.Context, t Task, args []string, env []string, stdin string, ps parser, done func(), token string) (<-chan Event, error) {
+	u, err := b.runUser()
+	if err != nil {
+		if done != nil {
+			done()
+		}
+		return nil, err
+	}
+	return b.startAs(ctx, t, args, env, stdin, ps, done, token, u)
+}
+
+// startAs is start for a run as u (nil: the gateway's own user), which the caller resolved
+// with runUser so it could hand its own files to u (Run of claude does).
+func (b *cliAgentBase) startAs(ctx context.Context, t Task, args []string, env []string, stdin string, ps parser, done func(), token string, u *runUser) (<-chan Event, error) {
 	if done == nil {
 		done = func() {}
 	}
@@ -119,7 +156,10 @@ func (b *cliAgentBase) start(ctx context.Context, t Task, args []string, env []s
 		done()
 		return nil, fmt.Errorf("%w: %s is not installed", ErrNotReady, b.cfg.Binary)
 	}
-	return runProcess(ctx, proc{path: path, args: args, env: env, dir: t.Dir, stdin: stdin, timeout: b.cfg.Timeout, setting: settingKey(b.name, b.kind), done: done, secrets: agentSecrets(b.cfg, b.mcp, token)}, ps)
+	if u != nil {
+		env = u.env(env)
+	}
+	return runProcess(ctx, proc{path: path, args: args, env: env, runAs: u, dir: t.Dir, stdin: stdin, timeout: b.cfg.Timeout, setting: settingKey(b.name, b.kind), done: done, secrets: agentSecrets(b.cfg, b.mcp, token)}, ps)
 }
 
 // keyProxy starts the run's credential proxy in API key mode: a Route to b.api whose

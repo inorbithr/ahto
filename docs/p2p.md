@@ -59,9 +59,13 @@ a network shares nothing until you add an entry.
 shared with acme is not shared with beta. Edit the list and send SIGHUP, or restart, to apply
 it.
 
+A repository on the node's `never_share` list ([private repositories](private-repositories.md)) is
+never shared: it beats every `share` glob, however wide, and a `share` entry that names one outright
+stops the node starting.
+
 What `share` does today: the node loads it, validates it (each error names the field, such
-as `p2p.networks[0].share[1].access`), reports it through the API below, and enforces it in one
-place: a run another peer dispatches here. The node takes that run only when the repository is
+as `p2p.networks[0].share[1].access`), reports it through the API below, and enforces it in two
+places: a run another peer dispatches here and a member's reads. The node takes that run only when the repository is
 in `agents.dispatch.repos` and the share list of the network that signed the caller in gives it
 `run` access. The network is the one with `authority.member` set, since its membership log is
 what signs callers in. Otherwise the call fails with `PERMISSION_DENIED`, naming the repository
@@ -71,6 +75,25 @@ next call.
 
 The gate fails closed. A node with no `authority.member` has no network to ask, so every
 dispatched run is denied, and an empty share list denies every one too.
+
+The second place is a member's reads. A person who is a member of the network (the member role,
+network-wide) reads the repositories the share list of that network gives `read` (or `run`), plus
+a short list of node-level reads that carry no repository data (`Ping`, `GetInfo`,
+`ListServices`, `WatchStatus` and `GetAuthorityStatus`). The check runs on every call, for a
+signed-in caller that reaches the gateway from another machine:
+
+- a call that names repositories (`repo`, `repository`, `repository_id`, or every entry of
+  `repositories`) is allowed when each name resolves to one repository and each is shared;
+  otherwise it is refused with `PERMISSION_DENIED`, "this repository is not shared with your
+  network";
+- every other read is refused for a member until each service filters its answers to the shared
+  set; a member reads a shared repository by name;
+- not held to the list: an admin, a caller on this machine's own socket (loopback, the node's
+  owner at `ahto ui`), and a member role scoped to a repository glob, which is an explicit grant
+  for those repositories.
+
+A node with no `authority.member`
+has no sign-in, so there is no member to hold to the list.
 
 Nothing else leaves the node through a network yet except membership, so nothing else asks the
 share list. The sending side does not check it: a node that dispatches a run learns from the
@@ -97,6 +120,7 @@ names in JSON are the proto's, in snake_case (`peer_id`, `log_entries`).
 | `POST /v1/p2p/networks/{network}/invites` | `CreateInvite`: body `{ttl_seconds, bootstrap}` (`ttl_seconds` 0 takes the default, 24 hours, 1 hour for a network with a psk, at most 168 hours). Returns `network`, `invite`, `fingerprint`, `expires` and `needs_psk`, true for a psk network (the joiner then sends back a grant key). The CA key is read from the node's own key file; REST takes no `--ca-key`. Send the fingerprint to the invitee apart from the invite |
 | `POST /v1/p2p/networks:join` | `JoinNetwork`: body `{invite, fingerprint, listen}`. On a psk network with no `listen`, the saved network gets TCP-only listen addresses (a psk works over TCP only). Checks the signature, expiry and fingerprint, then writes the saved settings, the log's genesis entry and the node key. Returns `network`, `fingerprint`, `peer_id` (give it to the admin to admit), `grant_key` (for a psk network: the admin's `admit --grant` takes it), `invite_id`, `settings` (the file written) and `restart_required: true`: a running gateway holds only the networks it started with, so a network already in the saved settings is refused. The MCP tools are `p2p_create_invite` and `p2p_join_network` |
 | `POST /v1/p2p/networks/{network}/join:announce` | `AnnounceJoin` (admin): body `{invite, name, device_kind}`, after `JoinNetwork` has saved the network and the gateway runs it (`restart_required` false). Sends this node's join request to the admin the invite names, through the same join protocol a phone uses, and returns `compare_code` (six digits) and `admin_peer_id`. It tries at most four of the invite's addresses, within 30 seconds in all. The admin sees the request in `ListJoinRequests` and `WatchJoinRequests` with the same `compare_code`, the name and the `device_kind` (a desktop client sends `DEVICE_KIND_COMPUTER`). It admits nothing. Typed refusals (ErrorInfo reason): `invite_unknown`, `invite_expired`, `invite_revoked`, `join_name_refused` (INVALID_ARGUMENT); `already_member` (ALREADY_EXISTS); `network_not_running` with metadata `restart_required` (FAILED_PRECONDITION: JoinNetwork saved the network and the reload failed, so restart the gateway and call again); `admin_unreachable` (UNAVAILABLE); `join_rate_limited`, `join_requests_full` (RESOURCE_EXHAUSTED). The MCP tool is `p2p_announce_join` |
+| `POST /v1/p2p/networks/{network}/join-requests/{peer_id}:decline` | `DeclineJoinRequest` (admin): body `{}`. Declines a waiting join request: signs the revoke entry for `peer_id` into the log (what `ahto p2p revoke` signs), drops the request and reloads the log, so the joiner's next `GetJoinStatus` reads `DECLINED`. Returns `peer_id` and `entry_index`. Typed refusals (ErrorInfo reason): `join_request_unknown` (NOT_FOUND); `already_member`, `not_admin` (FAILED_PRECONDITION). The MCP tool is `p2p_decline_join_request` |
 | `GET /v1/p2p/networks/{network}/join-status` | `GetJoinStatus` (admin): where this node's last join request stands: `state` `JOIN_STATE_PENDING`, `ADMITTED` (this node's log names it live), `DECLINED` (the admin's log revoked it) or `EXPIRED` (the admin no longer lists it and the invite is over); unspecified when none was sent. With the `compare_code`, `admin_peer_id`, `announced` and `checked`. While pending it asks the admin on a fresh pairing connection at most once per 10 seconds (its own limit on the admin, apart from announces) and answers the last result in between; the admin's wire answer is never admitted (only the joiner's own log says that); a peer revoked or expired before reads declined; it needs the invite to be live on the admin, so a declined answer reaches only a joiner that asks before the invite ends |
 
 | `POST /v1/p2p/networks/{network}/members` | `AdmitMember` (admin): body `{peer_id, name, invite_id, grant_key, grant_ttl_seconds}`. Signs the peer into the log with the CA key on this node, the same as `ahto p2p admit`. With a `grant_key` it also returns `grant`, the psk sealed to that node and bound to the admit entry (`grant_ttl_seconds` 0 takes 24 hours). The MCP tool is `p2p_admit_member` |
@@ -350,8 +374,16 @@ from behind NAT. Only the demo's operator deploys this; the steps are:
 1. **Make the CA offline.** On a machine that is not the demo node, set up the network and run
    `ahto p2p ca init`. Keep `<id>.ca.key` there.
 2. **Make the demo node's key** with `ahto p2p init --network <id>` on the demo node, and
-   `admit` its peer ID with `--role bootstrap --role relay` on the CA machine. Copy the log to
-   the demo node or `publish` it once it runs.
+   `admit` its peer ID with `--role bootstrap --role relay` on the CA machine. A new node must
+   be seeded by copy: a node with an empty log refuses every peer, so `publish --to` it is
+   refused ("this node is not on its list") until the node holds a log that lists it. Copy the
+   network's `<id>.members` (the CA-signed log, public data) into the node's p2p directory and
+   restart ahto.
+   The relay-only deploy run (`--tags ahto_relay`) does both halves, in two runs: run 1 makes the
+   key (as the `ahto` user, once), prints the peer ID and turns p2p on (ahto starts with a key and
+   no log, and refuses peers); the CA owner admits that ID; run 2 with
+   `-e ahto_relay_members_file=<path to <id>.members>` copies the log next to the key (mode 0640)
+   and restarts ahto.
 3. **Configure the demo node:**
 
    ```yaml
@@ -369,9 +401,15 @@ from behind NAT. Only the demo's operator deploys this; the steps are:
          announce: ["/ip4/203.0.113.10/udp/4100/quic-v1", "/ip4/203.0.113.10/tcp/4100"]
    ```
 
-   Open UDP and TCP 4100 to it. Today that is by hand (`ufw allow 4100/tcp` and `ufw allow 4100/udp`,
-   no `limit`): the deploy role opens only SSH, 80 and 443 and has no port variable yet. Keep `public: true` for the site: a public gateway without
+   The deploy role does both. `deploy/ansible/vars/demo-relay.yml` holds the shared part (UDP and TCP 4100,
+   plain allow, no `limit`, and the `p2p:` settings above); the network id, CA key and announce addresses go in an
+   extra-vars file kept outside the repo, at a path the operator chooses (for example `~/<private dir>/demo-relay-host.yml`), as `ahto_p2p_network`; it holds only those three, no secrets. Run `scripts/demo-server.sh root@<host> -e
+   @vars/demo-relay.yml -e @<host file>` (the script runs in `deploy/ansible`, so the repo file is `@vars/...`; the host file's path must be absolute) (`deploy/ansible/README.md`); rebuilding the host is the same command again. On a host that was set up another way, `DOMAIN=<the demo domain> scripts/demo-server.sh root@<host> -e @vars/demo-relay.yml -e @<host file> --tags ahto_relay` adds only the relay (the `p2p:` block of its `ahto.yaml`, and the firewall rule) and keeps the rest of its config. Without them the role opens
+   only SSH, 80 and 443 and writes no `p2p:` section. Keep `public: true` for the site: a public gateway without
    sign-in does not serve P2PService, and the demo node shares nothing.
+   To turn sign-in on at that host later, `--tags ahto_identity` ([identity](identity.md), "Turn it on at an existing public host")
+   adds the node's own network, kept apart from the `demo` network it relays for, to the same `p2p:` block; a later
+   `--tags ahto_relay` run keeps it.
 4. **Invite a laptop.** On the CA machine, `ahto p2p invite --network demo --bootstrap
    /ip4/203.0.113.10/udp/4100/quic-v1/p2p/<demo peer id>`. The laptop runs `ahto p2p join`,
    the CA machine admits the peer ID it prints and publishes, and the laptop restarts
@@ -429,6 +467,11 @@ All off by default; with them off a node behaves exactly as before.
 | `nat.relay_client` | a server that is not publicly reachable keeps a reservation on the network's relays (live members with the `relay` role); a client mode node holds none but may dial through a circuit. Needs `nat.autonat`. |
 | `nat.reachability` | `auto` (default) waits for AutoNAT to say whether the node is public, as go-libp2p does; `private` says the node is behind NAT at once, so a `relay_client` reserves on a member relay without waiting (a Mac behind a home router whose only peer is the relay may never leave AutoNAT's unknown state); `public` says it is dialable, so it never reserves. A wrong value costs: `public` behind NAT means no reservation and an unreachable node; `private` on a reachable node means peers are relayed when a direct connection would work, which adds relay load and latency. Does not change `relay_service`, which starts the hop on its own; `public` with `relay_service: true` starts the hop at once, so it needs `relay_limits.member_session: true` (refused otherwise, like `always`). |
 | `phone.enabled` | off. Serves `PhoneLinkService` (`phonelink_*` tools, `/v1/phone/...`) to the terminal app on this machine: it publishes items for the paired phone and reads the phone's signed answers back, all on loopback (RFC 0052). Needs `p2p.enabled`. Every method needs the grant `phone.link` (or a network admin) while sign-in is on and a loopback caller with the write token while it is off; a public or remote-open gateway without sign-in leaves it out. The phone stream (`/ahto/<network-id>/phone/1.0.0`) is served by the same setting: only a live member the app has paired may open it, frames are at most 128 KiB, answers at most 10 per second per stream; a network a hot Reload starts gets it without a restart. |
+| `phone.agents` | off. Lets the terminal app publish its agents table and one status value to the phones it paired (`PublishAgents`, `PublishStatus`; RFC 0052 step 8). Names and projects are the person's data: they go only to the paired phones, are held in memory until the publisher's `WatchLink` ends, and are never logged. Needs `phone.enabled`. |
+| `phone.push.enabled`, `phone.push.key_file`, `phone.push.key_id`, `phone.push.team_id`, `phone.push.topic` | off. Sends one generic APNs alert (`Ahto: a question is waiting`, sound, time-sensitive, collapse id `ahto-ask`, nothing of the item) to a paired phone that is not connected when an item new to the table is published; at most one per phone a minute. The phone sends its token on its link (`PhonePushToken`, field 14: 1 to 100 bytes, environment `production` or `development`); the gateway keeps it per paired phone in `<p2p.dir>/<network>.phone-push.json` (mode 0600), replaces it on each send, drops it when the phone is unpaired or APNs answers 410 or `BadDeviceToken`, and never logs it. `key_file` is the `.p8` from the Apple developer account, a path in `p2p.dir` unless absolute (for example `AuthKey_<KEYID>.p8`); `key_id` is its id, `team_id` the team, `topic` the app's bundle id (placeholders here: `<KEYID>`, `<TEAMID>`, `<bundle id>`). Needs `phone.enabled`. Enabled with a missing field or an unreadable key, the gateway logs one error naming the path and runs with the push off. Sends go through a queue of 64 and never hold up publishing; a full queue drops the push and counts it. RFC 0052 step 10; the wake through the bootstrap (RFC 0048) stays the later design. |
+| `phone.attest`, `phone.attest_app_id` | `warn` (effective only with an app id; empty id leaves it off). App Attest for the phone link (RFC 0052): the gateway sends each phone stream a 32 byte challenge (`PhoneAttestChallenge`, field 15), the phone answers with Apple's attestation of its key (`PhoneAttest`, field 16) and adds an assertion (`PhoneAnswer.assertion`, field 7) to each answer. `off` sends nothing and checks nothing; `warn` checks, logs the peer id and a reason and counts a failure, and accepts the answer; `require` refuses an answer without a valid assertion (`attest_required`, `attest_invalid`). `attest_app_id` is `<team id>.<bundle id>`. The gateway keeps each phone's attested key, key id, environment and counter in `<p2p.dir>/<network>.phone-attest.json` (mode 0600), and drops it when the phone is unpaired. Needs `phone.enabled`. A phone paired before this release has no admitted signing key on the gateway and attests after it pairs again. |
+| `phone.terminals` | off. Lets the terminal app share terminal tabs read-only with the phones it paired (`PublishShares`, `PushTerminalFrame`; RFC 0052 step 9). Only the app that watches the link publishes; only a paired phone gets the list and the frames of a tab the app shared; the phone can open and close a view; the view itself is output only. Typing and starting work are a separate, signed request behind `phone.requests` (next row), never a frame of the view. Nothing is stored: a frame is queued for one phone (at most 2 queued per phone; a slower phone ends with `SLOW`), at most 2 views per phone and 8 per network, 16 KiB per frame, 64 KiB/s per view (16 KiB/s relayed). Output is never logged. Needs `phone.enabled`. |
+| `phone.requests` | off. Lets the paired phone's signed request to start work reach the terminal app (RFC 0052 section "The phone may start work on the Mac"): start a workflow, open a new agent tab, or send one line of text (at most 1 KiB) to a shared terminal or an agent, each after Face ID on the phone and signed by the phone's answer key under its own domain (`ahto-phone-request-v1`). Needs `phone.enabled` (startup refuses it otherwise). It is the gateway's second lock; the terminal app has its own off-by-default switch and the app's switch is the one that counts. The frames are on the phone stream, field numbers 17, 18 and 19 of `PhoneFrame`: `PhoneRequest` (phone to gateway), `PhoneRequestResult` (gateway to phone: one result, or two for a queued line) and `PhoneOffers` (gateway to phone, the last value, on connect and on every change; always empty while the switch is off). The app hears a request as a `RequestReceived` event of `WatchLink` (the phone's own bytes, untouched), answers it with `ResolvePhoneRequest` and publishes what it allows with `PublishOffers`. The gateway only relays and holds no key: with the switch off it answers `gateway_off` and forwards nothing; it refuses a request whose signed `expires_at` is past (`expired`) or more than 60 s ahead or missing (`bad_request`; a pre-filter, the app checks again), a request over 4 KiB or with text over 1 KiB (`too_large`), a missing, repeated or long id (`bad_request`), more than 10 a second per phone over all its streams (`rate_limited`, burst 20), a full app queue or more than 8 requests open at the app for one phone (`busy`) and no watching app (`no_app`); it keeps the last result per phone and request id (a `QUEUED` one stays open until its second result or 11 minutes) so a retry gets it and the app is not told twice, and drops a result for a request that is not open. The terminal app verifies the signature (`VerifyPhoneRequest`), the nonce, the expiry, the offered ids, its caps and the locked Mac, and decides; `PhoneSession.SendRequest` is the phone's call, its results come from `Recv`. The phone can pick only what the Mac offers (workflow, tool and project ids, never a path or a command). |
 | `nat.relay_limits.member_session` | with `relay_service`: only live members of the log may reserve (not a `client`) or open a circuit, and the limits below take member-session values. Needs a members network. |
 | `nat.relay_limits.reservations`, `reservation_ttl`, `circuits_per_peer`, `duration`, `bytes`, `buffer_size` | `32`, `1h`, `4`, `10m`, `64 MiB` each way, `2048`; set only with `member_session`. |
 

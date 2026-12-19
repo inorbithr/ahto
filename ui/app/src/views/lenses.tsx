@@ -80,13 +80,8 @@ import {
   type Group,
   type Month,
 } from "../workbench-data.ts";
-import {
-  Sec,
-  NotYet,
-  UpkeepPill,
-  useMonths,
-  type At,
-} from "./workbench.tsx";
+import { UpkeepPill, useMonths } from "./workbench.tsx";
+import { Sec, NotYet, type At } from "./shell.tsx";
 
 export default function Lenses({ lens, here }: { lens: Lens; here: At }) {
   switch (lens) {

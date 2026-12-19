@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/http"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/inorbithr/ahto/src/internal/hidden"
 	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/internal/tick"
+	"github.com/inorbithr/ahto/src/sandbox"
 )
 
 // Limits of Watch.
@@ -62,6 +64,20 @@ type Service struct {
 	WritesNeedToken func() bool
 	// KeepsRecord says whether the request record is stored on disk (protocol.Gateway.KeepsRecord).
 	KeepsRecord func() bool
+	// Features names the optional things this gateway has switched on in its settings
+	// ("identity", "p2p.phone"); GetInfo merges them into capabilities with the ones the
+	// binary registers (buildinfo.Capabilities). Nil means none.
+	Features func() []string
+	// Sandbox is the host's sandbox probe, for GetSandbox (sandbox.Probe, cached after its
+	// first run). Nil answers an empty report.
+	Sandbox func() *sandbox.Report
+	// Person says whether the caller of ctx is a signed-in person (the gateway's person
+	// metadata is set). GetSandbox answers a public gateway's other callers nothing. Nil
+	// means no caller is.
+	Person func(ctx context.Context) bool
+	// NodeCredential is the gateway's own node key as a credential id in hex
+	// (identity.Service.Owner), for GetInfo. Nil, or "", leaves it out.
+	NodeCredential func() string
 	// Builds is the record of background builds and warm-ups, and SpillHits the spill cap
 	// hits since start and in the last hour (buildhealth.Log), for GetInfo. Nil leaves them out.
 	Builds    func() []*basev1.BuildHealth
@@ -126,6 +142,14 @@ func (s *Service) GetInfo(ctx context.Context, _ *basev1.GetInfoRequest) (*basev
 	out.Commit, out.BuildTime = buildinfo.VCS()
 	out.Channel, out.InstalledBy, out.BuildOrigin = buildinfo.Channel(s.Version), buildinfo.InstalledBy(s.Version), buildinfo.Origin()
 	out.Signer, out.ApiLevel, out.Capabilities = buildinfo.Signer(), buildinfo.APILevel, buildinfo.Capabilities()
+	if s.Features != nil {
+		out.Capabilities = append(out.Capabilities, s.Features()...)
+		slices.Sort(out.Capabilities)
+		out.Capabilities = slices.Compact(out.Capabilities)
+	}
+	if s.NodeCredential != nil {
+		out.NodeCredentialId = s.NodeCredential()
+	}
 	if s.Surfaces != nil {
 		out.Surfaces = s.Surfaces()
 	}
@@ -147,6 +171,33 @@ func (s *Service) GetInfo(ctx context.Context, _ *basev1.GetInfoRequest) (*basev
 	if s.SpillHits != nil {
 		total, hour := s.SpillHits()
 		out.SpillCapHits, out.SpillCapHitsLastHour = int32(total), int32(hour) //nolint:gosec // bounded record
+	}
+	return out, nil
+}
+
+// GetSandbox answers the host's sandbox probe. It reads the cached report and runs no
+// probe. A public gateway answers a caller who is not a signed-in person an empty response
+// (the host's facts are not for a visitor), and a signed-in person the names and statuses
+// without the kernel, the values and the reasons.
+func (s *Service) GetSandbox(ctx context.Context, _ *basev1.GetSandboxRequest) (*basev1.GetSandboxResponse, error) {
+	if s.Public && (s.Person == nil || !s.Person(ctx)) {
+		return &basev1.GetSandboxResponse{}, nil
+	}
+	out := &basev1.GetSandboxResponse{Os: runtime.GOOS, Arch: runtime.GOARCH}
+	if s.Sandbox == nil {
+		return out, nil
+	}
+	r := s.Sandbox()
+	out.Os, out.Arch, out.ProbedAt = r.OS, r.Arch, r.ProbedAt.Format(time.RFC3339)
+	if !s.Public {
+		out.Kernel = r.Kernel
+	}
+	out.Items = make([]*basev1.SandboxItem, len(r.Items))
+	for i, it := range r.Items {
+		out.Items[i] = &basev1.SandboxItem{Name: it.Name, Status: it.Status, Value: it.Value, Reason: it.Reason}
+		if s.Public {
+			out.Items[i].Value, out.Items[i].Reason = "", ""
+		}
 	}
 	return out, nil
 }

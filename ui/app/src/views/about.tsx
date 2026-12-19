@@ -32,7 +32,7 @@ function healthOf(g: Gateway | null, error: string | null): { tone: "ok" | "warn
 }
 
 /** The facts a bug report needs, as plain text. */
-function detailsOf(g: Gateway | null): string {
+export function detailsOf(g: Gateway | null): string {
   const i = g?.info;
   const lines = [
     `ahto ${i?.version ?? "unknown"} (${i?.environment ?? "unknown"})`,

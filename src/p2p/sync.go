@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"time"
 
+	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/protocol"
+	"github.com/libp2p/go-libp2p/p2p/net/gostream"
 )
 
 // SyncTimeout bounds one exchange of membership entries.
@@ -20,6 +23,71 @@ const syncLimit = 16 << 20
 // Proto is the stream protocol name ("members", "authority", "lease") on network.
 func Proto(network, name string) protocol.ID {
 	return protocol.ID("/ahto/" + network + "/" + name + "/1.0.0")
+}
+
+// StreamProtos is every stream protocol a node serves, by name, and whether its answers carry
+// repository data. A node registers a handler only through ServeStream (or serveRepos), so a name
+// missing here cannot be registered. One that serves repository data can only be registered by
+// serveRepos, whose handler gets no way to ask the share list but AllowsNode (RFC 0008,
+// 2026-12-17).
+var StreamProtos = []StreamProto{
+	{Name: "members"},
+	{Name: "join"},
+	{Name: "removal"},
+	{Name: "revoked"},
+	{Name: PhoneProtoName},
+	{Name: "authority"}, // src/p2p/authority, a listener (ListenStream)
+	{Name: "lease"},     // src/p2p/authority
+	{Name: "cosign"},    // src/p2p/authority
+}
+
+// StreamProto is one row of StreamProtos.
+type StreamProto struct {
+	Name        string
+	ServesRepos bool
+}
+
+func streamProto(name string) (StreamProto, bool) {
+	for _, sp := range StreamProtos {
+		if sp.Name == name {
+			return sp, true
+		}
+	}
+	return StreamProto{}, false
+}
+
+// mustServeNoRepos panics (a coding error) for a name that StreamProtos does not list or that serves repository data.
+func mustServeNoRepos(name string) {
+	if sp, ok := streamProto(name); !ok || sp.ServesRepos {
+		panic("p2p: stream protocol " + name + " is not listed in StreamProtos as one that serves no repositories")
+	}
+}
+
+// ServeStream registers fn for the protocol name on the network netID. It panics (a coding error) for a name
+// that StreamProtos does not list or that serves repository data: those go through serveRepos.
+func ServeStream(h host.Host, netID, name string, fn network.StreamHandler) {
+	mustServeNoRepos(name)
+	h.SetStreamHandler(Proto(netID, name), fn)
+}
+
+// ListenStream is ServeStream for a protocol read through a net.Listener (gostream): the same listing
+// and the same refusal, so the listener path cannot register a name StreamProtos does not know.
+func ListenStream(h host.Host, netID, name string) (net.Listener, error) {
+	mustServeNoRepos(name)
+	return gostream.Listen(h, Proto(netID, name))
+}
+
+// serveRepos registers fn for a protocol that serves repository data. fn is given allow, which
+// is Shares.AllowsNode for the node on the other end of the stream, so the handler cannot reach
+// a repository without the member-role check.
+func serveRepos(h host.Host, p func() *Policy, sh *Shares, netID, name string, fn func(st network.Stream, allow func(repo string, a Access) bool)) {
+	if sp, ok := streamProto(name); !ok || !sp.ServesRepos {
+		panic("p2p: stream protocol " + name + " is not listed in StreamProtos as one that serves repositories")
+	}
+	h.SetStreamHandler(Proto(netID, name), func(st network.Stream) {
+		who := st.Conn().RemotePeer()
+		fn(st, func(repo string, a Access) bool { return sh.AllowsNode(p(), who, repo, a) })
+	})
 }
 
 // syncHead opens an exchange: how long the sender's log is and the hash of its last

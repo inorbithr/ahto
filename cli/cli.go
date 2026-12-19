@@ -23,6 +23,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/logger"
 	"github.com/inorbithr/ahto/src/perf"
 	"github.com/inorbithr/ahto/src/protocol/clientidem"
@@ -60,9 +61,9 @@ func New(version string) *ucli.Command {
 			// Look after the lake
 			RepoCommand(), LoginCommand(), ParseCommand(), StorageCommand(),
 			// Gateway
-			MCPToolsCommand(), WriteTokenCommand(), DebugTokenCommand(), UICommand(), IdentityCommand(), NodeCommand(), MigrateCommand(), MCPHeadersCommand(), MCPProxyCommand(),
+			MCPToolsCommand(), WriteTokenCommand(), DebugTokenCommand(), UICommand(), IdentityCommand(), NodeCommand(), MigrateCommand(), MCPHeadersCommand(), MCPProxyCommand(), MonitorCommand(),
 			// Agents and peers
-			AgentCommand(), TaskCommand(), DecideCommand(), P2PCommand(),
+			AgentCommand(), TaskCommand(), DecideCommand(), AskCommand(), P2PCommand(),
 			// Look after ahto
 			DoctorCommand(), InstallCheckCommand(), SelfReviewCommand(), VersionCommand(), ConfigCommand[Settings](), UpgradeCommand(), ReleaseCommand(),
 			// Tools
@@ -274,7 +275,13 @@ func Flags(o Options) []ucli.Flag {
 // places, for a server told to reload (SIGHUP).
 func Before[T any](o Options) ucli.BeforeFunc {
 	return func(ctx context.Context, cmd *ucli.Command) (context.Context, error) {
-		cfg, paths, err := load[T](ctx, cmd, o)
+		// `config` only prints: its load leaves out the checks of host state (a key file in
+		// the service user's data dir). Reload and every other command keep them.
+		lctx := ctx
+		if cmd.Args().First() == "config" {
+			lctx = context.WithValue(ctx, printOnlyKey{}, true)
+		}
+		cfg, paths, err := load[T](lctx, cmd, o)
 		if err != nil {
 			return ctx, err
 		}
@@ -447,13 +454,9 @@ func SavedFile(prefix string, env config.Environment) string {
 	if env == config.Test {
 		return ""
 	}
-	dir := os.Getenv("XDG_CONFIG_HOME")
+	dir := identity.ConfigHome()
 	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return ""
-		}
-		dir = filepath.Join(home, ".config")
+		return ""
 	}
 	return filepath.Join(dir, strings.ToLower(strings.TrimSuffix(prefix, "_")), "settings.yaml")
 }

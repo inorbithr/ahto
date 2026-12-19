@@ -44,11 +44,14 @@ type Stream struct {
 	ownErr  bool // err came from the recheck, not from the backend's answer
 	unsent  bool // the call failed before anything reached the backend
 	once    sync.Once
+	mu      sync.Mutex            // guards items, err and ownErr, which Recv writes and Close reads from another goroutine
 	req     proto.Message         // what Authorize let through, for Options.Recheck
 	revoked atomic.Pointer[error] // why the recheck ended an open stream
 	claim   *idemClaim            // a keyed write that runs (atlas/rfc/0032)
 	replay  proto.Message         // the kept answer of a keyed write sent again
 	holdKey string                // whose open-stream slot this call holds, "" for none
+	redact  func(proto.Message)   // edits each answer (Options.Redact), nil for none
+	kicked  bool                  // the stream is in Gateway.open, until Close
 }
 
 // noCancel is the cancel of a unary call that has no context of its own yet.
@@ -201,6 +204,9 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	if g.opts.Authorize != nil {
 		s.person, err = g.opts.Authorize(s.caller, rpc, req)
 	}
+	if err == nil && g.opts.Redact != nil {
+		s.redact = g.opts.Redact(s.caller, rpc)
+	}
 	if err == nil && s.caller != nil {
 		ctx = s.caller.outgoing(ctx, s.person, surface)
 	}
@@ -274,6 +280,10 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	s.call = call
 	if rpc.Streaming() && g.opts.Recheck != nil && s.caller != nil {
 		s.req = req
+		if s.person != "" {
+			g.open.add(s.person, s)
+			s.kicked = true
+		}
 		go s.watch(ctx)
 	}
 	return s, nil
@@ -325,7 +335,8 @@ func (s *Stream) Recv() (proto.Message, error) {
 		return nil, io.EOF
 	}
 	if s.replay != nil {
-		s.done, s.items = true, 1
+		s.done = true
+		s.setItems(1)
 		return s.replay, nil
 	}
 	if s.call == nil { // a direct call: it has answered already
@@ -333,8 +344,9 @@ func (s *Stream) Recv() (proto.Message, error) {
 		if s.err != nil {
 			return nil, s.err
 		}
-		s.items = 1
+		s.setItems(1)
 		s.session(s.header)
+		s.edit(s.answer)
 		s.claim.finish(s.answer)
 		return s.answer, nil
 	}
@@ -342,15 +354,17 @@ func (s *Stream) Recv() (proto.Message, error) {
 	err := s.call.RecvMsg(out)
 	if r := s.revoked.Load(); r != nil {
 		err = *r // the recheck ended the stream: that is its status, not the cancel's
-		s.ownErr = true
+		s.setOwn()
 	} else if err == nil && s.req != nil {
 		if rerr := s.recheck(); rerr != nil {
-			err, s.ownErr = rerr, true
+			err = rerr
+			s.setOwn()
 		}
 	}
 	if err == nil {
-		s.items++
+		s.setItems(s.items + 1)
 		if s.rpc.Streaming() {
+			s.edit(out)
 			return out, nil
 		}
 		// A unary call: read the status that follows the one answer.
@@ -365,6 +379,7 @@ func (s *Stream) Recv() (proto.Message, error) {
 				md = nil
 			}
 			s.session(md)
+			s.edit(out)
 			s.claim.finish(out)
 			return out, nil
 		}
@@ -375,8 +390,30 @@ func (s *Stream) Recv() (proto.Message, error) {
 	if errors.Is(err, io.EOF) {
 		return nil, io.EOF
 	}
+	s.mu.Lock()
 	s.err = err
+	s.mu.Unlock()
 	return nil, err
+}
+
+// setItems, setOwn: Recv's writes of what Close reads, under mu.
+func (s *Stream) setItems(n int) {
+	s.mu.Lock()
+	s.items = n
+	s.mu.Unlock()
+}
+
+func (s *Stream) setOwn() {
+	s.mu.Lock()
+	s.ownErr = true
+	s.mu.Unlock()
+}
+
+// edit gives one answer to Options.Redact's function for the call, when it has one.
+func (s *Stream) edit(m proto.Message) {
+	if s.redact != nil {
+		s.redact(m)
+	}
 }
 
 // session hands the caller the session a sign-in or sign-out of the identity service
@@ -431,7 +468,13 @@ func refusedBeforeEffect(err error) bool {
 func (s *Stream) Close() {
 	s.once.Do(func() {
 		s.cancel()
-		if !s.unsent && (s.ownErr || !refusedBeforeEffect(s.err)) { // unsent: nothing reached the backend, so the key is free
+		if s.kicked {
+			s.gateway.open.del(s.person, s)
+		}
+		s.mu.Lock()
+		err, own, items := s.err, s.ownErr, s.items
+		s.mu.Unlock()
+		if !s.unsent && (own || !refusedBeforeEffect(err)) { // unsent: nothing reached the backend, so the key is free
 			s.claim.lose() // the backend may have applied the write: the key stays used
 		} else {
 			s.claim.drop()
@@ -439,14 +482,14 @@ func (s *Stream) Close() {
 		if s.holdKey != "" {
 			s.gateway.streams.release(s.holdKey)
 		}
-		code := status.Code(s.err)
+		code := status.Code(err)
 		callEvent(s.gateway.opts.Logger, code).Str("surface", s.surface).
 			Str("backend", s.rpc.Backend).
 			Str("rpc", s.rpc.FullMethod()).
 			Str("tool", s.rpc.Tool).
 			Str("person", s.person).
 			Str("code", transcode.Snake(code.String())).
-			Int("items", s.items).
+			Int("items", items).
 			Bool("replayed", s.replay != nil).
 			Dur("duration", time.Since(s.start)).
 			Msg("call")

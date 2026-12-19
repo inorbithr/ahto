@@ -1,0 +1,30 @@
+---
+# The one place that writes the managed `p2p:` block at the end of ahto.yaml, for the relay run and the identity
+# run. In: ahto_p2p_new, the section to write. Out: ahto_p2p_config (the blockinfile result, with its backup).
+# A network the file's block already has and ahto_p2p_new does not name is kept as it was, so the relay run
+# keeps the identity network and the identity run keeps the relay network. Everything outside the block stays
+# byte for byte. The caller checks the file (tasks/verify.yml) and restores its backup on failure.
+- name: Read the file's own p2p section
+  ansible.builtin.slurp:
+    src: "{{ ahto_config_path }}"
+  register: ahto_p2p_file
+  no_log: true
+
+- name: Merge the networks the block already holds
+  ansible.builtin.set_fact:
+    ahto_p2p_merged: >-
+      {{ {'p2p': ahto_p2p_new | combine({'networks':
+           (ahto_p2p_new.networks | default([]))
+           + ((ahto_p2p_file.content | b64decode | from_yaml).p2p | default({})).networks | default([])
+             | rejectattr('id', 'in', ahto_p2p_new.networks | default([]) | selectattr('id', 'defined') | map(attribute='id') | list)
+             | list}) } }}
+  no_log: true
+
+- name: Put the p2p section in the existing ahto.yaml
+  ansible.builtin.blockinfile:
+    path: "{{ ahto_config_path }}"
+    marker: "{{ ahto_p2p_marker }}"
+    block: "{{ ahto_p2p_merged | to_nice_yaml(indent=2, sort_keys=False) }}"
+    backup: "{{ ahto_p2p_backup | default(true) }}"
+    create: false
+  register: ahto_p2p_config

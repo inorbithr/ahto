@@ -210,6 +210,19 @@ func (p *Policy) liveMember(id peer.ID, now time.Time) bool {
 	return named && live
 }
 
+// memberNode is true for a live node the log names with the member role and not the client
+// role. A node admitted only as relay or bootstrap is a live member of the network and is not
+// one of these: only member says it may hold the network's repositories. A client (a phone) is
+// refused whatever else it holds: it reads through the phone link under its own credential
+// (RFC 0008, 2026-12-17). It allocates nothing.
+func (p *Policy) memberNode(id peer.ID, now time.Time) bool {
+	if _, off := p.disabled[id]; off {
+		return false
+	}
+	bits, live, named := p.roles(id, now)
+	return named && live && bits&roleBit(RoleMember) != 0 && bits&roleBit(RoleClient) == 0
+}
+
 // relays are the peers a relay client may reserve on: the live members the log gives the
 // relay role, else (a network with no log) the pinned bootstrap peers. Never this node. The v2
 // log decides first, as in roles: a peer it names but not as live (revoked, expired) is
@@ -257,28 +270,46 @@ func slicesDeleteSelf(ids []peer.ID, self peer.ID) []peer.ID {
 	return out
 }
 
-// relayPeers is autorelay's peer source: the network's own relays, read from the current
-// log, with the addresses the peerstore and the bootstrap list hold. Nothing outside the
-// network is ever a candidate. A revoked relay is gone from the next call.
+// relayEntry is one of the network's relays with the addresses this node holds for it: learned
+// (the peerstore) and configured (the operator's bootstrap list).
+type relayEntry struct {
+	id                  peer.ID
+	learned, configured []ma.Multiaddr
+}
+
+// relayEntries are the network's own relays, read from the current log, with their addresses. The
+// one place that says which relays there are and where: autorelay and the phone link both read it.
+// Nil while the host is not made yet.
+func (nd *Node) relayEntries() []relayEntry {
+	hp := nd.hp.Load()
+	if hp == nil {
+		return nil
+	}
+	boot := nd.bootstrapInfos((*hp).ID())
+	ids := nd.g.policy.Load().relays()
+	out := make([]relayEntry, 0, len(ids))
+	for _, id := range ids {
+		e := relayEntry{id: id, learned: (*hp).Peerstore().Addrs(id)}
+		for _, b := range boot {
+			if b.ID == id {
+				e.configured = append(e.configured, b.Addrs...)
+			}
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// relayPeers is autorelay's peer source: the network's own relays (relayEntries). Nothing
+// outside the network is ever a candidate. A revoked relay is gone from the next call.
 func (nd *Node) relayPeers(_ context.Context, num int) <-chan peer.AddrInfo {
 	ch := make(chan peer.AddrInfo, max(num, 1))
 	defer close(ch)
-	hp := nd.hp.Load()
-	if hp == nil {
-		return ch // the host is not made yet
-	}
-	boot := nd.bootstrapInfos((*hp).ID())
-	for _, id := range nd.g.policy.Load().relays() {
+	for _, e := range nd.relayEntries() {
 		if len(ch) == cap(ch) {
 			break
 		}
-		ai := peer.AddrInfo{ID: id, Addrs: (*hp).Peerstore().Addrs(id)}
-		for _, b := range boot {
-			if b.ID == id {
-				ai.Addrs = append(ai.Addrs, b.Addrs...)
-			}
-		}
-		ch <- ai
+		ch <- peer.AddrInfo{ID: e.id, Addrs: append(e.learned[:len(e.learned):len(e.learned)], e.configured...)}
 	}
 	return ch
 }
@@ -299,7 +330,7 @@ func (nd *Node) relayClientOption() libp2p.Option {
 // limitedProtocols is the one list of member streams allowed on a relayed (limited)
 // connection, by the name Proto takes. Every other protocol (the bulk fetches, the DHT, the
 // join and anything added later) stays direct only (RFC 0052).
-var limitedProtocols = [...]string{"members", "phone", "revoked"}
+var limitedProtocols = [...]string{"members", "phone", "revoked", "removal"}
 
 // streamCtx lets a stream of the named protocol (a limitedProtocols entry) opened with ctx
 // cross a relayed connection, which carries limits: go-libp2p refuses one otherwise

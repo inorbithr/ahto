@@ -16,6 +16,7 @@ import (
 	"errors"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
@@ -65,8 +66,11 @@ type Service struct {
 	// visitor or a member may call them; nil makes every function Call a write.
 	Builtin func(name string) bool
 	// Owner is the node's own key, tagged as the log keeps it: the one key that may mint
-	// the one-time code of `ahto ui`. Nil (no codes) whenever allow_remote is true.
+	// the one-time code of `ahto ui`, and the one credential Revoke refuses to end
+	// (ReasonOwnNodeKey). Nil only where there is no such key.
 	Owner []byte
+	// Remote is allow_remote: a gateway open to remote callers mints no one-time code.
+	Remote bool
 	// Writer commits the entries invites write, signed with Key, the node's admin key: the
 	// authority group of a node that founded the network. Nil, invites are refused.
 	Writer Writer
@@ -84,6 +88,19 @@ type Service struct {
 	// Authorize matches a scoped role's glob on the key and then sets the field to the id. Nil, or a repo it cannot resolve to exactly one
 	// repository, leaves every scoped role out: it fails closed.
 	Resolve func(repo string) (id, key string, ok bool)
+	// Shares and Network are what this node shares with the network this log serves: a
+	// member's read of a repository needs Shares.Allows(Network, repo, AccessRead) (RFC 0034).
+	// A nil Shares shares nothing, so a remote member reads no repository.
+	Shares  *p2p.Shares
+	Network string
+	// AnyRepoKey says whether some repository of the lake, removed ones included, has an identity
+	// key that match accepts (source.Server.AnyRepoKey). With a never_share list it lets a free SQL
+	// query through while the lake holds nothing barred. Nil: assume it does (closed).
+	AnyRepoKey func(match func(key string) bool) bool
+	// LocalAgents is this node's own list of agent credentials, kept beside the node's files
+	// and never in the membership log, which every node of the network replays. A credential on
+	// it reads as a caller on this machine does (Authorize), on this node only. Nil: none.
+	LocalAgents *LocalAgents
 	// TaskRepo is the repository id of a task, "" for none, false when there is no such task
 	// (task.Server.RepositoryOf). A scoped tasks.write grant holds for the tasks of the
 	// repositories its glob matches; without it no scoped task grant holds (closed).
@@ -91,14 +108,36 @@ type Service struct {
 	// Origins are the web origins passkeys are used from besides loopback ones
 	// (protocol.origins); a loopback gateway refuses every other origin itself.
 	Origins []string
+	// TesterLimits is protocol.limits.tester, which an invite page shows a tester: what a
+	// read-only person may do a second. The zero value shows none.
+	TesterLimits protocol.Tester
+	// SignIn is the provider sign-in (Google, GitHub; atlas/rfc/0059): the client secrets, the
+	// seed the sealed store derives from and this gateway's port. Nil leaves it off.
+	SignIn *SignInConfig
+
+	// Kick ends, now, the open streams of a person that the recheck no longer lets through, and
+	// says how many it ended (protocol.Gateway.Kick). The runs a caller dispatched are streams
+	// too, so the same call cuts them. Nil: none.
+	Kick func(person string) int
+	// CutDevices closes the device connections the log no longer allows, at once, and says how
+	// many it closed (the node's own enforce). Nil: none.
+	CutDevices func() int
+	// SendAck tells the authority that this node applied a removal and cut (p2p.Node.SendRemovalAck
+	// to the leader). It must not block. Nil on a node that keeps its receipt alone.
+	SendAck func(p2p.RemovalAck)
+	// Peers are the peers connected now and the ones the log names that are not, by peer id, for
+	// the receipt of a removal this node wrote. Nil: this node alone.
+	Peers func() (connected, offline []string)
 
 	log      *p2p.LogV2
 	lease    Lease
 	root     *os.Root
 	secret   [32]byte // the challenge key, new each boot, so a restart voids every challenge
 	sessions *store
-	now      func() time.Time
-	audit    netIndex // the log as audit rows, read as it grows
+	invites  *inviteMetas                     // what this node keeps about each invite beside the log
+	invLimit *protocol.Limiter                // invite tries per client address on a node that is not public
+	clock    atomic.Pointer[func() time.Time] // the time source; tests swap it while the service runs
+	audit    netIndex                         // the log as audit rows, read as it grows
 
 	mu      sync.Mutex
 	used    map[[nonceLen]byte]int64 // challenges that signed someone in, by expiry
@@ -106,6 +145,18 @@ type Service struct {
 	journal *journal                 // this node's audit events
 	mirror  *mirror                  // the audit copy for a SIEM and the retention; nil until Keep
 	codes   [liveCodes]liveCode      // the live one-time codes, in memory only
+
+	sso signIns // the provider sign-ins that are open, in memory only
+
+	rcpt     receipts       // the removals this node saw, for GetRemoval and WatchRemoval
+	waitCap  time.Duration  // 0 is removalCap; a test shortens it
+	writing  atomic.Int32   // removals this node is writing and has not yet claimed the receipt of
+	wake     chan struct{}  // OnChange has a new snapshot to cut for
+	quit     chan struct{}  // closed to stop the cutting goroutine
+	seen     uint64         // entries the cutting goroutine has read
+	unhook   func()         // takes its hook off the log
+	cuts     sync.WaitGroup // the cutting goroutine
+	stopOnce sync.Once
 }
 
 // liveCode is a one-time code and its expiry; an empty code is a free slot.
@@ -116,8 +167,21 @@ type liveCode struct {
 
 // New is the identity service keeping its files in dir. A nil log is off and touches no
 // disk.
+// now is the service's time: the wall clock unless a test set another with setNow.
+func (s *Service) now() time.Time {
+	if f := s.clock.Load(); f != nil {
+		return (*f)()
+	}
+	return time.Now()
+}
+
+// setNow makes f the service's time source, safe while the service's own goroutines run.
+func (s *Service) setNow(f func() time.Time) { s.clock.Store(&f) }
+
 func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
-	s := &Service{log: log, lease: lease, now: time.Now, used: map[[nonceLen]byte]int64{}}
+	s := &Service{log: log, lease: lease, used: map[[nonceLen]byte]int64{}}
+	s.sso.limit = protocol.NewLimiter(signInRate)
+	s.invLimit = protocol.NewLimiter(inviteRate)
 	_, _ = rand.Read(s.secret[:])
 	if log == nil {
 		return s, nil
@@ -134,6 +198,10 @@ func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
 		_ = root.Close()
 		return nil, err
 	}
+	if s.invites, err = openInviteMetas(root); err != nil {
+		_ = root.Close()
+		return nil, err
+	}
 	if s.counts, err = openCounters(root); err != nil {
 		_ = root.Close()
 		return nil, err
@@ -143,6 +211,8 @@ func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
 		return nil, err
 	}
 	s.root = root
+	s.pruneInvites()
+	s.startCuts()
 	return s, nil
 }
 
@@ -151,6 +221,7 @@ func (s *Service) Close() error {
 	if s.root == nil {
 		return nil
 	}
+	s.stopCuts()
 	err := s.mirror.close(s)
 	s.mirror = nil
 	return errors.Join(err, s.journal.close(s.now()), s.counts.close(), s.root.Close())
@@ -270,10 +341,27 @@ func parseID(h string) (id [32]byte, ok bool) {
 	return id, err == nil
 }
 
+// throttled is the refusal of a sign-in step on a public node once its bucket is empty: the start
+// and finish of a sign-in and an invite's redemption are what a guesser or a crowd of strangers
+// presses on. Another node (loopback, a team) is not held to it. The bucket and its rate are
+// signInRate's, the one the provider sign-in uses (RFC 0032), kept per client address so a stranger cannot drain it for the owner.
+func (s *Service) throttled(ctx context.Context, step string, now time.Time) error {
+	if !s.Public {
+		return nil
+	}
+	if wait := s.sso.limit.Take(step+"|"+protocol.FromGateway(ctx, protocol.MDAddr), now); wait > 0 {
+		return status.Errorf(codes.ResourceExhausted, "too many %s; try again in %d seconds", step, int(wait.Seconds())+1)
+	}
+	return nil
+}
+
 // CreateSignInChallenge is a nonce for the caller's origin, good for five minutes.
 func (s *Service) CreateSignInChallenge(ctx context.Context, _ *identityv1.CreateSignInChallengeRequest) (*identityv1.CreateSignInChallengeResponse, error) {
 	if !s.on() {
 		return nil, errOff
+	}
+	if err := s.throttled(ctx, "sign-in starts", s.now()); err != nil {
+		return nil, err
 	}
 	fp, err := s.Fingerprint()
 	if err != nil {
@@ -322,6 +410,11 @@ const (
 	// ReasonCredentialOrSignature: the credential is not live here or its signature does not
 	// sign this challenge (text layout, audience, origin and hash included).
 	ReasonCredentialOrSignature = "credential_or_signature" //nolint:gosec // a reason code, not a credential
+	// ReasonOwnNodeKey: Revoke named the credential that is the serving gateway's own node
+	// key. It is refused, FAILED_PRECONDITION, because every `ahto` command signs in with it
+	// unless identity.owner_key_file names another bound key, and a revoked key can never be
+	// bound again.
+	ReasonOwnNodeKey = "own_node_key"
 )
 
 // VerifySignIn signs a person in with a device key's signature or a passkey's assertion
@@ -333,6 +426,9 @@ func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignIn
 		return nil, errOff
 	}
 	now := s.now()
+	if err := s.throttled(ctx, "sign-in attempts", now); err != nil {
+		return nil, err
+	}
 	action := "session.sign_in"
 	var g p2p.Grant
 	var key []byte
@@ -390,10 +486,21 @@ func (s *Service) verify(ctx context.Context, nonce []byte, proof *identityv1.Ke
 		return p2p.Grant{}, nil, protocol.ReasonStatus(codes.Unauthenticated, ReasonBadSignatureEncoding, "the signature is not in a form this node accepts", nil)
 	}
 	g, ok := s.log.Snapshot().Credential(key)
-	if !ok || !p2p.VerifyDomain(key, SignContext, signBody(fp, nonce, origin, s.Self), proof.GetSignature()) {
+	vk := key
+	if !ok { // verify against a dummy key so an unknown credential costs one verify too
+		vk = dummyKey(firstByte(key), len(proof.GetSignature()))
+	}
+	if !verifyDomain(vk, SignContext, signBody(fp, nonce, origin, s.Self), proof.GetSignature()) || !ok {
 		return p2p.Grant{}, nil, protocol.ReasonStatus(codes.Unauthenticated, ReasonCredentialOrSignature, "the signature does not sign this challenge with a live credential", nil)
 	}
 	return g, key, nil
+}
+
+func firstByte(b []byte) byte {
+	if len(b) == 0 {
+		return 0
+	}
+	return b[0]
 }
 
 // challenged checks that nonce is a live challenge of this node for the caller's origin and
@@ -423,7 +530,7 @@ func (s *Service) CreateOneTimeCode(ctx context.Context, req *identityv1.CreateO
 	if !s.on() {
 		return nil, errOff
 	}
-	if s.Owner == nil {
+	if s.Owner == nil || s.Remote {
 		return nil, errNoCode
 	}
 	now := s.now()
@@ -452,7 +559,7 @@ var errNoCode = status.Error(codes.FailedPrecondition, "one-time codes are off: 
 // redeem signs the caller in as the node owner with a live one-time code. A right code is
 // spent; a wrong one spends them all, so none is ever guessed twice.
 func (s *Service) redeem(ctx context.Context, code string) (*identityv1.VerifySignInResponse, error) {
-	if s.Owner == nil {
+	if s.Owner == nil || s.Remote {
 		return nil, errNoCode
 	}
 	if cur, _ := s.current(ctx); cur != nil {

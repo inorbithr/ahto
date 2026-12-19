@@ -69,6 +69,7 @@ type Node struct {
 
 	log    *Log          // the membership log, nil unless the network admits members
 	v2     *LogV2        // the v2 membership log the gater follows, nil before Follow; under mu
+	unhook func()        // takes this node's hook off v2's OnChange; under mu
 	kick   chan struct{} // a new v2 snapshot: enforce now, not at the next tick
 	saveMu sync.Mutex    // one writer of the log file at a time
 	saved  uint64        // entries in the log file as this node last wrote or read it; under saveMu
@@ -83,13 +84,14 @@ type Node struct {
 	redial  atomic.Bool         // the log changed during that run, so it runs once more
 	tried   map[peer.ID]dialTry // members not reached; owned by the dial loop, whose runs never overlap
 
-	dialOK func(ma.Multiaddr) bool // an address this node may dial (dialableFor)
+	skipped map[peer.ID]struct{} // client members the dial loop logged as skipped; same owner as tried
 
-	rstats  *relayStats
-	acl     *relayACL                 // who the hop let reserve
-	relay   *relayv2.Relay            // the hop of relay_service: always, else nil
-	relayed bool                      // a relay setting is on: streams may cross a relayed connection
-	hp      atomic.Pointer[host.Host] // h, for the relay peer source that runs while New is still returning
+	rstats   *relayStats
+	acl      *relayACL                 // who the hop let reserve
+	relay    *relayv2.Relay            // the hop of relay_service: always, else nil
+	phoneHub atomic.Pointer[PhoneHub]  // the phone link's hub, told the relay addresses on every enforce (phonerelays.go)
+	relayed  bool                      // a relay setting is on: streams may cross a relayed connection
+	hp       atomic.Pointer[host.Host] // h, for the relay peer source that runs while New is still returning
 
 	addrsMu sync.Mutex
 	known   map[peer.ID][]string // members' last-known addresses, as in the addrs file; under addrsMu
@@ -287,6 +289,7 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 	h, err := libp2p.New(append(opts, extra...)...)
 	if err == nil {
 		nd.hp.Store(&h)
+		h.Network().Notify(&network.NotifyBundle{DisconnectedF: func(_ network.Network, c network.Conn) { pair.gone(c) }})
 		if s.NAT.RelayService == RelayAlways {
 			// The hop at once: libp2p's own waits for AutoNAT to say public, which a
 			// firewalled VM that AutoNAT cannot confirm never gets.
@@ -296,7 +299,7 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 		}
 	}
 	if err == nil {
-		nd.dialOK = dialableFor(func() []ma.Multiaddr {
+		nd.setDialOK(dialableFor(func() []ma.Multiaddr {
 			return append(h.Network().ListenAddresses(), h.Addrs()...)
 		}, func() []ma.Multiaddr {
 			var out []ma.Multiaddr
@@ -304,8 +307,7 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 				out = append(out, ai.Addrs...)
 			}
 			return out
-		})
-		g.addrOK.Store(&nd.dialOK)
+		}))
 	}
 	if err != nil {
 		cancel()
@@ -334,7 +336,7 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 	nd.h, nd.sub, nd.ctx, nd.cancel = h, sub, ctx, cancel
 	if l != nil {
 		nd.saved = l.Len()
-		h.SetStreamHandler(Proto(n.ID, "members"), nd.handleSync)
+		ServeStream(h, n.ID, "members", nd.handleSync)
 		nd.goExpire()
 	}
 	safego.Go("p2p watch", nd.watch)
@@ -622,13 +624,20 @@ func (nd *Node) Follow(l *LogV2) {
 	nd.mu.Lock()
 	nd.v2 = l
 	nd.g.policy.Store(nd.policy(nd.n))
+	prev := nd.unhook
 	nd.mu.Unlock()
-	l.OnChange(func() {
+	if prev != nil {
+		prev() // a node follows one log: the hook of the one before goes
+	}
+	unhook := l.OnChange(func() {
 		select {
 		case nd.kick <- struct{}{}:
 		default: // one enforce is already due, and it reads the newest snapshot
 		}
 	})
+	nd.mu.Lock()
+	nd.unhook = unhook
+	nd.mu.Unlock()
 	nd.goExpire()
 	nd.enforce()
 }
@@ -670,11 +679,19 @@ func (nd *Node) expire() {
 	}
 }
 
+// Enforce is enforce for a caller outside the node: it closes the connections of every peer
+// the current policy does not allow, now, and says how many it closed. The identity service
+// calls it when a removal commits, so its receipt knows when the devices were cut.
+func (nd *Node) Enforce() int { return len(nd.enforce()) }
+
 // enforce closes the connections of every peer the current policy does not allow and
 // returns them.
 func (nd *Node) enforce() []peer.ID {
 	p := nd.g.policy.Load()
 	var cut []peer.ID
+	if h := nd.phoneHub.Load(); h != nil {
+		h.SetRelayAddrs(nd.phoneRelayAddrs()) // a no-op unless the relays or their addresses changed
+	}
 	nd.pruneRouting()
 	if nd.g.lane != nil {
 		nd.g.lane.prune(p.Allowed)
@@ -730,15 +747,31 @@ func (nd *Node) Publish(ctx context.Context, targets []peer.AddrInfo) []error {
 	return errs
 }
 
+// setDialOK installs the filter for the addresses this node may dial (dialableFor). The
+// gater and the address code read it through one atomic pointer, so it may be replaced
+// while the host runs.
+func (nd *Node) setDialOK(f func(ma.Multiaddr) bool) { nd.g.addrOK.Store(&f) }
+
+// dialOK says whether this node may dial a; with no filter installed, any address.
+func (nd *Node) dialOK(a ma.Multiaddr) bool {
+	if ok := nd.g.addrOK.Load(); ok != nil {
+		return (*ok)(a)
+	}
+	return true
+}
+
 // Start dials every bootstrap peer at once and returns when each has answered or
 // failed, and with a membership log, when each one reached has traded entries with it,
 // so a node that joins without a log holds it on return. It fails only when there are
 // bootstrap peers and none answered.
 func (nd *Node) Start(ctx context.Context) error {
 	nd.loadAddrs()
+	nd.mu.Lock()
+	bootstrap := slices.Clone(nd.n.Bootstrap) // SetPeers swaps the list under nd.mu
+	nd.mu.Unlock()
 	var wg sync.WaitGroup
-	errs := make([]error, len(nd.n.Bootstrap))
-	for i, b := range nd.n.Bootstrap {
+	errs := make([]error, len(bootstrap))
+	for i, b := range bootstrap {
 		ai, err := peer.AddrInfoFromString(b)
 		if err != nil {
 			errs[i] = err
@@ -932,6 +965,13 @@ func (nd *Node) Self() Status {
 		Member:       nd.log.liveMember(nd.h.ID(), time.Now()),
 		HoldsCA:      nd.admin,
 	}
+}
+
+// networkFingerprint is fingerprint for a caller that does not hold mu.
+func (nd *Node) networkFingerprint() string {
+	nd.mu.Lock()
+	defer nd.mu.Unlock()
+	return nd.fingerprint()
 }
 
 // fingerprint is the network's: the genesis hash of the v1 log, else of the v2 log the node

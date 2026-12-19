@@ -2,6 +2,7 @@
 // which files name dependencies and for which ecosystem, the people still changing a path (names only, never
 // emails), and the folders' upkeep said in one line. Pure, so node --test proves it.
 import { CheckLevel, FeedState, PostureStatus, Severity, type GetPostureResponse } from "./gen/ahto/security/v1/security_pb.ts";
+import { LEVEL_TEXT, type Level } from "./security-level.ts";
 import { withQuery } from "./code-route.ts";
 import { couldNot } from "./api.ts";
 import { dayText, num, plural } from "./format.ts";
@@ -249,10 +250,7 @@ export function parseCvss(vector: string): { version: string; metrics: CvssMetri
 
 // ── The safety level ────────────────────────────────────────────────────────────────────────────────────
 
-export type Level = "risk" | "watch" | "good" | "unchecked";
-/** Worst first. */
-export const LEVELS: readonly Level[] = ["risk", "watch", "good", "unchecked"];
-export const LEVEL_TEXT: Record<Level, string> = { risk: "Needs attention", watch: "Needs attention", good: "Looks safe", unchecked: "Not checked yet" };
+export { LEVELS, LEVEL_TEXT, type Level } from "./security-level.ts";
 
 /** A level over advisory feeds that never synced or are stale is never "good": nothing was matched (never
  *  synced: not checked) or new advisories may be missing (stale: needs attention). The one cap every verdict,
@@ -448,6 +446,13 @@ export function kindCounts(facets: readonly { value: string; count: bigint | str
   for (const f of facets) out[f.value] = (out[f.value] ?? 0) + int(f.count);
   return out;
 }
+
+/** Dependencies with a known flaw that counts: ListDependencies vulnerable_only matches every package with a finding,
+ *  and `aside` is how many of those have only findings set aside (tests, examples, generated), which the findings,
+ *  the grade and "no known vulnerable version" leave out. So the overview's tile, the Dependencies tab and the
+ *  verdict count the same thing. A gateway that sends no `aside` is read as none set aside. */
+export const flawedDependencies = (r: { total: Count; aside?: Count } | null | undefined): number | null =>
+  r ? Math.max(0, int(r.total) - int(r.aside)) : null;
 
 /** The findings the grade counts: all of them but the dangerous calls, as the server grades. */
 export const gradedCount = (p: { findings: bigint | string | number; byKind: readonly { value: string; count: bigint | string | number }[] }): number =>

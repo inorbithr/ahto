@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"github.com/inorbithr/ahto/src/buildhealth"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,8 +35,25 @@ type fixture struct {
 	svc    *Service
 	client identityv1.IdentityServiceClient
 	clock  time.Time
-	logger zerolog.Logger  // the gateway's; the zero value writes nothing
-	builds buildhealth.Log // the build record the gateway answers
+	logger zerolog.Logger     // the gateway's; the zero value writes nothing
+	builds buildhealth.Log    // the build record the gateway answers
+	ca     ed25519.PrivateKey // the network CA key, for the entries only it signs
+	mu     sync.RWMutex       // guards clock for setClock
+}
+
+// nowLocked is the service clock: f.clock, read under a lock so a test may move it while the service's own
+// sweep runs (setClock).
+func (f *fixture) nowLocked() time.Time {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.clock
+}
+
+// setClock moves the clock the service reads.
+func (f *fixture) setClock(t time.Time) {
+	f.mu.Lock()
+	f.clock = t
+	f.mu.Unlock()
 }
 
 func newFixture(t testing.TB) *fixture { return newFixtureAt(t, time.Unix(1_800_000_000, 0)) }
@@ -51,7 +69,7 @@ func newFixtureAt(t testing.TB, clock time.Time) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{log: p2p.NewLogV2("acme", nil), admin: admin, clock: clock}
+	f := &fixture{log: p2p.NewLogV2("acme", nil), admin: admin, clock: clock, ca: ca}
 	_, gpub := p2ptest.Guardians(4)
 	if err := authority.Found(f.log, authority.Founding{CA: ca, Guardians: gpub, K: 3, Admin: admin, Time: f.clock}); err != nil {
 		t.Fatal(err)
@@ -69,7 +87,7 @@ func (f *fixture) boot(t testing.TB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.now = func() time.Time { return f.clock }
+	svc.setNow(f.nowLocked)
 	svc.Origins = []string{origin}
 	svc.Self = testSelf
 	t.Cleanup(func() { _ = svc.Close() })

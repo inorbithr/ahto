@@ -20,7 +20,8 @@ import { CHIP, useLake } from "./lake.tsx";
 import { dayText, plural } from "../format.ts";
 import { AgentAsk, useAgentAvailability } from "./agent-picker.tsx";
 import { type AskMode, askUsed, modeOf, readMode, writeMode } from "../agents.ts";
-import { Finder, Hits, shortName, useFind, useHitKeys, type At, type FinderItem, type RailItem } from "./workbench.tsx";
+import { Finder, Hits, useFind, useHitKeys, type FinderItem } from "./workbench.tsx";
+import { shortName, type At, type RailItem } from "./shell.tsx";
 
 /** Where a search looks: the whole lake, or one repository at `here` (its files first). `pages` are the app's
  *  pages at the lake, the lenses in a repository. */

@@ -1,3 +1,19 @@
+# The client address is Caddy's to decide, never the request's. A request that came through
+# Cloudflare carries its real client in CF-Connecting-IP (Cloudflare overwrites a client-sent
+# one); a request that reached this host directly comes from a peer outside the Cloudflare
+# ranges, so Caddy ignores every client-sent address header and {client_ip} is the socket peer.
+# The client address is read from CF-Connecting-IP only; a trusted peer that sends none is keyed
+# on its own address.
+# ahto's limiter trusts CF-Connecting-IP and X-Real-IP from a loopback peer, so below both are
+# overwritten with {client_ip}: a forged one gets no fresh rate-limit bucket (atlas/study 0123).
+{
+	servers {
+		trusted_proxies static {{ ahto_cloudflare_ranges | join(' ') }}
+		trusted_proxies_strict
+		client_ip_headers CF-Connecting-IP
+	}
+}
+
 (demo) {
 	encode zstd gzip
 	# The prefix tells ahto where it is mounted, so /api/openapi.json, /api/llms.txt and
@@ -5,6 +21,10 @@
 	handle_path /api/* {
 		reverse_proxy 127.0.0.1:8080 {
 			header_up X-Forwarded-Prefix /api
+			# Overwritten, never passed on from the client (header_up with a value replaces).
+			header_up CF-Connecting-IP {client_ip}
+			header_up X-Real-IP {client_ip}
+			header_up X-Forwarded-For {client_ip}
 		}
 	}
 	# Hashed chunks never change, so they are cached for good; a missing one is a 404, not
@@ -56,11 +76,15 @@
 	}
 	# The app (its own pages are #/ addresses), sitemap.xml, robots.txt, the icons. They are
 	# checked on every load, so a deploy shows at once. Any other path is a 404, not the app
-	# with a 200, which search engines would count as a page.
+	# with a 200, which search engines would count as a page. The one exception is the invite
+	# link, <origin>/invite#TOKEN: exactly /invite is the app (the token is in the fragment, so
+	# it never reaches this server); /invite/x and /invitex stay 404.
 	handle {
 		root * /opt/ahto/ui
 		header Cache-Control "no-cache"
 		route {
+			@invite path /invite
+			rewrite @invite /index.html
 			@html {
 				path *.html
 				not path /index.html

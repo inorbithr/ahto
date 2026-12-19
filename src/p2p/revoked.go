@@ -118,7 +118,7 @@ func (nd *Node) OnRevoked(f func(Entry)) {
 		return
 	}
 	var busy atomic.Bool
-	nd.h.SetStreamHandler(nd.revokedProto(), func(st network.Stream) {
+	ServeStream(nd.h, nd.n.ID, "revoked", func(st network.Stream) {
 		defer func() { _ = st.Close() }()
 		if !busy.CompareAndSwap(false, true) {
 			_ = st.Reset()

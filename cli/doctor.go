@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -34,31 +35,53 @@ type check struct {
 func DoctorCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "doctor",
-		Usage:    "check Git, the lake, the linked DuckDB and the Firecracker sandbox",
+		Usage:    "check Git, the lake, DuckDB, the sandbox and every sign-in path",
 		Category: "Look after ahto",
-		Flags:    []ucli.Flag{outputFlag()},
+		Description: "The sign-in section lists every way this machine signs in to the gateway: the command line\n" +
+			"(identity.owner_key_file or the node key), a container's ahto (--helper-prefix, and each prefix an MCP\n" +
+			"entry of Claude Code uses), each MCP entry of Claude Code that points at ahto, and each ahto mcp-proxy\n" +
+			"relay. For each it prints the key's fingerprint (never the key) and whether the gateway's log has that key\n" +
+			"live or revoked, and says what to run when a path is revoked or signs in with the gateway's own node key.",
+		Flags: []ucli.Flag{
+			outputFlag(),
+			&ucli.StringFlag{Name: "helper-prefix", Usage: "also check the ahto that this command reaches, for a gateway in a container (for example \"docker exec ahto\")"},
+			&ucli.StringFlag{Name: "key-of", Hidden: true, Usage: "print, as JSON, the key this ahto signs in with for a role (owner, member or an agent key): what a --helper-prefix doctor asks"},
+		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
+			if role := cmd.String("key-of"); role != "" {
+				return json.NewEncoder(cmd.Root().Writer).Encode(localKeyReport(cfg, role, ""))
+			}
 			checks := doctor(ctx, cfg.Lake, cfg.Agents.Dispatch, cmd.Root().Version)
-			t := table{Header: []string{"CHECK", "RESULT", "DETAIL"}}
-			failed := 0
-			for _, c := range checks {
-				t.Rows = append(t.Rows, []string{c.Name, string(c.Level), c.Message})
-				if c.Level == git.CheckError {
-					failed++
-				}
-			}
-			if r := fancyOut(cmd); r != nil {
-				printChecks(r, checks)
-			} else if err := printRecords(cmd, checks, nil, t); err != nil {
-				return err
-			}
-			if failed > 0 {
-				return fmt.Errorf("doctor: %d of %d checks failed", failed, len(checks))
-			}
-			return nil
+			home, _ := os.UserHomeDir()
+			sd := &signinDoctor{cfg: cfg, claudeJSON: claudeJSONPath(home), prefix: cmd.String("helper-prefix"), run: runPrefixed(ctx), handshake: handshakeHelper}
+			checks = append(checks, sd.checks()...)
+			return printCheckList(cmd, "doctor", checks, checks)
 		},
 	}
+}
+
+// printCheckList prints checks as doctor's table (or its marked lines on a terminal), or recs
+// as the -o json answer, and fails when a check is an error. `ahto doctor` and
+// `ahto identity status` both print through it, so a sign-in path reads the same in each.
+func printCheckList(cmd *ucli.Command, name string, checks []check, recs any) error {
+	t := table{Header: []string{"CHECK", "RESULT", "DETAIL"}}
+	failed := 0
+	for _, c := range checks {
+		t.Rows = append(t.Rows, []string{c.Name, string(c.Level), c.Message})
+		if c.Level == git.CheckError {
+			failed++
+		}
+	}
+	if r := fancyOut(cmd); r != nil {
+		printChecks(r, checks)
+	} else if err := printRecords(cmd, recs, nil, t); err != nil {
+		return err
+	}
+	if failed > 0 {
+		return fmt.Errorf("%s: %d of %d checks failed", name, failed, len(checks))
+	}
+	return nil
 }
 
 // printChecks is the doctor's text answer on a terminal: one marked line per check and a

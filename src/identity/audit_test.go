@@ -79,7 +79,8 @@ func TestAuditEvents(t *testing.T) {
 		want int
 	}{
 		{"action", &identityv1.ListAuditEventsRequest{Action: "invite.create"}, 1},
-		{"person", &identityv1.ListAuditEventsRequest{PersonId: "p1"}, 4},
+		// p1 made the grant, the invite, the minimum reader 7 a tester invite's 90 days of access fences the log to, and the revoke.
+		{"person", &identityv1.ListAuditEventsRequest{PersonId: "p1"}, 5},
 		{"future", &identityv1.ListAuditEventsRequest{Since: timestamppb.New(f.clock.Add(time.Hour))}, 0},
 		{"past", &identityv1.ListAuditEventsRequest{Until: timestamppb.New(time.Unix(1, 0))}, 0},
 	} {

@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/hex"
 	"slices"
+	"sync"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/internal/repoglob"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -30,6 +32,12 @@ var (
 	errYours    = status.Error(codes.PermissionDenied, "this call names another person: you may make it for yourself only")
 	errLocal    = status.Error(codes.PermissionDenied, "the one-time code works over loopback only")
 	errReauth   = status.Error(codes.Unauthenticated, "the session is idle past its limit: reauthenticate with its key")
+	// errNotShared is a member's read of a repository the node does not share with the network
+	// (RFC 0034), or of a call that spans repositories the node may not share.
+	errNotShared = status.Error(codes.PermissionDenied, "this repository is not shared with your network (p2p.networks share)")
+	// errNeverShared is a call from off this machine that reaches a repository on the node's
+	// never_share list, whatever role the caller holds (RFC 0062).
+	errNeverShared = status.Error(codes.PermissionDenied, "this repository is private to this node (never_share); it is not served to other callers")
 )
 
 // Local is the service as the gateway serves it in-process (protocol.Options.Local), under
@@ -102,15 +110,13 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	if own && m.Name() == "RekeyCA" && s.rekeyByKey(rekeyRequest(req)) {
 		return "", nil // a guardian's own key proves the step, no session (RFC 0014)
 	}
-	var cur *session
-	stale := false
-	if c != nil && c.HasSession {
-		idle, life := s.limits()
-		cur, stale = s.session(c.Session, idle, life)
-	}
+	cur, stale := s.callerSession(c)
 	if cur == nil {
 		// A visitor of a public gateway may call what only reads and needs only read.
 		if s.Public && !own && need == optionsv1.Need_NEED_READ && protocol.ChangesNothing(rpc, req, s.Builtin) {
+			if s.barredCall(c, nil, rpc, req) {
+				return "", deny(m, "", nil, errNeverShared)
+			}
 			return allow("", "public")
 		}
 		return "", errNoSession
@@ -131,7 +137,13 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		// force; the caller only hands it in, so any live session may.
 		return allow(g.Person, "session")
 	}
+	// A repository on the never_share list leaves this node by no role: not a scoped grant, not a
+	// remote admin, not a member (atlas/rfc/0062). The owner on this machine is not held to it.
+	if !own && s.barredCall(c, cur.cred, rpc, req) {
+		return "", deny(m, g.Person, cur.cred, errNeverShared)
+	}
 	roles := g.Roles
+	scopedMember := false // a scoped grant of member covers the repository the call reaches
 	if len(g.Scoped) > 0 {
 		// A scoped role holds for the repository the call will reach, so the glob is matched on
 		// that repository's identity key, not on the text the caller wrote. A repo that does
@@ -140,8 +152,9 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 			if id, key, ok := s.Resolve(repo); ok {
 				held := false
 				for _, sc := range g.Scoped {
-					if repoglob.Match(sc.Glob, key) {
+					if repoglob.Allow(sc.Glob, key) {
 						roles |= sc.Roles
+						scopedMember = scopedMember || sc.Roles&RoleMember != 0
 						held = true
 					}
 				}
@@ -184,9 +197,375 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		if own && !s.yours(g.Person, m.Name(), req) {
 			return "", deny(m, g.Person, cur.cred, errYours)
 		}
+		// A member's read of a repository goes only as far as the node's share list (RFC 0034):
+		// a caller on this machine (with the write token
+		// when allow_remote is on), an admin (above), a scoped member grant that covers the repository and a
+		// credential on this node's own agent list (LocalAgents) are not held to it.
+		if need == optionsv1.Need_NEED_READ && !own && !scopedMember && !c.IsLoopback() && !s.LocalAgents.Has(cur.cred) && !s.sharedRead(m, req) {
+			return "", deny(m, g.Person, cur.cred, errNotShared)
+		}
 		return allow(g.Person, protocol.NeedName(need))
 	}
 	return "", deny(m, g.Person, cur.cred, errNeeds(need, roles))
+}
+
+// barredCall says whether a call that the node's own owner does not make must be refused for the
+// never_share list (atlas/rfc/0062). It is refused when it names a barred repository in the
+// fields of repoFields, when it is a free SQL query (RunQuery, StreamQuery: no filter can narrow
+// SQL) and the lake holds a barred repository, or when it is a read that leaves its repository
+// field empty ("every repository") and its answer has no list of repositories' rows to filter
+// (Redact), again only while the lake holds one. Every other call is served and its answer is
+// filtered by Redact. A caller on this machine (Loopback) and a credential on this node's own
+// agent list are the owner and are not held to it. With no list it costs one atomic load.
+func (s *Service) barredCall(c *protocol.Caller, cred []byte, rpc *transcode.Rpc, req proto.Message) bool {
+	if !s.Shares.Barring() || s.ownerCall(c, cred) {
+		return false
+	}
+	m := rpc.Method
+	if freeSQL[m.FullName()] {
+		return s.holdsBarred()
+	}
+	if req == nil || s.Resolve == nil {
+		return false
+	}
+	r := req.ProtoReflect()
+	spans := false
+	for _, fd := range repoFields(r.Descriptor()) {
+		if fd.IsList() {
+			l := r.Get(fd).List()
+			for i := 0; i < l.Len(); i++ {
+				if s.barredName(l.Get(i).String()) {
+					return true
+				}
+			}
+		} else if name := r.Get(fd).String(); name == "" {
+			spans = true
+		} else if s.barredName(name) {
+			return true
+		}
+	}
+	if m.Parent().FullName() == taskService && s.TaskRepo != nil {
+		for _, fd := range taskFields(r.Descriptor()) {
+			if id := r.Get(fd).String(); id == "" {
+				spans = true
+			} else if s.barredTask(id) {
+				return true
+			}
+		}
+	}
+	return spans && !filterable(m.Output()) && protocol.ChangesNothing(rpc, req, s.Builtin) && s.holdsBarred()
+}
+
+// taskService is TaskService's full name: its requests name tasks, and a task has a repository.
+const taskService protoreflect.FullName = "ahto.task.v1.TaskService"
+
+// taskFields are the string fields of a task request that name a task.
+func taskFields(d protoreflect.MessageDescriptor) []protoreflect.FieldDescriptor {
+	var out []protoreflect.FieldDescriptor
+	for _, name := range [...]protoreflect.Name{"id", "task_id", "root_id", "parent_id"} {
+		if fd := d.Fields().ByName(name); fd != nil && fd.Kind() == protoreflect.StringKind && !fd.IsList() {
+			out = append(out, fd)
+		}
+	}
+	return out
+}
+
+// barredTask says whether a task belongs to a barred repository, as scopedForTask finds a task's
+// repository: TaskRepo, then Resolve. An unknown task or one with no repository is not barred.
+func (s *Service) barredTask(id string) bool {
+	if s.TaskRepo == nil {
+		return false
+	}
+	r, ok := s.TaskRepo(id)
+	return ok && r != "" && s.barredName(r)
+}
+
+// ownerCall says whether the call is the node's own owner: a caller on this machine, or a
+// credential on this node's agent list. Neither is held to never_share or the share list.
+func (s *Service) ownerCall(c *protocol.Caller, cred []byte) bool {
+	return c.IsLoopback() || (cred != nil && s.LocalAgents.Has(cred))
+}
+
+// holdsBarred says whether the lake holds a repository on the never_share list, removed ones
+// included (their rows stay until a gc). Without AnyRepoKey it assumes it does.
+func (s *Service) holdsBarred() bool {
+	return s.AnyRepoKey == nil || s.AnyRepoKey(s.Shares.Barred)
+}
+
+// barredName says whether a repository name or id resolves to one on the never_share list.
+func (s *Service) barredName(name string) bool {
+	if name == "" || s.Resolve == nil {
+		return false
+	}
+	_, key, ok := s.Resolve(name)
+	return ok && s.Shares.Barred(key)
+}
+
+// repoFields are the string fields of a request that name repositories (a list for
+// repositories), in the order sharedRead, barredCall and Redact read them.
+func repoFields(d protoreflect.MessageDescriptor) []protoreflect.FieldDescriptor {
+	var out []protoreflect.FieldDescriptor
+	for _, name := range [...]protoreflect.Name{"repo", "repository", "repository_id", "repositories"} {
+		if fd := d.Fields().ByName(name); fd != nil && fd.Kind() == protoreflect.StringKind {
+			out = append(out, fd)
+		}
+	}
+	return out
+}
+
+// Redact is protocol.Options.Redact: for a call the never_share list applies to (a caller off
+// this machine and not on the agent list, on a node with a list) it returns the function that
+// takes the rows of barred repositories out of each answer, and nil otherwise. The rows are the
+// elements of the lists that carry an identity_key, repo, repository or repository_id field that
+// resolves to a barred repository: ListRepositories, WatchSnapshots, Search and the lists of
+// tasks and activity are filtered, so one entry never refuses them. Totals and counts that a
+// backend summed over every repository are not recomputed (atlas/rfc/0062).
+func (s *Service) Redact(c *protocol.Caller, rpc *transcode.Rpc) func(proto.Message) {
+	if !s.on() || !s.Shares.Barring() || rpc.Method.Parent().FullName() == service {
+		return nil
+	}
+	var cred []byte
+	if c != nil && c.HasSession {
+		idle, life := s.limits()
+		if cur, _ := s.session(c.Session, idle, life); cur != nil {
+			cred = cur.cred
+		}
+	}
+	if s.ownerCall(c, cred) {
+		return nil
+	}
+	return func(m proto.Message) { s.scrub(m.ProtoReflect(), map[string]bool{}) }
+}
+
+// scrub drops from m, and from every message below it, the list elements that are about a
+// barred repository. seen caches the answer for each name, since one answer names a repository
+// many times.
+func (s *Service) scrub(m protoreflect.Message, seen map[string]bool) {
+	var lists []protoreflect.FieldDescriptor
+	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		switch {
+		case fd.IsMap() || (fd.Kind() != protoreflect.MessageKind && fd.Kind() != protoreflect.GroupKind):
+		case fd.IsList():
+			lists = append(lists, fd)
+		default:
+			s.scrub(v.Message(), seen)
+		}
+		return true
+	})
+	for _, fd := range lists {
+		l := m.Get(fd).List()
+		var kept []protoreflect.Value // allocated at the first drop
+		for i := 0; i < l.Len(); i++ {
+			e := l.Get(i)
+			if s.barredRow(e.Message(), seen) {
+				if kept == nil {
+					kept = make([]protoreflect.Value, 0, l.Len()-1)
+					for j := 0; j < i; j++ {
+						kept = append(kept, l.Get(j))
+					}
+				}
+				continue
+			}
+			s.scrub(e.Message(), seen)
+			if kept != nil {
+				kept = append(kept, e)
+			}
+		}
+		if kept != nil {
+			out := m.Mutable(fd).List()
+			out.Truncate(0)
+			for _, e := range kept {
+				out.Append(e)
+			}
+		}
+	}
+}
+
+// barredRow says whether a list element is about a barred repository: the element itself, or a
+// message it holds one level down (the task of a TreeNode or a Miss), carries one (rowBarred).
+func (s *Service) barredRow(e protoreflect.Message, seen map[string]bool) bool {
+	if s.rowBarred(e, seen) {
+		return true
+	}
+	barred := false
+	e.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		if fd.Kind() == protoreflect.MessageKind && !fd.IsList() && !fd.IsMap() && s.rowBarred(v.Message(), seen) {
+			barred = true
+		}
+		return !barred
+	})
+	return barred
+}
+
+// rowBarred says whether the fields of one message put it in a barred repository: its
+// identity_key is on the list, its repo, repository or repository_id (a name or an id) resolves to
+// one that is, or its task_id is a task of one.
+func (s *Service) rowBarred(e protoreflect.Message, seen map[string]bool) bool {
+	d := e.Descriptor()
+	if fd := d.Fields().ByName("identity_key"); fd != nil && fd.Kind() == protoreflect.StringKind && !fd.IsList() {
+		if s.Shares.Barred(e.Get(fd).String()) {
+			return true
+		}
+	}
+	check := func(key string, barred func(string) bool) bool {
+		if key == "" {
+			return false
+		}
+		b, ok := seen[key]
+		if !ok {
+			b = barred(key[1:])
+			seen[key] = b
+		}
+		return b
+	}
+	for _, fd := range repoFields(d) {
+		if !fd.IsList() {
+			if v := e.Get(fd).String(); check("r"+v, s.barredName) && v != "" {
+				return true
+			}
+		}
+	}
+	if fd := d.Fields().ByName("task_id"); fd != nil && fd.Kind() == protoreflect.StringKind && !fd.IsList() {
+		if v := e.Get(fd).String(); v != "" && check("t"+v, s.barredTask) {
+			return true
+		}
+	}
+	return false
+}
+
+// filterable says whether Redact can narrow the answer of a call: it holds, at any depth, a list
+// of messages that carry a repository (identity_key, repo, repository or repository_id). An
+// answer that is not (a count, a list of authors) cannot be narrowed to the repositories the
+// caller may see, so a read that leaves its repository empty is refused instead.
+func filterable(d protoreflect.MessageDescriptor) bool {
+	if v, ok := filterableCache.Load(d.FullName()); ok {
+		return v.(bool)
+	}
+	got := carriesRepos(d, map[protoreflect.FullName]bool{})
+	filterableCache.Store(d.FullName(), got)
+	return got
+}
+
+var filterableCache sync.Map // protoreflect.FullName -> bool
+
+// rowCarries says whether the rows of a list of d are told apart by repository: d, or a message
+// it holds one level down, has an identity_key, a repo field (repoFields) or a task_id.
+func rowCarries(d protoreflect.MessageDescriptor) bool {
+	flat := func(d protoreflect.MessageDescriptor) bool {
+		return len(repoFields(d)) > 0 || d.Fields().ByName("identity_key") != nil || d.Fields().ByName("task_id") != nil
+	}
+	if flat(d) {
+		return true
+	}
+	for i := 0; i < d.Fields().Len(); i++ {
+		if fd := d.Fields().Get(i); fd.Kind() == protoreflect.MessageKind && !fd.IsList() && !fd.IsMap() && flat(fd.Message()) {
+			return true
+		}
+	}
+	return false
+}
+
+func carriesRepos(d protoreflect.MessageDescriptor, seen map[protoreflect.FullName]bool) bool {
+	if seen[d.FullName()] {
+		return false
+	}
+	seen[d.FullName()] = true
+	for i := 0; i < d.Fields().Len(); i++ {
+		fd := d.Fields().Get(i)
+		if fd.IsMap() || (fd.Kind() != protoreflect.MessageKind && fd.Kind() != protoreflect.GroupKind) {
+			continue
+		}
+		e := fd.Message()
+		if fd.IsList() && rowCarries(e) {
+			return true
+		}
+		if carriesRepos(e, seen) {
+			return true
+		}
+	}
+	return false
+}
+
+// freeSQL names the reads that run the caller's SQL over every repository's views. No filter can
+// narrow what SQL reads, so while the lake holds a never_share repository a remote caller is
+// refused them (atlas/rfc/0062).
+var freeSQL = map[protoreflect.FullName]bool{
+	"ahto.source.v1.SourceService.RunQuery":    true,
+	"ahto.source.v1.SourceService.StreamQuery": true,
+}
+
+// spansRepos names the reads that answer across repositories whatever their request says: the
+// list, the free query and the folder and snapshot feeds. A member reaches them only if the
+// node shares everything, which a glob cannot say here, so a member is refused them (RFC 0034).
+var spansRepos = map[protoreflect.FullName]bool{
+	"ahto.source.v1.SourceService.ListRepositories": true,
+	"ahto.source.v1.SourceService.RunQuery":         true,
+	"ahto.source.v1.SourceService.StreamQuery":      true,
+	"ahto.source.v1.SourceService.ListFolders":      true,
+	"ahto.source.v1.SourceService.WatchSnapshots":   true,
+}
+
+// nodeReads names the reads a remote member may make without naming a repository: they answer
+// about the node itself and carry no repository data (RFC 0034). Every other read needs a
+// repository the node shares.
+var nodeReads = map[protoreflect.FullName]bool{
+	"ahto.base.v1.BaseService.Ping":                       true,
+	"ahto.base.v1.BaseService.GetInfo":                    true,
+	"ahto.base.v1.BaseService.ListServices":               true,
+	"ahto.base.v1.BaseService.WatchStatus":                true,
+	"ahto.identity.v1.IdentityService.GetAuthorityStatus": true,
+}
+
+// sharedRead says whether a member whose read rests on the network-wide member role alone may
+// make this call: it is one of nodeReads, or it names repositories (the repo, repository and
+// repository_id fields, and every entry of repositories) that each resolve to one repository
+// the node shares with the network for read (Shares.Allows). An empty naming field spans
+// repositories and a call that names none is refused. The fields are then set to the
+// repositories' ids, as for a scoped role, so the call is served for the repositories that
+// were checked.
+func (s *Service) sharedRead(m protoreflect.MethodDescriptor, req proto.Message) bool {
+	if nodeReads[m.FullName()] {
+		return true
+	}
+	if spansRepos[m.FullName()] || req == nil {
+		return false
+	}
+	r := req.ProtoReflect()
+	named := false
+	for _, fd := range repoFields(r.Descriptor()) {
+		if fd.IsList() {
+			l := r.Get(fd).List()
+			for i := 0; i < l.Len(); i++ {
+				id, ok := s.shared(l.Get(i).String())
+				if !ok {
+					return false
+				}
+				l.Set(i, protoreflect.ValueOfString(id))
+				named = true
+			}
+			continue
+		}
+		id, ok := s.shared(r.Get(fd).String())
+		if !ok {
+			return false
+		}
+		pin(req, fd.Name(), id)
+		named = true
+	}
+	return named
+}
+
+// shared resolves a repository name to its id when it resolves to one repository that the
+// node shares with the network for read.
+func (s *Service) shared(name string) (id string, ok bool) {
+	if name == "" || s.Resolve == nil {
+		return "", false
+	}
+	id, key, ok := s.Resolve(name)
+	if !ok || !s.Shares.Allows(s.Network, key, p2p.AccessRead) {
+		return "", false
+	}
+	return id, true
 }
 
 // relied is the grant an allowed write relied on: network.admin when the caller holds it,
@@ -250,7 +629,7 @@ func (s *Service) scopedForTask(scoped []p2p.Scope, req proto.Message) p2p.RoleS
 		}
 		var held p2p.RoleSet
 		for _, sc := range scoped {
-			if repoglob.Match(sc.Glob, key) {
+			if repoglob.Allow(sc.Glob, key) {
 				held |= sc.Roles
 			}
 		}
@@ -264,6 +643,28 @@ func (s *Service) scopedForTask(scoped []p2p.Scope, req proto.Message) p2p.RoleS
 		s.pinRepository(nestedMsg(req, "task"), "repository_id")
 	}
 	return common
+}
+
+// MayWriteTask says whether the caller of ctx may write the task id, by the rule the task
+// service's writes meet: admin, a network-wide tasks.write, or a scoped one whose glob
+// matches the task's repository (scopedForTask). With identity off every caller may. The
+// agent service asks it before it ties a run to a task.
+func (s *Service) MayWriteTask(ctx context.Context, id string) bool {
+	if !s.on() {
+		return true
+	}
+	cur, stale := s.current(ctx)
+	if cur == nil || stale {
+		return false
+	}
+	g, ok := s.log.Snapshot().Credential(cur.cred)
+	if !ok {
+		return false
+	}
+	if g.Roles&(RoleAdmin|RoleTasksWrite) != 0 {
+		return true
+	}
+	return s.scopedForTask(g.Scoped, &taskv1.GetTaskRequest{Id: id})&RoleTasksWrite != 0
 }
 
 // idleOK is the identity rpcs a session may call after it went idle: it reads what the
@@ -357,8 +758,10 @@ func (s *Service) Grants(ctx context.Context) []string {
 
 // MayListRepositories says whether the caller of ctx may list repositories, as Authorize
 // decides ListRepositories (a read with no repository named): identity off, a public
-// gateway, or a live fresh session whose credential holds admin or member network-wide (a
-// scoped role alone does not, as no repository is named). It reads the log and journals
+// gateway, or a live fresh session whose credential holds admin network-wide, or holds
+// member network-wide on this machine with the write token (a member elsewhere reads only the
+// repositories the node shares, and a scoped role alone does not, as no repository is
+// named). It reads the log and journals
 // nothing: protocol.Options.NamesVisible uses it to leave repository names out of the build
 // record for an anonymous caller.
 func (s *Service) MayListRepositories(ctx context.Context) bool {
@@ -370,7 +773,10 @@ func (s *Service) MayListRepositories(ctx context.Context) bool {
 		return false
 	}
 	g, ok := s.log.Snapshot().Credential(cur.cred)
-	return ok && g.Roles&(RoleAdmin|RoleMember) != 0
+	if !ok {
+		return false
+	}
+	return g.Roles&RoleAdmin != 0 || g.Roles&RoleMember != 0 && (protocol.CallerOf(ctx).IsLoopback() || protocol.FromGateway(ctx, protocol.MDLoopback) == "1" || s.LocalAgents.Has(cur.cred))
 }
 
 // Recheck says whether the caller of a call that is still running, by the session the

@@ -50,7 +50,7 @@ func TaskCommand() *ucli.Command {
 		},
 		Commands: []*ucli.Command{
 			taskList(), taskTree(), taskGet(), taskAdd(), taskUpdate(), taskMove(), taskState(),
-			taskLink(), taskSync(), taskReady(), taskRollup(), taskPlan(), taskChain(), taskLate(), taskExport(), taskImport(),
+			taskLink(), taskSync(), taskReady(), taskRollup(), taskPlan(), taskChain(), taskLate(), taskExport(), taskImport(), taskRole(),
 		},
 	}
 }

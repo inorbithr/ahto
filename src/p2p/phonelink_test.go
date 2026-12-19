@@ -92,7 +92,7 @@ func noFrame(t *testing.T, c *PhoneConn) {
 }
 
 func item(id string) *p2pv1.PhoneItem {
-	return &p2pv1.PhoneItem{Id: id, Kind: "permission_prompt", Title: "Run tests", Line: "go test ./...", HasDetail: true,
+	return &p2pv1.PhoneItem{Id: id, Kind: "permission_prompt", Title: "Run tests", Line: "go test ./...", HasDetail: true, Agent: "builder", AgentId: "agent-" + id,
 		Answers: []*p2pv1.PhoneAnswerOption{{Code: "allow_once", Label: "Allow"}, {Code: "deny", Label: "Deny"}}}
 }
 
@@ -142,7 +142,7 @@ func TestPhoneHubItemsAndSnapshot(t *testing.T) {
 	if f := phoneFrameOf(t, c); f.GetHello().GetNodePeerId() != "gw" || f.GetHello().GetNetwork() != "acme" {
 		t.Fatalf("hello = %v", f)
 	}
-	if f := phoneFrameOf(t, c).GetItems(); !f.Snapshot || len(f.Upserts) != 2 || f.Upserts[0].Id != "a" || f.Seq != 1 {
+	if f := phoneFrameOf(t, c).GetItems(); !f.Snapshot || len(f.Upserts) != 2 || f.Upserts[0].Id != "a" || f.Upserts[0].AgentId != "agent-a" || f.Seq != 1 { // agent_id reaches the phone unchanged
 		t.Fatalf("snapshot = %v", f)
 	}
 	if ev := app.next(t).GetPeerChanged(); ev.PeerId != "phone1" || ev.State != p2pv1.PhoneState_PHONE_STATE_CONNECTED || !ev.Relayed {
@@ -240,6 +240,57 @@ func TestPhoneHubDetailRoundTrip(t *testing.T) {
 	if got := phoneFrameOf(t, c1).GetDetail(); got.Refused != "no_detail" {
 		t.Fatalf("an item without detail: %v", got)
 	}
+}
+
+// A detail whose visual section is not a picture is refused whole, and the phone is told; a
+// good picture, and a detail without one, go through (RFC 0060).
+func TestPhoneHubRefusesABadPictureInADetail(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	publish(t, h, &p2pv1.PublishItemsRequest{Snapshot: true, Upserts: []*p2pv1.PhoneItem{item("a")}, PairedPeers: []string{"p1"}})
+	app := watchApp(t, h)
+	c := mustAttach(t, h, "p1")
+	app.next(t)
+	phoneFrameOf(t, c)
+	phoneFrameOf(t, c)
+	ask := func(id string) *p2pv1.DetailRequested {
+		b, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: id, ItemId: "a"}}})
+		h.HandleFrame(c, b)
+		return app.next(t).GetDetailRequested()
+	}
+	section := func(body string) []byte {
+		b, _ := json.Marshal(body)
+		return []byte(`{"id":"a","sections":[{"body":` + string(b) + `,"kind":"visual","title":"Flow"}]}`)
+	}
+	publishDetail := func(r *p2pv1.DetailRequested, canonical []byte) error {
+		return h.PublishDetail(&p2pv1.PublishDetailRequest{RequestId: r.RequestId, ItemId: "a", Result: &p2pv1.PublishDetailRequest_Detail{Detail: &p2pv1.PhoneDetail{ItemId: "a", Canonical: canonical}}})
+	}
+	good := `{"kind":"sequence","participants":[{"id":"a","label":"A"},{"id":"b","label":"B"}],"steps":[{"from":"a","to":"b","text":"hi"}]}`
+	if err := publishDetail(ask("1"), section(good)); err != nil {
+		t.Fatalf("a good picture: %v", err)
+	}
+	if got := phoneFrameOf(t, c).GetDetail(); got.Detail == nil || got.Refused != "" {
+		t.Fatalf("good picture frame = %v", got)
+	}
+	bad := `{"kind":"sequence","script":"alert(1)","participants":[{"id":"a","label":"A"}],"steps":[]}`
+	err := publishDetail(ask("2"), section(bad))
+	if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "script") {
+		t.Fatalf("a bad picture: %v", err)
+	}
+	if got := phoneFrameOf(t, c).GetDetail(); got.RequestId != "2" || got.Refused != PhoneRefusedBadPicture || got.Detail != nil {
+		t.Fatalf("bad picture frame = %v", got)
+	}
+	// The request is settled: it cannot be answered again.
+	r3 := ask("3")
+	_ = publishDetail(r3, section(bad))
+	phoneFrameOf(t, c)
+	if err := publishDetail(r3, section(good)); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("a refused request answered twice: %v", err)
+	}
+	// A detail with plain text sections, and one that is not JSON at all, are not pictures.
+	if err := publishDetail(ask("4"), []byte(`{"sections":[{"body":"go test \"./...\"","kind":"call","title":"Command"}]}`)); err != nil {
+		t.Fatalf("a text section: %v", err)
+	}
+	phoneFrameOf(t, c)
 }
 
 // The signed answer reaches the app as the bytes the phone sent, the app verifies it, and a
@@ -431,7 +482,7 @@ func TestPhoneHubPendingAndResultBounds(t *testing.T) {
 	_, f := answerBytes(t, &p2pv1.PhoneAnswer{ItemId: "i20", AnswerId: "over"})
 	h.HandleFrame(c, f)
 	h.mu.Lock()
-	if _, ok := h.pending[answerKey{"p1", "over"}]; ok {
+	if _, ok := h.pending[answerKey{"p1", "over", false}]; ok {
 		t.Fatal("the 65th answer was queued")
 	}
 	h.mu.Unlock()
@@ -458,10 +509,10 @@ func TestPhoneHubPendingAndResultBounds(t *testing.T) {
 	if len(h.results) != PhoneMaxResults || len(h.ring) != PhoneMaxResults {
 		t.Fatalf("results = %d, ring = %d", len(h.results), len(h.ring))
 	}
-	if _, ok := h.results[answerKey{"p1", "r0"}]; ok {
+	if _, ok := h.results[answerKey{"p1", "r0", false}]; ok {
 		t.Error("the oldest result is kept")
 	}
-	if _, ok := h.results[answerKey{"p1", fmt.Sprint("r", PhoneMaxResults+75-n)}]; !ok {
+	if _, ok := h.results[answerKey{"p1", fmt.Sprint("r", PhoneMaxResults+75-n), false}]; !ok {
 		t.Error("the newest result is gone")
 	}
 }
@@ -835,16 +886,16 @@ func TestPhoneHubResultRingKeepsNewer(t *testing.T) {
 	h := NewPhoneHub("acme", "gw")
 	now := time.Unix(1000, 0)
 	h.now = func() time.Time { return now }
-	k := answerKey{"p1", "same"}
+	k := answerKey{"p1", "same", false}
 	h.storeResult(k, phoneResult{frame: []byte("old"), at: now})
 	now = now.Add(time.Hour)
 	h.storeResult(k, phoneResult{frame: []byte("new"), at: now})
 	for i := 0; i < PhoneMaxResults-2; i++ { // the next store evicts the older slot of k
 		now = now.Add(time.Second)
-		h.storeResult(answerKey{"p1", strconv.Itoa(i)}, phoneResult{at: now})
+		h.storeResult(answerKey{"p1", strconv.Itoa(i), false}, phoneResult{at: now})
 	}
 	now = now.Add(time.Second)
-	h.storeResult(answerKey{"p1", "last"}, phoneResult{at: now})
+	h.storeResult(answerKey{"p1", "last", false}, phoneResult{at: now})
 	if r, ok := h.results[k]; !ok || string(r.frame) != "new" {
 		t.Fatalf("the newer result was evicted: %v %v", ok, r)
 	}
@@ -1221,4 +1272,101 @@ func TestPhoneHubWatchEndClearsTable(t *testing.T) {
 	// Nothing to clear, nothing sent.
 	watchApp(t, h).cancel()
 	noFrame(t, c)
+}
+
+// TestPhoneAnswerText is RFC 0052's text rule: the text sits inside the signed bytes, so the
+// device key covers it; the two codes take it, every other code refuses it.
+func TestPhoneAnswerText(t *testing.T) {
+	key, pub := phoneKey(t)
+	const none = "\x00none"
+	signedWith := func(code, text string) []byte {
+		if text == none {
+			return []byte(`{"code":"` + code + `","item":"a","v":1}`)
+		}
+		b, _ := json.Marshal(text)
+		return []byte(`{"code":"` + code + `","item":"a","text":` + string(b) + `,"v":1}`)
+	}
+	signed := signedWith("reply", "use the staging db, not prod")
+	sig := mustSign(t, key, PhoneAnswerDomain, signed)
+	if !VerifyPhoneAnswer(pub, signed, sig) {
+		t.Fatal("a signed answer with text does not verify")
+	}
+	if got, err := PhoneAnswerText(signed); err != nil || got != "use the staging db, not prod" {
+		t.Fatalf("text = %q, %v", got, err)
+	}
+	if VerifyPhoneAnswer(pub, signedWith("reply", "use the production db, not prod"), sig) {
+		t.Error("tampered text verified")
+	}
+	if got, err := PhoneAnswerText(signedWith("deny_with_reason", "Z\u00fcrich \u65e5\u672c\u8a9e \"quoted\" \\")); err != nil || got == "" {
+		t.Errorf("a deny_with_reason with unicode and escapes: %q, %v", got, err)
+	}
+	if _, err := PhoneAnswerText(signedWith("reply", strings.Repeat("\u00e9", PhoneMaxText))); err != nil {
+		t.Errorf("500 characters (1000 bytes) refused: %v", err)
+	}
+	for name, s := range map[string][]byte{
+		"501 characters":     signedWith("reply", strings.Repeat("\u00e9", PhoneMaxText+1)),
+		"a newline":          signedWith("deny_with_reason", "a\nb"),
+		"a tab":              signedWith("reply", "a\tb"),
+		"a bidi override":    signedWith("reply", "a\u202eb"),
+		"a line separator":   signedWith("reply", "a\u2028b"),
+		"text on deny":       signedWith("deny", "why"),
+		"text on allow_once": signedWith("allow_once", "x"),
+		"reply without text": signedWith("reply", none),
+		"empty reason text":  signedWith("deny_with_reason", ""),
+		"not JSON":           []byte("nope"),
+		"invalid UTF-8":      []byte("{\"code\":\"reply\",\"text\":\"a\xffb\"}"),
+	} {
+		if _, err := PhoneAnswerText(s); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	// The strict rules on the raw bytes: what encoding/json would read, the answer refuses.
+	raw := func(body string) []byte { return []byte(`{"code":"reply","item":"a",` + body + `,"v":1}`) }
+	for name, s := range map[string][]byte{
+		"a repeated text key": raw(`"text":"a","text":"b"`),
+		"a Text key":          raw(`"Text":"a"`),
+		"a CODE key":          []byte(`{"CODE":"reply","text":"a","v":1}`),
+		"a repeated code key": []byte(`{"code":"deny","code":"reply","text":"a","v":1}`),
+		"an unknown key":      raw(`"text":"a","extra":1`),
+		"a \\u000a escape":    raw(`"text":"a\u000ab"`),
+		"a \\/ escape":        raw(`"text":"a\/b"`),
+		"a \\u0041 escape":    raw(`"text":"\u0041"`),
+		"a lone surrogate":    raw(`"text":"\ud800"`),
+		"a zero width space":  raw("\"text\":\"a\u200bb\""),
+		"a byte order mark":   raw("\"text\":\"a\ufeffb\""),
+		"a tag character":     raw("\"text\":\"a\U000e0041b\""),
+		"a soft hyphen":       raw("\"text\":\"a\u00adb\""),
+		"trailing bytes":      append(raw(`"text":"a"`), '{'),
+	} {
+		if _, err := PhoneAnswerText(s); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if got, err := PhoneAnswerText(raw(`"text":"say \"hi\" \\ ok"`)); err != nil || got != `say "hi" \ ok` {
+		t.Errorf("the two escapes: %q, %v", got, err)
+	}
+	if got, err := PhoneAnswerText(signedWith("deny", none)); err != nil || got != "" {
+		t.Errorf("a plain deny: %q, %v", got, err)
+	}
+}
+
+func TestPhoneLanguage(t *testing.T) {
+	for in, want := range map[string]string{
+		"en": "en", "pt-BR": "pt-BR", "": "", "en_US": "", "h r": "", "hr\n": "", "é": "",
+		strings.Repeat("a", 35): strings.Repeat("a", 35), strings.Repeat("a", 36): "",
+	} {
+		if got := phoneLanguage(in); got != want {
+			t.Errorf("phoneLanguage(%q) = %q, want %q", in, got, want)
+		}
+	}
+	h := NewPhoneHub("n", "g")
+	c := &PhoneConn{}
+	h.SetLanguage(c, "hr")
+	if h.Language(c) != "hr" {
+		t.Fatal("a valid tag is kept")
+	}
+	h.SetLanguage(c, "bad tag")
+	if h.Language(c) != "" {
+		t.Fatal("an invalid tag becomes empty")
+	}
 }

@@ -4,7 +4,10 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,12 +50,30 @@ func MCPHeadersCommand() *ucli.Command {
 			"--grants says which rights that credential holds: member (the default, same as --member), tasks\n" +
 			"(read and tasks.write), source (read and source.write), network (read and network.read, the P2P listing calls), phone (read and phone.link, the phone link calls) or a list of grant names; each has a key and a session of its own.\n" +
 			"It runs where the node's key and config are. For a gateway in a container, run it there:\n" +
-			"docker exec ahto ahto mcp-headers (ahto setup --helper-prefix \"docker exec ahto\" writes that).",
-		Flags: []ucli.Flag{listenFlag, memberFlag, grantsFlag},
+			"docker exec ahto ahto mcp-headers (ahto setup --helper-prefix \"docker exec ahto\" writes that).\n" +
+			"With --url <gateway> it is for a gateway on another machine you joined (`ahto identity join`): it prints the\n" +
+			"session kept for that gateway and, when the gateway no longer knows it, signs in again with the key and keeps the new one.",
+		Flags: []ucli.Flag{listenFlag, memberFlag, grantsFlag, remoteHeadersFlag},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
 			agent, err := agentGrantsOf(cmd)
 			if err != nil {
+				return err
+			}
+			if u := cmd.String("url"); u != "" {
+				base, file, err := remoteSessionOf(u)
+				if err != nil || file == "" {
+					if err == nil {
+						err = errNoKeyFor(base)
+					}
+					return err
+				}
+				h, err := remoteHeaders(ctx, base, file)
+				if err != nil {
+					return err
+				}
+				b, _ := json.Marshal(h)
+				_, err = fmt.Fprintf(cmd.Root().Writer, "%s\n", b)
 				return err
 			}
 			h, err := mcpHeaders(ctx, cfg, gatewayTarget(cfg, cmd), agent)
@@ -64,6 +85,73 @@ func MCPHeadersCommand() *ucli.Command {
 			return err
 		},
 	}
+}
+
+// remoteHeadersFlag is --url of mcp-headers: a gateway on another machine, joined with the
+// default key file, whose kept session is used instead of this node's key.
+var remoteHeadersFlag = &ucli.StringFlag{Name: "url", Usage: "the gateway's URL (its MCP endpoint is fine) when you joined it with `ahto identity join`: print its kept session, signing in again if it ended"}
+
+// errNoKeyFor is the answer for a remote gateway nothing was joined at.
+func errNoKeyFor(base string) error {
+	host := base
+	if u, err := url.Parse(base); err == nil {
+		host = u.Host
+	}
+	return fmt.Errorf("no key for %s: run `ahto identity join --url %s --invite <token>`", host, base)
+}
+
+// remoteSessionOf is the gateway base of a --url (an MCP endpoint's path and query dropped) and
+// the default key file kept for it by `ahto identity join`, "" when there is none. Plain http to
+// another machine is refused, as join and login refuse it.
+func remoteSessionOf(raw string) (base, file string, err error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "", "", fmt.Errorf("--url %q is not an http(s) address", raw)
+	}
+	base = u.Scheme + "://" + u.Host
+	// A host with no key file name, no config folder or no key there: nothing joined, so none kept.
+	if file, err = savedKeyFile(base); err != nil || !fileExists(file) {
+		return base, "", nil //nolint:nilerr // see above
+	}
+	if base, err = identity.GatewayBase(base, false); err != nil {
+		return "", "", err
+	}
+	return base, file, nil
+}
+
+// remoteHeaders is the ahto-session header of the gateway at base from the session kept beside
+// the key file. A session the gateway no longer knows (or none kept) is replaced by signing in
+// again with the key, at the gateway pinned in <key>.peer, and kept. The secret is never printed
+// by anything but the caller's JSON on stdout.
+func remoteHeaders(ctx context.Context, base, file string) (map[string]string, error) {
+	if s, ok, err := identity.LoadSession(file); err != nil {
+		return nil, err
+	} else if ok {
+		var got identityv1.GetSessionResponse
+		_, err := identity.CallJSON(ctx, http.MethodGet, base+"/v1/identity/session", s, nil, &got)
+		var se *identity.StatusError
+		switch {
+		case err == nil:
+			return map[string]string{protocol.SessionHeader: s}, nil
+		case !errors.As(err, &se) || se.Status != http.StatusUnauthorized && se.Status != http.StatusForbidden && se.Status != http.StatusNotFound:
+			return nil, err // the gateway did not answer: the session may be fine
+		}
+	}
+	peer, have, err := identity.LoadPeer(file)
+	if err != nil {
+		return nil, err
+	}
+	if !have {
+		return nil, fmt.Errorf("no %s: run `ahto identity login --url %s`", identity.PeerFile(file), base)
+	}
+	s, err := signInRemote(ctx, base, file, peer)
+	if err != nil {
+		return nil, fmt.Errorf("sign in again at %s: %w", base, err)
+	}
+	if err := identity.SaveSession(file, s); err != nil {
+		return nil, err
+	}
+	return map[string]string{protocol.SessionHeader: s}, nil
 }
 
 // memberFlag picks the agent credential (a member who only reads) over the node's key.
@@ -98,6 +186,15 @@ func agentGrantsOf(cmd *ucli.Command) (*identity.AgentGrants, error) {
 func mcpHeaders(ctx context.Context, cfg Settings, addr string, agent *identity.AgentGrants) (map[string]string, error) {
 	if !protocol.LoopbackAddr(addr) {
 		return nil, fmt.Errorf("mcp-headers signs in only to a gateway on this machine, not %s: run it where the gateway and the node key are", addr)
+	}
+	if agent != nil {
+		// No network key here (the gateway runs in a container): the agent key that ahto setup
+		// admitted with identity.owner_key_file signs in. With none kept, the usual path says why.
+		if _, _, err := nodeKey(cfg); err != nil {
+			if h, ok, err := hostAgentHeaders(ctx, cfg, addr, agent); ok || err != nil {
+				return h, err
+			}
+		}
 	}
 	conn, err := gatewayConn(addr, cfg.Protocol.TLS.CertFile, "")
 	if err != nil {
@@ -157,7 +254,9 @@ func identityOn(ctx context.Context, cfg Settings, addr string) (bool, error) {
 // has no key to make one: the gateway's node key lives where the gateway runs.
 func errNoSignIn(addr string) error {
 	return plain(fmt.Errorf("the gateway at %s asks for a sign-in, and this machine has no network key to sign in with (the gateway runs elsewhere, such as in a container): "+
-		"set the agent up again with the helper run where the gateway is, ahto setup --identity on --helper-prefix \"docker exec <container>\" (it admits the agent's own member key there)", addr))
+		"set the agent up again, either here with an admin key of that network used once: ahto setup --identity on --owner-key <admin key file> --gateway-peer <peer id> "+
+		"(it admits the agent's own key at the gateway and keeps it in the config folder; take the admin key off this user's disk afterwards, onto removable media or another OS user), "+
+		"or with the helper run where the gateway is, ahto setup --identity on --helper-prefix \"docker exec <container>\" (it admits the agent's own member key there)", addr))
 }
 
 // cachedSession is what the session file keeps: the secret and the gateway it is for.
@@ -170,6 +269,7 @@ type cachedSession struct {
 // knows it, else a new sign-in (sign: localSession or memberSession), kept for the next
 // call. "" means identity is off.
 func liveSession(ctx context.Context, cc grpc.ClientConnInterface, addr, cache string, sign func(context.Context) (string, error)) (string, error) {
+	var replaced string // the id of the idle session a new sign-in replaces
 	if cache != "" {
 		b, _ := readIfAny(cache)
 		var c cachedSession
@@ -183,6 +283,7 @@ func liveSession(ctx context.Context, cc grpc.ClientConnInterface, addr, cache s
 				if !sessionIdle(resp.GetSession(), time.Now()) {
 					return c.Session, nil
 				}
+				replaced = resp.GetSession().GetId()
 			case codes.FailedPrecondition, codes.Unimplemented:
 				return "", nil // identity went off
 			case codes.Unavailable:
@@ -199,7 +300,23 @@ func liveSession(ctx context.Context, cc grpc.ClientConnInterface, addr, cache s
 	if err := writePrivate(cache, b); err != nil {
 		return "", fmt.Errorf("could not keep the session: %w", err)
 	}
+	endReplaced(ctx, cc, s, replaced)
 	return s, nil
+}
+
+// endReplaced ends the session a new sign-in replaced (its id, from GetSession), as the new
+// session of the same key, so sessions do not pile up per key. Only that session is ended;
+// a failure is logged and never fails the sign-in.
+func endReplaced(ctx context.Context, cc grpc.ClientConnInterface, session, id string) {
+	if id == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, revokeTimeout)
+	defer cancel()
+	if _, err := identityv1.NewIdentityServiceClient(cc).RevokeSession(
+		metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, session), &identityv1.RevokeSessionRequest{Id: id}); err != nil {
+		log.Warn().Err(err).Msg("the session this sign-in replaced was not ended; it expires by itself")
+	}
 }
 
 // sessionIdle says whether the gateway reports s as past its idle limit: it needs a
@@ -218,6 +335,44 @@ func sessionIdle(s *identityv1.Session, now time.Time) bool {
 // admitted again, since that would undo the removal: the error says so. "" means identity
 // is off, or the gateway is not on this machine.
 func memberSession(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath string, g identity.AgentGrants) (string, error) {
+	s, err := memberSessionOf(ctx, cfg, cc, addr, keyPath, g)
+	if err != nil || s == "" {
+		return s, err
+	}
+	// The agent reaches a gateway in a container through its published port, so the gateway
+	// sees no caller on its own machine. This node's own list of agent credentials, which the
+	// gateway reads, says this one is the node's own agent (identity.LocalAgents, study 0115).
+	if err := listLocalAgent(ctx, cfg, cc, addr, keyPath); err != nil {
+		return "", err
+	}
+	return s, nil
+}
+
+// listLocalAgent puts the agent credential at keyPath on this node's own list, under the
+// name of its key file, so a credential it replaced is dropped. It is done by the process
+// that holds the node's key and files, after the owner's sign-in here succeeded; the gateway
+// has no call that adds to the list.
+func listLocalAgent(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath string) error {
+	n, err := keyNetwork(cfg.P2P)
+	if err != nil {
+		return fmt.Errorf("the node's own agent list cannot be placed: %w", err)
+	}
+	owner, err := localSession(ctx, cfg, cc, addr)
+	if err != nil || owner == "" {
+		return plain(fmt.Errorf("the agent credential is not on this node's own agent list: the node owner could not sign in here (%w)", cmp.Or(err, errNoSignIn(addr))))
+	}
+	k, _, err := p2p.LoadEd25519(keyPath, false)
+	if err != nil {
+		return fmt.Errorf("the agent credential is not on this node's own agent list: its key cannot be read: %w", err)
+	}
+	cred, err := p2p.KeyV2(k)
+	if err != nil {
+		return err
+	}
+	return identity.SetLocalAgent(ctx, cfg.P2P.LocalAgentsPath(n), filepath.Base(keyPath), cred)
+}
+
+func memberSessionOf(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath string, g identity.AgentGrants) (string, error) {
 	if !protocol.LoopbackAddr(addr) || keyPath == "" {
 		return "", nil
 	}
@@ -292,7 +447,7 @@ func admitKey(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, ad
 	}
 	k, _, err := p2p.LoadEd25519(keyPath, false)
 	if err == nil {
-		err = identity.JoinWithKey(ctx, cc, k, inv.GetToken())
+		err = identity.JoinWithKey(ctx, cc, k, inv.GetToken(), "")
 	}
 	if err != nil {
 		if !keep {

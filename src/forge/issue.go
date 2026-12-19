@@ -127,7 +127,7 @@ func (c *Client) CommentIssue(ctx context.Context, repo string, n int64, text st
 		return err
 	}
 	body, _ := json.Marshal(map[string]string{"body": text})
-	_, err = send(ctx, c.client(), http.MethodPost, c.api()+path, c.token(ctx).reveal(), body, nil)
+	_, err = send(ctx, c.client(), http.MethodPost, c.api()+path, c.token(ctx).Reveal(), body, nil)
 	return err
 }
 
@@ -139,7 +139,7 @@ func (c *Client) CloseIssueNotPlanned(ctx context.Context, repo string, n int64)
 		return err
 	}
 	body, _ := json.Marshal(map[string]string{"state": "closed", "state_reason": "not_planned"})
-	_, err = send(ctx, c.client(), http.MethodPatch, c.api()+path, c.token(ctx).reveal(), body, nil)
+	_, err = send(ctx, c.client(), http.MethodPatch, c.api()+path, c.token(ctx).Reveal(), body, nil)
 	return err
 }
 
@@ -205,7 +205,7 @@ func (c *Client) CreateIssue(ctx context.Context, repo string, in NewIssue) (int
 	}
 	body, _ := json.Marshal(req)
 	var out ghIssue
-	if _, err := send(ctx, c.client(), http.MethodPost, c.api()+"/repos/"+owner+"/"+name+"/issues", c.token(ctx).reveal(), body, &out); err != nil {
+	if _, err := send(ctx, c.client(), http.MethodPost, c.api()+"/repos/"+owner+"/"+name+"/issues", c.token(ctx).Reveal(), body, &out); err != nil {
 		return 0, "", err
 	}
 	return out.Number, out.HTMLURL, nil

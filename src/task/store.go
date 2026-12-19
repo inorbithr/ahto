@@ -276,6 +276,8 @@ type body struct {
 	LinkKind string `json:"kind,omitempty"`
 	// comment
 	Text string `json:"text,omitempty"`
+	// Role is set on a comment op that is an event of a role (role.go).
+	Role *roleEvent `json:"role,omitempty"`
 	// ForceReason is why the rules in Forced were skipped.
 	ForceReason string   `json:"force_reason,omitempty"`
 	Forced      []string `json:"forced,omitempty"`
@@ -536,7 +538,7 @@ func (st *Store) write(ctx context.Context, fn func(w *writer) error) error {
 	err = fn(w)
 	// A refusal stays the status it is: joined with a nil rollback error it would reach
 	// the client as "rpc error: ..." in its own message.
-	if err == nil && len(w.ops) > 0 {
+	if err == nil && (len(w.ops) > 0 || w.keep) {
 		err = tx.Commit()
 	} else if rb := tx.Rollback(); rb != nil {
 		err = errors.Join(err, rb)
@@ -558,6 +560,8 @@ type writer struct {
 	tx  *sql.Tx
 	m   txModel
 	ops []*op
+	// keep commits the write although it appended no op: a role's lease renewal (role.go).
+	keep bool
 }
 
 // append makes an op, appends it and applies it.

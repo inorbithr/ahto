@@ -73,6 +73,92 @@ service PhoneLinkService {
       body: "*"
     };
   }
+  // Replaces the agents table with the snapshot and sends it, as one AgentsUpdate, to the
+  // paired phones only. The table is the last snapshot: a phone that connects later gets it
+  // after the hello. It lives until the next call or the end of the publisher's WatchLink
+  // stream, when each paired phone is sent an empty table. Errors: INVALID_ARGUMENT for an
+  // empty network, an empty or long id, a repeated id, a field over its length or a state that
+  // is not set; RESOURCE_EXHAUSTED for more than 256 agents or a snapshot over one frame;
+  // FAILED_PRECONDITION without an open WatchLink stream on the network or with
+  // p2p.phone.agents off; NOT_FOUND for a network this node does not run.
+  rpc PublishAgents(PublishAgentsRequest) returns (PublishAgentsResponse) {
+    option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+    option (google.api.http) = {
+      post: "/v1/phone/networks/{network}/agents"
+      body: "*"
+    };
+  }
+  // Keeps one status value, as the last value (like the item table), and sends it to the
+  // paired phones only. An unset or empty status clears it. The value lives until the next
+  // call or the end of the publisher's WatchLink stream. Errors as PublishAgents.
+  rpc PublishStatus(PublishStatusRequest) returns (PublishStatusResponse) {
+    option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+    option (google.api.http) = {
+      post: "/v1/phone/networks/{network}/status"
+      body: "*"
+    };
+  }
+  // Keeps what the Mac allows the phone to start (RFC 0052, "The phone may start work on the
+  // Mac"), as the last value, and sends it to the paired phones only, as one PhoneOffers. With
+  // p2p.phone.requests off the call is accepted and the phones are sent an empty PhoneOffers,
+  // whatever was given. The value lives until the next call or the end of the publisher's
+  // WatchLink stream. Errors: INVALID_ARGUMENT for an empty or long id, a repeated id in a list or a
+  // label over its length; RESOURCE_EXHAUSTED for more than 64 offers in a list; FAILED_PRECONDITION
+  // without an open WatchLink stream on the network; NOT_FOUND for a network this node does not run.
+  rpc PublishOffers(PublishOffersRequest) returns (PublishOffersResponse) {
+    option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+    option (google.api.http) = {
+      post: "/v1/phone/networks/{network}/offers"
+      body: "*"
+    };
+  }
+  // Tells the phone what the app did with a request it was handed (a RequestReceived event of
+  // WatchLink): QUEUED, then later DONE, REFUSED or EXPIRED, or one of the last three at once.
+  // The gateway keeps the last result, so a phone that sends the same request again gets it and the
+  // app is not told twice; QUEUED keeps the request open for its second result. A result for a
+  // request that is not open is dropped and counted. The result is information for the phone only:
+  // the app's own state is the truth. Any caller with NEED_PHONE_LINK may resolve a request, the
+  // same model as ResolveAnswer: the phone link grant is the app's. The gateway dedupes on the
+  // unsigned request id only; replay defence rests on the app (id equal to the signed nonce,
+  // expires_at against its own clock, and a nonce store kept for at least the lookahead plus skew).
+  // Errors: INVALID_ARGUMENT for an unknown request or a status that is not set.
+  rpc ResolvePhoneRequest(ResolvePhoneRequestRequest) returns (ResolvePhoneRequestResponse) {
+    option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+    option (google.api.http) = {
+      post: "/v1/phone/networks/{network}/requests:resolve"
+      body: "*"
+    };
+  }
+  // Replaces the list of shared terminals (the tabs the person shared on the Mac, at most 32)
+  // and sends it, as one PhoneTerminals, to the paired phones only. An empty list ends every
+  // share and every open terminal request with UNSHARED. A terminal whose expires_ms has passed
+  // counts as not shared. The list lives until the next call or the end of the publisher's
+  // WatchLink stream. Errors: INVALID_ARGUMENT for an empty or long id, a repeated id, a text
+  // over its length or a negative expires_ms; RESOURCE_EXHAUSTED for more than 32 terminals;
+  // FAILED_PRECONDITION without an open WatchLink stream on the network or with
+  // p2p.phone.terminals off; NOT_FOUND for a network this node does not run.
+  rpc PublishShares(PublishSharesRequest) returns (PublishSharesResponse) {
+    option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+    option (google.api.http) = {
+      post: "/v1/phone/networks/{network}/shares"
+      body: "*"
+    };
+  }
+  // Hands one batch of a shared terminal's output to the one phone the request belongs to
+  // (read-only: nothing flows back). The frame's request_id comes from TerminalRequested and is
+  // single use; a frame for an unknown, ended or other terminal's request is dropped. The first
+  // frame of a request is the rendered screen (snapshot). accepted is false when the request is
+  // gone (ended, revoked, unshared) or the phone is too slow: stop sending, and read why in
+  // ended. A frame with end set is the last one. Errors: INVALID_ARGUMENT for an empty
+  // request_id, a terminal_id that differs from the frame's or data over 16 KiB;
+  // FAILED_PRECONDITION without an open WatchLink stream or with p2p.phone.terminals off.
+  rpc PushTerminalFrame(PushTerminalFrameRequest) returns (PushTerminalFrameResponse) {
+    option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+    option (google.api.http) = {
+      post: "/v1/phone/networks/{network}/terminals/{terminal_id}/frames"
+      body: "*"
+    };
+  }
   // Lists the phones connected to the phone link now. No side effects.
   rpc ListPhones(ListPhonesRequest) returns (ListPhonesResponse) {
     option (ahto.options.v1.needs) = NEED_PHONE_LINK;
@@ -137,7 +223,34 @@ message WatchLinkResponse {
     AnswerReceived answer_received = 3;
     // A phone connected or went away.
     PhonePeerChanged peer_changed = 4;
+    // A paired phone opened a shared terminal: stream it with PushTerminalFrame (RFC 0052, step 9).
+    TerminalRequested terminal_requested = 5;
+    // The gateway ended a phone's terminal request: stop streaming it.
+    TerminalReleased terminal_released = 6;
+    // A phone sent a signed request to start work (RFC 0052). Its answer_frame is a PhoneRequest exactly as the
+    // phone sent it and answer_id is the request id: resolve it with ResolvePhoneRequest.
+    AnswerReceived request_received = 7;
   }
+}
+
+// TerminalRequested says a paired phone opened a terminal the app shared. The app may still
+// refuse it by pushing a frame with end UNSHARED for the request.
+message TerminalRequested {
+  // Single use: every frame for this phone carries it.
+  string request_id = 1;
+  // The shared terminal.
+  string terminal_id = 2;
+  // The phone, taken from the authenticated stream.
+  string from_peer = 3;
+  // The phone's name, for the line "watched by" on the tab.
+  string name = 4;
+}
+
+// TerminalReleased says a terminal request is over: the phone closed it, was revoked or left,
+// the stream was too slow, or the gateway ended it.
+message TerminalReleased {
+  string request_id = 1;
+  TerminalEnd end = 2;
 }
 
 // WatchLinkHello opens a WatchLink stream.
@@ -185,6 +298,8 @@ message PhonePeerChanged {
   PhoneState state = 3;
   // True when the connection is relayed.
   bool relayed = 4;
+  // The phone's language as a BCP 47 tag, as its hello gave it after validation; empty when unknown.
+  string language = 5;
 }
 
 // PhoneState is what happened to a phone's connection.
@@ -315,11 +430,15 @@ message PhoneItem {
   string machine = 14;
   // The agent it belongs to.
   string agent = 15;
+  // The agent it belongs to, as PhoneAgent.id; may be empty. Not part of the signed detail or answer
+  // bytes; the row's 1 KiB cap bounds it, as it bounds the other text fields.
+  string agent_id = 16;
 }
 
 // PhoneAnswerOption is an answer a row allows.
 message PhoneAnswerOption {
-  // The code, for example allow_once, deny, approve.
+  // The code, for example allow_once, deny, approve, deny_with_reason or reply. The last two
+  // carry the person's own text in the signed message's text key (RFC 0052).
   string code = 1;
   // The label the phone draws.
   string label = 2;
@@ -346,7 +465,8 @@ message PhoneAnswer {
   string item_id = 1;
   // The answer's id: the op inside signed.
   string answer_id = 2;
-  // The signed message: canonical JSON, exactly as the phone signed it.
+  // The signed message: canonical JSON, exactly as the phone signed it. For the codes
+  // deny_with_reason and reply it holds the person's text (at most 500 characters) in its text key.
   bytes signed = 3;
   // The signature, 64 bytes r || s, low s.
   bytes signature = 4;
@@ -355,6 +475,9 @@ message PhoneAnswer {
   // The edited text for an edit_approve, at most 64 KiB. It travels here, beside the signed
   // message, which covers it by edit_sha256; PhoneDetail never carries it.
   bytes edit = 6;
+  // An App Attest assertion (CBOR: signature, authenticatorData) over the client data hash
+  // SHA-256(signed). Sent once the phone has attested; checked by the gateway per p2p.phone.attest.
+  bytes assertion = 7;
 }
 
 // PhoneSigner is how an answer was signed.
@@ -379,6 +502,200 @@ message ItemsUpdate {
   repeated string resolved_ids = 4;
 }
 
+// PublishAgentsRequest is the input of PublishAgents.
+message PublishAgentsRequest {
+  // The network id.
+  string network = 1;
+  // The whole table, at most 256 agents. An empty list empties the phone's table.
+  repeated PhoneAgent agents = 2;
+}
+
+// PublishAgentsResponse is the output of PublishAgents.
+message PublishAgentsResponse {}
+
+// PublishStatusRequest is the input of PublishStatus.
+message PublishStatusRequest {
+  // The network id.
+  string network = 1;
+  // The status; unset or with an empty state it clears the value.
+  PhoneStatus status = 2;
+}
+
+// PublishStatusResponse is the output of PublishStatus.
+message PublishStatusResponse {}
+
+// PublishSharesRequest is the input of PublishShares.
+message PublishSharesRequest {
+  // The network id.
+  string network = 1;
+  // The whole list, at most 32 terminals.
+  repeated PhoneTerminal terminals = 2;
+}
+
+// PublishSharesResponse is the output of PublishShares.
+message PublishSharesResponse {}
+
+// PhoneTerminal is a terminal tab the person shared on the Mac. Titles are the person's data.
+message PhoneTerminal {
+  // The app's terminal id, at most 128 bytes.
+  string terminal_id = 1;
+  // A display title, at most 60 characters.
+  string title = 2;
+  // The agent running in the tab, as PhoneAgent.id; at most 128 bytes; may be empty.
+  string agent_id = 3;
+  // When the share ends, Unix milliseconds; 0 means the app ends it.
+  int64 expires_ms = 4;
+}
+
+// PushTerminalFrameRequest is the input of PushTerminalFrame.
+message PushTerminalFrameRequest {
+  // The network id.
+  string network = 1;
+  // The frame; its request_id says which phone gets it.
+  TerminalFrame frame = 2;
+  // Must equal frame.terminal_id (it is the REST path's id).
+  string terminal_id = 3;
+}
+
+// PushTerminalFrameResponse is the output of PushTerminalFrame.
+message PushTerminalFrameResponse {
+  // False: the request is gone (ended, revoked, unshared) or the phone is too slow; stop.
+  bool accepted = 1;
+  // Why, when accepted is false.
+  TerminalEnd ended = 2;
+}
+
+// TerminalFrame is one batch of a shared terminal's output for one request.
+message TerminalFrame {
+  // The shared terminal this frame belongs to, as the app published it.
+  string terminal_id = 1;
+  // From TerminalRequested; single use. Empty on a refusal the gateway sends before a request.
+  string request_id = 2;
+  // 0 for the snapshot, then +1 per frame of this request. A phone that sees a gap reopens.
+  uint64 seq = 3;
+  // The output, at most 16 KiB.
+  bytes data = 4;
+  // The first frame: the rendered visible screen at cols by rows.
+  bool snapshot = 5;
+  // The terminal's width in columns when the frame was taken.
+  uint32 cols = 6;
+  // The terminal's height in rows when the frame was taken.
+  uint32 rows = 7;
+  // Set on the last frame only.
+  TerminalEnd end = 8;
+}
+
+// TerminalEnd says why a terminal request ended. A phone treats a value it does not know as
+// CLOSED: new reasons are only ever added at the end.
+enum TerminalEnd {
+  // Not an end.
+  TERMINAL_END_UNSPECIFIED = 0;
+  // The terminal is not shared (any more), or the request was refused.
+  TERMINAL_END_UNSHARED = 1;
+  // The phone or the app closed it.
+  TERMINAL_END_CLOSED = 2;
+  // The publisher is gone.
+  TERMINAL_END_STOPPED = 3;
+  // The phone is too slow or over the rate.
+  TERMINAL_END_SLOW = 4;
+  // The phone is no longer paired.
+  TERMINAL_END_REVOKED = 5;
+  // The share ran out (its expires_ms passed) before the phone opened it.
+  TERMINAL_END_EXPIRED = 6;
+  // Sharing terminals is off on this gateway (p2p.phone.terminals).
+  TERMINAL_END_DISABLED = 7;
+  // This phone already has the most views open.
+  TERMINAL_END_PHONE_LIMIT = 8;
+  // The network already has the most views open.
+  TERMINAL_END_NETWORK_LIMIT = 9;
+  // This phone already has this terminal open: close that request first.
+  TERMINAL_END_ALREADY_OPEN = 10;
+}
+
+// TerminalOpen is the phone's request to watch a shared terminal.
+message TerminalOpen {
+  string terminal_id = 1;
+}
+
+// TerminalClose ends a request the phone opened.
+message TerminalClose {
+  string request_id = 1;
+}
+
+// PhoneTerminals is the shared list as the phone gets it: always the whole list.
+message PhoneTerminals {
+  // The shared terminals; empty when nothing is shared or the publisher is gone.
+  repeated PhoneTerminal terminals = 1;
+  // The gateway's peer id in the network: the publisher's Mac.
+  string publisher_peer_id = 2;
+}
+
+// PhoneAgent is one agent the app holds: a tab with its state. Names and projects are the
+// person's data: they go only to the phones the app pinned, never to a log or a metric.
+message PhoneAgent {
+  // The app's tab id, stable while the tab lives; at most 128 bytes.
+  string id = 1;
+  // The agent's name, at most 40 characters.
+  string name = 2;
+  // Display only, at most 40 characters; never used to route or authorise.
+  string machine = 3;
+  // A display name, at most 60 characters; never a full path.
+  string project = 4;
+  // What the agent does now.
+  AgentState state = 5;
+  // Since when, Unix milliseconds, as every time in the phone link.
+  int64 since_ms = 6;
+  // Set only when the tab is shared (a later step); at most 128 bytes.
+  string terminal_id = 7;
+  // Opaque, at most 40 characters ("claude", "codex", a custom one): shown, never branched on.
+  string harness = 8;
+  // Opaque, at most 60 characters.
+  string model = 9;
+}
+
+// AgentState is what an agent does.
+enum AgentState {
+  // Not set; refused on publish.
+  AGENT_STATE_UNSPECIFIED = 0;
+  // It works.
+  AGENT_STATE_WORKING = 1;
+  // It waits for work.
+  AGENT_STATE_IDLE = 2;
+  // It is held.
+  AGENT_STATE_HELD = 3;
+  // It asks the person.
+  AGENT_STATE_ASKING = 4;
+}
+
+// PhoneStatus is one value the Mac shows the phone: an opaque state word and one masked line.
+// The gateway reads neither.
+message PhoneStatus {
+  // A snake case word, at most 32 bytes, for the phone to map to a symbol.
+  string state = 1;
+  // One masked line, at most 160 characters.
+  string line = 2;
+  // Since when, Unix milliseconds.
+  int64 since_ms = 3;
+}
+
+// AgentsUpdate is the agents table as the phone gets it: always the whole snapshot.
+message AgentsUpdate {
+  // The agents; empty when the publisher is gone.
+  repeated PhoneAgent agents = 1;
+  // The gateway's peer id in the network: the publisher's Mac.
+  string publisher_peer_id = 2;
+}
+
+// StatusUpdate is the status value as the phone gets it: the last value, whole.
+message StatusUpdate {
+  // The status; unset when none is held (cleared, or the publisher is gone).
+  PhoneStatus status = 1;
+  // The gateway's peer id in the network: the publisher's Mac.
+  string publisher_peer_id = 2;
+  // The multiaddrs, each ending in /p2p/<relay peer id>, of this network's relays that a phone can dial from outside the home network (RFC 0051, "Relay addresses for the phone"): public addresses, or the ones the operator configured. At most 8, sorted, without duplicates; empty when the gateway knows none. The phone saves them per network and passes them as the relays when its node starts. Only the gateway's hello and status carry them.
+  repeated string relay_addrs = 3;
+}
+
 // PhoneHello is the first frame in each direction on the phone stream.
 message PhoneHello {
   // The protocol version.
@@ -396,6 +713,10 @@ message PhoneHello {
   // The table epoch: random per hub. The gateway's hello carries its own; the phone's carries
   // the epoch of the table it holds. A resume_seq counts only under the same epoch.
   uint64 epoch = 7;
+  // The phone's language as a BCP 47 tag ("en", "hr", "pt-BR"); empty when the app does not say. Only the phone's hello carries it; the gateway's leaves it empty.
+  string language = 8;
+  // The multiaddrs, each ending in /p2p/<relay peer id>, of this network's relays that a phone can dial from outside the home network (RFC 0051, "Relay addresses for the phone"): public addresses, or the ones the operator configured. At most 8, sorted, without duplicates; empty when the gateway knows none. The phone saves them per network and passes them as the relays when its node starts. Only the gateway's hello and status carry them.
+  repeated string relay_addrs = 9;
 }
 
 // PhoneAnswerResult is what happened to an answer, for the phone.
@@ -425,7 +746,86 @@ message PhoneFrame {
     PhoneAnswerResult result = 6;
     // Keeps the stream awake.
     PhonePing ping = 7;
+    // The agents table, gateway to phone: on connect and on every change.
+    AgentsUpdate agents = 8;
+    // The phone opens a shared terminal (RFC 0052, step 9). The only terminal calls it may send.
+    TerminalOpen terminal_open = 9;
+    // The phone closes a terminal request it opened.
+    TerminalClose terminal_close = 10;
+    // The shared terminals, gateway to phone: on connect and on every change.
+    PhoneTerminals terminals = 11;
+    // One batch of a shared terminal's output, gateway to phone, read-only.
+    TerminalFrame terminal_frame = 12;
+    // The status value, gateway to phone: on connect and on every change.
+    StatusUpdate status = 13;
+    // The phone's APNs device token, phone to gateway, after the hello (RFC 0052, step 10).
+    PhonePushToken push_token = 14;
+    // A fresh App Attest challenge, gateway to phone, sent at stream start when p2p.phone.attest
+    // is not off (RFC 0052, App Attest).
+    PhoneAttestChallenge attest_challenge = 15;
+    // The phone's App Attest attestation of its key, phone to gateway, in answer to the challenge.
+    PhoneAttest attest = 16;
+    // The phone asks the Mac to start work, phone to gateway (RFC 0052). Fields 15 and 16 are kept for the App Attest change.
+    PhoneRequest request = 17;
+    // What happened to a request, gateway to phone: one result, or two (QUEUED, then the last).
+    PhoneRequestResult request_result = 18;
+    // What the Mac allows, gateway to phone: on connect and on every change.
+    PhoneOffers offers = 19;
+    // The browser's answer to a sign-in the phone started (atlas/rfc/0059, 4.1), phone to
+    // gateway: the code and state its app link received, and the completion key the start gave.
+    PhoneSignIn sign_in = 20;
+    // What happened to it, gateway to phone.
+    PhoneSignInResult sign_in_result = 21;
   }
+}
+
+// PhoneSignIn is the phone relaying a provider's redirect to its paired Mac, whose gateway
+// holds the PKCE verifier. The phone never holds the verifier, so a code lifted from it is
+// useless. It is never logged.
+message PhoneSignIn {
+  // The state the app link carried.
+  string state = 1;
+  // The authorization code the app link carried.
+  string code = 2;
+  // The completion key the Mac's StartProviderSignIn gave this phone's app.
+  bytes completion_key = 3;
+}
+
+// PhoneSignInResult says whether the Mac took the relayed answer.
+message PhoneSignInResult {
+  // True when the sign-in goes on; the app watches it on the Mac as for any sign-in.
+  bool ok = 1;
+  // Why not, one of the reasons of FinishProviderSignInResponse (state_unknown, state_expired).
+  string reason = 2;
+}
+
+// PhoneAttestChallenge is the gateway's single-use App Attest challenge for one phone stream.
+message PhoneAttestChallenge {
+  // 32 random bytes, valid for this stream and one attestation only.
+  bytes challenge = 1;
+}
+
+// PhoneAttest is the phone's App Attest attestation. The client data hash it was made over is
+// SHA-256(challenge || the phone's signing public key as the 65 byte uncompressed P-256 point).
+message PhoneAttest {
+  // Apple's keyId, base64-decoded: 32 raw bytes, SHA-256 of the attested public key.
+  bytes key_id = 1;
+  // Apple's CBOR attestation object (format apple-appattest).
+  bytes attestation = 2;
+}
+
+// PhonePushToken is the phone's APNs device token. The gateway keeps it for the phone's peer
+// id and, when an item is published while that phone is not connected, sends one generic alert
+// to it (p2p.phone.push). A new one replaces the old. It is never logged or sent to the app.
+message PhonePushToken {
+  // The device token, 1 to 100 bytes.
+  bytes token = 1;
+  // "production" or "development": which APNs host the token belongs to. Anything else is refused.
+  string environment = 2;
+  // The phone's X25519 public key, exactly 32 bytes (RFC 0052, "The sealed push"). When it is
+  // there the push carries the item, sealed to it with HPKE; any other length is stored as no key
+  // and the push stays generic. Never logged.
+  bytes seal_key = 3;
 }
 
 // PhoneDetailGet asks for the detail of an item.
@@ -448,3 +848,164 @@ message PhoneDetailReply {
 
 // PhonePing keeps the stream awake.
 message PhonePing {}
+
+// PublishOffersRequest is the input of PublishOffers.
+message PublishOffersRequest {
+  // The network id.
+  string network = 1;
+  // What the Mac allows; an empty message turns every offer off.
+  PhoneOffers offers = 2;
+}
+
+// PublishOffersResponse is the output of PublishOffers.
+message PublishOffersResponse {
+  // p2p.phone.requests is on: the phones' requests are relayed to the app. Off, the phones were
+  // sent an empty PhoneOffers and a request is answered gateway_off.
+  bool requests_on = 1;
+}
+
+// ResolvePhoneRequestRequest is the input of ResolvePhoneRequest.
+message ResolvePhoneRequestRequest {
+  // The network id.
+  string network = 1;
+  // The request's id (RequestReceived.answer_id).
+  string request_id = 2;
+  // The phone the request came from (RequestReceived.from_peer).
+  string from_peer = 3;
+  // What the app did: QUEUED, DONE, REFUSED or EXPIRED.
+  PhoneRequestStatus status = 4;
+  // Why: any snake case word (as ResolveAnswerRequest.reason), or empty for DONE and QUEUED.
+  string reason = 5;
+  // Optional: the words for the phone, copied unchanged into PhoneRequestResult.detail. At most 200
+  // characters and no control characters, or the call is refused InvalidArgument. Never text the person typed.
+  string detail = 6;
+}
+
+// ResolvePhoneRequestResponse is the output of ResolvePhoneRequest.
+message ResolvePhoneRequestResponse {}
+
+// PhoneRequestKind is what a request asks the Mac to do.
+enum PhoneRequestKind {
+  // Not set.
+  PHONE_REQUEST_KIND_UNSPECIFIED = 0;
+  // Start a workflow from the offers.
+  PHONE_REQUEST_KIND_START_WORKFLOW = 1;
+  // Open a new agent tab with a tool from the offers.
+  PHONE_REQUEST_KIND_NEW_AGENT = 2;
+  // Send one line of text to an agent or a shared terminal.
+  PHONE_REQUEST_KIND_SEND_TEXT = 3;
+  // Comment on one element (a node or an edge) of a picture that came from an artifact. In the
+  // signed bytes and in protojson the kind is the string artifact_comment.
+  PHONE_REQUEST_KIND_ARTIFACT_COMMENT = 4;
+}
+
+// PhoneRequestStatus is the outcome the phone is told.
+enum PhoneRequestStatus {
+  // Not set.
+  PHONE_REQUEST_STATUS_UNSPECIFIED = 0;
+  // The app accepted it and will deliver it at the agent's next idle wait; a second result follows.
+  PHONE_REQUEST_STATUS_QUEUED = 1;
+  // The app did the thing.
+  PHONE_REQUEST_STATUS_DONE = 2;
+  // The app or the gateway refused it; reason says why.
+  PHONE_REQUEST_STATUS_REFUSED = 3;
+  // expires_at was past.
+  PHONE_REQUEST_STATUS_EXPIRED = 4;
+}
+
+// PhoneRequest is the phone asking the Mac to start something, phone to gateway. The gateway
+// relays it untouched: the terminal app verifies the signature and decides.
+message PhoneRequest {
+  // Equal to the signed nonce (16 random bytes, base64url, 22 characters); echoed in the result.
+  string id = 1;
+  // START_WORKFLOW, NEW_AGENT, SEND_TEXT or ARTIFACT_COMMENT.
+  PhoneRequestKind kind = 2;
+  // SEND_TEXT: a terminal id or a PhoneAgent.id; empty otherwise.
+  string target = 3;
+  // An id from PhoneOffers: a workflow, or an agent tool for NEW_AGENT.
+  string name = 4;
+  // An id from PhoneOffers; empty for SEND_TEXT.
+  string project = 5;
+  // SEND_TEXT: one line, at most 1 KiB (1024 bytes); empty otherwise.
+  string text = 6;
+  // SEND_TEXT to a terminal only: press Enter after the text.
+  bool submit = 7;
+  // The canonical JSON the phone signed, exactly as signed.
+  bytes signed = 8;
+  // 64 bytes r || s, low s.
+  bytes signature = 9;
+  // How it was signed, as PhoneAnswer.
+  PhoneSigner signer = 10;
+  // SEND_TEXT only: "agent" or "terminal"; a copy of the signed target_kind.
+  string target_kind = 11;
+  // ARTIFACT_COMMENT only: the artifact's name (1 to 128 bytes); a copy of the signed artifact.
+  // Whether it exists is the terminal app's to decide, not the gateway's.
+  string artifact = 12;
+  // ARTIFACT_COMMENT only: the artifact's version, 1-based (0 is refused); a copy of the signed version.
+  uint32 version = 13;
+  // ARTIFACT_COMMENT only: the element the comment is about; a copy of the signed element_kind and element_id.
+  ArtifactElement element = 14;
+  // ARTIFACT_COMMENT only, optional: the id of the comment this one answers, "cmt-" then the rest, at most 128
+  // bytes; a copy of the signed reply_to. The comment's words are in text (at most 1 KiB, no control
+  // characters, as SEND_TEXT).
+  string reply_to = 15;
+}
+
+// ArtifactElement names one element of an artifact's picture.
+message ArtifactElement {
+  // "node" or "edge"; nothing else.
+  string kind = 1;
+  // The element's id, 1 to 128 bytes. An edge id is "from->to"; a step of a sequence is an edge named by its
+  // number.
+  string id = 2;
+}
+
+// PhoneRequestResult is the outcome of a request, gateway to phone (the app's answer is carried
+// back like an answer's result).
+message PhoneRequestResult {
+  // The request's id.
+  string id = 1;
+  // QUEUED, DONE, REFUSED or EXPIRED.
+  PhoneRequestStatus status = 2;
+  // A code from the refusal table of RFC 0052; empty for DONE.
+  string reason = 3;
+  // Optional, at most 200 characters, no control characters: the words the phone shows for a refusal.
+  // Only the terminal app sets it (through ResolvePhoneRequestRequest.detail); the gateway never does,
+  // so its own refusals (gateway_off, too_large, bad_*) carry none. reason stays the code the phone acts
+  // on; empty means the phone uses its own words. It never carries text the person typed.
+  string detail = 4;
+}
+
+// PhoneOffer is one id the phone may name in a request, with a short label.
+message PhoneOffer {
+  // The id a request carries (at most 128 bytes).
+  string id = 1;
+  // A short label for the phone's screen (at most 60 characters).
+  string label = 2;
+}
+
+// PhoneOffers is what the Mac allows, gateway to phone: on connect and on every change (last
+// value, like StatusUpdate). Empty lists and no kind on while a switch is off.
+message PhoneOffers {
+  // Workflows the phone may start.
+  repeated PhoneOffer workflows = 1;
+  // Agent tools for NEW_AGENT.
+  repeated PhoneOffer tools = 2;
+  // Projects.
+  repeated PhoneOffer projects = 3;
+  // The app has switched on START_WORKFLOW.
+  bool start_workflow = 4;
+  // The app has switched on NEW_AGENT.
+  bool new_agent = 5;
+  // SEND_TEXT to an agent (a line delivered at its idle wait).
+  bool send_text_agent = 6;
+  // SEND_TEXT typed into a terminal: remote command running, its own switch.
+  bool send_text_terminal = 7;
+  // p2p.phone.requests is on at the gateway. False while it is off, so the phone can grey out its
+  // request buttons before the user signs. Set by the gateway; whatever the app sends is replaced.
+  bool requests_on = 8;
+  // The app has switched on ARTIFACT_COMMENT: the terminal app's own "Comment on artifacts" switch, off by
+  // default, separate from the send-text switches. Absent reads as off. Like every kind it is false while
+  // p2p.phone.requests is off, because the phones are then sent an empty PhoneOffers.
+  bool artifact_comment = 9;
+}

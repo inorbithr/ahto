@@ -1,0 +1,73 @@
+[
+  {
+    "name": "sign-in: host CLI",
+    "level": "error",
+    "message": "key <node> (the node key), revoked at log entry 7; bind another key with ahto identity add-key --new-key <file> and set identity.owner_key_file to it (docs/identity.md#locked-out-of-the-cli)",
+    "key": {
+      "fingerprint": "<node>",
+      "source": "the node key",
+      "node_key": true,
+      "state": "revoked",
+      "revoked_at": 7,
+      "revoked_time": "2025-12-17T00:00:00Z"
+    },
+    "works": false,
+    "reason": "revoked",
+    "fix": "bind another key with ahto identity add-key --new-key <file> and set identity.owner_key_file to it (docs/identity.md#locked-out-of-the-cli)"
+  },
+  {
+    "name": "sign-in: container CLI via docker exec -u ahto ahto",
+    "level": "error",
+    "message": "key aaaa-bbbb-cccc-dddd (the node key), revoked at log entry 7; fix: ahto setup --identity on --agent-role member --helper-prefix 'docker exec -u ahto ahto'",
+    "key": {
+      "fingerprint": "aaaa-bbbb-cccc-dddd",
+      "source": "the node key",
+      "node_key": true,
+      "state": "revoked",
+      "revoked_at": 7,
+      "revoked_time": "2025-12-17T00:00:00Z"
+    },
+    "works": false,
+    "reason": "revoked",
+    "fix": "ahto setup --identity on --agent-role member --helper-prefix 'docker exec -u ahto ahto'"
+  },
+  {
+    "name": "sign-in: MCP entry ahto (user) http://127.0.0.1:8088/mcp",
+    "level": "error",
+    "message": "key aaaa-bbbb-cccc-dddd (the node key), revoked at log entry 7; fix: ahto setup --identity on --agent claude --agent-role tasks --mcp-url http://127.0.0.1:8088/mcp --gateway-peer PEER_ID\nreplace PEER_ID with what ahto p2p id --network NETWORK prints where the gateway runs",
+    "key": {
+      "fingerprint": "aaaa-bbbb-cccc-dddd",
+      "source": "the node key",
+      "node_key": true,
+      "state": "revoked",
+      "revoked_at": 7,
+      "revoked_time": "2025-12-17T00:00:00Z"
+    },
+    "works": false,
+    "reason": "revoked",
+    "fix": "ahto setup --identity on --agent claude --agent-role tasks --mcp-url http://127.0.0.1:8088/mcp --gateway-peer PEER_ID"
+  },
+  {
+    "name": "sign-in: MCP entry ahto-agent (user) http://127.0.0.1:8088/mcp?tools=core",
+    "level": "ok",
+    "message": "key 1111-2222-3333-4444 (agent credential member), live",
+    "key": {
+      "fingerprint": "1111-2222-3333-4444",
+      "source": "agent credential member",
+      "state": "live"
+    },
+    "works": true
+  },
+  {
+    "name": "sign-in: relay ahto-relay (user) http://127.0.0.1:8088/mcp",
+    "level": "ok",
+    "message": "key 1111-2222-3333-4444 (agent credential member), live",
+    "key": {
+      "fingerprint": "1111-2222-3333-4444",
+      "source": "agent credential member",
+      "state": "live"
+    },
+    "works": true
+  }
+]
+

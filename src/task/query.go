@@ -517,7 +517,12 @@ func (st *Store) ListHistory(ctx context.Context, req *taskv1.ListHistoryRequest
 }
 
 func (st *Store) ops(ctx context.Context, q string, args ...any) ([]*op, error) {
-	rows, err := st.db.QueryContext(ctx, q, args...)
+	return opsOf(ctx, st.db, q, args...)
+}
+
+// opsOf runs a query of op columns on x: the database, or a write's transaction.
+func opsOf(ctx context.Context, x querier, q string, args ...any) ([]*op, error) {
+	rows, err := x.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

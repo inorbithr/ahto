@@ -91,7 +91,7 @@ func (nd *Node) serveJoin(open InviteOpener, revoked *Revoked) {
 		return
 	}
 	nd.open, nd.revoked = open, revoked
-	nd.h.SetStreamHandler(nd.pair.join, nd.handleJoin)
+	ServeStream(nd.h, nd.n.ID, "join", nd.handleJoin)
 }
 
 // handleJoin is the admin side of the exchange. The stream is a pairing connection's only
@@ -110,10 +110,11 @@ func (nd *Node) handleJoin(st network.Stream) {
 		return
 	}
 	defer nd.pair.finish(pc)
+	nd.pair.keep(pc, st.Conn()) // the joiner's other connection of the dial has done its part
 	_ = st.SetReadDeadline(time.Now().Add(PairingFirstMessage))
 	lr := io.LimitReader(st, JoinReadLimit)
 	var ipb [16]byte
-	err := nd.joinExchange(st, lr, from, pairSource(pc.conn, &ipb))
+	err := nd.joinExchange(st, lr, from, pairSource(st.Conn(), &ipb))
 	var ref joinRefusal
 	if errors.As(err, &ref) {
 		_ = writeStatus(st, 1, []byte(ref))
@@ -162,7 +163,11 @@ func (nd *Node) joinExchange(w network.Stream, r io.Reader, from peer.ID, ip []b
 		}
 		return nd.answerJoinQuery(w, from)
 	}
-	if !nd.pair.lim.announceAllowed(from, nd.pair.lim.now()) { // one announce per peer per 10 s
+	// One announce per peer per 10 s. A peer that has a waiting request under this name is let
+	// through again (a joiner that restarted lost its record): the new request replaces the old,
+	// and the invite is compared once it is opened, below. Any other announce is refused here.
+	limited := !nd.pair.lim.announceAllowed(from, nd.pair.lim.now())
+	if limited && !nd.pair.waiting(from, "", string(name)) {
 		return joinRefusal(ReasonJoinRateLimited)
 	}
 	if err != nil || len(kind) != 1 || int(kind[0]) >= len(DeviceKinds) {
@@ -193,6 +198,9 @@ func (nd *Node) joinExchange(w network.Stream, r io.Reader, from peer.ID, ip []b
 			nd.pair.lim.checkFailed(ip, nd.pair.lim.now())
 		}
 		return err
+	}
+	if limited && !nd.pair.waiting(from, info.ID, string(name)) {
+		return joinRefusal(ReasonJoinRateLimited)
 	}
 	// The proof is an ECDSA verify: only a holder of a valid invite reaches it.
 	if err := checkSigningProof(skey, proof, nd.n.ID, []byte(from), info.ID); err != nil {
@@ -322,20 +330,20 @@ func (nd *Node) Announce(ctx context.Context, admin peer.ID, invite, inviteID, n
 	return nd.announce(ctx, admin, invite, inviteID, name, kind, answerKey, time.Time{})
 }
 
-// openJoin opens the join stream to admin. A dial can end with two connections (QUIC and TCP):
-// the admin keeps one pairing connection per peer and may keep the one this side dropped, so the
-// connection that Connect returned is refused and closed, and the host answers "connection failed"
-// with none left. The dial is made once more after PairingMinHold, when the admin gives the dead
-// slot to a newcomer; a stream that fails with a connection up is final.
+// openJoin opens the join stream to admin. A dial can end with two connections (QUIC and TCP);
+// the admin holds both under one slot until the join opens on one. An admin from before that
+// refused the second and could keep the one this side dropped: the host then answers
+// "connection failed" with none left, and the dial is made once more after pairing.redial, when
+// that admin gives the dead slot to a newcomer. A stream that fails with a connection up is final.
 func (nd *Node) openJoin(ctx context.Context, admin peer.ID) (network.Stream, error) {
 	st, err := nd.h.NewStream(ctx, admin, nd.pair.join)
-	if err == nil || len(nd.h.Network().ConnsToPeer(admin)) > 0 {
+	if err == nil || nd.pair.redial <= 0 || len(nd.h.Network().ConnsToPeer(admin)) > 0 {
 		return st, err
 	}
 	select {
 	case <-ctx.Done():
 		return nil, err
-	case <-time.After(PairingMinHold + 100*time.Millisecond):
+	case <-time.After(nd.pair.redial):
 	}
 	return nd.h.NewStream(ctx, admin, nd.pair.join)
 }

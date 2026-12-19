@@ -16,11 +16,11 @@
 import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { cn } from "@inorbithr/ui/frame/cn";
 import { ChevronDown, ChevronUp, Crosshair, Download, History, Link2, X } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { ApiError, RPC, unserved, useLoad } from "../api.ts";
 import { blameLines, blameTime, heatTone, type BlameLine } from "../blame.ts";
 import { useAllowed, useNotifications } from "../notifications.tsx";
-import { buildsOf, createProbe, debuggerAt, debugOff, listTargets, PROBE_CAPTURE, PROBE_LIMITS, PROBE_SECRETS, probeProblem, probeSiteLines, RECORD_LIMITS, siteProblem, type Probe, type ProbeKind } from "../debug.ts";
+import { debugOff, siteProblem } from "../debug-lite.ts";
 import { codeLines, fileLang, type Piece } from "../code-highlight.ts";
 import { formatCode, parentsOf, pickLines, shortRef, type Lines } from "../code-route.ts";
 import { Pieces, useLanguage } from "../code.tsx";
@@ -30,7 +30,7 @@ import { bytesText, textLines, whenText } from "../format.ts";
 import { Markdown } from "../markdown.tsx";
 import { useNameCard } from "./name-card.tsx";
 import { useSelectionBar } from "./selection-bar.tsx";
-import { Facts, FIELD, InspectorHead, Note, outlineButton, primaryButton, ReadFailed, ScrollStrip, Seg, useMedia, WIDE } from "../parts.tsx";
+import { Note, ReadFailed, ScrollStrip, useMedia, WIDE } from "../parts.tsx";
 import {
   commitOf,
   getCommit,
@@ -45,9 +45,11 @@ import {
 } from "../source.ts";
 import { langTone, languageOf, outlineOf } from "../workbench-data.ts";
 import { linesText, useRepos, useSourceLoad } from "./code.tsx";
-import { RightPanel, Sec } from "./workbench.tsx";
 import { rowRuns, WINDOW, Windows, windowOf, windowsIn } from "../file-windows.ts";
 import { useBand } from "../row-window.ts";
+
+// The probe form reads and writes through debug.ts, so it loads when a person opens it.
+const ProbeForm = lazy(() => import("./code-probe.tsx"));
 
 /** Above this the text is not fetched whole: it is read a window at a time. */
 const READ_MAX = 4 << 20;
@@ -182,7 +184,11 @@ export function FileView({ repo, rev, path, lines, vs }: { repo: string; rev: st
         />
       </Tabs>
       <Meta repo={repo} at={at} path={path} d={d} />
-      {probing && line > 0 && d ? <ProbeForm repo={repo} commit={d.commit} path={path} line={line} pb={pb} close={() => setProbing(false)} /> : null}
+      {probing && line > 0 && d ? (
+        <Suspense fallback={null}>
+          <ProbeForm repo={repo} commit={d.commit} path={path} line={line} pb={pb} close={() => setProbing(false)} />
+        </Suspense>
+      ) : null}
       <div className="bg-background relative min-h-0 flex-1 overflow-auto" aria-busy={load.loading}>
         {load.error ? (
           <ReadFailed title="Could not read this file" error={load.error} retry={load.reload} className="m-4" />
@@ -362,216 +368,28 @@ function Controls(p: {
  * table, or the read failed: `siteError`), else the lines with a site. Read only on a Go file with the Debugger on.
  */
 function useProbeBuild(repo: string, path: string, on: boolean) {
-  const t = useLoad((s) => (on ? listTargets(s) : Promise.resolve(null)), `debug:targets:${on}`);
+  // debug.ts loads with the first probe read, not with the entry (study 0073, follow-up 2026-12-14).
+  const t = useLoad(
+    (s) => (on ? import("../debug.ts").then(async (d) => ({ targets: await d.listTargets(s), builds: d.buildsOf })) : Promise.resolve(null)),
+    `debug:targets:${on}`,
+  );
   // A build names its repository by the lake's id; the code address names it by name.
   const repos = useRepos();
   const id = repos.data?.find((r) => r.name === repo)?.id ?? repo;
-  const builds = useMemo(() => (t.data ? buildsOf(t.data.targets).filter((b) => b.build.repository === id) : []), [t.data, id]);
+  const builds = useMemo(() => (t.data ? t.data.builds(t.data.targets.targets).filter((b) => b.build.repository === id) : []), [t.data, id]);
   const [pick, setPick] = useState("");
   const keyOf = (b: (typeof builds)[number]) => `${b.service}\u0000${b.build.version}`;
   const row = builds.find((b) => keyOf(b) === pick) ?? builds[0];
   const at = row ? `${keyOf(row)}\u0000${path}` : "";
   const r = useLoad(
-    (s) => (row ? probeSiteLines({ service: row.service, version: row.build.version }, path, s).then((lines) => ({ at, lines })) : Promise.resolve(null)),
+    (s) => (row ? import("../debug.ts").then((d) => d.probeSiteLines({ service: row.service, version: row.build.version }, path, s)).then((lines) => ({ at, lines })) : Promise.resolve(null)),
     `debug:sites\u0000${at}`,
   );
   const mine = r.data?.at === at ? r.data : null;
   const sites = mine ? mine.lines : r.error && !r.loading ? null : undefined;
   return { t, builds, row, keyOf, setPick, sites, siteError: !mine && !!r.error && !r.loading };
 }
-
-/**
- * Ask for a probe on one line, as the Debugger canvas's Probe inspector: what it does (a snapshot or a
- * logpoint), where (the line and a running build of this repository), what a hit keeps, which names are
- * masked, and when it ends. Every limit shown is the gateway's or the Go SDK's (test/debug.test.ts reads
- * both). Nothing runs until a person approves it on the Debugger's Probes tab. In the inspector at xl;
- * above the file below it.
- */
-function ProbeForm({ repo, commit, path, line, pb, close }: { repo: string; commit: string; path: string; line: number; pb: ReturnType<typeof useProbeBuild>; close: () => void }) {
-  const wide = useMedia(WIDE);
-  const { t, builds, row, keyOf, setPick } = pb;
-  const [kind, setKind] = useState<ProbeKind>("snapshot");
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [made, setMade] = useState<Probe | null>(null);
-  const ask = { service: row?.service ?? "", version: row?.build.version ?? "", file: path, line, kind, ...(kind === "logpoint" ? { message } : {}) };
-  const problem = siteProblem(pb.sites, line) || probeProblem(ask);
-  const send = () => {
-    if (problem || busy) return;
-    setBusy(true);
-    setError("");
-    createProbe(ask)
-      .then(setMade, (err: unknown) => setError(err instanceof Error ? err.message : String(err)))
-      .finally(() => setBusy(false));
-  };
-  const other = row && row.build.commit && row.build.commit !== commit ? row.build.commit : "";
-  const link = "text-foreground underline underline-offset-2";
-  let body: ReactNode;
-  if (made) {
-    body = (
-      <p className="px-4 py-3.5 text-[13px]">
-        Probe on line {made.line} sent for {made.service} {made.version}. It waits for a person to approve it.{" "}
-        <a className={link} href={debuggerAt("probes", { service: made.service, probe: made.id })}>
-          Open it in Probes
-        </a>
-      </p>
-    );
-  } else if (!t.data && t.loading) {
-    body = <p className="text-muted-foreground px-4 py-3.5 text-[13px]">Reading the running builds…</p>;
-  } else if (!t.data) {
-    body = <ReadFailed title="Could not read the running builds" error={t.error ?? ""} retry={t.reload} className="m-4" />;
-  } else if (!builds.length) {
-    body = (
-      <p className="text-muted-foreground px-4 py-3.5 text-[13px]">
-        No running build of this repository has reported to this gateway. A build reports once it sends traces with its
-        repository and commit.{" "}
-        <a className={link} href={debuggerAt()}>
-          Open the Debugger
-        </a>
-      </p>
-    );
-  } else {
-    body = (
-      <form
-        className="flex flex-col"
-        onSubmit={(e) => {
-          e.preventDefault();
-          send();
-        }}
-      >
-        <Sec sentence title="What it does">
-          <Seg
-            label="What the probe does"
-            value={kind}
-            onChange={setKind}
-            options={[
-              ["snapshot", "Snapshot"],
-              ["logpoint", "Logpoint"],
-              ["record", "Record"],
-            ]}
-          />
-          <p className="text-muted-foreground mt-2 text-[12.5px]">
-            {kind === "snapshot"
-              ? "Records the values the service passes at this line, each time it runs."
-              : kind === "record"
-                ? `When this line runs, follows that call: each probe site it runs, in this function or the ones it calls, is one step with its values, for up to ${RECORD_LIMITS.steps} steps or ${RECORD_LIMITS.seconds} s. Step through it afterwards.`
-                : "Writes one log line each time this line runs, with {name} filled from the values the service passes."}
-          </p>
-          {kind === "logpoint" ? (
-            <input
-              className={cn(FIELD, "mt-2 h-8 w-full font-mono text-[12px]")}
-              value={message}
-              maxLength={PROBE_LIMITS.message}
-              placeholder="total is {total} for {cart}"
-              aria-label="Log message"
-              onChange={(e) => setMessage(e.target.value)}
-            />
-          ) : null}
-        </Sec>
-        <Sec sentence title="Where">
-          <p className="font-mono text-[12px] break-all">
-            {path}:{line}
-          </p>
-          <label className="mt-2.5 flex flex-col gap-1 text-[12.5px]">
-            <span className="text-muted-foreground">Running build</span>
-            <select className={cn(FIELD, "h-8 w-full")} value={row ? keyOf(row) : ""} onChange={(e) => setPick(e.target.value)}>
-              {builds.map((b) => (
-                <option key={keyOf(b)} value={keyOf(b)}>
-                  {b.service} {b.build.version}
-                  {b.build.commit ? ` (${shortRef(b.build.commit)})` : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-          {other ? (
-            <p className="text-warning mt-2 text-[12px]">
-              This build runs commit {shortRef(other)}, not the one shown, so line {line} may hold other code.{" "}
-              <a className="underline underline-offset-2" href={formatCode({ view: "blob", repo, ref: other, path, lines: { from: line, to: line } })}>
-                See line {line} at {shortRef(other)}
-              </a>
-            </p>
-          ) : row?.build.commit === commit ? (
-            <p className="text-muted-foreground mt-2 text-[12px]">
-              {row.build.modified
-                ? `This build runs the commit shown with changes on top, so line ${line} may differ.`
-                : `This build runs the commit shown, so the probe lands on line ${line} as you see it.`}
-            </p>
-          ) : null}
-        </Sec>
-        <Sec sentence title="Keep">
-          <Facts
-            sans
-            rows={[
-              ["Depth", `${PROBE_CAPTURE.depth} levels of nested values`],
-              ["Size", `about ${PROBE_CAPTURE.bytes >> 10} KB a hit`],
-              ["Strings", `up to ${PROBE_CAPTURE.string} bytes each`],
-            ]}
-          />
-        </Sec>
-        <Sec sentence title="Masked before it leaves the service">
-          <ul className="flex flex-wrap gap-1" aria-label="Names that are masked">
-            {PROBE_SECRETS.map((w) => (
-              <li key={w} className="bg-muted text-muted-foreground rounded border px-1.5 py-px font-mono text-[11px]">
-                {w}
-              </li>
-            ))}
-          </ul>
-          <p className="text-muted-foreground mt-2 text-[12px]">
-            A value whose name holds one of these, in any case, is sent as [redacted]. The service names more with Redact in
-            its probe config.
-          </p>
-        </Sec>
-        <Sec sentence title="Ends after">
-          <Facts
-            sans
-            rows={[
-              kind === "record" ? ["Steps", `${RECORD_LIMITS.hits} over all its recordings`] : ["Hits", `${PROBE_LIMITS.hits}`],
-              ["Time", `${PROBE_LIMITS.minutes} min after approval`],
-              ["Approval", `waits up to ${PROBE_LIMITS.minutes} min`],
-              ["Per build", `${PROBE_LIMITS.perBuild} probes at once`],
-            ]}
-          />
-        </Sec>
-        <div className="flex flex-col gap-2.5 px-4 py-3.5">
-          {error ? (
-            <div role="alert" className="text-destructive text-[12px]">
-              {error}
-            </div>
-          ) : null}
-          <div className="flex items-center justify-end gap-2">
-            <button type="button" className={outlineButton} onClick={close}>
-              Cancel
-            </button>
-            <button type="submit" className={primaryButton} disabled={!!problem || busy} title={problem || undefined}>
-              {busy ? "Sending…" : "Ask for approval"}
-            </button>
-          </div>
-          {pb.siteError ? <p className="text-muted-foreground text-right text-[12px]">The build's probe sites could not be read, so any line is asked for.</p> : null}
-          {problem && problem !== "Pick a line." ? <p className="text-muted-foreground text-right text-[12px]">{problem}</p> : null}
-          <p className="text-muted-foreground text-[12px]">
-            Nothing runs until a person approves it in the browser. Asking, approving and removing are journaled. The service
-            must mark this line with the Go probe SDK.
-          </p>
-        </div>
-      </form>
-    );
-  }
-  const head = <InspectorHead sentence title={`New probe · line ${line}`} onClose={close} />;
-  return wide ? (
-    <RightPanel open>
-      <section aria-label={`Probe on line ${line}`}>
-        {head}
-        {body}
-      </section>
-    </RightPanel>
-  ) : (
-    <section aria-label={`Probe on line ${line}`} className="bg-card max-h-[60vh] shrink-0 overflow-auto border-b">
-      {head}
-      {body}
-    </section>
-  );
-}
+export type ProbeBuild = ReturnType<typeof useProbeBuild>;
 
 /** Where the file is (each folder a link), its lines, size and what it declares; who changed it most. */
 function Meta({ repo, at, path, d }: { repo: string; at: string; path: string; d?: Loaded | null }) {

@@ -22,6 +22,7 @@ import (
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/jsonval"
 	"github.com/inorbithr/ahto/src/internal/paging"
 	"github.com/inorbithr/ahto/src/lake"
@@ -128,15 +129,22 @@ func (s *Server) authors(ctx context.Context, st *state, r *query.Repo, req *sou
 		if err != nil {
 			return nil, err
 		}
+		if full, ok, err := s.authorsOfHead(ctx, st, r, req, commit); err != nil || ok {
+			return full, err
+		}
 		authors, err := r.AuthorsIn(ctx, commit, req.GetPath(), rg)
 		if err != nil {
 			return nil, err
 		}
 		total := int64(len(authors))
+		active, err := activeSince(req.GetActiveSince(), authors)
+		if err != nil {
+			return nil, err
+		}
 		if limit > 0 && len(authors) > limit {
 			authors = authors[:limit]
 		}
-		return &sourcev1.ListAuthorsResponse{Authors: owners(authors, false), Total: total}, nil
+		return &sourcev1.ListAuthorsResponse{Authors: owners(authors, false), Total: total, Active: active}, nil
 	})
 	if err != nil || !public || !s.public.Load() {
 		return out, err
@@ -146,6 +154,59 @@ func (s *Server) authors(ctx context.Context, st *state, r *query.Repo, req *sou
 		o.Name, o.Email = hidden(o.Name, true), email(o.Email, true)
 	}
 	return out, nil
+}
+
+// authorsOfHead answers a call for the whole history of the default branch's head, with a
+// limit or an active_since and no path or window, from the kept answer of the call with no
+// argument (the one the stats read), so a page's totals cost one pass over the list and no
+// walk of the commits. ok is false for any other call.
+func (s *Server) authorsOfHead(ctx context.Context, st *state, r *query.Repo, req *sourcev1.ListAuthorsRequest, commit git.OID) (*sourcev1.ListAuthorsResponse, bool, error) {
+	if req.GetPath() != "" || req.GetSince() != nil || req.GetUntil() != nil || (req.GetLimit() == 0 && req.GetActiveSince() == nil) {
+		return nil, false, nil
+	}
+	head, err := commitArg(ctx, r, "")
+	if err != nil || head != commit {
+		return nil, false, err
+	}
+	limit := int(req.GetLimit())
+	whole, err := s.authors(ctx, st, r, &sourcev1.ListAuthorsRequest{Repo: req.GetRepo()}, false)
+	if err != nil {
+		return nil, false, err
+	}
+	out := &sourcev1.ListAuthorsResponse{Authors: whole.GetAuthors(), Total: whole.GetTotal()}
+	if since := req.GetActiveSince(); since != nil {
+		if err := since.CheckValid(); err != nil {
+			return nil, false, status.Errorf(codes.InvalidArgument, "active_since: %v", err)
+		}
+		for _, a := range whole.GetAuthors() {
+			if l := a.GetLastTime(); l != nil && l.GetSeconds() >= since.GetSeconds() {
+				out.Active++
+			}
+		}
+	}
+	if limit > 0 && len(out.Authors) > limit {
+		out.Authors = out.Authors[:limit]
+	}
+	return out, true, nil
+}
+
+// activeSince is how many of authors have a commit at or after since, counted from the
+// last change each carries; 0 when since is unset.
+func activeSince(since *timestamppb.Timestamp, authors []query.Owner) (int64, error) {
+	if since == nil {
+		return 0, nil
+	}
+	if err := since.CheckValid(); err != nil {
+		return 0, status.Errorf(codes.InvalidArgument, "active_since: %v", err)
+	}
+	from := since.AsTime().Unix()
+	var n int64
+	for i := range authors {
+		if l := authors[i].Last; l != nil && *l >= from {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // GetUpkeep says whether a path is still kept up at as_of: only the changes authored at

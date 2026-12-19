@@ -17,6 +17,9 @@ import (
 // Format names the export format; Import takes no other.
 const Format = "ahto.task.v1"
 
+// maxAhead is how far past this node's wall clock an imported op may be dated.
+const maxAhead = 5 * time.Minute
+
 // Export answers the whole op log, oldest first.
 func (st *Store) Export(ctx context.Context, _ *taskv1.ExportRequest) (*taskv1.ExportResponse, error) {
 	ops, err := st.ops(ctx, `SELECT `+opColumns+` FROM task_ops ORDER BY hlc, peer_id, seq`)
@@ -42,10 +45,20 @@ func (st *Store) Import(ctx context.Context, req *taskv1.ImportRequest) (*taskv1
 		return nil, invalid("export format %q is not %s; Import reads only what Export writes", ex.GetFormat(), Format)
 	}
 	ops := make([]*op, 0, len(ex.GetOps()))
+	// The whole import is refused when one op is dated ahead of this node's wall clock, whatever
+	// its kind, before anything is stored and before the clock observes it: a date in the future
+	// could otherwise carry the node's own clock with it, and a partial import would split one
+	// node's ops. The wall clock is the measure, not the log's clock, which an earlier import
+	// may already have moved.
+	now := st.wall()
+	horizon := now.Add(maxAhead)
 	for i, p := range ex.GetOps() {
 		o := opFrom(p)
 		if err := checkOp(o); err != nil {
 			return nil, invalid("op %d (%s): %v", i, o.ID, err)
+		}
+		if at := hlcTime(o.HLC); at.After(horizon) {
+			return nil, invalid("op %d (%s) is dated %s, more than %s ahead of this node's clock (%s): nothing was imported", i, o.ID, at.Format(time.RFC3339), maxAhead, now.UTC().Format(time.RFC3339))
 		}
 		ops = append(ops, o)
 	}
@@ -87,6 +100,9 @@ func (st *Store) Import(ctx context.Context, req *taskv1.ImportRequest) (*taskv1
 		}
 		st.clock.observe(latest)
 		if err := st.rebuild(ctx); err != nil {
+			return nil, err
+		}
+		if err := st.reconcileRoles(ctx); err != nil {
 			return nil, err
 		}
 		st.changed.Notify()
@@ -136,6 +152,10 @@ func checkOp(o *op) error {
 	case "link", "unlink":
 		if !slices.Contains(linkKinds, b.LinkKind) || b.ToID == "" {
 			return fmt.Errorf("link kind %q or to_id %q is not one", b.LinkKind, b.ToID)
+		}
+	case "comment":
+		if b.Role != nil {
+			return checkRoleEvent(b.Role)
 		}
 	}
 	for _, d := range []*string{b.StartOn, b.DueOn} {

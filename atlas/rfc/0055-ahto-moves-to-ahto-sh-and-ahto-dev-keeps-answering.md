@@ -395,6 +395,7 @@ Accepted on 2026-12-13 with the answers under "Decided". Nothing here is built y
 
 ## Status log
 
+- 2026-12-13: step (b) prerequisite: `scripts/apt-probe.sh` and `scripts/public-safety.sh` take host names (arguments or environment); `--compare` checks that both names serve the same, non-empty, correctly shaped InRelease, Release and the pinned `ahto.gpg`; every URL is checked (https only, `--proto` pinned, `--` before the URL). Never run against the real hosts yet.
 - 2026-12-13: accepted by the maintainer; decisions recorded under "Decided" (service label `hr.inorbit.ahto.gateway`, 2 to 5 as recommended).
 - 2026-12-13 (round 2): review of the first draft applied: the `/join` claim narrowed to the phone app, the invariant and the gate in step (e), the table inverted to served-for-good with stated exceptions (`/.well-known`, `llms.txt`, `openapi.json`, http and `www.`, HSTS), one canonical name at a time, the misses classified, the data move, keys, "what happens either way" on decisions 1 to 5, scope extended to the formula and package names.
 - 2026-12-13: opened as proposed. Sources: the repository at 58f1de81, three inventories (release and

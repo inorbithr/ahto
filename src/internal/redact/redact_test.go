@@ -7,6 +7,23 @@ import (
 	"github.com/inorbithr/ahto/src/secscan/secscantest"
 )
 
+// A short made-up key shaped like an Anthropic one is masked, though no secret rule knows it.
+func TestTextMasksAShortAnthropicKey(t *testing.T) {
+	short := "sk-ant-" + "abcdefghij1234567890"
+	for in, want := range map[string]string{
+		"key=" + short + " ok":       "key=[secret] ok",
+		"a " + short + " b " + short: "a [secret] b [secret]",
+		"sk-ant-" + "ab_cd-ef":       "[secret]",       // exactly 8
+		"sk-ant-" + "abcdefg":        "sk-ant-abcdefg", // 7: not a key
+		"the sk-ant- prefix alone":   "the sk-ant- prefix alone",
+		"sk-ant-" + "abcdefgh\nnext": "[secret]\nnext",
+	} {
+		if got := Text(in, 256); got != want {
+			t.Errorf("Text(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestText(t *testing.T) {
 	key := secscantest.Fake()["anthropic-key"]
 	for _, tc := range []struct {

@@ -3189,3 +3189,40 @@ Measured the same way as the first one above (16:26, d8271963).
   did not see it. `IsOutOfMemory` now ignores case; `IsSpillCap` was already right (it matches the setting's name, which
   DuckDB's cap message carries).
 - Unproven: whether the compaction split triggered wrongly in production before; no live data was read.
+
+### The demo role drifted from the live demo (2026-12-14, check-mode run on main 512b5bd9)
+
+- Asked: make `deploy/ansible/roles/ahto` describe the live demo again, so a dry run shows only intended changes (the
+  `monitors:` section of #1695).
+- Found (a `scripts/demo-server.sh <host> --check --diff` run, 2026-12-14): the live host was last set up before the role
+  grew most of its units, and its `ahto.yaml` carries hand changes the role lacked.
+- (A) moved into `defaults/main.yml`, with the live comments: `lake.parse.syntax_nodes: false` and `lake.parse.workers: 4`
+  (2026-12-07, #1118), `lake.webhook.secret_file: /etc/ahto/webhook.secret` (the file is the owner's), `query_memory: 3GB`
+  (2026-12-08, #1176, #1174), and the comments on the loopback listener and the denied rpcs.
+- (B) the role is newer than the host (applying it updates the host to main): `UMask=0027` on ahto.service and
+  ahto-advisories.service and the `ahto-failed@` alert (e92eceb5, 2026-12-04, from #587 and #725); `OnFailure=` on the
+  advisories and speed units (d1a1e2bb, e92eceb5); ahto-bench units (f723aa63, 2026-12-07); ahto-bundle units and the
+  `ahto-publish` user with its 0700 home (07582c4b, e92eceb5); ahto-health-probe units (df037403, 2026-12-10); ahto-apt-probe
+  (e16d1f03, 2026-12-03); ahto-self-review (ee400c12, c83f46b1); bench directories owned by `ahto` (f723aa63); `chmod -R g+rX`
+  on the lake (e92eceb5); the `monitors:` section (512b5bd9, #1695).
+- (C) harmless: the rendered YAML has no comments, writes lists without the extra indent and starts with a
+  "Managed by Ansible" line; the data is identical (both parsed and compared).
+- Missing timers: `ahto-bundle.timer` and `ahto-health-probe.timer` failed with "Could not find the requested service" in
+  check mode only. Their unit files are new on the host (the diff shows `before` empty); check mode writes nothing, so
+  systemd has no such unit when the enable task asks. A real run writes the file, reloads systemd (handler), then enables
+  it. No role change is needed.
+- Caddy: the diff removed the domain block because the run had no `DOMAIN=` (`ahto_domain` defaults to empty). Run the demo
+  with `DOMAIN=<the demo domain>`; applying without it would drop the host's certificate site.
+- Unproven: a fresh dry run on the host after this change.
+
+## 2026-12-17: the demo and the p2p relay
+
+- The demo never had a p2p section: the role's `ahto.yaml.j2` template and `ahto_config_base` carry none, and the
+  bootstrap plan of 2026-12-12 (docs/p2p.md, "A demo organization") was never carried out. Port 4100 was to be opened by
+  hand because the role opened only SSH, 80 and 443.
+- Now the role has `ahto_ufw_extra` (default empty, items `{port, proto}`, plain allow) and the template merges
+  `ahto_p2p_relay` (the shared p2p settings) and `ahto_p2p_network` (the host's id, CA, announce) into `ahto.yaml`. The
+  shared part is in the repo (`deploy/ansible/vars/demo-relay.yml`) so a rebuilt host gets it back; the host's part is
+  an extra-vars file outside the repo, so the announce address stays out of it. Two separate variables, because two
+  `-e` files that both set `ahto_config_overrides` would replace each other. A demo without the files changes nothing.
+- Unproven: no run against the demo host yet (yamllint, ansible-lint, syntax check and tests/render-p2p.yml only).

@@ -358,3 +358,130 @@ on it takes the same stdio proxy entry as Cursor through `registerProxy`, `write
 Not verified live: the app has not been opened here, so the file path is from the docs, not from
 a first run; with identity off the plain entry (`serverUrl` and `headers`) is written from the
 docs' remote format and its `headers` key is unconfirmed.
+
+## 2026-12-16: the node's own agent list (issue 1719, study 0115)
+
+Since #1701 a member reads only what the share list shares unless the caller is on the
+node's own socket. The agent credential of this ADR reaches a containerized gateway through
+its published port, so it is no local caller and `source_list_repositories` was refused.
+`ahto mcp-headers` now records the credential it makes a session for in the node's own
+agent list (`local-agents` in the authority folder, `identity.LocalAgents`), after the
+owner's sign-in on this machine; a credential found in the log and on that list reads as a
+local caller does, reads only, on this node only. The list is not in the membership log,
+which every node replays; another node that does not list the credential keeps the share
+list rule. A credential the key file's name replaces is dropped from the list.
+`ahto setup --helper-prefix "docker exec <c>"` now writes `docker exec -u ahto <c> ahto
+mcp-headers ...` (and the same for the stdio proxy) when the prefix names no user, since an
+exec runs as the image's default user, which may not be the gateway's; ahto (uid 10001) owns
+the authority folder, and its mode stays owner-only. An entry written earlier without `-u` is
+kept as another command (checkHelper).
+
+## 2026-12-16: the proxy keeps a pane connected through a gateway restart (issue 1726)
+
+Ahto Term runs `ahto mcp-proxy` as the MCP command of each pane instead of building its own
+relay, so the one proxy has to survive what a relay would: a gateway in Docker is swapped
+(its keys are inside the container, so a proxy on the host cannot sign in by itself), and
+`docker exec -i ahto ahto mcp-proxy` dies with it. Decided and built, in `cli/mcpproxy.go`
+(the relay of one message) and `cli/mcpproxy_relay.go` (the state around it):
+
+- `--headers-helper '<cmd>'` makes the headers by running `<cmd>` (for example `docker exec -u
+  ahto <c> ahto mcp-headers --listen ...`) at start and on every sign-in again. The string is
+  split into words (`splitCommand`: quotes and backslashes, no expansion) and run with no
+  shell, as setup's prefix is; a `docker`/`podman exec` with no user gets `-u ahto` through
+  `asGatewayUserArgs`, the word-list form of the existing `asGatewayUser` (setup now calls it
+  too). The output is read into memory; stderr is dropped; an error names the command and its
+  exit code, never its output.
+- Re-sign: 401, 403, 404 (the answer for a session the gateway does not know) and the HTTP-200
+  unauthenticated tool result each drop the headers and the session and repeat the call once.
+- A gateway that does not answer (connection refused, a cut connection, a 502 or 503 from a proxy
+  in front of it, a helper that fails) is waited for: the call is retried with `src/retry` (the
+  repo's one backoff: 250 ms doubling to 5 s, jittered, 10 tries) for at most 20 s, then it gets
+  one JSON-RPC error naming the gateway, since when, why, and that the proxy keeps trying. A
+  `tools/call` that may have reached the gateway before it went away (a cut connection, not a
+  refused one) is not repeated, since it may have run; its error says so.
+- Started while the gateway is down, `initialize` is answered by the proxy (the client's
+  protocol version, `tools.listChanged` true), `tools/list` from the last list the proxy saw
+  (`$XDG_DATA_HOME/ahto/mcp-proxy/tools-<hash of url, helper and role>.json`, the tool result
+  only, 0600, no header in it; written atomically by `lakedir.WriteAtomic`), and a notification
+  is dropped. A goroutine then retries the gateway in the background (10 minutes, same backoff)
+  and sends `notifications/tools/list_changed` when its tools differ from the cached list.
+- `--client <label>` is sent as the `User-Agent` (`ahto-mcp-proxy/<label>`), the field the
+  gateway's call log already groups a stateless HTTP client by and shows as its client
+  (`protocol.sessionOf`), so no gateway change was needed. It is also in the status file.
+- `--status-file <path>` holds `{url, state, since, why, last_ok, pid, client}`, state one of
+  `up`, `down`, `signing-in`; it is rewritten atomically only when the state or reason changes,
+  and removed at exit (and on SIGINT/SIGTERM). A killed proxy leaves it, with its pid.
+- The headers are held in `mcpProxy.hdr` only. The `?tools=` of `--url` is sent as written.
+- Hot path: the steady-state call adds one clock read, one mutex and no allocation (benchmark in
+  the PR). Not done: `--headers-helper` for any MCP url (item 9 of the issue, later).
+
+## 2026-12-17: an MCP request with a dead session is a 401
+
+A client that fetches its headers from a command (Claude Code's `headersHelper`) runs the command
+again on HTTP 401 and not on a tool error in a 200, so a session the gateway no longer holds kept
+failing every call that needs one. `viewHandler` now asks `Options.SessionError`
+(`identity.Service.SessionError`) for a request that carries a session and answers 401 with
+`WWW-Authenticate: Ahto-Session realm="ahto"` when the session is unknown, ended, idle out or of a
+revoked credential. A request with no session is unchanged. Adding a credential never ends a
+session; revoking one does. Study 0113.
+
+On a public gateway a dead session header now gets the 401 as well, where it used to be served as a
+visitor's reads; a request with no session header is still a visitor. Refreshing the header (the
+helper does it on the 401) or dropping it recovers the visitor's access.
+
+## 2026-12-18: a gateway in a container is set up from the host with the owner key file (study 0124)
+
+A machine with `identity.owner_key_file` and no network key, next to a gateway that runs elsewhere
+on its loopback (a container), used to fail with "asks for a sign-in, and this machine has no
+network key". The rule stays: an agent never carries the owner's rights. The owner key is used only
+to sign in once and invite the agent's own key.
+
+- `ahto setup --identity on` (role member unless `--agent-role` says otherwise) with no
+  `--helper-prefix`, no network key here, a loopback gateway and `identity.owner_key_file` set:
+  signs in with the owner key over HTTP, invites a key for the role's grants (the invite of
+  `admitKey`, one minute), joins with a new key and keeps it 0600 in the config folder as
+  `<host>.key` (`<host>.<role>.key` for another role) with its `.peer` and `.session`, the files
+  `ahto identity join` keeps. The owner key is not copied, kept or used again.
+- The helper written is the same `ahto mcp-headers --listen <addr> --member` (or `--grants`); with
+  no network key `mcpHeaders` signs in with that kept key's session, signing in again when the
+  gateway ended it. `mcp-proxy` goes through `mcpHeaders`, so it does too. `mcp-headers --url`
+  keeps working for the member key.
+- A key the gateway refuses (an owner removed it) is a plain error naming the file and is not
+  admitted again; an owner key that is no admin of the network, or is refused, is a plain error
+  and no key is kept; `--agent-role owner` is never admitted here.
+- The error without any of this names both ways: the host with `identity.owner_key_file`, and
+  `--helper-prefix "docker exec <container>"`.
+
+## Amendment 2026-12-18: the owner key is given once, and only to a pinned gateway
+
+- The owner key is taken as `ahto setup --identity on --owner-key <file>`: read for the admission
+  only, never written to the settings. `identity.owner_key_file` still works when it is set already
+  but is not advised. The docs and the no-sign-in error advise keeping that key off the agent user's
+  disk (removable media or another OS user).
+- The gateway is pinned from outside its listener before the owner key signs: `--gateway-peer`
+  (setting `identity.gateway_peer`; `ahto p2p id --network <n>` where the gateway runs) and
+  `--gateway-network` (`identity.gateway_network`; `ahto p2p network --network <n>`). Both go to
+  `SignInHTTP`, which checks the challenge before signing; without them setup refuses and says how
+  to get them. The audience the listener reports is no longer trusted: it would let whatever holds
+  the loopback port pass the challenge to another gateway of the network and get an owner session
+  there. The agent key's `.peer` pin is the given peer id.
+- The owner session is signed out right after the invite.
+- A join that succeeded keeps the agent key when the first sign-in or the session save fails (the
+  gateway holds its credential); the message says to run setup again. The key is removed only when
+  the join itself failed.
+
+## Amendment 2026-12-18 (b): the peer id pins the gateway; the network pin is optional
+
+- `--gateway-peer` alone is enough. The challenge names the gateway's own peer id as its audience,
+  and `SignInHTTP` refuses any other audience before the owner key signs, so a listener that
+  passes the challenge on to another gateway gets no signature. `--gateway-network`
+  (`identity.gateway_network`) stays as an extra pin and is checked exactly as before
+  (`ErrOtherNetwork`).
+- Without the network pin, setup says which network fingerprint the challenge named
+  (`SignInHTTPNetwork`; public, never a key or a session).
+- Trade-off: two gateways that share one node key file have one peer id, so with no network pin the
+  owner's signature for one can be passed on to the other. Node key files are not shared between
+  gateways or networks (docs/identity.md); where they might be, pin the network too.
+- `ahto p2p network` prints `sign-in fingerprint:` (the identity log's genesis, which the challenge
+  names) beside the membership log's `fingerprint:`. The two differ, and the 0.2.8 pin took the
+  wrong one. A member node that did not found the network has no genesis file and says so.

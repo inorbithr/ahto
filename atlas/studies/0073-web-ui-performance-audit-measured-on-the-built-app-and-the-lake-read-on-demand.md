@@ -694,3 +694,54 @@ Keeping tabs mounted did not beat memoizing on script or task time even on a rev
 Not done: a unit test that renders `Overview` twice and counts the hidden tabs' work needs a DOM; the app has none in its tests (no new dependency was added). The tests cover `mergedAuthors` (one merge per answer), `entered` and `noteHeight`.
 
 Round 2 (2026-12-13, review of PR 1658). Four changes. (1) `useRowList`'s read filter is now `unread(h, prev, i, key)`: a row is read when it entered the band or when its key has no height yet. Before, `entered` alone skipped a re-sort or a filter that kept the length, because the rows at the same indices carried new keys and nothing had entered the band. (2) The tab panels are built by `panelCache` (`overview-panels.ts`), a plain cache of one panel per tab: a panel is built only when its tab is shown and kept while its deps are the same, so a hidden tab's builder does not run (counted in `test/overview-tabs.test.ts`). The `HotSpots` panel is stateless (no filter, sort, expanded row or scroll of its own; `Panel` and `Areas` hold none either, and the page scrolls in the shared outer box), so remounting it between Overview and Hot spots resets nothing a person sees. (3) The click-actions ref is written in an effect, not in render. (4) Fling, scrolling the commits list (six pages loaded) down and back up, same method (390 x 844, 4x CPU, Fast 3G, django lake, one interleaved loop, median of 5), main -> branch: script 506 -> 536 ms, task 1616 -> 1663 ms, layout and style 180 -> 187 ms, React commits 65 -> 66, DOM nodes 1990 -> 1990, heap after GC 8.7 -> 8.7 MB, TBT 0 -> 0. The runs overlap (script 489-545 against 474-572), so the change neither helps nor costs a fling; it is a correctness fix.
+
+## Follow-up 2026-12-14: debug.ts and the generated protobuf load with their routes (#1552)
+
+Issue #1552: `debug.ts` (101 KB of source, with the 78 KB API catalog) and the generated protobuf sat in the entry chunk although #1549 made the pages lazy. The cause was the shell, not the pages: `views/workbench.tsx` (probe list under the tree), `views/code-file.tsx` (the Add probe form and its reads) and `views/code-history.tsx` (`rowsMatching`) imported `debug.ts`; `source.ts` imported `security_pb.ts` (91 KB of source) for six security reads; `selection-bar.ts` and `name-card.ts` imported `functions.ts` and with it `function_pb.ts` and `service_pb.ts` (57 KB); `charts.tsx` imported `LEVEL_TEXT` from `security-data.ts`, which holds the security enums.
+
+What was built, with no new loader pattern (the same `lazy()` and `import()` the pages use):
+- `debug-lite.ts` holds what the entry needs of the Debugger: `debuggerAt`, `DebugTab`, `debugOff`, `rowsMatching`, `siteProblem`. `debug.ts` re-exports them, so the Debugger and the tests keep one address.
+- `views/repo-probes.tsx` (the repository probe list) and `views/code-probe.tsx` (the probe form) are `lazy()` imports in `workbench.tsx` and `code-file.tsx`. `useProbeBuild` stays a hook in `code-file.tsx` and reads through `import("../debug.ts")` inside its loads, so the module loads with the first probe read on a Go file with the Debugger on.
+- `security-source.ts` holds the six security reads that were in `source.ts`; `security-level.ts` holds `Level`, `LEVELS` and `LEVEL_TEXT` (re-exported by `security-data.ts`). Every importer of the security reads is a lazy page.
+- `selection-bar.ts` and `name-card.ts` call `import("./functions.ts")` inside the async read that needs it.
+- `test/lazy-routes.test.ts` walks the static imports from `main.tsx` (type-only imports and `import()` skipped) and fails if `debug.ts`, `security-source.ts`, `security-data.ts`, `functions.ts`, the two new lazy files or any `security_pb`, `function_pb`, `service_pb` or `debug_pb` module is in the entry.
+
+What had to stay in the entry: `source_pb.ts` (188 KB of source) and its small extension modules (`options_pb`, `http_pb`, `annotations_pb`, `field_behavior_pb`), because `source.ts` parses every repository, tree, history and file answer with its schemas on every route, and `@bufbuild/protobuf` with its descriptor runtime (`descriptor_pb`, 66 KB). Splitting `source_pb.ts` by schema is not possible here: `protoc-gen-es` emits one module per proto file with one file descriptor, so a schema cannot be separated from its file. Not tried: splitting the source proto file itself.
+
+Measured (same machine, built with `vite build`, `vite preview --port 8295`, no API, Chrome 390x844, 4x CPU, 1.6 Mbit/s and 562.5 ms latency as in the method above, cache off, median of 3):
+
+| | before (main) | after |
+|---|---|---|
+| entry `index-*.js` raw | 959,315 | 779,574 (-179,741, -18.7%) |
+| entry gzip -9 | 307,563 | 244,892 (-62,671, -20.4%) |
+| `debug-*.js` chunk raw / gzip | in the entry | 116,103 / 37,435 |
+| `functions-*.js` (client, new split) raw / gzip | in the entry | 19,269 / 8,081 |
+| FCP `#/home`, `#/code`, `#/debugger` (ms) | 1404, 1408, 1404 | 1416, 1424, 1428 |
+| wire KB `#/home`, `#/code`, `#/debugger` | 349, 328, 382 | 348, 266, 361 |
+
+Reading it. The entry is 180 KB smaller raw and 63 KB smaller gzipped, and the Code route (repository page) downloads 62 KB less and the Debugger 21 KB less. Mobile FCP does not move (1.40 to 1.43 s both ways): since #1549 the first paint is the wordmark in `index.html` with the entry's CSS, which does not wait for the script, so a smaller script cannot make it earlier; the gain is in bytes and in parse and run time after the first paint. Home ships the same bytes as before (348 against 349 KB) because its own chunk needs the Debugger and security reads. Lighthouse was not used; the Playwright setup is the one of this study.
+
+## Follow-up 2026-12-14: the workbench and the lake shell load with their routes (#1551)
+
+Issue #1551: `views/lake.tsx` was imported statically by the shell and by every page, while `views/workbench.tsx` imported its `LakeRepos` with `import()`; the build said `[INEFFECTIVE_DYNAMIC_IMPORT] src/views/lake.tsx is dynamically imported by src/views/workbench.tsx but also statically imported by ...`, and both files (about 4,900 lines) stayed in the entry. The cause was one file doing two jobs. `workbench.tsx` held the window every page draws in (`Shell`, `TopBar`, `RepoMenu`, `StatusFooter`, `LakeDot`, `RightPanel`, `LeftPanel`, `Kv`, `Sec`, `shortName`, `useWorkbenchKeys`, the lazy `SearchDialog`, `RailItem`, `At`, `NotYet`) and the repository workbench itself; `lake.tsx` held the lake shell (`LakeShell`, `LensAtLake`, jobs, the add dialog) and the Repositories page `LakeRepos`.
+
+What was built, with the lazy-route mechanism the pages already use (`LOAD` and `lazyPage` in `app.tsx`; no new loader):
+- `views/shell.tsx` holds the 27 declarations (about 620 lines) that the shell and the pages share, moved as they were. Their dependency closure was computed from the syntax tree: nothing in it needs the rest of `workbench.tsx`, so the move is a cut, not a rewrite. Every importer (the pages, `pages.tsx`, `search.tsx`, `lake.tsx`) now imports those names from `shell.tsx`.
+- `views/workbench.tsx` (the repository workbench and `WorkbenchPage`) is `LOAD.code` in `app.tsx`, so it loads when `#/code` opens.
+- `views/lake-repos.tsx` holds `LakeRepos` and the 11 declarations only it uses (about 680 lines); `workbench.tsx` imports it with `lazy()`. `lake.tsx` keeps the lake shell and what the pages share (`CARD`, `BTN`, `useLake`, `RepoCard`, `openAdd`, ...), and nothing imports it dynamically any more.
+- `test/lazy-routes.test.ts` fails if `views/workbench.tsx` or `views/lake-repos.tsx` is in the entry's static import graph, or if either stops being a lazy import; the walk must still reach `views/shell.tsx` and `views/lake.tsx`.
+
+What stays in the entry: `shell.tsx` and `lake.tsx`, because `LakeShell` is the frame of every route (rail, top bar, status bar, the add-repository dialog, the jobs poll). Moving them out would put the frame behind a chunk load and delay the first paint; `lake.tsx` therefore still reaches `code.tsx` for `useRepos`.
+
+Measured (same machine, `vite build` of origin/main and of the branch, `vite preview --port 8295`, no API, Chrome 390x844, 4x CPU, 1.6 Mbit/s and 562.5 ms latency, cache off, median of 3):
+
+| | before (main) | after |
+|---|---|---|
+| entry `index-*.js` raw / gzip -9 | 779,354 / 244,857 | 725,143 / 229,092 (-54,211 / -15,765) |
+| `workbench-*.js` raw / gzip | in the entry | 41,956 / 14,632 |
+| `lake-repos-*.js` raw / gzip | in the entry | 14,082 / 5,067 |
+| FCP `#/home`, `#/code`, `#/debugger` (ms) | 1408, 1412, 1416 | 1416, 1416, 1408 |
+| wire KB `#/home`, `#/code`, `#/debugger` | 348, 267, 361 | 333, 268, 347 |
+| build warnings | `INEFFECTIVE_DYNAMIC_IMPORT` (lake.tsx), chunk size, `MODULE_LEVEL_DIRECTIVE` | chunk size, `MODULE_LEVEL_DIRECTIVE` |
+
+Reading it. The entry is 54 KB smaller raw and 16 KB smaller gzipped; Home downloads 15 KB less and the Debugger 14 KB less. `#/code` is the route that needs the workbench file and the Repositories page, so it downloads the same (267 against 268 KB). Mobile FCP does not move (1.41 s both ways) for the reason given in the follow-up of 2026-12-12: the first paint is the wordmark in `index.html`. Lighthouse was not used; the Playwright setup is the one of this study.

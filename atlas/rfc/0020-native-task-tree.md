@@ -623,7 +623,7 @@ Chunk 4 (P2P) is taken up in RFC 0049, phase 2: signed operation sync between pe
 - **Decided.** A task gets `repeated string folders`: the absolute folders it is about, usually
   set on a project's root. It is set on `AddTask` and `UpdateTask` (mask path `folders`) along
   the same path as labels: one more op body field, one more column (migration
-  `00020_task_folders.sql`). Paths are stored cleaned (`filepath.Clean`, no trailing slash,
+  `00021_task_folders.sql`). Paths are stored cleaned (`filepath.Clean`, no trailing slash,
   repeats dropped); a relative or empty path is `INVALID_ARGUMENT`. `ListTasksRequest.folder`
   and `ListNextRequest.folder` pick the live task whose `folders` hold the longest path equal
   to the folder or a folder above it, by whole segments (`/x/croai` holds `/x/croai/presenter`,
@@ -648,3 +648,10 @@ Chunk 4 (P2P) is taken up in RFC 0049, phase 2: signed operation sync between pe
   package one in `write.go`. Test: `TestFolderScope` in `src/task/folder_test.go` (two bound
   projects with children, a nested binding, `/x/croaix` with its hint, the refusals,
   `ListNext` scoped the same, and folders surviving export and import).
+
+## Amended by RFC 0056 (2026-12-14)
+
+The merge rule is unchanged. Chunk 4 is cut into the steps of RFC 0056: only trees marked as shared
+travel; what is signed gains `network`, `tree` and `prev_hash` (op hash v3); a `run` op kind carries
+run summaries; the signature, the signer's right at that time and the clock are checked on import
+and on sync.

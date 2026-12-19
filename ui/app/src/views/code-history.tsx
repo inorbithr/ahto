@@ -38,7 +38,7 @@ import { monthRuns, whenText, whenTitle } from "../format.ts";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
 import { FilterBox, ListGap, useTyped } from "../row-list.tsx";
-import { rowsMatching } from "../debug.ts";
+import { rowsMatching } from "../debug-lite.ts";
 import { FLAT, useRowList } from "../row-window.ts";
 import { Avatar, Card, CommitRow, CopyButton, Facts, MoreFooter, Note, outlineButton, PageHead, PersonName, Pill, ReadFailed, TabNav, useHashQuery, useMedia, WIDE } from "../parts.tsx";
 import { commentThreads, readMessage, reviewerRows, reviewName, UNNAMED, type Entry } from "../review.ts";

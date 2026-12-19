@@ -19,6 +19,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 	ucli "github.com/urfave/cli/v3"
+	"go.yaml.in/yaml/v4"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/skills"
@@ -89,11 +90,14 @@ func SetupCommand() *ucli.Command {
 			"nothing is downloaded unless --bundle is given. It needs a trusted publisher key\n" +
 			"(--bundle-key or " + envBundleKeys + ").",
 		Flags: []ucli.Flag{
-			&ucli.StringFlag{Name: "mcp-url", Usage: "the gateway's MCP endpoint (default: http://<protocol.listen>/mcp)"},
+			&ucli.StringFlag{Name: "mcp-url", Usage: "the gateway's MCP endpoint (default: http://<protocol.listen>/mcp; with --helper-prefix, the protocol.listen read there with `<prefix> ahto config`, not this host's)"},
 			&ucli.StringSliceFlag{Name: "agent", Usage: "set up only this agent: " + strings.Join(setupAgents, ", ") + " (repeat for more; default: every one found)"},
 			&ucli.StringFlag{Name: "tools", Usage: "the tools each agent's list shows: core+task is the core tools and the task group, written as ?tools= on the address (agents that call only listed tools, such as Claude Code, reach no others). An ahto entry already there is updated in place. Default: the gateway's own list (core)"},
 			&ucli.StringFlag{Name: "identity", Value: "auto", Usage: "does the gateway ask for a sign-in: auto (ask the gateway at --mcp-url), on or off"},
 			&ucli.StringFlag{Name: "helper-prefix", Usage: "run the headers helper through this command, for a gateway in a container (for example \"docker exec ahto\", which then runs ahto mcp-headers inside it). The stdio proxy runs through it too, so a docker or podman exec gets -i for it; any other prefix must pass stdin, which setup checks with an MCP handshake before it writes"},
+			&ucli.StringFlag{Name: "owner-key", Usage: "with identity on and the gateway in a container on this machine (no network key here): an admin key file of its network, read once to admit the agent's own key and never written to the settings; when left out, an identity.owner_key_file already set is read instead (that file stays where the setting points, and any program of this OS user, agents included, can read it). Needs --gateway-peer (--gateway-network is optional). Keep that key off the agent user's disk afterwards (removable media, or another OS user)"},
+			&ucli.StringFlag{Name: "gateway-peer", Usage: "with --owner-key: the gateway's peer id, from where it runs (`ahto p2p id --network <n>`); the owner key signs for no other gateway (setting identity.gateway_peer)"},
+			&ucli.StringFlag{Name: "gateway-network", Usage: "with --owner-key, optional: also pin the network, the `sign-in fingerprint` that `ahto p2p network --network <n>` prints where the gateway runs (setting identity.gateway_network); the peer id alone already names one gateway"},
 			&ucli.StringFlag{Name: "agent-role", Value: "member", Usage: "with identity on, whose rights the agents' sessions carry: " + strings.Join(identity.AgentPresets(), ", ") + " (agent credentials, member reads only), a list of grants such as read,tasks.write, or owner (the node's key)"},
 			&ucli.BoolFlag{Name: "dry-run", Usage: "say what would change and change nothing"},
 			&ucli.BoolFlag{Name: "bundle", Usage: "download the public crawl bundle (ahto bundle fetch) without asking"},
@@ -104,8 +108,23 @@ func SetupCommand() *ucli.Command {
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
+			capture := func(name string, args ...string) (string, error) {
+				c := exec.CommandContext(ctx, name, args...) //nolint:gosec // an agent CLI from setupAgents, or the command --helper-prefix names, with ahto's own arguments
+				out, err := c.Output()
+				return string(out), err
+			}
 			url := cmd.String("mcp-url")
-			if url == "" {
+			switch prefix := cmd.String("helper-prefix"); {
+			case url != "":
+			case prefix != "":
+				// The gateway the prefix reaches, not this host's own protocol.listen.
+				u, err := prefixedMCPURL(prefix, capture)
+				if err != nil {
+					return err
+				}
+				url = u
+				_, _ = fmt.Fprintf(cmd.Root().Writer, "mcp-url: %s, from protocol.listen where %q runs\n", url, prefix)
+			default:
 				url = "http://" + listenTarget(cfg.Protocol.Listen) + "/mcp"
 			}
 			home, err := os.UserHomeDir()
@@ -125,12 +144,8 @@ func SetupCommand() *ucli.Command {
 					}
 					return nil
 				},
-				capture: func(name string, args ...string) (string, error) {
-					c := exec.CommandContext(ctx, name, args...) //nolint:gosec // an agent CLI from setupAgents, with ahto's own arguments
-					out, err := c.Output()
-					return string(out), err
-				},
-				token: func() string { t, _ := resolveWriteToken(cfg, false); return t },
+				capture: capture,
+				token:   func() string { t, _ := resolveWriteToken(cfg, false); return t },
 			}
 			if t := strings.TrimSpace(cmd.String("tools")); t != "" {
 				if err := protocol.ValidateTools(t); err != nil {
@@ -140,6 +155,7 @@ func SetupCommand() *ucli.Command {
 			}
 			s.probe = probeIdentity
 			s.prove = proveStdioMCP
+			s.handshake = handshakeHelper
 			if r := cmd.String("agent-role"); r != "owner" {
 				g, err := identity.ParseAgentGrants(r)
 				if err != nil {
@@ -151,6 +167,12 @@ func SetupCommand() *ucli.Command {
 				return err
 			}
 			if s.identity && cmd.String("helper-prefix") == "" && !s.dry {
+				// A gateway elsewhere on this machine's loopback and no network key here: the
+				// agent gets a key of its own, admitted once by the --owner-key admin key.
+				pin := hostAdmitOf(cfg, cmd.String("owner-key"), cmd.String("gateway-peer"), cmd.String("gateway-network"))
+				if err := admitHostAgent(ctx, cfg, s.listen, s.agent, pin, s.say); err != nil {
+					return err
+				}
 				// One real sign-in, as the entry will make it, before anything is written or
 				// reported as added: an entry that cannot sign in is a failure, not a success.
 				if _, err := mcpHeaders(ctx, cfg, s.listen, s.agent); err != nil {
@@ -183,6 +205,33 @@ func SetupCommand() *ucli.Command {
 	}
 }
 
+// prefixedMCPURL is the gateway's MCP endpoint as the target a --helper-prefix reaches has it:
+// the protocol.listen that `<prefix> ahto config` prints, which setup uses when --mcp-url is
+// not given. The host's own listen port says nothing about a gateway in a container. The
+// prefix runs as the gateway's user, like the helper does; only that one setting is read.
+func prefixedMCPURL(prefix string, capture func(name string, args ...string) (string, error)) (string, error) {
+	f := asGatewayUserArgs(strings.Fields(prefix))
+	if len(f) == 0 {
+		return "", errors.New("--helper-prefix is empty")
+	}
+	out, err := capture(f[0], append(slices.Clone(f[1:]), "ahto", "config")...)
+	if err != nil {
+		return "", fmt.Errorf("could not read protocol.listen with %q (name the gateway with --mcp-url): %w", prefix+" ahto config", err)
+	}
+	var c struct {
+		Protocol struct {
+			Listen string `yaml:"listen"`
+		} `yaml:"protocol"`
+	}
+	if err := yaml.Load([]byte(out), &c); err != nil {
+		return "", fmt.Errorf("%q printed no settings I can read (name the gateway with --mcp-url): %w", prefix+" ahto config", err)
+	}
+	if c.Protocol.Listen == "" {
+		return "", fmt.Errorf("%q printed no protocol.listen (name the gateway with --mcp-url)", prefix+" ahto config")
+	}
+	return "http://" + listenTarget(c.Protocol.Listen) + "/mcp", nil
+}
+
 // agentSetup is one run of ahto setup. lookPath and run are exec's in use and fakes in tests.
 type agentSetup struct {
 	out             io.Writer
@@ -201,6 +250,7 @@ type agentSetup struct {
 	listen          string                                        // host:port of --mcp-url, which the helper and the proxy dial
 	proxy           []string                                      // the command and arguments of the stdio proxy, for agents that cannot run a helper
 	prefixed        bool                                          // --helper-prefix is set: the proxy runs through it, and an entry that runs it another way is rewritten
+	handshake       func(mcpURL string, helper []string) error    // runs an entry's headers helper and makes one MCP call with its headers; errHelperRefused when the gateway refuses it; nil skips the check
 	prove           func(ctx context.Context, cmd []string) error // drives cmd as an MCP server on stdio (initialize, tools/list); nil skips the check
 	agent           *identity.AgentGrants                         // the sessions are this agent credential's; nil is the node key's (owner)
 	claudeEntry     claudeEntry
@@ -459,15 +509,36 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 		return keep(" (its address could not be read)")
 	}
 	stale := s.staleTools(e.url)
-	if e.url != s.url && !stale {
+	if e.url != s.url && e.url != s.endpoint() && !stale {
 		return keep(" (it points at " + e.url + ", not " + s.url + ")")
 	}
+	refused := ""
 	if h := s.keptHelper(e.scope); s.identity && h != "" {
-		switch kind, why := s.checkHelper(h); {
+		// One handshake with the helper as it stands. Only the gateway's refusal counts, and
+		// only a helper ahto wrote is replaced for it: someone else's helper is kept, with the
+		// line to run, and a helper that did not run is kept and reported.
+		kind, why := s.checkHelper(h)
+		refusal, failure := s.probeHelper(h, e.url)
+		switch {
+		case failure != "" && s.agent != nil && (kind != helperOther || ahtoShaped(h)):
+			// A helper ahto wrote that does not run (a node key the network revoked, a container
+			// that cannot reach it) is treated like a refused one: the agent helper handshakes
+			// first, and only then does it replace the entry.
+			refused = "did not run: " + failure
+		case failure != "":
+			return keep(" (its headers helper did not run, so it was not replaced: " + failure + ")")
+		case kind == helperOther && refusal != "":
+			return keep(" (it has a headers helper, kept: " + why + "; the gateway refuses it: " + refusal +
+				"; to replace it, run claude mcp remove ahto --scope " + e.scope + " and then ahto setup again)")
+		case kind == helperOther || (kind == helperOtherRole && refusal == ""):
+			return keep(" (it has a headers helper, kept: " + why + ")")
+		case refusal != "":
+			if s.agent == nil {
+				return keep(" (its headers helper was refused: " + refusal + "; --agent-role owner signs in with the node's key, which an agent never gets, so run setup again with an agent role)")
+			}
+			refused = "was refused: " + refusal
 		case kind == helperCurrent && !stale:
 			return keep(" (it already has a headers helper)")
-		case kind == helperOther:
-			return keep(" (it has a headers helper, kept: " + why + ")")
 		}
 	}
 	tok := ""
@@ -485,6 +556,14 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 		s.say("%s: would replace the MCP server ahto in the %s scope with %s at %s", agent, e.scope, s.authName(), s.endpoint())
 		return false, nil
 	}
+	if refused != "" {
+		// The new helper must work before the old entry goes: a replacement that is refused too
+		// (the credential cannot be admitted, the container is down) leaves the entry as it was.
+		argv, _ := splitCommand(s.helper)
+		if err := s.handshake(s.endpoint(), argv); err != nil {
+			return keep(" (its headers helper " + refused + "; the agent credential helper " + s.helper + " did not work either: " + err.Error() + ")")
+		}
+	}
 	args := s.addArgs(agent, tok, e.scope)
 	if err := s.run("claude", "mcp", "remove", "ahto", "--scope", e.scope); err != nil {
 		return false, err
@@ -493,22 +572,86 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 		return false, fmt.Errorf("removed the old ahto server from the %s scope but could not add the new one; add it again with ahto setup: %w", e.scope, err)
 	}
 	s.say("%s: replaced the MCP server ahto in the %s scope; it now has %s at %s", agent, e.scope, s.authName(), s.endpoint())
+	if refused != "" {
+		s.say("%s: its old headers helper %s; the new one signs in with the agent credential %s, never the node's key", agent, refused, s.roleName())
+	}
 	return true, nil
+}
+
+// errHelperRefused is a headers helper whose sign-in the gateway refuses: only the gateway's
+// own answer counts (401, 403, or unauthenticated in a 200).
+var errHelperRefused = errors.New("refused")
+
+// errHelperFailed is a headers helper that did not run to an answer. It is reported and the
+// entry is kept.
+var errHelperFailed = errors.New("did not run")
+
+// probeHelper runs the kept helper h once (handshake). refusal is the gateway's refusal of it;
+// failure is why it did not run to an answer (a timeout, a missing binary, a container that
+// is down). Both are "" when it works, or when the gateway could not be reached.
+func (s *agentSetup) probeHelper(h, mcpURL string) (refusal, failure string) {
+	if s.handshake == nil {
+		return "", ""
+	}
+	argv, err := splitCommand(h)
+	if err != nil {
+		return "", ""
+	}
+	switch err := s.handshake(mcpURL, argv); {
+	case errors.Is(err, errHelperRefused):
+		return err.Error(), ""
+	case errors.Is(err, errHelperFailed):
+		return "", err.Error()
+	}
+	return "", ""
+}
+
+// handshakeHelper is agentSetup.handshake: it makes the headers with argv (the way
+// `ahto mcp-proxy --headers-helper` does) and sends one tools/list to mcpURL with them. Only
+// the gateway's answer is a refusal (errHelperRefused): a 401 or 403, or an unauthenticated
+// tool result ("sign in first"). A helper that did not run is errHelperFailed; any other
+// failure is returned as it is.
+func handshakeHelper(mcpURL string, argv []string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), proveTimeout)
+	defer cancel()
+	p, err := newMCPProxy(mcpURL, helperHeaders(asGatewayUserArgs(argv)))
+	if err != nil {
+		return err
+	}
+	var out bytes.Buffer
+	err = p.exchange(ctx, []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`), &out)
+	var d *gatewayDown
+	var a *gatewayAnswer
+	switch {
+	case err == nil && unauthenticatedResult(bytes.TrimSpace(out.Bytes())):
+		return fmt.Errorf("%w: the gateway answered unauthenticated (sign in first)", errHelperRefused)
+	case err == nil:
+		return nil
+	case errors.As(err, &a) && (a.status == http.StatusUnauthorized || a.status == http.StatusForbidden):
+		return fmt.Errorf("%w: the gateway answered %d", errHelperRefused, a.status)
+	case errors.As(err, &d) && strings.HasPrefix(d.why, "the headers helper"):
+		// The helper did not run (a timeout, a prompt, a missing binary, a container that is
+		// down): no answer from the gateway, so no refusal.
+		return fmt.Errorf("%w: %s", errHelperFailed, d.why)
+	}
+	return err
 }
 
 // helperKind says what refresh does with a stored helper h when identity is on.
 type helperKind int
 
 const (
-	helperCurrent helperKind = iota // ahto's shape, the right address and role: keep
-	helperStale                     // ahto's shape and role, a missing or other address: replace
-	helperOther                     // another command or shape, or another role: keep, and say why
+	helperCurrent   helperKind = iota // ahto's shape, the right address and role: keep
+	helperStale                       // ahto's shape and role, a missing or other address: replace
+	helperOther                       // another command or shape (someone else's): keep, and say why
+	helperOtherRole                   // ahto's shape with another role than this run's: keep, unless the gateway refuses it
 )
 
 // checkHelper reads h against the helper this run would write. It is ahto's only when it is
 // `<head> mcp-headers`, then an optional `--listen X` (or `--listen=X`), then an optional
 // `--member` or `--grants X`, and nothing else, where <head> is the new helper's own. The role is never
-// changed: a helper with another --member or --grants setting is kept.
+// changed: a helper with another --member or --grants setting is kept, unless the gateway refuses it
+// or it does not run: then refresh replaces it with this run's role, after the new helper handshakes.
 func (s *agentSetup) checkHelper(h string) (helperKind, string) {
 	i := strings.Index(s.helper, " mcp-headers")
 	if i < 0 || s.listen == "" {
@@ -518,39 +661,135 @@ func (s *agentSetup) checkHelper(h string) (helperKind, string) {
 	if !ok || (rest != "" && rest[0] != ' ') {
 		return helperOther, "its command is not " + s.helper[:i+len(" mcp-headers")] + ", so it is not one ahto wrote"
 	}
-	f := strings.Fields(rest)
-	got := ""
-	if len(f) > 0 && f[0] == "--listen" && len(f) > 1 {
-		got, f = strings.Trim(f[1], `'"`), f[2:]
-	} else if len(f) > 0 && strings.HasPrefix(f[0], "--listen=") {
-		got, f = strings.Trim(strings.TrimPrefix(f[0], "--listen="), `'"`), f[1:]
-	}
-	have := "owner"
-	switch {
-	case len(f) > 0 && f[0] == "--member":
-		have, f = "member", f[1:]
-	case len(f) > 1 && f[0] == "--grants":
-		have, f = f[1], f[2:]
-	case len(f) > 0 && strings.HasPrefix(f[0], "--grants="):
-		have, f = strings.TrimPrefix(f[0], "--grants="), f[1:]
-	}
-	if have != "owner" {
-		g, err := identity.ParseAgentGrants(strings.Trim(have, `'"`))
-		if err != nil {
-			return helperOther, "its --grants value is not one ahto wrote"
-		}
-		have = g.Key
+	got, have, f := helperFlags(rest)
+	have, ok = grantsKey(have)
+	if !ok {
+		return helperOther, "its --grants value is not one ahto wrote"
 	}
 	if len(f) > 0 {
 		return helperOther, "it has more than --listen and --member or --grants (" + strings.Join(f, " ") + "), so it is not one ahto wrote"
 	}
 	if want := s.roleName(); have != want {
-		return helperOther, "its role differs from this run's (" + have + " there, " + want + " here); setup never changes the role"
+		return helperOtherRole, "its role differs from this run's (" + have + " there, " + want + " here); setup never changes the role"
 	}
 	if got != s.listen {
 		return helperStale, ""
 	}
 	return helperCurrent, ""
+}
+
+// ahtoShaped is whether h is the shape setup writes for an ahto helper, whatever address or
+// role: `ahto mcp-headers` by name or by the path of the binary setup wrote, or `docker|podman exec [-u <user>] <container> ahto
+// mcp-headers`, then --listen and a role as helperFlags reads them, and nothing else. checkHelper
+// compares with the helper this run would write (another prefix is "someone else's" there); a
+// helper that did not run is replaced when it is ahto's by shape, since the run's agent helper
+// handshakes first. A path to another binary, a flag before exec (-H, --context), docker run,
+// -e, -w, and a shell in between are not setup's.
+func ahtoShaped(h string) bool {
+	hp, ok := readHelper(h)
+	if !ok || len(hp.head) == 0 {
+		return false
+	}
+	head := hp.head
+	if len(head) == 1 {
+		// ahto by name, or the quoted path of the binary an older setup wrote (shellQuote of
+		// os.Executable), which may be gone after an upgrade.
+		if filepath.Base(strings.Trim(head[0], `'"`)) != "ahto" {
+			return false
+		}
+	} else if head[len(head)-1] != "ahto" || !shapedExec(head) {
+		return false
+	}
+	_, ok = grantsKey(hp.role)
+	return ok && len(hp.extra) == 0
+}
+
+// helperParts is a stored `<head> mcp-headers [--listen X] [role]` helper read once: the words
+// before mcp-headers, and what helperFlags makes of the rest. ahtoShaped, ahto doctor's
+// pathOf and the entry readers all go through readHelper.
+type helperParts struct {
+	head   []string
+	listen string
+	role   string // as written (see helperFlags)
+	extra  []string
+}
+
+// readHelper splits h at " mcp-headers"; false when h has none (another command).
+func readHelper(h string) (helperParts, bool) {
+	i := strings.Index(h, " mcp-headers")
+	if i < 0 {
+		return helperParts{}, false
+	}
+	hp := helperParts{head: strings.Fields(h[:i])}
+	hp.listen, hp.role, hp.extra = helperFlags(h[i+len(" mcp-headers"):])
+	return hp, true
+}
+
+// grantsKey is the credential key of a role as helperFlags returns it: owner and member as
+// they are, a preset or a list of grants as the key identity.ParseAgentGrants gives it. false
+// for a grants value ahto would not have written.
+func grantsKey(role string) (string, bool) {
+	if role == "owner" || role == "member" {
+		return role, true
+	}
+	g, err := identity.ParseAgentGrants(strings.Trim(role, `'"`))
+	if err != nil {
+		return role, false
+	}
+	return g.Key, true
+}
+
+// shapedExec is whether the words head (a prefix and the binary's name) are `docker|podman exec`
+// with at most the user and tty flags setup adds, and one container before ahto.
+func shapedExec(head []string) bool {
+	f := strings.Fields(splitHead(head)) // the prefix: docker or podman, and no -i
+	if is, _ := execFlag(f, 'i', "--interactive"); !is {
+		return false
+	}
+	for _, fl := range []struct {
+		short byte
+		long  string
+	}{{'e', "--env"}, {'w', "--workdir"}} {
+		if _, has := execFlag(f, fl.short, fl.long); has {
+			return false
+		}
+	}
+	rest := f[2:]
+	for len(rest) > 0 {
+		switch a := rest[0]; {
+		case a == "-u" || a == "--user":
+			rest = rest[min(2, len(rest)):]
+		case strings.HasPrefix(a, "--user=") || a == "-t" || a == "--tty" || a == "--interactive":
+			rest = rest[1:]
+		default:
+			return len(rest) == 1 && !strings.HasPrefix(a, "-")
+		}
+	}
+	return false
+}
+
+// helperFlags reads what follows `mcp-headers` in a helper (or in an mcp-proxy command's
+// words): an optional --listen X (or --listen=X), then an optional --member or --grants X
+// (or --grants=X). It returns the address, the role as written ("owner" when none, "member",
+// or the grants value) and the words left over. checkHelper and ahto doctor both read a
+// stored helper through it.
+func helperFlags(rest string) (listen, role string, extra []string) {
+	f := strings.Fields(rest)
+	if len(f) > 1 && f[0] == "--listen" {
+		listen, f = strings.Trim(f[1], `'"`), f[2:]
+	} else if len(f) > 0 && strings.HasPrefix(f[0], "--listen=") {
+		listen, f = strings.Trim(strings.TrimPrefix(f[0], "--listen="), `'"`), f[1:]
+	}
+	role = "owner"
+	switch {
+	case len(f) > 0 && f[0] == "--member":
+		role, f = "member", f[1:]
+	case len(f) > 1 && f[0] == "--grants":
+		role, f = f[1], f[2:]
+	case len(f) > 0 && strings.HasPrefix(f[0], "--grants="):
+		role, f = strings.TrimPrefix(f[0], "--grants="), f[1:]
+	}
+	return listen, role, f
 }
 
 // roleName is the credential this run sets up: the key of its agent grants, or owner.
@@ -577,12 +816,7 @@ func (s *agentSetup) roleArgs() []string {
 // config file (claude mcp get does not show it): user is mcpServers in .claude.json, local
 // is projects[cwd].mcpServers. "" for none or a file that cannot be read.
 func (s *agentSetup) keptHelper(scope string) string {
-	dir := os.Getenv("CLAUDE_CONFIG_DIR")
-	path := filepath.Join(s.home, ".claude.json")
-	if dir != "" {
-		path = filepath.Join(dir, ".claude.json")
-	}
-	m, err := readJSON(path)
+	m, err := readJSON(claudeJSONPath(s.home))
 	if err != nil {
 		return ""
 	}
@@ -635,6 +869,7 @@ func (s *agentSetup) chooseAuth(ctx context.Context, mode, prefix string) error 
 	s.listen = addr
 	listen := " --listen " + shellQuote(s.listen) + role
 	if prefix != "" {
+		prefix = asGatewayUser(prefix)
 		s.helper = prefix + " ahto mcp-headers" + listen
 		s.proxy = append(append(interactivePrefix(strings.Fields(prefix)), "ahto"), proxy...)
 		s.prefixed = true
@@ -655,25 +890,56 @@ func (s *agentSetup) chooseAuth(ctx context.Context, mode, prefix string) error 
 // prefix as written. Any other prefix is left alone: setup's check of the written command
 // (proveProxy) fails for one that drops stdin.
 func interactivePrefix(f []string) []string {
-	if len(f) < 2 || f[1] != "exec" || (filepath.Base(f[0]) != "docker" && filepath.Base(f[0]) != "podman") {
+	if is, has := execFlag(f, 'i', "--interactive"); !is || has {
 		return f
+	}
+	return append([]string{f[0], "exec", "-i"}, f[2:]...)
+}
+
+// gatewayUser is the user the gateway image runs as (deploy/docker/Dockerfile, uid 10001).
+const gatewayUser = "ahto"
+
+// asGatewayUser adds -u ahto to a prefix that is `docker exec` or `podman exec` with no user
+// of its own. An exec runs as the image's default user unless told otherwise, and the
+// helper must run as the user that owns the gateway's files: it writes the node's own agent
+// list there (identity.LocalAgents), which no other user may write. A prefix that names a
+// user, and any other prefix, is left as written.
+func asGatewayUser(prefix string) string {
+	f := strings.Fields(prefix)
+	return strings.Join(asGatewayUserArgs(f), " ")
+}
+
+// asGatewayUserArgs is asGatewayUser for a command already split into words (the
+// mcp-proxy --headers-helper), which it returns unchanged unless it needs the user.
+func asGatewayUserArgs(f []string) []string {
+	if is, has := execFlag(f, 'u', "--user"); !is || has {
+		return f
+	}
+	return append([]string{f[0], "exec", "-u", gatewayUser}, f[2:]...)
+}
+
+// execFlag reads the words f of a `docker exec` or `podman exec` command: whether it is one,
+// and whether it carries the short flag (alone or in a cluster of them) or the long flag.
+func execFlag(f []string, short byte, long string) (isExec, has bool) {
+	if len(f) < 2 || f[1] != "exec" || (filepath.Base(f[0]) != "docker" && filepath.Base(f[0]) != "podman") {
+		return false, false
 	}
 	valued := map[string]bool{"--user": true, "--env": true, "--workdir": true, "--env-file": true, "--detach-keys": true}
 	for i := 2; i < len(f); i++ {
 		a := f[i]
 		switch {
-		case a == "--interactive":
-			return f
+		case a == long || strings.HasPrefix(a, long+"="):
+			return true, true
 		case strings.HasPrefix(a, "--"):
 			if valued[a] {
 				i++ // its value is the next word
 			}
 		case strings.HasPrefix(a, "-") && len(a) > 1:
-			// A cluster of short flags: -i anywhere before a flag that takes a value (-u, -e, -w,
-			// whose value is the rest of the word or the next one) is interactive.
+			// A cluster of short flags: the flag anywhere before one that takes a value (-u, -e,
+			// -w, whose value is the rest of the word or the next one) is present.
 			for j := 1; j < len(a); j++ {
-				if a[j] == 'i' {
-					return f
+				if a[j] == short {
+					return true, true
 				}
 				if strings.IndexByte("euw", a[j]) >= 0 {
 					if j == len(a)-1 {
@@ -683,10 +949,10 @@ func interactivePrefix(f []string) []string {
 				}
 			}
 		default:
-			i = len(f) // the container name: flags end here
+			return true, false // the container name: flags end here
 		}
 	}
-	return append([]string{f[0], "exec", "-i"}, f[2:]...)
+	return true, false
 }
 
 // shellQuote leaves a plain word as it is and single-quotes anything else.

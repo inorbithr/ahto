@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -229,14 +230,59 @@ func TestWithoutLocalAndPrivateOnly(t *testing.T) {
 	}
 }
 
-func freePort(t *testing.T) int {
+// tcpPort is the TCP port a started node bound. Tests listen on port 0 and read the port
+// back here, so no other node can take it between the pick and the bind.
+func tcpPort(t *testing.T, nd *Node) int {
 	t.Helper()
-	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for _, m := range nd.Self().Listen {
+		if v, err := m.ValueForProtocol(ma.P_TCP); err == nil {
+			port, err := strconv.Atoi(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return port
+		}
 	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
+	t.Fatalf("node bound no tcp address: %v", nd.Self().Listen)
+	return 0
+}
+
+// startOnFixedPort starts a server whose settings name a port before the node runs, which
+// only an announced address needs (it must carry the listen port). A port taken between
+// the pick and the bind is retried with a new one for a bounded time; libp2p starts a node
+// that bound none of its addresses, so an empty listen set counts as a failed bind.
+func startOnFixedPort(t *testing.T, s Settings, n Network, listen, announce string) (*Node, int) {
+	t.Helper()
+	var last error
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := l.Addr().(*net.TCPAddr).Port
+		_ = l.Close()
+		s.Listen = []string{fmt.Sprintf(listen, port)}
+		s.Announce = []string{fmt.Sprintf(announce, port)}
+		s.Networks = []Network{n}
+		s.SetDefaults()
+		if err := s.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		nd, err := New(s, s.Networks[0])
+		if err == nil && len(nd.Self().Listen) == 0 {
+			err = fmt.Errorf("port %d was not bound", port)
+		}
+		if err == nil {
+			t.Cleanup(func() { _ = nd.Close() })
+			return nd, port
+		}
+		if nd != nil {
+			_ = nd.Close()
+		}
+		last = err
+	}
+	t.Fatalf("no free port bound within 5s: %v", last)
+	return nil, 0
 }
 
 // A node that listens on every interface and announces one address tells other members
@@ -248,18 +294,16 @@ func TestAnnounceOverridesListen(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("needs the 127.0.0.0/8 block on loopback, which Linux has")
 	}
-	port := freePort(t)
 	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeClient)
-	sa.Listen = []string{fmt.Sprintf("/ip4/0.0.0.0/tcp/%d", port)}
-	sa.Announce = []string{fmt.Sprintf("/ip4/127.0.0.2/tcp/%d", port)}
 	a, b := keyFor(t, sa), keyFor(t, sb)
 	nw := Network{ID: "acme", Peers: []Peer{{ID: a.String(), Name: "pod"}, {ID: b.String(), Name: "far"}}}
-	na := start(t, sa, nw)
+	na, port := startOnFixedPort(t, sa, nw, "/ip4/0.0.0.0/tcp/%d", "/ip4/127.0.0.2/tcp/%d")
 	nb := start(t, sb, nw)
+	announce := fmt.Sprintf("/ip4/127.0.0.2/tcp/%d", port)
 
 	got := na.Self().Addrs
-	if len(got) != 1 || got[0].String() != sa.Announce[0] {
-		t.Fatalf("a advertises %v, want only %v", got, sa.Announce)
+	if len(got) != 1 || got[0].String() != announce {
+		t.Fatalf("a advertises %v, want only %v", got, announce)
 	}
 	if !na.Self().PrivateOnly {
 		t.Error("a loopback announce should count as private only")
@@ -269,8 +313,8 @@ func TestAnnounceOverridesListen(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range nb.h.Network().ConnsToPeer(a) {
-		if c.RemoteMultiaddr().String() != sa.Announce[0] {
-			t.Errorf("b reached a at %s, want the announced %s", c.RemoteMultiaddr(), sa.Announce[0])
+		if c.RemoteMultiaddr().String() != announce {
+			t.Errorf("b reached a at %s, want the announced %s", c.RemoteMultiaddr(), announce)
 		}
 	}
 	if len(nb.DialableAddrs(a)) == 0 {
@@ -286,7 +330,7 @@ func TestPeerLoopbackAddrsDropped(t *testing.T) {
 	nw := Network{ID: "acme", Peers: []Peer{{ID: a.String(), Name: "a"}, {ID: b.String(), Name: "b"}}}
 	nb := start(t, sb, nw)
 	// Make nb a node with a non-loopback address of its own, as a pod or a LAN host is.
-	nb.dialOK = dialableFor(func() []ma.Multiaddr { return mas(t, "/ip4/127.0.0.1/tcp/1", "/ip4/10.0.0.5/tcp/1") }, nil)
+	nb.setDialOK(dialableFor(func() []ma.Multiaddr { return mas(t, "/ip4/127.0.0.1/tcp/1", "/ip4/10.0.0.5/tcp/1") }, nil))
 	nb.h.Peerstore().AddAddrs(a, mas(t, "/ip4/127.0.0.1/tcp/4100", "/ip4/10.0.0.5/tcp/1"), time.Hour)
 	if n := nb.pruneAddrs(a); n != 0 {
 		t.Fatalf("pruneAddrs kept %d addresses: %v", n, nb.h.Peerstore().Addrs(a))
@@ -322,19 +366,19 @@ func TestDialableForConfigured(t *testing.T) {
 // reported to have is still refused. The node's own addresses are injected so the test
 // does not depend on the host having a LAN address.
 func TestBootstrapLoopbackWithLANNode(t *testing.T) {
-	pa, pb := freePort(t), freePort(t)
 	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeServer)
-	sa.Listen = []string{fmt.Sprintf("/ip4/0.0.0.0/tcp/%d", pa)}
-	sb.Listen = []string{fmt.Sprintf("/ip4/0.0.0.0/tcp/%d", pb)}
+	sa.Listen = []string{"/ip4/0.0.0.0/tcp/0"}
+	sb.Listen = []string{"/ip4/0.0.0.0/tcp/0"}
 	a, b := keyFor(t, sa), keyFor(t, sb)
 	peers := []Peer{{ID: a.String(), Name: "a"}, {ID: b.String(), Name: "b"}}
 	na := start(t, sa, Network{ID: "acme", Peers: peers})
+	pa := tcpPort(t, na)
 	boot := fmt.Sprintf("/ip4/127.0.0.1/tcp/%d/p2p/%s", pa, a)
 	nb := start(t, sb, Network{ID: "acme", Peers: peers, Bootstrap: []string{boot}})
+	pb := tcpPort(t, nb)
 	lan := mas(t, "/ip4/10.0.0.5/tcp/1") // the host's LAN address, whether or not it has one
-	nb.dialOK = dialableFor(func() []ma.Multiaddr { return append(lan, mas(t, "/ip4/127.0.0.1/tcp/"+fmt.Sprint(pb))...) },
-		func() []ma.Multiaddr { return mas(t, "/ip4/127.0.0.1/tcp/"+fmt.Sprint(pa)) })
-	nb.g.addrOK.Store(&nb.dialOK)
+	nb.setDialOK(dialableFor(func() []ma.Multiaddr { return append(lan, mas(t, "/ip4/127.0.0.1/tcp/"+fmt.Sprint(pb))...) },
+		func() []ma.Multiaddr { return mas(t, "/ip4/127.0.0.1/tcp/"+fmt.Sprint(pa)) }))
 	if err := nb.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}

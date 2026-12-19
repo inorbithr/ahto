@@ -4,10 +4,13 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
+	ma "github.com/multiformats/go-multiaddr"
 
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/testwait"
@@ -23,13 +26,46 @@ type loopNode struct {
 	node *p2p.Node
 }
 
-// up starts the node. It keeps the addresses it bound the first time, so a restarted node
-// listens where its peers last dialed it.
+// bindError says which of the requested listen addresses the node did not bind. libp2p
+// starts a node that bound only some of them and logs the rest as a warning, so a node whose
+// QUIC or TCP address was taken starts without it; the test must see that at once.
+func bindError(want []string, got []ma.Multiaddr) error {
+	for _, w := range want {
+		kind := "/tcp/"
+		if strings.Contains(w, "/udp/") {
+			kind = "/udp/"
+		}
+		if !slices.ContainsFunc(got, func(m ma.Multiaddr) bool { return strings.Contains(m.String(), kind) }) {
+			return fmt.Errorf("listen address %s was not bound; bound %v", w, got)
+		}
+	}
+	return nil
+}
+
+// up starts the node and fails the test at once if it cannot start or did not bind every
+// address it asked for. A first start asks for port 0 and learns the address after the bind;
+// it keeps the addresses it bound, so a restarted node listens where its peers last dialed
+// it. That port is not ours alone any more, so a restart retries for a moment (the old
+// sockets close in the background) and then fails with the bind error.
 func (ln *loopNode) up(t *testing.T) {
 	t.Helper()
-	nd, err := p2p.New(ln.s, ln.n)
-	if err != nil {
-		t.Fatal(err)
+	want := ln.s.Listen
+	restart := ln.node != nil
+	var nd *p2p.Node
+	var err error
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		if nd, err = p2p.New(ln.s, ln.n); err == nil && ln.s.Mode == p2p.ModeServer {
+			err = bindError(want, nd.Self().Listen)
+			if err != nil {
+				_ = nd.Close()
+			}
+		}
+		if err == nil {
+			break
+		}
+		if !restart || time.Now().After(deadline) {
+			t.Fatalf("node did not start: %v", err)
+		}
 	}
 	t.Cleanup(func() { _ = nd.Close() })
 	ln.node = nd

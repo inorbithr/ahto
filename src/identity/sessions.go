@@ -6,6 +6,7 @@ import (
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/internal/paging"
+	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -24,6 +25,68 @@ func (s *Service) signedIn(ctx context.Context) (*session, error) {
 		return cur, nil
 	}
 	return nil, errNoSession
+}
+
+// callerSession is the session the caller sent, nil for none, and whether it is stale.
+func (s *Service) callerSession(c *protocol.Caller) (*session, bool) {
+	if c == nil || !c.HasSession {
+		return nil, false
+	}
+	idle, life := s.limits()
+	return s.session(c.Session, idle, life)
+}
+
+// Tester is the person a caller is rate limited as (protocol.Options.Tester): the person of a live
+// session whose network-wide roles are read, and at most network.read, held through a credential
+// the log still counts (live, unexpired, its grants read now: Snapshot.Credential). All their keys
+// share one bucket and it is never the address (atlas/prd/0017). Anyone else, and a revoked,
+// suspended or stale session, or a person whose timed grant has ended (they hold nothing), is ""
+// and is limited by address as a visitor is.
+func (s *Service) Tester(c *protocol.Caller) string {
+	if !s.on() {
+		return ""
+	}
+	cur, stale := s.callerSession(c)
+	if cur == nil || stale {
+		return ""
+	}
+	g, ok := s.log.Snapshot().Credential(cur.cred)
+	if !ok || !readOnly(g.Roles) || len(g.Scoped) > 0 {
+		return ""
+	}
+	return g.Person
+}
+
+// readOnly says whether roles hold read, and nothing beyond read and network.read: no admin, no write
+// grant, so no repository added, no agent run, no task moved. It is the role a tester is invited with.
+func readOnly(roles p2p.RoleSet) bool {
+	return roles&RoleMember != 0 && roles&^(RoleMember|RoleNetworkRead) == 0
+}
+
+// SessionError says why the session c sent cannot make a call: the session is unknown or
+// ended, its credential is revoked, or it is idle past its limit. A caller that sent no
+// session, or a gateway with sign-in off, gets nil (the call decides what such a caller
+// may do). An idle session is refused here too (errReauth): idleOK in authorize lets an
+// idle session call GetSession and SignOut, but that does not cover MCP, and the 401 makes the
+// helper sign in again. protocol.Options.SessionError uses it to answer an MCP request with an HTTP 401,
+// which a client that fetches its headers from a command (Claude Code's headersHelper)
+// reads as "get new headers"; a tool error in a 200 it never does.
+func (s *Service) SessionError(c *protocol.Caller) error {
+	if !s.on() || c == nil || !c.HasSession {
+		return nil
+	}
+	cur, stale := s.callerSession(c)
+	if cur == nil {
+		return errNoSession
+	}
+	if _, ok := s.log.Snapshot().Credential(cur.cred); !ok {
+		_, _ = s.sessions.end(cur.id)
+		return errNoSession
+	}
+	if stale {
+		return errReauth
+	}
+	return nil
 }
 
 // GetSession is the caller's own session and person.

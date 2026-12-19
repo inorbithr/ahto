@@ -22,6 +22,7 @@ const (
 	MDOrigin     = "ahto-origin"      // the browser's Origin, empty for other clients
 	MDPerson     = "ahto-person"      // the person the gateway authorized, empty for none
 	MDClient     = "ahto-client"      // the caller's User-Agent
+	MDAddr       = "ahto-addr"        // the caller's address as the limiter keys it, empty on this machine
 	MDLoopback   = "ahto-loopback"    // "1" when the caller is on this machine, empty otherwise
 	MDSurface    = "ahto-surface"     // the surface the call came in on (SurfaceREST, SurfaceGRPC, SurfaceMCP, ...)
 	MDSetSession = "ahto-set-session" // a new session secret in hex; empty clears it
@@ -63,9 +64,18 @@ type Caller struct {
 	// the lease check and the one-time code of `ahto ui`; it never opens a write.
 	SocketLocal bool
 	TLS         bool
-	grpc        bool
-	w           http.ResponseWriter
+	// remotePublic: a public node answers a caller that is not on this machine, so the session cookie is
+	// Secure even when TLS ended at a proxy in front.
+	remotePublic bool
+	// Addr is the client key of the request (clientOf), "" for a person at this machine.
+	Addr string
+	grpc bool
+	w    http.ResponseWriter
 }
+
+// IsLoopback reports whether c is Loopback (on this machine, and with allow_remote on, with the
+// write token). False for nil.
+func (c *Caller) IsLoopback() bool { return c != nil && c.Loopback }
 
 // LocalSocket reports whether c came from this machine's socket with no proxy marking it
 // (SocketLocal), or is Loopback. False for nil.
@@ -150,6 +160,9 @@ func FromGateway(ctx context.Context, key string) string {
 // outgoing is ctx with the metadata a backend reads about c, the person and the surface.
 func (c *Caller) outgoing(ctx context.Context, person, surface string) context.Context {
 	kv := []string{MDOrigin, c.Origin, MDClient, c.Client, MDPerson, person, MDSurface, surface}
+	if c.Addr != "" {
+		kv = append(kv, MDAddr, c.Addr)
+	}
 	if c.HasSession {
 		kv = append(kv, MDSession, hex.EncodeToString(c.Session[:]))
 	}
@@ -173,9 +186,9 @@ func (c *Caller) setSession(ctx context.Context, secret string) {
 	if secret == "" {
 		age = -1
 	}
-	//nolint:gosec // G124: Secure follows TLS; a loopback gateway serves plain HTTP
+	//nolint:gosec // G124: Secure follows TLS, and a public node's remote callers (a proxy ends TLS in front of it); a loopback gateway serves plain HTTP
 	http.SetCookie(c.w, &http.Cookie{
 		Name: SessionCookie, Value: secret, Path: "/", MaxAge: age,
-		HttpOnly: true, Secure: c.TLS, SameSite: http.SameSiteStrictMode,
+		HttpOnly: true, Secure: c.TLS || c.remotePublic, SameSite: http.SameSiteStrictMode,
 	})
 }

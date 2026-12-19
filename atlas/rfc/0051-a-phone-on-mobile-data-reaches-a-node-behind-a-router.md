@@ -1457,3 +1457,58 @@ A desktop client run against a scratch build on loopback (2026-12-12) found five
 The TLA+ specs (`atlas/specs/`) model join requests, grants and the authority, not these calls or the listen settings; none changes (RFC 0036). Proof is in the pull request.
 
 - 2026-12-12: question 16 has a proposed answer (the invite is the pass on a relay, with threat notes); a proposal for the owner to decide. Docs only, nothing built.
+- 2026-12-16 (an admitted phone is not dialed, issue 1620, study 0114): the gateway dialed an admitted phone every round and logged "member not reached ... set announce on it", though a phone announces no address and dials out. The log keeps no device kind, so `AdmitMember` gives an admit that answers a pending phone join request the existing `client` role (with `member` when none was named), and `dialMembers` skips a live client member with one debug line the first time. A phone admitted earlier keeps `member` until it is admitted again. Tests: `TestDialSkipsClientMember`, `TestWithClientRole`, `TestAdmitMemberGivesAPhoneTheClientRole`. No TLA+ spec changes: the log, its entries and its rules are as they were.
+- 2026-12-16 (decline a join request, a re-announce after a restart, issue 1650, study 0105): `P2PService.DeclineJoinRequest{network, peer_id}` (admin grant) signs the revoke entry `ahto p2p revoke` signs, through the new `Ops.Revoke` (the one `signEntry` of the command line), drops the request, wakes the watchers and reloads the log, so the joiner's next `GetJoinStatus` reads declined (`answerJoinQuery` already read a revoked peer as declined). Typed refusals: `join_request_unknown` (NOT_FOUND), `already_member` (FAILED_PRECONDITION, the log admitted the peer), `not_admin` (FAILED_PRECONDITION, no CA key on this node). The per-peer announce limit lets a peer through when it has a waiting request under the same name and, once the invite is opened, the same invite id (`pairing.waiting`); the new exchange replaces the old request, so both sides show a fresh compare code (the old code cannot be repeated: it hashes the joiner's nonce, which a restart lost). Another name or invite, and every peer with no waiting request, still get `join_rate_limited`. Not built: keeping the joiner's record across a restart.
+
+## Addendum 2026-12-17: a relay-only run for a host set up another way
+
+The deploy role writes the whole `ahto.yaml` from its template, so `--tags ahto_config` on a host with hand-tuned
+values (parse workers, query memory, dated comments) would replace them. Decision: `--tags ahto_relay` (tagged
+`never` as well, so a normal run skips it) adds or updates one marked `p2p:` block at the end of the existing file with
+`blockinfile`, after a backup; every other line stays byte for byte. The block comes from `ahto_p2p_section`, the same
+value the template uses (one merge of `ahto_p2p_relay` and `ahto_p2p_network`). The result must parse as YAML and have
+exactly one top-level `p2p:` (checked on the controller) before ahto restarts (the repo has no `ahto check` of a config file to call). ahto
+restarts only when the file changed; if `/healthz` does not answer in 30 tries 2 s apart the backup is restored, ahto
+restarted and the run fails. The ufw rule task carries the tag so 4100 opens in the same run. Proof:
+`deploy/ansible/tests/relay-only.yml` (kept lines, added block, backup, no change on a second run, a second `p2p:` key
+refused), run by `scripts/deploy-check.sh ansible`. Not proven on a host: the restart, the wait and the rollback with a real systemd.
+
+## Relay addresses for the phone (2026-12-18, issue 1807)
+
+Found: a phone that joined with an invite whose only bootstrap is a home LAN address knows the relay's peer id from the
+membership log, but the log carries no addresses and the phone's peer store does not survive a restart. Relay candidates
+(`Policy.relays`, "Relay client" above) need a dialable address in the peer store, so the phone had none and could not
+reach the gateway on mobile data.
+
+Decision: the gateway hands the paired phone the relay addresses it knows, in the messages the phone link already has.
+No new RPC.
+
+- **The field.** `repeated string relay_addrs` on `PhoneHello` (field 9) and on `StatusUpdate` (field 3), the two frames
+  the gateway sends the phone (`PhoneFrame.hello`, `PhoneFrame.status`). Each entry is a multiaddr ending in
+  `/p2p/<relay peer id>`. The hello carries the list at connect; a status frame carries it again, with the app's status
+  value when one is held, to the connected phones whenever the list changes (checked on every enforce tick and log change;
+  a same list sends nothing). Clearing the app's status keeps the relays; with neither, the phones get the empty status
+  once. `PhoneStatus`, the app's own value, is not changed. The phone saves the list per network and passes it as the
+  relays when its node starts.
+- **Where the addresses come from.** One source, `Node.relayEntries` in `src/p2p/relay.go`, the same list the AutoRelay
+  peer source reads: the live members the log gives the relay role (the v2 log first), else the pinned bootstrap peers
+  of a network with no log; never this node, never a disabled peer. Its addresses are the peer store's (learned) and
+  the bootstrap entry's (configured). A member that is not a relay, and a relay with no address, are never sent.
+- **The filter** (`Node.phoneRelayAddrs`, `outsideDialable` in `src/p2p/phonerelays.go`). A learned address must be one a phone
+  away from home can dial: no loopback, link-local (`localOnly`, `src/p2p/addrs.go`), unspecified, private (RFC 1918,
+  unique local), carrier-grade NAT (100.64.0.0/10), multicast, relay circuit, `localhost` or `.local` name. An address
+  the operator configured (the bootstrap list) is kept as set, even a private one, because the operator chose it; only a
+  circuit or an unspecified address is dropped from it. The list is sorted, without duplicates and at most 8.
+- **Agents never handle them as text.** The addresses exist only in the hello and status frames of the phone stream. No MCP
+  tool, REST field or event carries them (`PhoneStatus`, `ListPhones` and `WatchLinkResponse` are unchanged), and a log line
+  says at most how many there are.
+- **Cost.** The hello and the status are built once per connect or change, not per frame, so they are not a hot path. Build
+  of the status frame (`BenchmarkPhoneStatusFrame`): main 268 ns, 184 B, 4 allocs; this change with no relay 276 ns, 216 B, 4 allocs
+  (the hub keeps the status value to rebuild the frame); with 8 relay addresses 432 ns, 584 B, 4 allocs. The hello (`BenchmarkPhoneHello`)
+  is 1050 ns, 2152 B, 19 allocs on main and 2168 B, 19 allocs with no relay.
+
+Proof: `TestPhoneHubRelayAddrs` (hello, status on change, none with no relay), `TestOutsideDialable`,
+`TestPhoneRelayAddrsFilter` (private, non-relay member, no address, configured, cap) and
+`TestPhoneReachesGatewayThroughRelayFromHello` (a phone gets the field on the LAN path, drops the LAN path and its
+addresses, and reaches the gateway through the relay address alone). Not proven: a real phone on mobile data, and the
+phone-side saving of the list (the phone app is a separate repository).

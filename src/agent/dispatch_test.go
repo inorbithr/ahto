@@ -293,11 +293,11 @@ func TestRepoAllowed(t *testing.T) {
 		"example.com/other/app":      false,
 		"example.org/one/app2":       false,
 	} {
-		if got := repoglob.Any(globs, key); got != want {
+		if got := repoglob.AllowAny(globs, key); got != want {
 			t.Errorf("%s: %v, want %v", key, got, want)
 		}
 	}
-	if repoglob.Any(nil, "example.com/acme/app") {
+	if repoglob.AllowAny(nil, "example.com/acme/app") {
 		t.Error("an empty list allows a repo")
 	}
 }
@@ -1761,5 +1761,35 @@ func TestSandboxMCPSetting(t *testing.T) {
 	s.Codex.SandboxMCP = true
 	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "codex.sandbox_mcp") {
 		t.Errorf("codex: %v, want sandbox_mcp refused", err)
+	}
+}
+
+// TestDispatchRefusesNeverShare: a repository on never_share is refused to a dispatching peer
+// even when agents.dispatch.repos and a wide run share both name it (RFC 0062), with no row and
+// no sandbox.
+func TestDispatchRefusesNeverShare(t *testing.T) {
+	box := &fakeBox{}
+	srv, st := newPeer(t, peerSettings(), box)
+	srv.dispatch.Shares = p2p.NewShares([]p2p.Network{{ID: testNetwork, Share: []p2p.Share{{Repo: "*/*/*", Access: "run"}}}})
+	ctx := context.Background()
+	run := func() error {
+		stream, err := dial(t, srv).Dispatch(asPerson(ctx, "p-admin"), dispatchReq(nil))
+		if err == nil {
+			_, err = drain[*agentv1.DispatchResponse](stream)
+		}
+		return err
+	}
+	if err := run(); err != nil {
+		t.Fatalf("setup: the wide share refused: %v", err)
+	}
+	if err := srv.dispatch.Shares.SetNever([]string{"example.com/acme/*"}); err != nil {
+		t.Fatalf("SetNever: %v", err)
+	}
+	err := run()
+	if code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "never_share") {
+		t.Fatalf("%v, want a never_share refusal", err)
+	}
+	if rs, _ := st.List(ctx, runs.Filter{}); len(rs) != 1 {
+		t.Errorf("rows %d, want only the setup run", len(rs))
 	}
 }

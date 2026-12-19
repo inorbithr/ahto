@@ -9,8 +9,9 @@ syntax = "proto3";
 // secret never appears in a message: the gateway sets it as a cookie (HTTP) or as the
 // ahto-session metadata (gRPC). Lists page as ADR 0004 says.
 //
-// Only CreateSignInChallenge, VerifySignIn, CreateOneTimeCode and AcceptInvite are
-// callable without a session. The server's `public: true` never opens any other method of
+// Only CreateSignInChallenge, VerifySignIn, CreateOneTimeCode, AcceptInvite, PeekInvite and the
+// provider sign-in calls (StartProviderSignIn, FinishProviderSignIn, CompleteSignIn,
+// WatchSignIn, BindDeviceKey) are callable without a session. The server's `public: true` never opens any other method of
 // this service.
 package ahto.identity.v1;
 
@@ -180,12 +181,31 @@ service IdentityService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/invites"};
   }
+  // Checks an invite by its token without spending it, for the invite page: one state (valid,
+  // needs_code, used, expired or revoked) and the public facts of the invite: who sent it,
+  // what it gives, how long the access lasts and when the link ends. For a used link it names
+  // the kind of device that used it and nothing more. Needs no session; shows no token, code,
+  // person, address or email. The token is in the body, never in a URL, and the page keeps it
+  // in the link's fragment. Limited per client address like AcceptInvite. NOT_FOUND for a
+  // token that is no invite, whatever is wrong with it; FAILED_PRECONDITION for an invite that
+  // needs a code on a node that holds no hash of it (use the gateway that made it);
+  // RESOURCE_EXHAUSTED past the limit.
+  rpc PeekInvite(PeekInviteRequest) returns (PeekInviteResponse) {
+    option (ahto.options.v1.needs) = NEED_PUBLIC;
+    option (google.api.http) = {
+      post: "/v1/identity/invites/peek"
+      body: "*"
+    };
+  }
   // Joins the network with an invite: creates the person and their first credential,
   // starts a session and returns both. Pass the invite's token, a nonce from
-  // CreateSignInChallenge that the credential signed, a display_name and the credential.
-  // Needs no session. UNAUTHENTICATED when the invite is unknown, used, revoked or
-  // expired; FAILED_PRECONDITION when it was used meanwhile or the key is a credential
-  // already.
+  // CreateSignInChallenge that the credential signed, a display_name and the credential,
+  // and the invite's code when it has one. Needs no session. UNAUTHENTICATED when the invite
+  // is unknown, used, revoked, burned or expired, or the code is wrong (a wrong code counts
+  // toward a small limit that burns the invite); INVALID_ARGUMENT when the invite needs a
+  // code and none is given; FAILED_PRECONDITION when it was used meanwhile, the key is a
+  // credential already, or the invite needs a code and this node holds no hash of it (use the
+  // gateway that made it).
   rpc AcceptInvite(AcceptInviteRequest) returns (AcceptInviteResponse) {
     option (ahto.options.v1.needs) = NEED_PUBLIC;
     option (google.api.http) = {
@@ -228,6 +248,45 @@ service IdentityService {
     option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/identity/revoke"
+      body: "*"
+    };
+  }
+  // Ends a suspension (RFC 0059): any live, non-suspended holder who is not the person, with no
+  // admin role needed, lifts it with its own signature, written as KindLift. Call it first with
+  // no signature to get the payload to sign (a draft, as CheckpointLog has), then with the
+  // holder's signature over that payload under the domain it names. The caller's session must
+  // be signed in with the holder key. FAILED_PRECONDITION when the person is not suspended or
+  // the key is no holder in force.
+  rpc LiftSuspension(LiftSuspensionRequest) returns (LiftSuspensionResponse) {
+    option (ahto.options.v1.needs) = NEED_SESSION;
+    option (google.api.http) = {
+      post: "/v1/identity/suspensions/lift"
+      body: "*"
+    };
+  }
+  // Streams the receipt of a removal or a suspension as it happens: the entry committed, the
+  // sessions ended, the streams cut, then each peer that holds the entry and has cut the
+  // person's devices, ending with DONE when every connected peer confirmed or DONE_PARTIAL at
+  // the 10 second cap, which lists the peers that did not. Admins only.
+  rpc WatchRemoval(WatchRemovalRequest) returns (stream WatchRemovalResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.options.v1.long_lived) = true;
+    option (google.api.http) = {get: "/v1/identity/removals/{removal_id}/watch"};
+  }
+  // The receipt of a removal or a suspension as this node holds it, for later. A node that was
+  // not up when it happened answers what the log says (who, why, when) and no peer steps.
+  // Admins only.
+  rpc GetRemoval(GetRemovalRequest) returns (GetRemovalResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/identity/removals/{removal_id}"};
+  }
+  // The admin's own client reports a step it did, so far only STEP_SHARED_SESSIONS_CLOSED.
+  // Any signed-in caller may report; the receipt keeps who did not.
+  rpc ConfirmRemovalStep(ConfirmRemovalStepRequest) returns (ConfirmRemovalStepResponse) {
+    option (ahto.options.v1.needs) = NEED_SESSION;
+    option (google.api.http) = {
+      post: "/v1/identity/removals/{removal_id}/confirm"
       body: "*"
     };
   }
@@ -346,6 +405,58 @@ service IdentityService {
     option (ahto.options.v1.needs) = NEED_ADMIN;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/audit/export"};
+  }
+
+  // Starts a sign-in with Google or GitHub (atlas/rfc/0059, 4.1). The gateway makes the PKCE
+  // verifier and the browser's return address, the authority makes the state and the nonce;
+  // the answer says where the browser goes (begin_url) and what the app watches (sign_in_id).
+  // The app sends the hash of the device key it will bind; no other key can. No session.
+  rpc StartProviderSignIn(StartProviderSignInRequest) returns (StartProviderSignInResponse) {
+    option (ahto.options.v1.needs) = NEED_PUBLIC;
+    option (google.api.http) = {
+      post: "/v1/identity/provider/start"
+      body: "*"
+    };
+  }
+  // The gateway hands the authority the code its callback received and the PKCE verifier it
+  // kept; the authority exchanges them with the provider and applies the network's rules. An
+  // app never calls it (the state is not the app's). No session.
+  rpc FinishProviderSignIn(FinishProviderSignInRequest) returns (FinishProviderSignInResponse) {
+    option (ahto.options.v1.needs) = NEED_PUBLIC;
+    option (google.api.http) = {
+      post: "/v1/identity/provider/finish"
+      body: "*"
+    };
+  }
+  // The code and state a listener of the app's own (a gateway in a container), or the phone
+  // through its paired Mac, brought back from the browser. The same function as the gateway's
+  // GET /signin/callback. It needs the completion key. No session.
+  rpc CompleteSignIn(CompleteSignInRequest) returns (CompleteSignInResponse) {
+    option (ahto.options.v1.needs) = NEED_PUBLIC;
+    option (google.api.http) = {
+      post: "/v1/identity/provider/complete"
+      body: "*"
+    };
+  }
+  // The result of a sign-in, as events: waiting for the browser, exchanging, bind a device
+  // key, pending approval, refused, expired. The app never sees a code, a verifier or a
+  // provider token. The sign_in_id (256 random bits) is the capability. No session.
+  rpc WatchSignIn(WatchSignInRequest) returns (stream WatchSignInResponse) {
+    option (ahto.options.v1.needs) = NEED_PUBLIC;
+    option (ahto.options.v1.long_lived) = true;
+    option (google.api.http) = {get: "/v1/identity/provider/signins/{sign_in_id}/watch"};
+  }
+  // Binds a device key to the person a provider sign-in proved, with the binding token the
+  // watch gave and a possession proof over a nonce of CreateSignInChallenge. A newcomer is
+  // made a person first (an invite, a join and a link, as one sequence of log entries); a
+  // known person gains a credential and a fresh link. The key must hash to the
+  // device_key_hash given at the start. Signs the person in. No session.
+  rpc BindDeviceKey(BindDeviceKeyRequest) returns (BindDeviceKeyResponse) {
+    option (ahto.options.v1.needs) = NEED_PUBLIC;
+    option (google.api.http) = {
+      post: "/v1/identity/provider/bind"
+      body: "*"
+    };
   }
 }
 
@@ -621,6 +732,10 @@ message Person {
   State state = 5;
   // When the person was admitted.
   google.protobuf.Timestamp created_at = 6;
+  // Set while the person is suspended (KindSuspend applied, no lift or final removal yet).
+  // state stays what it is; a suspended person reads as not in force for access, and this
+  // says why. Absent for everyone else.
+  Suspension suspended = 7;
 }
 
 // A role held by a person or a workload.
@@ -834,8 +949,23 @@ message AdmitWorkloadResponse {
   Workload workload = 1;
 }
 
-// An invite to join the network, as the log holds it. The token is never here.
+// An invite to join the network, as the log holds it, with what this node keeps beside the log
+// (the sender's name, the code's state, the device). The token and the code are never here.
 message Invite {
+  // Where the invite is in its life.
+  enum Phase {
+    PHASE_UNSPECIFIED = 0;
+    // Sent and open: nobody has used it and it has not expired.
+    PHASE_SENT = 1;
+    // Someone joined with it; used_at and used_client say when and from what.
+    PHASE_USED = 2;
+    // Its redemption window ended unused.
+    PHASE_EXPIRED = 3;
+    // An admin closed it before anyone joined.
+    PHASE_REVOKED = 4;
+    // Too many wrong codes closed it.
+    PHASE_BURNED = 5;
+  }
   // The invite's id: the hex SHA-256 of its token.
   string id = 1;
   // The role the new person gets.
@@ -855,6 +985,30 @@ message Invite {
   // The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. Every
   // grant the person who accepts it gets.
   repeated string grants = 9;
+  // How long the roles last after the person joins; unset means no end. After it the
+  // person holds nothing.
+  google.protobuf.Duration access_ttl = 10;
+  // The name of the sender, as the creator typed it, shown on the invite page. Kept on this
+  // node beside the log, never in it, so it can be erased. Empty for none.
+  string display_name = 11;
+  // The invite needs a 6-digit code to be used.
+  bool code_required = 12;
+  // Where the invite is: sent, used, expired, revoked or burned.
+  Phase phase = 13;
+  // When the person joined, once used.
+  google.protobuf.Timestamp used_at = 14;
+  // What the person joined from (the client text the gateway saw), once used. Kept on the
+  // node that took the join.
+  string used_client = 15;
+  // Whether the person who joined is still in force, revoked or past their access, once used.
+  State person_state = 16;
+  // When the access ends, once used and when access_ttl is set.
+  google.protobuf.Timestamp access_expires_at = 17;
+  // Who it is for, as the creator typed it. Optional, kept on this node beside the log, shown
+  // to admins in this list only, never on the invite page.
+  string invitee_name = 18;
+  // The invitee's email, kept and shown as invitee_name is.
+  string invitee_email = 19;
 }
 
 // CreateInviteRequest is the input of CreateInvite.
@@ -869,6 +1023,21 @@ message CreateInviteRequest {
   // The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. The person
   // who accepts it gets role and these together.
   repeated string grants = 4;
+  // How long the roles last after the person joins, up to a year; unset means no end. The
+  // join gives them as a grant that expires (atlas/rfc/0047), so after it the person holds
+  // nothing and the credential stays. Not for network.admin.
+  google.protobuf.Duration access_ttl = 5;
+  // The name of the sender, shown on the invite page: at most 64 bytes of UTF-8 with no
+  // control characters. Kept beside the log on this node, not in it. Empty for none.
+  string display_name = 6;
+  // Make a 6-digit code the person must give to use the invite, a second factor sent by
+  // another channel than the link. Returned once; only a salted hash is kept.
+  bool require_code = 7;
+  // Who the invite is for: a name, at most 64 bytes. Optional; kept beside the log on this node
+  // and shown to admins in ListInvites only.
+  string invitee_name = 8;
+  // The invitee's email: at most 254 bytes, with an @. Optional; kept and shown as the name is.
+  string invitee_email = 9;
 }
 
 // CreateInviteResponse is the output of CreateInvite.
@@ -877,6 +1046,13 @@ message CreateInviteResponse {
   Invite invite = 1;
   // Shown once. Only its hash is kept.
   string token = 2;
+  // The link to send: <origin>/invite#<token>. The token is in the fragment, so a browser
+  // never sends it to a server. The origin is the caller's browser origin or the gateway's
+  // one configured origin; when neither is known the link is the path alone ("/invite#...")
+  // and the caller puts its own base in front.
+  string link = 3;
+  // The 6-digit code when require_code was set, else empty. Shown once. Only its hash is kept.
+  string code = 4;
 }
 
 // ListInvitesRequest is the input of ListInvites.
@@ -897,6 +1073,49 @@ message ListInvitesResponse {
   int64 total_size = 3;
 }
 
+// PeekInviteRequest is the input of PeekInvite.
+message PeekInviteRequest {
+  // The invite's token, as the link's fragment holds it. Not spent, and not kept.
+  string token = 1;
+}
+
+// PeekInviteResponse is what an invite link may show its holder. No secret and no person.
+message PeekInviteResponse {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    // Open: it can be used now.
+    STATE_VALID = 1;
+    // Open, and the person must give its 6-digit code.
+    STATE_NEEDS_CODE = 2;
+    // Someone joined with it already.
+    STATE_USED = 3;
+    // Its window ended unused.
+    STATE_EXPIRED = 4;
+    // An admin closed it, or too many wrong codes did.
+    STATE_REVOKED = 5;
+  }
+  State state = 1;
+  // The name of the sender; empty when none was given.
+  string display_name = 2;
+  // When the link stops working for joining.
+  google.protobuf.Timestamp expires_at = 3;
+  // The role the person gets.
+  Role role = 4;
+  // The grants by name the person gets.
+  repeated string grants = 5;
+  // Whether the person gets read and nothing else (a tester).
+  bool read_only = 6;
+  // How long the access lasts after joining; unset means no end.
+  google.protobuf.Duration access_ttl = 7;
+  // A tester's requests and calls a second, from protocol.limits.tester; 0 when the gateway
+  // sets no tester tier.
+  double tester_requests_per_second = 8;
+  double tester_calls_per_second = 9;
+  // For a used link: the kind of device that used it ("phone", "computer" or "command line"),
+  // never an address or a name.
+  string used_device_kind = 10;
+}
+
 // AcceptInviteRequest is the input of AcceptInvite.
 message AcceptInviteRequest {
   // 256 random bits from crypto/rand, base64url; the log keeps only its hash.
@@ -907,6 +1126,8 @@ message AcceptInviteRequest {
   string display_name = 3;
   // The person's first credential.
   NewCredential credential = 4;
+  // The invite's 6-digit code, when it has one.
+  string code = 5;
 }
 
 // AcceptInviteResponse is the output of AcceptInvite.
@@ -977,9 +1198,170 @@ message RevokeRequest {
 
 // RevokeResponse is the output of Revoke.
 message RevokeResponse {
-  // The log position of the revoke entry.
+  // The log position of the revoke entry; 0 when none was written (OUTCOME_NEEDS_APPROVAL, OUTCOME_WAIT).
   uint64 seq = 1;
+  // The receipt of a person's removal or suspension: the hex SHA-256 of the entry. GetRemoval
+  // and WatchRemoval take it.
+  string removal_id = 2;
+  // The authority's clock when the entry was committed.
+  google.protobuf.Timestamp committed_at = 3;
+  enum Outcome {
+    OUTCOME_UNSPECIFIED = 0;
+    // KindRevokePerson, KindRevokeCredential, KindRevokeNode or KindRevokeInvite was written.
+    OUTCOME_REMOVED = 1;
+    // An admin or a holder, while a holder set stands: KindSuspend was written. The final
+    // removal needs k holder approvals.
+    OUTCOME_SUSPENDED = 2;
+    // Over the hour's limit with a holder set: nothing was written, use the quorum path.
+    OUTCOME_NEEDS_APPROVAL = 3;
+    // Over the hour's limit with no holder set: nothing was written, wait retry_after.
+    OUTCOME_WAIT = 4;
+  }
+  Outcome outcome = 4;
+  // For OUTCOME_WAIT: when the hour's count falls enough for this removal.
+  google.protobuf.Duration retry_after = 5;
+  // For a suspension, or a removal that needs approvals: how many holder approvals the final
+  // removal needs (k) and how many the log holds now.
+  int32 approvals_needed = 6;
+  int32 approvals_have = 7;
+  // For a person's removal: how many of their sessions and how many open connections (streams
+  // and MCP connections) this node closed, counted when it answers. 0 for any other target.
+  int32 closed_sessions = 8;
+  int32 closed_connections = 9;
 }
+
+// LiftSuspensionRequest is the input of LiftSuspension.
+message LiftSuspensionRequest {
+  // The suspended person.
+  string person_id = 1;
+  // Why, in a few words, as for Revoke: no names or personal data.
+  string reason = 2;
+  // The lifting holder's signature over the payload a draft returned. Empty asks for the draft.
+  bytes signature = 3;
+}
+
+// LiftSuspensionResponse is the output of LiftSuspension.
+message LiftSuspensionResponse {
+  // The log position of the lift entry; 0 for a draft.
+  uint64 seq = 1;
+  // For a draft: what the holder signs (p2p.LiftPayload), and the signing domain.
+  bytes payload = 2;
+  string domain = 3;
+}
+
+// A person's suspension: access ended at once by KindSuspend, until a lift or a final removal.
+message Suspension {
+  // The log time of the suspension.
+  google.protobuf.Timestamp since = 1;
+  // The suspending admin's person id, or "sso" for the checker.
+  string by = 2;
+  // The receipt of that suspension (GetRemoval).
+  string removal_id = 3;
+  // k, for the final removal, and the approvals the log holds now.
+  int32 approvals_needed = 4;
+  int32 approvals_have = 5;
+  // Set in a receipt after a lift; never set on Person.
+  google.protobuf.Timestamp lifted_at = 6;
+}
+
+message WatchRemovalRequest {
+  // The removal to follow, from the person's removal or suspension receipt.
+  string removal_id = 1;
+}
+
+message GetRemovalRequest {
+  // The removal whose receipt to read.
+  string removal_id = 1;
+}
+
+message GetRemovalResponse {
+  RemovalReceipt receipt = 1;
+}
+
+// One step of a removal as it happened (RFC 0059, section 6).
+message WatchRemovalResponse {
+  enum Step {
+    STEP_UNSPECIFIED = 0;
+    // The entry is in the log.
+    STEP_COMMITTED = 1;
+    // On the authority: the sessions of the person ended; n counts them.
+    STEP_SESSIONS_ENDED = 2;
+    // The open streams and runs of the person that the recheck ended; n counts them.
+    STEP_STREAMS_CUT = 3;
+    // Credentials that stopped counting; n counts them.
+    STEP_KEYS_REVOKED = 4;
+    // Grants that stopped counting; n counts them.
+    STEP_GRANTS_DROPPED = 5;
+    // The provider grant revoked and the sealed tokens deleted.
+    STEP_PROVIDER_REVOKED = 6;
+    // A peer holds the entry (peer_id).
+    STEP_PEER_APPLIED = 7;
+    // A peer closed the person's device connections.
+    STEP_PEER_CUT = 8;
+    // Not connected; it refuses the person when it returns. device_label set: the removed
+    // person's own device. peer_id set alone: a silent network peer. Both are listed in
+    // offline_peers.
+    STEP_PEER_OFFLINE = 9;
+    // Reported by the client through ConfirmRemovalStep. n = 0 is valid.
+    STEP_SHARED_SESSIONS_CLOSED = 10;
+    // Every connected peer confirmed.
+    STEP_DONE = 11;
+    // The 10 second cap passed; the receipt lists the peers that did not confirm.
+    STEP_DONE_PARTIAL = 12;
+    // An admin or holder: the suspension is in the log, the final removal is later.
+    STEP_SUSPENDED = 13;
+  }
+  string removal_id = 1;
+  Step step = 2;
+  // For the peer steps.
+  string peer_id = 3;
+  // The removed person's device, when the log names it.
+  string device_label = 4;
+  int32 n = 5;
+  // From the authority's own clock: milliseconds from committed_at to this event.
+  int64 since_commit_ms = 6;
+  // From the peer's own clock: milliseconds from its receiving the entry to the step. No
+  // clock skew in it, which is why both are shown.
+  int64 peer_local_ms = 7;
+  bool ok = 8;
+  // Redacted.
+  string error = 9;
+}
+
+// The whole receipt of a removal or a suspension.
+message RemovalReceipt {
+  string removal_id = 1;
+  string person_id = 2;
+  string reason = 3;
+  // The admin's person id, or "sso" for the checker.
+  string removed_by = 4;
+  google.protobuf.Timestamp requested_at = 5;
+  google.protobuf.Timestamp committed_at = 6;
+  repeated WatchRemovalResponse events = 7;
+  // The number the one-second target is read from: the slowest connected peer's
+  // since_commit_ms.
+  int64 slowest_connected_ms = 8;
+  repeated string offline_peers = 9;
+  // Connected at commit, no ack by the cap; shown red.
+  repeated string unconfirmed_peers = 10;
+  // True when the last event is STEP_DONE_PARTIAL.
+  bool partial = 11;
+  // Set while the person is suspended, and kept after a lift with lifted_at; unset for a removal.
+  Suspension suspension = 12;
+}
+
+message ConfirmRemovalStepRequest {
+  // The removal the client confirms a step of.
+  string removal_id = 1;
+  // Only STEP_SHARED_SESSIONS_CLOSED is accepted.
+  WatchRemovalResponse.Step step = 2;
+  // 0 is valid: no shared session, or shares not yet in ahto.
+  int32 n = 3;
+  // How long the step took on the client, in milliseconds.
+  int64 took_ms = 4;
+}
+
+message ConfirmRemovalStepResponse {}
 
 // What a node does while it holds no lease.
 enum OutagePolicy {
@@ -1325,4 +1707,212 @@ message ExportAuditEventsRequest {
 message ExportAuditEventsResponse {
   // One audit event; the stream sends the oldest first.
   AuditEvent event = 1;
+}
+
+// Provider is an outside account that may sign people in (atlas/rfc/0059).
+enum Provider {
+  PROVIDER_UNSPECIFIED = 0;
+  PROVIDER_GOOGLE = 1;
+  PROVIDER_GITHUB = 2;
+}
+
+// ProviderConfig is one provider the network's sign-in rules turn on.
+message ProviderConfig {
+  Provider provider = 1;
+  // The public client id of the network's app at the provider. The client secret is a
+  // setting of the authority node and never goes in the log.
+  string client_id = 2;
+  // A second public client for the phone app: its app-link redirect. Empty: the phone does
+  // not sign in with this provider.
+  string mobile_client_id = 3;
+  string mobile_redirect_uri = 4;
+}
+
+// OrgRule maps a GitHub organisation, and optionally one team, to the grants a person gets.
+message OrgRule {
+  string org = 1;
+  // Empty means every member of the organisation.
+  string team = 2;
+  // Grants by name, as an invite takes them (read, tasks.write). network.admin is refused
+  // when the rules are written and again when the log applies them.
+  repeated string grants = 3;
+}
+
+// SignInRules is the network's sign-in rules, signed into the membership log as one
+// KindSsoRules entry (at most 4096 bytes, schema version 1). A missing entry means no
+// provider is on. The log applies the rules that need no provider: no gated grant, the
+// limits, and the admission by hand while a holder set stands.
+message SignInRules {
+  // Which providers may sign people in. Empty: none.
+  repeated ProviderConfig providers = 1;
+  // Google Workspace domains whose accounts may join, matched only against the verified
+  // hd claim, never an email suffix.
+  repeated string allowed_domains = 2;
+  // GitHub organisation (and optional team) to the grants a person gets. The first match
+  // wins.
+  repeated OrgRule org_rules = 3;
+  // A newcomer waits for an admin even when the rules let them in.
+  bool admit_by_hand = 4;
+  // A linked person signs in with the provider again after this many days; 0 means never.
+  int32 resign_days = 5;
+  // How often the authority asks the provider; 0 means one hour, otherwise at least 5 minutes.
+  google.protobuf.Duration check_every = 6;
+  // How long a lost provider session waits for a new sign-in before it suspends the person.
+  google.protobuf.Duration resign_grace = 7;
+  // The grants a newcomer gets when only a domain rule matched.
+  repeated string default_grants = 8;
+  // Suspend, and on the second look remove, a person when the provider says gone.
+  bool remove_when_gone = 9;
+  // The longest the checker lives on unknown answers for one person.
+  google.protobuf.Duration unknown_cap = 10;
+  // The least time between the two gone answers that finish a removal.
+  google.protobuf.Duration gone_min_gap = 11;
+  // Ungated removals and suspensions one signer may make per hour of log time (0 means 5),
+  // and all signers together (0 means 10).
+  int32 removals_per_admin_hour = 12;
+  int32 removals_per_network_hour = 13;
+}
+
+// StartProviderSignInRequest starts a sign-in with an outside account (atlas/rfc/0059, 4.1).
+message StartProviderSignInRequest {
+  // The outside account that signs the person in: google or github, as the network's rules turn on.
+  Provider provider = 1;
+  // Set only by a gateway that forwards for a client to a remote authority; an app leaves
+  // both empty, and a request from an app with either set is INVALID_ARGUMENT.
+  string redirect_uri = 2;
+  // base64url SHA-256 of the gateway's PKCE verifier (S256), set only by a gateway that forwards.
+  string code_challenge = 3;
+  // What the device is called ("Anna's MacBook"), for the admin's pending list.
+  string device_label = 4;
+  // True when the sign-in is for the phone app: the provider's mobile client and its app
+  // link are used (ProviderConfig), and the phone relays the browser's answer to its Mac.
+  bool mobile = 5;
+  // SHA-256 of the key the app will bind, as the log keeps it: the key type byte, then the
+  // public key. BindDeviceKey refuses any other key. Required.
+  bytes device_key_hash = 6;
+  // The port of a one-shot listener the app opens on 127.0.0.1 for /signin/callback (1024 to
+  // 65535), when its loopback is not the gateway's. 0 is the gateway's own route.
+  int32 callback_port = 7;
+}
+
+message StartProviderSignInResponse {
+  // The provider's page. Set in an answer to a gateway, never to an app, which opens
+  // begin_url: the begin route sets the cookie the callback needs and then redirects here.
+  string authorization_url = 1;
+  // The unguessable value that ties the callback to this start. Never sent to an app.
+  string state = 2;
+  google.protobuf.Timestamp expires_at = 3;
+  // What the app passes to WatchSignIn. Random, not the state, and never in a URL.
+  string sign_in_id = 4;
+  // 256 random bits for the starting caller only. CompleteSignIn must carry it; the
+  // gateway's own loopback route does not need it. Never in a URL, a log line or argv.
+  bytes completion_key = 5;
+  // http://127.0.0.1:<port>/signin/begin/<single-use nonce>: what the app opens in the
+  // browser.
+  string begin_url = 6;
+}
+
+message CompleteSignInRequest {
+  // The state the provider's redirect carried (the authority made it; the app never saw it in a URL it opened).
+  string state = 1;
+  // The authorization code the provider's redirect carried. Never logged.
+  string code = 2;
+  // The completion_key of StartProviderSignIn. A wrong or missing one is state_unknown and
+  // leaves the state usable.
+  bytes completion_key = 3;
+}
+
+message CompleteSignInResponse {}
+
+message WatchSignInRequest {
+  // The sign_in_id StartProviderSignIn gave: 256 random bits, the capability to watch that one sign-in.
+  string sign_in_id = 1;
+}
+
+// WatchSignInResponse is one step of a provider sign-in.
+message WatchSignInResponse {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_WAITING_BROWSER = 1;
+    // The gateway has the code, the authority is checking.
+    STATE_EXCHANGING = 2;
+    // binding_token is set.
+    STATE_BIND_DEVICE = 3;
+    // request_id is set; the watch stays open until an admin decides.
+    STATE_PENDING_APPROVAL = 4;
+    // reason is set.
+    STATE_REFUSED = 5;
+    STATE_EXPIRED = 6;
+  }
+  State state = 1;
+  string binding_token = 2;
+  google.protobuf.Timestamp binding_expires_at = 3;
+  string request_id = 4;
+  // One of the reasons of FinishProviderSignInResponse.
+  string reason = 5;
+  // What the provider told the authority, so the person sees which account signed in.
+  string account_label = 6;
+  // For the welcome screen; any may be empty.
+  string person_name = 7;
+  string role = 8;
+  string network_name = 9;
+}
+
+// FinishProviderSignInRequest is the gateway's to the authority; no app calls it.
+message FinishProviderSignInRequest {
+  // The state of the sign-in the callback belongs to.
+  string state = 1;
+  // The authorization code the callback received. The provider's token is never in a request.
+  string code = 2;
+  // The PKCE verifier whose hash was the challenge.
+  string code_verifier = 3;
+}
+
+message FinishProviderSignInResponse {
+  enum Outcome {
+    OUTCOME_UNSPECIFIED = 0;
+    // Bind a device key now with BindDeviceKey.
+    OUTCOME_BIND_DEVICE = 1;
+    // An admin must approve first.
+    OUTCOME_PENDING_APPROVAL = 2;
+    // The rules refuse; reason says why in words that name no one else.
+    OUTCOME_REFUSED = 3;
+  }
+  Outcome outcome = 1;
+  // For BIND_DEVICE: 256 random bits the authority made, good for five minutes. Not a
+  // provider token.
+  string binding_token = 2;
+  google.protobuf.Timestamp binding_expires_at = 3;
+  string request_id = 4;
+  // For REFUSED: one of domain_not_allowed, org_or_team_required, email_not_verified,
+  // provider_not_enabled, person_removed, person_suspended, role_not_allowed, state_unknown,
+  // state_expired, code_refused, provider_unavailable, secret_missing.
+  string reason = 5;
+  // "ana@acme.example", "github: ana-dev": shown to the person who signed in and to admins,
+  // never written to the log.
+  string account_label = 6;
+  string person_name = 7;
+  string role = 8;
+  string network_name = 9;
+}
+
+message BindDeviceKeyRequest {
+  // The binding token the watch gave: 256 random bits, five minutes, spent by one bind.
+  string binding_token = 1;
+  // The nonce of CreateSignInChallenge that the new key signed (PossessionText), never
+  // derived from the binding token.
+  bytes nonce = 2;
+  // A new person's display name, as the names policy allows.
+  string display_name = 3;
+  // The device key (a P-256 key from the Secure Enclave, or any KeyType) and its proof.
+  NewCredential credential = 4;
+}
+
+message BindDeviceKeyResponse {
+  Person person = 1;
+  // The secret is a cookie, never here, as for VerifySignIn.
+  Session session = 2;
+  Credential credential = 3;
+  // False when the key was bound already (a re-sign-in).
+  bool added = 4;
 }

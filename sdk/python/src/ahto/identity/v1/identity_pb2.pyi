@@ -46,6 +46,12 @@ class OutagePolicy(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     OUTAGE_POLICY_UNSPECIFIED: _ClassVar[OutagePolicy]
     OUTAGE_POLICY_FAIL_CLOSED: _ClassVar[OutagePolicy]
     OUTAGE_POLICY_SERVE_LAST_VERIFIED: _ClassVar[OutagePolicy]
+
+class Provider(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    PROVIDER_UNSPECIFIED: _ClassVar[Provider]
+    PROVIDER_GOOGLE: _ClassVar[Provider]
+    PROVIDER_GITHUB: _ClassVar[Provider]
 KEY_TYPE_UNSPECIFIED: KeyType
 KEY_TYPE_ED25519: KeyType
 KEY_TYPE_P256: KeyType
@@ -65,6 +71,9 @@ STATE_EXPIRED: State
 OUTAGE_POLICY_UNSPECIFIED: OutagePolicy
 OUTAGE_POLICY_FAIL_CLOSED: OutagePolicy
 OUTAGE_POLICY_SERVE_LAST_VERIFIED: OutagePolicy
+PROVIDER_UNSPECIFIED: Provider
+PROVIDER_GOOGLE: Provider
+PROVIDER_GITHUB: Provider
 
 class CreateSignInChallengeRequest(_message.Message):
     __slots__ = ()
@@ -273,20 +282,22 @@ class AuthorityNode(_message.Message):
     def __init__(self, peer_id: _Optional[str] = ..., leader: _Optional[bool] = ..., reachable: _Optional[bool] = ...) -> None: ...
 
 class Person(_message.Message):
-    __slots__ = ("id", "display_name", "owner", "grants", "state", "created_at")
+    __slots__ = ("id", "display_name", "owner", "grants", "state", "created_at", "suspended")
     ID_FIELD_NUMBER: _ClassVar[int]
     DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
     OWNER_FIELD_NUMBER: _ClassVar[int]
     GRANTS_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    SUSPENDED_FIELD_NUMBER: _ClassVar[int]
     id: str
     display_name: str
     owner: bool
     grants: _containers.RepeatedCompositeFieldContainer[Grant]
     state: State
     created_at: _timestamp_pb2.Timestamp
-    def __init__(self, id: _Optional[str] = ..., display_name: _Optional[str] = ..., owner: _Optional[bool] = ..., grants: _Optional[_Iterable[_Union[Grant, _Mapping]]] = ..., state: _Optional[_Union[State, str]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    suspended: Suspension
+    def __init__(self, id: _Optional[str] = ..., display_name: _Optional[str] = ..., owner: _Optional[bool] = ..., grants: _Optional[_Iterable[_Union[Grant, _Mapping]]] = ..., state: _Optional[_Union[State, str]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., suspended: _Optional[_Union[Suspension, _Mapping]] = ...) -> None: ...
 
 class Grant(_message.Message):
     __slots__ = ("id", "principal_id", "role", "resource", "grants", "expires_at")
@@ -491,7 +502,21 @@ class AdmitWorkloadResponse(_message.Message):
     def __init__(self, workload: _Optional[_Union[Workload, _Mapping]] = ...) -> None: ...
 
 class Invite(_message.Message):
-    __slots__ = ("id", "role", "created_by_person_id", "created_at", "expires_at", "state", "used_by_person_id", "grants")
+    __slots__ = ("id", "role", "created_by_person_id", "created_at", "expires_at", "state", "used_by_person_id", "grants", "access_ttl", "display_name", "code_required", "phase", "used_at", "used_client", "person_state", "access_expires_at", "invitee_name", "invitee_email")
+    class Phase(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        PHASE_UNSPECIFIED: _ClassVar[Invite.Phase]
+        PHASE_SENT: _ClassVar[Invite.Phase]
+        PHASE_USED: _ClassVar[Invite.Phase]
+        PHASE_EXPIRED: _ClassVar[Invite.Phase]
+        PHASE_REVOKED: _ClassVar[Invite.Phase]
+        PHASE_BURNED: _ClassVar[Invite.Phase]
+    PHASE_UNSPECIFIED: Invite.Phase
+    PHASE_SENT: Invite.Phase
+    PHASE_USED: Invite.Phase
+    PHASE_EXPIRED: Invite.Phase
+    PHASE_REVOKED: Invite.Phase
+    PHASE_BURNED: Invite.Phase
     ID_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
     CREATED_BY_PERSON_ID_FIELD_NUMBER: _ClassVar[int]
@@ -500,6 +525,16 @@ class Invite(_message.Message):
     STATE_FIELD_NUMBER: _ClassVar[int]
     USED_BY_PERSON_ID_FIELD_NUMBER: _ClassVar[int]
     GRANTS_FIELD_NUMBER: _ClassVar[int]
+    ACCESS_TTL_FIELD_NUMBER: _ClassVar[int]
+    DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
+    CODE_REQUIRED_FIELD_NUMBER: _ClassVar[int]
+    PHASE_FIELD_NUMBER: _ClassVar[int]
+    USED_AT_FIELD_NUMBER: _ClassVar[int]
+    USED_CLIENT_FIELD_NUMBER: _ClassVar[int]
+    PERSON_STATE_FIELD_NUMBER: _ClassVar[int]
+    ACCESS_EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    INVITEE_NAME_FIELD_NUMBER: _ClassVar[int]
+    INVITEE_EMAIL_FIELD_NUMBER: _ClassVar[int]
     id: str
     role: Role
     created_by_person_id: str
@@ -508,25 +543,49 @@ class Invite(_message.Message):
     state: State
     used_by_person_id: str
     grants: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, id: _Optional[str] = ..., role: _Optional[_Union[Role, str]] = ..., created_by_person_id: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., state: _Optional[_Union[State, str]] = ..., used_by_person_id: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ...) -> None: ...
+    access_ttl: _duration_pb2.Duration
+    display_name: str
+    code_required: bool
+    phase: Invite.Phase
+    used_at: _timestamp_pb2.Timestamp
+    used_client: str
+    person_state: State
+    access_expires_at: _timestamp_pb2.Timestamp
+    invitee_name: str
+    invitee_email: str
+    def __init__(self, id: _Optional[str] = ..., role: _Optional[_Union[Role, str]] = ..., created_by_person_id: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., state: _Optional[_Union[State, str]] = ..., used_by_person_id: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ..., access_ttl: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., display_name: _Optional[str] = ..., code_required: _Optional[bool] = ..., phase: _Optional[_Union[Invite.Phase, str]] = ..., used_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., used_client: _Optional[str] = ..., person_state: _Optional[_Union[State, str]] = ..., access_expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., invitee_name: _Optional[str] = ..., invitee_email: _Optional[str] = ...) -> None: ...
 
 class CreateInviteRequest(_message.Message):
-    __slots__ = ("role", "ttl", "grants")
+    __slots__ = ("role", "ttl", "grants", "access_ttl", "display_name", "require_code", "invitee_name", "invitee_email")
     ROLE_FIELD_NUMBER: _ClassVar[int]
     TTL_FIELD_NUMBER: _ClassVar[int]
     GRANTS_FIELD_NUMBER: _ClassVar[int]
+    ACCESS_TTL_FIELD_NUMBER: _ClassVar[int]
+    DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
+    REQUIRE_CODE_FIELD_NUMBER: _ClassVar[int]
+    INVITEE_NAME_FIELD_NUMBER: _ClassVar[int]
+    INVITEE_EMAIL_FIELD_NUMBER: _ClassVar[int]
     role: Role
     ttl: _duration_pb2.Duration
     grants: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, role: _Optional[_Union[Role, str]] = ..., ttl: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., grants: _Optional[_Iterable[str]] = ...) -> None: ...
+    access_ttl: _duration_pb2.Duration
+    display_name: str
+    require_code: bool
+    invitee_name: str
+    invitee_email: str
+    def __init__(self, role: _Optional[_Union[Role, str]] = ..., ttl: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., grants: _Optional[_Iterable[str]] = ..., access_ttl: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., display_name: _Optional[str] = ..., require_code: _Optional[bool] = ..., invitee_name: _Optional[str] = ..., invitee_email: _Optional[str] = ...) -> None: ...
 
 class CreateInviteResponse(_message.Message):
-    __slots__ = ("invite", "token")
+    __slots__ = ("invite", "token", "link", "code")
     INVITE_FIELD_NUMBER: _ClassVar[int]
     TOKEN_FIELD_NUMBER: _ClassVar[int]
+    LINK_FIELD_NUMBER: _ClassVar[int]
+    CODE_FIELD_NUMBER: _ClassVar[int]
     invite: Invite
     token: str
-    def __init__(self, invite: _Optional[_Union[Invite, _Mapping]] = ..., token: _Optional[str] = ...) -> None: ...
+    link: str
+    code: str
+    def __init__(self, invite: _Optional[_Union[Invite, _Mapping]] = ..., token: _Optional[str] = ..., link: _Optional[str] = ..., code: _Optional[str] = ...) -> None: ...
 
 class ListInvitesRequest(_message.Message):
     __slots__ = ("page_size", "page_token")
@@ -546,17 +605,63 @@ class ListInvitesResponse(_message.Message):
     total_size: int
     def __init__(self, invites: _Optional[_Iterable[_Union[Invite, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., total_size: _Optional[int] = ...) -> None: ...
 
+class PeekInviteRequest(_message.Message):
+    __slots__ = ("token",)
+    TOKEN_FIELD_NUMBER: _ClassVar[int]
+    token: str
+    def __init__(self, token: _Optional[str] = ...) -> None: ...
+
+class PeekInviteResponse(_message.Message):
+    __slots__ = ("state", "display_name", "expires_at", "role", "grants", "read_only", "access_ttl", "tester_requests_per_second", "tester_calls_per_second", "used_device_kind")
+    class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        STATE_UNSPECIFIED: _ClassVar[PeekInviteResponse.State]
+        STATE_VALID: _ClassVar[PeekInviteResponse.State]
+        STATE_NEEDS_CODE: _ClassVar[PeekInviteResponse.State]
+        STATE_USED: _ClassVar[PeekInviteResponse.State]
+        STATE_EXPIRED: _ClassVar[PeekInviteResponse.State]
+        STATE_REVOKED: _ClassVar[PeekInviteResponse.State]
+    STATE_UNSPECIFIED: PeekInviteResponse.State
+    STATE_VALID: PeekInviteResponse.State
+    STATE_NEEDS_CODE: PeekInviteResponse.State
+    STATE_USED: PeekInviteResponse.State
+    STATE_EXPIRED: PeekInviteResponse.State
+    STATE_REVOKED: PeekInviteResponse.State
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    ROLE_FIELD_NUMBER: _ClassVar[int]
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
+    READ_ONLY_FIELD_NUMBER: _ClassVar[int]
+    ACCESS_TTL_FIELD_NUMBER: _ClassVar[int]
+    TESTER_REQUESTS_PER_SECOND_FIELD_NUMBER: _ClassVar[int]
+    TESTER_CALLS_PER_SECOND_FIELD_NUMBER: _ClassVar[int]
+    USED_DEVICE_KIND_FIELD_NUMBER: _ClassVar[int]
+    state: PeekInviteResponse.State
+    display_name: str
+    expires_at: _timestamp_pb2.Timestamp
+    role: Role
+    grants: _containers.RepeatedScalarFieldContainer[str]
+    read_only: bool
+    access_ttl: _duration_pb2.Duration
+    tester_requests_per_second: float
+    tester_calls_per_second: float
+    used_device_kind: str
+    def __init__(self, state: _Optional[_Union[PeekInviteResponse.State, str]] = ..., display_name: _Optional[str] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., role: _Optional[_Union[Role, str]] = ..., grants: _Optional[_Iterable[str]] = ..., read_only: _Optional[bool] = ..., access_ttl: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., tester_requests_per_second: _Optional[float] = ..., tester_calls_per_second: _Optional[float] = ..., used_device_kind: _Optional[str] = ...) -> None: ...
+
 class AcceptInviteRequest(_message.Message):
-    __slots__ = ("token", "nonce", "display_name", "credential")
+    __slots__ = ("token", "nonce", "display_name", "credential", "code")
     TOKEN_FIELD_NUMBER: _ClassVar[int]
     NONCE_FIELD_NUMBER: _ClassVar[int]
     DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
     CREDENTIAL_FIELD_NUMBER: _ClassVar[int]
+    CODE_FIELD_NUMBER: _ClassVar[int]
     token: str
     nonce: bytes
     display_name: str
     credential: NewCredential
-    def __init__(self, token: _Optional[str] = ..., nonce: _Optional[bytes] = ..., display_name: _Optional[str] = ..., credential: _Optional[_Union[NewCredential, _Mapping]] = ...) -> None: ...
+    code: str
+    def __init__(self, token: _Optional[str] = ..., nonce: _Optional[bytes] = ..., display_name: _Optional[str] = ..., credential: _Optional[_Union[NewCredential, _Mapping]] = ..., code: _Optional[str] = ...) -> None: ...
 
 class AcceptInviteResponse(_message.Message):
     __slots__ = ("person", "session")
@@ -617,10 +722,188 @@ class RevokeRequest(_message.Message):
     def __init__(self, person_id: _Optional[str] = ..., credential_id: _Optional[str] = ..., workload_id: _Optional[str] = ..., invite_id: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class RevokeResponse(_message.Message):
-    __slots__ = ("seq",)
+    __slots__ = ("seq", "removal_id", "committed_at", "outcome", "retry_after", "approvals_needed", "approvals_have", "closed_sessions", "closed_connections")
+    class Outcome(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        OUTCOME_UNSPECIFIED: _ClassVar[RevokeResponse.Outcome]
+        OUTCOME_REMOVED: _ClassVar[RevokeResponse.Outcome]
+        OUTCOME_SUSPENDED: _ClassVar[RevokeResponse.Outcome]
+        OUTCOME_NEEDS_APPROVAL: _ClassVar[RevokeResponse.Outcome]
+        OUTCOME_WAIT: _ClassVar[RevokeResponse.Outcome]
+    OUTCOME_UNSPECIFIED: RevokeResponse.Outcome
+    OUTCOME_REMOVED: RevokeResponse.Outcome
+    OUTCOME_SUSPENDED: RevokeResponse.Outcome
+    OUTCOME_NEEDS_APPROVAL: RevokeResponse.Outcome
+    OUTCOME_WAIT: RevokeResponse.Outcome
     SEQ_FIELD_NUMBER: _ClassVar[int]
+    REMOVAL_ID_FIELD_NUMBER: _ClassVar[int]
+    COMMITTED_AT_FIELD_NUMBER: _ClassVar[int]
+    OUTCOME_FIELD_NUMBER: _ClassVar[int]
+    RETRY_AFTER_FIELD_NUMBER: _ClassVar[int]
+    APPROVALS_NEEDED_FIELD_NUMBER: _ClassVar[int]
+    APPROVALS_HAVE_FIELD_NUMBER: _ClassVar[int]
+    CLOSED_SESSIONS_FIELD_NUMBER: _ClassVar[int]
+    CLOSED_CONNECTIONS_FIELD_NUMBER: _ClassVar[int]
     seq: int
-    def __init__(self, seq: _Optional[int] = ...) -> None: ...
+    removal_id: str
+    committed_at: _timestamp_pb2.Timestamp
+    outcome: RevokeResponse.Outcome
+    retry_after: _duration_pb2.Duration
+    approvals_needed: int
+    approvals_have: int
+    closed_sessions: int
+    closed_connections: int
+    def __init__(self, seq: _Optional[int] = ..., removal_id: _Optional[str] = ..., committed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., outcome: _Optional[_Union[RevokeResponse.Outcome, str]] = ..., retry_after: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., approvals_needed: _Optional[int] = ..., approvals_have: _Optional[int] = ..., closed_sessions: _Optional[int] = ..., closed_connections: _Optional[int] = ...) -> None: ...
+
+class LiftSuspensionRequest(_message.Message):
+    __slots__ = ("person_id", "reason", "signature")
+    PERSON_ID_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    SIGNATURE_FIELD_NUMBER: _ClassVar[int]
+    person_id: str
+    reason: str
+    signature: bytes
+    def __init__(self, person_id: _Optional[str] = ..., reason: _Optional[str] = ..., signature: _Optional[bytes] = ...) -> None: ...
+
+class LiftSuspensionResponse(_message.Message):
+    __slots__ = ("seq", "payload", "domain")
+    SEQ_FIELD_NUMBER: _ClassVar[int]
+    PAYLOAD_FIELD_NUMBER: _ClassVar[int]
+    DOMAIN_FIELD_NUMBER: _ClassVar[int]
+    seq: int
+    payload: bytes
+    domain: str
+    def __init__(self, seq: _Optional[int] = ..., payload: _Optional[bytes] = ..., domain: _Optional[str] = ...) -> None: ...
+
+class Suspension(_message.Message):
+    __slots__ = ("since", "by", "removal_id", "approvals_needed", "approvals_have", "lifted_at")
+    SINCE_FIELD_NUMBER: _ClassVar[int]
+    BY_FIELD_NUMBER: _ClassVar[int]
+    REMOVAL_ID_FIELD_NUMBER: _ClassVar[int]
+    APPROVALS_NEEDED_FIELD_NUMBER: _ClassVar[int]
+    APPROVALS_HAVE_FIELD_NUMBER: _ClassVar[int]
+    LIFTED_AT_FIELD_NUMBER: _ClassVar[int]
+    since: _timestamp_pb2.Timestamp
+    by: str
+    removal_id: str
+    approvals_needed: int
+    approvals_have: int
+    lifted_at: _timestamp_pb2.Timestamp
+    def __init__(self, since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., by: _Optional[str] = ..., removal_id: _Optional[str] = ..., approvals_needed: _Optional[int] = ..., approvals_have: _Optional[int] = ..., lifted_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class WatchRemovalRequest(_message.Message):
+    __slots__ = ("removal_id",)
+    REMOVAL_ID_FIELD_NUMBER: _ClassVar[int]
+    removal_id: str
+    def __init__(self, removal_id: _Optional[str] = ...) -> None: ...
+
+class GetRemovalRequest(_message.Message):
+    __slots__ = ("removal_id",)
+    REMOVAL_ID_FIELD_NUMBER: _ClassVar[int]
+    removal_id: str
+    def __init__(self, removal_id: _Optional[str] = ...) -> None: ...
+
+class GetRemovalResponse(_message.Message):
+    __slots__ = ("receipt",)
+    RECEIPT_FIELD_NUMBER: _ClassVar[int]
+    receipt: RemovalReceipt
+    def __init__(self, receipt: _Optional[_Union[RemovalReceipt, _Mapping]] = ...) -> None: ...
+
+class WatchRemovalResponse(_message.Message):
+    __slots__ = ("removal_id", "step", "peer_id", "device_label", "n", "since_commit_ms", "peer_local_ms", "ok", "error")
+    class Step(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        STEP_UNSPECIFIED: _ClassVar[WatchRemovalResponse.Step]
+        STEP_COMMITTED: _ClassVar[WatchRemovalResponse.Step]
+        STEP_SESSIONS_ENDED: _ClassVar[WatchRemovalResponse.Step]
+        STEP_STREAMS_CUT: _ClassVar[WatchRemovalResponse.Step]
+        STEP_KEYS_REVOKED: _ClassVar[WatchRemovalResponse.Step]
+        STEP_GRANTS_DROPPED: _ClassVar[WatchRemovalResponse.Step]
+        STEP_PROVIDER_REVOKED: _ClassVar[WatchRemovalResponse.Step]
+        STEP_PEER_APPLIED: _ClassVar[WatchRemovalResponse.Step]
+        STEP_PEER_CUT: _ClassVar[WatchRemovalResponse.Step]
+        STEP_PEER_OFFLINE: _ClassVar[WatchRemovalResponse.Step]
+        STEP_SHARED_SESSIONS_CLOSED: _ClassVar[WatchRemovalResponse.Step]
+        STEP_DONE: _ClassVar[WatchRemovalResponse.Step]
+        STEP_DONE_PARTIAL: _ClassVar[WatchRemovalResponse.Step]
+        STEP_SUSPENDED: _ClassVar[WatchRemovalResponse.Step]
+    STEP_UNSPECIFIED: WatchRemovalResponse.Step
+    STEP_COMMITTED: WatchRemovalResponse.Step
+    STEP_SESSIONS_ENDED: WatchRemovalResponse.Step
+    STEP_STREAMS_CUT: WatchRemovalResponse.Step
+    STEP_KEYS_REVOKED: WatchRemovalResponse.Step
+    STEP_GRANTS_DROPPED: WatchRemovalResponse.Step
+    STEP_PROVIDER_REVOKED: WatchRemovalResponse.Step
+    STEP_PEER_APPLIED: WatchRemovalResponse.Step
+    STEP_PEER_CUT: WatchRemovalResponse.Step
+    STEP_PEER_OFFLINE: WatchRemovalResponse.Step
+    STEP_SHARED_SESSIONS_CLOSED: WatchRemovalResponse.Step
+    STEP_DONE: WatchRemovalResponse.Step
+    STEP_DONE_PARTIAL: WatchRemovalResponse.Step
+    STEP_SUSPENDED: WatchRemovalResponse.Step
+    REMOVAL_ID_FIELD_NUMBER: _ClassVar[int]
+    STEP_FIELD_NUMBER: _ClassVar[int]
+    PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    DEVICE_LABEL_FIELD_NUMBER: _ClassVar[int]
+    N_FIELD_NUMBER: _ClassVar[int]
+    SINCE_COMMIT_MS_FIELD_NUMBER: _ClassVar[int]
+    PEER_LOCAL_MS_FIELD_NUMBER: _ClassVar[int]
+    OK_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    removal_id: str
+    step: WatchRemovalResponse.Step
+    peer_id: str
+    device_label: str
+    n: int
+    since_commit_ms: int
+    peer_local_ms: int
+    ok: bool
+    error: str
+    def __init__(self, removal_id: _Optional[str] = ..., step: _Optional[_Union[WatchRemovalResponse.Step, str]] = ..., peer_id: _Optional[str] = ..., device_label: _Optional[str] = ..., n: _Optional[int] = ..., since_commit_ms: _Optional[int] = ..., peer_local_ms: _Optional[int] = ..., ok: _Optional[bool] = ..., error: _Optional[str] = ...) -> None: ...
+
+class RemovalReceipt(_message.Message):
+    __slots__ = ("removal_id", "person_id", "reason", "removed_by", "requested_at", "committed_at", "events", "slowest_connected_ms", "offline_peers", "unconfirmed_peers", "partial", "suspension")
+    REMOVAL_ID_FIELD_NUMBER: _ClassVar[int]
+    PERSON_ID_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    REMOVED_BY_FIELD_NUMBER: _ClassVar[int]
+    REQUESTED_AT_FIELD_NUMBER: _ClassVar[int]
+    COMMITTED_AT_FIELD_NUMBER: _ClassVar[int]
+    EVENTS_FIELD_NUMBER: _ClassVar[int]
+    SLOWEST_CONNECTED_MS_FIELD_NUMBER: _ClassVar[int]
+    OFFLINE_PEERS_FIELD_NUMBER: _ClassVar[int]
+    UNCONFIRMED_PEERS_FIELD_NUMBER: _ClassVar[int]
+    PARTIAL_FIELD_NUMBER: _ClassVar[int]
+    SUSPENSION_FIELD_NUMBER: _ClassVar[int]
+    removal_id: str
+    person_id: str
+    reason: str
+    removed_by: str
+    requested_at: _timestamp_pb2.Timestamp
+    committed_at: _timestamp_pb2.Timestamp
+    events: _containers.RepeatedCompositeFieldContainer[WatchRemovalResponse]
+    slowest_connected_ms: int
+    offline_peers: _containers.RepeatedScalarFieldContainer[str]
+    unconfirmed_peers: _containers.RepeatedScalarFieldContainer[str]
+    partial: bool
+    suspension: Suspension
+    def __init__(self, removal_id: _Optional[str] = ..., person_id: _Optional[str] = ..., reason: _Optional[str] = ..., removed_by: _Optional[str] = ..., requested_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., committed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., events: _Optional[_Iterable[_Union[WatchRemovalResponse, _Mapping]]] = ..., slowest_connected_ms: _Optional[int] = ..., offline_peers: _Optional[_Iterable[str]] = ..., unconfirmed_peers: _Optional[_Iterable[str]] = ..., partial: _Optional[bool] = ..., suspension: _Optional[_Union[Suspension, _Mapping]] = ...) -> None: ...
+
+class ConfirmRemovalStepRequest(_message.Message):
+    __slots__ = ("removal_id", "step", "n", "took_ms")
+    REMOVAL_ID_FIELD_NUMBER: _ClassVar[int]
+    STEP_FIELD_NUMBER: _ClassVar[int]
+    N_FIELD_NUMBER: _ClassVar[int]
+    TOOK_MS_FIELD_NUMBER: _ClassVar[int]
+    removal_id: str
+    step: WatchRemovalResponse.Step
+    n: int
+    took_ms: int
+    def __init__(self, removal_id: _Optional[str] = ..., step: _Optional[_Union[WatchRemovalResponse.Step, str]] = ..., n: _Optional[int] = ..., took_ms: _Optional[int] = ...) -> None: ...
+
+class ConfirmRemovalStepResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
 
 class NetworkPolicy(_message.Message):
     __slots__ = ("session_profile", "idle_timeout", "absolute_timeout", "outage", "outage_minutes", "names", "epoch_lifetime", "authenticators")
@@ -952,3 +1235,213 @@ class ExportAuditEventsResponse(_message.Message):
     EVENT_FIELD_NUMBER: _ClassVar[int]
     event: AuditEvent
     def __init__(self, event: _Optional[_Union[AuditEvent, _Mapping]] = ...) -> None: ...
+
+class ProviderConfig(_message.Message):
+    __slots__ = ("provider", "client_id", "mobile_client_id", "mobile_redirect_uri")
+    PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    CLIENT_ID_FIELD_NUMBER: _ClassVar[int]
+    MOBILE_CLIENT_ID_FIELD_NUMBER: _ClassVar[int]
+    MOBILE_REDIRECT_URI_FIELD_NUMBER: _ClassVar[int]
+    provider: Provider
+    client_id: str
+    mobile_client_id: str
+    mobile_redirect_uri: str
+    def __init__(self, provider: _Optional[_Union[Provider, str]] = ..., client_id: _Optional[str] = ..., mobile_client_id: _Optional[str] = ..., mobile_redirect_uri: _Optional[str] = ...) -> None: ...
+
+class OrgRule(_message.Message):
+    __slots__ = ("org", "team", "grants")
+    ORG_FIELD_NUMBER: _ClassVar[int]
+    TEAM_FIELD_NUMBER: _ClassVar[int]
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
+    org: str
+    team: str
+    grants: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, org: _Optional[str] = ..., team: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class SignInRules(_message.Message):
+    __slots__ = ("providers", "allowed_domains", "org_rules", "admit_by_hand", "resign_days", "check_every", "resign_grace", "default_grants", "remove_when_gone", "unknown_cap", "gone_min_gap", "removals_per_admin_hour", "removals_per_network_hour")
+    PROVIDERS_FIELD_NUMBER: _ClassVar[int]
+    ALLOWED_DOMAINS_FIELD_NUMBER: _ClassVar[int]
+    ORG_RULES_FIELD_NUMBER: _ClassVar[int]
+    ADMIT_BY_HAND_FIELD_NUMBER: _ClassVar[int]
+    RESIGN_DAYS_FIELD_NUMBER: _ClassVar[int]
+    CHECK_EVERY_FIELD_NUMBER: _ClassVar[int]
+    RESIGN_GRACE_FIELD_NUMBER: _ClassVar[int]
+    DEFAULT_GRANTS_FIELD_NUMBER: _ClassVar[int]
+    REMOVE_WHEN_GONE_FIELD_NUMBER: _ClassVar[int]
+    UNKNOWN_CAP_FIELD_NUMBER: _ClassVar[int]
+    GONE_MIN_GAP_FIELD_NUMBER: _ClassVar[int]
+    REMOVALS_PER_ADMIN_HOUR_FIELD_NUMBER: _ClassVar[int]
+    REMOVALS_PER_NETWORK_HOUR_FIELD_NUMBER: _ClassVar[int]
+    providers: _containers.RepeatedCompositeFieldContainer[ProviderConfig]
+    allowed_domains: _containers.RepeatedScalarFieldContainer[str]
+    org_rules: _containers.RepeatedCompositeFieldContainer[OrgRule]
+    admit_by_hand: bool
+    resign_days: int
+    check_every: _duration_pb2.Duration
+    resign_grace: _duration_pb2.Duration
+    default_grants: _containers.RepeatedScalarFieldContainer[str]
+    remove_when_gone: bool
+    unknown_cap: _duration_pb2.Duration
+    gone_min_gap: _duration_pb2.Duration
+    removals_per_admin_hour: int
+    removals_per_network_hour: int
+    def __init__(self, providers: _Optional[_Iterable[_Union[ProviderConfig, _Mapping]]] = ..., allowed_domains: _Optional[_Iterable[str]] = ..., org_rules: _Optional[_Iterable[_Union[OrgRule, _Mapping]]] = ..., admit_by_hand: _Optional[bool] = ..., resign_days: _Optional[int] = ..., check_every: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., resign_grace: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., default_grants: _Optional[_Iterable[str]] = ..., remove_when_gone: _Optional[bool] = ..., unknown_cap: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., gone_min_gap: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., removals_per_admin_hour: _Optional[int] = ..., removals_per_network_hour: _Optional[int] = ...) -> None: ...
+
+class StartProviderSignInRequest(_message.Message):
+    __slots__ = ("provider", "redirect_uri", "code_challenge", "device_label", "mobile", "device_key_hash", "callback_port")
+    PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    REDIRECT_URI_FIELD_NUMBER: _ClassVar[int]
+    CODE_CHALLENGE_FIELD_NUMBER: _ClassVar[int]
+    DEVICE_LABEL_FIELD_NUMBER: _ClassVar[int]
+    MOBILE_FIELD_NUMBER: _ClassVar[int]
+    DEVICE_KEY_HASH_FIELD_NUMBER: _ClassVar[int]
+    CALLBACK_PORT_FIELD_NUMBER: _ClassVar[int]
+    provider: Provider
+    redirect_uri: str
+    code_challenge: str
+    device_label: str
+    mobile: bool
+    device_key_hash: bytes
+    callback_port: int
+    def __init__(self, provider: _Optional[_Union[Provider, str]] = ..., redirect_uri: _Optional[str] = ..., code_challenge: _Optional[str] = ..., device_label: _Optional[str] = ..., mobile: _Optional[bool] = ..., device_key_hash: _Optional[bytes] = ..., callback_port: _Optional[int] = ...) -> None: ...
+
+class StartProviderSignInResponse(_message.Message):
+    __slots__ = ("authorization_url", "state", "expires_at", "sign_in_id", "completion_key", "begin_url")
+    AUTHORIZATION_URL_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    SIGN_IN_ID_FIELD_NUMBER: _ClassVar[int]
+    COMPLETION_KEY_FIELD_NUMBER: _ClassVar[int]
+    BEGIN_URL_FIELD_NUMBER: _ClassVar[int]
+    authorization_url: str
+    state: str
+    expires_at: _timestamp_pb2.Timestamp
+    sign_in_id: str
+    completion_key: bytes
+    begin_url: str
+    def __init__(self, authorization_url: _Optional[str] = ..., state: _Optional[str] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., sign_in_id: _Optional[str] = ..., completion_key: _Optional[bytes] = ..., begin_url: _Optional[str] = ...) -> None: ...
+
+class CompleteSignInRequest(_message.Message):
+    __slots__ = ("state", "code", "completion_key")
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    CODE_FIELD_NUMBER: _ClassVar[int]
+    COMPLETION_KEY_FIELD_NUMBER: _ClassVar[int]
+    state: str
+    code: str
+    completion_key: bytes
+    def __init__(self, state: _Optional[str] = ..., code: _Optional[str] = ..., completion_key: _Optional[bytes] = ...) -> None: ...
+
+class CompleteSignInResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class WatchSignInRequest(_message.Message):
+    __slots__ = ("sign_in_id",)
+    SIGN_IN_ID_FIELD_NUMBER: _ClassVar[int]
+    sign_in_id: str
+    def __init__(self, sign_in_id: _Optional[str] = ...) -> None: ...
+
+class WatchSignInResponse(_message.Message):
+    __slots__ = ("state", "binding_token", "binding_expires_at", "request_id", "reason", "account_label", "person_name", "role", "network_name")
+    class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        STATE_UNSPECIFIED: _ClassVar[WatchSignInResponse.State]
+        STATE_WAITING_BROWSER: _ClassVar[WatchSignInResponse.State]
+        STATE_EXCHANGING: _ClassVar[WatchSignInResponse.State]
+        STATE_BIND_DEVICE: _ClassVar[WatchSignInResponse.State]
+        STATE_PENDING_APPROVAL: _ClassVar[WatchSignInResponse.State]
+        STATE_REFUSED: _ClassVar[WatchSignInResponse.State]
+        STATE_EXPIRED: _ClassVar[WatchSignInResponse.State]
+    STATE_UNSPECIFIED: WatchSignInResponse.State
+    STATE_WAITING_BROWSER: WatchSignInResponse.State
+    STATE_EXCHANGING: WatchSignInResponse.State
+    STATE_BIND_DEVICE: WatchSignInResponse.State
+    STATE_PENDING_APPROVAL: WatchSignInResponse.State
+    STATE_REFUSED: WatchSignInResponse.State
+    STATE_EXPIRED: WatchSignInResponse.State
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    BINDING_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    BINDING_EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    ACCOUNT_LABEL_FIELD_NUMBER: _ClassVar[int]
+    PERSON_NAME_FIELD_NUMBER: _ClassVar[int]
+    ROLE_FIELD_NUMBER: _ClassVar[int]
+    NETWORK_NAME_FIELD_NUMBER: _ClassVar[int]
+    state: WatchSignInResponse.State
+    binding_token: str
+    binding_expires_at: _timestamp_pb2.Timestamp
+    request_id: str
+    reason: str
+    account_label: str
+    person_name: str
+    role: str
+    network_name: str
+    def __init__(self, state: _Optional[_Union[WatchSignInResponse.State, str]] = ..., binding_token: _Optional[str] = ..., binding_expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., request_id: _Optional[str] = ..., reason: _Optional[str] = ..., account_label: _Optional[str] = ..., person_name: _Optional[str] = ..., role: _Optional[str] = ..., network_name: _Optional[str] = ...) -> None: ...
+
+class FinishProviderSignInRequest(_message.Message):
+    __slots__ = ("state", "code", "code_verifier")
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    CODE_FIELD_NUMBER: _ClassVar[int]
+    CODE_VERIFIER_FIELD_NUMBER: _ClassVar[int]
+    state: str
+    code: str
+    code_verifier: str
+    def __init__(self, state: _Optional[str] = ..., code: _Optional[str] = ..., code_verifier: _Optional[str] = ...) -> None: ...
+
+class FinishProviderSignInResponse(_message.Message):
+    __slots__ = ("outcome", "binding_token", "binding_expires_at", "request_id", "reason", "account_label", "person_name", "role", "network_name")
+    class Outcome(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        OUTCOME_UNSPECIFIED: _ClassVar[FinishProviderSignInResponse.Outcome]
+        OUTCOME_BIND_DEVICE: _ClassVar[FinishProviderSignInResponse.Outcome]
+        OUTCOME_PENDING_APPROVAL: _ClassVar[FinishProviderSignInResponse.Outcome]
+        OUTCOME_REFUSED: _ClassVar[FinishProviderSignInResponse.Outcome]
+    OUTCOME_UNSPECIFIED: FinishProviderSignInResponse.Outcome
+    OUTCOME_BIND_DEVICE: FinishProviderSignInResponse.Outcome
+    OUTCOME_PENDING_APPROVAL: FinishProviderSignInResponse.Outcome
+    OUTCOME_REFUSED: FinishProviderSignInResponse.Outcome
+    OUTCOME_FIELD_NUMBER: _ClassVar[int]
+    BINDING_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    BINDING_EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    ACCOUNT_LABEL_FIELD_NUMBER: _ClassVar[int]
+    PERSON_NAME_FIELD_NUMBER: _ClassVar[int]
+    ROLE_FIELD_NUMBER: _ClassVar[int]
+    NETWORK_NAME_FIELD_NUMBER: _ClassVar[int]
+    outcome: FinishProviderSignInResponse.Outcome
+    binding_token: str
+    binding_expires_at: _timestamp_pb2.Timestamp
+    request_id: str
+    reason: str
+    account_label: str
+    person_name: str
+    role: str
+    network_name: str
+    def __init__(self, outcome: _Optional[_Union[FinishProviderSignInResponse.Outcome, str]] = ..., binding_token: _Optional[str] = ..., binding_expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., request_id: _Optional[str] = ..., reason: _Optional[str] = ..., account_label: _Optional[str] = ..., person_name: _Optional[str] = ..., role: _Optional[str] = ..., network_name: _Optional[str] = ...) -> None: ...
+
+class BindDeviceKeyRequest(_message.Message):
+    __slots__ = ("binding_token", "nonce", "display_name", "credential")
+    BINDING_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    NONCE_FIELD_NUMBER: _ClassVar[int]
+    DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
+    CREDENTIAL_FIELD_NUMBER: _ClassVar[int]
+    binding_token: str
+    nonce: bytes
+    display_name: str
+    credential: NewCredential
+    def __init__(self, binding_token: _Optional[str] = ..., nonce: _Optional[bytes] = ..., display_name: _Optional[str] = ..., credential: _Optional[_Union[NewCredential, _Mapping]] = ...) -> None: ...
+
+class BindDeviceKeyResponse(_message.Message):
+    __slots__ = ("person", "session", "credential", "added")
+    PERSON_FIELD_NUMBER: _ClassVar[int]
+    SESSION_FIELD_NUMBER: _ClassVar[int]
+    CREDENTIAL_FIELD_NUMBER: _ClassVar[int]
+    ADDED_FIELD_NUMBER: _ClassVar[int]
+    person: Person
+    session: Session
+    credential: Credential
+    added: bool
+    def __init__(self, person: _Optional[_Union[Person, _Mapping]] = ..., session: _Optional[_Union[Session, _Mapping]] = ..., credential: _Optional[_Union[Credential, _Mapping]] = ..., added: _Optional[bool] = ...) -> None: ...

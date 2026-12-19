@@ -2,19 +2,28 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/hashicorp/raft"
 	"github.com/libp2p/go-libp2p/core/peer"
 
+	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/identity"
+	"github.com/inorbithr/ahto/src/identity/provider"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/p2p/authority"
+	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/safego"
 )
 
 // member is the gateway's identity (RFC 0014): the identity service over the network's v2
@@ -71,6 +80,7 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 	}
 	log := p2p.NewLogV2(n.ID, ca)
 	nd.Follow(log) // the gater lets in whom this log admits, and drops whom it revokes
+	keepGenesis(s.GenesisPath(n), n.ID, log)
 	ly, err := authority.Listen(nd.Host(), n.ID, log, boot...)
 	if err != nil {
 		return nil, err
@@ -111,6 +121,7 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 		_ = svc.Close()
 		return nil, err
 	}
+	svc.LocalAgents = identity.OpenLocalAgents(s.LocalAgentsPath(n))
 	svc.Self = nd.ID().String() // the audience of its challenges, so a signature for this node signs in nowhere else
 	svc.Writer, svc.Key = g, nk // invites commit through the group, signed as the network's admin when it was founded here
 	if caKey != nil {
@@ -118,7 +129,33 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 		svc.CA = caKey                                    // and for `ahto p2p ca checkpoint`
 	}
 	svc.Checkpoints = g // an offline-signed checkpoint needs no CA key here
+	wireRemoval(svc, nd, g, boot)
 	return &member{network: n.ID, svc: svc, log: log, group: g, owner: owner, key: nk, close: func() { stop(); _ = svc.Close() }}, nil
+}
+
+// keepGenesis keeps the genesis entry of log at path once the log first holds one, so
+// `ahto p2p network` prints the sign-in fingerprint on a member node, where the genesis
+// arrives by sync, as it does on the node that founded the network (signInFingerprint reads
+// the one file). The log's hook only starts the one write; a commit costs one atomic load
+// afterwards. A genesis that differs from the one already at path is logged and left alone.
+func keepGenesis(path, network string, log *p2p.LogV2) {
+	var busy, done atomic.Bool
+	log.OnChange(func() {
+		if done.Load() || busy.Swap(true) {
+			return
+		}
+		safego.Go("p2p keep genesis", func() {
+			kept, err := log.KeepGenesis(path)
+			if err != nil {
+				slog.Error("p2p: the identity log's genesis is not kept", "network", network, "path", path, "err", err)
+			}
+			if kept {
+				done.Store(true)
+				return
+			}
+			busy.Store(false)
+		})
+	})
 }
 
 // caHolder is the CA key of network n when this node is run as the CA holder
@@ -199,4 +236,71 @@ func groupKeys(ids []peer.ID) ([]byte, error) {
 		keys = append(keys, k...)
 	}
 	return keys, nil
+}
+
+// wireSignIn turns the provider sign-in of RFC 0059 on for member m: the client secrets are read
+// from the files identity.sso.<provider>.client_secret_file name (never logged), the sealing
+// key derives from the node key's seed, the gateway's port makes the browser's return address,
+// and a paired phone's relayed answer reaches the same completion as the loopback route. It
+// answers the surface the gateway mounts at /signin/. A provider with no secret file is off, and with none on it mounts nothing and answers a nil surface.
+func wireSignIn(cfg Settings, m *member, ph *p2p.PhoneLink) (protocol.Surface, error) {
+	secrets := map[string]forge.Secret{}
+	for name, p := range map[string]identity.SSOProvider{provider.NameGoogle: cfg.Identity.SSO.Google, provider.NameGitHub: cfg.Identity.SSO.GitHub} {
+		sec, err := p.ReadClientSecret("identity.sso." + name)
+		if err != nil {
+			return nil, err
+		}
+		if sec != "" {
+			secrets[name] = sec
+		}
+	}
+	if len(secrets) == 0 { // sign-in off: nothing mounted, and a listen value main accepts is not parsed
+		return nil, nil
+	}
+	_, port, err := net.SplitHostPort(cfg.Protocol.Listen)
+	if err != nil {
+		return nil, fmt.Errorf("protocol.listen: %w", err)
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil {
+		return nil, fmt.Errorf("protocol.listen: %w", err)
+	}
+	m.svc.SignIn = &identity.SignInConfig{Secrets: secrets, Seed: m.key.Seed(), Port: n}
+	if ph != nil {
+		ph.WithSignIn(m.network, m.svc.PhoneSignIn)
+	}
+	return m.svc.SignInSurface(), nil
+}
+
+// wireRemoval connects a removal's receipt to the node (RFC 0059): the device cut, the peers
+// that confirm, and the ack this node sends to the authority's leader when it is not the
+// leader itself. The peers a receipt waits for are the authority voters, since each runs an
+// identity service that acks; the leader takes the others' acks over the removal stream.
+func wireRemoval(svc *identity.Service, nd *p2p.Node, g *authority.Group, voters []peer.ID) {
+	svc.CutDevices = nd.Enforce
+	svc.Peers = func() (connected, offline []string) {
+		up := map[peer.ID]bool{}
+		for _, p := range nd.Peers() {
+			up[p.ID] = true
+		}
+		for _, v := range voters {
+			switch {
+			case v == nd.ID():
+			case up[v]:
+				connected = append(connected, v.String())
+			default:
+				offline = append(offline, v.String())
+			}
+		}
+		return connected, offline
+	}
+	svc.SendAck = func(a p2p.RemovalAck) {
+		_, lead := g.LeaderWithID()
+		to, err := peer.Decode(string(lead))
+		if err != nil || to == nd.ID() {
+			return // no leader known, or this node is the one that keeps the receipt
+		}
+		go func() { _ = nd.SendRemovalAck(context.Background(), to, a) }()
+	}
+	nd.OnRemovalAck(svc.Acked)
 }

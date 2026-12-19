@@ -2,10 +2,18 @@ package protocol
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -70,6 +78,21 @@ func TestLimitSettings(t *testing.T) {
 		l.Global != (Rate{PerSecond: DefaultGlobalRate, Burst: DefaultGlobalBurst}) ||
 		l.Idempotency != (Idempotency{TTL: Keep(DefaultIdempotencyTTL), KeyTTL: Keep(DefaultIdempotencyKey), MaxBytes: DefaultIdempotencyMax, MaxKeys: DefaultIdempotencyKeys, MaxKeysPerCaller: DefaultIdempotencyKeys / 4, SettleWindow: DefaultSettleWindow}) {
 		t.Errorf("defaults = %+v", l)
+	}
+	// The tester tier is off unless a gateway sets it; set, a field left out is ten times the client's;
+	// a limit that is off is off for a tester too.
+	if l.Tester.On() {
+		t.Errorf("the tester tier is on by default: %+v", l.Tester)
+	}
+	s = Settings{Limits: Limits{Tester: Tester{Requests: Rate{Burst: 7}}}}
+	s.SetDefaults()
+	if !s.Limits.Tester.On() || s.Limits.Tester.Requests != (Rate{PerSecond: 200, Burst: 7}) || s.Limits.Tester.Calls != (Rate{PerSecond: 200, Burst: 2000}) {
+		t.Errorf("a set tester: %+v", s.Limits.Tester)
+	}
+	s = Settings{Limits: Limits{Requests: Rate{PerSecond: 5, Burst: 50}, Calls: Rate{Off: true}, Tester: Tester{Requests: Rate{Burst: 7}}}}
+	s.SetDefaults()
+	if s.Limits.Tester.Requests != (Rate{PerSecond: 50, Burst: 7}) || !s.Limits.Tester.Calls.Off {
+		t.Errorf("tester follows the client: %+v", s.Limits.Tester)
 	}
 	// A field set is kept; only the zero ones are filled.
 	s = Settings{Limits: Limits{Calls: Rate{PerSecond: 0.5}, Global: Rate{Off: true}}}
@@ -680,6 +703,140 @@ func serveBehindProxy(t *testing.T, s Settings, o Options) (*Gateway, string) {
 	return serveWith(t, s, o)
 }
 
+// serveBehindCaddy runs a real Caddy in front of a gateway with the header rules of the
+// deploy role's Caddyfile (the global block and the demo snippet, read from the template and
+// changed only in the trusted ranges, the upstream and two switches that keep a test off the
+// network), and returns the proxy's URL. trusted is Caddy's trusted_proxies for the test: the
+// test client is 127.0.0.1, so it is a trusted peer when trusted holds it. The test skips
+// where no working caddy is on PATH.
+func serveBehindCaddy(t *testing.T, trusted string, s Settings) string {
+	t.Helper()
+	bin, err := exec.LookPath("caddy")
+	if err == nil {
+		err = exec.CommandContext(t.Context(), bin, "version").Run()
+	}
+	if err != nil {
+		t.Skip("no working caddy on PATH")
+	}
+	_, gw := serveBehindProxy(t, s, Options{})
+	gu, _ := url.Parse(gw)
+	listen := func() string {
+		l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = l.Close() }()
+		return l.Addr().String()
+	}
+	front := listen()
+
+	raw, err := os.ReadFile("../../deploy/ansible/roles/ahto/templates/Caddyfile.j2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf, _, ok := strings.Cut(string(raw), "{% if ahto_domain %}")
+	if !ok {
+		t.Fatal("the Caddyfile template has no {% if ahto_domain %}: update this test")
+	}
+	for _, r := range [][2]string{
+		{"{{ ahto_cloudflare_ranges | join(' ') }}", trusted},
+		{"reverse_proxy 127.0.0.1:8080", "reverse_proxy " + gu.Host},
+		{"{\n\tservers {", "{\n\tadmin off\n\tauto_https off\n\tservers {"},
+	} {
+		if !strings.Contains(conf, r[0]) {
+			t.Fatalf("the Caddyfile template no longer has %q: update this test", r[0])
+		}
+		conf = strings.Replace(conf, r[0], r[1], 1)
+	}
+	conf += "http://" + front + " {\n\timport demo\n}\n"
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "Caddyfile")
+	if err := os.WriteFile(file, []byte(conf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), bin, "run", "--config", file, "--adapter", "caddyfile")
+	cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+dir, "XDG_CONFIG_HOME="+dir, "HOME="+dir)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	for range 100 {
+		if c, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", front); err == nil {
+			_ = c.Close()
+			return "http://" + front
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("caddy did not listen")
+	return ""
+}
+
+// The proxy's client-address rule, proven without the CDN in front: real Caddy with the
+// deploy Caddyfile's rules, a gateway with a per-client bucket of 3 requests behind it (the
+// bucket every per-client limit uses, sign-in starts included: clientOf). Each shape sends
+// four requests and reports which answered 200; a shared bucket refuses the fourth.
+func TestProxyClientAddressRule(t *testing.T) {
+	s := Settings{Limits: Limits{Requests: Rate{PerSecond: 0.001, Burst: 3}}}
+	ping := "/api/v1/base/ping?message=hi"
+	// run sends four requests with the headers hdr(i) gives and returns the four statuses.
+	run := func(t *testing.T, front string, hdr func(i int) []string) (codes [4]int) {
+		t.Helper()
+		for i := range codes {
+			codes[i], _, _ = send(t, "GET", front+ping, "", hdr(i)...)
+		}
+		return codes
+	}
+	forged := func(i int) []string {
+		return []string{"CF-Connecting-IP", fmt.Sprintf("198.51.100.%d", 10+i), "X-Real-IP", fmt.Sprintf("198.51.100.%d", 20+i), "X-Forwarded-For", fmt.Sprintf("198.51.100.%d, 198.51.100.%d", 30+i, 40+i)}
+	}
+	shared := [4]int{200, 200, 200, http.StatusTooManyRequests}
+
+	t.Run("an untrusted peer sending all three headers is one bucket, its own address", func(t *testing.T) {
+		front := serveBehindCaddy(t, "203.0.113.0/24", s)
+		if got := run(t, front, forged); got != shared {
+			t.Errorf("four requests: %v, want one shared bucket %v", got, shared)
+		}
+		// The same bucket a request with no address headers is in.
+		if code, _, _ := send(t, "GET", front+ping, ""); code != http.StatusTooManyRequests {
+			t.Errorf("a request with no headers from the same peer: %d, want 429 (the shared bucket)", code)
+		}
+	})
+
+	t.Run("a trusted peer's CF-Connecting-IP wins over a different leftmost X-Forwarded-For", func(t *testing.T) {
+		front := serveBehindCaddy(t, "127.0.0.1/32", s)
+		hdr := func(i int) []string {
+			return []string{"CF-Connecting-IP", "203.0.113.7", "X-Forwarded-For", fmt.Sprintf("198.51.100.%d, 203.0.113.99", 10+i)}
+		}
+		if got := run(t, front, hdr); got != shared {
+			t.Errorf("one real address, a different X-Forwarded-For each time: %v, want one bucket %v", got, shared)
+		}
+		if code, _, _ := send(t, "GET", front+ping, "", "CF-Connecting-IP", "203.0.113.8"); code != 200 {
+			t.Errorf("another real address: %d, want its own bucket", code)
+		}
+	})
+
+	// The client address is read from CF-Connecting-IP only: a trusted peer that sends none is
+	// keyed on its own address, whatever X-Forwarded-For holds.
+	t.Run("a trusted peer without CF-Connecting-IP is keyed on its own address", func(t *testing.T) {
+		front := serveBehindCaddy(t, "127.0.0.1/32", s)
+		hdr := func(i int) []string { return []string{"X-Forwarded-For", fmt.Sprintf("198.51.100.%d", 10+i)} }
+		if got := run(t, front, hdr); got != shared {
+			t.Errorf("four X-Forwarded-For values: %v, want one bucket %v", got, shared)
+		}
+	})
+
+	t.Run("a trusted peer without CF-Connecting-IP, the client appended to X-Forwarded-For", func(t *testing.T) {
+		front := serveBehindCaddy(t, "127.0.0.1/32", s)
+		hdr := func(i int) []string {
+			return []string{"X-Forwarded-For", fmt.Sprintf("198.51.100.%d, 203.0.113.50", 10+i)}
+		}
+		if got := run(t, front, hdr); got != shared {
+			t.Errorf("X-Forwarded-For with the client appended: %v, want one bucket %v", got, shared)
+		}
+	})
+}
+
 // KeyedMethod is the gateway's keyed rule for a gRPC method path: a write is keyed, a read, a
 // sign-in, a stream and an unknown method are not.
 func TestKeyedMethod(t *testing.T) {
@@ -769,5 +926,127 @@ func TestIdempotencyMaxKeys(t *testing.T) {
 		if tc.keys == 100 && tc.caller == 0 && l.Idempotency.MaxKeysPerCaller != 25 {
 			t.Errorf("%s: share %d, want 25", name, l.Idempotency.MaxKeysPerCaller)
 		}
+	}
+}
+
+// A signed-in tester (Options.Tester) is limited by person, at the tester rates, and not by address:
+// a visitor stays at the client rates, a second person has a bucket of their own, the same person
+// from another address shares theirs, and the global limit still caps testers (atlas/prd/0017).
+func TestTesterLimits(t *testing.T) {
+	// The session secret names the person: "aa" is alice, "bb" is bob, any other is no tester.
+	secret := func(b string) string { return strings.Repeat(b, 32) }
+	hash := func(b string) [32]byte { raw, _ := hex.DecodeString(secret(b)); return sha256.Sum256(raw) }
+	people := map[[32]byte]string{hash("aa"): "alice", hash("bb"): "bob"}
+	tester := func(c *Caller) string { return people[c.Session] }
+	serve := func(t *testing.T, global Rate, tier bool) func(ip, session string, most int) int {
+		limits := Limits{Requests: Rate{PerSecond: 0.001, Burst: 2}, Calls: Rate{PerSecond: 0.001, Burst: 2}, Global: global}
+		if tier {
+			limits.Tester = Tester{Requests: Rate{PerSecond: 0.001, Burst: 6}, Calls: Rate{PerSecond: 0.001, Burst: 5}}
+		}
+		_, url := serveBehindProxy(t, Settings{Limits: limits}, Options{Local: []Local{echo(t, "echo")}, Tester: tester})
+		// calls is how many calls the caller makes before the first refusal, at most most.
+		return func(ip, session string, most int) int {
+			h := []string{proxied, ip}
+			if session != "" {
+				h = append(h, SessionHeader, session)
+			}
+			n := 0
+			for n < most {
+				if code, _, _ := send(t, "POST", url+"/v1/echo/say", `{"text":"x"}`, h...); code != http.StatusOK {
+					break
+				}
+				n++
+			}
+			return n
+		}
+	}
+
+	t.Run("tiers", func(t *testing.T) {
+		calls := serve(t, Rate{PerSecond: 1000, Burst: 1000}, true)
+		for _, r := range []struct {
+			who, ip, session string
+			want             int
+		}{
+			{"a visitor: the client burst", "203.0.113.1", "", 2},
+			{"a signed-in caller the hook names no one for: a visitor", "203.0.113.2", secret("cc"), 2},
+			{"alice: the tester burst", "203.0.113.3", secret("aa"), 5},
+			{"alice from another address: the same bucket, per credential", "203.0.113.4", secret("aa"), 0},
+			{"bob from the address of a visitor: a bucket of his own", "203.0.113.1", secret("bb"), 5},
+		} {
+			if got := calls(r.ip, r.session, 20); got != r.want {
+				t.Errorf("%s: %d calls, want %d", r.who, got, r.want)
+			}
+		}
+	})
+
+	// Off by default: the same gateway with no tester set counts a named person as a client.
+	t.Run("off unless set", func(t *testing.T) {
+		calls := serve(t, Rate{PerSecond: 1000, Burst: 1000}, false)
+		if got := calls("203.0.113.7", secret("aa"), 20); got != 2 {
+			t.Errorf("a tester on a gateway with no tester tier made %d calls, want the client burst 2", got)
+		}
+	})
+
+	t.Run("global cap", func(t *testing.T) {
+		calls := serve(t, Rate{PerSecond: 0.001, Burst: 3}, true)
+		if got := calls("203.0.113.5", secret("aa"), 20); got != 3 {
+			t.Errorf("a tester made %d calls, want the global cap 3", got)
+		}
+		if got := calls("203.0.113.6", secret("bb"), 20); got != 0 {
+			t.Errorf("a second tester made %d calls past the global cap", got)
+		}
+	})
+}
+
+// A WebSocket that began as a tester's keeps the tester rate only while the tester is one: the tier is
+// asked again for each call, so a person revoked or ended after the upgrade falls to the client rate at once.
+func TestTesterWebSocketRechecked(t *testing.T) {
+	var revoked atomic.Bool
+	tester := func(*Caller) string {
+		if revoked.Load() {
+			return ""
+		}
+		return "alice"
+	}
+	limits := Limits{Requests: Rate{PerSecond: 1000, Burst: 1000}, Calls: Rate{PerSecond: 0.001, Burst: 2},
+		Tester: Tester{Requests: Rate{PerSecond: 1000, Burst: 1000}, Calls: Rate{PerSecond: 0.001, Burst: 20}}, Global: Rate{PerSecond: 1000, Burst: 1000}}
+	_, url := serveBehindProxy(t, Settings{Limits: limits}, Options{Local: []Local{echo(t, "echo")}, Tester: tester})
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	c := dial(ctx, t, url+"/ws", "", proxied, "203.0.113.9", SessionHeader, strings.Repeat("aa", 32))
+	call := func() string {
+		raw, _ := json.Marshal(Frame{Type: FrameCall, ID: "c", Rpc: "echo.Say", Body: json.RawMessage(`{"text":"x"}`)})
+		if err := c.Write(ctx, websocket.MessageText, raw); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			_, raw, err := c.Read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var f Frame
+			_ = json.Unmarshal(raw, &f)
+			if f.Type == FrameEnd {
+				return "ok"
+			}
+			if f.Type == FrameError {
+				return "refused"
+			}
+		}
+	}
+	for i := range 5 { // past the client burst of 2: the tester rate
+		if got := call(); got != "ok" {
+			t.Fatalf("call %d as a tester: %s", i, got)
+		}
+	}
+	revoked.Store(true)
+	refused := false
+	for range 3 { // the client bucket has 2 tokens and takes no more
+		if call() == "refused" {
+			refused = true
+		}
+	}
+	if !refused {
+		t.Error("a tester revoked after the upgrade kept the tester rate on its open socket")
 	}
 }

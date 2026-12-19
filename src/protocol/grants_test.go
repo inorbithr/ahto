@@ -16,8 +16,9 @@ const grantsFile = "../../docs/grants.md"
 func TestEveryRpcDeclaresANeed(t *testing.T) {
 	// The identity rpcs a signed-in person calls on its own, and the ones a visitor without
 	// a session may: named here so adding one is a visible change.
-	session := []string{"GetSession", "SignOut", "SignQuorumRequest", "RevokeSession", "AddCredential", "GetPerson", "ListCredentials", "ListSessions"}
-	public := []string{"CreateSignInChallenge", "VerifySignIn", "CreateOneTimeCode", "AcceptInvite"}
+	session := []string{"GetSession", "SignOut", "SignQuorumRequest", "RevokeSession", "AddCredential", "GetPerson", "ListCredentials", "ListSessions", "LiftSuspension", "ConfirmRemovalStep"}
+	public := []string{"CreateSignInChallenge", "VerifySignIn", "CreateOneTimeCode", "AcceptInvite", "PeekInvite",
+		"StartProviderSignIn", "FinishProviderSignIn", "CompleteSignIn", "WatchSignIn", "BindDeviceKey"} // RFC 0059
 	rpcs := CatalogRpcs()
 	if len(rpcs) < 150 {
 		t.Fatalf("only %d rpcs", len(rpcs))
@@ -46,7 +47,7 @@ func TestEveryRpcDeclaresANeed(t *testing.T) {
 			}
 		}
 		if n == optionsv1.Need_NEED_PUBLIC != (own && slices.Contains(public, name)) {
-			t.Errorf("%s: public is the four sign-in rpcs and no other, has %s", full, NeedName(n))
+			t.Errorf("%s: public is the sign-in rpcs and no other, has %s", full, NeedName(n))
 		}
 		if n == optionsv1.Need_NEED_SESSION != (own && slices.Contains(session, name)) {
 			t.Errorf("%s: session is the listed identity rpcs and no other, has %s", full, NeedName(n))

@@ -1,7 +1,9 @@
 package p2p
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -14,7 +16,9 @@ import (
 	"github.com/libp2p/go-libp2p/core/peerstore"
 	"github.com/libp2p/go-libp2p/core/routing"
 	ma "github.com/multiformats/go-multiaddr"
+	"github.com/rs/zerolog"
 
+	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
 	"github.com/inorbithr/ahto/src/testwait"
 )
 
@@ -348,5 +352,72 @@ func TestDHTKeepsNoProviderOrValueRecords(t *testing.T) {
 	}
 	if _, err := nd.dht.GetValue(ctx, "/v/key"); !errors.Is(err, routing.ErrNotSupported) {
 		t.Errorf("GetValue = %v, want routing.ErrNotSupported (DisableValues is gone)", err)
+	}
+}
+
+// An admitted phone (a client member) is not dialed: it announces no address and dials out.
+// The skip is logged once at debug level. A desktop member with no way to be reached still
+// gets "member not reached", so a real unreachable member is not hidden.
+func TestDialSkipsClientMember(t *testing.T) {
+	key, ca, l := testMeshCA(t)
+	s := testSettings(t, ModeServer)
+	self, phone, desktop := keyFor(t, s), randomID(t), randomID(t)
+	admit(t, l, key, self, "server")
+	if _, err := l.Add(key, Entry{Action: ActAdmit, Peer: phone.String(), Name: "phone", Roles: []string{RoleMember, RoleClient}}); err != nil {
+		t.Fatal(err)
+	}
+	admit(t, l, key, desktop, "desktop")
+	net := Network{ID: "acme", CA: ca}
+	if err := l.Save(s.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	nd := start(t, s, net)
+	var buf bytes.Buffer
+	nd.lg = zerolog.New(&buf).Level(zerolog.DebugLevel)
+	nd.setDialOK(func(ma.Multiaddr) bool { return true }) // a refused loopback port stands for an unreachable address
+	dead := mas(t, "/ip4/127.0.0.1/tcp/1")
+	nd.h.Peerstore().AddAddrs(phone, dead, peerstore.TempAddrTTL)
+	nd.h.Peerstore().AddAddrs(desktop, dead, peerstore.TempAddrTTL)
+	nd.dialMembers(context.Background())
+	nd.tried = nil // a second round, with the retry wait over
+	nd.dialMembers(context.Background())
+	var notReached, skipped []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		switch m["message"] {
+		case "p2p: member not reached":
+			notReached = append(notReached, m)
+		case "p2p: member not dialed: a client member dials out":
+			skipped = append(skipped, m)
+		}
+	}
+	if len(notReached) != 2 || notReached[0]["name"] != "desktop" || notReached[0]["level"] != "info" {
+		t.Errorf("not reached lines = %v, want the desktop twice, the first at info", notReached)
+	}
+	if len(skipped) != 1 || skipped[0]["name"] != "phone" || skipped[0]["level"] != "debug" {
+		t.Errorf("skip lines = %v, want one debug line for the phone", skipped)
+	}
+	if _, tried := nd.tried[phone]; tried {
+		t.Error("the phone was dialed")
+	}
+}
+
+// AdmitMember gives a phone's request the client role, and leaves other devices alone.
+func TestWithClientRole(t *testing.T) {
+	in := &p2pv1.AdmitMemberRequest{Network: "acme", PeerId: "p"}
+	got := withClientRole(in)
+	if !slices.Equal(got.GetRoles(), []string{RoleMember, RoleClient}) || len(in.GetRoles()) != 0 {
+		t.Errorf("roles = %v (request %v), want member and client, request untouched", got.GetRoles(), in.GetRoles())
+	}
+	in.Roles = []string{RoleRelay}
+	if got := withClientRole(in); !slices.Equal(got.GetRoles(), []string{RoleRelay, RoleClient}) {
+		t.Errorf("roles = %v", got.GetRoles())
+	}
+	in.Roles = []string{RoleClient}
+	if withClientRole(in) != in {
+		t.Error("a request with the client role was copied")
 	}
 }

@@ -25,7 +25,7 @@ import { bytesText } from "../format.ts";
 import { KeyHint, Note, PICKED, useSize } from "../parts.tsx";
 import { churn, groupUnder, languageOf, langTone, roleCounts, roleLabel, treemap, type FileStat } from "../workbench-data.ts";
 import { blobHref, join, num, People, useChanges, useFiles } from "./lenses.tsx";
-import { Kv, LeftPanel, RightPanel, Sec, type At } from "./workbench.tsx";
+import { Kv, LeftPanel, RightPanel, Sec, type At } from "./shell.tsx";
 
 
 // ── Layout ──────────────────────────────────────────────────────────────────

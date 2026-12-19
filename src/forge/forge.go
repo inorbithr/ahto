@@ -113,34 +113,37 @@ func (c *Client) client() *http.Client {
 	return &http.Client{Timeout: timeout}
 }
 
-// secret is a token. It prints as *** however it is formatted or encoded, so one that
-// reaches a log line, an error or a JSON document by mistake does not leak; reveal is the
-// only way to the text, and request is the only caller.
-type secret string
+// Secret is a token or a client secret. It prints as *** however it is formatted or
+// encoded, so one that reaches a log line, an error or a JSON document by mistake does not
+// leak; Reveal is the only way to the text, and the code that puts it on a request is the
+// only caller. The sign-in providers (src/identity/provider) hold theirs in this type.
+type Secret string
 
-func (secret) String() string               { return "***" }
-func (secret) GoString() string             { return "forge.secret(***)" }
-func (secret) Format(f fmt.State, _ rune)   { _, _ = io.WriteString(f, "***") }
-func (secret) MarshalJSON() ([]byte, error) { return []byte(`"***"`), nil }
-func (secret) MarshalText() ([]byte, error) { return []byte("***"), nil }
-func (s secret) reveal() string             { return string(s) }
+func (Secret) String() string               { return "***" }
+func (Secret) GoString() string             { return "forge.Secret(***)" }
+func (Secret) Format(f fmt.State, _ rune)   { _, _ = io.WriteString(f, "***") }
+func (Secret) MarshalJSON() ([]byte, error) { return []byte(`"***"`), nil }
+func (Secret) MarshalText() ([]byte, error) { return []byte("***"), nil }
 
-func (c *Client) token(ctx context.Context) secret {
+// Reveal is the text of the secret.
+func (s Secret) Reveal() string { return string(s) }
+
+func (c *Client) token(ctx context.Context) Secret {
 	switch {
 	case c.GitHubToken != "":
-		return secret(c.GitHubToken)
+		return Secret(c.GitHubToken)
 	case c.Token != nil:
-		return secret(c.Token(ctx))
+		return Secret(c.Token(ctx))
 	}
 	if t := os.Getenv("GH_TOKEN"); t != "" {
-		return secret(t)
+		return Secret(t)
 	}
-	return secret(os.Getenv("GITHUB_TOKEN"))
+	return Secret(os.Getenv("GITHUB_TOKEN"))
 }
 
 // get is GetJSON with this client's http client and token.
 func (c *Client) get(ctx context.Context, url string, v any) (string, error) {
-	return GetJSON(ctx, c.client(), url, c.token(ctx).reveal(), v)
+	return GetJSON(ctx, c.client(), url, c.token(ctx).Reveal(), v)
 }
 
 // GetJSON GETs url into v with GitHub's JSON headers; a non-empty token goes in the
@@ -208,7 +211,18 @@ func status(resp *http.Response, who string) error {
 		(resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != ""):
 		return fmt.Errorf("%s: %w (set GH_TOKEN for a higher limit)", who, ErrRateLimited)
 	}
-	return fmt.Errorf("%s answered %s for %s", who, resp.Status, resp.Request.URL.Path)
+	return &StatusError{Who: who, Status: resp.Status, Code: resp.StatusCode, Path: resp.Request.URL.Path}
+}
+
+// StatusError is any other non-2xx answer; a caller that must tell a 401 from a 5xx (the
+// sign-in providers' checks) reads Code. It never holds the request's headers or body.
+type StatusError struct {
+	Who, Status, Path string
+	Code              int
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%s answered %s for %s", e.Who, e.Status, e.Path)
 }
 
 // nextLink is the rel="next" URL of a Link header.

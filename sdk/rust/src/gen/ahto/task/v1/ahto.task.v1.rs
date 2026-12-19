@@ -39,6 +39,10 @@ pub struct Task {
     /// Who does it, in any form the team uses.
     #[prost(string, tag="12")]
     pub assignee: ::prost::alloc::string::String,
+    /// What assignee names, read from it (RFC 0056): "agent" when it starts with agent: (such
+    /// as agent:reviewer), else "person"; empty when there is no assignee. Not stored.
+    #[prost(string, tag="23")]
+    pub assignee_kind: ::prost::alloc::string::String,
     /// The repository it is about, as ListRepositories gives its id. Empty is none.
     #[prost(string, tag="13")]
     pub repository_id: ::prost::alloc::string::String,
@@ -60,20 +64,20 @@ pub struct Task {
     pub version: ::prost::alloc::string::String,
     /// When it was added.
     #[prost(message, optional, tag="19")]
-    pub created_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub created_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The peer id of the node that added it.
     #[prost(string, tag="20")]
     pub created_by: ::prost::alloc::string::String,
     /// When the last op changed it.
     #[prost(message, optional, tag="21")]
-    pub updated_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub updated_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The forge issue this task is linked to (atlas/rfc/0046). Unset is none.
     #[prost(message, optional, tag="22")]
     pub issue: ::core::option::Option<IssueRef>,
     /// The absolute folder paths this task is about, usually set on a project (a root) as
     /// its checkout or working folder, such as /Users/me/company/croai. A ListTasks or
     /// ListNext with folder finds the task by them. Stored cleaned, without a trailing slash.
-    #[prost(string, repeated, tag="23")]
+    #[prost(string, repeated, tag="24")]
     pub folders: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// IssueRef is the link from a task to a forge issue. The link is task data: it travels
@@ -108,10 +112,10 @@ pub struct IssueObserved {
     pub pr: ::prost::alloc::string::String,
     /// When the issue was last read.
     #[prost(message, optional, tag="3")]
-    pub read_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub read_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When the last pass that reached the forge ended.
     #[prost(message, optional, tag="4")]
-    pub synced_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub synced_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Why the last pass failed, in words that carry no secret. Empty when it worked.
     #[prost(string, tag="5")]
     pub last_error: ::prost::alloc::string::String,
@@ -184,7 +188,7 @@ pub struct Op {
     pub sig: ::prost::alloc::vec::Vec<u8>,
     /// When it was written, from hlc.
     #[prost(message, optional, tag="9")]
-    pub at: ::core::option::Option<::prost_types::Timestamp>,
+    pub at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Who wrote it when it was not a person at a node: forge-sync for the issue sync. Empty
     /// otherwise.
     #[prost(string, tag="10")]
@@ -452,7 +456,7 @@ pub struct UpdateTaskRequest {
     /// The fields to change: title, body, size, hours, start_on, due_on, labels, folders,
     /// assignee, repository_id, acceptance, evidence, pr and issue (an unset issue clears the link).
     #[prost(message, optional, tag="4")]
-    pub update_mask: ::core::option::Option<::prost_types::FieldMask>,
+    pub update_mask: ::core::option::Option<::pbjson_types::FieldMask>,
 }
 /// UpdateTaskResponse is the output of UpdateTask.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -893,7 +897,7 @@ pub struct TaskExport {
     pub peer_id: ::prost::alloc::string::String,
     /// When it was exported.
     #[prost(message, optional, tag="3")]
-    pub exported_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub exported_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Every op, oldest first.
     #[prost(message, repeated, tag="4")]
     pub ops: ::prost::alloc::vec::Vec<Op>,
@@ -917,6 +921,309 @@ pub struct ImportResponse {
     /// The tasks the store holds after the import, removed ones left out.
     #[prost(int32, tag="3")]
     pub tasks: i32,
+}
+/// Role is the record of one role of a project: who holds it, until when, and what the
+/// holder wrote for the next holder. The field names follow Ahto Term's lead record (its
+/// RFC 0026) so that a client shows either one without a second mapping.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Role {
+    /// The project, as the caller named it.
+    #[prost(string, tag="1")]
+    pub project: ::prost::alloc::string::String,
+    /// The role's name inside the project, for example lead.
+    #[prost(string, tag="2")]
+    pub name: ::prost::alloc::string::String,
+    /// The role's id: the project, a slash, the name.
+    #[prost(string, tag="3")]
+    pub role: ::prost::alloc::string::String,
+    /// Who holds it. Unset while nobody does.
+    #[prost(message, optional, tag="4")]
+    pub holder: ::core::option::Option<RoleHolder>,
+    #[prost(message, optional, tag="5")]
+    pub lease: ::core::option::Option<RoleLease>,
+    /// Changes of holder so far, the first claim not counted.
+    #[prost(int32, tag="6")]
+    pub hop: i32,
+    /// Whether the holder's lease is live now.
+    #[prost(bool, tag="7")]
+    pub live: bool,
+    /// The log folded to the latest entry of each kind and key, oldest first.
+    #[prost(message, repeated, tag="8")]
+    pub entries: ::prost::alloc::vec::Vec<RoleEntry>,
+    /// How many events the role has in the op log.
+    #[prost(int32, tag="9")]
+    pub ops: i32,
+    /// Two holders at one epoch, from two nodes that claimed while apart. Unset when the
+    /// log has none. The first in log order holds the role; the other's writes are ignored.
+    #[prost(message, optional, tag="10")]
+    pub conflict: ::core::option::Option<RoleConflict>,
+    /// The view of a caller that holds only the read grant: the holder's name, the epoch and
+    /// the lease times, with no session, node, pane, session names or log entries.
+    #[prost(bool, tag="11")]
+    pub restricted: bool,
+}
+/// RoleConflict says two sessions claimed one epoch.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RoleConflict {
+    #[prost(int64, tag="1")]
+    pub epoch: i64,
+    /// The sessions; empty in a restricted view.
+    #[prost(string, repeated, tag="2")]
+    pub sessions: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// RoleHolder is the session that holds a role.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RoleHolder {
+    /// The agent's session id.
+    #[prost(string, tag="1")]
+    pub session: ::prost::alloc::string::String,
+    /// How people read the session: a tab or an agent name.
+    #[prost(string, tag="2")]
+    pub name: ::prost::alloc::string::String,
+    /// The node or machine the session runs on.
+    #[prost(string, tag="3")]
+    pub node: ::prost::alloc::string::String,
+    /// The pane of a terminal app the session sits in (Ahto Term's pane key).
+    #[prost(string, tag="4")]
+    pub pane: ::prost::alloc::string::String,
+    /// Since when the session holds the role.
+    #[prost(message, optional, tag="5")]
+    pub since: ::core::option::Option<::pbjson_types::Timestamp>,
+}
+/// RoleLease is the time left on a holder's claim.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RoleLease {
+    /// The lease ends here unless it is renewed: 120 seconds after the last renewal.
+    #[prost(message, optional, tag="1")]
+    pub until: ::core::option::Option<::pbjson_types::Timestamp>,
+    /// Raised by one at every change of holder. A write names the epoch it holds.
+    #[prost(int64, tag="2")]
+    pub epoch: i64,
+    /// When the holder last renewed or wrote.
+    #[prost(message, optional, tag="3")]
+    pub seen_at: ::core::option::Option<::pbjson_types::Timestamp>,
+}
+/// RoleRef points at what an entry is about.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RoleRef {
+    /// commit, pr, task, ask, artifact, rfc, adr, test or worktree.
+    #[prost(string, tag="1")]
+    pub kind: ::prost::alloc::string::String,
+    /// What it points to: a commit id, PR number, task id, ask id or path.
+    #[prost(string, tag="2")]
+    pub r#ref: ::prost::alloc::string::String,
+    /// A short title for people to read.
+    #[prost(string, tag="3")]
+    pub title: ::prost::alloc::string::String,
+}
+/// RoleEntry is one line of the handoff log.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct RoleEntry {
+    /// objective, decision, done, pending, constraint, note, link, monitor or worker.
+    #[prost(string, tag="1")]
+    pub kind: ::prost::alloc::string::String,
+    /// The stable id of the item; an entry with the same kind and key replaces the older.
+    #[prost(string, tag="2")]
+    pub key: ::prost::alloc::string::String,
+    /// At most 400 characters, masked.
+    #[prost(string, tag="3")]
+    pub text: ::prost::alloc::string::String,
+    /// Why, for a decision or a constraint.
+    #[prost(string, tag="4")]
+    pub why: ::prost::alloc::string::String,
+    #[prost(message, repeated, tag="5")]
+    pub refs: ::prost::alloc::vec::Vec<RoleRef>,
+    /// For a pending item: ready, doing, blocked or done.
+    #[prost(string, tag="6")]
+    pub state: ::prost::alloc::string::String,
+    /// What a blocked item waits on: an approval id, a task id or a worker session.
+    #[prost(string, tag="7")]
+    pub blocked_on: ::prost::alloc::string::String,
+    /// The ahto task of a pending item.
+    #[prost(string, tag="8")]
+    pub task_id: ::prost::alloc::string::String,
+    /// The writing session.
+    #[prost(string, tag="9")]
+    pub by: ::prost::alloc::string::String,
+    /// The writer's name as people read it.
+    #[prost(string, tag="10")]
+    pub name: ::prost::alloc::string::String,
+    /// The writer's epoch.
+    #[prost(int64, tag="11")]
+    pub epoch: i64,
+    #[prost(message, optional, tag="12")]
+    pub at: ::core::option::Option<::pbjson_types::Timestamp>,
+    #[prost(string, tag="13")]
+    pub op_id: ::prost::alloc::string::String,
+}
+/// ClaimRoleRequest is the input of ClaimRole and TakeOverRole.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ClaimRoleRequest {
+    /// The project, as a name or a root task's id. The same string must be used every time.
+    #[prost(string, tag="1")]
+    pub project: ::prost::alloc::string::String,
+    /// The role inside the project, for example lead.
+    #[prost(string, tag="2")]
+    pub name: ::prost::alloc::string::String,
+    /// The claiming agent's session id.
+    #[prost(string, tag="3")]
+    pub session: ::prost::alloc::string::String,
+    /// How people read the session.
+    #[prost(string, tag="4")]
+    pub holder_name: ::prost::alloc::string::String,
+    /// The node the session runs on, for people to read.
+    #[prost(string, tag="5")]
+    pub node: ::prost::alloc::string::String,
+    /// The terminal pane the session runs in, for people to read.
+    #[prost(string, tag="6")]
+    pub pane: ::prost::alloc::string::String,
+    /// The lease token of the holder, to renew the lease. A claim while another session's
+    /// lease is live is refused whatever the session label says, so a session that does not
+    /// have the token cannot keep or take the role.
+    #[prost(string, tag="7")]
+    pub token: ::prost::alloc::string::String,
+    /// The epoch the token was given at (role.lease.epoch of the claim). Required with a token,
+    /// to renew: 0 or a wrong one is refused as stale.
+    #[prost(int64, tag="8")]
+    pub epoch: i64,
+}
+/// ClaimRoleResponse is the output of ClaimRole.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ClaimRoleResponse {
+    /// The role after the call. A new holder gets the log too, to read on start; a renewal
+    /// answers the holder and the lease only.
+    #[prost(message, optional, tag="1")]
+    pub role: ::core::option::Option<Role>,
+    /// The session already held the role: only its lease was renewed.
+    #[prost(bool, tag="2")]
+    pub renewed: bool,
+    /// The role was taken from a holder whose lease had run out.
+    #[prost(bool, tag="3")]
+    pub took_over: bool,
+    /// The lease token of a new holder: 32 random bytes in hex, shown only here. The node
+    /// keeps its hash and no log, history, export or later answer holds the token. Keep it
+    /// as a secret; a lost token means waiting for the lease to lapse or an admin takeover.
+    /// The epoch to send with it is in role.lease.epoch.
+    #[prost(string, tag="4")]
+    pub token: ::prost::alloc::string::String,
+}
+/// ReleaseRoleRequest is the input of ReleaseRole.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReleaseRoleRequest {
+    /// The project, as a name or a root task's id, as given at the claim.
+    #[prost(string, tag="1")]
+    pub project: ::prost::alloc::string::String,
+    /// The role inside the project, for example lead.
+    #[prost(string, tag="2")]
+    pub name: ::prost::alloc::string::String,
+    /// The holder's session id, a label for people to read; the token decides who holds.
+    #[prost(string, tag="3")]
+    pub session: ::prost::alloc::string::String,
+    /// The holder's lease token.
+    #[prost(string, tag="4")]
+    pub token: ::prost::alloc::string::String,
+    /// The epoch the holder holds. Required: 0 or a wrong one is refused as stale.
+    #[prost(int64, tag="5")]
+    pub epoch: i64,
+}
+/// ReleaseRoleResponse is the output of ReleaseRole.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ReleaseRoleResponse {
+    #[prost(message, optional, tag="1")]
+    pub role: ::core::option::Option<Role>,
+}
+/// TakeOverRoleRequest is the input of TakeOverRole.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TakeOverRoleRequest {
+    /// The new holder, as in ClaimRole.
+    #[prost(message, optional, tag="1")]
+    pub claim: ::core::option::Option<ClaimRoleRequest>,
+    /// Why the owner takes the role. Kept in the log.
+    #[prost(string, tag="2")]
+    pub reason: ::prost::alloc::string::String,
+}
+/// TakeOverRoleResponse is the output of TakeOverRole.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct TakeOverRoleResponse {
+    #[prost(message, optional, tag="1")]
+    pub role: ::core::option::Option<Role>,
+    /// The session that lost the role, empty when nobody held it.
+    #[prost(string, tag="2")]
+    pub from_session: ::prost::alloc::string::String,
+    /// The new holder's lease token, as in ClaimRoleResponse.
+    #[prost(string, tag="3")]
+    pub token: ::prost::alloc::string::String,
+}
+/// NoteRoleRequest is the input of NoteRole.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct NoteRoleRequest {
+    /// The project, as a name or a root task's id, as given at the claim.
+    #[prost(string, tag="1")]
+    pub project: ::prost::alloc::string::String,
+    /// The role inside the project, for example lead.
+    #[prost(string, tag="2")]
+    pub name: ::prost::alloc::string::String,
+    /// A label for the writing session, for people to read. The token decides who may write.
+    #[prost(string, tag="3")]
+    pub session: ::prost::alloc::string::String,
+    /// The epoch the writer holds. Required: 0 or a wrong one is refused as stale.
+    #[prost(int64, tag="4")]
+    pub epoch: i64,
+    /// One of the kinds of RoleEntry, or drop to remove the entry with this key.
+    #[prost(string, tag="5")]
+    pub kind: ::prost::alloc::string::String,
+    /// Empty makes a new key, such as d-7.
+    #[prost(string, tag="6")]
+    pub key: ::prost::alloc::string::String,
+    /// The entry's text, at most 400 characters; secret-looking values are masked.
+    #[prost(string, tag="7")]
+    pub text: ::prost::alloc::string::String,
+    /// Why, at most 400 characters; secret-looking values are masked.
+    #[prost(string, tag="8")]
+    pub why: ::prost::alloc::string::String,
+    /// What the entry points to, at most 8.
+    #[prost(message, repeated, tag="9")]
+    pub refs: ::prost::alloc::vec::Vec<RoleRef>,
+    /// The entry's state, one of the RoleEntry states.
+    #[prost(string, tag="10")]
+    pub state: ::prost::alloc::string::String,
+    /// What the entry waits for, such as an ask id.
+    #[prost(string, tag="11")]
+    pub blocked_on: ::prost::alloc::string::String,
+    /// The task the entry is about, if any.
+    #[prost(string, tag="12")]
+    pub task_id: ::prost::alloc::string::String,
+    /// The holder's lease token.
+    #[prost(string, tag="13")]
+    pub token: ::prost::alloc::string::String,
+}
+/// NoteRoleResponse is the output of NoteRole.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct NoteRoleResponse {
+    #[prost(message, optional, tag="1")]
+    pub entry: ::core::option::Option<RoleEntry>,
+    /// Whether text, why or a ref held something that looked like a secret and was masked.
+    #[prost(bool, tag="2")]
+    pub masked: bool,
+}
+/// GetRoleRequest is the input of GetRole.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetRoleRequest {
+    /// The project, as a name or a root task's id, as given at the claim.
+    #[prost(string, tag="1")]
+    pub project: ::prost::alloc::string::String,
+    /// The role inside the project, for example lead.
+    #[prost(string, tag="2")]
+    pub name: ::prost::alloc::string::String,
+}
+/// GetRoleResponse is the output of GetRole.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GetRoleResponse {
+    #[prost(message, optional, tag="1")]
+    pub role: ::core::option::Option<Role>,
+    /// A sentence for a person: "held by <name> (session abcd), alive 40s ago" or "free".
+    #[prost(string, tag="2")]
+    pub summary: ::prost::alloc::string::String,
 }
 /// State is where a task stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]

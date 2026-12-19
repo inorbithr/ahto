@@ -117,3 +117,37 @@ func TestFolderScope(t *testing.T) {
 		t.Errorf("after import, folder /x/ahto = %v, %v", titles(moved.GetTasks()), err)
 	}
 }
+
+// BenchmarkListTasksFolder lists one project of five (200 tasks each). ParentID is the
+// existing scoped list (main's path); Folder is the same list found by the folder bound to
+// the project, so the difference is the cost of finding the project.
+func BenchmarkListTasksFolder(b *testing.B) {
+	st := openStore(b)
+	var target string
+	for p := range 5 {
+		root := add(b, st, "", "project", func(r *taskv1.AddTaskRequest) {
+			if p == 3 {
+				r.Folders = []string{"/x/proj3"}
+			}
+		})
+		if p == 3 {
+			target = root.GetId()
+		}
+		for range 200 {
+			add(b, st, root.GetId(), "step")
+		}
+	}
+	for name, req := range map[string]*taskv1.ListTasksRequest{
+		"ParentID": {ParentId: target, PageSize: 50},
+		"Folder":   {Folder: "/x/proj3/sub", PageSize: 50},
+	} {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := st.ListTasks(b.Context(), req); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

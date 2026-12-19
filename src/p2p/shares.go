@@ -1,7 +1,14 @@
 package p2p
 
 import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"sync/atomic"
+	"time"
+
+	"github.com/libp2p/go-libp2p/core/peer"
 
 	"github.com/inorbithr/ahto/src/internal/repoglob"
 )
@@ -51,11 +58,18 @@ type rule struct {
 }
 
 // Shares is what this node gives each network, compiled from settings and swapped whole on
-// reload. Allows is the check each path that lets data out of the node asks. Today one
-// does: a run dispatched here by a peer (agent.Server.Dispatch) needs AccessRun. The paths
+// reload. Allows is the check each path that lets data out of the node asks. Today two
+// do: a run dispatched here by a peer (agent.Server.Dispatch) needs AccessRun, and a
+// member's read of a repository (identity.Service.Authorize) needs AccessRead. The paths
 // that carry repositories (RFC 0008 chunk 5) will ask it too.
+//
+// It is also the one place that says a repository may never leave this node (RFC 0062): the
+// node-local never_share list. Barred answers it for the paths that are not a share (a bundle
+// publish, a scoped grant, a remote admin's read), and Allows asks it before any share glob, so
+// no glob, however wide, shares a barred repository.
 type Shares struct {
 	rules atomic.Pointer[map[string][]rule]
+	never atomic.Pointer[[]string]
 }
 
 // NewShares compiles the networks' share lists.
@@ -81,6 +95,76 @@ func (s *Shares) Set(networks []Network) {
 	s.rules.Store(&m)
 }
 
+// SetNever replaces the never_share list: globs over repository identity keys that no share,
+// grant, dispatch list or bundle may let out of this node (RFC 0062). It is swapped whole, like
+// Set. An entry repoglob does not accept refuses the whole list and leaves the one in force
+// untouched, so a bad edit never drops a bar (Settings.Validate refuses it first, at start and
+// on every reload).
+func (s *Shares) SetNever(globs []string) error {
+	if err := errors.Join(badNeverGlobs(globs)...); err != nil {
+		return err
+	}
+	kept := slices.Clone(globs)
+	s.never.Store(&kept)
+	return nil
+}
+
+// badNeverGlobs is one error for each never_share entry that is not a repository glob, the one
+// check SetNever and CheckNeverShare share.
+func badNeverGlobs(globs []string) (errs []error) {
+	for i, g := range globs {
+		if !repoglob.Valid(g) {
+			errs = append(errs, fmt.Errorf("never_share[%d]: %q is not a repository glob such as github.com/acme/*", i, g))
+		}
+	}
+	return errs
+}
+
+// Barring reports whether any repository is barred, so a caller can skip work that only
+// matters then. False for a nil Shares. It takes no lock and allocates nothing.
+func (s *Shares) Barring() bool {
+	if s == nil {
+		return false
+	}
+	n := s.never.Load()
+	return n != nil && len(*n) > 0
+}
+
+// Barred reports whether repo, an identity key, is on the never_share list. A nil Shares and an
+// empty list bar nothing. It takes no lock and allocates nothing.
+func (s *Shares) Barred(repo string) bool {
+	if s == nil {
+		return false
+	}
+	n := s.never.Load()
+	return n != nil && repoglob.DenyAny(*n, repo)
+}
+
+// CheckNeverShare is the startup refusal of RFC 0062: a never_share entry must be a repository
+// glob, and a share entry or an agents.dispatch.repos entry that names a barred repository
+// outright (no wildcard) is a mistake the node will not start with. A wildcard entry is fine:
+// Allows leaves the barred repositories out when it is asked.
+func CheckNeverShare(never []string, networks []Network, dispatchRepos []string) error {
+	if len(never) == 0 {
+		return nil
+	}
+	errs := badNeverGlobs(never)
+	named := func(where, entry string) {
+		if !strings.ContainsAny(entry, `*?[\`) && repoglob.DenyAny(never, entry) {
+			errs = append(errs, fmt.Errorf("%s: %q is on never_share; take it off one of the two lists", where, entry))
+		}
+	}
+	for _, n := range networks {
+		for j, sh := range n.Share {
+			named(fmt.Sprintf("p2p.networks[%s].share[%d].repo", n.ID, j), sh.Repo)
+		}
+	}
+	for i, r := range dispatchRepos {
+		named(fmt.Sprintf("agents.dispatch.repos[%d]", i), r)
+	}
+	return errors.Join(errs...)
+}
+
 // List is network's share list as Allows enforces it: the entries Set kept, in settings
 // order, with their access spelled out. Nil for an unknown network or one sharing nothing.
 func (s *Shares) List(network string) []Share {
@@ -100,10 +184,11 @@ func (s *Shares) List(network string) []Share {
 }
 
 // Allows reports whether network may have access a to repo, a repository identity key.
-// A nil Shares, an unknown network, an empty repo and AccessNone are refused. It takes no lock and
+// A nil Shares, an unknown network, an empty repo, AccessNone and a repository on the never_share
+// list are refused. It takes no lock and
 // allocates nothing.
 func (s *Shares) Allows(network, repo string, a Access) bool {
-	if s == nil || a == AccessNone || repo == "" {
+	if s == nil || a == AccessNone || repo == "" || s.Barred(repo) {
 		return false
 	}
 	m := s.rules.Load()
@@ -111,9 +196,20 @@ func (s *Shares) Allows(network, repo string, a Access) bool {
 		return false
 	}
 	for _, r := range (*m)[network] {
-		if r.access >= a && repoglob.Match(r.glob, repo) {
+		if r.access >= a && repoglob.Allow(r.glob, repo) {
 			return true
 		}
 	}
 	return false
+}
+
+// AllowsNode is Allows for a path that hands a repository, or data derived from one, to the
+// node id: the log must name id as a live node with the member role (never the client role),
+// and the share list must allow a for the network the policy is for. The network comes from
+// the policy, so one network's policy cannot be asked for another's share. A node admitted only
+// as relay or bootstrap is a live member of the network and gets nothing. Every peer path that
+// serves repositories asks this, not Allows alone (atlas/rfc/0008, 2026-12-17). It takes no
+// lock and allocates nothing.
+func (s *Shares) AllowsNode(p *Policy, id peer.ID, repo string, a Access) bool {
+	return p != nil && p.memberNode(id, time.Now()) && s.Allows(p.network, repo, a)
 }

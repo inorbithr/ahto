@@ -759,3 +759,165 @@ It needs a reason after "reviewed"; the same words in a string, or in a trailing
 do not count (`TestReviewedNote`, with the shape of markdown.tsx:185). The reason text is the finding's
 `aside_reason` (security.proto field 25, `query.Finding.AsideReason`, set from `Hit.Reason`), so the API answer
 carries it (`TestAsideReason`).
+
+## Red team (2026-12-19): the demo proxy read a client address from X-Forwarded-For
+
+**What was believed.** The demo's Caddy (deploy role `Caddyfile.j2`) hands the gateway one client
+address per visitor, so a visitor cannot pick a fresh per-client rate-limit bucket by sending
+address headers. It trusts only the CDN's published ranges (`trusted_proxies` with
+`trusted_proxies_strict`), reads the client from `client_ip_headers CF-Connecting-IP
+X-Forwarded-For`, and overwrites `CF-Connecting-IP`, `X-Real-IP` and `X-Forwarded-For` with
+`{client_ip}` before the gateway's loopback-trusting limiter (`clientOf`) reads them.
+
+**Method.** First a read-only header check against the demo itself, approved by the owner. It
+compared how many sign-in starts a plain run and a forged-header run got before the gateway's own
+429. The first run's FAIL came from the script: it counted every non-429 answer as an answer. The
+fixed script (#1856, #1866, #1869) showed that the CDN edge refuses any client request that
+carries `CF-Connecting-IP` (403, "error code: 1000"), so neither forged form reaches the origin.
+The owner confirmed the zone has no Workers, Snippets, Transform rules or Tunnel. The Caddy rule
+itself was then tested without the CDN: a real Caddy 2.11.8 with the template's global block and
+proxy lines, in front of a gateway with a per-client bucket of 3, in a throwaway test (#1871) and
+in a separate lab with an echo upstream. No shared host was attacked.
+
+**Result.** A request from an untrusted peer had every address header overwritten with the socket
+peer. A trusted peer's real `CF-Connecting-IP` won over a forged `X-Forwarded-For`. A trusted
+peer that sent no `CF-Connecting-IP` and one `X-Forwarded-For` entry was keyed on that entry:
+Caddy takes the right-most address outside the trusted ranges, so each forged value got a fresh
+bucket (four 200s on a bucket of 3). `trusted_proxies_strict` does not cover this shape. Reaching
+it needs a sender inside the CDN ranges that omits `CF-Connecting-IP`, plus the origin address;
+none was found. Rated Low (CVSS 4.0 `AV:N/AC:H/AT:P/PR:N/UI:N/VC:N/VI:N/VA:L/SC:N/SI:N/SA:N`):
+if reached, the request and sign-in-start limits stop counting per client, and the sign-in-start
+pool can be crowded out. Nothing can be read or written.
+
+**What was built (#1871, merged as `78b9d893`, on the demo since 2026-12-19).**
+- The template reads the client address from `CF-Connecting-IP` only; a trusted peer that sends
+  none is keyed on its own address. Strict mode and the three overwrites stay.
+- `TestProxyClientAddressRule` (`src/protocol/limit_test.go`) runs a real Caddy with the
+  template's rules and covers an untrusted peer, a trusted peer with the header, and a trusted
+  peer without it, with and without a real client appended. With the old line only the
+  no-header shape fails.
+- `deploy/ansible/tests/render-caddy.yml` asserts the line is exactly
+  `client_ip_headers CF-Connecting-IP`, since CI has no Caddy and the test skips there.
+
+The red team re-ran the Caddy test on the merged head with a real Caddy (all four shapes pass;
+the old line fails the no-header shape) and checked the demo's version by one signed-out GET
+(`v0.2.9-12-gb3556899`, which contains `78b9d893`).
+
+**Lesson.** A proxy rule is only checked by sending requests through it. Name one address header,
+the one the trusted proxy always sets, and key everything else on the socket peer.
+
+## Red team (2026-12-18): a signed-out invite peek before the identity log was read
+
+**What was believed.** A node that restarts serves its public identity routes safely while its
+identity log is still empty.
+
+**Method.** Code reading of the invite records added in 0.2.7 (#1832), then a throwaway
+in-process test on main `36269842`. No live instance was used.
+
+**Result.** `Snapshot.Invite` and `Snapshot.Invites` had no guard for a nil snapshot, which is
+what the log answers before its first entry is read. `PeekInvite`, which a signed-out caller may
+call on a node with sign-in on, reached them and panicked. Over HTTP the panic was recovered per
+request; over gRPC a process exit was suspected and not proven. The window is a restart before
+the log first publishes, or a sign-in node with an empty log. Rated Low (CVSS 4.0
+`AV:N/AC:H/AT:P/PR:N/UI:N/VC:N/VI:N/VA:L/SC:N/SI:N/SA:N`).
+
+**What was built (#1846, merged as `eb8aa371`, first released in 0.2.8).**
+- `Snapshot.Invite` and `Snapshot.Invites` answer nothing on a nil snapshot, as `CertStale` and
+  `HasLinks` already did.
+- `TestPeekInviteBeforeTheLogIsRead` and `TestNilSnapshotInvites` are the regression tests; with
+  the guard removed both fail.
+
+The red team re-ran the probe on the PR head (`3091ccdf`): a peek before the log is read answers
+NotFound (HOLDS). The merged content equals that head, and the demo ran it from 2026-12-18.
+
+**Lesson.** A method on a snapshot that can be nil must answer on nil; the earlier methods did,
+and the new ones did not copy that.
+
+## Red team (2026-12-16): the raw and Arrow HTTP routes skipped authorization (GHSA-v4gm-j8rq-p9p8)
+
+**What was believed.** Every read on the gateway is decided by `protocol.Options.Authorize`:
+role rules, scoped grants, the share list and `never_share` (RFC 0034, RFC 0062). That held for
+the rpcs on REST, gRPC, MCP and `/rpc`, because they all go through `Invoke`.
+
+**Method.** Code reading, then a throwaway in-process Go test on main `f20c60bc`. No live instance
+or shared host was used. The test took the source fixture, set an `Authorize` that refuses every
+call, and asked the same repository through each HTTP surface. It was built with
+`-tags duckdb_arrow`, since the Arrow routes answer 501 without it.
+
+**Result.** The REST control (`GET /v1/source/tree`) answered 403. The surfaces mounted with
+`protocol.NewSurface` answered 200 with the data: `/raw/v1/<repo>/blob/<oid>`,
+`/arrow/v1/<repo>/files` and `/arrow/v1/<repo>/query`. Their mount guard checked only where the
+caller was (loopback or remote), and `Invoke` was never reached, so `Authorize` was never asked. On
+a gateway with sign-in on and `allow_remote` set (the container image sets it), a signed-out remote
+visitor could read file contents and run lake SQL. The same path let a scoped or remote member read
+beyond its grant. Two further points:
+- The answers carried `Cache-Control: public, immutable`, so a shared cache could hand a private
+  blob to another caller.
+- The raw route's 304 answer (`If-None-Match`) came before any check, so it confirmed that an
+  object id exists.
+
+Rated High (CVSS 4.0 `AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N`, CWE-862).
+
+**What was built (#1737, merged as `a3683ab5`, first released in 0.2.5).**
+- Each HTTP surface declares how it is authorized: `NewRoutedSurface` (authorized as its rpc),
+  `NewInvokingSurface` or `NewPublicSurface`. An undeclared surface is refused with 403 when sign-in
+  is on.
+- `Gateway.AuthorizeHTTP` runs the rpc's lookup, the rpc allow and deny lists (`protocol.rpcs`) in
+  every mode, the write and caller-code checks, and then `Authorize`.
+- The check comes before the 304.
+- Under sign-in, cached answers are `private`, with `Vary` on the cookie, `Authorization` and the
+  session header.
+- Study 0118 and ADR 0086 hold the design.
+
+The re-test ran the same in-process test on each head of the PR:
+- the first head still served raw and Arrow with sign-in off when the rpc deny list named the rpc,
+  and was held for that;
+- on the merged code, deny-all refuses all five routes, the 304 included;
+- the deny list answers 404 on all five with sign-in on and off, as REST does.
+
+The advisory was published after the release that carried the fix: affected < 0.2.5, patched 0.2.5.
+
+**Lesson.** A route mounted beside `Invoke` inherits none of its checks. The mount now refuses a
+surface that does not say how it is authorized, so the next such route fails closed rather than
+open.
+
+## Red team (2026-12-14): the requester of a co-signed action was not proven (RFC 0050)
+
+**What was believed.** RFC 0050 says the person who asks for a destructive action may not approve
+it ("NoSelfApproval"), that the request is an entry authored by the caller, and that the payload
+binds the caller's person.
+
+**Method.** Code reading of `src/p2p/cosign.go` (`openAction`, `ActionPayload`) and the
+`KindAction` entry (`src/p2p/logv2.go`) on main `566da9a4`, then a throwaway in-process test.
+It used four holders with k = 3, and assumed an attacker that writes to the log and lies: an admin
+node key whose person is also a holder (Study 0107). No live instance was used.
+
+**Result.** The requester was a field of the entry, not a signature. Honestly, a request by h1 and
+then an approval by h1 was refused. A lying writer could instead name as requester a credential
+that never asked and signed nothing. h1, h2 and h3 then approved, and the action reached 3 of 3
+with the real asker among them. Naming an honest holder (h4) as requester barred that holder from
+approving. The payload the holders signed carried neither the requester nor the executor, so a
+holder did not sign who asked.
+
+Nothing was reachable at the time: no service wrote the co-sign kinds, and no rpc was gated on
+them. Rated Low then (CVSS 4.0 `AV:N/AC:H/AT:P/PR:H/UI:N/VC:N/VI:L/VA:N/SC:N/SI:L/SA:N`), and
+Medium once step 3 gates an action on k approvals: a lying writer would need only k-1 other
+people, and could bar any holder it chose.
+
+**What was built (#1699, merged as `31b0bc3e`, first released in 0.2.5).**
+- A `KindAction` entry carries the requester's own signature under a new domain `ahto-request-v1`,
+  over the network, the expiry, the operation digest and the executor. `openAction` checks it
+  against the key the entry names, as it does for an approval.
+- `ActionPayload` adds the requester's key hash and the executor, so each holder signs who asked
+  and who will run it.
+- `actionVersion` is 3, and older payloads do not verify.
+- A signed request opens at most one action until its signed expiry. The used set is bounded per
+  person, and a full share refuses rather than evicts.
+- `TestSignDomainsArePrefixFree` keeps every signing domain from being a prefix of another.
+
+Regression tests are `TestCosignRequestIsSignedByRequester`, `TestCosignRequestBindsExecutor`,
+`TestCosignSignedRequestUsedOnce` and `TestCosignUsedSetPerPerson`. The red team re-ran the lab
+test against the PR head (`287bd10b`): the unsigned request was refused (HOLDS).
+
+**Lesson.** A field a writer fills in is only that writer's claim. When a rule depends on who did
+something (here, who asked), that person's own signature has to carry it, the same as an approval.

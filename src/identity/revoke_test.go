@@ -122,3 +122,37 @@ func TestRevokeInvite(t *testing.T) {
 	_, err = f.client.Revoke(as, &identityv1.RevokeRequest{Target: &identityv1.RevokeRequest_InviteId{InviteId: "zz"}})
 	code(t, err, codes.InvalidArgument)
 }
+
+// The gateway's own node key is the key the command line signs in with, and a revoked key is
+// never bound again: Revoke refuses it with own_node_key while another admin is live (so
+// ErrLastAdmin does not), writes nothing, and still ends any other credential.
+func TestRevokeOwnNodeKey(t *testing.T) {
+	f := newFixture(t)
+	f.writes()
+	node := f.person(t, "owner", RoleAdmin, "")
+	admin := f.person(t, "p2", RoleAdmin, "")
+	nk, _ := p2p.KeyV2(node)
+	ak, _ := p2p.KeyV2(admin)
+	f.svc.Owner = nk
+	as := ctx(origin, sessionID(t, f.session(t, admin)))
+	before := f.lastEntry(t).Index
+
+	_, err := f.client.Revoke(as, &identityv1.RevokeRequest{Target: &identityv1.RevokeRequest_CredentialId{CredentialId: hexKey(nk)}})
+	code(t, err, codes.FailedPrecondition)
+	if got := protocol.Reason(err); got != ReasonOwnNodeKey {
+		t.Fatalf("reason %q, want %q (%v)", got, ReasonOwnNodeKey, err)
+	}
+	if !strings.Contains(err.Error(), "revoke the person") {
+		t.Errorf("the refusal does not say what to do: %v", err)
+	}
+	if got := f.lastEntry(t).Index; got != before {
+		t.Fatalf("the refused revoke wrote an entry (%d, was %d)", got, before)
+	}
+	if _, ok := f.log.Snapshot().Credential(nk); !ok {
+		t.Fatal("the node key is no longer a live credential")
+	}
+	// Any other credential still ends: the guard names one key only.
+	if _, err := f.client.Revoke(ctx(origin, sessionID(t, f.session(t, node))), &identityv1.RevokeRequest{Target: &identityv1.RevokeRequest_CredentialId{CredentialId: hexKey(ak)}}); err != nil {
+		t.Fatal(err)
+	}
+}

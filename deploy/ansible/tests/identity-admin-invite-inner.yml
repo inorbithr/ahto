@@ -1,0 +1,13 @@
+---
+# Run by tests/identity-admin-invite.yml with -vvv: the first-admin invite tasks, nothing else.
+- name: Make the admin invite
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Load the role defaults
+      ansible.builtin.include_vars: ../roles/ahto/defaults/main.yml
+    - name: Set the scratch values (loaded after the defaults, so they win)
+      ansible.builtin.include_vars: "{{ scratch_vars }}"
+    - name: Run the invite tasks
+      ansible.builtin.include_tasks: ../roles/ahto/tasks/identity_admin_invite.yml

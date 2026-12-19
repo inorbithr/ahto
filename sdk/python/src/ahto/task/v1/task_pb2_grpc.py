@@ -121,6 +121,31 @@ class TaskServiceStub:
                 request_serializer=ahto_dot_task_dot_v1_dot_task__pb2.ImportRequest.SerializeToString,
                 response_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.ImportResponse.FromString,
                 _registered_method=True)
+        self.ClaimRole = channel.unary_unary(
+                '/ahto.task.v1.TaskService/ClaimRole',
+                request_serializer=ahto_dot_task_dot_v1_dot_task__pb2.ClaimRoleRequest.SerializeToString,
+                response_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.ClaimRoleResponse.FromString,
+                _registered_method=True)
+        self.ReleaseRole = channel.unary_unary(
+                '/ahto.task.v1.TaskService/ReleaseRole',
+                request_serializer=ahto_dot_task_dot_v1_dot_task__pb2.ReleaseRoleRequest.SerializeToString,
+                response_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.ReleaseRoleResponse.FromString,
+                _registered_method=True)
+        self.TakeOverRole = channel.unary_unary(
+                '/ahto.task.v1.TaskService/TakeOverRole',
+                request_serializer=ahto_dot_task_dot_v1_dot_task__pb2.TakeOverRoleRequest.SerializeToString,
+                response_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.TakeOverRoleResponse.FromString,
+                _registered_method=True)
+        self.NoteRole = channel.unary_unary(
+                '/ahto.task.v1.TaskService/NoteRole',
+                request_serializer=ahto_dot_task_dot_v1_dot_task__pb2.NoteRoleRequest.SerializeToString,
+                response_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.NoteRoleResponse.FromString,
+                _registered_method=True)
+        self.GetRole = channel.unary_unary(
+                '/ahto.task.v1.TaskService/GetRole',
+                request_serializer=ahto_dot_task_dot_v1_dot_task__pb2.GetRoleRequest.SerializeToString,
+                response_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.GetRoleResponse.FromString,
+                _registered_method=True)
 
 
 class TaskServiceServicer:
@@ -322,6 +347,53 @@ class TaskServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ClaimRole(self, request, context):
+        """Takes the role of a project for a session, or renews the lease when the session
+        already holds it (atlas/rfc/0056, section of 2026-12-18). A role is one task under the
+        project, made on the first claim. While another session holds a live lease the call
+        is refused with FAILED_PRECONDITION "held by <session>, alive <time ago>"; after the
+        lease ran out the claim takes the role and the change of holder is logged. A new holder
+        gets a lease token in the answer, once; the holder renews by claiming again with the
+        token, and a renewal writes no op: call it at least every 30 seconds, the lease holds 120.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ReleaseRole(self, request, context):
+        """Gives the role up. Only the holder may, with its lease token; the next claim takes it
+        at once.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def TakeOverRole(self, request, context):
+        """Takes the role from a holder whose lease is still live. Owner only (the admin
+        grant); a reason is required, and the op names who did it and who lost the role.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def NoteRole(self, request, context):
+        """Appends one short line to the role's handoff log. Only the holder may, with its lease
+        token, and only at its own epoch; a second session, or a holder that lost the role, is
+        refused with who holds it. Text is masked for secrets, and cut at 400 characters.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetRole(self, request, context):
+        """Reads a role: the holder, the lease, the hop and the log folded to its latest entry
+        for each kind and key. The next holder reads it on start. Reading renews nothing. A
+        caller with only the read grant gets the restricted view (see Role.restricted).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_TaskServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -429,6 +501,31 @@ def add_TaskServiceServicer_to_server(servicer, server):
                     servicer.Import,
                     request_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.ImportRequest.FromString,
                     response_serializer=ahto_dot_task_dot_v1_dot_task__pb2.ImportResponse.SerializeToString,
+            ),
+            'ClaimRole': grpc.unary_unary_rpc_method_handler(
+                    servicer.ClaimRole,
+                    request_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.ClaimRoleRequest.FromString,
+                    response_serializer=ahto_dot_task_dot_v1_dot_task__pb2.ClaimRoleResponse.SerializeToString,
+            ),
+            'ReleaseRole': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReleaseRole,
+                    request_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.ReleaseRoleRequest.FromString,
+                    response_serializer=ahto_dot_task_dot_v1_dot_task__pb2.ReleaseRoleResponse.SerializeToString,
+            ),
+            'TakeOverRole': grpc.unary_unary_rpc_method_handler(
+                    servicer.TakeOverRole,
+                    request_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.TakeOverRoleRequest.FromString,
+                    response_serializer=ahto_dot_task_dot_v1_dot_task__pb2.TakeOverRoleResponse.SerializeToString,
+            ),
+            'NoteRole': grpc.unary_unary_rpc_method_handler(
+                    servicer.NoteRole,
+                    request_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.NoteRoleRequest.FromString,
+                    response_serializer=ahto_dot_task_dot_v1_dot_task__pb2.NoteRoleResponse.SerializeToString,
+            ),
+            'GetRole': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetRole,
+                    request_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.GetRoleRequest.FromString,
+                    response_serializer=ahto_dot_task_dot_v1_dot_task__pb2.GetRoleResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -1000,6 +1097,141 @@ class TaskService:
             '/ahto.task.v1.TaskService/Import',
             ahto_dot_task_dot_v1_dot_task__pb2.ImportRequest.SerializeToString,
             ahto_dot_task_dot_v1_dot_task__pb2.ImportResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ClaimRole(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.task.v1.TaskService/ClaimRole',
+            ahto_dot_task_dot_v1_dot_task__pb2.ClaimRoleRequest.SerializeToString,
+            ahto_dot_task_dot_v1_dot_task__pb2.ClaimRoleResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReleaseRole(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.task.v1.TaskService/ReleaseRole',
+            ahto_dot_task_dot_v1_dot_task__pb2.ReleaseRoleRequest.SerializeToString,
+            ahto_dot_task_dot_v1_dot_task__pb2.ReleaseRoleResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def TakeOverRole(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.task.v1.TaskService/TakeOverRole',
+            ahto_dot_task_dot_v1_dot_task__pb2.TakeOverRoleRequest.SerializeToString,
+            ahto_dot_task_dot_v1_dot_task__pb2.TakeOverRoleResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def NoteRole(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.task.v1.TaskService/NoteRole',
+            ahto_dot_task_dot_v1_dot_task__pb2.NoteRoleRequest.SerializeToString,
+            ahto_dot_task_dot_v1_dot_task__pb2.NoteRoleResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetRole(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.task.v1.TaskService/GetRole',
+            ahto_dot_task_dot_v1_dot_task__pb2.GetRoleRequest.SerializeToString,
+            ahto_dot_task_dot_v1_dot_task__pb2.GetRoleResponse.FromString,
             options,
             channel_credentials,
             insecure,

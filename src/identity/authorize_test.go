@@ -16,11 +16,14 @@ import (
 	"time"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	decidev1 "github.com/inorbithr/ahto/sdk/go/ahto/decide/v1"
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	monitorv1 "github.com/inorbithr/ahto/sdk/go/ahto/monitor/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/p2p"
@@ -441,6 +444,21 @@ func BenchmarkAuthorize(b *testing.B) {
 	}
 }
 
+// BenchmarkAuthorizeAdmin is the same check for an admin: the path the share rule must not
+// touch.
+func BenchmarkAuthorizeAdmin(b *testing.B) {
+	f := newFixture(b)
+	g, _ := f.gateway(b)
+	rpc, _ := g.Lookup("base.Ping")
+	c := caller(b, f.session(b, f.person(b, "p1", RoleAdmin, "")))
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := f.svc.Authorize(c, rpc, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 // BenchmarkSessionGet is the session lookup alone.
 func BenchmarkSessionGet(b *testing.B) {
 	f := newFixture(b)
@@ -451,6 +469,19 @@ func BenchmarkSessionGet(b *testing.B) {
 	for b.Loop() {
 		if s, _ := f.svc.sessions.get(c.Session, now, idle, life); s == nil {
 			b.Fatal("no session")
+		}
+	}
+}
+
+// BenchmarkSessionError is the check the MCP transports make on a request that carries a
+// session, before the call's own Authorize: it must not allocate.
+func BenchmarkSessionError(b *testing.B) {
+	f := newFixture(b)
+	c := caller(b, f.session(b, f.person(b, "p1", RoleMember, "")))
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := f.svc.SessionError(c); err != nil {
+			b.Fatal(err)
 		}
 	}
 }
@@ -689,6 +720,53 @@ func TestAuthorizeNonVoter(t *testing.T) {
 	}
 }
 
+// With allow_remote on, a member's read follows the node's share list unless the caller is
+// Loopback (the flag the write token hardens). A caller on this machine's socket without the
+// token (SocketLocal only) is held to the list, for a repository and for ListRepositories; the
+// same member with Loopback is not.
+func TestMemberReadsLocalSocketFollowShares(t *testing.T) {
+	f := newFixture(t)
+	f.svc.Resolve = scopeCatalog().resolve
+	f.svc.Network = "acme"
+	f.svc.Shares = p2p.NewShares([]p2p.Network{{ID: "acme", Share: []p2p.Share{{Repo: "github.com/acme/*", Access: "read"}}}})
+	src := sourcev1.File_ahto_source_v1_source_proto.Services().ByName("SourceService").Methods()
+	rpc := func(name string) *transcode.Rpc {
+		return rpcOf(t, "source", src.ByName(protoreflect.Name(name)))
+	}
+	secret := f.session(t, f.person(t, "p1", RoleMember, ""))
+	socket := caller(t, secret)
+	socket.Loopback, socket.SocketLocal = false, true
+	token := caller(t, secret)
+	token.SocketLocal = true
+	for _, c := range []struct {
+		name string
+		who  *protocol.Caller
+		rpc  string
+		req  proto.Message
+		want codes.Code
+	}{
+		{"socket only, unshared repo", socket, "GetTree", &sourcev1.GetTreeRequest{Repo: "github.com/other/secret"}, codes.PermissionDenied},
+		{"socket only, shared repo", socket, "GetTree", &sourcev1.GetTreeRequest{Repo: "github.com/acme/x"}, codes.OK},
+		{"socket only, list repositories", socket, "ListRepositories", &sourcev1.ListRepositoriesRequest{}, codes.PermissionDenied},
+		{"with token, unshared repo", token, "GetTree", &sourcev1.GetTreeRequest{Repo: "github.com/other/secret"}, codes.OK},
+		{"with token, list repositories", token, "ListRepositories", &sourcev1.ListRepositoriesRequest{}, codes.OK},
+	} {
+		if _, err := f.svc.Authorize(c.who, rpc(c.rpc), c.req); status.Code(err) != c.want {
+			t.Errorf("%s: %v, want %v", c.name, err, c.want)
+		}
+	}
+	ctxOf := func(c *protocol.Caller) context.Context {
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(protocol.MDSession, hex.EncodeToString(c.Session[:])))
+		return protocol.WithCaller(ctx, c)
+	}
+	if f.svc.MayListRepositories(ctxOf(socket)) {
+		t.Error("socket only: names visible")
+	}
+	if !f.svc.MayListRepositories(ctxOf(token)) {
+		t.Error("with token: names hidden")
+	}
+}
+
 // The build record names repositories, so the names go only to a caller who may list them:
 // /healthz?verbose and GetInfo answer anonymous callers too. An anonymous caller of a
 // sign-in gateway, a signed-in caller with no read grant and one with a scoped grant only
@@ -734,5 +812,469 @@ func TestBuildRecordNamesFollowListRepositories(t *testing.T) {
 		if r := send(t, http.MethodGet, url+path, "", url, ""); r.code != 200 || !strings.Contains(r.body, name) {
 			t.Errorf("public %s: %d %s", path, r.code, r.body)
 		}
+	}
+}
+
+// A member's read of a repository goes only as far as the node's share list (RFC 0034): a
+// remote member reads a shared repository and not another, nor a call that spans them; an
+// admin, a caller on this machine's socket and a scoped member grant are not held to it.
+func TestMemberReadFollowsShares(t *testing.T) {
+	f := newFixture(t)
+	f.svc.Resolve = scopeCatalog().resolve
+	f.svc.Network = "acme"
+	f.svc.Shares = p2p.NewShares([]p2p.Network{{ID: "acme", Share: []p2p.Share{{Repo: "github.com/acme/*", Access: "read"}}}})
+	src := sourcev1.File_ahto_source_v1_source_proto.Services().ByName("SourceService").Methods()
+	rpc := func(name string) *transcode.Rpc {
+		return rpcOf(t, "source", src.ByName(protoreflect.Name(name)))
+	}
+	remote := func(c *protocol.Caller) *protocol.Caller { x := *c; x.Loopback = false; return &x }
+	member := remote(caller(t, f.session(t, f.person(t, "p1", RoleMember, ""))))
+	admin := remote(caller(t, f.session(t, f.person(t, "p2", RoleAdmin, ""))))
+	scoped := remote(caller(t, f.session(t, f.person(t, "p3", RoleMember, "github.com/other/*"))))
+	local := caller(t, f.session(t, f.person(t, "p4", RoleMember, "")))
+	svc := func(f protoreflect.FileDescriptor, name string) protoreflect.MethodDescriptors {
+		return f.Services().ByName(protoreflect.Name(name)).Methods()
+	}
+	task := svc(taskv1.File_ahto_task_v1_task_proto, "TaskService")
+	fn := svc(functionv1.File_ahto_function_v1_service_proto, "FunctionService")
+	dbg := svc(debugv1.File_ahto_debug_v1_debug_proto, "DebugService")
+	mon := svc(monitorv1.File_ahto_monitor_v1_monitor_proto, "MonitorService")
+	base := svc(basev1.File_ahto_base_v1_base_proto, "BaseService")
+	idn := svc(identityv1.File_ahto_identity_v1_identity_proto, "IdentityService")
+	other := func(backend string, ms protoreflect.MethodDescriptors, name string) *transcode.Rpc {
+		return rpcOf(t, backend, ms.ByName(protoreflect.Name(name)))
+	}
+	// Reads that name no shared repository are refused to a remote member; a node-level read
+	// from nodeReads, and a read that names shared repositories, are answered.
+	for _, r := range []struct {
+		name string
+		rpc  *transcode.Rpc
+		req  proto.Message
+		want codes.Code
+	}{
+		{"task list shared repository_id", other("task", task, "ListTasks"), &taskv1.ListTasksRequest{RepositoryId: "github.com/acme/x"}, codes.OK},
+		{"task list unshared repository_id", other("task", task, "ListTasks"), &taskv1.ListTasksRequest{RepositoryId: "github.com/other/secret"}, codes.PermissionDenied},
+		{"task list no repository", other("task", task, "ListTasks"), &taskv1.ListTasksRequest{}, codes.PermissionDenied},
+		{"task get", other("task", task, "GetTask"), &taskv1.GetTaskRequest{Id: "t1"}, codes.PermissionDenied},
+		{"function get run", other("function", fn, "GetRun"), &functionv1.GetRunRequest{}, codes.PermissionDenied},
+		{"debug list logs", other("debug", dbg, "ListLogs"), &debugv1.ListLogsRequest{}, codes.PermissionDenied},
+		{"monitor get", other("monitor", mon, "GetMonitor"), &monitorv1.GetMonitorRequest{}, codes.PermissionDenied},
+		{"source get sync job", rpc("GetSyncJob"), &sourcev1.GetSyncJobRequest{Id: "j1"}, codes.PermissionDenied},
+		{"function call", other("function", fn, "Call"), &functionv1.CallRequest{Name: "loc"}, codes.PermissionDenied},
+		{"function call repositories, one unshared", other("function", fn, "Call"), &functionv1.CallRequest{Name: "loc", Repositories: []string{"github.com/acme/x", "github.com/other/secret"}}, codes.PermissionDenied},
+		{"base ping", other("base", base, "Ping"), &basev1.PingRequest{}, codes.OK},
+		{"base info", other("base", base, "GetInfo"), &basev1.GetInfoRequest{}, codes.OK},
+		{"base list services", other("base", base, "ListServices"), &basev1.ListServicesRequest{}, codes.OK},
+		{"base watch status", other("base", base, "WatchStatus"), &basev1.WatchStatusRequest{}, codes.OK},
+		{"identity authority status", other("identity", idn, "GetAuthorityStatus"), &identityv1.GetAuthorityStatusRequest{}, codes.OK},
+		{"base check update", other("base", base, "CheckUpdate"), &basev1.CheckUpdateRequest{}, codes.PermissionDenied},
+	} {
+		if _, err := f.svc.Authorize(member, r.rpc, r.req); status.Code(err) != r.want {
+			t.Errorf("member, %s: %v, want %v", r.name, err, r.want)
+		}
+		if r.want == codes.PermissionDenied && r.name != "function call" && r.name != "function call repositories, one unshared" && !strings.HasPrefix(r.name, "task list") && !strings.HasPrefix(r.name, "base check") {
+			// The same calls are not held to the share list for these callers.
+			for who, c := range map[string]*protocol.Caller{"admin": admin, "own socket": local} {
+				if _, err := f.svc.Authorize(c, r.rpc, r.req); err != nil {
+					t.Errorf("%s, %s: %v", who, r.name, err)
+				}
+			}
+		}
+	}
+	// A call that names repositories is served for the ids that were checked, all of them.
+	call := &functionv1.CallRequest{Name: "loc", Repositories: []string{"acme/x", "acme/api"}}
+	if _, err := f.svc.Authorize(member, other("function", fn, "Call"), call); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("function call, shared repositories, member without runs.dispatch: %v", err)
+	}
+	list := &taskv1.ListTasksRequest{RepositoryId: "acme/x"}
+	if _, err := f.svc.Authorize(member, other("task", task, "ListTasks"), list); err != nil || list.GetRepositoryId() != "1" {
+		t.Errorf("task list names %q (%v), want the id 1", list.GetRepositoryId(), err)
+	}
+	// Admin and a caller on this machine's socket meet the task list too.
+	for who, c := range map[string]*protocol.Caller{"admin": admin, "own socket": local} {
+		if _, err := f.svc.Authorize(c, other("task", task, "ListTasks"), &taskv1.ListTasksRequest{}); err != nil {
+			t.Errorf("%s, task list: %v", who, err)
+		}
+	}
+	// The lease serves, so a remote caller is answered.
+	for _, r := range []struct {
+		name string
+		c    *protocol.Caller
+		rpc  string
+		req  proto.Message
+		want codes.Code
+	}{
+		{"member shared repo", member, "GetTree", &sourcev1.GetTreeRequest{Repo: "github.com/acme/x"}, codes.OK},
+		{"member shared repo by name tail", member, "GetTree", &sourcev1.GetTreeRequest{Repo: "acme/api"}, codes.OK},
+		{"member unshared repo", member, "GetTree", &sourcev1.GetTreeRequest{Repo: "github.com/other/secret"}, codes.PermissionDenied},
+		{"member unknown repo", member, "GetTree", &sourcev1.GetTreeRequest{Repo: "github.com/acme/nope"}, codes.PermissionDenied},
+		{"member search without repo", member, "Search", &sourcev1.SearchRequest{}, codes.PermissionDenied},
+		{"member search shared repo", member, "Search", &sourcev1.SearchRequest{Repo: "github.com/acme/x"}, codes.OK},
+		{"member search unshared repo", member, "Search", &sourcev1.SearchRequest{Repo: "github.com/other/secret"}, codes.PermissionDenied},
+		{"member list repositories", member, "ListRepositories", &sourcev1.ListRepositoriesRequest{}, codes.PermissionDenied},
+		{"member free query", member, "RunQuery", &sourcev1.RunQueryRequest{}, codes.PermissionDenied},
+		{"admin unshared repo", admin, "GetTree", &sourcev1.GetTreeRequest{Repo: "github.com/other/secret"}, codes.OK},
+		{"admin list repositories", admin, "ListRepositories", &sourcev1.ListRepositoriesRequest{}, codes.OK},
+		{"own socket unshared repo", local, "GetTree", &sourcev1.GetTreeRequest{Repo: "github.com/other/secret"}, codes.OK},
+		{"own socket list repositories", local, "ListRepositories", &sourcev1.ListRepositoriesRequest{}, codes.OK},
+		{"scoped member covered repo", scoped, "GetTree", &sourcev1.GetTreeRequest{Repo: "github.com/other/secret"}, codes.OK},
+		{"scoped member, no network-wide role", scoped, "GetTree", &sourcev1.GetTreeRequest{Repo: "github.com/acme/x"}, codes.PermissionDenied},
+		{"scoped member list", scoped, "ListRepositories", &sourcev1.ListRepositoriesRequest{}, codes.PermissionDenied},
+	} {
+		_, err := f.svc.Authorize(r.c, rpc(r.rpc), r.req)
+		if got := status.Code(err); got != r.want {
+			t.Errorf("%s: %v, want %v", r.name, err, r.want)
+		}
+	}
+	// The call is served for the repository that was checked: its field is the repo's id.
+	req := &sourcev1.GetTreeRequest{Repo: "acme/x"}
+	if _, err := f.svc.Authorize(member, rpc("GetTree"), req); err != nil || req.GetRepo() != "1" {
+		t.Errorf("an allowed call names %q (%v), want the id 1", req.GetRepo(), err)
+	}
+	// No share list shares nothing; a share is gone once the list is swapped.
+	f.svc.Shares.Set([]p2p.Network{{ID: "acme"}})
+	if _, err := f.svc.Authorize(member, rpc("GetTree"), &sourcev1.GetTreeRequest{Repo: "github.com/acme/x"}); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("after the share is removed: %v", err)
+	}
+	f.svc.Shares = nil
+	if _, err := f.svc.Authorize(member, rpc("GetTree"), &sourcev1.GetTreeRequest{Repo: "github.com/acme/x"}); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("nil shares: %v", err)
+	}
+	// Every call nodeReads names exists and needs read.
+	for name := range nodeReads {
+		var found bool
+		for _, ms := range []protoreflect.MethodDescriptors{base, idn} {
+			for i := 0; i < ms.Len(); i++ {
+				found = found || ms.Get(i).FullName() == name
+			}
+		}
+		if !found {
+			t.Errorf("nodeReads names %s, which is no rpc", name)
+		}
+	}
+	// Every call spansRepos names exists in the proto.
+	for name := range spansRepos {
+		if src.ByName(protoreflect.Name(name[strings.LastIndex(string(name), ".")+1:])) == nil {
+			t.Errorf("spansRepos names %s, which is no rpc", name)
+		}
+	}
+}
+
+// The repository names of the build record (GetInfo, WatchStatus, /healthz?verbose) need what
+// ListRepositories needs: an admin, or a member on this machine's own socket. A member from
+// another machine, a scoped role and a caller with no session see none.
+func TestBuildRecordNamesNeedListRepositories(t *testing.T) {
+	f := newFixture(t)
+	ctxOf := func(c *protocol.Caller, remote bool) context.Context {
+		x := *c
+		x.Loopback = !remote
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(protocol.MDSession, hex.EncodeToString(x.Session[:])))
+		return protocol.WithCaller(ctx, &x)
+	}
+	// A backend (GetInfo, WatchStatus) sees the caller as gateway metadata, not as a Caller.
+	meta := func(c *protocol.Caller, remote bool) context.Context {
+		kv := []string{protocol.MDSession, hex.EncodeToString(c.Session[:])}
+		if !remote {
+			kv = append(kv, protocol.MDLoopback, "1")
+		}
+		return metadata.NewIncomingContext(t.Context(), metadata.Pairs(kv...))
+	}
+	member := caller(t, f.session(t, f.person(t, "p1", RoleMember, "")))
+	admin := caller(t, f.session(t, f.person(t, "p2", RoleAdmin, "")))
+	scoped := caller(t, f.session(t, f.person(t, "p3", RoleMember, "github.com/acme/*")))
+	for _, c := range []struct {
+		name   string
+		who    *protocol.Caller
+		remote bool
+		want   bool
+	}{
+		{"admin remote", admin, true, true},
+		{"admin own socket", admin, false, true},
+		{"member own socket", member, false, true},
+		{"member remote", member, true, false},
+		{"scoped member remote", scoped, true, false},
+	} {
+		if got := f.svc.MayListRepositories(ctxOf(c.who, c.remote)); got != c.want {
+			t.Errorf("%s: names visible = %v, want %v", c.name, got, c.want)
+		}
+		if got := f.svc.MayListRepositories(meta(c.who, c.remote)); got != c.want {
+			t.Errorf("%s, backend metadata: names visible = %v, want %v", c.name, got, c.want)
+		}
+	}
+	if f.svc.MayListRepositories(t.Context()) {
+		t.Error("no session: names visible")
+	}
+	f.svc.Public = true
+	if !f.svc.MayListRepositories(t.Context()) {
+		t.Error("public gateway: names hidden")
+	}
+}
+
+// A repository on never_share leaves the node by no role (RFC 0062): a wide share, a scoped grant
+// whose glob matches it, a remote admin and a public visitor are all refused it, and the calls
+// that span repositories with it. The owner on this machine reads it, and a repository off the
+// list still follows the rules it did.
+func TestNeverShareHoldsForEveryRole(t *testing.T) {
+	f := newFixture(t)
+	f.svc.Resolve = scopeCatalog().resolve
+	f.svc.Network = "acme"
+	f.svc.Shares = p2p.NewShares([]p2p.Network{{ID: "acme", Share: []p2p.Share{{Repo: "*/*/*", Access: "read"}}}})
+	src := sourcev1.File_ahto_source_v1_source_proto.Services().ByName("SourceService").Methods()
+	rpc := func(name string) *transcode.Rpc { return rpcOf(t, "source", src.ByName(protoreflect.Name(name))) }
+	remote := func(c *protocol.Caller) *protocol.Caller { x := *c; x.Loopback = false; return &x }
+	member := remote(caller(t, f.session(t, f.person(t, "p1", RoleMember, ""))))
+	admin := remote(caller(t, f.session(t, f.person(t, "p2", RoleAdmin, ""))))
+	scoped := remote(caller(t, f.session(t, f.person(t, "p3", RoleMember, "github.com/other/*"))))
+	owner := caller(t, f.session(t, f.person(t, "p4", RoleMember, "")))
+	const secret = "github.com/other/secret"
+	read := func(c *protocol.Caller, repo string) codes.Code {
+		_, err := f.svc.Authorize(c, rpc("GetTree"), &sourcev1.GetTreeRequest{Repo: repo})
+		return status.Code(err)
+	}
+	// Before the list the wide share, the scoped grant and the admin all reach it.
+	for name, c := range map[string]*protocol.Caller{"member": member, "admin": admin, "scoped": scoped} {
+		if got := read(c, secret); got != codes.OK {
+			t.Fatalf("setup: %s reads the repository with no list: %v", name, got)
+		}
+	}
+	if err := f.svc.Shares.SetNever([]string{"github.com/other/*"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]*protocol.Caller{"member": member, "admin": admin, "scoped": scoped} {
+		if got := read(c, secret); got != codes.PermissionDenied {
+			t.Errorf("%s reads a never_share repository: %v", name, got)
+		}
+		if got := read(c, "github.com/acme/x"); got != codes.OK && name != "scoped" {
+			t.Errorf("%s: a repository off the list: %v", name, got)
+		}
+	}
+	// A name the caller writes differently still resolves to the barred repository.
+	if got := read(admin, "other/secret"); got != codes.PermissionDenied {
+		t.Errorf("admin, by a short name: %v", got)
+	}
+	// The owner on this machine still reads it.
+	if got := read(owner, secret); got != codes.OK {
+		t.Errorf("owner on loopback: %v", got)
+	}
+	// A public visitor is held to the list too.
+	f.svc.Public = true
+	visitor := &protocol.Caller{SocketLocal: true} // not Loopback: a visitor behind the proxy
+	get := rpc("GetTree")
+	get.Bindings = []transcode.Binding{{Verb: http.MethodGet}}
+	pub := func(repo string) codes.Code {
+		_, err := f.svc.Authorize(visitor, get, &sourcev1.GetTreeRequest{Repo: repo})
+		return status.Code(err)
+	}
+	if got := pub(secret); got != codes.PermissionDenied {
+		t.Errorf("public visitor: %v", got)
+	}
+	if got := pub("github.com/acme/x"); got != codes.OK {
+		t.Errorf("public visitor, repository off the list: %v", got)
+	}
+}
+
+// neverFixture is a gateway whose lake holds the test catalog and bars github.com/other/*.
+func neverFixture(t *testing.T) (f *fixture, rpc func(string) *transcode.Rpc, admin, owner, visitor *protocol.Caller) {
+	t.Helper()
+	f = newFixture(t)
+	cat := scopeCatalog()
+	f.svc.Resolve = cat.resolve
+	f.svc.AnyRepoKey = func(match func(string) bool) bool {
+		for _, r := range cat.c.Repos() {
+			if match(r.IdentityKey) {
+				return true
+			}
+		}
+		return false
+	}
+	f.svc.Network = "acme"
+	f.svc.Shares = p2p.NewShares(nil)
+	if err := f.svc.Shares.SetNever([]string{"github.com/other/*"}); err != nil {
+		t.Fatal(err)
+	}
+	src := sourcev1.File_ahto_source_v1_source_proto.Services().ByName("SourceService").Methods()
+	rpc = func(name string) *transcode.Rpc {
+		r := rpcOf(t, "source", src.ByName(protoreflect.Name(name)))
+		r.Bindings = []transcode.Binding{{Verb: http.MethodGet}}
+		return r
+	}
+	x := *caller(t, f.session(t, f.person(t, "p2", RoleAdmin, "")))
+	x.Loopback = false
+	admin = &x
+	owner = caller(t, f.session(t, f.person(t, "p4", RoleMember, "")))
+	visitor = &protocol.Caller{SocketLocal: true}
+	return f, rpc, admin, owner, visitor
+}
+
+// The calls that answer across repositories are served to a remote admin, the phone and a public
+// visitor while a never_share list is set, with the barred repositories taken out of the answer
+// (atlas/rfc/0062, M2 of the review of #1732): one entry must not break the list, the snapshots
+// feed or a search. The owner on this machine gets the whole answer.
+func TestNeverShareFiltersAnswers(t *testing.T) {
+	f, rpc, admin, owner, visitor := neverFixture(t)
+	f.svc.Public = true
+	repos := func() *sourcev1.ListRepositoriesResponse {
+		return &sourcev1.ListRepositoriesResponse{Repositories: []*sourcev1.Repository{
+			{Id: "1", IdentityKey: "github.com/acme/x"}, {Id: "3", IdentityKey: "github.com/other/secret"}, {Id: "2", IdentityKey: "github.com/acme/api"}}}
+	}
+	for name, c := range map[string]*protocol.Caller{"admin": admin, "visitor": visitor} {
+		for _, m := range []string{"ListRepositories", "WatchSnapshots", "ListFolders", "Search"} {
+			var req proto.Message
+			switch m {
+			case "ListRepositories":
+				req = &sourcev1.ListRepositoriesRequest{}
+			case "WatchSnapshots":
+				req = &sourcev1.WatchSnapshotsRequest{}
+			case "ListFolders":
+				req = &sourcev1.ListFoldersRequest{}
+			case "Search":
+				req = &sourcev1.SearchRequest{Text: "main"}
+			}
+			if _, err := f.svc.Authorize(c, rpc(m), req); err != nil {
+				t.Errorf("%s: %s is refused while a never_share list is set: %v", name, m, err)
+			}
+		}
+		out := repos()
+		redact := f.svc.Redact(c, rpc("ListRepositories"))
+		if redact == nil {
+			t.Fatalf("%s: no redaction for a call off this machine", name)
+		}
+		redact(out)
+		if len(out.Repositories) != 2 || out.Repositories[0].Id != "1" || out.Repositories[1].Id != "2" {
+			t.Errorf("%s: list repositories kept %v, want ids 1 and 2", name, out.Repositories)
+		}
+		snaps := &sourcev1.WatchSnapshotsResponse{Repositories: []*sourcev1.RepositorySnapshot{{Repo: "3", Snapshot: "a"}, {Repo: "1", Snapshot: "b"}}}
+		f.svc.Redact(c, rpc("WatchSnapshots"))(snaps)
+		if len(snaps.Repositories) != 1 || snaps.Repositories[0].Repo != "1" {
+			t.Errorf("%s: snapshots kept %v", name, snaps.Repositories)
+		}
+		found := &sourcev1.SearchResponse{Groups: []*sourcev1.SearchGroup{{Hits: []*sourcev1.SearchHit{
+			{Repo: "github.com/other/secret"}, {Repo: "github.com/acme/x"}}}}}
+		f.svc.Redact(c, rpc("Search"))(found)
+		if hits := found.Groups[0].Hits; len(hits) != 1 || hits[0].Repo != "github.com/acme/x" {
+			t.Errorf("%s: search kept %v", name, hits)
+		}
+	}
+	if f.svc.Redact(owner, rpc("ListRepositories")) != nil {
+		t.Error("the owner on loopback is redacted")
+	}
+	if _, err := f.svc.Authorize(owner, rpc("RunQuery"), &sourcev1.RunQueryRequest{Sql: "select 1"}); err != nil {
+		t.Errorf("owner on loopback, RunQuery: %v", err)
+	}
+	// No list, no redaction, and the answer is not touched.
+	if err := f.svc.Shares.SetNever(nil); err != nil {
+		t.Fatal(err)
+	}
+	if f.svc.Redact(admin, rpc("ListRepositories")) != nil {
+		t.Error("redaction with no list")
+	}
+}
+
+// A read that leaves its repository empty means every repository (atlas/rfc/0062, M1 of the review
+// of #1732): Search and its kin must not reach a barred one, and a free SQL query cannot be
+// narrowed, so it is refused, but only while the lake holds a barred repository.
+func TestNeverShareEmptyRepoReads(t *testing.T) {
+	f, rpc, admin, _, visitor := neverFixture(t)
+	f.svc.Public = true
+	code := func(c *protocol.Caller, m string, req proto.Message) codes.Code {
+		_, err := f.svc.Authorize(c, rpc(m), req)
+		return status.Code(err)
+	}
+	for name, c := range map[string]*protocol.Caller{"admin": admin, "visitor": visitor} {
+		for m, req := range map[string]proto.Message{
+			"RunQuery":    &sourcev1.RunQueryRequest{Sql: "select 1"},
+			"StreamQuery": &sourcev1.StreamQueryRequest{Sql: "select 1"},
+			"ListAuthors": &sourcev1.ListAuthorsRequest{}, // an answer with no repository to filter
+			"GetActivity": &sourcev1.GetActivityRequest{},
+		} {
+			if got := code(c, m, req); got != codes.PermissionDenied {
+				t.Errorf("%s: %s with no repository while the lake holds a barred one: %v", name, m, got)
+			}
+		}
+		if got := code(c, "ListAuthors", &sourcev1.ListAuthorsRequest{Repo: "github.com/acme/x"}); got != codes.OK {
+			t.Errorf("%s: ListAuthors of an allowed repository: %v", name, got)
+		}
+		if got := code(c, "ListAuthors", &sourcev1.ListAuthorsRequest{Repo: "github.com/other/secret"}); got != codes.PermissionDenied {
+			t.Errorf("%s: ListAuthors of a barred repository: %v", name, got)
+		}
+	}
+	// The same entry with nothing barred in the lake costs a caller nothing.
+	f.svc.AnyRepoKey = func(func(string) bool) bool { return false }
+	for name, c := range map[string]*protocol.Caller{"admin": admin, "visitor": visitor} {
+		for m, req := range map[string]proto.Message{
+			"RunQuery":    &sourcev1.RunQueryRequest{Sql: "select 1"},
+			"ListAuthors": &sourcev1.ListAuthorsRequest{},
+		} {
+			if got := code(c, m, req); got != codes.OK {
+				t.Errorf("%s: %s with a list that bars nothing in the lake: %v", name, m, got)
+			}
+		}
+	}
+}
+
+// Task reads follow the repository of the task (review of #1732, round 2): a request that names a
+// task of a barred repository is refused, a tree, a late list and a history are filtered by the
+// task a row holds or names, and a watch of every task, which has nothing to filter, is refused.
+func TestNeverShareTaskReads(t *testing.T) {
+	f, _, admin, owner, _ := neverFixture(t)
+	repoOf := map[string]string{"t1": "1", "t3": "3", "t0": ""} // task id -> repository id
+	f.svc.TaskRepo = func(id string) (string, bool) { r, ok := repoOf[id]; return r, ok }
+	tm := taskv1.File_ahto_task_v1_task_proto.Services().ByName("TaskService").Methods()
+	rpc := func(name string) *transcode.Rpc {
+		r := rpcOf(t, "task", tm.ByName(protoreflect.Name(name)))
+		r.Bindings = []transcode.Binding{{Verb: http.MethodGet}}
+		return r
+	}
+	code := func(c *protocol.Caller, m string, req proto.Message) codes.Code {
+		_, err := f.svc.Authorize(c, rpc(m), req)
+		return status.Code(err)
+	}
+	for m, req := range map[string]proto.Message{
+		"GetTask":     &taskv1.GetTaskRequest{Id: "t3"},
+		"GetTree":     &taskv1.GetTreeRequest{Id: "t3"},
+		"ListHistory": &taskv1.ListHistoryRequest{TaskId: "t3"},
+		"ListLate":    &taskv1.ListLateRequest{RootId: "t3"},
+		"WatchTasks":  &taskv1.WatchTasksRequest{TaskId: "t3"},
+	} {
+		if got := code(admin, m, req); got != codes.PermissionDenied {
+			t.Errorf("%s of a barred task: %v", m, got)
+		}
+		if got := code(owner, m, req); got != codes.OK {
+			t.Errorf("%s of a barred task by the owner: %v", m, got)
+		}
+	}
+	if got := code(admin, "GetTask", &taskv1.GetTaskRequest{Id: "t1"}); got != codes.OK {
+		t.Errorf("GetTask of an allowed task: %v", got)
+	}
+	if got := code(admin, "GetTask", &taskv1.GetTaskRequest{Id: "t0"}); got != codes.OK {
+		t.Errorf("GetTask of a task with no repository: %v", got)
+	}
+	// Whole-tree reads are served and filtered; a watch of every task cannot be filtered.
+	for _, m := range []string{"GetTree", "ListLate"} {
+		if got := code(admin, m, map[string]proto.Message{"GetTree": &taskv1.GetTreeRequest{}, "ListLate": &taskv1.ListLateRequest{}}[m]); got != codes.OK {
+			t.Errorf("%s from the root: %v", m, got)
+		}
+	}
+	if got := code(admin, "ListHistory", &taskv1.ListHistoryRequest{}); got != codes.OK {
+		t.Errorf("ListHistory of everything: %v", got)
+	}
+	if got := code(admin, "WatchTasks", &taskv1.WatchTasksRequest{}); got != codes.PermissionDenied {
+		t.Errorf("WatchTasks of every task: %v", got)
+	}
+	tree := &taskv1.GetTreeResponse{Nodes: []*taskv1.TreeNode{
+		{Task: &taskv1.Task{Id: "t1", RepositoryId: "1"}}, {Task: &taskv1.Task{Id: "t3", RepositoryId: "3"}}, {Task: &taskv1.Task{Id: "t0"}}}}
+	f.svc.Redact(admin, rpc("GetTree"))(tree)
+	if len(tree.Nodes) != 2 || tree.Nodes[0].Task.Id != "t1" || tree.Nodes[1].Task.Id != "t0" {
+		t.Errorf("tree kept %v", tree.Nodes)
+	}
+	late := &taskv1.ListLateResponse{Tasks: []*taskv1.Miss{{Task: &taskv1.Task{Id: "t3", RepositoryId: "3"}}, {Task: &taskv1.Task{Id: "t1", RepositoryId: "1"}}}}
+	f.svc.Redact(admin, rpc("ListLate"))(late)
+	if len(late.Tasks) != 1 || late.Tasks[0].Task.Id != "t1" {
+		t.Errorf("late kept %v", late.Tasks)
+	}
+	hist := &taskv1.ListHistoryResponse{Ops: []*taskv1.Op{{TaskId: "t3"}, {TaskId: "t1"}}}
+	f.svc.Redact(admin, rpc("ListHistory"))(hist)
+	if len(hist.Ops) != 1 || hist.Ops[0].TaskId != "t1" {
+		t.Errorf("history kept %v", hist.Ops)
 	}
 }

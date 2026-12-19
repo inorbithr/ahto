@@ -13,8 +13,9 @@
 // secret never appears in a message: the gateway sets it as a cookie (HTTP) or as the
 // ahto-session metadata (gRPC). Lists page as ADR 0004 says.
 //
-// Only CreateSignInChallenge, VerifySignIn, CreateOneTimeCode and AcceptInvite are
-// callable without a session. The server's `public: true` never opens any other method of
+// Only CreateSignInChallenge, VerifySignIn, CreateOneTimeCode, AcceptInvite, PeekInvite and the
+// provider sign-in calls (StartProviderSignIn, FinishProviderSignIn, CompleteSignIn,
+// WatchSignIn, BindDeviceKey) are callable without a session. The server's `public: true` never opens any other method of
 // this service.
 
 package identityv1
@@ -307,6 +308,56 @@ func (OutagePolicy) EnumDescriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{4}
 }
 
+// Provider is an outside account that may sign people in (atlas/rfc/0059).
+type Provider int32
+
+const (
+	Provider_PROVIDER_UNSPECIFIED Provider = 0
+	Provider_PROVIDER_GOOGLE      Provider = 1
+	Provider_PROVIDER_GITHUB      Provider = 2
+)
+
+// Enum value maps for Provider.
+var (
+	Provider_name = map[int32]string{
+		0: "PROVIDER_UNSPECIFIED",
+		1: "PROVIDER_GOOGLE",
+		2: "PROVIDER_GITHUB",
+	}
+	Provider_value = map[string]int32{
+		"PROVIDER_UNSPECIFIED": 0,
+		"PROVIDER_GOOGLE":      1,
+		"PROVIDER_GITHUB":      2,
+	}
+)
+
+func (x Provider) Enum() *Provider {
+	p := new(Provider)
+	*p = x
+	return p
+}
+
+func (x Provider) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Provider) Descriptor() protoreflect.EnumDescriptor {
+	return file_ahto_identity_v1_identity_proto_enumTypes[5].Descriptor()
+}
+
+func (Provider) Type() protoreflect.EnumType {
+	return &file_ahto_identity_v1_identity_proto_enumTypes[5]
+}
+
+func (x Provider) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Provider.Descriptor instead.
+func (Provider) EnumDescriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{5}
+}
+
 // Whether this node holds a lease from the authority.
 type GetAuthorityStatusResponse_LeaseState int32
 
@@ -359,11 +410,11 @@ func (x GetAuthorityStatusResponse_LeaseState) String() string {
 }
 
 func (GetAuthorityStatusResponse_LeaseState) Descriptor() protoreflect.EnumDescriptor {
-	return file_ahto_identity_v1_identity_proto_enumTypes[5].Descriptor()
+	return file_ahto_identity_v1_identity_proto_enumTypes[6].Descriptor()
 }
 
 func (GetAuthorityStatusResponse_LeaseState) Type() protoreflect.EnumType {
-	return &file_ahto_identity_v1_identity_proto_enumTypes[5]
+	return &file_ahto_identity_v1_identity_proto_enumTypes[6]
 }
 
 func (x GetAuthorityStatusResponse_LeaseState) Number() protoreflect.EnumNumber {
@@ -410,11 +461,11 @@ func (x Credential_Kind) String() string {
 }
 
 func (Credential_Kind) Descriptor() protoreflect.EnumDescriptor {
-	return file_ahto_identity_v1_identity_proto_enumTypes[6].Descriptor()
+	return file_ahto_identity_v1_identity_proto_enumTypes[7].Descriptor()
 }
 
 func (Credential_Kind) Type() protoreflect.EnumType {
-	return &file_ahto_identity_v1_identity_proto_enumTypes[6]
+	return &file_ahto_identity_v1_identity_proto_enumTypes[7]
 }
 
 func (x Credential_Kind) Number() protoreflect.EnumNumber {
@@ -424,6 +475,290 @@ func (x Credential_Kind) Number() protoreflect.EnumNumber {
 // Deprecated: Use Credential_Kind.Descriptor instead.
 func (Credential_Kind) EnumDescriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{26, 0}
+}
+
+// Where the invite is in its life.
+type Invite_Phase int32
+
+const (
+	Invite_PHASE_UNSPECIFIED Invite_Phase = 0
+	// Sent and open: nobody has used it and it has not expired.
+	Invite_PHASE_SENT Invite_Phase = 1
+	// Someone joined with it; used_at and used_client say when and from what.
+	Invite_PHASE_USED Invite_Phase = 2
+	// Its redemption window ended unused.
+	Invite_PHASE_EXPIRED Invite_Phase = 3
+	// An admin closed it before anyone joined.
+	Invite_PHASE_REVOKED Invite_Phase = 4
+	// Too many wrong codes closed it.
+	Invite_PHASE_BURNED Invite_Phase = 5
+)
+
+// Enum value maps for Invite_Phase.
+var (
+	Invite_Phase_name = map[int32]string{
+		0: "PHASE_UNSPECIFIED",
+		1: "PHASE_SENT",
+		2: "PHASE_USED",
+		3: "PHASE_EXPIRED",
+		4: "PHASE_REVOKED",
+		5: "PHASE_BURNED",
+	}
+	Invite_Phase_value = map[string]int32{
+		"PHASE_UNSPECIFIED": 0,
+		"PHASE_SENT":        1,
+		"PHASE_USED":        2,
+		"PHASE_EXPIRED":     3,
+		"PHASE_REVOKED":     4,
+		"PHASE_BURNED":      5,
+	}
+)
+
+func (x Invite_Phase) Enum() *Invite_Phase {
+	p := new(Invite_Phase)
+	*p = x
+	return p
+}
+
+func (x Invite_Phase) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Invite_Phase) Descriptor() protoreflect.EnumDescriptor {
+	return file_ahto_identity_v1_identity_proto_enumTypes[8].Descriptor()
+}
+
+func (Invite_Phase) Type() protoreflect.EnumType {
+	return &file_ahto_identity_v1_identity_proto_enumTypes[8]
+}
+
+func (x Invite_Phase) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Invite_Phase.Descriptor instead.
+func (Invite_Phase) EnumDescriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{39, 0}
+}
+
+type PeekInviteResponse_State int32
+
+const (
+	PeekInviteResponse_STATE_UNSPECIFIED PeekInviteResponse_State = 0
+	// Open: it can be used now.
+	PeekInviteResponse_STATE_VALID PeekInviteResponse_State = 1
+	// Open, and the person must give its 6-digit code.
+	PeekInviteResponse_STATE_NEEDS_CODE PeekInviteResponse_State = 2
+	// Someone joined with it already.
+	PeekInviteResponse_STATE_USED PeekInviteResponse_State = 3
+	// Its window ended unused.
+	PeekInviteResponse_STATE_EXPIRED PeekInviteResponse_State = 4
+	// An admin closed it, or too many wrong codes did.
+	PeekInviteResponse_STATE_REVOKED PeekInviteResponse_State = 5
+)
+
+// Enum value maps for PeekInviteResponse_State.
+var (
+	PeekInviteResponse_State_name = map[int32]string{
+		0: "STATE_UNSPECIFIED",
+		1: "STATE_VALID",
+		2: "STATE_NEEDS_CODE",
+		3: "STATE_USED",
+		4: "STATE_EXPIRED",
+		5: "STATE_REVOKED",
+	}
+	PeekInviteResponse_State_value = map[string]int32{
+		"STATE_UNSPECIFIED": 0,
+		"STATE_VALID":       1,
+		"STATE_NEEDS_CODE":  2,
+		"STATE_USED":        3,
+		"STATE_EXPIRED":     4,
+		"STATE_REVOKED":     5,
+	}
+)
+
+func (x PeekInviteResponse_State) Enum() *PeekInviteResponse_State {
+	p := new(PeekInviteResponse_State)
+	*p = x
+	return p
+}
+
+func (x PeekInviteResponse_State) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PeekInviteResponse_State) Descriptor() protoreflect.EnumDescriptor {
+	return file_ahto_identity_v1_identity_proto_enumTypes[9].Descriptor()
+}
+
+func (PeekInviteResponse_State) Type() protoreflect.EnumType {
+	return &file_ahto_identity_v1_identity_proto_enumTypes[9]
+}
+
+func (x PeekInviteResponse_State) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PeekInviteResponse_State.Descriptor instead.
+func (PeekInviteResponse_State) EnumDescriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{45, 0}
+}
+
+type RevokeResponse_Outcome int32
+
+const (
+	RevokeResponse_OUTCOME_UNSPECIFIED RevokeResponse_Outcome = 0
+	// KindRevokePerson, KindRevokeCredential, KindRevokeNode or KindRevokeInvite was written.
+	RevokeResponse_OUTCOME_REMOVED RevokeResponse_Outcome = 1
+	// An admin or a holder, while a holder set stands: KindSuspend was written. The final
+	// removal needs k holder approvals.
+	RevokeResponse_OUTCOME_SUSPENDED RevokeResponse_Outcome = 2
+	// Over the hour's limit with a holder set: nothing was written, use the quorum path.
+	RevokeResponse_OUTCOME_NEEDS_APPROVAL RevokeResponse_Outcome = 3
+	// Over the hour's limit with no holder set: nothing was written, wait retry_after.
+	RevokeResponse_OUTCOME_WAIT RevokeResponse_Outcome = 4
+)
+
+// Enum value maps for RevokeResponse_Outcome.
+var (
+	RevokeResponse_Outcome_name = map[int32]string{
+		0: "OUTCOME_UNSPECIFIED",
+		1: "OUTCOME_REMOVED",
+		2: "OUTCOME_SUSPENDED",
+		3: "OUTCOME_NEEDS_APPROVAL",
+		4: "OUTCOME_WAIT",
+	}
+	RevokeResponse_Outcome_value = map[string]int32{
+		"OUTCOME_UNSPECIFIED":    0,
+		"OUTCOME_REMOVED":        1,
+		"OUTCOME_SUSPENDED":      2,
+		"OUTCOME_NEEDS_APPROVAL": 3,
+		"OUTCOME_WAIT":           4,
+	}
+)
+
+func (x RevokeResponse_Outcome) Enum() *RevokeResponse_Outcome {
+	p := new(RevokeResponse_Outcome)
+	*p = x
+	return p
+}
+
+func (x RevokeResponse_Outcome) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RevokeResponse_Outcome) Descriptor() protoreflect.EnumDescriptor {
+	return file_ahto_identity_v1_identity_proto_enumTypes[10].Descriptor()
+}
+
+func (RevokeResponse_Outcome) Type() protoreflect.EnumType {
+	return &file_ahto_identity_v1_identity_proto_enumTypes[10]
+}
+
+func (x RevokeResponse_Outcome) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RevokeResponse_Outcome.Descriptor instead.
+func (RevokeResponse_Outcome) EnumDescriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{53, 0}
+}
+
+type WatchRemovalResponse_Step int32
+
+const (
+	WatchRemovalResponse_STEP_UNSPECIFIED WatchRemovalResponse_Step = 0
+	// The entry is in the log.
+	WatchRemovalResponse_STEP_COMMITTED WatchRemovalResponse_Step = 1
+	// On the authority: the sessions of the person ended; n counts them.
+	WatchRemovalResponse_STEP_SESSIONS_ENDED WatchRemovalResponse_Step = 2
+	// The open streams and runs of the person that the recheck ended; n counts them.
+	WatchRemovalResponse_STEP_STREAMS_CUT WatchRemovalResponse_Step = 3
+	// Credentials that stopped counting; n counts them.
+	WatchRemovalResponse_STEP_KEYS_REVOKED WatchRemovalResponse_Step = 4
+	// Grants that stopped counting; n counts them.
+	WatchRemovalResponse_STEP_GRANTS_DROPPED WatchRemovalResponse_Step = 5
+	// The provider grant revoked and the sealed tokens deleted.
+	WatchRemovalResponse_STEP_PROVIDER_REVOKED WatchRemovalResponse_Step = 6
+	// A peer holds the entry (peer_id).
+	WatchRemovalResponse_STEP_PEER_APPLIED WatchRemovalResponse_Step = 7
+	// A peer closed the person's device connections.
+	WatchRemovalResponse_STEP_PEER_CUT WatchRemovalResponse_Step = 8
+	// Not connected; it refuses the person when it returns. device_label set: the removed
+	// person's own device. peer_id set alone: a silent network peer. Both are listed in
+	// offline_peers.
+	WatchRemovalResponse_STEP_PEER_OFFLINE WatchRemovalResponse_Step = 9
+	// Reported by the client through ConfirmRemovalStep. n = 0 is valid.
+	WatchRemovalResponse_STEP_SHARED_SESSIONS_CLOSED WatchRemovalResponse_Step = 10
+	// Every connected peer confirmed.
+	WatchRemovalResponse_STEP_DONE WatchRemovalResponse_Step = 11
+	// The 10 second cap passed; the receipt lists the peers that did not confirm.
+	WatchRemovalResponse_STEP_DONE_PARTIAL WatchRemovalResponse_Step = 12
+	// An admin or holder: the suspension is in the log, the final removal is later.
+	WatchRemovalResponse_STEP_SUSPENDED WatchRemovalResponse_Step = 13
+)
+
+// Enum value maps for WatchRemovalResponse_Step.
+var (
+	WatchRemovalResponse_Step_name = map[int32]string{
+		0:  "STEP_UNSPECIFIED",
+		1:  "STEP_COMMITTED",
+		2:  "STEP_SESSIONS_ENDED",
+		3:  "STEP_STREAMS_CUT",
+		4:  "STEP_KEYS_REVOKED",
+		5:  "STEP_GRANTS_DROPPED",
+		6:  "STEP_PROVIDER_REVOKED",
+		7:  "STEP_PEER_APPLIED",
+		8:  "STEP_PEER_CUT",
+		9:  "STEP_PEER_OFFLINE",
+		10: "STEP_SHARED_SESSIONS_CLOSED",
+		11: "STEP_DONE",
+		12: "STEP_DONE_PARTIAL",
+		13: "STEP_SUSPENDED",
+	}
+	WatchRemovalResponse_Step_value = map[string]int32{
+		"STEP_UNSPECIFIED":            0,
+		"STEP_COMMITTED":              1,
+		"STEP_SESSIONS_ENDED":         2,
+		"STEP_STREAMS_CUT":            3,
+		"STEP_KEYS_REVOKED":           4,
+		"STEP_GRANTS_DROPPED":         5,
+		"STEP_PROVIDER_REVOKED":       6,
+		"STEP_PEER_APPLIED":           7,
+		"STEP_PEER_CUT":               8,
+		"STEP_PEER_OFFLINE":           9,
+		"STEP_SHARED_SESSIONS_CLOSED": 10,
+		"STEP_DONE":                   11,
+		"STEP_DONE_PARTIAL":           12,
+		"STEP_SUSPENDED":              13,
+	}
+)
+
+func (x WatchRemovalResponse_Step) Enum() *WatchRemovalResponse_Step {
+	p := new(WatchRemovalResponse_Step)
+	*p = x
+	return p
+}
+
+func (x WatchRemovalResponse_Step) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (WatchRemovalResponse_Step) Descriptor() protoreflect.EnumDescriptor {
+	return file_ahto_identity_v1_identity_proto_enumTypes[11].Descriptor()
+}
+
+func (WatchRemovalResponse_Step) Type() protoreflect.EnumType {
+	return &file_ahto_identity_v1_identity_proto_enumTypes[11]
+}
+
+func (x WatchRemovalResponse_Step) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use WatchRemovalResponse_Step.Descriptor instead.
+func (WatchRemovalResponse_Step) EnumDescriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{60, 0}
 }
 
 // How long sessions last.
@@ -462,11 +797,11 @@ func (x NetworkPolicy_SessionProfile) String() string {
 }
 
 func (NetworkPolicy_SessionProfile) Descriptor() protoreflect.EnumDescriptor {
-	return file_ahto_identity_v1_identity_proto_enumTypes[7].Descriptor()
+	return file_ahto_identity_v1_identity_proto_enumTypes[12].Descriptor()
 }
 
 func (NetworkPolicy_SessionProfile) Type() protoreflect.EnumType {
-	return &file_ahto_identity_v1_identity_proto_enumTypes[7]
+	return &file_ahto_identity_v1_identity_proto_enumTypes[12]
 }
 
 func (x NetworkPolicy_SessionProfile) Number() protoreflect.EnumNumber {
@@ -475,7 +810,7 @@ func (x NetworkPolicy_SessionProfile) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use NetworkPolicy_SessionProfile.Descriptor instead.
 func (NetworkPolicy_SessionProfile) EnumDescriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{52, 0}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{64, 0}
 }
 
 // Who sees people's names.
@@ -515,11 +850,11 @@ func (x NetworkPolicy_Names) String() string {
 }
 
 func (NetworkPolicy_Names) Descriptor() protoreflect.EnumDescriptor {
-	return file_ahto_identity_v1_identity_proto_enumTypes[8].Descriptor()
+	return file_ahto_identity_v1_identity_proto_enumTypes[13].Descriptor()
 }
 
 func (NetworkPolicy_Names) Type() protoreflect.EnumType {
-	return &file_ahto_identity_v1_identity_proto_enumTypes[8]
+	return &file_ahto_identity_v1_identity_proto_enumTypes[13]
 }
 
 func (x NetworkPolicy_Names) Number() protoreflect.EnumNumber {
@@ -528,7 +863,7 @@ func (x NetworkPolicy_Names) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use NetworkPolicy_Names.Descriptor instead.
 func (NetworkPolicy_Names) EnumDescriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{52, 1}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{64, 1}
 }
 
 type QuorumRequest_Kind int32
@@ -567,11 +902,11 @@ func (x QuorumRequest_Kind) String() string {
 }
 
 func (QuorumRequest_Kind) Descriptor() protoreflect.EnumDescriptor {
-	return file_ahto_identity_v1_identity_proto_enumTypes[9].Descriptor()
+	return file_ahto_identity_v1_identity_proto_enumTypes[14].Descriptor()
 }
 
 func (QuorumRequest_Kind) Type() protoreflect.EnumType {
-	return &file_ahto_identity_v1_identity_proto_enumTypes[9]
+	return &file_ahto_identity_v1_identity_proto_enumTypes[14]
 }
 
 func (x QuorumRequest_Kind) Number() protoreflect.EnumNumber {
@@ -580,7 +915,7 @@ func (x QuorumRequest_Kind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use QuorumRequest_Kind.Descriptor instead.
 func (QuorumRequest_Kind) EnumDescriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{58, 0}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{70, 0}
 }
 
 type QuorumRequest_State int32
@@ -625,11 +960,11 @@ func (x QuorumRequest_State) String() string {
 }
 
 func (QuorumRequest_State) Descriptor() protoreflect.EnumDescriptor {
-	return file_ahto_identity_v1_identity_proto_enumTypes[10].Descriptor()
+	return file_ahto_identity_v1_identity_proto_enumTypes[15].Descriptor()
 }
 
 func (QuorumRequest_State) Type() protoreflect.EnumType {
-	return &file_ahto_identity_v1_identity_proto_enumTypes[10]
+	return &file_ahto_identity_v1_identity_proto_enumTypes[15]
 }
 
 func (x QuorumRequest_State) Number() protoreflect.EnumNumber {
@@ -638,7 +973,7 @@ func (x QuorumRequest_State) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use QuorumRequest_State.Descriptor instead.
 func (QuorumRequest_State) EnumDescriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{58, 1}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{70, 1}
 }
 
 type AuditEvent_Outcome int32
@@ -677,11 +1012,11 @@ func (x AuditEvent_Outcome) String() string {
 }
 
 func (AuditEvent_Outcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_ahto_identity_v1_identity_proto_enumTypes[11].Descriptor()
+	return file_ahto_identity_v1_identity_proto_enumTypes[16].Descriptor()
 }
 
 func (AuditEvent_Outcome) Type() protoreflect.EnumType {
-	return &file_ahto_identity_v1_identity_proto_enumTypes[11]
+	return &file_ahto_identity_v1_identity_proto_enumTypes[16]
 }
 
 func (x AuditEvent_Outcome) Number() protoreflect.EnumNumber {
@@ -690,7 +1025,7 @@ func (x AuditEvent_Outcome) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AuditEvent_Outcome.Descriptor instead.
 func (AuditEvent_Outcome) EnumDescriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{73, 0}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{85, 0}
 }
 
 // Where it is recorded.
@@ -729,11 +1064,11 @@ func (x AuditEvent_Scope) String() string {
 }
 
 func (AuditEvent_Scope) Descriptor() protoreflect.EnumDescriptor {
-	return file_ahto_identity_v1_identity_proto_enumTypes[12].Descriptor()
+	return file_ahto_identity_v1_identity_proto_enumTypes[17].Descriptor()
 }
 
 func (AuditEvent_Scope) Type() protoreflect.EnumType {
-	return &file_ahto_identity_v1_identity_proto_enumTypes[12]
+	return &file_ahto_identity_v1_identity_proto_enumTypes[17]
 }
 
 func (x AuditEvent_Scope) Number() protoreflect.EnumNumber {
@@ -742,7 +1077,127 @@ func (x AuditEvent_Scope) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AuditEvent_Scope.Descriptor instead.
 func (AuditEvent_Scope) EnumDescriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{73, 1}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{85, 1}
+}
+
+type WatchSignInResponse_State int32
+
+const (
+	WatchSignInResponse_STATE_UNSPECIFIED     WatchSignInResponse_State = 0
+	WatchSignInResponse_STATE_WAITING_BROWSER WatchSignInResponse_State = 1
+	// The gateway has the code, the authority is checking.
+	WatchSignInResponse_STATE_EXCHANGING WatchSignInResponse_State = 2
+	// binding_token is set.
+	WatchSignInResponse_STATE_BIND_DEVICE WatchSignInResponse_State = 3
+	// request_id is set; the watch stays open until an admin decides.
+	WatchSignInResponse_STATE_PENDING_APPROVAL WatchSignInResponse_State = 4
+	// reason is set.
+	WatchSignInResponse_STATE_REFUSED WatchSignInResponse_State = 5
+	WatchSignInResponse_STATE_EXPIRED WatchSignInResponse_State = 6
+)
+
+// Enum value maps for WatchSignInResponse_State.
+var (
+	WatchSignInResponse_State_name = map[int32]string{
+		0: "STATE_UNSPECIFIED",
+		1: "STATE_WAITING_BROWSER",
+		2: "STATE_EXCHANGING",
+		3: "STATE_BIND_DEVICE",
+		4: "STATE_PENDING_APPROVAL",
+		5: "STATE_REFUSED",
+		6: "STATE_EXPIRED",
+	}
+	WatchSignInResponse_State_value = map[string]int32{
+		"STATE_UNSPECIFIED":      0,
+		"STATE_WAITING_BROWSER":  1,
+		"STATE_EXCHANGING":       2,
+		"STATE_BIND_DEVICE":      3,
+		"STATE_PENDING_APPROVAL": 4,
+		"STATE_REFUSED":          5,
+		"STATE_EXPIRED":          6,
+	}
+)
+
+func (x WatchSignInResponse_State) Enum() *WatchSignInResponse_State {
+	p := new(WatchSignInResponse_State)
+	*p = x
+	return p
+}
+
+func (x WatchSignInResponse_State) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (WatchSignInResponse_State) Descriptor() protoreflect.EnumDescriptor {
+	return file_ahto_identity_v1_identity_proto_enumTypes[18].Descriptor()
+}
+
+func (WatchSignInResponse_State) Type() protoreflect.EnumType {
+	return &file_ahto_identity_v1_identity_proto_enumTypes[18]
+}
+
+func (x WatchSignInResponse_State) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use WatchSignInResponse_State.Descriptor instead.
+func (WatchSignInResponse_State) EnumDescriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{98, 0}
+}
+
+type FinishProviderSignInResponse_Outcome int32
+
+const (
+	FinishProviderSignInResponse_OUTCOME_UNSPECIFIED FinishProviderSignInResponse_Outcome = 0
+	// Bind a device key now with BindDeviceKey.
+	FinishProviderSignInResponse_OUTCOME_BIND_DEVICE FinishProviderSignInResponse_Outcome = 1
+	// An admin must approve first.
+	FinishProviderSignInResponse_OUTCOME_PENDING_APPROVAL FinishProviderSignInResponse_Outcome = 2
+	// The rules refuse; reason says why in words that name no one else.
+	FinishProviderSignInResponse_OUTCOME_REFUSED FinishProviderSignInResponse_Outcome = 3
+)
+
+// Enum value maps for FinishProviderSignInResponse_Outcome.
+var (
+	FinishProviderSignInResponse_Outcome_name = map[int32]string{
+		0: "OUTCOME_UNSPECIFIED",
+		1: "OUTCOME_BIND_DEVICE",
+		2: "OUTCOME_PENDING_APPROVAL",
+		3: "OUTCOME_REFUSED",
+	}
+	FinishProviderSignInResponse_Outcome_value = map[string]int32{
+		"OUTCOME_UNSPECIFIED":      0,
+		"OUTCOME_BIND_DEVICE":      1,
+		"OUTCOME_PENDING_APPROVAL": 2,
+		"OUTCOME_REFUSED":          3,
+	}
+)
+
+func (x FinishProviderSignInResponse_Outcome) Enum() *FinishProviderSignInResponse_Outcome {
+	p := new(FinishProviderSignInResponse_Outcome)
+	*p = x
+	return p
+}
+
+func (x FinishProviderSignInResponse_Outcome) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FinishProviderSignInResponse_Outcome) Descriptor() protoreflect.EnumDescriptor {
+	return file_ahto_identity_v1_identity_proto_enumTypes[19].Descriptor()
+}
+
+func (FinishProviderSignInResponse_Outcome) Type() protoreflect.EnumType {
+	return &file_ahto_identity_v1_identity_proto_enumTypes[19]
+}
+
+func (x FinishProviderSignInResponse_Outcome) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FinishProviderSignInResponse_Outcome.Descriptor instead.
+func (FinishProviderSignInResponse_Outcome) EnumDescriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{100, 0}
 }
 
 // CreateSignInChallengeRequest is the input of CreateSignInChallenge. It takes no fields.
@@ -2056,7 +2511,11 @@ type Person struct {
 	// Whether the person is in force or revoked.
 	State State `protobuf:"varint,5,opt,name=state,proto3,enum=ahto.identity.v1.State" json:"state,omitempty"`
 	// When the person was admitted.
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// Set while the person is suspended (KindSuspend applied, no lift or final removal yet).
+	// state stays what it is; a suspended person reads as not in force for access, and this
+	// says why. Absent for everyone else.
+	Suspended     *Suspension `protobuf:"bytes,7,opt,name=suspended,proto3" json:"suspended,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2129,6 +2588,13 @@ func (x *Person) GetState() State {
 func (x *Person) GetCreatedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *Person) GetSuspended() *Suspension {
+	if x != nil {
+		return x.Suspended
 	}
 	return nil
 }
@@ -3384,7 +3850,8 @@ func (x *AdmitWorkloadResponse) GetWorkload() *Workload {
 	return nil
 }
 
-// An invite to join the network, as the log holds it. The token is never here.
+// An invite to join the network, as the log holds it, with what this node keeps beside the log
+// (the sender's name, the code's state, the device). The token and the code are never here.
 type Invite struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The invite's id: the hex SHA-256 of its token.
@@ -3403,7 +3870,31 @@ type Invite struct {
 	UsedByPersonId string `protobuf:"bytes,8,opt,name=used_by_person_id,json=usedByPersonId,proto3" json:"used_by_person_id,omitempty"`
 	// The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. Every
 	// grant the person who accepts it gets.
-	Grants        []string `protobuf:"bytes,9,rep,name=grants,proto3" json:"grants,omitempty"`
+	Grants []string `protobuf:"bytes,9,rep,name=grants,proto3" json:"grants,omitempty"`
+	// How long the roles last after the person joins; unset means no end. After it the
+	// person holds nothing.
+	AccessTtl *durationpb.Duration `protobuf:"bytes,10,opt,name=access_ttl,json=accessTtl,proto3" json:"access_ttl,omitempty"`
+	// The name of the sender, as the creator typed it, shown on the invite page. Kept on this
+	// node beside the log, never in it, so it can be erased. Empty for none.
+	DisplayName string `protobuf:"bytes,11,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// The invite needs a 6-digit code to be used.
+	CodeRequired bool `protobuf:"varint,12,opt,name=code_required,json=codeRequired,proto3" json:"code_required,omitempty"`
+	// Where the invite is: sent, used, expired, revoked or burned.
+	Phase Invite_Phase `protobuf:"varint,13,opt,name=phase,proto3,enum=ahto.identity.v1.Invite_Phase" json:"phase,omitempty"`
+	// When the person joined, once used.
+	UsedAt *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=used_at,json=usedAt,proto3" json:"used_at,omitempty"`
+	// What the person joined from (the client text the gateway saw), once used. Kept on the
+	// node that took the join.
+	UsedClient string `protobuf:"bytes,15,opt,name=used_client,json=usedClient,proto3" json:"used_client,omitempty"`
+	// Whether the person who joined is still in force, revoked or past their access, once used.
+	PersonState State `protobuf:"varint,16,opt,name=person_state,json=personState,proto3,enum=ahto.identity.v1.State" json:"person_state,omitempty"`
+	// When the access ends, once used and when access_ttl is set.
+	AccessExpiresAt *timestamppb.Timestamp `protobuf:"bytes,17,opt,name=access_expires_at,json=accessExpiresAt,proto3" json:"access_expires_at,omitempty"`
+	// Who it is for, as the creator typed it. Optional, kept on this node beside the log, shown
+	// to admins in this list only, never on the invite page.
+	InviteeName string `protobuf:"bytes,18,opt,name=invitee_name,json=inviteeName,proto3" json:"invitee_name,omitempty"`
+	// The invitee's email, kept and shown as invitee_name is.
+	InviteeEmail  string `protobuf:"bytes,19,opt,name=invitee_email,json=inviteeEmail,proto3" json:"invitee_email,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3494,6 +3985,76 @@ func (x *Invite) GetGrants() []string {
 	return nil
 }
 
+func (x *Invite) GetAccessTtl() *durationpb.Duration {
+	if x != nil {
+		return x.AccessTtl
+	}
+	return nil
+}
+
+func (x *Invite) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *Invite) GetCodeRequired() bool {
+	if x != nil {
+		return x.CodeRequired
+	}
+	return false
+}
+
+func (x *Invite) GetPhase() Invite_Phase {
+	if x != nil {
+		return x.Phase
+	}
+	return Invite_PHASE_UNSPECIFIED
+}
+
+func (x *Invite) GetUsedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UsedAt
+	}
+	return nil
+}
+
+func (x *Invite) GetUsedClient() string {
+	if x != nil {
+		return x.UsedClient
+	}
+	return ""
+}
+
+func (x *Invite) GetPersonState() State {
+	if x != nil {
+		return x.PersonState
+	}
+	return State_STATE_UNSPECIFIED
+}
+
+func (x *Invite) GetAccessExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.AccessExpiresAt
+	}
+	return nil
+}
+
+func (x *Invite) GetInviteeName() string {
+	if x != nil {
+		return x.InviteeName
+	}
+	return ""
+}
+
+func (x *Invite) GetInviteeEmail() string {
+	if x != nil {
+		return x.InviteeEmail
+	}
+	return ""
+}
+
 // CreateInviteRequest is the input of CreateInvite.
 type CreateInviteRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3504,7 +4065,22 @@ type CreateInviteRequest struct {
 	Ttl *durationpb.Duration `protobuf:"bytes,3,opt,name=ttl,proto3" json:"ttl,omitempty"`
 	// The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. The person
 	// who accepts it gets role and these together.
-	Grants        []string `protobuf:"bytes,4,rep,name=grants,proto3" json:"grants,omitempty"`
+	Grants []string `protobuf:"bytes,4,rep,name=grants,proto3" json:"grants,omitempty"`
+	// How long the roles last after the person joins, up to a year; unset means no end. The
+	// join gives them as a grant that expires (atlas/rfc/0047), so after it the person holds
+	// nothing and the credential stays. Not for network.admin.
+	AccessTtl *durationpb.Duration `protobuf:"bytes,5,opt,name=access_ttl,json=accessTtl,proto3" json:"access_ttl,omitempty"`
+	// The name of the sender, shown on the invite page: at most 64 bytes of UTF-8 with no
+	// control characters. Kept beside the log on this node, not in it. Empty for none.
+	DisplayName string `protobuf:"bytes,6,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// Make a 6-digit code the person must give to use the invite, a second factor sent by
+	// another channel than the link. Returned once; only a salted hash is kept.
+	RequireCode bool `protobuf:"varint,7,opt,name=require_code,json=requireCode,proto3" json:"require_code,omitempty"`
+	// Who the invite is for: a name, at most 64 bytes. Optional; kept beside the log on this node
+	// and shown to admins in ListInvites only.
+	InviteeName string `protobuf:"bytes,8,opt,name=invitee_name,json=inviteeName,proto3" json:"invitee_name,omitempty"`
+	// The invitee's email: at most 254 bytes, with an @. Optional; kept and shown as the name is.
+	InviteeEmail  string `protobuf:"bytes,9,opt,name=invitee_email,json=inviteeEmail,proto3" json:"invitee_email,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3560,13 +4136,55 @@ func (x *CreateInviteRequest) GetGrants() []string {
 	return nil
 }
 
+func (x *CreateInviteRequest) GetAccessTtl() *durationpb.Duration {
+	if x != nil {
+		return x.AccessTtl
+	}
+	return nil
+}
+
+func (x *CreateInviteRequest) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *CreateInviteRequest) GetRequireCode() bool {
+	if x != nil {
+		return x.RequireCode
+	}
+	return false
+}
+
+func (x *CreateInviteRequest) GetInviteeName() string {
+	if x != nil {
+		return x.InviteeName
+	}
+	return ""
+}
+
+func (x *CreateInviteRequest) GetInviteeEmail() string {
+	if x != nil {
+		return x.InviteeEmail
+	}
+	return ""
+}
+
 // CreateInviteResponse is the output of CreateInvite.
 type CreateInviteResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The invite.
 	Invite *Invite `protobuf:"bytes,1,opt,name=invite,proto3" json:"invite,omitempty"`
 	// Shown once. Only its hash is kept.
-	Token         string `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
+	Token string `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
+	// The link to send: <origin>/invite#<token>. The token is in the fragment, so a browser
+	// never sends it to a server. The origin is the caller's browser origin or the gateway's
+	// one configured origin; when neither is known the link is the path alone ("/invite#...")
+	// and the caller puts its own base in front.
+	Link string `protobuf:"bytes,3,opt,name=link,proto3" json:"link,omitempty"`
+	// The 6-digit code when require_code was set, else empty. Shown once. Only its hash is kept.
+	Code          string `protobuf:"bytes,4,opt,name=code,proto3" json:"code,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3611,6 +4229,20 @@ func (x *CreateInviteResponse) GetInvite() *Invite {
 func (x *CreateInviteResponse) GetToken() string {
 	if x != nil {
 		return x.Token
+	}
+	return ""
+}
+
+func (x *CreateInviteResponse) GetLink() string {
+	if x != nil {
+		return x.Link
+	}
+	return ""
+}
+
+func (x *CreateInviteResponse) GetCode() string {
+	if x != nil {
+		return x.Code
 	}
 	return ""
 }
@@ -3734,6 +4366,179 @@ func (x *ListInvitesResponse) GetTotalSize() int64 {
 	return 0
 }
 
+// PeekInviteRequest is the input of PeekInvite.
+type PeekInviteRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The invite's token, as the link's fragment holds it. Not spent, and not kept.
+	Token         string `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PeekInviteRequest) Reset() {
+	*x = PeekInviteRequest{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PeekInviteRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PeekInviteRequest) ProtoMessage() {}
+
+func (x *PeekInviteRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PeekInviteRequest.ProtoReflect.Descriptor instead.
+func (*PeekInviteRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *PeekInviteRequest) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+// PeekInviteResponse is what an invite link may show its holder. No secret and no person.
+type PeekInviteResponse struct {
+	state protoimpl.MessageState   `protogen:"open.v1"`
+	State PeekInviteResponse_State `protobuf:"varint,1,opt,name=state,proto3,enum=ahto.identity.v1.PeekInviteResponse_State" json:"state,omitempty"`
+	// The name of the sender; empty when none was given.
+	DisplayName string `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// When the link stops working for joining.
+	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	// The role the person gets.
+	Role Role `protobuf:"varint,4,opt,name=role,proto3,enum=ahto.identity.v1.Role" json:"role,omitempty"`
+	// The grants by name the person gets.
+	Grants []string `protobuf:"bytes,5,rep,name=grants,proto3" json:"grants,omitempty"`
+	// Whether the person gets read and nothing else (a tester).
+	ReadOnly bool `protobuf:"varint,6,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`
+	// How long the access lasts after joining; unset means no end.
+	AccessTtl *durationpb.Duration `protobuf:"bytes,7,opt,name=access_ttl,json=accessTtl,proto3" json:"access_ttl,omitempty"`
+	// A tester's requests and calls a second, from protocol.limits.tester; 0 when the gateway
+	// sets no tester tier.
+	TesterRequestsPerSecond float64 `protobuf:"fixed64,8,opt,name=tester_requests_per_second,json=testerRequestsPerSecond,proto3" json:"tester_requests_per_second,omitempty"`
+	TesterCallsPerSecond    float64 `protobuf:"fixed64,9,opt,name=tester_calls_per_second,json=testerCallsPerSecond,proto3" json:"tester_calls_per_second,omitempty"`
+	// For a used link: the kind of device that used it ("phone", "computer" or "command line"),
+	// never an address or a name.
+	UsedDeviceKind string `protobuf:"bytes,10,opt,name=used_device_kind,json=usedDeviceKind,proto3" json:"used_device_kind,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *PeekInviteResponse) Reset() {
+	*x = PeekInviteResponse{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PeekInviteResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PeekInviteResponse) ProtoMessage() {}
+
+func (x *PeekInviteResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PeekInviteResponse.ProtoReflect.Descriptor instead.
+func (*PeekInviteResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *PeekInviteResponse) GetState() PeekInviteResponse_State {
+	if x != nil {
+		return x.State
+	}
+	return PeekInviteResponse_STATE_UNSPECIFIED
+}
+
+func (x *PeekInviteResponse) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *PeekInviteResponse) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+func (x *PeekInviteResponse) GetRole() Role {
+	if x != nil {
+		return x.Role
+	}
+	return Role_ROLE_UNSPECIFIED
+}
+
+func (x *PeekInviteResponse) GetGrants() []string {
+	if x != nil {
+		return x.Grants
+	}
+	return nil
+}
+
+func (x *PeekInviteResponse) GetReadOnly() bool {
+	if x != nil {
+		return x.ReadOnly
+	}
+	return false
+}
+
+func (x *PeekInviteResponse) GetAccessTtl() *durationpb.Duration {
+	if x != nil {
+		return x.AccessTtl
+	}
+	return nil
+}
+
+func (x *PeekInviteResponse) GetTesterRequestsPerSecond() float64 {
+	if x != nil {
+		return x.TesterRequestsPerSecond
+	}
+	return 0
+}
+
+func (x *PeekInviteResponse) GetTesterCallsPerSecond() float64 {
+	if x != nil {
+		return x.TesterCallsPerSecond
+	}
+	return 0
+}
+
+func (x *PeekInviteResponse) GetUsedDeviceKind() string {
+	if x != nil {
+		return x.UsedDeviceKind
+	}
+	return ""
+}
+
 // AcceptInviteRequest is the input of AcceptInvite.
 type AcceptInviteRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3744,14 +4549,16 @@ type AcceptInviteRequest struct {
 	// The name the person shows to others, as the network's names policy allows.
 	DisplayName string `protobuf:"bytes,3,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	// The person's first credential.
-	Credential    *NewCredential `protobuf:"bytes,4,opt,name=credential,proto3" json:"credential,omitempty"`
+	Credential *NewCredential `protobuf:"bytes,4,opt,name=credential,proto3" json:"credential,omitempty"`
+	// The invite's 6-digit code, when it has one.
+	Code          string `protobuf:"bytes,5,opt,name=code,proto3" json:"code,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AcceptInviteRequest) Reset() {
 	*x = AcceptInviteRequest{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[44]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3763,7 +4570,7 @@ func (x *AcceptInviteRequest) String() string {
 func (*AcceptInviteRequest) ProtoMessage() {}
 
 func (x *AcceptInviteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[44]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3776,7 +4583,7 @@ func (x *AcceptInviteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcceptInviteRequest.ProtoReflect.Descriptor instead.
 func (*AcceptInviteRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{44}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *AcceptInviteRequest) GetToken() string {
@@ -3807,6 +4614,13 @@ func (x *AcceptInviteRequest) GetCredential() *NewCredential {
 	return nil
 }
 
+func (x *AcceptInviteRequest) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
 // AcceptInviteResponse is the output of AcceptInvite.
 type AcceptInviteResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3820,7 +4634,7 @@ type AcceptInviteResponse struct {
 
 func (x *AcceptInviteResponse) Reset() {
 	*x = AcceptInviteResponse{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[45]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3832,7 +4646,7 @@ func (x *AcceptInviteResponse) String() string {
 func (*AcceptInviteResponse) ProtoMessage() {}
 
 func (x *AcceptInviteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[45]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3845,7 +4659,7 @@ func (x *AcceptInviteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcceptInviteResponse.ProtoReflect.Descriptor instead.
 func (*AcceptInviteResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{45}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *AcceptInviteResponse) GetPerson() *Person {
@@ -3885,7 +4699,7 @@ type GrantRoleRequest struct {
 
 func (x *GrantRoleRequest) Reset() {
 	*x = GrantRoleRequest{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[46]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3897,7 +4711,7 @@ func (x *GrantRoleRequest) String() string {
 func (*GrantRoleRequest) ProtoMessage() {}
 
 func (x *GrantRoleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[46]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3910,7 +4724,7 @@ func (x *GrantRoleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GrantRoleRequest.ProtoReflect.Descriptor instead.
 func (*GrantRoleRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{46}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *GrantRoleRequest) GetPrincipalId() string {
@@ -3959,7 +4773,7 @@ type GrantRoleResponse struct {
 
 func (x *GrantRoleResponse) Reset() {
 	*x = GrantRoleResponse{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[47]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3971,7 +4785,7 @@ func (x *GrantRoleResponse) String() string {
 func (*GrantRoleResponse) ProtoMessage() {}
 
 func (x *GrantRoleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[47]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3984,7 +4798,7 @@ func (x *GrantRoleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GrantRoleResponse.ProtoReflect.Descriptor instead.
 func (*GrantRoleResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{47}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *GrantRoleResponse) GetGrant() *Grant {
@@ -4010,7 +4824,7 @@ type RevokeRoleRequest struct {
 
 func (x *RevokeRoleRequest) Reset() {
 	*x = RevokeRoleRequest{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[48]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4022,7 +4836,7 @@ func (x *RevokeRoleRequest) String() string {
 func (*RevokeRoleRequest) ProtoMessage() {}
 
 func (x *RevokeRoleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[48]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4035,7 +4849,7 @@ func (x *RevokeRoleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeRoleRequest.ProtoReflect.Descriptor instead.
 func (*RevokeRoleRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{48}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *RevokeRoleRequest) GetGrantId() string {
@@ -4070,7 +4884,7 @@ type RevokeRoleResponse struct {
 
 func (x *RevokeRoleResponse) Reset() {
 	*x = RevokeRoleResponse{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[49]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4082,7 +4896,7 @@ func (x *RevokeRoleResponse) String() string {
 func (*RevokeRoleResponse) ProtoMessage() {}
 
 func (x *RevokeRoleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[49]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4095,7 +4909,7 @@ func (x *RevokeRoleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeRoleResponse.ProtoReflect.Descriptor instead.
 func (*RevokeRoleResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{49}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *RevokeRoleResponse) GetGrantIds() []string {
@@ -4124,7 +4938,7 @@ type RevokeRequest struct {
 
 func (x *RevokeRequest) Reset() {
 	*x = RevokeRequest{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[50]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4136,7 +4950,7 @@ func (x *RevokeRequest) String() string {
 func (*RevokeRequest) ProtoMessage() {}
 
 func (x *RevokeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[50]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4149,7 +4963,7 @@ func (x *RevokeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeRequest.ProtoReflect.Descriptor instead.
 func (*RevokeRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{50}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *RevokeRequest) GetTarget() isRevokeRequest_Target {
@@ -4237,15 +5051,31 @@ func (*RevokeRequest_InviteId) isRevokeRequest_Target() {}
 // RevokeResponse is the output of Revoke.
 type RevokeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The log position of the revoke entry.
-	Seq           uint64 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The log position of the revoke entry; 0 when none was written (OUTCOME_NEEDS_APPROVAL, OUTCOME_WAIT).
+	Seq uint64 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
+	// The receipt of a person's removal or suspension: the hex SHA-256 of the entry. GetRemoval
+	// and WatchRemoval take it.
+	RemovalId string `protobuf:"bytes,2,opt,name=removal_id,json=removalId,proto3" json:"removal_id,omitempty"`
+	// The authority's clock when the entry was committed.
+	CommittedAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=committed_at,json=committedAt,proto3" json:"committed_at,omitempty"`
+	Outcome     RevokeResponse_Outcome `protobuf:"varint,4,opt,name=outcome,proto3,enum=ahto.identity.v1.RevokeResponse_Outcome" json:"outcome,omitempty"`
+	// For OUTCOME_WAIT: when the hour's count falls enough for this removal.
+	RetryAfter *durationpb.Duration `protobuf:"bytes,5,opt,name=retry_after,json=retryAfter,proto3" json:"retry_after,omitempty"`
+	// For a suspension, or a removal that needs approvals: how many holder approvals the final
+	// removal needs (k) and how many the log holds now.
+	ApprovalsNeeded int32 `protobuf:"varint,6,opt,name=approvals_needed,json=approvalsNeeded,proto3" json:"approvals_needed,omitempty"`
+	ApprovalsHave   int32 `protobuf:"varint,7,opt,name=approvals_have,json=approvalsHave,proto3" json:"approvals_have,omitempty"`
+	// For a person's removal: how many of their sessions and how many open connections (streams
+	// and MCP connections) this node closed, counted when it answers. 0 for any other target.
+	ClosedSessions    int32 `protobuf:"varint,8,opt,name=closed_sessions,json=closedSessions,proto3" json:"closed_sessions,omitempty"`
+	ClosedConnections int32 `protobuf:"varint,9,opt,name=closed_connections,json=closedConnections,proto3" json:"closed_connections,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *RevokeResponse) Reset() {
 	*x = RevokeResponse{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[51]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4257,7 +5087,7 @@ func (x *RevokeResponse) String() string {
 func (*RevokeResponse) ProtoMessage() {}
 
 func (x *RevokeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[51]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4270,7 +5100,7 @@ func (x *RevokeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeResponse.ProtoReflect.Descriptor instead.
 func (*RevokeResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{51}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *RevokeResponse) GetSeq() uint64 {
@@ -4278,6 +5108,775 @@ func (x *RevokeResponse) GetSeq() uint64 {
 		return x.Seq
 	}
 	return 0
+}
+
+func (x *RevokeResponse) GetRemovalId() string {
+	if x != nil {
+		return x.RemovalId
+	}
+	return ""
+}
+
+func (x *RevokeResponse) GetCommittedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CommittedAt
+	}
+	return nil
+}
+
+func (x *RevokeResponse) GetOutcome() RevokeResponse_Outcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return RevokeResponse_OUTCOME_UNSPECIFIED
+}
+
+func (x *RevokeResponse) GetRetryAfter() *durationpb.Duration {
+	if x != nil {
+		return x.RetryAfter
+	}
+	return nil
+}
+
+func (x *RevokeResponse) GetApprovalsNeeded() int32 {
+	if x != nil {
+		return x.ApprovalsNeeded
+	}
+	return 0
+}
+
+func (x *RevokeResponse) GetApprovalsHave() int32 {
+	if x != nil {
+		return x.ApprovalsHave
+	}
+	return 0
+}
+
+func (x *RevokeResponse) GetClosedSessions() int32 {
+	if x != nil {
+		return x.ClosedSessions
+	}
+	return 0
+}
+
+func (x *RevokeResponse) GetClosedConnections() int32 {
+	if x != nil {
+		return x.ClosedConnections
+	}
+	return 0
+}
+
+// LiftSuspensionRequest is the input of LiftSuspension.
+type LiftSuspensionRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The suspended person.
+	PersonId string `protobuf:"bytes,1,opt,name=person_id,json=personId,proto3" json:"person_id,omitempty"`
+	// Why, in a few words, as for Revoke: no names or personal data.
+	Reason string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	// The lifting holder's signature over the payload a draft returned. Empty asks for the draft.
+	Signature     []byte `protobuf:"bytes,3,opt,name=signature,proto3" json:"signature,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LiftSuspensionRequest) Reset() {
+	*x = LiftSuspensionRequest{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LiftSuspensionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LiftSuspensionRequest) ProtoMessage() {}
+
+func (x *LiftSuspensionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LiftSuspensionRequest.ProtoReflect.Descriptor instead.
+func (*LiftSuspensionRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *LiftSuspensionRequest) GetPersonId() string {
+	if x != nil {
+		return x.PersonId
+	}
+	return ""
+}
+
+func (x *LiftSuspensionRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *LiftSuspensionRequest) GetSignature() []byte {
+	if x != nil {
+		return x.Signature
+	}
+	return nil
+}
+
+// LiftSuspensionResponse is the output of LiftSuspension.
+type LiftSuspensionResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The log position of the lift entry; 0 for a draft.
+	Seq uint64 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
+	// For a draft: what the holder signs (p2p.LiftPayload), and the signing domain.
+	Payload       []byte `protobuf:"bytes,2,opt,name=payload,proto3" json:"payload,omitempty"`
+	Domain        string `protobuf:"bytes,3,opt,name=domain,proto3" json:"domain,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LiftSuspensionResponse) Reset() {
+	*x = LiftSuspensionResponse{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LiftSuspensionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LiftSuspensionResponse) ProtoMessage() {}
+
+func (x *LiftSuspensionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LiftSuspensionResponse.ProtoReflect.Descriptor instead.
+func (*LiftSuspensionResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{55}
+}
+
+func (x *LiftSuspensionResponse) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+func (x *LiftSuspensionResponse) GetPayload() []byte {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
+}
+
+func (x *LiftSuspensionResponse) GetDomain() string {
+	if x != nil {
+		return x.Domain
+	}
+	return ""
+}
+
+// A person's suspension: access ended at once by KindSuspend, until a lift or a final removal.
+type Suspension struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The log time of the suspension.
+	Since *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=since,proto3" json:"since,omitempty"`
+	// The suspending admin's person id, or "sso" for the checker.
+	By string `protobuf:"bytes,2,opt,name=by,proto3" json:"by,omitempty"`
+	// The receipt of that suspension (GetRemoval).
+	RemovalId string `protobuf:"bytes,3,opt,name=removal_id,json=removalId,proto3" json:"removal_id,omitempty"`
+	// k, for the final removal, and the approvals the log holds now.
+	ApprovalsNeeded int32 `protobuf:"varint,4,opt,name=approvals_needed,json=approvalsNeeded,proto3" json:"approvals_needed,omitempty"`
+	ApprovalsHave   int32 `protobuf:"varint,5,opt,name=approvals_have,json=approvalsHave,proto3" json:"approvals_have,omitempty"`
+	// Set in a receipt after a lift; never set on Person.
+	LiftedAt      *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=lifted_at,json=liftedAt,proto3" json:"lifted_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Suspension) Reset() {
+	*x = Suspension{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[56]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Suspension) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Suspension) ProtoMessage() {}
+
+func (x *Suspension) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[56]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Suspension.ProtoReflect.Descriptor instead.
+func (*Suspension) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{56}
+}
+
+func (x *Suspension) GetSince() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Since
+	}
+	return nil
+}
+
+func (x *Suspension) GetBy() string {
+	if x != nil {
+		return x.By
+	}
+	return ""
+}
+
+func (x *Suspension) GetRemovalId() string {
+	if x != nil {
+		return x.RemovalId
+	}
+	return ""
+}
+
+func (x *Suspension) GetApprovalsNeeded() int32 {
+	if x != nil {
+		return x.ApprovalsNeeded
+	}
+	return 0
+}
+
+func (x *Suspension) GetApprovalsHave() int32 {
+	if x != nil {
+		return x.ApprovalsHave
+	}
+	return 0
+}
+
+func (x *Suspension) GetLiftedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LiftedAt
+	}
+	return nil
+}
+
+type WatchRemovalRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The removal to follow, from the person's removal or suspension receipt.
+	RemovalId     string `protobuf:"bytes,1,opt,name=removal_id,json=removalId,proto3" json:"removal_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchRemovalRequest) Reset() {
+	*x = WatchRemovalRequest{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[57]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchRemovalRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchRemovalRequest) ProtoMessage() {}
+
+func (x *WatchRemovalRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[57]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchRemovalRequest.ProtoReflect.Descriptor instead.
+func (*WatchRemovalRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{57}
+}
+
+func (x *WatchRemovalRequest) GetRemovalId() string {
+	if x != nil {
+		return x.RemovalId
+	}
+	return ""
+}
+
+type GetRemovalRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The removal whose receipt to read.
+	RemovalId     string `protobuf:"bytes,1,opt,name=removal_id,json=removalId,proto3" json:"removal_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetRemovalRequest) Reset() {
+	*x = GetRemovalRequest{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetRemovalRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetRemovalRequest) ProtoMessage() {}
+
+func (x *GetRemovalRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetRemovalRequest.ProtoReflect.Descriptor instead.
+func (*GetRemovalRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{58}
+}
+
+func (x *GetRemovalRequest) GetRemovalId() string {
+	if x != nil {
+		return x.RemovalId
+	}
+	return ""
+}
+
+type GetRemovalResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Receipt       *RemovalReceipt        `protobuf:"bytes,1,opt,name=receipt,proto3" json:"receipt,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetRemovalResponse) Reset() {
+	*x = GetRemovalResponse{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetRemovalResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetRemovalResponse) ProtoMessage() {}
+
+func (x *GetRemovalResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetRemovalResponse.ProtoReflect.Descriptor instead.
+func (*GetRemovalResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *GetRemovalResponse) GetReceipt() *RemovalReceipt {
+	if x != nil {
+		return x.Receipt
+	}
+	return nil
+}
+
+// One step of a removal as it happened (RFC 0059, section 6).
+type WatchRemovalResponse struct {
+	state     protoimpl.MessageState    `protogen:"open.v1"`
+	RemovalId string                    `protobuf:"bytes,1,opt,name=removal_id,json=removalId,proto3" json:"removal_id,omitempty"`
+	Step      WatchRemovalResponse_Step `protobuf:"varint,2,opt,name=step,proto3,enum=ahto.identity.v1.WatchRemovalResponse_Step" json:"step,omitempty"`
+	// For the peer steps.
+	PeerId string `protobuf:"bytes,3,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
+	// The removed person's device, when the log names it.
+	DeviceLabel string `protobuf:"bytes,4,opt,name=device_label,json=deviceLabel,proto3" json:"device_label,omitempty"`
+	N           int32  `protobuf:"varint,5,opt,name=n,proto3" json:"n,omitempty"`
+	// From the authority's own clock: milliseconds from committed_at to this event.
+	SinceCommitMs int64 `protobuf:"varint,6,opt,name=since_commit_ms,json=sinceCommitMs,proto3" json:"since_commit_ms,omitempty"`
+	// From the peer's own clock: milliseconds from its receiving the entry to the step. No
+	// clock skew in it, which is why both are shown.
+	PeerLocalMs int64 `protobuf:"varint,7,opt,name=peer_local_ms,json=peerLocalMs,proto3" json:"peer_local_ms,omitempty"`
+	Ok          bool  `protobuf:"varint,8,opt,name=ok,proto3" json:"ok,omitempty"`
+	// Redacted.
+	Error         string `protobuf:"bytes,9,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchRemovalResponse) Reset() {
+	*x = WatchRemovalResponse{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchRemovalResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchRemovalResponse) ProtoMessage() {}
+
+func (x *WatchRemovalResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchRemovalResponse.ProtoReflect.Descriptor instead.
+func (*WatchRemovalResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *WatchRemovalResponse) GetRemovalId() string {
+	if x != nil {
+		return x.RemovalId
+	}
+	return ""
+}
+
+func (x *WatchRemovalResponse) GetStep() WatchRemovalResponse_Step {
+	if x != nil {
+		return x.Step
+	}
+	return WatchRemovalResponse_STEP_UNSPECIFIED
+}
+
+func (x *WatchRemovalResponse) GetPeerId() string {
+	if x != nil {
+		return x.PeerId
+	}
+	return ""
+}
+
+func (x *WatchRemovalResponse) GetDeviceLabel() string {
+	if x != nil {
+		return x.DeviceLabel
+	}
+	return ""
+}
+
+func (x *WatchRemovalResponse) GetN() int32 {
+	if x != nil {
+		return x.N
+	}
+	return 0
+}
+
+func (x *WatchRemovalResponse) GetSinceCommitMs() int64 {
+	if x != nil {
+		return x.SinceCommitMs
+	}
+	return 0
+}
+
+func (x *WatchRemovalResponse) GetPeerLocalMs() int64 {
+	if x != nil {
+		return x.PeerLocalMs
+	}
+	return 0
+}
+
+func (x *WatchRemovalResponse) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *WatchRemovalResponse) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+// The whole receipt of a removal or a suspension.
+type RemovalReceipt struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	RemovalId string                 `protobuf:"bytes,1,opt,name=removal_id,json=removalId,proto3" json:"removal_id,omitempty"`
+	PersonId  string                 `protobuf:"bytes,2,opt,name=person_id,json=personId,proto3" json:"person_id,omitempty"`
+	Reason    string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// The admin's person id, or "sso" for the checker.
+	RemovedBy   string                  `protobuf:"bytes,4,opt,name=removed_by,json=removedBy,proto3" json:"removed_by,omitempty"`
+	RequestedAt *timestamppb.Timestamp  `protobuf:"bytes,5,opt,name=requested_at,json=requestedAt,proto3" json:"requested_at,omitempty"`
+	CommittedAt *timestamppb.Timestamp  `protobuf:"bytes,6,opt,name=committed_at,json=committedAt,proto3" json:"committed_at,omitempty"`
+	Events      []*WatchRemovalResponse `protobuf:"bytes,7,rep,name=events,proto3" json:"events,omitempty"`
+	// The number the one-second target is read from: the slowest connected peer's
+	// since_commit_ms.
+	SlowestConnectedMs int64    `protobuf:"varint,8,opt,name=slowest_connected_ms,json=slowestConnectedMs,proto3" json:"slowest_connected_ms,omitempty"`
+	OfflinePeers       []string `protobuf:"bytes,9,rep,name=offline_peers,json=offlinePeers,proto3" json:"offline_peers,omitempty"`
+	// Connected at commit, no ack by the cap; shown red.
+	UnconfirmedPeers []string `protobuf:"bytes,10,rep,name=unconfirmed_peers,json=unconfirmedPeers,proto3" json:"unconfirmed_peers,omitempty"`
+	// True when the last event is STEP_DONE_PARTIAL.
+	Partial bool `protobuf:"varint,11,opt,name=partial,proto3" json:"partial,omitempty"`
+	// Set while the person is suspended, and kept after a lift with lifted_at; unset for a removal.
+	Suspension    *Suspension `protobuf:"bytes,12,opt,name=suspension,proto3" json:"suspension,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RemovalReceipt) Reset() {
+	*x = RemovalReceipt{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RemovalReceipt) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RemovalReceipt) ProtoMessage() {}
+
+func (x *RemovalReceipt) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RemovalReceipt.ProtoReflect.Descriptor instead.
+func (*RemovalReceipt) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *RemovalReceipt) GetRemovalId() string {
+	if x != nil {
+		return x.RemovalId
+	}
+	return ""
+}
+
+func (x *RemovalReceipt) GetPersonId() string {
+	if x != nil {
+		return x.PersonId
+	}
+	return ""
+}
+
+func (x *RemovalReceipt) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *RemovalReceipt) GetRemovedBy() string {
+	if x != nil {
+		return x.RemovedBy
+	}
+	return ""
+}
+
+func (x *RemovalReceipt) GetRequestedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.RequestedAt
+	}
+	return nil
+}
+
+func (x *RemovalReceipt) GetCommittedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CommittedAt
+	}
+	return nil
+}
+
+func (x *RemovalReceipt) GetEvents() []*WatchRemovalResponse {
+	if x != nil {
+		return x.Events
+	}
+	return nil
+}
+
+func (x *RemovalReceipt) GetSlowestConnectedMs() int64 {
+	if x != nil {
+		return x.SlowestConnectedMs
+	}
+	return 0
+}
+
+func (x *RemovalReceipt) GetOfflinePeers() []string {
+	if x != nil {
+		return x.OfflinePeers
+	}
+	return nil
+}
+
+func (x *RemovalReceipt) GetUnconfirmedPeers() []string {
+	if x != nil {
+		return x.UnconfirmedPeers
+	}
+	return nil
+}
+
+func (x *RemovalReceipt) GetPartial() bool {
+	if x != nil {
+		return x.Partial
+	}
+	return false
+}
+
+func (x *RemovalReceipt) GetSuspension() *Suspension {
+	if x != nil {
+		return x.Suspension
+	}
+	return nil
+}
+
+type ConfirmRemovalStepRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The removal the client confirms a step of.
+	RemovalId string `protobuf:"bytes,1,opt,name=removal_id,json=removalId,proto3" json:"removal_id,omitempty"`
+	// Only STEP_SHARED_SESSIONS_CLOSED is accepted.
+	Step WatchRemovalResponse_Step `protobuf:"varint,2,opt,name=step,proto3,enum=ahto.identity.v1.WatchRemovalResponse_Step" json:"step,omitempty"`
+	// 0 is valid: no shared session, or shares not yet in ahto.
+	N int32 `protobuf:"varint,3,opt,name=n,proto3" json:"n,omitempty"`
+	// How long the step took on the client, in milliseconds.
+	TookMs        int64 `protobuf:"varint,4,opt,name=took_ms,json=tookMs,proto3" json:"took_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConfirmRemovalStepRequest) Reset() {
+	*x = ConfirmRemovalStepRequest{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConfirmRemovalStepRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConfirmRemovalStepRequest) ProtoMessage() {}
+
+func (x *ConfirmRemovalStepRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConfirmRemovalStepRequest.ProtoReflect.Descriptor instead.
+func (*ConfirmRemovalStepRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *ConfirmRemovalStepRequest) GetRemovalId() string {
+	if x != nil {
+		return x.RemovalId
+	}
+	return ""
+}
+
+func (x *ConfirmRemovalStepRequest) GetStep() WatchRemovalResponse_Step {
+	if x != nil {
+		return x.Step
+	}
+	return WatchRemovalResponse_STEP_UNSPECIFIED
+}
+
+func (x *ConfirmRemovalStepRequest) GetN() int32 {
+	if x != nil {
+		return x.N
+	}
+	return 0
+}
+
+func (x *ConfirmRemovalStepRequest) GetTookMs() int64 {
+	if x != nil {
+		return x.TookMs
+	}
+	return 0
+}
+
+type ConfirmRemovalStepResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConfirmRemovalStepResponse) Reset() {
+	*x = ConfirmRemovalStepResponse{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConfirmRemovalStepResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConfirmRemovalStepResponse) ProtoMessage() {}
+
+func (x *ConfirmRemovalStepResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConfirmRemovalStepResponse.ProtoReflect.Descriptor instead.
+func (*ConfirmRemovalStepResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{63}
 }
 
 // The network-wide rules, signed into the log.
@@ -4307,7 +5906,7 @@ type NetworkPolicy struct {
 
 func (x *NetworkPolicy) Reset() {
 	*x = NetworkPolicy{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[52]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4319,7 +5918,7 @@ func (x *NetworkPolicy) String() string {
 func (*NetworkPolicy) ProtoMessage() {}
 
 func (x *NetworkPolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[52]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4332,7 +5931,7 @@ func (x *NetworkPolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetworkPolicy.ProtoReflect.Descriptor instead.
 func (*NetworkPolicy) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{52}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *NetworkPolicy) GetSessionProfile() NetworkPolicy_SessionProfile {
@@ -4400,7 +5999,7 @@ type GetNetworkPolicyRequest struct {
 
 func (x *GetNetworkPolicyRequest) Reset() {
 	*x = GetNetworkPolicyRequest{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[53]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4412,7 +6011,7 @@ func (x *GetNetworkPolicyRequest) String() string {
 func (*GetNetworkPolicyRequest) ProtoMessage() {}
 
 func (x *GetNetworkPolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[53]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4425,7 +6024,7 @@ func (x *GetNetworkPolicyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetNetworkPolicyRequest.ProtoReflect.Descriptor instead.
 func (*GetNetworkPolicyRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{53}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{65}
 }
 
 // GetNetworkPolicyResponse is the output of GetNetworkPolicy.
@@ -4439,7 +6038,7 @@ type GetNetworkPolicyResponse struct {
 
 func (x *GetNetworkPolicyResponse) Reset() {
 	*x = GetNetworkPolicyResponse{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[54]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4451,7 +6050,7 @@ func (x *GetNetworkPolicyResponse) String() string {
 func (*GetNetworkPolicyResponse) ProtoMessage() {}
 
 func (x *GetNetworkPolicyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[54]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4464,7 +6063,7 @@ func (x *GetNetworkPolicyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetNetworkPolicyResponse.ProtoReflect.Descriptor instead.
 func (*GetNetworkPolicyResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{54}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *GetNetworkPolicyResponse) GetPolicy() *NetworkPolicy {
@@ -4485,7 +6084,7 @@ type SetNetworkPolicyRequest struct {
 
 func (x *SetNetworkPolicyRequest) Reset() {
 	*x = SetNetworkPolicyRequest{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[55]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4497,7 +6096,7 @@ func (x *SetNetworkPolicyRequest) String() string {
 func (*SetNetworkPolicyRequest) ProtoMessage() {}
 
 func (x *SetNetworkPolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[55]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4510,7 +6109,7 @@ func (x *SetNetworkPolicyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetNetworkPolicyRequest.ProtoReflect.Descriptor instead.
 func (*SetNetworkPolicyRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{55}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *SetNetworkPolicyRequest) GetPolicy() *NetworkPolicy {
@@ -4531,7 +6130,7 @@ type SetNetworkPolicyResponse struct {
 
 func (x *SetNetworkPolicyResponse) Reset() {
 	*x = SetNetworkPolicyResponse{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[56]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4543,7 +6142,7 @@ func (x *SetNetworkPolicyResponse) String() string {
 func (*SetNetworkPolicyResponse) ProtoMessage() {}
 
 func (x *SetNetworkPolicyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[56]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4556,7 +6155,7 @@ func (x *SetNetworkPolicyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetNetworkPolicyResponse.ProtoReflect.Descriptor instead.
 func (*SetNetworkPolicyResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{56}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *SetNetworkPolicyResponse) GetPolicy() *NetworkPolicy {
@@ -4585,7 +6184,7 @@ type Guardian struct {
 
 func (x *Guardian) Reset() {
 	*x = Guardian{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[57]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4597,7 +6196,7 @@ func (x *Guardian) String() string {
 func (*Guardian) ProtoMessage() {}
 
 func (x *Guardian) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[57]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4610,7 +6209,7 @@ func (x *Guardian) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Guardian.ProtoReflect.Descriptor instead.
 func (*Guardian) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{57}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *Guardian) GetLabel() string {
@@ -4677,7 +6276,7 @@ type QuorumRequest struct {
 
 func (x *QuorumRequest) Reset() {
 	*x = QuorumRequest{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[58]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4689,7 +6288,7 @@ func (x *QuorumRequest) String() string {
 func (*QuorumRequest) ProtoMessage() {}
 
 func (x *QuorumRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[58]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4702,7 +6301,7 @@ func (x *QuorumRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuorumRequest.ProtoReflect.Descriptor instead.
 func (*QuorumRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{58}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *QuorumRequest) GetId() string {
@@ -4777,7 +6376,7 @@ type ListGuardiansRequest struct {
 
 func (x *ListGuardiansRequest) Reset() {
 	*x = ListGuardiansRequest{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[59]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4789,7 +6388,7 @@ func (x *ListGuardiansRequest) String() string {
 func (*ListGuardiansRequest) ProtoMessage() {}
 
 func (x *ListGuardiansRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[59]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4802,7 +6401,7 @@ func (x *ListGuardiansRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListGuardiansRequest.ProtoReflect.Descriptor instead.
 func (*ListGuardiansRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{59}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{71}
 }
 
 // ListGuardiansResponse is the output of ListGuardians.
@@ -4822,7 +6421,7 @@ type ListGuardiansResponse struct {
 
 func (x *ListGuardiansResponse) Reset() {
 	*x = ListGuardiansResponse{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[60]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4834,7 +6433,7 @@ func (x *ListGuardiansResponse) String() string {
 func (*ListGuardiansResponse) ProtoMessage() {}
 
 func (x *ListGuardiansResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[60]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4847,7 +6446,7 @@ func (x *ListGuardiansResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListGuardiansResponse.ProtoReflect.Descriptor instead.
 func (*ListGuardiansResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{60}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *ListGuardiansResponse) GetGuardians() []*Guardian {
@@ -4891,7 +6490,7 @@ type SetGuardiansRequest struct {
 
 func (x *SetGuardiansRequest) Reset() {
 	*x = SetGuardiansRequest{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[61]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4903,7 +6502,7 @@ func (x *SetGuardiansRequest) String() string {
 func (*SetGuardiansRequest) ProtoMessage() {}
 
 func (x *SetGuardiansRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[61]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4916,7 +6515,7 @@ func (x *SetGuardiansRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetGuardiansRequest.ProtoReflect.Descriptor instead.
 func (*SetGuardiansRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{61}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *SetGuardiansRequest) GetGuardians() []*Guardian {
@@ -4944,7 +6543,7 @@ type SetGuardiansResponse struct {
 
 func (x *SetGuardiansResponse) Reset() {
 	*x = SetGuardiansResponse{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[62]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4956,7 +6555,7 @@ func (x *SetGuardiansResponse) String() string {
 func (*SetGuardiansResponse) ProtoMessage() {}
 
 func (x *SetGuardiansResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[62]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4969,7 +6568,7 @@ func (x *SetGuardiansResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetGuardiansResponse.ProtoReflect.Descriptor instead.
 func (*SetGuardiansResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{62}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *SetGuardiansResponse) GetRequest() *QuorumRequest {
@@ -4989,7 +6588,7 @@ type StartRecoveryRehearsalRequest struct {
 
 func (x *StartRecoveryRehearsalRequest) Reset() {
 	*x = StartRecoveryRehearsalRequest{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[63]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5001,7 +6600,7 @@ func (x *StartRecoveryRehearsalRequest) String() string {
 func (*StartRecoveryRehearsalRequest) ProtoMessage() {}
 
 func (x *StartRecoveryRehearsalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[63]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5014,7 +6613,7 @@ func (x *StartRecoveryRehearsalRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartRecoveryRehearsalRequest.ProtoReflect.Descriptor instead.
 func (*StartRecoveryRehearsalRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{63}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{75}
 }
 
 // StartRecoveryRehearsalResponse is the output of StartRecoveryRehearsal.
@@ -5028,7 +6627,7 @@ type StartRecoveryRehearsalResponse struct {
 
 func (x *StartRecoveryRehearsalResponse) Reset() {
 	*x = StartRecoveryRehearsalResponse{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[64]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5040,7 +6639,7 @@ func (x *StartRecoveryRehearsalResponse) String() string {
 func (*StartRecoveryRehearsalResponse) ProtoMessage() {}
 
 func (x *StartRecoveryRehearsalResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[64]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5053,7 +6652,7 @@ func (x *StartRecoveryRehearsalResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartRecoveryRehearsalResponse.ProtoReflect.Descriptor instead.
 func (*StartRecoveryRehearsalResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{64}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *StartRecoveryRehearsalResponse) GetRequest() *QuorumRequest {
@@ -5079,7 +6678,7 @@ type CheckpointLogRequest struct {
 
 func (x *CheckpointLogRequest) Reset() {
 	*x = CheckpointLogRequest{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[65]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5091,7 +6690,7 @@ func (x *CheckpointLogRequest) String() string {
 func (*CheckpointLogRequest) ProtoMessage() {}
 
 func (x *CheckpointLogRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[65]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5104,7 +6703,7 @@ func (x *CheckpointLogRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckpointLogRequest.ProtoReflect.Descriptor instead.
 func (*CheckpointLogRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{65}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *CheckpointLogRequest) GetDraft() bool {
@@ -5135,7 +6734,7 @@ type CheckpointLogResponse struct {
 
 func (x *CheckpointLogResponse) Reset() {
 	*x = CheckpointLogResponse{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[66]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5147,7 +6746,7 @@ func (x *CheckpointLogResponse) String() string {
 func (*CheckpointLogResponse) ProtoMessage() {}
 
 func (x *CheckpointLogResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[66]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5160,7 +6759,7 @@ func (x *CheckpointLogResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckpointLogResponse.ProtoReflect.Descriptor instead.
 func (*CheckpointLogResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{66}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *CheckpointLogResponse) GetEntries() uint64 {
@@ -5208,7 +6807,7 @@ type RekeyCARequest struct {
 
 func (x *RekeyCARequest) Reset() {
 	*x = RekeyCARequest{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[67]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5220,7 +6819,7 @@ func (x *RekeyCARequest) String() string {
 func (*RekeyCARequest) ProtoMessage() {}
 
 func (x *RekeyCARequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[67]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5233,7 +6832,7 @@ func (x *RekeyCARequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RekeyCARequest.ProtoReflect.Descriptor instead.
 func (*RekeyCARequest) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{67}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *RekeyCARequest) GetNewCa() []byte {
@@ -5308,7 +6907,7 @@ type RekeyCAResponse struct {
 
 func (x *RekeyCAResponse) Reset() {
 	*x = RekeyCAResponse{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[68]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5320,7 +6919,7 @@ func (x *RekeyCAResponse) String() string {
 func (*RekeyCAResponse) ProtoMessage() {}
 
 func (x *RekeyCAResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[68]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5333,7 +6932,7 @@ func (x *RekeyCAResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RekeyCAResponse.ProtoReflect.Descriptor instead.
 func (*RekeyCAResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{68}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *RekeyCAResponse) GetRequest() *QuorumRequest {
@@ -5400,7 +6999,7 @@ type SignQuorumRequestRequest struct {
 
 func (x *SignQuorumRequestRequest) Reset() {
 	*x = SignQuorumRequestRequest{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[69]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5412,7 +7011,7 @@ func (x *SignQuorumRequestRequest) String() string {
 func (*SignQuorumRequestRequest) ProtoMessage() {}
 
 func (x *SignQuorumRequestRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[69]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5425,7 +7024,7 @@ func (x *SignQuorumRequestRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignQuorumRequestRequest.ProtoReflect.Descriptor instead.
 func (*SignQuorumRequestRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{69}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *SignQuorumRequestRequest) GetId() string {
@@ -5460,7 +7059,7 @@ type SignQuorumRequestResponse struct {
 
 func (x *SignQuorumRequestResponse) Reset() {
 	*x = SignQuorumRequestResponse{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[70]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5472,7 +7071,7 @@ func (x *SignQuorumRequestResponse) String() string {
 func (*SignQuorumRequestResponse) ProtoMessage() {}
 
 func (x *SignQuorumRequestResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[70]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5485,7 +7084,7 @@ func (x *SignQuorumRequestResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignQuorumRequestResponse.ProtoReflect.Descriptor instead.
 func (*SignQuorumRequestResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{70}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *SignQuorumRequestResponse) GetRequest() *QuorumRequest {
@@ -5506,7 +7105,7 @@ type CancelQuorumRequestRequest struct {
 
 func (x *CancelQuorumRequestRequest) Reset() {
 	*x = CancelQuorumRequestRequest{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[71]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5518,7 +7117,7 @@ func (x *CancelQuorumRequestRequest) String() string {
 func (*CancelQuorumRequestRequest) ProtoMessage() {}
 
 func (x *CancelQuorumRequestRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[71]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5531,7 +7130,7 @@ func (x *CancelQuorumRequestRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelQuorumRequestRequest.ProtoReflect.Descriptor instead.
 func (*CancelQuorumRequestRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{71}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *CancelQuorumRequestRequest) GetId() string {
@@ -5552,7 +7151,7 @@ type CancelQuorumRequestResponse struct {
 
 func (x *CancelQuorumRequestResponse) Reset() {
 	*x = CancelQuorumRequestResponse{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[72]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5564,7 +7163,7 @@ func (x *CancelQuorumRequestResponse) String() string {
 func (*CancelQuorumRequestResponse) ProtoMessage() {}
 
 func (x *CancelQuorumRequestResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[72]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5577,7 +7176,7 @@ func (x *CancelQuorumRequestResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelQuorumRequestResponse.ProtoReflect.Descriptor instead.
 func (*CancelQuorumRequestResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{72}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *CancelQuorumRequestResponse) GetRequest() *QuorumRequest {
@@ -5617,7 +7216,7 @@ type AuditEvent struct {
 
 func (x *AuditEvent) Reset() {
 	*x = AuditEvent{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[73]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5629,7 +7228,7 @@ func (x *AuditEvent) String() string {
 func (*AuditEvent) ProtoMessage() {}
 
 func (x *AuditEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[73]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5642,7 +7241,7 @@ func (x *AuditEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuditEvent.ProtoReflect.Descriptor instead.
 func (*AuditEvent) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{73}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *AuditEvent) GetSeq() uint64 {
@@ -5736,7 +7335,7 @@ type ListAuditEventsRequest struct {
 
 func (x *ListAuditEventsRequest) Reset() {
 	*x = ListAuditEventsRequest{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[74]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5748,7 +7347,7 @@ func (x *ListAuditEventsRequest) String() string {
 func (*ListAuditEventsRequest) ProtoMessage() {}
 
 func (x *ListAuditEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[74]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5761,7 +7360,7 @@ func (x *ListAuditEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAuditEventsRequest.ProtoReflect.Descriptor instead.
 func (*ListAuditEventsRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{74}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *ListAuditEventsRequest) GetAction() string {
@@ -5821,7 +7420,7 @@ type ListAuditEventsResponse struct {
 
 func (x *ListAuditEventsResponse) Reset() {
 	*x = ListAuditEventsResponse{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[75]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5833,7 +7432,7 @@ func (x *ListAuditEventsResponse) String() string {
 func (*ListAuditEventsResponse) ProtoMessage() {}
 
 func (x *ListAuditEventsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[75]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5846,7 +7445,7 @@ func (x *ListAuditEventsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAuditEventsResponse.ProtoReflect.Descriptor instead.
 func (*ListAuditEventsResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{75}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *ListAuditEventsResponse) GetEvents() []*AuditEvent {
@@ -5883,7 +7482,7 @@ type ExportAuditEventsRequest struct {
 
 func (x *ExportAuditEventsRequest) Reset() {
 	*x = ExportAuditEventsRequest{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[76]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5895,7 +7494,7 @@ func (x *ExportAuditEventsRequest) String() string {
 func (*ExportAuditEventsRequest) ProtoMessage() {}
 
 func (x *ExportAuditEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[76]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5908,7 +7507,7 @@ func (x *ExportAuditEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportAuditEventsRequest.ProtoReflect.Descriptor instead.
 func (*ExportAuditEventsRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{76}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *ExportAuditEventsRequest) GetSince() *timestamppb.Timestamp {
@@ -5936,7 +7535,7 @@ type ExportAuditEventsResponse struct {
 
 func (x *ExportAuditEventsResponse) Reset() {
 	*x = ExportAuditEventsResponse{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[77]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5948,7 +7547,7 @@ func (x *ExportAuditEventsResponse) String() string {
 func (*ExportAuditEventsResponse) ProtoMessage() {}
 
 func (x *ExportAuditEventsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[77]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5961,7 +7560,7 @@ func (x *ExportAuditEventsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportAuditEventsResponse.ProtoReflect.Descriptor instead.
 func (*ExportAuditEventsResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{77}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *ExportAuditEventsResponse) GetEvent() *AuditEvent {
@@ -5969,6 +7568,1077 @@ func (x *ExportAuditEventsResponse) GetEvent() *AuditEvent {
 		return x.Event
 	}
 	return nil
+}
+
+// ProviderConfig is one provider the network's sign-in rules turn on.
+type ProviderConfig struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Provider Provider               `protobuf:"varint,1,opt,name=provider,proto3,enum=ahto.identity.v1.Provider" json:"provider,omitempty"`
+	// The public client id of the network's app at the provider. The client secret is a
+	// setting of the authority node and never goes in the log.
+	ClientId string `protobuf:"bytes,2,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
+	// A second public client for the phone app: its app-link redirect. Empty: the phone does
+	// not sign in with this provider.
+	MobileClientId    string `protobuf:"bytes,3,opt,name=mobile_client_id,json=mobileClientId,proto3" json:"mobile_client_id,omitempty"`
+	MobileRedirectUri string `protobuf:"bytes,4,opt,name=mobile_redirect_uri,json=mobileRedirectUri,proto3" json:"mobile_redirect_uri,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ProviderConfig) Reset() {
+	*x = ProviderConfig{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[90]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProviderConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProviderConfig) ProtoMessage() {}
+
+func (x *ProviderConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[90]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProviderConfig.ProtoReflect.Descriptor instead.
+func (*ProviderConfig) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{90}
+}
+
+func (x *ProviderConfig) GetProvider() Provider {
+	if x != nil {
+		return x.Provider
+	}
+	return Provider_PROVIDER_UNSPECIFIED
+}
+
+func (x *ProviderConfig) GetClientId() string {
+	if x != nil {
+		return x.ClientId
+	}
+	return ""
+}
+
+func (x *ProviderConfig) GetMobileClientId() string {
+	if x != nil {
+		return x.MobileClientId
+	}
+	return ""
+}
+
+func (x *ProviderConfig) GetMobileRedirectUri() string {
+	if x != nil {
+		return x.MobileRedirectUri
+	}
+	return ""
+}
+
+// OrgRule maps a GitHub organisation, and optionally one team, to the grants a person gets.
+type OrgRule struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Org   string                 `protobuf:"bytes,1,opt,name=org,proto3" json:"org,omitempty"`
+	// Empty means every member of the organisation.
+	Team string `protobuf:"bytes,2,opt,name=team,proto3" json:"team,omitempty"`
+	// Grants by name, as an invite takes them (read, tasks.write). network.admin is refused
+	// when the rules are written and again when the log applies them.
+	Grants        []string `protobuf:"bytes,3,rep,name=grants,proto3" json:"grants,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OrgRule) Reset() {
+	*x = OrgRule{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[91]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OrgRule) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OrgRule) ProtoMessage() {}
+
+func (x *OrgRule) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[91]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OrgRule.ProtoReflect.Descriptor instead.
+func (*OrgRule) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{91}
+}
+
+func (x *OrgRule) GetOrg() string {
+	if x != nil {
+		return x.Org
+	}
+	return ""
+}
+
+func (x *OrgRule) GetTeam() string {
+	if x != nil {
+		return x.Team
+	}
+	return ""
+}
+
+func (x *OrgRule) GetGrants() []string {
+	if x != nil {
+		return x.Grants
+	}
+	return nil
+}
+
+// SignInRules is the network's sign-in rules, signed into the membership log as one
+// KindSsoRules entry (at most 4096 bytes, schema version 1). A missing entry means no
+// provider is on. The log applies the rules that need no provider: no gated grant, the
+// limits, and the admission by hand while a holder set stands.
+type SignInRules struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Which providers may sign people in. Empty: none.
+	Providers []*ProviderConfig `protobuf:"bytes,1,rep,name=providers,proto3" json:"providers,omitempty"`
+	// Google Workspace domains whose accounts may join, matched only against the verified
+	// hd claim, never an email suffix.
+	AllowedDomains []string `protobuf:"bytes,2,rep,name=allowed_domains,json=allowedDomains,proto3" json:"allowed_domains,omitempty"`
+	// GitHub organisation (and optional team) to the grants a person gets. The first match
+	// wins.
+	OrgRules []*OrgRule `protobuf:"bytes,3,rep,name=org_rules,json=orgRules,proto3" json:"org_rules,omitempty"`
+	// A newcomer waits for an admin even when the rules let them in.
+	AdmitByHand bool `protobuf:"varint,4,opt,name=admit_by_hand,json=admitByHand,proto3" json:"admit_by_hand,omitempty"`
+	// A linked person signs in with the provider again after this many days; 0 means never.
+	ResignDays int32 `protobuf:"varint,5,opt,name=resign_days,json=resignDays,proto3" json:"resign_days,omitempty"`
+	// How often the authority asks the provider; 0 means one hour, otherwise at least 5 minutes.
+	CheckEvery *durationpb.Duration `protobuf:"bytes,6,opt,name=check_every,json=checkEvery,proto3" json:"check_every,omitempty"`
+	// How long a lost provider session waits for a new sign-in before it suspends the person.
+	ResignGrace *durationpb.Duration `protobuf:"bytes,7,opt,name=resign_grace,json=resignGrace,proto3" json:"resign_grace,omitempty"`
+	// The grants a newcomer gets when only a domain rule matched.
+	DefaultGrants []string `protobuf:"bytes,8,rep,name=default_grants,json=defaultGrants,proto3" json:"default_grants,omitempty"`
+	// Suspend, and on the second look remove, a person when the provider says gone.
+	RemoveWhenGone bool `protobuf:"varint,9,opt,name=remove_when_gone,json=removeWhenGone,proto3" json:"remove_when_gone,omitempty"`
+	// The longest the checker lives on unknown answers for one person.
+	UnknownCap *durationpb.Duration `protobuf:"bytes,10,opt,name=unknown_cap,json=unknownCap,proto3" json:"unknown_cap,omitempty"`
+	// The least time between the two gone answers that finish a removal.
+	GoneMinGap *durationpb.Duration `protobuf:"bytes,11,opt,name=gone_min_gap,json=goneMinGap,proto3" json:"gone_min_gap,omitempty"`
+	// Ungated removals and suspensions one signer may make per hour of log time (0 means 5),
+	// and all signers together (0 means 10).
+	RemovalsPerAdminHour   int32 `protobuf:"varint,12,opt,name=removals_per_admin_hour,json=removalsPerAdminHour,proto3" json:"removals_per_admin_hour,omitempty"`
+	RemovalsPerNetworkHour int32 `protobuf:"varint,13,opt,name=removals_per_network_hour,json=removalsPerNetworkHour,proto3" json:"removals_per_network_hour,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *SignInRules) Reset() {
+	*x = SignInRules{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[92]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SignInRules) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SignInRules) ProtoMessage() {}
+
+func (x *SignInRules) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[92]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SignInRules.ProtoReflect.Descriptor instead.
+func (*SignInRules) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{92}
+}
+
+func (x *SignInRules) GetProviders() []*ProviderConfig {
+	if x != nil {
+		return x.Providers
+	}
+	return nil
+}
+
+func (x *SignInRules) GetAllowedDomains() []string {
+	if x != nil {
+		return x.AllowedDomains
+	}
+	return nil
+}
+
+func (x *SignInRules) GetOrgRules() []*OrgRule {
+	if x != nil {
+		return x.OrgRules
+	}
+	return nil
+}
+
+func (x *SignInRules) GetAdmitByHand() bool {
+	if x != nil {
+		return x.AdmitByHand
+	}
+	return false
+}
+
+func (x *SignInRules) GetResignDays() int32 {
+	if x != nil {
+		return x.ResignDays
+	}
+	return 0
+}
+
+func (x *SignInRules) GetCheckEvery() *durationpb.Duration {
+	if x != nil {
+		return x.CheckEvery
+	}
+	return nil
+}
+
+func (x *SignInRules) GetResignGrace() *durationpb.Duration {
+	if x != nil {
+		return x.ResignGrace
+	}
+	return nil
+}
+
+func (x *SignInRules) GetDefaultGrants() []string {
+	if x != nil {
+		return x.DefaultGrants
+	}
+	return nil
+}
+
+func (x *SignInRules) GetRemoveWhenGone() bool {
+	if x != nil {
+		return x.RemoveWhenGone
+	}
+	return false
+}
+
+func (x *SignInRules) GetUnknownCap() *durationpb.Duration {
+	if x != nil {
+		return x.UnknownCap
+	}
+	return nil
+}
+
+func (x *SignInRules) GetGoneMinGap() *durationpb.Duration {
+	if x != nil {
+		return x.GoneMinGap
+	}
+	return nil
+}
+
+func (x *SignInRules) GetRemovalsPerAdminHour() int32 {
+	if x != nil {
+		return x.RemovalsPerAdminHour
+	}
+	return 0
+}
+
+func (x *SignInRules) GetRemovalsPerNetworkHour() int32 {
+	if x != nil {
+		return x.RemovalsPerNetworkHour
+	}
+	return 0
+}
+
+// StartProviderSignInRequest starts a sign-in with an outside account (atlas/rfc/0059, 4.1).
+type StartProviderSignInRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The outside account that signs the person in: google or github, as the network's rules turn on.
+	Provider Provider `protobuf:"varint,1,opt,name=provider,proto3,enum=ahto.identity.v1.Provider" json:"provider,omitempty"`
+	// Set only by a gateway that forwards for a client to a remote authority; an app leaves
+	// both empty, and a request from an app with either set is INVALID_ARGUMENT.
+	RedirectUri string `protobuf:"bytes,2,opt,name=redirect_uri,json=redirectUri,proto3" json:"redirect_uri,omitempty"`
+	// base64url SHA-256 of the gateway's PKCE verifier (S256), set only by a gateway that forwards.
+	CodeChallenge string `protobuf:"bytes,3,opt,name=code_challenge,json=codeChallenge,proto3" json:"code_challenge,omitempty"`
+	// What the device is called ("Anna's MacBook"), for the admin's pending list.
+	DeviceLabel string `protobuf:"bytes,4,opt,name=device_label,json=deviceLabel,proto3" json:"device_label,omitempty"`
+	// True when the sign-in is for the phone app: the provider's mobile client and its app
+	// link are used (ProviderConfig), and the phone relays the browser's answer to its Mac.
+	Mobile bool `protobuf:"varint,5,opt,name=mobile,proto3" json:"mobile,omitempty"`
+	// SHA-256 of the key the app will bind, as the log keeps it: the key type byte, then the
+	// public key. BindDeviceKey refuses any other key. Required.
+	DeviceKeyHash []byte `protobuf:"bytes,6,opt,name=device_key_hash,json=deviceKeyHash,proto3" json:"device_key_hash,omitempty"`
+	// The port of a one-shot listener the app opens on 127.0.0.1 for /signin/callback (1024 to
+	// 65535), when its loopback is not the gateway's. 0 is the gateway's own route.
+	CallbackPort  int32 `protobuf:"varint,7,opt,name=callback_port,json=callbackPort,proto3" json:"callback_port,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartProviderSignInRequest) Reset() {
+	*x = StartProviderSignInRequest{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[93]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartProviderSignInRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartProviderSignInRequest) ProtoMessage() {}
+
+func (x *StartProviderSignInRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[93]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartProviderSignInRequest.ProtoReflect.Descriptor instead.
+func (*StartProviderSignInRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{93}
+}
+
+func (x *StartProviderSignInRequest) GetProvider() Provider {
+	if x != nil {
+		return x.Provider
+	}
+	return Provider_PROVIDER_UNSPECIFIED
+}
+
+func (x *StartProviderSignInRequest) GetRedirectUri() string {
+	if x != nil {
+		return x.RedirectUri
+	}
+	return ""
+}
+
+func (x *StartProviderSignInRequest) GetCodeChallenge() string {
+	if x != nil {
+		return x.CodeChallenge
+	}
+	return ""
+}
+
+func (x *StartProviderSignInRequest) GetDeviceLabel() string {
+	if x != nil {
+		return x.DeviceLabel
+	}
+	return ""
+}
+
+func (x *StartProviderSignInRequest) GetMobile() bool {
+	if x != nil {
+		return x.Mobile
+	}
+	return false
+}
+
+func (x *StartProviderSignInRequest) GetDeviceKeyHash() []byte {
+	if x != nil {
+		return x.DeviceKeyHash
+	}
+	return nil
+}
+
+func (x *StartProviderSignInRequest) GetCallbackPort() int32 {
+	if x != nil {
+		return x.CallbackPort
+	}
+	return 0
+}
+
+type StartProviderSignInResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The provider's page. Set in an answer to a gateway, never to an app, which opens
+	// begin_url: the begin route sets the cookie the callback needs and then redirects here.
+	AuthorizationUrl string `protobuf:"bytes,1,opt,name=authorization_url,json=authorizationUrl,proto3" json:"authorization_url,omitempty"`
+	// The unguessable value that ties the callback to this start. Never sent to an app.
+	State     string                 `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	// What the app passes to WatchSignIn. Random, not the state, and never in a URL.
+	SignInId string `protobuf:"bytes,4,opt,name=sign_in_id,json=signInId,proto3" json:"sign_in_id,omitempty"`
+	// 256 random bits for the starting caller only. CompleteSignIn must carry it; the
+	// gateway's own loopback route does not need it. Never in a URL, a log line or argv.
+	CompletionKey []byte `protobuf:"bytes,5,opt,name=completion_key,json=completionKey,proto3" json:"completion_key,omitempty"`
+	// http://127.0.0.1:<port>/signin/begin/<single-use nonce>: what the app opens in the
+	// browser.
+	BeginUrl      string `protobuf:"bytes,6,opt,name=begin_url,json=beginUrl,proto3" json:"begin_url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartProviderSignInResponse) Reset() {
+	*x = StartProviderSignInResponse{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[94]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartProviderSignInResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartProviderSignInResponse) ProtoMessage() {}
+
+func (x *StartProviderSignInResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[94]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartProviderSignInResponse.ProtoReflect.Descriptor instead.
+func (*StartProviderSignInResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{94}
+}
+
+func (x *StartProviderSignInResponse) GetAuthorizationUrl() string {
+	if x != nil {
+		return x.AuthorizationUrl
+	}
+	return ""
+}
+
+func (x *StartProviderSignInResponse) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *StartProviderSignInResponse) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+func (x *StartProviderSignInResponse) GetSignInId() string {
+	if x != nil {
+		return x.SignInId
+	}
+	return ""
+}
+
+func (x *StartProviderSignInResponse) GetCompletionKey() []byte {
+	if x != nil {
+		return x.CompletionKey
+	}
+	return nil
+}
+
+func (x *StartProviderSignInResponse) GetBeginUrl() string {
+	if x != nil {
+		return x.BeginUrl
+	}
+	return ""
+}
+
+type CompleteSignInRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The state the provider's redirect carried (the authority made it; the app never saw it in a URL it opened).
+	State string `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	// The authorization code the provider's redirect carried. Never logged.
+	Code string `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	// The completion_key of StartProviderSignIn. A wrong or missing one is state_unknown and
+	// leaves the state usable.
+	CompletionKey []byte `protobuf:"bytes,3,opt,name=completion_key,json=completionKey,proto3" json:"completion_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteSignInRequest) Reset() {
+	*x = CompleteSignInRequest{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[95]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteSignInRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteSignInRequest) ProtoMessage() {}
+
+func (x *CompleteSignInRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[95]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteSignInRequest.ProtoReflect.Descriptor instead.
+func (*CompleteSignInRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{95}
+}
+
+func (x *CompleteSignInRequest) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *CompleteSignInRequest) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *CompleteSignInRequest) GetCompletionKey() []byte {
+	if x != nil {
+		return x.CompletionKey
+	}
+	return nil
+}
+
+type CompleteSignInResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteSignInResponse) Reset() {
+	*x = CompleteSignInResponse{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[96]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteSignInResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteSignInResponse) ProtoMessage() {}
+
+func (x *CompleteSignInResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[96]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteSignInResponse.ProtoReflect.Descriptor instead.
+func (*CompleteSignInResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{96}
+}
+
+type WatchSignInRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The sign_in_id StartProviderSignIn gave: 256 random bits, the capability to watch that one sign-in.
+	SignInId      string `protobuf:"bytes,1,opt,name=sign_in_id,json=signInId,proto3" json:"sign_in_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchSignInRequest) Reset() {
+	*x = WatchSignInRequest{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[97]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchSignInRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchSignInRequest) ProtoMessage() {}
+
+func (x *WatchSignInRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[97]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchSignInRequest.ProtoReflect.Descriptor instead.
+func (*WatchSignInRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{97}
+}
+
+func (x *WatchSignInRequest) GetSignInId() string {
+	if x != nil {
+		return x.SignInId
+	}
+	return ""
+}
+
+// WatchSignInResponse is one step of a provider sign-in.
+type WatchSignInResponse struct {
+	state            protoimpl.MessageState    `protogen:"open.v1"`
+	State            WatchSignInResponse_State `protobuf:"varint,1,opt,name=state,proto3,enum=ahto.identity.v1.WatchSignInResponse_State" json:"state,omitempty"`
+	BindingToken     string                    `protobuf:"bytes,2,opt,name=binding_token,json=bindingToken,proto3" json:"binding_token,omitempty"`
+	BindingExpiresAt *timestamppb.Timestamp    `protobuf:"bytes,3,opt,name=binding_expires_at,json=bindingExpiresAt,proto3" json:"binding_expires_at,omitempty"`
+	RequestId        string                    `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// One of the reasons of FinishProviderSignInResponse.
+	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	// What the provider told the authority, so the person sees which account signed in.
+	AccountLabel string `protobuf:"bytes,6,opt,name=account_label,json=accountLabel,proto3" json:"account_label,omitempty"`
+	// For the welcome screen; any may be empty.
+	PersonName    string `protobuf:"bytes,7,opt,name=person_name,json=personName,proto3" json:"person_name,omitempty"`
+	Role          string `protobuf:"bytes,8,opt,name=role,proto3" json:"role,omitempty"`
+	NetworkName   string `protobuf:"bytes,9,opt,name=network_name,json=networkName,proto3" json:"network_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchSignInResponse) Reset() {
+	*x = WatchSignInResponse{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[98]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchSignInResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchSignInResponse) ProtoMessage() {}
+
+func (x *WatchSignInResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[98]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchSignInResponse.ProtoReflect.Descriptor instead.
+func (*WatchSignInResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{98}
+}
+
+func (x *WatchSignInResponse) GetState() WatchSignInResponse_State {
+	if x != nil {
+		return x.State
+	}
+	return WatchSignInResponse_STATE_UNSPECIFIED
+}
+
+func (x *WatchSignInResponse) GetBindingToken() string {
+	if x != nil {
+		return x.BindingToken
+	}
+	return ""
+}
+
+func (x *WatchSignInResponse) GetBindingExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.BindingExpiresAt
+	}
+	return nil
+}
+
+func (x *WatchSignInResponse) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *WatchSignInResponse) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *WatchSignInResponse) GetAccountLabel() string {
+	if x != nil {
+		return x.AccountLabel
+	}
+	return ""
+}
+
+func (x *WatchSignInResponse) GetPersonName() string {
+	if x != nil {
+		return x.PersonName
+	}
+	return ""
+}
+
+func (x *WatchSignInResponse) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *WatchSignInResponse) GetNetworkName() string {
+	if x != nil {
+		return x.NetworkName
+	}
+	return ""
+}
+
+// FinishProviderSignInRequest is the gateway's to the authority; no app calls it.
+type FinishProviderSignInRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The state of the sign-in the callback belongs to.
+	State string `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	// The authorization code the callback received. The provider's token is never in a request.
+	Code string `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	// The PKCE verifier whose hash was the challenge.
+	CodeVerifier  string `protobuf:"bytes,3,opt,name=code_verifier,json=codeVerifier,proto3" json:"code_verifier,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FinishProviderSignInRequest) Reset() {
+	*x = FinishProviderSignInRequest{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[99]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FinishProviderSignInRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FinishProviderSignInRequest) ProtoMessage() {}
+
+func (x *FinishProviderSignInRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[99]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FinishProviderSignInRequest.ProtoReflect.Descriptor instead.
+func (*FinishProviderSignInRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{99}
+}
+
+func (x *FinishProviderSignInRequest) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *FinishProviderSignInRequest) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *FinishProviderSignInRequest) GetCodeVerifier() string {
+	if x != nil {
+		return x.CodeVerifier
+	}
+	return ""
+}
+
+type FinishProviderSignInResponse struct {
+	state   protoimpl.MessageState               `protogen:"open.v1"`
+	Outcome FinishProviderSignInResponse_Outcome `protobuf:"varint,1,opt,name=outcome,proto3,enum=ahto.identity.v1.FinishProviderSignInResponse_Outcome" json:"outcome,omitempty"`
+	// For BIND_DEVICE: 256 random bits the authority made, good for five minutes. Not a
+	// provider token.
+	BindingToken     string                 `protobuf:"bytes,2,opt,name=binding_token,json=bindingToken,proto3" json:"binding_token,omitempty"`
+	BindingExpiresAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=binding_expires_at,json=bindingExpiresAt,proto3" json:"binding_expires_at,omitempty"`
+	RequestId        string                 `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// For REFUSED: one of domain_not_allowed, org_or_team_required, email_not_verified,
+	// provider_not_enabled, person_removed, person_suspended, role_not_allowed, state_unknown,
+	// state_expired, code_refused, provider_unavailable, secret_missing.
+	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	// "ana@acme.example", "github: ana-dev": shown to the person who signed in and to admins,
+	// never written to the log.
+	AccountLabel  string `protobuf:"bytes,6,opt,name=account_label,json=accountLabel,proto3" json:"account_label,omitempty"`
+	PersonName    string `protobuf:"bytes,7,opt,name=person_name,json=personName,proto3" json:"person_name,omitempty"`
+	Role          string `protobuf:"bytes,8,opt,name=role,proto3" json:"role,omitempty"`
+	NetworkName   string `protobuf:"bytes,9,opt,name=network_name,json=networkName,proto3" json:"network_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FinishProviderSignInResponse) Reset() {
+	*x = FinishProviderSignInResponse{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[100]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FinishProviderSignInResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FinishProviderSignInResponse) ProtoMessage() {}
+
+func (x *FinishProviderSignInResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[100]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FinishProviderSignInResponse.ProtoReflect.Descriptor instead.
+func (*FinishProviderSignInResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{100}
+}
+
+func (x *FinishProviderSignInResponse) GetOutcome() FinishProviderSignInResponse_Outcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return FinishProviderSignInResponse_OUTCOME_UNSPECIFIED
+}
+
+func (x *FinishProviderSignInResponse) GetBindingToken() string {
+	if x != nil {
+		return x.BindingToken
+	}
+	return ""
+}
+
+func (x *FinishProviderSignInResponse) GetBindingExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.BindingExpiresAt
+	}
+	return nil
+}
+
+func (x *FinishProviderSignInResponse) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *FinishProviderSignInResponse) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *FinishProviderSignInResponse) GetAccountLabel() string {
+	if x != nil {
+		return x.AccountLabel
+	}
+	return ""
+}
+
+func (x *FinishProviderSignInResponse) GetPersonName() string {
+	if x != nil {
+		return x.PersonName
+	}
+	return ""
+}
+
+func (x *FinishProviderSignInResponse) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *FinishProviderSignInResponse) GetNetworkName() string {
+	if x != nil {
+		return x.NetworkName
+	}
+	return ""
+}
+
+type BindDeviceKeyRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The binding token the watch gave: 256 random bits, five minutes, spent by one bind.
+	BindingToken string `protobuf:"bytes,1,opt,name=binding_token,json=bindingToken,proto3" json:"binding_token,omitempty"`
+	// The nonce of CreateSignInChallenge that the new key signed (PossessionText), never
+	// derived from the binding token.
+	Nonce []byte `protobuf:"bytes,2,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	// A new person's display name, as the names policy allows.
+	DisplayName string `protobuf:"bytes,3,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// The device key (a P-256 key from the Secure Enclave, or any KeyType) and its proof.
+	Credential    *NewCredential `protobuf:"bytes,4,opt,name=credential,proto3" json:"credential,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BindDeviceKeyRequest) Reset() {
+	*x = BindDeviceKeyRequest{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[101]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BindDeviceKeyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BindDeviceKeyRequest) ProtoMessage() {}
+
+func (x *BindDeviceKeyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[101]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BindDeviceKeyRequest.ProtoReflect.Descriptor instead.
+func (*BindDeviceKeyRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{101}
+}
+
+func (x *BindDeviceKeyRequest) GetBindingToken() string {
+	if x != nil {
+		return x.BindingToken
+	}
+	return ""
+}
+
+func (x *BindDeviceKeyRequest) GetNonce() []byte {
+	if x != nil {
+		return x.Nonce
+	}
+	return nil
+}
+
+func (x *BindDeviceKeyRequest) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *BindDeviceKeyRequest) GetCredential() *NewCredential {
+	if x != nil {
+		return x.Credential
+	}
+	return nil
+}
+
+type BindDeviceKeyResponse struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Person *Person                `protobuf:"bytes,1,opt,name=person,proto3" json:"person,omitempty"`
+	// The secret is a cookie, never here, as for VerifySignIn.
+	Session    *Session    `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
+	Credential *Credential `protobuf:"bytes,3,opt,name=credential,proto3" json:"credential,omitempty"`
+	// False when the key was bound already (a re-sign-in).
+	Added         bool `protobuf:"varint,4,opt,name=added,proto3" json:"added,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BindDeviceKeyResponse) Reset() {
+	*x = BindDeviceKeyResponse{}
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[102]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BindDeviceKeyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BindDeviceKeyResponse) ProtoMessage() {}
+
+func (x *BindDeviceKeyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[102]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BindDeviceKeyResponse.ProtoReflect.Descriptor instead.
+func (*BindDeviceKeyResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{102}
+}
+
+func (x *BindDeviceKeyResponse) GetPerson() *Person {
+	if x != nil {
+		return x.Person
+	}
+	return nil
+}
+
+func (x *BindDeviceKeyResponse) GetSession() *Session {
+	if x != nil {
+		return x.Session
+	}
+	return nil
+}
+
+func (x *BindDeviceKeyResponse) GetCredential() *Credential {
+	if x != nil {
+		return x.Credential
+	}
+	return nil
+}
+
+func (x *BindDeviceKeyResponse) GetAdded() bool {
+	if x != nil {
+		return x.Added
+	}
+	return false
 }
 
 // Which authenticators a passkey may come from. A set that leaves it out keeps the
@@ -5992,7 +8662,7 @@ type NetworkPolicy_Authenticators struct {
 
 func (x *NetworkPolicy_Authenticators) Reset() {
 	*x = NetworkPolicy_Authenticators{}
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[78]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6004,7 +8674,7 @@ func (x *NetworkPolicy_Authenticators) String() string {
 func (*NetworkPolicy_Authenticators) ProtoMessage() {}
 
 func (x *NetworkPolicy_Authenticators) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_identity_v1_identity_proto_msgTypes[78]
+	mi := &file_ahto_identity_v1_identity_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6017,7 +8687,7 @@ func (x *NetworkPolicy_Authenticators) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetworkPolicy_Authenticators.ProtoReflect.Descriptor instead.
 func (*NetworkPolicy_Authenticators) Descriptor() ([]byte, []int) {
-	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{52, 0}
+	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{64, 0}
 }
 
 func (x *NetworkPolicy_Authenticators) GetAaguids() []string {
@@ -6141,7 +8811,7 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\rAuthorityNode\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12\x16\n" +
 	"\x06leader\x18\x02 \x01(\bR\x06leader\x12\x1c\n" +
-	"\treachable\x18\x03 \x01(\bR\treachable\"\xec\x01\n" +
+	"\treachable\x18\x03 \x01(\bR\treachable\"\xa8\x02\n" +
 	"\x06Person\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12\x14\n" +
@@ -6149,7 +8819,8 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x06grants\x18\x04 \x03(\v2\x17.ahto.identity.v1.GrantR\x06grants\x12-\n" +
 	"\x05state\x18\x05 \x01(\x0e2\x17.ahto.identity.v1.StateR\x05state\x129\n" +
 	"\n" +
-	"created_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\xd5\x01\n" +
+	"created_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12:\n" +
+	"\tsuspended\x18\a \x01(\v2\x1c.ahto.identity.v1.SuspensionR\tsuspended\"\xd5\x01\n" +
 	"\x05Grant\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fprincipal_id\x18\x02 \x01(\tR\vprincipalId\x12*\n" +
@@ -6251,7 +8922,7 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12F\n" +
 	"\x0etransport_role\x18\x03 \x01(\x0e2\x1f.ahto.identity.v1.TransportRoleR\rtransportRole\"O\n" +
 	"\x15AdmitWorkloadResponse\x126\n" +
-	"\bworkload\x18\x01 \x01(\v2\x1a.ahto.identity.v1.WorkloadR\bworkload\"\xe9\x02\n" +
+	"\bworkload\x18\x01 \x01(\v2\x1a.ahto.identity.v1.WorkloadR\bworkload\"\xbb\a\n" +
 	"\x06Invite\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12*\n" +
 	"\x04role\x18\x02 \x01(\x0e2\x16.ahto.identity.v1.RoleR\x04role\x12/\n" +
@@ -6262,14 +8933,44 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"expires_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12-\n" +
 	"\x05state\x18\a \x01(\x0e2\x17.ahto.identity.v1.StateR\x05state\x12)\n" +
 	"\x11used_by_person_id\x18\b \x01(\tR\x0eusedByPersonId\x12\x16\n" +
-	"\x06grants\x18\t \x03(\tR\x06grantsJ\x04\b\x03\x10\x04R\x04note\"\x92\x01\n" +
+	"\x06grants\x18\t \x03(\tR\x06grants\x128\n" +
+	"\n" +
+	"access_ttl\x18\n" +
+	" \x01(\v2\x19.google.protobuf.DurationR\taccessTtl\x12!\n" +
+	"\fdisplay_name\x18\v \x01(\tR\vdisplayName\x12#\n" +
+	"\rcode_required\x18\f \x01(\bR\fcodeRequired\x124\n" +
+	"\x05phase\x18\r \x01(\x0e2\x1e.ahto.identity.v1.Invite.PhaseR\x05phase\x123\n" +
+	"\aused_at\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\x06usedAt\x12\x1f\n" +
+	"\vused_client\x18\x0f \x01(\tR\n" +
+	"usedClient\x12:\n" +
+	"\fperson_state\x18\x10 \x01(\x0e2\x17.ahto.identity.v1.StateR\vpersonState\x12F\n" +
+	"\x11access_expires_at\x18\x11 \x01(\v2\x1a.google.protobuf.TimestampR\x0faccessExpiresAt\x12!\n" +
+	"\finvitee_name\x18\x12 \x01(\tR\vinviteeName\x12#\n" +
+	"\rinvitee_email\x18\x13 \x01(\tR\finviteeEmail\"v\n" +
+	"\x05Phase\x12\x15\n" +
+	"\x11PHASE_UNSPECIFIED\x10\x00\x12\x0e\n" +
+	"\n" +
+	"PHASE_SENT\x10\x01\x12\x0e\n" +
+	"\n" +
+	"PHASE_USED\x10\x02\x12\x11\n" +
+	"\rPHASE_EXPIRED\x10\x03\x12\x11\n" +
+	"\rPHASE_REVOKED\x10\x04\x12\x10\n" +
+	"\fPHASE_BURNED\x10\x05J\x04\b\x03\x10\x04R\x04note\"\xda\x02\n" +
 	"\x13CreateInviteRequest\x12*\n" +
 	"\x04role\x18\x01 \x01(\x0e2\x16.ahto.identity.v1.RoleR\x04role\x12+\n" +
 	"\x03ttl\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x03ttl\x12\x16\n" +
-	"\x06grants\x18\x04 \x03(\tR\x06grantsJ\x04\b\x02\x10\x03R\x04note\"^\n" +
+	"\x06grants\x18\x04 \x03(\tR\x06grants\x128\n" +
+	"\n" +
+	"access_ttl\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\taccessTtl\x12!\n" +
+	"\fdisplay_name\x18\x06 \x01(\tR\vdisplayName\x12!\n" +
+	"\frequire_code\x18\a \x01(\bR\vrequireCode\x12!\n" +
+	"\finvitee_name\x18\b \x01(\tR\vinviteeName\x12#\n" +
+	"\rinvitee_email\x18\t \x01(\tR\finviteeEmailJ\x04\b\x02\x10\x03R\x04note\"\x86\x01\n" +
 	"\x14CreateInviteResponse\x120\n" +
 	"\x06invite\x18\x01 \x01(\v2\x18.ahto.identity.v1.InviteR\x06invite\x12\x14\n" +
-	"\x05token\x18\x02 \x01(\tR\x05token\"P\n" +
+	"\x05token\x18\x02 \x01(\tR\x05token\x12\x12\n" +
+	"\x04link\x18\x03 \x01(\tR\x04link\x12\x12\n" +
+	"\x04code\x18\x04 \x01(\tR\x04code\"P\n" +
 	"\x12ListInvitesRequest\x12\x1b\n" +
 	"\tpage_size\x18\x01 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
@@ -6278,14 +8979,39 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\ainvites\x18\x01 \x03(\v2\x18.ahto.identity.v1.InviteR\ainvites\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x1d\n" +
 	"\n" +
-	"total_size\x18\x03 \x01(\x03R\ttotalSize\"\xa5\x01\n" +
+	"total_size\x18\x03 \x01(\x03R\ttotalSize\")\n" +
+	"\x11PeekInviteRequest\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\"\xea\x04\n" +
+	"\x12PeekInviteResponse\x12@\n" +
+	"\x05state\x18\x01 \x01(\x0e2*.ahto.identity.v1.PeekInviteResponse.StateR\x05state\x12!\n" +
+	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x129\n" +
+	"\n" +
+	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12*\n" +
+	"\x04role\x18\x04 \x01(\x0e2\x16.ahto.identity.v1.RoleR\x04role\x12\x16\n" +
+	"\x06grants\x18\x05 \x03(\tR\x06grants\x12\x1b\n" +
+	"\tread_only\x18\x06 \x01(\bR\breadOnly\x128\n" +
+	"\n" +
+	"access_ttl\x18\a \x01(\v2\x19.google.protobuf.DurationR\taccessTtl\x12;\n" +
+	"\x1atester_requests_per_second\x18\b \x01(\x01R\x17testerRequestsPerSecond\x125\n" +
+	"\x17tester_calls_per_second\x18\t \x01(\x01R\x14testerCallsPerSecond\x12(\n" +
+	"\x10used_device_kind\x18\n" +
+	" \x01(\tR\x0eusedDeviceKind\"{\n" +
+	"\x05State\x12\x15\n" +
+	"\x11STATE_UNSPECIFIED\x10\x00\x12\x0f\n" +
+	"\vSTATE_VALID\x10\x01\x12\x14\n" +
+	"\x10STATE_NEEDS_CODE\x10\x02\x12\x0e\n" +
+	"\n" +
+	"STATE_USED\x10\x03\x12\x11\n" +
+	"\rSTATE_EXPIRED\x10\x04\x12\x11\n" +
+	"\rSTATE_REVOKED\x10\x05\"\xb9\x01\n" +
 	"\x13AcceptInviteRequest\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12\x14\n" +
 	"\x05nonce\x18\x02 \x01(\fR\x05nonce\x12!\n" +
 	"\fdisplay_name\x18\x03 \x01(\tR\vdisplayName\x12?\n" +
 	"\n" +
 	"credential\x18\x04 \x01(\v2\x1f.ahto.identity.v1.NewCredentialR\n" +
-	"credential\"}\n" +
+	"credential\x12\x12\n" +
+	"\x04code\x18\x05 \x01(\tR\x04code\"}\n" +
 	"\x14AcceptInviteResponse\x120\n" +
 	"\x06person\x18\x01 \x01(\v2\x18.ahto.identity.v1.PersonR\x06person\x123\n" +
 	"\asession\x18\x02 \x01(\v2\x19.ahto.identity.v1.SessionR\asession\"\xc2\x01\n" +
@@ -6310,9 +9036,102 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"workloadId\x12\x1d\n" +
 	"\tinvite_id\x18\x04 \x01(\tH\x00R\binviteId\x12\x16\n" +
 	"\x06reason\x18\x05 \x01(\tR\x06reasonB\b\n" +
-	"\x06target\"\"\n" +
+	"\x06target\"\xa8\x04\n" +
 	"\x0eRevokeResponse\x12\x10\n" +
-	"\x03seq\x18\x01 \x01(\x04R\x03seq\"\xe6\x06\n" +
+	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x1d\n" +
+	"\n" +
+	"removal_id\x18\x02 \x01(\tR\tremovalId\x12=\n" +
+	"\fcommitted_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\vcommittedAt\x12B\n" +
+	"\aoutcome\x18\x04 \x01(\x0e2(.ahto.identity.v1.RevokeResponse.OutcomeR\aoutcome\x12:\n" +
+	"\vretry_after\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\n" +
+	"retryAfter\x12)\n" +
+	"\x10approvals_needed\x18\x06 \x01(\x05R\x0fapprovalsNeeded\x12%\n" +
+	"\x0eapprovals_have\x18\a \x01(\x05R\rapprovalsHave\x12'\n" +
+	"\x0fclosed_sessions\x18\b \x01(\x05R\x0eclosedSessions\x12-\n" +
+	"\x12closed_connections\x18\t \x01(\x05R\x11closedConnections\"|\n" +
+	"\aOutcome\x12\x17\n" +
+	"\x13OUTCOME_UNSPECIFIED\x10\x00\x12\x13\n" +
+	"\x0fOUTCOME_REMOVED\x10\x01\x12\x15\n" +
+	"\x11OUTCOME_SUSPENDED\x10\x02\x12\x1a\n" +
+	"\x16OUTCOME_NEEDS_APPROVAL\x10\x03\x12\x10\n" +
+	"\fOUTCOME_WAIT\x10\x04\"j\n" +
+	"\x15LiftSuspensionRequest\x12\x1b\n" +
+	"\tperson_id\x18\x01 \x01(\tR\bpersonId\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x1c\n" +
+	"\tsignature\x18\x03 \x01(\fR\tsignature\"\\\n" +
+	"\x16LiftSuspensionResponse\x12\x10\n" +
+	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x18\n" +
+	"\apayload\x18\x02 \x01(\fR\apayload\x12\x16\n" +
+	"\x06domain\x18\x03 \x01(\tR\x06domain\"\xf8\x01\n" +
+	"\n" +
+	"Suspension\x120\n" +
+	"\x05since\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x12\x0e\n" +
+	"\x02by\x18\x02 \x01(\tR\x02by\x12\x1d\n" +
+	"\n" +
+	"removal_id\x18\x03 \x01(\tR\tremovalId\x12)\n" +
+	"\x10approvals_needed\x18\x04 \x01(\x05R\x0fapprovalsNeeded\x12%\n" +
+	"\x0eapprovals_have\x18\x05 \x01(\x05R\rapprovalsHave\x127\n" +
+	"\tlifted_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\bliftedAt\"4\n" +
+	"\x13WatchRemovalRequest\x12\x1d\n" +
+	"\n" +
+	"removal_id\x18\x01 \x01(\tR\tremovalId\"2\n" +
+	"\x11GetRemovalRequest\x12\x1d\n" +
+	"\n" +
+	"removal_id\x18\x01 \x01(\tR\tremovalId\"P\n" +
+	"\x12GetRemovalResponse\x12:\n" +
+	"\areceipt\x18\x01 \x01(\v2 .ahto.identity.v1.RemovalReceiptR\areceipt\"\xfb\x04\n" +
+	"\x14WatchRemovalResponse\x12\x1d\n" +
+	"\n" +
+	"removal_id\x18\x01 \x01(\tR\tremovalId\x12?\n" +
+	"\x04step\x18\x02 \x01(\x0e2+.ahto.identity.v1.WatchRemovalResponse.StepR\x04step\x12\x17\n" +
+	"\apeer_id\x18\x03 \x01(\tR\x06peerId\x12!\n" +
+	"\fdevice_label\x18\x04 \x01(\tR\vdeviceLabel\x12\f\n" +
+	"\x01n\x18\x05 \x01(\x05R\x01n\x12&\n" +
+	"\x0fsince_commit_ms\x18\x06 \x01(\x03R\rsinceCommitMs\x12\"\n" +
+	"\rpeer_local_ms\x18\a \x01(\x03R\vpeerLocalMs\x12\x0e\n" +
+	"\x02ok\x18\b \x01(\bR\x02ok\x12\x14\n" +
+	"\x05error\x18\t \x01(\tR\x05error\"\xc6\x02\n" +
+	"\x04Step\x12\x14\n" +
+	"\x10STEP_UNSPECIFIED\x10\x00\x12\x12\n" +
+	"\x0eSTEP_COMMITTED\x10\x01\x12\x17\n" +
+	"\x13STEP_SESSIONS_ENDED\x10\x02\x12\x14\n" +
+	"\x10STEP_STREAMS_CUT\x10\x03\x12\x15\n" +
+	"\x11STEP_KEYS_REVOKED\x10\x04\x12\x17\n" +
+	"\x13STEP_GRANTS_DROPPED\x10\x05\x12\x19\n" +
+	"\x15STEP_PROVIDER_REVOKED\x10\x06\x12\x15\n" +
+	"\x11STEP_PEER_APPLIED\x10\a\x12\x11\n" +
+	"\rSTEP_PEER_CUT\x10\b\x12\x15\n" +
+	"\x11STEP_PEER_OFFLINE\x10\t\x12\x1f\n" +
+	"\x1bSTEP_SHARED_SESSIONS_CLOSED\x10\n" +
+	"\x12\r\n" +
+	"\tSTEP_DONE\x10\v\x12\x15\n" +
+	"\x11STEP_DONE_PARTIAL\x10\f\x12\x12\n" +
+	"\x0eSTEP_SUSPENDED\x10\r\"\x9d\x04\n" +
+	"\x0eRemovalReceipt\x12\x1d\n" +
+	"\n" +
+	"removal_id\x18\x01 \x01(\tR\tremovalId\x12\x1b\n" +
+	"\tperson_id\x18\x02 \x01(\tR\bpersonId\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x1d\n" +
+	"\n" +
+	"removed_by\x18\x04 \x01(\tR\tremovedBy\x12=\n" +
+	"\frequested_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\vrequestedAt\x12=\n" +
+	"\fcommitted_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\vcommittedAt\x12>\n" +
+	"\x06events\x18\a \x03(\v2&.ahto.identity.v1.WatchRemovalResponseR\x06events\x120\n" +
+	"\x14slowest_connected_ms\x18\b \x01(\x03R\x12slowestConnectedMs\x12#\n" +
+	"\roffline_peers\x18\t \x03(\tR\fofflinePeers\x12+\n" +
+	"\x11unconfirmed_peers\x18\n" +
+	" \x03(\tR\x10unconfirmedPeers\x12\x18\n" +
+	"\apartial\x18\v \x01(\bR\apartial\x12<\n" +
+	"\n" +
+	"suspension\x18\f \x01(\v2\x1c.ahto.identity.v1.SuspensionR\n" +
+	"suspension\"\xa2\x01\n" +
+	"\x19ConfirmRemovalStepRequest\x12\x1d\n" +
+	"\n" +
+	"removal_id\x18\x01 \x01(\tR\tremovalId\x12?\n" +
+	"\x04step\x18\x02 \x01(\x0e2+.ahto.identity.v1.WatchRemovalResponse.StepR\x04step\x12\f\n" +
+	"\x01n\x18\x03 \x01(\x05R\x01n\x12\x17\n" +
+	"\atook_ms\x18\x04 \x01(\x03R\x06tookMs\"\x1c\n" +
+	"\x1aConfirmRemovalStepResponse\"\xe6\x06\n" +
 	"\rNetworkPolicy\x12W\n" +
 	"\x0fsession_profile\x18\x01 \x01(\x0e2..ahto.identity.v1.NetworkPolicy.SessionProfileR\x0esessionProfile\x12<\n" +
 	"\fidle_timeout\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\vidleTimeout\x12D\n" +
@@ -6464,7 +9283,115 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x05since\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x120\n" +
 	"\x05until\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\"O\n" +
 	"\x19ExportAuditEventsResponse\x122\n" +
-	"\x05event\x18\x01 \x01(\v2\x1c.ahto.identity.v1.AuditEventR\x05event*d\n" +
+	"\x05event\x18\x01 \x01(\v2\x1c.ahto.identity.v1.AuditEventR\x05event\"\xbf\x01\n" +
+	"\x0eProviderConfig\x126\n" +
+	"\bprovider\x18\x01 \x01(\x0e2\x1a.ahto.identity.v1.ProviderR\bprovider\x12\x1b\n" +
+	"\tclient_id\x18\x02 \x01(\tR\bclientId\x12(\n" +
+	"\x10mobile_client_id\x18\x03 \x01(\tR\x0emobileClientId\x12.\n" +
+	"\x13mobile_redirect_uri\x18\x04 \x01(\tR\x11mobileRedirectUri\"G\n" +
+	"\aOrgRule\x12\x10\n" +
+	"\x03org\x18\x01 \x01(\tR\x03org\x12\x12\n" +
+	"\x04team\x18\x02 \x01(\tR\x04team\x12\x16\n" +
+	"\x06grants\x18\x03 \x03(\tR\x06grants\"\xa9\x05\n" +
+	"\vSignInRules\x12>\n" +
+	"\tproviders\x18\x01 \x03(\v2 .ahto.identity.v1.ProviderConfigR\tproviders\x12'\n" +
+	"\x0fallowed_domains\x18\x02 \x03(\tR\x0eallowedDomains\x126\n" +
+	"\torg_rules\x18\x03 \x03(\v2\x19.ahto.identity.v1.OrgRuleR\borgRules\x12\"\n" +
+	"\radmit_by_hand\x18\x04 \x01(\bR\vadmitByHand\x12\x1f\n" +
+	"\vresign_days\x18\x05 \x01(\x05R\n" +
+	"resignDays\x12:\n" +
+	"\vcheck_every\x18\x06 \x01(\v2\x19.google.protobuf.DurationR\n" +
+	"checkEvery\x12<\n" +
+	"\fresign_grace\x18\a \x01(\v2\x19.google.protobuf.DurationR\vresignGrace\x12%\n" +
+	"\x0edefault_grants\x18\b \x03(\tR\rdefaultGrants\x12(\n" +
+	"\x10remove_when_gone\x18\t \x01(\bR\x0eremoveWhenGone\x12:\n" +
+	"\vunknown_cap\x18\n" +
+	" \x01(\v2\x19.google.protobuf.DurationR\n" +
+	"unknownCap\x12;\n" +
+	"\fgone_min_gap\x18\v \x01(\v2\x19.google.protobuf.DurationR\n" +
+	"goneMinGap\x125\n" +
+	"\x17removals_per_admin_hour\x18\f \x01(\x05R\x14removalsPerAdminHour\x129\n" +
+	"\x19removals_per_network_hour\x18\r \x01(\x05R\x16removalsPerNetworkHour\"\xa6\x02\n" +
+	"\x1aStartProviderSignInRequest\x126\n" +
+	"\bprovider\x18\x01 \x01(\x0e2\x1a.ahto.identity.v1.ProviderR\bprovider\x12!\n" +
+	"\fredirect_uri\x18\x02 \x01(\tR\vredirectUri\x12%\n" +
+	"\x0ecode_challenge\x18\x03 \x01(\tR\rcodeChallenge\x12!\n" +
+	"\fdevice_label\x18\x04 \x01(\tR\vdeviceLabel\x12\x16\n" +
+	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12&\n" +
+	"\x0fdevice_key_hash\x18\x06 \x01(\fR\rdeviceKeyHash\x12#\n" +
+	"\rcallback_port\x18\a \x01(\x05R\fcallbackPort\"\xfd\x01\n" +
+	"\x1bStartProviderSignInResponse\x12+\n" +
+	"\x11authorization_url\x18\x01 \x01(\tR\x10authorizationUrl\x12\x14\n" +
+	"\x05state\x18\x02 \x01(\tR\x05state\x129\n" +
+	"\n" +
+	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x1c\n" +
+	"\n" +
+	"sign_in_id\x18\x04 \x01(\tR\bsignInId\x12%\n" +
+	"\x0ecompletion_key\x18\x05 \x01(\fR\rcompletionKey\x12\x1b\n" +
+	"\tbegin_url\x18\x06 \x01(\tR\bbeginUrl\"h\n" +
+	"\x15CompleteSignInRequest\x12\x14\n" +
+	"\x05state\x18\x01 \x01(\tR\x05state\x12\x12\n" +
+	"\x04code\x18\x02 \x01(\tR\x04code\x12%\n" +
+	"\x0ecompletion_key\x18\x03 \x01(\fR\rcompletionKey\"\x18\n" +
+	"\x16CompleteSignInResponse\"2\n" +
+	"\x12WatchSignInRequest\x12\x1c\n" +
+	"\n" +
+	"sign_in_id\x18\x01 \x01(\tR\bsignInId\"\xa6\x04\n" +
+	"\x13WatchSignInResponse\x12A\n" +
+	"\x05state\x18\x01 \x01(\x0e2+.ahto.identity.v1.WatchSignInResponse.StateR\x05state\x12#\n" +
+	"\rbinding_token\x18\x02 \x01(\tR\fbindingToken\x12H\n" +
+	"\x12binding_expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x10bindingExpiresAt\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\x12#\n" +
+	"\raccount_label\x18\x06 \x01(\tR\faccountLabel\x12\x1f\n" +
+	"\vperson_name\x18\a \x01(\tR\n" +
+	"personName\x12\x12\n" +
+	"\x04role\x18\b \x01(\tR\x04role\x12!\n" +
+	"\fnetwork_name\x18\t \x01(\tR\vnetworkName\"\xa8\x01\n" +
+	"\x05State\x12\x15\n" +
+	"\x11STATE_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15STATE_WAITING_BROWSER\x10\x01\x12\x14\n" +
+	"\x10STATE_EXCHANGING\x10\x02\x12\x15\n" +
+	"\x11STATE_BIND_DEVICE\x10\x03\x12\x1a\n" +
+	"\x16STATE_PENDING_APPROVAL\x10\x04\x12\x11\n" +
+	"\rSTATE_REFUSED\x10\x05\x12\x11\n" +
+	"\rSTATE_EXPIRED\x10\x06\"l\n" +
+	"\x1bFinishProviderSignInRequest\x12\x14\n" +
+	"\x05state\x18\x01 \x01(\tR\x05state\x12\x12\n" +
+	"\x04code\x18\x02 \x01(\tR\x04code\x12#\n" +
+	"\rcode_verifier\x18\x03 \x01(\tR\fcodeVerifier\"\x83\x04\n" +
+	"\x1cFinishProviderSignInResponse\x12P\n" +
+	"\aoutcome\x18\x01 \x01(\x0e26.ahto.identity.v1.FinishProviderSignInResponse.OutcomeR\aoutcome\x12#\n" +
+	"\rbinding_token\x18\x02 \x01(\tR\fbindingToken\x12H\n" +
+	"\x12binding_expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x10bindingExpiresAt\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\x12#\n" +
+	"\raccount_label\x18\x06 \x01(\tR\faccountLabel\x12\x1f\n" +
+	"\vperson_name\x18\a \x01(\tR\n" +
+	"personName\x12\x12\n" +
+	"\x04role\x18\b \x01(\tR\x04role\x12!\n" +
+	"\fnetwork_name\x18\t \x01(\tR\vnetworkName\"n\n" +
+	"\aOutcome\x12\x17\n" +
+	"\x13OUTCOME_UNSPECIFIED\x10\x00\x12\x17\n" +
+	"\x13OUTCOME_BIND_DEVICE\x10\x01\x12\x1c\n" +
+	"\x18OUTCOME_PENDING_APPROVAL\x10\x02\x12\x13\n" +
+	"\x0fOUTCOME_REFUSED\x10\x03\"\xb5\x01\n" +
+	"\x14BindDeviceKeyRequest\x12#\n" +
+	"\rbinding_token\x18\x01 \x01(\tR\fbindingToken\x12\x14\n" +
+	"\x05nonce\x18\x02 \x01(\fR\x05nonce\x12!\n" +
+	"\fdisplay_name\x18\x03 \x01(\tR\vdisplayName\x12?\n" +
+	"\n" +
+	"credential\x18\x04 \x01(\v2\x1f.ahto.identity.v1.NewCredentialR\n" +
+	"credential\"\xd2\x01\n" +
+	"\x15BindDeviceKeyResponse\x120\n" +
+	"\x06person\x18\x01 \x01(\v2\x18.ahto.identity.v1.PersonR\x06person\x123\n" +
+	"\asession\x18\x02 \x01(\v2\x19.ahto.identity.v1.SessionR\asession\x12<\n" +
+	"\n" +
+	"credential\x18\x03 \x01(\v2\x1c.ahto.identity.v1.CredentialR\n" +
+	"credential\x12\x14\n" +
+	"\x05added\x18\x04 \x01(\bR\x05added*d\n" +
 	"\aKeyType\x12\x18\n" +
 	"\x14KEY_TYPE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10KEY_TYPE_ED25519\x10\x01\x12\x11\n" +
@@ -6489,7 +9416,11 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\fOutagePolicy\x12\x1d\n" +
 	"\x19OUTAGE_POLICY_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19OUTAGE_POLICY_FAIL_CLOSED\x10\x01\x12%\n" +
-	"!OUTAGE_POLICY_SERVE_LAST_VERIFIED\x10\x022\xfb!\n" +
+	"!OUTAGE_POLICY_SERVE_LAST_VERIFIED\x10\x02*N\n" +
+	"\bProvider\x12\x18\n" +
+	"\x14PROVIDER_UNSPECIFIED\x10\x00\x12\x13\n" +
+	"\x0fPROVIDER_GOOGLE\x10\x01\x12\x13\n" +
+	"\x0fPROVIDER_GITHUB\x10\x022\xf3-\n" +
 	"\x0fIdentityService\x12\xa6\x01\n" +
 	"\x15CreateSignInChallenge\x12..ahto.identity.v1.CreateSignInChallengeRequest\x1a/.ahto.identity.v1.CreateSignInChallengeResponse\",\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/identity/signin/challenge\x12\x81\x01\n" +
 	"\fVerifySignIn\x12%.ahto.identity.v1.VerifySignInRequest\x1a&.ahto.identity.v1.VerifySignInResponse\"\"\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/identity/signin\x12\x95\x01\n" +
@@ -6507,12 +9438,19 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\rListWorkloads\x12&.ahto.identity.v1.ListWorkloadsRequest\x1a'.ahto.identity.v1.ListWorkloadsResponse\"%\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/identity/workloads\x90\x02\x01\x12\x87\x01\n" +
 	"\rAdmitWorkload\x12&.ahto.identity.v1.AdmitWorkloadRequest\x1a'.ahto.identity.v1.AdmitWorkloadResponse\"%\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1b:\x01*\"\x16/v1/identity/workloads\x12\x82\x01\n" +
 	"\fCreateInvite\x12%.ahto.identity.v1.CreateInviteRequest\x1a&.ahto.identity.v1.CreateInviteResponse\"#\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x19:\x01*\"\x14/v1/identity/invites\x12\x7f\n" +
-	"\vListInvites\x12$.ahto.identity.v1.ListInvitesRequest\x1a%.ahto.identity.v1.ListInvitesResponse\"#\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/identity/invites\x90\x02\x01\x12\x89\x01\n" +
+	"\vListInvites\x12$.ahto.identity.v1.ListInvitesRequest\x1a%.ahto.identity.v1.ListInvitesResponse\"#\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/identity/invites\x90\x02\x01\x12\x81\x01\n" +
+	"\n" +
+	"PeekInvite\x12#.ahto.identity.v1.PeekInviteRequest\x1a$.ahto.identity.v1.PeekInviteResponse\"(\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\x1e:\x01*\"\x19/v1/identity/invites/peek\x12\x89\x01\n" +
 	"\fAcceptInvite\x12%.ahto.identity.v1.AcceptInviteRequest\x1a&.ahto.identity.v1.AcceptInviteResponse\"*\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02 :\x01*\"\x1b/v1/identity/invites/accept\x12}\n" +
 	"\tGrantRole\x12\".ahto.identity.v1.GrantRoleRequest\x1a#.ahto.identity.v1.GrantRoleResponse\"'\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1d:\x01*\"\x18/v1/identity/roles/grant\x12\x81\x01\n" +
 	"\n" +
 	"RevokeRole\x12#.ahto.identity.v1.RevokeRoleRequest\x1a$.ahto.identity.v1.RevokeRoleResponse\"(\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1e:\x01*\"\x19/v1/identity/roles/revoke\x12o\n" +
-	"\x06Revoke\x12\x1f.ahto.identity.v1.RevokeRequest\x1a .ahto.identity.v1.RevokeResponse\"\"\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/identity/revoke\x12\x8d\x01\n" +
+	"\x06Revoke\x12\x1f.ahto.identity.v1.RevokeRequest\x1a .ahto.identity.v1.RevokeResponse\"\"\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/identity/revoke\x12\x91\x01\n" +
+	"\x0eLiftSuspension\x12'.ahto.identity.v1.LiftSuspensionRequest\x1a(.ahto.identity.v1.LiftSuspensionResponse\",\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/identity/suspensions/lift\x12\x99\x01\n" +
+	"\fWatchRemoval\x12%.ahto.identity.v1.WatchRemovalRequest\x1a&.ahto.identity.v1.WatchRemovalResponse\"8\xc8\xf3\x18\a\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02*\x12(/v1/identity/removals/{removal_id}/watch0\x01\x12\x8a\x01\n" +
+	"\n" +
+	"GetRemoval\x12#.ahto.identity.v1.GetRemovalRequest\x1a$.ahto.identity.v1.GetRemovalResponse\"1\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02$\x12\"/v1/identity/removals/{removal_id}\x90\x02\x01\x12\xaa\x01\n" +
+	"\x12ConfirmRemovalStep\x12+.ahto.identity.v1.ConfirmRemovalStepRequest\x1a,.ahto.identity.v1.ConfirmRemovalStepResponse\"9\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02/:\x01*\"*/v1/identity/removals/{removal_id}/confirm\x12\x8d\x01\n" +
 	"\x10GetNetworkPolicy\x12).ahto.identity.v1.GetNetworkPolicyRequest\x1a*.ahto.identity.v1.GetNetworkPolicyResponse\"\"\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x15\x12\x13/v1/identity/policy\x90\x02\x01\x12\x8d\x01\n" +
 	"\x10SetNetworkPolicy\x12).ahto.identity.v1.SetNetworkPolicyRequest\x1a*.ahto.identity.v1.SetNetworkPolicyResponse\"\"\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/identity/policy\x12\x87\x01\n" +
 	"\rListGuardians\x12&.ahto.identity.v1.ListGuardiansRequest\x1a'.ahto.identity.v1.ListGuardiansResponse\"%\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/identity/guardians\x90\x02\x01\x12\x84\x01\n" +
@@ -6523,7 +9461,12 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x13CancelQuorumRequest\x12,.ahto.identity.v1.CancelQuorumRequestRequest\x1a-.ahto.identity.v1.CancelQuorumRequestResponse\".\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02$:\x01*\"\x1f/v1/identity/quorum/{id}/cancel\x12t\n" +
 	"\aRekeyCA\x12 .ahto.identity.v1.RekeyCARequest\x1a!.ahto.identity.v1.RekeyCAResponse\"$\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1a:\x01*\"\x15/v1/identity/ca/rekey\x12\x89\x01\n" +
 	"\x0fListAuditEvents\x12(.ahto.identity.v1.ListAuditEventsRequest\x1a).ahto.identity.v1.ListAuditEventsResponse\"!\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/identity/audit\x90\x02\x01\x12\x98\x01\n" +
-	"\x11ExportAuditEvents\x12*.ahto.identity.v1.ExportAuditEventsRequest\x1a+.ahto.identity.v1.ExportAuditEventsResponse\"(\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/identity/audit/export\x90\x02\x010\x01B>Z<github.com/inorbithr/ahto/sdk/go/ahto/identity/v1;identityv1b\x06proto3"
+	"\x11ExportAuditEvents\x12*.ahto.identity.v1.ExportAuditEventsRequest\x1a+.ahto.identity.v1.ExportAuditEventsResponse\"(\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/identity/audit/export\x90\x02\x010\x01\x12\x9e\x01\n" +
+	"\x13StartProviderSignIn\x12,.ahto.identity.v1.StartProviderSignInRequest\x1a-.ahto.identity.v1.StartProviderSignInResponse\"*\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02 :\x01*\"\x1b/v1/identity/provider/start\x12\xa2\x01\n" +
+	"\x14FinishProviderSignIn\x12-.ahto.identity.v1.FinishProviderSignInRequest\x1a..ahto.identity.v1.FinishProviderSignInResponse\"+\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02!:\x01*\"\x1c/v1/identity/provider/finish\x12\x92\x01\n" +
+	"\x0eCompleteSignIn\x12'.ahto.identity.v1.CompleteSignInRequest\x1a(.ahto.identity.v1.CompleteSignInResponse\"-\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02#:\x01*\"\x1e/v1/identity/provider/complete\x12\x9e\x01\n" +
+	"\vWatchSignIn\x12$.ahto.identity.v1.WatchSignInRequest\x1a%.ahto.identity.v1.WatchSignInResponse\"@\xc8\xf3\x18\x01\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x022\x120/v1/identity/provider/signins/{sign_in_id}/watch0\x01\x12\x8b\x01\n" +
+	"\rBindDeviceKey\x12&.ahto.identity.v1.BindDeviceKeyRequest\x1a'.ahto.identity.v1.BindDeviceKeyResponse\")\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\x1f:\x01*\"\x1a/v1/identity/provider/bindB>Z<github.com/inorbithr/ahto/sdk/go/ahto/identity/v1;identityv1b\x06proto3"
 
 var (
 	file_ahto_identity_v1_identity_proto_rawDescOnce sync.Once
@@ -6537,267 +9480,359 @@ func file_ahto_identity_v1_identity_proto_rawDescGZIP() []byte {
 	return file_ahto_identity_v1_identity_proto_rawDescData
 }
 
-var file_ahto_identity_v1_identity_proto_enumTypes = make([]protoimpl.EnumInfo, 13)
-var file_ahto_identity_v1_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 79)
+var file_ahto_identity_v1_identity_proto_enumTypes = make([]protoimpl.EnumInfo, 20)
+var file_ahto_identity_v1_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 104)
 var file_ahto_identity_v1_identity_proto_goTypes = []any{
 	(KeyType)(0),       // 0: ahto.identity.v1.KeyType
 	(Role)(0),          // 1: ahto.identity.v1.Role
 	(TransportRole)(0), // 2: ahto.identity.v1.TransportRole
 	(State)(0),         // 3: ahto.identity.v1.State
 	(OutagePolicy)(0),  // 4: ahto.identity.v1.OutagePolicy
-	(GetAuthorityStatusResponse_LeaseState)(0), // 5: ahto.identity.v1.GetAuthorityStatusResponse.LeaseState
-	(Credential_Kind)(0),                       // 6: ahto.identity.v1.Credential.Kind
-	(NetworkPolicy_SessionProfile)(0),          // 7: ahto.identity.v1.NetworkPolicy.SessionProfile
-	(NetworkPolicy_Names)(0),                   // 8: ahto.identity.v1.NetworkPolicy.Names
-	(QuorumRequest_Kind)(0),                    // 9: ahto.identity.v1.QuorumRequest.Kind
-	(QuorumRequest_State)(0),                   // 10: ahto.identity.v1.QuorumRequest.State
-	(AuditEvent_Outcome)(0),                    // 11: ahto.identity.v1.AuditEvent.Outcome
-	(AuditEvent_Scope)(0),                      // 12: ahto.identity.v1.AuditEvent.Scope
-	(*CreateSignInChallengeRequest)(nil),       // 13: ahto.identity.v1.CreateSignInChallengeRequest
-	(*CreateSignInChallengeResponse)(nil),      // 14: ahto.identity.v1.CreateSignInChallengeResponse
-	(*VerifySignInRequest)(nil),                // 15: ahto.identity.v1.VerifySignInRequest
-	(*KeySignature)(nil),                       // 16: ahto.identity.v1.KeySignature
-	(*WebAuthnAssertion)(nil),                  // 17: ahto.identity.v1.WebAuthnAssertion
-	(*VerifySignInResponse)(nil),               // 18: ahto.identity.v1.VerifySignInResponse
-	(*CreateOneTimeCodeRequest)(nil),           // 19: ahto.identity.v1.CreateOneTimeCodeRequest
-	(*CreateOneTimeCodeResponse)(nil),          // 20: ahto.identity.v1.CreateOneTimeCodeResponse
-	(*Session)(nil),                            // 21: ahto.identity.v1.Session
-	(*GetSessionRequest)(nil),                  // 22: ahto.identity.v1.GetSessionRequest
-	(*GetSessionResponse)(nil),                 // 23: ahto.identity.v1.GetSessionResponse
-	(*ListSessionsRequest)(nil),                // 24: ahto.identity.v1.ListSessionsRequest
-	(*ListSessionsResponse)(nil),               // 25: ahto.identity.v1.ListSessionsResponse
-	(*RevokeSessionRequest)(nil),               // 26: ahto.identity.v1.RevokeSessionRequest
-	(*RevokeSessionResponse)(nil),              // 27: ahto.identity.v1.RevokeSessionResponse
-	(*SignOutRequest)(nil),                     // 28: ahto.identity.v1.SignOutRequest
-	(*SignOutResponse)(nil),                    // 29: ahto.identity.v1.SignOutResponse
-	(*GetAuthorityStatusRequest)(nil),          // 30: ahto.identity.v1.GetAuthorityStatusRequest
-	(*GetAuthorityStatusResponse)(nil),         // 31: ahto.identity.v1.GetAuthorityStatusResponse
-	(*AuthorityNode)(nil),                      // 32: ahto.identity.v1.AuthorityNode
-	(*Person)(nil),                             // 33: ahto.identity.v1.Person
-	(*Grant)(nil),                              // 34: ahto.identity.v1.Grant
-	(*ListPersonsRequest)(nil),                 // 35: ahto.identity.v1.ListPersonsRequest
-	(*ListPersonsResponse)(nil),                // 36: ahto.identity.v1.ListPersonsResponse
-	(*GetPersonRequest)(nil),                   // 37: ahto.identity.v1.GetPersonRequest
-	(*GetPersonResponse)(nil),                  // 38: ahto.identity.v1.GetPersonResponse
-	(*Credential)(nil),                         // 39: ahto.identity.v1.Credential
-	(*ListCredentialsRequest)(nil),             // 40: ahto.identity.v1.ListCredentialsRequest
-	(*ListCredentialsResponse)(nil),            // 41: ahto.identity.v1.ListCredentialsResponse
-	(*NewCredential)(nil),                      // 42: ahto.identity.v1.NewCredential
-	(*DeviceKey)(nil),                          // 43: ahto.identity.v1.DeviceKey
-	(*WebAuthnRegistration)(nil),               // 44: ahto.identity.v1.WebAuthnRegistration
-	(*AddCredentialRequest)(nil),               // 45: ahto.identity.v1.AddCredentialRequest
-	(*AddCredentialResponse)(nil),              // 46: ahto.identity.v1.AddCredentialResponse
-	(*Workload)(nil),                           // 47: ahto.identity.v1.Workload
-	(*ListWorkloadsRequest)(nil),               // 48: ahto.identity.v1.ListWorkloadsRequest
-	(*ListWorkloadsResponse)(nil),              // 49: ahto.identity.v1.ListWorkloadsResponse
-	(*AdmitWorkloadRequest)(nil),               // 50: ahto.identity.v1.AdmitWorkloadRequest
-	(*AdmitWorkloadResponse)(nil),              // 51: ahto.identity.v1.AdmitWorkloadResponse
-	(*Invite)(nil),                             // 52: ahto.identity.v1.Invite
-	(*CreateInviteRequest)(nil),                // 53: ahto.identity.v1.CreateInviteRequest
-	(*CreateInviteResponse)(nil),               // 54: ahto.identity.v1.CreateInviteResponse
-	(*ListInvitesRequest)(nil),                 // 55: ahto.identity.v1.ListInvitesRequest
-	(*ListInvitesResponse)(nil),                // 56: ahto.identity.v1.ListInvitesResponse
-	(*AcceptInviteRequest)(nil),                // 57: ahto.identity.v1.AcceptInviteRequest
-	(*AcceptInviteResponse)(nil),               // 58: ahto.identity.v1.AcceptInviteResponse
-	(*GrantRoleRequest)(nil),                   // 59: ahto.identity.v1.GrantRoleRequest
-	(*GrantRoleResponse)(nil),                  // 60: ahto.identity.v1.GrantRoleResponse
-	(*RevokeRoleRequest)(nil),                  // 61: ahto.identity.v1.RevokeRoleRequest
-	(*RevokeRoleResponse)(nil),                 // 62: ahto.identity.v1.RevokeRoleResponse
-	(*RevokeRequest)(nil),                      // 63: ahto.identity.v1.RevokeRequest
-	(*RevokeResponse)(nil),                     // 64: ahto.identity.v1.RevokeResponse
-	(*NetworkPolicy)(nil),                      // 65: ahto.identity.v1.NetworkPolicy
-	(*GetNetworkPolicyRequest)(nil),            // 66: ahto.identity.v1.GetNetworkPolicyRequest
-	(*GetNetworkPolicyResponse)(nil),           // 67: ahto.identity.v1.GetNetworkPolicyResponse
-	(*SetNetworkPolicyRequest)(nil),            // 68: ahto.identity.v1.SetNetworkPolicyRequest
-	(*SetNetworkPolicyResponse)(nil),           // 69: ahto.identity.v1.SetNetworkPolicyResponse
-	(*Guardian)(nil),                           // 70: ahto.identity.v1.Guardian
-	(*QuorumRequest)(nil),                      // 71: ahto.identity.v1.QuorumRequest
-	(*ListGuardiansRequest)(nil),               // 72: ahto.identity.v1.ListGuardiansRequest
-	(*ListGuardiansResponse)(nil),              // 73: ahto.identity.v1.ListGuardiansResponse
-	(*SetGuardiansRequest)(nil),                // 74: ahto.identity.v1.SetGuardiansRequest
-	(*SetGuardiansResponse)(nil),               // 75: ahto.identity.v1.SetGuardiansResponse
-	(*StartRecoveryRehearsalRequest)(nil),      // 76: ahto.identity.v1.StartRecoveryRehearsalRequest
-	(*StartRecoveryRehearsalResponse)(nil),     // 77: ahto.identity.v1.StartRecoveryRehearsalResponse
-	(*CheckpointLogRequest)(nil),               // 78: ahto.identity.v1.CheckpointLogRequest
-	(*CheckpointLogResponse)(nil),              // 79: ahto.identity.v1.CheckpointLogResponse
-	(*RekeyCARequest)(nil),                     // 80: ahto.identity.v1.RekeyCARequest
-	(*RekeyCAResponse)(nil),                    // 81: ahto.identity.v1.RekeyCAResponse
-	(*SignQuorumRequestRequest)(nil),           // 82: ahto.identity.v1.SignQuorumRequestRequest
-	(*SignQuorumRequestResponse)(nil),          // 83: ahto.identity.v1.SignQuorumRequestResponse
-	(*CancelQuorumRequestRequest)(nil),         // 84: ahto.identity.v1.CancelQuorumRequestRequest
-	(*CancelQuorumRequestResponse)(nil),        // 85: ahto.identity.v1.CancelQuorumRequestResponse
-	(*AuditEvent)(nil),                         // 86: ahto.identity.v1.AuditEvent
-	(*ListAuditEventsRequest)(nil),             // 87: ahto.identity.v1.ListAuditEventsRequest
-	(*ListAuditEventsResponse)(nil),            // 88: ahto.identity.v1.ListAuditEventsResponse
-	(*ExportAuditEventsRequest)(nil),           // 89: ahto.identity.v1.ExportAuditEventsRequest
-	(*ExportAuditEventsResponse)(nil),          // 90: ahto.identity.v1.ExportAuditEventsResponse
-	(*NetworkPolicy_Authenticators)(nil),       // 91: ahto.identity.v1.NetworkPolicy.Authenticators
-	(*timestamppb.Timestamp)(nil),              // 92: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),                // 93: google.protobuf.Duration
+	(Provider)(0),      // 5: ahto.identity.v1.Provider
+	(GetAuthorityStatusResponse_LeaseState)(0), // 6: ahto.identity.v1.GetAuthorityStatusResponse.LeaseState
+	(Credential_Kind)(0),                       // 7: ahto.identity.v1.Credential.Kind
+	(Invite_Phase)(0),                          // 8: ahto.identity.v1.Invite.Phase
+	(PeekInviteResponse_State)(0),              // 9: ahto.identity.v1.PeekInviteResponse.State
+	(RevokeResponse_Outcome)(0),                // 10: ahto.identity.v1.RevokeResponse.Outcome
+	(WatchRemovalResponse_Step)(0),             // 11: ahto.identity.v1.WatchRemovalResponse.Step
+	(NetworkPolicy_SessionProfile)(0),          // 12: ahto.identity.v1.NetworkPolicy.SessionProfile
+	(NetworkPolicy_Names)(0),                   // 13: ahto.identity.v1.NetworkPolicy.Names
+	(QuorumRequest_Kind)(0),                    // 14: ahto.identity.v1.QuorumRequest.Kind
+	(QuorumRequest_State)(0),                   // 15: ahto.identity.v1.QuorumRequest.State
+	(AuditEvent_Outcome)(0),                    // 16: ahto.identity.v1.AuditEvent.Outcome
+	(AuditEvent_Scope)(0),                      // 17: ahto.identity.v1.AuditEvent.Scope
+	(WatchSignInResponse_State)(0),             // 18: ahto.identity.v1.WatchSignInResponse.State
+	(FinishProviderSignInResponse_Outcome)(0),  // 19: ahto.identity.v1.FinishProviderSignInResponse.Outcome
+	(*CreateSignInChallengeRequest)(nil),       // 20: ahto.identity.v1.CreateSignInChallengeRequest
+	(*CreateSignInChallengeResponse)(nil),      // 21: ahto.identity.v1.CreateSignInChallengeResponse
+	(*VerifySignInRequest)(nil),                // 22: ahto.identity.v1.VerifySignInRequest
+	(*KeySignature)(nil),                       // 23: ahto.identity.v1.KeySignature
+	(*WebAuthnAssertion)(nil),                  // 24: ahto.identity.v1.WebAuthnAssertion
+	(*VerifySignInResponse)(nil),               // 25: ahto.identity.v1.VerifySignInResponse
+	(*CreateOneTimeCodeRequest)(nil),           // 26: ahto.identity.v1.CreateOneTimeCodeRequest
+	(*CreateOneTimeCodeResponse)(nil),          // 27: ahto.identity.v1.CreateOneTimeCodeResponse
+	(*Session)(nil),                            // 28: ahto.identity.v1.Session
+	(*GetSessionRequest)(nil),                  // 29: ahto.identity.v1.GetSessionRequest
+	(*GetSessionResponse)(nil),                 // 30: ahto.identity.v1.GetSessionResponse
+	(*ListSessionsRequest)(nil),                // 31: ahto.identity.v1.ListSessionsRequest
+	(*ListSessionsResponse)(nil),               // 32: ahto.identity.v1.ListSessionsResponse
+	(*RevokeSessionRequest)(nil),               // 33: ahto.identity.v1.RevokeSessionRequest
+	(*RevokeSessionResponse)(nil),              // 34: ahto.identity.v1.RevokeSessionResponse
+	(*SignOutRequest)(nil),                     // 35: ahto.identity.v1.SignOutRequest
+	(*SignOutResponse)(nil),                    // 36: ahto.identity.v1.SignOutResponse
+	(*GetAuthorityStatusRequest)(nil),          // 37: ahto.identity.v1.GetAuthorityStatusRequest
+	(*GetAuthorityStatusResponse)(nil),         // 38: ahto.identity.v1.GetAuthorityStatusResponse
+	(*AuthorityNode)(nil),                      // 39: ahto.identity.v1.AuthorityNode
+	(*Person)(nil),                             // 40: ahto.identity.v1.Person
+	(*Grant)(nil),                              // 41: ahto.identity.v1.Grant
+	(*ListPersonsRequest)(nil),                 // 42: ahto.identity.v1.ListPersonsRequest
+	(*ListPersonsResponse)(nil),                // 43: ahto.identity.v1.ListPersonsResponse
+	(*GetPersonRequest)(nil),                   // 44: ahto.identity.v1.GetPersonRequest
+	(*GetPersonResponse)(nil),                  // 45: ahto.identity.v1.GetPersonResponse
+	(*Credential)(nil),                         // 46: ahto.identity.v1.Credential
+	(*ListCredentialsRequest)(nil),             // 47: ahto.identity.v1.ListCredentialsRequest
+	(*ListCredentialsResponse)(nil),            // 48: ahto.identity.v1.ListCredentialsResponse
+	(*NewCredential)(nil),                      // 49: ahto.identity.v1.NewCredential
+	(*DeviceKey)(nil),                          // 50: ahto.identity.v1.DeviceKey
+	(*WebAuthnRegistration)(nil),               // 51: ahto.identity.v1.WebAuthnRegistration
+	(*AddCredentialRequest)(nil),               // 52: ahto.identity.v1.AddCredentialRequest
+	(*AddCredentialResponse)(nil),              // 53: ahto.identity.v1.AddCredentialResponse
+	(*Workload)(nil),                           // 54: ahto.identity.v1.Workload
+	(*ListWorkloadsRequest)(nil),               // 55: ahto.identity.v1.ListWorkloadsRequest
+	(*ListWorkloadsResponse)(nil),              // 56: ahto.identity.v1.ListWorkloadsResponse
+	(*AdmitWorkloadRequest)(nil),               // 57: ahto.identity.v1.AdmitWorkloadRequest
+	(*AdmitWorkloadResponse)(nil),              // 58: ahto.identity.v1.AdmitWorkloadResponse
+	(*Invite)(nil),                             // 59: ahto.identity.v1.Invite
+	(*CreateInviteRequest)(nil),                // 60: ahto.identity.v1.CreateInviteRequest
+	(*CreateInviteResponse)(nil),               // 61: ahto.identity.v1.CreateInviteResponse
+	(*ListInvitesRequest)(nil),                 // 62: ahto.identity.v1.ListInvitesRequest
+	(*ListInvitesResponse)(nil),                // 63: ahto.identity.v1.ListInvitesResponse
+	(*PeekInviteRequest)(nil),                  // 64: ahto.identity.v1.PeekInviteRequest
+	(*PeekInviteResponse)(nil),                 // 65: ahto.identity.v1.PeekInviteResponse
+	(*AcceptInviteRequest)(nil),                // 66: ahto.identity.v1.AcceptInviteRequest
+	(*AcceptInviteResponse)(nil),               // 67: ahto.identity.v1.AcceptInviteResponse
+	(*GrantRoleRequest)(nil),                   // 68: ahto.identity.v1.GrantRoleRequest
+	(*GrantRoleResponse)(nil),                  // 69: ahto.identity.v1.GrantRoleResponse
+	(*RevokeRoleRequest)(nil),                  // 70: ahto.identity.v1.RevokeRoleRequest
+	(*RevokeRoleResponse)(nil),                 // 71: ahto.identity.v1.RevokeRoleResponse
+	(*RevokeRequest)(nil),                      // 72: ahto.identity.v1.RevokeRequest
+	(*RevokeResponse)(nil),                     // 73: ahto.identity.v1.RevokeResponse
+	(*LiftSuspensionRequest)(nil),              // 74: ahto.identity.v1.LiftSuspensionRequest
+	(*LiftSuspensionResponse)(nil),             // 75: ahto.identity.v1.LiftSuspensionResponse
+	(*Suspension)(nil),                         // 76: ahto.identity.v1.Suspension
+	(*WatchRemovalRequest)(nil),                // 77: ahto.identity.v1.WatchRemovalRequest
+	(*GetRemovalRequest)(nil),                  // 78: ahto.identity.v1.GetRemovalRequest
+	(*GetRemovalResponse)(nil),                 // 79: ahto.identity.v1.GetRemovalResponse
+	(*WatchRemovalResponse)(nil),               // 80: ahto.identity.v1.WatchRemovalResponse
+	(*RemovalReceipt)(nil),                     // 81: ahto.identity.v1.RemovalReceipt
+	(*ConfirmRemovalStepRequest)(nil),          // 82: ahto.identity.v1.ConfirmRemovalStepRequest
+	(*ConfirmRemovalStepResponse)(nil),         // 83: ahto.identity.v1.ConfirmRemovalStepResponse
+	(*NetworkPolicy)(nil),                      // 84: ahto.identity.v1.NetworkPolicy
+	(*GetNetworkPolicyRequest)(nil),            // 85: ahto.identity.v1.GetNetworkPolicyRequest
+	(*GetNetworkPolicyResponse)(nil),           // 86: ahto.identity.v1.GetNetworkPolicyResponse
+	(*SetNetworkPolicyRequest)(nil),            // 87: ahto.identity.v1.SetNetworkPolicyRequest
+	(*SetNetworkPolicyResponse)(nil),           // 88: ahto.identity.v1.SetNetworkPolicyResponse
+	(*Guardian)(nil),                           // 89: ahto.identity.v1.Guardian
+	(*QuorumRequest)(nil),                      // 90: ahto.identity.v1.QuorumRequest
+	(*ListGuardiansRequest)(nil),               // 91: ahto.identity.v1.ListGuardiansRequest
+	(*ListGuardiansResponse)(nil),              // 92: ahto.identity.v1.ListGuardiansResponse
+	(*SetGuardiansRequest)(nil),                // 93: ahto.identity.v1.SetGuardiansRequest
+	(*SetGuardiansResponse)(nil),               // 94: ahto.identity.v1.SetGuardiansResponse
+	(*StartRecoveryRehearsalRequest)(nil),      // 95: ahto.identity.v1.StartRecoveryRehearsalRequest
+	(*StartRecoveryRehearsalResponse)(nil),     // 96: ahto.identity.v1.StartRecoveryRehearsalResponse
+	(*CheckpointLogRequest)(nil),               // 97: ahto.identity.v1.CheckpointLogRequest
+	(*CheckpointLogResponse)(nil),              // 98: ahto.identity.v1.CheckpointLogResponse
+	(*RekeyCARequest)(nil),                     // 99: ahto.identity.v1.RekeyCARequest
+	(*RekeyCAResponse)(nil),                    // 100: ahto.identity.v1.RekeyCAResponse
+	(*SignQuorumRequestRequest)(nil),           // 101: ahto.identity.v1.SignQuorumRequestRequest
+	(*SignQuorumRequestResponse)(nil),          // 102: ahto.identity.v1.SignQuorumRequestResponse
+	(*CancelQuorumRequestRequest)(nil),         // 103: ahto.identity.v1.CancelQuorumRequestRequest
+	(*CancelQuorumRequestResponse)(nil),        // 104: ahto.identity.v1.CancelQuorumRequestResponse
+	(*AuditEvent)(nil),                         // 105: ahto.identity.v1.AuditEvent
+	(*ListAuditEventsRequest)(nil),             // 106: ahto.identity.v1.ListAuditEventsRequest
+	(*ListAuditEventsResponse)(nil),            // 107: ahto.identity.v1.ListAuditEventsResponse
+	(*ExportAuditEventsRequest)(nil),           // 108: ahto.identity.v1.ExportAuditEventsRequest
+	(*ExportAuditEventsResponse)(nil),          // 109: ahto.identity.v1.ExportAuditEventsResponse
+	(*ProviderConfig)(nil),                     // 110: ahto.identity.v1.ProviderConfig
+	(*OrgRule)(nil),                            // 111: ahto.identity.v1.OrgRule
+	(*SignInRules)(nil),                        // 112: ahto.identity.v1.SignInRules
+	(*StartProviderSignInRequest)(nil),         // 113: ahto.identity.v1.StartProviderSignInRequest
+	(*StartProviderSignInResponse)(nil),        // 114: ahto.identity.v1.StartProviderSignInResponse
+	(*CompleteSignInRequest)(nil),              // 115: ahto.identity.v1.CompleteSignInRequest
+	(*CompleteSignInResponse)(nil),             // 116: ahto.identity.v1.CompleteSignInResponse
+	(*WatchSignInRequest)(nil),                 // 117: ahto.identity.v1.WatchSignInRequest
+	(*WatchSignInResponse)(nil),                // 118: ahto.identity.v1.WatchSignInResponse
+	(*FinishProviderSignInRequest)(nil),        // 119: ahto.identity.v1.FinishProviderSignInRequest
+	(*FinishProviderSignInResponse)(nil),       // 120: ahto.identity.v1.FinishProviderSignInResponse
+	(*BindDeviceKeyRequest)(nil),               // 121: ahto.identity.v1.BindDeviceKeyRequest
+	(*BindDeviceKeyResponse)(nil),              // 122: ahto.identity.v1.BindDeviceKeyResponse
+	(*NetworkPolicy_Authenticators)(nil),       // 123: ahto.identity.v1.NetworkPolicy.Authenticators
+	(*timestamppb.Timestamp)(nil),              // 124: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),                // 125: google.protobuf.Duration
 }
 var file_ahto_identity_v1_identity_proto_depIdxs = []int32{
-	92,  // 0: ahto.identity.v1.CreateSignInChallengeResponse.expires_at:type_name -> google.protobuf.Timestamp
-	16,  // 1: ahto.identity.v1.VerifySignInRequest.key:type_name -> ahto.identity.v1.KeySignature
-	17,  // 2: ahto.identity.v1.VerifySignInRequest.passkey:type_name -> ahto.identity.v1.WebAuthnAssertion
-	21,  // 3: ahto.identity.v1.VerifySignInResponse.session:type_name -> ahto.identity.v1.Session
-	33,  // 4: ahto.identity.v1.VerifySignInResponse.person:type_name -> ahto.identity.v1.Person
-	16,  // 5: ahto.identity.v1.CreateOneTimeCodeRequest.key:type_name -> ahto.identity.v1.KeySignature
-	92,  // 6: ahto.identity.v1.CreateOneTimeCodeResponse.expires_at:type_name -> google.protobuf.Timestamp
-	92,  // 7: ahto.identity.v1.Session.created_at:type_name -> google.protobuf.Timestamp
-	92,  // 8: ahto.identity.v1.Session.last_used_at:type_name -> google.protobuf.Timestamp
-	92,  // 9: ahto.identity.v1.Session.idle_expires_at:type_name -> google.protobuf.Timestamp
-	92,  // 10: ahto.identity.v1.Session.expires_at:type_name -> google.protobuf.Timestamp
-	21,  // 11: ahto.identity.v1.GetSessionResponse.session:type_name -> ahto.identity.v1.Session
-	33,  // 12: ahto.identity.v1.GetSessionResponse.person:type_name -> ahto.identity.v1.Person
-	21,  // 13: ahto.identity.v1.ListSessionsResponse.sessions:type_name -> ahto.identity.v1.Session
-	5,   // 14: ahto.identity.v1.GetAuthorityStatusResponse.lease_state:type_name -> ahto.identity.v1.GetAuthorityStatusResponse.LeaseState
-	92,  // 15: ahto.identity.v1.GetAuthorityStatusResponse.lease_expires_at:type_name -> google.protobuf.Timestamp
-	92,  // 16: ahto.identity.v1.GetAuthorityStatusResponse.last_verified_at:type_name -> google.protobuf.Timestamp
-	92,  // 17: ahto.identity.v1.GetAuthorityStatusResponse.serve_last_verified_until:type_name -> google.protobuf.Timestamp
-	92,  // 18: ahto.identity.v1.GetAuthorityStatusResponse.certificate_not_after:type_name -> google.protobuf.Timestamp
-	32,  // 19: ahto.identity.v1.GetAuthorityStatusResponse.nodes:type_name -> ahto.identity.v1.AuthorityNode
+	124, // 0: ahto.identity.v1.CreateSignInChallengeResponse.expires_at:type_name -> google.protobuf.Timestamp
+	23,  // 1: ahto.identity.v1.VerifySignInRequest.key:type_name -> ahto.identity.v1.KeySignature
+	24,  // 2: ahto.identity.v1.VerifySignInRequest.passkey:type_name -> ahto.identity.v1.WebAuthnAssertion
+	28,  // 3: ahto.identity.v1.VerifySignInResponse.session:type_name -> ahto.identity.v1.Session
+	40,  // 4: ahto.identity.v1.VerifySignInResponse.person:type_name -> ahto.identity.v1.Person
+	23,  // 5: ahto.identity.v1.CreateOneTimeCodeRequest.key:type_name -> ahto.identity.v1.KeySignature
+	124, // 6: ahto.identity.v1.CreateOneTimeCodeResponse.expires_at:type_name -> google.protobuf.Timestamp
+	124, // 7: ahto.identity.v1.Session.created_at:type_name -> google.protobuf.Timestamp
+	124, // 8: ahto.identity.v1.Session.last_used_at:type_name -> google.protobuf.Timestamp
+	124, // 9: ahto.identity.v1.Session.idle_expires_at:type_name -> google.protobuf.Timestamp
+	124, // 10: ahto.identity.v1.Session.expires_at:type_name -> google.protobuf.Timestamp
+	28,  // 11: ahto.identity.v1.GetSessionResponse.session:type_name -> ahto.identity.v1.Session
+	40,  // 12: ahto.identity.v1.GetSessionResponse.person:type_name -> ahto.identity.v1.Person
+	28,  // 13: ahto.identity.v1.ListSessionsResponse.sessions:type_name -> ahto.identity.v1.Session
+	6,   // 14: ahto.identity.v1.GetAuthorityStatusResponse.lease_state:type_name -> ahto.identity.v1.GetAuthorityStatusResponse.LeaseState
+	124, // 15: ahto.identity.v1.GetAuthorityStatusResponse.lease_expires_at:type_name -> google.protobuf.Timestamp
+	124, // 16: ahto.identity.v1.GetAuthorityStatusResponse.last_verified_at:type_name -> google.protobuf.Timestamp
+	124, // 17: ahto.identity.v1.GetAuthorityStatusResponse.serve_last_verified_until:type_name -> google.protobuf.Timestamp
+	124, // 18: ahto.identity.v1.GetAuthorityStatusResponse.certificate_not_after:type_name -> google.protobuf.Timestamp
+	39,  // 19: ahto.identity.v1.GetAuthorityStatusResponse.nodes:type_name -> ahto.identity.v1.AuthorityNode
 	4,   // 20: ahto.identity.v1.GetAuthorityStatusResponse.outage:type_name -> ahto.identity.v1.OutagePolicy
-	34,  // 21: ahto.identity.v1.Person.grants:type_name -> ahto.identity.v1.Grant
+	41,  // 21: ahto.identity.v1.Person.grants:type_name -> ahto.identity.v1.Grant
 	3,   // 22: ahto.identity.v1.Person.state:type_name -> ahto.identity.v1.State
-	92,  // 23: ahto.identity.v1.Person.created_at:type_name -> google.protobuf.Timestamp
-	1,   // 24: ahto.identity.v1.Grant.role:type_name -> ahto.identity.v1.Role
-	92,  // 25: ahto.identity.v1.Grant.expires_at:type_name -> google.protobuf.Timestamp
-	33,  // 26: ahto.identity.v1.ListPersonsResponse.persons:type_name -> ahto.identity.v1.Person
-	33,  // 27: ahto.identity.v1.GetPersonResponse.person:type_name -> ahto.identity.v1.Person
-	6,   // 28: ahto.identity.v1.Credential.kind:type_name -> ahto.identity.v1.Credential.Kind
-	0,   // 29: ahto.identity.v1.Credential.key_type:type_name -> ahto.identity.v1.KeyType
-	2,   // 30: ahto.identity.v1.Credential.transport_role:type_name -> ahto.identity.v1.TransportRole
-	3,   // 31: ahto.identity.v1.Credential.state:type_name -> ahto.identity.v1.State
-	92,  // 32: ahto.identity.v1.Credential.created_at:type_name -> google.protobuf.Timestamp
-	92,  // 33: ahto.identity.v1.Credential.last_used_at:type_name -> google.protobuf.Timestamp
-	39,  // 34: ahto.identity.v1.ListCredentialsResponse.credentials:type_name -> ahto.identity.v1.Credential
-	43,  // 35: ahto.identity.v1.NewCredential.device_key:type_name -> ahto.identity.v1.DeviceKey
-	44,  // 36: ahto.identity.v1.NewCredential.passkey:type_name -> ahto.identity.v1.WebAuthnRegistration
-	0,   // 37: ahto.identity.v1.DeviceKey.key_type:type_name -> ahto.identity.v1.KeyType
-	2,   // 38: ahto.identity.v1.DeviceKey.transport_role:type_name -> ahto.identity.v1.TransportRole
-	42,  // 39: ahto.identity.v1.AddCredentialRequest.credential:type_name -> ahto.identity.v1.NewCredential
-	39,  // 40: ahto.identity.v1.AddCredentialResponse.credential:type_name -> ahto.identity.v1.Credential
-	2,   // 41: ahto.identity.v1.Workload.transport_role:type_name -> ahto.identity.v1.TransportRole
-	3,   // 42: ahto.identity.v1.Workload.state:type_name -> ahto.identity.v1.State
-	34,  // 43: ahto.identity.v1.Workload.grants:type_name -> ahto.identity.v1.Grant
-	92,  // 44: ahto.identity.v1.Workload.created_at:type_name -> google.protobuf.Timestamp
-	47,  // 45: ahto.identity.v1.ListWorkloadsResponse.workloads:type_name -> ahto.identity.v1.Workload
-	2,   // 46: ahto.identity.v1.AdmitWorkloadRequest.transport_role:type_name -> ahto.identity.v1.TransportRole
-	47,  // 47: ahto.identity.v1.AdmitWorkloadResponse.workload:type_name -> ahto.identity.v1.Workload
-	1,   // 48: ahto.identity.v1.Invite.role:type_name -> ahto.identity.v1.Role
-	92,  // 49: ahto.identity.v1.Invite.created_at:type_name -> google.protobuf.Timestamp
-	92,  // 50: ahto.identity.v1.Invite.expires_at:type_name -> google.protobuf.Timestamp
-	3,   // 51: ahto.identity.v1.Invite.state:type_name -> ahto.identity.v1.State
-	1,   // 52: ahto.identity.v1.CreateInviteRequest.role:type_name -> ahto.identity.v1.Role
-	93,  // 53: ahto.identity.v1.CreateInviteRequest.ttl:type_name -> google.protobuf.Duration
-	52,  // 54: ahto.identity.v1.CreateInviteResponse.invite:type_name -> ahto.identity.v1.Invite
-	52,  // 55: ahto.identity.v1.ListInvitesResponse.invites:type_name -> ahto.identity.v1.Invite
-	42,  // 56: ahto.identity.v1.AcceptInviteRequest.credential:type_name -> ahto.identity.v1.NewCredential
-	33,  // 57: ahto.identity.v1.AcceptInviteResponse.person:type_name -> ahto.identity.v1.Person
-	21,  // 58: ahto.identity.v1.AcceptInviteResponse.session:type_name -> ahto.identity.v1.Session
-	1,   // 59: ahto.identity.v1.GrantRoleRequest.role:type_name -> ahto.identity.v1.Role
-	93,  // 60: ahto.identity.v1.GrantRoleRequest.ttl:type_name -> google.protobuf.Duration
-	34,  // 61: ahto.identity.v1.GrantRoleResponse.grant:type_name -> ahto.identity.v1.Grant
-	7,   // 62: ahto.identity.v1.NetworkPolicy.session_profile:type_name -> ahto.identity.v1.NetworkPolicy.SessionProfile
-	93,  // 63: ahto.identity.v1.NetworkPolicy.idle_timeout:type_name -> google.protobuf.Duration
-	93,  // 64: ahto.identity.v1.NetworkPolicy.absolute_timeout:type_name -> google.protobuf.Duration
-	4,   // 65: ahto.identity.v1.NetworkPolicy.outage:type_name -> ahto.identity.v1.OutagePolicy
-	8,   // 66: ahto.identity.v1.NetworkPolicy.names:type_name -> ahto.identity.v1.NetworkPolicy.Names
-	93,  // 67: ahto.identity.v1.NetworkPolicy.epoch_lifetime:type_name -> google.protobuf.Duration
-	91,  // 68: ahto.identity.v1.NetworkPolicy.authenticators:type_name -> ahto.identity.v1.NetworkPolicy.Authenticators
-	65,  // 69: ahto.identity.v1.GetNetworkPolicyResponse.policy:type_name -> ahto.identity.v1.NetworkPolicy
-	65,  // 70: ahto.identity.v1.SetNetworkPolicyRequest.policy:type_name -> ahto.identity.v1.NetworkPolicy
-	65,  // 71: ahto.identity.v1.SetNetworkPolicyResponse.policy:type_name -> ahto.identity.v1.NetworkPolicy
-	0,   // 72: ahto.identity.v1.Guardian.key_type:type_name -> ahto.identity.v1.KeyType
-	92,  // 73: ahto.identity.v1.Guardian.last_signed_at:type_name -> google.protobuf.Timestamp
-	9,   // 74: ahto.identity.v1.QuorumRequest.kind:type_name -> ahto.identity.v1.QuorumRequest.Kind
-	10,  // 75: ahto.identity.v1.QuorumRequest.state:type_name -> ahto.identity.v1.QuorumRequest.State
-	92,  // 76: ahto.identity.v1.QuorumRequest.expires_at:type_name -> google.protobuf.Timestamp
-	70,  // 77: ahto.identity.v1.ListGuardiansResponse.guardians:type_name -> ahto.identity.v1.Guardian
-	92,  // 78: ahto.identity.v1.ListGuardiansResponse.last_rehearsal_at:type_name -> google.protobuf.Timestamp
-	71,  // 79: ahto.identity.v1.ListGuardiansResponse.open_requests:type_name -> ahto.identity.v1.QuorumRequest
-	70,  // 80: ahto.identity.v1.SetGuardiansRequest.guardians:type_name -> ahto.identity.v1.Guardian
-	71,  // 81: ahto.identity.v1.SetGuardiansResponse.request:type_name -> ahto.identity.v1.QuorumRequest
-	71,  // 82: ahto.identity.v1.StartRecoveryRehearsalResponse.request:type_name -> ahto.identity.v1.QuorumRequest
-	71,  // 83: ahto.identity.v1.RekeyCAResponse.request:type_name -> ahto.identity.v1.QuorumRequest
-	71,  // 84: ahto.identity.v1.SignQuorumRequestResponse.request:type_name -> ahto.identity.v1.QuorumRequest
-	71,  // 85: ahto.identity.v1.CancelQuorumRequestResponse.request:type_name -> ahto.identity.v1.QuorumRequest
-	92,  // 86: ahto.identity.v1.AuditEvent.time:type_name -> google.protobuf.Timestamp
-	11,  // 87: ahto.identity.v1.AuditEvent.outcome:type_name -> ahto.identity.v1.AuditEvent.Outcome
-	12,  // 88: ahto.identity.v1.AuditEvent.scope:type_name -> ahto.identity.v1.AuditEvent.Scope
-	92,  // 89: ahto.identity.v1.ListAuditEventsRequest.since:type_name -> google.protobuf.Timestamp
-	92,  // 90: ahto.identity.v1.ListAuditEventsRequest.until:type_name -> google.protobuf.Timestamp
-	86,  // 91: ahto.identity.v1.ListAuditEventsResponse.events:type_name -> ahto.identity.v1.AuditEvent
-	92,  // 92: ahto.identity.v1.ExportAuditEventsRequest.since:type_name -> google.protobuf.Timestamp
-	92,  // 93: ahto.identity.v1.ExportAuditEventsRequest.until:type_name -> google.protobuf.Timestamp
-	86,  // 94: ahto.identity.v1.ExportAuditEventsResponse.event:type_name -> ahto.identity.v1.AuditEvent
-	13,  // 95: ahto.identity.v1.IdentityService.CreateSignInChallenge:input_type -> ahto.identity.v1.CreateSignInChallengeRequest
-	15,  // 96: ahto.identity.v1.IdentityService.VerifySignIn:input_type -> ahto.identity.v1.VerifySignInRequest
-	19,  // 97: ahto.identity.v1.IdentityService.CreateOneTimeCode:input_type -> ahto.identity.v1.CreateOneTimeCodeRequest
-	22,  // 98: ahto.identity.v1.IdentityService.GetSession:input_type -> ahto.identity.v1.GetSessionRequest
-	24,  // 99: ahto.identity.v1.IdentityService.ListSessions:input_type -> ahto.identity.v1.ListSessionsRequest
-	26,  // 100: ahto.identity.v1.IdentityService.RevokeSession:input_type -> ahto.identity.v1.RevokeSessionRequest
-	28,  // 101: ahto.identity.v1.IdentityService.SignOut:input_type -> ahto.identity.v1.SignOutRequest
-	30,  // 102: ahto.identity.v1.IdentityService.GetAuthorityStatus:input_type -> ahto.identity.v1.GetAuthorityStatusRequest
-	35,  // 103: ahto.identity.v1.IdentityService.ListPersons:input_type -> ahto.identity.v1.ListPersonsRequest
-	37,  // 104: ahto.identity.v1.IdentityService.GetPerson:input_type -> ahto.identity.v1.GetPersonRequest
-	40,  // 105: ahto.identity.v1.IdentityService.ListCredentials:input_type -> ahto.identity.v1.ListCredentialsRequest
-	45,  // 106: ahto.identity.v1.IdentityService.AddCredential:input_type -> ahto.identity.v1.AddCredentialRequest
-	48,  // 107: ahto.identity.v1.IdentityService.ListWorkloads:input_type -> ahto.identity.v1.ListWorkloadsRequest
-	50,  // 108: ahto.identity.v1.IdentityService.AdmitWorkload:input_type -> ahto.identity.v1.AdmitWorkloadRequest
-	53,  // 109: ahto.identity.v1.IdentityService.CreateInvite:input_type -> ahto.identity.v1.CreateInviteRequest
-	55,  // 110: ahto.identity.v1.IdentityService.ListInvites:input_type -> ahto.identity.v1.ListInvitesRequest
-	57,  // 111: ahto.identity.v1.IdentityService.AcceptInvite:input_type -> ahto.identity.v1.AcceptInviteRequest
-	59,  // 112: ahto.identity.v1.IdentityService.GrantRole:input_type -> ahto.identity.v1.GrantRoleRequest
-	61,  // 113: ahto.identity.v1.IdentityService.RevokeRole:input_type -> ahto.identity.v1.RevokeRoleRequest
-	63,  // 114: ahto.identity.v1.IdentityService.Revoke:input_type -> ahto.identity.v1.RevokeRequest
-	66,  // 115: ahto.identity.v1.IdentityService.GetNetworkPolicy:input_type -> ahto.identity.v1.GetNetworkPolicyRequest
-	68,  // 116: ahto.identity.v1.IdentityService.SetNetworkPolicy:input_type -> ahto.identity.v1.SetNetworkPolicyRequest
-	72,  // 117: ahto.identity.v1.IdentityService.ListGuardians:input_type -> ahto.identity.v1.ListGuardiansRequest
-	74,  // 118: ahto.identity.v1.IdentityService.SetGuardians:input_type -> ahto.identity.v1.SetGuardiansRequest
-	76,  // 119: ahto.identity.v1.IdentityService.StartRecoveryRehearsal:input_type -> ahto.identity.v1.StartRecoveryRehearsalRequest
-	78,  // 120: ahto.identity.v1.IdentityService.CheckpointLog:input_type -> ahto.identity.v1.CheckpointLogRequest
-	82,  // 121: ahto.identity.v1.IdentityService.SignQuorumRequest:input_type -> ahto.identity.v1.SignQuorumRequestRequest
-	84,  // 122: ahto.identity.v1.IdentityService.CancelQuorumRequest:input_type -> ahto.identity.v1.CancelQuorumRequestRequest
-	80,  // 123: ahto.identity.v1.IdentityService.RekeyCA:input_type -> ahto.identity.v1.RekeyCARequest
-	87,  // 124: ahto.identity.v1.IdentityService.ListAuditEvents:input_type -> ahto.identity.v1.ListAuditEventsRequest
-	89,  // 125: ahto.identity.v1.IdentityService.ExportAuditEvents:input_type -> ahto.identity.v1.ExportAuditEventsRequest
-	14,  // 126: ahto.identity.v1.IdentityService.CreateSignInChallenge:output_type -> ahto.identity.v1.CreateSignInChallengeResponse
-	18,  // 127: ahto.identity.v1.IdentityService.VerifySignIn:output_type -> ahto.identity.v1.VerifySignInResponse
-	20,  // 128: ahto.identity.v1.IdentityService.CreateOneTimeCode:output_type -> ahto.identity.v1.CreateOneTimeCodeResponse
-	23,  // 129: ahto.identity.v1.IdentityService.GetSession:output_type -> ahto.identity.v1.GetSessionResponse
-	25,  // 130: ahto.identity.v1.IdentityService.ListSessions:output_type -> ahto.identity.v1.ListSessionsResponse
-	27,  // 131: ahto.identity.v1.IdentityService.RevokeSession:output_type -> ahto.identity.v1.RevokeSessionResponse
-	29,  // 132: ahto.identity.v1.IdentityService.SignOut:output_type -> ahto.identity.v1.SignOutResponse
-	31,  // 133: ahto.identity.v1.IdentityService.GetAuthorityStatus:output_type -> ahto.identity.v1.GetAuthorityStatusResponse
-	36,  // 134: ahto.identity.v1.IdentityService.ListPersons:output_type -> ahto.identity.v1.ListPersonsResponse
-	38,  // 135: ahto.identity.v1.IdentityService.GetPerson:output_type -> ahto.identity.v1.GetPersonResponse
-	41,  // 136: ahto.identity.v1.IdentityService.ListCredentials:output_type -> ahto.identity.v1.ListCredentialsResponse
-	46,  // 137: ahto.identity.v1.IdentityService.AddCredential:output_type -> ahto.identity.v1.AddCredentialResponse
-	49,  // 138: ahto.identity.v1.IdentityService.ListWorkloads:output_type -> ahto.identity.v1.ListWorkloadsResponse
-	51,  // 139: ahto.identity.v1.IdentityService.AdmitWorkload:output_type -> ahto.identity.v1.AdmitWorkloadResponse
-	54,  // 140: ahto.identity.v1.IdentityService.CreateInvite:output_type -> ahto.identity.v1.CreateInviteResponse
-	56,  // 141: ahto.identity.v1.IdentityService.ListInvites:output_type -> ahto.identity.v1.ListInvitesResponse
-	58,  // 142: ahto.identity.v1.IdentityService.AcceptInvite:output_type -> ahto.identity.v1.AcceptInviteResponse
-	60,  // 143: ahto.identity.v1.IdentityService.GrantRole:output_type -> ahto.identity.v1.GrantRoleResponse
-	62,  // 144: ahto.identity.v1.IdentityService.RevokeRole:output_type -> ahto.identity.v1.RevokeRoleResponse
-	64,  // 145: ahto.identity.v1.IdentityService.Revoke:output_type -> ahto.identity.v1.RevokeResponse
-	67,  // 146: ahto.identity.v1.IdentityService.GetNetworkPolicy:output_type -> ahto.identity.v1.GetNetworkPolicyResponse
-	69,  // 147: ahto.identity.v1.IdentityService.SetNetworkPolicy:output_type -> ahto.identity.v1.SetNetworkPolicyResponse
-	73,  // 148: ahto.identity.v1.IdentityService.ListGuardians:output_type -> ahto.identity.v1.ListGuardiansResponse
-	75,  // 149: ahto.identity.v1.IdentityService.SetGuardians:output_type -> ahto.identity.v1.SetGuardiansResponse
-	77,  // 150: ahto.identity.v1.IdentityService.StartRecoveryRehearsal:output_type -> ahto.identity.v1.StartRecoveryRehearsalResponse
-	79,  // 151: ahto.identity.v1.IdentityService.CheckpointLog:output_type -> ahto.identity.v1.CheckpointLogResponse
-	83,  // 152: ahto.identity.v1.IdentityService.SignQuorumRequest:output_type -> ahto.identity.v1.SignQuorumRequestResponse
-	85,  // 153: ahto.identity.v1.IdentityService.CancelQuorumRequest:output_type -> ahto.identity.v1.CancelQuorumRequestResponse
-	81,  // 154: ahto.identity.v1.IdentityService.RekeyCA:output_type -> ahto.identity.v1.RekeyCAResponse
-	88,  // 155: ahto.identity.v1.IdentityService.ListAuditEvents:output_type -> ahto.identity.v1.ListAuditEventsResponse
-	90,  // 156: ahto.identity.v1.IdentityService.ExportAuditEvents:output_type -> ahto.identity.v1.ExportAuditEventsResponse
-	126, // [126:157] is the sub-list for method output_type
-	95,  // [95:126] is the sub-list for method input_type
-	95,  // [95:95] is the sub-list for extension type_name
-	95,  // [95:95] is the sub-list for extension extendee
-	0,   // [0:95] is the sub-list for field type_name
+	124, // 23: ahto.identity.v1.Person.created_at:type_name -> google.protobuf.Timestamp
+	76,  // 24: ahto.identity.v1.Person.suspended:type_name -> ahto.identity.v1.Suspension
+	1,   // 25: ahto.identity.v1.Grant.role:type_name -> ahto.identity.v1.Role
+	124, // 26: ahto.identity.v1.Grant.expires_at:type_name -> google.protobuf.Timestamp
+	40,  // 27: ahto.identity.v1.ListPersonsResponse.persons:type_name -> ahto.identity.v1.Person
+	40,  // 28: ahto.identity.v1.GetPersonResponse.person:type_name -> ahto.identity.v1.Person
+	7,   // 29: ahto.identity.v1.Credential.kind:type_name -> ahto.identity.v1.Credential.Kind
+	0,   // 30: ahto.identity.v1.Credential.key_type:type_name -> ahto.identity.v1.KeyType
+	2,   // 31: ahto.identity.v1.Credential.transport_role:type_name -> ahto.identity.v1.TransportRole
+	3,   // 32: ahto.identity.v1.Credential.state:type_name -> ahto.identity.v1.State
+	124, // 33: ahto.identity.v1.Credential.created_at:type_name -> google.protobuf.Timestamp
+	124, // 34: ahto.identity.v1.Credential.last_used_at:type_name -> google.protobuf.Timestamp
+	46,  // 35: ahto.identity.v1.ListCredentialsResponse.credentials:type_name -> ahto.identity.v1.Credential
+	50,  // 36: ahto.identity.v1.NewCredential.device_key:type_name -> ahto.identity.v1.DeviceKey
+	51,  // 37: ahto.identity.v1.NewCredential.passkey:type_name -> ahto.identity.v1.WebAuthnRegistration
+	0,   // 38: ahto.identity.v1.DeviceKey.key_type:type_name -> ahto.identity.v1.KeyType
+	2,   // 39: ahto.identity.v1.DeviceKey.transport_role:type_name -> ahto.identity.v1.TransportRole
+	49,  // 40: ahto.identity.v1.AddCredentialRequest.credential:type_name -> ahto.identity.v1.NewCredential
+	46,  // 41: ahto.identity.v1.AddCredentialResponse.credential:type_name -> ahto.identity.v1.Credential
+	2,   // 42: ahto.identity.v1.Workload.transport_role:type_name -> ahto.identity.v1.TransportRole
+	3,   // 43: ahto.identity.v1.Workload.state:type_name -> ahto.identity.v1.State
+	41,  // 44: ahto.identity.v1.Workload.grants:type_name -> ahto.identity.v1.Grant
+	124, // 45: ahto.identity.v1.Workload.created_at:type_name -> google.protobuf.Timestamp
+	54,  // 46: ahto.identity.v1.ListWorkloadsResponse.workloads:type_name -> ahto.identity.v1.Workload
+	2,   // 47: ahto.identity.v1.AdmitWorkloadRequest.transport_role:type_name -> ahto.identity.v1.TransportRole
+	54,  // 48: ahto.identity.v1.AdmitWorkloadResponse.workload:type_name -> ahto.identity.v1.Workload
+	1,   // 49: ahto.identity.v1.Invite.role:type_name -> ahto.identity.v1.Role
+	124, // 50: ahto.identity.v1.Invite.created_at:type_name -> google.protobuf.Timestamp
+	124, // 51: ahto.identity.v1.Invite.expires_at:type_name -> google.protobuf.Timestamp
+	3,   // 52: ahto.identity.v1.Invite.state:type_name -> ahto.identity.v1.State
+	125, // 53: ahto.identity.v1.Invite.access_ttl:type_name -> google.protobuf.Duration
+	8,   // 54: ahto.identity.v1.Invite.phase:type_name -> ahto.identity.v1.Invite.Phase
+	124, // 55: ahto.identity.v1.Invite.used_at:type_name -> google.protobuf.Timestamp
+	3,   // 56: ahto.identity.v1.Invite.person_state:type_name -> ahto.identity.v1.State
+	124, // 57: ahto.identity.v1.Invite.access_expires_at:type_name -> google.protobuf.Timestamp
+	1,   // 58: ahto.identity.v1.CreateInviteRequest.role:type_name -> ahto.identity.v1.Role
+	125, // 59: ahto.identity.v1.CreateInviteRequest.ttl:type_name -> google.protobuf.Duration
+	125, // 60: ahto.identity.v1.CreateInviteRequest.access_ttl:type_name -> google.protobuf.Duration
+	59,  // 61: ahto.identity.v1.CreateInviteResponse.invite:type_name -> ahto.identity.v1.Invite
+	59,  // 62: ahto.identity.v1.ListInvitesResponse.invites:type_name -> ahto.identity.v1.Invite
+	9,   // 63: ahto.identity.v1.PeekInviteResponse.state:type_name -> ahto.identity.v1.PeekInviteResponse.State
+	124, // 64: ahto.identity.v1.PeekInviteResponse.expires_at:type_name -> google.protobuf.Timestamp
+	1,   // 65: ahto.identity.v1.PeekInviteResponse.role:type_name -> ahto.identity.v1.Role
+	125, // 66: ahto.identity.v1.PeekInviteResponse.access_ttl:type_name -> google.protobuf.Duration
+	49,  // 67: ahto.identity.v1.AcceptInviteRequest.credential:type_name -> ahto.identity.v1.NewCredential
+	40,  // 68: ahto.identity.v1.AcceptInviteResponse.person:type_name -> ahto.identity.v1.Person
+	28,  // 69: ahto.identity.v1.AcceptInviteResponse.session:type_name -> ahto.identity.v1.Session
+	1,   // 70: ahto.identity.v1.GrantRoleRequest.role:type_name -> ahto.identity.v1.Role
+	125, // 71: ahto.identity.v1.GrantRoleRequest.ttl:type_name -> google.protobuf.Duration
+	41,  // 72: ahto.identity.v1.GrantRoleResponse.grant:type_name -> ahto.identity.v1.Grant
+	124, // 73: ahto.identity.v1.RevokeResponse.committed_at:type_name -> google.protobuf.Timestamp
+	10,  // 74: ahto.identity.v1.RevokeResponse.outcome:type_name -> ahto.identity.v1.RevokeResponse.Outcome
+	125, // 75: ahto.identity.v1.RevokeResponse.retry_after:type_name -> google.protobuf.Duration
+	124, // 76: ahto.identity.v1.Suspension.since:type_name -> google.protobuf.Timestamp
+	124, // 77: ahto.identity.v1.Suspension.lifted_at:type_name -> google.protobuf.Timestamp
+	81,  // 78: ahto.identity.v1.GetRemovalResponse.receipt:type_name -> ahto.identity.v1.RemovalReceipt
+	11,  // 79: ahto.identity.v1.WatchRemovalResponse.step:type_name -> ahto.identity.v1.WatchRemovalResponse.Step
+	124, // 80: ahto.identity.v1.RemovalReceipt.requested_at:type_name -> google.protobuf.Timestamp
+	124, // 81: ahto.identity.v1.RemovalReceipt.committed_at:type_name -> google.protobuf.Timestamp
+	80,  // 82: ahto.identity.v1.RemovalReceipt.events:type_name -> ahto.identity.v1.WatchRemovalResponse
+	76,  // 83: ahto.identity.v1.RemovalReceipt.suspension:type_name -> ahto.identity.v1.Suspension
+	11,  // 84: ahto.identity.v1.ConfirmRemovalStepRequest.step:type_name -> ahto.identity.v1.WatchRemovalResponse.Step
+	12,  // 85: ahto.identity.v1.NetworkPolicy.session_profile:type_name -> ahto.identity.v1.NetworkPolicy.SessionProfile
+	125, // 86: ahto.identity.v1.NetworkPolicy.idle_timeout:type_name -> google.protobuf.Duration
+	125, // 87: ahto.identity.v1.NetworkPolicy.absolute_timeout:type_name -> google.protobuf.Duration
+	4,   // 88: ahto.identity.v1.NetworkPolicy.outage:type_name -> ahto.identity.v1.OutagePolicy
+	13,  // 89: ahto.identity.v1.NetworkPolicy.names:type_name -> ahto.identity.v1.NetworkPolicy.Names
+	125, // 90: ahto.identity.v1.NetworkPolicy.epoch_lifetime:type_name -> google.protobuf.Duration
+	123, // 91: ahto.identity.v1.NetworkPolicy.authenticators:type_name -> ahto.identity.v1.NetworkPolicy.Authenticators
+	84,  // 92: ahto.identity.v1.GetNetworkPolicyResponse.policy:type_name -> ahto.identity.v1.NetworkPolicy
+	84,  // 93: ahto.identity.v1.SetNetworkPolicyRequest.policy:type_name -> ahto.identity.v1.NetworkPolicy
+	84,  // 94: ahto.identity.v1.SetNetworkPolicyResponse.policy:type_name -> ahto.identity.v1.NetworkPolicy
+	0,   // 95: ahto.identity.v1.Guardian.key_type:type_name -> ahto.identity.v1.KeyType
+	124, // 96: ahto.identity.v1.Guardian.last_signed_at:type_name -> google.protobuf.Timestamp
+	14,  // 97: ahto.identity.v1.QuorumRequest.kind:type_name -> ahto.identity.v1.QuorumRequest.Kind
+	15,  // 98: ahto.identity.v1.QuorumRequest.state:type_name -> ahto.identity.v1.QuorumRequest.State
+	124, // 99: ahto.identity.v1.QuorumRequest.expires_at:type_name -> google.protobuf.Timestamp
+	89,  // 100: ahto.identity.v1.ListGuardiansResponse.guardians:type_name -> ahto.identity.v1.Guardian
+	124, // 101: ahto.identity.v1.ListGuardiansResponse.last_rehearsal_at:type_name -> google.protobuf.Timestamp
+	90,  // 102: ahto.identity.v1.ListGuardiansResponse.open_requests:type_name -> ahto.identity.v1.QuorumRequest
+	89,  // 103: ahto.identity.v1.SetGuardiansRequest.guardians:type_name -> ahto.identity.v1.Guardian
+	90,  // 104: ahto.identity.v1.SetGuardiansResponse.request:type_name -> ahto.identity.v1.QuorumRequest
+	90,  // 105: ahto.identity.v1.StartRecoveryRehearsalResponse.request:type_name -> ahto.identity.v1.QuorumRequest
+	90,  // 106: ahto.identity.v1.RekeyCAResponse.request:type_name -> ahto.identity.v1.QuorumRequest
+	90,  // 107: ahto.identity.v1.SignQuorumRequestResponse.request:type_name -> ahto.identity.v1.QuorumRequest
+	90,  // 108: ahto.identity.v1.CancelQuorumRequestResponse.request:type_name -> ahto.identity.v1.QuorumRequest
+	124, // 109: ahto.identity.v1.AuditEvent.time:type_name -> google.protobuf.Timestamp
+	16,  // 110: ahto.identity.v1.AuditEvent.outcome:type_name -> ahto.identity.v1.AuditEvent.Outcome
+	17,  // 111: ahto.identity.v1.AuditEvent.scope:type_name -> ahto.identity.v1.AuditEvent.Scope
+	124, // 112: ahto.identity.v1.ListAuditEventsRequest.since:type_name -> google.protobuf.Timestamp
+	124, // 113: ahto.identity.v1.ListAuditEventsRequest.until:type_name -> google.protobuf.Timestamp
+	105, // 114: ahto.identity.v1.ListAuditEventsResponse.events:type_name -> ahto.identity.v1.AuditEvent
+	124, // 115: ahto.identity.v1.ExportAuditEventsRequest.since:type_name -> google.protobuf.Timestamp
+	124, // 116: ahto.identity.v1.ExportAuditEventsRequest.until:type_name -> google.protobuf.Timestamp
+	105, // 117: ahto.identity.v1.ExportAuditEventsResponse.event:type_name -> ahto.identity.v1.AuditEvent
+	5,   // 118: ahto.identity.v1.ProviderConfig.provider:type_name -> ahto.identity.v1.Provider
+	110, // 119: ahto.identity.v1.SignInRules.providers:type_name -> ahto.identity.v1.ProviderConfig
+	111, // 120: ahto.identity.v1.SignInRules.org_rules:type_name -> ahto.identity.v1.OrgRule
+	125, // 121: ahto.identity.v1.SignInRules.check_every:type_name -> google.protobuf.Duration
+	125, // 122: ahto.identity.v1.SignInRules.resign_grace:type_name -> google.protobuf.Duration
+	125, // 123: ahto.identity.v1.SignInRules.unknown_cap:type_name -> google.protobuf.Duration
+	125, // 124: ahto.identity.v1.SignInRules.gone_min_gap:type_name -> google.protobuf.Duration
+	5,   // 125: ahto.identity.v1.StartProviderSignInRequest.provider:type_name -> ahto.identity.v1.Provider
+	124, // 126: ahto.identity.v1.StartProviderSignInResponse.expires_at:type_name -> google.protobuf.Timestamp
+	18,  // 127: ahto.identity.v1.WatchSignInResponse.state:type_name -> ahto.identity.v1.WatchSignInResponse.State
+	124, // 128: ahto.identity.v1.WatchSignInResponse.binding_expires_at:type_name -> google.protobuf.Timestamp
+	19,  // 129: ahto.identity.v1.FinishProviderSignInResponse.outcome:type_name -> ahto.identity.v1.FinishProviderSignInResponse.Outcome
+	124, // 130: ahto.identity.v1.FinishProviderSignInResponse.binding_expires_at:type_name -> google.protobuf.Timestamp
+	49,  // 131: ahto.identity.v1.BindDeviceKeyRequest.credential:type_name -> ahto.identity.v1.NewCredential
+	40,  // 132: ahto.identity.v1.BindDeviceKeyResponse.person:type_name -> ahto.identity.v1.Person
+	28,  // 133: ahto.identity.v1.BindDeviceKeyResponse.session:type_name -> ahto.identity.v1.Session
+	46,  // 134: ahto.identity.v1.BindDeviceKeyResponse.credential:type_name -> ahto.identity.v1.Credential
+	20,  // 135: ahto.identity.v1.IdentityService.CreateSignInChallenge:input_type -> ahto.identity.v1.CreateSignInChallengeRequest
+	22,  // 136: ahto.identity.v1.IdentityService.VerifySignIn:input_type -> ahto.identity.v1.VerifySignInRequest
+	26,  // 137: ahto.identity.v1.IdentityService.CreateOneTimeCode:input_type -> ahto.identity.v1.CreateOneTimeCodeRequest
+	29,  // 138: ahto.identity.v1.IdentityService.GetSession:input_type -> ahto.identity.v1.GetSessionRequest
+	31,  // 139: ahto.identity.v1.IdentityService.ListSessions:input_type -> ahto.identity.v1.ListSessionsRequest
+	33,  // 140: ahto.identity.v1.IdentityService.RevokeSession:input_type -> ahto.identity.v1.RevokeSessionRequest
+	35,  // 141: ahto.identity.v1.IdentityService.SignOut:input_type -> ahto.identity.v1.SignOutRequest
+	37,  // 142: ahto.identity.v1.IdentityService.GetAuthorityStatus:input_type -> ahto.identity.v1.GetAuthorityStatusRequest
+	42,  // 143: ahto.identity.v1.IdentityService.ListPersons:input_type -> ahto.identity.v1.ListPersonsRequest
+	44,  // 144: ahto.identity.v1.IdentityService.GetPerson:input_type -> ahto.identity.v1.GetPersonRequest
+	47,  // 145: ahto.identity.v1.IdentityService.ListCredentials:input_type -> ahto.identity.v1.ListCredentialsRequest
+	52,  // 146: ahto.identity.v1.IdentityService.AddCredential:input_type -> ahto.identity.v1.AddCredentialRequest
+	55,  // 147: ahto.identity.v1.IdentityService.ListWorkloads:input_type -> ahto.identity.v1.ListWorkloadsRequest
+	57,  // 148: ahto.identity.v1.IdentityService.AdmitWorkload:input_type -> ahto.identity.v1.AdmitWorkloadRequest
+	60,  // 149: ahto.identity.v1.IdentityService.CreateInvite:input_type -> ahto.identity.v1.CreateInviteRequest
+	62,  // 150: ahto.identity.v1.IdentityService.ListInvites:input_type -> ahto.identity.v1.ListInvitesRequest
+	64,  // 151: ahto.identity.v1.IdentityService.PeekInvite:input_type -> ahto.identity.v1.PeekInviteRequest
+	66,  // 152: ahto.identity.v1.IdentityService.AcceptInvite:input_type -> ahto.identity.v1.AcceptInviteRequest
+	68,  // 153: ahto.identity.v1.IdentityService.GrantRole:input_type -> ahto.identity.v1.GrantRoleRequest
+	70,  // 154: ahto.identity.v1.IdentityService.RevokeRole:input_type -> ahto.identity.v1.RevokeRoleRequest
+	72,  // 155: ahto.identity.v1.IdentityService.Revoke:input_type -> ahto.identity.v1.RevokeRequest
+	74,  // 156: ahto.identity.v1.IdentityService.LiftSuspension:input_type -> ahto.identity.v1.LiftSuspensionRequest
+	77,  // 157: ahto.identity.v1.IdentityService.WatchRemoval:input_type -> ahto.identity.v1.WatchRemovalRequest
+	78,  // 158: ahto.identity.v1.IdentityService.GetRemoval:input_type -> ahto.identity.v1.GetRemovalRequest
+	82,  // 159: ahto.identity.v1.IdentityService.ConfirmRemovalStep:input_type -> ahto.identity.v1.ConfirmRemovalStepRequest
+	85,  // 160: ahto.identity.v1.IdentityService.GetNetworkPolicy:input_type -> ahto.identity.v1.GetNetworkPolicyRequest
+	87,  // 161: ahto.identity.v1.IdentityService.SetNetworkPolicy:input_type -> ahto.identity.v1.SetNetworkPolicyRequest
+	91,  // 162: ahto.identity.v1.IdentityService.ListGuardians:input_type -> ahto.identity.v1.ListGuardiansRequest
+	93,  // 163: ahto.identity.v1.IdentityService.SetGuardians:input_type -> ahto.identity.v1.SetGuardiansRequest
+	95,  // 164: ahto.identity.v1.IdentityService.StartRecoveryRehearsal:input_type -> ahto.identity.v1.StartRecoveryRehearsalRequest
+	97,  // 165: ahto.identity.v1.IdentityService.CheckpointLog:input_type -> ahto.identity.v1.CheckpointLogRequest
+	101, // 166: ahto.identity.v1.IdentityService.SignQuorumRequest:input_type -> ahto.identity.v1.SignQuorumRequestRequest
+	103, // 167: ahto.identity.v1.IdentityService.CancelQuorumRequest:input_type -> ahto.identity.v1.CancelQuorumRequestRequest
+	99,  // 168: ahto.identity.v1.IdentityService.RekeyCA:input_type -> ahto.identity.v1.RekeyCARequest
+	106, // 169: ahto.identity.v1.IdentityService.ListAuditEvents:input_type -> ahto.identity.v1.ListAuditEventsRequest
+	108, // 170: ahto.identity.v1.IdentityService.ExportAuditEvents:input_type -> ahto.identity.v1.ExportAuditEventsRequest
+	113, // 171: ahto.identity.v1.IdentityService.StartProviderSignIn:input_type -> ahto.identity.v1.StartProviderSignInRequest
+	119, // 172: ahto.identity.v1.IdentityService.FinishProviderSignIn:input_type -> ahto.identity.v1.FinishProviderSignInRequest
+	115, // 173: ahto.identity.v1.IdentityService.CompleteSignIn:input_type -> ahto.identity.v1.CompleteSignInRequest
+	117, // 174: ahto.identity.v1.IdentityService.WatchSignIn:input_type -> ahto.identity.v1.WatchSignInRequest
+	121, // 175: ahto.identity.v1.IdentityService.BindDeviceKey:input_type -> ahto.identity.v1.BindDeviceKeyRequest
+	21,  // 176: ahto.identity.v1.IdentityService.CreateSignInChallenge:output_type -> ahto.identity.v1.CreateSignInChallengeResponse
+	25,  // 177: ahto.identity.v1.IdentityService.VerifySignIn:output_type -> ahto.identity.v1.VerifySignInResponse
+	27,  // 178: ahto.identity.v1.IdentityService.CreateOneTimeCode:output_type -> ahto.identity.v1.CreateOneTimeCodeResponse
+	30,  // 179: ahto.identity.v1.IdentityService.GetSession:output_type -> ahto.identity.v1.GetSessionResponse
+	32,  // 180: ahto.identity.v1.IdentityService.ListSessions:output_type -> ahto.identity.v1.ListSessionsResponse
+	34,  // 181: ahto.identity.v1.IdentityService.RevokeSession:output_type -> ahto.identity.v1.RevokeSessionResponse
+	36,  // 182: ahto.identity.v1.IdentityService.SignOut:output_type -> ahto.identity.v1.SignOutResponse
+	38,  // 183: ahto.identity.v1.IdentityService.GetAuthorityStatus:output_type -> ahto.identity.v1.GetAuthorityStatusResponse
+	43,  // 184: ahto.identity.v1.IdentityService.ListPersons:output_type -> ahto.identity.v1.ListPersonsResponse
+	45,  // 185: ahto.identity.v1.IdentityService.GetPerson:output_type -> ahto.identity.v1.GetPersonResponse
+	48,  // 186: ahto.identity.v1.IdentityService.ListCredentials:output_type -> ahto.identity.v1.ListCredentialsResponse
+	53,  // 187: ahto.identity.v1.IdentityService.AddCredential:output_type -> ahto.identity.v1.AddCredentialResponse
+	56,  // 188: ahto.identity.v1.IdentityService.ListWorkloads:output_type -> ahto.identity.v1.ListWorkloadsResponse
+	58,  // 189: ahto.identity.v1.IdentityService.AdmitWorkload:output_type -> ahto.identity.v1.AdmitWorkloadResponse
+	61,  // 190: ahto.identity.v1.IdentityService.CreateInvite:output_type -> ahto.identity.v1.CreateInviteResponse
+	63,  // 191: ahto.identity.v1.IdentityService.ListInvites:output_type -> ahto.identity.v1.ListInvitesResponse
+	65,  // 192: ahto.identity.v1.IdentityService.PeekInvite:output_type -> ahto.identity.v1.PeekInviteResponse
+	67,  // 193: ahto.identity.v1.IdentityService.AcceptInvite:output_type -> ahto.identity.v1.AcceptInviteResponse
+	69,  // 194: ahto.identity.v1.IdentityService.GrantRole:output_type -> ahto.identity.v1.GrantRoleResponse
+	71,  // 195: ahto.identity.v1.IdentityService.RevokeRole:output_type -> ahto.identity.v1.RevokeRoleResponse
+	73,  // 196: ahto.identity.v1.IdentityService.Revoke:output_type -> ahto.identity.v1.RevokeResponse
+	75,  // 197: ahto.identity.v1.IdentityService.LiftSuspension:output_type -> ahto.identity.v1.LiftSuspensionResponse
+	80,  // 198: ahto.identity.v1.IdentityService.WatchRemoval:output_type -> ahto.identity.v1.WatchRemovalResponse
+	79,  // 199: ahto.identity.v1.IdentityService.GetRemoval:output_type -> ahto.identity.v1.GetRemovalResponse
+	83,  // 200: ahto.identity.v1.IdentityService.ConfirmRemovalStep:output_type -> ahto.identity.v1.ConfirmRemovalStepResponse
+	86,  // 201: ahto.identity.v1.IdentityService.GetNetworkPolicy:output_type -> ahto.identity.v1.GetNetworkPolicyResponse
+	88,  // 202: ahto.identity.v1.IdentityService.SetNetworkPolicy:output_type -> ahto.identity.v1.SetNetworkPolicyResponse
+	92,  // 203: ahto.identity.v1.IdentityService.ListGuardians:output_type -> ahto.identity.v1.ListGuardiansResponse
+	94,  // 204: ahto.identity.v1.IdentityService.SetGuardians:output_type -> ahto.identity.v1.SetGuardiansResponse
+	96,  // 205: ahto.identity.v1.IdentityService.StartRecoveryRehearsal:output_type -> ahto.identity.v1.StartRecoveryRehearsalResponse
+	98,  // 206: ahto.identity.v1.IdentityService.CheckpointLog:output_type -> ahto.identity.v1.CheckpointLogResponse
+	102, // 207: ahto.identity.v1.IdentityService.SignQuorumRequest:output_type -> ahto.identity.v1.SignQuorumRequestResponse
+	104, // 208: ahto.identity.v1.IdentityService.CancelQuorumRequest:output_type -> ahto.identity.v1.CancelQuorumRequestResponse
+	100, // 209: ahto.identity.v1.IdentityService.RekeyCA:output_type -> ahto.identity.v1.RekeyCAResponse
+	107, // 210: ahto.identity.v1.IdentityService.ListAuditEvents:output_type -> ahto.identity.v1.ListAuditEventsResponse
+	109, // 211: ahto.identity.v1.IdentityService.ExportAuditEvents:output_type -> ahto.identity.v1.ExportAuditEventsResponse
+	114, // 212: ahto.identity.v1.IdentityService.StartProviderSignIn:output_type -> ahto.identity.v1.StartProviderSignInResponse
+	120, // 213: ahto.identity.v1.IdentityService.FinishProviderSignIn:output_type -> ahto.identity.v1.FinishProviderSignInResponse
+	116, // 214: ahto.identity.v1.IdentityService.CompleteSignIn:output_type -> ahto.identity.v1.CompleteSignInResponse
+	118, // 215: ahto.identity.v1.IdentityService.WatchSignIn:output_type -> ahto.identity.v1.WatchSignInResponse
+	122, // 216: ahto.identity.v1.IdentityService.BindDeviceKey:output_type -> ahto.identity.v1.BindDeviceKeyResponse
+	176, // [176:217] is the sub-list for method output_type
+	135, // [135:176] is the sub-list for method input_type
+	135, // [135:135] is the sub-list for extension type_name
+	135, // [135:135] is the sub-list for extension extendee
+	0,   // [0:135] is the sub-list for field type_name
 }
 
 func init() { file_ahto_identity_v1_identity_proto_init() }
@@ -6814,7 +9849,7 @@ func file_ahto_identity_v1_identity_proto_init() {
 		(*NewCredential_DeviceKey)(nil),
 		(*NewCredential_Passkey)(nil),
 	}
-	file_ahto_identity_v1_identity_proto_msgTypes[50].OneofWrappers = []any{
+	file_ahto_identity_v1_identity_proto_msgTypes[52].OneofWrappers = []any{
 		(*RevokeRequest_PersonId)(nil),
 		(*RevokeRequest_CredentialId)(nil),
 		(*RevokeRequest_WorkloadId)(nil),
@@ -6825,8 +9860,8 @@ func file_ahto_identity_v1_identity_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_identity_v1_identity_proto_rawDesc), len(file_ahto_identity_v1_identity_proto_rawDesc)),
-			NumEnums:      13,
-			NumMessages:   79,
+			NumEnums:      20,
+			NumMessages:   104,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

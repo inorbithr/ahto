@@ -121,7 +121,7 @@ artifact existed, so there was nothing to extend but that alert path. gpg is on 
 server, not on every Mac, so the test skips without it.
 
 Decided: one shell script and one timer, on that existing path, no new service.
-- `scripts/apt-probe.sh [--base URL] [--key FILE] [--max-age-days N]` fetches
+- `scripts/apt-probe.sh [--base URL|HOST] [--compare URL|HOST] [--key FILE] [--max-age-days N]` fetches
   `dists/stable/InRelease` (default `https://lake.ahto.dev/apt`), verifies it with `gpgv`
   against a key the owner pins at `/etc/ahto/apt/ahto.gpg`, and exits 1 with one line on a
   fetch error, a bad or tampered signature, a missing `Date`, a `Valid-Until` in the past, or
@@ -1006,3 +1006,5 @@ Found, inside the pinned image `golang:1.27.5-alpine` (Alpine 3.25.0): `apk add 
 Decided: keep the allocator and the guard as they are and pin `mimalloc2-dev=2.5.2-r0` by name and version in both places, so a later image bump cannot switch the major silently (an image bump that drops that version fails the apk step, not the link check). Moving to mimalloc v3 is a separate change: it needs a guard for v3's names and a crawl benchmark against v2, since the allocator is there for DuckDB's memory behaviour under many threads. No test or benchmark in the repository compares the two majors; only the guard and the release check cover that mimalloc is linked.
 
 Built: `scripts/build-linux.sh` (the one recipe the release job and the new `build-check` workflow both run), the pin in the Dockerfile, and `.github/workflows/build-check.yml`, which builds linux/amd64 on a pull request that touches the build script, the image recipe, the release workflow or mise.toml.
+
+Built (2026-12-13, RFC 0055 step (b) prerequisite): `apt-probe.sh` fails on a redirect with a message that says the apt paths are never redirected, and `--compare` (or `AHTO_APT_COMPARE`) fetches `InRelease`, `Release` and `ahto.gpg` from two names and fails unless they are the same bytes; `public-safety.sh` takes its sites as arguments or `AHTO_PUBLIC_SAFETY_SITES`. Both share `scripts/probe-lib.sh` for bare host names; `scripts/apt-probe-test.sh` proves it against loopback fixtures only, never a real host.

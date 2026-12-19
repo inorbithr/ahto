@@ -95,6 +95,13 @@
   },
   {
     "tag": "base",
+    "name": "GetSandbox",
+    "method": "GET",
+    "path": "/v1/base/sandbox",
+    "description": "Says what the machine the gateway runs on offers for an OS-level agent sandbox: the\nkernel, the Landlock ABI, seccomp filter mode, unprivileged user namespaces, cgroup v2\ndelegation and whether it runs in a container (Linux), sandbox-exec (macOS), and whether\nthe Firecracker provider could run. It is read once at start-up and cached; asking\ncosts no probe. It reports facts only: no run uses a sandbox from it yet, so it never\nsays a sandbox is active (RFC 0061). A gateway in public mode answers a caller who is\nnot a signed-in person an empty response, and a signed-in person the item names and\nstatuses without the kernel, the values and the reasons."
+  },
+  {
+    "tag": "base",
     "name": "ListServices",
     "method": "GET",
     "path": "/v1/base/services",
@@ -354,7 +361,7 @@
     "name": "AcceptInvite",
     "method": "POST",
     "path": "/v1/identity/invites/accept",
-    "description": "Joins the network with an invite: creates the person and their first credential,\nstarts a session and returns both. Pass the invite's token, a nonce from\nCreateSignInChallenge that the credential signed, a display_name and the credential.\nNeeds no session. UNAUTHENTICATED when the invite is unknown, used, revoked or\nexpired; FAILED_PRECONDITION when it was used meanwhile or the key is a credential\nalready.",
+    "description": "Joins the network with an invite: creates the person and their first credential,\nstarts a session and returns both. Pass the invite's token, a nonce from\nCreateSignInChallenge that the credential signed, a display_name and the credential,\nand the invite's code when it has one. Needs no session. UNAUTHENTICATED when the invite\nis unknown, used, revoked, burned or expired, or the code is wrong (a wrong code counts\ntoward a small limit that burns the invite); INVALID_ARGUMENT when the invite needs a\ncode and none is given; FAILED_PRECONDITION when it was used meanwhile, the key is a\ncredential already, or the invite needs a code and this node holds no hash of it (use the\ngateway that made it).",
     "secret": true
   },
   {
@@ -375,6 +382,14 @@
   },
   {
     "tag": "identity",
+    "name": "BindDeviceKey",
+    "method": "POST",
+    "path": "/v1/identity/provider/bind",
+    "description": "Binds a device key to the person a provider sign-in proved, with the binding token the\nwatch gave and a possession proof over a nonce of CreateSignInChallenge. A newcomer is\nmade a person first (an invite, a join and a link, as one sequence of log entries); a\nknown person gains a credential and a fresh link. The key must hash to the\ndevice_key_hash given at the start. Signs the person in. No session.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
     "name": "CancelQuorumRequest",
     "method": "POST",
     "path": "/v1/identity/quorum/{id}/cancel",
@@ -387,6 +402,22 @@
     "method": "POST",
     "path": "/v1/identity/checkpoint",
     "description": "Appends one CA-signed checkpoint entry to the membership log now, so a node with no\nmarker can start from it instead of replaying the log. Admins only. It works only on\na node that holds the network's CA key (the run mode that sets authority.checkpoint_every\nloads it); any other node answers FailedPrecondition. Or, with draft set, answers an\nunsigned checkpoint draft for the CA to sign offline, and with signed set commits the\nentry the CA signed from it; those two work on any member of the authority group.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
+    "name": "CompleteSignIn",
+    "method": "POST",
+    "path": "/v1/identity/provider/complete",
+    "description": "The code and state a listener of the app's own (a gateway in a container), or the phone\nthrough its paired Mac, brought back from the browser. The same function as the gateway's\nGET /signin/callback. It needs the completion key. No session.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
+    "name": "ConfirmRemovalStep",
+    "method": "POST",
+    "path": "/v1/identity/removals/{removal_id}/confirm",
+    "description": "The admin's own client reports a step it did, so far only STEP_SHARED_SESSIONS_CLOSED.\nAny signed-in caller may report; the receipt keeps who did not.",
     "secret": true
   },
   {
@@ -424,6 +455,14 @@
   },
   {
     "tag": "identity",
+    "name": "FinishProviderSignIn",
+    "method": "POST",
+    "path": "/v1/identity/provider/finish",
+    "description": "The gateway hands the authority the code its callback received and the PKCE verifier it\nkept; the authority exchanges them with the provider and applies the network's rules. An\napp never calls it (the state is not the app's). No session.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
     "name": "GetAuthorityStatus",
     "method": "GET",
     "path": "/v1/identity/authority",
@@ -448,6 +487,14 @@
   },
   {
     "tag": "identity",
+    "name": "GetRemoval",
+    "method": "GET",
+    "path": "/v1/identity/removals/{removal_id}",
+    "description": "The receipt of a removal or a suspension as this node holds it, for later. A node that was\nnot up when it happened answers what the log says (who, why, when) and no peer steps.\nAdmins only.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
     "name": "GetSession",
     "method": "GET",
     "path": "/v1/identity/session",
@@ -460,6 +507,14 @@
     "method": "POST",
     "path": "/v1/identity/roles/grant",
     "description": "Grants a role (admin or member) to a person or a workload and returns the grant.\nresource is a glob over a repository name, and empty means the whole network. Admins\nonly. Writes to the membership log.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
+    "name": "LiftSuspension",
+    "method": "POST",
+    "path": "/v1/identity/suspensions/lift",
+    "description": "Ends a suspension (RFC 0059): any live, non-suspended holder who is not the person, with no\nadmin role needed, lifts it with its own signature, written as KindLift. Call it first with\nno signature to get the payload to sign (a draft, as CheckpointLog has), then with the\nholder's signature over that payload under the domain it names. The caller's session must\nbe signed in with the holder key. FAILED_PRECONDITION when the person is not suspended or\nthe key is no holder in force.",
     "secret": true
   },
   {
@@ -516,6 +571,14 @@
     "method": "GET",
     "path": "/v1/identity/workloads",
     "description": "Lists the workloads, that is the service principals such as build nodes. A workload\nis never a person. Paged: page_size 0 means 50, at most 200; next_page_token reads\non.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
+    "name": "PeekInvite",
+    "method": "POST",
+    "path": "/v1/identity/invites/peek",
+    "description": "Checks an invite by its token without spending it, for the invite page: one state (valid,\nneeds_code, used, expired or revoked) and the public facts of the invite: who sent it,\nwhat it gives, how long the access lasts and when the link ends. For a used link it names\nthe kind of device that used it and nothing more. Needs no session; shows no token, code,\nperson, address or email. The token is in the body, never in a URL, and the page keeps it\nin the link's fragment. Limited per client address like AcceptInvite. NOT_FOUND for a\ntoken that is no invite, whatever is wrong with it; FAILED_PRECONDITION for an invite that\nneeds a code on a node that holds no hash of it (use the gateway that made it);\nRESOURCE_EXHAUSTED past the limit.",
     "secret": true
   },
   {
@@ -584,6 +647,14 @@
   },
   {
     "tag": "identity",
+    "name": "StartProviderSignIn",
+    "method": "POST",
+    "path": "/v1/identity/provider/start",
+    "description": "Starts a sign-in with Google or GitHub (atlas/rfc/0059, 4.1). The gateway makes the PKCE\nverifier and the browser's return address, the authority makes the state and the nonce;\nthe answer says where the browser goes (begin_url) and what the app watches (sign_in_id).\nThe app sends the hash of the device key it will bind; no other key can. No session.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
     "name": "StartRecoveryRehearsal",
     "method": "POST",
     "path": "/v1/identity/guardians/rehearsal",
@@ -597,6 +668,73 @@
     "path": "/v1/identity/signin",
     "description": "Checks a signed challenge (a device key signature, a passkey assertion or the local\none-time code) and starts a session, returning the session and the person. The\nsession secret is set as a cookie, never in the answer. With a session cookie present\nit renews that session instead: the one tap the enterprise profile asks for after an\nhour idle. Needs no session. The one-time code redeems only from a caller on this\nmachine's own socket (a loopback address, no forwarding header), with allow_remote set\nor not (ADR 0071); any other caller is refused it. A key sign-in has no such limit.",
     "secret": true
+  },
+  {
+    "tag": "identity",
+    "name": "WatchRemoval",
+    "method": "GET",
+    "path": "/v1/identity/removals/{removal_id}/watch",
+    "description": "Streams the receipt of a removal or a suspension as it happens: the entry committed, the\nsessions ended, the streams cut, then each peer that holds the entry and has cut the\nperson's devices, ending with DONE when every connected peer confirmed or DONE_PARTIAL at\nthe 10 second cap, which lists the peers that did not. Admins only.",
+    "stream": true,
+    "secret": true
+  },
+  {
+    "tag": "identity",
+    "name": "WatchSignIn",
+    "method": "GET",
+    "path": "/v1/identity/provider/signins/{sign_in_id}/watch",
+    "description": "The result of a sign-in, as events: waiting for the browser, exchanging, bind a device\nkey, pending approval, refused, expired. The app never sees a code, a verifier or a\nprovider token. The sign_in_id (256 random bits) is the capability. No session.",
+    "stream": true,
+    "secret": true
+  },
+  {
+    "tag": "monitor",
+    "name": "AddMonitor",
+    "method": "POST",
+    "path": "/v1/monitors",
+    "description": "Adds a monitor and starts its runs within one interval. The definition is saved in the\nsaved settings file, so it survives a restart. Errors: INVALID_ARGUMENT for a bad\nfield, an interval under 30 seconds, a target with a user, a query or a fragment, or\nan address that is loopback, private or link-local while private is off;\nFAILED_PRECONDITION when monitors.max is reached, when private is set but\nmonitors.allow_private is off, and when settings cannot be saved (public mode, no saved\nsettings file); ALREADY_EXISTS for a name in use."
+  },
+  {
+    "tag": "monitor",
+    "name": "GetMonitor",
+    "method": "GET",
+    "path": "/v1/monitors/{id}",
+    "description": "Gets one monitor by id or by name. Errors: NOT_FOUND."
+  },
+  {
+    "tag": "monitor",
+    "name": "GetSeries",
+    "method": "GET",
+    "path": "/v1/monitors/{id}/series",
+    "description": "Gets the runs of a monitor in equal buckets: runs, passes, latency percentiles and\nfailures by error class. At most 500 buckets."
+  },
+  {
+    "tag": "monitor",
+    "name": "GetSummary",
+    "method": "GET",
+    "path": "/v1/monitors/{id}/summary",
+    "description": "Gets the uptime of a monitor over 24 hours, 7 days and 14 days, its latency\npercentiles and the time of its last failure."
+  },
+  {
+    "tag": "monitor",
+    "name": "ListMonitors",
+    "method": "GET",
+    "path": "/v1/monitors",
+    "description": "Lists the monitors with their health and the time of the last and the next run, in\nthe order they were added. Paged with page_size and page_token."
+  },
+  {
+    "tag": "monitor",
+    "name": "ListRuns",
+    "method": "GET",
+    "path": "/v1/monitors/{id}/runs",
+    "description": "Lists the runs of a monitor, newest first. Paged with page_size and page_token."
+  },
+  {
+    "tag": "monitor",
+    "name": "RemoveMonitor",
+    "method": "DELETE",
+    "path": "/v1/monitors/{id}",
+    "description": "Removes a monitor by id or name, stops its runs and deletes its history file. Errors:\nNOT_FOUND; FAILED_PRECONDITION for a monitor a config file defines (edit it there)."
   },
   {
     "tag": "p2p",
@@ -628,6 +766,13 @@
     "method": "POST",
     "path": "/v1/p2p/networks",
     "description": "Makes a Personal network on this node, the way `ahto p2p init --save` does: adds a\nnetwork that admits from a peer list (no CA) to the saved settings and makes this\nnode's key for it. The response carries the peer ID to give the other nodes. The\nnetwork starts at the next restart of the gateway. Errors: INVALID_ARGUMENT for an\nempty or bad id; ALREADY_EXISTS for a network that exists already; FAILED_PRECONDITION\nfor a settings file that cannot take it (none saved, set by hand, unreadable); INTERNAL\nwhen the key or the settings file cannot be written."
+  },
+  {
+    "tag": "p2p",
+    "name": "DeclineJoinRequest",
+    "method": "POST",
+    "path": "/v1/p2p/networks/{network}/join-requests/{peer_id}:decline",
+    "description": "Declines a waiting join request, from the admin that holds the network's CA key: it signs\nthe revoke entry for peer_id into the log (the same entry `ahto p2p revoke` signs), drops\nthe request from the list and wakes WatchJoinRequests. The joiner's next GetJoinStatus\nthen reads DECLINED. The running node reads the entry at once; PublishLog sends it out.\nErrors: INVALID_ARGUMENT for an empty network or a bad peer_id; NOT_FOUND for a network\nthis node does not run, or, reason join_request_unknown, for a peer with no waiting\nrequest; FAILED_PRECONDITION, reason already_member, for a peer the log admitted already;\nFAILED_PRECONDITION, reason not_admin, on a node without the CA key; INTERNAL when the log\ncannot be written."
   },
   {
     "tag": "p2p",
@@ -740,6 +885,13 @@
   },
   {
     "tag": "p2p",
+    "name": "PublishAgents",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/agents",
+    "description": "Replaces the agents table with the snapshot and sends it, as one AgentsUpdate, to the\npaired phones only. The table is the last snapshot: a phone that connects later gets it\nafter the hello. It lives until the next call or the end of the publisher's WatchLink\nstream, when each paired phone is sent an empty table. Errors: INVALID_ARGUMENT for an\nempty network, an empty or long id, a repeated id, a field over its length or a state that\nis not set; RESOURCE_EXHAUSTED for more than 256 agents or a snapshot over one frame;\nFAILED_PRECONDITION without an open WatchLink stream on the network or with\np2p.phone.agents off; NOT_FOUND for a network this node does not run."
+  },
+  {
+    "tag": "p2p",
     "name": "PublishDetail",
     "method": "POST",
     "path": "/v1/phone/networks/{network}/details",
@@ -754,10 +906,45 @@
   },
   {
     "tag": "p2p",
+    "name": "PublishOffers",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/offers",
+    "description": "Keeps what the Mac allows the phone to start (RFC 0052, \"The phone may start work on the\nMac\"), as the last value, and sends it to the paired phones only, as one PhoneOffers. With\np2p.phone.requests off the call is accepted and the phones are sent an empty PhoneOffers,\nwhatever was given. The value lives until the next call or the end of the publisher's\nWatchLink stream. Errors: INVALID_ARGUMENT for an empty or long id, a repeated id in a list or a\nlabel over its length; RESOURCE_EXHAUSTED for more than 64 offers in a list; FAILED_PRECONDITION\nwithout an open WatchLink stream on the network; NOT_FOUND for a network this node does not run."
+  },
+  {
+    "tag": "p2p",
+    "name": "PublishShares",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/shares",
+    "description": "Replaces the list of shared terminals (the tabs the person shared on the Mac, at most 32)\nand sends it, as one PhoneTerminals, to the paired phones only. An empty list ends every\nshare and every open terminal request with UNSHARED. A terminal whose expires_ms has passed\ncounts as not shared. The list lives until the next call or the end of the publisher's\nWatchLink stream. Errors: INVALID_ARGUMENT for an empty or long id, a repeated id, a text\nover its length or a negative expires_ms; RESOURCE_EXHAUSTED for more than 32 terminals;\nFAILED_PRECONDITION without an open WatchLink stream on the network or with\np2p.phone.terminals off; NOT_FOUND for a network this node does not run."
+  },
+  {
+    "tag": "p2p",
+    "name": "PublishStatus",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/status",
+    "description": "Keeps one status value, as the last value (like the item table), and sends it to the\npaired phones only. An unset or empty status clears it. The value lives until the next\ncall or the end of the publisher's WatchLink stream. Errors as PublishAgents."
+  },
+  {
+    "tag": "p2p",
+    "name": "PushTerminalFrame",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/terminals/{terminal_id}/frames",
+    "description": "Hands one batch of a shared terminal's output to the one phone the request belongs to\n(read-only: nothing flows back). The frame's request_id comes from TerminalRequested and is\nsingle use; a frame for an unknown, ended or other terminal's request is dropped. The first\nframe of a request is the rendered screen (snapshot). accepted is false when the request is\ngone (ended, revoked, unshared) or the phone is too slow: stop sending, and read why in\nended. A frame with end set is the last one. Errors: INVALID_ARGUMENT for an empty\nrequest_id, a terminal_id that differs from the frame's or data over 16 KiB;\nFAILED_PRECONDITION without an open WatchLink stream or with p2p.phone.terminals off."
+  },
+  {
+    "tag": "p2p",
     "name": "ResolveAnswer",
     "method": "POST",
     "path": "/v1/phone/networks/{network}/answers:resolve",
     "description": "Tells the phone what the app did with an answer it verified, and keeps the result so a\nphone that sends the same answer again gets it without the app hearing of it twice. The\nresult is information for the phone only: the app's own state is the truth. Errors:\nINVALID_ARGUMENT for an unknown answer or a status that is not set."
+  },
+  {
+    "tag": "p2p",
+    "name": "ResolvePhoneRequest",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/requests:resolve",
+    "description": "Tells the phone what the app did with a request it was handed (a RequestReceived event of\nWatchLink): QUEUED, then later DONE, REFUSED or EXPIRED, or one of the last three at once.\nThe gateway keeps the last result, so a phone that sends the same request again gets it and the\napp is not told twice; QUEUED keeps the request open for its second result. A result for a\nrequest that is not open is dropped and counted. The result is information for the phone only:\nthe app's own state is the truth. Any caller with NEED_PHONE_LINK may resolve a request, the\nsame model as ResolveAnswer: the phone link grant is the app's. The gateway dedupes on the\nunsigned request id only; replay defence rests on the app (id equal to the signed nonce,\nexpires_at against its own clock, and a nonce store kept for at least the lookahead plus skew).\nErrors: INVALID_ARGUMENT for an unknown request or a status that is not set."
   },
   {
     "tag": "p2p",
@@ -766,6 +953,20 @@
     "path": "/v1/phone/networks/{network}/link/watch",
     "description": "Streams what the app must act on: first a hello, then each detail a phone asks for and\neach signed answer a phone sends, as received. One app watches at a time: a second\ncall takes over and ends the first with ABORTED. It never ends by itself. Over REST it\nis a server-sent event stream. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND\nfor a network this node does not run. It is a write for the gateway's rules (it takes\nthe link from the real app and hands the caller the phones' answers), so with sign-in\noff it needs the write token.",
     "stream": true
+  },
+  {
+    "tag": "picture",
+    "name": "Check",
+    "method": "POST",
+    "path": "/v1/pictures/check",
+    "description": "Checks a picture strictly and masks nothing. ok is true when it is a picture of the\nformat; otherwise refusals says why. Errors: INVALID_ARGUMENT for a picture over 1 MiB."
+  },
+  {
+    "tag": "picture",
+    "name": "Make",
+    "method": "POST",
+    "path": "/v1/pictures/make",
+    "description": "Makes one picture from what an agent gave: a view tree (JSON that starts with an\nobject) or Mermaid text. It checks strictly, masks the secrets in every word, checks\nagain, fills a diagram's board and writes the text form. Mermaid outside the supported\nsubset comes back as a text picture of its source, with the reason. A picture that\nbreaks a rule, or is over max_bytes, is refused whole: picture is empty and refusals\nsays why (an answer, not an error). Errors: INVALID_ARGUMENT for a source over 1 MiB."
   },
   {
     "tag": "security",
@@ -1115,6 +1316,13 @@
   },
   {
     "tag": "task",
+    "name": "ClaimRole",
+    "method": "POST",
+    "path": "/v1/roles/claim",
+    "description": "Takes the role of a project for a session, or renews the lease when the session\nalready holds it (atlas/rfc/0056, section of 2026-12-18). A role is one task under the\nproject, made on the first claim. While another session holds a live lease the call\nis refused with FAILED_PRECONDITION \"held by \u003csession\u003e, alive \u003ctime ago\u003e\"; after the\nlease ran out the claim takes the role and the change of holder is logged. A new holder\ngets a lease token in the answer, once; the holder renews by claiming again with the\ntoken, and a renewal writes no op: call it at least every 30 seconds, the lease holds 120."
+  },
+  {
+    "tag": "task",
     "name": "CreateTaskIssue",
     "method": "POST",
     "path": "/v1/tasks/{id}/issue",
@@ -1133,6 +1341,13 @@
     "method": "GET",
     "path": "/v1/tasks/chain",
     "description": "Gets the longest chain of open tasks under root_id by hours: each task in it waits\nfor the one before (it depends on it, or it is its parent). The first task is the\none to start first. Paged with page_size and page_token."
+  },
+  {
+    "tag": "task",
+    "name": "GetRole",
+    "method": "GET",
+    "path": "/v1/roles",
+    "description": "Reads a role: the holder, the lease, the hop and the log folded to its latest entry\nfor each kind and key. The next holder reads it on start. Reading renews nothing. A\ncaller with only the read grant gets the restricted view (see Role.restricted)."
   },
   {
     "tag": "task",
@@ -1192,10 +1407,24 @@
   },
   {
     "tag": "task",
+    "name": "NoteRole",
+    "method": "POST",
+    "path": "/v1/roles/notes",
+    "description": "Appends one short line to the role's handoff log. Only the holder may, with its lease\ntoken, and only at its own epoch; a second session, or a holder that lost the role, is\nrefused with who holds it. Text is masked for secrets, and cut at 400 characters."
+  },
+  {
+    "tag": "task",
     "name": "PlanTasks",
     "method": "GET",
     "path": "/v1/tasks/plan",
     "description": "Plans the open tasks of root_id and its subtree into days from start_on, at\nhours_per_day: dependencies first, then soonest due (a task is as urgent as the\nmost urgent task waiting on it), a parent after its open children, no task before\nits own start_on. Answers what each day holds (days with nothing planned are left\nout) and, on the first page, what cannot fit: tasks the plan ends after their due\nday, tasks already overdue, tasks whose dependencies loop and tasks past the\nhorizon. A task without hours takes none and is counted in unestimated. Every day\ncounts as a work day. Paged by day with page_size and page_token."
+  },
+  {
+    "tag": "task",
+    "name": "ReleaseRole",
+    "method": "POST",
+    "path": "/v1/roles/release",
+    "description": "Gives the role up. Only the holder may, with its lease token; the next claim takes it\nat once."
   },
   {
     "tag": "task",
@@ -1224,6 +1453,13 @@
     "method": "POST",
     "path": "/v1/tasks/sync-issues",
     "description": "Runs one pass of the issue sync (atlas/rfc/0046): reads each linked issue on an\nallowed repository (settings tasks.issues.repos) and moves the task as the issue and\nits pull request moved, and mirrors a dropped or done task back to the issue. With\ntask_id, only that task."
+  },
+  {
+    "tag": "task",
+    "name": "TakeOverRole",
+    "method": "POST",
+    "path": "/v1/roles/takeover",
+    "description": "Takes the role from a holder whose lease is still live. Owner only (the admin\ngrant); a reason is required, and the op names who did it and who lost the role."
   },
   {
     "tag": "task",
