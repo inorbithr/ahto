@@ -860,6 +860,8 @@ flag, cgroup v2, the configured binaries). It is exposed as `BaseService.GetSand
 signed-in person the names and statuses without the kernel and the reasons; probe children start
 from `/bin/true` or `/usr/bin/true` with an empty environment) and as `ahto sandbox probe [-o json]`. Warm-up runs in a goroutine at `ahto serve`.
 
+Update 2026-12-19 (issue 1885): `probed_at` in the `GetSandbox` reply is always UTC (RFC 3339 with `Z`), like the other timestamps; it was in the host's local zone. Probe metadata only, no hot path.
+
 **Not done here.** The probe result in the run's first event (`runs.KindState`, phase `starting`,
 `agent.State`) is left to phase 1: that event is sent for every run, sandboxed or not, and in
 phase 0 it would show a probe for a run that uses none. It needs a field on `agent.State`.

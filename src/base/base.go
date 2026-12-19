@@ -188,7 +188,7 @@ func (s *Service) GetSandbox(ctx context.Context, _ *basev1.GetSandboxRequest) (
 		return out, nil
 	}
 	r := s.Sandbox()
-	out.Os, out.Arch, out.ProbedAt = r.OS, r.Arch, r.ProbedAt.Format(time.RFC3339)
+	out.Os, out.Arch, out.ProbedAt = r.OS, r.Arch, r.ProbedAt.UTC().Format(time.RFC3339)
 	if !s.Public {
 		out.Kernel = r.Kernel
 	}
