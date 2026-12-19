@@ -139,11 +139,22 @@ func (s *Settings) SetDefaults(env config.Environment) {
 	s.Monitors.SetDefaults()
 }
 
-// Validate reports every problem of the settings.
-func (s Settings) Validate() error {
+// printOnlyKey marks a context whose command only prints the settings (printOnly).
+type printOnlyKey struct{}
+
+// printOnly reports whether ctx belongs to a command that only prints the settings. Before sets it
+// for `config`, so the loader skips the checks that read this machine's key files.
+func printOnly(ctx context.Context) bool { v, _ := ctx.Value(printOnlyKey{}).(bool); return v }
+
+// Validate reports every problem of the settings, with the host-state checks.
+func (s Settings) Validate() error { return s.ValidateContext(context.Background()) }
+
+// ValidateContext is Validate; for a print-only command (printOnly) it leaves out the check of the
+// CA key file, which lives in one user's data dir (the shape checks stay).
+func (s Settings) ValidateContext(ctx context.Context) error {
 	// The query engine may read every file under lake.dir (query.Engine.LockDown), so
 	// the run table, which holds prompts and tool output, must live elsewhere.
-	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir), s.Monitors.Validate(), p2p.CheckNeverShare(s.NeverShare, s.P2P.Networks, s.Agents.Dispatch.Repos), s.neverNeedsSignIn(), s.publicAuthority())
+	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir), s.Monitors.Validate(), p2p.CheckNeverShare(s.NeverShare, s.P2P.Networks, s.Agents.Dispatch.Repos), s.neverNeedsSignIn(), s.publicAuthority(!printOnly(ctx)))
 }
 
 // neverNeedsSignIn refuses never_share on a gateway others reach (public, or protocol.allow_remote)
@@ -167,8 +178,9 @@ func (s Settings) neverNeedsSignIn() error {
 // set must be one this node founded, shown by the CA key it holds: the key file at p2p's CAKeyPath must
 // load and its public key must be the network's ca. A bootstrap node's entry (id, ca, announce, listen) has
 // no bootstrap list either, so the list proves nothing. No other network of the node may be the same one
-// (same id or ca). Key material is never printed.
-func (s Settings) publicAuthority() error {
+// (same id or ca). Key material is never printed. holdsKey false skips the CA key check, for a command
+// that only prints the settings, which may run as another user than the node's.
+func (s Settings) publicAuthority(holdsKey bool) error {
 	if !s.Public || !s.P2P.Enabled {
 		return nil
 	}
@@ -177,7 +189,7 @@ func (s Settings) publicAuthority() error {
 		if !n.Authority.Member {
 			continue
 		}
-		if !s.holdsOwnCA(n) {
+		if holdsKey && !s.holdsOwnCA(n) {
 			errs = append(errs, fmt.Errorf("p2p.networks[%d] (%s): a public node's sign-in network must be one this node founded, but this node holds no CA key that matches its ca (%s): a public node that relays for another network must not use that network as its identity; give the node its own network for sign-in", i, n.ID, s.P2P.CAKeyPath(n)))
 		}
 		for j, o := range s.P2P.Networks {

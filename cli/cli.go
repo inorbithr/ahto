@@ -275,7 +275,13 @@ func Flags(o Options) []ucli.Flag {
 // places, for a server told to reload (SIGHUP).
 func Before[T any](o Options) ucli.BeforeFunc {
 	return func(ctx context.Context, cmd *ucli.Command) (context.Context, error) {
-		cfg, paths, err := load[T](ctx, cmd, o)
+		// `config` only prints: its load leaves out the checks of host state (a key file in
+		// the service user's data dir). Reload and every other command keep them.
+		lctx := ctx
+		if cmd.Args().First() == "config" {
+			lctx = context.WithValue(ctx, printOnlyKey{}, true)
+		}
+		cfg, paths, err := load[T](lctx, cmd, o)
 		if err != nil {
 			return ctx, err
 		}

@@ -391,6 +391,12 @@ run = "scripts/build-race-test.sh"
 description = "Prove the APT InRelease probe: healthy case and every failure, with a throwaway key"
 run = "scripts/apt-probe-test.sh"
 
+# Proves scripts/demo-header-check.sh counts only the gateway's own 429 (#1857) against a stub on
+# loopback (python3, curl, about 25 s). Run by the demo:header:test entry of ci/checks.json.
+[tasks."demo:header:test"]
+description = "Prove the demo header check: a gateway 429 passes, an edge 429 is nothing proven"
+run = "scripts/demo-header-check-test.sh"
+
 # Proves scripts/health-probe.sh (#1418), the alert rules over /healthz?verbose, against a fake
 # gateway on loopback (python3, curl, jq). Run by the health:probe:test entry of ci/checks.json.
 [tasks."health:probe:test"]
