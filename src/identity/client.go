@@ -107,8 +107,8 @@ func JoinWithKey(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Sign
 // code is the invite's second factor, when the sender gave one: it goes in AcceptInviteRequest.code,
 // as in JoinWithKey, and is never put in an error or a log line here.
 func JoinHTTP(ctx context.Context, base string, k crypto.Signer, token, code, peer string) (audience string, err error) {
-	var ch identityv1.CreateSignInChallengeResponse
-	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin/challenge", "", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
+	ch, err := fetchChallengeHTTP(ctx, base)
+	if err != nil {
 		return "", err
 	}
 	if peer != "" && ch.GetAudience() != peer {
@@ -133,8 +133,8 @@ func JoinHTTP(ctx context.Context, base string, k crypto.Signer, token, code, pe
 // AudienceHTTP is the peer id the gateway at base names as the audience of its sign-in
 // challenges: what a client with no pinned peer trusts on first use.
 func AudienceHTTP(ctx context.Context, base string) (string, error) {
-	var ch identityv1.CreateSignInChallengeResponse
-	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin/challenge", "", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
+	ch, err := fetchChallengeHTTP(ctx, base)
+	if err != nil {
 		return "", err
 	}
 	return ch.GetAudience(), nil
@@ -153,11 +153,7 @@ func SignInHTTP(ctx context.Context, base string, k crypto.Signer, network, peer
 // named, the one k signed into (it is public, never a key or a session). It is answered
 // too when the sign-in fails after the challenge was accepted.
 func SignInHTTPNetwork(ctx context.Context, base string, k crypto.Signer, network, peer string) (session, fingerprint string, err error) {
-	var ch identityv1.CreateSignInChallengeResponse
-	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin/challenge", "", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
-		return "", "", err
-	}
-	proof, err := proveChallenge(&ch, k, network, peer)
+	ch, proof, err := challengeProofHTTP(ctx, base, k, network, peer)
 	if err != nil {
 		return "", "", err
 	}
@@ -178,12 +174,35 @@ func SignInHTTPNetwork(ctx context.Context, base string, k crypto.Signer, networ
 // the proof k signs. The caller sends them to the route it wants (the sign-in, or the
 // one-time code of `ahto ui`).
 func ChallengeProofHTTP(ctx context.Context, base string, k crypto.Signer, network, peer string) ([]byte, *identityv1.KeySignature, error) {
-	var ch identityv1.CreateSignInChallengeResponse
-	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin/challenge", "", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
+	ch, proof, err := challengeProofHTTP(ctx, base, k, network, peer)
+	if err != nil {
 		return nil, nil, err
 	}
-	proof, err := proveChallenge(&ch, k, network, peer)
-	return ch.GetNonce(), proof, err
+	return ch.GetNonce(), proof, nil
+}
+
+// fetchChallengeHTTP asks the gateway at base for a sign-in challenge: the one request
+// every HTTP sign-in, join and audience lookup starts with.
+func fetchChallengeHTTP(ctx context.Context, base string) (*identityv1.CreateSignInChallengeResponse, error) {
+	ch := &identityv1.CreateSignInChallengeResponse{}
+	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin/challenge", "", &identityv1.CreateSignInChallengeRequest{}, ch); err != nil {
+		return nil, err
+	}
+	return ch, nil
+}
+
+// challengeProofHTTP is the fetch and the checks shared by SignInHTTPNetwork and
+// ChallengeProofHTTP: it answers the challenge with k's proof for it.
+func challengeProofHTTP(ctx context.Context, base string, k crypto.Signer, network, peer string) (*identityv1.CreateSignInChallengeResponse, *identityv1.KeySignature, error) {
+	ch, err := fetchChallengeHTTP(ctx, base)
+	if err != nil {
+		return nil, nil, err
+	}
+	proof, err := proveChallenge(ch, k, network, peer)
+	if err != nil {
+		return nil, nil, err
+	}
+	return ch, proof, nil
 }
 
 // proveChallenge checks that ch is for the network and the peer asked for, before k signs
