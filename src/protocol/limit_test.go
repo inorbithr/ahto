@@ -792,49 +792,47 @@ func TestProxyClientAddressRule(t *testing.T) {
 	}
 	shared := [4]int{200, 200, 200, http.StatusTooManyRequests}
 
-	t.Run("an untrusted peer forging all three headers is one bucket, its own address", func(t *testing.T) {
+	t.Run("an untrusted peer sending all three headers is one bucket, its own address", func(t *testing.T) {
 		front := serveBehindCaddy(t, "203.0.113.0/24", s)
 		if got := run(t, front, forged); got != shared {
-			t.Errorf("four forged requests: %v, want one shared bucket %v", got, shared)
+			t.Errorf("four requests: %v, want one shared bucket %v", got, shared)
 		}
-		// The same bucket a request that forges nothing is in.
+		// The same bucket a request with no address headers is in.
 		if code, _, _ := send(t, "GET", front+ping, ""); code != http.StatusTooManyRequests {
-			t.Errorf("an unforged request from the same peer: %d, want 429 (the shared bucket)", code)
+			t.Errorf("a request with no headers from the same peer: %d, want 429 (the shared bucket)", code)
 		}
 	})
 
-	t.Run("a trusted peer's CF-Connecting-IP wins over a forged leftmost X-Forwarded-For", func(t *testing.T) {
+	t.Run("a trusted peer's CF-Connecting-IP wins over a different leftmost X-Forwarded-For", func(t *testing.T) {
 		front := serveBehindCaddy(t, "127.0.0.1/32", s)
 		hdr := func(i int) []string {
 			return []string{"CF-Connecting-IP", "203.0.113.7", "X-Forwarded-For", fmt.Sprintf("198.51.100.%d, 203.0.113.99", 10+i)}
 		}
 		if got := run(t, front, hdr); got != shared {
-			t.Errorf("one real address, a new forged X-Forwarded-For each time: %v, want one bucket %v", got, shared)
+			t.Errorf("one real address, a different X-Forwarded-For each time: %v, want one bucket %v", got, shared)
 		}
 		if code, _, _ := send(t, "GET", front+ping, "", "CF-Connecting-IP", "203.0.113.8"); code != 200 {
 			t.Errorf("another real address: %d, want its own bucket", code)
 		}
 	})
 
-	// Finding, not a guarantee: strict mode reads X-Forwarded-For from the right and takes the
-	// first address outside the trusted ranges. From a trusted peer that sends no
-	// CF-Connecting-IP, a forged single entry is that address, so each forged value is its own
-	// bucket. Cloudflare always sets CF-Connecting-IP and appends the real client to
-	// X-Forwarded-For, so this shape needs a peer inside the trusted ranges that is not the
-	// CDN's own edge for this request; the test pins what Caddy does so a change shows.
-	t.Run("a trusted peer without CF-Connecting-IP: a forged X-Forwarded-For is taken as the client", func(t *testing.T) {
+	// The client address is read from CF-Connecting-IP only: a trusted peer that sends none is
+	// keyed on its own address, whatever X-Forwarded-For holds.
+	t.Run("a trusted peer without CF-Connecting-IP is keyed on its own address", func(t *testing.T) {
 		front := serveBehindCaddy(t, "127.0.0.1/32", s)
 		hdr := func(i int) []string { return []string{"X-Forwarded-For", fmt.Sprintf("198.51.100.%d", 10+i)} }
-		if got := run(t, front, hdr); got != [4]int{200, 200, 200, 200} {
-			t.Errorf("four forged X-Forwarded-For values: %v; if this is now %v, strict mode protects the shape: update the study and the Caddyfile note", got, shared)
+		if got := run(t, front, hdr); got != shared {
+			t.Errorf("four X-Forwarded-For values: %v, want one bucket %v", got, shared)
 		}
-		// With the real client appended after the forged entry (what a CDN does), the forgery is
-		// to the left and ignored.
-		appended := func(i int) []string {
+	})
+
+	t.Run("a trusted peer without CF-Connecting-IP, the client appended to X-Forwarded-For", func(t *testing.T) {
+		front := serveBehindCaddy(t, "127.0.0.1/32", s)
+		hdr := func(i int) []string {
 			return []string{"X-Forwarded-For", fmt.Sprintf("198.51.100.%d, 203.0.113.50", 10+i)}
 		}
-		if got := run(t, front, appended); got != shared {
-			t.Errorf("forged then real: %v, want one bucket %v", got, shared)
+		if got := run(t, front, hdr); got != shared {
+			t.Errorf("X-Forwarded-For with the client appended: %v, want one bucket %v", got, shared)
 		}
 	})
 }

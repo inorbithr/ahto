@@ -35,7 +35,8 @@
           - "'trusted_proxies static ' + (ahto_cloudflare_ranges | join(' ')) in caddyfile"
           - ahto_cloudflare_ranges | length > 0
           - "'trusted_proxies_strict' in caddyfile"
-          - "'client_ip_headers CF-Connecting-IP X-Forwarded-For' in caddyfile"
+          # exactly this one line: the client address is read from CF-Connecting-IP only
+          - caddyfile | regex_findall('(?m)^\s*client_ip_headers .*$') | map('trim') | list == ['client_ip_headers CF-Connecting-IP']
           - "'header_up CF-Connecting-IP {client_ip}' in caddyfile"
           - "'header_up X-Real-IP {client_ip}' in caddyfile"
           - "'header_up X-Forwarded-For {client_ip}' in caddyfile"
