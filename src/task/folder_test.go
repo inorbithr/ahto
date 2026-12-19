@@ -80,7 +80,7 @@ func TestFolderScope(t *testing.T) {
 
 	// /x/croai does not hold /x/croaix: whole path segments only.
 	miss := list(&taskv1.ListTasksRequest{Folder: fp("/x/croaix")})
-	if len(miss.GetTasks()) != 0 || !strings.Contains(miss.GetHint(), "No project is bound to /x/croaix") || !strings.Contains(miss.GetHint(), "folders") {
+	if len(miss.GetTasks()) != 0 || !strings.Contains(miss.GetHint(), "No project is bound to "+fp("/x/croaix")) || !strings.Contains(miss.GetHint(), "folders") {
 		t.Errorf("folder /x/croaix = %v, hint %q", titles(miss.GetTasks()), miss.GetHint())
 	}
 
