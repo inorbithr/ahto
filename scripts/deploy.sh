@@ -42,5 +42,7 @@ rm -f /usr/local/bin/ahto-engine
 systemctl restart ahto
 svc=\$(systemctl show -p User --value ahto)
 svc=\${svc:-root}
-runuser -u \$svc -- env AHTO=/usr/local/bin/ahto bash -c \"\$(cat scripts/wait-ready.sh)\" wait-ready.sh /etc/ahto/ahto.yaml
-runuser -u \$svc -- /usr/local/bin/ahto --version"
+# The unit's own environment (AHTO_ENV selects the settings overlay the service reads).
+unitenv=\$(systemctl show -p Environment --value ahto)
+runuser -u \$svc -- env \$unitenv AHTO=/usr/local/bin/ahto bash -c \"\$(cat scripts/wait-ready.sh)\" wait-ready.sh /etc/ahto/ahto.yaml
+runuser -u \$svc -- env \$unitenv /usr/local/bin/ahto --version"
