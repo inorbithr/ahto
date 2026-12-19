@@ -109,18 +109,40 @@ func AllowAny(globs []string, key string) bool {
 }
 
 // foldHost reports whether the key's host (the part before the first "/") is a
-// case-insensitive forge. The host compares without regard to ASCII case.
+// case-insensitive forge. The host compares with the ASCII fold of the glob (equalASCIIFold), never Unicode folding.
 func foldHost(key string) bool {
 	host := key
 	if i := strings.IndexByte(key, '/'); i >= 0 {
 		host = key[:i]
 	}
 	for _, h := range caseInsensitiveHosts {
-		if len(h) == len(host) && strings.EqualFold(h, host) {
+		if equalASCIIFold(h, host) {
 			return true
 		}
 	}
 	return false
+}
+
+// equalASCIIFold reports whether a and b are equal when only the bytes A-Z are folded: the rule
+// fold applies to the globs, so the host check and the glob share one case rule. Bytes outside
+// A-Z, Unicode included, compare exactly. It allocates nothing.
+func equalASCIIFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		x, y := a[i], b[i]
+		if 'A' <= x && x <= 'Z' {
+			x += 'a' - 'A'
+		}
+		if 'A' <= y && y <= 'Z' {
+			y += 'a' - 'A'
+		}
+		if x != y {
+			return false
+		}
+	}
+	return true
 }
 
 // matchFolded is Deny for a pair with an upper-case byte. The stack buffers live here so the

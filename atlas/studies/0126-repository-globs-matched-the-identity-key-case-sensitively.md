@@ -34,3 +34,5 @@ Two sides, one package, named at every call:
 ## What stays unproven
 
 Non-ASCII case is not folded; repository hosts restrict names to ASCII. A key over 256 bytes allocates once per call. No live crawl was run.
+
+Update 2026-12-19 (issue 1875): `foldHost` compares the host with `equalASCIIFold`, the rule `fold` applies to globs. `TestHostFoldIsASCII` covers the Kelvin sign, the dotted capital I and the long s in a forge host.
