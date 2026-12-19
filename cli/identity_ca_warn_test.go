@@ -19,7 +19,7 @@ func TestAuthorityMemberWithoutCAWarns(t *testing.T) {
 
 	start := func(dir, ca string) {
 		t.Helper()
-		s := p2p.Settings{Dir: dir, Networks: []p2p.Network{{ID: "acme", CA: ca, Authority: p2p.Authority{Member: true}}}}
+		s := p2p.Settings{Dir: dir, Mode: p2p.ModeServer, Listen: []string{"/ip4/127.0.0.1/tcp/0"}, Networks: []p2p.Network{{ID: "acme", CA: ca, Authority: p2p.Authority{Member: true}}}}
 		s.SetDefaults()
 		if _, _, err := p2p.LoadKey(s.KeyPath(s.Networks[0]), true); err != nil {
 			t.Fatal(err)
