@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -290,6 +291,33 @@ func phoneFrame(f *p2pv1.PhoneFrame) []byte {
 	return b
 }
 
+// phoneText cleans one display string the gateway puts in an outgoing phone frame: an invalid
+// byte run becomes one U+FFFD, so proto.Marshal does not fail and drop the frame (#1897). A valid
+// string is left untouched, not written back.
+func phoneText(s *string) {
+	if !utf8.ValidString(*s) {
+		*s = strings.ToValidUTF8(*s, "\uFFFD")
+	}
+}
+
+// cleanItem cleans every display string of one row. The id and agent_id are keys, not display text:
+// a bad id is refused, not rewritten (see Publish).
+func cleanItem(it *p2pv1.PhoneItem) {
+	phoneText(&it.Kind)
+	phoneText(&it.Level)
+	phoneText(&it.Project)
+	phoneText(&it.Tab)
+	phoneText(&it.Title)
+	phoneText(&it.Line)
+	phoneText(&it.DeadlineAction)
+	phoneText(&it.Machine)
+	phoneText(&it.Agent)
+	for _, a := range it.Answers {
+		phoneText(&a.Code)
+		phoneText(&a.Label)
+	}
+}
+
 // echoID is the id a refusal echoes to the phone: cut to phoneMaxID bytes on a rune boundary, and
 // empty if it is not valid UTF-8 (a string field must be).
 func echoID(id []byte) string {
@@ -344,6 +372,7 @@ func scanAnswer(m []byte) (item, id, signed, assertion []byte, repeated bool, er
 }
 
 func resultFrame(id string, st p2pv1.PhoneAnswerStatus, reason string) []byte {
+	phoneText(&reason)
 	return phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Result{Result: &p2pv1.PhoneAnswerResult{AnswerId: id, Status: st, Reason: reason}}})
 }
 
@@ -532,9 +561,10 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 		return nil, status.Errorf(codes.ResourceExhausted, "at most %d paired phones", phoneMaxPeers)
 	}
 	for _, it := range req.GetUpserts() {
-		if it.GetId() == "" || len(it.GetId()) > phoneMaxID {
-			return nil, status.Errorf(codes.InvalidArgument, "an item id is 1 to %d bytes", phoneMaxID)
+		if it.GetId() == "" || len(it.GetId()) > phoneMaxID || !utf8.ValidString(it.GetId()) || !utf8.ValidString(it.GetAgentId()) {
+			return nil, status.Errorf(codes.InvalidArgument, "an item id is 1 to %d bytes of valid UTF-8", phoneMaxID)
 		}
+		cleanItem(it)
 	}
 	var refused []*p2pv1.RefusedItem
 	var kept []*p2pv1.PhoneItem // built only when a row is refused: the common update allocates nothing here
@@ -1156,8 +1186,14 @@ const PhoneRefusedBadPicture = "bad_picture"
 // PhoneRefusedBadPicture and the app gets InvalidArgument with the reason.
 func (h *PhoneHub) PublishDetail(req *p2pv1.PublishDetailRequest) error {
 	d := req.GetDetail()
+	if d != nil && !utf8.ValidString(d.GetItemId()) {
+		return status.Error(codes.InvalidArgument, "a detail's item_id is valid UTF-8")
+	}
 	if d == nil && req.GetRefused() == "" {
 		return status.Error(codes.InvalidArgument, "detail or refused is required")
+	}
+	if d != nil {
+		phoneText(&d.Hash)
 	}
 	if len(d.GetCanonical()) > PhoneMaxDetail {
 		return status.Errorf(codes.ResourceExhausted, "a detail is at most %d bytes", PhoneMaxDetail)
