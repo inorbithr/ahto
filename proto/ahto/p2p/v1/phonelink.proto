@@ -876,6 +876,9 @@ message ResolvePhoneRequestRequest {
   PhoneRequestStatus status = 4;
   // Why: any snake case word (as ResolveAnswerRequest.reason), or empty for DONE and QUEUED.
   string reason = 5;
+  // Optional: the words for the phone, copied unchanged into PhoneRequestResult.detail. At most 200
+  // characters and no control characters, or the call is refused InvalidArgument. Never text the person typed.
+  string detail = 6;
 }
 
 // ResolvePhoneRequestResponse is the output of ResolvePhoneRequest.
@@ -966,6 +969,11 @@ message PhoneRequestResult {
   PhoneRequestStatus status = 2;
   // A code from the refusal table of RFC 0052; empty for DONE.
   string reason = 3;
+  // Optional, at most 200 characters, no control characters: the words the phone shows for a refusal.
+  // Only the terminal app sets it (through ResolvePhoneRequestRequest.detail); the gateway never does,
+  // so its own refusals (gateway_off, too_large, bad_*) carry none. reason stays the code the phone acts
+  // on; empty means the phone uses its own words. It never carries text the person typed.
+  string detail = 4;
 }
 
 // PhoneOffer is one id the phone may name in a request, with a short label.

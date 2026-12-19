@@ -4474,7 +4474,10 @@ type ResolvePhoneRequestRequest struct {
 	// What the app did: QUEUED, DONE, REFUSED or EXPIRED.
 	Status PhoneRequestStatus `protobuf:"varint,4,opt,name=status,proto3,enum=ahto.p2p.v1.PhoneRequestStatus" json:"status,omitempty"`
 	// Why: any snake case word (as ResolveAnswerRequest.reason), or empty for DONE and QUEUED.
-	Reason        string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Optional: the words for the phone, copied unchanged into PhoneRequestResult.detail. At most 200
+	// characters and no control characters, or the call is refused InvalidArgument. Never text the person typed.
+	Detail        string `protobuf:"bytes,6,opt,name=detail,proto3" json:"detail,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4540,6 +4543,13 @@ func (x *ResolvePhoneRequestRequest) GetStatus() PhoneRequestStatus {
 func (x *ResolvePhoneRequestRequest) GetReason() string {
 	if x != nil {
 		return x.Reason
+	}
+	return ""
+}
+
+func (x *ResolvePhoneRequestRequest) GetDetail() string {
+	if x != nil {
+		return x.Detail
 	}
 	return ""
 }
@@ -4822,7 +4832,12 @@ type PhoneRequestResult struct {
 	// QUEUED, DONE, REFUSED or EXPIRED.
 	Status PhoneRequestStatus `protobuf:"varint,2,opt,name=status,proto3,enum=ahto.p2p.v1.PhoneRequestStatus" json:"status,omitempty"`
 	// A code from the refusal table of RFC 0052; empty for DONE.
-	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Optional, at most 200 characters, no control characters: the words the phone shows for a refusal.
+	// Only the terminal app sets it (through ResolvePhoneRequestRequest.detail); the gateway never does,
+	// so its own refusals (gateway_off, too_large, bad_*) carry none. reason stays the code the phone acts
+	// on; empty means the phone uses its own words. It never carries text the person typed.
+	Detail        string `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4874,6 +4889,13 @@ func (x *PhoneRequestResult) GetStatus() PhoneRequestStatus {
 func (x *PhoneRequestResult) GetReason() string {
 	if x != nil {
 		return x.Reason
+	}
+	return ""
+}
+
+func (x *PhoneRequestResult) GetDetail() string {
+	if x != nil {
+		return x.Detail
 	}
 	return ""
 }
@@ -5338,14 +5360,15 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\x06offers\x18\x02 \x01(\v2\x18.ahto.p2p.v1.PhoneOffersR\x06offers\"8\n" +
 	"\x15PublishOffersResponse\x12\x1f\n" +
 	"\vrequests_on\x18\x01 \x01(\bR\n" +
-	"requestsOn\"\xc3\x01\n" +
+	"requestsOn\"\xdb\x01\n" +
 	"\x1aResolvePhoneRequestRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x02 \x01(\tR\trequestId\x12\x1b\n" +
 	"\tfrom_peer\x18\x03 \x01(\tR\bfromPeer\x127\n" +
 	"\x06status\x18\x04 \x01(\x0e2\x1f.ahto.p2p.v1.PhoneRequestStatusR\x06status\x12\x16\n" +
-	"\x06reason\x18\x05 \x01(\tR\x06reason\"\x1d\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\x12\x16\n" +
+	"\x06detail\x18\x06 \x01(\tR\x06detail\"\x1d\n" +
 	"\x1bResolvePhoneRequestResponse\"\xd5\x03\n" +
 	"\fPhoneRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x121\n" +
@@ -5367,11 +5390,12 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\breply_to\x18\x0f \x01(\tR\areplyTo\"5\n" +
 	"\x0fArtifactElement\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x0e\n" +
-	"\x02id\x18\x02 \x01(\tR\x02id\"u\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\"\x8d\x01\n" +
 	"\x12PhoneRequestResult\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x127\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x1f.ahto.p2p.v1.PhoneRequestStatusR\x06status\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\"2\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x16\n" +
+	"\x06detail\x18\x04 \x01(\tR\x06detail\"2\n" +
 	"\n" +
 	"PhoneOffer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +

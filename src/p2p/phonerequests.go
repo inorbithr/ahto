@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -79,6 +80,10 @@ type PhoneRequestSigned struct {
 func (r PhoneRequestSigned) hasArtifact() bool {
 	return r.Artifact != "" || r.Version != 0 || r.ElementKind != "" || r.ElementID != "" || r.ReplyTo != ""
 }
+
+// phoneMaxDetail is the most characters (runes) of a result's detail; the gateway refuses the app's call over it
+// rather than cut the words.
+const phoneMaxDetail = 200
 
 // phoneMaxExpiry is the bound the signed expires_at keeps: a JSON number a phone and the app both
 // read exactly (2^53).
@@ -168,8 +173,9 @@ func (r PhoneRequestSigned) Bytes() ([]byte, error) {
 	return b, nil
 }
 
-func requestResultFrame(id string, st p2pv1.PhoneRequestStatus, reason string) []byte {
-	return phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_RequestResult{RequestResult: &p2pv1.PhoneRequestResult{Id: id, Status: st, Reason: reason}}})
+// requestResultFrame is a result; detail is the app's words and is "" for every result the gateway makes.
+func requestResultFrame(id string, st p2pv1.PhoneRequestStatus, reason, detail string) []byte {
+	return phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_RequestResult{RequestResult: &p2pv1.PhoneRequestResult{Id: id, Status: st, Reason: reason, Detail: detail}}})
 }
 
 // request relays one PhoneRequest to the app, or says why not to the phone. The checks are the
@@ -182,7 +188,7 @@ func (h *PhoneHub) request(c *PhoneConn, req []byte, now time.Time) {
 		if len(id) > phoneMaxID { // the id is echoed, so it is capped
 			id = id[:phoneMaxID]
 		}
-		c.offer(requestResultFrame(string(id), p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_REFUSED, reason))
+		c.offer(requestResultFrame(string(id), p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_REFUSED, reason, ""))
 	}
 	switch {
 	case !h.requests.Load():
@@ -222,7 +228,7 @@ func (h *PhoneHub) request(c *PhoneConn, req []byte, now time.Time) {
 		refuse(phoneReasonBadRequest)
 		return
 	case exp < nowMs-phoneClockSkew.Milliseconds():
-		c.offer(requestResultFrame(string(id), p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_EXPIRED, phoneReasonExpired))
+		c.offer(requestResultFrame(string(id), p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_EXPIRED, phoneReasonExpired, ""))
 		return
 	}
 	if h.watch == nil {
@@ -248,17 +254,21 @@ func (h *PhoneHub) request(c *PhoneConn, req []byte, now time.Time) {
 func artifactCommentRefusal(req []byte) string {
 	var kind, version uint64
 	var artifact, element, replyTo []byte
+	var malformed bool // the outer wire broke: a refusal if the kind read before it is artifact_comment
+scan:
 	for m := req; len(m) > 0; {
 		num, typ, n := protowire.ConsumeTag(m)
 		if n < 0 {
-			return ""
+			malformed = true
+			break
 		}
 		m = m[n:]
 		switch {
 		case typ == protowire.VarintType && (num == 2 || num == 13):
 			v, n := protowire.ConsumeVarint(m)
 			if n < 0 {
-				return ""
+				malformed = true
+				break scan
 			}
 			if num == 2 {
 				kind = v
@@ -270,7 +280,8 @@ func artifactCommentRefusal(req []byte) string {
 		case typ == protowire.BytesType && (num == 12 || num == 14 || num == 15):
 			v, n := protowire.ConsumeBytes(m)
 			if n < 0 {
-				return ""
+				malformed = true
+				break scan
 			}
 			switch num {
 			case 12:
@@ -284,12 +295,18 @@ func artifactCommentRefusal(req []byte) string {
 			continue
 		}
 		if n = protowire.ConsumeFieldValue(num, typ, m); n < 0 {
-			return ""
+			malformed = true
+			break
 		}
 		m = m[n:]
 	}
-	if kind != phoneCommentKind {
+	// An enum is read as an int32 by every decoder: the bits above 32 are dropped, so 4|1<<32 is
+	// ARTIFACT_COMMENT to the app and must be one here.
+	if int32(kind) != phoneCommentKind {
 		return ""
+	}
+	if malformed { // fail closed: the app's decoder may read more of it than this scan
+		return phoneReasonBadRequest
 	}
 	if len(artifact) == 0 || len(artifact) > phoneMaxArtifact {
 		return phoneReasonBadArtifact
@@ -379,7 +396,7 @@ func (h *PhoneHub) RefuseRequest(c *PhoneConn, frame []byte, reason string) {
 	if len(id) > phoneMaxID {
 		id = id[:phoneMaxID]
 	}
-	c.offer(requestResultFrame(string(id), p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_REFUSED, reason))
+	c.offer(requestResultFrame(string(id), p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_REFUSED, reason, ""))
 }
 
 // ResolveRequest tells the phone what the app did with a request and keeps the last result, so the
@@ -394,6 +411,9 @@ func (h *PhoneHub) ResolveRequest(req *p2pv1.ResolvePhoneRequestRequest) error {
 	if !phoneSnakeCase(req.GetReason()) {
 		return status.Error(codes.InvalidArgument, "reason is snake case, at most 64 bytes")
 	}
+	if d := req.GetDetail(); utf8.RuneCountInString(d) > phoneMaxDetail || !utf8.ValidString(d) || strings.ContainsFunc(d, phoneBadRune) {
+		return status.Errorf(codes.InvalidArgument, "detail is at most %d characters of valid text with no control character", phoneMaxDetail)
+	}
 	now := h.now()
 	key := answerKey{req.GetFromPeer(), req.GetRequestId(), true}
 	h.mu.Lock()
@@ -406,7 +426,7 @@ func (h *PhoneHub) ResolveRequest(req *p2pv1.ResolvePhoneRequestRequest) error {
 	if st != p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_QUEUED {
 		h.closeReq(key)
 	}
-	frame := requestResultFrame(key.id, st, req.GetReason())
+	frame := requestResultFrame(key.id, st, req.GetReason(), req.GetDetail())
 	h.storeResult(key, phoneResult{frame: frame, at: now})
 	p.conn.offer(frame)
 	return nil

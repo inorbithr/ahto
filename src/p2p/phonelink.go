@@ -781,7 +781,7 @@ func (h *PhoneHub) refuseInFlight(reason string) {
 	}
 	for k, p := range h.reqPending { // a request the app never settled: the Mac's own state is the truth, so tell the phone nothing was done
 		h.closeReq(k)
-		p.conn.offer(requestResultFrame(k.id, p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_REFUSED, phoneReasonNoApp))
+		p.conn.offer(requestResultFrame(k.id, p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_REFUSED, phoneReasonNoApp, ""))
 	}
 }
 
@@ -1009,7 +1009,7 @@ func (h *PhoneHub) sweep(now time.Time) {
 	for k, p := range h.reqPending {
 		if now.Sub(p.at) >= phoneResultTTL { // past the 11 minutes a result is kept (a line may wait 5 for its second result): the record goes, the Mac's state is the truth
 			h.closeReq(k)
-			p.conn.offer(requestResultFrame(k.id, p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_EXPIRED, phoneReasonTimeout)) // never silence
+			p.conn.offer(requestResultFrame(k.id, p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_EXPIRED, phoneReasonTimeout, "")) // never silence
 		}
 	}
 }

@@ -701,18 +701,20 @@ class PublishOffersResponse(_message.Message):
     def __init__(self, requests_on: _Optional[bool] = ...) -> None: ...
 
 class ResolvePhoneRequestRequest(_message.Message):
-    __slots__ = ("network", "request_id", "from_peer", "status", "reason")
+    __slots__ = ("network", "request_id", "from_peer", "status", "reason", "detail")
     NETWORK_FIELD_NUMBER: _ClassVar[int]
     REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
     FROM_PEER_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     REASON_FIELD_NUMBER: _ClassVar[int]
+    DETAIL_FIELD_NUMBER: _ClassVar[int]
     network: str
     request_id: str
     from_peer: str
     status: PhoneRequestStatus
     reason: str
-    def __init__(self, network: _Optional[str] = ..., request_id: _Optional[str] = ..., from_peer: _Optional[str] = ..., status: _Optional[_Union[PhoneRequestStatus, str]] = ..., reason: _Optional[str] = ...) -> None: ...
+    detail: str
+    def __init__(self, network: _Optional[str] = ..., request_id: _Optional[str] = ..., from_peer: _Optional[str] = ..., status: _Optional[_Union[PhoneRequestStatus, str]] = ..., reason: _Optional[str] = ..., detail: _Optional[str] = ...) -> None: ...
 
 class ResolvePhoneRequestResponse(_message.Message):
     __slots__ = ()
@@ -761,14 +763,16 @@ class ArtifactElement(_message.Message):
     def __init__(self, kind: _Optional[str] = ..., id: _Optional[str] = ...) -> None: ...
 
 class PhoneRequestResult(_message.Message):
-    __slots__ = ("id", "status", "reason")
+    __slots__ = ("id", "status", "reason", "detail")
     ID_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     REASON_FIELD_NUMBER: _ClassVar[int]
+    DETAIL_FIELD_NUMBER: _ClassVar[int]
     id: str
     status: PhoneRequestStatus
     reason: str
-    def __init__(self, id: _Optional[str] = ..., status: _Optional[_Union[PhoneRequestStatus, str]] = ..., reason: _Optional[str] = ...) -> None: ...
+    detail: str
+    def __init__(self, id: _Optional[str] = ..., status: _Optional[_Union[PhoneRequestStatus, str]] = ..., reason: _Optional[str] = ..., detail: _Optional[str] = ...) -> None: ...
 
 class PhoneOffer(_message.Message):
     __slots__ = ("id", "label")

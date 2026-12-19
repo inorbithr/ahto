@@ -1874,8 +1874,9 @@ needed for that.
 **Gateway checks (extending the `too_large`/`bad_request` column).** After its switch, the size, the id and
 before the expiry, the gateway reads the request's bytes in place (no decode) and, for this kind only:
 `artifact` 1 to 128 bytes, `version` from 1, `element.kind` exactly `node` or `edge`, `element.id` 1 to
-128 bytes, `reply_to` empty or `cmt-` then at most 128 bytes in all. The text is bounded by the existing
-`too_large` (1024 bytes). Whether the artifact, the version or the element exists is the app's decision.
+128 bytes, `reply_to` empty or `cmt-` then at most 128 bytes in all. The kind is read as an int32 (as every decoder reads an enum), so a kind with bits above 32 set is still
+checked; and once the kind is `artifact_comment`, a malformed outer wire is refused `bad_request` (fail
+closed). The text is bounded by the existing `too_large` (1024 bytes). Whether the artifact, the version or the element exists is the app's decision.
 
 | `reason` | From | Meaning |
 | --- | --- | --- |
@@ -1885,6 +1886,16 @@ before the expiry, the gateway reads the request's bytes in place (no decode) an
 | `bad_reply_to` | gateway | `reply_to` over 128 bytes or not starting `cmt-` |
 | `switched_off` | app | "Comment on artifacts" is off (as for the other kinds) |
 | `not_offered`, `no_such_target` | app | the artifact, its version or the element is unknown: app's call |
+
+**A refusal's words (added 2026-12-19, agreed with the phone and terminal-app sides).**
+`PhoneRequestResult` gains `string detail = 4` and `ResolvePhoneRequestRequest` gains `string detail = 6`
+to carry it. It holds the words the phone shows for a refusal: optional, at most 200 characters (runes), no
+control, format or bidirectional character, never text the person typed. Only the terminal app sets it. The
+gateway copies it from `ResolvePhoneRequest` into the result untouched (and keeps it in the stored result a
+retry gets), and never sets one: `gateway_off`, `too_large`, `bad_*`, `expired`, `no_app`, `timeout` carry
+none. A detail over 200 characters, invalid UTF-8 or with such a character is refused to the app as
+`InvalidArgument`, like a `reason` that is not snake case: the request stays open and nothing is sent,
+nothing is cut. `reason` stays the code the phone acts on; an empty `detail` means the phone uses its own words.
 
 **The ask's visual section.** A section of kind `visual` in a detail's `canonical` (RFC 0060) may carry
 `artifact` (text, 1 to 128 bytes) and `version` (whole number from 1), only when its picture came from an

@@ -1604,6 +1604,10 @@ pub struct ResolvePhoneRequestRequest {
     /// Why: any snake case word (as ResolveAnswerRequest.reason), or empty for DONE and QUEUED.
     #[prost(string, tag="5")]
     pub reason: ::prost::alloc::string::String,
+    /// Optional: the words for the phone, copied unchanged into PhoneRequestResult.detail. At most 200
+    /// characters and no control characters, or the call is refused InvalidArgument. Never text the person typed.
+    #[prost(string, tag="6")]
+    pub detail: ::prost::alloc::string::String,
 }
 /// ResolvePhoneRequestResponse is the output of ResolvePhoneRequest.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1686,6 +1690,12 @@ pub struct PhoneRequestResult {
     /// A code from the refusal table of RFC 0052; empty for DONE.
     #[prost(string, tag="3")]
     pub reason: ::prost::alloc::string::String,
+    /// Optional, at most 200 characters, no control characters: the words the phone shows for a refusal.
+    /// Only the terminal app sets it (through ResolvePhoneRequestRequest.detail); the gateway never does,
+    /// so its own refusals (gateway_off, too_large, bad_*) carry none. reason stays the code the phone acts
+    /// on; empty means the phone uses its own words. It never carries text the person typed.
+    #[prost(string, tag="4")]
+    pub detail: ::prost::alloc::string::String,
 }
 /// PhoneOffer is one id the phone may name in a request, with a short label.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

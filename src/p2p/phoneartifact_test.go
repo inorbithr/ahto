@@ -5,7 +5,10 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
@@ -173,5 +176,72 @@ func TestPhoneArtifactCommentSigned(t *testing.T) {
 	wf.Version = 1
 	if b, err := wf.Bytes(); err == nil && strings.Contains(string(b), "version") {
 		t.Error("a start_workflow signed an artifact")
+	}
+}
+
+// The app's detail travels to the phone unchanged; the gateway's own refusals carry none; an
+// over-long or control-character detail is refused to the app (InvalidArgument), never cut.
+func TestPhoneRequestResultDetail(t *testing.T) {
+	h, c, app := requestHub(t, true)
+	// A gateway refusal: no detail.
+	h.HandleFrame(c, commentRequest("g1", func(r *p2pv1.PhoneRequest) { r.Version = 0 }))
+	if r := phoneFrameOf(t, c).GetRequestResult(); r.GetReason() != "bad_version" || r.GetDetail() != "" {
+		t.Fatalf("gateway refusal = %v, want no detail", r)
+	}
+	noEvent(t, app)
+	h.HandleFrame(c, commentRequest("a1", nil))
+	if app.next(t).GetRequestReceived() == nil {
+		t.Fatal("not relayed")
+	}
+	words := strings.Repeat("é", phoneMaxDetail) // 200 characters, 400 bytes: the limit is characters
+	for name, d := range map[string]string{"too long": words + "x", "newline": "a\nb", "bidi": "a\u202eb", "bad utf-8": "a\xffb"} {
+		err := h.ResolveRequest(&p2pv1.ResolvePhoneRequestRequest{RequestId: "a1", FromPeer: "phone", Status: stRefused, Reason: "no_such_target", Detail: d})
+		if status.Code(err) != codes.InvalidArgument {
+			t.Errorf("%s: err = %v, want InvalidArgument", name, err)
+		}
+	}
+	noFrame(t, c) // nothing was sent, the request is still open
+	if err := h.ResolveRequest(&p2pv1.ResolvePhoneRequestRequest{RequestId: "a1", FromPeer: "phone", Status: stRefused, Reason: "no_such_target", Detail: words}); err != nil {
+		t.Fatal(err)
+	}
+	if r := phoneFrameOf(t, c).GetRequestResult(); r.GetReason() != "no_such_target" || r.GetDetail() != words || r.GetStatus() != stRefused {
+		t.Fatalf("app result = %v, want the detail unchanged", r)
+	}
+	// A retry gets the stored result with its detail.
+	h.HandleFrame(c, commentRequest("a1", nil))
+	if r := phoneFrameOf(t, c).GetRequestResult(); r.GetDetail() != words {
+		t.Fatalf("retry = %v, want the stored detail", r)
+	}
+}
+
+// An enum on the wire is read as an int32 by every decoder, so a kind with bits above 32 set is
+// still artifact_comment and still checked; and a request whose outer wire breaks after that kind
+// is refused, not passed.
+func TestPhoneArtifactCommentWireEdges(t *testing.T) {
+	h, c, app := requestHub(t, true)
+	long := protowire.AppendString(protowire.AppendTag(nil, 12, protowire.BytesType), strings.Repeat("a", 900))
+	frame := func(id string, body []byte) []byte {
+		req := append(protowire.AppendString(protowire.AppendTag(nil, 1, protowire.BytesType), id), body...)
+		return protowire.AppendBytes(protowire.AppendTag(nil, 17, protowire.BytesType), req)
+	}
+	kind := func(v uint64) []byte {
+		return protowire.AppendVarint(protowire.AppendTag(nil, 2, protowire.VarintType), v)
+	}
+	for _, tc := range map[string]struct {
+		body   []byte
+		reason string
+	}{
+		"kind with bit 32":    {append(kind(4|1<<32), long...), "bad_artifact"},
+		"kind 0xFFFFFFFF0004": {append(kind(0xFFFFFFFF00000004), long...), "bad_artifact"},
+		"bad tail":            {append(append(kind(4), long...), 0x0a, 0x7f, 'x'), "bad_request"},
+		"truncated varint":    {append(append(kind(4), long...), 0x30, 0x80), "bad_request"},
+	} {
+		h.HandleFrame(c, frame("w", tc.body))
+		wantResult(t, c, "w", stRefused, tc.reason)
+		noEvent(t, app)
+	}
+	// Another kind with a bad tail is left to the app, as before.
+	if got := artifactCommentRefusal(append(kind(3), 0x0a, 0x7f, 'x')); got != "" {
+		t.Fatalf("send_text with a bad tail = %q", got)
 	}
 }
