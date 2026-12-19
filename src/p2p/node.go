@@ -86,7 +86,6 @@ type Node struct {
 
 	skipped map[peer.ID]struct{} // client members the dial loop logged as skipped; same owner as tried
 
-	dialOK func(ma.Multiaddr) bool // an address this node may dial (dialableFor)
 
 	rstats   *relayStats
 	acl      *relayACL                 // who the hop let reserve
@@ -301,7 +300,7 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 		}
 	}
 	if err == nil {
-		nd.dialOK = dialableFor(func() []ma.Multiaddr {
+		nd.setDialOK(dialableFor(func() []ma.Multiaddr {
 			return append(h.Network().ListenAddresses(), h.Addrs()...)
 		}, func() []ma.Multiaddr {
 			var out []ma.Multiaddr
@@ -309,8 +308,7 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 				out = append(out, ai.Addrs...)
 			}
 			return out
-		})
-		g.addrOK.Store(&nd.dialOK)
+		}))
 	}
 	if err != nil {
 		cancel()
@@ -748,6 +746,19 @@ func (nd *Node) Publish(ctx context.Context, targets []peer.AddrInfo) []error {
 	}
 	wg.Wait()
 	return errs
+}
+
+// setDialOK installs the filter for the addresses this node may dial (dialableFor). The
+// gater and the address code read it through one atomic pointer, so it may be replaced
+// while the host runs.
+func (nd *Node) setDialOK(f func(ma.Multiaddr) bool) { nd.g.addrOK.Store(&f) }
+
+// dialOK says whether this node may dial a; with no filter installed, any address.
+func (nd *Node) dialOK(a ma.Multiaddr) bool {
+	if ok := nd.g.addrOK.Load(); ok != nil {
+		return (*ok)(a)
+	}
+	return true
 }
 
 // Start dials every bootstrap peer at once and returns when each has answered or
