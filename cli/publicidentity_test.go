@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"crypto/ed25519"
 	"os"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
+	ucli "github.com/urfave/cli/v3"
 )
 
 // A public node refuses to start with its sign-in on a network it does not hold the CA key of: one it
@@ -53,7 +56,7 @@ func TestPublicNodeAuthorityIsItsOwn(t *testing.T) {
 		{"public with sign-in off", Settings{Public: true, P2P: nets(relayEntry)}, ""},
 		{"p2p off", Settings{Public: true, P2P: p2p.Settings{Dir: dir, Networks: []p2p.Network{asAuthority}}}, ""},
 	} {
-		err := c.s.publicAuthority()
+		err := c.s.publicAuthority(true)
 		switch {
 		case c.want == "" && err != nil, c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
 			t.Errorf("%s: %v, want %q", c.name, err, c.want)
@@ -99,5 +102,53 @@ func TestPublicNodeKeepsDenyListsWithSignIn(t *testing.T) {
 		if a := adminAddr(pub, identity); a != "" {
 			t.Errorf("a public node ran the admin listener %q (sign-in %v)", a, identity)
 		}
+	}
+}
+
+// `config` only prints the settings, so a public sign-in setting whose CA key is in another user's
+// data dir prints and exits 0 (issue 1861); serve with the same settings, and a reload, still refuse
+// it, and the shape check (the same network twice) still refuses on `config` too.
+func TestConfigPrintSkipsCAKeyCheck(t *testing.T) {
+	dir := t.TempDir()                                                                     // holds no CA key
+	other, _, err := p2p.LoadEd25519(filepath.Join(t.TempDir(), "elsewhere.ca.key"), true) // the service user's key
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := p2p.FormatCA(other.Public().(ed25519.PublicKey))
+	body := func(extra string) string {
+		return "public: true\np2p:\n  enabled: true\n  dir: " + dir + "\n  networks:\n    - id: demo\n      ca: \"" + ca + "\"\n      authority: {member: true}\n" + extra
+	}
+	out, err := runCLI(t, body(""), "config")
+	if err != nil || !strings.Contains(out, "public: true") {
+		t.Fatalf("config: %v, %q, want it printed", err, out)
+	}
+	if _, err := runCLI(t, body(""), "serve"); err == nil || !strings.Contains(err.Error(), "founded") {
+		t.Fatalf("serve: %v, want the CA refusal", err)
+	}
+	if _, err := runCLI(t, body("    - id: demo\n      ca: \""+ca+"\"\n"), "config"); err == nil || !strings.Contains(err.Error(), "same network") {
+		t.Fatalf("config with a twin network: %v, want the shape refusal", err)
+	}
+
+	// A reload loads with the full checks: the file turns public after the first load.
+	path := filepath.Join(t.TempDir(), "ahto.yaml")
+	if err := os.WriteFile(path, []byte("log:\n  level: error\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(EnvPrefix+"CONFIG", "")
+	var got error
+	cmd := New("test")
+	cmd.Commands = append(cmd.Commands, &ucli.Command{Name: "reloadprobe", Action: func(ctx context.Context, _ *ucli.Command) error {
+		if err := os.WriteFile(path, []byte(body("")), 0o600); err != nil {
+			return err
+		}
+		_, _, got = reloadSettings(ctx)
+		return nil
+	}})
+	cmd.Writer, cmd.ErrWriter = &bytes.Buffer{}, &bytes.Buffer{}
+	if err := cmd.Run(t.Context(), []string{"ahto", "--config", path, "reloadprobe"}); err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || !strings.Contains(got.Error(), "founded") {
+		t.Fatalf("reload: %v, want the CA refusal", got)
 	}
 }
