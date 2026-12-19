@@ -712,6 +712,53 @@ One op log (comments), one shape of op (Term's names), one lease row. `opsOf` no
 - Peers settling one holder over sync (2.7), and a `ListRoles` call for a client that wants every
   role of a project at once.
 
+## A role names its parent and lists its child roles (2026-12-19, plan T11)
+
+Asked (owner, 2026-12-19): every agent the terminal app starts, with its workers and subagents,
+gets a role record, and the records form one tree, so one read of a role shows what hangs under it
+(who holds each child, whether its lease is live, when it last wrote).
+
+Found (origin/main at 4d0af163, 2026-12-19): the role record of 2026-12-18 had no link between roles.
+The one parent link in ahto, `runs.parent_run_id` (migration 00020, `src/runs/store.go`), is a
+column of the run table checked for existence by its caller only; roles have no table, only ops and
+one lease row in `schema_info`.
+
+Decided and built:
+
+- `ClaimRoleRequest.parent` (field 9) is the parent's id, `project/name`. It is stored in the
+  claim or takeover op (`body.role.parent`) and in the lease row (`parent`), and folded from the ops
+  when the row is absent, so it travels with sync and import like the rest of the log.
+- **Re-claim rule: the first parent is kept and never moved.** A claim, takeover or renewal that
+  names a different parent than the role has is refused with a clear error; the same parent, or
+  none, is accepted. A role with no parent may be given one by a later claim. Moving a role would
+  need a log entry and a re-check of every descendant for cycles, and nothing asks for it: a worker
+  that must change parents is a new role. This keeps the tree stable under concurrent claims and
+  the check for cycles to one walk up at claim time.
+- **A parent must exist** (have been claimed once; a released or lapsed parent still exists) **and
+  no cycle may form**: the walk up from the parent may not reach the role, and is capped at 64
+  levels. Both are `InvalidArgument` with the roles named; nothing is written.
+- `Role.parent` (12) is answered for every role. `Role.children` (13) is filled by `GetRole`: per
+  child its name, holder name, `live`, lease (epoch, until, seen), `last_note_at` (new in the
+  lease row, set when the holder writes a note, not at a renewal) and `depth`. With
+  `GetRoleRequest.subtree` (3) it lists every descendant in tree order, siblings by id.
+- Children are found by one scan of the lease rows that name a parent (`schema_info`, a few rows),
+  never of the op log. A role imported with ops only and no row appears among the children once
+  its next claim writes the row.
+- A restricted (read-grant) reader gets children with the holder name only, as for the role itself.
+- Surfaces: `ahto task role claim|takeover --parent`, `ahto task role show --subtree` (child lines
+  under the role), and the MCP/REST tools by the proto.
+
+Duplicate noted, not folded: a role's parent and the run tree's `parent_run_id` are the same idea
+(one tree edge) in two stores. They share nothing worth extracting today (the run column is checked by
+its caller, the role link is checked in the write), and a role is not a run. If a role is later tied
+to its run, the link should be a run id on the role, not a second tree.
+
+Cost: `GetRole` gains one `schema_info` query. Bench `BenchmarkRoleGet100` (0 children) and
+`BenchmarkRoleGet100Children20`: see the pull request.
+
+Not built: moving a role to another parent; a `ListRoles` call; names with a slash (Term's
+`<project>/<type>/worker/<session>` must be sent as one name without slashes).
+
 ## Status log
 
 - 2026-12-14: written from the owner-approved proposal of 2026-12-13 and the terminal app's two read-only
@@ -721,3 +768,5 @@ One op log (comments), one shape of op (Term's names), one lease row. `opsOf` no
   `ReleaseRole`, `TakeOverRole`, `NoteRole` and `GetRole`, the `ahto task role` commands and the
   `task_claim_role`, `task_release_role`, `task_take_over_role`, `task_note_role` and
   `task_get_role` MCP tools. See "A role with one holder, a lease and a handoff log".
+- 2026-12-19: a role names its parent (`ClaimRole.parent`) and `GetRole` lists its child roles
+  (plan T11). See "A role names its parent and lists its child roles".

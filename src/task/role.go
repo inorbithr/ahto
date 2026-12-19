@@ -76,6 +76,10 @@ type roleState struct {
 	Epoch  int64       `json:"epoch"`            // +1 at every change of holder
 	Seen   time.Time   `json:"seen"`             // the holder's last claim, renewal or note
 	Notes  int         `json:"notes"`            // handoff-log lines so far, for new keys
+	// Parent is the id of the role this one hangs under: set by the first claim that names
+	// one, never moved. NoteAt is when the holder last wrote a note.
+	Parent string    `json:"parent,omitempty"`
+	NoteAt time.Time `json:"note_at,omitempty"`
 	// Token is the hash of the holder's lease token. The token itself is in no op, row or
 	// log: it is shown once to the session that took the role.
 	Token string `json:"token,omitempty"`
@@ -123,6 +127,8 @@ type roleEvent struct {
 	Epoch  int64  `json:"epoch"`
 	From   string `json:"from,omitempty"`   // the session that lost the role
 	Reason string `json:"reason,omitempty"` // why: a takeover's, or "lease expired"
+	// Parent is the parent role's id, on a claim or takeover of a role that has one.
+	Parent string `json:"parent,omitempty"`
 	// Person is who made the call at the gateway: for a takeover, who forced it.
 	Person string `json:"person,omitempty"`
 
@@ -232,6 +238,9 @@ func foldRole(ops []*op, now time.Time) *roleFold {
 			case ev.Epoch == st.Epoch+1 && (ev.Event == "takeover" || !st.live(at)):
 				st.Holder = &roleHolder{Session: ev.By, Name: ev.Name, Node: ev.Node, Pane: ev.Pane, Since: at}
 				st.Epoch, st.Seen = ev.Epoch, at
+				if st.Parent == "" {
+					st.Parent = ev.Parent
+				}
 			case st.Holder != nil && ev.Epoch == st.Epoch && ev.By != st.Holder.Session:
 				if f.conflict == nil {
 					f.conflict = &taskv1.RoleConflict{Epoch: st.Epoch, Sessions: []string{st.Holder.Session}}
@@ -251,6 +260,9 @@ func foldRole(ops []*op, now time.Time) *roleFold {
 			st.Notes++
 			if at.After(st.Seen) {
 				st.Seen = at
+			}
+			if at.After(st.NoteAt) {
+				st.NoteAt = at
 			}
 			switch ev.Kind {
 			case "drop":
@@ -368,12 +380,15 @@ func staleEpoch(got int64, rs *roleState, now time.Time) error {
 }
 
 // takeSeat makes h the holder in a write: epoch + 1, one claim or takeover op.
-func (w *writer) takeSeat(id string, rs *roleState, h *roleHolder, event, reason, person string, now time.Time) (token string, err error) {
+func (w *writer) takeSeat(id string, rs *roleState, h *roleHolder, event, reason, person, parent string, now time.Time) (token string, err error) {
 	token, hash, err := mintToken()
 	if err != nil {
 		return "", err
 	}
-	ev := &roleEvent{Event: event, By: h.Session, Name: h.Name, Node: h.Node, Pane: h.Pane, Epoch: rs.Epoch + 1, Reason: reason, Person: person}
+	if parent, err = w.resolveParent(id, rs, parent); err != nil {
+		return "", err
+	}
+	ev := &roleEvent{Event: event, By: h.Session, Name: h.Name, Node: h.Node, Pane: h.Pane, Epoch: rs.Epoch + 1, Reason: reason, Person: person, Parent: parent}
 	if rs.Holder != nil {
 		ev.From = rs.Holder.Session
 	}
@@ -384,13 +399,62 @@ func (w *writer) takeSeat(id string, rs *roleState, h *roleHolder, event, reason
 	if _, err := w.append(id, "comment", &body{Text: line, Role: ev}); err != nil {
 		return "", err
 	}
-	rs.Holder, rs.Epoch, rs.Seen, rs.Token = h, ev.Epoch, now, hash
+	rs.Holder, rs.Epoch, rs.Seen, rs.Token, rs.Parent = h, ev.Epoch, now, hash, parent
 	return token, w.saveRole(id, rs)
+}
+
+// roleParentDepth bounds the walk up a chain of parents, so a damaged log cannot loop it.
+const roleParentDepth = 64
+
+// parentOf reads the parent id of a request: empty, or a valid project/name.
+func parentOf(req *taskv1.ClaimRoleRequest) (string, error) {
+	p := strings.TrimSpace(req.GetParent())
+	if p == "" {
+		return "", nil
+	}
+	project, name, ok := strings.Cut(p, "/")
+	if !ok {
+		return "", invalid("parent %q is not a role id: write project/name", p)
+	}
+	return roleID(project, name)
+}
+
+// resolveParent is the parent the role has after a claim that names parent (or none): the
+// first parent given is kept and never moved, so a different one is refused; a new parent
+// must be a role that exists and must not be this role or one below it.
+func (w *writer) resolveParent(id string, rs *roleState, parent string) (string, error) {
+	switch {
+	case parent == "" || parent == rs.Parent:
+		return rs.Parent, nil
+	case rs.Parent != "":
+		return "", invalid("%s hangs under %s and is not moved: parent %s refused (a role keeps the parent of its first claim)", id, rs.Parent, parent)
+	}
+	for p, n := parent, 0; p != ""; n++ {
+		if p == id {
+			return "", invalid("parent %s of %s would make a cycle: %s is %s or below it", parent, id, parent, id)
+		}
+		if n >= roleParentDepth {
+			return "", invalid("parent %s of %s is more than %d levels deep", parent, id, roleParentDepth)
+		}
+		up, err := w.roleState(p)
+		if err != nil {
+			return "", err
+		}
+		if up.Epoch == 0 {
+			return "", invalid("parent %s does not exist: claim it before its children", p)
+		}
+		p = up.Parent
+	}
+	return parent, nil
 }
 
 // ClaimRole takes the role, renews the lease of its holder, or refuses.
 func (st *Store) ClaimRole(ctx context.Context, req *taskv1.ClaimRoleRequest) (*taskv1.ClaimRoleResponse, error) {
 	id, err := roleID(req.GetProject(), req.GetName())
+	if err != nil {
+		return nil, err
+	}
+	parent, err := parentOf(req)
 	if err != nil {
 		return nil, err
 	}
@@ -411,6 +475,9 @@ func (st *Store) ClaimRole(ctx context.Context, req *taskv1.ClaimRoleRequest) (*
 			if req.GetEpoch() != rs.Epoch {
 				return staleEpoch(req.GetEpoch(), rs, now)
 			}
+			if parent != "" && parent != rs.Parent {
+				return invalid("%s hangs under %q: a parent is set at a claim, not at a renewal", id, rs.Parent)
+			}
 			// Only the lease moves: a renewal is a row, never an op.
 			rs.Seen, resp.Renewed = now, true
 			renewed = roleView(id, rs, now)
@@ -424,7 +491,7 @@ func (st *Store) ClaimRole(ctx context.Context, req *taskv1.ClaimRoleRequest) (*
 		if rs.Holder != nil {
 			reason, resp.TookOver = "lease expired", true
 		}
-		resp.Token, err = w.takeSeat(id, rs, h, "claim", reason, who(ctx), now)
+		resp.Token, err = w.takeSeat(id, rs, h, "claim", reason, who(ctx), parent, now)
 		return err
 	})
 	if err != nil {
@@ -450,6 +517,10 @@ func (st *Store) TakeOverRole(ctx context.Context, req *taskv1.TakeOverRoleReque
 	if err := noControl("reason", req.GetReason()); err != nil {
 		return nil, err
 	}
+	parent, err := parentOf(c)
+	if err != nil {
+		return nil, err
+	}
 	reason, _ := clean(req.GetReason(), roleTextMax)
 	if reason == "" {
 		return nil, invalid("reason is empty: say why the role is taken")
@@ -468,7 +539,7 @@ func (st *Store) TakeOverRole(ctx context.Context, req *taskv1.TakeOverRoleReque
 		if rs.Holder != nil {
 			resp.FromSession = rs.Holder.Session
 		}
-		resp.Token, err = w.takeSeat(id, rs, h, "takeover", reason, who(ctx), now)
+		resp.Token, err = w.takeSeat(id, rs, h, "takeover", reason, who(ctx), parent, now)
 		return err
 	})
 	if err != nil {
@@ -561,7 +632,7 @@ func (st *Store) NoteRole(ctx context.Context, req *taskv1.NoteRoleRequest) (*ta
 			return err
 		}
 		rs.Notes++
-		rs.Seen = now
+		rs.Seen, rs.NoteAt = now, now
 		return w.saveRole(id, rs)
 	})
 	if err != nil {
@@ -648,7 +719,60 @@ func (st *Store) getRole(ctx context.Context, req *taskv1.GetRoleRequest, full b
 	if err != nil {
 		return nil, err
 	}
+	if r.Children, err = st.roleChildren(ctx, id, req.GetSubtree()); err != nil {
+		return nil, err
+	}
 	return &taskv1.GetRoleResponse{Role: r, Summary: sum}, nil
+}
+
+// roleChildren answers the roles under id: its direct children, or with subtree every
+// descendant in tree order (siblings by id). It reads the lease rows, one scan of the few
+// rows that name a parent, never the op log. A role imported with no row shows once it is
+// next claimed.
+func (st *Store) roleChildren(ctx context.Context, id string, subtree bool) ([]*taskv1.RoleChild, error) {
+	rows, err := st.db.QueryContext(ctx, `SELECT key, value FROM schema_info WHERE key LIKE ? AND value LIKE '%"parent":"%' ORDER BY key`, keyRolePrefix+"%")
+	if err != nil {
+		return nil, err
+	}
+	byParent := map[string][]string{}
+	states := map[string]*roleState{}
+	for rows.Next() {
+		var key, raw string
+		if err := rows.Scan(&key, &raw); err != nil {
+			return nil, errors.Join(err, rows.Close())
+		}
+		var rs roleState
+		if json.Unmarshal([]byte(raw), &rs) != nil || rs.Parent == "" {
+			continue
+		}
+		cid := strings.TrimPrefix(key, keyRolePrefix)
+		byParent[rs.Parent], states[cid] = append(byParent[rs.Parent], cid), &rs
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(byParent[id]) == 0 {
+		return nil, err
+	}
+	now := st.wall()
+	var out []*taskv1.RoleChild
+	var walk func(parent string, depth int32)
+	walk = func(parent string, depth int32) {
+		for _, cid := range byParent[parent] {
+			out = append(out, childView(cid, states[cid], depth, now))
+			if subtree && depth < roleParentDepth {
+				walk(cid, depth+1)
+			}
+		}
+	}
+	walk(id, 1)
+	return out, nil
+}
+
+func childView(id string, rs *roleState, depth int32, now time.Time) *taskv1.RoleChild {
+	v := roleView(id, rs, now)
+	c := &taskv1.RoleChild{Project: v.Project, Name: v.Name, Role: id, Parent: rs.Parent, HolderName: v.GetHolder().GetName(), Live: v.Live, Lease: v.Lease, Depth: depth}
+	if !rs.NoteAt.IsZero() {
+		c.LastNoteAt = timestamppb.New(rs.NoteAt)
+	}
+	return c
 }
 
 // role reads a role outside a write; summary, when not nil, gets a sentence for a person.
@@ -704,7 +828,7 @@ func (st *Store) role(ctx context.Context, id string, summary *string, full bool
 // roleView is the role as its lease says, with no log: what a renewal answers.
 func roleView(id string, rs *roleState, now time.Time) *taskv1.Role {
 	project, name, _ := strings.Cut(id, "/")
-	out := &taskv1.Role{Project: project, Name: name, Role: id, Hop: rs.hop(), Live: rs.live(now), Lease: &taskv1.RoleLease{Epoch: rs.Epoch}}
+	out := &taskv1.Role{Project: project, Name: name, Role: id, Parent: rs.Parent, Hop: rs.hop(), Live: rs.live(now), Lease: &taskv1.RoleLease{Epoch: rs.Epoch}}
 	if h := rs.Holder; h != nil {
 		out.Holder = &taskv1.RoleHolder{Session: h.Session, Name: h.Name, Node: h.Node, Pane: h.Pane, Since: timestamppb.New(h.Since)}
 		out.Lease.Until, out.Lease.SeenAt = timestamppb.New(rs.until()), timestamppb.New(rs.Seen)
