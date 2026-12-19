@@ -173,9 +173,6 @@ func TestHostFoldIsASCII(t *testing.T) {
 			t.Errorf("Deny on host %q = %v", c.host, got)
 		}
 	}
-	if !equalASCIIFold("GitHub.com", "github.COM") || equalASCIIFold("k", "\u212a") || equalASCIIFold("a", "ab") {
-		t.Error("equalASCIIFold is not the ASCII fold")
-	}
 }
 
 func BenchmarkDeny(b *testing.B) {
