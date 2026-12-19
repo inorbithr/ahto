@@ -760,6 +760,79 @@ do not count (`TestReviewedNote`, with the shape of markdown.tsx:185). The reaso
 `aside_reason` (security.proto field 25, `query.Finding.AsideReason`, set from `Hit.Reason`), so the API answer
 carries it (`TestAsideReason`).
 
+## Red team (2026-12-19): the demo proxy read a client address from X-Forwarded-For
+
+**What was believed.** The demo's Caddy (deploy role `Caddyfile.j2`) hands the gateway one client
+address per visitor, so a visitor cannot pick a fresh per-client rate-limit bucket by sending
+address headers. It trusts only the CDN's published ranges (`trusted_proxies` with
+`trusted_proxies_strict`), reads the client from `client_ip_headers CF-Connecting-IP
+X-Forwarded-For`, and overwrites `CF-Connecting-IP`, `X-Real-IP` and `X-Forwarded-For` with
+`{client_ip}` before the gateway's loopback-trusting limiter (`clientOf`) reads them.
+
+**Method.** First a read-only header check against the demo itself, approved by the owner. It
+compared how many sign-in starts a plain run and a forged-header run got before the gateway's own
+429. The first run's FAIL came from the script: it counted every non-429 answer as an answer. The
+fixed script (#1856, #1866, #1869) showed that the CDN edge refuses any client request that
+carries `CF-Connecting-IP` (403, "error code: 1000"), so neither forged form reaches the origin.
+The owner confirmed the zone has no Workers, Snippets, Transform rules or Tunnel. The Caddy rule
+itself was then tested without the CDN: a real Caddy 2.11.8 with the template's global block and
+proxy lines, in front of a gateway with a per-client bucket of 3, in a throwaway test (#1871) and
+in a separate lab with an echo upstream. No shared host was attacked.
+
+**Result.** A request from an untrusted peer had every address header overwritten with the socket
+peer. A trusted peer's real `CF-Connecting-IP` won over a forged `X-Forwarded-For`. A trusted
+peer that sent no `CF-Connecting-IP` and one `X-Forwarded-For` entry was keyed on that entry:
+Caddy takes the right-most address outside the trusted ranges, so each forged value got a fresh
+bucket (four 200s on a bucket of 3). `trusted_proxies_strict` does not cover this shape. Reaching
+it needs a sender inside the CDN ranges that omits `CF-Connecting-IP`, plus the origin address;
+none was found. Rated Low (CVSS 4.0 `AV:N/AC:H/AT:P/PR:N/UI:N/VC:N/VI:N/VA:L/SC:N/SI:N/SA:N`):
+if reached, the request and sign-in-start limits stop counting per client, and the sign-in-start
+pool can be crowded out. Nothing can be read or written.
+
+**What was built (#1871, merged as `78b9d893`, on the demo since 2026-12-19).**
+- The template reads the client address from `CF-Connecting-IP` only; a trusted peer that sends
+  none is keyed on its own address. Strict mode and the three overwrites stay.
+- `TestProxyClientAddressRule` (`src/protocol/limit_test.go`) runs a real Caddy with the
+  template's rules and covers an untrusted peer, a trusted peer with the header, and a trusted
+  peer without it, with and without a real client appended. With the old line only the
+  no-header shape fails.
+- `deploy/ansible/tests/render-caddy.yml` asserts the line is exactly
+  `client_ip_headers CF-Connecting-IP`, since CI has no Caddy and the test skips there.
+
+The red team re-ran the Caddy test on the merged head with a real Caddy (all four shapes pass;
+the old line fails the no-header shape) and checked the demo's version by one signed-out GET
+(`v0.2.9-12-gb3556899`, which contains `78b9d893`).
+
+**Lesson.** A proxy rule is only checked by sending requests through it. Name one address header,
+the one the trusted proxy always sets, and key everything else on the socket peer.
+
+## Red team (2026-12-18): a signed-out invite peek before the identity log was read
+
+**What was believed.** A node that restarts serves its public identity routes safely while its
+identity log is still empty.
+
+**Method.** Code reading of the invite records added in 0.2.7 (#1832), then a throwaway
+in-process test on main `36269842`. No live instance was used.
+
+**Result.** `Snapshot.Invite` and `Snapshot.Invites` had no guard for a nil snapshot, which is
+what the log answers before its first entry is read. `PeekInvite`, which a signed-out caller may
+call on a node with sign-in on, reached them and panicked. Over HTTP the panic was recovered per
+request; over gRPC a process exit was suspected and not proven. The window is a restart before
+the log first publishes, or a sign-in node with an empty log. Rated Low (CVSS 4.0
+`AV:N/AC:H/AT:P/PR:N/UI:N/VC:N/VI:N/VA:L/SC:N/SI:N/SA:N`).
+
+**What was built (#1846, merged as `eb8aa371`, first released in 0.2.8).**
+- `Snapshot.Invite` and `Snapshot.Invites` answer nothing on a nil snapshot, as `CertStale` and
+  `HasLinks` already did.
+- `TestPeekInviteBeforeTheLogIsRead` and `TestNilSnapshotInvites` are the regression tests; with
+  the guard removed both fail.
+
+The red team re-ran the probe on the PR head (`3091ccdf`): a peek before the log is read answers
+NotFound (HOLDS). The merged content equals that head, and the demo ran it from 2026-12-18.
+
+**Lesson.** A method on a snapshot that can be nil must answer on nil; the earlier methods did,
+and the new ones did not copy that.
+
 ## Red team (2026-12-16): the raw and Arrow HTTP routes skipped authorization (GHSA-v4gm-j8rq-p9p8)
 
 **What was believed.** Every read on the gateway is decided by `protocol.Options.Authorize`:
