@@ -237,3 +237,36 @@ func TestCallJSON(t *testing.T) {
 		t.Error("an answer past 1 MiB was read whole")
 	}
 }
+
+// SignInHTTPNetwork and ChallengeProofHTTP both go through the one challenge fetch: each
+// sends exactly one challenge request, with the same method, path and body.
+func TestSignInHTTPNetworkAndChallengeProofShareTheChallengeFetch(t *testing.T) {
+	var shapes []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/identity/signin/challenge", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		shapes = append(shapes, r.Method+" "+r.URL.Path+" "+string(b)+" "+r.Header.Get("Content-Type"))
+		out, _ := protojson.Marshal(&identityv1.CreateSignInChallengeResponse{Nonce: []byte("0123456789abcdef0123456789abcdef"), NetworkFingerprint: "fp", Audience: testSelf})
+		_, _ = w.Write(out)
+	})
+	mux.HandleFunc("/v1/identity/signin", func(w http.ResponseWriter, _ *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: protocol.SessionCookie, Value: "secret"})
+		_, _ = w.Write([]byte("{}"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	_, priv, _ := ed25519.GenerateKey(nil)
+	ctx := context.Background()
+
+	sess, fp, err := SignInHTTPNetwork(ctx, srv.URL, priv, "fp", testSelf)
+	if err != nil || sess != "secret" || fp != "fp" {
+		t.Fatalf("SignInHTTPNetwork: %q %q %v", sess, fp, err)
+	}
+	nonce, proof, err := ChallengeProofHTTP(ctx, srv.URL, priv, "fp", testSelf)
+	if err != nil || len(nonce) == 0 || proof == nil {
+		t.Fatalf("ChallengeProofHTTP: %v %v", proof, err)
+	}
+	if len(shapes) != 2 || shapes[0] != shapes[1] {
+		t.Errorf("challenge requests differ or are not one per call: %q", shapes)
+	}
+}
