@@ -3,7 +3,10 @@
 # restarts it, then waits up to 300 s (270 s for the repository heads to load, behind a port that
 # is already open and answers /readyz 503 until they are in, plus a margin) for the gateway to
 # answer /readyz (scripts/wait-ready.sh) and fails when it does not (atlas/studies/0007-demo-server.md). The host is an argument,
-# never written in the repository.
+# never written in the repository. The wait and the version line run as the unit's own user
+# (User= of ahto, root when empty): `ahto config` loads the settings, and a public node with
+# sign-in on needs the CA key that lives in that user's data dir. The script text is passed to
+# bash -c, so the user needs no read access to /opt/ahto/src.
 #
 #   scripts/deploy.sh root@<host>         source, build, restart ahto
 #   UI=1 scripts/deploy.sh root@<host>    the built UI in ui/app/dist too
@@ -37,5 +40,9 @@ install -m 0755 dist/ahto /usr/local/bin/ahto.new
 mv /usr/local/bin/ahto.new /usr/local/bin/ahto
 rm -f /usr/local/bin/ahto-engine
 systemctl restart ahto
-AHTO=/usr/local/bin/ahto scripts/wait-ready.sh /etc/ahto/ahto.yaml
-/usr/local/bin/ahto --version"
+svc=\$(systemctl show -p User --value ahto)
+svc=\${svc:-root}
+# The unit's own environment (AHTO_ENV selects the settings overlay the service reads).
+unitenv=\$(systemctl show -p Environment --value ahto)
+runuser -u \$svc -- env \$unitenv AHTO=/usr/local/bin/ahto bash -c \"\$(cat scripts/wait-ready.sh)\" wait-ready.sh /etc/ahto/ahto.yaml
+runuser -u \$svc -- env \$unitenv /usr/local/bin/ahto --version"
