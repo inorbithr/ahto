@@ -630,7 +630,7 @@ func TestRoleParentIsKeptNotMoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A renewal with another parent is refused; the same one, or none, is fine.
-	if _, err := claimUnder(st, "w", "p-w", "term/b"); err == nil || !strings.Contains(err.Error(), "renewal") {
+	if _, err := claimUnder(st, "w", "p-w", "term/b"); err == nil || !strings.Contains(err.Error(), "not moved") {
 		t.Fatalf("renewal with another parent = %v", err)
 	}
 	if _, err := claimUnder(st, "w", "p-w", "term/a"); err != nil {
@@ -643,5 +643,40 @@ func TestRoleParentIsKeptNotMoved(t *testing.T) {
 	}
 	if out, err := claimUnder(st, "w", "p-w2", ""); err != nil || out.GetRole().GetParent() != "term/a" {
 		t.Fatalf("new holder with no parent = %v, %v", out, err)
+	}
+}
+
+func TestRoleRenewalGivesAParentToAParentlessRole(t *testing.T) {
+	clk := newClock()
+	path := filepath.Join(t.TempDir(), "tasks.duckdb")
+	st := roleStore(t, path, clk)
+	for _, n := range []string{"a", "b"} {
+		if _, err := st.ClaimRole(t.Context(), &taskv1.ClaimRoleRequest{Project: "term", Name: n, Session: "s-" + n}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := claimUnder(st, "w", "p-w", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := claimUnder(st, "w", "p-w", "term/ghost"); err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("renewal naming an unknown parent = %v", err)
+	}
+	out, err := claimUnder(st, "w", "p-w", "term/a")
+	if err != nil || !out.GetRenewed() || out.GetRole().GetParent() != "term/a" {
+		t.Fatalf("renewal with a parent = %v, %v", out, err)
+	}
+	if _, err := claimUnder(st, "w", "p-w", "term/b"); err == nil || !strings.Contains(err.Error(), "not moved") {
+		t.Fatalf("renewal naming another parent = %v", err)
+	}
+	if kids := childrenOf(t, st, "a", false).GetRole().GetChildren(); len(kids) != 1 || kids[0].GetRole() != "term/w" {
+		t.Fatalf("children of a = %v", kids)
+	}
+	// The ops alone give the same parent.
+	ops, err := st.ops(t.Context(), roleOpsQuery, "term/w")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := foldRole(ops, clk.now()).state.Parent; got != "term/a" {
+		t.Fatalf("parent folded from the ops = %q", got)
 	}
 }

@@ -58,7 +58,7 @@ var (
 	roleKinds    = []string{"objective", "decision", "done", "pending", "constraint", "note", "link", "monitor", "worker", "drop"}
 	roleRefKinds = []string{"commit", "pr", "task", "ask", "artifact", "rfc", "adr", "test", "worktree"}
 	roleStates   = []string{"ready", "doing", "blocked", "done"}
-	roleEvents   = []string{"claim", "takeover", "release", "note"}
+	roleEvents   = []string{"claim", "takeover", "release", "note", "parent"}
 )
 
 // roleHolder is the session that holds a role.
@@ -248,6 +248,11 @@ func foldRole(ops []*op, now time.Time) *roleFold {
 				if !slices.Contains(f.conflict.Sessions, ev.By) {
 					f.conflict.Sessions = append(f.conflict.Sessions, ev.By)
 				}
+			}
+		case "parent":
+			// A holder names a parent on a role that has none: the first one in log order stays.
+			if st.Holder != nil && ev.By == st.Holder.Session && ev.Epoch == st.Epoch && st.Parent == "" {
+				st.Parent = ev.Parent
 			}
 		case "release":
 			if st.Holder != nil && ev.By == st.Holder.Session && ev.Epoch == st.Epoch {
@@ -476,7 +481,19 @@ func (st *Store) ClaimRole(ctx context.Context, req *taskv1.ClaimRoleRequest) (*
 				return staleEpoch(req.GetEpoch(), rs, now)
 			}
 			if parent != "" && parent != rs.Parent {
-				return invalid("%s hangs under %q: a parent is set at a claim, not at a renewal", id, rs.Parent)
+				if rs.Parent != "" {
+					return invalid("%s hangs under %s and is not moved: parent %s refused (a role keeps its first parent)", id, rs.Parent, parent)
+				}
+				// A role claimed with no parent may be given one by its holder at a renewal:
+				// one op carries it, so it travels with the log.
+				if _, err := w.resolveParent(id, rs, parent); err != nil {
+					return err
+				}
+				ev := &roleEvent{Event: "parent", By: rs.Holder.Session, Epoch: rs.Epoch, Parent: parent, Person: who(ctx)}
+				if _, err := w.append(id, "comment", &body{Text: "parent " + parent, Role: ev}); err != nil {
+					return err
+				}
+				rs.Parent = parent
 			}
 			// Only the lease moves: a renewal is a row, never an op.
 			rs.Seen, resp.Renewed = now, true

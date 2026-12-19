@@ -744,6 +744,10 @@ Decided and built:
 - Children are found by one scan of the lease rows that name a parent (`schema_info`, a few rows),
   never of the op log. A role imported with ops only and no row appears among the children once
   its next claim writes the row.
+- A renewal that names a parent on a role that has none sets it, with one `parent` op from the
+  holder (the first in log order stays); a different parent than the role has stays refused. A parent
+  known only from an imported log (no lease row yet) reads as "does not exist" until it is claimed
+  here, as for children.
 - A restricted (read-grant) reader gets children with the holder name only, as for the role itself.
 - Surfaces: `ahto task role claim|takeover --parent`, `ahto task role show --subtree` (child lines
   under the role), and the MCP/REST tools by the proto.
