@@ -2,13 +2,15 @@
 # Cloudflare carries its real client in CF-Connecting-IP (Cloudflare overwrites a client-sent
 # one); a request that reached this host directly comes from a peer outside the Cloudflare
 # ranges, so Caddy ignores every client-sent address header and {client_ip} is the socket peer.
+# The client address is read from CF-Connecting-IP only; a trusted peer that sends none is keyed
+# on its own address.
 # ahto's limiter trusts CF-Connecting-IP and X-Real-IP from a loopback peer, so below both are
 # overwritten with {client_ip}: a forged one gets no fresh rate-limit bucket (atlas/study 0123).
 {
 	servers {
 		trusted_proxies static {{ ahto_cloudflare_ranges | join(' ') }}
 		trusted_proxies_strict
-		client_ip_headers CF-Connecting-IP X-Forwarded-For
+		client_ip_headers CF-Connecting-IP
 	}
 }
 
