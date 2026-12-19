@@ -277,6 +277,9 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		return key, ok
 	})
 	ts.SetPublic(cfg.Public)
+	// The full view of a role is the tasks.write grant's; with sign-in off every caller is
+	// the owner's own machine and has it.
+	ts.WithRoleView(func(ctx context.Context) bool { return m == nil || m.svc.MayWriteTask(ctx, "") })
 	ags.SetTasks(func(ctx context.Context, id string) (bool, error) { // a run ties to a task the caller may write
 		_, ok := ts.RepositoryOf(id)
 		return ok && (m == nil || m.svc.MayWriteTask(ctx, id)), nil

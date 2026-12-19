@@ -51,6 +51,11 @@ const (
 	TaskService_CreateTaskIssue_FullMethodName = "/ahto.task.v1.TaskService/CreateTaskIssue"
 	TaskService_Export_FullMethodName          = "/ahto.task.v1.TaskService/Export"
 	TaskService_Import_FullMethodName          = "/ahto.task.v1.TaskService/Import"
+	TaskService_ClaimRole_FullMethodName       = "/ahto.task.v1.TaskService/ClaimRole"
+	TaskService_ReleaseRole_FullMethodName     = "/ahto.task.v1.TaskService/ReleaseRole"
+	TaskService_TakeOverRole_FullMethodName    = "/ahto.task.v1.TaskService/TakeOverRole"
+	TaskService_NoteRole_FullMethodName        = "/ahto.task.v1.TaskService/NoteRole"
+	TaskService_GetRole_FullMethodName         = "/ahto.task.v1.TaskService/GetRole"
 )
 
 // TaskServiceClient is the client API for TaskService service.
@@ -144,6 +149,28 @@ type TaskServiceClient interface {
 	// worked out again from the whole log. Any other format is refused. Importing the
 	// same export twice is the same as once.
 	Import(ctx context.Context, in *ImportRequest, opts ...grpc.CallOption) (*ImportResponse, error)
+	// Takes the role of a project for a session, or renews the lease when the session
+	// already holds it (atlas/rfc/0056, section of 2026-12-18). A role is one task under the
+	// project, made on the first claim. While another session holds a live lease the call
+	// is refused with FAILED_PRECONDITION "held by <session>, alive <time ago>"; after the
+	// lease ran out the claim takes the role and the change of holder is logged. A new holder
+	// gets a lease token in the answer, once; the holder renews by claiming again with the
+	// token, and a renewal writes no op: call it at least every 30 seconds, the lease holds 120.
+	ClaimRole(ctx context.Context, in *ClaimRoleRequest, opts ...grpc.CallOption) (*ClaimRoleResponse, error)
+	// Gives the role up. Only the holder may, with its lease token; the next claim takes it
+	// at once.
+	ReleaseRole(ctx context.Context, in *ReleaseRoleRequest, opts ...grpc.CallOption) (*ReleaseRoleResponse, error)
+	// Takes the role from a holder whose lease is still live. Owner only (the admin
+	// grant); a reason is required, and the op names who did it and who lost the role.
+	TakeOverRole(ctx context.Context, in *TakeOverRoleRequest, opts ...grpc.CallOption) (*TakeOverRoleResponse, error)
+	// Appends one short line to the role's handoff log. Only the holder may, with its lease
+	// token, and only at its own epoch; a second session, or a holder that lost the role, is
+	// refused with who holds it. Text is masked for secrets, and cut at 400 characters.
+	NoteRole(ctx context.Context, in *NoteRoleRequest, opts ...grpc.CallOption) (*NoteRoleResponse, error)
+	// Reads a role: the holder, the lease, the hop and the log folded to its latest entry
+	// for each kind and key. The next holder reads it on start. Reading renews nothing. A
+	// caller with only the read grant gets the restricted view (see Role.restricted).
+	GetRole(ctx context.Context, in *GetRoleRequest, opts ...grpc.CallOption) (*GetRoleResponse, error)
 }
 
 type taskServiceClient struct {
@@ -373,6 +400,56 @@ func (c *taskServiceClient) Import(ctx context.Context, in *ImportRequest, opts 
 	return out, nil
 }
 
+func (c *taskServiceClient) ClaimRole(ctx context.Context, in *ClaimRoleRequest, opts ...grpc.CallOption) (*ClaimRoleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ClaimRoleResponse)
+	err := c.cc.Invoke(ctx, TaskService_ClaimRole_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *taskServiceClient) ReleaseRole(ctx context.Context, in *ReleaseRoleRequest, opts ...grpc.CallOption) (*ReleaseRoleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReleaseRoleResponse)
+	err := c.cc.Invoke(ctx, TaskService_ReleaseRole_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *taskServiceClient) TakeOverRole(ctx context.Context, in *TakeOverRoleRequest, opts ...grpc.CallOption) (*TakeOverRoleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TakeOverRoleResponse)
+	err := c.cc.Invoke(ctx, TaskService_TakeOverRole_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *taskServiceClient) NoteRole(ctx context.Context, in *NoteRoleRequest, opts ...grpc.CallOption) (*NoteRoleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(NoteRoleResponse)
+	err := c.cc.Invoke(ctx, TaskService_NoteRole_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *taskServiceClient) GetRole(ctx context.Context, in *GetRoleRequest, opts ...grpc.CallOption) (*GetRoleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetRoleResponse)
+	err := c.cc.Invoke(ctx, TaskService_GetRole_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // TaskServiceServer is the server API for TaskService service.
 // All implementations must embed UnimplementedTaskServiceServer
 // for forward compatibility.
@@ -464,6 +541,28 @@ type TaskServiceServer interface {
 	// worked out again from the whole log. Any other format is refused. Importing the
 	// same export twice is the same as once.
 	Import(context.Context, *ImportRequest) (*ImportResponse, error)
+	// Takes the role of a project for a session, or renews the lease when the session
+	// already holds it (atlas/rfc/0056, section of 2026-12-18). A role is one task under the
+	// project, made on the first claim. While another session holds a live lease the call
+	// is refused with FAILED_PRECONDITION "held by <session>, alive <time ago>"; after the
+	// lease ran out the claim takes the role and the change of holder is logged. A new holder
+	// gets a lease token in the answer, once; the holder renews by claiming again with the
+	// token, and a renewal writes no op: call it at least every 30 seconds, the lease holds 120.
+	ClaimRole(context.Context, *ClaimRoleRequest) (*ClaimRoleResponse, error)
+	// Gives the role up. Only the holder may, with its lease token; the next claim takes it
+	// at once.
+	ReleaseRole(context.Context, *ReleaseRoleRequest) (*ReleaseRoleResponse, error)
+	// Takes the role from a holder whose lease is still live. Owner only (the admin
+	// grant); a reason is required, and the op names who did it and who lost the role.
+	TakeOverRole(context.Context, *TakeOverRoleRequest) (*TakeOverRoleResponse, error)
+	// Appends one short line to the role's handoff log. Only the holder may, with its lease
+	// token, and only at its own epoch; a second session, or a holder that lost the role, is
+	// refused with who holds it. Text is masked for secrets, and cut at 400 characters.
+	NoteRole(context.Context, *NoteRoleRequest) (*NoteRoleResponse, error)
+	// Reads a role: the holder, the lease, the hop and the log folded to its latest entry
+	// for each kind and key. The next holder reads it on start. Reading renews nothing. A
+	// caller with only the read grant gets the restricted view (see Role.restricted).
+	GetRole(context.Context, *GetRoleRequest) (*GetRoleResponse, error)
 	mustEmbedUnimplementedTaskServiceServer()
 }
 
@@ -536,6 +635,21 @@ func (UnimplementedTaskServiceServer) Export(context.Context, *ExportRequest) (*
 }
 func (UnimplementedTaskServiceServer) Import(context.Context, *ImportRequest) (*ImportResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Import not implemented")
+}
+func (UnimplementedTaskServiceServer) ClaimRole(context.Context, *ClaimRoleRequest) (*ClaimRoleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ClaimRole not implemented")
+}
+func (UnimplementedTaskServiceServer) ReleaseRole(context.Context, *ReleaseRoleRequest) (*ReleaseRoleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReleaseRole not implemented")
+}
+func (UnimplementedTaskServiceServer) TakeOverRole(context.Context, *TakeOverRoleRequest) (*TakeOverRoleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method TakeOverRole not implemented")
+}
+func (UnimplementedTaskServiceServer) NoteRole(context.Context, *NoteRoleRequest) (*NoteRoleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method NoteRole not implemented")
+}
+func (UnimplementedTaskServiceServer) GetRole(context.Context, *GetRoleRequest) (*GetRoleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetRole not implemented")
 }
 func (UnimplementedTaskServiceServer) mustEmbedUnimplementedTaskServiceServer() {}
 func (UnimplementedTaskServiceServer) testEmbeddedByValue()                     {}
@@ -929,6 +1043,96 @@ func _TaskService_Import_Handler(srv interface{}, ctx context.Context, dec func(
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TaskService_ClaimRole_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ClaimRoleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).ClaimRole(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_ClaimRole_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).ClaimRole(ctx, req.(*ClaimRoleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TaskService_ReleaseRole_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReleaseRoleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).ReleaseRole(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_ReleaseRole_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).ReleaseRole(ctx, req.(*ReleaseRoleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TaskService_TakeOverRole_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TakeOverRoleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).TakeOverRole(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_TakeOverRole_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).TakeOverRole(ctx, req.(*TakeOverRoleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TaskService_NoteRole_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(NoteRoleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).NoteRole(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_NoteRole_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).NoteRole(ctx, req.(*NoteRoleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TaskService_GetRole_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetRoleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).GetRole(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_GetRole_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).GetRole(ctx, req.(*GetRoleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // TaskService_ServiceDesc is the grpc.ServiceDesc for TaskService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1015,6 +1219,26 @@ var TaskService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Import",
 			Handler:    _TaskService_Import_Handler,
+		},
+		{
+			MethodName: "ClaimRole",
+			Handler:    _TaskService_ClaimRole_Handler,
+		},
+		{
+			MethodName: "ReleaseRole",
+			Handler:    _TaskService_ReleaseRole_Handler,
+		},
+		{
+			MethodName: "TakeOverRole",
+			Handler:    _TaskService_TakeOverRole_Handler,
+		},
+		{
+			MethodName: "NoteRole",
+			Handler:    _TaskService_NoteRole_Handler,
+		},
+		{
+			MethodName: "GetRole",
+			Handler:    _TaskService_GetRole_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

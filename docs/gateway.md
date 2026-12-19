@@ -8,7 +8,7 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are thirteen backends, all inside the process, and 144 rpcs (`/readyz`
+With no configuration there are thirteen backends, all inside the process, and 149 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
 [sign-in](identity.md) on adds a fourteenth backend, the identity service (`cli/settings.go`). The
@@ -491,6 +491,18 @@ answers `PERMISSION_DENIED`: the tree is the owner's own.
 | `ListLate` | `GET /v1/tasks/late` | open tasks past their due day, or planned to end after it, paged |
 | `WatchTasks` | `GET /v1/tasks/watch` | a stream of new ops |
 | `Export`, `Import` | `GET /v1/tasks/export`, `POST /v1/tasks/import` | the whole op log in the `ahto.task.v1` format |
+| `ClaimRole` | `POST /v1/roles/claim` | take a role of a project (the answer holds the lease token, once), or renew the lease with the token (120 s; renew at least every 30 s); refused with who holds it while another session's lease is live |
+| `ReleaseRole` | `POST /v1/roles/release` | give a role up (the holder only, with its token) |
+| `TakeOverRole` | `POST /v1/roles/takeover` | the owner takes a role from a live holder, with a reason that the log keeps (admin grant) |
+| `NoteRole` | `POST /v1/roles/notes` | one short line of the role's handoff log, from its holder with its token; secrets are masked |
+| `GetRole` | `GET /v1/roles` | the holder, the lease and the log folded, for the next holder; a read-only caller sees the holder's name, the epoch and the lease times only |
+
+A role is the seat of a long-running agent session in a project: one holder at a time, kept
+with a lease, and a handoff log it writes for the next holder (RFC 0056, "A role with one
+holder, a lease and a handoff log"). Its events are comment ops in the same log, so they export,
+import and sync with the tasks; the role itself is no task and no list counts it. The same calls
+are `ahto task role show|claim|release|takeover|note` and the MCP tools `task_get_role`,
+`task_claim_role`, `task_release_role`, `task_take_over_role` and `task_note_role`.
 
 States are `backlog`, `ready`, `doing`, `review`, `done` and `dropped`. A rollup counts the
 subtree below a task, not the task itself: total, done, dropped, hours and the latest due day.
