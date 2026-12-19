@@ -9,7 +9,7 @@ syntax = "proto3";
 // secret never appears in a message: the gateway sets it as a cookie (HTTP) or as the
 // ahto-session metadata (gRPC). Lists page as ADR 0004 says.
 //
-// Only CreateSignInChallenge, VerifySignIn, CreateOneTimeCode, AcceptInvite and the
+// Only CreateSignInChallenge, VerifySignIn, CreateOneTimeCode, AcceptInvite, PeekInvite and the
 // provider sign-in calls (StartProviderSignIn, FinishProviderSignIn, CompleteSignIn,
 // WatchSignIn, BindDeviceKey) are callable without a session. The server's `public: true` never opens any other method of
 // this service.
@@ -181,12 +181,31 @@ service IdentityService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/invites"};
   }
+  // Checks an invite by its token without spending it, for the invite page: one state (valid,
+  // needs_code, used, expired or revoked) and the public facts of the invite: who sent it,
+  // what it gives, how long the access lasts and when the link ends. For a used link it names
+  // the kind of device that used it and nothing more. Needs no session; shows no token, code,
+  // person, address or email. The token is in the body, never in a URL, and the page keeps it
+  // in the link's fragment. Limited per client address like AcceptInvite. NOT_FOUND for a
+  // token that is no invite, whatever is wrong with it; FAILED_PRECONDITION for an invite that
+  // needs a code on a node that holds no hash of it (use the gateway that made it);
+  // RESOURCE_EXHAUSTED past the limit.
+  rpc PeekInvite(PeekInviteRequest) returns (PeekInviteResponse) {
+    option (ahto.options.v1.needs) = NEED_PUBLIC;
+    option (google.api.http) = {
+      post: "/v1/identity/invites/peek"
+      body: "*"
+    };
+  }
   // Joins the network with an invite: creates the person and their first credential,
   // starts a session and returns both. Pass the invite's token, a nonce from
-  // CreateSignInChallenge that the credential signed, a display_name and the credential.
-  // Needs no session. UNAUTHENTICATED when the invite is unknown, used, revoked or
-  // expired; FAILED_PRECONDITION when it was used meanwhile or the key is a credential
-  // already.
+  // CreateSignInChallenge that the credential signed, a display_name and the credential,
+  // and the invite's code when it has one. Needs no session. UNAUTHENTICATED when the invite
+  // is unknown, used, revoked, burned or expired, or the code is wrong (a wrong code counts
+  // toward a small limit that burns the invite); INVALID_ARGUMENT when the invite needs a
+  // code and none is given; FAILED_PRECONDITION when it was used meanwhile, the key is a
+  // credential already, or the invite needs a code and this node holds no hash of it (use the
+  // gateway that made it).
   rpc AcceptInvite(AcceptInviteRequest) returns (AcceptInviteResponse) {
     option (ahto.options.v1.needs) = NEED_PUBLIC;
     option (google.api.http) = {
@@ -930,8 +949,23 @@ message AdmitWorkloadResponse {
   Workload workload = 1;
 }
 
-// An invite to join the network, as the log holds it. The token is never here.
+// An invite to join the network, as the log holds it, with what this node keeps beside the log
+// (the sender's name, the code's state, the device). The token and the code are never here.
 message Invite {
+  // Where the invite is in its life.
+  enum Phase {
+    PHASE_UNSPECIFIED = 0;
+    // Sent and open: nobody has used it and it has not expired.
+    PHASE_SENT = 1;
+    // Someone joined with it; used_at and used_client say when and from what.
+    PHASE_USED = 2;
+    // Its redemption window ended unused.
+    PHASE_EXPIRED = 3;
+    // An admin closed it before anyone joined.
+    PHASE_REVOKED = 4;
+    // Too many wrong codes closed it.
+    PHASE_BURNED = 5;
+  }
   // The invite's id: the hex SHA-256 of its token.
   string id = 1;
   // The role the new person gets.
@@ -954,6 +988,27 @@ message Invite {
   // How long the roles last after the person joins; unset means no end. After it the
   // person holds nothing.
   google.protobuf.Duration access_ttl = 10;
+  // The name of the sender, as the creator typed it, shown on the invite page. Kept on this
+  // node beside the log, never in it, so it can be erased. Empty for none.
+  string display_name = 11;
+  // The invite needs a 6-digit code to be used.
+  bool code_required = 12;
+  // Where the invite is: sent, used, expired, revoked or burned.
+  Phase phase = 13;
+  // When the person joined, once used.
+  google.protobuf.Timestamp used_at = 14;
+  // What the person joined from (the client text the gateway saw), once used. Kept on the
+  // node that took the join.
+  string used_client = 15;
+  // Whether the person who joined is still in force, revoked or past their access, once used.
+  State person_state = 16;
+  // When the access ends, once used and when access_ttl is set.
+  google.protobuf.Timestamp access_expires_at = 17;
+  // Who it is for, as the creator typed it. Optional, kept on this node beside the log, shown
+  // to admins in this list only, never on the invite page.
+  string invitee_name = 18;
+  // The invitee's email, kept and shown as invitee_name is.
+  string invitee_email = 19;
 }
 
 // CreateInviteRequest is the input of CreateInvite.
@@ -972,6 +1027,17 @@ message CreateInviteRequest {
   // join gives them as a grant that expires (atlas/rfc/0047), so after it the person holds
   // nothing and the credential stays. Not for network.admin.
   google.protobuf.Duration access_ttl = 5;
+  // The name of the sender, shown on the invite page: at most 64 bytes of UTF-8 with no
+  // control characters. Kept beside the log on this node, not in it. Empty for none.
+  string display_name = 6;
+  // Make a 6-digit code the person must give to use the invite, a second factor sent by
+  // another channel than the link. Returned once; only a salted hash is kept.
+  bool require_code = 7;
+  // Who the invite is for: a name, at most 64 bytes. Optional; kept beside the log on this node
+  // and shown to admins in ListInvites only.
+  string invitee_name = 8;
+  // The invitee's email: at most 254 bytes, with an @. Optional; kept and shown as the name is.
+  string invitee_email = 9;
 }
 
 // CreateInviteResponse is the output of CreateInvite.
@@ -980,6 +1046,13 @@ message CreateInviteResponse {
   Invite invite = 1;
   // Shown once. Only its hash is kept.
   string token = 2;
+  // The link to send: <origin>/invite#<token>. The token is in the fragment, so a browser
+  // never sends it to a server. The origin is the caller's browser origin or the gateway's
+  // one configured origin; when neither is known the link is the path alone ("/invite#...")
+  // and the caller puts its own base in front.
+  string link = 3;
+  // The 6-digit code when require_code was set, else empty. Shown once. Only its hash is kept.
+  string code = 4;
 }
 
 // ListInvitesRequest is the input of ListInvites.
@@ -1000,6 +1073,49 @@ message ListInvitesResponse {
   int64 total_size = 3;
 }
 
+// PeekInviteRequest is the input of PeekInvite.
+message PeekInviteRequest {
+  // The invite's token, as the link's fragment holds it. Not spent, and not kept.
+  string token = 1;
+}
+
+// PeekInviteResponse is what an invite link may show its holder. No secret and no person.
+message PeekInviteResponse {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    // Open: it can be used now.
+    STATE_VALID = 1;
+    // Open, and the person must give its 6-digit code.
+    STATE_NEEDS_CODE = 2;
+    // Someone joined with it already.
+    STATE_USED = 3;
+    // Its window ended unused.
+    STATE_EXPIRED = 4;
+    // An admin closed it, or too many wrong codes did.
+    STATE_REVOKED = 5;
+  }
+  State state = 1;
+  // The name of the sender; empty when none was given.
+  string display_name = 2;
+  // When the link stops working for joining.
+  google.protobuf.Timestamp expires_at = 3;
+  // The role the person gets.
+  Role role = 4;
+  // The grants by name the person gets.
+  repeated string grants = 5;
+  // Whether the person gets read and nothing else (a tester).
+  bool read_only = 6;
+  // How long the access lasts after joining; unset means no end.
+  google.protobuf.Duration access_ttl = 7;
+  // A tester's requests and calls a second, from protocol.limits.tester; 0 when the gateway
+  // sets no tester tier.
+  double tester_requests_per_second = 8;
+  double tester_calls_per_second = 9;
+  // For a used link: the kind of device that used it ("phone", "computer" or "command line"),
+  // never an address or a name.
+  string used_device_kind = 10;
+}
+
 // AcceptInviteRequest is the input of AcceptInvite.
 message AcceptInviteRequest {
   // 256 random bits from crypto/rand, base64url; the log keeps only its hash.
@@ -1010,6 +1126,8 @@ message AcceptInviteRequest {
   string display_name = 3;
   // The person's first credential.
   NewCredential credential = 4;
+  // The invite's 6-digit code, when it has one.
+  string code = 5;
 }
 
 // AcceptInviteResponse is the output of AcceptInvite.
@@ -1106,6 +1224,10 @@ message RevokeResponse {
   // removal needs (k) and how many the log holds now.
   int32 approvals_needed = 6;
   int32 approvals_have = 7;
+  // For a person's removal: how many of their sessions and how many open connections (streams
+  // and MCP connections) this node closed, counted when it answers. 0 for any other target.
+  int32 closed_sessions = 8;
+  int32 closed_connections = 9;
 }
 
 // LiftSuspensionRequest is the input of LiftSuspension.

@@ -96,11 +96,11 @@ func (h *PhoneHub) PublishStatus(st *p2pv1.PhoneStatus) error {
 	if h.watch == nil {
 		return status.Error(codes.FailedPrecondition, "no app is watching the phone link")
 	}
-	frame := emptyStatusFrame
+	h.status = nil
 	if set {
-		frame = phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Status{Status: &p2pv1.StatusUpdate{Status: st, PublisherPeerId: h.gateway}}})
+		h.status = st
 	}
-	h.set(&h.state, frame, set)
+	h.rebuildStatus()
 	return nil
 }
 
@@ -130,7 +130,8 @@ func (h *PhoneHub) set(p *published, frame []byte, held bool) {
 // empty status, and the hub holds none, so a phone that connects later gets none. Under h.mu.
 func (h *PhoneHub) clearPublished() {
 	h.set(&h.agents, emptyAgentsFrame, false)
-	h.set(&h.state, emptyStatusFrame, false)
+	h.status = nil
+	h.rebuildStatus() // the relay addresses stay: they are the gateway's, not the publisher's
 	h.set(&h.offers, emptyOffersFrame, false)
 	h.clearShares()
 }

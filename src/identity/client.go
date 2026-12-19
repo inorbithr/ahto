@@ -80,7 +80,7 @@ func SignPossession(k crypto.Signer, fingerprint string, nonce []byte) (key, sig
 // JoinWithKey joins the network behind cc with the invite token and the device key k, which
 // proves it holds the key over a challenge of the gateway (PossessionText). The new person
 // holds the role the invite names. The session the join opens is dropped: sign in with k.
-func JoinWithKey(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Signer, token string) error {
+func JoinWithKey(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Signer, token, code string) error {
 	c := identityv1.NewIdentityServiceClient(cc)
 	ch, err := c.CreateSignInChallenge(ctx, &identityv1.CreateSignInChallengeRequest{})
 	if err != nil {
@@ -91,7 +91,7 @@ func JoinWithKey(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Sign
 		return err
 	}
 	_, err = c.AcceptInvite(ctx, &identityv1.AcceptInviteRequest{
-		Token: token, Nonce: ch.GetNonce(),
+		Token: token, Nonce: ch.GetNonce(), Code: code,
 		Credential: &identityv1.NewCredential{Key: &identityv1.NewCredential_DeviceKey{DeviceKey: &identityv1.DeviceKey{
 			KeyType: identityv1.KeyType(key[0]), PublicKey: key[1:], Signature: sig,
 		}}},
@@ -104,9 +104,8 @@ func JoinWithKey(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Sign
 // It answers the gateway's audience (its own peer id, from that challenge) so the caller can
 // sign in next and pin it. A peer given (a pinned peer id) is checked against the audience first. The session the join opens is dropped: sign in with k.
 //
-// A code (the invite's second factor, when the sender gave one) is sent in the accept body as "code".
-// The field is not in the proto yet, so it is added to the JSON; a gateway that ignores it is not harmed.
-// The code is never put in an error or a log line here.
+// code is the invite's second factor, when the sender gave one: it goes in AcceptInviteRequest.code,
+// as in JoinWithKey, and is never put in an error or a log line here.
 func JoinHTTP(ctx context.Context, base string, k crypto.Signer, token, code, peer string) (audience string, err error) {
 	var ch identityv1.CreateSignInChallengeResponse
 	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin/challenge", "", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
@@ -119,21 +118,11 @@ func JoinHTTP(ctx context.Context, base string, k crypto.Signer, token, code, pe
 	if err != nil {
 		return "", err
 	}
-	in := &identityv1.AcceptInviteRequest{Token: token, Nonce: ch.GetNonce(), Credential: &identityv1.NewCredential{
+	in := &identityv1.AcceptInviteRequest{Token: token, Nonce: ch.GetNonce(), Code: code, Credential: &identityv1.NewCredential{
 		Key: &identityv1.NewCredential_DeviceKey{DeviceKey: &identityv1.DeviceKey{KeyType: identityv1.KeyType(key[0]), PublicKey: key[1:], Signature: sig}}}}
 	body, err := protojson.Marshal(in)
 	if err != nil {
 		return "", err
-	}
-	if code != "" {
-		var m map[string]json.RawMessage
-		if err := json.Unmarshal(body, &m); err != nil {
-			return "", err
-		}
-		m["code"], _ = json.Marshal(code)
-		if body, err = json.Marshal(m); err != nil {
-			return "", err
-		}
 	}
 	if _, err := callBody(ctx, http.MethodPost, base+"/v1/identity/invites/accept", "", body, &identityv1.AcceptInviteResponse{}); err != nil {
 		return "", err
@@ -156,19 +145,32 @@ func AudienceHTTP(ctx context.Context, base string) (string, error) {
 // session secret from the session cookie the gateway sets. A refusal is an error carrying
 // the HTTP status and the gateway's message.
 func SignInHTTP(ctx context.Context, base string, k crypto.Signer, network, peer string) (string, error) {
-	nonce, proof, err := ChallengeProofHTTP(ctx, base, k, network, peer)
-	if err != nil {
-		return "", err
+	session, _, err := SignInHTTPNetwork(ctx, base, k, network, peer)
+	return session, err
+}
+
+// SignInHTTPNetwork is SignInHTTP that also answers the network fingerprint the challenge
+// named, the one k signed into (it is public, never a key or a session). It is answered
+// too when the sign-in fails after the challenge was accepted.
+func SignInHTTPNetwork(ctx context.Context, base string, k crypto.Signer, network, peer string) (session, fingerprint string, err error) {
+	var ch identityv1.CreateSignInChallengeResponse
+	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin/challenge", "", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
+		return "", "", err
 	}
-	req := &identityv1.VerifySignInRequest{Nonce: nonce, Proof: &identityv1.VerifySignInRequest_Key{Key: proof}}
-	session, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin", "", req, &identityv1.VerifySignInResponse{})
+	proof, err := proveChallenge(&ch, k, network, peer)
 	if err != nil {
-		return "", err
+		return "", "", err
+	}
+	fingerprint = ch.GetNetworkFingerprint()
+	req := &identityv1.VerifySignInRequest{Nonce: ch.GetNonce(), Proof: &identityv1.VerifySignInRequest_Key{Key: proof}}
+	session, err = CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin", "", req, &identityv1.VerifySignInResponse{})
+	if err != nil {
+		return "", fingerprint, err
 	}
 	if session == "" {
-		return "", fmt.Errorf("identity: the gateway signed in without a session")
+		return "", fingerprint, fmt.Errorf("identity: the gateway signed in without a session")
 	}
-	return session, nil
+	return session, fingerprint, nil
 }
 
 // ChallengeProofHTTP is the first half of SignInHTTP: it asks the gateway at base for a

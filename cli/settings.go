@@ -277,6 +277,9 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		return key, ok
 	})
 	ts.SetPublic(cfg.Public)
+	// The full view of a role is the tasks.write grant's; with sign-in off every caller is
+	// the owner's own machine and has it.
+	ts.WithRoleView(func(ctx context.Context) bool { return m == nil || m.svc.MayWriteTask(ctx, "") })
 	ags.SetTasks(func(ctx context.Context, id string) (bool, error) { // a run ties to a task the caller may write
 		_, ok := ts.RepositoryOf(id)
 		return ok && (m == nil || m.svc.MayWriteTask(ctx, id)), nil
@@ -399,7 +402,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	}
 	if m != nil {
 		opts.NodeCredential = func() string { return hex.EncodeToString(m.owner) }
-		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins
+		m.svc.Public, m.svc.Origins, m.svc.TesterLimits = cfg.Public, cfg.Protocol.Origins, cfg.Protocol.Limits.Tester
 		m.svc.Owner, m.svc.Remote = m.owner, cfg.Protocol.AllowRemote // a gateway open to remote callers mints no one-time code
 		m.svc.Builtin = fns.IsBuiltin
 		m.svc.AnyRepoKey = src.AnyRepoKey
@@ -937,7 +940,7 @@ func storeLimits(cfg Settings) duckdb.StoreLimits {
 func taskOptions(cfg Settings) task.Options {
 	var o task.Options
 	if cfg.P2P.Enabled {
-		if n, err := cfg.P2P.Network(""); err == nil {
+		if n, err := keyNetwork(cfg.P2P); err == nil {
 			if key, id, err := p2p.LoadKey(cfg.P2P.KeyPath(n), false); err == nil {
 				o.PeerID, o.Sign = id.String(), key.Sign
 			}
@@ -1414,7 +1417,7 @@ func nodeStats(cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) *nod
 	if err != nil {
 		return nil
 	}
-	n, err := cfg.P2P.Network("")
+	n, err := keyNetwork(cfg.P2P)
 	if err != nil {
 		return nil
 	}

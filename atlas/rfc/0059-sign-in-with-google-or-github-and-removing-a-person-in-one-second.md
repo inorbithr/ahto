@@ -1295,3 +1295,13 @@ the contract.
 5. Tests pin each property, including the ones that already held (admin rpcs refuse a non-admin, the origin rule, the admin listener).
 
 **Built.** The PR that adds this section (ADR 0071 for the write gate it extends; no new ADR). Not proven live: sign-in with a real browser behind the demo's proxy.
+
+## 15. Share links for testers (2026-12-18)
+
+**Asked.** Professional and safe sharing of demo access: an invite is a link the owner sends, and the terminal app's Share sheet makes, lists and revokes it over the API (owner via the terminal app, 2026-12-18).
+
+**Found (origin/main 8e4c4613).** Invites are log entries (`KindInvite`, a hash and roles, `access_ttl` in the arg), made by `CreateInvite`, listed by `ListInvites`, spent by `AcceptInvite`, closed by `Revoke`; the web app's `InvitePage` already joined with a passkey from `/#invite=TOKEN`. Names and anything personal cannot go in the log (study 0092). The node's audit journal (`ListAuditEvents`) is the event source the terminal app reads; no other bus exists. Duplicates: none new; the join is still two transports (gRPC and REST) over `SignPossession`.
+
+**Decided (ADR 0092).** One link, `/invite#TOKEN`, shown by the existing `InvitePage`; a read-only invite is 72 hours and 90 days of access by default; `PeekInvite` for the page; an optional 6-digit code (hash only, five tries); sender, invitee, code state and device kept beside the log; events in the audit journal; `Revoke` reports the sessions and connections it closed. Threats: the token never in a URL or log (fragment, body), the peek rate limited per address and answering one NOT_FOUND for any non-invite, the code never stored or logged in clear, no secret in an event.
+
+**Built.** `src/identity/invites.go`, `invitemeta.go`, `revoke.go`, the proto (`PeekInvite`, fields on `Invite`, `CreateInviteRequest`/`Response`, `AcceptInviteRequest`, `RevokeResponse`), `ui/app` (`InvitePage`, `identity.ts`). Not proven live: a browser on the demo, and the terminal `--code` flag.

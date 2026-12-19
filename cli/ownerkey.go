@@ -79,7 +79,7 @@ func explainRefusal(cfg Settings, k ed25519.PrivateKey, err error) error {
 // (ok), and whether that copy is on this machine at all (haveLog): a doctor that finds no
 // revoke can say "live" only where the log is here.
 func logRevoke(cfg Settings, key ed25519.PublicKey) (e p2p.EntryV2, ok, haveLog bool) {
-	n, err := cfg.P2P.Network("")
+	n, err := keyNetwork(cfg.P2P)
 	if err != nil {
 		return p2p.EntryV2{}, false, false
 	}

@@ -502,7 +502,21 @@ class AdmitWorkloadResponse(_message.Message):
     def __init__(self, workload: _Optional[_Union[Workload, _Mapping]] = ...) -> None: ...
 
 class Invite(_message.Message):
-    __slots__ = ("id", "role", "created_by_person_id", "created_at", "expires_at", "state", "used_by_person_id", "grants", "access_ttl")
+    __slots__ = ("id", "role", "created_by_person_id", "created_at", "expires_at", "state", "used_by_person_id", "grants", "access_ttl", "display_name", "code_required", "phase", "used_at", "used_client", "person_state", "access_expires_at", "invitee_name", "invitee_email")
+    class Phase(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        PHASE_UNSPECIFIED: _ClassVar[Invite.Phase]
+        PHASE_SENT: _ClassVar[Invite.Phase]
+        PHASE_USED: _ClassVar[Invite.Phase]
+        PHASE_EXPIRED: _ClassVar[Invite.Phase]
+        PHASE_REVOKED: _ClassVar[Invite.Phase]
+        PHASE_BURNED: _ClassVar[Invite.Phase]
+    PHASE_UNSPECIFIED: Invite.Phase
+    PHASE_SENT: Invite.Phase
+    PHASE_USED: Invite.Phase
+    PHASE_EXPIRED: Invite.Phase
+    PHASE_REVOKED: Invite.Phase
+    PHASE_BURNED: Invite.Phase
     ID_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
     CREATED_BY_PERSON_ID_FIELD_NUMBER: _ClassVar[int]
@@ -512,6 +526,15 @@ class Invite(_message.Message):
     USED_BY_PERSON_ID_FIELD_NUMBER: _ClassVar[int]
     GRANTS_FIELD_NUMBER: _ClassVar[int]
     ACCESS_TTL_FIELD_NUMBER: _ClassVar[int]
+    DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
+    CODE_REQUIRED_FIELD_NUMBER: _ClassVar[int]
+    PHASE_FIELD_NUMBER: _ClassVar[int]
+    USED_AT_FIELD_NUMBER: _ClassVar[int]
+    USED_CLIENT_FIELD_NUMBER: _ClassVar[int]
+    PERSON_STATE_FIELD_NUMBER: _ClassVar[int]
+    ACCESS_EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    INVITEE_NAME_FIELD_NUMBER: _ClassVar[int]
+    INVITEE_EMAIL_FIELD_NUMBER: _ClassVar[int]
     id: str
     role: Role
     created_by_person_id: str
@@ -521,27 +544,48 @@ class Invite(_message.Message):
     used_by_person_id: str
     grants: _containers.RepeatedScalarFieldContainer[str]
     access_ttl: _duration_pb2.Duration
-    def __init__(self, id: _Optional[str] = ..., role: _Optional[_Union[Role, str]] = ..., created_by_person_id: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., state: _Optional[_Union[State, str]] = ..., used_by_person_id: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ..., access_ttl: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+    display_name: str
+    code_required: bool
+    phase: Invite.Phase
+    used_at: _timestamp_pb2.Timestamp
+    used_client: str
+    person_state: State
+    access_expires_at: _timestamp_pb2.Timestamp
+    invitee_name: str
+    invitee_email: str
+    def __init__(self, id: _Optional[str] = ..., role: _Optional[_Union[Role, str]] = ..., created_by_person_id: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., state: _Optional[_Union[State, str]] = ..., used_by_person_id: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ..., access_ttl: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., display_name: _Optional[str] = ..., code_required: _Optional[bool] = ..., phase: _Optional[_Union[Invite.Phase, str]] = ..., used_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., used_client: _Optional[str] = ..., person_state: _Optional[_Union[State, str]] = ..., access_expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., invitee_name: _Optional[str] = ..., invitee_email: _Optional[str] = ...) -> None: ...
 
 class CreateInviteRequest(_message.Message):
-    __slots__ = ("role", "ttl", "grants", "access_ttl")
+    __slots__ = ("role", "ttl", "grants", "access_ttl", "display_name", "require_code", "invitee_name", "invitee_email")
     ROLE_FIELD_NUMBER: _ClassVar[int]
     TTL_FIELD_NUMBER: _ClassVar[int]
     GRANTS_FIELD_NUMBER: _ClassVar[int]
     ACCESS_TTL_FIELD_NUMBER: _ClassVar[int]
+    DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
+    REQUIRE_CODE_FIELD_NUMBER: _ClassVar[int]
+    INVITEE_NAME_FIELD_NUMBER: _ClassVar[int]
+    INVITEE_EMAIL_FIELD_NUMBER: _ClassVar[int]
     role: Role
     ttl: _duration_pb2.Duration
     grants: _containers.RepeatedScalarFieldContainer[str]
     access_ttl: _duration_pb2.Duration
-    def __init__(self, role: _Optional[_Union[Role, str]] = ..., ttl: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., grants: _Optional[_Iterable[str]] = ..., access_ttl: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+    display_name: str
+    require_code: bool
+    invitee_name: str
+    invitee_email: str
+    def __init__(self, role: _Optional[_Union[Role, str]] = ..., ttl: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., grants: _Optional[_Iterable[str]] = ..., access_ttl: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., display_name: _Optional[str] = ..., require_code: _Optional[bool] = ..., invitee_name: _Optional[str] = ..., invitee_email: _Optional[str] = ...) -> None: ...
 
 class CreateInviteResponse(_message.Message):
-    __slots__ = ("invite", "token")
+    __slots__ = ("invite", "token", "link", "code")
     INVITE_FIELD_NUMBER: _ClassVar[int]
     TOKEN_FIELD_NUMBER: _ClassVar[int]
+    LINK_FIELD_NUMBER: _ClassVar[int]
+    CODE_FIELD_NUMBER: _ClassVar[int]
     invite: Invite
     token: str
-    def __init__(self, invite: _Optional[_Union[Invite, _Mapping]] = ..., token: _Optional[str] = ...) -> None: ...
+    link: str
+    code: str
+    def __init__(self, invite: _Optional[_Union[Invite, _Mapping]] = ..., token: _Optional[str] = ..., link: _Optional[str] = ..., code: _Optional[str] = ...) -> None: ...
 
 class ListInvitesRequest(_message.Message):
     __slots__ = ("page_size", "page_token")
@@ -561,17 +605,63 @@ class ListInvitesResponse(_message.Message):
     total_size: int
     def __init__(self, invites: _Optional[_Iterable[_Union[Invite, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., total_size: _Optional[int] = ...) -> None: ...
 
+class PeekInviteRequest(_message.Message):
+    __slots__ = ("token",)
+    TOKEN_FIELD_NUMBER: _ClassVar[int]
+    token: str
+    def __init__(self, token: _Optional[str] = ...) -> None: ...
+
+class PeekInviteResponse(_message.Message):
+    __slots__ = ("state", "display_name", "expires_at", "role", "grants", "read_only", "access_ttl", "tester_requests_per_second", "tester_calls_per_second", "used_device_kind")
+    class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        STATE_UNSPECIFIED: _ClassVar[PeekInviteResponse.State]
+        STATE_VALID: _ClassVar[PeekInviteResponse.State]
+        STATE_NEEDS_CODE: _ClassVar[PeekInviteResponse.State]
+        STATE_USED: _ClassVar[PeekInviteResponse.State]
+        STATE_EXPIRED: _ClassVar[PeekInviteResponse.State]
+        STATE_REVOKED: _ClassVar[PeekInviteResponse.State]
+    STATE_UNSPECIFIED: PeekInviteResponse.State
+    STATE_VALID: PeekInviteResponse.State
+    STATE_NEEDS_CODE: PeekInviteResponse.State
+    STATE_USED: PeekInviteResponse.State
+    STATE_EXPIRED: PeekInviteResponse.State
+    STATE_REVOKED: PeekInviteResponse.State
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    ROLE_FIELD_NUMBER: _ClassVar[int]
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
+    READ_ONLY_FIELD_NUMBER: _ClassVar[int]
+    ACCESS_TTL_FIELD_NUMBER: _ClassVar[int]
+    TESTER_REQUESTS_PER_SECOND_FIELD_NUMBER: _ClassVar[int]
+    TESTER_CALLS_PER_SECOND_FIELD_NUMBER: _ClassVar[int]
+    USED_DEVICE_KIND_FIELD_NUMBER: _ClassVar[int]
+    state: PeekInviteResponse.State
+    display_name: str
+    expires_at: _timestamp_pb2.Timestamp
+    role: Role
+    grants: _containers.RepeatedScalarFieldContainer[str]
+    read_only: bool
+    access_ttl: _duration_pb2.Duration
+    tester_requests_per_second: float
+    tester_calls_per_second: float
+    used_device_kind: str
+    def __init__(self, state: _Optional[_Union[PeekInviteResponse.State, str]] = ..., display_name: _Optional[str] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., role: _Optional[_Union[Role, str]] = ..., grants: _Optional[_Iterable[str]] = ..., read_only: _Optional[bool] = ..., access_ttl: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., tester_requests_per_second: _Optional[float] = ..., tester_calls_per_second: _Optional[float] = ..., used_device_kind: _Optional[str] = ...) -> None: ...
+
 class AcceptInviteRequest(_message.Message):
-    __slots__ = ("token", "nonce", "display_name", "credential")
+    __slots__ = ("token", "nonce", "display_name", "credential", "code")
     TOKEN_FIELD_NUMBER: _ClassVar[int]
     NONCE_FIELD_NUMBER: _ClassVar[int]
     DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
     CREDENTIAL_FIELD_NUMBER: _ClassVar[int]
+    CODE_FIELD_NUMBER: _ClassVar[int]
     token: str
     nonce: bytes
     display_name: str
     credential: NewCredential
-    def __init__(self, token: _Optional[str] = ..., nonce: _Optional[bytes] = ..., display_name: _Optional[str] = ..., credential: _Optional[_Union[NewCredential, _Mapping]] = ...) -> None: ...
+    code: str
+    def __init__(self, token: _Optional[str] = ..., nonce: _Optional[bytes] = ..., display_name: _Optional[str] = ..., credential: _Optional[_Union[NewCredential, _Mapping]] = ..., code: _Optional[str] = ...) -> None: ...
 
 class AcceptInviteResponse(_message.Message):
     __slots__ = ("person", "session")
@@ -632,7 +722,7 @@ class RevokeRequest(_message.Message):
     def __init__(self, person_id: _Optional[str] = ..., credential_id: _Optional[str] = ..., workload_id: _Optional[str] = ..., invite_id: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class RevokeResponse(_message.Message):
-    __slots__ = ("seq", "removal_id", "committed_at", "outcome", "retry_after", "approvals_needed", "approvals_have")
+    __slots__ = ("seq", "removal_id", "committed_at", "outcome", "retry_after", "approvals_needed", "approvals_have", "closed_sessions", "closed_connections")
     class Outcome(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         OUTCOME_UNSPECIFIED: _ClassVar[RevokeResponse.Outcome]
@@ -652,6 +742,8 @@ class RevokeResponse(_message.Message):
     RETRY_AFTER_FIELD_NUMBER: _ClassVar[int]
     APPROVALS_NEEDED_FIELD_NUMBER: _ClassVar[int]
     APPROVALS_HAVE_FIELD_NUMBER: _ClassVar[int]
+    CLOSED_SESSIONS_FIELD_NUMBER: _ClassVar[int]
+    CLOSED_CONNECTIONS_FIELD_NUMBER: _ClassVar[int]
     seq: int
     removal_id: str
     committed_at: _timestamp_pb2.Timestamp
@@ -659,7 +751,9 @@ class RevokeResponse(_message.Message):
     retry_after: _duration_pb2.Duration
     approvals_needed: int
     approvals_have: int
-    def __init__(self, seq: _Optional[int] = ..., removal_id: _Optional[str] = ..., committed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., outcome: _Optional[_Union[RevokeResponse.Outcome, str]] = ..., retry_after: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., approvals_needed: _Optional[int] = ..., approvals_have: _Optional[int] = ...) -> None: ...
+    closed_sessions: int
+    closed_connections: int
+    def __init__(self, seq: _Optional[int] = ..., removal_id: _Optional[str] = ..., committed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., outcome: _Optional[_Union[RevokeResponse.Outcome, str]] = ..., retry_after: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., approvals_needed: _Optional[int] = ..., approvals_have: _Optional[int] = ..., closed_sessions: _Optional[int] = ..., closed_connections: _Optional[int] = ...) -> None: ...
 
 class LiftSuspensionRequest(_message.Message):
     __slots__ = ("person_id", "reason", "signature")

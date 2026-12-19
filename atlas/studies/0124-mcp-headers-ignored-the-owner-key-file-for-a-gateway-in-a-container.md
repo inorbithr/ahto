@@ -1,0 +1,36 @@
+---
+kind: study
+number: 124
+title: mcp-headers ignored identity.owner_key_file when the gateway runs in a container
+status: done
+date: 2026-12-18
+public: true
+summary: "On a Mac whose gateway runs in a container, the host has an owner key file and no network key. ahto mcp-headers on the host stopped with 'asks for a sign-in, and this machine has no network key', because only the node key and the in-container helper could sign an agent in. The host now admits an agent key of its own once, with the owner key file as the admin that invites it, and signs in with that key; the owner key never signs an agent in."
+---
+
+## What was asked
+
+The SRE reported on 2026-12-18 that host `ahto mcp-headers --listen 127.0.0.1:8088` (v0.2.6) exited 1 although `identity.owner_key_file` named a live owner key (PRD 0017, RFC 0014, ADR 0062, ADR 0087). The container's node key had been revoked in the membership log.
+
+## What was found
+
+- `mcpHeaders` (cli/mcpheaders.go) signs an agent in through `memberSessionOf`, which returns no session when `nodeKey(cfg)` fails (no network on this machine), then `headersWith` finds identity on and returns `errNoSignIn`. `identity.owner_key_file` is read only by `ownerKey` (cli/ownerkey.go), which also needs the node key for the gateway's peer id, so it never helps here.
+- The fix the message gave (`--helper-prefix "docker exec <container>"`) runs the helper where the node key is the revoked one, so it could not be followed after the revoke.
+- Already present and reused: the kept remote session (`<host>.key`, `<host>.session`, `<host>.key.peer`, `remoteHeaders`, `signInRemote`, study 0113 and issue 1820), `identity.JoinHTTP`, `SignInHTTP`, `AudienceHTTP`, `lockAgentKey`, `AgentGrants.Role()` and the invite of `admitKey`.
+
+## What was decided and built
+
+Claude agents must not run with the owner's rights, so the owner key is not used as the agent's sign-in (the shortcut of pointing `ownerKey` at the file would have done that). Instead, `ahto setup --identity on` on a machine with no network key and a loopback gateway signs in once with the owner key (`--owner-key`, over HTTP; superseded below: the gateway is pinned by `--gateway-peer` and `--gateway-network`), invites a key for the role of `--agent-role` (member by default), joins with a new key kept 0600 in the config folder with its peer pin and session, and stops using the owner key. `mcp-headers` and `mcp-proxy` (both go through `mcpHeaders`) with a role and no network key use that key's kept session, signing in again when the gateway ended it. Other roles keep their own file (`<host>.<role>.key`). Not admin, revoked owner key, a key the gateway removed, and no owner key file each get a plain reason; the removed key is never re-admitted. `--agent-role owner` is not admitted: with no network key it still fails with the message, which now names both ways.
+
+## What stays unproven
+
+Not run against a real container gateway. The tests use an in-process gateway with a second "container" node, with the host side holding only an owner key file. Whether a gateway in a container treats a member that reaches it through a published port as a local agent (the node's own agent list, study 0115) is not covered: that list lives with the node's files.
+
+## Follow-up findings, 2026-12-18
+
+- The first version signed for whatever audience the loopback listener reported (`AudienceHTTP` on the same listener). Anything holding that port could pass the sign-in challenge and the proof on to another gateway of the network and get an owner session there. Now the peer id and the network fingerprint come from outside (`--gateway-peer`, `--gateway-network`, or `identity.gateway_peer` and `identity.gateway_network`) and `SignInHTTP` checks the challenge against them before the owner key signs; the agent key's pin is the given peer id. Test: a listener that passes the challenge and the sign-in through to a second in-process gateway, keeps its session cookie and answers the invite with 403; setup refuses, the second gateway holds no session, and without the pin the same relay yields an owner session at the second gateway (the control, which trusts the reported audience).
+- The owner key is no persistent setting for this: it is given with `--owner-key` once and not written to the settings; the docs advise keeping it off the agent user's disk.
+- A failure after a successful join (first sign-in, session save) deleted the key of a credential that stays admitted at the gateway; the key is now kept and setup says to run it again. A refused join still removes it.
+- The owner session is signed out right after the invite and the test checks that a call with it is refused.
+- Still unproven: against a real container gateway; whether the Mac's helper pin steps (`ahto p2p id` and `ahto p2p network` through `docker exec`) are what the owner has at hand.
+- 2026-12-18, the network pin could not be set. `ahto p2p network` printed the membership log's fingerprint (`Log.Fingerprint`, the hash of the first entry of the older log), but the sign-in challenge names the identity log's (`LogV2.Fingerprint`, `HeadAt(1)`), so a `--gateway-network` taken from the `fingerprint:` line never matched and setup refused (`ErrOtherNetwork`). Fix: `p2p network` prints a `sign-in fingerprint:` line read from the founding log (`signInFingerprint`, test `TestP2PNetworkPrintsTheSignInFingerprint`: the two lines differ, the sign-in one equals the challenge's). The peer id alone now pins the gateway (the audience check); the network pin is optional and checked as before, and without it setup prints the fingerprint it signed into. A node that did not found the network has no genesis file: it prints a hint, because the identity log of a member lives in its authority group's Raft files, which a command must not open while the node runs. Remaining: a member's own `p2p network` cannot show the sign-in fingerprint; other places compare the older fingerprint with the identity log's (`ahto node stats verify --fingerprint`, the document in `nodestats`), listed as follow-ups in the pull request.

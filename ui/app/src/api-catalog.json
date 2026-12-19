@@ -361,7 +361,7 @@
     "name": "AcceptInvite",
     "method": "POST",
     "path": "/v1/identity/invites/accept",
-    "description": "Joins the network with an invite: creates the person and their first credential,\nstarts a session and returns both. Pass the invite's token, a nonce from\nCreateSignInChallenge that the credential signed, a display_name and the credential.\nNeeds no session. UNAUTHENTICATED when the invite is unknown, used, revoked or\nexpired; FAILED_PRECONDITION when it was used meanwhile or the key is a credential\nalready.",
+    "description": "Joins the network with an invite: creates the person and their first credential,\nstarts a session and returns both. Pass the invite's token, a nonce from\nCreateSignInChallenge that the credential signed, a display_name and the credential,\nand the invite's code when it has one. Needs no session. UNAUTHENTICATED when the invite\nis unknown, used, revoked, burned or expired, or the code is wrong (a wrong code counts\ntoward a small limit that burns the invite); INVALID_ARGUMENT when the invite needs a\ncode and none is given; FAILED_PRECONDITION when it was used meanwhile, the key is a\ncredential already, or the invite needs a code and this node holds no hash of it (use the\ngateway that made it).",
     "secret": true
   },
   {
@@ -571,6 +571,14 @@
     "method": "GET",
     "path": "/v1/identity/workloads",
     "description": "Lists the workloads, that is the service principals such as build nodes. A workload\nis never a person. Paged: page_size 0 means 50, at most 200; next_page_token reads\non.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
+    "name": "PeekInvite",
+    "method": "POST",
+    "path": "/v1/identity/invites/peek",
+    "description": "Checks an invite by its token without spending it, for the invite page: one state (valid,\nneeds_code, used, expired or revoked) and the public facts of the invite: who sent it,\nwhat it gives, how long the access lasts and when the link ends. For a used link it names\nthe kind of device that used it and nothing more. Needs no session; shows no token, code,\nperson, address or email. The token is in the body, never in a URL, and the page keeps it\nin the link's fragment. Limited per client address like AcceptInvite. NOT_FOUND for a\ntoken that is no invite, whatever is wrong with it; FAILED_PRECONDITION for an invite that\nneeds a code on a node that holds no hash of it (use the gateway that made it);\nRESOURCE_EXHAUSTED past the limit.",
     "secret": true
   },
   {
@@ -1308,6 +1316,13 @@
   },
   {
     "tag": "task",
+    "name": "ClaimRole",
+    "method": "POST",
+    "path": "/v1/roles/claim",
+    "description": "Takes the role of a project for a session, or renews the lease when the session\nalready holds it (atlas/rfc/0056, section of 2026-12-18). A role is one task under the\nproject, made on the first claim. While another session holds a live lease the call\nis refused with FAILED_PRECONDITION \"held by \u003csession\u003e, alive \u003ctime ago\u003e\"; after the\nlease ran out the claim takes the role and the change of holder is logged. A new holder\ngets a lease token in the answer, once; the holder renews by claiming again with the\ntoken, and a renewal writes no op: call it at least every 30 seconds, the lease holds 120."
+  },
+  {
+    "tag": "task",
     "name": "CreateTaskIssue",
     "method": "POST",
     "path": "/v1/tasks/{id}/issue",
@@ -1326,6 +1341,13 @@
     "method": "GET",
     "path": "/v1/tasks/chain",
     "description": "Gets the longest chain of open tasks under root_id by hours: each task in it waits\nfor the one before (it depends on it, or it is its parent). The first task is the\none to start first. Paged with page_size and page_token."
+  },
+  {
+    "tag": "task",
+    "name": "GetRole",
+    "method": "GET",
+    "path": "/v1/roles",
+    "description": "Reads a role: the holder, the lease, the hop and the log folded to its latest entry\nfor each kind and key. The next holder reads it on start. Reading renews nothing. A\ncaller with only the read grant gets the restricted view (see Role.restricted)."
   },
   {
     "tag": "task",
@@ -1385,10 +1407,24 @@
   },
   {
     "tag": "task",
+    "name": "NoteRole",
+    "method": "POST",
+    "path": "/v1/roles/notes",
+    "description": "Appends one short line to the role's handoff log. Only the holder may, with its lease\ntoken, and only at its own epoch; a second session, or a holder that lost the role, is\nrefused with who holds it. Text is masked for secrets, and cut at 400 characters."
+  },
+  {
+    "tag": "task",
     "name": "PlanTasks",
     "method": "GET",
     "path": "/v1/tasks/plan",
     "description": "Plans the open tasks of root_id and its subtree into days from start_on, at\nhours_per_day: dependencies first, then soonest due (a task is as urgent as the\nmost urgent task waiting on it), a parent after its open children, no task before\nits own start_on. Answers what each day holds (days with nothing planned are left\nout) and, on the first page, what cannot fit: tasks the plan ends after their due\nday, tasks already overdue, tasks whose dependencies loop and tasks past the\nhorizon. A task without hours takes none and is counted in unestimated. Every day\ncounts as a work day. Paged by day with page_size and page_token."
+  },
+  {
+    "tag": "task",
+    "name": "ReleaseRole",
+    "method": "POST",
+    "path": "/v1/roles/release",
+    "description": "Gives the role up. Only the holder may, with its lease token; the next claim takes it\nat once."
   },
   {
     "tag": "task",
@@ -1417,6 +1453,13 @@
     "method": "POST",
     "path": "/v1/tasks/sync-issues",
     "description": "Runs one pass of the issue sync (atlas/rfc/0046): reads each linked issue on an\nallowed repository (settings tasks.issues.repos) and moves the task as the issue and\nits pull request moved, and mirrors a dropped or done task back to the issue. With\ntask_id, only that task."
+  },
+  {
+    "tag": "task",
+    "name": "TakeOverRole",
+    "method": "POST",
+    "path": "/v1/roles/takeover",
+    "description": "Takes the role from a holder whose lease is still live. Owner only (the admin\ngrant); a reason is required, and the op names who did it and who lost the role."
   },
   {
     "tag": "task",

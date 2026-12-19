@@ -277,6 +277,43 @@ earlier, or by a gateway from before the guard, is recovered like this:
 If no admin credential is left at all, the network is recovered by its guardians (see Recovery).
 Keep the key file as private as the node key: it signs in as the owner.
 
+### Agents on a machine without the gateway's key
+
+When the gateway runs in a container, this machine has no network key. Give `ahto setup --identity on`
+an admin key of that network once, and name the gateway from outside the port it listens on:
+
+```
+ahto setup --identity on --owner-key <admin key file> --gateway-peer <peer id>
+```
+
+The peer id is what `ahto p2p id --network <n>` prints where the gateway runs (`identity.gateway_peer`
+sets it in the settings). The owner key signs only for a gateway whose sign-in challenge names that peer,
+so whatever else holds the port cannot pass the owner's signature on to another gateway; without it,
+setup refuses and says how to get it. `--gateway-network <fingerprint>` (`identity.gateway_network`) is
+optional and also pins the network: use the `sign-in fingerprint:` line of `ahto p2p network --network <n>`
+(the `fingerprint:` line above it is the older membership log's and never matches a sign-in challenge).
+Without the network pin, setup prints the network fingerprint it signed into, so you can compare it. A
+node that did not found the network keeps no genesis file, so its `p2p network` says the sign-in
+fingerprint is not kept there; read it from that line of setup instead. Setup then signs in once,
+invites a key of the agent's own (member unless `--agent-role` says otherwise), signs the owner session
+out and keeps the agent key 0600 in the config folder, like `ahto identity join`, with the pinned peer
+id beside it. If the gateway took the key but its first sign-in failed, the key is kept and running
+setup again signs in with it.
+
+The peer pin is what binds the gateway. Do not share a node key file between gateways or networks: two
+gateways that hold the same key have the same peer id, so with a shared key and no network pin the
+owner's signature for one can be passed on to the other. Pin the network as well when keys may be shared.
+
+Run setup only while the gateway's container is up and holds its port: check `ahto p2p id` there first. The pin stops a pass-on to another gateway, but not to the pinned gateway itself when something else holds the port and that gateway is reachable by another route.
+
+The Claude Code helper (`ahto mcp-headers`) and `ahto mcp-proxy` then sign in with the agent key, never
+with the owner key, so an agent carries the agent role's rights and not the owner's. The owner key is
+read for that one step and never written to the settings: do not keep it where the agent user can read
+it. Put it on removable media or under another OS user, and take it away after setup.
+(`identity.owner_key_file` still works as the source of the key when it is set already, but setting it
+for this is not advised.) A key the gateway removed is not admitted again; delete its file to admit a
+new one.
+
 ### Is my sign-in working
 
 ```
@@ -321,6 +358,7 @@ becomes a member. The calls are on the gateway's REST API under `/v1/identity`:
 | Call | What it does |
 |---|---|
 | `POST /v1/identity/invites`, `GET /v1/identity/invites` | make an invite (7 days by default, up to 30; `access_ttl` ends the roles after the join, see [Give a tester a key](#give-a-tester-a-key)), list invites |
+| `POST /v1/identity/invites/peek` | the invite page checks a token without spending it (no session; see [Share a link](#share-a-link)) |
 | `POST /v1/identity/invites/accept` | the invited person accepts |
 | `GET /v1/identity/persons`, `/persons/{id}` | list people (admins see everyone, others see themselves) |
 | `POST /v1/identity/roles/grant`, `/roles/revoke` | give or take the role `admin` or `member`, or grants by name (see [Grants](#grants)), network-wide or on a resource pattern |
@@ -334,6 +372,27 @@ becomes a member. The calls are on the gateway's REST API under `/v1/identity`:
 The network keeps at least one admin: the last one cannot be taken away. Every call is checked
 against the log and is denied unless a rule allows it. The full request and response shapes are
 in `proto/ahto/identity/v1/identity.proto`.
+
+## Share a link
+
+An invite is shared as `https://<origin>/invite#<token>`. The token is in the fragment, so a browser never
+sends it and no server log holds it; the older `/#invite=<token>` still works and moves to this form in the
+browser. The page says who invited the person, what they get (read only, the tester rate, how long the access
+lasts, when the link ends), how to install `ahto`, the one join command with a Copy button, and a passkey
+join. A used, expired or withdrawn link says so (a used one names the kind of device, never an address).
+
+A read-only invite (the role member) is a link that works once for 72 hours and gives 90 days of access from
+the join when the request names neither `ttl` nor `access_ttl`; other invites keep 7 days and no end. The
+maximums are 30 days to use it and a year of access.
+
+`CreateInvite` also takes `display_name` (the sender, shown on the page), `invitee_name` and `invitee_email`
+(shown to admins in the list only) and `require_code`. With `require_code` the answer holds a 6-digit `code`,
+once, to send by another channel; the node keeps only a salted hash, a join must give it, and five wrong tries
+burn the invite. The invite's log entry carries only a needs-a-code flag, so a node that did not make the invite (or lost its record) refuses it with "use the gateway that made this invite". The answer also holds the `link`. `ListInvites` shows each invite's `phase` (sent, used,
+expired, revoked, burned), when and from what it was used, and whether the person is still in force. `Revoke` of
+a person closes their sessions and open connections and answers `closed_sessions` and `closed_connections`; an
+unused invite is revoked by `invite_id`. The node writes `invite.used`, `invite.refused`, `invite.code_wrong`
+and `invite.burned` to its audit journal for the sender's client to show (ADR 0092). What the node keeps about an invite beside the log (the sender, the invitee's name and email, the device) is dropped seven days after the invite ends and when the person who used it is removed. Peeks and joins are limited per client address on every node.
 
 ## Give a tester a key
 

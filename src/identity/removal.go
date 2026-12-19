@@ -257,12 +257,18 @@ func (s *Service) startCuts() {
 		}
 	})
 	s.cuts.Go(func() {
+		// The same goroutine sweeps the records of ended invites, so they go within an hour of their
+		// grace even on a node nobody lists invites on (ADR 0092).
+		tick := time.NewTicker(invitePruneEvery)
+		defer tick.Stop()
 		for {
 			select {
 			case <-s.quit:
 				return
 			case <-s.wake:
 				s.cutNew()
+			case <-tick.C:
+				s.pruneInvites()
 			}
 		}
 	})
@@ -301,6 +307,7 @@ func (s *Service) cutNew() {
 			// admission's sessions and streams stay.
 			if s.log.Snapshot().RevokeStands(string(w.e.F[0]), w.e.F[1]) {
 				s.cutPerson(w, start)
+				s.eraseInvites(string(w.e.F[0])) // what the node kept of their invite goes with them
 			}
 		case p2p.KindRevokeCredential:
 			s.cutCredential(w.e.F[0])

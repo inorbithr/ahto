@@ -85,6 +85,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.identity.v1.IdentityService.ListPersons` | read | read |
 | `ahto.identity.v1.IdentityService.ListSessions` | session | read |
 | `ahto.identity.v1.IdentityService.ListWorkloads` | network.admin | read |
+| `ahto.identity.v1.IdentityService.PeekInvite` | public | write |
 | `ahto.identity.v1.IdentityService.RekeyCA` | network.admin | write |
 | `ahto.identity.v1.IdentityService.Revoke` | network.admin | write |
 | `ahto.identity.v1.IdentityService.RevokeRole` | network.admin | write |
@@ -185,9 +186,11 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.task.v1.TaskService.AddComment` | tasks.write | write |
 | `ahto.task.v1.TaskService.AddLink` | tasks.write | write |
 | `ahto.task.v1.TaskService.AddTask` | tasks.write | write |
+| `ahto.task.v1.TaskService.ClaimRole` | tasks.write | write |
 | `ahto.task.v1.TaskService.CreateTaskIssue` | network.admin | write |
 | `ahto.task.v1.TaskService.Export` | read | read |
 | `ahto.task.v1.TaskService.GetChain` | read | read |
+| `ahto.task.v1.TaskService.GetRole` | read | read |
 | `ahto.task.v1.TaskService.GetTask` | read | read |
 | `ahto.task.v1.TaskService.GetTree` | read | read |
 | `ahto.task.v1.TaskService.Import` | network.admin | write |
@@ -196,10 +199,13 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.task.v1.TaskService.ListNext` | read | read |
 | `ahto.task.v1.TaskService.ListTasks` | read | read |
 | `ahto.task.v1.TaskService.MoveTask` | tasks.write | write |
+| `ahto.task.v1.TaskService.NoteRole` | tasks.write | write |
 | `ahto.task.v1.TaskService.PlanTasks` | read | read |
+| `ahto.task.v1.TaskService.ReleaseRole` | tasks.write | write |
 | `ahto.task.v1.TaskService.RemoveLink` | tasks.write | write |
 | `ahto.task.v1.TaskService.RemoveTask` | network.admin | write |
 | `ahto.task.v1.TaskService.SetState` | tasks.write | write |
 | `ahto.task.v1.TaskService.SyncIssues` | network.admin | write |
+| `ahto.task.v1.TaskService.TakeOverRole` | network.admin | write |
 | `ahto.task.v1.TaskService.UpdateTask` | tasks.write | write |
 | `ahto.task.v1.TaskService.WatchTasks` | read | read, stream |

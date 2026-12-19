@@ -270,28 +270,46 @@ func slicesDeleteSelf(ids []peer.ID, self peer.ID) []peer.ID {
 	return out
 }
 
-// relayPeers is autorelay's peer source: the network's own relays, read from the current
-// log, with the addresses the peerstore and the bootstrap list hold. Nothing outside the
-// network is ever a candidate. A revoked relay is gone from the next call.
+// relayEntry is one of the network's relays with the addresses this node holds for it: learned
+// (the peerstore) and configured (the operator's bootstrap list).
+type relayEntry struct {
+	id                  peer.ID
+	learned, configured []ma.Multiaddr
+}
+
+// relayEntries are the network's own relays, read from the current log, with their addresses. The
+// one place that says which relays there are and where: autorelay and the phone link both read it.
+// Nil while the host is not made yet.
+func (nd *Node) relayEntries() []relayEntry {
+	hp := nd.hp.Load()
+	if hp == nil {
+		return nil
+	}
+	boot := nd.bootstrapInfos((*hp).ID())
+	ids := nd.g.policy.Load().relays()
+	out := make([]relayEntry, 0, len(ids))
+	for _, id := range ids {
+		e := relayEntry{id: id, learned: (*hp).Peerstore().Addrs(id)}
+		for _, b := range boot {
+			if b.ID == id {
+				e.configured = append(e.configured, b.Addrs...)
+			}
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// relayPeers is autorelay's peer source: the network's own relays (relayEntries). Nothing
+// outside the network is ever a candidate. A revoked relay is gone from the next call.
 func (nd *Node) relayPeers(_ context.Context, num int) <-chan peer.AddrInfo {
 	ch := make(chan peer.AddrInfo, max(num, 1))
 	defer close(ch)
-	hp := nd.hp.Load()
-	if hp == nil {
-		return ch // the host is not made yet
-	}
-	boot := nd.bootstrapInfos((*hp).ID())
-	for _, id := range nd.g.policy.Load().relays() {
+	for _, e := range nd.relayEntries() {
 		if len(ch) == cap(ch) {
 			break
 		}
-		ai := peer.AddrInfo{ID: id, Addrs: (*hp).Peerstore().Addrs(id)}
-		for _, b := range boot {
-			if b.ID == id {
-				ai.Addrs = append(ai.Addrs, b.Addrs...)
-			}
-		}
-		ch <- ai
+		ch <- peer.AddrInfo{ID: e.id, Addrs: append(e.learned[:len(e.learned):len(e.learned)], e.configured...)}
 	}
 	return ch
 }

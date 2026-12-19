@@ -596,7 +596,7 @@ func TestSignInExpires(t *testing.T) {
 	defer func() { signInTick = old }()
 	var clk atomic.Int64
 	clk.Store(f.clock.Unix())
-	f.svc.now = func() time.Time { return time.Unix(clk.Load(), 0) }
+	f.svc.setNow(func() time.Time { return time.Unix(clk.Load(), 0) })
 	s = f.start(t, identityv1.Provider_PROVIDER_GOOGLE, newDevice(t))
 	done := make(chan *identityv1.WatchSignInResponse, 1)
 	go func() { done <- f.watch(t, s.resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_EXPIRED) }()
