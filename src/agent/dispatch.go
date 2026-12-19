@@ -401,7 +401,7 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 		return err
 	}
 	n, _ := git.NormalizeURL(run.GetRepoUrl())
-	if !repoglob.Any(d.Repos, n.IdentityKey) {
+	if !repoglob.AllowAny(d.Repos, n.IdentityKey) {
 		return status.Errorf(codes.PermissionDenied, "repository %s is not in agents.dispatch.repos", n.IdentityKey)
 	}
 	if err := s.shareErr(n.IdentityKey); err != nil {

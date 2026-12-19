@@ -20,14 +20,17 @@ Make a repository glob match its key whatever the case of the owner or repo name
 
 ## What was decided
 
-Add `repoglob.Repo(glob, key)` and make `Any` use the same rule: fold ASCII case in both, for every host (a case-only difference across hosts is not a distinct repository in practice). `*` still stops at `/`. The three repository callers of `Match` move to `Repo`; `Match` stays byte-exact for the rest. No stored key is rewritten: the fold happens at match time.
+Two sides, one package, named at every call:
 
-The fold uses stack buffers (256 bytes per side, heap beyond) so a mixed-case pair allocates nothing; an all-lower pair costs one scan of each side.
+- Deny side (`repoglob.Deny`, `DenyAny`): ignore ASCII case in glob and key on every host, so a never_share entry fails closed. Callers: `Shares.Barred` and `CheckNeverShare` in `src/p2p/shares.go`.
+- Allow side (`repoglob.Allow`, `AllowAny`): ignore ASCII case only when the key's host is in the one list `caseInsensitiveHosts` (github.com, gitlab.com, codeberg.org, bitbucket.org); byte-exact otherwise, because a file: path or a self-hosted host may tell `Acme/app` from `acme/app`. Callers: `Shares.Allows` (`src/p2p/shares.go`), the two scoped-grant checks in `src/identity/authorize.go`, `agents.dispatch.repos` in `src/agent/dispatch.go`, and task sync in `src/task/forge_sync.go` (both places allow: a repository not listed is skipped or refused).
+
+`*` still stops at `/`. No stored key is rewritten: the fold happens at match time. The fold is the ASCII rule at every length (stack buffers up to 256 bytes per side, a heap slice beyond, same loop), so the Kelvin sign (U+212A) and the dotted capital I (U+0130) never match `k` and `i`, short or long.
 
 ## What was built
 
-`Repo`, `matchFolded`, `fold` and the reworked `Any` in `src/internal/repoglob`; `TestRepoIgnoresCase` and `BenchmarkRepo` there; `TestSharesNeverIgnoresCase` in `src/p2p/shares_test.go`.
+`Deny`, `DenyAny`, `Allow`, `AllowAny`, `caseInsensitiveHosts`, `matchFolded` and `fold` in `src/internal/repoglob`; `TestDenyIgnoresCaseOnEveryHost`, `TestAllowFoldsOnlyCaseInsensitiveForges`, `TestFoldIsASCIIAtEveryLength` and `BenchmarkDeny` there; `TestSharesNeverIgnoresCase` and `TestSharesAllowSideCaseByHost` in `src/p2p/shares_test.go`.
 
 ## What stays unproven
 
-Non-ASCII case (such as Turkish dotless i) is not folded; repository hosts restrict names to ASCII. No live crawl was run.
+Non-ASCII case is not folded; repository hosts restrict names to ASCII. A key over 256 bytes allocates once per call. No live crawl was run.

@@ -161,6 +161,34 @@ func TestSharesNeverIgnoresCase(t *testing.T) {
 	}
 }
 
+// The allow side folds case only on a case-insensitive forge; the deny side folds on every host.
+func TestSharesAllowSideCaseByHost(t *testing.T) {
+	s := NewShares([]Network{{ID: "acme", Share: []Share{
+		{Repo: "github.com/acme/*", Access: "read"},
+		{Repo: "git.example.com/acme/*", Access: "read"},
+		{Repo: "file:/srv/acme/app", Access: "read"},
+	}}})
+	for repo, want := range map[string]bool{
+		"github.com/Acme/app":      true,
+		"git.example.com/acme/app": true,
+		"git.example.com/Acme/app": false, // another repository on a case-sensitive host
+		"file:/srv/acme/app":       true,
+		"file:/srv/Acme/app":       false,
+	} {
+		if got := s.Allows("acme", repo, AccessRead); got != want {
+			t.Errorf("Allows(%q) = %v, want %v", repo, got, want)
+		}
+	}
+	if err := s.SetNever([]string{"git.example.com/acme/*", "file:/srv/acme/*"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, repo := range []string{"git.example.com/Acme/app", "git.example.com/acme/app", "file:/srv/Acme/app"} {
+		if !s.Barred(repo) {
+			t.Errorf("Barred(%q) = false", repo)
+		}
+	}
+}
+
 func TestCheckNeverShare(t *testing.T) {
 	never := []string{"example.com/acme/private", "example.com/closed/*"}
 	nets := func(repo string) []Network {
