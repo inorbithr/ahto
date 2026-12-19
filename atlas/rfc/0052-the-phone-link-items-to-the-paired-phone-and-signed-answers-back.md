@@ -1906,3 +1906,7 @@ read for them. The keys sit inside `canonical`, so the hash covers them.
 
 **Cost.** `request()` makes one in-place pass over the request's bytes to read the kind (no allocation
 added; `BenchmarkPhoneRequestForward` 264 B/op, 2 allocs/op before and after, about 60 ns/op slower).
+
+## One body per phone frame (2026-12-19)
+
+`PhoneFrame`'s body is a oneof, and the stream now enforces it before dispatch. The stream gate admits a frame by its first tag (size cap and rate limit of that kind), and `HandleFrame` refuses, by resetting the stream, a frame that carries more than one body field or a body other than the one the gate admitted, so the limits that applied are those of the body that is acted on. A frame whose only body is a sign-in (field 20) has its own gate case (at most 4 KiB, the same per-stream limiter as detail, push and attest). See study 0131.

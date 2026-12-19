@@ -39,7 +39,7 @@ func TestPhoneArtifactCommentChecks(t *testing.T) {
 		func(r *p2pv1.PhoneRequest) { r.Artifact = long[1:]; r.Element.Id = long[1:]; r.Version = 1<<32 - 1 },
 		func(r *p2pv1.PhoneRequest) { r.Text = strings.Repeat("x", PhoneMaxRequestText) },
 	} {
-		h.HandleFrame(c, commentRequest("ok"+string(rune('a'+i)), ok))
+		h.HandleFrame(c, commentRequest("ok"+string(rune('a'+i)), ok), 0)
 		if app.next(t).GetRequestReceived() == nil {
 			t.Fatalf("good comment %d was not relayed", i)
 		}
@@ -60,19 +60,19 @@ func TestPhoneArtifactCommentChecks(t *testing.T) {
 		"reply_to not cmt-":  {func(r *p2pv1.PhoneRequest) { r.ReplyTo = "note-1" }, "bad_reply_to"},
 		"reply_to too long":  {func(r *p2pv1.PhoneRequest) { r.ReplyTo = "cmt-" + long }, "bad_reply_to"},
 	} {
-		h.HandleFrame(c, commentRequest("bad", tc.mod))
+		h.HandleFrame(c, commentRequest("bad", tc.mod), 0)
 		wantResult(t, c, "bad", stRefused, tc.reason)
 		noEvent(t, app)
 	}
 	// Other kinds are not read for these fields: a send_text with no artifact still passes.
 	f, _ := requestFrame("st", "ls", 300)
-	h.HandleFrame(c, f)
+	h.HandleFrame(c, f, 0)
 	if app.next(t).GetRequestReceived() == nil {
 		t.Fatal("a send_text was not relayed")
 	}
 	// With p2p.phone.requests off the comment is refused gateway_off, before any of these checks.
 	h2, c2, _ := requestHub(t, false)
-	h2.HandleFrame(c2, commentRequest("off", func(r *p2pv1.PhoneRequest) { r.Version = 0 }))
+	h2.HandleFrame(c2, commentRequest("off", func(r *p2pv1.PhoneRequest) { r.Version = 0 }), 0)
 	wantResult(t, c2, "off", stRefused, "gateway_off")
 }
 
@@ -184,12 +184,12 @@ func TestPhoneArtifactCommentSigned(t *testing.T) {
 func TestPhoneRequestResultDetail(t *testing.T) {
 	h, c, app := requestHub(t, true)
 	// A gateway refusal: no detail.
-	h.HandleFrame(c, commentRequest("g1", func(r *p2pv1.PhoneRequest) { r.Version = 0 }))
+	h.HandleFrame(c, commentRequest("g1", func(r *p2pv1.PhoneRequest) { r.Version = 0 }), 0)
 	if r := phoneFrameOf(t, c).GetRequestResult(); r.GetReason() != "bad_version" || r.GetDetail() != "" {
 		t.Fatalf("gateway refusal = %v, want no detail", r)
 	}
 	noEvent(t, app)
-	h.HandleFrame(c, commentRequest("a1", nil))
+	h.HandleFrame(c, commentRequest("a1", nil), 0)
 	if app.next(t).GetRequestReceived() == nil {
 		t.Fatal("not relayed")
 	}
@@ -208,7 +208,7 @@ func TestPhoneRequestResultDetail(t *testing.T) {
 		t.Fatalf("app result = %v, want the detail unchanged", r)
 	}
 	// A retry gets the stored result with its detail.
-	h.HandleFrame(c, commentRequest("a1", nil))
+	h.HandleFrame(c, commentRequest("a1", nil), 0)
 	if r := phoneFrameOf(t, c).GetRequestResult(); r.GetDetail() != words {
 		t.Fatalf("retry = %v, want the stored detail", r)
 	}
@@ -236,7 +236,7 @@ func TestPhoneArtifactCommentWireEdges(t *testing.T) {
 		"bad tail":            {append(append(kind(4), long...), 0x0a, 0x7f, 'x'), "bad_request"},
 		"truncated varint":    {append(append(kind(4), long...), 0x30, 0x80), "bad_request"},
 	} {
-		h.HandleFrame(c, frame("w", tc.body))
+		h.HandleFrame(c, frame("w", tc.body), 0)
 		wantResult(t, c, "w", stRefused, tc.reason)
 		noEvent(t, app)
 	}
