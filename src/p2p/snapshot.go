@@ -1905,6 +1905,37 @@ func (l *LogV2) startSigned(raws [][]byte, c *Checkpoint) *state {
 	return st
 }
 
+// KeepGenesis writes the genesis entry to path, in the file form of a log of one entry (the
+// file `ahto p2p ca init` writes holds the founding log, which starts the same way), so a
+// node that got the genesis by sync keeps what Fingerprint is computed from. It does nothing
+// and answers false while the log is empty. A file there that starts with this genesis is
+// kept as it is; one that starts with another is an error and stays untouched. The write is
+// atomic, and only the genesis entry is read, once.
+func (l *LogV2) KeepGenesis(path string) (bool, error) {
+	l.mu.Lock()
+	var raw []byte
+	var err error
+	if l.ents.len() > 0 {
+		raw, err = l.ents.at(0)
+	}
+	l.mu.Unlock()
+	if err != nil || raw == nil {
+		return false, err
+	}
+	b := AppendFrame(nil, raw)
+	have, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if !bytes.HasPrefix(have, b) {
+			return true, fmt.Errorf("p2p: %s holds a genesis other than the network's (fingerprint %s); not overwriting it", path, l.Fingerprint())
+		}
+		return true, nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return true, err
+	}
+	return true, writeFile(path, b)
+}
+
 // Save writes the log to path, one u32-length-framed entry after another.
 func (l *LogV2) Save(path string) error {
 	b, _, _, err := l.encode(false)

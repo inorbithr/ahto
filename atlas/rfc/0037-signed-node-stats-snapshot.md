@@ -289,6 +289,36 @@ key live then and revoked later verifies, a key measured after its revoke or bef
 is refused, a key the log never named is refused, and with no node reachable `verify` says
 membership was not checked.
 
+## Built: a member node keeps the identity log's genesis (2026-12-19, issue 1851 part 3)
+
+**Asked.** `ahto p2p network` prints `sign-in fingerprint` on the node that founded the
+network and said "not kept on this node" on a member, so a member could not show the
+fingerprint a sign-in challenge names.
+
+**Found.** The reader, `signInFingerprint` in `cli/p2p_members.go`, loads the genesis file
+(`Settings.GenesisPath`, `<authority dir>/genesis`) that `ahto p2p ca init` writes on the
+founder. A member never has that file: its identity log lives only in the authority group's
+files (the raft store and the spill file under `<authority dir>/raft`), which a running
+gateway holds open. The genesis is on the member, in the group's files, but no reader may
+open them while the gateway runs, so the fix is on the write side.
+
+**Decided.** One reader, one file, one format. When a member's log first holds an entry
+(the genesis arrives by sync, through the group's FSM), `LogV2.KeepGenesis` writes the
+genesis entry to `GenesisPath` in the log file form (one u32-framed entry: a log of one
+entry, which `LoadLogV2` reads and whose `Fingerprint` is the hash of entry 0). The file is
+written with `atomicfile` (temp plus rename) and only if it is absent. A file that already
+starts with the same genesis is kept as it is (the founder's); one that starts with another
+is refused with an error that names both, and is left untouched. Nothing on the wire
+changes. `founding` reads the same file on a restart; a one-entry genesis on a member is
+harmless there, because the group only commits a founding log whose head matches its own.
+
+**Cost.** Once per log, not per entry: the `OnChange` hook costs one atomic load per
+commit after the first, and the first publish starts one goroutine that reads entry 0,
+reads the file once, and writes it at most once.
+
+**Not proven live.** The sync is exercised by appending the founder's entries to a member
+log (the call the FSM makes), not through a running two-node raft group.
+
 ## Not in this plan
 
 - A public stats endpoint, a stream, or a history of snapshots over time.
