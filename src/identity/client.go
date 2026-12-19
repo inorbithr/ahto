@@ -145,19 +145,32 @@ func AudienceHTTP(ctx context.Context, base string) (string, error) {
 // session secret from the session cookie the gateway sets. A refusal is an error carrying
 // the HTTP status and the gateway's message.
 func SignInHTTP(ctx context.Context, base string, k crypto.Signer, network, peer string) (string, error) {
-	nonce, proof, err := ChallengeProofHTTP(ctx, base, k, network, peer)
-	if err != nil {
-		return "", err
+	session, _, err := SignInHTTPNetwork(ctx, base, k, network, peer)
+	return session, err
+}
+
+// SignInHTTPNetwork is SignInHTTP that also answers the network fingerprint the challenge
+// named, the one k signed into (it is public, never a key or a session). It is answered
+// too when the sign-in fails after the challenge was accepted.
+func SignInHTTPNetwork(ctx context.Context, base string, k crypto.Signer, network, peer string) (session, fingerprint string, err error) {
+	var ch identityv1.CreateSignInChallengeResponse
+	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin/challenge", "", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
+		return "", "", err
 	}
-	req := &identityv1.VerifySignInRequest{Nonce: nonce, Proof: &identityv1.VerifySignInRequest_Key{Key: proof}}
-	session, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin", "", req, &identityv1.VerifySignInResponse{})
+	proof, err := proveChallenge(&ch, k, network, peer)
 	if err != nil {
-		return "", err
+		return "", "", err
+	}
+	fingerprint = ch.GetNetworkFingerprint()
+	req := &identityv1.VerifySignInRequest{Nonce: ch.GetNonce(), Proof: &identityv1.VerifySignInRequest_Key{Key: proof}}
+	session, err = CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin", "", req, &identityv1.VerifySignInResponse{})
+	if err != nil {
+		return "", fingerprint, err
 	}
 	if session == "" {
-		return "", fmt.Errorf("identity: the gateway signed in without a session")
+		return "", fingerprint, fmt.Errorf("identity: the gateway signed in without a session")
 	}
-	return session, nil
+	return session, fingerprint, nil
 }
 
 // ChallengeProofHTTP is the first half of SignInHTTP: it asks the gateway at base for a

@@ -283,19 +283,26 @@ When the gateway runs in a container, this machine has no network key. Give `aht
 an admin key of that network once, and name the gateway from outside the port it listens on:
 
 ```
-ahto setup --identity on --owner-key <admin key file> \
-  --gateway-peer <peer id> --gateway-network <fingerprint>
+ahto setup --identity on --owner-key <admin key file> --gateway-peer <peer id>
 ```
 
-The peer id is what `ahto p2p id --network <n>` prints where the gateway runs, the fingerprint what
-`ahto p2p network --network <n>` prints (`identity.gateway_peer` and `identity.gateway_network` set
-them in the settings). The owner key signs only for a gateway whose sign-in challenge names that peer
-and network, so whatever else holds the port cannot pass the owner's signature on to another gateway of
-the network; with either missing, setup refuses and says how to get it. Setup then signs in once,
+The peer id is what `ahto p2p id --network <n>` prints where the gateway runs (`identity.gateway_peer`
+sets it in the settings). The owner key signs only for a gateway whose sign-in challenge names that peer,
+so whatever else holds the port cannot pass the owner's signature on to another gateway; without it,
+setup refuses and says how to get it. `--gateway-network <fingerprint>` (`identity.gateway_network`) is
+optional and also pins the network: use the `sign-in fingerprint:` line of `ahto p2p network --network <n>`
+(the `fingerprint:` line above it is the older membership log's and never matches a sign-in challenge).
+Without the network pin, setup prints the network fingerprint it signed into, so you can compare it. A
+node that did not found the network keeps no genesis file, so its `p2p network` says the sign-in
+fingerprint is not kept there; read it from that line of setup instead. Setup then signs in once,
 invites a key of the agent's own (member unless `--agent-role` says otherwise), signs the owner session
 out and keeps the agent key 0600 in the config folder, like `ahto identity join`, with the pinned peer
 id beside it. If the gateway took the key but its first sign-in failed, the key is kept and running
 setup again signs in with it.
+
+The peer pin is what binds the gateway. Do not share a node key file between gateways or networks: two
+gateways that hold the same key have the same peer id, so with a shared key and no network pin the
+owner's signature for one can be passed on to the other. Pin the network as well when keys may be shared.
 
 Run setup only while the gateway's container is up and holds its port: check `ahto p2p id` there first. The pin stops a pass-on to another gateway, but not to the pinned gateway itself when something else holds the port and that gateway is reachable by another route.
 

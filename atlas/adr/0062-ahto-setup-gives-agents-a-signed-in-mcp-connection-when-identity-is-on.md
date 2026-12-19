@@ -469,3 +469,19 @@ to sign in once and invite the agent's own key.
 - A join that succeeded keeps the agent key when the first sign-in or the session save fails (the
   gateway holds its credential); the message says to run setup again. The key is removed only when
   the join itself failed.
+
+## Amendment 2026-12-18 (b): the peer id pins the gateway; the network pin is optional
+
+- `--gateway-peer` alone is enough. The challenge names the gateway's own peer id as its audience,
+  and `SignInHTTP` refuses any other audience before the owner key signs, so a listener that
+  passes the challenge on to another gateway gets no signature. `--gateway-network`
+  (`identity.gateway_network`) stays as an extra pin and is checked exactly as before
+  (`ErrOtherNetwork`).
+- Without the network pin, setup says which network fingerprint the challenge named
+  (`SignInHTTPNetwork`; public, never a key or a session).
+- Trade-off: two gateways that share one node key file have one peer id, so with no network pin the
+  owner's signature for one can be passed on to the other. Node key files are not shared between
+  gateways or networks (docs/identity.md); where they might be, pin the network too.
+- `ahto p2p network` prints `sign-in fingerprint:` (the identity log's genesis, which the challenge
+  names) beside the membership log's `fingerprint:`. The two differ, and the 0.2.8 pin took the
+  wrong one. A member node that did not found the network has no genesis file and says so.

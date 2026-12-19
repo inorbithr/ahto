@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -289,7 +290,6 @@ func TestHostAgentKeyNeedsThePin(t *testing.T) {
 		w.mu.Unlock()
 		for name, pin := range map[string]hostAdmit{
 			"no peer":       {ownerKeyFile: hs.ownerFile, network: hs.pin.network},
-			"no network":    {ownerKeyFile: hs.ownerFile, peer: hs.pin.peer},
 			"other peer":    {ownerKeyFile: hs.ownerFile, peer: "12D3KooWOtherPeer", network: hs.pin.network},
 			"other network": {ownerKeyFile: hs.ownerFile, peer: hs.pin.peer, network: "00ff"},
 		} {
@@ -300,6 +300,31 @@ func TestHostAgentKeyNeedsThePin(t *testing.T) {
 			if strings.HasPrefix(name, "no ") && !strings.Contains(err.Error(), "ahto p2p id --network") {
 				t.Fatalf("%s: the refusal does not say how to get the pin: %v", name, err)
 			}
+		}
+		// The sign-in fingerprint `ahto p2p network` prints is the one the challenge names, on
+		// the node that founded the network; a member that holds no genesis file prints a hint.
+		p2pCfg, _ := config.FromContext[Settings](ctx)
+		n, err := keyNetwork(p2pCfg.P2P)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fp := signInFingerprint(p2pCfg.P2P, n); fp != hs.pin.network {
+			t.Fatalf("p2p network prints sign-in fingerprint %q, the challenge names %q", fp, hs.pin.network)
+		}
+		member := p2pCfg.P2P
+		member.Dir = t.TempDir() // a node that did not found the network: no genesis file here
+		if fp := signInFingerprint(member, n); fp != "" {
+			t.Fatalf("a node with no genesis file reported sign-in fingerprint %q", fp)
+		}
+		// The peer id alone is enough: the challenge is for that node only. Setup shows the
+		// network it signed into, which is the one `p2p network` prints.
+		var said strings.Builder
+		say := func(f string, a ...any) { fmt.Fprintf(&said, f+"\n", a...) }
+		if err := admitHostAgent(ctx, hs.cfg, hs.addr, &memberGrants, hostAdmit{ownerKeyFile: hs.ownerFile, peer: hs.pin.peer}, say); err != nil || !fileExists(file) {
+			t.Fatalf("peer pin only: %v (key kept %v)", err, fileExists(file))
+		}
+		if !strings.Contains(said.String(), "sign-in fingerprint "+hs.pin.network) {
+			t.Fatalf("setup did not say which network it signed into: %q", said.String())
 		}
 		// The pin from settings fills what a flag leaves out.
 		cfg := hs.cfg
@@ -385,6 +410,15 @@ func TestHostAgentRelayToAnotherGateway(t *testing.T) {
 			}
 			if file, _ := hostAgentKeyFile(relay.URL, &memberGrants); fileExists(file) {
 				t.Fatal("a key was kept for the relay")
+			}
+			// With the peer pin only (no network pin) the relay is refused the same way.
+			peerOnly := hostAdmit{ownerKeyFile: hs.ownerFile, peer: hs.pin.peer}
+			err = admitHostAgent(ctx, hs.cfg, relayAddr, &memberGrants, peerOnly, func(string, ...any) {})
+			if err == nil || !strings.Contains(err.Error(), "not the one named") {
+				t.Fatalf("setup against a relay with the peer pin only: %v", err)
+			}
+			if file, _ := hostAgentKeyFile(relay.URL, &memberGrants); fileExists(file) {
+				t.Fatal("a key was kept for the relay with the peer pin only")
 			}
 			mu.Lock()
 			got := cookie

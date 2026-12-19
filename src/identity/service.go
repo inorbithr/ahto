@@ -134,10 +134,10 @@ type Service struct {
 	root     *os.Root
 	secret   [32]byte // the challenge key, new each boot, so a restart voids every challenge
 	sessions *store
-	invites  *inviteMetas      // what this node keeps about each invite beside the log
-	invLimit *protocol.Limiter // invite tries per client address on a node that is not public
-	now      func() time.Time
-	audit    netIndex // the log as audit rows, read as it grows
+	invites  *inviteMetas                     // what this node keeps about each invite beside the log
+	invLimit *protocol.Limiter                // invite tries per client address on a node that is not public
+	clock    atomic.Pointer[func() time.Time] // the time source; tests swap it while the service runs
+	audit    netIndex                         // the log as audit rows, read as it grows
 
 	mu      sync.Mutex
 	used    map[[nonceLen]byte]int64 // challenges that signed someone in, by expiry
@@ -167,8 +167,19 @@ type liveCode struct {
 
 // New is the identity service keeping its files in dir. A nil log is off and touches no
 // disk.
+// now is the service's time: the wall clock unless a test set another with setNow.
+func (s *Service) now() time.Time {
+	if f := s.clock.Load(); f != nil {
+		return (*f)()
+	}
+	return time.Now()
+}
+
+// setNow makes f the service's time source, safe while the service's own goroutines run.
+func (s *Service) setNow(f func() time.Time) { s.clock.Store(&f) }
+
 func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
-	s := &Service{log: log, lease: lease, now: time.Now, used: map[[nonceLen]byte]int64{}}
+	s := &Service{log: log, lease: lease, used: map[[nonceLen]byte]int64{}}
 	s.sso.limit = protocol.NewLimiter(signInRate)
 	s.invLimit = protocol.NewLimiter(inviteRate)
 	_, _ = rand.Read(s.secret[:])

@@ -254,7 +254,7 @@ func identityOn(ctx context.Context, cfg Settings, addr string) (bool, error) {
 // has no key to make one: the gateway's node key lives where the gateway runs.
 func errNoSignIn(addr string) error {
 	return plain(fmt.Errorf("the gateway at %s asks for a sign-in, and this machine has no network key to sign in with (the gateway runs elsewhere, such as in a container): "+
-		"set the agent up again, either here with an admin key of that network used once: ahto setup --identity on --owner-key <admin key file> --gateway-peer <peer id> --gateway-network <fingerprint> "+
+		"set the agent up again, either here with an admin key of that network used once: ahto setup --identity on --owner-key <admin key file> --gateway-peer <peer id> "+
 		"(it admits the agent's own key at the gateway and keeps it in the config folder; take the admin key off this user's disk afterwards, onto removable media or another OS user), "+
 		"or with the helper run where the gateway is, ahto setup --identity on --helper-prefix \"docker exec <container>\" (it admits the agent's own member key there)", addr))
 }
