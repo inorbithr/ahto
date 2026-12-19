@@ -41,3 +41,7 @@ scoped grant, a remote admin, a dispatch list and, later, peer fetch (RFC 0061).
 - A change to the list needs a restart or a SIGHUP reload of the p2p settings.
 - The lake files themselves stay readable by anyone on the machine; the list is about what leaves
   through ahto.
+
+## Update 2026-12-19: globs ignore ASCII case
+
+A never_share glob matches the repository identity key without regard to ASCII case on every host (`repoglob.Deny`, `DenyAny`), so `github.com/acme/*` bars `github.com/Acme/app`. The allow lists (share globs, scoped grants, `agents.dispatch.repos`, task sync) fold case only for a key on a case-insensitive forge (`repoglob.Allow`, `AllowAny`) and stay byte-exact on other hosts (Study 0126, issue 1870). `*` still stops at `/`; stored keys are not rewritten. Ref names, file paths and rpc names keep the byte-exact `repoglob.Match`.

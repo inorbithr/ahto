@@ -83,7 +83,7 @@ func (y *IssueSync) Pass(ctx context.Context, taskID string) (*taskv1.SyncIssues
 	for _, r := range rows {
 		res.Visited++
 		repo, _, _ := splitKey(r.Issue)
-		if !repoglob.Any(y.set.Repos, repo) {
+		if !repoglob.AllowAny(y.set.Repos, repo) {
 			res.Skipped++ // refused before any request is built
 			continue
 		}
@@ -405,7 +405,7 @@ func (y *IssueSync) repoKey(r *row) (string, error) {
 	if _, _, ok := forge.GitHubRepo(key); !ok {
 		return "", fmt.Errorf("the repository %q is not a GitHub repository ahto can name; only GitHub issues can be filed", r.RepositoryID)
 	}
-	if !repoglob.Any(y.set.Repos, key) {
+	if !repoglob.AllowAny(y.set.Repos, key) {
 		return "", fmt.Errorf("issues on %s are not allowed: list it in tasks.issues.repos", key)
 	}
 	return key, nil

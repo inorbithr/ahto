@@ -137,7 +137,7 @@ func (s *Shares) Barred(repo string) bool {
 		return false
 	}
 	n := s.never.Load()
-	return n != nil && repoglob.Any(*n, repo)
+	return n != nil && repoglob.DenyAny(*n, repo)
 }
 
 // CheckNeverShare is the startup refusal of RFC 0062: a never_share entry must be a repository
@@ -150,7 +150,7 @@ func CheckNeverShare(never []string, networks []Network, dispatchRepos []string)
 	}
 	errs := badNeverGlobs(never)
 	named := func(where, entry string) {
-		if !strings.ContainsAny(entry, `*?[\`) && repoglob.Any(never, entry) {
+		if !strings.ContainsAny(entry, `*?[\`) && repoglob.DenyAny(never, entry) {
 			errs = append(errs, fmt.Errorf("%s: %q is on never_share; take it off one of the two lists", where, entry))
 		}
 	}
@@ -196,7 +196,7 @@ func (s *Shares) Allows(network, repo string, a Access) bool {
 		return false
 	}
 	for _, r := range (*m)[network] {
-		if r.access >= a && repoglob.Match(r.glob, repo) {
+		if r.access >= a && repoglob.Allow(r.glob, repo) {
 			return true
 		}
 	}

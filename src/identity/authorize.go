@@ -152,7 +152,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 			if id, key, ok := s.Resolve(repo); ok {
 				held := false
 				for _, sc := range g.Scoped {
-					if repoglob.Match(sc.Glob, key) {
+					if repoglob.Allow(sc.Glob, key) {
 						roles |= sc.Roles
 						scopedMember = scopedMember || sc.Roles&RoleMember != 0
 						held = true
@@ -629,7 +629,7 @@ func (s *Service) scopedForTask(scoped []p2p.Scope, req proto.Message) p2p.RoleS
 		}
 		var held p2p.RoleSet
 		for _, sc := range scoped {
-			if repoglob.Match(sc.Glob, key) {
+			if repoglob.Allow(sc.Glob, key) {
 				held |= sc.Roles
 			}
 		}

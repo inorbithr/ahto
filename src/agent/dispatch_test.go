@@ -293,11 +293,11 @@ func TestRepoAllowed(t *testing.T) {
 		"example.com/other/app":      false,
 		"example.org/one/app2":       false,
 	} {
-		if got := repoglob.Any(globs, key); got != want {
+		if got := repoglob.AllowAny(globs, key); got != want {
 			t.Errorf("%s: %v, want %v", key, got, want)
 		}
 	}
-	if repoglob.Any(nil, "example.com/acme/app") {
+	if repoglob.AllowAny(nil, "example.com/acme/app") {
 		t.Error("an empty list allows a repo")
 	}
 }
