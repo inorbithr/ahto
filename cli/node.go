@@ -91,7 +91,7 @@ func nodeStatsVerifyCommand() *ucli.Command {
 			"member at measured_at, and refuses a key that was not. With no gateway reachable it prints " +
 			"that membership was not checked.",
 		Flags: []ucli.Flag{
-			&ucli.StringFlag{Name: "fingerprint", Usage: "refuse the document unless it names this network's fingerprint"},
+			&ucli.StringFlag{Name: "fingerprint", Usage: "refuse the document unless it names this network's fingerprint (the invite and membership one `ahto p2p network` prints as fingerprint, not the sign-in fingerprint)"},
 			listenFlag,
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {

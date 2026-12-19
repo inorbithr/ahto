@@ -1433,8 +1433,11 @@ func nodeStats(cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) *nod
 	if err != nil {
 		return nil
 	}
+	// The network's fingerprint is the one ListNetworks names and `node stats verify` matches
+	// (invite and membership log: the v1 genesis hash, else the v2 one), not the sign-in
+	// fingerprint a node with both logs also holds (m.svc.Fingerprint), issue #1851.
 	fp := func() (string, error) { return net.Fingerprint(n.ID) }
-	if m != nil {
+	if net == nil {
 		fp = m.svc.Fingerprint
 	}
 	return &nodestats.Collector{
