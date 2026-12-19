@@ -45,7 +45,7 @@
     },
     "works": false,
     "reason": "revoked",
-    "fix": "ahto setup --identity on --agent claude --agent-role tasks --mcp-url http://127.0.0.1:8088/mcp --gateway-peer PEER_ID\nreplace PEER_ID with what ahto p2p id --network NETWORK prints where the gateway runs"
+    "fix": "ahto setup --identity on --agent claude --agent-role tasks --mcp-url http://127.0.0.1:8088/mcp --gateway-peer PEER_ID"
   },
   {
     "name": "sign-in: MCP entry ahto-agent (user) http://127.0.0.1:8088/mcp?tools=core",

@@ -7,6 +7,7 @@
 # (User= of ahto, root when empty): `ahto config` loads the settings, and a public node with
 # sign-in on needs the CA key that lives in that user's data dir. The script text is passed to
 # bash -c, so the user needs no read access to /opt/ahto/src.
+# The unit's Environment is read by scripts/unit-env.sh into an array (no word splitting).
 #
 #   scripts/deploy.sh root@<host>         source, build, restart ahto
 #   UI=1 scripts/deploy.sh root@<host>    the built UI in ui/app/dist too
@@ -42,7 +43,9 @@ rm -f /usr/local/bin/ahto-engine
 systemctl restart ahto
 svc=\$(systemctl show -p User --value ahto)
 svc=\${svc:-root}
-# The unit's own environment (AHTO_ENV selects the settings overlay the service reads).
-unitenv=\$(systemctl show -p Environment --value ahto)
-runuser -u \$svc -- env \$unitenv AHTO=/usr/local/bin/ahto bash -c \"\$(cat scripts/wait-ready.sh)\" wait-ready.sh /etc/ahto/ahto.yaml
-runuser -u \$svc -- env \$unitenv /usr/local/bin/ahto --version"
+# The unit's own environment (AHTO_ENV selects the settings overlay the service reads), read
+# into an array so a value with a space or a * is not split or globbed (scripts/unit-env.sh).
+. scripts/unit-env.sh
+unit_env ahto
+runuser -u \$svc -- env \"\${unitenv[@]}\" AHTO=/usr/local/bin/ahto bash -c \"\$(cat scripts/wait-ready.sh)\" wait-ready.sh /etc/ahto/ahto.yaml
+runuser -u \$svc -- env \"\${unitenv[@]}\" /usr/local/bin/ahto --version"

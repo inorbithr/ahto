@@ -230,13 +230,19 @@ func (d *signinDoctor) line(name string, prefix []string, role, url string, host
 	if r.State == "revoked" {
 		c.Message = fmt.Sprintf("key %s (%s), revoked at log entry %d", key, ui.Clean(r.Source), r.Entry)
 	}
-	fix := d.fix(prefix, role, url, host)
+	fix, hint := d.fix(prefix, role, url, host)
+	// The message reads "fix: <command>" and, when there is one, the hint on the next line;
+	// Fix carries the command alone.
+	said := fix
+	if hint != "" {
+		said += "\n" + hint
+	}
 	switch {
 	case r.State == "revoked":
-		c.Level, c.Message, c.Fix = git.CheckError, c.Message+"; "+fix, strings.TrimPrefix(fix, "fix: ")
+		c.Level, c.Message, c.Fix = git.CheckError, c.Message+"; "+said, strings.TrimPrefix(fix, "fix: ")
 		c.Works, c.Reason = boolp(false), "revoked"
 	case r.Node && !host:
-		c.Level, c.Message, c.Fix = git.CheckWarn, c.Message+"; this path signs in with the gateway's own node key, which an agent never needs; "+fix, strings.TrimPrefix(fix, "fix: ")
+		c.Level, c.Message, c.Fix = git.CheckWarn, c.Message+"; this path signs in with the gateway's own node key, which an agent never needs; "+said, strings.TrimPrefix(fix, "fix: ")
 		c.Works, c.Reason = boolp(r.State == "live"), "node_key"
 		if r.State != "live" {
 			c.Works = nil // the log is not on that machine, so only the gateway knows
@@ -266,29 +272,32 @@ func (d *signinDoctor) line(name string, prefix []string, role, url string, host
 	return c
 }
 
-// fix is the line that repairs a path whose key is revoked or is the node key.
-func (d *signinDoctor) fix(prefix []string, role, url string, host bool) string {
+// fix is the line that repairs a path whose key is revoked or is the node key, and the hint
+// that goes with it when the command holds a placeholder (empty otherwise). The hint is not
+// part of the command: it is for the message, never for the `fix` field.
+func (d *signinDoctor) fix(prefix []string, role, url string, host bool) (line, hint string) {
 	if host {
-		return "bind another key with ahto identity add-key --new-key <file> and set identity.owner_key_file to it (docs/identity.md#locked-out-of-the-cli)"
+		return "bind another key with ahto identity add-key --new-key <file> and set identity.owner_key_file to it (docs/identity.md#locked-out-of-the-cli)", ""
 	}
 	if url != "" {
 		// An MCP entry: the line that moves it to an agent key kept on this machine. A
 		// --helper-prefix here would only read the container's key again, the revoked one.
 		role = entryRoleFor(role)
-		line := "fix: ahto setup --identity on --agent claude --agent-role " + shellQuote(role) + " --mcp-url " + shellQuote(url)
+		line = "fix: ahto setup --identity on --agent claude --agent-role " + shellQuote(role) + " --mcp-url " + shellQuote(url)
 		line = ui.Clean(line)
 		if r, err := d.report(nil, role, url); err != nil || r.State == "none" {
 			// No agent key is kept: setup admits one and pins the gateway it signs for. The hint
 			// is its own line, not a comment: zsh does not read # as one at its prompt.
-			line += " --gateway-peer PEER_ID\nreplace PEER_ID with what ahto p2p id --network NETWORK prints where the gateway runs"
+			line += " --gateway-peer PEER_ID"
+			hint = "replace PEER_ID with what ahto p2p id --network NETWORK prints where the gateway runs"
 		}
-		return line
+		return line, hint
 	}
-	line := "fix: ahto setup --identity on --agent-role " + shellQuote(agentRoleFor(role))
+	line = "fix: ahto setup --identity on --agent-role " + shellQuote(agentRoleFor(role))
 	if len(prefix) > 0 {
 		line += " --helper-prefix " + shellQuote(strings.Join(prefix, " "))
 	}
-	return ui.Clean(line)
+	return ui.Clean(line), ""
 }
 
 // entryRoleFor is the --agent-role to suggest for an MCP entry: its own role, or tasks when it
