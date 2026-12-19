@@ -509,7 +509,7 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 		return keep(" (its address could not be read)")
 	}
 	stale := s.staleTools(e.url)
-	if e.url != s.url && !stale {
+	if e.url != s.url && e.url != s.endpoint() && !stale {
 		return keep(" (it points at " + e.url + ", not " + s.url + ")")
 	}
 	refused := ""
