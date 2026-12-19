@@ -867,7 +867,7 @@ func (h *PhoneHub) answer(c *PhoneConn, ans []byte, now time.Time) {
 	// The whole answer is scanned: protobuf takes the last value of a repeated field, so a
 	// frame that names an item or an id twice is refused rather than read one way here and
 	// another way by the app.
-	item, id, repeated := scanFields(ans, 1, 2)
+	item, id, repeated, wireErr := scanFieldsErr(ans, 1, 2)
 	signed, assertion, _ := scanFields(ans, 3, 7)
 	refuse := func(reason string) {
 		if len(id) > phoneMaxID { // the id is echoed, so it is capped
@@ -879,7 +879,7 @@ func (h *PhoneHub) answer(c *PhoneConn, ans []byte, now time.Time) {
 		refuse(phoneReasonTooLarge)
 		return
 	}
-	if repeated || len(item) == 0 || len(id) == 0 || len(id) > phoneMaxID {
+	if wireErr != nil || repeated || len(item) == 0 || len(id) == 0 || len(id) > phoneMaxID { // a malformed wire is refused, as a request is
 		refuse(phoneReasonBadFrame)
 		return
 	}
@@ -999,7 +999,13 @@ func walkFields(m []byte, fn func(num protowire.Number, typ protowire.Type, v []
 // scanFields returns the last values of the bytes fields a and b of the encoded message m, and
 // whether either one appears twice. It stops at the first malformed field and keeps what it read.
 func scanFields(m []byte, a, b protowire.Number) (av, bv []byte, repeated bool) {
-	_ = walkFields(m, func(num protowire.Number, typ protowire.Type, v []byte, _ uint64) bool {
+	av, bv, repeated, _ = scanFieldsErr(m, a, b)
+	return av, bv, repeated
+}
+
+// scanFieldsErr is scanFields that also returns the walk's error: non-nil when m is malformed.
+func scanFieldsErr(m []byte, a, b protowire.Number) (av, bv []byte, repeated bool, err error) {
+	err = walkFields(m, func(num protowire.Number, typ protowire.Type, v []byte, _ uint64) bool {
 		if typ != protowire.BytesType {
 			return true
 		}
@@ -1013,7 +1019,7 @@ func scanFields(m []byte, a, b protowire.Number) (av, bv []byte, repeated bool) 
 		}
 		return true
 	})
-	return av, bv, repeated
+	return av, bv, repeated, err
 }
 
 // sweep forgets what the app never answered or resolved within a result's life.

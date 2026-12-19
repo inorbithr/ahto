@@ -183,7 +183,7 @@ func requestResultFrame(id string, st p2pv1.PhoneRequestStatus, reason, detail s
 // a repeat of one it has a result for, and the queue. The signature, the expiry and the text are
 // the app's. Under h.mu.
 func (h *PhoneHub) request(c *PhoneConn, req []byte, now time.Time) {
-	id, text, repeated := scanFields(req, 1, 6) // the id and the text, once each
+	id, text, repeated, wireErr := scanFieldsErr(req, 1, 6) // the id and the text, once each
 	refuse := func(reason string) {
 		if len(id) > phoneMaxID { // the id is echoed, so it is capped
 			id = id[:phoneMaxID]
@@ -197,7 +197,7 @@ func (h *PhoneHub) request(c *PhoneConn, req []byte, now time.Time) {
 	case len(req) > PhoneMaxRequest || len(text) > PhoneMaxRequestText:
 		refuse(phoneReasonTooLarge)
 		return
-	case repeated || len(id) == 0 || len(id) > phoneMaxID:
+	case wireErr != nil || repeated || len(id) == 0 || len(id) > phoneMaxID: // a malformed wire is refused for every kind
 		refuse(phoneReasonBadRequest)
 		return
 	}

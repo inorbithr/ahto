@@ -2,10 +2,33 @@ package p2p
 
 import (
 	"bytes"
+	"strconv"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
+
+	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
 )
+
+// malformedTails are broken ends of a message, by what is wrong with them.
+func malformedTails() map[string][]byte {
+	over10 := bytes.Repeat([]byte{0xff}, 11)
+	return map[string][]byte{
+		"truncated tag":        {0x80},
+		"truncated length":     {0x0a, 0x80},
+		"length past the end":  {0x0a, 0x7f, 'x'},
+		"varint over 10 bytes": append([]byte{0x10}, over10...),
+		"start group":          {0x0b, 0x08},                    // field 1 group never closed
+		"end group alone":      {0x0c},                          // field 1 end group
+		"field number 0":       {0x00, 0x01},                    // tag 0 is not a field
+		"fixed32 cut":          {0x0d, 1, 2},                    // field 1 fixed32 with 2 bytes
+		"fixed64 cut":          {0x09, 1, 2, 3},                 // field 1 fixed64 with 3 bytes
+		"text past the end":    {0x32, 0x05, 'a'},               // field 6 (text) claims 5 bytes
+		"id varint over 10":    append([]byte{0x08}, over10...), // field 1 as a varint
+	}
+}
 
 // The two scans over a phone request (scanFields for the id and text, artifactCommentRefusal for
 // the comment fields) read the outer wire through one walker. Each case feeds the same bytes to
@@ -23,20 +46,7 @@ func TestPhoneRequestScansMalformedWire(t *testing.T) {
 	comment := func(kind uint64) []byte { // a good comment's fields, with the kind chosen
 		return cat(str(1, "r1"), vint(2, kind), str(12, "art"), vint(13, 1), str(14, string(cat(str(1, "node"), str(2, "n")))))
 	}
-	over10 := bytes.Repeat([]byte{0xff}, 11)
-	tail := map[string][]byte{
-		"truncated tag":        {0x80},
-		"truncated length":     {0x0a, 0x80},
-		"length past the end":  {0x0a, 0x7f, 'x'},
-		"varint over 10 bytes": append([]byte{0x10}, over10...),
-		"start group":          {0x0b, 0x08},                    // field 1 group never closed
-		"end group alone":      {0x0c},                          // field 1 end group
-		"field number 0":       {0x00, 0x01},                    // tag 0 is not a field
-		"fixed32 cut":          {0x0d, 1, 2},                    // field 1 fixed32 with 2 bytes
-		"fixed64 cut":          {0x09, 1, 2, 3},                 // field 1 fixed64 with 3 bytes
-		"text past the end":    {0x32, 0x05, 'a'},               // field 6 (text) claims 5 bytes
-		"id varint over 10":    append([]byte{0x08}, over10...), // field 1 as a varint
-	}
+	tail := malformedTails()
 	for name, bad := range tail {
 		// scanFields keeps the id read before the break and sees no repeat.
 		id, text, rep := scanFields(cat(str(1, "r1"), bad), 1, 6)
@@ -121,5 +131,70 @@ func TestWalkFieldsStopsAndSlices(t *testing.T) {
 		return true
 	}); err != nil || string(got) != "hello" || &got[0] != &m[len(m)-5] {
 		t.Fatalf("slice: err %v got %q", err, got)
+	}
+}
+
+// A phone request whose wire is malformed is refused bad_request for every kind (known or not),
+// and nothing reaches the app; the same request without the broken end is relayed.
+func TestPhoneRequestMalformedWireRefusedForEveryKind(t *testing.T) {
+	body := func(kind uint64, tail []byte) []byte {
+		req := protowire.AppendString(protowire.AppendTag(nil, 1, protowire.BytesType), "k"+strconv.FormatUint(kind, 10))
+		req = protowire.AppendVarint(protowire.AppendTag(req, 2, protowire.VarintType), kind)
+		req = protowire.AppendString(protowire.AppendTag(req, 6, protowire.BytesType), "ls")
+		req = protowire.AppendString(protowire.AppendTag(req, 8, protowire.BytesType), string(signedExpiring(time.Now().Add(30*time.Second).UnixMilli(), 300)))
+		req = append(req, tail...)
+		return protowire.AppendBytes(protowire.AppendTag(nil, 17, protowire.BytesType), req)
+	}
+	for _, kind := range []uint64{0, 1, 2, 3, 9, 1 << 40} {
+		h, c, app := requestHub(t, true)
+		h.HandleFrame(c, body(kind, nil))
+		if app.next(t).GetRequestReceived() == nil {
+			t.Fatalf("kind %d: the good request was not relayed", kind)
+		}
+		for _, bad := range malformedTails() {
+			h, c, app := requestHub(t, true) // a fresh phone each time: the flood limit is per phone
+			h.HandleFrame(c, body(kind, bad))
+			wantResult(t, c, "k"+strconv.FormatUint(kind, 10), stRefused, "bad_request")
+			noEvent(t, app)
+		}
+	}
+}
+
+// A phone answer whose wire is malformed is refused, as a request is: it takes no pending slot, no
+// per-item count and no attest counter step, and nothing reaches the app. The answer carries a
+// valid assertion, so it would have moved the counter had it been taken.
+func TestPhoneAnswerMalformedWireTakesNothing(t *testing.T) {
+	for name, bad := range malformedTails() {
+		a := newAttestHub(t, AttestRequire, "")
+		a.attested(t)
+		signed := []byte(`{"code":"allow_once","item":"a","op":"bad","v":1}`)
+		field := func(num protowire.Number, v []byte) []byte {
+			return protowire.AppendBytes(protowire.AppendTag(nil, num, protowire.BytesType), v)
+		}
+		ans := bytes.Join([][]byte{field(1, []byte("a")), field(2, []byte("bad")), field(3, signed),
+			field(7, a.d.assert(t, signed, 1, testAppID)), bad}, nil)
+		a.h.HandleFrame(a.c, field(5, ans))
+		select {
+		case fr := <-a.c.out:
+			var f p2pv1.PhoneFrame
+			_ = proto.Unmarshal(fr, &f)
+			if f.GetResult().GetReason() != phoneReasonBadFrame {
+				t.Errorf("%s: refusal = %v, want bad_frame", name, &f)
+			}
+		default:
+			t.Errorf("%s: the phone got no refusal", name)
+		}
+		if len(a.w.ch) != 0 {
+			t.Errorf("%s: the app was told", name)
+		}
+		a.h.mu.Lock()
+		slots, per := len(a.h.pending), a.h.perItem["a"]
+		a.h.mu.Unlock()
+		if slots != 0 || per != 0 {
+			t.Errorf("%s: pending %d perItem %d, want 0 0", name, slots, per)
+		}
+		if e := a.h.attest.Load().m["phone"]; e == nil || e.Counter != 0 {
+			t.Errorf("%s: attest counter moved: %+v", name, e)
+		}
 	}
 }
