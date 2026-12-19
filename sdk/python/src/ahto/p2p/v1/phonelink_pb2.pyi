@@ -60,6 +60,7 @@ class PhoneRequestKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     PHONE_REQUEST_KIND_START_WORKFLOW: _ClassVar[PhoneRequestKind]
     PHONE_REQUEST_KIND_NEW_AGENT: _ClassVar[PhoneRequestKind]
     PHONE_REQUEST_KIND_SEND_TEXT: _ClassVar[PhoneRequestKind]
+    PHONE_REQUEST_KIND_ARTIFACT_COMMENT: _ClassVar[PhoneRequestKind]
 
 class PhoneRequestStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -98,6 +99,7 @@ PHONE_REQUEST_KIND_UNSPECIFIED: PhoneRequestKind
 PHONE_REQUEST_KIND_START_WORKFLOW: PhoneRequestKind
 PHONE_REQUEST_KIND_NEW_AGENT: PhoneRequestKind
 PHONE_REQUEST_KIND_SEND_TEXT: PhoneRequestKind
+PHONE_REQUEST_KIND_ARTIFACT_COMMENT: PhoneRequestKind
 PHONE_REQUEST_STATUS_UNSPECIFIED: PhoneRequestStatus
 PHONE_REQUEST_STATUS_QUEUED: PhoneRequestStatus
 PHONE_REQUEST_STATUS_DONE: PhoneRequestStatus
@@ -717,7 +719,7 @@ class ResolvePhoneRequestResponse(_message.Message):
     def __init__(self) -> None: ...
 
 class PhoneRequest(_message.Message):
-    __slots__ = ("id", "kind", "target", "name", "project", "text", "submit", "signed", "signature", "signer", "target_kind")
+    __slots__ = ("id", "kind", "target", "name", "project", "text", "submit", "signed", "signature", "signer", "target_kind", "artifact", "version", "element", "reply_to")
     ID_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     TARGET_FIELD_NUMBER: _ClassVar[int]
@@ -729,6 +731,10 @@ class PhoneRequest(_message.Message):
     SIGNATURE_FIELD_NUMBER: _ClassVar[int]
     SIGNER_FIELD_NUMBER: _ClassVar[int]
     TARGET_KIND_FIELD_NUMBER: _ClassVar[int]
+    ARTIFACT_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    ELEMENT_FIELD_NUMBER: _ClassVar[int]
+    REPLY_TO_FIELD_NUMBER: _ClassVar[int]
     id: str
     kind: PhoneRequestKind
     target: str
@@ -740,7 +746,19 @@ class PhoneRequest(_message.Message):
     signature: bytes
     signer: PhoneSigner
     target_kind: str
-    def __init__(self, id: _Optional[str] = ..., kind: _Optional[_Union[PhoneRequestKind, str]] = ..., target: _Optional[str] = ..., name: _Optional[str] = ..., project: _Optional[str] = ..., text: _Optional[str] = ..., submit: _Optional[bool] = ..., signed: _Optional[bytes] = ..., signature: _Optional[bytes] = ..., signer: _Optional[_Union[PhoneSigner, str]] = ..., target_kind: _Optional[str] = ...) -> None: ...
+    artifact: str
+    version: int
+    element: ArtifactElement
+    reply_to: str
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[_Union[PhoneRequestKind, str]] = ..., target: _Optional[str] = ..., name: _Optional[str] = ..., project: _Optional[str] = ..., text: _Optional[str] = ..., submit: _Optional[bool] = ..., signed: _Optional[bytes] = ..., signature: _Optional[bytes] = ..., signer: _Optional[_Union[PhoneSigner, str]] = ..., target_kind: _Optional[str] = ..., artifact: _Optional[str] = ..., version: _Optional[int] = ..., element: _Optional[_Union[ArtifactElement, _Mapping]] = ..., reply_to: _Optional[str] = ...) -> None: ...
+
+class ArtifactElement(_message.Message):
+    __slots__ = ("kind", "id")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    ID_FIELD_NUMBER: _ClassVar[int]
+    kind: str
+    id: str
+    def __init__(self, kind: _Optional[str] = ..., id: _Optional[str] = ...) -> None: ...
 
 class PhoneRequestResult(_message.Message):
     __slots__ = ("id", "status", "reason")
@@ -761,7 +779,7 @@ class PhoneOffer(_message.Message):
     def __init__(self, id: _Optional[str] = ..., label: _Optional[str] = ...) -> None: ...
 
 class PhoneOffers(_message.Message):
-    __slots__ = ("workflows", "tools", "projects", "start_workflow", "new_agent", "send_text_agent", "send_text_terminal", "requests_on")
+    __slots__ = ("workflows", "tools", "projects", "start_workflow", "new_agent", "send_text_agent", "send_text_terminal", "requests_on", "artifact_comment")
     WORKFLOWS_FIELD_NUMBER: _ClassVar[int]
     TOOLS_FIELD_NUMBER: _ClassVar[int]
     PROJECTS_FIELD_NUMBER: _ClassVar[int]
@@ -770,6 +788,7 @@ class PhoneOffers(_message.Message):
     SEND_TEXT_AGENT_FIELD_NUMBER: _ClassVar[int]
     SEND_TEXT_TERMINAL_FIELD_NUMBER: _ClassVar[int]
     REQUESTS_ON_FIELD_NUMBER: _ClassVar[int]
+    ARTIFACT_COMMENT_FIELD_NUMBER: _ClassVar[int]
     workflows: _containers.RepeatedCompositeFieldContainer[PhoneOffer]
     tools: _containers.RepeatedCompositeFieldContainer[PhoneOffer]
     projects: _containers.RepeatedCompositeFieldContainer[PhoneOffer]
@@ -778,4 +797,5 @@ class PhoneOffers(_message.Message):
     send_text_agent: bool
     send_text_terminal: bool
     requests_on: bool
-    def __init__(self, workflows: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., tools: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., projects: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., start_workflow: _Optional[bool] = ..., new_agent: _Optional[bool] = ..., send_text_agent: _Optional[bool] = ..., send_text_terminal: _Optional[bool] = ..., requests_on: _Optional[bool] = ...) -> None: ...
+    artifact_comment: bool
+    def __init__(self, workflows: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., tools: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., projects: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., start_workflow: _Optional[bool] = ..., new_agent: _Optional[bool] = ..., send_text_agent: _Optional[bool] = ..., send_text_terminal: _Optional[bool] = ..., requests_on: _Optional[bool] = ..., artifact_comment: _Optional[bool] = ...) -> None: ...

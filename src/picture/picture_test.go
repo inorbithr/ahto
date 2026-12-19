@@ -301,6 +301,36 @@ func TestCheckDetailRefusesABadVisualAndPassesTheRest(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	artSec := func(extra string) string {
+		b, _ := json.Marshal(seqJSON)
+		return `{"body":` + string(b) + `,"kind":"visual"` + extra + `}`
+	}
+	for name, in := range map[string][]byte{
+		"from an artifact":        detail(artSec(`,"artifact":"flow","version":2`)),
+		"no artifact":             detail(artSec(``)),
+		"a text section's claims": detail(`{"artifact":1,"body":"x","kind":"text","version":0}`),
+	} {
+		if err := CheckDetail(in); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, extra := range map[string]string{
+		"artifact alone":    `,"artifact":"flow"`,
+		"version alone":     `,"version":2`,
+		"version 0":         `,"artifact":"flow","version":0`,
+		"version a text":    `,"artifact":"flow","version":"2"`,
+		"version negative":  `,"artifact":"flow","version":-1`,
+		"version too big":   `,"artifact":"flow","version":4294967296`,
+		"artifact empty":    `,"artifact":"","version":1`,
+		"artifact a number": `,"artifact":7,"version":1`,
+		"artifact too long": `,"artifact":"` + strings.Repeat("a", MaxID+1) + `","version":1`,
+		"artifact twice":    `,"artifact":"a","artifact":"b","version":1`,
+		"version twice":     `,"artifact":"a","version":1,"version":2`,
+	} {
+		if AsRefusal(CheckDetail(detail(artSec(extra)))) == nil {
+			t.Errorf("%s: passes", name)
+		}
+	}
 	deep := strings.Repeat("[", 100) + strings.Repeat("]", 100)
 	for name, in := range map[string][]byte{
 		"a canvas":             detail(good, sec("visual", `{"kind":"canvas"}`)),

@@ -1616,7 +1616,7 @@ pub struct PhoneRequest {
     /// Equal to the signed nonce (16 random bytes, base64url, 22 characters); echoed in the result.
     #[prost(string, tag="1")]
     pub id: ::prost::alloc::string::String,
-    /// START_WORKFLOW, NEW_AGENT or SEND_TEXT.
+    /// START_WORKFLOW, NEW_AGENT, SEND_TEXT or ARTIFACT_COMMENT.
     #[prost(enumeration="PhoneRequestKind", tag="2")]
     pub kind: i32,
     /// SEND_TEXT: a terminal id or a PhoneAgent.id; empty otherwise.
@@ -1646,6 +1646,32 @@ pub struct PhoneRequest {
     /// SEND_TEXT only: "agent" or "terminal"; a copy of the signed target_kind.
     #[prost(string, tag="11")]
     pub target_kind: ::prost::alloc::string::String,
+    /// ARTIFACT_COMMENT only: the artifact's name (1 to 128 bytes); a copy of the signed artifact.
+    /// Whether it exists is the terminal app's to decide, not the gateway's.
+    #[prost(string, tag="12")]
+    pub artifact: ::prost::alloc::string::String,
+    /// ARTIFACT_COMMENT only: the artifact's version, 1-based (0 is refused); a copy of the signed version.
+    #[prost(uint32, tag="13")]
+    pub version: u32,
+    /// ARTIFACT_COMMENT only: the element the comment is about; a copy of the signed element_kind and element_id.
+    #[prost(message, optional, tag="14")]
+    pub element: ::core::option::Option<ArtifactElement>,
+    /// ARTIFACT_COMMENT only, optional: the id of the comment this one answers, "cmt-" then the rest, at most 128
+    /// bytes; a copy of the signed reply_to. The comment's words are in text (at most 1 KiB, no control
+    /// characters, as SEND_TEXT).
+    #[prost(string, tag="15")]
+    pub reply_to: ::prost::alloc::string::String,
+}
+/// ArtifactElement names one element of an artifact's picture.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ArtifactElement {
+    /// "node" or "edge"; nothing else.
+    #[prost(string, tag="1")]
+    pub kind: ::prost::alloc::string::String,
+    /// The element's id, 1 to 128 bytes. An edge id is "from->to"; a step of a sequence is an edge named by its
+    /// number.
+    #[prost(string, tag="2")]
+    pub id: ::prost::alloc::string::String,
 }
 /// PhoneRequestResult is the outcome of a request, gateway to phone (the app's answer is carried
 /// back like an answer's result).
@@ -1700,6 +1726,11 @@ pub struct PhoneOffers {
     /// request buttons before the user signs. Set by the gateway; whatever the app sends is replaced.
     #[prost(bool, tag="8")]
     pub requests_on: bool,
+    /// The app has switched on ARTIFACT_COMMENT: the terminal app's own "Comment on artifacts" switch, off by
+    /// default, separate from the send-text switches. Absent reads as off. Like every kind it is false while
+    /// p2p.phone.requests is off, because the phones are then sent an empty PhoneOffers.
+    #[prost(bool, tag="9")]
+    pub artifact_comment: bool,
 }
 /// PhoneState is what happened to a phone's connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
@@ -1923,6 +1954,9 @@ pub enum PhoneRequestKind {
     NewAgent = 2,
     /// Send one line of text to an agent or a shared terminal.
     SendText = 3,
+    /// Comment on one element (a node or an edge) of a picture that came from an artifact. In the
+    /// signed bytes and in protojson the kind is the string artifact_comment.
+    ArtifactComment = 4,
 }
 impl PhoneRequestKind {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1935,6 +1969,7 @@ impl PhoneRequestKind {
             Self::StartWorkflow => "PHONE_REQUEST_KIND_START_WORKFLOW",
             Self::NewAgent => "PHONE_REQUEST_KIND_NEW_AGENT",
             Self::SendText => "PHONE_REQUEST_KIND_SEND_TEXT",
+            Self::ArtifactComment => "PHONE_REQUEST_KIND_ARTIFACT_COMMENT",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1944,6 +1979,7 @@ impl PhoneRequestKind {
             "PHONE_REQUEST_KIND_START_WORKFLOW" => Some(Self::StartWorkflow),
             "PHONE_REQUEST_KIND_NEW_AGENT" => Some(Self::NewAgent),
             "PHONE_REQUEST_KIND_SEND_TEXT" => Some(Self::SendText),
+            "PHONE_REQUEST_KIND_ARTIFACT_COMMENT" => Some(Self::ArtifactComment),
             _ => None,
         }
     }

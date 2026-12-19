@@ -81,6 +81,11 @@ const (
 	phoneReasonRateLimited = "rate_limited"
 	phoneReasonExpired     = "expired"
 	phoneReasonTimeout     = "timeout"
+	// An artifact_comment the gateway refuses on its own (RFC 0052, 2026-12-19).
+	phoneReasonBadArtifact = "bad_artifact" // no artifact name, or over 128 bytes
+	phoneReasonBadVersion  = "bad_version"  // version 0 or absent
+	phoneReasonBadElement  = "bad_element"  // no element, a kind other than node or edge, or an id empty or over 128 bytes
+	phoneReasonBadReplyTo  = "bad_reply_to" // reply_to over 128 bytes or not starting cmt-
 )
 
 // PhoneConn is one phone's stream as the hub sees it: the stream handler (RFC 0052 step 3)

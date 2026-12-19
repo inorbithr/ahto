@@ -891,6 +891,9 @@ enum PhoneRequestKind {
   PHONE_REQUEST_KIND_NEW_AGENT = 2;
   // Send one line of text to an agent or a shared terminal.
   PHONE_REQUEST_KIND_SEND_TEXT = 3;
+  // Comment on one element (a node or an edge) of a picture that came from an artifact. In the
+  // signed bytes and in protojson the kind is the string artifact_comment.
+  PHONE_REQUEST_KIND_ARTIFACT_COMMENT = 4;
 }
 
 // PhoneRequestStatus is the outcome the phone is told.
@@ -912,7 +915,7 @@ enum PhoneRequestStatus {
 message PhoneRequest {
   // Equal to the signed nonce (16 random bytes, base64url, 22 characters); echoed in the result.
   string id = 1;
-  // START_WORKFLOW, NEW_AGENT or SEND_TEXT.
+  // START_WORKFLOW, NEW_AGENT, SEND_TEXT or ARTIFACT_COMMENT.
   PhoneRequestKind kind = 2;
   // SEND_TEXT: a terminal id or a PhoneAgent.id; empty otherwise.
   string target = 3;
@@ -932,6 +935,26 @@ message PhoneRequest {
   PhoneSigner signer = 10;
   // SEND_TEXT only: "agent" or "terminal"; a copy of the signed target_kind.
   string target_kind = 11;
+  // ARTIFACT_COMMENT only: the artifact's name (1 to 128 bytes); a copy of the signed artifact.
+  // Whether it exists is the terminal app's to decide, not the gateway's.
+  string artifact = 12;
+  // ARTIFACT_COMMENT only: the artifact's version, 1-based (0 is refused); a copy of the signed version.
+  uint32 version = 13;
+  // ARTIFACT_COMMENT only: the element the comment is about; a copy of the signed element_kind and element_id.
+  ArtifactElement element = 14;
+  // ARTIFACT_COMMENT only, optional: the id of the comment this one answers, "cmt-" then the rest, at most 128
+  // bytes; a copy of the signed reply_to. The comment's words are in text (at most 1 KiB, no control
+  // characters, as SEND_TEXT).
+  string reply_to = 15;
+}
+
+// ArtifactElement names one element of an artifact's picture.
+message ArtifactElement {
+  // "node" or "edge"; nothing else.
+  string kind = 1;
+  // The element's id, 1 to 128 bytes. An edge id is "from->to"; a step of a sequence is an edge named by its
+  // number.
+  string id = 2;
 }
 
 // PhoneRequestResult is the outcome of a request, gateway to phone (the app's answer is carried
@@ -973,4 +996,8 @@ message PhoneOffers {
   // p2p.phone.requests is on at the gateway. False while it is off, so the phone can grey out its
   // request buttons before the user signs. Set by the gateway; whatever the app sends is replaced.
   bool requests_on = 8;
+  // The app has switched on ARTIFACT_COMMENT: the terminal app's own "Comment on artifacts" switch, off by
+  // default, separate from the send-text switches. Absent reads as off. Like every kind it is false while
+  // p2p.phone.requests is off, because the phones are then sent an empty PhoneOffers.
+  bool artifact_comment = 9;
 }

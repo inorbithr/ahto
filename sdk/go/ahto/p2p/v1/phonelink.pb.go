@@ -359,6 +359,9 @@ const (
 	PhoneRequestKind_PHONE_REQUEST_KIND_NEW_AGENT PhoneRequestKind = 2
 	// Send one line of text to an agent or a shared terminal.
 	PhoneRequestKind_PHONE_REQUEST_KIND_SEND_TEXT PhoneRequestKind = 3
+	// Comment on one element (a node or an edge) of a picture that came from an artifact. In the
+	// signed bytes and in protojson the kind is the string artifact_comment.
+	PhoneRequestKind_PHONE_REQUEST_KIND_ARTIFACT_COMMENT PhoneRequestKind = 4
 )
 
 // Enum value maps for PhoneRequestKind.
@@ -368,12 +371,14 @@ var (
 		1: "PHONE_REQUEST_KIND_START_WORKFLOW",
 		2: "PHONE_REQUEST_KIND_NEW_AGENT",
 		3: "PHONE_REQUEST_KIND_SEND_TEXT",
+		4: "PHONE_REQUEST_KIND_ARTIFACT_COMMENT",
 	}
 	PhoneRequestKind_value = map[string]int32{
-		"PHONE_REQUEST_KIND_UNSPECIFIED":    0,
-		"PHONE_REQUEST_KIND_START_WORKFLOW": 1,
-		"PHONE_REQUEST_KIND_NEW_AGENT":      2,
-		"PHONE_REQUEST_KIND_SEND_TEXT":      3,
+		"PHONE_REQUEST_KIND_UNSPECIFIED":      0,
+		"PHONE_REQUEST_KIND_START_WORKFLOW":   1,
+		"PHONE_REQUEST_KIND_NEW_AGENT":        2,
+		"PHONE_REQUEST_KIND_SEND_TEXT":        3,
+		"PHONE_REQUEST_KIND_ARTIFACT_COMMENT": 4,
 	}
 )
 
@@ -4582,7 +4587,7 @@ type PhoneRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Equal to the signed nonce (16 random bytes, base64url, 22 characters); echoed in the result.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// START_WORKFLOW, NEW_AGENT or SEND_TEXT.
+	// START_WORKFLOW, NEW_AGENT, SEND_TEXT or ARTIFACT_COMMENT.
 	Kind PhoneRequestKind `protobuf:"varint,2,opt,name=kind,proto3,enum=ahto.p2p.v1.PhoneRequestKind" json:"kind,omitempty"`
 	// SEND_TEXT: a terminal id or a PhoneAgent.id; empty otherwise.
 	Target string `protobuf:"bytes,3,opt,name=target,proto3" json:"target,omitempty"`
@@ -4601,7 +4606,18 @@ type PhoneRequest struct {
 	// How it was signed, as PhoneAnswer.
 	Signer PhoneSigner `protobuf:"varint,10,opt,name=signer,proto3,enum=ahto.p2p.v1.PhoneSigner" json:"signer,omitempty"`
 	// SEND_TEXT only: "agent" or "terminal"; a copy of the signed target_kind.
-	TargetKind    string `protobuf:"bytes,11,opt,name=target_kind,json=targetKind,proto3" json:"target_kind,omitempty"`
+	TargetKind string `protobuf:"bytes,11,opt,name=target_kind,json=targetKind,proto3" json:"target_kind,omitempty"`
+	// ARTIFACT_COMMENT only: the artifact's name (1 to 128 bytes); a copy of the signed artifact.
+	// Whether it exists is the terminal app's to decide, not the gateway's.
+	Artifact string `protobuf:"bytes,12,opt,name=artifact,proto3" json:"artifact,omitempty"`
+	// ARTIFACT_COMMENT only: the artifact's version, 1-based (0 is refused); a copy of the signed version.
+	Version uint32 `protobuf:"varint,13,opt,name=version,proto3" json:"version,omitempty"`
+	// ARTIFACT_COMMENT only: the element the comment is about; a copy of the signed element_kind and element_id.
+	Element *ArtifactElement `protobuf:"bytes,14,opt,name=element,proto3" json:"element,omitempty"`
+	// ARTIFACT_COMMENT only, optional: the id of the comment this one answers, "cmt-" then the rest, at most 128
+	// bytes; a copy of the signed reply_to. The comment's words are in text (at most 1 KiB, no control
+	// characters, as SEND_TEXT).
+	ReplyTo       string `protobuf:"bytes,15,opt,name=reply_to,json=replyTo,proto3" json:"reply_to,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4713,6 +4729,90 @@ func (x *PhoneRequest) GetTargetKind() string {
 	return ""
 }
 
+func (x *PhoneRequest) GetArtifact() string {
+	if x != nil {
+		return x.Artifact
+	}
+	return ""
+}
+
+func (x *PhoneRequest) GetVersion() uint32 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *PhoneRequest) GetElement() *ArtifactElement {
+	if x != nil {
+		return x.Element
+	}
+	return nil
+}
+
+func (x *PhoneRequest) GetReplyTo() string {
+	if x != nil {
+		return x.ReplyTo
+	}
+	return ""
+}
+
+// ArtifactElement names one element of an artifact's picture.
+type ArtifactElement struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// "node" or "edge"; nothing else.
+	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	// The element's id, 1 to 128 bytes. An edge id is "from->to"; a step of a sequence is an edge named by its
+	// number.
+	Id            string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ArtifactElement) Reset() {
+	*x = ArtifactElement{}
+	mi := &file_ahto_p2p_v1_phonelink_proto_msgTypes[56]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ArtifactElement) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ArtifactElement) ProtoMessage() {}
+
+func (x *ArtifactElement) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_p2p_v1_phonelink_proto_msgTypes[56]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ArtifactElement.ProtoReflect.Descriptor instead.
+func (*ArtifactElement) Descriptor() ([]byte, []int) {
+	return file_ahto_p2p_v1_phonelink_proto_rawDescGZIP(), []int{56}
+}
+
+func (x *ArtifactElement) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *ArtifactElement) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
 // PhoneRequestResult is the outcome of a request, gateway to phone (the app's answer is carried
 // back like an answer's result).
 type PhoneRequestResult struct {
@@ -4729,7 +4829,7 @@ type PhoneRequestResult struct {
 
 func (x *PhoneRequestResult) Reset() {
 	*x = PhoneRequestResult{}
-	mi := &file_ahto_p2p_v1_phonelink_proto_msgTypes[56]
+	mi := &file_ahto_p2p_v1_phonelink_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4741,7 +4841,7 @@ func (x *PhoneRequestResult) String() string {
 func (*PhoneRequestResult) ProtoMessage() {}
 
 func (x *PhoneRequestResult) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_p2p_v1_phonelink_proto_msgTypes[56]
+	mi := &file_ahto_p2p_v1_phonelink_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4754,7 +4854,7 @@ func (x *PhoneRequestResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PhoneRequestResult.ProtoReflect.Descriptor instead.
 func (*PhoneRequestResult) Descriptor() ([]byte, []int) {
-	return file_ahto_p2p_v1_phonelink_proto_rawDescGZIP(), []int{56}
+	return file_ahto_p2p_v1_phonelink_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *PhoneRequestResult) GetId() string {
@@ -4791,7 +4891,7 @@ type PhoneOffer struct {
 
 func (x *PhoneOffer) Reset() {
 	*x = PhoneOffer{}
-	mi := &file_ahto_p2p_v1_phonelink_proto_msgTypes[57]
+	mi := &file_ahto_p2p_v1_phonelink_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4803,7 +4903,7 @@ func (x *PhoneOffer) String() string {
 func (*PhoneOffer) ProtoMessage() {}
 
 func (x *PhoneOffer) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_p2p_v1_phonelink_proto_msgTypes[57]
+	mi := &file_ahto_p2p_v1_phonelink_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4816,7 +4916,7 @@ func (x *PhoneOffer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PhoneOffer.ProtoReflect.Descriptor instead.
 func (*PhoneOffer) Descriptor() ([]byte, []int) {
-	return file_ahto_p2p_v1_phonelink_proto_rawDescGZIP(), []int{57}
+	return file_ahto_p2p_v1_phonelink_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *PhoneOffer) GetId() string {
@@ -4853,14 +4953,18 @@ type PhoneOffers struct {
 	SendTextTerminal bool `protobuf:"varint,7,opt,name=send_text_terminal,json=sendTextTerminal,proto3" json:"send_text_terminal,omitempty"`
 	// p2p.phone.requests is on at the gateway. False while it is off, so the phone can grey out its
 	// request buttons before the user signs. Set by the gateway; whatever the app sends is replaced.
-	RequestsOn    bool `protobuf:"varint,8,opt,name=requests_on,json=requestsOn,proto3" json:"requests_on,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	RequestsOn bool `protobuf:"varint,8,opt,name=requests_on,json=requestsOn,proto3" json:"requests_on,omitempty"`
+	// The app has switched on ARTIFACT_COMMENT: the terminal app's own "Comment on artifacts" switch, off by
+	// default, separate from the send-text switches. Absent reads as off. Like every kind it is false while
+	// p2p.phone.requests is off, because the phones are then sent an empty PhoneOffers.
+	ArtifactComment bool `protobuf:"varint,9,opt,name=artifact_comment,json=artifactComment,proto3" json:"artifact_comment,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *PhoneOffers) Reset() {
 	*x = PhoneOffers{}
-	mi := &file_ahto_p2p_v1_phonelink_proto_msgTypes[58]
+	mi := &file_ahto_p2p_v1_phonelink_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4872,7 +4976,7 @@ func (x *PhoneOffers) String() string {
 func (*PhoneOffers) ProtoMessage() {}
 
 func (x *PhoneOffers) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_p2p_v1_phonelink_proto_msgTypes[58]
+	mi := &file_ahto_p2p_v1_phonelink_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4885,7 +4989,7 @@ func (x *PhoneOffers) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PhoneOffers.ProtoReflect.Descriptor instead.
 func (*PhoneOffers) Descriptor() ([]byte, []int) {
-	return file_ahto_p2p_v1_phonelink_proto_rawDescGZIP(), []int{58}
+	return file_ahto_p2p_v1_phonelink_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *PhoneOffers) GetWorkflows() []*PhoneOffer {
@@ -4940,6 +5044,13 @@ func (x *PhoneOffers) GetSendTextTerminal() bool {
 func (x *PhoneOffers) GetRequestsOn() bool {
 	if x != nil {
 		return x.RequestsOn
+	}
+	return false
+}
+
+func (x *PhoneOffers) GetArtifactComment() bool {
+	if x != nil {
+		return x.ArtifactComment
 	}
 	return false
 }
@@ -5235,7 +5346,7 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\tfrom_peer\x18\x03 \x01(\tR\bfromPeer\x127\n" +
 	"\x06status\x18\x04 \x01(\x0e2\x1f.ahto.p2p.v1.PhoneRequestStatusR\x06status\x12\x16\n" +
 	"\x06reason\x18\x05 \x01(\tR\x06reason\"\x1d\n" +
-	"\x1bResolvePhoneRequestResponse\"\xcc\x02\n" +
+	"\x1bResolvePhoneRequestResponse\"\xd5\x03\n" +
 	"\fPhoneRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x121\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x1d.ahto.p2p.v1.PhoneRequestKindR\x04kind\x12\x16\n" +
@@ -5249,7 +5360,14 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\x06signer\x18\n" +
 	" \x01(\x0e2\x18.ahto.p2p.v1.PhoneSignerR\x06signer\x12\x1f\n" +
 	"\vtarget_kind\x18\v \x01(\tR\n" +
-	"targetKind\"u\n" +
+	"targetKind\x12\x1a\n" +
+	"\bartifact\x18\f \x01(\tR\bartifact\x12\x18\n" +
+	"\aversion\x18\r \x01(\rR\aversion\x126\n" +
+	"\aelement\x18\x0e \x01(\v2\x1c.ahto.p2p.v1.ArtifactElementR\aelement\x12\x19\n" +
+	"\breply_to\x18\x0f \x01(\tR\areplyTo\"5\n" +
+	"\x0fArtifactElement\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\"u\n" +
 	"\x12PhoneRequestResult\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x127\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x1f.ahto.p2p.v1.PhoneRequestStatusR\x06status\x12\x16\n" +
@@ -5257,7 +5375,7 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\n" +
 	"PhoneOffer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
-	"\x05label\x18\x02 \x01(\tR\x05label\"\xe3\x02\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\"\x8e\x03\n" +
 	"\vPhoneOffers\x125\n" +
 	"\tworkflows\x18\x01 \x03(\v2\x17.ahto.p2p.v1.PhoneOfferR\tworkflows\x12-\n" +
 	"\x05tools\x18\x02 \x03(\v2\x17.ahto.p2p.v1.PhoneOfferR\x05tools\x123\n" +
@@ -5267,7 +5385,8 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\x0fsend_text_agent\x18\x06 \x01(\bR\rsendTextAgent\x12,\n" +
 	"\x12send_text_terminal\x18\a \x01(\bR\x10sendTextTerminal\x12\x1f\n" +
 	"\vrequests_on\x18\b \x01(\bR\n" +
-	"requestsOn*{\n" +
+	"requestsOn\x12)\n" +
+	"\x10artifact_comment\x18\t \x01(\bR\x0fartifactComment*{\n" +
 	"\n" +
 	"PhoneState\x12\x1b\n" +
 	"\x17PHONE_STATE_UNSPECIFIED\x10\x00\x12\x19\n" +
@@ -5301,12 +5420,13 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\x13AGENT_STATE_WORKING\x10\x01\x12\x14\n" +
 	"\x10AGENT_STATE_IDLE\x10\x02\x12\x14\n" +
 	"\x10AGENT_STATE_HELD\x10\x03\x12\x16\n" +
-	"\x12AGENT_STATE_ASKING\x10\x04*\xa1\x01\n" +
+	"\x12AGENT_STATE_ASKING\x10\x04*\xca\x01\n" +
 	"\x10PhoneRequestKind\x12\"\n" +
 	"\x1ePHONE_REQUEST_KIND_UNSPECIFIED\x10\x00\x12%\n" +
 	"!PHONE_REQUEST_KIND_START_WORKFLOW\x10\x01\x12 \n" +
 	"\x1cPHONE_REQUEST_KIND_NEW_AGENT\x10\x02\x12 \n" +
-	"\x1cPHONE_REQUEST_KIND_SEND_TEXT\x10\x03*\xbe\x01\n" +
+	"\x1cPHONE_REQUEST_KIND_SEND_TEXT\x10\x03\x12'\n" +
+	"#PHONE_REQUEST_KIND_ARTIFACT_COMMENT\x10\x04*\xbe\x01\n" +
 	"\x12PhoneRequestStatus\x12$\n" +
 	" PHONE_REQUEST_STATUS_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bPHONE_REQUEST_STATUS_QUEUED\x10\x01\x12\x1d\n" +
@@ -5340,7 +5460,7 @@ func file_ahto_p2p_v1_phonelink_proto_rawDescGZIP() []byte {
 }
 
 var file_ahto_p2p_v1_phonelink_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_ahto_p2p_v1_phonelink_proto_msgTypes = make([]protoimpl.MessageInfo, 59)
+var file_ahto_p2p_v1_phonelink_proto_msgTypes = make([]protoimpl.MessageInfo, 60)
 var file_ahto_p2p_v1_phonelink_proto_goTypes = []any{
 	(PhoneState)(0),                     // 0: ahto.p2p.v1.PhoneState
 	(PhoneAnswerStatus)(0),              // 1: ahto.p2p.v1.PhoneAnswerStatus
@@ -5405,10 +5525,11 @@ var file_ahto_p2p_v1_phonelink_proto_goTypes = []any{
 	(*ResolvePhoneRequestRequest)(nil),  // 60: ahto.p2p.v1.ResolvePhoneRequestRequest
 	(*ResolvePhoneRequestResponse)(nil), // 61: ahto.p2p.v1.ResolvePhoneRequestResponse
 	(*PhoneRequest)(nil),                // 62: ahto.p2p.v1.PhoneRequest
-	(*PhoneRequestResult)(nil),          // 63: ahto.p2p.v1.PhoneRequestResult
-	(*PhoneOffer)(nil),                  // 64: ahto.p2p.v1.PhoneOffer
-	(*PhoneOffers)(nil),                 // 65: ahto.p2p.v1.PhoneOffers
-	(*timestamppb.Timestamp)(nil),       // 66: google.protobuf.Timestamp
+	(*ArtifactElement)(nil),             // 63: ahto.p2p.v1.ArtifactElement
+	(*PhoneRequestResult)(nil),          // 64: ahto.p2p.v1.PhoneRequestResult
+	(*PhoneOffer)(nil),                  // 65: ahto.p2p.v1.PhoneOffer
+	(*PhoneOffers)(nil),                 // 66: ahto.p2p.v1.PhoneOffers
+	(*timestamppb.Timestamp)(nil),       // 67: google.protobuf.Timestamp
 }
 var file_ahto_p2p_v1_phonelink_proto_depIdxs = []int32{
 	25, // 0: ahto.p2p.v1.PublishItemsRequest.upserts:type_name -> ahto.p2p.v1.PhoneItem
@@ -5421,15 +5542,15 @@ var file_ahto_p2p_v1_phonelink_proto_depIdxs = []int32{
 	13, // 7: ahto.p2p.v1.WatchLinkResponse.terminal_released:type_name -> ahto.p2p.v1.TerminalReleased
 	16, // 8: ahto.p2p.v1.WatchLinkResponse.request_received:type_name -> ahto.p2p.v1.AnswerReceived
 	3,  // 9: ahto.p2p.v1.TerminalReleased.end:type_name -> ahto.p2p.v1.TerminalEnd
-	66, // 10: ahto.p2p.v1.WatchLinkHello.node_time:type_name -> google.protobuf.Timestamp
-	66, // 11: ahto.p2p.v1.AnswerReceived.received:type_name -> google.protobuf.Timestamp
+	67, // 10: ahto.p2p.v1.WatchLinkHello.node_time:type_name -> google.protobuf.Timestamp
+	67, // 11: ahto.p2p.v1.AnswerReceived.received:type_name -> google.protobuf.Timestamp
 	0,  // 12: ahto.p2p.v1.PhonePeerChanged.state:type_name -> ahto.p2p.v1.PhoneState
 	27, // 13: ahto.p2p.v1.PublishDetailRequest.detail:type_name -> ahto.p2p.v1.PhoneDetail
 	1,  // 14: ahto.p2p.v1.ResolveAnswerRequest.status:type_name -> ahto.p2p.v1.PhoneAnswerStatus
 	24, // 15: ahto.p2p.v1.ListPhonesResponse.phones:type_name -> ahto.p2p.v1.PhonePeer
-	66, // 16: ahto.p2p.v1.PhonePeer.last_seen:type_name -> google.protobuf.Timestamp
-	66, // 17: ahto.p2p.v1.PhoneItem.since:type_name -> google.protobuf.Timestamp
-	66, // 18: ahto.p2p.v1.PhoneItem.deadline:type_name -> google.protobuf.Timestamp
+	67, // 16: ahto.p2p.v1.PhonePeer.last_seen:type_name -> google.protobuf.Timestamp
+	67, // 17: ahto.p2p.v1.PhoneItem.since:type_name -> google.protobuf.Timestamp
+	67, // 18: ahto.p2p.v1.PhoneItem.deadline:type_name -> google.protobuf.Timestamp
 	26, // 19: ahto.p2p.v1.PhoneItem.answers:type_name -> ahto.p2p.v1.PhoneAnswerOption
 	2,  // 20: ahto.p2p.v1.PhoneAnswer.signer:type_name -> ahto.p2p.v1.PhoneSigner
 	25, // 21: ahto.p2p.v1.ItemsUpdate.upserts:type_name -> ahto.p2p.v1.PhoneItem
@@ -5443,7 +5564,7 @@ var file_ahto_p2p_v1_phonelink_proto_depIdxs = []int32{
 	4,  // 29: ahto.p2p.v1.PhoneAgent.state:type_name -> ahto.p2p.v1.AgentState
 	43, // 30: ahto.p2p.v1.AgentsUpdate.agents:type_name -> ahto.p2p.v1.PhoneAgent
 	44, // 31: ahto.p2p.v1.StatusUpdate.status:type_name -> ahto.p2p.v1.PhoneStatus
-	66, // 32: ahto.p2p.v1.PhoneHello.node_time:type_name -> google.protobuf.Timestamp
+	67, // 32: ahto.p2p.v1.PhoneHello.node_time:type_name -> google.protobuf.Timestamp
 	1,  // 33: ahto.p2p.v1.PhoneAnswerResult.status:type_name -> ahto.p2p.v1.PhoneAnswerStatus
 	47, // 34: ahto.p2p.v1.PhoneFrame.hello:type_name -> ahto.p2p.v1.PhoneHello
 	29, // 35: ahto.p2p.v1.PhoneFrame.items:type_name -> ahto.p2p.v1.ItemsUpdate
@@ -5462,46 +5583,47 @@ var file_ahto_p2p_v1_phonelink_proto_depIdxs = []int32{
 	52, // 48: ahto.p2p.v1.PhoneFrame.attest_challenge:type_name -> ahto.p2p.v1.PhoneAttestChallenge
 	53, // 49: ahto.p2p.v1.PhoneFrame.attest:type_name -> ahto.p2p.v1.PhoneAttest
 	62, // 50: ahto.p2p.v1.PhoneFrame.request:type_name -> ahto.p2p.v1.PhoneRequest
-	63, // 51: ahto.p2p.v1.PhoneFrame.request_result:type_name -> ahto.p2p.v1.PhoneRequestResult
-	65, // 52: ahto.p2p.v1.PhoneFrame.offers:type_name -> ahto.p2p.v1.PhoneOffers
+	64, // 51: ahto.p2p.v1.PhoneFrame.request_result:type_name -> ahto.p2p.v1.PhoneRequestResult
+	66, // 52: ahto.p2p.v1.PhoneFrame.offers:type_name -> ahto.p2p.v1.PhoneOffers
 	50, // 53: ahto.p2p.v1.PhoneFrame.sign_in:type_name -> ahto.p2p.v1.PhoneSignIn
 	51, // 54: ahto.p2p.v1.PhoneFrame.sign_in_result:type_name -> ahto.p2p.v1.PhoneSignInResult
 	27, // 55: ahto.p2p.v1.PhoneDetailReply.detail:type_name -> ahto.p2p.v1.PhoneDetail
-	65, // 56: ahto.p2p.v1.PublishOffersRequest.offers:type_name -> ahto.p2p.v1.PhoneOffers
+	66, // 56: ahto.p2p.v1.PublishOffersRequest.offers:type_name -> ahto.p2p.v1.PhoneOffers
 	6,  // 57: ahto.p2p.v1.ResolvePhoneRequestRequest.status:type_name -> ahto.p2p.v1.PhoneRequestStatus
 	5,  // 58: ahto.p2p.v1.PhoneRequest.kind:type_name -> ahto.p2p.v1.PhoneRequestKind
 	2,  // 59: ahto.p2p.v1.PhoneRequest.signer:type_name -> ahto.p2p.v1.PhoneSigner
-	6,  // 60: ahto.p2p.v1.PhoneRequestResult.status:type_name -> ahto.p2p.v1.PhoneRequestStatus
-	64, // 61: ahto.p2p.v1.PhoneOffers.workflows:type_name -> ahto.p2p.v1.PhoneOffer
-	64, // 62: ahto.p2p.v1.PhoneOffers.tools:type_name -> ahto.p2p.v1.PhoneOffer
-	64, // 63: ahto.p2p.v1.PhoneOffers.projects:type_name -> ahto.p2p.v1.PhoneOffer
-	7,  // 64: ahto.p2p.v1.PhoneLinkService.PublishItems:input_type -> ahto.p2p.v1.PublishItemsRequest
-	10, // 65: ahto.p2p.v1.PhoneLinkService.WatchLink:input_type -> ahto.p2p.v1.WatchLinkRequest
-	18, // 66: ahto.p2p.v1.PhoneLinkService.PublishDetail:input_type -> ahto.p2p.v1.PublishDetailRequest
-	20, // 67: ahto.p2p.v1.PhoneLinkService.ResolveAnswer:input_type -> ahto.p2p.v1.ResolveAnswerRequest
-	30, // 68: ahto.p2p.v1.PhoneLinkService.PublishAgents:input_type -> ahto.p2p.v1.PublishAgentsRequest
-	32, // 69: ahto.p2p.v1.PhoneLinkService.PublishStatus:input_type -> ahto.p2p.v1.PublishStatusRequest
-	58, // 70: ahto.p2p.v1.PhoneLinkService.PublishOffers:input_type -> ahto.p2p.v1.PublishOffersRequest
-	60, // 71: ahto.p2p.v1.PhoneLinkService.ResolvePhoneRequest:input_type -> ahto.p2p.v1.ResolvePhoneRequestRequest
-	34, // 72: ahto.p2p.v1.PhoneLinkService.PublishShares:input_type -> ahto.p2p.v1.PublishSharesRequest
-	37, // 73: ahto.p2p.v1.PhoneLinkService.PushTerminalFrame:input_type -> ahto.p2p.v1.PushTerminalFrameRequest
-	22, // 74: ahto.p2p.v1.PhoneLinkService.ListPhones:input_type -> ahto.p2p.v1.ListPhonesRequest
-	8,  // 75: ahto.p2p.v1.PhoneLinkService.PublishItems:output_type -> ahto.p2p.v1.PublishItemsResponse
-	11, // 76: ahto.p2p.v1.PhoneLinkService.WatchLink:output_type -> ahto.p2p.v1.WatchLinkResponse
-	19, // 77: ahto.p2p.v1.PhoneLinkService.PublishDetail:output_type -> ahto.p2p.v1.PublishDetailResponse
-	21, // 78: ahto.p2p.v1.PhoneLinkService.ResolveAnswer:output_type -> ahto.p2p.v1.ResolveAnswerResponse
-	31, // 79: ahto.p2p.v1.PhoneLinkService.PublishAgents:output_type -> ahto.p2p.v1.PublishAgentsResponse
-	33, // 80: ahto.p2p.v1.PhoneLinkService.PublishStatus:output_type -> ahto.p2p.v1.PublishStatusResponse
-	59, // 81: ahto.p2p.v1.PhoneLinkService.PublishOffers:output_type -> ahto.p2p.v1.PublishOffersResponse
-	61, // 82: ahto.p2p.v1.PhoneLinkService.ResolvePhoneRequest:output_type -> ahto.p2p.v1.ResolvePhoneRequestResponse
-	35, // 83: ahto.p2p.v1.PhoneLinkService.PublishShares:output_type -> ahto.p2p.v1.PublishSharesResponse
-	38, // 84: ahto.p2p.v1.PhoneLinkService.PushTerminalFrame:output_type -> ahto.p2p.v1.PushTerminalFrameResponse
-	23, // 85: ahto.p2p.v1.PhoneLinkService.ListPhones:output_type -> ahto.p2p.v1.ListPhonesResponse
-	75, // [75:86] is the sub-list for method output_type
-	64, // [64:75] is the sub-list for method input_type
-	64, // [64:64] is the sub-list for extension type_name
-	64, // [64:64] is the sub-list for extension extendee
-	0,  // [0:64] is the sub-list for field type_name
+	63, // 60: ahto.p2p.v1.PhoneRequest.element:type_name -> ahto.p2p.v1.ArtifactElement
+	6,  // 61: ahto.p2p.v1.PhoneRequestResult.status:type_name -> ahto.p2p.v1.PhoneRequestStatus
+	65, // 62: ahto.p2p.v1.PhoneOffers.workflows:type_name -> ahto.p2p.v1.PhoneOffer
+	65, // 63: ahto.p2p.v1.PhoneOffers.tools:type_name -> ahto.p2p.v1.PhoneOffer
+	65, // 64: ahto.p2p.v1.PhoneOffers.projects:type_name -> ahto.p2p.v1.PhoneOffer
+	7,  // 65: ahto.p2p.v1.PhoneLinkService.PublishItems:input_type -> ahto.p2p.v1.PublishItemsRequest
+	10, // 66: ahto.p2p.v1.PhoneLinkService.WatchLink:input_type -> ahto.p2p.v1.WatchLinkRequest
+	18, // 67: ahto.p2p.v1.PhoneLinkService.PublishDetail:input_type -> ahto.p2p.v1.PublishDetailRequest
+	20, // 68: ahto.p2p.v1.PhoneLinkService.ResolveAnswer:input_type -> ahto.p2p.v1.ResolveAnswerRequest
+	30, // 69: ahto.p2p.v1.PhoneLinkService.PublishAgents:input_type -> ahto.p2p.v1.PublishAgentsRequest
+	32, // 70: ahto.p2p.v1.PhoneLinkService.PublishStatus:input_type -> ahto.p2p.v1.PublishStatusRequest
+	58, // 71: ahto.p2p.v1.PhoneLinkService.PublishOffers:input_type -> ahto.p2p.v1.PublishOffersRequest
+	60, // 72: ahto.p2p.v1.PhoneLinkService.ResolvePhoneRequest:input_type -> ahto.p2p.v1.ResolvePhoneRequestRequest
+	34, // 73: ahto.p2p.v1.PhoneLinkService.PublishShares:input_type -> ahto.p2p.v1.PublishSharesRequest
+	37, // 74: ahto.p2p.v1.PhoneLinkService.PushTerminalFrame:input_type -> ahto.p2p.v1.PushTerminalFrameRequest
+	22, // 75: ahto.p2p.v1.PhoneLinkService.ListPhones:input_type -> ahto.p2p.v1.ListPhonesRequest
+	8,  // 76: ahto.p2p.v1.PhoneLinkService.PublishItems:output_type -> ahto.p2p.v1.PublishItemsResponse
+	11, // 77: ahto.p2p.v1.PhoneLinkService.WatchLink:output_type -> ahto.p2p.v1.WatchLinkResponse
+	19, // 78: ahto.p2p.v1.PhoneLinkService.PublishDetail:output_type -> ahto.p2p.v1.PublishDetailResponse
+	21, // 79: ahto.p2p.v1.PhoneLinkService.ResolveAnswer:output_type -> ahto.p2p.v1.ResolveAnswerResponse
+	31, // 80: ahto.p2p.v1.PhoneLinkService.PublishAgents:output_type -> ahto.p2p.v1.PublishAgentsResponse
+	33, // 81: ahto.p2p.v1.PhoneLinkService.PublishStatus:output_type -> ahto.p2p.v1.PublishStatusResponse
+	59, // 82: ahto.p2p.v1.PhoneLinkService.PublishOffers:output_type -> ahto.p2p.v1.PublishOffersResponse
+	61, // 83: ahto.p2p.v1.PhoneLinkService.ResolvePhoneRequest:output_type -> ahto.p2p.v1.ResolvePhoneRequestResponse
+	35, // 84: ahto.p2p.v1.PhoneLinkService.PublishShares:output_type -> ahto.p2p.v1.PublishSharesResponse
+	38, // 85: ahto.p2p.v1.PhoneLinkService.PushTerminalFrame:output_type -> ahto.p2p.v1.PushTerminalFrameResponse
+	23, // 86: ahto.p2p.v1.PhoneLinkService.ListPhones:output_type -> ahto.p2p.v1.ListPhonesResponse
+	76, // [76:87] is the sub-list for method output_type
+	65, // [65:76] is the sub-list for method input_type
+	65, // [65:65] is the sub-list for extension type_name
+	65, // [65:65] is the sub-list for extension extendee
+	0,  // [0:65] is the sub-list for field type_name
 }
 
 func init() { file_ahto_p2p_v1_phonelink_proto_init() }
@@ -5551,7 +5673,7 @@ func file_ahto_p2p_v1_phonelink_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_p2p_v1_phonelink_proto_rawDesc), len(file_ahto_p2p_v1_phonelink_proto_rawDesc)),
 			NumEnums:      7,
-			NumMessages:   59,
+			NumMessages:   60,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
