@@ -509,7 +509,7 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 		return keep(" (its address could not be read)")
 	}
 	stale := s.staleTools(e.url)
-	if e.url != s.url && !stale {
+	if e.url != s.url && e.url != s.endpoint() && !stale {
 		return keep(" (it points at " + e.url + ", not " + s.url + ")")
 	}
 	refused := ""
@@ -520,6 +520,11 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 		kind, why := s.checkHelper(h)
 		refusal, failure := s.probeHelper(h, e.url)
 		switch {
+		case failure != "" && s.agent != nil && (kind != helperOther || ahtoShaped(h)):
+			// A helper ahto wrote that does not run (a node key the network revoked, a container
+			// that cannot reach it) is treated like a refused one: the agent helper handshakes
+			// first, and only then does it replace the entry.
+			refused = "did not run: " + failure
 		case failure != "":
 			return keep(" (its headers helper did not run, so it was not replaced: " + failure + ")")
 		case kind == helperOther && refusal != "":
@@ -531,7 +536,7 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 			if s.agent == nil {
 				return keep(" (its headers helper was refused: " + refusal + "; --agent-role owner signs in with the node's key, which an agent never gets, so run setup again with an agent role)")
 			}
-			refused = refusal
+			refused = "was refused: " + refusal
 		case kind == helperCurrent && !stale:
 			return keep(" (it already has a headers helper)")
 		}
@@ -556,7 +561,7 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 		// (the credential cannot be admitted, the container is down) leaves the entry as it was.
 		argv, _ := splitCommand(s.helper)
 		if err := s.handshake(s.endpoint(), argv); err != nil {
-			return keep(" (its headers helper was refused: " + refused + "; the agent credential helper " + s.helper + " did not work either: " + err.Error() + ")")
+			return keep(" (its headers helper " + refused + "; the agent credential helper " + s.helper + " did not work either: " + err.Error() + ")")
 		}
 	}
 	args := s.addArgs(agent, tok, e.scope)
@@ -568,7 +573,7 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 	}
 	s.say("%s: replaced the MCP server ahto in the %s scope; it now has %s at %s", agent, e.scope, s.authName(), s.endpoint())
 	if refused != "" {
-		s.say("%s: its old headers helper was refused (%s); the new one signs in with the agent credential %s, never the node's key", agent, refused, s.roleName())
+		s.say("%s: its old headers helper %s; the new one signs in with the agent credential %s, never the node's key", agent, refused, s.roleName())
 	}
 	return true, nil
 }
@@ -645,7 +650,8 @@ const (
 // checkHelper reads h against the helper this run would write. It is ahto's only when it is
 // `<head> mcp-headers`, then an optional `--listen X` (or `--listen=X`), then an optional
 // `--member` or `--grants X`, and nothing else, where <head> is the new helper's own. The role is never
-// changed: a helper with another --member or --grants setting is kept.
+// changed: a helper with another --member or --grants setting is kept, unless the gateway refuses it
+// or it does not run: then refresh replaces it with this run's role, after the new helper handshakes.
 func (s *agentSetup) checkHelper(h string) (helperKind, string) {
 	i := strings.Index(s.helper, " mcp-headers")
 	if i < 0 || s.listen == "" {
@@ -673,6 +679,69 @@ func (s *agentSetup) checkHelper(h string) (helperKind, string) {
 		return helperStale, ""
 	}
 	return helperCurrent, ""
+}
+
+// ahtoShaped is whether h is the shape setup writes for an ahto helper, whatever address or
+// role: `ahto mcp-headers` by name or by the path of the binary setup wrote, or `docker|podman exec [-u <user>] <container> ahto
+// mcp-headers`, then --listen and a role as helperFlags reads them, and nothing else. checkHelper
+// compares with the helper this run would write (another prefix is "someone else's" there); a
+// helper that did not run is replaced when it is ahto's by shape, since the run's agent helper
+// handshakes first. A path to another binary, a flag before exec (-H, --context), docker run,
+// -e, -w, and a shell in between are not setup's.
+func ahtoShaped(h string) bool {
+	i := strings.Index(h, " mcp-headers")
+	if i < 0 {
+		return false
+	}
+	head := strings.Fields(h[:i])
+	if len(head) == 0 {
+		return false
+	}
+	if len(head) == 1 {
+		// ahto by name, or the quoted path of the binary an older setup wrote (shellQuote of
+		// os.Executable), which may be gone after an upgrade.
+		if filepath.Base(strings.Trim(head[0], `'"`)) != "ahto" {
+			return false
+		}
+	} else if head[len(head)-1] != "ahto" || !shapedExec(head) {
+		return false
+	}
+	_, have, f := helperFlags(h[i+len(" mcp-headers"):])
+	if have != "owner" {
+		if _, err := identity.ParseAgentGrants(strings.Trim(have, `'"`)); err != nil {
+			return false
+		}
+	}
+	return len(f) == 0
+}
+
+// shapedExec is whether the words head (a prefix and the binary's name) are `docker|podman exec`
+// with at most the user and tty flags setup adds, and one container before ahto.
+func shapedExec(head []string) bool {
+	f := strings.Fields(splitHead(head)) // the prefix: docker or podman, and no -i
+	if is, _ := execFlag(f, 'i', "--interactive"); !is {
+		return false
+	}
+	for _, fl := range []struct {
+		short byte
+		long  string
+	}{{'e', "--env"}, {'w', "--workdir"}} {
+		if _, has := execFlag(f, fl.short, fl.long); has {
+			return false
+		}
+	}
+	rest := f[2:]
+	for len(rest) > 0 {
+		switch a := rest[0]; {
+		case a == "-u" || a == "--user":
+			rest = rest[min(2, len(rest)):]
+		case strings.HasPrefix(a, "--user=") || a == "-t" || a == "--tty" || a == "--interactive":
+			rest = rest[1:]
+		default:
+			return len(rest) == 1 && !strings.HasPrefix(a, "-")
+		}
+	}
+	return false
 }
 
 // helperFlags reads what follows `mcp-headers` in a helper (or in an mcp-proxy command's

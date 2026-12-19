@@ -34,7 +34,7 @@
   {
     "name": "sign-in: MCP entry ahto (user) http://127.0.0.1:8088/mcp",
     "level": "error",
-    "message": "key aaaa-bbbb-cccc-dddd (the node key), revoked at log entry 7; fix: ahto setup --identity on --agent-role member --mcp-url http://127.0.0.1:8088/mcp --helper-prefix 'docker exec -u ahto ahto'",
+    "message": "key aaaa-bbbb-cccc-dddd (the node key), revoked at log entry 7; fix: ahto setup --identity on --agent claude --agent-role tasks --mcp-url http://127.0.0.1:8088/mcp --gateway-peer PEER_ID\nreplace PEER_ID with what ahto p2p id --network NETWORK prints where the gateway runs",
     "key": {
       "fingerprint": "aaaa-bbbb-cccc-dddd",
       "source": "the node key",
@@ -45,7 +45,7 @@
     },
     "works": false,
     "reason": "revoked",
-    "fix": "ahto setup --identity on --agent-role member --mcp-url http://127.0.0.1:8088/mcp --helper-prefix 'docker exec -u ahto ahto'"
+    "fix": "ahto setup --identity on --agent claude --agent-role tasks --mcp-url http://127.0.0.1:8088/mcp --gateway-peer PEER_ID\nreplace PEER_ID with what ahto p2p id --network NETWORK prints where the gateway runs"
   },
   {
     "name": "sign-in: MCP entry ahto-agent (user) http://127.0.0.1:8088/mcp?tools=core",

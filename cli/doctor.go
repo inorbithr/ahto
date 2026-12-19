@@ -50,7 +50,7 @@ func DoctorCommand() *ucli.Command {
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
 			if role := cmd.String("key-of"); role != "" {
-				return json.NewEncoder(cmd.Root().Writer).Encode(localKeyReport(cfg, role))
+				return json.NewEncoder(cmd.Root().Writer).Encode(localKeyReport(cfg, role, ""))
 			}
 			checks := doctor(ctx, cfg.Lake, cfg.Agents.Dispatch, cmd.Root().Version)
 			home, _ := os.UserHomeDir()
