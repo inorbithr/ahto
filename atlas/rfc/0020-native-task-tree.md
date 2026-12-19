@@ -605,3 +605,46 @@ Found 2026-12-07 on image d33a14f2 by calling the task tools over MCP.
 ## Continued in RFC 0049 (2026-12-11)
 
 Chunk 4 (P2P) is taken up in RFC 0049, phase 2: signed operation sync between peers, the merge rule of ADR 0014 with a warning on overwrite, and a TLA+ model.
+
+## Folder scope (2026-12-14, tracking task 01M9RVNY644C17MBMKC74FZH2G)
+
+- **Asked (owner, 2026-12-14).** Make ahto tasks a tool agents can rely on, so they stop
+  forgetting open work. Chunk 1 is folder scope; a brief call and stale marking are chunk 2,
+  not built here.
+- **Found.** An agent working in `~/company/croai`, which is not a git repository, called
+  `task_list_tasks` with no arguments. It got 94 open tasks from every project (ahto, Ahto
+  Term, croai) in tree order; the croai ones were past the first page of 50, and the agent told
+  the owner nothing was open there. Projects are root tasks, and the only ways to scope a list
+  were `parent_id` (needs the id), `label` (needs a convention) and `repository_id` (there is
+  none for a folder that is not a repository). Code read on 2026-12-14 at `bbd4dd46`: labels
+  flow proto `Task.labels` and `AddTaskRequest.labels`, the op `body` (`src/task/store.go`),
+  `setFields` in `apply`, the `tasks.labels` column, `scanRow`/`values` and `row.proto`; export
+  and import carry the op log, so a new op field travels with them.
+- **Decided.** A task gets `repeated string folders`: the absolute folders it is about, usually
+  set on a project's root. It is set on `AddTask` and `UpdateTask` (mask path `folders`) along
+  the same path as labels: one more op body field, one more column (migration
+  `00020_task_folders.sql`). Paths are stored cleaned (`filepath.Clean`, no trailing slash,
+  repeats dropped); a relative or empty path is `INVALID_ARGUMENT`. `ListTasksRequest.folder`
+  and `ListNextRequest.folder` pick the live task whose `folders` hold the longest path equal
+  to the folder or a folder above it, by whole segments (`/x/croai` holds `/x/croai/presenter`,
+  not `/x/croaix`), so a sub-project bound to a subfolder wins over its parent. The listing is
+  that task's subtree with the task itself, then the other filters as before; `depth` counts
+  levels under it. `folder` with `parent_id` (or `roots`) is `INVALID_ARGUMENT`, as `roots`
+  with `parent_id` is. When no task is bound, the answer is empty and a new
+  `ListTasksResponse.hint` (and the existing `ListNextResponse.hint`) says no project is bound
+  and how to bind one: `UpdateTask` on the root with `folders`, or `AddTask` with `folders`.
+  Folders are not limited to roots: binding is by data, and the longest match makes nested
+  bindings useful. An older node ignores the unknown op field, so it keeps the task but not the
+  binding until it is upgraded.
+- **Built.** `src/task/folder.go` (`cleanFolder`, `cleanFolders`, `boundFolder`, one
+  `folderScope` helper shared by `ListTasks` and `ListNext`, and the hint); the `subtree`
+  query in `src/task/query.go` gained a mode that starts at the task itself (`selfTreeArgs`)
+  instead of a second query. The MCP tools take their descriptions from the proto comments,
+  so the `ListTasks` comment now tells an agent to pass its working folder first and every
+  new field is in the tools' input schemas. The CLI gained `--folder` on `task list`,
+  `task ready`, `task add` and `task update` (made absolute against the working folder) and
+  prints a hint to stderr. Docs: `docs/gateway.md` (folder scope), `docs/mcp.md`,
+  `docs/commands.md`. The duplicate `list` helper in `row.values` was folded into the
+  package one in `write.go`. Test: `TestFolderScope` in `src/task/folder_test.go` (two bound
+  projects with children, a nested binding, `/x/croaix` with its hint, the refusals,
+  `ListNext` scoped the same, and folders surviving export and import).

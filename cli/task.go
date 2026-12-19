@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +66,7 @@ func taskList() *ucli.Command {
 			&ucli.StringFlag{Name: "label", Usage: "only tasks with this label"},
 			&ucli.StringFlag{Name: "assignee", Usage: "only tasks of this assignee"},
 			&ucli.StringFlag{Name: "repo", Usage: "only tasks about this repository id"},
+			folderFlag(),
 			&ucli.BoolFlag{Name: "deleted", Usage: "include removed tasks"},
 			outputFlag(),
 		},
@@ -73,22 +75,27 @@ func taskList() *ucli.Command {
 			if err != nil {
 				return err
 			}
+			folder, err := absFolder(cmd.String("folder"))
+			if err != nil {
+				return err
+			}
 			req := &taskv1.ListTasksRequest{
-				ParentId: cmd.Args().First(), Depth: int32(cmd.Int("depth")), Roots: cmd.Args().First() == "" && cmd.Int("depth") == 0,
+				ParentId: cmd.Args().First(), Depth: int32(cmd.Int("depth")), Roots: cmd.Args().First() == "" && cmd.Int("depth") == 0 && folder == "",
 				States: states, Label: cmd.String("label"), Assignee: cmd.String("assignee"),
-				RepositoryId: cmd.String("repo"), IncludeDeleted: cmd.Bool("deleted"), PageSize: maxPage,
+				RepositoryId: cmd.String("repo"), IncludeDeleted: cmd.Bool("deleted"), PageSize: maxPage, Folder: folder,
 			}
 			return withTasks(ctx, cmd, func(tc taskv1.TaskServiceClient) error {
 				all := &taskv1.ListTasksResponse{}
 				err := pages(func(tok string) (string, error) {
 					req.PageToken = tok
 					out, err := tc.ListTasks(ctx, req)
-					all.Tasks, all.Total = append(all.Tasks, out.GetTasks()...), out.GetTotal()
+					all.Tasks, all.Total, all.Hint = append(all.Tasks, out.GetTasks()...), out.GetTotal(), out.GetHint()
 					return out.GetNextPageToken(), err
 				})
 				if err != nil {
 					return err
 				}
+				printHint(cmd, all.GetHint())
 				return printTasks(cmd, all.GetTasks(), all)
 			})
 		},
@@ -233,6 +240,7 @@ func fieldFlags() []struct {
 		{&ucli.StringFlag{Name: "start", Usage: "the first day work may start, YYYY-MM-DD"}, "start_on"},
 		{&ucli.StringFlag{Name: "due", Usage: "the due day, YYYY-MM-DD"}, "due_on"},
 		{&ucli.StringSliceFlag{Name: "label", Usage: "a label; repeat for more"}, "labels"},
+		{&ucli.StringSliceFlag{Name: "folder", Usage: "a folder the task is about, such as a project's working folder (. is this one); repeat for more"}, "folders"},
 		{&ucli.StringFlag{Name: "assignee", Usage: "who does it"}, "assignee"},
 		{&ucli.StringFlag{Name: "repo", Usage: "the repository id it is about"}, "repository_id"},
 		{&ucli.StringSliceFlag{Name: "accept", Usage: "an acceptance criterion; repeat for more"}, "acceptance"},
@@ -246,6 +254,13 @@ func fields(cmd *ucli.Command) (*taskv1.Task, []string, error) {
 		Title: cmd.String("title"), Body: cmd.String("body"), Size: cmd.String("size"), Hours: cmd.Float("hours"),
 		StartOn: cmd.String("start"), DueOn: cmd.String("due"), Labels: cmd.StringSlice("label"),
 		Assignee: cmd.String("assignee"), RepositoryId: cmd.String("repo"), Acceptance: cmd.StringSlice("accept"),
+	}
+	for _, f := range cmd.StringSlice("folder") {
+		abs, err := absFolder(f)
+		if err != nil {
+			return nil, nil, err
+		}
+		t.Folders = append(t.Folders, abs)
 	}
 	if v := strings.TrimSpace(cmd.String("issue")); v != "" && v != "none" && v != issueCreate {
 		repo, n, err := forge.ParseIssueRef(v)
@@ -306,7 +321,7 @@ func taskAdd() *ucli.Command {
 			}
 			req := &taskv1.AddTaskRequest{
 				ParentId: cmd.String("parent"), Title: title, Body: k.Body, State: state, Size: k.Size, Hours: k.Hours,
-				StartOn: k.StartOn, DueOn: k.DueOn, Labels: k.Labels, Assignee: k.Assignee, RepositoryId: k.RepositoryId,
+				StartOn: k.StartOn, DueOn: k.DueOn, Labels: k.Labels, Folders: k.Folders, Assignee: k.Assignee, RepositoryId: k.RepositoryId,
 				Acceptance: k.Acceptance, BeforeId: cmd.String("before"), AfterId: cmd.String("after"), Issue: k.Issue, IssueCreate: wantsIssue(cmd),
 			}
 			return withTasks(ctx, cmd, func(tc taskv1.TaskServiceClient) error {
@@ -476,21 +491,27 @@ func taskReady() *ucli.Command {
 			&ucli.StringFlag{Name: "assignee", Usage: "only tasks of this assignee"},
 			&ucli.StringFlag{Name: "label", Usage: "only tasks with this label"},
 			&ucli.StringFlag{Name: "repo", Usage: "only tasks about this repository id"},
+			folderFlag(),
 			outputFlag(),
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			req := &taskv1.ListNextRequest{ParentId: cmd.Args().First(), Assignee: cmd.String("assignee"), Label: cmd.String("label"), RepositoryId: cmd.String("repo"), PageSize: maxPage}
+			folder, err := absFolder(cmd.String("folder"))
+			if err != nil {
+				return err
+			}
+			req := &taskv1.ListNextRequest{ParentId: cmd.Args().First(), Assignee: cmd.String("assignee"), Label: cmd.String("label"), RepositoryId: cmd.String("repo"), PageSize: maxPage, Folder: folder}
 			return withTasks(ctx, cmd, func(tc taskv1.TaskServiceClient) error {
 				all := &taskv1.ListNextResponse{}
 				err := pages(func(tok string) (string, error) {
 					req.PageToken = tok
 					out, err := tc.ListNext(ctx, req)
-					all.Tasks = append(all.Tasks, out.GetTasks()...)
+					all.Tasks, all.Hint = append(all.Tasks, out.GetTasks()...), out.GetHint()
 					return out.GetNextPageToken(), err
 				})
 				if err != nil {
 					return err
 				}
+				printHint(cmd, all.GetHint())
 				return printTasks(cmd, all.GetTasks(), all)
 			})
 		},
@@ -895,6 +916,26 @@ func hours(h float64) string {
 }
 
 // printTasks prints tasks as rows; doc is the json answer.
+// folderFlag scopes a list to the project bound to a folder.
+func folderFlag() ucli.Flag {
+	return &ucli.StringFlag{Name: "folder", Usage: "only the project bound to this folder (. is this one) and its subtree"}
+}
+
+// absFolder makes a folder flag absolute against the working folder; "" stays "".
+func absFolder(f string) (string, error) {
+	if f == "" {
+		return "", nil
+	}
+	return filepath.Abs(f)
+}
+
+// printHint writes an answer's hint to stderr in text output; json carries it as a field.
+func printHint(cmd *ucli.Command, hint string) {
+	if hint != "" && textOutput(cmd) {
+		_, _ = fmt.Fprintln(cmd.Root().ErrWriter, hint)
+	}
+}
+
 func printTasks(cmd *ucli.Command, ts []*taskv1.Task, doc proto.Message) error {
 	t := newTable(len(ts), "ID", "STATE", "HOURS", "DUE", "TITLE")
 	for _, k := range ts {

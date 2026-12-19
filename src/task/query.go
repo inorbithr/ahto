@@ -20,13 +20,14 @@ const maxDepth = 100
 // after its parent and siblings by rank. The rank digits sort after ' ' and '/'.
 //
 // The top rows are the children of the task in the first argument, or, when it is
-// empty, every root (and any task whose parent is not there). The second argument
-// includes removed tasks; the third caps the depth (0 is every level). A removed task
-// leaves its subtree out with it.
+// empty, every root (and any task whose parent is not there); when the second argument
+// is true, the top row is that task itself. The third includes removed tasks; the fourth
+// caps the depth (0 is every level). A removed task leaves its subtree out with it.
+// subtreeArgs and selfTreeArgs give the arguments.
 const subtree = `WITH RECURSIVE sub(id, depth, path) AS (
-	SELECT t.id, 1, t.rank || ' ' || t.id FROM tasks t, (SELECT ?::VARCHAR AS top, ?::BOOLEAN AS del, ?::INTEGER AS lim) a
-	WHERE (a.del OR NOT t.deleted) AND CASE WHEN a.top = ''
-		THEN t.parent_id IS NULL OR NOT EXISTS (SELECT 1 FROM tasks p WHERE p.id = t.parent_id)
+	SELECT t.id, 1, t.rank || ' ' || t.id FROM tasks t, (SELECT ?::VARCHAR AS top, ?::BOOLEAN AS self, ?::BOOLEAN AS del, ?::INTEGER AS lim) a
+	WHERE (a.del OR NOT t.deleted) AND CASE WHEN a.self THEN t.id = a.top
+		WHEN a.top = '' THEN t.parent_id IS NULL OR NOT EXISTS (SELECT 1 FROM tasks p WHERE p.id = t.parent_id)
 		ELSE t.parent_id = a.top END
 	UNION ALL
 	SELECT t.id, s.depth + 1, s.path || '/' || t.rank || ' ' || t.id
@@ -34,8 +35,18 @@ const subtree = `WITH RECURSIVE sub(id, depth, path) AS (
 	WHERE (a.del OR NOT t.deleted) AND (a.lim = 0 OR s.depth < a.lim)
 )`
 
+// subtreeArgs are the arguments of subtree under top, top left out.
 func subtreeArgs(top string, deleted bool, depth int) []any {
-	return []any{top, deleted, depth, deleted, depth}
+	return []any{top, false, deleted, depth, deleted, depth}
+}
+
+// selfTreeArgs are the arguments of subtree from top, top included; depth still counts
+// the levels under top.
+func selfTreeArgs(top string, deleted bool, depth int) []any {
+	if depth > 0 {
+		depth++
+	}
+	return []any{top, true, deleted, depth, deleted, depth}
 }
 
 func checkDepth(d int32) (int, error) {
@@ -61,12 +72,25 @@ func (st *Store) ListTasks(ctx context.Context, req *taskv1.ListTasksRequest) (*
 		}
 		depth = 1
 	}
+	if req.GetFolder() != "" && (req.GetParentId() != "" || req.GetRoots()) {
+		return nil, invalid("folder lists the project bound to the folder; it takes no parent_id or roots")
+	}
 	if p := req.GetParentId(); p != "" {
 		if ok, err := st.exists(ctx, p); err != nil || !ok {
 			return nil, errors.Join(err, notFoundIf(!ok && err == nil, p))
 		}
 	}
+	top, hint, err := st.folderScope(ctx, req.GetFolder())
+	if err != nil {
+		return nil, err
+	}
+	if hint != "" {
+		return &taskv1.ListTasksResponse{Hint: hint}, nil
+	}
 	args := subtreeArgs(req.GetParentId(), req.GetIncludeDeleted(), depth)
+	if top != "" {
+		args = selfTreeArgs(top, req.GetIncludeDeleted(), depth)
+	}
 	var where []string
 	if states := req.GetStates(); len(states) > 0 {
 		var in []string
@@ -363,6 +387,9 @@ func (st *Store) ListNext(ctx context.Context, req *taskv1.ListNextRequest) (*ta
 	if err != nil {
 		return nil, err
 	}
+	if req.GetFolder() != "" && req.GetParentId() != "" {
+		return nil, invalid("folder scopes to the project bound to the folder; it takes no parent_id")
+	}
 	var args []any
 	prefix, from := "", `tasks t`
 	if p := req.GetParentId(); p != "" {
@@ -371,6 +398,17 @@ func (st *Store) ListNext(ctx context.Context, req *taskv1.ListNextRequest) (*ta
 		}
 		prefix, from = subtree+" ", `sub JOIN tasks t ON t.id = sub.id`
 		args = subtreeArgs(p, false, 0)
+	}
+	top, hint, err := st.folderScope(ctx, req.GetFolder())
+	if err != nil {
+		return nil, err
+	}
+	if hint != "" {
+		return &taskv1.ListNextResponse{Hint: hint}, nil
+	}
+	if top != "" {
+		prefix, from = subtree+" ", `sub JOIN tasks t ON t.id = sub.id`
+		args = selfTreeArgs(top, false, 0)
 	}
 	q := prefix + `SELECT ` + rowColumns + `, count(*) OVER () FROM ` + from
 	where := []string{`t.state = 'ready'`, `NOT t.deleted`}

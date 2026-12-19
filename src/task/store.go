@@ -141,6 +141,7 @@ type row struct {
 	Acceptance, Evidence                         []string
 	PR                                           string
 	Issue                                        string // canonical ref of the linked issue, see issue.go
+	Folders                                      []string
 	Deleted                                      bool
 	Version                                      string
 	CreatedAt                                    time.Time
@@ -152,21 +153,21 @@ type row struct {
 const rowColumns = `t.id, COALESCE(t.parent_id, ''), t.rank, t.title, t.body, t.state, t.size,
 	COALESCE(t.hours, 0), COALESCE(CAST(t.start_on AS VARCHAR), ''), COALESCE(CAST(t.due_on AS VARCHAR), ''),
 	t.labels, t.assignee, COALESCE(t.repository_id, ''), t.acceptance, t.evidence, t.pr, t.deleted,
-	t.version, t.created_at, t.created_by, t.updated_at, COALESCE(t.issue, '')`
+	t.version, t.created_at, t.created_by, t.updated_at, COALESCE(t.issue, ''), COALESCE(t.folders, [])`
 
 type scanner interface{ Scan(dest ...any) error }
 
 // scanRow reads rowColumns, then extra.
 func scanRow(sc scanner, extra ...any) (*row, error) {
 	var r row
-	var labels, acceptance, evidence strList
+	var labels, acceptance, evidence, folders strList
 	dest := []any{&r.ID, &r.ParentID, &r.Rank, &r.Title, &r.Body, &r.State, &r.Size,
 		&r.Hours, &r.StartOn, &r.DueOn, &labels, &r.Assignee, &r.RepositoryID, &acceptance,
-		&evidence, &r.PR, &r.Deleted, &r.Version, &r.CreatedAt, &r.CreatedBy, &r.UpdatedAt, &r.Issue}
+		&evidence, &r.PR, &r.Deleted, &r.Version, &r.CreatedAt, &r.CreatedBy, &r.UpdatedAt, &r.Issue, &folders}
 	if err := sc.Scan(append(dest, extra...)...); err != nil {
 		return nil, err
 	}
-	r.Labels, r.Acceptance, r.Evidence = labels, acceptance, evidence
+	r.Labels, r.Acceptance, r.Evidence, r.Folders = labels, acceptance, evidence, folders
 	return &r, nil
 }
 
@@ -209,16 +210,10 @@ func (r *row) values() []any {
 	if r.Hours != 0 {
 		hours = r.Hours
 	}
-	list := func(l []string) []string {
-		if l == nil {
-			return []string{}
-		}
-		return l
-	}
 	return []any{r.ID, nul(r.ParentID), r.Rank, r.Title, r.Body, r.State, r.Size, hours,
 		day(r.StartOn), day(r.DueOn), list(r.Labels), r.Assignee, nul(r.RepositoryID),
 		list(r.Acceptance), list(r.Evidence), r.PR, r.Deleted, r.Version, r.CreatedAt,
-		r.CreatedBy, r.UpdatedAt, r.Issue}
+		r.CreatedBy, r.UpdatedAt, r.Issue, list(r.Folders)}
 }
 
 // op is one entry of the op log.
@@ -257,6 +252,7 @@ type body struct {
 	StartOn      *string   `json:"start_on,omitempty"`
 	DueOn        *string   `json:"due_on,omitempty"`
 	Labels       *[]string `json:"labels,omitempty"`
+	Folders      *[]string `json:"folders,omitempty"`
 	Assignee     *string   `json:"assignee,omitempty"`
 	RepositoryID *string   `json:"repository_id,omitempty"`
 	Acceptance   *[]string `json:"acceptance,omitempty"`
@@ -418,6 +414,7 @@ func (b *body) setFields(r *row) {
 	set(&r.StartOn, b.StartOn)
 	set(&r.DueOn, b.DueOn)
 	setList(&r.Labels, b.Labels)
+	setList(&r.Folders, b.Folders)
 	set(&r.Assignee, b.Assignee)
 	set(&r.RepositoryID, b.RepositoryID)
 	setList(&r.Acceptance, b.Acceptance)
@@ -441,7 +438,7 @@ func (m txModel) get(id string) (*row, error) {
 }
 
 func (m txModel) put(r *row) error {
-	_, err := m.tx.ExecContext(m.ctx, `INSERT OR REPLACE INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, r.values()...)
+	_, err := m.tx.ExecContext(m.ctx, `INSERT OR REPLACE INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, r.values()...)
 	return err
 }
 

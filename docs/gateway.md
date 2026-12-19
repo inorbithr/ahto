@@ -466,7 +466,7 @@ answers `PERMISSION_DENIED`: the tree is the owner's own.
 
 | Rpc | REST | What it does |
 |---|---|---|
-| `ListTasks` | `GET /v1/tasks` | tasks by parent, depth, state, label, repository or assignee, paged |
+| `ListTasks` | `GET /v1/tasks` | tasks by folder, parent, depth, state, label, repository or assignee, paged; `folder` lists the project bound to that folder with its subtree, or answers a `hint` saying how to bind one |
 | `GetTask` | `GET /v1/tasks/{id}` | one task with its path from the root, its links and its rollup |
 | `GetTree` | `GET /v1/tasks/tree` | a subtree in rank order, to a depth, with each node's rollup |
 | `AddTask` | `POST /v1/tasks` | a task under a parent, or a project; after or before a sibling |
@@ -479,7 +479,7 @@ answers `PERMISSION_DENIED`: the tree is the owner's own.
 | `AddComment` | `POST /v1/tasks/{task_id}/comments` | a comment, kept in the history |
 | `RemoveTask` | `DELETE /v1/tasks/{id}` | a tombstone on the task and its subtree |
 | `ListHistory` | `GET /v1/tasks/history` | the ops of a task or a subtree, newest first, paged |
-| `ListNext` | `GET /v1/tasks/next` | ready tasks whose dependencies are done, by due day then rank; with none ready but tasks in backlog it answers a `hint` saying how many, since `PlanTasks` counts backlog tasks as open |
+| `ListNext` | `GET /v1/tasks/next` | ready tasks whose dependencies are done, by due day then rank; with none ready but tasks in backlog it answers a `hint` saying how many, since `PlanTasks` counts backlog tasks as open; `folder` scopes it as in `ListTasks` |
 | `PlanTasks` | `GET /v1/tasks/plan` | the open tasks under a root fitted into days, and what does not fit, paged by day |
 | `GetChain` | `GET /v1/tasks/chain` | the longest chain of open tasks by hours, each waiting on the one before |
 | `ListLate` | `GET /v1/tasks/late` | open tasks past their due day, or planned to end after it, paged |
@@ -488,6 +488,15 @@ answers `PERMISSION_DENIED`: the tree is the owner's own.
 
 States are `backlog`, `ready`, `doing`, `review`, `done` and `dropped`. A rollup counts the
 subtree below a task, not the task itself: total, done, dropped, hours and the latest due day.
+
+**Folder scope.** A task's `folders` are the absolute folders it is about, usually set on a
+project as its working folders (`AddTask` with `folders`, or `UpdateTask` with the mask path
+`folders`). They are stored cleaned, without a trailing slash; a relative path is
+`INVALID_ARGUMENT`. `ListTasks` and `ListNext` with `folder` find the task whose `folders` hold
+the longest path that is the folder or a folder above it, by whole path segments (`/a/b` holds
+`/a/b/c`, not `/a/bc`), and list that task and its subtree. `folder` takes no `parent_id` or
+`roots`. When no task is bound, the answer is empty and its `hint` says how to bind one. An agent
+passes its working folder first, so another project's open work never hides its own.
 
 **Guards.** A write that breaks a rule answers `FAILED_PRECONDITION` with a `Refusal` detail
 naming the guard: `dependencies_done` (doing while a dependency is open), `open_children`

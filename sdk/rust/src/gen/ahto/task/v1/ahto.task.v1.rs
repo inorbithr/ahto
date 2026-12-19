@@ -70,6 +70,11 @@ pub struct Task {
     /// The forge issue this task is linked to (atlas/rfc/0046). Unset is none.
     #[prost(message, optional, tag="22")]
     pub issue: ::core::option::Option<IssueRef>,
+    /// The absolute folder paths this task is about, usually set on a project (a root) as
+    /// its checkout or working folder, such as /Users/me/company/croai. A ListTasks or
+    /// ListNext with folder finds the task by them. Stored cleaned, without a trailing slash.
+    #[prost(string, repeated, tag="23")]
+    pub folders: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// IssueRef is the link from a task to a forge issue. The link is task data: it travels
 /// with the op log. What the node last read from the forge (observed) is node-local.
@@ -243,6 +248,13 @@ pub struct ListTasksRequest {
     /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="10")]
     pub page_token: ::prost::alloc::string::String,
+    /// Your working folder, as an absolute path. Only the project bound to it and its
+    /// subtree, the project itself included: the task whose folders hold the longest path
+    /// that is this folder or a parent of it (/a/b holds /a/b/c, not /a/bc). depth counts
+    /// levels under that task. Not with parent_id or roots. When no task is bound to it,
+    /// the answer is empty and hint says how to bind one.
+    #[prost(string, tag="11")]
+    pub folder: ::prost::alloc::string::String,
 }
 /// ListTasksResponse is the output of ListTasks.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -256,6 +268,9 @@ pub struct ListTasksResponse {
     /// How many tasks match, over every page.
     #[prost(int32, tag="3")]
     pub total: i32,
+    /// Set when folder is bound to no task: it says how to bind the folder to a project.
+    #[prost(string, tag="4")]
+    pub hint: ::prost::alloc::string::String,
 }
 /// GetTaskRequest is the input of GetTask.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -365,6 +380,10 @@ pub struct AddTaskRequest {
     /// Labels, such as docs or bug.
     #[prost(string, repeated, tag="9")]
     pub labels: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The absolute folder paths the task is about, for a project its working folders.
+    /// ListTasks and ListNext with folder find it by them. A relative path is refused.
+    #[prost(string, repeated, tag="17")]
+    pub folders: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// Who works on it.
     #[prost(string, tag="10")]
     pub assignee: ::prost::alloc::string::String,
@@ -430,7 +449,7 @@ pub struct UpdateTaskRequest {
     /// The new values of the fields update_mask names.
     #[prost(message, optional, tag="3")]
     pub task: ::core::option::Option<Task>,
-    /// The fields to change: title, body, size, hours, start_on, due_on, labels,
+    /// The fields to change: title, body, size, hours, start_on, due_on, labels, folders,
     /// assignee, repository_id, acceptance, evidence, pr and issue (an unset issue clears the link).
     #[prost(message, optional, tag="4")]
     pub update_mask: ::core::option::Option<::prost_types::FieldMask>,
@@ -650,6 +669,11 @@ pub struct ListNextRequest {
     /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="6")]
     pub page_token: ::prost::alloc::string::String,
+    /// Your working folder, as an absolute path: only the project bound to it and its
+    /// subtree, as ListTasks folder finds it. Not with parent_id. When no task is bound to
+    /// it, the answer is empty and hint says how to bind one.
+    #[prost(string, tag="7")]
+    pub folder: ::prost::alloc::string::String,
 }
 /// ListNextResponse is the output of ListNext.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -661,7 +685,8 @@ pub struct ListNextResponse {
     #[prost(string, tag="2")]
     pub next_page_token: ::prost::alloc::string::String,
     /// Set when no task is ready but open tasks are in backlog: it says how many and how
-    /// to make one ready. Also set when no task is open at all (every task is done or dropped).
+    /// to make one ready. Also set when no task is open at all (every task is done or
+    /// dropped), and when folder is bound to no task.
     #[prost(string, tag="3")]
     pub hint: ::prost::alloc::string::String,
 }
