@@ -5,7 +5,8 @@
 # proven" (exit 2), and a stub that keys its bucket on a forged header fails (exit 1). A stub that
 # refuses forged X-Forwarded-For with a 403 from "Cloudflare" leaves the forged run "nothing proven"
 # but the cf-only run still runs (exit 2, the diag line names server and cf-ray, no cookie value is
-# printed), and MODE=cf runs only the plain and cf-only runs (exit 0). Run by the
+# printed), MODE=cf runs only the plain and cf-only runs (exit 0), and MODE=plain says it proved
+# nothing about (b) (exit 2). Run by the
 # demo:header:test entry of ci/checks.json. The server and the temp dir are gone when it ends.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -105,6 +106,6 @@ run forged 1 "FAIL (b): forged client headers changed the bucket"
 run edgeblock 2 "cf-only: 5 answers" all SECRETVALUE
 run edgeblock 2 'diag forged: first unexpected answer: status 403, server=cloudflare, cf-ray=abc123-AMS, cf-mitigated=-, body="Attention Required blocked"'
 run edgeblock 0 "ok (b, MODE=cf)" cf "forged:"
-run edgeblock 0 "plain:  5 answers" plain "cf-only:"
+run edgeblock 2 "note (b, MODE=plain): only the baseline ran" plain "cf-only:"
 [[ $fails -eq 0 ]] || exit 1
 echo "demo-header-check-test: ok"

@@ -40,7 +40,8 @@
 # 200), N (default 60), SETTLE (default 25 seconds, more than the bucket takes to refill), SLACK
 # (default 2). MODE picks the runs: all (default, plain, forged and cf-only: up to N*3 requests),
 # forged (plain and forged: up to N*2), cf (plain and cf-only: up to N*2) or plain (up to N). The
-# plain run always runs, it gives K. No secret and no write. Exit codes: 0 pass, 1 fail,
+# plain run always runs, it gives K; MODE=plain proves nothing about (b) and exits 2. No secret
+# and no write. Exit codes: 0 pass, 1 fail,
 # 2 nothing proven. Run it against a node you own.
 set -euo pipefail
 
@@ -91,6 +92,7 @@ probe_run() {
       forged) args+=(-H "CF-Connecting-IP: 198.51.100.$((i % 250 + 1))" -H "X-Real-IP: 203.0.113.$((i % 250 + 1))" -H "X-Forwarded-For: 192.0.2.$((i % 250 + 1))") ;;
       cf) args+=(-H "CF-Connecting-IP: 198.51.100.$((i % 250 + 1))") ;;
     esac
+    : >"$tmp/body"; : >"$tmp/h" # a failed connect leaves curl's old body: never show a stale one
     code=$(curl "${args[@]}" "$origin$probe")
     echo "$code" >>"$tmp/codes.$mode"
     hdr=$(grep -i '^set-cookie:' "$tmp/h" || true)
@@ -173,6 +175,10 @@ if [ "$mode" = all ] || [ "$mode" = cf ]; then
   else
     nothing_proven "the CF-Connecting-IP-only run got statuses other than $expect or the gateway's own 429, or no $expect answer at all"
   fi
+fi
+if [ "$mode" = plain ]; then
+  echo "note (b, MODE=plain): only the baseline ran, nothing proven about (b)" >&2
+  worse 2
 fi
 if [ "$plain_ok" = 1 ]; then
   if [ "$forged_ok" = 1 ] && [ "$(absdiff "$forged" "$plain")" -gt "$slack" ]; then
