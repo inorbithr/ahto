@@ -5,7 +5,7 @@ title: Artifacts on ahto's signed log, for Ahto Term's phase 2
 status: accepted
 date: 2026-12-20
 public: true
-summary: "Ahto Term keeps artifacts (pictures and diagrams, their comments and versions) on one Mac, in ahto's op format. Its phase 2 needs ahto to carry them between devices and people. This RFC adds no second log: artifact operations are more kinds on the one signed op log (lane 1, RFC 0049 and RFC 0056), the op hash scope widens from a task tree to a scope that is a task tree (unchanged bytes), a project or an artifact, and images and other large payloads are immutable blobs named by SHA-256 on lane 2. A new ArtifactService (gRPC, with REST and MCP from the existing gateway generation) writes and reads them, and WatchArtifacts streams them as WatchTasks does. Reading needs the existing `read` grant and writing the existing `tasks.write` grant (a new grant is an open question). Sharing follows the project's `shared_with` marking and the never-share list; public and demo gateways refuse every artifact call. The work is seven PR-sized phases of about 25 working days for one worker, and the sync phases wait for RFC 0056's sync. Version approval, shadow replay, roles and two heads stay on Term's side. Design only; no code in this PR."
+summary: "Ahto Term keeps artifacts (pictures and diagrams, their comments and versions) on one Mac, in ahto's op format. Its phase 2 needs ahto to carry them between devices and people. This RFC adds no second log: artifact operations are more kinds on the one signed op log (lane 1, RFC 0049 and RFC 0056), the op hash scope widens from a task tree to a scope that is a task tree (unchanged bytes), a project or an artifact, and images and other large payloads are immutable blobs named by SHA-256 on lane 2. A new ArtifactService (gRPC, with REST and MCP from the existing gateway generation) writes and reads them, and WatchArtifacts streams them as WatchTasks does. Reading needs the existing `read` grant and writing the existing `tasks.write` grant (a new grant is an open question). Sharing follows the project's `shared_with` marking and the never-share list; public and demo gateways refuse every artifact call. The work is eight PR-sized phases of about 30 working days for one worker (revision 1, 2026-12-20), and the sync phases wait for RFC 0056's sync. Revision 1 adds code and site artifacts, a shared state log and Term's phase-2 kinds (approve, role, cosign, migrate floor); ahto stores and moves code and never runs it. Version approval, shadow replay, roles and two heads stay on Term's side. Design only; no code in this PR."
 ---
 
 # Artifacts on ahto's signed log, for Ahto Term's phase 2
@@ -81,18 +81,26 @@ holds the artifact id (as it holds a task id for tasks). The body is JSON, at mo
 
 | Kind | Body (fields) | Meaning |
 |---|---|---|
-| `artifact.create` | `project`, `title`, `kind` (`picture` or `image`), `private` (bool, default false) | a new artifact in a project |
-| `artifact.version` | `n` (author's next number for this artifact), `parents` (version ids, 0 to 2), `picture` (inline, RFC 0060 JSON) or `blob` (`sha256`, `bytes`, `media_type`), `note` | one immutable version. A version names its parents, so two writers produce two heads; ahto stores both and states the heads (versions no other version names as parent). Which head is "approved" is Term's rule |
+| `artifact.create` | `project`, `title` (at most 200 bytes), `kind` (`picture`, `image` or `code`), `private` (bool, default false) | a new artifact in a project (`code` added in revision 1) |
+| `artifact.version` | `n` (author's next number for this artifact), `parents` (version ids, 0 to 2), exactly one body: `picture` (inline, RFC 0060 JSON), `blob` (`sha256`, `bytes`, `media_type`) or `code` (revision 1, see "Revision 1"), `note` | one immutable version. A version names its parents, so two writers produce two heads; ahto stores both and states the heads (versions no other version names as parent). Which head is "approved" is Term's rule |
 | `artifact.comment` | `version`, `element` (`kind` `node` or `edge`, `id`; absent for the whole picture), `text` (1 to 1024 bytes), `reply_to`, `via` (absent or `phone`, with `device_id`) | a comment, same limits as RFC 0052 |
 | `artifact.resolve` | `comment` (op id), `resolved` (bool) | set or clear a comment's resolved flag; last change wins per field (ADR 0014) |
 | `artifact.retitle` | `title` | rename |
 | `artifact.private` | `private` (bool) | stop (true) or resume (false) sharing this artifact's later ops; what a peer holds stays |
 | `artifact.remove` | none | a tombstone; versions and comments stay in the log, the view hides them |
+| `artifact.state` (revision 1) | `version`, `ops` (at most 256: `path` dotted, at most 256 bytes, with `set` (JSON) or `delete` (true)), body at most 64 KiB | the shared state log of a code artifact; last change wins per field |
+| `artifact.approve` (revision 1) | `version`, `verdict` (`run`, `canary` or `refuse`), `shadow` (`events` u32, `digest` sha256 hex, `changed` bool), `budget` (integer at least 0, optional) | a Mac's decision to run a teammate's version; ahto checks schema, bounds and signer only |
+| `artifact.role` (revision 1) | `member` (peer or person id, at most 128 bytes), `role` (`owner`, `editor`, `runner`, `viewer` or `none`) | roles, last change wins per member; ahto never interprets them |
+| `artifact.cosign` (revision 1) | `version` | a person vouches for an agent-signed version; ahto holds the version until it exists (see "Who enforces") |
+| `artifact.migrate_floor` (revision 1) | `contract` (u32), `override_reason` (at most 512 bytes, optional) | the reader floor for a contract migration; ahto checks schema, bounds and signer only |
+| `artifact.effect`, `artifact.lease` | reserved (phase 3 of Term's design) | named only; refused with `reserved_kind` if seen, never stored or sent |
 
-Term's approval, roles and head choice are ops too, but their kinds belong to the phase-2 design on Term's side;
-the table above is closed, so each one is added to it by a small PR to this list when Term's design names it.
-Ahto does not interpret them. (Alternative rejected: an open-ended `artifact.x-*` namespace. An unknown kind
-would pass the receipt checks unread, and the kind list is what the checks key on.)
+Term's approval, roles and head choice are ops too. Revision 1 (2026-12-20) adds the kinds Term's phase 2 named
+(`approve`, `role`, `cosign`, `migrate_floor`, plus `state` and the code body) and reserves two for its phase 3.
+The table is closed: any other kind is refused as `unknown_op_kind`, and a reserved one as `reserved_kind`. A
+later kind is added by a small PR to this list. Ahto does not interpret approval, roles or head choice.
+(Alternative rejected: an open-ended `artifact.x-*` namespace. An unknown kind would pass the receipt checks
+unread, and the kind list is what the checks key on.)
 
 State is derived, as for tasks: the artifact, version and comment tables are rebuilt from ops, and peers never
 write each other's DuckDB (RFC 0049 decision 10).
@@ -167,20 +175,25 @@ blobs.
 | Limit | Default | Refusal |
 |---|---|---|
 | blob size | 32 MiB (owner, 2026-12-20) | `too_large` |
-| `media_type` allowlist | `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `video/mp4` (a screen recording; never decoded by ahto, the viewer bounds playback), `application/json` (a picture too big to inline) | `bad_media_type` |
+| `media_type` allowlist | `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `video/mp4` (a screen recording; never decoded by ahto, the viewer bounds playback), `application/json` (a picture too big to inline); for code and sites (revision 1) `application/wasm`, `text/javascript`, `text/html`, `text/css` | `bad_media_type` |
 | blobs per artifact | 200 | `too_many_blobs` |
 | blob bytes per project | 1 GiB (owner, 2026-12-20) | `project_full` |
 | op body | 64 KiB | `too_large` |
 | inline picture | the picture checker's `MaxBytes` | `bad_picture` |
+| live state per artifact (revision 1) | 4 MiB | `state_full` |
 | versions per artifact | 1000 | `too_many_versions` |
 | comments per artifact | 5000 | `too_many_comments` |
 | artifacts per project | 500 | `too_many_artifacts` |
 | blob fetch rate per peer | on the one limiter (RFC 0049 A5), default 16 MiB/s | `rate_limited` |
 
-- **No SVG, no script.** SVG is left out of the allowlist because it can carry script; a diagram is a RFC 0060
+- **No SVG, no script served.** SVG is left out of the allowlist because it can carry script; a diagram is a RFC 0060
   picture, drawn by the viewer. A blob is served with its stored `media_type`, `X-Content-Type-Options: nosniff`
   and `Content-Disposition: attachment` on REST, and ahto never decodes an image (decoding is the viewer's job,
-  so an image bomb is Term's to bound, not the gateway's).
+  so an image bomb is Term's to bound, not the gateway's). Revision 1 makes this absolute for code and site
+  blobs: `application/wasm`, `text/javascript`, `text/html` and `text/css` are only ever served as
+  `attachment` with `nosniff`, never inline and never same-origin as a page, whatever the route or caller. No
+  gateway route renders a site manifest or assembles its files into a page. ahto stores and moves code and
+  never runs, decodes or renders it; running and showing it is Term's job, in its own sandbox.
 - **Retention.** A blob stays while any non-removed version refers to it. `artifact.remove` makes its blobs
   collectable after a grace period (default 30 days, setting); a blob an op names but that was never fetched is
   simply never stored.
@@ -269,7 +282,7 @@ as an item, unchanged by this RFC.
   not mounted there). A test enumerates the service's rpcs and fails if one is reachable without sign-in.
 - **Hostile peers.** A member can sign anything the checks allow. The limits above bound ops, blobs, count and
   bytes per project; a blob is verified by hash before it is stored; a peer that serves a wrong blob is counted
-  and cut off by the per-peer limiter; no blob is ever executed or decoded by ahto; its `media_type` is the
+  and cut off by the per-peer limiter; no blob is ever executed, decoded or rendered by ahto (code and site blobs included); its `media_type` is the
   signed one, not sniffed. A comment's text is data and is never rendered as markup by ahto.
 - **Secrets.** Blobs and comments are user content and may hold secrets by accident. They are not logged, not
   put in the audit journal beyond the op id and size, and not part of any snapshot ahto shares with an agent
@@ -287,15 +300,16 @@ not generated code.
 | Phase | PR | Files | Lines | Tests | Days |
 |---|---|---|---|---|---|
 | 1 | **Shared op log and the scope field.** Move the op log, hash and receipt checks that tasks use into one shared piece; op hash v3 with `scope` (follows RFC 0056's phase that builds v3; if that has not landed, this builds v3 for both). Task ids unchanged. | 8 | 600 | 12 | 3 |
-| 2 | **Local ArtifactService.** Op kinds, view tables, `artifact.proto`, create, version, comment, resolve, remove, retitle, get, list; limits; the grant; the public refusal; generated REST, MCP and SDK | 14 | 1,200 | 22 | 5 |
+| 2 | **Local ArtifactService.** Op kinds (revision 1: all kinds of the closed list, with the code and site bodies, schema and bound checks for approve, role, cosign, migrate floor, and the reserved-kind refusal), view tables, `artifact.proto`, create, version, comment, resolve, remove, retitle, get, list; limits; the grant; the public refusal; generated REST, MCP and SDK | 15 | 1,500 | 30 | 6 |
 | 3 | **WatchArtifacts.** The stream, filters, resume, buffer rule | 5 | 350 | 8 | 1.5 |
-| 4 | **Local blobs.** Blob store, `PutBlob`, `GetBlob`, media allowlist, bounds, retention sweep | 8 | 700 | 14 | 3 |
-| 5 | **Lane 1 sync of artifact ops.** Artifact scopes in the cursor and heads exchange, share rule, never-share, unknown-kind skip; needs RFC 0056's sync | 6 | 500 | 12 | 2.5 |
+| 4 | **Local blobs.** Blob store, `PutBlob`, `GetBlob`, media allowlist (revision 1: code and site types, always served as attachment), bounds, retention sweep | 9 | 800 | 18 | 3.5 |
+| 5 | **Lane 1 sync of artifact ops.** Artifact scopes in the cursor and heads exchange, share rule, never-share, unknown-kind skip, the cosign hold (revision 1); needs RFC 0056's sync | 7 | 650 | 17 | 3.5 |
 | 6 | **Lane 2 blob fetch between peers.** Ranges, verify, per-peer limit, lazy and prefetch, soak under `-race` | 8 | 800 | 14 | 4 |
 | 7 | **Import and polish.** One-time import of v1 artifacts, `ahto doctor` check, MCP image content, docs, `.env.example` | 7 | 400 | 8 | 2 |
-| | **Total** | about 56 | about 4,550 | about 90 | about 21 (25 with review rounds) |
+| 8 | **Shared state (revision 1).** `artifact.state` fold (path ops, last change wins per field), the 4 MiB live-state cap, state in `WatchArtifacts`; builds after phase 3 | 5 | 450 | 12 | 2 |
+| | **Total** | about 64 | about 5,550 | about 119 | about 25.5 (30 with review rounds) |
 
-Phases 1 to 4 make a single gateway useful and need no peer. Phases 5 and 6 are blocked until RFC 0056's sync
+Phases 1 to 4 and 8 make a single gateway useful and need no peer. Phases 5 and 6 are blocked until RFC 0056's sync
 phase has merged; the order lets Term start against phase 2 and 3 while sync is built.
 
 ```mermaid
@@ -307,6 +321,7 @@ flowchart LR
   P1 --> P5[5 op sync]
   R56[RFC 0056 sync] --> P5
   P5 --> P6
+  P3 --> P8[8 shared state]
   P3 --> P7[7 import]
   P6 --> P7
 ```
@@ -318,14 +333,24 @@ Grouped, per phase, on the build host when heavy; the Mac runs only quick `-run`
 - **Hash and scope (1).** A task op's v3 id is byte-identical to RFC 0056's test vector; an `artifact:` op's id
   differs when the artifact id, the network or the author changes; a v1 op is refused on import into a network;
   `bad_scope` for a kind in the wrong scope; a task id with `:` fails the build test.
-- **Service (2).** Create, two concurrent versions give two heads, a comment on a missing element is refused,
+- **Service (2).** Create, two concurrent versions give two heads, a `code` body with a bad `lang`, more than 16 `asks`, a
+  64 KiB-plus inline source or a 65th site file is refused, an unknown kind is `unknown_op_kind` and `artifact.effect` and
+  `artifact.lease` are `reserved_kind` (never stored, never sent), approve, role, cosign and migrate_floor bodies are
+  checked for schema, bounds and signer only (a role op with an out-of-list role is refused; ahto does not fold roles), a comment on a missing element is refused,
   resolve is last-write-wins, remove hides but keeps; every limit refusal; a repeat with the same key says
   `replayed`; a caller without `tasks.write` is denied and a `read` caller reads; the visitor test over every
   rpc; an RFC 0060 picture with a bad checker result is refused.
 - **Watch (3).** From-now, from `after_hlc`, filters, a peer's op appears after apply and a refused op does not,
   a slow reader is cut and resumes with no gap and no repeat, goroutines return to baseline.
-- **Blobs (4).** Hash mismatch and size mismatch refused and cleaned up, partial write on crash leaves nothing
+- **Blobs (4).** A `code` or site blob (wasm, javascript, html, css) is served only with `Content-Disposition: attachment`
+  and `nosniff` on every route, and no route renders a site manifest; `image/svg+xml` is still refused. Hash mismatch and size mismatch refused and cleaned up, partial write on crash leaves nothing
   named, allowlist, per-project cap, retention sweep removes only the unreferenced after the grace period.
+- **Cosign hold (5).** An agent-signed `artifact.version` is not sent to another peer until an `artifact.cosign`
+  for it, signed by a person's key, exists; a cosign signed by an agent credential does not release it; a
+  person-signed version needs no cosign; the version and its cosign then travel and converge.
+- **State (8).** Last change wins per field in any arrival order; a state op over 256 path ops or 64 KiB is refused;
+  past 4 MiB of live state a growing op is refused `state_full` while a `delete` still passes; the cap is counted
+  from the folded state, not the log.
 - **Sync (5).** Two gateways in a test network converge on the same heads in any arrival order; a replay changes
   nothing; a private artifact and a barred project never leave (the peer receives nothing and learns nothing); an author
   who writes a private artifact op between two shared ops still has the second shared op accepted (no chain gap);
@@ -345,8 +370,10 @@ Not decided here; Term's own design owns it. What ahto assumes Term does:
 
 - Writes through `ArtifactService` instead of its local store once the gateway holds the log, and keeps its
   local store as a cache rebuilt from `WatchArtifacts` (resume with the last `hlc`).
-- Chooses which head is approved, and records approval, roles and shadow replay as ops. When it needs an op kind,
-  it asks for the kind to be added to the closed list above (a one-line PR with its body schema and tests).
+- Chooses which head is approved, and records approval, roles and shadow replay as ops (`artifact.approve`,
+  `artifact.role`, since revision 1). When it needs another op kind, it asks for it to be added to the closed list
+  above (a one-line PR with its body schema and tests).
+- Runs code and sites in its own sandbox; folds `artifact.role` ops; runs a version only if its co-signer holds Edit.
 - Decodes and renders images (ahto does not), bounds image dimensions and memory, and shows "unavailable here"
   for a blob that is `not_here`.
 - Runs the one-time import on first share, and offers the `private` switch.
@@ -355,7 +382,7 @@ Not decided here; Term's own design owns it. What ahto assumes Term does:
 
 ## Not decided here
 
-- Approval, two heads' semantics, roles and shadow replay (Term).
+- Approval, two heads' semantics, roles and shadow replay (Term). Ahto carries their ops and checks only schema, bounds and signer.
 - Live collaborative editing of a picture inside one version (versions are immutable here).
 - A browser or phone peer that holds the log. A public artifact page.
 - Search over comments and picture text (the source index does not include artifacts).
@@ -398,3 +425,96 @@ The owner answered the four questions in one Ahto Term ask on 2026-12-20:
    images. Phases 5 and 6 follow RFC 0056's sync.
 
 Next: phase 1 (the shared op log and the scope field) as the first code PR.
+
+## Revision 1 (2026-12-20): Ahto Term's code artifacts, shared state and phase-2 kinds
+
+Asked 2026-12-20, after the decisions above: Ahto Term's artifact design (its RFC 0021) has code artifacts, site
+artifacts and a shared state log, and its phase 2 needs a few more op kinds. The first version of this RFC allowed
+only picture and image artifacts and left the rest to "a small PR". This revision folds Term's list in. The kind
+table, limits, media types, phases and tests above are edited in place and marked "revision 1". Design only.
+
+### What is added
+
+| Kind | Body and bounds | Built in phase |
+|---|---|---|
+| `artifact.create` | `kind` is `picture`, `image` or `code`; `title` at most 200 bytes | 2 |
+| `artifact.version`, `code` body | `lang` (`wasm` or `js`); the module as a blob (`sha256`, `bytes`, `media_type`) or the script `source` inline (UTF-8, up to 64 KiB, otherwise a blob); `contract` (u32) it implements; `asks` (grant names it requests, at most 16, each at most 64 bytes); `view_kind` (`document`, `table`, `chart`, `controls`, `layout`, `canvas` or `site`) | 2 (blobs in 4) |
+| `artifact.version`, `site` body | `site`: `entry` (path) and `files`, at most 64 of `{path (at most 256 bytes, checked), blob {sha256, bytes, media_type}}` | 2 (blobs in 4) |
+| `artifact.state` | `version` (the head it was written against), `ops` at most 256, each `{path, set or delete}`, path at most 256 bytes, body at most 64 KiB | 8 |
+| `artifact.approve`, `artifact.role`, `artifact.cosign`, `artifact.migrate_floor` | as in the kind table | 2 (cosign hold in 5) |
+| `artifact.effect`, `artifact.lease` | reserved, refused | 2 (the refusal) |
+
+Rules for the code body:
+
+- A code version has exactly one of `source` or a blob for its module; both or neither is `bad_code`. The inline
+  source counts toward the 64 KiB op body, so in practice an inline script over about 60 KiB is `too_large`: use a
+  blob.
+- Site files are all blobs. They count against the blobs-per-artifact and per-project limits.
+- `path` in a site is checked as a relative path: no empty part, no `.` or `..`, no leading `/`, no NUL or
+  backslash, at most 256 bytes, no duplicates in one manifest. `entry` must be one of the files.
+- `view_kind` and `lang` are closed lists. `asks` and `contract` are stored and shown, never acted on: ahto grants
+  nothing from them.
+
+### Shared state
+
+`artifact.state` is a log of field changes for a code artifact. Each op carries up to 256 path operations and at
+most 64 KiB. A path is a dotted name of at most 256 bytes. Last change wins per field (ADR 0014, ordered by HLC
+then op id, as `artifact.resolve`). The folded state is a view, rebuilt from ops. Deleting a path deletes the
+subtree below it for readers; a later set under it recreates it.
+
+**Cap (proposed): 4 MiB of live state per artifact.** Live state is the sum of each live path's bytes plus its JSON
+value's bytes in the folded view, not the log size. An op that would take the folded state past 4 MiB is refused
+whole with `state_full`; nothing of it is applied. Ops that only delete or shrink are always accepted, so a
+full artifact can be freed. The cap is the setting `artifacts.limits.state_bytes`, with its line in `.env.example`.
+Why 4 MiB: it is 64 full ops, enough for documents and tables Term keeps as state, and small enough to send to a
+joining peer in one pass; the log itself is bounded by the project's retention, not by this cap.
+
+### Media types and serving
+
+- Code blobs: `application/wasm` (a module) and `text/javascript` (a script).
+- Site files keep their own type: `text/html`, `text/css`, `text/javascript` and the image types already on the
+  list (`image/png`, `image/jpeg`, `image/webp`, `image/gif`). `image/svg+xml` stays refused because it can carry
+  script; Term's `image/*` is therefore read as the raster list.
+- Code and site blobs are only served as `Content-Disposition: attachment` with `X-Content-Type-Options:
+  nosniff`, never inline, never as text/javascript or text/html from the gateway's origin. No gateway route
+  renders a site manifest, stitches its files together or serves them under one path. Term fetches the blobs and
+  shows the site in its own sandbox.
+- ahto stores and moves code. It does not run it, decode a module, parse a script or render HTML. ADR 0094's
+  allowlist text is updated to match (same PR).
+
+### Who enforces co-signing and approval
+
+Both sides, with different jobs.
+
+- **ahto, as the transport.** It does not send an agent-signed `artifact.version` to another peer (offer,
+  announce, sync or blob request) until an `artifact.cosign` for that version exists whose signer is a person's key.
+  It tells an agent credential from a person by the signer's registered kind (RFC 0014 identity, RFC 0047 grants),
+  with no role logic: any person's key releases the version. The version stays local and readable on its own
+  gateway; its blobs are not wanted by peers until it is released. A person-signed version needs no cosign.
+- **Term.** It owns roles. It folds `artifact.role` ops and runs a version only if its co-signer holds Edit.
+  A cosign by a person without Edit travels (ahto cannot tell) and Term ignores it.
+- **`approve`, `role`, `migrate_floor`.** ahto checks only the body schema, the bounds and that the signer is a
+  member allowed to write (`tasks.write`, scoped by RFC 0058). It does not read a verdict, fold a role or compare a
+  contract floor. Their meaning is Term's, and ahto says so plainly in the tool descriptions.
+- Receiving side: a receiving gateway applies a received agent-signed version as it does any op; whether to run it
+  is Term's decision, on the cosign. Holding it on receipt as well is left as an open follow-up.
+
+### Sizes and phases
+
+Most of the work lands in phase 2 (kinds and bodies), phase 4 (code and site types and the serving rule), phase 5
+(the cosign hold) and a new phase 8 (shared state). Estimates change from about 21 days (25 with review) to about
+25.5 days (30 with review): phase 2 from 5 to 6 days, phase 4 from 3 to 3.5, phase 5 from 2.5 to 3.5, and phase 8
+adds 2. Totals are in the phase table above. Phases 1 to 4 and 8 still need no peer.
+
+### Tests added
+
+In the Tests section above: an agent-signed version held until a person's cosign (Cosign hold, 5); code and site
+blobs served as attachment with `nosniff` (Blobs, 4); the state cap (State, 8); unknown and reserved kinds
+refused (Service, 2).
+
+### Not decided here
+
+- Receive-side holding of an agent-signed version without a cosign.
+- A `code` kind in the phone's view: the phone still gets no artifact feed.
+- Term's phase 3 kinds (`effect`, `lease`): named and refused until Term's design is accepted and a later revision
+  adds their bodies.
