@@ -2,17 +2,21 @@ package p2p
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/p2p/protocol/ping"
+	msmux "github.com/multiformats/go-multistream"
 	"google.golang.org/protobuf/proto"
 
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
@@ -26,7 +30,18 @@ import (
 var (
 	phoneRedialAfter = 9 * time.Minute // a circuit ends at 10
 	phonePingEvery   = 30 * time.Second
+	// phoneProbeTimeout bounds one libp2p ping to the Mac; phoneProbeMisses in a row end the session (#1915).
+	phoneProbeTimeout = 10 * time.Second
 )
+
+// phoneProbeMisses is how many libp2p pings in a row may go unanswered before the stream is dead.
+const phoneProbeMisses = 2
+
+// ErrPhoneStreamDead ends a PhoneSession whose connection to the Mac stopped answering libp2p
+// pings: it may be half open, taking writes and returning nothing. Recv returns it (wrapped), and the
+// connection to the Mac is already closed, so the caller's next dial is a fresh one, not a redial on
+// the same connection.
+var ErrPhoneStreamDead = errors.New("p2p: the phone stream is dead")
 
 // PhoneSession is one open phone stream to a Mac. Recv is for one goroutine; the senders may
 // be called from others.
@@ -50,6 +65,9 @@ type PhoneSession struct {
 	chal  []byte // the last App Attest challenge received
 	stop  chan struct{}
 	once  sync.Once
+	ctx   context.Context // ends with Close: the probe's pings stop with the session
+	end   context.CancelFunc
+	dead  atomic.Bool // the probe gave up on the connection
 }
 
 // DialPhone opens the phone stream from h to the Mac node of network and sends the hello.
@@ -114,9 +132,11 @@ func DialPhoneResume(ctx context.Context, h host.Host, network string, node peer
 	defer stopReset()
 	s := &PhoneSession{h: h, network: network, node: node, install: installID, opts: opts, st: st, opened: time.Now(), seq: resumeSeq,
 		relayed: st.Conn().Stat().Limited, stop: make(chan struct{})}
+	s.ctx, s.end = context.WithCancel(phoneStreamCtx(context.Background()))
 	if err := s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Hello{Hello: &p2pv1.PhoneHello{
 		Version: phoneHelloVersion, InstallId: installID, Network: network, ResumeSeq: resumeSeq, Epoch: epoch, Language: opts.Language}}}); err != nil {
 		_ = st.Reset()
+		s.end()
 		return nil, err
 	}
 	if dl, ok := ctx.Deadline(); ok {
@@ -157,6 +177,9 @@ func (s *PhoneSession) Seq() uint64 { s.mu.Lock(); defer s.mu.Unlock(); return s
 func (s *PhoneSession) Recv() (*p2pv1.PhoneFrame, error) {
 	b, err := ReadFrame(s.st, PhoneMaxFrame)
 	if err != nil {
+		if s.dead.Load() {
+			return nil, fmt.Errorf("%w: %d pings to the Mac in a row got no answer", ErrPhoneStreamDead, phoneProbeMisses)
+		}
 		if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 			_ = s.st.Reset()
 		}
@@ -250,20 +273,57 @@ func (s *PhoneSession) send(f *p2pv1.PhoneFrame) error {
 	return err
 }
 
-// pinger keeps the stream awake: the Mac resets one that is silent for the idle timeout.
+// pinger keeps the stream awake (the Mac resets one that is silent for the idle timeout) and
+// checks the Mac is still there: after the PhonePing it pings the Mac with libp2p's ping protocol,
+// which every gateway serves. phoneProbeMisses failures in a row mean the connection is half open
+// (#1915): the stream is reset, the connection closed, and Recv returns ErrPhoneStreamDead.
 func (s *PhoneSession) pinger(every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
+	misses := 0
 	for {
 		select {
 		case <-t.C:
-			if s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Ping{Ping: &p2pv1.PhonePing{}}}) != nil {
+			// a write that fails (its deadline passed) counts as a miss, like an unanswered ping
+			if s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Ping{Ping: &p2pv1.PhonePing{}}}) == nil && s.probe() {
+				misses = 0
+			} else if misses++; misses >= phoneProbeMisses && s.ctx.Err() == nil {
+				s.dead.Store(true)
+				_ = s.st.Conn().Close() // the connection the stream ran on, not a healthy second one
+				_ = s.st.Reset()
 				return
 			}
 		case <-s.stop:
 			return
 		}
 	}
+}
+
+// probe is one libp2p ping round (32 random bytes sent, the same echoed: the wire format of
+// go-libp2p's ping protocol, which every gateway serves) within phoneProbeTimeout, on the
+// connection the phone stream itself runs on. h.NewStream would pick any connection to the Mac, and a
+// fresh one would answer while the stream's own half-open one carried nothing (#1915).
+func (s *PhoneSession) probe() bool {
+	ctx, cancel := context.WithTimeout(s.ctx, phoneProbeTimeout)
+	defer cancel()
+	ps, err := s.st.Conn().NewStream(ctx)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = ps.Reset() }()
+	_ = ps.SetDeadline(time.Now().Add(phoneProbeTimeout))
+	if err := msmux.SelectProtoOrFail(ping.ID, ps); err != nil {
+		return false
+	}
+	var out, in [ping.PingSize]byte
+	if _, err := rand.Read(out[:]); err != nil {
+		return false
+	}
+	if _, err := ps.Write(out[:]); err != nil {
+		return false
+	}
+	_, err = io.ReadFull(ps, in[:])
+	return err == nil && in == out
 }
 
 // Epoch is the Mac's table epoch from its hello: what to pass as epoch to a redial with Seq.
@@ -286,6 +346,6 @@ func (s *PhoneSession) Redial(ctx context.Context) (*PhoneSession, error) {
 
 // Close ends the stream.
 func (s *PhoneSession) Close() error {
-	s.once.Do(func() { close(s.stop) })
+	s.once.Do(func() { close(s.stop); s.end() })
 	return s.st.Close()
 }

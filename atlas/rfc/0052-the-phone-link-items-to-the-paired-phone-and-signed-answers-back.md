@@ -1939,3 +1939,7 @@ valid string: 0 allocs; the one-item publish costs about 65 ns more (11 strings)
 ## Refusals of the phone stream are logged (2026-12-20, issue #1909)
 
 Implements ADR 0008 for PRD 0013. Every reset in `servePhone` now logs one warning (`p2p: phone stream refused`) with the network, the phone's short peer id, the step (`admit`, `open`, `hello`, `attach`, `frame`) and the reason, and never an address or key. A (peer, step) logs at once, then at most once a minute with a `suppressed` count, in a bounded `src/internal/lru` cache. A failed phone dial keeps its cause in the error, addresses removed. Study 0135.
+
+## The phone notices a dead stream (2026-12-20, issue #1915)
+
+Implements ADR 0008 for PRD 0013. After each `PhonePing` the phone session runs one libp2p ping round (32 random bytes echoed, 10 s bound) on the connection the phone stream itself runs on, not on any connection to the gateway. Two misses in a row (a failed `PhonePing` write counts) close that connection, reset the stream and make `Recv` return `ErrPhoneStreamDead`; the caller dials in full instead of redialling on the same connection. The gateway is unchanged and old gateways work, since libp2p's ping is on in every node. The phone has no frame rate limit, so nothing counts against one. Study 0136.
