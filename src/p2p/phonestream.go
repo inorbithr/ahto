@@ -10,6 +10,7 @@ import (
 
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
@@ -117,6 +118,7 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 	// stream. The hub's paired list is the second gate (Attach).
 	admit := &phoneAdmit{nd: nd, start: time.Now()}
 	if !admit.allowed(from) {
+		nd.phoneRefuse(from, "admit", admit.why(from))
 		_ = st.Reset()
 		return
 	}
@@ -124,6 +126,11 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 
 	slot := hub.Open(from.String(), func() { _ = st.Reset() })
 	if slot == nil { // not a paired phone, or no place for it
+		reason := "no free slot: the hub already holds the most streams open before hello"
+		if !hub.isPaired(from.String()) {
+			reason = "the peer is not on the paired list"
+		}
+		nd.phoneRefuse(from, "open", reason)
 		_ = st.Reset()
 		return
 	}
@@ -134,12 +141,14 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 	first, err := readPhoneFrame(checked, phoneMaxSmall)
 	if err != nil {
 		endOpen() // dead: its place is free before the reset, not after the handler unwinds
+		nd.phoneRefuse(from, "hello", "no hello frame: the read failed, timed out or the frame was over its size")
 		_ = st.Reset()
 		return
 	}
 	var hello p2pv1.PhoneFrame
-	if proto.Unmarshal(first, &hello) != nil || hello.GetHello() == nil || hello.GetHello().GetNetwork() != nd.n.ID {
+	if reason := helloRefusal(first, &hello, nd.n.ID); reason != "" {
 		endOpen()
+		nd.phoneRefuse(from, "hello", reason)
 		_ = st.Reset()
 		return
 	}
@@ -147,6 +156,7 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 	c, err := hub.AttachResume(from.String(), nd.g.policy.Load().Name(from), "phone", limited, hello.GetHello().GetResumeSeq(), hello.GetHello().GetEpoch())
 	endOpen() // attached or refused: from here Attach's own count bounds it
 	if err != nil {
+		nd.phoneRefuse(from, "attach", status.Convert(err).Message())
 		_ = st.Reset()
 		return
 	}
@@ -168,6 +178,7 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 			select {
 			case f := <-c.Frames():
 				if len(f) > PhoneMaxFrame {
+					nd.phoneRefuse(from, "frame", "an outgoing frame over the size of one frame")
 					_ = st.Reset() // a table that does not fit one frame: the phone redials, the app sees it
 					return
 				}
@@ -199,6 +210,7 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 		}
 		n := binary.BigEndian.Uint32(hdr[:])
 		if n > PhoneMaxFrame {
+			nd.phoneRefuse(from, "frame", "a frame over the size limit")
 			_ = st.Reset() // the length alone says it: nothing of the frame is read
 			return
 		}
@@ -208,6 +220,7 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 		}
 		now := int64(time.Since(start))
 		if !frames.allowOne(now) { // every frame, a ping, a hello or an empty one too, counts
+			nd.phoneRefuse(from, "frame", "too many frames per second")
 			_ = st.Reset()
 			return
 		}
@@ -219,12 +232,14 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 		case tagAnswer:
 			want = 5
 			if !answers.allowOne(now) {
+				nd.phoneRefuse(from, "frame", "too many answers per second")
 				_ = st.Reset() // a flood
 				return
 			}
 		case tagRequest:
 			want = 17
 			if n < 2 || frame[1] != tagRequest2 { // the frame starts with field 17's tag
+				nd.phoneRefuse(from, "frame", "a request frame with a bad tag")
 				_ = st.Reset()
 				return
 			}
@@ -235,42 +250,62 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 		case tagSignIn:
 			want = 20
 			if n > phoneMaxSignIn || n < 2 || frame[1] != tagSignIn2 || !details.allowOne(now) {
+				nd.phoneRefuse(from, "frame", "a sign-in frame over its size, with a bad tag or over the rate")
 				_ = st.Reset()
 				return
 			}
 		case tagPush:
 			want = 14
 			if n > phoneMaxSmall || !details.allowOne(now) {
+				nd.phoneRefuse(from, "frame", "a push-token frame over its size or the rate")
 				_ = st.Reset()
 				return
 			}
 		case tagAttest:
 			want = 16
 			if n > phoneMaxAttest || n < 2 || frame[1] != 0x01 || !details.allowOne(now) {
+				nd.phoneRefuse(from, "frame", "an attestation frame over its size, with a bad tag or over the rate")
 				_ = st.Reset()
 				return
 			}
 		case tagDetail, tagTermOpen, tagTermClose: // the phone's only terminal messages; any other tag, a frame or input, resets
 			want = protowire.Number(frame[0] >> 3)
 			if n > phoneMaxSmall || !details.allowOne(now) {
+				nd.phoneRefuse(from, "frame", "a detail or terminal frame over its size or the rate")
 				_ = st.Reset()
 				return
 			}
 		case tagPing, tagHello:
 			if n > phoneMaxSmall {
+				nd.phoneRefuse(from, "frame", "a ping or hello frame over its size")
 				_ = st.Reset()
 				return
 			}
 			continue // a ping keeps the stream awake (the read deadline moved); a second hello says nothing new
 		default:
+			nd.phoneRefuse(from, "frame", "a frame tag the phone may not send")
 			_ = st.Reset()
 			return
 		}
 		if !hub.HandleFrame(c, frame, want) { // a second body field, or one other than the gate admitted
+			nd.phoneRefuse(from, "frame", phoneGateReason(frame, want))
 			_ = st.Reset()
 			return
 		}
 	}
+}
+
+// helloRefusal is why first is not a hello for network, or "" when it is one.
+func helloRefusal(first []byte, hello *p2pv1.PhoneFrame, network string) string {
+	switch {
+	case proto.Unmarshal(first, hello) != nil:
+		return "the first frame does not decode"
+	case hello.GetHello() == nil:
+		return "the first frame is not a hello"
+	case hello.GetHello().GetNetwork() != network:
+		return "the hello names another network"
+	}
+	return ""
 }
 
 // readPhoneFrame reads one length-prefixed frame of at most limit bytes: the framing of

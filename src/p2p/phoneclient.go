@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"sync"
 	"time"
 
@@ -73,24 +74,41 @@ type DialPhoneOpts struct {
 // and a phone's log or screen is not the place for them.
 var errPhoneDial = errors.New("p2p: the phone stream could not be opened")
 
-func dialErr(ctx context.Context) error {
+// dialErr is errPhoneDial with the cause (a refused protocol, a timeout, an unreachable peer), so
+// a phone's log says why; the cause's text goes through sanitizeDial, and errors.Is still finds both.
+func dialErr(ctx context.Context, cause error) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("%w: %w", errPhoneDial, err)
 	}
-	return errPhoneDial
+	if cause == nil {
+		return errPhoneDial
+	}
+	return fmt.Errorf("%w: %w", errPhoneDial, cleanErr{cause})
 }
+
+// cleanErr is an error whose text has no address, and which still unwraps to the original.
+type cleanErr struct{ err error }
+
+func (e cleanErr) Error() string { return sanitizeDial(e.err.Error()) }
+func (e cleanErr) Unwrap() error { return e.err }
+
+// dialAddr matches what libp2p puts in a dial error: a multiaddr, an IPv4 or an IPv6 address
+// with or without a port.
+var dialAddr = regexp.MustCompile(`/(?:ip4|ip6|ip6zone|dns|dns4|dns6|dnsaddr|tcp|udp|quic|quic-v1|ws|wss|webtransport|p2p-circuit|p2p)/[^\s\]\),;"']*|\[[0-9a-fA-F:.]*:[0-9a-fA-F:.]+\](?::\d+)?|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b|\b(?:[0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*`)
+
+func sanitizeDial(s string) string { return dialAddr.ReplaceAllString(s, "<addr>") }
 
 // DialPhoneResume is DialPhone for a phone that also holds the Mac's table epoch (Epoch of the
 // session it had): with the same epoch and the Mac's own seq no table is resent.
 func DialPhoneResume(ctx context.Context, h host.Host, network string, node peer.AddrInfo, installID string, resumeSeq, epoch uint64, opts DialPhoneOpts) (*PhoneSession, error) {
 	if len(node.Addrs) > 0 {
 		if err := h.Connect(ctx, node); err != nil {
-			return nil, dialErr(ctx)
+			return nil, dialErr(ctx, err)
 		}
 	}
 	st, err := h.NewStream(phoneStreamCtx(ctx), node.ID, Proto(network, PhoneProtoName))
 	if err != nil {
-		return nil, dialErr(ctx)
+		return nil, dialErr(ctx, err)
 	}
 	stopReset := context.AfterFunc(ctx, func() { _ = st.Reset() }) // a ctx without a deadline still ends the hello read
 	defer stopReset()

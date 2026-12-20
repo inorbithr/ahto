@@ -1935,3 +1935,7 @@ run of bad bytes counts as one. Ids (`id`, `agent_id`, `terminal_id`, an offer o
 display text: one that is not valid UTF-8 is refused `InvalidArgument`, never rewritten. A terminal frame
 carries only ids (matched against live requests) and bytes, so it needs no clean. `BenchmarkPhoneText` on a
 valid string: 0 allocs; the one-item publish costs about 65 ns more (11 strings). Study 0130.
+
+## Refusals of the phone stream are logged (2026-12-20, issue #1909)
+
+Implements ADR 0008 for PRD 0013. Every reset in `servePhone` now logs one warning (`p2p: phone stream refused`) with the network, the phone's short peer id, the step (`admit`, `open`, `hello`, `attach`, `frame`) and the reason, and never an address or key. A (peer, step) logs at once, then at most once a minute with a `suppressed` count, in a bounded `src/internal/lru` cache. A failed phone dial keeps its cause in the error, addresses removed. Study 0135.
