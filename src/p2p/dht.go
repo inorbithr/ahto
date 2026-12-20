@@ -16,6 +16,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/protocol"
 	"github.com/libp2p/go-libp2p/core/routing"
+	"github.com/libp2p/go-libp2p/p2p/net/swarm"
 )
 
 // maxMemberDials bounds how many log-listed members one dialMembers run dials. A member
@@ -225,6 +226,11 @@ func (nd *Node) dialBootstrapPeers(ctx context.Context, peers []peer.AddrInfo) [
 	var wg sync.WaitGroup
 	for i, ai := range peers {
 		wg.Go(func() {
+			// bootTried paces these tries; the swarm's own dial backoff (it grows to five
+			// minutes) would otherwise refuse a due try and hide a peer that came back.
+			if sw, ok := nd.h.Network().(*swarm.Swarm); ok {
+				sw.Backoff().Clear(ai.ID)
+			}
 			dctx, cancel := context.WithTimeout(ctx, DialTimeout)
 			defer cancel()
 			err := nd.connect(dctx, ai)
