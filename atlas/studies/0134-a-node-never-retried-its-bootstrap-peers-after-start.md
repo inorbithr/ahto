@@ -38,3 +38,9 @@ Found: `TestRelayReservationRenewedAfterLinkDrops` (`src/p2p/relay_test.go`, bui
 
 Not proven: a relay that is down for longer than AutoRelay's one-minute backoff, and a real network drop. The test does not read the node's announced circuit address: the mesh's NAT node sets `announce`, which replaces the address list (Study 0128 covers the circuit address and identify's disconnect handler).
 
+
+## The swarm's dial backoff hid a due retry (2026-12-20, main at d7f703f8)
+
+**Found.** Main CI on d7f703f8 failed in `TestBootstrapRetriedAfterStart`: "timed out: the node reaches its bootstrap peer after Start" after 10.1 s. The test passed on the pull request and on main at 61a172b5, but on main it took 5.1 to 7.5 s locally, close to the wait's 10 s limit. The time went into go-libp2p's swarm dial backoff. After Start's failed dial and the loop's first try, the swarm refuses to dial that peer for 5 s and up, whatever `bootTried` says. That backoff grows with each failure to five minutes, longer than `bootRetryMax` (2 min). In a real outage, retries that our backoff found due would still be refused by the swarm, so a peer that came back could wait up to five minutes, not two.
+
+**Built.** `dialBootstrapPeers` clears the swarm's backoff for the peer just before its own paced dial, as `stranger_soak_test.go` does. `bootTried` alone sets the pace now. The test takes 0.05 s (three runs; it was 5.1 to 7.5 s). The test and `TestRelayReservationRenewedAfterLinkDrops` pass with `-race -count=8`, `./src/p2p` passes in full, and `BenchmarkDialBootstrapConnected` gives 66.9 ns/op, 0 B/op, 0 allocs/op (a connected peer is never dialed, so the clear never runs on the tick).
