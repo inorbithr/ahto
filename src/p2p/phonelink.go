@@ -423,6 +423,14 @@ func (h *PhoneHub) AttachResume(peer, name, deviceKind string, relayed bool, res
 	return c, nil
 }
 
+// isPaired reports whether peer is on the paired list (the refusal path of Open: why it said no).
+func (h *PhoneHub) isPaired(peer string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, ok := h.paired[peer]
+	return ok
+}
+
 // openSlot is one counted stream that has not yet attached: its place in the hub's pre-hello
 // count, and the way to end that stream.
 type openSlot struct {
