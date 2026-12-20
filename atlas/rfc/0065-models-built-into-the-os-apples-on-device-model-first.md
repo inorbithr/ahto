@@ -33,6 +33,7 @@ Read 2026-12-20 on main.
 | `ahto doctor` | `cli/doctor.go`: `doctor()` returns `[]check` | where availability is reported (one more `check`, no new command) |
 | The never-share list | RFC 0061, `p2p.Shares.Barred` | asked by the route before any forward; it applies to a built-in target as to any other |
 | Per-run tokens | `egress` token helpers (RFC 0022) | the helper's token is minted and compared the same way |
+| Ahto Term's local model list | Term's `ahto_local_models` tool (Term's own repository) | the models Term already shows and offers to agents. Term's side adds the built-in model as one more entry of this list, not a second list |
 
 No code for a built-in model exists: a grep of `atlas` and `src` for "local model", "models.targets"
 and "ollama" finds only the RFC 0063 reroute paragraph and the `ollama` agent driver. This RFC adds no
