@@ -328,7 +328,13 @@ directory, and the group commits nothing, because the group's log is longer than
 genesis (`Group.found` needs the log to be a prefix of the founding log); the founder's restart
 is the control, where the group does commit. Item 3 (`ca` required on an `authority.member`
 entry) is not built: `ahto p2p ca init` validates the config before the CA exists, so the
-requirement would break the founding step; the owner decides.
+requirement would break the founding step; see the next section.
+
+## A member entry without a ca warns at start (2026-12-20, issue 1878 item 3)
+
+**Found.** `authorityMember` accepts `authority.member: true` with no `ca` (and no CA key on the node), so the log is built without a CA and the node trusts the first founding record it sees. `Validate` must keep accepting that entry, because `ahto p2p ca init` runs against it before the ca exists.
+
+**Decided.** No change to `Validate`, and no refusal to start. `authorityMember` logs one warning per network at start when the CA it ends up with is empty (a node that holds the CA key derives it, so it does not warn). `ahto p2p network` has no warnings list, so no new surface is added. Study 0132.
 
 ## Not in this plan
 
