@@ -109,7 +109,8 @@ func AllowAny(globs []string, key string) bool {
 }
 
 // foldHost reports whether the key's host (the part before the first "/") is a
-// case-insensitive forge. The host compares without regard to ASCII case.
+// case-insensitive forge. EqualFold is safe here: the forge names are ASCII, and any non-ASCII rune that
+// folds to an ASCII letter (U+212A, U+017F) is 2 or more bytes, so the length check rejects it.
 func foldHost(key string) bool {
 	host := key
 	if i := strings.IndexByte(key, '/'); i >= 0 {
