@@ -2,7 +2,7 @@
 kind: rfc
 number: 66
 title: Artifacts on ahto's signed log, for Ahto Term's phase 2
-status: draft
+status: accepted
 date: 2026-12-20
 public: true
 summary: "Ahto Term keeps artifacts (pictures and diagrams, their comments and versions) on one Mac, in ahto's op format. Its phase 2 needs ahto to carry them between devices and people. This RFC adds no second log: artifact operations are more kinds on the one signed op log (lane 1, RFC 0049 and RFC 0056), the op hash scope widens from a task tree to a scope that is a task tree (unchanged bytes), a project or an artifact, and images and other large payloads are immutable blobs named by SHA-256 on lane 2. A new ArtifactService (gRPC, with REST and MCP from the existing gateway generation) writes and reads them, and WatchArtifacts streams them as WatchTasks does. Reading needs the existing `read` grant and writing the existing `tasks.write` grant (a new grant is an open question). Sharing follows the project's `shared_with` marking and the never-share list; public and demo gateways refuse every artifact call. The work is seven PR-sized phases of about 25 working days for one worker, and the sync phases wait for RFC 0056's sync. Version approval, shadow replay, roles and two heads stay on Term's side. Design only; no code in this PR."
@@ -167,10 +167,10 @@ blobs.
 
 | Limit | Default | Refusal |
 |---|---|---|
-| blob size | 8 MiB | `too_large` |
+| blob size | 32 MiB (owner, 2026-12-20) | `too_large` |
 | `media_type` allowlist | `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `application/json` (a picture too big to inline) | `bad_media_type` |
 | blobs per artifact | 200 | `too_many_blobs` |
-| blob bytes per project | 256 MiB | `project_full` |
+| blob bytes per project | 1 GiB (owner, 2026-12-20) | `project_full` |
 | op body | 64 KiB | `too_large` |
 | inline picture | the picture checker's `MaxBytes` | `bad_picture` |
 | versions per artifact | 1000 | `too_many_versions` |
@@ -361,7 +361,7 @@ Not decided here; Term's own design owns it. What ahto assumes Term does:
 - A browser or phone peer that holds the log. A public artifact page.
 - Search over comments and picture text (the source index does not include artifacts).
 
-## Open questions for the owner
+## Open questions for the owner (answered 2026-12-20; see "Decided" below)
 
 1. **Which grant writes an artifact?**
    (a) Reuse `tasks.write`: no new bit, a project's writers are the same people. (b) A new `artifacts.write` (bit
@@ -381,3 +381,21 @@ Not decided here; Term's own design owns it. What ahto assumes Term does:
    RFC 0056's sync merges. (b) Wait for RFC 0056's sync and build all seven in one run. (c) Build artifacts' own
    sync first and let tasks follow. **Recommend (a)**: it unblocks Term's design immediately and the scope field
    is shared code either way; (c) would build RFC 0056's transport twice.
+
+## Decided (2026-12-20, owner)
+
+The owner answered the four questions in one Ahto Term ask on 2026-12-20:
+
+1. **Grant:** `tasks.write` writes artifacts and `read` reads them, as recommended. No new grant bit; bit 7 stays
+   reserved in case Term's roles later need ahto to enforce a comment-only role.
+2. **Sharing unit:** the project, with a per-artifact `private` switch (`artifact.create`'s `private` and the
+   `artifact.private` kind), as recommended.
+3. **Blob size:** 32 MiB per blob and 1 GiB per project, not the 8 MiB and 256 MiB first recommended, to fit
+   screen recordings. Both stay settings. The table under "Blobs (lane 2)" now reads these values. A 32 MiB blob
+   on a relayed link is half of a circuit's 64 MiB data limit, so phase 6 fetches a blob in ranges, resumes a
+   cut range from where it stopped, and prefers a direct connection. A fetch over a relay that would pass the
+   circuit's limit asks the next peer instead. Phase 6's tests add a 32 MiB fetch over a relay circuit.
+4. **Build order:** phases 1 to 4 now, for one gateway, so Term on one Mac gets the service, the stream and
+   images. Phases 5 and 6 follow RFC 0056's sync.
+
+Next: phase 1 (the shared op log and the scope field) as the first code PR.
