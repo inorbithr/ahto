@@ -67,7 +67,7 @@ func (f *fixtureServer) sendAs(t *testing.T, method, route, contentType string, 
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := fixtureClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

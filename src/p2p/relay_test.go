@@ -257,7 +257,14 @@ func TestRelayLimitsEnforced(t *testing.T) {
 		t.Fatalf("%d bytes came back through a circuit limited to 4096", got)
 	}
 
-	if err := m.mem.h.Connect(t.Context(), m.circuit(t)); err != nil {
+	// Hold the circuit address for longer than a dial does. When the limited connection ends,
+	// libp2p's identify handler runs in the background and drops every address with the
+	// temporary TTL, which is what Connect gives this one (the cause of #1883, Study 0128):
+	// a handler that ran after the dial's AddAddrs left only nat's announced address, which
+	// nobody listens on.
+	circuit := m.circuit(t)
+	m.mem.h.Peerstore().AddAddrs(m.nat.ID(), circuit.Addrs, time.Hour)
+	if err := m.mem.h.Connect(t.Context(), circuit); err != nil {
 		t.Fatal(err)
 	}
 	s = open()

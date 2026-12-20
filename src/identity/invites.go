@@ -479,6 +479,9 @@ func (s *Service) redeemCode(id, by string, h [32]byte, needs bool, code string)
 		return release, errInvite
 	}
 	if mine.matches(code) {
+		if s.codePause != nil {
+			s.codePause(false)
+		}
 		var ok bool
 		if err := s.invites.update(id, func(m *inviteMeta) bool {
 			if m.Burned || m.Admit {
@@ -488,6 +491,9 @@ func (s *Service) redeemCode(id, by string, h [32]byte, needs bool, code string)
 			return true
 		}); err != nil || !ok {
 			return release, errInvite
+		}
+		if s.codePause != nil {
+			s.codePause(true)
 		}
 		// A join that then fails gives the admission back and the try the right code took: only wrong codes count.
 		return func() {
