@@ -28,4 +28,4 @@ Extend the dial loop, not a new dialer: `goDialMembers` runs `dialBootstrap` bef
 
 ## What stays unproven
 
-Not run against a live gateway and relay.The libp2p swarm has its own dial backoff, so a retry right after a failure can be refused by it; at a 30 s to 2 minute cadence this settles on its own.
+Not run against a live gateway and relay. The libp2p swarm has its own dial backoff, so a retry right after a failure can be refused by it; at a 30 s to 2 minute cadence this settles on its own.
