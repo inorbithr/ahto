@@ -84,9 +84,9 @@ type Node struct {
 	redial  atomic.Bool         // the log changed during that run, so it runs once more
 	tried   map[peer.ID]dialTry // members not reached; owned by the dial loop, whose runs never overlap
 
-	bootTried map[peer.ID]dialTry // bootstrap peers not reached after Start; same owner as tried
+	bootTried map[peer.ID]dialTry // bootstrap peers not reached, with their backoff; under mu
 	bootSrc   []string            // the Bootstrap list bootInfos was parsed from; under mu
-	bootInfos []peer.AddrInfo     // bootstrapParsed's cache; under mu
+	bootInfos []peer.AddrInfo     // bootstrapParsedLocked's cache; under mu
 	bootMin   time.Duration       // the first wait after a failed bootstrap dial; EnforceEvery
 
 	skipped map[peer.ID]struct{} // client members the dial loop logged as skipped; same owner as tried
@@ -774,33 +774,23 @@ func (nd *Node) Start(ctx context.Context) error {
 	nd.mu.Lock()
 	bootstrap := slices.Clone(nd.n.Bootstrap) // SetPeers swaps the list under nd.mu
 	nd.mu.Unlock()
-	var wg sync.WaitGroup
-	errs := make([]error, len(bootstrap))
-	for i, b := range bootstrap {
+	errs := make([]error, 0, len(bootstrap))
+	var peers []peer.AddrInfo
+	for _, b := range bootstrap {
 		ai, err := peer.AddrInfoFromString(b)
 		if err != nil {
-			errs[i] = err
+			errs = append(errs, err)
 			continue
 		}
-		if ai.ID == nd.h.ID() {
-			continue // a bootstrap node may list itself
+		if ai.ID != nd.h.ID() { // a bootstrap node may list itself
+			peers = append(peers, *ai)
 		}
-		wg.Go(func() {
-			dctx, cancel := context.WithTimeout(ctx, DialTimeout)
-			defer cancel()
-			err := nd.connect(dctx, *ai)
-			nd.mu.Lock()
-			nd.boot[ai.ID] = err == nil
-			nd.mu.Unlock()
-			if err != nil {
-				errs[i] = fmt.Errorf("bootstrap %s: %w", ai.ID, err)
-				nd.lg.Warn().Err(err).Str("network", nd.n.ID).Str("peer", ai.ID.String()).Msg("p2p: bootstrap did not answer")
-				return
-			}
-			nd.startSync(ctx, ai.ID)
-		})
 	}
-	wg.Wait()
+	for i, err := range nd.dialBootstrapPeers(ctx, peers) {
+		if err != nil {
+			errs = append(errs, fmt.Errorf("bootstrap %s: %w", peers[i].ID, err))
+		}
+	}
 	nd.mu.Lock()
 	answered := slices.Contains(slices.Collect(maps.Values(nd.boot)), true)
 	tried := len(nd.boot)

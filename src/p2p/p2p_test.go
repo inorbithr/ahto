@@ -624,6 +624,12 @@ func TestBootstrapRetriedAfterStart(t *testing.T) {
 	if err := nc.Start(t.Context()); err == nil {
 		t.Fatal("Start succeeded with the bootstrap peer down")
 	}
+	nc.mu.Lock()
+	seeded := nc.bootTried[a].fails // Start's failed dial starts the backoff, so the loop does not dial again at once
+	nc.mu.Unlock()
+	if seeded == 0 {
+		t.Fatal("Start left no backoff for the bootstrap peer it failed to reach")
+	}
 	testwait.Eventually(t, "the first dial run ends", func() bool { return !nc.dialing.Load() })
 
 	sa.Listen = []string{listen}

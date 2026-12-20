@@ -20,7 +20,7 @@ Issue 1904 (PRD 0017, RFC 0008, ADR 0062): retry bootstrap peers that are not co
 
 ## What was decided
 
-Extend the dial loop, not a new dialer: `goDialMembers` runs `dialBootstrap` before `dialMembers`, and no longer returns early without a log or DHT (the members step and `saveAddrs` keep their own guards). Backoff reuses `dialTry`, via `failedWithin`, from 30 s up to 2 minutes (`bootRetryMax`), shorter than the 10 minutes for members because a node with no bootstrap peer is cut off. A peer that is connected is only checked; the dials of one run go out at once, like in Start.
+Extend the dial loop, not a new dialer: `goDialMembers` runs `dialBootstrap` before `dialMembers`, and no longer returns early without a log or DHT (the members step and `saveAddrs` keep their own guards). Backoff reuses `dialTry`, via `failedWithin`, from 30 s up to 2 minutes (`bootRetryMax`), shorter than the 10 minutes for members because a node with no bootstrap peer is cut off. A peer that is connected is only checked; the dials of one run go out at once. Start and the loop share one dial helper (`dialBootstrapPeers`: dial, `nd.boot` record, backoff, `startSync`), and Start's failed dials seed the backoff, so the first loop run does not dial again at once. `bootTried` is guarded by `nd.mu`.
 
 ## What was built
 
@@ -28,4 +28,4 @@ Extend the dial loop, not a new dialer: `goDialMembers` runs `dialBootstrap` bef
 
 ## What stays unproven
 
-Not run against a live gateway and relay. The first loop run after a failed Start dials once more at once, because Start does not seed the backoff. The libp2p swarm has its own dial backoff, so a retry right after a failure can be refused by it; at a 30 s to 2 minute cadence this settles on its own.
+Not run against a live gateway and relay.The libp2p swarm has its own dial backoff, so a retry right after a failure can be refused by it; at a 30 s to 2 minute cadence this settles on its own.

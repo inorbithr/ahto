@@ -173,12 +173,10 @@ func (t dialTry) failedWithin(now time.Time, lo, hi time.Duration) dialTry {
 // so it should find one soon after the peer comes back.
 const bootRetryMax = 2 * time.Minute
 
-// bootstrapParsed is bootstrapInfos kept between ticks: the list is parsed again only when
+// bootstrapParsedLocked (nd.mu held) is bootstrapInfos kept between ticks: the list is parsed again only when
 // SetPeers changed it, so a tick that dials nothing allocates nothing. The caller must not
 // change the result.
-func (nd *Node) bootstrapParsed() []peer.AddrInfo {
-	nd.mu.Lock()
-	defer nd.mu.Unlock()
+func (nd *Node) bootstrapParsedLocked() []peer.AddrInfo {
 	if nd.bootSrc == nil || !slices.Equal(nd.bootSrc, nd.n.Bootstrap) {
 		nd.bootSrc = slices.Clone(nd.n.Bootstrap)
 		nd.bootInfos = nd.bootstrapInfosOf(nd.bootSrc, nd.h.ID())
@@ -186,16 +184,15 @@ func (nd *Node) bootstrapParsed() []peer.AddrInfo {
 	return nd.bootInfos
 }
 
-// dialBootstrap dials the bootstrap peers this node is not connected to, each after a wait
-// that doubles from nd.bootMin to bootRetryMax: Start dials each once, and without this a
-// node that started while its bootstrap peer was down, or lost the connection later,
-// stayed without it until a restart. A connected peer costs one Connectedness check and
-// nothing is dialed for it. The dials run at once and the call returns when each has
-// answered or failed. Like dialMembers, it is called only from the dial loop, which owns
-// bootTried.
+// dialBootstrap dials the bootstrap peers this node is not connected to and that are due,
+// each after a wait that doubles from nd.bootMin to bootRetryMax: Start dials each once,
+// and without this a node that started while its bootstrap peer was down, or lost the
+// connection later, stayed without it until a restart. A connected peer costs one
+// Connectedness check and nothing is dialed for it.
 func (nd *Node) dialBootstrap(ctx context.Context, now time.Time) {
 	var due []peer.AddrInfo
-	for _, ai := range nd.bootstrapParsed() {
+	nd.mu.Lock()
+	for _, ai := range nd.bootstrapParsedLocked() {
 		if nd.h.Network().Connectedness(ai.ID) == network.Connected {
 			delete(nd.bootTried, ai.ID)
 			continue
@@ -205,42 +202,54 @@ func (nd *Node) dialBootstrap(ctx context.Context, now time.Time) {
 		}
 		due = append(due, ai)
 	}
-	if len(due) == 0 {
-		return
+	nd.mu.Unlock()
+	if len(due) > 0 {
+		nd.dialBootstrapPeers(ctx, due)
 	}
-	if nd.bootTried == nil {
-		nd.bootTried = make(map[peer.ID]dialTry)
-	}
-	errs := make([]error, len(due))
+}
+
+// dialBootstrapPeers dials each of peers at once and returns when each has answered or
+// failed, with one error per peer (nil for an answer). It is the one place that dials a
+// bootstrap peer, for Start and for the dial loop: it records the answer in nd.boot, the
+// failure in bootTried (the backoff dialBootstrap reads), and trades entries with a peer
+// that answered.
+func (nd *Node) dialBootstrapPeers(ctx context.Context, peers []peer.AddrInfo) []error {
+	errs := make([]error, len(peers))
 	var wg sync.WaitGroup
-	for i, ai := range due {
+	for i, ai := range peers {
 		wg.Go(func() {
 			dctx, cancel := context.WithTimeout(ctx, DialTimeout)
 			defer cancel()
-			errs[i] = nd.connect(dctx, ai)
+			err := nd.connect(dctx, ai)
+			errs[i] = err
+			nd.mu.Lock()
+			nd.boot[ai.ID] = err == nil
+			var t dialTry
+			if err == nil {
+				delete(nd.bootTried, ai.ID)
+			} else {
+				if nd.bootTried == nil {
+					nd.bootTried = make(map[peer.ID]dialTry)
+				}
+				t = nd.bootTried[ai.ID].failedWithin(time.Now(), nd.bootMin, bootRetryMax)
+				nd.bootTried[ai.ID] = t
+			}
+			nd.mu.Unlock()
+			if err != nil {
+				ev := nd.lg.Debug()
+				if t.fails == 1 {
+					ev = nd.lg.Warn()
+				}
+				ev.Err(err).Str("network", nd.n.ID).Str("peer", ai.ID.String()).Int("fails", t.fails).Dur("retry", t.wait).
+					Msg("p2p: bootstrap did not answer")
+				return
+			}
+			nd.lg.Debug().Str("network", nd.n.ID).Str("peer", ai.ID.String()).Msg("p2p: bootstrap answered")
+			nd.startSync(ctx, ai.ID)
 		})
 	}
 	wg.Wait()
-	done := time.Now()
-	for i, ai := range due {
-		nd.mu.Lock()
-		nd.boot[ai.ID] = errs[i] == nil
-		nd.mu.Unlock()
-		if errs[i] != nil {
-			t := nd.bootTried[ai.ID].failedWithin(done, nd.bootMin, bootRetryMax)
-			nd.bootTried[ai.ID] = t
-			ev := nd.lg.Debug()
-			if t.fails == 1 {
-				ev = nd.lg.Info()
-			}
-			ev.Err(errs[i]).Str("network", nd.n.ID).Str("peer", ai.ID.String()).Int("fails", t.fails).Dur("retry", t.wait).
-				Msg("p2p: bootstrap not reached")
-			continue
-		}
-		delete(nd.bootTried, ai.ID)
-		nd.lg.Info().Str("network", nd.n.ID).Str("peer", ai.ID.String()).Msg("p2p: bootstrap reached")
-		nd.startSync(ctx, ai.ID)
-	}
+	return errs
 }
 
 // pickMembers orders the cands to dial now: members never tried first, then
