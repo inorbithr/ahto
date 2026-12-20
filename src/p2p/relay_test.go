@@ -181,6 +181,31 @@ func TestRelayClientReservesAndMemberDials(t *testing.T) {
 	}
 }
 
+// The relay link drops after the node is running (a router reset, a relay restart that keeps
+// its address): the relay forgets the reservation with the connection, and the node must get a
+// new one without a restart (issue 1904). The dial loop is driven the way an expire tick does
+// it, with a short bootstrap backoff; AutoRelay does its own re-reservation.
+func TestRelayReservationRenewedAfterLinkDrops(t *testing.T) {
+	m := newRelayMesh(t, nil)
+	m.nat.bootMin = 10 * time.Millisecond
+	testwait.Eventually(t, "nat holds a reservation on the relay", m.reserved)
+	for _, c := range m.nat.h.Network().ConnsToPeer(m.relay.ID()) {
+		_ = c.Close()
+	}
+	testwait.Eventually(t, "the relay drops the reservation with the link", func() bool { return m.relay.RelayStats().Reservations == 0 })
+	if err := m.mem.h.Connect(t.Context(), m.circuit(t)); err == nil {
+		t.Fatal("nat was still reachable through the relay after its link dropped")
+	}
+
+	testwait.Eventually(t, "nat reserves on the relay again, with no restart", func() bool {
+		m.nat.goDialMembers() // what each expire tick does
+		return m.reserved()
+	})
+	if err := m.mem.h.Connect(t.Context(), m.circuit(t)); err != nil {
+		t.Fatalf("a member could not dial nat through the new reservation: %v", err)
+	}
+}
+
 // A non-member is refused a reservation and a circuit. The stranger connects (the relay's
 // bootstrap pin lets it), so the refusal is the relay ACL's; a member with the client role
 // may dial but not reserve.

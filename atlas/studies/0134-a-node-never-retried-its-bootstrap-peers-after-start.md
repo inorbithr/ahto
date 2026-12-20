@@ -29,3 +29,12 @@ Extend the dial loop, not a new dialer: `goDialMembers` runs `dialBootstrap` bef
 ## What stays unproven
 
 Not run against a live gateway and relay. The libp2p swarm has its own dial backoff, so a retry right after a failure can be refused by it; at a 30 s to 2 minute cadence this settles on its own.
+
+## Relay link dropped after start (2026-12-20, second half of issue 1904)
+
+Asked: prove in an in-process lab that a node whose relay connection drops gets a new reservation without a restart.
+
+Found: `TestRelayReservationRenewedAfterLinkDrops` (`src/p2p/relay_test.go`, built on `newRelayMesh`) waits for the NAT node's reservation, closes its connections to the relay, sees the relay drop the reservation (`RelayStats().Reservations` 0) and a member fail to dial the node through the circuit, then waits for a new reservation and a working circuit. It passes on main with no code change, about 10 s per run (AutoRelay's `WithMinInterval(10s)` paces the new reservation), with and without the dial loop (`goDialMembers`) running in the wait: AutoRelay alone re-reserves, because `relayPeers` reads the bootstrap addresses afresh. `-race -count=5` passes. No fix was needed.
+
+Not proven: a relay that is down for longer than AutoRelay's one-minute backoff, and a real network drop. The test does not read the node's announced circuit address: the mesh's NAT node sets `announce`, which replaces the address list (Study 0128 covers the circuit address and identify's disconnect handler).
+
