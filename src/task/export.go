@@ -83,7 +83,7 @@ func (st *Store) Import(ctx context.Context, req *taskv1.ImportRequest) (*taskv1
 		}
 		have[o.ID] = true
 		resp.Added++
-		add = append(add, []any{o.ID, o.Peer, o.Seq, o.HLC, o.Task, o.Kind, json.RawMessage(o.Body), o.Sig})
+		add = append(add, o.values(json.RawMessage(o.Body)))
 		latest = max(latest, o.HLC)
 		if o.Peer == st.peer {
 			st.seq = max(st.seq, o.Seq)
@@ -123,6 +123,9 @@ var (
 
 // checkOp checks an imported op: its fields, its hash, and a body the tables take.
 func checkOp(o *op) error {
+	if err := checkScope(o); err != nil {
+		return err
+	}
 	switch {
 	case o.Peer == "" || o.Task == "" || o.Seq < 1:
 		return errors.New("peer_id, task_id and seq are needed")
