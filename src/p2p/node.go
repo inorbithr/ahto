@@ -84,6 +84,11 @@ type Node struct {
 	redial  atomic.Bool         // the log changed during that run, so it runs once more
 	tried   map[peer.ID]dialTry // members not reached; owned by the dial loop, whose runs never overlap
 
+	bootTried map[peer.ID]dialTry // bootstrap peers not reached after Start; same owner as tried
+	bootSrc   []string            // the Bootstrap list bootInfos was parsed from; under mu
+	bootInfos []peer.AddrInfo     // bootstrapParsed's cache; under mu
+	bootMin   time.Duration       // the first wait after a failed bootstrap dial; EnforceEvery
+
 	skipped map[peer.ID]struct{} // client members the dial loop logged as skipped; same owner as tried
 
 	rstats   *relayStats
@@ -265,7 +270,7 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 	// The DHT needs the host and the host takes its routing as an option, so the node is
 	// made first and the DHT is built when libp2p asks for it.
 	nd := &Node{
-		s: s, n: n, g: g, done: make(chan struct{}), boot: map[peer.ID]bool{},
+		s: s, n: n, g: g, done: make(chan struct{}), boot: map[peer.ID]bool{}, bootMin: EnforceEvery,
 		log: l, kick: make(chan struct{}, 1), lg: log.Logger,
 		admin: holdsCA(s, n), pair: pair,
 	}

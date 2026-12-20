@@ -31,3 +31,7 @@ The test stores the circuit address with a one-hour TTL before the dial, as a ph
 ## What stays unproven
 
 The identify mechanism is shown by the dial error (the circuit address missing from the peerstore, the filter allowing it) and by the failure rate before and after, not by a trace of the identify write itself. The numbers are from one Mac; Linux CI is the arbiter.
+
+## Note (2026-12-20, issue 1904): a fresh dial right after a drop
+
+The same disconnect handler can remove the temporary-TTL addresses of a peer whose last connection just closed. The bootstrap retry added for issue 1904 (Study 0134) dials a dropped bootstrap peer from its configured address (`bootstrapInfos`), which the peerstore handling does not touch, and waits at least 30 s after a failure, so it does not meet this race. A caller that dials a peer within milliseconds of a drop, using only addresses stored with the temporary TTL, still can.
