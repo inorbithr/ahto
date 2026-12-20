@@ -233,6 +233,12 @@ func mcpSession(t testing.TB, base, query string, hc *http.Client) *mcp.ClientSe
 	return testmcp.Session(t, base+"/mcp"+query, hc)
 }
 
+// fixtureClient is the client of every fixture request. It has its own transport because
+// httptest.Server.Close closes the idle connections of http.DefaultTransport, and with
+// parallel tests that closed a connection another test had just taken for a request
+// ("http: CloseIdleConnections called", #1843).
+var fixtureClient = &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone()}
+
 // answer is the status and headers of an answer whose body was read and closed.
 type answer struct {
 	StatusCode int
@@ -249,7 +255,7 @@ func (f *fixtureServer) get(t *testing.T, path string, header ...string) (answer
 	for i := 0; i+1 < len(header); i += 2 {
 		req.Header.Set(header[i], header[i+1])
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := fixtureClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -636,7 +642,7 @@ func TestRawAndCacheHeaders(t *testing.T) {
 	if resp, body := f.get(t, raw, "If-None-Match", `"`+oid+`"`); resp.StatusCode != http.StatusNotModified || len(body) != 0 {
 		t.Errorf("If-None-Match: %d", resp.StatusCode)
 	}
-	post, err := http.Post(f.url+raw, "text/plain", nil) //nolint:noctx // a test request
+	post, err := fixtureClient.Post(f.url+raw, "text/plain", nil) //nolint:noctx // a test request
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -735,7 +741,7 @@ func TestEngineSwap(t *testing.T) {
 				default:
 				}
 				req, _ := http.NewRequestWithContext(ctx, http.MethodGet, f.url+routes[n%len(routes)], nil)
-				resp, err := http.DefaultClient.Do(req)
+				resp, err := fixtureClient.Do(req)
 				calls.Add(1)
 				if err != nil {
 					failed.Add(1)

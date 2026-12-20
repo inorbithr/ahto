@@ -72,7 +72,7 @@ func (f *fixtureServer) watchRoute(t *testing.T, route string, q url.Values) fun
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := fixtureClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

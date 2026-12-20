@@ -37,7 +37,7 @@ func (f *fixtureServer) deliver(t *testing.T, method, event, sig string, secret,
 	}
 	req.Header.Set("X-GitHub-Event", event)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := fixtureClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
