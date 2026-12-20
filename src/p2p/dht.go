@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"slices"
 	"sync"
 	"time"
@@ -184,6 +185,12 @@ func (nd *Node) bootstrapParsedLocked() []peer.AddrInfo {
 	return nd.bootInfos
 }
 
+// jitter spreads d by up to 20 percent either way, kept within [lo, hi], so nodes that lost
+// the same bootstrap peer together do not all dial it again at the same moment.
+func jitter(d, lo, hi time.Duration) time.Duration {
+	return min(max(d+time.Duration((rand.Float64()*0.4-0.2)*float64(d)), lo), hi) //nolint:gosec // retry spread, not a secret
+}
+
 // dialBootstrap dials the bootstrap peers this node is not connected to and that are due,
 // each after a wait that doubles from nd.bootMin to bootRetryMax: Start dials each once,
 // and without this a node that started while its bootstrap peer was down, or lost the
@@ -232,6 +239,7 @@ func (nd *Node) dialBootstrapPeers(ctx context.Context, peers []peer.AddrInfo) [
 					nd.bootTried = make(map[peer.ID]dialTry)
 				}
 				t = nd.bootTried[ai.ID].failedWithin(time.Now(), nd.bootMin, bootRetryMax)
+				t.wait = jitter(t.wait, nd.bootMin, bootRetryMax)
 				nd.bootTried[ai.ID] = t
 			}
 			nd.mu.Unlock()
