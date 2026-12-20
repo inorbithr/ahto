@@ -642,7 +642,7 @@ func TestRawAndCacheHeaders(t *testing.T) {
 	if resp, body := f.get(t, raw, "If-None-Match", `"`+oid+`"`); resp.StatusCode != http.StatusNotModified || len(body) != 0 {
 		t.Errorf("If-None-Match: %d", resp.StatusCode)
 	}
-	post, err := http.Post(f.url+raw, "text/plain", nil) //nolint:noctx // a test request
+	post, err := fixtureClient.Post(f.url+raw, "text/plain", nil) //nolint:noctx // a test request
 	if err != nil {
 		t.Fatal(err)
 	}
