@@ -42,6 +42,19 @@ changes for it.
 - `BenchmarkPhoneFrameRead`, main and branch interleaved: 199.9 / 193.0 (main), 192.0 / 193.4 (branch) ns/op,
   512 B/op, 1 allocs/op both.
 
+## Over a relay circuit
+
+Away from home the stream runs on a limited connection. The probe's context comes from `phoneStreamCtx`
+(`network.WithAllowLimitedConn`), so `NewStream` on the circuit is allowed; the gateway serves ping on a limited
+connection too. `TestPhoneSessionHealthyPeerIsNeverDeadOverRelay` runs a session over a real circuit
+(`Stat().Limited` is true) through about 16 probes and it is never dead; with the probe's context made a plain
+`context.Background()` the same test fails with `ErrPhoneStreamDead`, so the test does see the difference.
+
+Cost against the relay's limits (`relayCircuitTime` 10 min, `relayCircuitBytes` 64 MiB per circuit, src/p2p/relay.go):
+a round is 32 bytes out and 32 back plus a short protocol negotiation, about 150 bytes a round, every 30 s: under
+2 KB over a circuit's whole 10 minutes, next to a 64 MiB data cap, and no change to the duration (the phone redials
+at 9 minutes anyway). The probe does not cost anything that matters against them.
+
 ## Not proven
 
 A real half-open connection through a forwarder; a test with two live connections to one peer, one dead, could not

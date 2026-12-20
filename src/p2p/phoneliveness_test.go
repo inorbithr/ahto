@@ -65,6 +65,33 @@ func TestPhoneSessionProbeUsesTheStreamsConnection(t *testing.T) {
 	}
 }
 
+// Away from home the phone's stream runs on a relay circuit, a limited connection: the probe must
+// get through it, or every relayed session would be killed within a minute.
+func TestPhoneSessionHealthyPeerIsNeverDeadOverRelay(t *testing.T) {
+	shortProbe(t)
+	m := newRelayMesh(t, nil)
+	r := &phoneRig{relayMesh: m, mac: m.circuit(t)}
+	r.link = NewPhoneLink([]*Node{m.nat})
+	r.hub = r.link.Hub("acme")
+	r.app = watchApp(t, r.hub)
+	r.publish(t, item("a"))
+	testwait.Eventually(t, "nat holds a reservation", m.reserved)
+	s := r.mustDial(t, 0)
+	if !s.st.Conn().Stat().Limited || !s.Relayed() {
+		t.Fatal("the session is not on the relay circuit")
+	}
+	var err error
+	for end := time.Now().Add(800 * time.Millisecond); err == nil && time.Now().Before(end); { // the table's frames, then about 16 probes over the circuit
+		_, err = recv(s, 800*time.Millisecond)
+	}
+	if err != nil && !errors.Is(err, io.ErrNoProgress) {
+		t.Fatalf("Recv error = %v, want it still blocked", err)
+	}
+	if s.dead.Load() {
+		t.Fatal("a healthy relayed peer was declared dead")
+	}
+}
+
 // A Mac that does not serve the ping protocol at all (a refusal, not a silence) is dead the same way.
 func TestPhoneSessionPingRefusedIsDead(t *testing.T) {
 	shortProbe(t)
