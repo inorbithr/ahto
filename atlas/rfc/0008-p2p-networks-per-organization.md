@@ -1525,3 +1525,6 @@ Added the same day on review. The network comes from the policy (`Policy.network
 ## Bootstrap peers are tried again after Start (2026-12-20, issue 1904)
 
 Asked: a node that started while its bootstrap peer was down stayed without it until a restart (Study 0134). Decided: the dial loop that already re-dials log members on each expire tick (`goDialMembers`) first runs `dialBootstrap`, which dials every bootstrap peer not connected, each after a wait that doubles from `EnforceEvery` (30 s) to 2 minutes (`bootRetryMax`), reusing `dialTry` and the `nd.dialing`/`nd.redial` guard. A connected peer costs one connectedness check; a dropped bootstrap connection is dialed again the same way. A reached peer trades entries (`startSync`) as in Start. The relay reservation needed no change: AutoRelay (`relayClientOption`) keeps its own candidates, backoff and re-reservation, and reads the same bootstrap addresses through `relayEntries`.
+
+Added later the same day (second half of issue 1904): a lab test (`TestRelayReservationRenewedAfterLinkDrops`) closes a running node's connections to its relay and sees a new reservation and a working circuit without a restart; it passes on main, so the code is unchanged (Study 0134).
+
