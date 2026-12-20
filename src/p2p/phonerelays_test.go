@@ -169,6 +169,11 @@ func TestPhoneReachesGatewayThroughRelayFromHello(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Hold the circuit address for longer than a dial does. When the connection closes, libp2p's
+	// identify handler runs in the background: it re-adds the addresses it saw before the clear above
+	// and then drops every address with the temporary TTL, which is what the dial would give this one.
+	// A handler that ran after this point left only the announced address nobody listens on.
+	m.kid.h.Peerstore().AddAddr(m.nat.ID(), circuit, time.Hour)
 	ctx2, cancel2 := ctxTimeout(t, 10*time.Second)
 	defer cancel2()
 	s2, err := DialPhone(ctx2, m.kid.h, "acme", peer.AddrInfo{ID: m.nat.ID(), Addrs: []ma.Multiaddr{circuit}}, "install-1", 0, DialPhoneOpts{})

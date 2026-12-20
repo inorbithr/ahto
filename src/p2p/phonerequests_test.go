@@ -220,11 +220,11 @@ const (
 func TestPhoneRequestGatewayOff(t *testing.T) {
 	h, c, app := requestHub(t, false)
 	f, _ := requestFrame("r1", "ls", 300)
-	h.HandleFrame(c, f)
+	h.HandleFrame(c, f, 0)
 	wantResult(t, c, "r1", stRefused, "gateway_off")
 	noEvent(t, app)
 	// Nothing is stored: the same request is refused again, not remembered.
-	h.HandleFrame(c, f)
+	h.HandleFrame(c, f, 0)
 	wantResult(t, c, "r1", stRefused, "gateway_off")
 	if len(h.results) != 0 || len(h.reqPending) != 0 {
 		t.Fatal("a refused request left state behind")
@@ -243,7 +243,7 @@ func TestPhoneRequestTooLargeAndBad(t *testing.T) {
 		"no id":              {mustFrame(requestFrame("", "ls", 300)), "", "bad_request"},
 		"long id":            {mustFrame(requestFrame(strings.Repeat("i", phoneMaxID+1), "ls", 300)), strings.Repeat("i", phoneMaxID), "bad_request"},
 	} {
-		h.HandleFrame(c, tc.frame)
+		h.HandleFrame(c, tc.frame, 0)
 		r := phoneFrameOf(t, c).GetRequestResult()
 		if r.GetId() != tc.id || r.GetStatus() != stRefused || r.GetReason() != tc.reason {
 			t.Errorf("%s: result = %v, want %q %s", name, r, tc.id, tc.reason)
@@ -251,14 +251,14 @@ func TestPhoneRequestTooLargeAndBad(t *testing.T) {
 	}
 	// The limits themselves pass: 1024 bytes of text, a whole request just under 4 KiB.
 	ok, _ := requestFrame("r3", strings.Repeat("x", PhoneMaxRequestText), 2800)
-	h.HandleFrame(c, ok)
+	h.HandleFrame(c, ok, 0)
 	if app.next(t).GetRequestReceived() == nil {
 		t.Fatal("a request at the limits was not relayed")
 	}
 	// The id twice is refused rather than read two ways.
 	req := []byte{0x0a, 1, 'a', 0x0a, 1, 'b'}
 	f := append([]byte{0x8a, 0x01, byte(len(req))}, req...)
-	h.HandleFrame(c, f)
+	h.HandleFrame(c, f, 0)
 	wantResult(t, c, "b", stRefused, "bad_request")
 	noEvent(t, app)
 }
@@ -270,7 +270,7 @@ func mustFrame(f []byte, _ *p2pv1.PhoneRequest) []byte { return f }
 func TestPhoneRequestRelayRoundTrip(t *testing.T) {
 	h, c, app := requestHub(t, true)
 	f, sent := requestFrame("r1", "go test ./...", 300)
-	h.HandleFrame(c, f)
+	h.HandleFrame(c, f, 0)
 	got := app.next(t).GetRequestReceived()
 	var seen p2pv1.PhoneRequest
 	if got.GetFromPeer() != "phone" || got.GetAnswerId() != "r1" || proto.Unmarshal(got.GetAnswerFrame(), &seen) != nil || !proto.Equal(&seen, sent) {
@@ -282,7 +282,7 @@ func TestPhoneRequestRelayRoundTrip(t *testing.T) {
 	noFrame(t, c)
 
 	// The same request while it is open and has no result: nothing is sent, the app is not told.
-	h.HandleFrame(c, f)
+	h.HandleFrame(c, f, 0)
 	noEvent(t, app)
 	noFrame(t, c)
 
@@ -293,7 +293,7 @@ func TestPhoneRequestRelayRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantResult(t, c, "r1", stQueued, "")
-	h.HandleFrame(c, f) // a retry while queued: the stored QUEUED, not the app
+	h.HandleFrame(c, f, 0) // a retry while queued: the stored QUEUED, not the app
 	wantResult(t, c, "r1", stQueued, "")
 	noEvent(t, app)
 
@@ -301,7 +301,7 @@ func TestPhoneRequestRelayRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantResult(t, c, "r1", stDone, "")
-	h.HandleFrame(c, f) // a retry after the end: the stored last result
+	h.HandleFrame(c, f, 0) // a retry after the end: the stored last result
 	wantResult(t, c, "r1", stDone, "")
 	noEvent(t, app)
 
@@ -325,7 +325,7 @@ func TestPhoneRequestRelayRoundTrip(t *testing.T) {
 	for i, st := range []p2pv1.PhoneRequestStatus{stRefused, stExpired} {
 		id := string(rune('a'+i)) + "x"
 		fr, _ := requestFrame(id, "ls", 300)
-		h.HandleFrame(c, fr)
+		h.HandleFrame(c, fr, 0)
 		app.next(t)
 		if err := h.ResolveRequest(&p2pv1.ResolvePhoneRequestRequest{RequestId: id, FromPeer: "phone", Status: st, Reason: "replay"}); err != nil {
 			t.Fatal(err)
@@ -338,7 +338,7 @@ func TestPhoneRequestRelayRoundTrip(t *testing.T) {
 func TestPhoneRequestNoApp(t *testing.T) {
 	h, c, app := requestHub(t, true)
 	f, _ := requestFrame("r1", "ls", 300)
-	h.HandleFrame(c, f)
+	h.HandleFrame(c, f, 0)
 	app.next(t)
 	app.cancel()
 	if err := <-app.done; err != nil {
@@ -348,7 +348,7 @@ func TestPhoneRequestNoApp(t *testing.T) {
 	if phoneFrameOf(t, c).GetItems() == nil { // the table, emptied with the app
 		t.Fatal("expected the emptied table")
 	}
-	h.HandleFrame(c, f) // no app now
+	h.HandleFrame(c, f, 0) // no app now
 	wantResult(t, c, "r1", stRefused, "no_app")
 	if len(h.reqPending) != 0 || len(h.results) != 0 {
 		t.Fatal("state left after the app went")
@@ -372,7 +372,7 @@ func TestPhoneRequestBusy(t *testing.T) {
 	}
 	h.mu.Unlock()
 	f, _ := requestFrame("over", "ls", 300)
-	h.HandleFrame(c, f)
+	h.HandleFrame(c, f, 0)
 	wantResult(t, c, "over", stRefused, "busy")
 }
 
@@ -573,7 +573,7 @@ func TestPhoneRequestExpiryPrefilter(t *testing.T) {
 		"over 16 digit": {12345678901234567, stRefused, "bad_request"},
 	} {
 		f, _ := requestFrameAt("r-"+strings.ReplaceAll(name, " ", "-"), "ls", 300, tc.expires)
-		h.HandleFrame(c, f)
+		h.HandleFrame(c, f, 0)
 		r := phoneFrameOf(t, c).GetRequestResult()
 		if r.GetStatus() != tc.st || r.GetReason() != tc.reason {
 			t.Errorf("%s: result = %v, want %v %q", name, r, tc.st, tc.reason)
@@ -583,7 +583,7 @@ func TestPhoneRequestExpiryPrefilter(t *testing.T) {
 	_, req := requestFrame("none", "ls", 0)
 	req.Signed = []byte(`{"v":1}`)
 	f, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Request{Request: req}})
-	h.HandleFrame(c, f)
+	h.HandleFrame(c, f, 0)
 	wantResult(t, c, "none", stRefused, "bad_request")
 	noEvent(t, app)
 	if len(h.reqPending) != 0 || len(h.results) != 0 {
@@ -591,7 +591,7 @@ func TestPhoneRequestExpiryPrefilter(t *testing.T) {
 	}
 	// 59 s ahead is relayed.
 	f, _ = requestFrameAt("ok", "ls", 300, time.Now().Add(59*time.Second).UnixMilli())
-	h.HandleFrame(c, f)
+	h.HandleFrame(c, f, 0)
 	if app.next(t).GetRequestReceived() == nil {
 		t.Fatal("a request inside the window was not relayed")
 	}
@@ -613,7 +613,7 @@ func TestPhoneRequestExpirySkew(t *testing.T) {
 	} {
 		id := "r-" + strings.ReplaceAll(name, " ", "-")
 		f, _ := requestFrameAt(id, "ls", 300, time.Now().Add(tc.off).UnixMilli())
-		h.HandleFrame(c, f)
+		h.HandleFrame(c, f, 0)
 		if tc.reason == "" {
 			if app.next(t).GetRequestReceived().GetAnswerId() != id {
 				t.Errorf("%s: not relayed to the app", name)
@@ -631,7 +631,7 @@ func TestPhoneRequestExpirySkew(t *testing.T) {
 func TestPhoneRequestSweepTellsPhone(t *testing.T) {
 	h, c, app := requestHub(t, true)
 	f, _ := requestFrame("stale", "ls", 300)
-	h.HandleFrame(c, f)
+	h.HandleFrame(c, f, 0)
 	app.next(t)
 	h.mu.Lock()
 	h.sweep(time.Now().Add(phoneResultTTL / 2)) // too early: still open
@@ -709,19 +709,19 @@ func TestPhoneRequestPerPeerCap(t *testing.T) {
 	app.next(t) // the other phone's connect
 	for i := 0; i < phoneMaxReqPerPeer; i++ {
 		f, _ := requestFrame("p"+strconv.Itoa(i), "ls", 300)
-		h.HandleFrame(c, f)
+		h.HandleFrame(c, f, 0)
 		if app.next(t).GetRequestReceived() == nil {
 			t.Fatalf("request %d was not relayed", i)
 		}
 	}
 	f, _ := requestFrame("over", "ls", 300)
-	h.HandleFrame(c, f)
+	h.HandleFrame(c, f, 0)
 	wantResult(t, c, "over", stRefused, "busy")
 	for len(o.out) > 0 {
 		<-o.out
 	}
 	f, _ = requestFrame("theirs", "ls", 300)
-	h.HandleFrame(o, f)
+	h.HandleFrame(o, f, 0)
 	if app.next(t).GetRequestReceived() == nil {
 		t.Fatal("another phone was shut out")
 	}
@@ -731,7 +731,7 @@ func TestPhoneRequestPerPeerCap(t *testing.T) {
 	}
 	phoneFrameOf(t, c)
 	f, _ = requestFrame("again", "ls", 300)
-	h.HandleFrame(c, f)
+	h.HandleFrame(c, f, 0)
 	if app.next(t).GetRequestReceived() == nil {
 		t.Fatal("a freed slot was not usable")
 	}

@@ -89,12 +89,12 @@ func (r *termRig) share(t *testing.T, ids ...string) {
 
 func (r *termRig) open(c *PhoneConn, id string) {
 	b, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_TerminalOpen{TerminalOpen: &p2pv1.TerminalOpen{TerminalId: id}}})
-	r.h.HandleFrame(c, b)
+	r.h.HandleFrame(c, b, 0)
 }
 
 func (r *termRig) closeReq(c *PhoneConn, req string) {
 	b, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_TerminalClose{TerminalClose: &p2pv1.TerminalClose{RequestId: req}}})
-	r.h.HandleFrame(c, b)
+	r.h.HandleFrame(c, b, 0)
 }
 
 // opened has the phone open id and returns the request id the app was told.
@@ -183,7 +183,7 @@ func TestPhoneTerminalsOffByDefault(t *testing.T) {
 		t.Fatalf("PushTerminalFrame: %v", err)
 	}
 	b, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_TerminalOpen{TerminalOpen: &p2pv1.TerminalOpen{TerminalId: "t"}}})
-	h.HandleFrame(c, b)
+	h.HandleFrame(c, b, 0)
 	wantEnd(t, termOf(t, c), endDisabled)
 	noEvent(t, app)
 	// The service turns it on for the hubs it has, and for one Follow makes later.
@@ -279,7 +279,7 @@ func TestPhoneTerminalsPhoneCannotWrite(t *testing.T) {
 		{Body: &p2pv1.PhoneFrame_Terminals{Terminals: &p2pv1.PhoneTerminals{Terminals: []*p2pv1.PhoneTerminal{{TerminalId: "evil"}}}}},
 	} {
 		b, _ := proto.Marshal(f)
-		r.h.HandleFrame(r.phone, b)
+		r.h.HandleFrame(r.phone, b, 0)
 	}
 	noEvent(t, r.app)
 	noFrame(t, r.phone)

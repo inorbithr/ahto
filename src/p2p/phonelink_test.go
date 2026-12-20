@@ -208,7 +208,7 @@ func TestPhoneHubDetailRoundTrip(t *testing.T) {
 	phoneFrameOf(t, c2)
 	ask := func(c *PhoneConn, id, itemID string) {
 		b, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: id, ItemId: itemID}}})
-		h.HandleFrame(c, b)
+		h.HandleFrame(c, b, 0)
 	}
 	ask(c1, "same", "a")
 	ask(c2, "same", "a") // the phones pick their own ids: no collision
@@ -254,7 +254,7 @@ func TestPhoneHubRefusesABadPictureInADetail(t *testing.T) {
 	phoneFrameOf(t, c)
 	ask := func(id string) *p2pv1.DetailRequested {
 		b, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: id, ItemId: "a"}}})
-		h.HandleFrame(c, b)
+		h.HandleFrame(c, b, 0)
 		return app.next(t).GetDetailRequested()
 	}
 	section := func(body string) []byte {
@@ -312,7 +312,7 @@ func TestPhoneHubAnswerForwardedAndVerified(t *testing.T) {
 	}
 	good := &p2pv1.PhoneAnswer{ItemId: "a", AnswerId: "op1", Signed: signed, Signature: sig, Signer: p2pv1.PhoneSigner_PHONE_SIGNER_P256_RAW}
 	raw, frame := answerBytes(t, good)
-	h.HandleFrame(c, frame)
+	h.HandleFrame(c, frame, 0)
 	got := app.next(t).GetAnswerReceived()
 	if got.FromPeer != "p1" || !bytes.Equal(got.AnswerFrame, raw) || got.Received == nil || got.AnswerId != "op1" {
 		t.Fatalf("answer = %v", got)
@@ -328,7 +328,7 @@ func TestPhoneHubAnswerForwardedAndVerified(t *testing.T) {
 		t.Fatalf("result = %v", r)
 	}
 	// A retry (the phone resent after a cut) gets the stored result and the app is not told.
-	h.HandleFrame(c, frame)
+	h.HandleFrame(c, frame, 0)
 	if r := phoneFrameOf(t, c).GetResult(); r.AnswerId != "op1" || r.Status != p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_ACCEPTED {
 		t.Fatalf("retry result = %v", r)
 	}
@@ -359,7 +359,7 @@ func TestPhoneHubAnswerForwardedAndVerified(t *testing.T) {
 	}
 	bad := &p2pv1.PhoneAnswer{ItemId: "a", AnswerId: "op2", Signed: signed, Signature: mustSign(t, other, PhoneAnswerDomain, signed)}
 	_, frame = answerBytes(t, bad)
-	h.HandleFrame(c, frame)
+	h.HandleFrame(c, frame, 0)
 	got = app.next(t).GetAnswerReceived()
 	_ = proto.Unmarshal(got.AnswerFrame, &seen)
 	if VerifyPhoneAnswer(pub, seen.Signed, seen.Signature) {
@@ -403,7 +403,7 @@ func TestPhoneHubAnswerRefusals(t *testing.T) {
 	phoneFrameOf(t, c)
 	send := func(item, id string) {
 		_, f := answerBytes(t, &p2pv1.PhoneAnswer{ItemId: item, AnswerId: id, Signed: []byte("x"), Signature: make([]byte, 64)})
-		h.HandleFrame(c, f)
+		h.HandleFrame(c, f, 0)
 	}
 	reason := func() string { return phoneFrameOf(t, c).GetResult().Reason }
 	send("a", "1")
@@ -415,15 +415,15 @@ func TestPhoneHubAnswerRefusals(t *testing.T) {
 	if r := reason(); r != "already_closed" {
 		t.Fatalf("reason = %s", r)
 	}
-	h.HandleFrame(c, []byte{0x2a, 0x03, 0x0a, 0x01}) // an answer field that is cut short
-	h.HandleFrame(c, []byte{0xff})
+	h.HandleFrame(c, []byte{0x2a, 0x03, 0x0a, 0x01}, 0) // an answer field that is cut short
+	h.HandleFrame(c, []byte{0xff}, 0)
 	_, f := answerBytes(t, &p2pv1.PhoneAnswer{Signed: []byte("x")})
-	h.HandleFrame(c, f)
+	h.HandleFrame(c, f, 0)
 	if r := reason(); r != "bad_frame" {
 		t.Fatalf("reason = %s", r)
 	}
 	_, f = answerBytes(t, &p2pv1.PhoneAnswer{ItemId: "a", AnswerId: "big", Edit: make([]byte, PhoneMaxAnswer)})
-	h.HandleFrame(c, f)
+	h.HandleFrame(c, f, 0)
 	if r := reason(); r != "too_large" {
 		t.Fatalf("reason = %s", r)
 	}
@@ -470,7 +470,7 @@ func TestPhoneHubPendingAndResultBounds(t *testing.T) {
 	for i := 0; i < 16; i++ {
 		for j := 0; j < 4; j++ {
 			_, f := answerBytes(t, &p2pv1.PhoneAnswer{ItemId: fmt.Sprint("i", i), AnswerId: fmt.Sprint("a", n)})
-			h.HandleFrame(c, f)
+			h.HandleFrame(c, f, 0)
 			n++
 		}
 	}
@@ -480,7 +480,7 @@ func TestPhoneHubPendingAndResultBounds(t *testing.T) {
 	}
 	h.mu.Unlock()
 	_, f := answerBytes(t, &p2pv1.PhoneAnswer{ItemId: "i20", AnswerId: "over"})
-	h.HandleFrame(c, f)
+	h.HandleFrame(c, f, 0)
 	h.mu.Lock()
 	if _, ok := h.pending[answerKey{"p1", "over", false}]; ok {
 		t.Fatal("the 65th answer was queued")
@@ -498,7 +498,7 @@ func TestPhoneHubPendingAndResultBounds(t *testing.T) {
 	for i := 0; i < PhoneMaxResults+76-n; i++ {
 		id := fmt.Sprint("r", i)
 		_, f := answerBytes(t, &p2pv1.PhoneAnswer{ItemId: "i30", AnswerId: id})
-		h.HandleFrame(c, f)
+		h.HandleFrame(c, f, 0)
 		app.next(t) // this answer's event has left the hub's watch queue
 		if err := h.Resolve(&p2pv1.ResolveAnswerRequest{AnswerId: id, FromPeer: "p1", Status: p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_ACCEPTED}); err != nil {
 			t.Fatalf("%d: %v", i, err)
@@ -742,9 +742,9 @@ func TestPhoneHubSoak(t *testing.T) {
 					}
 					for i := 0; i < 20 && ctx.Err() == nil; i++ {
 						_, f := answerBytes(t, &p2pv1.PhoneAnswer{ItemId: fmt.Sprint("item-", i), AnswerId: fmt.Sprint(peers[p], "-", n, "-", i)})
-						h.HandleFrame(c, f)
+						h.HandleFrame(c, f, 0)
 						g, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: "r", ItemId: fmt.Sprint("item-", i)}}})
-						h.HandleFrame(c, g)
+						h.HandleFrame(c, g, 0)
 						for len(c.out) > 0 {
 							<-c.out
 						}
@@ -802,7 +802,7 @@ func TestPhoneHubRepeatedAnswerFieldsRefused(t *testing.T) {
 		"two ids":   append(append(field(1, "a"), field(2, "X")...), field(2, "Y")...),
 		"two items": append(append(field(1, "a"), field(1, "b")...), field(2, "X")...),
 	} {
-		h.HandleFrame(c, protowire.AppendBytes(protowire.AppendTag(nil, 5, protowire.BytesType), ans))
+		h.HandleFrame(c, protowire.AppendBytes(protowire.AppendTag(nil, 5, protowire.BytesType), ans), 0)
 		f := phoneFrameOf(t, c)
 		if r := f.GetResult(); r.GetStatus() != p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_REFUSED || r.GetReason() != phoneReasonBadFrame {
 			t.Errorf("%s: %v", name, f)
@@ -818,7 +818,7 @@ func TestPhoneHubRepeatedAnswerFieldsRefused(t *testing.T) {
 	}
 	// An id longer than the cap is refused with the echo cut to the cap.
 	long := strings.Repeat("z", phoneMaxID*4)
-	h.HandleFrame(c, protowire.AppendBytes(protowire.AppendTag(nil, 5, protowire.BytesType), append(field(1, "a"), field(2, long)...)))
+	h.HandleFrame(c, protowire.AppendBytes(protowire.AppendTag(nil, 5, protowire.BytesType), append(field(1, "a"), field(2, long)...)), 0)
 	if id := phoneFrameOf(t, c).GetResult().GetAnswerId(); len(id) != phoneMaxID {
 		t.Errorf("the echoed id is %d bytes", len(id))
 	}
@@ -837,10 +837,10 @@ func TestPhoneHubAppGoneRefusesInFlight(t *testing.T) {
 			phoneFrameOf(t, c)
 			phoneFrameOf(t, c)
 			_, frame := answerBytes(t, &p2pv1.PhoneAnswer{ItemId: "a", AnswerId: "x1", Signed: []byte("s")})
-			h.HandleFrame(c, frame)
+			h.HandleFrame(c, frame, 0)
 			app.next(t)
 			det, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: "r1", ItemId: "a"}}})
-			h.HandleFrame(c, det)
+			h.HandleFrame(c, det, 0)
 			app.next(t)
 			var next *fakeApp
 			if how == "ends" {
@@ -871,7 +871,7 @@ func TestPhoneHubAppGoneRefusesInFlight(t *testing.T) {
 				t.Errorf("left: %d pending, %d details", len(h.pending), len(h.details))
 			}
 			if next != nil { // the retry is not stuck "in flight": the new app hears it
-				h.HandleFrame(c, frame)
+				h.HandleFrame(c, frame, 0)
 				if ev := next.next(t); ev.GetAnswerReceived() == nil {
 					t.Errorf("the retry: %v", ev)
 				}
@@ -1077,7 +1077,7 @@ func TestPhoneHubRepeatAnswerAcrossRedial(t *testing.T) {
 	phoneFrameOf(t, c1)
 	phoneFrameOf(t, c1)
 	_, frame := answerBytes(t, &p2pv1.PhoneAnswer{ItemId: "a", AnswerId: "x1", Signed: []byte("s")})
-	h.HandleFrame(c1, frame)
+	h.HandleFrame(c1, frame, 0)
 	if app.next(t).GetAnswerReceived() == nil {
 		t.Fatal("the app was not told")
 	}
@@ -1087,7 +1087,7 @@ func TestPhoneHubRepeatAnswerAcrossRedial(t *testing.T) {
 	app.next(t)
 	phoneFrameOf(t, c2)
 	phoneFrameOf(t, c2)
-	h.HandleFrame(c2, frame) // the repeat: in flight, the app is not told twice
+	h.HandleFrame(c2, frame, 0) // the repeat: in flight, the app is not told twice
 	if err := h.Resolve(&p2pv1.ResolveAnswerRequest{FromPeer: "p1", AnswerId: "x1", Status: p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_ACCEPTED}); err != nil {
 		t.Fatal(err)
 	}
