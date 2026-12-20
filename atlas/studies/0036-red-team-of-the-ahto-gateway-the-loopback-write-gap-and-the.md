@@ -927,6 +927,52 @@ The advisory was published after the release that carried the fix: affected < 0.
 surface that does not say how it is authorized, so the next such route fails closed rather than
 open.
 
+## Red team (2026-12-14): a member's reads did not follow the node's share list (GHSA-rpwg-cjvh-r8hx)
+
+**What was believed.** A node's share list (RFC 0034) says which repositories the node makes
+available to a P2P network, and a signed-in member from another machine reads only those. The
+first red team already noted that the share list's own doc comment claims it holds on every
+data-out path (see "What we believed" above).
+
+**Method.** Code reading on main `566da9a4` found that `protocol.Options.Authorize` decided a
+member's read from the member role alone: `Shares.Allows` was not consulted for gateway reads. The
+attacker assumed is a remote session holding the network-wide member role, on a node with
+sign-in on and a share list that leaves some repositories out. A throwaway in-process Go test on
+main `e2fce6c8` (deleted afterwards) built such a session and asked for a repository the share list
+does not share. No live instance or shared host was used.
+
+**Result.** The remote member was allowed `GetTree` on the unshared repository and
+`ListRepositories` over every repository on the node; repository names also showed in the build
+record that `GetInfo` and `WatchStatus` return. Admin sessions, sessions on the node itself and
+scoped member grants that name a repository were allowed by design and still are. Rated High
+(CWE-863, CVSS 4.0 `AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N`, about 7.1 from the
+4.0 table):
+anyone given the member role could read every repository on the node, not only the shared ones.
+Nothing could be written.
+
+**What was built (#1701, merged as `3f2a8414`, first released in 0.2.5).**
+- A member's read of a named repository is allowed only when the share list shares it with the
+  network for reading. Reads across repositories (`ListRepositories`, `RunQuery`, `StreamQuery`,
+  `ListFolders`, `WatchSnapshots`) are refused for such a session, and a read that names no
+  repository fails closed except for a fixed list of node-level reads (`Ping`, `GetInfo`,
+  `ListServices`, `WatchStatus`, `GetAuthorityStatus`).
+- The exemption for a caller on the node itself needs the loopback flag; with `allow_remote` on,
+  that flag needs the write token, so a proxy on the same machine does not count as local.
+- Repository names in build records are shown only to an admin or a loopback caller.
+- Tests in `src/identity/authorize_test.go`: `TestMemberReadFollowsShares`,
+  `TestMemberReadsLocalSocketFollowShares`, `TestBuildRecordNamesNeedListRepositories`.
+
+The red team checked that the fix's regression test fails on main before the fix and passes on
+the fix head and on the merged commit, and that a remote member is still refused on later mains.
+The advisory GHSA-rpwg-cjvh-r8hx was published on 2026-12-17 with 0.2.5 as the patched version.
+Two later changes touch the same rule: after #1701 the agent credential's network-wide grant was
+refused through a containerized gateway's published port (Study 0115), and only a member node,
+not a relay or bootstrap node, gets repositories from the share list (#1813, `c9a73c1a`).
+
+**Lesson.** A doc comment that says a check holds everywhere is a claim to test, not a fact. Put
+the share list in the one place every read is decided, and fail closed for any read that names no
+repository.
+
 ## Red team (2026-12-14): the requester of a co-signed action was not proven (RFC 0050)
 
 **What was believed.** RFC 0050 says the person who asks for a destructive action may not approve
