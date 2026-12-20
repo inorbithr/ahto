@@ -288,7 +288,7 @@ debug:
 ```
 
 [Agents](agents.md) are off by default, refuse a public gateway, and on a gateway that takes
-remote clients answer a signed-in admin only. `agents.dispatch` sends runs to other peers and
+remote clients answer a signed-in admin or a holder of the `runs.dispatch` grant only. `agents.dispatch` sends runs to other peers and
 takes them from peers ([agents](agents.md#run-on-another-peer)). The
 [debugger](debugger.md) takes OTLP on `127.0.0.1:4318` (`--otlp-listen`, `AHTO_OTLP_LISTEN`) and
 keeps what it gets for `retention_days`.
