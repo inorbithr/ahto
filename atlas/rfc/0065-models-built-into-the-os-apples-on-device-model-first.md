@@ -96,6 +96,8 @@ which fits all three. Windows gets its own phase, written when someone has a dev
 
 ## The core problem
 
+**Superseded in part (2026-12-20):** the open loopback HTTP endpoint with a token described in this section and in "The route's side" is not what gets built. See "Decided (2026-12-20, owner) and the terms read" at the end: the helper takes calls only from our own signed callers over a Unix socket or XPC, and offers fixed tasks.
+
 The framework is Swift code that runs inside the calling process and is signed into an app. ahto is a Go
 binary. A Go process cannot call `LanguageModelSession` directly. Something Swift must run the model;
 the question is who starts it and how ahto talks to it.
