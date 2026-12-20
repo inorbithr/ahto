@@ -228,7 +228,7 @@ func (a *attestHub) challenge(t testing.TB) []byte {
 func (a *attestHub) attested(t testing.TB) {
 	t.Helper()
 	ch := a.challenge(t)
-	a.h.HandleFrame(a.c, attestFrame(a.f.attest(t, a.d, ch, a.signing, attestOpts{})))
+	a.h.HandleFrame(a.c, attestFrame(a.f.attest(t, a.d, ch, a.signing, attestOpts{})), 0)
 	if n, _ := a.h.AttestCounts(); n != 1 {
 		t.Fatalf("attested = %d", n)
 	}
@@ -250,7 +250,7 @@ func (a *attestHub) send(t testing.TB, id string, signed, assertion []byte) (boo
 	t.Helper()
 	b, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Answer{Answer: &p2pv1.PhoneAnswer{
 		ItemId: "a", AnswerId: id, Signed: signed, Signature: make([]byte, 64), Assertion: assertion}}})
-	a.h.HandleFrame(a.c, b)
+	a.h.HandleFrame(a.c, b, 0)
 	var fwd bool
 	var why string
 	select {
@@ -379,8 +379,8 @@ func TestAttestAssertionsAndModes(t *testing.T) {
 		signed := []byte(`{"op":"r1"}`)
 		as := a.d.assert(t, signed, 1, testAppID)
 		b, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Answer{Answer: &p2pv1.PhoneAnswer{ItemId: "a", AnswerId: "r1", Signed: signed, Assertion: as}}})
-		a.h.HandleFrame(a.c, b)
-		a.h.HandleFrame(a.c, b)
+		a.h.HandleFrame(a.c, b, 0)
+		a.h.HandleFrame(a.c, b, 0)
 		if len(a.w.ch) != 1 || len(a.c.out) != 0 {
 			t.Fatalf("events=%d out=%d", len(a.w.ch), len(a.c.out))
 		}
@@ -412,7 +412,7 @@ func TestAttestAssertionsAndModes(t *testing.T) {
 		if len(c.out) != 0 {
 			t.Fatal("a challenge was sent with attest off")
 		}
-		h.HandleFrame(c, attestFrame(&p2pv1.PhoneAttest{KeyId: make([]byte, 32), Attestation: []byte{1}})) // ignored
+		h.HandleFrame(c, attestFrame(&p2pv1.PhoneAttest{KeyId: make([]byte, 32), Attestation: []byte{1}}), 0) // ignored
 	})
 }
 
@@ -423,15 +423,15 @@ func TestAttestChallengeSingleUseAndPerStream(t *testing.T) {
 		t.Fatal("two challenges are equal")
 	}
 	// The attestation was made over the first challenge, which the second replaced.
-	a.h.HandleFrame(a.c, attestFrame(a.f.attest(t, a.d, ch, a.signing, attestOpts{})))
+	a.h.HandleFrame(a.c, attestFrame(a.f.attest(t, a.d, ch, a.signing, attestOpts{})), 0)
 	if n, f := a.h.AttestCounts(); n != 0 || f != 1 {
 		t.Fatalf("stale challenge: attested=%d failed=%d", n, f)
 	}
 	// The challenge is spent by the first try, good or not.
 	ch = a.challenge(t)
 	m := a.f.attest(t, a.d, ch, a.signing, attestOpts{})
-	a.h.HandleFrame(a.c, attestFrame(m))
-	a.h.HandleFrame(a.c, attestFrame(m))
+	a.h.HandleFrame(a.c, attestFrame(m), 0)
+	a.h.HandleFrame(a.c, attestFrame(m), 0)
 	if n, f := a.h.AttestCounts(); n != 1 || f != 1 {
 		t.Fatalf("replayed attestation: attested=%d failed=%d", n, f)
 	}
@@ -441,7 +441,7 @@ func TestAttestNeedsTheAdmittedSigningKey(t *testing.T) {
 	a := newAttestHub(t, AttestRequire, "")
 	ch := a.challenge(t)
 	other := signingKey(t)
-	a.h.HandleFrame(a.c, attestFrame(a.f.attest(t, a.d, ch, other, attestOpts{}))) // made for a key the phone did not pair with
+	a.h.HandleFrame(a.c, attestFrame(a.f.attest(t, a.d, ch, other, attestOpts{})), 0) // made for a key the phone did not pair with
 	if n, _ := a.h.AttestCounts(); n != 0 {
 		t.Fatal("an attestation over another signing key was kept")
 	}
@@ -450,7 +450,7 @@ func TestAttestNeedsTheAdmittedSigningKey(t *testing.T) {
 	publish(t, h, &p2pv1.PublishItemsRequest{PairedPeers: []string{"stranger"}})
 	c, _ := h.Attach("stranger", "s", "ios", false, 0)
 	h.sendChallenge(c)
-	h.HandleFrame(c, attestFrame(a.f.attest(t, a.d, <-challengeOf(c), a.signing, attestOpts{})))
+	h.HandleFrame(c, attestFrame(a.f.attest(t, a.d, <-challengeOf(c), a.signing, attestOpts{})), 0)
 	if n, f := h.AttestCounts(); n != 0 || f != 1 {
 		t.Fatalf("no admitted key: attested=%d failed=%d", n, f)
 	}
@@ -705,7 +705,7 @@ func BenchmarkPhoneAnswerAssertion(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				a.h.HandleFrame(a.c, frames[i])
+				a.h.HandleFrame(a.c, frames[i], 0)
 				b.StopTimer()
 				a.h.mu.Lock()
 				clear(a.h.pending)
