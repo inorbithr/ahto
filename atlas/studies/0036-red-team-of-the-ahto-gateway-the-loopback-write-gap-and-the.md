@@ -944,8 +944,9 @@ does not share. No live instance or shared host was used.
 **Result.** The remote member was allowed `GetTree` on the unshared repository and
 `ListRepositories` over every repository on the node; repository names also showed in the build
 record that `GetInfo` and `WatchStatus` return. Admin sessions, sessions on the node itself and
-scoped member grants that name a repository were allowed by design and still are. Rated High (CWE-863,
-CVSS 4.0 `AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N`, about 7.1 from the 4.0 table):
+scoped member grants that name a repository were allowed by design and still are. Rated High
+(CWE-863, CVSS 4.0 `AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N`, about 7.1 from the
+4.0 table):
 anyone given the member role could read every repository on the node, not only the shared ones.
 Nothing could be written.
 
