@@ -77,11 +77,12 @@ func nodeOf(svc *p2p.Server, id string) *p2p.Node {
 // watchStream is a WatchPeers stream with no transport.
 type watchStream struct {
 	grpc.ServerStream
-	ctx context.Context
+	ctx  context.Context
+	sent *atomic.Bool // set by the first Send: the watch is registered on its node
 }
 
 func (w watchStream) Context() context.Context             { return w.ctx }
-func (w watchStream) Send(*p2pv1.WatchPeersResponse) error { return nil }
+func (w watchStream) Send(*p2pv1.WatchPeersResponse) error { w.sent.Store(true); return nil }
 
 // Reload starts a network the settings gained, with no restart and no change to the nodes
 // that ran; a key-file change restarts only that node and ends its WatchPeers with
@@ -146,16 +147,19 @@ func TestReloadStartsRestartsAndFails(t *testing.T) {
 		wctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		ended := make(chan error, 1)
+		var deltaUp, gammaUp atomic.Bool
 		go func() {
-			ended <- svc.WatchPeers(&p2pv1.WatchPeersRequest{Network: "delta"}, watchStream{ctx: wctx})
+			ended <- svc.WatchPeers(&p2pv1.WatchPeersRequest{Network: "delta"}, watchStream{ctx: wctx, sent: &deltaUp})
 		}()
 		var other sync.WaitGroup
 		other.Add(1)
 		go func() { // gamma's stream must not end
 			defer other.Done()
-			_ = svc.WatchPeers(&p2pv1.WatchPeersRequest{Network: "gamma"}, watchStream{ctx: wctx})
+			_ = svc.WatchPeers(&p2pv1.WatchPeersRequest{Network: "gamma"}, watchStream{ctx: wctx, sent: &gammaUp})
 		}()
-		testwait.Eventually(t, "the watches did not register", func() bool { return len(svc.Nodes()) == 4 })
+		// A watch sends its first list once it is registered on its node; a restart before
+		// that would find no node to watch (NotFound) instead of ending the watch.
+		testwait.Eventually(t, "the watches did not register", func() bool { return deltaUp.Load() && gammaUp.Load() })
 
 		writePSK(2)
 		if err := svc.Reload(ctx); err != nil {
@@ -294,7 +298,7 @@ func TestReloadSoak(t *testing.T) {
 			go func() { // a watcher that comes back each time its node restarts
 				defer wg.Done()
 				for rctx.Err() == nil {
-					_ = svc.WatchPeers(&p2pv1.WatchPeersRequest{Network: "beta"}, watchStream{ctx: rctx})
+					_ = svc.WatchPeers(&p2pv1.WatchPeersRequest{Network: "beta"}, watchStream{ctx: rctx, sent: new(atomic.Bool)})
 				}
 			}()
 			for i := range n {

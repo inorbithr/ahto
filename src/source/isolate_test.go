@@ -299,7 +299,7 @@ func TestStreamQueryCancelKillsWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	go func() {
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := fixtureClient.Do(req)
 		if err != nil {
 			return
 		}
