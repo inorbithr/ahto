@@ -1921,3 +1921,17 @@ breaks the rules). A broken element is `bad_element`; the int32 kind compare sta
 ## One body per phone frame (2026-12-19)
 
 `PhoneFrame`'s body is a oneof, and the stream now enforces it before dispatch. The stream gate admits a frame by its first tag (size cap and rate limit of that kind), and `HandleFrame` refuses, by resetting the stream, a frame that carries more than one body field or a body other than the one the gate admitted, so the limits that applied are those of the body that is acted on. A frame whose only body is a sign-in (field 20) has its own gate case (at most 4 KiB, the same per-stream limiter as detail, push and attest). See study 0131.
+
+**Outgoing strings are valid UTF-8 (2026-12-20, issue #1897).** `proto.Marshal` fails on a string field that is
+not valid UTF-8, and since #1895 `phoneFrame` then logs once and drops the frame, so the phone never sees that
+item. The gateway cleans the display text where it enters the phone link (`phoneText`: an invalid byte run
+becomes one U+FFFD; a valid string is not touched or written back): item `kind`, `level`, `project`, `tab`,
+`title`, `line`, `deadline_action`, `machine`, `agent` and each answer's `code` and `label` (`Publish`); the
+detail's `hash` (`PublishDetail`); an agent's `name`, `machine`, `harness`, `project`, `model`
+(`PublishAgents`); the status `line` (`PublishStatus`); a shared terminal's `title` (`PublishShares`); an
+offer's `label` (`PublishOffers`); and the `reason` and `detail` of a request result and the `reason` of an
+answer result (the frame builders). The existing length caps count characters and run after the clean, so a
+run of bad bytes counts as one. Ids (`id`, `agent_id`, `terminal_id`, an offer or detail id) are keys, not
+display text: one that is not valid UTF-8 is refused `InvalidArgument`, never rewritten. A terminal frame
+carries only ids (matched against live requests) and bytes, so it needs no clean. `BenchmarkPhoneText` on a
+valid string: 0 allocs; the one-item publish costs about 65 ns more (11 strings). Study 0130.

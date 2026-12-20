@@ -44,7 +44,14 @@ func (h *PhoneHub) PublishAgents(agents []*p2pv1.PhoneAgent) error {
 		return status.Errorf(codes.ResourceExhausted, "at most %d agents", PhoneMaxAgents)
 	}
 	for i, a := range agents {
+		phoneText(&a.Name) // before the caps: a run of bad bytes is one character
+		phoneText(&a.Machine)
+		phoneText(&a.Harness)
+		phoneText(&a.Project)
+		phoneText(&a.Model)
 		switch {
+		case !utf8.ValidString(a.GetId()) || !utf8.ValidString(a.GetTerminalId()):
+			return status.Errorf(codes.InvalidArgument, "agent %d: an id is valid UTF-8", i)
 		case a.GetId() == "" || len(a.GetId()) > phoneMaxID:
 			return status.Errorf(codes.InvalidArgument, "agent %d: an id is 1 to %d bytes", i, phoneMaxID)
 		case a.GetState() == p2pv1.AgentState_AGENT_STATE_UNSPECIFIED:
@@ -83,6 +90,9 @@ func (h *PhoneHub) PublishAgents(agents []*p2pv1.PhoneAgent) error {
 // one with an empty state, clears the value.
 func (h *PhoneHub) PublishStatus(st *p2pv1.PhoneStatus) error {
 	set := st.GetState() != ""
+	if st != nil {
+		phoneText(&st.Line)
+	}
 	switch {
 	case st.GetSinceMs() < 0:
 		return status.Error(codes.InvalidArgument, "since_ms is not negative")

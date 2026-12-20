@@ -175,6 +175,8 @@ func (r PhoneRequestSigned) Bytes() ([]byte, error) {
 
 // requestResultFrame is a result; detail is the app's words and is "" for every result the gateway makes.
 func requestResultFrame(id string, st p2pv1.PhoneRequestStatus, reason, detail string) []byte {
+	phoneText(&reason)
+	phoneText(&detail)
 	return phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_RequestResult{RequestResult: &p2pv1.PhoneRequestResult{Id: id, Status: st, Reason: reason, Detail: detail}}})
 }
 
@@ -413,9 +415,10 @@ func (h *PhoneHub) PublishOffers(offers *p2pv1.PhoneOffers) error {
 			return status.Errorf(codes.ResourceExhausted, "at most %d offers in a list", PhoneMaxOffers)
 		}
 		for i, o := range l {
-			if o.GetId() == "" || len(o.GetId()) > phoneMaxID {
-				return status.Errorf(codes.InvalidArgument, "offer %d: an id is 1 to %d bytes", i, phoneMaxID)
+			if o.GetId() == "" || len(o.GetId()) > phoneMaxID || !utf8.ValidString(o.GetId()) {
+				return status.Errorf(codes.InvalidArgument, "offer %d: an id is 1 to %d bytes of valid UTF-8", i, phoneMaxID)
 			}
+			phoneText(&o.Label) // before the cap: a run of bad bytes is one character
 			if tooLong(o.GetLabel(), phoneMaxProject) {
 				return status.Errorf(codes.InvalidArgument, "offer %d: a label is at most %d characters", i, phoneMaxProject)
 			}
