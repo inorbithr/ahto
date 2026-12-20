@@ -40,8 +40,17 @@ func TestAskVerifyCommand(t *testing.T) {
 	s.FillBytes(sig[32:])
 	rec, _ := json.Marshal(p2p.AskRecord{Signed: signed, Signature: base64.RawURLEncoding.EncodeToString(sig), KeyID: p2p.AskKeyID(pub)})
 
+	// The good-path keys file lives in a folder of its own at 0700, so the test does not depend on the
+	// mode of the host's temporary folder (ReadTrustFile refuses a parent that group or others can write).
 	dir := t.TempDir()
-	recPath, keys := filepath.Join(dir, "rec.json"), filepath.Join(dir, "keys")
+	safe := filepath.Join(dir, "safe")
+	if err := os.Mkdir(safe, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(safe, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	recPath, keys := filepath.Join(dir, "rec.json"), filepath.Join(safe, "keys")
 	if err := os.WriteFile(recPath, rec, 0o600); err != nil {
 		t.Fatal(err)
 	}

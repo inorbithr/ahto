@@ -413,59 +413,79 @@ func TestInviteCodeFailsClosedWithoutRecord(t *testing.T) {
 }
 
 // Parallel wrong codes are counted before they are compared: at most codeTries are answered as wrong
-// and the burn closes the invite in the log, a right code in the same burst admits only if it was
-// redeemed before the burn, and never once the invite is burned.
+// and the burn closes the invite in the log. A right code is held in redeemCode (codePause) while the
+// wrong ones run, so both orders are exercised every time: held after its compare, the burn comes first
+// and the right code is refused; held after its admission, the wrong codes are refused without a try
+// and the right code joins.
 func TestInviteCodeTriesRace(t *testing.T) {
-	for trial := 0; trial < 6; trial++ {
-		f, as := shareFixture(t) // a fresh node each time: the per-address limit is not what is under test
-		cr, err := f.client.CreateInvite(as, &identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER, RequireCode: true})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var wg sync.WaitGroup
-		var mu sync.Mutex
-		wrong := 0
-		var rightErr error
-		start := make(chan struct{})
-		for i := 0; i < 20; i++ {
-			code := fmt.Sprintf("%06d", i)
-			if code == cr.GetCode() {
-				code = "999999"
+	for _, admitted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("held after admit=%v", admitted), func(t *testing.T) {
+			f, as := shareFixture(t)
+			cr, err := f.client.CreateInvite(as, &identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER, RequireCode: true})
+			if err != nil {
+				t.Fatal(err)
 			}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				<-start
-				_, _, err := f.acceptCode(ctx(origin, ""), cr.GetToken(), code, newDevice(t), possession)
-				if status.Code(err) == codes.Unauthenticated && strings.Contains(err.Error(), "code is wrong") {
-					mu.Lock()
-					wrong++
-					mu.Unlock()
+			reached, resume := make(chan struct{}), make(chan struct{})
+			f.svc.codePause = func(at bool) {
+				if at == admitted {
+					close(reached)
+					<-resume
 				}
+			}
+			var rightErr error
+			rightDone := make(chan struct{})
+			go func() {
+				defer close(rightDone)
+				_, _, rightErr = f.acceptCode(ctx(origin, ""), cr.GetToken(), cr.GetCode(), newDevice(t), possession)
 			}()
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			<-start
-			_, _, rightErr = f.acceptCode(ctx(origin, ""), cr.GetToken(), cr.GetCode(), newDevice(t), possession)
-		}()
-		close(start)
-		wg.Wait()
-		if wrong > codeTries {
-			t.Errorf("trial %d: %d answers said the code is wrong, want at most %d", trial, wrong, codeTries)
-		}
-		inv, _ := f.log.Snapshot().Invite([32]byte(mustHex(t, cr.GetInvite().GetId())))
-		m := f.svc.invites.get(cr.GetInvite().GetId())
-		if rightErr == nil && (m.Burned || inv.Revoked) {
-			t.Errorf("trial %d: the right code admitted although the invite burned", trial)
-		}
-		if rightErr != nil && inv.UsedBy != "" {
-			t.Errorf("trial %d: the right code was refused but the invite was used", trial)
-		}
-		if rightErr != nil && !inv.Revoked && !m.Burned && wrong < codeTries {
-			t.Errorf("trial %d: right code refused (%v) with only %d wrong answers", trial, rightErr, wrong)
-		}
+			select {
+			case <-reached:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the right code never reached the hold")
+			}
+			var wg sync.WaitGroup
+			var mu sync.Mutex
+			wrong := 0
+			for i := 0; i < 20; i++ {
+				code := fmt.Sprintf("%06d", i)
+				if code == cr.GetCode() {
+					code = "999999"
+				}
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					_, _, err := f.acceptCode(ctx(origin, ""), cr.GetToken(), code, newDevice(t), possession)
+					if status.Code(err) == codes.Unauthenticated && strings.Contains(err.Error(), "code is wrong") {
+						mu.Lock()
+						wrong++
+						mu.Unlock()
+					}
+				}()
+			}
+			wg.Wait()
+			close(resume)
+			<-rightDone
+			if wrong > codeTries {
+				t.Errorf("%d answers said the code is wrong, want at most %d", wrong, codeTries)
+			}
+			inv, _ := f.log.Snapshot().Invite([32]byte(mustHex(t, cr.GetInvite().GetId())))
+			m := f.svc.invites.get(cr.GetInvite().GetId())
+			if admitted {
+				if rightErr != nil || inv.UsedBy == "" {
+					t.Errorf("the right code held after its admission: err = %v, used by %q, want a join", rightErr, inv.UsedBy)
+				}
+				if wrong != 0 || m.Burned || inv.Revoked {
+					t.Errorf("wrong codes during an admitted join: %d answered wrong, burned %v, revoked %v; want none", wrong, m.Burned, inv.Revoked)
+				}
+				return
+			}
+			if rightErr == nil || inv.UsedBy != "" {
+				t.Errorf("the right code held before its admission: err = %v, used by %q, want a refusal", rightErr, inv.UsedBy)
+			}
+			if !m.Burned || !inv.Revoked {
+				t.Errorf("the wrong codes did not burn the invite: burned %v, revoked %v", m.Burned, inv.Revoked)
+			}
+		})
 	}
 }
 

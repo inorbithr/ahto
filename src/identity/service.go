@@ -146,6 +146,10 @@ type Service struct {
 	mirror  *mirror                  // the audit copy for a SIEM and the retention; nil until Keep
 	codes   [liveCodes]liveCode      // the live one-time codes, in memory only
 
+	// codePause is a test hook: redeemCode calls it for a right code once after the compare (false) and
+	// once after the admission is recorded (true), so a test holds it there while other tries run. Nil in production.
+	codePause func(admitted bool)
+
 	sso signIns // the provider sign-ins that are open, in memory only
 
 	rcpt     receipts       // the removals this node saw, for GetRemoval and WatchRemoval
