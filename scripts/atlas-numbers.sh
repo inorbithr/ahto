@@ -45,7 +45,15 @@ for kind in prd rfc adr studies; do
 		# (a) front matter number against the file name
 		[ "$(head -n 1 "$f")" = "---" ] || continue
 		num=$(awk 'NR>1 && /^---/ {exit} /^number:/ {print $2; exit}' "$f")
+		num=${num//[\"\']/}
 		[ -n "$num" ] || continue
+		case $num in
+		*[!0-9]*)
+			echo "$f: number is not a number: $num"
+			rc=1
+			continue
+			;;
+		esac
 		if [ "$((10#$num))" != "$fn" ]; then
 			echo "$f: front matter says number: $num, the file name says $fn"
 			rc=1
