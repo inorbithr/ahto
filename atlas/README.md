@@ -27,6 +27,13 @@ share a number. Seven pairs that already shared a number are allowed by name in 
 was renumbered. Found 2026-12-20 (#1921): RFC 0062, ADR 0084 and study 0085 carried the number
 of an earlier document; no earlier check read the front matter.
 
+## Diagrams
+
+The same check (scripts/atlas-numbers.sh) fails when a record (prd, rfc, adr, studies) has a
+dated section on or after 2026-12-21 and no diagram. A dated section is a heading or a front
+matter `date:`/`updated:` field that carries an ISO date. Add a line `Diagram: art-<id>` (art-
+plus 20 hex digits) or `Diagram: ![name](atlas/img/name.svg)`. Older records are skipped.
+
 ## Sync
 
 Nothing here leaves your machine unless you run `iohr sync`. It sends the documents in
