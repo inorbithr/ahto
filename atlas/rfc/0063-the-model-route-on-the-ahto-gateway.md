@@ -530,6 +530,8 @@ Settings files are editable by any program running as the owner's user, includin
 
 Time to first token against a direct call is the headline number of the benchmark plan, beside ns/op.
 
+2026-12-20: a model built into the operating system (Apple's on-device model first) is planned as one more kind of reroute target, see RFC 0065.
+
 ## Not decided here
 
 - The user-interface for holds and approvals belongs to the terminal app; this RFC fixes only the events.
