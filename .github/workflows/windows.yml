@@ -181,6 +181,8 @@ jobs:
       # manifest files for a fixed test tag, and the installer file must carry that sum.
       - name: smoke, winget manifest from the msi
         if: ${{ !contains(inputs.version, '-') }}
+        # it takes seconds; a hang fails here with the step named instead of holding the job (#1902)
+        timeout-minutes: 5
         run: |
           sum="$(sha256sum dist/ahto-windows-amd64.msi | cut -d' ' -f1)"
           printf '%s  ahto-windows-amd64.msi\n' "$sum" >"$RUNNER_TEMP/SHA256SUMS"
