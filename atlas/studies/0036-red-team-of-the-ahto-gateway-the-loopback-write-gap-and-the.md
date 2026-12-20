@@ -760,6 +760,52 @@ do not count (`TestReviewedNote`, with the shape of markdown.tsx:185). The reaso
 `aside_reason` (security.proto field 25, `query.Finding.AsideReason`, set from `Hit.Reason`), so the API answer
 carries it (`TestAsideReason`).
 
+## Red team (2026-12-19): a phone frame was gated as one body and handled as another
+
+**What was believed.** RFC 0052's phone stream picks a frame's size cap and rate limit from the
+kind of body it carries, so a paired phone cannot send more requests or answers than its budgets
+allow, nor a larger body than its kind permits. `PhoneFrame.Body` is a oneof, so a frame has one
+body.
+
+**Method.** Code reading on main `4d0af163` found that the stream gate (`src/p2p/phonestream.go`)
+looked only at a frame's first tag, while `HandleFrame` (`src/p2p/phonelink.go`) read every field
+and dispatched by a fixed priority. The attacker assumed is an admitted phone, a paired member that
+writes raw frames on its own stream. A lab test in package `p2p` wrote such frames over a real
+stream to a hub with a fake app: first a run of oversized requests that spends the per-phone request
+budget, then frames whose first tag is a detail with a request behind it, then a plain request as a
+control. A second test sent a request-tagged frame with an answer behind it. No shared host,
+gateway or phone was touched.
+
+**Result.** Proven on `4d0af163`, 3 of 3 runs. The requests behind a detail tag were relayed to the
+app without the per-phone request budget, while the control request right after was refused as
+rate limited. On two streams that is about 8 extra requests a second. The answer behind a request
+tag was handled as an answer, so the answer limiter was skipped. An attestation behind an answer
+tag got the 128 KiB frame cap instead of 16 KiB, once per challenge, which is negligible. A frame
+that held only a sign-in (field 20) had no gate case and reset the stream. Rated Low (CVSS 4.0
+`AV:N/AC:L/AT:N/PR:L/UI:N/VC:N/VI:N/VA:L/SC:N/SI:N/SA:N`): a paired phone can send its member
+somewhat more requests and answers than the budgets allow. It cannot read, sign or approve anything
+it could not already.
+
+**What was built.**
+- #1896, merged as `834c44f3` (Study 0131): `HandleFrame(c, frame, want)` takes the tag the gate
+  admitted and resets the stream on a second body field or a different one; sign-in gets its own
+  gate case (4 KiB, the detail limiter). Tests in `src/p2p/phone_frame_gate_test.go`.
+- #1895, merged as `2053ff67` (Study 0130): one protowire walker for phone requests and answers. A
+  frame with a malformed tail, invalid UTF-8 in a string field or a malformed nested element is
+  refused for every kind instead of being read as far as it parsed. While reviewing it the red team
+  found two cases it first missed (invalid UTF-8, then a malformed artifact element); both were
+  fixed before merge. Tests in `src/p2p/phonewalk_test.go`.
+
+The red team ran its lab tests against each fix head (`57f97a8b`, then `07b18f89`): the smuggled
+frames reset the stream with nothing relayed, and every malformed case was refused. Both tests
+get through on `4d0af163`. Each squash tree was checked against the reviewed head, and the tests
+were re-run on main `e81f38c9` (174 phone tests pass). The demo runs `v0.2.9-27-ge81f38c9`
+(checked by one signed-out GET), which contains both merges.
+
+**Lesson.** When a message type is a oneof, the reader that enforces limits and the reader that
+acts must agree on which single field the frame holds. Make the dispatcher refuse anything the
+gate did not admit.
+
 ## Red team (2026-12-19): the demo proxy read a client address from X-Forwarded-For
 
 **What was believed.** The demo's Caddy (deploy role `Caddyfile.j2`) hands the gateway one client
