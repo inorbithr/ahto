@@ -793,7 +793,7 @@ it could not already.
 - #1895, merged as `2053ff67` (Study 0130): one protowire walker for phone requests and answers. A
   frame with a malformed tail, invalid UTF-8 in a string field or a malformed nested element is
   refused for every kind instead of being read as far as it parsed. While reviewing it the red team
-  found two cases it first missed (invalid UTF-8, then a malformed workflow element); both were
+  found two cases it first missed (invalid UTF-8, then a malformed artifact element); both were
   fixed before merge. Tests in `src/p2p/phonewalk_test.go`.
 
 The red team ran its lab tests against each fix head (`57f97a8b`, then `07b18f89`): the smuggled
