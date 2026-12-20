@@ -1,6 +1,6 @@
 ---
 kind: rfc
-number: 61
+number: 62
 title: A never-share list keeps private repositories off every way out
 status: proposed
 date: 2026-12-16
