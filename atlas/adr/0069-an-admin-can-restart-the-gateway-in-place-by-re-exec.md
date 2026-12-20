@@ -77,3 +77,7 @@ What was built and proved: `TestRestartGatewayCallerCheck` now runs both RPCs ov
 ## Update 2026-12-19: the gateway's caller keys replace any outgoing value (#1884)
 
 `Caller.outgoing` (src/protocol/principal.go) now builds the backend's metadata from a copy of the outgoing metadata already in the context: it sets `ahto-origin`, `ahto-client`, `ahto-person` and `ahto-surface`, sets or removes `ahto-addr`, `ahto-session-id` and `ahto-loopback`, and leaves every other key as it was. Before, it appended, and `FromGateway` reads the first value of a key. No surface copies a caller's metadata into the outgoing context today; this keeps a later one from putting a value ahead of the gateway's. Test `TestOutgoingCallerKeysReplaceAnyValue`; details: Study 0129.
+
+## Update 2026-12-19: the debug service reads the caller with protocol.FromGateway (#1893)
+
+`src/debug/service_probes.go` had its own `incoming` helper, a copy of `protocol.FromGateway`. It is deleted; the debug probes read `ahto-person` and `ahto-origin` through `FromGateway`, so the first-value rule for the gateway's caller keys lives in one place. No other hand-rolled read of a gateway caller key remains in `src` outside tests: `queryservice` reads `authorization` and `gatewaytest` reads `idempotency-key`, neither a gateway caller key.
