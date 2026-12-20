@@ -2,7 +2,7 @@
 kind: rfc
 number: 65
 title: Models built into the OS, Apple's on-device model first
-status: draft
+status: accepted
 date: 2026-12-20
 public: true
 summary: "Some operating systems ship a small language model that apps may call offline and for free. Apple's Foundation Models framework (macOS 26 and later, Apple silicon, Apple Intelligence on) is the first, but it is Swift only and runs inside the calling process, while ahto is Go. This RFC adds no new model path: a built-in model becomes one more reroute target of the RFC 0063 model route (`models.targets`, kind builtin), shown as Built in beside Cloud, Local and Remote. The recommended bridge is a small signed Swift helper that serves an OpenAI-compatible endpoint on loopback behind a per-install token; the macOS 27 `fm` CLI is the fallback, cgo/Swift interop in ahto is rejected, and Ahto Term can host the same helper. ahto doctor and the model list report device, OS, Apple Intelligence and model-ready state. Uses are limited to short, low-stakes work (summaries, tagging, sorting, extraction) within a context of a few thousand tokens; never reasoning, code changes, decisions about people, or anything an owner has not approved. never_share stays in force and no prompt leaves the machine unless Private Cloud Compute is chosen explicitly. No use case is named yet, so the first open question is which one. Design only; no code in this PR."
@@ -95,6 +95,8 @@ So the design is "a built-in model is a loopback OpenAI-style endpoint that a pl
 which fits all three. Windows gets its own phase, written when someone has a device to test on.
 
 ## The core problem
+
+**Superseded in part (2026-12-20):** the open loopback HTTP endpoint with a token described in this section and in "The route's side" is not what gets built. See "Decided (2026-12-20, owner) and the terms read" at the end: the helper takes calls only from our own signed callers over a Unix socket or XPC, and offers fixed tasks.
 
 The framework is Swift code that runs inside the calling process and is signed into an app. ahto is a Go
 binary. A Go process cannot call `LanguageModelSession` directly. Something Swift must run the model;
@@ -274,3 +276,24 @@ fixes the contract Term sees: a loopback OpenAI-style endpoint with a token, sta
 6. Should PCC ever be offered (an entitlement, a daily limit that makes a feature fail without notice), or
    is the on-device model the whole scope?
 7. Windows: is Phi Silica worth a phase now, or wait for a device and a use?
+
+## Decided (2026-12-20, owner) and the terms read
+
+**The owner's choices (Ahto Term ask, 2026-12-20), each as recommended:**
+1. **First use:** short summaries of agent runs and of asks waiting for the owner, shown in Ahto Term. Not decisions and not actions: a person reads them.
+2. **Apple's terms:** read before anything ships (below).
+3. **The helper:** ahto ships one small signed helper, and Ahto Term can host the same helper. There is no second helper and no Term-only path.
+
+**The terms, read 2026-12-20.** Apple's Acceptable Use Requirements for the Foundation Models framework (developer.apple.com/apple-intelligence/acceptable-use-requirements-for-the-foundation-models-framework/) and the Apple Developer Program License Agreement (developer.apple.com/support/terms/apple-developer-program-license-agreement/, section 3.3.11(A); not read in full). This is a reading, not legal advice. Overall: allowed with conditions, low risk, for the scope above.
+- The requirements are "for developers that wish to use, prompt, or expose" the framework. "Expose" is not defined and nothing bans it; it makes the bans cover what we expose too. 3.3.11(A) asks the developer to "maintain reasonable guardrails" supporting the requirements. A helper that only the user's own apps reach, with a fixed purpose, doesn't make the model a general service.
+- The bans (unsupervised decisions with material impact on people in high-risk domains, rating or classifying people, inaccurate or dangerous output) don't touch summaries a person reads. The conditions: never act on a summary automatically, label summaries as generated on the device, and never feed them into automated actions about people.
+- No disclosure duty, entitlement or App Store requirement was found. Separate distribution of a macOS helper is allowed. The source can be Apache-2.0, published without signing keys. We link the requirements in the README and in Term's About text, which is a recommendation, not an Apple requirement.
+
+**What this changes in the design.** Option A stays, narrowed:
+- The helper takes calls only from our own signed callers. It listens on a Unix socket or an XPC service and checks the caller's code signature, rather than serving an open loopback HTTP port.
+- It offers fixed tasks (summarise a run, summarise the waiting asks) with prompt templates it owns, not a free-form OpenAI-style passthrough. ahto's model route reaches it as the `builtin` target through that narrow interface.
+- The macOS 27 `fm` CLI stays the fallback. A generic OpenAI-compatible proxy for any caller is ruled out.
+
+**Open, for a lawyer or Apple before a release:** whether "expose" covers a local service limited to our signed callers; whether the License Agreement binds an open-source helper signed with a Developer ID; and whether passing the requirements on to users is required. Review the terms again on 2027-03-20, or when either document changes.
+
+**Next.** A first PR builds the helper and the `builtin` target behind the narrow interface, with `ahto doctor`'s availability check. Term's summary view is Term's own PR and uses the same helper.

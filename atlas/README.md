@@ -18,6 +18,15 @@ rely on it.
 Add a document with `iohr atlas new prd "Title"` (or `rfc`, `adr`, `study`). It takes the
 next free number.
 
+## Numbers
+
+`mise run atlas:numbers` (scripts/atlas-numbers.sh, part of `check`) fails when a document's
+front matter `number:` differs from the number in its file name, or when two files of one kind
+share a number. Seven pairs that already shared a number are allowed by name in the script
+(adr 0036, rfc 0025, studies 0023, 0024, 0025, 0037, 0057): files are cited by number, so none
+was renumbered. Found 2026-12-20 (#1921): RFC 0062, ADR 0084 and study 0085 carried the number
+of an earlier document; no earlier check read the front matter.
+
 ## Sync
 
 Nothing here leaves your machine unless you run `iohr sync`. It sends the documents in

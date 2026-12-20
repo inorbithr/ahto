@@ -631,8 +631,9 @@ The design is [RFC 0030](../atlas/rfc/0030-agent-dispatch-to-a-peer-sandbox.md).
 ## Where it stops
 
 - The gateway refuses every agent call in public mode. With `protocol.allow_remote` set it
-  answers a signed-in admin of the network only, so identity must be on. An admin on another
-  machine may only send a run to a peer (`--on`); an agent outside a sandbox starts for a
+  answers a signed-in person only, so identity must be on: an admin of the network, or a person
+  holding the `runs.dispatch` grant ([identity](identity.md)). A caller on another machine may
+  only send a run to a peer (`--on`); an agent outside a sandbox starts for a
   caller on this machine only.
 - A run on a peer runs `claude` in Firecracker only, on Linux. The jailer needs root, so the
   peer runs `ahto sandbox host` as root and `ahto serve` as its user.

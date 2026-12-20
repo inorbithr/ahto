@@ -104,7 +104,7 @@ func (s *Server) Refuse(ctx context.Context) error {
 	case s.public.Load():
 		return status.Error(codes.PermissionDenied, "agents run on the owner's machine only; this gateway is public")
 	case s.remote.Load() && protocol.FromGateway(ctx, protocol.MDPerson) == "":
-		return status.Error(codes.PermissionDenied, "agents need a signed-in admin while the gateway accepts remote clients (protocol.allow_remote); turn identity on")
+		return status.Error(codes.PermissionDenied, "agents need a signed-in admin or runs.dispatch holder while the gateway accepts remote clients (protocol.allow_remote); turn identity on")
 	}
 	return nil
 }
