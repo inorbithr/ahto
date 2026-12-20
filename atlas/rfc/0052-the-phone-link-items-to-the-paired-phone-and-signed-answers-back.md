@@ -1907,6 +1907,17 @@ read for them. The keys sit inside `canonical`, so the hash covers them.
 **Cost.** `request()` makes one in-place pass over the request's bytes to read the kind (no allocation
 added; `BenchmarkPhoneRequestForward` 264 B/op, 2 allocs/op before and after, about 60 ns/op slower).
 
+**One walker for the phone scans (2026-12-19, issue #1881).** The id/text scan (`scanFields`) and the
+comment check (`artifactCommentRefusal`, including its element pass) read the wire through one function,
+`walkFields`, so the bounds and malformed-wire handling live in one place. A phone request whose wire is
+malformed is refused `bad_request`, for every kind, before anything is relayed to the app; a phone answer
+whose wire is malformed is refused, as a request is (`bad_frame`), before it takes a pending slot, a
+per-item count or an attest counter step. A request or answer whose string fields are not valid UTF-8 is refused too (the same codes), and a refusal echoes
+only an id that is valid UTF-8, cut on a rune boundary. A request whose element is malformed inside is refused `bad_request` whatever the kind (for
+`artifact_comment` too: the whole-request check runs first, so `bad_element` is for a well-formed element that
+breaks the rules). A broken element is `bad_element`; the int32 kind compare stays.
+`BenchmarkPhoneRequestForward`: 264 B/op, 2 allocs/op before and after. Study 0130.
+
 ## One body per phone frame (2026-12-19)
 
 `PhoneFrame`'s body is a oneof, and the stream now enforces it before dispatch. The stream gate admits a frame by its first tag (size cap and rate limit of that kind), and `HandleFrame` refuses, by resetting the stream, a frame that carries more than one body field or a body other than the one the gate admitted, so the limits that applied are those of the body that is acted on. A frame whose only body is a sign-in (field 20) has its own gate case (at most 4 KiB, the same per-stream limiter as detail, push and attest). See study 0131.
