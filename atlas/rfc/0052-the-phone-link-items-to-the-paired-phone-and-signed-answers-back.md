@@ -1939,3 +1939,5 @@ valid string: 0 allocs; the one-item publish costs about 65 ns more (11 strings)
 ## Refusals of the phone stream are logged (2026-12-20, issue #1909)
 
 Implements ADR 0008 for PRD 0013. Every reset in `servePhone` now logs one warning (`p2p: phone stream refused`) with the network, the phone's short peer id, the step (`admit`, `open`, `hello`, `attach`, `frame`) and the reason, and never an address or key. A (peer, step) logs at once, then at most once a minute with a `suppressed` count, in a bounded `src/internal/lru` cache. A failed phone dial keeps its cause in the error, addresses removed. Study 0135.
+
+Update (2026-12-20, issue #1911): the refusal limiter also caps each step at 20 lines per minute over all peers (`phoneRefuseStepCap`), because peer ids are free to make and the per-peer limit alone did not bound the log. Past the cap that step logs nothing more in the window; the next allowed line for it carries the count of the ones left out in `suppressed`. Same limiter, one fixed array indexed by step under its existing lock. Study 0135.

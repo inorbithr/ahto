@@ -14,18 +14,40 @@ import (
 // still gets no stream left no line to say which gate shut it out (issue 1909). Each refusal now
 // logs one warning with the network, the phone's short peer id, the step and the reason, never an
 // address or a key. A phone redials every 2 s to 1 min, so a (peer, step) logs at once, then at
-// most once per phoneRefuseWindow with a count of the ones left out.
+// most once per phoneRefuseWindow with a count of the ones left out; a step also logs at most
+// phoneRefuseStepCap lines per window over all peers.
 
 // Variables so a test can shorten them.
 var (
 	phoneRefuseWindow  = time.Minute
 	phoneRefuseEntries = 1024 // (peer, step) pairs kept: the LRU drops the oldest, so a flood of peer ids is bounded
+	phoneRefuseStepCap = 20   // lines per step per window over all peers: peer ids are free, so the per-peer limit alone bounds nothing
 )
+
+// phoneRefuseSteps are the steps phoneRefuse is called with; any other name shares the last slot.
+var phoneRefuseSteps = [...]string{"admit", "open", "hello", "attach", "frame", ""}
+
+func phoneRefuseStep(step string) int {
+	for i, s := range phoneRefuseSteps[:len(phoneRefuseSteps)-1] {
+		if s == step {
+			return i
+		}
+	}
+	return len(phoneRefuseSteps) - 1
+}
+
+// stepWindow is the global count of one step: lines logged since start, and lines left out by the cap.
+type stepWindow struct {
+	start      time.Time
+	logged     int
+	suppressed int
+}
 
 // phoneRefusals is the rate limit of those lines. The zero value is ready.
 type phoneRefusals struct {
 	mu   sync.Mutex
 	seen *lru.Cache[*phoneRefusal]
+	step [len(phoneRefuseSteps)]stepWindow
 }
 
 type phoneRefusal struct {
@@ -34,7 +56,7 @@ type phoneRefusal struct {
 }
 
 // note reports whether the line for (id, step) is logged now, and how many were left out since the
-// last one.
+// last one: by the per-peer limit, and by the per-step cap over all peers.
 func (r *phoneRefusals) note(id peer.ID, step string, now time.Time) (log bool, suppressed int) {
 	key := string(id) + "/" + step
 	r.mu.Lock()
@@ -43,15 +65,25 @@ func (r *phoneRefusals) note(id peer.ID, step string, now time.Time) (log bool, 
 		r.seen = lru.New[*phoneRefusal](phoneRefuseEntries)
 	}
 	e, ok := r.seen.Get(key)
-	if !ok {
-		r.seen.Add(key, &phoneRefusal{last: now})
-		return true, 0
-	}
-	if now.Sub(e.last) < phoneRefuseWindow {
+	if ok && now.Sub(e.last) < phoneRefuseWindow {
 		e.suppressed++
 		return false, 0
 	}
-	suppressed, e.suppressed, e.last = e.suppressed, 0, now
+	w := &r.step[phoneRefuseStep(step)]
+	if now.Sub(w.start) >= phoneRefuseWindow {
+		w.start, w.logged = now, 0
+	}
+	if w.logged >= phoneRefuseStepCap {
+		w.suppressed++
+		return false, 0
+	}
+	w.logged++
+	suppressed, w.suppressed = w.suppressed, 0
+	if !ok {
+		r.seen.Add(key, &phoneRefusal{last: now})
+		return true, suppressed
+	}
+	suppressed, e.suppressed, e.last = suppressed+e.suppressed, 0, now
 	return true, suppressed
 }
 
