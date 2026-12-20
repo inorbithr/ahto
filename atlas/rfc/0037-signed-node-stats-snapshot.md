@@ -319,6 +319,17 @@ reads the file once, and writes it at most once.
 **Not proven live.** The sync is exercised by appending the founder's entries to a member
 log (the call the FSM makes), not through a running two-node raft group.
 
+**Follow-up (2026-12-19, issue 1878 items 1 and 2).** A genesis refused because another is on
+disk is logged once per process (`sync.Once` in `keepGenesis`); the refusal already stopped the
+hook (`KeepGenesis` answers true with the error), the once now also covers a failed read of
+entry 0. `TestKeepGenesisLogsARefusedGenesisOnce` pins it. `TestMemberRestartKeepsGenesisAndFoundsNothing`
+restarts a member that kept the genesis: `founding` opens no guardian and makes no guardian
+directory, and the group commits nothing, because the group's log is longer than the one-entry
+genesis (`Group.found` needs the log to be a prefix of the founding log); the founder's restart
+is the control, where the group does commit. Item 3 (`ca` required on an `authority.member`
+entry) is not built: `ahto p2p ca init` validates the config before the CA exists, so the
+requirement would break the founding step; see the next section.
+
 ## A member entry without a ca warns at start (2026-12-20, issue 1878 item 3)
 
 **Found.** `authorityMember` accepts `authority.member: true` with no `ca` (and no CA key on the node), so the log is built without a CA and the node trusts the first founding record it sees. `Validate` must keep accepting that entry, because `ahto p2p ca init` runs against it before the ca exists.
