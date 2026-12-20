@@ -1389,14 +1389,14 @@
     "name": "ListNext",
     "method": "GET",
     "path": "/v1/tasks/next",
-    "description": "Lists what to work on next: ready tasks whose dependencies are all done, soonest\ndue first (tasks without a due date last), then by rank. Paged with page_size and page_token."
+    "description": "Lists what to work on next: ready tasks whose dependencies are all done, soonest\ndue first (tasks without a due date last), then by rank. Pass your working folder as\nfolder to scope it to the project bound to that folder, as ListTasks does. Paged\nwith page_size and page_token."
   },
   {
     "tag": "task",
     "name": "ListTasks",
     "method": "GET",
     "path": "/v1/tasks",
-    "description": "Lists tasks in tree order (a parent before its children, siblings by rank). With\nparent_id, the subtree under that task to depth levels; without it, every task.\nThe filters combine with AND. Paged with page_size and page_token."
+    "description": "Lists tasks in tree order (a parent before its children, siblings by rank). Pass your\nworking folder as folder first: it lists the project bound to that folder (the task\nwhose folders hold the folder or a parent of it) and its subtree, so open work of\nother projects does not hide it. With parent_id, the subtree under that task to depth\nlevels; with neither, every task of every project. The filters combine with AND.\nPaged with page_size and page_token."
   },
   {
     "tag": "task",

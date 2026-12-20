@@ -26,6 +26,7 @@ on:
       - scripts/assets.txt
       - src/upgrade/**
       - src/lake/**
+      - src/task/**
       # any cli/ change (issue #805): the serve --background step below compiles every
       # ./cli test file, so a test that does not build on Windows fails here.
       - cli/**
@@ -102,8 +103,8 @@ jobs:
           "$exe" crawl --depth 1 --no-parse "$GITHUB_WORKSPACE"
           "$exe" query sql "select count(*) as commits from commits" | tee query.out
           grep -qE "[1-9]" query.out
-      - name: Test the lake and upgrade packages (LockFileEx)
-        run: mise exec -- go test -tags duckdb_arrow -count=1 ./src/lake ./src/upgrade
+      - name: Test the lake, upgrade and task packages (LockFileEx)
+        run: mise exec -- go test -tags duckdb_arrow -count=1 ./src/lake ./src/upgrade ./src/task
       # serve --background on Windows (issue #707): the detach flags, the process check and
       # the kill, through the one test that starts a detached child, checks it, stops it.
       # go test builds the whole ./cli test binary first, so this step also proves that
@@ -181,6 +182,8 @@ jobs:
       # manifest files for a fixed test tag, and the installer file must carry that sum.
       - name: smoke, winget manifest from the msi
         if: ${{ !contains(inputs.version, '-') }}
+        # it takes seconds; a hang fails here with the step named instead of holding the job (#1902)
+        timeout-minutes: 5
         run: |
           sum="$(sha256sum dist/ahto-windows-amd64.msi | cut -d' ' -f1)"
           printf '%s  ahto-windows-amd64.msi\n' "$sum" >"$RUNNER_TEMP/SHA256SUMS"

@@ -24,9 +24,12 @@ option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/task/v1;taskv1";
 // TaskService keeps the node's tasks: a tree of projects, plans and steps, with links
 // between them, states with rules, and the history of every change.
 service TaskService {
-  // Lists tasks in tree order (a parent before its children, siblings by rank). With
-  // parent_id, the subtree under that task to depth levels; without it, every task.
-  // The filters combine with AND. Paged with page_size and page_token.
+  // Lists tasks in tree order (a parent before its children, siblings by rank). Pass your
+  // working folder as folder first: it lists the project bound to that folder (the task
+  // whose folders hold the folder or a parent of it) and its subtree, so open work of
+  // other projects does not hide it. With parent_id, the subtree under that task to depth
+  // levels; with neither, every task of every project. The filters combine with AND.
+  // Paged with page_size and page_token.
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse) {
     option (ahto.options.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -137,7 +140,9 @@ service TaskService {
     option (google.api.http) = {get: "/v1/tasks/history"};
   }
   // Lists what to work on next: ready tasks whose dependencies are all done, soonest
-  // due first (tasks without a due date last), then by rank. Paged with page_size and page_token.
+  // due first (tasks without a due date last), then by rank. Pass your working folder as
+  // folder to scope it to the project bound to that folder, as ListTasks does. Paged
+  // with page_size and page_token.
   rpc ListNext(ListNextRequest) returns (ListNextResponse) {
     option (ahto.options.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -385,6 +390,10 @@ message Task {
   google.protobuf.Timestamp updated_at = 21;
   // The forge issue this task is linked to (atlas/rfc/0046). Unset is none.
   IssueRef issue = 22;
+  // The absolute folder paths this task is about, usually set on a project (a root) as
+  // its checkout or working folder, such as /Users/me/company/croai. A ListTasks or
+  // ListNext with folder finds the task by them. Stored cleaned, without a trailing slash.
+  repeated string folders = 24;
 }
 
 // IssueRef is the link from a task to a forge issue. The link is task data: it travels
@@ -513,6 +522,12 @@ message ListTasksRequest {
   int32 page_size = 9;
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 10;
+  // Your working folder, as an absolute path. Only the project bound to it and its
+  // subtree, the project itself included: the task whose folders hold the longest path
+  // that is this folder or a parent of it (/a/b holds /a/b/c, not /a/bc). depth counts
+  // levels under that task. Not with parent_id or roots. When no task is bound to it,
+  // the answer is empty and hint says how to bind one.
+  string folder = 11;
 }
 
 // ListTasksResponse is the output of ListTasks.
@@ -523,6 +538,8 @@ message ListTasksResponse {
   string next_page_token = 2;
   // How many tasks match, over every page.
   int32 total = 3;
+  // Set when folder is bound to no task: it says how to bind the folder to a project.
+  string hint = 4;
 }
 
 // GetTaskRequest is the input of GetTask.
@@ -604,6 +621,9 @@ message AddTaskRequest {
   string due_on = 8;
   // Labels, such as docs or bug.
   repeated string labels = 9;
+  // The absolute folder paths the task is about, for a project its working folders.
+  // ListTasks and ListNext with folder find it by them. A relative path is refused.
+  repeated string folders = 17;
   // Who works on it.
   string assignee = 10;
   // The repository it is about, as source_list_repositories names it.
@@ -654,7 +674,7 @@ message UpdateTaskRequest {
   string expected_version = 2;
   // The new values of the fields update_mask names.
   Task task = 3 [(google.api.field_behavior) = REQUIRED];
-  // The fields to change: title, body, size, hours, start_on, due_on, labels,
+  // The fields to change: title, body, size, hours, start_on, due_on, labels, folders,
   // assignee, repository_id, acceptance, evidence, pr and issue (an unset issue clears the link).
   google.protobuf.FieldMask update_mask = 4 [(google.api.field_behavior) = REQUIRED];
 }
@@ -824,6 +844,10 @@ message ListNextRequest {
   int32 page_size = 5;
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 6;
+  // Your working folder, as an absolute path: only the project bound to it and its
+  // subtree, as ListTasks folder finds it. Not with parent_id. When no task is bound to
+  // it, the answer is empty and hint says how to bind one.
+  string folder = 7;
 }
 
 // ListNextResponse is the output of ListNext.
@@ -833,7 +857,8 @@ message ListNextResponse {
   // Pass it as page_token for the next page. Empty on the last page.
   string next_page_token = 2;
   // Set when no task is ready but open tasks are in backlog: it says how many and how
-  // to make one ready. Also set when no task is open at all (every task is done or dropped).
+  // to make one ready. Also set when no task is open at all (every task is done or
+  // dropped), and when folder is bound to no task.
   string hint = 3;
 }
 
@@ -1038,6 +1063,33 @@ message Role {
   // The view of a caller that holds only the read grant: the holder's name, the epoch and
   // the lease times, with no session, node, pane, session names or log entries.
   bool restricted = 11;
+  // The id (project/name) of the role this one hangs under, set at its first claim and
+  // never moved. Empty for a root role.
+  string parent = 12;
+  // The roles that name this one as their parent, oldest id first. GetRole fills it (the
+  // direct children, or every descendant in tree order with GetRoleRequest.subtree).
+  repeated RoleChild children = 13;
+}
+
+// RoleChild is one child (or descendant) role in a parent's answer: who holds it, whether
+// its lease is live, and when its holder last wrote a note.
+message RoleChild {
+  string project = 1;
+  string name = 2;
+  // The role's id: the project, a slash, the name.
+  string role = 3;
+  // The id of its own parent; for a direct child this is the answered role.
+  string parent = 4;
+  // The holder's name as people read it; empty while nobody holds the role.
+  string holder_name = 5;
+  // Whether the holder's lease is live now. A held role with live false has a lapsed lease.
+  bool live = 6;
+  // The lease: epoch always, until and seen_at while held.
+  RoleLease lease = 7;
+  // When the holder last wrote a note to the handoff log. Unset if it never has.
+  google.protobuf.Timestamp last_note_at = 8;
+  // 1 for a direct child, 2 for a grandchild, and so on.
+  int32 depth = 9;
 }
 
 // RoleConflict says two sessions claimed one epoch.
@@ -1129,6 +1181,11 @@ message ClaimRoleRequest {
   // The epoch the token was given at (role.lease.epoch of the claim). Required with a token,
   // to renew: 0 or a wrong one is refused as stale.
   int64 epoch = 8;
+  // The id (project/name) of the parent role. It must exist (have been claimed once) and
+  // must not be this role or one of its descendants. It is set by the first claim that
+  // names one and never moved: a later claim naming another parent is refused, naming the
+  // same one or none is fine.
+  string parent = 9;
 }
 
 // ClaimRoleResponse is the output of ClaimRole.
@@ -1226,6 +1283,8 @@ message GetRoleRequest {
   string project = 1 [(google.api.field_behavior) = REQUIRED];
   // The role inside the project, for example lead.
   string name = 2 [(google.api.field_behavior) = REQUIRED];
+  // Answer every descendant (in tree order, with depth) and not only the direct children.
+  bool subtree = 3;
 }
 
 // GetRoleResponse is the output of GetRole.

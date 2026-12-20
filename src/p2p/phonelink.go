@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -275,12 +277,102 @@ func newEpoch() uint64 {
 	return binary.BigEndian.Uint64(b[:])>>2 + 1
 }
 
+var phoneFrameErrOnce sync.Once
+
+// phoneFrame encodes one frame. A string field that is not valid UTF-8 does not encode; the
+// callers echo only ids that are (echoID), so an error is a bug: it is logged once and the
+// frame is dropped (offer takes nil as nothing to send).
 func phoneFrame(f *p2pv1.PhoneFrame) []byte {
-	b, _ := proto.Marshal(f) // a message of generated types always encodes
+	b, err := proto.Marshal(f)
+	if err != nil {
+		phoneFrameErrOnce.Do(func() { slog.Error("p2p: encoding a phone frame", "err", err) })
+		return nil
+	}
 	return b
 }
 
+// phoneText cleans one display string the gateway puts in an outgoing phone frame: an invalid
+// byte run becomes one U+FFFD, so proto.Marshal does not fail and drop the frame (#1897). A valid
+// string is left untouched, not written back.
+func phoneText(s *string) {
+	if !utf8.ValidString(*s) {
+		*s = strings.ToValidUTF8(*s, "\uFFFD")
+	}
+}
+
+// cleanItem cleans every display string of one row. The id and agent_id are keys, not display text:
+// a bad id is refused, not rewritten (see Publish).
+func cleanItem(it *p2pv1.PhoneItem) {
+	phoneText(&it.Kind)
+	phoneText(&it.Level)
+	phoneText(&it.Project)
+	phoneText(&it.Tab)
+	phoneText(&it.Title)
+	phoneText(&it.Line)
+	phoneText(&it.DeadlineAction)
+	phoneText(&it.Machine)
+	phoneText(&it.Agent)
+	for _, a := range it.Answers {
+		phoneText(&a.Code)
+		phoneText(&a.Label)
+	}
+}
+
+// echoID is the id a refusal echoes to the phone: cut to phoneMaxID bytes on a rune boundary, and
+// empty if it is not valid UTF-8 (a string field must be).
+func echoID(id []byte) string {
+	if len(id) > phoneMaxID {
+		cut := phoneMaxID
+		for cut > 0 && !utf8.RuneStart(id[cut]) {
+			cut--
+		}
+		id = id[:cut]
+	}
+	if !utf8.Valid(id) {
+		return ""
+	}
+	return string(id)
+}
+
+var errBadField = errors.New("a field is malformed or a string field is not valid UTF-8")
+
+// scanAnswer reads, in one walk of the answer's wire, the item id and answer id (once each: a
+// repeat is reported), and the signed bytes and assertion. It fails on a malformed wire or on a
+// string field (item_id, answer_id) that is not valid UTF-8: a decoder rejects both.
+func scanAnswer(m []byte) (item, id, signed, assertion []byte, repeated bool, err error) {
+	var badUTF8 bool
+	err = walkFields(m, func(num protowire.Number, typ protowire.Type, v []byte, _ uint64) bool {
+		if typ != protowire.BytesType {
+			return true
+		}
+		switch num {
+		case 1:
+			repeated = repeated || item != nil
+			item = v
+		case 2:
+			repeated = repeated || id != nil
+			id = v
+		case 3:
+			signed = v
+		case 7:
+			assertion = v
+		default:
+			return true
+		}
+		if num <= 2 && !utf8.Valid(v) {
+			badUTF8 = true
+			return false
+		}
+		return true
+	})
+	if err == nil && badUTF8 {
+		err = errBadField
+	}
+	return
+}
+
 func resultFrame(id string, st p2pv1.PhoneAnswerStatus, reason string) []byte {
+	phoneText(&reason)
 	return phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Result{Result: &p2pv1.PhoneAnswerResult{AnswerId: id, Status: st, Reason: reason}}})
 }
 
@@ -469,9 +561,10 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 		return nil, status.Errorf(codes.ResourceExhausted, "at most %d paired phones", phoneMaxPeers)
 	}
 	for _, it := range req.GetUpserts() {
-		if it.GetId() == "" || len(it.GetId()) > phoneMaxID {
-			return nil, status.Errorf(codes.InvalidArgument, "an item id is 1 to %d bytes", phoneMaxID)
+		if it.GetId() == "" || len(it.GetId()) > phoneMaxID || !utf8.ValidString(it.GetId()) || !utf8.ValidString(it.GetAgentId()) {
+			return nil, status.Errorf(codes.InvalidArgument, "an item id is 1 to %d bytes of valid UTF-8", phoneMaxID)
 		}
+		cleanItem(it)
 	}
 	var refused []*p2pv1.RefusedItem
 	var kept []*p2pv1.PhoneItem // built only when a row is refused: the common update allocates nothing here
@@ -789,77 +882,68 @@ func (h *PhoneHub) refuseInFlight(reason string) {
 // slice of an answer frame until the app has it, so the caller must not reuse the buffer.
 // The only decoding of an answer is a scan for its item id and answer id: the bytes the
 // app gets are the bytes the phone sent.
-func (h *PhoneHub) HandleFrame(c *PhoneConn, frame []byte) {
-	var answer, push, attest, request, signIn []byte
-	var detail, open, closing []byte
+//
+// PhoneFrame's body is a oneof: a frame carries exactly one body field. The stream gate sized
+// and rate-limited the frame by its first tag, so HandleFrame takes that field's number as want
+// and reports false, for the caller to reset the stream, when the frame carries any other body
+// field or more than one. A want of 0 takes the frame's own first body field as the gate's.
+func (h *PhoneHub) HandleFrame(c *PhoneConn, frame []byte, want protowire.Number) (ok bool) {
+	var body []byte
+	var field protowire.Number
 	for b := frame; len(b) > 0; {
 		num, typ, n := protowire.ConsumeTag(b)
 		if n < 0 {
-			return
+			return true
 		}
 		b = b[n:]
 		if typ != protowire.BytesType {
 			if n = protowire.ConsumeFieldValue(num, typ, b); n < 0 {
-				return
+				return true
 			}
 			b = b[n:]
 			continue
 		}
 		v, n := protowire.ConsumeBytes(b)
 		if n < 0 {
-			return
+			return true
 		}
 		b = b[n:]
-		switch num {
-		case 3:
-			detail = v
-		case 5:
-			answer = v
-		case 14:
-			push = v
-		case 9:
-			open = v
-		case 10:
-			closing = v
-		case 16:
-			attest = v
-		case 17:
-			request = v
-		case 20:
-			signIn = v
+		if field != 0 || (want != 0 && num != want) { // a second body, or one the gate did not admit
+			return false
 		}
+		field, body = num, v
 	}
-	if push != nil {
-		h.pushToken(c, push)
-		return
-	}
-	if attest != nil {
-		h.attestFrame(c, attest)
-		return
-	}
-	if signIn != nil {
-		h.signInFrame(c, signIn)
-		return
+	switch field {
+	case 14:
+		h.pushToken(c, body)
+		return true
+	case 16:
+		h.attestFrame(c, body)
+		return true
+	case 20:
+		h.signInFrame(c, body)
+		return true
 	}
 	now := h.now()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if _, ok := h.conns[c]; !ok {
-		return
+		return true
 	}
 	c.lastSeen = now
-	switch {
-	case answer != nil:
-		h.answer(c, answer, now)
-	case request != nil:
-		h.request(c, request, now)
-	case detail != nil:
-		h.detailGet(c, detail, now)
-	case open != nil:
-		h.terminalOpen(c, open, now)
-	case closing != nil:
-		h.terminalClose(c, closing)
+	switch field {
+	case 5:
+		h.answer(c, body, now)
+	case 17:
+		h.request(c, body, now)
+	case 3:
+		h.detailGet(c, body, now)
+	case 9:
+		h.terminalOpen(c, body, now)
+	case 10:
+		h.terminalClose(c, body)
 	}
+	return true
 }
 
 // answer forwards one PhoneAnswer to the app, or says why not to the phone.
@@ -867,19 +951,15 @@ func (h *PhoneHub) answer(c *PhoneConn, ans []byte, now time.Time) {
 	// The whole answer is scanned: protobuf takes the last value of a repeated field, so a
 	// frame that names an item or an id twice is refused rather than read one way here and
 	// another way by the app.
-	item, id, repeated := scanFields(ans, 1, 2)
-	signed, assertion, _ := scanFields(ans, 3, 7)
-	refuse := func(reason string) {
-		if len(id) > phoneMaxID { // the id is echoed, so it is capped
-			id = id[:phoneMaxID]
-		}
-		c.offer(resultFrame(string(id), p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_REFUSED, reason))
+	item, id, signed, assertion, repeated, wireErr := scanAnswer(ans)
+	refuse := func(reason string) { // the id is echoed, so it is capped and valid UTF-8
+		c.offer(resultFrame(echoID(id), p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_REFUSED, reason))
 	}
 	if len(ans) > PhoneMaxAnswer {
 		refuse(phoneReasonTooLarge)
 		return
 	}
-	if repeated || len(item) == 0 || len(id) == 0 || len(id) > phoneMaxID {
+	if wireErr != nil || repeated || len(item) == 0 || len(id) == 0 || len(id) > phoneMaxID { // a malformed wire or a non-UTF-8 string is refused, as a request is
 		refuse(phoneReasonBadFrame)
 		return
 	}
@@ -962,35 +1042,57 @@ func newAnswerEvent(c *PhoneConn, id string, ans []byte, now time.Time, req bool
 	return &e.resp
 }
 
-// scanFields returns the last values of the bytes fields a and b of the encoded message m, and
-// whether either one appears twice. It stops at the first malformed field and keeps what it read.
-func scanFields(m []byte, a, b protowire.Number) (av, bv []byte, repeated bool) {
+// walkFields is the one reader of a protobuf message's outer wire for the phone request checks:
+// it calls fn for each field in order with its number and wire type. For a varint field n is the
+// value; for a bytes field v is the payload, a slice of m (no copy). Any other type is skipped
+// whole, groups included, and fn sees it with no value. fn returns false to stop early. A tag or
+// value that is malformed or runs past the end of m ends the walk with an error, after fn has
+// seen every field before it, so a caller decides whether that fails open or closed.
+func walkFields(m []byte, fn func(num protowire.Number, typ protowire.Type, v []byte, n uint64) bool) error {
 	for len(m) > 0 {
 		num, typ, n := protowire.ConsumeTag(m)
 		if n < 0 {
-			break
+			return protowire.ParseError(n)
 		}
 		m = m[n:]
-		if typ == protowire.BytesType && (num == a || num == b) {
-			v, n := protowire.ConsumeBytes(m)
-			if n < 0 {
-				break
-			}
-			m = m[n:]
-			if num == a {
-				repeated = repeated || av != nil
-				av = v
-			} else {
-				repeated = repeated || bv != nil
-				bv = v
-			}
-			continue
+		var v []byte
+		var x uint64
+		switch typ {
+		case protowire.VarintType:
+			x, n = protowire.ConsumeVarint(m)
+		case protowire.BytesType:
+			v, n = protowire.ConsumeBytes(m)
+		default:
+			n = protowire.ConsumeFieldValue(num, typ, m)
 		}
-		if n = protowire.ConsumeFieldValue(num, typ, m); n < 0 {
-			break
+		if n < 0 {
+			return protowire.ParseError(n)
 		}
 		m = m[n:]
+		if !fn(num, typ, v, x) {
+			return nil
+		}
 	}
+	return nil
+}
+
+// scanFields returns the last values of the bytes fields a and b of the encoded message m, and
+// whether either one appears twice. It stops at the first malformed field and keeps what it read.
+func scanFields(m []byte, a, b protowire.Number) (av, bv []byte, repeated bool) {
+	_ = walkFields(m, func(num protowire.Number, typ protowire.Type, v []byte, _ uint64) bool {
+		if typ != protowire.BytesType {
+			return true
+		}
+		switch num {
+		case a:
+			repeated = repeated || av != nil
+			av = v
+		case b:
+			repeated = repeated || bv != nil
+			bv = v
+		}
+		return true
+	})
 	return av, bv, repeated
 }
 
@@ -1075,8 +1177,14 @@ const PhoneRefusedBadPicture = "bad_picture"
 // PhoneRefusedBadPicture and the app gets InvalidArgument with the reason.
 func (h *PhoneHub) PublishDetail(req *p2pv1.PublishDetailRequest) error {
 	d := req.GetDetail()
+	if d != nil && !utf8.ValidString(d.GetItemId()) {
+		return status.Error(codes.InvalidArgument, "a detail's item_id is valid UTF-8")
+	}
 	if d == nil && req.GetRefused() == "" {
 		return status.Error(codes.InvalidArgument, "detail or refused is required")
+	}
+	if d != nil {
+		phoneText(&d.Hash)
 	}
 	if len(d.GetCanonical()) > PhoneMaxDetail {
 		return status.Errorf(codes.ResourceExhausted, "a detail is at most %d bytes", PhoneMaxDetail)

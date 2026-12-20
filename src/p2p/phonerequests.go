@@ -175,6 +175,8 @@ func (r PhoneRequestSigned) Bytes() ([]byte, error) {
 
 // requestResultFrame is a result; detail is the app's words and is "" for every result the gateway makes.
 func requestResultFrame(id string, st p2pv1.PhoneRequestStatus, reason, detail string) []byte {
+	phoneText(&reason)
+	phoneText(&detail)
 	return phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_RequestResult{RequestResult: &p2pv1.PhoneRequestResult{Id: id, Status: st, Reason: reason, Detail: detail}}})
 }
 
@@ -183,12 +185,9 @@ func requestResultFrame(id string, st p2pv1.PhoneRequestStatus, reason, detail s
 // a repeat of one it has a result for, and the queue. The signature, the expiry and the text are
 // the app's. Under h.mu.
 func (h *PhoneHub) request(c *PhoneConn, req []byte, now time.Time) {
-	id, text, repeated := scanFields(req, 1, 6) // the id and the text, once each
-	refuse := func(reason string) {
-		if len(id) > phoneMaxID { // the id is echoed, so it is capped
-			id = id[:phoneMaxID]
-		}
-		c.offer(requestResultFrame(string(id), p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_REFUSED, reason, ""))
+	id, text, repeated, wireErr := scanRequest(req) // the id and the text, once each
+	refuse := func(reason string) {                 // the id is echoed, so it is capped and valid UTF-8
+		c.offer(requestResultFrame(echoID(id), p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_REFUSED, reason, ""))
 	}
 	switch {
 	case !h.requests.Load():
@@ -197,7 +196,7 @@ func (h *PhoneHub) request(c *PhoneConn, req []byte, now time.Time) {
 	case len(req) > PhoneMaxRequest || len(text) > PhoneMaxRequestText:
 		refuse(phoneReasonTooLarge)
 		return
-	case repeated || len(id) == 0 || len(id) > phoneMaxID:
+	case wireErr != nil || repeated || len(id) == 0 || len(id) > phoneMaxID: // a malformed wire or a non-UTF-8 string is refused for every kind
 		refuse(phoneReasonBadRequest)
 		return
 	}
@@ -254,52 +253,22 @@ func (h *PhoneHub) request(c *PhoneConn, req []byte, now time.Time) {
 func artifactCommentRefusal(req []byte) string {
 	var kind, version uint64
 	var artifact, element, replyTo []byte
-	var malformed bool // the outer wire broke: a refusal if the kind read before it is artifact_comment
-scan:
-	for m := req; len(m) > 0; {
-		num, typ, n := protowire.ConsumeTag(m)
-		if n < 0 {
-			malformed = true
-			break
-		}
-		m = m[n:]
+	// A malformed outer wire is a refusal if the kind read before it is artifact_comment.
+	malformed := walkFields(req, func(num protowire.Number, typ protowire.Type, v []byte, n uint64) bool {
 		switch {
-		case typ == protowire.VarintType && (num == 2 || num == 13):
-			v, n := protowire.ConsumeVarint(m)
-			if n < 0 {
-				malformed = true
-				break scan
-			}
-			if num == 2 {
-				kind = v
-			} else {
-				version = v
-			}
-			m = m[n:]
-			continue
-		case typ == protowire.BytesType && (num == 12 || num == 14 || num == 15):
-			v, n := protowire.ConsumeBytes(m)
-			if n < 0 {
-				malformed = true
-				break scan
-			}
-			switch num {
-			case 12:
-				artifact = v
-			case 14:
-				element = v
-			default:
-				replyTo = v
-			}
-			m = m[n:]
-			continue
+		case typ == protowire.VarintType && num == 2:
+			kind = n
+		case typ == protowire.VarintType && num == 13:
+			version = n
+		case typ == protowire.BytesType && num == 12:
+			artifact = v
+		case typ == protowire.BytesType && num == 14:
+			element = v
+		case typ == protowire.BytesType && num == 15:
+			replyTo = v
 		}
-		if n = protowire.ConsumeFieldValue(num, typ, m); n < 0 {
-			malformed = true
-			break
-		}
-		m = m[n:]
-	}
+		return true
+	}) != nil
 	// An enum is read as an int32 by every decoder: the bits above 32 are dropped, so 4|1<<32 is
 	// ARTIFACT_COMMENT to the app and must be one here.
 	if int32(kind) != phoneCommentKind {
@@ -315,29 +284,18 @@ scan:
 		return phoneReasonBadVersion
 	}
 	var ek, id []byte
-	for m := element; len(m) > 0; {
-		num, typ, n := protowire.ConsumeTag(m)
-		if n < 0 {
-			return phoneReasonBadElement
-		}
-		m = m[n:]
-		if typ == protowire.BytesType && (num == 1 || num == 2) {
-			v, n := protowire.ConsumeBytes(m)
-			if n < 0 {
-				return phoneReasonBadElement
-			}
-			if num == 1 {
+	if walkFields(element, func(num protowire.Number, typ protowire.Type, v []byte, _ uint64) bool {
+		if typ == protowire.BytesType {
+			switch num {
+			case 1:
 				ek = v
-			} else {
+			case 2:
 				id = v
 			}
-			m = m[n:]
-			continue
 		}
-		if n = protowire.ConsumeFieldValue(num, typ, m); n < 0 {
-			return phoneReasonBadElement
-		}
-		m = m[n:]
+		return true
+	}) != nil {
+		return phoneReasonBadElement
 	}
 	if (string(ek) != PhoneElementNode && string(ek) != PhoneElementEdge) || len(id) == 0 || len(id) > phoneMaxArtifact {
 		return phoneReasonBadElement
@@ -457,9 +415,10 @@ func (h *PhoneHub) PublishOffers(offers *p2pv1.PhoneOffers) error {
 			return status.Errorf(codes.ResourceExhausted, "at most %d offers in a list", PhoneMaxOffers)
 		}
 		for i, o := range l {
-			if o.GetId() == "" || len(o.GetId()) > phoneMaxID {
-				return status.Errorf(codes.InvalidArgument, "offer %d: an id is 1 to %d bytes", i, phoneMaxID)
+			if o.GetId() == "" || len(o.GetId()) > phoneMaxID || !utf8.ValidString(o.GetId()) {
+				return status.Errorf(codes.InvalidArgument, "offer %d: an id is 1 to %d bytes of valid UTF-8", i, phoneMaxID)
 			}
+			phoneText(&o.Label) // before the cap: a run of bad bytes is one character
 			if tooLong(o.GetLabel(), phoneMaxProject) {
 				return status.Errorf(codes.InvalidArgument, "offer %d: a label is at most %d characters", i, phoneMaxProject)
 			}
@@ -485,4 +444,50 @@ func (h *PhoneHub) PublishOffers(offers *p2pv1.PhoneOffers) error {
 	}
 	h.set(&h.offers, frame, true)
 	return nil
+}
+
+// requestStrings are the fields PhoneRequest declares as string: id, target, name, project, text,
+// target_kind, artifact, reply_to. A decoder rejects any of them that is not valid UTF-8.
+const requestStrings = 1<<1 | 1<<3 | 1<<4 | 1<<5 | 1<<6 | 1<<11 | 1<<12 | 1<<15
+
+// scanRequest reads, in one walk, the id and the text (once each: a repeat is reported) and fails
+// on a malformed wire, or on a string field of the request or of its element that is not valid UTF-8.
+func scanRequest(req []byte) (id, text []byte, repeated bool, err error) {
+	var badField bool
+	err = walkFields(req, func(num protowire.Number, typ protowire.Type, v []byte, _ uint64) bool {
+		if typ != protowire.BytesType {
+			return true
+		}
+		switch {
+		case num == 14: // ArtifactElement: decoded whatever the kind; its kind and id are strings
+			badField = !elementStringsValid(v)
+		case num < 64 && requestStrings>>num&1 != 0:
+			badField = !utf8.Valid(v)
+		}
+		switch num {
+		case 1:
+			repeated = repeated || id != nil
+			id = v
+		case 6:
+			repeated = repeated || text != nil
+			text = v
+		}
+		return !badField
+	})
+	if err == nil && badField {
+		err = errBadField
+	}
+	return id, text, repeated, err
+}
+
+// elementStringsValid is false if an ArtifactElement is malformed or its kind or id is not valid UTF-8.
+func elementStringsValid(m []byte) bool {
+	ok := true
+	if walkFields(m, func(num protowire.Number, typ protowire.Type, v []byte, _ uint64) bool {
+		ok = ok && (typ != protowire.BytesType || num > 2 || utf8.Valid(v))
+		return ok
+	}) != nil {
+		return false
+	}
+	return ok
 }

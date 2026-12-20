@@ -74,6 +74,11 @@ pub struct Task {
     /// The forge issue this task is linked to (atlas/rfc/0046). Unset is none.
     #[prost(message, optional, tag="22")]
     pub issue: ::core::option::Option<IssueRef>,
+    /// The absolute folder paths this task is about, usually set on a project (a root) as
+    /// its checkout or working folder, such as /Users/me/company/croai. A ListTasks or
+    /// ListNext with folder finds the task by them. Stored cleaned, without a trailing slash.
+    #[prost(string, repeated, tag="24")]
+    pub folders: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// IssueRef is the link from a task to a forge issue. The link is task data: it travels
 /// with the op log. What the node last read from the forge (observed) is node-local.
@@ -247,6 +252,13 @@ pub struct ListTasksRequest {
     /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="10")]
     pub page_token: ::prost::alloc::string::String,
+    /// Your working folder, as an absolute path. Only the project bound to it and its
+    /// subtree, the project itself included: the task whose folders hold the longest path
+    /// that is this folder or a parent of it (/a/b holds /a/b/c, not /a/bc). depth counts
+    /// levels under that task. Not with parent_id or roots. When no task is bound to it,
+    /// the answer is empty and hint says how to bind one.
+    #[prost(string, tag="11")]
+    pub folder: ::prost::alloc::string::String,
 }
 /// ListTasksResponse is the output of ListTasks.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -260,6 +272,9 @@ pub struct ListTasksResponse {
     /// How many tasks match, over every page.
     #[prost(int32, tag="3")]
     pub total: i32,
+    /// Set when folder is bound to no task: it says how to bind the folder to a project.
+    #[prost(string, tag="4")]
+    pub hint: ::prost::alloc::string::String,
 }
 /// GetTaskRequest is the input of GetTask.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -369,6 +384,10 @@ pub struct AddTaskRequest {
     /// Labels, such as docs or bug.
     #[prost(string, repeated, tag="9")]
     pub labels: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The absolute folder paths the task is about, for a project its working folders.
+    /// ListTasks and ListNext with folder find it by them. A relative path is refused.
+    #[prost(string, repeated, tag="17")]
+    pub folders: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// Who works on it.
     #[prost(string, tag="10")]
     pub assignee: ::prost::alloc::string::String,
@@ -434,7 +453,7 @@ pub struct UpdateTaskRequest {
     /// The new values of the fields update_mask names.
     #[prost(message, optional, tag="3")]
     pub task: ::core::option::Option<Task>,
-    /// The fields to change: title, body, size, hours, start_on, due_on, labels,
+    /// The fields to change: title, body, size, hours, start_on, due_on, labels, folders,
     /// assignee, repository_id, acceptance, evidence, pr and issue (an unset issue clears the link).
     #[prost(message, optional, tag="4")]
     pub update_mask: ::core::option::Option<::pbjson_types::FieldMask>,
@@ -654,6 +673,11 @@ pub struct ListNextRequest {
     /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="6")]
     pub page_token: ::prost::alloc::string::String,
+    /// Your working folder, as an absolute path: only the project bound to it and its
+    /// subtree, as ListTasks folder finds it. Not with parent_id. When no task is bound to
+    /// it, the answer is empty and hint says how to bind one.
+    #[prost(string, tag="7")]
+    pub folder: ::prost::alloc::string::String,
 }
 /// ListNextResponse is the output of ListNext.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -665,7 +689,8 @@ pub struct ListNextResponse {
     #[prost(string, tag="2")]
     pub next_page_token: ::prost::alloc::string::String,
     /// Set when no task is ready but open tasks are in backlog: it says how many and how
-    /// to make one ready. Also set when no task is open at all (every task is done or dropped).
+    /// to make one ready. Also set when no task is open at all (every task is done or
+    /// dropped), and when folder is bound to no task.
     #[prost(string, tag="3")]
     pub hint: ::prost::alloc::string::String,
 }
@@ -936,6 +961,44 @@ pub struct Role {
     /// the lease times, with no session, node, pane, session names or log entries.
     #[prost(bool, tag="11")]
     pub restricted: bool,
+    /// The id (project/name) of the role this one hangs under, set at its first claim and
+    /// never moved. Empty for a root role.
+    #[prost(string, tag="12")]
+    pub parent: ::prost::alloc::string::String,
+    /// The roles that name this one as their parent, oldest id first. GetRole fills it (the
+    /// direct children, or every descendant in tree order with GetRoleRequest.subtree).
+    #[prost(message, repeated, tag="13")]
+    pub children: ::prost::alloc::vec::Vec<RoleChild>,
+}
+/// RoleChild is one child (or descendant) role in a parent's answer: who holds it, whether
+/// its lease is live, and when its holder last wrote a note.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RoleChild {
+    #[prost(string, tag="1")]
+    pub project: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub name: ::prost::alloc::string::String,
+    /// The role's id: the project, a slash, the name.
+    #[prost(string, tag="3")]
+    pub role: ::prost::alloc::string::String,
+    /// The id of its own parent; for a direct child this is the answered role.
+    #[prost(string, tag="4")]
+    pub parent: ::prost::alloc::string::String,
+    /// The holder's name as people read it; empty while nobody holds the role.
+    #[prost(string, tag="5")]
+    pub holder_name: ::prost::alloc::string::String,
+    /// Whether the holder's lease is live now. A held role with live false has a lapsed lease.
+    #[prost(bool, tag="6")]
+    pub live: bool,
+    /// The lease: epoch always, until and seen_at while held.
+    #[prost(message, optional, tag="7")]
+    pub lease: ::core::option::Option<RoleLease>,
+    /// When the holder last wrote a note to the handoff log. Unset if it never has.
+    #[prost(message, optional, tag="8")]
+    pub last_note_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    /// 1 for a direct child, 2 for a grandchild, and so on.
+    #[prost(int32, tag="9")]
+    pub depth: i32,
 }
 /// RoleConflict says two sessions claimed one epoch.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1061,6 +1124,12 @@ pub struct ClaimRoleRequest {
     /// to renew: 0 or a wrong one is refused as stale.
     #[prost(int64, tag="8")]
     pub epoch: i64,
+    /// The id (project/name) of the parent role. It must exist (have been claimed once) and
+    /// must not be this role or one of its descendants. It is set by the first claim that
+    /// names one and never moved: a later claim naming another parent is refused, naming the
+    /// same one or none is fine.
+    #[prost(string, tag="9")]
+    pub parent: ::prost::alloc::string::String,
 }
 /// ClaimRoleResponse is the output of ClaimRole.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1190,6 +1259,9 @@ pub struct GetRoleRequest {
     /// The role inside the project, for example lead.
     #[prost(string, tag="2")]
     pub name: ::prost::alloc::string::String,
+    /// Answer every descendant (in tree order, with depth) and not only the direct children.
+    #[prost(bool, tag="3")]
+    pub subtree: bool,
 }
 /// GetRoleResponse is the output of GetRole.
 #[derive(Clone, PartialEq, ::prost::Message)]

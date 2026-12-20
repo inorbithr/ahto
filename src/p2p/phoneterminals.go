@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -144,7 +145,10 @@ func (h *PhoneHub) PublishShares(terminals []*p2pv1.PhoneTerminal) error {
 		return status.Errorf(codes.ResourceExhausted, "at most %d shared terminals", PhoneMaxShares)
 	}
 	for i, t := range terminals {
+		phoneText(&t.Title) // before the cap: a run of bad bytes is one character
 		switch {
+		case !utf8.ValidString(t.GetTerminalId()) || !utf8.ValidString(t.GetAgentId()):
+			return status.Errorf(codes.InvalidArgument, "terminal %d: an id is valid UTF-8", i)
 		case t.GetTerminalId() == "" || len(t.GetTerminalId()) > phoneMaxID:
 			return status.Errorf(codes.InvalidArgument, "terminal %d: an id is 1 to %d bytes", i, phoneMaxID)
 		case len(t.GetAgentId()) > phoneMaxID:

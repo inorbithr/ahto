@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -69,6 +70,9 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 	}
 	if caKey != nil && ca == nil {
 		ca = p2p.TagEd25519(caKey[ed25519.SeedSize:])
+	}
+	if ca == nil {
+		warnMemberWithoutCA(n.ID)
 	}
 	boot, err := authorityVoters(n, nd.ID())
 	if err != nil {
@@ -137,9 +141,11 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 // `ahto p2p network` prints the sign-in fingerprint on a member node, where the genesis
 // arrives by sync, as it does on the node that founded the network (signInFingerprint reads
 // the one file). The log's hook only starts the one write; a commit costs one atomic load
-// afterwards. A genesis that differs from the one already at path is logged and left alone.
+// afterwards. A genesis that differs from the one already at path is left alone and logged
+// once per process (warned), not on every change the log makes after it.
 func keepGenesis(path, network string, log *p2p.LogV2) {
 	var busy, done atomic.Bool
+	var warned sync.Once
 	log.OnChange(func() {
 		if done.Load() || busy.Swap(true) {
 			return
@@ -147,7 +153,9 @@ func keepGenesis(path, network string, log *p2p.LogV2) {
 		safego.Go("p2p keep genesis", func() {
 			kept, err := log.KeepGenesis(path)
 			if err != nil {
-				slog.Error("p2p: the identity log's genesis is not kept", "network", network, "path", path, "err", err)
+				warned.Do(func() {
+					slog.Error("p2p: the identity log's genesis is not kept", "network", network, "path", path, "err", err)
+				})
 			}
 			if kept {
 				done.Store(true)
@@ -156,6 +164,13 @@ func keepGenesis(path, network string, log *p2p.LogV2) {
 			busy.Store(false)
 		})
 	})
+}
+
+// warnMemberWithoutCA logs, once per network at start, that an authority member names no CA:
+// the node then trusts the first founding record it sees. It does not refuse to start, since
+// `ahto p2p ca init` runs against such an entry before the ca is known.
+func warnMemberWithoutCA(network string) {
+	slog.Warn("p2p: authority.member is set but the network has no ca: this node will trust the first founding record it sees; add the ca that `ahto p2p ca init` printed to the network entry", "network", network)
 }
 
 // caHolder is the CA key of network n when this node is run as the CA holder

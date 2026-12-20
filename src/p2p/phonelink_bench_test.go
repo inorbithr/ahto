@@ -55,7 +55,7 @@ func BenchmarkPhoneAnswerForward(b *testing.B) {
 			}
 			b.StartTimer()
 		}
-		h.HandleFrame(c, frames[i%len(frames)])
+		h.HandleFrame(c, frames[i%len(frames)], 0)
 	}
 }
 
@@ -313,7 +313,7 @@ func BenchmarkPhoneTerminalFrame(b *testing.B) {
 	for len(w.ch) > 0 {
 		<-w.ch
 	}
-	h.HandleFrame(c, open)
+	h.HandleFrame(c, open, 0)
 	req := (<-w.ch).GetTerminalRequested().GetRequestId()
 	h.reqs[req].rate, h.reqs[req].tokens = 1<<40, 1<<40
 	f := &p2pv1.TerminalFrame{TerminalId: "t1", RequestId: req, Data: make([]byte, 1<<10)}
@@ -412,7 +412,7 @@ func BenchmarkPhoneRequestForward(b *testing.B) {
 			}
 			b.StartTimer()
 		}
-		h.HandleFrame(c, frames[i%len(frames)])
+		h.HandleFrame(c, frames[i%len(frames)], 0)
 	}
 }
 

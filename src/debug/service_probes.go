@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
@@ -39,17 +38,9 @@ func (s *Server) note(action, person, target string, err error) {
 // gateway's own origin may approve.
 func (s *Server) RequireSignIn(on bool) { s.signIn.Store(on) }
 
-// incoming is one value of the metadata the gateway wrote about the caller.
-func incoming(ctx context.Context, key string) string {
-	if v := metadata.ValueFromIncomingContext(ctx, key); len(v) > 0 {
-		return v[0]
-	}
-	return ""
-}
-
 // who names the caller in a probe: the signed-in person, else "local".
 func who(ctx context.Context) string {
-	if p := incoming(ctx, protocol.MDPerson); p != "" {
+	if p := protocol.FromGateway(ctx, protocol.MDPerson); p != "" {
 		return p
 	}
 	return "local"
@@ -102,7 +93,7 @@ func (s *Server) CreateProbe(ctx context.Context, req *debugv1.CreateProbeReques
 	if err := st.checkSite(ctx, p); err != nil {
 		var ns errNoSite
 		if errors.As(err, &ns) {
-			s.note("debug.probe.create", incoming(ctx, protocol.MDPerson), "", err)
+			s.note("debug.probe.create", protocol.FromGateway(ctx, protocol.MDPerson), "", err)
 			return nil, status.Error(codes.InvalidArgument, ns.msg)
 		}
 		return nil, internal(err)
@@ -111,7 +102,7 @@ func (s *Server) CreateProbe(ctx context.Context, req *debugv1.CreateProbeReques
 	if err != nil {
 		err = probeErr(err, "", codes.ResourceExhausted)
 	}
-	s.note("debug.probe.create", incoming(ctx, protocol.MDPerson), r.ID, err)
+	s.note("debug.probe.create", protocol.FromGateway(ctx, protocol.MDPerson), r.ID, err)
 	if err != nil {
 		return nil, err
 	}
@@ -128,9 +119,9 @@ func (s *Server) ApproveProbe(ctx context.Context, req *debugv1.ApproveProbeRequ
 	if err != nil {
 		return nil, err
 	}
-	person := incoming(ctx, protocol.MDPerson)
+	person := protocol.FromGateway(ctx, protocol.MDPerson)
 	switch {
-	case incoming(ctx, protocol.MDOrigin) == "":
+	case protocol.FromGateway(ctx, protocol.MDOrigin) == "":
 		err = status.Error(codes.PermissionDenied, "only a person in the browser approves a probe")
 	case s.signIn.Load() && person == "":
 		err = status.Error(codes.PermissionDenied, "sign in to approve a probe")
@@ -190,7 +181,7 @@ func (s *Server) RemoveProbe(ctx context.Context, req *debugv1.RemoveProbeReques
 	if err != nil {
 		err = probeErr(err, req.GetId(), codes.FailedPrecondition)
 	}
-	s.note("debug.probe.remove", incoming(ctx, protocol.MDPerson), req.GetId(), err)
+	s.note("debug.probe.remove", protocol.FromGateway(ctx, protocol.MDPerson), req.GetId(), err)
 	if err != nil {
 		return nil, err
 	}

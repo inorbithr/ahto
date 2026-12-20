@@ -10,6 +10,7 @@ import (
 
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
@@ -23,6 +24,7 @@ const PhoneProtoName = "phone"
 const (
 	PhoneMaxFrame    = 128 << 10 // a frame either way; over it the stream is reset
 	phoneMaxSmall    = 1 << 10   // a hello, detail_get or ping from the phone
+	phoneMaxSignIn   = 4 << 10   // a sign-in: the state, the code and the completion key
 	phoneAnswerRate  = 10        // answers per second per stream
 	phoneAnswerBurst = 20
 	phoneDetailRate  = 4 // detail requests per second per stream
@@ -39,6 +41,9 @@ const (
 	// A request is field 17: its tag is the varint 0x8a 0x01 (a field over 15 takes two bytes).
 	tagRequest  = 0x8a
 	tagRequest2 = 0x01
+	// A sign-in is field 20: the varint 0xa2 0x01.
+	tagSignIn  = 0xa2
+	tagSignIn2 = 0x01
 )
 
 // Variables so a test can shorten them.
@@ -209,14 +214,17 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 		if n == 0 {
 			continue
 		}
+		var want protowire.Number // the one body field the gate admits; HandleFrame refuses any other
 		switch frame[0] {
 		case tagAnswer:
+			want = 5
 			if !answers.allowOne(now) {
 				_ = st.Reset() // a flood
 				return
 			}
 		case tagRequest:
-			if n < 2 || frame[1] != tagRequest2 { // field 17 and no other
+			want = 17
+			if n < 2 || frame[1] != tagRequest2 { // the frame starts with field 17's tag
 				_ = st.Reset()
 				return
 			}
@@ -224,17 +232,26 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 				hub.RefuseRequest(c, frame, phoneReasonRateLimited)
 				continue
 			}
+		case tagSignIn:
+			want = 20
+			if n > phoneMaxSignIn || n < 2 || frame[1] != tagSignIn2 || !details.allowOne(now) {
+				_ = st.Reset()
+				return
+			}
 		case tagPush:
+			want = 14
 			if n > phoneMaxSmall || !details.allowOne(now) {
 				_ = st.Reset()
 				return
 			}
 		case tagAttest:
+			want = 16
 			if n > phoneMaxAttest || n < 2 || frame[1] != 0x01 || !details.allowOne(now) {
 				_ = st.Reset()
 				return
 			}
 		case tagDetail, tagTermOpen, tagTermClose: // the phone's only terminal messages; any other tag, a frame or input, resets
+			want = protowire.Number(frame[0] >> 3)
 			if n > phoneMaxSmall || !details.allowOne(now) {
 				_ = st.Reset()
 				return
@@ -249,7 +266,10 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 			_ = st.Reset()
 			return
 		}
-		hub.HandleFrame(c, frame)
+		if !hub.HandleFrame(c, frame, want) { // a second body field, or one other than the gate admitted
+			_ = st.Reset()
+			return
+		}
 	}
 }
 

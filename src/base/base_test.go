@@ -254,6 +254,12 @@ func TestGetSandbox(t *testing.T) {
 	if it := got.GetItems()[0]; it.GetName() != "landlock" || it.GetStatus() != "ok" || it.GetValue() != "abi 4" || it.GetReason() == "" {
 		t.Errorf("item %v", it)
 	}
+	// A probe time in another zone is still answered in UTC (issue 1885).
+	zoned := sandboxReport()
+	zoned.ProbedAt = time.Date(2026, 12, 18, 11, 0, 0, 0, time.FixedZone("CEST", 2*60*60))
+	if z, _ := (&Service{Sandbox: func() *sandbox.Report { return zoned }}).GetSandbox(t.Context(), &basev1.GetSandboxRequest{}); z.GetProbedAt() != "2026-12-18T09:00:00Z" {
+		t.Errorf("probed_at %q, want 2026-12-18T09:00:00Z", z.GetProbedAt())
+	}
 	s.Public = true
 	if anon, _ := s.GetSandbox(t.Context(), &basev1.GetSandboxRequest{}); anon.GetOs() != "" || anon.GetProbedAt() != "" || len(anon.GetItems()) != 0 {
 		t.Errorf("a public gateway answered a caller who is no person: %v", anon)

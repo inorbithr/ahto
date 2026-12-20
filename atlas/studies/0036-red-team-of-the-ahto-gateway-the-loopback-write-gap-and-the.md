@@ -760,6 +760,52 @@ do not count (`TestReviewedNote`, with the shape of markdown.tsx:185). The reaso
 `aside_reason` (security.proto field 25, `query.Finding.AsideReason`, set from `Hit.Reason`), so the API answer
 carries it (`TestAsideReason`).
 
+## Red team (2026-12-19): a phone frame was gated as one body and handled as another
+
+**What was believed.** RFC 0052's phone stream picks a frame's size cap and rate limit from the
+kind of body it carries, so a paired phone cannot send more requests or answers than its budgets
+allow, nor a larger body than its kind permits. `PhoneFrame.Body` is a oneof, so a frame has one
+body.
+
+**Method.** Code reading on main `4d0af163` found that the stream gate (`src/p2p/phonestream.go`)
+looked only at a frame's first tag, while `HandleFrame` (`src/p2p/phonelink.go`) read every field
+and dispatched by a fixed priority. The attacker assumed is an admitted phone, a paired member that
+writes raw frames on its own stream. A lab test in package `p2p` wrote such frames over a real
+stream to a hub with a fake app: first a run of oversized requests that spends the per-phone request
+budget, then frames whose first tag is a detail with a request behind it, then a plain request as a
+control. A second test sent a request-tagged frame with an answer behind it. No shared host,
+gateway or phone was touched.
+
+**Result.** Proven on `4d0af163`, 3 of 3 runs. The requests behind a detail tag were relayed to the
+app without the per-phone request budget, while the control request right after was refused as
+rate limited. On two streams that is about 8 extra requests a second. The answer behind a request
+tag was handled as an answer, so the answer limiter was skipped. An attestation behind an answer
+tag got the 128 KiB frame cap instead of 16 KiB, once per challenge, which is negligible. A frame
+that held only a sign-in (field 20) had no gate case and reset the stream. Rated Low (CVSS 4.0
+`AV:N/AC:L/AT:N/PR:L/UI:N/VC:N/VI:N/VA:L/SC:N/SI:N/SA:N`): a paired phone can send its member
+somewhat more requests and answers than the budgets allow. It cannot read, sign or approve anything
+it could not already.
+
+**What was built.**
+- #1896, merged as `834c44f3` (Study 0131): `HandleFrame(c, frame, want)` takes the tag the gate
+  admitted and resets the stream on a second body field or a different one; sign-in gets its own
+  gate case (4 KiB, the detail limiter). Tests in `src/p2p/phone_frame_gate_test.go`.
+- #1895, merged as `2053ff67` (Study 0130): one protowire walker for phone requests and answers. A
+  frame with a malformed tail, invalid UTF-8 in a string field or a malformed nested element is
+  refused for every kind instead of being read as far as it parsed. While reviewing it the red team
+  found two cases it first missed (invalid UTF-8, then a malformed artifact element); both were
+  fixed before merge. Tests in `src/p2p/phonewalk_test.go`.
+
+The red team ran its lab tests against each fix head (`57f97a8b`, then `07b18f89`): the smuggled
+frames reset the stream with nothing relayed, and every malformed case was refused. Both tests
+get through on `4d0af163`. Each squash tree was checked against the reviewed head, and the tests
+were re-run on main `e81f38c9` (174 phone tests pass). The demo runs `v0.2.9-27-ge81f38c9`
+(checked by one signed-out GET), which contains both merges.
+
+**Lesson.** When a message type is a oneof, the reader that enforces limits and the reader that
+acts must agree on which single field the frame holds. Make the dispatcher refuse anything the
+gate did not admit.
+
 ## Red team (2026-12-19): the demo proxy read a client address from X-Forwarded-For
 
 **What was believed.** The demo's Caddy (deploy role `Caddyfile.j2`) hands the gateway one client
@@ -880,6 +926,52 @@ The advisory was published after the release that carried the fix: affected < 0.
 **Lesson.** A route mounted beside `Invoke` inherits none of its checks. The mount now refuses a
 surface that does not say how it is authorized, so the next such route fails closed rather than
 open.
+
+## Red team (2026-12-14): a member's reads did not follow the node's share list (GHSA-rpwg-cjvh-r8hx)
+
+**What was believed.** A node's share list (RFC 0034) says which repositories the node makes
+available to a P2P network, and a signed-in member from another machine reads only those. The
+first red team already noted that the share list's own doc comment claims it holds on every
+data-out path (see "What we believed" above).
+
+**Method.** Code reading on main `566da9a4` found that `protocol.Options.Authorize` decided a
+member's read from the member role alone: `Shares.Allows` was not consulted for gateway reads. The
+attacker assumed is a remote session holding the network-wide member role, on a node with
+sign-in on and a share list that leaves some repositories out. A throwaway in-process Go test on
+main `e2fce6c8` (deleted afterwards) built such a session and asked for a repository the share list
+does not share. No live instance or shared host was used.
+
+**Result.** The remote member was allowed `GetTree` on the unshared repository and
+`ListRepositories` over every repository on the node; repository names also showed in the build
+record that `GetInfo` and `WatchStatus` return. Admin sessions, sessions on the node itself and
+scoped member grants that name a repository were allowed by design and still are. Rated High
+(CWE-863, CVSS 4.0 `AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N`, about 7.1 from the
+4.0 table):
+anyone given the member role could read every repository on the node, not only the shared ones.
+Nothing could be written.
+
+**What was built (#1701, merged as `3f2a8414`, first released in 0.2.5).**
+- A member's read of a named repository is allowed only when the share list shares it with the
+  network for reading. Reads across repositories (`ListRepositories`, `RunQuery`, `StreamQuery`,
+  `ListFolders`, `WatchSnapshots`) are refused for such a session, and a read that names no
+  repository fails closed except for a fixed list of node-level reads (`Ping`, `GetInfo`,
+  `ListServices`, `WatchStatus`, `GetAuthorityStatus`).
+- The exemption for a caller on the node itself needs the loopback flag; with `allow_remote` on,
+  that flag needs the write token, so a proxy on the same machine does not count as local.
+- Repository names in build records are shown only to an admin or a loopback caller.
+- Tests in `src/identity/authorize_test.go`: `TestMemberReadFollowsShares`,
+  `TestMemberReadsLocalSocketFollowShares`, `TestBuildRecordNamesNeedListRepositories`.
+
+The red team checked that the fix's regression test fails on main before the fix and passes on
+the fix head and on the merged commit, and that a remote member is still refused on later mains.
+The advisory GHSA-rpwg-cjvh-r8hx was published on 2026-12-17 with 0.2.5 as the patched version.
+Two later changes touch the same rule: after #1701 the agent credential's network-wide grant was
+refused through a containerized gateway's published port (Study 0115), and only a member node,
+not a relay or bootstrap node, gets repositories from the share list (#1813, `c9a73c1a`).
+
+**Lesson.** A doc comment that says a check holds everywhere is a claim to test, not a fact. Put
+the share list in the one place every read is decided, and fail closed for any read that names no
+repository.
 
 ## Red team (2026-12-14): the requester of a co-signed action was not proven (RFC 0050)
 
