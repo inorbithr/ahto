@@ -86,6 +86,7 @@ holds the artifact id (as it holds a task id for tasks). The body is JSON, at mo
 | `artifact.comment` | `version`, `element` (`kind` `node` or `edge`, `id`; absent for the whole picture), `text` (1 to 1024 bytes), `reply_to`, `via` (absent or `phone`, with `device_id`) | a comment, same limits as RFC 0052 |
 | `artifact.resolve` | `comment` (op id), `resolved` (bool) | set or clear a comment's resolved flag; last change wins per field (ADR 0014) |
 | `artifact.retitle` | `title` | rename |
+| `artifact.private` | `private` (bool) | stop (true) or resume (false) sharing this artifact's later ops; what a peer holds stays |
 | `artifact.remove` | none | a tombstone; versions and comments stay in the log, the view hides them |
 
 Term's approval, roles and head choice are ops too, but their kinds belong to the phase-2 design on Term's side;
@@ -112,12 +113,16 @@ op_id = sha256( "ahto-op-v3" \n network \n scope \n peer \n seq \n prev_hash \n 
 | `artifact:<artifact id>` | every `artifact.*` op | new |
 | `project:<project id>` | ops about a project as a whole (reserved; none is defined by this RFC) | new |
 
-- A task id never contains `:` (task ids are hex or slash paths; to verify against `src/task/ids.go` in phase 1,
-  with a test that fails the build if that ever changes), so the three spellings cannot collide.
+- A task id never contains `:`: task ids are ULIDs (`src/task/write.go`, `ulid.New`), Crockford base32 with no
+  `:`. Phase 1 adds a test that fails the build if that ever changes, so the three spellings cannot collide.
 - The scope is checked against the kind: an `artifact.*` op in a task scope, or a task op in `artifact:`, is
   refused (`bad_scope`). The receiver recomputes the id from its own view of the scope.
 - The `prev_hash` chain stays per author across all scopes of the network (RFC 0056 2.1), so a dropped op in any
   artifact breaks the author's next op, as it does for tasks.
+- A private artifact's ops are outside that chain. They are signed into a chain local to the node, as a v1 op is,
+  and never enter the author's network chain; otherwise peers would see a gap where a private op was held back and
+  refuse the author's next shared op. Once `artifact.private` sets `private: true`, every later op of that artifact
+  goes to the local chain. Ops already shared stay where they are.
 - The sharing unit is the project. An artifact's `artifact.create` names its project in the body, and the share
   rule of RFC 0056 (the project's `shared_with`) decides whether ops of that artifact travel. The artifact scope
   exists so an op is valid for one artifact only and so a per-artifact check and cursor are cheap, not to share
@@ -250,7 +255,7 @@ as an item, unchanged by this RFC.
   artifact is readable by a stranger, a peer that was removed (their later ops are refused as RFC 0059 removal
   does for every op), or a public visitor.
 - **`private`.** `artifact.create` may set `private: true`. A private artifact's ops and blobs never leave the
-  node, the same way a v1 op never does; setting it later is an `artifact.retitle`-like op that stops future
+  node, the same way a v1 op never does; setting it later is an `artifact.private` op that stops future
   sync but cannot recall what a peer already holds, and the UI says so. (A recall is not promised.)
 - **`never_share` (RFC 0061).** The check is asked before any artifact op or blob leaves the node, with the one
   share rule of RFC 0056 step 10: an artifact whose project's root task is linked to a barred repository is not
@@ -309,7 +314,7 @@ flowchart LR
 
 ## Tests
 
-Grouped, per phase, on nevio-server when heavy; the Mac runs only quick `-run` tests.
+Grouped, per phase, on the build host when heavy; the Mac runs only quick `-run` tests.
 
 - **Hash and scope (1).** A task op's v3 id is byte-identical to RFC 0056's test vector; an `artifact:` op's id
   differs when the artifact id, the network or the author changes; a v1 op is refused on import into a network;
@@ -323,7 +328,8 @@ Grouped, per phase, on nevio-server when heavy; the Mac runs only quick `-run` t
 - **Blobs (4).** Hash mismatch and size mismatch refused and cleaned up, partial write on crash leaves nothing
   named, allowlist, per-project cap, retention sweep removes only the unreferenced after the grace period.
 - **Sync (5).** Two gateways in a test network converge on the same heads in any arrival order; a replay changes
-  nothing; a private artifact and a barred project never leave (the peer receives nothing and learns nothing);
+  nothing; a private artifact and a barred project never leave (the peer receives nothing and learns nothing); an author
+  who writes a private artifact op between two shared ops still has the second shared op accepted (no chain gap);
   an older peer skips the unknown kinds; a removed member's op is refused.
 - **Blob fetch (6).** Fetch from the origin and from a third peer; a peer serving wrong bytes is cut off; a soak
   of 1,000 blobs under `-race` shows goroutines back to baseline and a flat heap after GC; pprof heap and CPU
