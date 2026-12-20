@@ -144,6 +144,62 @@ func TestCallerLoopbackMetadata(t *testing.T) {
 	}
 }
 
+// The gateway's caller keys are authoritative: a value already in the outgoing metadata
+// (here forged ones for every key, plus an unrelated one) is replaced by the gateway's, or
+// dropped for a key the gateway sets nothing for, and the backend reads only the gateway's.
+func TestOutgoingCallerKeysReplaceAnyValue(t *testing.T) {
+	forged := metadata.Pairs(MDPerson, "forged", MDOrigin, "forged", MDClient, "forged", MDSurface, "forged",
+		MDAddr, "forged", MDSession, "forged", MDLoopback, "1", "x-trace-id", "t1")
+	base := metadata.NewOutgoingContext(context.Background(), forged)
+	c := &Caller{Origin: "https://o", Client: "ua"}
+	in := func(ctx context.Context) context.Context {
+		md, _ := metadata.FromOutgoingContext(c.outgoing(ctx, "p1", SurfaceREST))
+		return metadata.NewIncomingContext(context.Background(), md)
+	}
+	got := in(base)
+	for key, want := range map[string]string{MDPerson: "p1", MDOrigin: "https://o", MDClient: "ua", MDSurface: SurfaceREST,
+		MDAddr: "", MDSession: "", MDLoopback: ""} {
+		if v := FromGateway(got, key); v != want {
+			t.Errorf("%s: backend read %q; want %q", key, v, want)
+		}
+		if n := len(metadata.ValueFromIncomingContext(got, key)); n > 1 {
+			t.Errorf("%s: %d values", key, n)
+		}
+	}
+	if v := FromGateway(got, "x-trace-id"); v != "t1" {
+		t.Errorf("unrelated key: %q; want t1", v)
+	}
+	c = &Caller{Addr: "203.0.113.7", HasSession: true, Loopback: true}
+	got = in(base)
+	if v := FromGateway(got, MDAddr); v != "203.0.113.7" {
+		t.Errorf("addr %q", v)
+	}
+	if v := FromGateway(got, MDLoopback); v != "1" {
+		t.Errorf("loopback %q", v)
+	}
+	if v := FromGateway(got, MDSession); v == "forged" || len(v) != 64 {
+		t.Errorf("session %q", v)
+	}
+}
+
+func BenchmarkCallerOutgoing(b *testing.B) {
+	c := &Caller{Origin: "https://o", Client: "ua", Addr: "203.0.113.7", HasSession: true, Loopback: true}
+	b.Run("empty", func(b *testing.B) {
+		ctx := context.Background()
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = c.outgoing(ctx, "p1", SurfaceREST)
+		}
+	})
+	b.Run("withTrace", func(b *testing.B) {
+		ctx := metadata.AppendToOutgoingContext(context.Background(), "x-trace-id", "t1")
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = c.outgoing(ctx, "p1", SurfaceREST)
+		}
+	})
+}
+
 // A request that carries the gateway's own metadata names as headers (a client of another
 // machine can send any header) does not make its caller a loopback one: the backend's metadata
 // is built from the Caller the gateway derived from the socket, and the client's headers are
