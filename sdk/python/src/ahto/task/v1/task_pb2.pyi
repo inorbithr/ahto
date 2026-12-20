@@ -65,7 +65,7 @@ OP_KIND_COMMENT: OpKind
 OP_KIND_DELETE: OpKind
 
 class Task(_message.Message):
-    __slots__ = ("id", "parent_id", "rank", "title", "body", "state", "size", "hours", "start_on", "due_on", "labels", "assignee", "assignee_kind", "repository_id", "acceptance", "evidence", "pr", "deleted", "version", "created_at", "created_by", "updated_at", "issue")
+    __slots__ = ("id", "parent_id", "rank", "title", "body", "state", "size", "hours", "start_on", "due_on", "labels", "assignee", "assignee_kind", "repository_id", "acceptance", "evidence", "pr", "deleted", "version", "created_at", "created_by", "updated_at", "issue", "folders")
     ID_FIELD_NUMBER: _ClassVar[int]
     PARENT_ID_FIELD_NUMBER: _ClassVar[int]
     RANK_FIELD_NUMBER: _ClassVar[int]
@@ -89,6 +89,7 @@ class Task(_message.Message):
     CREATED_BY_FIELD_NUMBER: _ClassVar[int]
     UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
     ISSUE_FIELD_NUMBER: _ClassVar[int]
+    FOLDERS_FIELD_NUMBER: _ClassVar[int]
     id: str
     parent_id: str
     rank: str
@@ -112,7 +113,8 @@ class Task(_message.Message):
     created_by: str
     updated_at: _timestamp_pb2.Timestamp
     issue: IssueRef
-    def __init__(self, id: _Optional[str] = ..., parent_id: _Optional[str] = ..., rank: _Optional[str] = ..., title: _Optional[str] = ..., body: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ..., size: _Optional[str] = ..., hours: _Optional[float] = ..., start_on: _Optional[str] = ..., due_on: _Optional[str] = ..., labels: _Optional[_Iterable[str]] = ..., assignee: _Optional[str] = ..., assignee_kind: _Optional[str] = ..., repository_id: _Optional[str] = ..., acceptance: _Optional[_Iterable[str]] = ..., evidence: _Optional[_Iterable[str]] = ..., pr: _Optional[str] = ..., deleted: _Optional[bool] = ..., version: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., created_by: _Optional[str] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., issue: _Optional[_Union[IssueRef, _Mapping]] = ...) -> None: ...
+    folders: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, id: _Optional[str] = ..., parent_id: _Optional[str] = ..., rank: _Optional[str] = ..., title: _Optional[str] = ..., body: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ..., size: _Optional[str] = ..., hours: _Optional[float] = ..., start_on: _Optional[str] = ..., due_on: _Optional[str] = ..., labels: _Optional[_Iterable[str]] = ..., assignee: _Optional[str] = ..., assignee_kind: _Optional[str] = ..., repository_id: _Optional[str] = ..., acceptance: _Optional[_Iterable[str]] = ..., evidence: _Optional[_Iterable[str]] = ..., pr: _Optional[str] = ..., deleted: _Optional[bool] = ..., version: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., created_by: _Optional[str] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., issue: _Optional[_Union[IssueRef, _Mapping]] = ..., folders: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class IssueRef(_message.Message):
     __slots__ = ("kind", "repo", "number", "url", "observed")
@@ -213,7 +215,7 @@ class Conflict(_message.Message):
     def __init__(self, current: _Optional[_Union[Task, _Mapping]] = ...) -> None: ...
 
 class ListTasksRequest(_message.Message):
-    __slots__ = ("parent_id", "depth", "roots", "states", "label", "repository_id", "assignee", "include_deleted", "page_size", "page_token")
+    __slots__ = ("parent_id", "depth", "roots", "states", "label", "repository_id", "assignee", "include_deleted", "page_size", "page_token", "folder")
     PARENT_ID_FIELD_NUMBER: _ClassVar[int]
     DEPTH_FIELD_NUMBER: _ClassVar[int]
     ROOTS_FIELD_NUMBER: _ClassVar[int]
@@ -224,6 +226,7 @@ class ListTasksRequest(_message.Message):
     INCLUDE_DELETED_FIELD_NUMBER: _ClassVar[int]
     PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
     PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    FOLDER_FIELD_NUMBER: _ClassVar[int]
     parent_id: str
     depth: int
     roots: bool
@@ -234,17 +237,20 @@ class ListTasksRequest(_message.Message):
     include_deleted: bool
     page_size: int
     page_token: str
-    def __init__(self, parent_id: _Optional[str] = ..., depth: _Optional[int] = ..., roots: _Optional[bool] = ..., states: _Optional[_Iterable[_Union[State, str]]] = ..., label: _Optional[str] = ..., repository_id: _Optional[str] = ..., assignee: _Optional[str] = ..., include_deleted: _Optional[bool] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+    folder: str
+    def __init__(self, parent_id: _Optional[str] = ..., depth: _Optional[int] = ..., roots: _Optional[bool] = ..., states: _Optional[_Iterable[_Union[State, str]]] = ..., label: _Optional[str] = ..., repository_id: _Optional[str] = ..., assignee: _Optional[str] = ..., include_deleted: _Optional[bool] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ..., folder: _Optional[str] = ...) -> None: ...
 
 class ListTasksResponse(_message.Message):
-    __slots__ = ("tasks", "next_page_token", "total")
+    __slots__ = ("tasks", "next_page_token", "total", "hint")
     TASKS_FIELD_NUMBER: _ClassVar[int]
     NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
     TOTAL_FIELD_NUMBER: _ClassVar[int]
+    HINT_FIELD_NUMBER: _ClassVar[int]
     tasks: _containers.RepeatedCompositeFieldContainer[Task]
     next_page_token: str
     total: int
-    def __init__(self, tasks: _Optional[_Iterable[_Union[Task, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., total: _Optional[int] = ...) -> None: ...
+    hint: str
+    def __init__(self, tasks: _Optional[_Iterable[_Union[Task, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., total: _Optional[int] = ..., hint: _Optional[str] = ...) -> None: ...
 
 class GetTaskRequest(_message.Message):
     __slots__ = ("id",)
@@ -305,7 +311,7 @@ class TreeNode(_message.Message):
     def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ..., depth: _Optional[int] = ..., rollup: _Optional[_Union[Rollup, _Mapping]] = ...) -> None: ...
 
 class AddTaskRequest(_message.Message):
-    __slots__ = ("parent_id", "title", "body", "state", "size", "hours", "start_on", "due_on", "labels", "assignee", "repository_id", "acceptance", "before_id", "after_id", "issue", "issue_create")
+    __slots__ = ("parent_id", "title", "body", "state", "size", "hours", "start_on", "due_on", "labels", "folders", "assignee", "repository_id", "acceptance", "before_id", "after_id", "issue", "issue_create")
     PARENT_ID_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
     BODY_FIELD_NUMBER: _ClassVar[int]
@@ -315,6 +321,7 @@ class AddTaskRequest(_message.Message):
     START_ON_FIELD_NUMBER: _ClassVar[int]
     DUE_ON_FIELD_NUMBER: _ClassVar[int]
     LABELS_FIELD_NUMBER: _ClassVar[int]
+    FOLDERS_FIELD_NUMBER: _ClassVar[int]
     ASSIGNEE_FIELD_NUMBER: _ClassVar[int]
     REPOSITORY_ID_FIELD_NUMBER: _ClassVar[int]
     ACCEPTANCE_FIELD_NUMBER: _ClassVar[int]
@@ -331,6 +338,7 @@ class AddTaskRequest(_message.Message):
     start_on: str
     due_on: str
     labels: _containers.RepeatedScalarFieldContainer[str]
+    folders: _containers.RepeatedScalarFieldContainer[str]
     assignee: str
     repository_id: str
     acceptance: _containers.RepeatedScalarFieldContainer[str]
@@ -338,7 +346,7 @@ class AddTaskRequest(_message.Message):
     after_id: str
     issue: IssueRef
     issue_create: bool
-    def __init__(self, parent_id: _Optional[str] = ..., title: _Optional[str] = ..., body: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ..., size: _Optional[str] = ..., hours: _Optional[float] = ..., start_on: _Optional[str] = ..., due_on: _Optional[str] = ..., labels: _Optional[_Iterable[str]] = ..., assignee: _Optional[str] = ..., repository_id: _Optional[str] = ..., acceptance: _Optional[_Iterable[str]] = ..., before_id: _Optional[str] = ..., after_id: _Optional[str] = ..., issue: _Optional[_Union[IssueRef, _Mapping]] = ..., issue_create: _Optional[bool] = ...) -> None: ...
+    def __init__(self, parent_id: _Optional[str] = ..., title: _Optional[str] = ..., body: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ..., size: _Optional[str] = ..., hours: _Optional[float] = ..., start_on: _Optional[str] = ..., due_on: _Optional[str] = ..., labels: _Optional[_Iterable[str]] = ..., folders: _Optional[_Iterable[str]] = ..., assignee: _Optional[str] = ..., repository_id: _Optional[str] = ..., acceptance: _Optional[_Iterable[str]] = ..., before_id: _Optional[str] = ..., after_id: _Optional[str] = ..., issue: _Optional[_Union[IssueRef, _Mapping]] = ..., issue_create: _Optional[bool] = ...) -> None: ...
 
 class AddTaskResponse(_message.Message):
     __slots__ = ("task", "issue_error")
@@ -527,20 +535,22 @@ class ListHistoryResponse(_message.Message):
     def __init__(self, ops: _Optional[_Iterable[_Union[Op, _Mapping]]] = ..., next_page_token: _Optional[str] = ...) -> None: ...
 
 class ListNextRequest(_message.Message):
-    __slots__ = ("parent_id", "assignee", "label", "repository_id", "page_size", "page_token")
+    __slots__ = ("parent_id", "assignee", "label", "repository_id", "page_size", "page_token", "folder")
     PARENT_ID_FIELD_NUMBER: _ClassVar[int]
     ASSIGNEE_FIELD_NUMBER: _ClassVar[int]
     LABEL_FIELD_NUMBER: _ClassVar[int]
     REPOSITORY_ID_FIELD_NUMBER: _ClassVar[int]
     PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
     PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    FOLDER_FIELD_NUMBER: _ClassVar[int]
     parent_id: str
     assignee: str
     label: str
     repository_id: str
     page_size: int
     page_token: str
-    def __init__(self, parent_id: _Optional[str] = ..., assignee: _Optional[str] = ..., label: _Optional[str] = ..., repository_id: _Optional[str] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+    folder: str
+    def __init__(self, parent_id: _Optional[str] = ..., assignee: _Optional[str] = ..., label: _Optional[str] = ..., repository_id: _Optional[str] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ..., folder: _Optional[str] = ...) -> None: ...
 
 class ListNextResponse(_message.Message):
     __slots__ = ("tasks", "next_page_token", "hint")

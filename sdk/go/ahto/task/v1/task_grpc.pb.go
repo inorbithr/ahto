@@ -65,9 +65,12 @@ const (
 // TaskService keeps the node's tasks: a tree of projects, plans and steps, with links
 // between them, states with rules, and the history of every change.
 type TaskServiceClient interface {
-	// Lists tasks in tree order (a parent before its children, siblings by rank). With
-	// parent_id, the subtree under that task to depth levels; without it, every task.
-	// The filters combine with AND. Paged with page_size and page_token.
+	// Lists tasks in tree order (a parent before its children, siblings by rank). Pass your
+	// working folder as folder first: it lists the project bound to that folder (the task
+	// whose folders hold the folder or a parent of it) and its subtree, so open work of
+	// other projects does not hide it. With parent_id, the subtree under that task to depth
+	// levels; with neither, every task of every project. The filters combine with AND.
+	// Paged with page_size and page_token.
 	ListTasks(ctx context.Context, in *ListTasksRequest, opts ...grpc.CallOption) (*ListTasksResponse, error)
 	// Gets one task with the path from its root, its children counts, the rollup of its
 	// subtree (done of total, hours, latest due date) and its links both ways. Pass its
@@ -111,7 +114,9 @@ type TaskServiceClient interface {
 	// Paged with page_size and page_token.
 	ListHistory(ctx context.Context, in *ListHistoryRequest, opts ...grpc.CallOption) (*ListHistoryResponse, error)
 	// Lists what to work on next: ready tasks whose dependencies are all done, soonest
-	// due first (tasks without a due date last), then by rank. Paged with page_size and page_token.
+	// due first (tasks without a due date last), then by rank. Pass your working folder as
+	// folder to scope it to the project bound to that folder, as ListTasks does. Paged
+	// with page_size and page_token.
 	ListNext(ctx context.Context, in *ListNextRequest, opts ...grpc.CallOption) (*ListNextResponse, error)
 	// Plans the open tasks of root_id and its subtree into days from start_on, at
 	// hours_per_day: dependencies first, then soonest due (a task is as urgent as the
@@ -457,9 +462,12 @@ func (c *taskServiceClient) GetRole(ctx context.Context, in *GetRoleRequest, opt
 // TaskService keeps the node's tasks: a tree of projects, plans and steps, with links
 // between them, states with rules, and the history of every change.
 type TaskServiceServer interface {
-	// Lists tasks in tree order (a parent before its children, siblings by rank). With
-	// parent_id, the subtree under that task to depth levels; without it, every task.
-	// The filters combine with AND. Paged with page_size and page_token.
+	// Lists tasks in tree order (a parent before its children, siblings by rank). Pass your
+	// working folder as folder first: it lists the project bound to that folder (the task
+	// whose folders hold the folder or a parent of it) and its subtree, so open work of
+	// other projects does not hide it. With parent_id, the subtree under that task to depth
+	// levels; with neither, every task of every project. The filters combine with AND.
+	// Paged with page_size and page_token.
 	ListTasks(context.Context, *ListTasksRequest) (*ListTasksResponse, error)
 	// Gets one task with the path from its root, its children counts, the rollup of its
 	// subtree (done of total, hours, latest due date) and its links both ways. Pass its
@@ -503,7 +511,9 @@ type TaskServiceServer interface {
 	// Paged with page_size and page_token.
 	ListHistory(context.Context, *ListHistoryRequest) (*ListHistoryResponse, error)
 	// Lists what to work on next: ready tasks whose dependencies are all done, soonest
-	// due first (tasks without a due date last), then by rank. Paged with page_size and page_token.
+	// due first (tasks without a due date last), then by rank. Pass your working folder as
+	// folder to scope it to the project bound to that folder, as ListTasks does. Paged
+	// with page_size and page_token.
 	ListNext(context.Context, *ListNextRequest) (*ListNextResponse, error)
 	// Plans the open tasks of root_id and its subtree into days from start_on, at
 	// hours_per_day: dependencies first, then soonest due (a task is as urgent as the

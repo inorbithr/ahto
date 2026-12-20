@@ -287,7 +287,11 @@ type Task struct {
 	// When the last op changed it.
 	UpdatedAt *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 	// The forge issue this task is linked to (atlas/rfc/0046). Unset is none.
-	Issue         *IssueRef `protobuf:"bytes,22,opt,name=issue,proto3" json:"issue,omitempty"`
+	Issue *IssueRef `protobuf:"bytes,22,opt,name=issue,proto3" json:"issue,omitempty"`
+	// The absolute folder paths this task is about, usually set on a project (a root) as
+	// its checkout or working folder, such as /Users/me/company/croai. A ListTasks or
+	// ListNext with folder finds the task by them. Stored cleaned, without a trailing slash.
+	Folders       []string `protobuf:"bytes,24,rep,name=folders,proto3" json:"folders,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -479,6 +483,13 @@ func (x *Task) GetUpdatedAt() *timestamppb.Timestamp {
 func (x *Task) GetIssue() *IssueRef {
 	if x != nil {
 		return x.Issue
+	}
+	return nil
+}
+
+func (x *Task) GetFolders() []string {
+	if x != nil {
+		return x.Folders
 	}
 	return nil
 }
@@ -1085,7 +1096,13 @@ type ListTasksRequest struct {
 	// How many to return: 0 means 200, at most 1000 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,9,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// The next_page_token of the previous page. Empty for the first page.
-	PageToken     string `protobuf:"bytes,10,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	PageToken string `protobuf:"bytes,10,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	// Your working folder, as an absolute path. Only the project bound to it and its
+	// subtree, the project itself included: the task whose folders hold the longest path
+	// that is this folder or a parent of it (/a/b holds /a/b/c, not /a/bc). depth counts
+	// levels under that task. Not with parent_id or roots. When no task is bound to it,
+	// the answer is empty and hint says how to bind one.
+	Folder        string `protobuf:"bytes,11,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1190,6 +1207,13 @@ func (x *ListTasksRequest) GetPageToken() string {
 	return ""
 }
 
+func (x *ListTasksRequest) GetFolder() string {
+	if x != nil {
+		return x.Folder
+	}
+	return ""
+}
+
 // ListTasksResponse is the output of ListTasks.
 type ListTasksResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1198,7 +1222,9 @@ type ListTasksResponse struct {
 	// Pass it as page_token for the next page. Empty on the last page.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	// How many tasks match, over every page.
-	Total         int32 `protobuf:"varint,3,opt,name=total,proto3" json:"total,omitempty"`
+	Total int32 `protobuf:"varint,3,opt,name=total,proto3" json:"total,omitempty"`
+	// Set when folder is bound to no task: it says how to bind the folder to a project.
+	Hint          string `protobuf:"bytes,4,opt,name=hint,proto3" json:"hint,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1252,6 +1278,13 @@ func (x *ListTasksResponse) GetTotal() int32 {
 		return x.Total
 	}
 	return 0
+}
+
+func (x *ListTasksResponse) GetHint() string {
+	if x != nil {
+		return x.Hint
+	}
+	return ""
 }
 
 // GetTaskRequest is the input of GetTask.
@@ -1632,6 +1665,9 @@ type AddTaskRequest struct {
 	DueOn string `protobuf:"bytes,8,opt,name=due_on,json=dueOn,proto3" json:"due_on,omitempty"`
 	// Labels, such as docs or bug.
 	Labels []string `protobuf:"bytes,9,rep,name=labels,proto3" json:"labels,omitempty"`
+	// The absolute folder paths the task is about, for a project its working folders.
+	// ListTasks and ListNext with folder find it by them. A relative path is refused.
+	Folders []string `protobuf:"bytes,17,rep,name=folders,proto3" json:"folders,omitempty"`
 	// Who works on it.
 	Assignee string `protobuf:"bytes,10,opt,name=assignee,proto3" json:"assignee,omitempty"`
 	// The repository it is about, as source_list_repositories names it.
@@ -1743,6 +1779,13 @@ func (x *AddTaskRequest) GetDueOn() string {
 func (x *AddTaskRequest) GetLabels() []string {
 	if x != nil {
 		return x.Labels
+	}
+	return nil
+}
+
+func (x *AddTaskRequest) GetFolders() []string {
+	if x != nil {
+		return x.Folders
 	}
 	return nil
 }
@@ -1961,7 +2004,7 @@ type UpdateTaskRequest struct {
 	ExpectedVersion string `protobuf:"bytes,2,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
 	// The new values of the fields update_mask names.
 	Task *Task `protobuf:"bytes,3,opt,name=task,proto3" json:"task,omitempty"`
-	// The fields to change: title, body, size, hours, start_on, due_on, labels,
+	// The fields to change: title, body, size, hours, start_on, due_on, labels, folders,
 	// assignee, repository_id, acceptance, evidence, pr and issue (an unset issue clears the link).
 	UpdateMask    *fieldmaskpb.FieldMask `protobuf:"bytes,4,opt,name=update_mask,json=updateMask,proto3" json:"update_mask,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -3047,7 +3090,11 @@ type ListNextRequest struct {
 	// How many to return: 0 means 20, at most 1000 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,5,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// The next_page_token of the previous page. Empty for the first page.
-	PageToken     string `protobuf:"bytes,6,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	PageToken string `protobuf:"bytes,6,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	// Your working folder, as an absolute path: only the project bound to it and its
+	// subtree, as ListTasks folder finds it. Not with parent_id. When no task is bound to
+	// it, the answer is empty and hint says how to bind one.
+	Folder        string `protobuf:"bytes,7,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3124,6 +3171,13 @@ func (x *ListNextRequest) GetPageToken() string {
 	return ""
 }
 
+func (x *ListNextRequest) GetFolder() string {
+	if x != nil {
+		return x.Folder
+	}
+	return ""
+}
+
 // ListNextResponse is the output of ListNext.
 type ListNextResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3132,7 +3186,8 @@ type ListNextResponse struct {
 	// Pass it as page_token for the next page. Empty on the last page.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	// Set when no task is ready but open tasks are in backlog: it says how many and how
-	// to make one ready. Also set when no task is open at all (every task is done or dropped).
+	// to make one ready. Also set when no task is open at all (every task is done or
+	// dropped), and when folder is bound to no task.
 	Hint          string `protobuf:"bytes,3,opt,name=hint,proto3" json:"hint,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5730,7 +5785,7 @@ var File_ahto_task_v1_task_proto protoreflect.FileDescriptor
 
 const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\n" +
-	"\x17ahto/task/v1/task.proto\x12\fahto.task.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xb9\x05\n" +
+	"\x17ahto/task/v1/task.proto\x12\fahto.task.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd3\x05\n" +
 	"\x04Task\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tparent_id\x18\x02 \x01(\tR\bparentId\x12\x12\n" +
@@ -5760,7 +5815,8 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"created_by\x18\x14 \x01(\tR\tcreatedBy\x129\n" +
 	"\n" +
 	"updated_at\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12,\n" +
-	"\x05issue\x18\x16 \x01(\v2\x16.ahto.task.v1.IssueRefR\x05issue\"\x95\x01\n" +
+	"\x05issue\x18\x16 \x01(\v2\x16.ahto.task.v1.IssueRefR\x05issue\x12\x18\n" +
+	"\afolders\x18\x18 \x03(\tR\afolders\"\x95\x01\n" +
 	"\bIssueRef\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04repo\x18\x02 \x01(\tR\x04repo\x12\x16\n" +
@@ -5804,7 +5860,7 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\tforceable\x18\x03 \x01(\bR\tforceable\x12\x19\n" +
 	"\btask_ids\x18\x04 \x03(\tR\ataskIds\"8\n" +
 	"\bConflict\x12,\n" +
-	"\acurrent\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\acurrent\"\xc4\x02\n" +
+	"\acurrent\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\acurrent\"\xdc\x02\n" +
 	"\x10ListTasksRequest\x12\x1b\n" +
 	"\tparent_id\x18\x01 \x01(\tR\bparentId\x12\x14\n" +
 	"\x05depth\x18\x02 \x01(\x05R\x05depth\x12\x14\n" +
@@ -5817,11 +5873,13 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\tpage_size\x18\t \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
 	"page_token\x18\n" +
-	" \x01(\tR\tpageToken\"{\n" +
+	" \x01(\tR\tpageToken\x12\x16\n" +
+	"\x06folder\x18\v \x01(\tR\x06folder\"\x8f\x01\n" +
 	"\x11ListTasksResponse\x12(\n" +
 	"\x05tasks\x18\x01 \x03(\v2\x12.ahto.task.v1.TaskR\x05tasks\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x14\n" +
-	"\x05total\x18\x03 \x01(\x05R\x05total\"%\n" +
+	"\x05total\x18\x03 \x01(\x05R\x05total\x12\x12\n" +
+	"\x04hint\x18\x04 \x01(\tR\x04hint\"%\n" +
 	"\x0eGetTaskRequest\x12\x13\n" +
 	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\"\x96\x02\n" +
 	"\x0fGetTaskResponse\x12&\n" +
@@ -5846,7 +5904,7 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\bTreeNode\x12&\n" +
 	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\x12\x14\n" +
 	"\x05depth\x18\x02 \x01(\x05R\x05depth\x12,\n" +
-	"\x06rollup\x18\x03 \x01(\v2\x14.ahto.task.v1.RollupR\x06rollup\"\xe5\x03\n" +
+	"\x06rollup\x18\x03 \x01(\v2\x14.ahto.task.v1.RollupR\x06rollup\"\xff\x03\n" +
 	"\x0eAddTaskRequest\x12\x1b\n" +
 	"\tparent_id\x18\x01 \x01(\tR\bparentId\x12\x19\n" +
 	"\x05title\x18\x02 \x01(\tB\x03\xe0A\x02R\x05title\x12\x12\n" +
@@ -5856,7 +5914,8 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\x05hours\x18\x06 \x01(\x01R\x05hours\x12\x19\n" +
 	"\bstart_on\x18\a \x01(\tR\astartOn\x12\x15\n" +
 	"\x06due_on\x18\b \x01(\tR\x05dueOn\x12\x16\n" +
-	"\x06labels\x18\t \x03(\tR\x06labels\x12\x1a\n" +
+	"\x06labels\x18\t \x03(\tR\x06labels\x12\x18\n" +
+	"\afolders\x18\x11 \x03(\tR\afolders\x12\x1a\n" +
 	"\bassignee\x18\n" +
 	" \x01(\tR\bassignee\x12#\n" +
 	"\rrepository_id\x18\v \x01(\tR\frepositoryId\x12\x1e\n" +
@@ -5941,7 +6000,7 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"page_token\x18\x05 \x01(\tR\tpageToken\"a\n" +
 	"\x13ListHistoryResponse\x12\"\n" +
 	"\x03ops\x18\x01 \x03(\v2\x10.ahto.task.v1.OpR\x03ops\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xc1\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xd9\x01\n" +
 	"\x0fListNextRequest\x12\x1b\n" +
 	"\tparent_id\x18\x01 \x01(\tR\bparentId\x12\x1a\n" +
 	"\bassignee\x18\x02 \x01(\tR\bassignee\x12\x14\n" +
@@ -5949,7 +6008,8 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\rrepository_id\x18\x04 \x01(\tR\frepositoryId\x12\x1b\n" +
 	"\tpage_size\x18\x05 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x06 \x01(\tR\tpageToken\"x\n" +
+	"page_token\x18\x06 \x01(\tR\tpageToken\x12\x16\n" +
+	"\x06folder\x18\a \x01(\tR\x06folder\"x\n" +
 	"\x10ListNextResponse\x12(\n" +
 	"\x05tasks\x18\x01 \x03(\v2\x12.ahto.task.v1.TaskR\x05tasks\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x12\n" +

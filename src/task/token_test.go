@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -25,8 +26,12 @@ func machine(t *testing.T, ghToken string) {
 	t.Helper()
 	bin := t.TempDir()
 	if ghToken != "" {
-		script := "#!/bin/sh\ntest \"$1 $2\" = \"auth token\" && echo " + ghToken + "\n"
-		if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o755); err != nil { //nolint:gosec // a test script must be executable
+		// A shell script on Unix; on Windows only a .bat is found by the PATH lookup (PATHEXT).
+		name, script := "gh", "#!/bin/sh\ntest \"$1 $2\" = \"auth token\" && echo "+ghToken+"\n"
+		if runtime.GOOS == "windows" {
+			name, script = "gh.bat", "@echo off\r\nif \"%1 %2\"==\"auth token\" echo "+ghToken+"\r\n"
+		}
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil { //nolint:gosec // a test script must be executable
 			t.Fatal(err)
 		}
 	}

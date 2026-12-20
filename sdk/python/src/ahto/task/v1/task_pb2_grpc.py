@@ -154,9 +154,12 @@ class TaskServiceServicer:
     """
 
     def ListTasks(self, request, context):
-        """Lists tasks in tree order (a parent before its children, siblings by rank). With
-        parent_id, the subtree under that task to depth levels; without it, every task.
-        The filters combine with AND. Paged with page_size and page_token.
+        """Lists tasks in tree order (a parent before its children, siblings by rank). Pass your
+        working folder as folder first: it lists the project bound to that folder (the task
+        whose folders hold the folder or a parent of it) and its subtree, so open work of
+        other projects does not hide it. With parent_id, the subtree under that task to depth
+        levels; with neither, every task of every project. The filters combine with AND.
+        Paged with page_size and page_token.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -260,7 +263,9 @@ class TaskServiceServicer:
 
     def ListNext(self, request, context):
         """Lists what to work on next: ready tasks whose dependencies are all done, soonest
-        due first (tasks without a due date last), then by rank. Paged with page_size and page_token.
+        due first (tasks without a due date last), then by rank. Pass your working folder as
+        folder to scope it to the project bound to that folder, as ListTasks does. Paged
+        with page_size and page_token.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

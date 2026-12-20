@@ -68,7 +68,7 @@ func (r *row) proto() *taskv1.Task {
 		DueOn: r.DueOn, Labels: r.Labels, Assignee: r.Assignee, AssigneeKind: AssigneeKind(r.Assignee), RepositoryId: r.RepositoryID,
 		Acceptance: r.Acceptance, Evidence: r.Evidence, Pr: r.PR, Deleted: r.Deleted,
 		Version: r.Version, CreatedAt: timestamppb.New(r.CreatedAt), CreatedBy: r.CreatedBy,
-		UpdatedAt: timestamppb.New(r.UpdatedAt), Issue: issueRef(r.Issue),
+		UpdatedAt: timestamppb.New(r.UpdatedAt), Issue: issueRef(r.Issue), Folders: r.Folders,
 	}
 }
 

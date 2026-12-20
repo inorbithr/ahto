@@ -37,6 +37,10 @@ func (st *Store) AddTask(ctx context.Context, req *taskv1.AddTaskRequest) (*task
 	if err != nil {
 		return nil, err
 	}
+	folders, err := cleanFolders(req.GetFolders())
+	if err != nil {
+		return nil, err
+	}
 	var out *row
 	err = st.write(ctx, func(w *writer) error {
 		parent := req.GetParentId()
@@ -68,6 +72,9 @@ func (st *Store) AddTask(ctx context.Context, req *taskv1.AddTaskRequest) (*task
 		}
 		if link != "" {
 			cb.Issue = &link
+		}
+		if len(folders) > 0 {
+			cb.Folders = &folders
 		}
 		if _, err := w.append(id, "create", cb); err != nil {
 			return err
@@ -139,6 +146,12 @@ func (st *Store) UpdateTask(ctx context.Context, req *taskv1.UpdateTaskRequest) 
 			}
 		case "labels":
 			b.Labels = new(list(t.GetLabels()))
+		case "folders":
+			folders, err := cleanFolders(t.GetFolders())
+			if err != nil {
+				return nil, err
+			}
+			b.Folders = &folders
 		case "assignee":
 			b.Assignee = new(t.GetAssignee())
 		case "repository_id":
@@ -156,7 +169,7 @@ func (st *Store) UpdateTask(ctx context.Context, req *taskv1.UpdateTaskRequest) 
 			}
 			b.Issue = &link
 		default:
-			return nil, invalid("update_mask path %q is not one of title, body, size, hours, start_on, due_on, labels, assignee, repository_id, acceptance, evidence, pr, issue (the state, the parent and the place change with SetState and MoveTask)", p)
+			return nil, invalid("update_mask path %q is not one of title, body, size, hours, start_on, due_on, labels, folders, assignee, repository_id, acceptance, evidence, pr, issue (the state, the parent and the place change with SetState and MoveTask)", p)
 		}
 	}
 	out, err := st.change(ctx, req.GetId(), req.GetExpectedVersion(), func(w *writer, r *row) error {
