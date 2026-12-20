@@ -111,7 +111,7 @@ func tokenFrame(token []byte, env string) []byte {
 func sendToken(t *testing.T, h *PhoneHub, peer string, token []byte, env string) {
 	t.Helper()
 	c := mustAttach(t, h, peer)
-	h.HandleFrame(c, tokenFrame(token, env))
+	h.HandleFrame(c, tokenFrame(token, env), 0)
 	h.Detach(c)
 }
 

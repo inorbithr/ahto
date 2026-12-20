@@ -1917,3 +1917,7 @@ only an id that is valid UTF-8, cut on a rune boundary. A request whose element 
 `artifact_comment` too: the whole-request check runs first, so `bad_element` is for a well-formed element that
 breaks the rules). A broken element is `bad_element`; the int32 kind compare stays.
 `BenchmarkPhoneRequestForward`: 264 B/op, 2 allocs/op before and after. Study 0130.
+
+## One body per phone frame (2026-12-19)
+
+`PhoneFrame`'s body is a oneof, and the stream now enforces it before dispatch. The stream gate admits a frame by its first tag (size cap and rate limit of that kind), and `HandleFrame` refuses, by resetting the stream, a frame that carries more than one body field or a body other than the one the gate admitted, so the limits that applied are those of the body that is acted on. A frame whose only body is a sign-in (field 20) has its own gate case (at most 4 KiB, the same per-stream limiter as detail, push and attest). See study 0131.
