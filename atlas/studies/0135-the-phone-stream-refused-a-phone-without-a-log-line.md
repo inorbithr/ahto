@@ -31,6 +31,8 @@ For the dial, `dialErr` keeps the cause: `errors.Is(err, errPhoneDial)` and the 
 
 `phonerefuse.go`, the calls in `servePhone`, `isPaired` in `phonelink.go`, `phoneRefused` on `Node`, and `dialErr(ctx, cause)` in `phoneclient.go`. Tests: `TestPhoneStreamRefusalsAreLogged` (nine refusal paths plus attach, one line each with step and reason, no full id or address, a redial inside the window logs nothing, the next line after the window says `suppressed`), `TestPhoneRefusalsAreBounded`, `TestPhoneDialErrorNamesTheCauseNotTheAddress`.
 
+**Update (2026-12-20, issue #1911).** The per-peer limit does not bound the log when the caller changes its peer id each time: every new id logs once. The same limiter now also keeps, per step, a window start and a count (a fixed array under the existing lock, no allocation): at most `phoneRefuseStepCap` (20) lines per minute per step over all peers; the next allowed line of that step carries the count left out in `suppressed`. Test: `TestPhoneRefusalsAreCappedPerStep` (100 distinct ids at `admit` log 20; `open` keeps its own budget; after the window one line says `suppressed` 80).
+
 ## What stays unproven
 
 - Not run against the gateway where the phone was seen; the first real line will name the gate.

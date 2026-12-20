@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -203,5 +204,43 @@ func TestPhoneDialErrorNamesTheCauseNotTheAddress(t *testing.T) {
 	got := sanitizeDial("failed to dial: [/ip4/10.1.2.3/tcp/4001/p2p/12D3KooWabc] 10.1.2.3:4001 [::1]:80 ok")
 	if strings.Contains(got, "10.1") || strings.Contains(got, "/ip4/") || strings.Contains(got, "::1") || !strings.HasSuffix(got, "ok") {
 		t.Fatalf("sanitizer: %q", got)
+	}
+}
+
+// Peer ids are free to make: many distinct ids refused at one step in one window log at most the
+// step cap, other steps keep their own budget, and once the window moves one line carries the count.
+func TestPhoneRefusalsAreCappedPerStep(t *testing.T) {
+	var buf lockedBuf
+	nd := &Node{n: Network{ID: "acme"}, lg: zerolog.New(&buf)}
+	now := time.Now()
+	const total = 100
+	logged := 0
+	for i := range total {
+		id := peer.ID(fmt.Sprintf("peer-%03d", i))
+		if ok, _ := nd.phoneRefused.note(id, "admit", now); ok {
+			logged++
+		}
+	}
+	if logged != phoneRefuseStepCap {
+		t.Fatalf("%d lines for %d distinct peers, want the cap %d", logged, total, phoneRefuseStepCap)
+	}
+	if ok, _ := nd.phoneRefused.note("peer-000", "open", now); !ok {
+		t.Fatal("another step shares the budget of admit")
+	}
+	// The window moves: the next line, from yet another peer, counts what the cap left out.
+	later := now.Add(phoneRefuseWindow)
+	ok, suppressed := nd.phoneRefused.note("peer-new", "admit", later)
+	if !ok || suppressed != total-phoneRefuseStepCap {
+		t.Fatalf("after the window: log=%v suppressed=%d, want true and %d", ok, suppressed, total-phoneRefuseStepCap)
+	}
+	if ok, s := nd.phoneRefused.note("peer-new2", "admit", later); !ok || s != 0 {
+		t.Fatalf("the count was not reset: log=%v suppressed=%d", ok, s)
+	}
+	// Through the real log path: the lines written match.
+	for i := range total {
+		nd.phoneRefuse(peer.ID(fmt.Sprintf("wire-%03d", i)), "frame", "x")
+	}
+	if n := len(buf.lines()); n != phoneRefuseStepCap {
+		t.Fatalf("%d lines written, want %d", n, phoneRefuseStepCap)
 	}
 }
