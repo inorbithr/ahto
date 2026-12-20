@@ -320,3 +320,25 @@ func TestNodeStatsRefusals(t *testing.T) {
 		}
 	}
 }
+
+// TestProbeCallerIsFromGateway gives a probe call two ahto-person values: the probe sees
+// the first, the same person protocol.FromGateway reads.
+func TestProbeCallerIsFromGateway(t *testing.T) {
+	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(protocol.MDOrigin, "http://127.0.0.1:8081", protocol.MDPerson, "alice", protocol.MDPerson, "mallory"))
+	want := protocol.FromGateway(ctx, protocol.MDPerson)
+	if want != "alice" {
+		t.Fatalf("FromGateway = %q", want)
+	}
+	if got := who(ctx); got != want {
+		t.Errorf("who = %q, want %q", got, want)
+	}
+	st := openStore(t)
+	s := NewServer(st, nil, nil)
+	r, err := s.CreateProbe(ctx, &debugv1.CreateProbeRequest{Service: "shop", File: "a.go", Line: 1, Kind: "snapshot"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.GetProbe().GetRequestedBy() != "alice" {
+		t.Errorf("requested by %q", r.GetProbe().GetRequestedBy())
+	}
+}

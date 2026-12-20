@@ -29,7 +29,7 @@ func TestPhoneHubSignIn(t *testing.T) {
 	phoneFrameOf(t, c)
 	phoneFrameOf(t, c)
 
-	h.HandleFrame(c, signInFrame(t, "s", "c", []byte("k")))
+	h.HandleFrame(c, signInFrame(t, "s", "c", []byte("k")), 0)
 	if r := phoneFrameOf(t, c).GetSignInResult(); r.GetOk() || r.GetReason() != "provider_not_enabled" {
 		t.Fatalf("no sign-in on this hub: %v", r)
 	}
@@ -44,21 +44,21 @@ func TestPhoneHubSignIn(t *testing.T) {
 		}
 		return ""
 	})
-	h.HandleFrame(c, signInFrame(t, "good", "the-code", []byte("the-key")))
+	h.HandleFrame(c, signInFrame(t, "good", "the-code", []byte("the-key")), 0)
 	if r := phoneFrameOf(t, c).GetSignInResult(); !r.GetOk() || r.GetReason() != "" {
 		t.Fatalf("result = %v", r)
 	}
 	if gotState != "good" || gotCode != "the-code" || string(gotKey) != "the-key" {
 		t.Fatalf("function got %q %q %q", gotState, gotCode, gotKey)
 	}
-	h.HandleFrame(c, signInFrame(t, "bad", "x", nil))
+	h.HandleFrame(c, signInFrame(t, "bad", "x", nil), 0)
 	if r := phoneFrameOf(t, c).GetSignInResult(); r.GetOk() || r.GetReason() != "state_unknown" {
 		t.Fatalf("result = %v", r)
 	}
 
 	// A hub the link makes later gets the function of its network; another network gets none.
 	link.WithSignIn("acme", nil)
-	h.HandleFrame(c, signInFrame(t, "good", "x", nil))
+	h.HandleFrame(c, signInFrame(t, "good", "x", nil), 0)
 	if r := phoneFrameOf(t, c).GetSignInResult(); r.GetOk() {
 		t.Fatalf("a removed function still answered: %v", r)
 	}

@@ -143,6 +143,38 @@ func TestFoldIsASCIIAtEveryLength(t *testing.T) {
 	}
 }
 
+func TestHostFoldIsASCII(t *testing.T) {
+	for _, c := range []struct {
+		host string
+		want bool
+	}{
+		{"github.com", true},
+		{"GitHub.COM", true},
+		{"GITLAB.com", true},
+		{"Codeberg.Org", true},
+		{"BITBUCKET.ORG", true},
+		{"bitbuc\u212aet.org", false}, // Kelvin sign for k
+		{"g\u0130thub.com", false},    // dotted capital I for i
+		{"github.com\u212a", false},   // trailing non-ASCII
+		{"\u017fitlab.com", false},    // long s
+		{"github.co", false},
+		{"example.com", false},
+	} {
+		key := c.host + "/acme/app"
+		if got := foldHost(key); got != c.want {
+			t.Errorf("foldHost(%q) = %v, want %v", key, got, c.want)
+		}
+		// the same host decides whether Allow folds the owner's case
+		if got := Allow("*/acme/*", c.host+"/Acme/app"); got != c.want {
+			t.Errorf("Allow on host %q = %v, want %v", c.host, got, c.want)
+		}
+		// Deny folds the owner's case on every host; a non-ASCII host never matches the ASCII glob host
+		if got := Deny("github.com/acme/*", c.host+"/Acme/app"); got != (c.host == "github.com" || c.host == "GitHub.COM") {
+			t.Errorf("Deny on host %q = %v", c.host, got)
+		}
+	}
+}
+
 func BenchmarkDeny(b *testing.B) {
 	for _, c := range []struct{ name, glob, key string }{
 		{"lower", "github.com/acme/*", "github.com/acme/app"},

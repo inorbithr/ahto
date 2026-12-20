@@ -148,13 +148,13 @@ func TestPhoneRequestMalformedWireRefusedForEveryKind(t *testing.T) {
 	}
 	for _, kind := range []uint64{0, 1, 2, 3, 9, 1 << 40} {
 		h, c, app := requestHub(t, true)
-		h.HandleFrame(c, body(kind, nil))
+		h.HandleFrame(c, body(kind, nil), 0)
 		if app.next(t).GetRequestReceived() == nil {
 			t.Fatalf("kind %d: the good request was not relayed", kind)
 		}
 		for _, bad := range malformedTails() {
 			h, c, app := requestHub(t, true) // a fresh phone each time: the flood limit is per phone
-			h.HandleFrame(c, body(kind, bad))
+			h.HandleFrame(c, body(kind, bad), 0)
 			wantResult(t, c, "k"+strconv.FormatUint(kind, 10), stRefused, "bad_request")
 			noEvent(t, app)
 		}
@@ -174,7 +174,7 @@ func TestPhoneAnswerMalformedWireTakesNothing(t *testing.T) {
 		}
 		ans := bytes.Join([][]byte{field(1, []byte("a")), field(2, []byte("bad")), field(3, signed),
 			field(7, a.d.assert(t, signed, 1, testAppID)), bad}, nil)
-		a.h.HandleFrame(a.c, field(5, ans))
+		a.h.HandleFrame(a.c, field(5, ans), 0)
 		select {
 		case fr := <-a.c.out:
 			var f p2pv1.PhoneFrame
@@ -211,7 +211,7 @@ func TestPhoneStringFieldsMustBeUTF8(t *testing.T) {
 	for _, num := range []protowire.Number{1, 3, 4, 5, 6, 11, 12, 15} {
 		h, c, app := requestHub(t, true)
 		req := bytes.Join([][]byte{field(1, []byte("u1")), field(num, badText), reqExpiry}, nil)
-		h.HandleFrame(c, field(17, req))
+		h.HandleFrame(c, field(17, req), 0)
 		r := phoneFrameOf(t, c).GetRequestResult()
 		if r.GetStatus() != stRefused || r.GetReason() != "bad_request" || (num != 1 && r.GetId() != "u1") || (num == 1 && r.GetId() != "") {
 			t.Errorf("request field %d: result %v", num, r)
@@ -225,7 +225,7 @@ func TestPhoneStringFieldsMustBeUTF8(t *testing.T) {
 		h, c, app := requestHub(t, true)
 		el := field(num, badText)
 		req := bytes.Join([][]byte{field(1, []byte("u1")), field(14, el), reqExpiry}, nil)
-		h.HandleFrame(c, field(17, req))
+		h.HandleFrame(c, field(17, req), 0)
 		wantResult(t, c, "u1", stRefused, "bad_request")
 		noEvent(t, app)
 	}
@@ -236,7 +236,7 @@ func TestPhoneStringFieldsMustBeUTF8(t *testing.T) {
 		ans := map[protowire.Number][]byte{1: []byte("a"), 2: []byte("u2"), 3: signed, 7: a.d.assert(t, signed, 1, testAppID)}
 		ans[num] = []byte{0xff, 'i', 'd'}
 		body := bytes.Join([][]byte{field(1, ans[1]), field(2, ans[2]), field(3, ans[3]), field(7, ans[7])}, nil)
-		a.h.HandleFrame(a.c, field(5, body))
+		a.h.HandleFrame(a.c, field(5, body), 0)
 		var f p2pv1.PhoneFrame
 		if err := proto.Unmarshal(<-a.c.out, &f); err != nil || f.GetResult().GetReason() != phoneReasonBadFrame {
 			t.Errorf("answer field %d: frame %v err %v, want bad_frame", num, &f, err)
@@ -257,9 +257,9 @@ func TestPhoneRefusalEchoesIDOnRuneBoundary(t *testing.T) {
 		return protowire.AppendBytes(protowire.AppendTag(nil, num, protowire.BytesType), v)
 	}
 	h, c, _ := requestHub(t, true)
-	h.HandleFrame(c, field(17, field(1, []byte(long))))
+	h.HandleFrame(c, field(17, field(1, []byte(long))), 0)
 	wantResult(t, c, long[:phoneMaxID-1], stRefused, "bad_request")
-	h.HandleFrame(c, field(5, bytes.Join([][]byte{field(1, []byte("a")), field(2, []byte(long))}, nil)))
+	h.HandleFrame(c, field(5, bytes.Join([][]byte{field(1, []byte("a")), field(2, []byte(long))}, nil)), 0)
 	var f p2pv1.PhoneFrame
 	if err := proto.Unmarshal(<-c.out, &f); err != nil || f.GetResult().GetAnswerId() != long[:phoneMaxID-1] {
 		t.Fatalf("answer refusal: %v, %v", &f, err)
@@ -278,7 +278,7 @@ func TestPhoneMalformedElementRefusedForEveryKind(t *testing.T) {
 			h, c, app := requestHub(t, true)
 			req := bytes.Join([][]byte{field(1, []byte("e1")), protowire.AppendVarint(protowire.AppendTag(nil, 2, protowire.VarintType), kind),
 				field(12, []byte("art")), field(14, bad), expiry}, nil)
-			h.HandleFrame(c, field(17, req))
+			h.HandleFrame(c, field(17, req), 0)
 			wantResult(t, c, "e1", stRefused, "bad_request")
 			noEvent(t, app)
 		}
@@ -286,7 +286,7 @@ func TestPhoneMalformedElementRefusedForEveryKind(t *testing.T) {
 	// The case from the review: element bytes 0x0a 0x05 'n' (a length past the end).
 	h, c, app := requestHub(t, true)
 	req := bytes.Join([][]byte{field(1, []byte("e2")), field(14, []byte{0x0a, 0x05, 'n'}), expiry}, nil)
-	h.HandleFrame(c, field(17, req))
+	h.HandleFrame(c, field(17, req), 0)
 	wantResult(t, c, "e2", stRefused, "bad_request")
 	noEvent(t, app)
 }

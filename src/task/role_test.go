@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -432,11 +433,22 @@ func BenchmarkAddCommentBaseline(b *testing.B) {
 	}
 }
 
-func BenchmarkRoleGet100(b *testing.B) {
+func BenchmarkRoleGet100(b *testing.B) { benchRoleGet(b, 0) }
+
+// BenchmarkRoleGet100Children20 is the same read of a role with 20 child roles.
+func BenchmarkRoleGet100Children20(b *testing.B) { benchRoleGet(b, 20) }
+
+func benchRoleGet(b *testing.B, children int) {
 	clk := newClock()
 	st := roleStore(b, "", clk)
 	if _, err := claimT(st, b.Context(), claim("s-one")); err != nil {
 		b.Fatal(err)
+	}
+	for i := range children {
+		c := &taskv1.ClaimRoleRequest{Project: "term", Name: fmt.Sprintf("w%d", i), Session: fmt.Sprintf("c%d", i), Parent: "term/lead"}
+		if _, err := st.ClaimRole(b.Context(), c); err != nil {
+			b.Fatal(err)
+		}
 	}
 	for i := range 100 {
 		n := note("s-one", "note", "line")
@@ -491,5 +503,180 @@ func TestRoleOverMCP(t *testing.T) {
 	}
 	if out, bad := call("task_get_role", map[string]any{"project": "term", "name": "lead"}); bad || !strings.Contains(out, "apr_123") || !strings.Contains(out, "held by Lead") || strings.Contains(out, claimed.Token) {
 		t.Fatalf("get: %v %s", bad, out)
+	}
+}
+
+func claimUnder(st *Store, name, session, parent string) (*taskv1.ClaimRoleResponse, error) {
+	return claimT(st, context.Background(), &taskv1.ClaimRoleRequest{Project: "term", Name: name, Session: session, HolderName: "agent " + session, Parent: parent,
+		Token: tokenOfSession(session), Epoch: epochOfSession(session)})
+}
+
+func childrenOf(t *testing.T, st *Store, name string, subtree bool) *taskv1.GetRoleResponse {
+	t.Helper()
+	out, err := st.GetRole(t.Context(), &taskv1.GetRoleRequest{Project: "term", Name: name, Subtree: subtree})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestRoleParentAndChildren(t *testing.T) {
+	clk := newClock()
+	path := filepath.Join(t.TempDir(), "tasks.duckdb")
+	st := roleStore(t, path, clk)
+	ctx := t.Context()
+	if _, err := claimT(st, ctx, claim("lead-1")); err != nil {
+		t.Fatal(err)
+	}
+	// Two workers under the lead, one grandchild under the first.
+	if out, err := claimUnder(st, "w1", "p-w1", "term/lead"); err != nil || out.GetRole().GetParent() != "term/lead" {
+		t.Fatalf("claim with parent = %v, %v", out, err)
+	}
+	clk.add(10 * time.Second)
+	if _, err := claimUnder(st, "w2", "p-w2", "term/lead"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := claimUnder(st, "sub1", "p-sub1", "term/w1"); err != nil {
+		t.Fatal(err)
+	}
+	clk.add(5 * time.Second)
+	n := &taskv1.NoteRoleRequest{Project: "term", Name: "w1", Session: "p-w1", Kind: "note", Text: "going", Token: tokenOfSession("p-w1"), Epoch: epochOfSession("p-w1")}
+	if _, err := st.NoteRole(ctx, n); err != nil {
+		t.Fatal(err)
+	}
+
+	got := childrenOf(t, st, "lead", false).GetRole().GetChildren()
+	if len(got) != 2 || got[0].GetRole() != "term/w1" || got[1].GetRole() != "term/w2" || got[0].GetHolderName() != "agent p-w1" || !got[0].GetLive() || got[0].GetDepth() != 1 {
+		t.Fatalf("direct children = %v", got)
+	}
+	if !got[0].GetLastNoteAt().AsTime().Equal(clk.now()) || got[1].GetLastNoteAt() != nil {
+		t.Fatalf("last note times = %v, %v", got[0].GetLastNoteAt(), got[1].GetLastNoteAt())
+	}
+	if all := childrenOf(t, st, "lead", true).GetRole().GetChildren(); len(all) != 3 || all[1].GetRole() != "term/sub1" || all[1].GetDepth() != 2 || all[1].GetParent() != "term/w1" {
+		t.Fatalf("subtree = %v", all)
+	}
+	if kids := childrenOf(t, st, "w2", false).GetRole().GetChildren(); len(kids) != 0 {
+		t.Fatalf("a leaf has children %v", kids)
+	}
+
+	// Lease expiry shows on the children: w1 renewed nothing since its claim.
+	clk.add(2 * time.Minute)
+	if _, err := claimUnder(st, "w2", "p-w2", ""); err != nil { // renews w2
+		t.Fatal(err)
+	}
+	got = childrenOf(t, st, "lead", false).GetRole().GetChildren()
+	if got[0].GetLive() || !got[1].GetLive() || got[0].GetHolderName() == "" {
+		t.Fatalf("lease state of children after 2 min = %v", got)
+	}
+
+	// The parent survives a restart (the rows are rebuilt from the ops when absent).
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = roleStore(t, path, clk)
+	if r := childrenOf(t, st, "w1", false).GetRole(); r.GetParent() != "term/lead" || len(r.GetChildren()) != 1 {
+		t.Fatalf("after restart: parent %q, children %v", r.GetParent(), r.GetChildren())
+	}
+}
+
+func TestRoleParentRefusals(t *testing.T) {
+	clk := newClock()
+	st := roleStore(t, "", clk)
+	ctx := t.Context()
+	if _, err := claimUnder(st, "w1", "p-w1", "term/ghost"); err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("unknown parent = %v", err)
+	}
+	if got := childrenOf(t, st, "w1", false).GetRole(); got.GetLease().GetEpoch() != 0 {
+		t.Fatalf("a refused claim took the role: %v", got)
+	}
+	for _, bad := range []string{"lead", "term/", "/lead", "a/b/c"} {
+		if _, err := claimUnder(st, "w1", "p-w1", bad); err == nil {
+			t.Errorf("parent %q accepted", bad)
+		}
+	}
+	if _, err := claimT(st, ctx, claim("lead-1")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := claimUnder(st, "self", "p-self", "term/self"); err == nil {
+		t.Fatal("a role under itself was accepted")
+	}
+	// lead -> w1 -> w2, then lead names w2 as its parent: a cycle.
+	if _, err := claimUnder(st, "w1", "p-w1", "term/lead"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := claimUnder(st, "w2", "p-w2", "term/w1"); err != nil {
+		t.Fatal(err)
+	}
+	clk.add(3 * time.Minute) // lead's lease lapses, its next claim is a new one
+	cyc := claim("lead-2")
+	cyc.Parent = "term/w2"
+	if _, err := st.ClaimRole(ctx, cyc); err == nil || !strings.Contains(err.Error(), "cycle") {
+		t.Fatalf("cycle = %v", err)
+	}
+	if r := childrenOf(t, st, "lead", false).GetRole(); r.GetParent() != "" || r.GetHolder().GetSession() != "lead-1" {
+		t.Fatalf("a refused cycle changed the role: %v", r)
+	}
+}
+
+func TestRoleParentIsKeptNotMoved(t *testing.T) {
+	clk := newClock()
+	st := roleStore(t, "", clk)
+	for _, n := range []string{"a", "b"} {
+		if _, err := st.ClaimRole(t.Context(), &taskv1.ClaimRoleRequest{Project: "term", Name: n, Session: "s-" + n}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := claimUnder(st, "w", "p-w", "term/a"); err != nil {
+		t.Fatal(err)
+	}
+	// A renewal with another parent is refused; the same one, or none, is fine.
+	if _, err := claimUnder(st, "w", "p-w", "term/b"); err == nil || !strings.Contains(err.Error(), "not moved") {
+		t.Fatalf("renewal with another parent = %v", err)
+	}
+	if _, err := claimUnder(st, "w", "p-w", "term/a"); err != nil {
+		t.Fatal(err)
+	}
+	// A later holder, after expiry: another parent is refused, none keeps the first.
+	clk.add(3 * time.Minute)
+	if _, err := claimUnder(st, "w", "p-w2", "term/b"); err == nil || !strings.Contains(err.Error(), "not moved") {
+		t.Fatalf("new holder with another parent = %v", err)
+	}
+	if out, err := claimUnder(st, "w", "p-w2", ""); err != nil || out.GetRole().GetParent() != "term/a" {
+		t.Fatalf("new holder with no parent = %v, %v", out, err)
+	}
+}
+
+func TestRoleRenewalGivesAParentToAParentlessRole(t *testing.T) {
+	clk := newClock()
+	path := filepath.Join(t.TempDir(), "tasks.duckdb")
+	st := roleStore(t, path, clk)
+	for _, n := range []string{"a", "b"} {
+		if _, err := st.ClaimRole(t.Context(), &taskv1.ClaimRoleRequest{Project: "term", Name: n, Session: "s-" + n}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := claimUnder(st, "w", "p-w", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := claimUnder(st, "w", "p-w", "term/ghost"); err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("renewal naming an unknown parent = %v", err)
+	}
+	out, err := claimUnder(st, "w", "p-w", "term/a")
+	if err != nil || !out.GetRenewed() || out.GetRole().GetParent() != "term/a" {
+		t.Fatalf("renewal with a parent = %v, %v", out, err)
+	}
+	if _, err := claimUnder(st, "w", "p-w", "term/b"); err == nil || !strings.Contains(err.Error(), "not moved") {
+		t.Fatalf("renewal naming another parent = %v", err)
+	}
+	if kids := childrenOf(t, st, "a", false).GetRole().GetChildren(); len(kids) != 1 || kids[0].GetRole() != "term/w" {
+		t.Fatalf("children of a = %v", kids)
+	}
+	// The ops alone give the same parent.
+	ops, err := st.ops(t.Context(), roleOpsQuery, "term/w")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := foldRole(ops, clk.now()).state.Parent; got != "term/a" {
+		t.Fatalf("parent folded from the ops = %q", got)
 	}
 }

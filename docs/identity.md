@@ -94,6 +94,8 @@ p2p:
         # dir: acme.authority      # Raft's files and the sessions, in p2p.dir
 ```
 
+A member entry is expected to carry the `ca` that `ahto p2p ca init` printed. Without it the node still starts, logs one warning per network at start, and trusts the first founding record it sees.
+
 `voters` is read once, when the group starts in an empty folder. If it is left out, the group is
 this node alone. Only a voter holds a lease. A member that is in the log but not in `voters` signs and answers no
 lease renewals, so it never serves a remote call, however well it reaches the authority. Its
