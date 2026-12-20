@@ -191,7 +191,8 @@ blobs.
   and `Content-Disposition: attachment` on REST, and ahto never decodes an image (decoding is the viewer's job,
   so an image bomb is Term's to bound, not the gateway's). Revision 1 makes this absolute for code and site
   blobs: `application/wasm`, `text/javascript`, `text/html` and `text/css` are only ever served as
-  `attachment` with `nosniff`, never inline and never same-origin as a page, whatever the route or caller. No
+  `attachment` with `nosniff`, never inline and never same-origin as a page, whatever the route or caller. Every
+  blob answer also carries `Content-Security-Policy: sandbox`, a second guard should a browser ever render one. No
   gateway route renders a site manifest or assembles its files into a page. ahto stores and moves code and
   never runs, decodes or renders it; running and showing it is Term's job, in its own sandbox.
 - **Retention.** A blob stays while any non-removed version refers to it. `artifact.remove` makes its blobs
@@ -219,8 +220,9 @@ SDKs come from the existing generation, with no hand-written surface (`mise run 
 
 Every write takes the idempotency key (RFC 0049) and returns `replayed` on a repeat; a write that conflicts under
 the merge rule is applied and warned about, never refused (RFC 0049). Each write is journaled with the grant used.
-MCP: the writes and reads are tools; `GetBlob` returns the reference and size, not the bytes, except an image up to
-1 MiB, which MCP may return as image content (phase 7, optional).
+MCP: the writes and reads are tools; `GetBlob` returns the reference and size, not the bytes, except a raster image
+(`image/png`, `image/jpeg`, `image/webp`, `image/gif`) up to 1 MiB, which MCP may return as image content (phase 7,
+optional). Code, site and video blobs are never returned as content.
 
 ### WatchArtifacts
 
@@ -476,7 +478,7 @@ joining peer in one pass; the log itself is bounded by the project's retention, 
   list (`image/png`, `image/jpeg`, `image/webp`, `image/gif`). `image/svg+xml` stays refused because it can carry
   script; Term's `image/*` is therefore read as the raster list.
 - Code and site blobs are only served as `Content-Disposition: attachment` with `X-Content-Type-Options:
-  nosniff`, never inline, never as text/javascript or text/html from the gateway's origin. No gateway route
+  nosniff` and `Content-Security-Policy: sandbox`, never inline, never as text/javascript or text/html from the gateway's origin. No gateway route
   renders a site manifest, stitches its files together or serves them under one path. Term fetches the blobs and
   shows the site in its own sandbox.
 - ahto stores and moves code. It does not run it, decode a module, parse a script or render HTML. ADR 0094's
