@@ -62,7 +62,7 @@ func start(t testing.TB, s Settings, n Network) *Node {
 }
 
 // addr is a's listen address on the given transport with its peer ID.
-func addr(t *testing.T, a *Node, transport string) string {
+func addr(t testing.TB, a *Node, transport string) string {
 	t.Helper()
 	for _, m := range a.Self().Listen {
 		if strings.Contains(m.String(), "/"+transport) {
@@ -605,5 +605,63 @@ func TestFreeListenSkipsTakenPorts(t *testing.T) {
 	}
 	if len(s.Networks) != 2 || len(s.Networks[0].Listen) != 0 || !slices.Equal(s.Networks[1].Listen, before) || len(s.Listen) != 1 {
 		t.Errorf("FreeListen changed the settings: %+v", s)
+	}
+}
+
+// A node that started while its bootstrap peer was down connects to it once it is up, with
+// no restart: the dial loop tries a bootstrap peer that is not connected again, and a
+// bootstrap peer reached stays out of the loop's dials (issue 1904).
+func TestBootstrapRetriedAfterStart(t *testing.T) {
+	sa, sc := testSettings(t, ModeServer), testSettings(t, ModeClient)
+	c := keyFor(t, sc)
+	a := keyFor(t, sa)
+	first := start(t, sa, Network{ID: "acme", Peers: []Peer{{ID: c.String()}}})
+	listen := strings.Split(addr(t, first, "tcp"), "/p2p/")[0] // the fixed address a restarted peer takes
+	_ = first.Close()
+
+	nc := start(t, sc, Network{ID: "acme", Bootstrap: []string{listen + "/p2p/" + a.String()}})
+	nc.bootMin = 10 * time.Millisecond
+	if err := nc.Start(t.Context()); err == nil {
+		t.Fatal("Start succeeded with the bootstrap peer down")
+	}
+	nc.mu.Lock()
+	seeded := nc.bootTried[a].fails // Start's failed dial starts the backoff, so the loop does not dial again at once
+	nc.mu.Unlock()
+	if seeded == 0 {
+		t.Fatal("Start left no backoff for the bootstrap peer it failed to reach")
+	}
+	testwait.Eventually(t, "the first dial run ends", func() bool { return !nc.dialing.Load() })
+
+	sa.Listen = []string{listen}
+	up := start(t, sa, Network{ID: "acme", Peers: []Peer{{ID: c.String()}}})
+	testwait.Eventually(t, "the node reaches its bootstrap peer after Start", func() bool {
+		nc.goDialMembers() // what each expire tick does
+		return connected(nc, up.ID())
+	})
+
+	testwait.Eventually(t, "the dial loop is idle", func() bool { return !nc.dialing.Load() })
+	// With the peer connected a run dials nothing.
+	before := len(up.h.Network().ConnsToPeer(c))
+	nc.dialBootstrap(t.Context(), time.Now().Add(time.Hour))
+	if n := len(up.h.Network().ConnsToPeer(c)); n != before {
+		t.Errorf("a connected bootstrap peer was dialed again: %d connections, want %d", n, before)
+	}
+}
+
+// BenchmarkDialBootstrapConnected is the expire tick's bootstrap work when every bootstrap
+// peer is connected: a parse and a connectedness check each, no dial.
+func BenchmarkDialBootstrapConnected(b *testing.B) {
+	sa, sc := testSettings(b, ModeServer), testSettings(b, ModeClient)
+	c := keyFor(b, sc)
+	keyFor(b, sa)
+	a := start(b, sa, Network{ID: "acme", Peers: []Peer{{ID: c.String()}}})
+	nc := start(b, sc, Network{ID: "acme", Bootstrap: []string{addr(b, a, "tcp")}})
+	if err := nc.Start(b.Context()); err != nil {
+		b.Fatal(err)
+	}
+	now := time.Now()
+	b.ReportAllocs()
+	for b.Loop() {
+		nc.dialBootstrap(b.Context(), now)
 	}
 }
