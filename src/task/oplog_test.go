@@ -124,8 +124,7 @@ func TestTaskIDsHaveNoColon(t *testing.T) {
 	}
 }
 
-// checkOp refuses a bad scope before anything else, and an artifact kind in its own
-// scope until a phase lists the kind (unknown, as an older gateway sees it).
+// checkOp refuses a bad scope, and any scoped (v3) op until the chain checks exist.
 func TestCheckOpScope(t *testing.T) {
 	bad := v3Task()
 	bad.Kind, bad.Body = "artifact.comment", `{"text":"x"}`
@@ -133,11 +132,22 @@ func TestCheckOpScope(t *testing.T) {
 	if err := checkOp(bad); !errors.Is(err, errBadScope) {
 		t.Errorf("artifact op in a task scope: %v, want bad_scope", err)
 	}
-	art := v3Art()
-	art.ID = art.hash()
-	err := checkOp(art)
-	if err == nil || errors.Is(err, errBadScope) || !strings.Contains(err.Error(), "is not an op kind") {
-		t.Errorf("artifact op in its scope: %v, want the unknown kind refusal", err)
+	wrong := v3Task()
+	wrong.Scope = "01JOTHERROOT" // a task op claiming a scope nobody derived
+	wrong.ID = wrong.hash()
+	if err := checkOp(wrong); !errors.Is(err, errBadScope) {
+		t.Errorf("task op with a wrong scope: %v, want bad_scope", err)
+	}
+	for _, o := range []*op{v3Task(), v3Art()} {
+		o.ID = o.hash()
+		if err := checkOp(o); !errors.Is(err, errBadScope) {
+			t.Errorf("v3 op %s: %v, want bad_scope", o.Kind, err)
+		}
+	}
+	v1 := v1Create()
+	v1.ID = v1.hash()
+	if err := checkOp(v1); err != nil {
+		t.Errorf("v1 op: %v", err)
 	}
 }
 
@@ -191,34 +201,23 @@ func TestOldRowReadsAsV1(t *testing.T) {
 	}
 }
 
-// A scoped op survives the proto, the table and the export, and a changed scope is refused.
-func TestScopedOpRoundTripsAndTamperIsRefused(t *testing.T) {
+// A scoped op keeps its fields through the proto, and Import refuses it, whether its id
+// is right or its scope was changed.
+func TestScopedOpProtoAndImportRefused(t *testing.T) {
 	ctx := t.Context()
-	st := openStore(t)
-	create := v1Create()
-	create.ID = create.hash()
 	root := v3Task()
-	root.Task, root.Scope = "01JROOT", "01JROOT"
 	root.ID = root.hash()
-	imp, err := st.Import(ctx, &taskv1.ImportRequest{Export: &taskv1.TaskExport{Format: Format, PeerId: "peer-a", Ops: []*taskv1.Op{create.proto(), root.proto()}}})
-	if err != nil || imp.GetAdded() != 2 {
-		t.Fatalf("import = %v, %v", imp, err)
-	}
-	ex, _ := st.Export(ctx, &taskv1.ExportRequest{})
-	var found bool
-	for _, p := range ex.GetExport().GetOps() {
-		if p.GetOpId() == root.ID {
-			found = p.GetScope() == "01JROOT" && p.GetNetwork() == "net" && p.GetPrevHash() == "prevhash"
-		}
-	}
-	if !found {
-		t.Fatal("the scoped op did not come back with its fields")
+	if got := opFrom(root.proto()); got.Scope != "01JROOT" || got.Network != "net" || got.PrevHash != "prevhash" || got.hash() != root.ID {
+		t.Fatalf("proto round trip = %+v", got)
 	}
 	tampered := root.proto()
 	tampered.Scope = "01JOTHER"
-	other := openStore(t)
-	if _, err := other.Import(ctx, &taskv1.ImportRequest{Export: &taskv1.TaskExport{Format: Format, PeerId: "peer-a", Ops: []*taskv1.Op{create.proto(), tampered}}}); err == nil {
-		t.Error("an op with a changed scope was imported")
+	for name, p := range map[string]*taskv1.Op{"valid id": root.proto(), "changed scope": tampered} {
+		st := openStore(t)
+		_, err := st.Import(ctx, &taskv1.ImportRequest{Export: &taskv1.TaskExport{Format: Format, PeerId: "peer-a", Ops: []*taskv1.Op{p}}})
+		if err == nil {
+			t.Errorf("%s: a v3 op was imported", name)
+		}
 	}
 }
 

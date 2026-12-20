@@ -126,6 +126,11 @@ func checkOp(o *op) error {
 	if err := checkScope(o); err != nil {
 		return err
 	}
+	if o.Scope != "" {
+		// No v3 writer exists, and nothing here derives a scope from the log or checks
+		// network and prev_hash, so a claimed scope would be taken on trust (RFC 0066).
+		return fmt.Errorf("%w: v3 import comes with the chain checks", errBadScope)
+	}
 	switch {
 	case o.Peer == "" || o.Task == "" || o.Seq < 1:
 		return errors.New("peer_id, task_id and seq are needed")
