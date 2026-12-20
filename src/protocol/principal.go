@@ -16,7 +16,8 @@ import (
 
 // The metadata the gateway sends a backend about its caller, and the header a backend
 // answers with to set or clear the caller's session. The gateway forwards no metadata of
-// its own callers, so a backend reads these only as the gateway wrote them.
+// its own callers and Caller.outgoing replaces any value already under these keys, so a
+// backend reads these only as the gateway wrote them.
 const (
 	MDSession    = "ahto-session-id"  // hex SHA-256 of the caller's session secret
 	MDOrigin     = "ahto-origin"      // the browser's Origin, empty for other clients
@@ -158,18 +159,37 @@ func FromGateway(ctx context.Context, key string) string {
 }
 
 // outgoing is ctx with the metadata a backend reads about c, the person and the surface.
+// The gateway owns these keys: each one replaces any value already in the outgoing
+// metadata (Set), and a key the gateway sends nothing for (address, session, loopback) is
+// dropped, so FromGateway reads only the gateway's value. Other keys (a trace id) stay.
 func (c *Caller) outgoing(ctx context.Context, person, surface string) context.Context {
-	kv := []string{MDOrigin, c.Origin, MDClient, c.Client, MDPerson, person, MDSurface, surface}
+	md, _ := metadata.FromOutgoingContext(ctx) // already a copy: ctx's own MD is not touched
+	if md == nil {
+		md = make(metadata.MD, 7)
+	}
+	// One backing array for every single-value key: one allocation, not one per key.
+	vals := new([7]string)
+	set := func(i int, key, v string) { vals[i] = v; md[key] = vals[i : i+1 : i+1] }
+	set(0, MDOrigin, c.Origin)
+	set(1, MDClient, c.Client)
+	set(2, MDPerson, person)
+	set(3, MDSurface, surface)
 	if c.Addr != "" {
-		kv = append(kv, MDAddr, c.Addr)
+		set(4, MDAddr, c.Addr)
+	} else {
+		delete(md, MDAddr)
 	}
 	if c.HasSession {
-		kv = append(kv, MDSession, hex.EncodeToString(c.Session[:]))
+		set(5, MDSession, hex.EncodeToString(c.Session[:]))
+	} else {
+		delete(md, MDSession)
 	}
 	if c.Loopback {
-		kv = append(kv, MDLoopback, "1")
+		set(6, MDLoopback, "1")
+	} else {
+		delete(md, MDLoopback)
 	}
-	return metadata.AppendToOutgoingContext(ctx, kv...)
+	return metadata.NewOutgoingContext(ctx, md)
 }
 
 // setSession hands the caller the session secret a sign-in answered with, or clears it

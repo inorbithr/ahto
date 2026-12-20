@@ -789,77 +789,68 @@ func (h *PhoneHub) refuseInFlight(reason string) {
 // slice of an answer frame until the app has it, so the caller must not reuse the buffer.
 // The only decoding of an answer is a scan for its item id and answer id: the bytes the
 // app gets are the bytes the phone sent.
-func (h *PhoneHub) HandleFrame(c *PhoneConn, frame []byte) {
-	var answer, push, attest, request, signIn []byte
-	var detail, open, closing []byte
+//
+// PhoneFrame's body is a oneof: a frame carries exactly one body field. The stream gate sized
+// and rate-limited the frame by its first tag, so HandleFrame takes that field's number as want
+// and reports false, for the caller to reset the stream, when the frame carries any other body
+// field or more than one. A want of 0 takes the frame's own first body field as the gate's.
+func (h *PhoneHub) HandleFrame(c *PhoneConn, frame []byte, want protowire.Number) (ok bool) {
+	var body []byte
+	var field protowire.Number
 	for b := frame; len(b) > 0; {
 		num, typ, n := protowire.ConsumeTag(b)
 		if n < 0 {
-			return
+			return true
 		}
 		b = b[n:]
 		if typ != protowire.BytesType {
 			if n = protowire.ConsumeFieldValue(num, typ, b); n < 0 {
-				return
+				return true
 			}
 			b = b[n:]
 			continue
 		}
 		v, n := protowire.ConsumeBytes(b)
 		if n < 0 {
-			return
+			return true
 		}
 		b = b[n:]
-		switch num {
-		case 3:
-			detail = v
-		case 5:
-			answer = v
-		case 14:
-			push = v
-		case 9:
-			open = v
-		case 10:
-			closing = v
-		case 16:
-			attest = v
-		case 17:
-			request = v
-		case 20:
-			signIn = v
+		if field != 0 || (want != 0 && num != want) { // a second body, or one the gate did not admit
+			return false
 		}
+		field, body = num, v
 	}
-	if push != nil {
-		h.pushToken(c, push)
-		return
-	}
-	if attest != nil {
-		h.attestFrame(c, attest)
-		return
-	}
-	if signIn != nil {
-		h.signInFrame(c, signIn)
-		return
+	switch field {
+	case 14:
+		h.pushToken(c, body)
+		return true
+	case 16:
+		h.attestFrame(c, body)
+		return true
+	case 20:
+		h.signInFrame(c, body)
+		return true
 	}
 	now := h.now()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if _, ok := h.conns[c]; !ok {
-		return
+		return true
 	}
 	c.lastSeen = now
-	switch {
-	case answer != nil:
-		h.answer(c, answer, now)
-	case request != nil:
-		h.request(c, request, now)
-	case detail != nil:
-		h.detailGet(c, detail, now)
-	case open != nil:
-		h.terminalOpen(c, open, now)
-	case closing != nil:
-		h.terminalClose(c, closing)
+	switch field {
+	case 5:
+		h.answer(c, body, now)
+	case 17:
+		h.request(c, body, now)
+	case 3:
+		h.detailGet(c, body, now)
+	case 9:
+		h.terminalOpen(c, body, now)
+	case 10:
+		h.terminalClose(c, body)
 	}
+	return true
 }
 
 // answer forwards one PhoneAnswer to the app, or says why not to the phone.

@@ -107,3 +107,24 @@ func TestTaskRoleCommand(t *testing.T) {
 		t.Errorf("after release:\n%s", out)
 	}
 }
+
+// A role names its parent at the first claim; show lists the child roles and, with
+// --subtree, every descendant.
+func TestTaskRoleParentAndChildren(t *testing.T) {
+	conf := "tasks:\n  path: " + filepath.Join(t.TempDir(), "a.duckdb") + "\n"
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	ahto := taskCLI(t, conf)
+	ahto("role", "claim", "term", "lead", "--session", "s-lead", "--name", "Lead")
+	if _, err := runCLI(t, conf, "task", "role", "claim", "term", "w1", "--session", "s-w1", "--parent", "term/ghost"); err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("unknown parent: %v", err)
+	}
+	ahto("role", "claim", "term", "w1", "--session", "s-w1", "--name", "Worker", "--parent", "term/lead")
+	ahto("role", "claim", "term", "sub", "--session", "s-sub", "--parent", "term/w1")
+	out := ahto("role", "show", "term", "lead")
+	if !strings.Contains(out, "child term/w1: holder Worker, held, lease until") || strings.Contains(out, "term/sub") {
+		t.Errorf("show:\n%s", out)
+	}
+	if out := ahto("role", "show", "term", "lead", "--subtree"); !strings.Contains(out, "  child term/sub:") {
+		t.Errorf("show --subtree:\n%s", out)
+	}
+}

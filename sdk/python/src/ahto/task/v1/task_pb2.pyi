@@ -733,7 +733,7 @@ class ImportResponse(_message.Message):
     def __init__(self, added: _Optional[int] = ..., skipped: _Optional[int] = ..., tasks: _Optional[int] = ...) -> None: ...
 
 class Role(_message.Message):
-    __slots__ = ("project", "name", "role", "holder", "lease", "hop", "live", "entries", "ops", "conflict", "restricted")
+    __slots__ = ("project", "name", "role", "holder", "lease", "hop", "live", "entries", "ops", "conflict", "restricted", "parent", "children")
     PROJECT_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
@@ -745,6 +745,8 @@ class Role(_message.Message):
     OPS_FIELD_NUMBER: _ClassVar[int]
     CONFLICT_FIELD_NUMBER: _ClassVar[int]
     RESTRICTED_FIELD_NUMBER: _ClassVar[int]
+    PARENT_FIELD_NUMBER: _ClassVar[int]
+    CHILDREN_FIELD_NUMBER: _ClassVar[int]
     project: str
     name: str
     role: str
@@ -756,7 +758,31 @@ class Role(_message.Message):
     ops: int
     conflict: RoleConflict
     restricted: bool
-    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., role: _Optional[str] = ..., holder: _Optional[_Union[RoleHolder, _Mapping]] = ..., lease: _Optional[_Union[RoleLease, _Mapping]] = ..., hop: _Optional[int] = ..., live: _Optional[bool] = ..., entries: _Optional[_Iterable[_Union[RoleEntry, _Mapping]]] = ..., ops: _Optional[int] = ..., conflict: _Optional[_Union[RoleConflict, _Mapping]] = ..., restricted: _Optional[bool] = ...) -> None: ...
+    parent: str
+    children: _containers.RepeatedCompositeFieldContainer[RoleChild]
+    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., role: _Optional[str] = ..., holder: _Optional[_Union[RoleHolder, _Mapping]] = ..., lease: _Optional[_Union[RoleLease, _Mapping]] = ..., hop: _Optional[int] = ..., live: _Optional[bool] = ..., entries: _Optional[_Iterable[_Union[RoleEntry, _Mapping]]] = ..., ops: _Optional[int] = ..., conflict: _Optional[_Union[RoleConflict, _Mapping]] = ..., restricted: _Optional[bool] = ..., parent: _Optional[str] = ..., children: _Optional[_Iterable[_Union[RoleChild, _Mapping]]] = ...) -> None: ...
+
+class RoleChild(_message.Message):
+    __slots__ = ("project", "name", "role", "parent", "holder_name", "live", "lease", "last_note_at", "depth")
+    PROJECT_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    ROLE_FIELD_NUMBER: _ClassVar[int]
+    PARENT_FIELD_NUMBER: _ClassVar[int]
+    HOLDER_NAME_FIELD_NUMBER: _ClassVar[int]
+    LIVE_FIELD_NUMBER: _ClassVar[int]
+    LEASE_FIELD_NUMBER: _ClassVar[int]
+    LAST_NOTE_AT_FIELD_NUMBER: _ClassVar[int]
+    DEPTH_FIELD_NUMBER: _ClassVar[int]
+    project: str
+    name: str
+    role: str
+    parent: str
+    holder_name: str
+    live: bool
+    lease: RoleLease
+    last_note_at: _timestamp_pb2.Timestamp
+    depth: int
+    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., role: _Optional[str] = ..., parent: _Optional[str] = ..., holder_name: _Optional[str] = ..., live: _Optional[bool] = ..., lease: _Optional[_Union[RoleLease, _Mapping]] = ..., last_note_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., depth: _Optional[int] = ...) -> None: ...
 
 class RoleConflict(_message.Message):
     __slots__ = ("epoch", "sessions")
@@ -831,7 +857,7 @@ class RoleEntry(_message.Message):
     def __init__(self, kind: _Optional[str] = ..., key: _Optional[str] = ..., text: _Optional[str] = ..., why: _Optional[str] = ..., refs: _Optional[_Iterable[_Union[RoleRef, _Mapping]]] = ..., state: _Optional[str] = ..., blocked_on: _Optional[str] = ..., task_id: _Optional[str] = ..., by: _Optional[str] = ..., name: _Optional[str] = ..., epoch: _Optional[int] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., op_id: _Optional[str] = ...) -> None: ...
 
 class ClaimRoleRequest(_message.Message):
-    __slots__ = ("project", "name", "session", "holder_name", "node", "pane", "token", "epoch")
+    __slots__ = ("project", "name", "session", "holder_name", "node", "pane", "token", "epoch", "parent")
     PROJECT_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     SESSION_FIELD_NUMBER: _ClassVar[int]
@@ -840,6 +866,7 @@ class ClaimRoleRequest(_message.Message):
     PANE_FIELD_NUMBER: _ClassVar[int]
     TOKEN_FIELD_NUMBER: _ClassVar[int]
     EPOCH_FIELD_NUMBER: _ClassVar[int]
+    PARENT_FIELD_NUMBER: _ClassVar[int]
     project: str
     name: str
     session: str
@@ -848,7 +875,8 @@ class ClaimRoleRequest(_message.Message):
     pane: str
     token: str
     epoch: int
-    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., session: _Optional[str] = ..., holder_name: _Optional[str] = ..., node: _Optional[str] = ..., pane: _Optional[str] = ..., token: _Optional[str] = ..., epoch: _Optional[int] = ...) -> None: ...
+    parent: str
+    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., session: _Optional[str] = ..., holder_name: _Optional[str] = ..., node: _Optional[str] = ..., pane: _Optional[str] = ..., token: _Optional[str] = ..., epoch: _Optional[int] = ..., parent: _Optional[str] = ...) -> None: ...
 
 class ClaimRoleResponse(_message.Message):
     __slots__ = ("role", "renewed", "took_over", "token")
@@ -939,12 +967,14 @@ class NoteRoleResponse(_message.Message):
     def __init__(self, entry: _Optional[_Union[RoleEntry, _Mapping]] = ..., masked: _Optional[bool] = ...) -> None: ...
 
 class GetRoleRequest(_message.Message):
-    __slots__ = ("project", "name")
+    __slots__ = ("project", "name", "subtree")
     PROJECT_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
+    SUBTREE_FIELD_NUMBER: _ClassVar[int]
     project: str
     name: str
-    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ...) -> None: ...
+    subtree: bool
+    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., subtree: _Optional[bool] = ...) -> None: ...
 
 class GetRoleResponse(_message.Message):
     __slots__ = ("role", "summary")

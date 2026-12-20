@@ -961,6 +961,44 @@ pub struct Role {
     /// the lease times, with no session, node, pane, session names or log entries.
     #[prost(bool, tag="11")]
     pub restricted: bool,
+    /// The id (project/name) of the role this one hangs under, set at its first claim and
+    /// never moved. Empty for a root role.
+    #[prost(string, tag="12")]
+    pub parent: ::prost::alloc::string::String,
+    /// The roles that name this one as their parent, oldest id first. GetRole fills it (the
+    /// direct children, or every descendant in tree order with GetRoleRequest.subtree).
+    #[prost(message, repeated, tag="13")]
+    pub children: ::prost::alloc::vec::Vec<RoleChild>,
+}
+/// RoleChild is one child (or descendant) role in a parent's answer: who holds it, whether
+/// its lease is live, and when its holder last wrote a note.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RoleChild {
+    #[prost(string, tag="1")]
+    pub project: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub name: ::prost::alloc::string::String,
+    /// The role's id: the project, a slash, the name.
+    #[prost(string, tag="3")]
+    pub role: ::prost::alloc::string::String,
+    /// The id of its own parent; for a direct child this is the answered role.
+    #[prost(string, tag="4")]
+    pub parent: ::prost::alloc::string::String,
+    /// The holder's name as people read it; empty while nobody holds the role.
+    #[prost(string, tag="5")]
+    pub holder_name: ::prost::alloc::string::String,
+    /// Whether the holder's lease is live now. A held role with live false has a lapsed lease.
+    #[prost(bool, tag="6")]
+    pub live: bool,
+    /// The lease: epoch always, until and seen_at while held.
+    #[prost(message, optional, tag="7")]
+    pub lease: ::core::option::Option<RoleLease>,
+    /// When the holder last wrote a note to the handoff log. Unset if it never has.
+    #[prost(message, optional, tag="8")]
+    pub last_note_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    /// 1 for a direct child, 2 for a grandchild, and so on.
+    #[prost(int32, tag="9")]
+    pub depth: i32,
 }
 /// RoleConflict says two sessions claimed one epoch.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1086,6 +1124,12 @@ pub struct ClaimRoleRequest {
     /// to renew: 0 or a wrong one is refused as stale.
     #[prost(int64, tag="8")]
     pub epoch: i64,
+    /// The id (project/name) of the parent role. It must exist (have been claimed once) and
+    /// must not be this role or one of its descendants. It is set by the first claim that
+    /// names one and never moved: a later claim naming another parent is refused, naming the
+    /// same one or none is fine.
+    #[prost(string, tag="9")]
+    pub parent: ::prost::alloc::string::String,
 }
 /// ClaimRoleResponse is the output of ClaimRole.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1215,6 +1259,9 @@ pub struct GetRoleRequest {
     /// The role inside the project, for example lead.
     #[prost(string, tag="2")]
     pub name: ::prost::alloc::string::String,
+    /// Answer every descendant (in tree order, with depth) and not only the direct children.
+    #[prost(bool, tag="3")]
+    pub subtree: bool,
 }
 /// GetRoleResponse is the output of GetRole.
 #[derive(Clone, PartialEq, ::prost::Message)]

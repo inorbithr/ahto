@@ -52,6 +52,7 @@ func holderFlags() []ucli.Flag {
 		&ucli.StringFlag{Name: "name", Usage: "how people read the session, such as the tab's name"},
 		&ucli.StringFlag{Name: "node", Usage: "the machine the session runs on"},
 		&ucli.StringFlag{Name: "pane", Usage: "the pane of a terminal app the session sits in"},
+		&ucli.StringFlag{Name: "parent", Usage: "the parent role, as project/name; set at the first claim and never moved"},
 	}
 }
 
@@ -135,7 +136,7 @@ func claimOf(cmd *ucli.Command, verb string) (*taskv1.ClaimRoleRequest, error) {
 		return nil, err
 	}
 	return &taskv1.ClaimRoleRequest{Project: project, Name: name, Session: cmd.String("session"),
-		HolderName: cmd.String("name"), Node: cmd.String("node"), Pane: cmd.String("pane")}, nil
+		HolderName: cmd.String("name"), Node: cmd.String("node"), Pane: cmd.String("pane"), Parent: cmd.String("parent")}, nil
 }
 
 func roleShow() *ucli.Command {
@@ -143,14 +144,14 @@ func roleShow() *ucli.Command {
 		Name:      "show",
 		Usage:     "read a role: who holds it, until when, and the handoff log",
 		ArgsUsage: "<project> <name>",
-		Flags:     []ucli.Flag{outputFlag()},
+		Flags:     []ucli.Flag{&ucli.BoolFlag{Name: "subtree", Usage: "list every descendant role, not only the direct children"}, outputFlag()},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			project, name, err := roleArgs(cmd, "show")
 			if err != nil {
 				return err
 			}
 			return withTasks(ctx, cmd, func(tc taskv1.TaskServiceClient) error {
-				out, err := tc.GetRole(ctx, &taskv1.GetRoleRequest{Project: project, Name: name})
+				out, err := tc.GetRole(ctx, &taskv1.GetRoleRequest{Project: project, Name: name, Subtree: cmd.Bool("subtree")})
 				if err != nil {
 					return err
 				}
@@ -336,6 +337,22 @@ func printRole(cmd *ucli.Command, r *taskv1.Role, doc proto.Message, line string
 			}
 		}
 		_, _ = fmt.Fprintf(cmd.Root().Writer, "%s: %s; holder %s; epoch %d, hop %d\n", printable(r.GetRole()), printable(line), holder, r.GetLease().GetEpoch(), r.GetHop())
+	}
+	if textOutput(cmd) {
+		for _, c := range r.GetChildren() {
+			state := "free"
+			switch {
+			case c.GetHolderName() != "" && c.GetLive():
+				state = "held, lease until " + c.GetLease().GetUntil().AsTime().Local().Format(time.TimeOnly)
+			case c.GetHolderName() != "" || c.GetLease().GetUntil() != nil:
+				state = "lease lapsed"
+			}
+			note := "never"
+			if c.GetLastNoteAt() != nil {
+				note = c.GetLastNoteAt().AsTime().Local().Format(time.TimeOnly)
+			}
+			_, _ = fmt.Fprintf(cmd.Root().Writer, "%schild %s: holder %s, %s, last note %s\n", strings.Repeat("  ", int(c.GetDepth())-1), printable(c.GetRole()), printable(records.Dash(c.GetHolderName())), state, note)
+		}
 	}
 	t := newTable(len(r.GetEntries()), "KIND", "KEY", "STATE", "TEXT", "BY")
 	for _, e := range r.GetEntries() {

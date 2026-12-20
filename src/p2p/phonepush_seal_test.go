@@ -64,7 +64,7 @@ func sendSealedToken(t *testing.T, h *PhoneHub, peer string, token []byte, seal 
 	t.Helper()
 	b, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_PushToken{PushToken: &p2pv1.PhonePushToken{Token: token, Environment: pushEnvProd, SealKey: seal}}})
 	c := mustAttach(t, h, peer)
-	h.HandleFrame(c, b)
+	h.HandleFrame(c, b, 0)
 	h.Detach(c)
 }
 
