@@ -478,6 +478,10 @@ run = "scripts/public-safety.sh"
 description = "README.md and docs/ name the private repository only inside private blocks (the UI's docs build refuses them; CI has no node)"
 run = "scripts/docs-public.sh"
 
+[tasks."atlas:numbers"]
+description = "Atlas front matter `number:` matches the file name, and no two files of one kind share a number (scripts/atlas-numbers.sh; seven historical pairs are allowed)"
+run = "scripts/atlas-numbers.sh"
+
 [tasks."merge-markers"]
 description = "No tracked file holds a leftover git merge marker (a line starting with <<<<<<< or ||||||| or >>>>>>> and a space, or alone)"
 run = "scripts/merge-markers.sh"
@@ -538,7 +542,7 @@ run = 'if [ -n "${CI:-}" ] || [ -n "${MISE_JOBS:-}" ]; then exec mise run check:
 
 [tasks."check:all"]
 description = "The tasks of `check`, started at once with mise's jobs setting (use `check`, which caps the jobs off CI)"
-depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:caps", "test:noir", "test:threshold", "vuln", "docs:public", "merge-markers", "ui:ci", "sdk:ts:test", "secrets"]
+depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:caps", "test:noir", "test:threshold", "vuln", "docs:public", "atlas:numbers", "merge-markers", "ui:ci", "sdk:ts:test", "secrets"]
 
 [tasks.ci]
 description = "What a CI job runs: the check gate, the light build guard, then the build"

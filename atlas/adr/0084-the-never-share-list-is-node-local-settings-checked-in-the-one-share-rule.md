@@ -1,6 +1,6 @@
 ---
 kind: adr
-number: 82
+number: 84
 title: The never-share list is node-local settings, checked in the one share rule
 status: proposed
 date: 2026-12-16

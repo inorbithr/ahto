@@ -1,6 +1,6 @@
 ---
 kind: study
-number: 83
+number: 85
 title: The phone link needed network admin, which an agent credential cannot hold
 status: built
 date: 2026-12-12
