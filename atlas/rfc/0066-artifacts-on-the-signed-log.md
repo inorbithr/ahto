@@ -14,7 +14,7 @@ PRD 0001 (what ahto is for; no PRD of its own yet). Extends RFC 0049 (one operat
 RFC 0056 (tasks and subagents as runs on one signed log; op hash v3). Reuses RFC 0020 (the task op log), RFC 0047
 (grants), RFC 0058 (grants scoped to a task root), RFC 0060 (the picture format), RFC 0061 (the never-share
 list), RFC 0052 (the phone comments on an artifact picture element) and ADR 0075 (publishers only for derived
-data). No ADR yet: it comes with the owner's choices. Status: draft, planning only; no code in this PR.
+data). ADR 0094 records the lane 2 rule after the owner's choices of 2026-12-20. Planning only; no code in this PR.
 
 ## Asked
 
@@ -155,8 +155,7 @@ blobs.
 - **Not a lake file.** RFC 0049 lane 2 is derived data under a signed manifest accepted from publishers
   (ADR 0075). A blob is state people create and exists nowhere else, so it follows lane 1's trust rule: any
   member's signed op that names the hash and is accepted under the share rule makes the blob wanted. There is
-  no manifest; the op is the manifest. This is the one new rule of lane 2, and the ADR that follows the owner's
-  choices records it.
+  no manifest; the op is the manifest. This is the one new rule of lane 2, recorded in ADR 0094.
 - **Store.** Files under the gateway's data directory, `artifacts/blobs/<first two hex>/<sha256>`, written to a
   temporary name, checked and renamed. Never in DuckDB, never in the lake. Existing check: `internal/digest`.
 - **Fetch.** A peer that holds an accepted op and lacks the blob asks a peer that announced the op's origin or
@@ -168,7 +167,7 @@ blobs.
 | Limit | Default | Refusal |
 |---|---|---|
 | blob size | 32 MiB (owner, 2026-12-20) | `too_large` |
-| `media_type` allowlist | `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `application/json` (a picture too big to inline) | `bad_media_type` |
+| `media_type` allowlist | `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `video/mp4` (a screen recording; never decoded by ahto, the viewer bounds playback), `application/json` (a picture too big to inline) | `bad_media_type` |
 | blobs per artifact | 200 | `too_many_blobs` |
 | blob bytes per project | 1 GiB (owner, 2026-12-20) | `project_full` |
 | op body | 64 KiB | `too_large` |
