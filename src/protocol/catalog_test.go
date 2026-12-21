@@ -81,6 +81,9 @@ func echoGated(t testing.TB, name string, runs *atomic.Int32, gate <-chan struct
 				if req.Get(in.Fields().ByName("text")).String() == "fail" {
 					return nil, status.Error(codes.FailedPrecondition, "asked to fail")
 				}
+				if req.Get(in.Fields().ByName("text")).String() == "reasoned" {
+					return nil, ReasonStatus(codes.FailedPrecondition, "test_reason", "secret words in the message", nil)
+				}
 				runs.Add(1)
 				switch req.Get(in.Fields().ByName("text")).String() {
 				case "internal": // the change may be there, and the call says it broke
