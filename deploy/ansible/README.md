@@ -215,6 +215,31 @@ An agent never holds, moves or sees the node key, the CA key, the session or a t
 Secrets are never in the role. Environment files (`/etc/ahto/publish.env` for the bundle job,
 `/etc/ahto/alert.env`, optional, for failure alerts) are yours to create on the host.
 
+### Temporary tester link
+
+TEMPORARY: until the signed-in area replaces it. With `ahto_tester_link: true` (default false) the role adds `<domain>/tester`:
+a basic-auth password (user `tester`), then the tester rates (`protocol.limits.tester`, per client address) for that browser.
+Needs Caddy 2.8 or newer (`basic_auth`; the vendor repository, `ahto_caddy_repo: true`). Design: `docs/identity.md`, "Temporary
+tester link (demo)".
+
+```bash
+DOMAIN=<the demo domain> scripts/demo-server.sh root@<host> -e ahto_tester_link=true --tags ahto_tester_link
+```
+
+The tag `ahto_tester_link` (`tasks/tester_link.yml`) makes, on the host and only when the secret file is missing, a random
+secret (`/etc/ahto/tester-link.secret`, root:ahto 0640, and a copy for Caddy at `/etc/caddy/tester-link.secret`, root:caddy 0640)
+and a random password, whose bcrypt hash (`caddy hash-password`, fed on stdin) goes to `/etc/caddy/tester-link.hash` and whose plain
+text goes to `/root/ahto-tester-link.password` (root 0600). The step has `no_log` and no `register`; the run shows only paths. It then
+writes `ahto.yaml` (`protocol.limits.tester_proxy`) and the Caddyfile, reloads Caddy and restarts ahto when they changed. An agent
+never sees the password. The owner, alone:
+
+1. `ssh <host> sudo cat /root/ahto-tester-link.password`, then `ssh <host> sudo rm /root/ahto-tester-link.password`.
+2. Give testers `https://<domain>/tester` and the password. They land in the normal UI at the tester rate.
+3. To rotate: `ssh <host> sudo rm /etc/ahto/tester-link.secret`, run the step again (new password file, old cookies stop working).
+4. To remove: run with `-e ahto_tester_link=false`; the route, the setting and all four files go.
+
+Keep `ahto_tester_link: true` in the host's vars for every later run, or a run without it removes the link.
+
 ## Change what a server runs
 
 Edit the unit, the Caddyfile or the config in `roles/ahto/templates/` (or a variable in

@@ -280,3 +280,25 @@ The in-memory key store is replaced by a stored record (RFC 0049, chunk 2, ADR 0
 A signed-in person who may only read is counted by person at `protocol.limits.tester` (ten times the
 client's rates by default), chosen by `Options.Tester`; the global limit still caps all callers. See PRD 0017
 and ADR 0090.
+
+## Update (2026-12-21): a temporary password-protected tester link on the demo
+
+Asked by the owner (2026-12-21): testers open `<demo>/tester`, pass a basic-auth password and get the tester rate, until the
+signed-in area (the ahto.dev account, study 0005) replaces it. Decided: the password never reaches an agent (a random one is made
+on the host into a root-only file the owner reads once over ssh and deletes, the pattern of the admin invite token); the path is
+`/tester` on the existing demo host name.
+
+Built: `protocol.limits.tester_proxy {header, secret_file}`, off by default (unset changes nothing). A request whose socket peer is
+loopback and whose header equals the secret (read once from the file; `crypto/subtle` compare; never logged or echoed; the header is
+deleted after the check) is classed as a tester and counted per client address inside the tester tier (`tester-link:<client>`), not as
+one shared bucket, so one tester cannot starve another; wrong value, no header or another peer keep the client tier. Setting it turns
+the tier on. The Caddyfile (only with `ahto_tester_link: true`) strips the header from every client first, asks `/tester` for
+basic auth, sets the cookie `ahto_tester` (Secure, HttpOnly, SameSite=Strict, 7 days; value: the secret, read from a file by Caddy)
+and the `/api` proxy passes the cookie's value as the header. Chosen over basic auth on a whole path tree (the UI and its API live
+at `/`) and over a Caddy cookie matcher that sets the header (Caddy runs matcher-ed `request_header` before an unmatched one, so a set
+would run before the strip; found by running Caddy). The ansible step `ahto_tester_link` makes the secret and password on the host
+(`no_log`, no register); `ahto_tester_link: false` removes the route, the setting and the files. Docs: `docs/identity.md`
+"Temporary tester link (demo)". Follow-up: remove all of it when the signed-in area ships.
+
+Diagram: art-4bcbc7a3d18c1b369c57
+

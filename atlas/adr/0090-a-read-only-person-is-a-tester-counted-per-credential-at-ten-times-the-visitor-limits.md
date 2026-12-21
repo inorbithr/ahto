@@ -54,6 +54,12 @@ refuses an invite with `access_ttl`; the log is fenced first, as a grant with an
 calls keep the client rate. A tester reads only what the node shares: a remote member names a shared
 repository, it does not list all of them.
 
+## Note, 2026-12-21: a temporary tester link
+
+A second, temporary way to the tester rate, for testers without a key: `protocol.limits.tester_proxy` lets Caddy vouch, with a
+shared secret from a loopback peer, for a visitor who passed a password at `/tester`; counted per client address, off by default.
+It is removed when the signed-in area ships. See RFC 0032 (update 2026-12-21).
+
 ## Note, 2026-12-18: the tester path with the ahto binary alone (issue 1820)
 
 The first tester path (PR 1818) redeemed an invite with `go run ./scripts/rekey-live join`, which needs Go and

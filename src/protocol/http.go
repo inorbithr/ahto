@@ -113,6 +113,11 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		if g.opts.Tester != nil && v.client != "" && caller.HasSession {
 			v.tester = g.opts.Tester(caller)
 		}
+		if g.testerLink != nil && v.tester == "" {
+			if v.tester = g.testerLink.of(r, v.client); v.tester != "" {
+				v.link = true
+			}
+		}
 		if !g.admitRequest(w, v) {
 			return
 		}

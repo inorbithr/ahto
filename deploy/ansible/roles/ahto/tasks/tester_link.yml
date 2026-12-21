@@ -1,0 +1,77 @@
+---
+# The temporary tester link (README.md, "Temporary tester link"). With ahto_tester_link true: makes, once, a random
+# shared secret (for ahto and for Caddy) and a random password, keeps the password in a root-only file for the owner,
+# and puts its bcrypt hash where the Caddyfile reads it. With false: removes all four files. The secret and the password
+# are made on the host in one shell step with no_log and no register, so no result, callback or -vvv log holds them;
+# the run shows only paths. A rerun keeps them (delete the secret file and run again to rotate; the password file is
+# not remade by itself because the owner deletes it after reading it).
+- name: Look at the tester link's secret
+  ansible.builtin.stat:
+    path: "{{ ahto_tester_link_secret_file }}"
+  register: ahto_tester_link_stat
+  when: ahto_tester_link | bool
+
+- name: Make the secret, the password and its hash (nothing is printed)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    umask 077
+    secret=$(openssl rand -hex 32)
+    password=$(openssl rand -base64 36 | tr -d '/+=\n' | cut -c1-24)
+    test "$(printf '%s' "$password" | wc -c)" -eq 24
+    hash=$(printf '%s\n' "$password" | caddy hash-password)
+    if ! printf '%s' "$hash" | grep -q '^[$]2[aby][$]'; then echo "caddy hash-password gave no bcrypt hash" >&2; exit 1; fi
+    install -d -m 0750 -o root -g {{ ahto_relay_user | quote }} "$(dirname {{ ahto_tester_link_secret_file | quote }})"
+    printf '%s' "$secret" > {{ ahto_tester_link_secret_file | quote }}.new
+    printf '%s' "$secret" > {{ ahto_tester_link_caddy_secret_file | quote }}.new
+    printf '%s\n' "$hash" > {{ ahto_tester_link_hash_file | quote }}.new
+    printf 'user: %s\npassword: %s\n' {{ ahto_tester_link_user | quote }} "$password" > {{ ahto_tester_link_password_file | quote }}
+    chown root:{{ ahto_relay_user | quote }} {{ ahto_tester_link_secret_file | quote }}.new
+    chown root:caddy {{ ahto_tester_link_caddy_secret_file | quote }}.new
+    chmod 0640 {{ ahto_tester_link_secret_file | quote }}.new {{ ahto_tester_link_caddy_secret_file | quote }}.new
+    chmod 0644 {{ ahto_tester_link_hash_file | quote }}.new
+    chmod 0600 {{ ahto_tester_link_password_file | quote }}
+    mv {{ ahto_tester_link_caddy_secret_file | quote }}.new {{ ahto_tester_link_caddy_secret_file | quote }}
+    mv {{ ahto_tester_link_hash_file | quote }}.new {{ ahto_tester_link_hash_file | quote }}
+    mv {{ ahto_tester_link_secret_file | quote }}.new {{ ahto_tester_link_secret_file | quote }}
+  args:
+    executable: /bin/bash
+  no_log: true
+  changed_when: true
+  when:
+    - ahto_tester_link | bool
+    - not ahto_tester_link_stat.stat.exists
+  notify:
+    - Restart ahto
+    - Reload caddy
+
+- name: Read the password's hash for the Caddyfile (a hash, not the password)
+  ansible.builtin.slurp:
+    src: "{{ ahto_tester_link_hash_file }}"
+  register: ahto_tester_link_hash_slurp
+  no_log: true
+  when: ahto_tester_link | bool
+
+- name: Keep the hash for the Caddyfile template
+  ansible.builtin.set_fact:
+    ahto_tester_link_hash: "{{ ahto_tester_link_hash_slurp.content | b64decode | trim }}"
+  no_log: true
+  when: ahto_tester_link | bool
+
+- name: Say where the password is (never what it is)
+  ansible.builtin.debug:
+    msg: >-
+      the tester link's password is in {{ ahto_tester_link_password_file }} (root, 0600) if the owner has not deleted it
+      yet: `ssh <host> sudo cat {{ ahto_tester_link_password_file }}`, then `sudo rm {{ ahto_tester_link_password_file }}`.
+      Testers open https://<domain>/tester.
+  when: ahto_tester_link | bool
+
+- name: Remove the tester link's files when it is off
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ ahto_tester_link_secret_file }}"
+    - "{{ ahto_tester_link_caddy_secret_file }}"
+    - "{{ ahto_tester_link_hash_file }}"
+    - "{{ ahto_tester_link_password_file }}"
+  when: not (ahto_tester_link | bool)

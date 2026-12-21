@@ -535,6 +535,28 @@ same way. A suspended or revoked person is refused with 401, and a request that 
 header is limited as a visitor, by address. A WebSocket asks again for each call, so an open socket loses the tester
 rate when the tester ends.
 
+
+## Temporary tester link (demo)
+
+**Temporary.** Until the signed-in area (the ahto.dev account) ships, testers can open `https://<demo domain>/tester`,
+pass a password and use the demo at the tester rate (`protocol.limits.tester`, ten times a visitor's by default), with
+no key and no invite. The signed-in area replaces this link and it is then removed (`ahto_tester_link: false`).
+It is off unless the host sets `ahto_tester_link: true` (`deploy/ansible/README.md`, "Temporary tester link").
+
+How it works, and why it cannot be forged:
+
+1. Caddy asks `/tester` for basic auth (user `tester`, a random password made on the host, kept only as a bcrypt hash in the
+   Caddyfile). On success it sets the cookie `ahto_tester` (`Secure; HttpOnly; SameSite=Strict`, 7 days) whose value is a
+   random shared secret in a root-owned file, and redirects to `/`.
+2. Caddy removes `X-Ahto-Tester` from every client's request. For the `/api` proxy it sets that header from the cookie's value.
+3. The gateway (`protocol.limits.tester_proxy`) accepts the header only from a loopback peer and only when it equals the same
+   secret (constant-time compare). Then the request is limited at the tester rates, per client address. A request with a wrong or
+   no secret, or from another peer, is limited as a visitor. The secret is never logged and the header is dropped after the check.
+
+The tester rate is the only thing the link gives: it is not a sign-in, grants no role and reads only what a visitor reads.
+Anyone holding the password (or the cookie) has it, so share it like a password and rotate it (delete
+`/etc/ahto/tester-link.secret` on the host and run the step again) when a tester should lose access.
+
 ## Grants
 
 A role is a set of grants (RFC 0047). The log keeps them as bits of the grant entry, so old
