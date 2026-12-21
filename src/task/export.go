@@ -22,7 +22,7 @@ const maxAhead = 5 * time.Minute
 
 // Export answers the whole op log, oldest first.
 func (st *Store) Export(ctx context.Context, _ *taskv1.ExportRequest) (*taskv1.ExportResponse, error) {
-	ops, err := st.ops(ctx, `SELECT `+opColumns+` FROM task_ops ORDER BY hlc, peer_id, seq`)
+	ops, err := st.ops(ctx, `SELECT `+opColumns+` FROM task_ops WHERE `+taskOps+` ORDER BY hlc, peer_id, seq`)
 	if err != nil {
 		return nil, err
 	}

@@ -477,7 +477,7 @@ func (st *Store) ListHistory(ctx context.Context, req *taskv1.ListHistoryRequest
 		return nil, err
 	}
 	var args []any
-	var where []string
+	where := []string{taskOps}
 	q := `SELECT ` + opColumns + ` FROM task_ops`
 	if id := req.GetTaskId(); id != "" {
 		if req.GetSubtree() {
@@ -598,7 +598,7 @@ func (st *Store) Watch(ctx context.Context, req *taskv1.WatchTasksRequest, send 
 		return err
 	}
 	if after := req.GetAfterHlc(); after != "" {
-		ops, err := st.ops(ctx, `SELECT `+opColumns+` FROM task_ops WHERE hlc > ? AND rowid <= ? ORDER BY hlc, peer_id, seq`, after, cursor)
+		ops, err := st.ops(ctx, `SELECT `+opColumns+` FROM task_ops WHERE `+taskOps+` AND hlc > ? AND rowid <= ? ORDER BY hlc, peer_id, seq`, after, cursor)
 		if err != nil {
 			return err
 		}
@@ -613,7 +613,7 @@ func (st *Store) Watch(ctx context.Context, req *taskv1.WatchTasksRequest, send 
 		case <-c:
 		}
 		c = st.changed.C()
-		rows, err := st.db.QueryContext(ctx, `SELECT `+opColumns+`, rowid FROM task_ops WHERE rowid > ? ORDER BY rowid`, cursor)
+		rows, err := st.db.QueryContext(ctx, `SELECT `+opColumns+`, rowid FROM task_ops WHERE `+taskOps+` AND rowid > ? ORDER BY rowid`, cursor)
 		if err != nil {
 			return err
 		}

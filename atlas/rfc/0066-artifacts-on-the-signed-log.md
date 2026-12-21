@@ -520,3 +520,24 @@ refused (Service, 2).
 - A `code` kind in the phone's view: the phone still gets no artifact feed.
 - Term's phase 3 kinds (`effect`, `lease`): named and refused until Term's design is accepted and a later revision
   adds their bodies.
+
+## Phase 2 built in part (2026-12-21): the store
+
+Diagram: art-42f55aa060d7b23481b5
+
+Built: every kind of the closed list as one `Store.WriteArtifactOp` on the task op log (migration 00023 drops the
+CHECK on `task_ops.kind` and adds the artifact views), the body schemas and bounds, the limits with their stable
+codes, the private chain, the check of a received op (`checkArtifactOp`), reads, and a rebuild from the log.
+Deferred to the next PR: `artifact.proto` with REST and MCP, the grants (`tasks.write` writes, `read` reads) and
+the public and demo refusal, the `artifacts.limits` settings with their `.env.example` lines, and the SDKs.
+`artifact.state` stays phase 8 and is refused `not_built`; `effect` and `lease` are refused `reserved_kind`.
+
+Two limits of this PR, both for phase 5 to close. Shared ops are signed with the network "local" because
+`Options.Network` is not wired to a real network yet, so they cannot travel; phase 5 sets the real network and
+re-issues the "local" ops under it. An artifact switched from private to shared has its switch on the local chain,
+so peers never see that switch or the artifact's `create`; phase 5 must re-issue the artifact's state (create,
+versions, comments) when it is shared.
+
+Task history, export and `WatchTasks` carry task ops only (one shared condition, `taskOps` in `src/task/oplog.go`):
+an artifact op, private or shared, is read through the artifact service, and an export of a node with artifacts
+imports cleanly into a fresh store.

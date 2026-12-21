@@ -43,14 +43,20 @@ const (
 	hashV3 = "ahto-op-v3"
 )
 
+// taskOps is the one condition that keeps artifact ops out of what speaks of tasks: export,
+// history and watch carry task ops only (an artifact op is private to the artifact service,
+// and import refuses a scoped op).
+const taskOps = `kind NOT LIKE 'artifact.%'`
+
 // errBadScope is the refusal of a kind in the wrong scope.
 var errBadScope = errors.New("bad_scope")
 
-// artifactKinds are the kinds RFC 0066 gives the artifact scope. Phase 1 names them so the scope
-// check can tell the two apart; no table applies them yet, so checkOp still refuses them
-// (unknown_op_kind) until the phase that builds their tables lists them in opKinds.
-var artifactKinds = []string{"artifact.create", "artifact.version", "artifact.comment",
-	"artifact.resolve", "artifact.retitle", "artifact.private", "artifact.remove"}
+// artifactKinds are the kinds RFC 0066 gives the artifact scope: the ones phase 2 writes (artifact.go),
+// artifact.state (phase 8) and the two reserved ones, so the scope check passes them and the
+// kind check names the refusal. checkOp still refuses them on import (a scoped op comes with
+// the chain checks), so none is imported.
+var artifactKinds = []string{kindCreate, kindVersion, kindComment, kindResolve, kindRetitle, kindPrivate, kindRemove,
+	kindApprove, kindRole, kindCosign, kindMigrateFlr, kindState, kindEffect, kindLease}
 
 // hash is the op_id of the op's fields. v1 (no scope) is sha256 of
 // "peer\nseq\nhlc\ntask\nkind\nbody"; v3 is sha256 of
