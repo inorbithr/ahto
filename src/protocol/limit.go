@@ -1,12 +1,15 @@
 package protocol
 
 import (
+	"bytes"
 	"context"
+	"crypto/subtle"
 	"fmt"
 	"math"
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -72,6 +75,9 @@ type Limits struct {
 	// limit still caps the calls of all limited clients together. Off until a gateway sets it; a
 	// field left out of a set tester is ten times the client's.
 	Tester Tester `yaml:"tester"`
+	// TesterProxy lets a proxy on this machine class the requests it forwards as testers by
+	// address (the temporary tester link, atlas/rfc/0032 update 2026-12-21). Off until secret_file is set.
+	TesterProxy TesterProxy `yaml:"tester_proxy"`
 	// Idempotency keeps the answers of writes sent with an Idempotency-Key.
 	Idempotency Idempotency `yaml:"idempotency"`
 	// Streams bounds the long-lived server streams (a watch of a run; the rpcs that set
@@ -91,6 +97,22 @@ type Tester struct {
 
 // On says whether the gateway sets a tester tier.
 func (t Tester) On() bool { return t.on }
+
+// DefaultTesterProxyHeader is the header a proxy sets when the person at the other end passed its password.
+const DefaultTesterProxyHeader = "X-Ahto-Tester"
+
+// TesterProxy names a header a proxy on this machine sets, to the secret in SecretFile, on the requests of
+// people it let in with a password. Such a request is limited at the tester rates, counted per client
+// address (one tester behind a proxy cannot starve another), when its socket peer is loopback and the header
+// equals the secret (compared in constant time). Any other request keeps the tier it had. The proxy must remove
+// the header from every client's request first. Setting it turns the tester tier on.
+type TesterProxy struct {
+	Header     string `yaml:"header"`      // default X-Ahto-Tester
+	SecretFile string `yaml:"secret_file"` // at least 32 bytes; read once at start. Empty: off
+}
+
+// On says whether a proxy may name testers.
+func (t TesterProxy) On() bool { return t.SecretFile != "" }
 
 // Rate is a token bucket: Burst at once, then PerSecond. Off turns it off.
 type Rate struct {
@@ -180,7 +202,10 @@ func (r *Rate) setDefaults(perSecond float64, burst int) {
 func (l *Limits) setDefaults() {
 	l.Requests.setDefaults(DefaultClientRate, DefaultClientBurst)
 	l.Calls.setDefaults(DefaultClientRate, DefaultClientBurst)
-	l.Tester.on = l.Tester.on || l.Tester.Requests != (Rate{}) || l.Tester.Calls != (Rate{})
+	l.Tester.on = l.Tester.on || l.Tester.Requests != (Rate{}) || l.Tester.Calls != (Rate{}) || l.TesterProxy.On()
+	if l.TesterProxy.On() && l.TesterProxy.Header == "" {
+		l.TesterProxy.Header = DefaultTesterProxyHeader
+	}
 	l.Tester.Requests.setDefaults(l.Requests.PerSecond*DefaultTesterFactor, l.Requests.Burst*DefaultTesterFactor)
 	l.Tester.Calls.setDefaults(l.Calls.PerSecond*DefaultTesterFactor, l.Calls.Burst*DefaultTesterFactor)
 	if l.Tester.on {
@@ -260,6 +285,7 @@ func (l Limits) validate() []error {
 type visit struct {
 	client string      // the limited client; "" for one that is not limited
 	tester string      // the person Options.Tester named, "" for none: limited as that person, not as the client
+	link   bool        // tester is a client address a proxy vouched for (TesterProxy), not a person
 	header http.Header // the response's, for the surfaces whose status comes from a call
 	key    string      // the Idempotency-Key
 	keyed  atomic.Bool // a call took the key
@@ -316,6 +342,47 @@ func clientOf(r *http.Request) string {
 		}
 	}
 	return ""
+}
+
+// testerLink holds what the gateway needs to class a proxy's requests as testers.
+type testerLink struct {
+	header string // canonical
+	secret []byte
+}
+
+// minTesterSecret is the shortest secret accepted: 32 random bytes in hex are 64 characters.
+const minTesterSecret = 32
+
+// newTesterLink reads the secret once. A missing, short or unreadable file is an error that names the
+// file and never its content.
+func newTesterLink(t TesterProxy) (*testerLink, error) {
+	if !t.On() {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(t.SecretFile)
+	if err != nil {
+		return nil, fmt.Errorf("protocol.limits.tester_proxy.secret_file: %w", err)
+	}
+	secret := bytes.TrimSpace(raw)
+	if len(secret) < minTesterSecret {
+		return nil, fmt.Errorf("protocol.limits.tester_proxy.secret_file %s holds fewer than %d characters", t.SecretFile, minTesterSecret)
+	}
+	return &testerLink{header: http.CanonicalHeaderKey(t.Header), secret: secret}, nil
+}
+
+// of is the tester bucket of a request a proxy vouched for, "" for any other: the socket peer must be loopback
+// and the header must hold the secret. The header is removed so nothing later can echo it. A request without it
+// costs one map lookup.
+func (l *testerLink) of(r *http.Request, client string) string {
+	vals, ok := r.Header[l.header]
+	if !ok {
+		return ""
+	}
+	delete(r.Header, l.header)
+	if client == "" || len(vals) != 1 || !loopback.Addr(r.RemoteAddr) || subtle.ConstantTimeCompare([]byte(vals[0]), l.secret) != 1 {
+		return ""
+	}
+	return "tester-link:" + client
 }
 
 func clientKey(addr string) string {

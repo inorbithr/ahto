@@ -46,6 +46,44 @@
           - caddyfile.index('trusted_proxies') < caddyfile.index('(demo)')
         quiet: true
 
+    # The tester header is removed from every client on every render; the temporary tester link (off by default) adds the
+    # password route and the cookie rule after it, and no secret is in the file, only the path it is read from.
+    - name: Set the tester link on, with a stub hash
+      ansible.builtin.set_fact:
+        ahto_tester_link: true
+        ahto_tester_link_hash: "$2a$14$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234"
+
+    - name: Render with the tester link on
+      ansible.builtin.set_fact:
+        caddyfile_link: "{{ lookup('ansible.builtin.template', '../roles/ahto/templates/Caddyfile.j2') }}"
+
+    - name: Keep the tester link render when asked
+      ansible.builtin.copy:
+        content: "{{ caddyfile_link }}"
+        dest: "{{ caddyfile_out }}.tester-link"
+        mode: "0644"
+      when: caddyfile_out | length > 0
+
+    - name: Check the tester link
+      ansible.builtin.assert:
+        that:
+          - "'request_header -X-Ahto-Tester' in caddyfile"
+          - "'/tester' not in caddyfile"
+          - "'ahto_tester' not in caddyfile"
+          - "'request_header -X-Ahto-Tester' in caddyfile_link"
+          # no other request_header, so none can run before the strip; the proxy sets the header from the cookie
+          - caddyfile_link | regex_findall('(?m)^\s*request_header ') | length == 1
+          - "'header_up X-Ahto-Tester {http.request.cookie.ahto_tester}' in caddyfile_link"
+          - caddyfile_link | regex_findall('reverse_proxy ') | length == 1
+          - "'header_up X-Ahto-Tester' not in caddyfile"
+          - "'basic_auth' in caddyfile_link"
+          - caddyfile_link.index('basic_auth') < caddyfile_link.index('redir * / 302')
+          - "'Secure; HttpOnly; SameSite=Strict' in caddyfile_link"
+          - "'{file./etc/caddy/tester-link.secret}' in caddyfile_link"
+          # the one hash, no password and no secret (a rendered secret would be a 64-character hex run)
+          - caddyfile_link | regex_findall('[0-9a-f]{64}') | length == 0
+        quiet: true
+
     # The paths, asked of a real caddy (skipped when there is no docker on this machine).
     - name: Look for docker
       ansible.builtin.command: docker version --format {% raw %}'{{.Server.Version}}'{% endraw %}
