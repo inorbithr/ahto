@@ -602,4 +602,6 @@ Pending the maintainer's review. Nothing here is built.
 
 ### The config directory is private to the service 2026-12-21
 
+Diagram: art-ba438fae885e18ea5a53
+
 The deploy role makes `/etc/ahto` root:ahto 0750 and `/etc/ahto/ahto.yaml` root:ahto 0640, and the unit description is the variable `ahto_service_description` (Study 0139).

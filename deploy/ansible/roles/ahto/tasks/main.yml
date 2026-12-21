@@ -51,6 +51,7 @@
 - name: Look for the apt probe key at its old place
   ansible.builtin.stat:
     path: /etc/ahto/apt/ahto.gpg
+    checksum_algorithm: sha256
   register: ahto_apt_old_key
 
 - name: Move the apt probe key to its new place (public key, root 0644)
@@ -64,11 +65,30 @@
     force: false
   when: ahto_apt_old_key.stat.exists
 
+- name: Check the apt probe key at its new place
+  ansible.builtin.stat:
+    path: "{{ ahto_apt_probe_key }}"
+    checksum_algorithm: sha256
+  register: ahto_apt_new_key
+  when: ahto_apt_old_key.stat.exists
+
+# The old copy goes only when the new place holds the same bytes; another file already at the
+# new place (force: false skipped the copy) keeps the old one, and the play says so.
 - name: Remove the old copy of the apt probe key
   ansible.builtin.file:
     path: /etc/ahto/apt/ahto.gpg
     state: absent
-  when: ahto_apt_old_key.stat.exists
+  when:
+    - ahto_apt_old_key.stat.exists
+    - ahto_apt_new_key.stat.exists | default(false)
+    - ahto_apt_new_key.stat.checksum | default('') == ahto_apt_old_key.stat.checksum | default('-')
+
+- name: Say when the old apt probe key was kept
+  ansible.builtin.debug:
+    msg: "{{ ahto_apt_probe_key }} differs from /etc/ahto/apt/ahto.gpg; the old file was kept. Check which key is right."
+  when:
+    - ahto_apt_old_key.stat.exists
+    - ahto_apt_new_key.stat.checksum | default('') != ahto_apt_old_key.stat.checksum | default('-')
 
 - name: Write the systemd units and the Caddyfile
   ansible.builtin.include_tasks: render.yml

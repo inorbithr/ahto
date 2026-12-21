@@ -10,6 +10,8 @@ summary: "The deploy role made /etc/ahto 0755 and ahto.yaml 0644 and wrote one f
 
 # What was asked
 
+Diagram: art-ba438fae885e18ea5a53
+
 Make `/etc/ahto` readable only by the service, and give the systemd unit a description per host (PRD 0001, RFC 0054).
 
 # What was found
