@@ -60,8 +60,8 @@ func TestArtifactServiceGrants(t *testing.T) {
 			t.Errorf("%s needs %v: an artifact rpc needs tasks.write or read", name, need)
 		}
 	}
-	if writes != 11 || reads != 6 {
-		t.Errorf("%d writes and %d reads, want 11 and 6", writes, reads)
+	if writes != 12 || reads != 7 {
+		t.Errorf("%d writes and %d reads, want 12 and 7", writes, reads)
 	}
 }
 
@@ -107,7 +107,7 @@ func TestScopedTasksWriteIsRefusedForArtifacts(t *testing.T) {
 			}
 		}
 	}
-	if writes != 11 {
-		t.Errorf("%d artifact writes, want 11", writes)
+	if writes != 12 {
+		t.Errorf("%d artifact writes, want 12", writes)
 	}
 }

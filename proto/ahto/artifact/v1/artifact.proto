@@ -8,8 +8,8 @@ syntax = "proto3";
 // (bodies, limits, the one picture checker), signed and applied, and answered with the op.
 // A refusal is a gRPC status whose message starts with a stable code, such as "too_large:" or
 // "bad_picture:". Writes need tasks.write, reads need read. A public gateway refuses every
-// call. The blob store, WatchArtifacts and sync are later phases: a version may name a blob
-// by its hash, but nothing here stores or serves the bytes.
+// call. A version names a blob by its hash; PutBlob stores the bytes (phase 4) and GetBlob
+// reads a range of them. ahto never decodes, runs or renders a blob. Sync is a later phase.
 package ahto.artifact.v1;
 
 import "ahto/base/v1/options.proto";
@@ -167,6 +167,80 @@ service ArtifactService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/artifacts/watch"};
   }
+  // Stores one chunk of a blob, named by its sha256 and size. A blob of up to 2 MiB goes in
+  // one call (offset 0, all its bytes); a larger one in chunks of at most 2 MiB, each at the
+  // offset the last answer gave. The last chunk is hashed: bytes that do not hash to sha256
+  // are refused bad_hash and nothing is kept. A blob over 32 MiB is refused too_large, one
+  // that would take the project past 1 GiB project_full, a media_type off the allowlist
+  // bad_media_type. A repeated chunk answers where the upload stands, so a client resumes.
+  // The blob stays until a version names it; one no version names is dropped after a grace
+  // period (30 days). The bytes are never logged.
+  rpc PutBlob(PutBlobRequest) returns (PutBlobResponse) {
+    option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
+    option (ahto.base.v1.tool) = {destructive: false, idempotent: true, secret: true};
+    option (google.api.http) = {
+      post: "/v1/artifacts/blobs"
+      body: "*"
+    };
+  }
+  // Reads a range of a stored blob: length bytes from offset (at most 2 MiB, 256 KiB when
+  // 0). The answer carries the signed media_type and the whole size; read on until
+  // offset plus the data is bytes. The disposition is always attachment: REST answers it
+  // with Content-Disposition: attachment, nosniff and a sandbox policy. Over MCP the
+  // bytes are left out of the answer (a raster image of at most 1 MiB comes as image
+  // content instead); the answer is never logged.
+  rpc GetBlob(GetBlobRequest) returns (GetBlobResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (ahto.base.v1.tool) = {secret: true};
+    option (google.api.http) = {get: "/v1/artifacts/blobs/{sha256}"};
+  }
+}
+
+message PutBlobRequest {
+  // The project (root task) the blob counts against.
+  string project = 1 [(google.api.field_behavior) = REQUIRED];
+  // The lower-case hex SHA-256 of the whole blob.
+  string sha256 = 2 [(google.api.field_behavior) = REQUIRED];
+  // The allowlist of BlobRef.media_type.
+  string media_type = 3 [(google.api.field_behavior) = REQUIRED];
+  // The size of the whole blob: 1 to 32 MiB.
+  int64 bytes = 4 [(google.api.field_behavior) = REQUIRED];
+  // Where this chunk starts: 0, or what the last answer's received said.
+  int64 offset = 5;
+  // The chunk: at most 2 MiB.
+  bytes data = 6 [(google.api.field_behavior) = REQUIRED];
+}
+
+message PutBlobResponse {
+  string sha256 = 1;
+  // How many bytes of the blob are held (the next offset), or all of them once complete.
+  int64 received = 2;
+  // True once the whole blob was hashed, matched and stored.
+  bool complete = 3;
+}
+
+message GetBlobRequest {
+  // The lower-case hex SHA-256 of the blob.
+  string sha256 = 1 [(google.api.field_behavior) = REQUIRED];
+  // The first byte to read. Past the end is refused bad_range.
+  int64 offset = 2;
+  // At most 2 MiB; 0 is 256 KiB. A read near the end answers fewer.
+  int64 length = 3;
+}
+
+message GetBlobResponse {
+  string sha256 = 1;
+  // The media type the signed version names, else the one the upload gave. Never sniffed.
+  string media_type = 2;
+  // The size of the whole blob.
+  int64 bytes = 3;
+  // Where data starts.
+  int64 offset = 4;
+  // The range. Empty over MCP.
+  bytes data = 5;
+  // Always "attachment": a blob is never shown inline.
+  string disposition = 6;
 }
 
 // An artifact.
@@ -191,8 +265,7 @@ message Artifact {
   repeated string heads = 11;
 }
 
-// A reference to a blob: the signed op covers the hash and the size. The bytes are not kept
-// by this phase.
+// A reference to a blob: the signed op covers the hash and the size. PutBlob stores the bytes.
 message BlobRef {
   // 64 lower-case hex digits.
   string sha256 = 1 [(google.api.field_behavior) = REQUIRED];

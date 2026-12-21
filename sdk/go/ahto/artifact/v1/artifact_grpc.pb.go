@@ -12,8 +12,8 @@
 // (bodies, limits, the one picture checker), signed and applied, and answered with the op.
 // A refusal is a gRPC status whose message starts with a stable code, such as "too_large:" or
 // "bad_picture:". Writes need tasks.write, reads need read. A public gateway refuses every
-// call. The blob store, WatchArtifacts and sync are later phases: a version may name a blob
-// by its hash, but nothing here stores or serves the bytes.
+// call. A version names a blob by its hash; PutBlob stores the bytes (phase 4) and GetBlob
+// reads a range of them. ahto never decodes, runs or renders a blob. Sync is a later phase.
 
 package artifactv1
 
@@ -47,6 +47,8 @@ const (
 	ArtifactService_SetMigrateFloor_FullMethodName    = "/ahto.artifact.v1.ArtifactService/SetMigrateFloor"
 	ArtifactService_ListArtifactOps_FullMethodName    = "/ahto.artifact.v1.ArtifactService/ListArtifactOps"
 	ArtifactService_WatchArtifacts_FullMethodName     = "/ahto.artifact.v1.ArtifactService/WatchArtifacts"
+	ArtifactService_PutBlob_FullMethodName            = "/ahto.artifact.v1.ArtifactService/PutBlob"
+	ArtifactService_GetBlob_FullMethodName            = "/ahto.artifact.v1.ArtifactService/GetBlob"
 )
 
 // ArtifactServiceClient is the client API for ArtifactService service.
@@ -105,6 +107,22 @@ type ArtifactServiceClient interface {
 	// cursor_too_old (list again, then watch); a client that falls too far behind is cut with
 	// RESOURCE_EXHAUSTED watch_lagged (resume from the last hlc seen).
 	WatchArtifacts(ctx context.Context, in *WatchArtifactsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchArtifactsResponse], error)
+	// Stores one chunk of a blob, named by its sha256 and size. A blob of up to 2 MiB goes in
+	// one call (offset 0, all its bytes); a larger one in chunks of at most 2 MiB, each at the
+	// offset the last answer gave. The last chunk is hashed: bytes that do not hash to sha256
+	// are refused bad_hash and nothing is kept. A blob over 32 MiB is refused too_large, one
+	// that would take the project past 1 GiB project_full, a media_type off the allowlist
+	// bad_media_type. A repeated chunk answers where the upload stands, so a client resumes.
+	// The blob stays until a version names it; one no version names is dropped after a grace
+	// period (30 days). The bytes are never logged.
+	PutBlob(ctx context.Context, in *PutBlobRequest, opts ...grpc.CallOption) (*PutBlobResponse, error)
+	// Reads a range of a stored blob: length bytes from offset (at most 2 MiB, 256 KiB when
+	// 0). The answer carries the signed media_type and the whole size; read on until
+	// offset plus the data is bytes. The disposition is always attachment: REST answers it
+	// with Content-Disposition: attachment, nosniff and a sandbox policy. Over MCP the
+	// bytes are left out of the answer (a raster image of at most 1 MiB comes as image
+	// content instead); the answer is never logged.
+	GetBlob(ctx context.Context, in *GetBlobRequest, opts ...grpc.CallOption) (*GetBlobResponse, error)
 }
 
 type artifactServiceClient struct {
@@ -294,6 +312,26 @@ func (c *artifactServiceClient) WatchArtifacts(ctx context.Context, in *WatchArt
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type ArtifactService_WatchArtifactsClient = grpc.ServerStreamingClient[WatchArtifactsResponse]
 
+func (c *artifactServiceClient) PutBlob(ctx context.Context, in *PutBlobRequest, opts ...grpc.CallOption) (*PutBlobResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PutBlobResponse)
+	err := c.cc.Invoke(ctx, ArtifactService_PutBlob_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *artifactServiceClient) GetBlob(ctx context.Context, in *GetBlobRequest, opts ...grpc.CallOption) (*GetBlobResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetBlobResponse)
+	err := c.cc.Invoke(ctx, ArtifactService_GetBlob_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ArtifactServiceServer is the server API for ArtifactService service.
 // All implementations must embed UnimplementedArtifactServiceServer
 // for forward compatibility.
@@ -350,6 +388,22 @@ type ArtifactServiceServer interface {
 	// cursor_too_old (list again, then watch); a client that falls too far behind is cut with
 	// RESOURCE_EXHAUSTED watch_lagged (resume from the last hlc seen).
 	WatchArtifacts(*WatchArtifactsRequest, grpc.ServerStreamingServer[WatchArtifactsResponse]) error
+	// Stores one chunk of a blob, named by its sha256 and size. A blob of up to 2 MiB goes in
+	// one call (offset 0, all its bytes); a larger one in chunks of at most 2 MiB, each at the
+	// offset the last answer gave. The last chunk is hashed: bytes that do not hash to sha256
+	// are refused bad_hash and nothing is kept. A blob over 32 MiB is refused too_large, one
+	// that would take the project past 1 GiB project_full, a media_type off the allowlist
+	// bad_media_type. A repeated chunk answers where the upload stands, so a client resumes.
+	// The blob stays until a version names it; one no version names is dropped after a grace
+	// period (30 days). The bytes are never logged.
+	PutBlob(context.Context, *PutBlobRequest) (*PutBlobResponse, error)
+	// Reads a range of a stored blob: length bytes from offset (at most 2 MiB, 256 KiB when
+	// 0). The answer carries the signed media_type and the whole size; read on until
+	// offset plus the data is bytes. The disposition is always attachment: REST answers it
+	// with Content-Disposition: attachment, nosniff and a sandbox policy. Over MCP the
+	// bytes are left out of the answer (a raster image of at most 1 MiB comes as image
+	// content instead); the answer is never logged.
+	GetBlob(context.Context, *GetBlobRequest) (*GetBlobResponse, error)
 	mustEmbedUnimplementedArtifactServiceServer()
 }
 
@@ -410,6 +464,12 @@ func (UnimplementedArtifactServiceServer) ListArtifactOps(context.Context, *List
 }
 func (UnimplementedArtifactServiceServer) WatchArtifacts(*WatchArtifactsRequest, grpc.ServerStreamingServer[WatchArtifactsResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchArtifacts not implemented")
+}
+func (UnimplementedArtifactServiceServer) PutBlob(context.Context, *PutBlobRequest) (*PutBlobResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PutBlob not implemented")
+}
+func (UnimplementedArtifactServiceServer) GetBlob(context.Context, *GetBlobRequest) (*GetBlobResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetBlob not implemented")
 }
 func (UnimplementedArtifactServiceServer) mustEmbedUnimplementedArtifactServiceServer() {}
 func (UnimplementedArtifactServiceServer) testEmbeddedByValue()                         {}
@@ -731,6 +791,42 @@ func _ArtifactService_WatchArtifacts_Handler(srv interface{}, stream grpc.Server
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type ArtifactService_WatchArtifactsServer = grpc.ServerStreamingServer[WatchArtifactsResponse]
 
+func _ArtifactService_PutBlob_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PutBlobRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ArtifactServiceServer).PutBlob(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ArtifactService_PutBlob_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ArtifactServiceServer).PutBlob(ctx, req.(*PutBlobRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ArtifactService_GetBlob_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetBlobRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ArtifactServiceServer).GetBlob(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ArtifactService_GetBlob_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ArtifactServiceServer).GetBlob(ctx, req.(*GetBlobRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ArtifactService_ServiceDesc is the grpc.ServiceDesc for ArtifactService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -801,6 +897,14 @@ var ArtifactService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListArtifactOps",
 			Handler:    _ArtifactService_ListArtifactOps_Handler,
+		},
+		{
+			MethodName: "PutBlob",
+			Handler:    _ArtifactService_PutBlob_Handler,
+		},
+		{
+			MethodName: "GetBlob",
+			Handler:    _ArtifactService_GetBlob_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

@@ -292,14 +292,20 @@ func (g *Gateway) call(rpc *transcode.Rpc, structured bool) mcp.ToolHandler {
 		if err != nil {
 			return toolError(err), nil
 		}
+		var extra []mcp.Content
+		if g.opts.MCPResult != nil {
+			raw, extra = g.opts.MCPResult(ctx, rpc, raw)
+		}
 		raw = prune(raw)
 		if !paged {
 			raw = fit(raw, maxBytes, skip)
 		}
+		res := toolResult(raw)
 		if structured {
-			return structuredResult(raw), nil
+			res = structuredResult(raw)
 		}
-		return toolResult(raw), nil
+		res.Content = append(res.Content, extra...)
+		return res, nil
 	}
 }
 
