@@ -382,10 +382,15 @@ func P2PCommand() *ucli.Command {
 				Flags: []ucli.Flag{network,
 					&ucli.BoolFlag{Name: "save", Usage: "also add the network to the saved settings file"},
 					&ucli.StringSliceFlag{Name: "p2p-listen", Usage: "with --save: this network's own listen multiaddr; repeat for several"},
+					&ucli.BoolFlag{Name: "invites", Usage: "with --save: a network that takes invites: also make its CA key and the log's genesis, and save the ca line (what `ca init` does)"},
+					&ucli.BoolFlag{Name: "move-announce", Usage: "with --save: move a global p2p.announce into the one network already saved, so a second can be added"},
 				},
 				Action: func(ctx context.Context, cmd *ucli.Command) error {
 					if cmd.Bool("save") {
 						return p2pCreate(ctx, cmd)
+					}
+					if cmd.Bool("invites") || cmd.Bool("move-announce") {
+						return errors.New("p2p: --invites and --move-announce need --save")
 					}
 					return p2pKey(ctx, cmd, true)
 				},
@@ -441,11 +446,22 @@ func networkByID(ctx context.Context, id string) (p2p.Settings, p2p.Network, err
 
 // p2pCreate is `ahto p2p init --save`: createNetwork, then the same peer ID text as init.
 func p2pCreate(ctx context.Context, cmd *ucli.Command) error {
-	res, err := createNetwork(ctx, cmd.String("network"), cmd.StringSlice("p2p-listen"))
+	res, err := createNetwork(ctx, createParams{ID: cmd.String("network"), Listen: cmd.StringSlice("p2p-listen"), TakesInvites: cmd.Bool("invites"), MoveAnnounce: cmd.Bool("move-announce")})
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(cmd.Root().Writer, "network: %s\npeer id: %s\nsettings: %s\n\nRestart ahto serve to start it. Add the peer ID to another node's p2p.networks[].peers to let it in.\n", res.Network, res.PeerID, res.Saved)
+	w := cmd.Root().Writer
+	if _, err = fmt.Fprintf(w, "network: %s\npeer id: %s\nsettings: %s\n", res.Network, res.PeerID, res.Saved); err != nil {
+		return err
+	}
+	if res.MovedAnnounceTo != "" {
+		fmt.Fprintf(w, "moved the global announce into network %s's own entry\n", res.MovedAnnounceTo)
+	}
+	if cmd.Bool("invites") {
+		_, err = fmt.Fprintf(w, "fingerprint: %s\n\nRestart ahto serve to start it. Then: ahto p2p invite --network %s --bootstrap <multiaddr>/p2p/<id>\n", res.Fingerprint, res.Network)
+		return err
+	}
+	_, err = fmt.Fprint(w, "\nRestart ahto serve to start it. Add the peer ID to another node's p2p.networks[].peers to let it in.\n")
 	return err
 }
 

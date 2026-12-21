@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"io/fs"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -182,6 +183,7 @@ func p2pJoinCommand() *ucli.Command {
 			&ucli.StringFlag{Name: "fingerprint", Usage: "the network's fingerprint, from the admin, sent apart from the invite (needed with an invite)"},
 			&ucli.StringFlag{Name: "grant", Usage: "the grant `admit --grant` printed: opens the pre-shared key for a network this node joined, and writes it"},
 			&ucli.StringSliceFlag{Name: "p2p-listen", Usage: "this network's own listen multiaddr; repeat for several (needed in server mode when the node is in another network)"},
+			&ucli.BoolFlag{Name: "move-announce", Usage: "move a global p2p.announce into the one network already saved, so a second can be added"},
 		},
 		Action: p2pJoin,
 	}
@@ -195,9 +197,10 @@ func p2pJoin(ctx context.Context, cmd *ucli.Command) error {
 		return errors.New("p2p: give the invite: ahto p2p join <invite> --fingerprint <fingerprint>")
 	}
 	res, err := joinNetwork(ctx, joinParams{
-		Invite:      cmd.Args().First(),
-		Fingerprint: cmd.String("fingerprint"),
-		Listen:      cmd.StringSlice("p2p-listen"),
+		Invite:       cmd.Args().First(),
+		Fingerprint:  cmd.String("fingerprint"),
+		Listen:       cmd.StringSlice("p2p-listen"),
+		MoveAnnounce: cmd.Bool("move-announce"),
 	})
 	if err != nil {
 		return err
@@ -225,11 +228,14 @@ Send the peer ID%s%s to the network's admin: ahto p2p admit %s --network %s%s%s 
 type joinParams struct {
 	Invite, Fingerprint string
 	Listen              []string
+	MoveAnnounce        bool // move a lone global p2p.announce into the one network already saved
 }
 
 // joinResult is a finished join.
 type joinResult struct {
 	Network, Fingerprint, PeerID, Saved, InviteID string
+	// MovedAnnounceTo is the network the global p2p.announce moved into, when it did.
+	MovedAnnounceTo string
 	// GrantKey is the key an admin's `admit --grant` seals the pre-shared key to; empty for a network without one.
 	GrantKey string
 }
@@ -249,6 +255,7 @@ func joinNetwork(ctx context.Context, p joinParams) (joinResult, error) {
 	have := slices.IndexFunc(s.Networks, func(n p2p.Network) bool { return n.ID == inv.Network })
 	resume := have >= 0
 	saved := "unchanged (the network was in it already; this finished the join)"
+	moved := ""
 	if !resume {
 		pn := p2p.Network{ID: inv.Network, CA: inv.Genesis.Key, Fingerprint: l.Fingerprint()}
 		if inv.NeedsPSK {
@@ -290,15 +297,17 @@ func joinNetwork(ctx context.Context, p joinParams) (joinResult, error) {
 				ls, err = freeListenFor(ctx, false)
 			}
 			if err != nil {
-				return joinResult{}, p2p.CodedReason(codes.FailedPrecondition, ReasonNoFreeListen, err)
+				return joinResult{}, p2p.CodedReason(codes.FailedPrecondition, ReasonNoFreePort, err)
 			}
 		}
 		if len(ls) > 0 {
 			entry["listen"] = ls
 		}
-		if saved, err = saveNetwork(ctx, entry, !cfg.P2P.Enabled); err != nil {
+		move := &announceMove{Allow: p.MoveAnnounce}
+		if saved, err = saveNetwork(ctx, entry, !cfg.P2P.Enabled, move); err != nil {
 			return joinResult{}, err
 		}
+		moved = move.To
 	}
 	if err := invite.WriteGenesis(s.LogPath(n), l); err != nil {
 		return joinResult{}, p2p.CodedReason(codes.Internal, ReasonJoinWriteFailed, err)
@@ -317,7 +326,7 @@ func joinNetwork(ctx context.Context, p joinParams) (joinResult, error) {
 	if err != nil {
 		return joinResult{}, p2p.CodedReason(codes.Internal, ReasonJoinWriteFailed, err)
 	}
-	return joinResult{Network: inv.Network, Fingerprint: l.Fingerprint(), PeerID: id.String(), Saved: saved, InviteID: inv.ID, GrantKey: grantPub}, nil
+	return joinResult{Network: inv.Network, Fingerprint: l.Fingerprint(), PeerID: id.String(), Saved: saved, InviteID: inv.ID, GrantKey: grantPub, MovedAnnounceTo: moved}, nil
 }
 
 // pskListen is the own listen of a psk network that asked for none: TCP addresses only. It is
@@ -361,8 +370,8 @@ func checkHalfJoin(s p2p.Settings, n p2p.Network, inv invite.Invite, l *p2p.Log)
 // keeps its other keys; comments in it are not kept. It refuses when a config file sets
 // p2p.networks, since the saved file would then hide those networks. It returns the
 // file's path.
-func saveNetwork(ctx context.Context, entry map[string]any, enable bool) (string, error) {
-	return editNetworks(ctx, entry, enable, func(list []any) ([]any, error) {
+func saveNetwork(ctx context.Context, entry map[string]any, enable bool, move *announceMove) (string, error) {
+	return editNetworks(ctx, entry, enable, move, func(list []any) ([]any, error) {
 		// A running gateway holds the networks it started with: one joined since is in the file only.
 		for _, it := range list {
 			if m, ok := it.(map[string]any); ok && m["id"] == entry["id"] {
@@ -377,7 +386,7 @@ func saveNetwork(ctx context.Context, entry map[string]any, enable bool) (string
 // rename, as saveNetwork), for LeaveNetwork. A network the file does not hold is an error: it
 // is set in a config file, which the node must edit by hand.
 func forgetNetwork(ctx context.Context, id string) error {
-	_, err := editNetworks(ctx, map[string]any{"id": id}, false, func(list []any) ([]any, error) {
+	_, err := editNetworks(ctx, map[string]any{"id": id}, false, nil, func(list []any) ([]any, error) {
 		next := slices.DeleteFunc(slices.Clone(list), func(it any) bool {
 			m, ok := it.(map[string]any)
 			return ok && m["id"] == id
@@ -394,7 +403,7 @@ func forgetNetwork(ctx context.Context, id string) error {
 // already holds, so a half join that predates the pin gets one (issue #383).
 func pinNetworkFingerprint(ctx context.Context, id, ca, fingerprint string) (string, error) {
 	entry := map[string]any{"id": id, "ca": ca, "fingerprint": fingerprint}
-	return editNetworks(ctx, entry, false, func(list []any) ([]any, error) {
+	return editNetworks(ctx, entry, false, nil, func(list []any) ([]any, error) {
 		for _, it := range list {
 			if m, ok := it.(map[string]any); ok && m["id"] == id {
 				m["fingerprint"] = fingerprint
@@ -411,7 +420,7 @@ func pinNetworkFingerprint(ctx context.Context, id, ca, fingerprint string) (str
 //
 // The edit is read, change, write: settingsMu keeps two of them in one process (two
 // gateway calls) from losing each other's network.
-func editNetworks(ctx context.Context, entry map[string]any, enable bool, apply func([]any) ([]any, error)) (string, error) {
+func editNetworks(ctx context.Context, entry map[string]any, enable bool, move *announceMove, apply func([]any) ([]any, error)) (string, error) {
 	settingsMu.Lock()
 	defer settingsMu.Unlock()
 	tracer, ok := config.FromContext[Tracer](ctx)
@@ -421,7 +430,7 @@ func editNetworks(ctx context.Context, entry map[string]any, enable bool, apply 
 	traced, err := tracer.Trace(ctx, nil)
 	if err != nil {
 		// The settings do not load as they stand: the saved file is the usual cause.
-		return "", p2p.Coded(codes.FailedPrecondition, err)
+		return "", p2p.CodedReason(codes.FailedPrecondition, ReasonSettingsInvalid, err)
 	}
 	for _, t := range traced {
 		if k := t.Key(); (k == "p2p.networks" || enable && k == "p2p.enabled") && t.Layer != "" && t.Layer != tracer.SavedFile {
@@ -444,18 +453,25 @@ func editNetworks(ctx context.Context, entry map[string]any, enable bool, apply 
 	if p, ok := tree["p2p"].(map[string]any); ok {
 		list, _ = p["networks"].([]any)
 	}
+	before := len(list)
 	list, err = apply(list)
 	if err != nil {
 		return "", err
 	}
 	values := map[string]any{"p2p.networks": list}
+	var reset []string
+	if len(list) > before {
+		if reset, err = moveAnnounceInto(tree, list, before, move); err != nil {
+			return "", err
+		}
+	}
 	if enable {
 		values["p2p.enabled"] = true
 	} else if len(list) == 0 {
 		// The last network left (forgetNetwork): serve refuses p2p.enabled with no network.
 		values["p2p.enabled"] = false
 	}
-	next, err := config.Edit(old, values, nil)
+	next, err := config.Edit(old, values, reset)
 	if err != nil {
 		return "", p2p.Coded(codes.Internal, err)
 	}
@@ -466,6 +482,45 @@ func editNetworks(ctx context.Context, entry map[string]any, enable bool, apply 
 		return "", p2p.Coded(codes.Internal, err)
 	}
 	return tracer.SavedFile, nil
+}
+
+// announceMove is what a caller of saveNetwork says about a global p2p.announce: Allow lets
+// it move into the one network already saved, and To is the id it moved into.
+type announceMove struct {
+	Allow bool
+	To    string
+}
+
+// moveAnnounceInto handles a global p2p.announce in the saved file when a network was added
+// (list is longer than before): with exactly one network there before, the announce moves into
+// that network's own entry when move allows it, else the add is refused with settings_invalid
+// and metadata can_move_announce=true; with more it is left for the settings check, which
+// refuses it. It returns the keys to take out of the saved file.
+func moveAnnounceInto(tree map[string]any, list []any, before int, move *announceMove) ([]string, error) {
+	p, _ := tree["p2p"].(map[string]any)
+	global, _ := p["announce"].([]any)
+	if len(global) == 0 || before != 1 {
+		return nil, nil
+	}
+	first, ok := list[0].(map[string]any)
+	if !ok {
+		return nil, nil
+	}
+	id := fmt.Sprint(first["id"])
+	if move == nil || !move.Allow {
+		return nil, p2p.CodedReasonMeta(codes.FailedPrecondition, ReasonSettingsInvalid, map[string]string{"can_move_announce": "true"},
+			fmt.Errorf("p2p: p2p.announce is set, and with a second network each network sets its own announce; call again with move_announce to move it into network %s", id))
+	}
+	own, _ := first["announce"].([]any)
+	for _, a := range global {
+		if !slices.Contains(own, a) {
+			own = append(own, a)
+		}
+	}
+	first["announce"] = own
+	move.To = id
+	slog.Info("p2p: moved the global announce into the network's own entry", "network", id, "announce", len(global))
+	return []string{"p2p.announce"}, nil
 }
 
 // settingsWithSaved is the running p2p settings plus network id when only the saved file
@@ -526,8 +581,11 @@ func freeListenFor(ctx context.Context, tcpOnly bool) ([]string, error) {
 	if s.Mode != p2p.ModeServer || !slices.ContainsFunc(s.Networks, func(n p2p.Network) bool { return len(n.Listen) == 0 }) {
 		return nil, nil
 	}
-	return s.FreeListen(tcpOnly)
+	return freePorts(s, tcpOnly)
 }
+
+// freePorts is p2p.Settings.FreeListen, a variable so a test can make it fail.
+var freePorts = p2p.Settings.FreeListen
 
 // The ErrorInfo reasons of CreateNetwork and JoinNetwork (docs/p2p.md), with the gRPC code of each.
 const (
@@ -535,19 +593,30 @@ const (
 	ReasonNetworkNotSaved = "network_not_saved" // FAILED_PRECONDITION: the saved file does not hold the network
 	ReasonNetworkRequired = "network_required"  // INVALID_ARGUMENT: no network id
 	ReasonNetworkInvalid  = "network_invalid"   // INVALID_ARGUMENT: the id is not a valid network name
-	ReasonNoFreeListen    = "no_free_listen"    // FAILED_PRECONDITION: no free port for the network
+	ReasonNoFreePort      = "no_free_port"      // FAILED_PRECONDITION: no free port for the network
 	ReasonInviteInvalid   = "invite_invalid"    // INVALID_ARGUMENT: the invite does not read, verify or is expired
 	ReasonJoinConflict    = "join_conflict"     // FAILED_PRECONDITION: the network is in the settings with another CA, fingerprint, or joined already
 	ReasonJoinWriteFailed = "join_write_failed" // INTERNAL: the log or a key could not be written
 )
 
-// createdNetwork is a made Personal network.
-type createdNetwork struct{ Network, PeerID, Saved string }
+// createdNetwork is a made network. Fingerprint is set for one that takes invites.
+type createdNetwork struct{ Network, PeerID, Saved, Fingerprint, MovedAnnounceTo string }
 
-// createNetwork adds a network that admits from a peer list (no CA) to the saved settings and
-// makes this node's key for it. It is the one implementation behind `ahto p2p init --save`
-// and the service.
-func createNetwork(ctx context.Context, id string, listen []string) (createdNetwork, error) {
+// createParams is the input of createNetwork.
+type createParams struct {
+	ID           string
+	Listen       []string
+	TakesInvites bool // also make the CA key and the log's genesis, and save the ca line
+	MoveAnnounce bool // move a lone global p2p.announce into the one network already saved
+}
+
+// createNetwork adds a network to the saved settings and makes this node's key for it. By
+// default it admits from a peer list (no CA); with TakesInvites it also makes the CA key and the
+// membership log's genesis (initCA, the same as `ahto p2p ca init`) and saves the ca line. A
+// failure at any step removes the CA key and log this call made. It is the one implementation
+// behind `ahto p2p init --save` and the service.
+func createNetwork(ctx context.Context, p createParams) (createdNetwork, error) {
+	id := p.ID
 	if id == "" {
 		return createdNetwork{}, p2p.CodedReason(codes.InvalidArgument, ReasonNetworkRequired, errors.New("p2p: give the network id"))
 	}
@@ -560,25 +629,52 @@ func createNetwork(ctx context.Context, id string, listen []string) (createdNetw
 		return createdNetwork{}, p2p.CodedReason(codes.InvalidArgument, ReasonNetworkInvalid, err)
 	}
 	entry := map[string]any{"id": id}
+	listen := p.Listen
 	if len(listen) == 0 { // another network holds the default ports: pick free ones (issue #1583)
 		var err error
 		if listen, err = freeListenFor(ctx, false); err != nil {
-			return createdNetwork{}, p2p.CodedReason(codes.FailedPrecondition, ReasonNoFreeListen, err)
+			return createdNetwork{}, p2p.CodedReason(codes.FailedPrecondition, ReasonNoFreePort, err)
 		}
 	}
 	if len(listen) > 0 {
 		entry["listen"] = listen
 	}
 	// The key first: settings that name a network with no key must not be left behind.
+	_, statErr := os.Stat(s.KeyPath(n))
+	keyMade := statErr != nil
 	_, pid, err := p2p.LoadKey(s.KeyPath(n), true)
 	if err != nil {
 		return createdNetwork{}, p2p.Coded(codes.Internal, err)
 	}
-	saved, err := saveNetwork(ctx, entry, !cfg.P2P.Enabled)
-	if err != nil {
-		return createdNetwork{}, err
+	// What a failure after the node key tells: the key stays, and a retry reuses it.
+	failed := func(err error) error {
+		if keyMade {
+			return fmt.Errorf("%w (the node key was kept and will be reused)", err)
+		}
+		return err
 	}
-	return createdNetwork{Network: id, PeerID: pid.String(), Saved: saved}, nil
+	res := createdNetwork{Network: id, PeerID: pid.String()}
+	if p.TakesInvites {
+		// The CA and the genesis, then the ca line with the settings check; the check is the
+		// last step that can refuse, and a refusal removes what this call made.
+		made, err := initCA(s, n, "", n.CA)
+		if err != nil {
+			return createdNetwork{}, failed(p2p.Coded(codes.Internal, err))
+		}
+		entry["ca"] = made.CA
+		res.Fingerprint = made.Log.Fingerprint()
+		defer func() {
+			if res.Saved == "" {
+				made.Undo()
+			}
+		}()
+	}
+	move := &announceMove{Allow: p.MoveAnnounce}
+	if res.Saved, err = saveNetwork(ctx, entry, !cfg.P2P.Enabled, move); err != nil {
+		return createdNetwork{}, failed(err)
+	}
+	res.MovedAnnounceTo = move.To
+	return res, nil
 }
 
 // p2pOps is the network, invite and join the gateway serves on P2PService, over the same functions as
@@ -599,11 +695,12 @@ func p2pOps(ctx context.Context) p2p.Ops {
 			return cfg.P2P.RevokedPath(p2p.Network{ID: id})
 		},
 		Create: func(_ context.Context, r *p2pv1.CreateNetworkRequest) (*p2pv1.CreateNetworkResponse, error) {
-			res, err := createNetwork(ctx, r.GetNetwork(), r.GetListen())
+			res, err := createNetwork(ctx, createParams{ID: r.GetNetwork(), Listen: r.GetListen(), TakesInvites: r.GetTakesInvites(), MoveAnnounce: r.GetMoveAnnounce()})
 			if err != nil {
 				return nil, err
 			}
-			return &p2pv1.CreateNetworkResponse{Network: res.Network, PeerId: res.PeerID, Settings: res.Saved, RestartRequired: true}, nil
+			return &p2pv1.CreateNetworkResponse{Network: res.Network, PeerId: res.PeerID, Settings: res.Saved, RestartRequired: true,
+				TakesInvites: r.GetTakesInvites(), Fingerprint: res.Fingerprint, MovedAnnounceTo: res.MovedAnnounceTo}, nil
 		},
 		Invite: func(_ context.Context, r *p2pv1.CreateInviteRequest) (*p2pv1.CreateInviteResponse, error) {
 			res, err := createInvite(ctx, inviteParams{
@@ -619,12 +716,12 @@ func p2pOps(ctx context.Context) p2p.Ops {
 		},
 		Join: func(_ context.Context, r *p2pv1.JoinNetworkRequest) (*p2pv1.JoinNetworkResponse, error) {
 			res, err := joinNetwork(ctx, joinParams{
-				Invite: r.GetInvite(), Fingerprint: r.GetFingerprint(), Listen: r.GetListen(),
+				Invite: r.GetInvite(), Fingerprint: r.GetFingerprint(), Listen: r.GetListen(), MoveAnnounce: r.GetMoveAnnounce(),
 			})
 			if err != nil {
 				return nil, err
 			}
-			return &p2pv1.JoinNetworkResponse{Network: res.Network, Fingerprint: res.Fingerprint, PeerId: res.PeerID, InviteId: res.InviteID, Settings: res.Saved, RestartRequired: true, GrantKey: res.GrantKey}, nil
+			return &p2pv1.JoinNetworkResponse{Network: res.Network, Fingerprint: res.Fingerprint, PeerId: res.PeerID, InviteId: res.InviteID, Settings: res.Saved, RestartRequired: true, GrantKey: res.GrantKey, MovedAnnounceTo: res.MovedAnnounceTo}, nil
 		},
 		Admit: func(_ context.Context, r *p2pv1.AdmitMemberRequest) (*p2pv1.AdmitMemberResponse, error) {
 			return admitMember(ctx, r)

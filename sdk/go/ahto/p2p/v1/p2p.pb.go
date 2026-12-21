@@ -1514,7 +1514,11 @@ type JoinNetworkRequest struct {
 	Fingerprint string `protobuf:"bytes,2,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
 	// This network's own listen multiaddrs, for a node in server mode that is in another
 	// network too.
-	Listen        []string `protobuf:"bytes,4,rep,name=listen,proto3" json:"listen,omitempty"`
+	Listen []string `protobuf:"bytes,4,rep,name=listen,proto3" json:"listen,omitempty"`
+	// Move a global p2p.announce into the one network already there, so this second network can
+	// be added (each network then sets its own announce). Without it that case is refused
+	// (settings_invalid, metadata can_move_announce=true).
+	MoveAnnounce  bool `protobuf:"varint,5,opt,name=move_announce,json=moveAnnounce,proto3" json:"move_announce,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1570,6 +1574,13 @@ func (x *JoinNetworkRequest) GetListen() []string {
 	return nil
 }
 
+func (x *JoinNetworkRequest) GetMoveAnnounce() bool {
+	if x != nil {
+		return x.MoveAnnounce
+	}
+	return false
+}
+
 // JoinNetworkResponse is the output of JoinNetwork.
 type JoinNetworkResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1587,9 +1598,11 @@ type JoinNetworkResponse struct {
 	RestartRequired bool `protobuf:"varint,6,opt,name=restart_required,json=restartRequired,proto3" json:"restart_required,omitempty"`
 	// For a network with a pre-shared key: the key the admin's `admit --grant` seals the
 	// key to, to send with the peer ID. Empty otherwise.
-	GrantKey      string `protobuf:"bytes,7,opt,name=grant_key,json=grantKey,proto3" json:"grant_key,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	GrantKey string `protobuf:"bytes,7,opt,name=grant_key,json=grantKey,proto3" json:"grant_key,omitempty"`
+	// The id of the network the global p2p.announce moved into, when move_announce moved it.
+	MovedAnnounceTo string `protobuf:"bytes,8,opt,name=moved_announce_to,json=movedAnnounceTo,proto3" json:"moved_announce_to,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *JoinNetworkResponse) Reset() {
@@ -1671,6 +1684,13 @@ func (x *JoinNetworkResponse) GetGrantKey() string {
 	return ""
 }
 
+func (x *JoinNetworkResponse) GetMovedAnnounceTo() string {
+	if x != nil {
+		return x.MovedAnnounceTo
+	}
+	return ""
+}
+
 // CreateNetworkRequest is the input of CreateNetwork.
 type CreateNetworkRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1678,7 +1698,14 @@ type CreateNetworkRequest struct {
 	Network string `protobuf:"bytes,1,opt,name=network,proto3" json:"network,omitempty"`
 	// This network's own listen multiaddrs, for a node in server mode that is in another
 	// network too. Empty takes p2p.listen.
-	Listen        []string `protobuf:"bytes,2,rep,name=listen,proto3" json:"listen,omitempty"`
+	Listen []string `protobuf:"bytes,2,rep,name=listen,proto3" json:"listen,omitempty"`
+	// Make a network that takes invites: also makes its CA key and the membership log's genesis
+	// and saves the ca line, so CreateInvite works at once (the CA key stays on this node).
+	TakesInvites bool `protobuf:"varint,3,opt,name=takes_invites,json=takesInvites,proto3" json:"takes_invites,omitempty"`
+	// Move a global p2p.announce into the one network already there, so this second network can
+	// be added. Without it that case is refused (settings_invalid, metadata
+	// can_move_announce=true).
+	MoveAnnounce  bool `protobuf:"varint,4,opt,name=move_announce,json=moveAnnounce,proto3" json:"move_announce,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1727,6 +1754,20 @@ func (x *CreateNetworkRequest) GetListen() []string {
 	return nil
 }
 
+func (x *CreateNetworkRequest) GetTakesInvites() bool {
+	if x != nil {
+		return x.TakesInvites
+	}
+	return false
+}
+
+func (x *CreateNetworkRequest) GetMoveAnnounce() bool {
+	if x != nil {
+		return x.MoveAnnounce
+	}
+	return false
+}
+
 // CreateNetworkResponse is the output of CreateNetwork.
 type CreateNetworkResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1738,6 +1779,13 @@ type CreateNetworkResponse struct {
 	Settings string `protobuf:"bytes,3,opt,name=settings,proto3" json:"settings,omitempty"`
 	// Always true: the gateway starts the network at its next restart.
 	RestartRequired bool `protobuf:"varint,4,opt,name=restart_required,json=restartRequired,proto3" json:"restart_required,omitempty"`
+	// Whether the network takes invites (the request's takes_invites): this node holds its CA
+	// key. ListNetworks and GetSelf say it with holds_ca_key.
+	TakesInvites bool `protobuf:"varint,5,opt,name=takes_invites,json=takesInvites,proto3" json:"takes_invites,omitempty"`
+	// The network's fingerprint, with takes_invites; empty otherwise.
+	Fingerprint string `protobuf:"bytes,6,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
+	// The id of the network the global p2p.announce moved into, when move_announce moved it.
+	MovedAnnounceTo string `protobuf:"bytes,7,opt,name=moved_announce_to,json=movedAnnounceTo,proto3" json:"moved_announce_to,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -1798,6 +1846,27 @@ func (x *CreateNetworkResponse) GetRestartRequired() bool {
 		return x.RestartRequired
 	}
 	return false
+}
+
+func (x *CreateNetworkResponse) GetTakesInvites() bool {
+	if x != nil {
+		return x.TakesInvites
+	}
+	return false
+}
+
+func (x *CreateNetworkResponse) GetFingerprint() string {
+	if x != nil {
+		return x.Fingerprint
+	}
+	return ""
+}
+
+func (x *CreateNetworkResponse) GetMovedAnnounceTo() string {
+	if x != nil {
+		return x.MovedAnnounceTo
+	}
+	return ""
 }
 
 // AdmitMemberRequest is the input of AdmitMember. It holds secrets.
@@ -3362,11 +3431,12 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\x06invite\x18\x02 \x01(\tR\x06invite\x12 \n" +
 	"\vfingerprint\x18\x03 \x01(\tR\vfingerprint\x124\n" +
 	"\aexpires\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\x12\x1b\n" +
-	"\tneeds_psk\x18\x06 \x01(\bR\bneedsPskJ\x04\b\x04\x10\x05R\x04code\"r\n" +
+	"\tneeds_psk\x18\x06 \x01(\bR\bneedsPskJ\x04\b\x04\x10\x05R\x04code\"\x97\x01\n" +
 	"\x12JoinNetworkRequest\x12\x16\n" +
 	"\x06invite\x18\x01 \x01(\tR\x06invite\x12 \n" +
 	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\x12\x16\n" +
-	"\x06listen\x18\x04 \x03(\tR\x06listenJ\x04\b\x03\x10\x04R\x04code\"\xeb\x01\n" +
+	"\x06listen\x18\x04 \x03(\tR\x06listen\x12#\n" +
+	"\rmove_announce\x18\x05 \x01(\bR\fmoveAnnounceJ\x04\b\x03\x10\x04R\x04code\"\x97\x02\n" +
 	"\x13JoinNetworkResponse\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12 \n" +
 	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\x12\x17\n" +
@@ -3374,15 +3444,21 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\tinvite_id\x18\x04 \x01(\tR\binviteId\x12\x1a\n" +
 	"\bsettings\x18\x05 \x01(\tR\bsettings\x12)\n" +
 	"\x10restart_required\x18\x06 \x01(\bR\x0frestartRequired\x12\x1b\n" +
-	"\tgrant_key\x18\a \x01(\tR\bgrantKey\"H\n" +
+	"\tgrant_key\x18\a \x01(\tR\bgrantKey\x12*\n" +
+	"\x11moved_announce_to\x18\b \x01(\tR\x0fmovedAnnounceTo\"\x92\x01\n" +
 	"\x14CreateNetworkRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x16\n" +
-	"\x06listen\x18\x02 \x03(\tR\x06listen\"\x91\x01\n" +
+	"\x06listen\x18\x02 \x03(\tR\x06listen\x12#\n" +
+	"\rtakes_invites\x18\x03 \x01(\bR\ftakesInvites\x12#\n" +
+	"\rmove_announce\x18\x04 \x01(\bR\fmoveAnnounce\"\x84\x02\n" +
 	"\x15CreateNetworkResponse\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x17\n" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x1a\n" +
 	"\bsettings\x18\x03 \x01(\tR\bsettings\x12)\n" +
-	"\x10restart_required\x18\x04 \x01(\bR\x0frestartRequired\"\xae\x02\n" +
+	"\x10restart_required\x18\x04 \x01(\bR\x0frestartRequired\x12#\n" +
+	"\rtakes_invites\x18\x05 \x01(\bR\ftakesInvites\x12 \n" +
+	"\vfingerprint\x18\x06 \x01(\tR\vfingerprint\x12*\n" +
+	"\x11moved_announce_to\x18\a \x01(\tR\x0fmovedAnnounceTo\"\xae\x02\n" +
 	"\x12AdmitMemberRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x17\n" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x12\n" +
