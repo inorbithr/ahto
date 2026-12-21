@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"go.yaml.in/yaml/v4"
@@ -209,5 +210,75 @@ func TestP2PInitInvitesFlag(t *testing.T) {
 	}
 	if _, err := ahto("--invites", "--network", "x"); err == nil {
 		t.Error("--invites without --save was taken")
+	}
+}
+
+// Two creates of one id at once: one wins, the other answers ALREADY_EXISTS, and the loser's
+// rollback leaves the winner's CA key and genesis in place.
+func TestP2PCreateNetworkConcurrentKeepsWinnersCA(t *testing.T) {
+	node, dir, _ := inviteNode(t, "protocol:\n  listen: 127.0.0.1:18099\n")
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	errs := make([]error, 2)
+	resp := make([]*p2pv1.CreateNetworkResponse, 2)
+	for i := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			resp[i], errs[i] = node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "studio", TakesInvites: true})
+		}()
+	}
+	close(start)
+	wg.Wait()
+	var won *p2pv1.CreateNetworkResponse
+	for i := range errs {
+		switch {
+		case errs[i] == nil:
+			if won != nil {
+				t.Fatal("both creates won")
+			}
+			won = resp[i]
+		case status.Code(errs[i]) != codes.AlreadyExists:
+			t.Errorf("loser: %v", errs[i])
+		}
+	}
+	if won == nil {
+		t.Fatalf("no create won: %v", errs)
+	}
+	if got := caFiles(dir, "studio"); len(got) != 2 {
+		t.Errorf("after the loser's rollback the CA files are %v", got)
+	}
+	boot := "/ip4/203.0.113.9/udp/4001/quic-v1/p2p/" + won.GetPeerId()
+	if inv, err := node.CreateInvite(t.Context(), &p2pv1.CreateInviteRequest{Network: "studio", Bootstrap: []string{boot}}); err != nil || inv.GetFingerprint() != won.GetFingerprint() {
+		t.Errorf("CreateInvite after the race: %v %v", inv, err)
+	}
+}
+
+// initCA undoes only what its own call made: a second call that found the key and the
+// genesis there removes nothing.
+func TestInitCAUndoesOnlyWhatItMade(t *testing.T) {
+	dir := t.TempDir()
+	s := p2p.Settings{Dir: dir}
+	s.Networks = []p2p.Network{{ID: "studio"}}
+	s.SetDefaults()
+	n := s.Networks[0]
+	first, err := initCA(s, n, "", "")
+	if err != nil || !first.madeKey || !first.madeLog {
+		t.Fatalf("first: %+v %v", first, err)
+	}
+	second, err := initCA(s, n, "", "")
+	if err != nil || second.madeKey || second.madeLog {
+		t.Fatalf("second: %+v %v", second, err)
+	}
+	second.Undo()
+	for _, f := range []string{first.KeyPath, first.LogPath} {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("the second call's undo removed %s", f)
+		}
+	}
+	first.Undo()
+	if _, err := os.Stat(first.KeyPath); err == nil {
+		t.Error("the first call's undo left the key")
 	}
 }

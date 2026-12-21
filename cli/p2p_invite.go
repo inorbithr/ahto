@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"io/fs"
-	"log/slog"
 	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 	"google.golang.org/grpc/codes"
 
@@ -519,7 +519,7 @@ func moveAnnounceInto(tree map[string]any, list []any, before int, move *announc
 	}
 	first["announce"] = own
 	move.To = id
-	slog.Info("p2p: moved the global announce into the network's own entry", "network", id, "announce", len(global))
+	log.Info().Str("network", id).Int("announce", len(global)).Msg("p2p: moved the global announce into the network's own entry")
 	return []string{"p2p.announce"}, nil
 }
 

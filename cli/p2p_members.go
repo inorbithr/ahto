@@ -554,15 +554,14 @@ func (m madeCA) Undo() {
 func initCA(s p2p.Settings, n p2p.Network, keyOr, wantCA string) (m madeCA, err error) {
 	m.KeyPath = caKeyOr(keyOr, s, n)
 	m.LogPath = s.LogPath(n)
-	_, kerr := os.Stat(m.KeyPath)
-	_, lerr := os.Stat(m.LogPath)
-	m.madeKey, m.madeLog = kerr != nil, lerr != nil
 	defer func() {
 		if err != nil {
 			m.Undo()
 		}
 	}()
-	if m.Key, _, err = p2p.LoadKey(m.KeyPath, true); err != nil {
+	// What this call made is known from the making (a stat first would let two calls both
+	// think they made it, and one's undo delete the other's key).
+	if m.Key, _, m.madeKey, err = p2p.LoadKeyMade(m.KeyPath, true); err != nil {
 		return m, err
 	}
 	if m.CA, err = p2p.PublicCA(m.Key); err != nil {
@@ -582,6 +581,7 @@ func initCA(s p2p.Settings, n p2p.Network, keyOr, wantCA string) (m madeCA, err 
 			if _, err := m.Log.Add(m.Key, p2p.Entry{Action: p2p.ActGenesis, Key: m.CA}); err != nil {
 				return err
 			}
+			m.madeLog = true // under the log's lock: the one call that wrote the genesis
 			return m.Log.Save(m.LogPath)
 		case m.Log.CA() != m.CA:
 			return fmt.Errorf("p2p: the log at %s already starts with another CA, %s", m.LogPath, m.Log.CA())
