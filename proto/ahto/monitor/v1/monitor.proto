@@ -56,6 +56,32 @@ service MonitorService {
       delete: "/v1/monitors/{id}"
     };
   }
+  // Runs one monitor now, out of its schedule, and answers the result. The run is kept in
+  // the monitor's history and moves its health like a scheduled one; the next scheduled
+  // run does not move. At most one out-of-schedule check every 5 seconds for a destination
+  // (host and port, shared with TestMonitor) and 10 in 5 seconds in all. It reaches the
+  // target by the same address rules as the scheduler. Errors: NOT_FOUND;
+  // RESOURCE_EXHAUSTED over either limit; ABORTED when a check of it is running (the slot
+  // is not used up); NOT_FOUND also when it was removed during the run; FAILED_PRECONDITION on a public gateway.
+  rpc RunOnce(RunOnceRequest) returns (RunOnceResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (google.api.http) = {
+      post: "/v1/monitors/{id}/run"
+      body: "*"
+    };
+  }
+  // Checks an unsaved monitor once and answers the result, so a caller can test it before
+  // AddMonitor. Nothing is saved or recorded. The monitor is validated as AddMonitor
+  // validates it (same errors) and reaches its target by the same address rules. At most
+  // the same limits as RunOnce, on the same destinations. Errors: INVALID_ARGUMENT and FAILED_PRECONDITION
+  // as AddMonitor; RESOURCE_EXHAUSTED; FAILED_PRECONDITION on a public gateway.
+  rpc TestMonitor(TestMonitorRequest) returns (TestMonitorResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (google.api.http) = {
+      post: "/v1/monitors:test"
+      body: "*"
+    };
+  }
   // Lists the runs of a monitor, newest first. Paged with page_size and page_token.
   rpc ListRuns(ListRunsRequest) returns (ListRunsResponse) {
     option (ahto.options.v1.needs) = NEED_READ;
@@ -150,6 +176,10 @@ message Monitor {
   google.protobuf.Timestamp next_run_at = 15;
   // Whether RemoveMonitor can remove it: false for one a config file defines.
   bool removable = 16;
+  // Who added it: the person the gateway authorized, empty when identity is off or a
+  // config file defines it. There is no edit, so this is also who last changed it. Shown
+  // like target: to an admin on a public gateway. Set by the gateway; ignored on add.
+  string created_by = 17;
 }
 
 // Run is one check result.
@@ -214,6 +244,27 @@ message AddMonitorRequest {
 
 message AddMonitorResponse {
   Monitor monitor = 1;
+}
+
+message RunOnceRequest {
+  // The id, or the name.
+  string id = 1;
+}
+
+message RunOnceResponse {
+  // The result, as ListRuns shows it.
+  Run run = 1;
+  // The monitor after the run: its health may have changed.
+  Monitor monitor = 2;
+}
+
+message TestMonitorRequest {
+  // As AddMonitor takes it; id, health and created_by are ignored.
+  Monitor monitor = 1;
+}
+
+message TestMonitorResponse {
+  Run run = 1;
 }
 
 message RemoveMonitorRequest {

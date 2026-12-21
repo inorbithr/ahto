@@ -193,6 +193,35 @@ func (r *Runner) run(m *mon) {
 	r.record(m, res, r.now())
 }
 
+// ErrBusy says a check of the monitor is running: one at a time for a monitor.
+var ErrBusy = errors.New("monitor: a check of this monitor is running")
+
+// Once checks m now, out of its schedule, through the same prober and the same private
+// rule as run, and records the result like a scheduled run. It leaves nextDue alone and
+// takes the monitor's busy flag, so a scheduled check and this never overlap. It is not
+// on the scan path.
+func (r *Runner) Once(ctx context.Context, m *mon) (Result, time.Time, error) {
+	if !m.busy.CompareAndSwap(false, true) {
+		return Result{}, time.Time{}, ErrBusy
+	}
+	defer m.busy.Store(false)
+	res := r.Test(ctx, &m.item)
+	if err := ctx.Err(); err != nil || m.gone.Load() {
+		return res, time.Time{}, errors.Join(ErrGone, err)
+	}
+	at := r.now()
+	r.record(m, res, at)
+	return res, at, nil
+}
+
+// ErrGone says the monitor was removed, or the call ended, before its result was kept.
+var ErrGone = errors.New("monitor: the monitor was removed or the call ended")
+
+// Test checks a monitor once and keeps nothing: the prober and private rule of run.
+func (r *Runner) Test(ctx context.Context, it *Item) Result {
+	return r.prober.Probe(ctx, it, it.Private && r.allowPrivate)
+}
+
 // record keeps res as a sample and moves the state. 0 allocations.
 func (r *Runner) record(m *mon, res Result, at time.Time) {
 	s := Sample{At: uint32(at.Unix()), LatencyMS: res.LatencyMS, Class: res.Class&0x0f | min(res.StatusClass, 15)<<4}

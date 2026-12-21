@@ -190,6 +190,56 @@ pub mod monitor_service_client {
                 );
             self.inner.unary(req, path, codec).await
         }
+        pub async fn run_once(
+            &mut self,
+            request: impl tonic::IntoRequest<super::RunOnceRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::RunOnceResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.monitor.v1.MonitorService/RunOnce",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("ahto.monitor.v1.MonitorService", "RunOnce"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn test_monitor(
+            &mut self,
+            request: impl tonic::IntoRequest<super::TestMonitorRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::TestMonitorResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.monitor.v1.MonitorService/TestMonitor",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("ahto.monitor.v1.MonitorService", "TestMonitor"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
         pub async fn list_runs(
             &mut self,
             request: impl tonic::IntoRequest<super::ListRunsRequest>,
@@ -303,6 +353,17 @@ pub mod monitor_service_server {
             request: tonic::Request<super::RemoveMonitorRequest>,
         ) -> std::result::Result<
             tonic::Response<super::RemoveMonitorResponse>,
+            tonic::Status,
+        >;
+        async fn run_once(
+            &self,
+            request: tonic::Request<super::RunOnceRequest>,
+        ) -> std::result::Result<tonic::Response<super::RunOnceResponse>, tonic::Status>;
+        async fn test_monitor(
+            &self,
+            request: tonic::Request<super::TestMonitorRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::TestMonitorResponse>,
             tonic::Status,
         >;
         async fn list_runs(
@@ -568,6 +629,96 @@ pub mod monitor_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = RemoveMonitorSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.monitor.v1.MonitorService/RunOnce" => {
+                    #[allow(non_camel_case_types)]
+                    struct RunOnceSvc<T: MonitorService>(pub Arc<T>);
+                    impl<
+                        T: MonitorService,
+                    > tonic::server::UnaryService<super::RunOnceRequest>
+                    for RunOnceSvc<T> {
+                        type Response = super::RunOnceResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::RunOnceRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as MonitorService>::run_once(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = RunOnceSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.monitor.v1.MonitorService/TestMonitor" => {
+                    #[allow(non_camel_case_types)]
+                    struct TestMonitorSvc<T: MonitorService>(pub Arc<T>);
+                    impl<
+                        T: MonitorService,
+                    > tonic::server::UnaryService<super::TestMonitorRequest>
+                    for TestMonitorSvc<T> {
+                        type Response = super::TestMonitorResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::TestMonitorRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as MonitorService>::test_monitor(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = TestMonitorSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(
