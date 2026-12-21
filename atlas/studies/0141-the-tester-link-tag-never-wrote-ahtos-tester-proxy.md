@@ -22,7 +22,7 @@ Diagram: art-4bcbc7a3d18c1b369c57
 
 # What was decided
 
-The tag edits only its own marked block with `blockinfile`, as identity and p2p do: under the `limits:` the file has, or under `protocol:` with its own `limits:`; a setting already outside the block is kept; off removes only the block; the play asserts one `protocol.limits` and that the file parses.
+The tag edits only its own marked block with `blockinfile`, as identity and p2p do: before the identity block's own end marker (inside its `limits:`), or under `protocol:` with its own `limits:`, decided from the parsed file (the real file has a `lake.limits` too, so a bare `limits:` line must never be the anchor); a `protocol.limits` of anyone else stops the run before the write; the write is checked by a parse that refuses a repeated key; a setting already outside the block is kept; off removes only the block; the play asserts from the parsed file that `protocol.limits.tester_proxy` is as asked and `lake.limits` and `protocol.limits.tester` did not move.
 
 # What was built
 

@@ -2,10 +2,17 @@
 # The tester proxy setting in ahto.yaml of an existing host (tag ahto_tester_link). The file holds blocks other runs wrote
 # (identity.yml: `protocol.limits.tester`, p2p_block.yml: `p2p:`), so this edits only its own marked lines and never
 # re-renders the file. In: ahto_tester_link (on or off). YAML refuses a repeated key, so there is exactly one
-# `protocol.limits` mapping: the lines go under the `limits:` the file already has (the identity block's, or a hand edit's),
-# or under `protocol:` with their own `limits:` when it has none. A setting the file has outside this block (the template's
-# on a fresh host, a hand edit) is kept and no second one is written. A fresh host has no file here: the template writes it.
-# An identity run that rewrites its own block drops these lines when they sit inside it: run the tester link step after it.
+# `protocol.limits` mapping. The real file already has a `  limits:` line under `lake:` (lake.limits), so no line is found
+# by a bare `^  limits:`. Where the lines go is decided from the parsed file:
+#   - the file has this block already: it is replaced in place (off: removed);
+#   - a tester_proxy is there outside the block (the template's, a hand edit): kept, none is written twice;
+#   - protocol.limits is there and is the identity run's block: the lines go just before that block's end marker, which
+#     is inside its `limits:` mapping, at the mapping's indent;
+#   - protocol.limits is there and is anyone else's: the run stops before it writes (add the setting by hand);
+#   - protocol has no limits: the lines go under `protocol:` with their own `limits:`.
+# A fresh host has no file at this step: the template writes the setting. The write is checked by a parse that also
+# refuses a repeated key (ahto_tester_link_validate), so a bad file is never put in place, and the result is checked again.
+# An identity run that rewrites its own block drops these lines when they sit inside it: run this step after it.
 - name: Read ahto.yaml for the tester proxy setting
   ansible.builtin.slurp:
     src: "{{ ahto_config_path }}"
@@ -16,34 +23,58 @@
 - name: Find where the setting stands in ahto.yaml
   vars:
     text: "{{ (ahto_tester_link_file.content | b64decode) if ahto_tester_link_file.content is defined else '' }}"
+    parsed: "{{ text | from_yaml if text | length else {} }}"
+    limits: "{{ (parsed.protocol | default({})).limits | default(none) }}"
   ansible.builtin.set_fact:
     ahto_tester_link_have_file: "{{ ahto_tester_link_file.content is defined }}"
     ahto_tester_link_own: "{{ 'ANSIBLE MANAGED tester proxy (ahto_tester_link)' in text }}"
-    ahto_tester_link_limits: "{{ text is regex('(?m)^  limits:[ \\t]*(#.*)?$') }}"
     ahto_tester_link_foreign: >-
-      {{ 'ANSIBLE MANAGED tester proxy (ahto_tester_link)' not in text and text is regex('(?m)^    tester_proxy:') }}
+      {{ 'ANSIBLE MANAGED tester proxy (ahto_tester_link)' not in text and limits is mapping and 'tester_proxy' in limits }}
+    ahto_tester_link_where: >-
+      {{ 'own' if 'ANSIBLE MANAGED tester proxy (ahto_tester_link)' in text
+         else 'foreign' if limits is mapping and 'tester_proxy' in limits
+         else 'identity' if limits is mapping and '# END ANSIBLE MANAGED tester tier (ahto_identity)' in text
+         else 'other' if limits is not none
+         else 'protocol' if (parsed.protocol | default({})) is mapping and 'protocol' in parsed
+         else 'none' }}
+    ahto_tester_link_shape: "{{ 'identity' if '# END ANSIBLE MANAGED tester tier (ahto_identity)' in text else 'protocol' }}"
+    ahto_tester_link_before: >-
+      {{ {'lake_limits': (parsed.lake | default({})).limits | default(none),
+          'tester': limits.tester | default(none) if limits is mapping else none} }}
   no_log: true
+
+- name: Stop before writing when ahto.yaml has no safe place for the setting
+  ansible.builtin.fail:
+    msg: >-
+      {{ ahto_config_path }} has a protocol.limits that is not the identity run's block, or no protocol: section; add
+      protocol.limits.tester_proxy ({header, secret_file}, see docs/identity.md) by hand.
+  when:
+    - ahto_tester_link | bool
+    - ahto_tester_link_have_file | bool
+    - ahto_tester_link_where in ['other', 'none']
 
 - name: Put the tester proxy setting under protocol.limits (its own block)
   ansible.builtin.blockinfile:
     path: "{{ ahto_config_path }}"
     marker: "  # {mark} ANSIBLE MANAGED tester proxy (ahto_tester_link)"
-    insertafter: "{{ '^  limits:[ \\t]*(#.*)?$' if ahto_tester_link_limits | bool else '^protocol:[ \\t]*(#.*)?$' }}"
+    insertbefore: "{{ '^  # END ANSIBLE MANAGED tester tier \\(ahto_identity\\)$' if ahto_tester_link_where == 'identity' else omit }}"
+    insertafter: "{{ '^protocol:[ \\t]*(#.*)?$' if ahto_tester_link_where == 'protocol' else omit }}"
     block: >-
       {{ ({'tester_proxy': {'header': ahto_tester_link_header, 'secret_file': ahto_tester_link_secret_file}}
-           if ahto_tester_link_limits | bool else
+           if ahto_tester_link_shape == 'identity' else
            {'limits': {'tester_proxy': {'header': ahto_tester_link_header, 'secret_file': ahto_tester_link_secret_file}}})
-         | to_nice_yaml(indent=2, sort_keys=False) | indent(4 if ahto_tester_link_limits | bool else 2, true) }}
+         | to_nice_yaml(indent=2, sort_keys=False) | indent(4 if ahto_tester_link_shape == 'identity' else 2, true) }}
     owner: "{{ ahto_tester_link_config_owner }}"
     group: "{{ ahto_tester_link_config_group | default(ahto_relay_user) }}"
     mode: "0640"
     backup: true
     create: false
+    validate: "{{ ahto_tester_link_validate }}"
   register: ahto_tester_link_config
   when:
     - ahto_tester_link | bool
     - ahto_tester_link_have_file | bool
-    - not (ahto_tester_link_foreign | bool)
+    - ahto_tester_link_where in ['own', 'identity', 'protocol']
   notify: Restart ahto
 
 - name: Take the tester proxy lines out of ahto.yaml when the link is off (only its own block)
@@ -56,6 +87,7 @@
     mode: "0640"
     backup: true
     create: false
+    validate: "{{ ahto_tester_link_validate }}"
   when:
     - not (ahto_tester_link | bool)
     - ahto_tester_link_have_file | bool
@@ -69,18 +101,21 @@
   when: ahto_tester_link_have_file | bool
   no_log: true
 
-# The file must parse, hold exactly one `limits:` under protocol (a second key would stop ahto), and have the setting when
-# the link is on. Off removes only this block: a setting the template or a hand edit wrote stays as it was.
-- name: Check ahto.yaml has one protocol.limits and the setting as asked
+# Checked from the parsed file: on, protocol.limits.tester_proxy is the setting; off, it is gone unless it is not ours
+# (the template's or a hand edit's, kept); lake.limits and protocol.limits.tester are as they were.
+- name: Check protocol.limits.tester_proxy is as asked and nothing else moved
   vars:
-    text: "{{ ahto_tester_link_after.content | b64decode }}"
-    parsed: "{{ text | from_yaml }}"
-    proxy: "{{ ((parsed.protocol | default({})).limits | default({})).tester_proxy | default({}) }}"
+    parsed: "{{ ahto_tester_link_after.content | b64decode | from_yaml }}"
+    limits: "{{ (parsed.protocol | default({})).limits | default({}) }}"
+    after:
+      lake_limits: "{{ (parsed.lake | default({})).limits | default(none) }}"
+      tester: "{{ limits.tester | default(none) }}"
   ansible.builtin.assert:
     that:
-      - text | regex_findall('(?m)^  limits:') | length <= 1
-      - text | regex_findall('(?m)^protocol:') | length == 1
-      - (not (ahto_tester_link | bool)) or proxy.secret_file | default('') == ahto_tester_link_secret_file
+      - parsed is mapping
+      - (not (ahto_tester_link | bool)) or (limits.tester_proxy | default({})).secret_file | default('') == ahto_tester_link_secret_file
+      - ahto_tester_link | bool or ahto_tester_link_foreign | bool or 'tester_proxy' not in limits
+      - after == ahto_tester_link_before
     quiet: true
   when: ahto_tester_link_have_file | bool
   no_log: true

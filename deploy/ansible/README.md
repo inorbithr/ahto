@@ -232,7 +232,7 @@ and a random password, whose bcrypt hash (`caddy hash-password`, fed on stdin) g
 text goes to `/root/ahto-tester-link.password` (root 0600). The step has `no_log` and no `register`; the run shows only paths. It then
 adds the setting to the existing `ahto.yaml` (`tasks/tester_link_config.yml`) and writes the Caddyfile, reloads Caddy and restarts ahto when they changed. The
 setting is a block of its own (marker `ANSIBLE MANAGED tester proxy (ahto_tester_link)`) under the one `protocol.limits`, inside the identity
-run's block when that is there, and nothing else in the file is touched, so the identity and p2p blocks stay and sign-in stays on. A setting the file
+run's block when that is there, and nothing else in the file is touched, so the identity and p2p blocks stay and sign-in stays on. Where it goes is decided from the parsed file, never by a bare `limits:` line (every host has `lake.limits`): before the identity block's end marker, or under `protocol:` with its own `limits:`; a `protocol.limits` of anyone else's stops the run before it writes (add the setting by hand). The write is checked by a parse that refuses a repeated key. A setting the file
 already has (from the template on a fresh host, or by hand) is kept and none is written twice. `-e ahto_tester_link=false` removes only that block. An
 identity run that rewrites its own block drops the lines inside it: run the tester link step again after it. `--tags ahto_config` re-renders the whole
 file from the template and so replaces the identity and p2p blocks on an existing host; use `ahto_tester_link` alone there. An agent

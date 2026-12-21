@@ -127,6 +127,13 @@ ahto_tester_link_hash_file: /etc/caddy/tester-link.hash
 ahto_tester_link_password_file: /root/ahto-tester-link.password
 # The owner of ahto.yaml after the block edit (root; the test of the step runs as a user).
 ahto_tester_link_config_owner: root
+# The check blockinfile runs on the candidate file before it is put in place: it must parse, with no repeated key.
+ahto_tester_link_validate: >-
+  python3 -c 'import sys, yaml; L = type("L", (yaml.SafeLoader,), {});
+  c = lambda l, n, deep=False: dict((l.construct_object(k, deep=deep), l.construct_object(v, deep=deep))
+  for k, v in n.value) if len({l.construct_object(k) for k, _ in n.value}) == len(n.value)
+  else sys.exit("duplicate key in " + sys.argv[1]);
+  L.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, c); yaml.load(open(sys.argv[1]), L)' %s
 ahto_tester_link_hash: ""  # set from the hash file by tasks/tester_link.yml
 # The p2p relay node (docs/p2p.md): empty on the demo, so ahto.yaml has no p2p section. The repo's
 # vars/demo-relay.yml sets ahto_p2p_relay (the settings every host shares, with its one network's
