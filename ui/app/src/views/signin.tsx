@@ -87,6 +87,7 @@ export function IdentityGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<IdState | null>(null);
   const [failed, setFailed] = useState("");
   const [offer, setOffer] = useState(false);
+  const [, leave] = useState(0); // leaving /invite changes only the address: this draws the gate again
   // The invite from the address, held in memory until it is used or set aside; never written anywhere.
   const [invite, setInvite] = useState<string | null>(() => {
     const t = hashInvite;
@@ -195,11 +196,15 @@ export function IdentityGate({ children }: { children: ReactNode }) {
   const leaveInvite = () => {
     setInvite(null);
     history.replaceState(history.state, "", "/");
+    leave((n) => n + 1);
   };
+  const onInvitePath = typeof location !== "undefined" && location.pathname === INVITE_PATH;
   if (state.kind === "signin" && invite) return <InvitePage token={invite} onIn={signedIn} onOther={leaveInvite} />;
   // `/invite` with no readable token (bare, or a malformed fragment) stays on the invite page, never on Home or the lake.
-  if ((state.kind === "signin" || state.kind === "off") && typeof location !== "undefined" && location.pathname === INVITE_PATH)
-    return <InvitePage token={null} onToken={(t) => { setInvite(t); history.replaceState(history.state, "", INVITE_PATH + location.search); setState({ kind: "signin", why: "" }); }} onIn={signedIn} onOther={leaveInvite} />;
+  if (state.kind === "signin" && onInvitePath)
+    return <InvitePage token={null} onToken={(t) => { setInvite(t); history.replaceState(history.state, "", INVITE_PATH + location.search); }} onIn={signedIn} onOther={leaveInvite} />;
+  // Sign-in off: a full link and a bare one get the same plain page, with no sign-in state invented for a pasted token.
+  if (state.kind === "off" && onInvitePath) return <MissingInvite noSignIn onOther={leaveInvite} />;
   if (state.kind === "signin") return <SignInPage failed={failed} onIn={signedIn} />;
   if (state.kind === "in" && state.session.needs_reauth) return <SignInPage again={state.person} failed={failed} onIn={signedIn} onOut={out} />;
   if (state.kind !== "in") return <GateKind.Provider value={state.kind}>{children}</GateKind.Provider>;
@@ -447,36 +452,49 @@ export function InvitePage({ token, onToken, onIn, onOther }: { token: string | 
 /** `/invite` with no token, or one that is not 43 base64url characters: the same window as InvitePage, asking for the
  *  invite. The one field takes the full link or the token; a good paste goes to the gate, which shows InvitePage for it
  *  (and so peeks as it always does). Nothing is read from the lake behind it. */
-export function MissingInvite({ onToken, onOther }: { onToken?: (t: string) => void; onOther: () => void }) {
+export function MissingInvite({ noSignIn, onToken, onOther }: { noSignIn?: boolean; onToken?: (t: string) => void; onOther: () => void }) {
   const [text, setText] = useState("");
-  const [bad, setBad] = useState(false);
+  const [shown, setShown] = useState(false); // the error waits for a paste, a blur or a whole-token length
+  const t = text.trim();
+  const bad = t !== "" && inviteFromPaste(t) === null && (shown || t.length >= 43);
   const take = (v: string) => {
     setText(v);
-    const t = inviteFromPaste(v);
-    setBad(v.trim() !== "" && t === null);
-    if (t) onToken?.(t);
+    if (v.trim() === "") setShown(false);
+    const token = inviteFromPaste(v);
+    if (token) onToken?.(token);
   };
   return (
     <main className="bg-background text-foreground grid min-h-dvh place-items-center px-4 py-10">
       <div className="w-full max-w-[26rem]">
         <div className="mb-6 flex flex-col items-center gap-3 text-center">
           <AhtoMark className="size-9" />
-          <h1 className="text-[19px] font-semibold tracking-[-0.01em]">This link is missing its invite</h1>
-          <p className="text-muted-foreground text-[13px]">Open the full link you were sent, or paste it here.</p>
+          <h1 className="text-[19px] font-semibold tracking-[-0.01em]">{noSignIn ? "This gateway has no sign-in" : "This link is missing its invite"}</h1>
+          <p className="text-muted-foreground text-[13px]">{noSignIn ? "An invite link has nothing to open here: this gateway does not ask anyone to sign in." : "Open the full link you were sent, or paste it here."}</p>
         </div>
-        <div className="bg-card space-y-3 rounded-xl border p-5 shadow-xs">
-          <label className="block text-[12.5px]">
-            The invite link or token
-            <input className={cn(FIELD, "mt-1 w-full font-mono")} autoComplete="off" spellCheck={false} autoFocus value={text} onChange={(e) => take(e.target.value)} />
-          </label>
-          {bad ? (
-            <p role="alert" className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-[12.5px] text-red-700 dark:text-red-300">
-              That is not an invite link or token. Paste the whole link you were sent.
-            </p>
-          ) : null}
-        </div>
+        {noSignIn ? null : (
+          <div className="bg-card space-y-3 rounded-xl border p-5 shadow-xs">
+            <label className="block text-[12.5px]">
+              The invite link or token
+              <input
+                className={cn(FIELD, "mt-1 w-full font-mono")}
+                autoComplete="off"
+                spellCheck={false}
+                autoFocus
+                value={text}
+                onChange={(e) => take(e.target.value)}
+                onPaste={() => setShown(true)}
+                onBlur={() => setShown(true)}
+              />
+            </label>
+            {bad ? (
+              <p role="alert" className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-[12.5px] text-red-700 dark:text-red-300">
+                That is not an invite link or token. Paste the whole link you were sent.
+              </p>
+            ) : null}
+          </div>
+        )}
         <button type="button" className="text-muted-foreground hover:text-foreground mx-auto mt-4 block text-[12.5px] underline-offset-2 hover:underline" onClick={onOther}>
-          Sign in another way
+          {noSignIn ? "Go to the start page" : "Sign in another way"}
         </button>
       </div>
     </main>

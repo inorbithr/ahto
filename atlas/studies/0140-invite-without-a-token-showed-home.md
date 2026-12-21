@@ -21,8 +21,8 @@ Diagram: art-f366a2b758c403b126e9
 
 # What was decided
 
-One view. `InvitePage` takes `token: string | null`; null renders the needs-its-invite state ("This link is missing its invite", "Open the full link you were sent, or paste it here.", one field). A paste is read by `inviteFromPaste` (full link, `#TOKEN` or bare token, same regex as `inviteFromHash`); a good one goes to the gate, which shows `InvitePage` for it and peeks as before. A bad one says so. Used, expired and withdrawn states are unchanged. A signed-in person on `/invite` is not stopped.
+One view. `InvitePage` takes `token: string | null`; null renders the needs-its-invite state ("This link is missing its invite", "Open the full link you were sent, or paste it here.", one field). A paste is read by `inviteFromPaste` (full link, `#TOKEN` or bare token, same regex as `inviteFromHash`); a good one goes to the gate, which shows `InvitePage` for it and peeks as before. A bad one says so. Used, expired and withdrawn states are unchanged. With sign-in off, `/invite` and `/invite#TOKEN` both show the same plain "This gateway has no sign-in" page with "Go to the start page"; no sign-in state is made up for a pasted token. The paste error shows on paste, blur or at 43 characters, not per keystroke. A signed-in person on `/invite` is not stopped.
 
 # What was built
 
-`identity.ts` (`inviteFromPaste`), `views/signin.tsx` (gate branch, `InvitePage` null token), tests in `test/identity.test.ts` and `test/outage.test.ts`. Not proven live: a browser on the demo; no screenshot was taken.
+`identity.ts` (`inviteFromPaste`), `views/signin.tsx` (gate branch, `InvitePage` null token), tests in `test/identity.test.ts` and `test/outage.test.ts`. Seen in headless Chrome against the Vite dev server with the gateway's identity routes stubbed (390 and 1280 wide, light and dark); not seen on the real demo.

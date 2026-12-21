@@ -645,9 +645,13 @@ test("/invite with no token, or a malformed one, stays on the invite page in its
         assert.equal(find(ip.out, (e) => e.type === "input").length, 1, "one field");
         assert.equal(find(ip.out, (e) => e.type === "button" && textOf(e.props.children) === "Create passkey").length, 0, "no passkey action yet");
         // A malformed paste says so and hands nothing on.
-        find(ip.out, (e) => e.type === "input")[0].props.onChange?.({ target: { value: "https://gw.example.com/invite" } });
+        const input = find(ip.out, (e) => e.type === "input")[0].props as unknown as { onChange: (e: { target: { value: string } }) => void; onBlur: () => void };
+        input.onChange({ target: { value: "https://gw.exa" } });
         await settle(5);
-        assert.ok(textOf(ip.out).includes("not an invite link or token"));
+        assert.ok(!textOf(ip.out).includes("not an invite link or token"), "no error on every keystroke");
+        input.onBlur();
+        await settle(5);
+        assert.ok(textOf(ip.out).includes("not an invite link or token"), "the error shows on blur");
         ip.unmount();
       } finally {
         h.unmount();
@@ -661,6 +665,43 @@ test("/invite with no token, or a malformed one, stays on the invite page in its
     }
     if (saved.navigator) Object.defineProperty(globalThis, "navigator", saved.navigator);
     else delete g.navigator;
+  }
+});
+
+test("sign-in off: /invite and /invite#TOKEN both show the no-sign-in page, never the app, and no sign-in state is made up", async () => {
+  const g = globalThis as Record<string, unknown>;
+  const saved = { location: g.location, history: g.history, window: g.window, fetch: g.fetch };
+  const token = "Zq-_".repeat(10) + "Zq-";
+  try {
+    for (const hash of ["", `#${token}`]) {
+      g.location = { protocol: "https:", hostname: "gw.example.com", port: "", pathname: "/invite", search: "", hash };
+      g.history = { state: null, replaceState: () => undefined };
+      g.window = new EventTarget();
+      g.fetch = (async (u: unknown) => (String(u).includes("/v1/base/info") ? new Response(JSON.stringify({ public: true }), { status: 200 }) : new Response("no", { status: 404 }))) as typeof fetch;
+      vite.moduleGraph.invalidateAll();
+      const [fresh, freshMini] = await Promise.all([vite.ssrLoadModule("/src/views/signin.tsx"), vite.ssrLoadModule("/test/fixtures/mini-react.ts")]) as [typeof gate, typeof mini];
+      const h = freshMini.mount(fresh.IdentityGate as unknown as (p: { children: string }) => unknown, { children: "page-content" });
+      try {
+        await settle(20);
+        const held = h.out as { type: { name?: string }; props: { noSignIn?: boolean; onToken?: unknown } };
+        assert.equal(held.type.name, "MissingInvite", `hash "${hash}": the invite page, not the app`);
+        assert.equal(held.props.noSignIn, true);
+        assert.equal(held.props.onToken, undefined, "no paste field, so no sign-in state is forced");
+        const ip = freshMini.mount(fresh.MissingInvite as unknown as (p: { noSignIn: boolean; onOther: () => void }) => unknown, { noSignIn: true, onOther: () => undefined });
+        const text = JSON.stringify(ip.out);
+        assert.ok(text.includes("This gateway has no sign-in"));
+        assert.ok(text.includes("Go to the start page"));
+        assert.ok(!text.includes("input"), "no field");
+        ip.unmount();
+      } finally {
+        h.unmount();
+      }
+    }
+  } finally {
+    for (const k of ["location", "history", "window", "fetch"] as const) {
+      if (saved[k] === undefined) delete g[k];
+      else g[k] = saved[k];
+    }
   }
 });
 
