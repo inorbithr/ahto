@@ -14,6 +14,58 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 
 DESCRIPTOR: _descriptor.FileDescriptor
 
+class PutBlobRequest(_message.Message):
+    __slots__ = ("project", "sha256", "media_type", "bytes", "offset", "data")
+    PROJECT_FIELD_NUMBER: _ClassVar[int]
+    SHA256_FIELD_NUMBER: _ClassVar[int]
+    MEDIA_TYPE_FIELD_NUMBER: _ClassVar[int]
+    BYTES_FIELD_NUMBER: _ClassVar[int]
+    OFFSET_FIELD_NUMBER: _ClassVar[int]
+    DATA_FIELD_NUMBER: _ClassVar[int]
+    project: str
+    sha256: str
+    media_type: str
+    bytes: int
+    offset: int
+    data: bytes
+    def __init__(self, project: _Optional[str] = ..., sha256: _Optional[str] = ..., media_type: _Optional[str] = ..., bytes: _Optional[int] = ..., offset: _Optional[int] = ..., data: _Optional[bytes] = ...) -> None: ...
+
+class PutBlobResponse(_message.Message):
+    __slots__ = ("sha256", "received", "complete")
+    SHA256_FIELD_NUMBER: _ClassVar[int]
+    RECEIVED_FIELD_NUMBER: _ClassVar[int]
+    COMPLETE_FIELD_NUMBER: _ClassVar[int]
+    sha256: str
+    received: int
+    complete: bool
+    def __init__(self, sha256: _Optional[str] = ..., received: _Optional[int] = ..., complete: _Optional[bool] = ...) -> None: ...
+
+class GetBlobRequest(_message.Message):
+    __slots__ = ("sha256", "offset", "length")
+    SHA256_FIELD_NUMBER: _ClassVar[int]
+    OFFSET_FIELD_NUMBER: _ClassVar[int]
+    LENGTH_FIELD_NUMBER: _ClassVar[int]
+    sha256: str
+    offset: int
+    length: int
+    def __init__(self, sha256: _Optional[str] = ..., offset: _Optional[int] = ..., length: _Optional[int] = ...) -> None: ...
+
+class GetBlobResponse(_message.Message):
+    __slots__ = ("sha256", "media_type", "bytes", "offset", "data", "disposition")
+    SHA256_FIELD_NUMBER: _ClassVar[int]
+    MEDIA_TYPE_FIELD_NUMBER: _ClassVar[int]
+    BYTES_FIELD_NUMBER: _ClassVar[int]
+    OFFSET_FIELD_NUMBER: _ClassVar[int]
+    DATA_FIELD_NUMBER: _ClassVar[int]
+    DISPOSITION_FIELD_NUMBER: _ClassVar[int]
+    sha256: str
+    media_type: str
+    bytes: int
+    offset: int
+    data: bytes
+    disposition: str
+    def __init__(self, sha256: _Optional[str] = ..., media_type: _Optional[str] = ..., bytes: _Optional[int] = ..., offset: _Optional[int] = ..., data: _Optional[bytes] = ..., disposition: _Optional[str] = ...) -> None: ...
+
 class Artifact(_message.Message):
     __slots__ = ("id", "project", "kind", "title", "private", "removed", "created_at", "created_by", "versions", "comments", "heads")
     ID_FIELD_NUMBER: _ClassVar[int]

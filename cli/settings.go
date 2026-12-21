@@ -388,6 +388,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		SpillHits:       src.BuildLog().SpillCapHits,
 		Surfaces:        surfaces,
 		Binary:          src.Binaries(),
+		MCPResult:       ts.Artifacts().MCPResult,
 		UI:              webApp(cmd),
 		Calls:           calls,
 		Features: func() []string { // what the settings switch on, for GetInfo capabilities
@@ -576,7 +577,12 @@ func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings, resolve t
 	runCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
 	safego.Go("issue sync", func() { defer close(done); y.Run(runCtx) })
-	return task.NewServer(st, nil).WithIssues(y), st.PeerID(), func() { stop(); <-done; _ = st.Close() }
+	swept := make(chan struct{})
+	safego.Go("artifact blob sweep", func() {
+		defer close(swept)
+		st.RunBlobSweep(runCtx, task.BlobGrace, func(err error) { log.Warn().Err(err).Msg("artifact blob sweep failed") })
+	})
+	return task.NewServer(st, nil).WithIssues(y), st.PeerID(), func() { stop(); <-done; <-swept; _ = st.Close() }
 }
 
 // runTable gives the agent service its run table (package runs, atlas/rfc/0024). Only

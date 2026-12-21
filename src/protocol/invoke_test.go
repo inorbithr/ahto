@@ -1,7 +1,9 @@
 package protocol
 
 import (
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -23,5 +25,41 @@ func TestCallEventLevel(t *testing.T) {
 		if !strings.Contains(out.String(), `"level":"`+want+`"`) {
 			t.Errorf("%s logged %s, want %s", code, out.String(), want)
 		}
+	}
+}
+
+// TestCallLogCarriesTheReason: a failed call's log line names the status reason (a stable
+// code), never the message, which may hold what the caller sent.
+func TestCallLogCarriesTheReason(t *testing.T) {
+	var mu sync.Mutex
+	var buf strings.Builder
+	w := zerolog.SyncWriter(writerFunc(func(p []byte) (int, error) { mu.Lock(); defer mu.Unlock(); return buf.Write(p) }))
+	g, err := New(t.Context(), Settings{}, Options{Local: []Local{echo(t, "echo")}, Version: "test", Environment: "development", Logger: zerolog.New(w)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(g.Router())
+	t.Cleanup(func() { srv.Close(); g.Close() })
+	rpc(t, srv.URL, `{"jsonrpc":"2.0","id":1,"method":"echo.Say","params":{"text":"reasoned"}}`)
+	rpc(t, srv.URL, `{"jsonrpc":"2.0","id":2,"method":"echo.Say","params":{"text":"fail"}}`)
+	mu.Lock()
+	logged := buf.String()
+	mu.Unlock()
+	var withReason, without int
+	for _, line := range strings.Split(strings.TrimSpace(logged), "\n") {
+		if !strings.Contains(line, `"message":"call"`) || !strings.Contains(line, `"code":"failed_precondition"`) {
+			continue
+		}
+		if strings.Contains(line, `"reason":"test_reason"`) {
+			withReason++
+		} else if !strings.Contains(line, `"reason"`) {
+			without++
+		}
+	}
+	if withReason != 1 || without != 1 {
+		t.Errorf("call lines with the reason: %d, failed without one: %d, want 1 and 1:\n%s", withReason, without, logged)
+	}
+	if strings.Contains(logged, "secret words") {
+		t.Errorf("the log holds the message:\n%s", logged)
 	}
 }

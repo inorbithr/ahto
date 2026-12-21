@@ -10,8 +10,8 @@
 // (bodies, limits, the one picture checker), signed and applied, and answered with the op.
 // A refusal is a gRPC status whose message starts with a stable code, such as "too_large:" or
 // "bad_picture:". Writes need tasks.write, reads need read. A public gateway refuses every
-// call. The blob store, WatchArtifacts and sync are later phases: a version may name a blob
-// by its hash, but nothing here stores or serves the bytes.
+// call. A version names a blob by its hash; PutBlob stores the bytes (phase 4) and GetBlob
+// reads a range of them. ahto never decodes, runs or renders a blob. Sync is a later phase.
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
@@ -27,7 +27,177 @@ import type { JsonObject, Message } from "@bufbuild/protobuf";
  * Describes the file ahto/artifact/v1/artifact.proto.
  */
 export const file_ahto_artifact_v1_artifact: GenFile = /*@__PURE__*/
-  fileDesc("Ch9haHRvL2FydGlmYWN0L3YxL2FydGlmYWN0LnByb3RvEhBhaHRvLmFydGlmYWN0LnYxIt0BCghBcnRpZmFjdBIKCgJpZBgBIAEoCRIPCgdwcm9qZWN0GAIgASgJEgwKBGtpbmQYAyABKAkSDQoFdGl0bGUYBCABKAkSDwoHcHJpdmF0ZRgFIAEoCBIPCgdyZW1vdmVkGAYgASgIEi4KCmNyZWF0ZWRfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhIKCmNyZWF0ZWRfYnkYCCABKAkSEAoIdmVyc2lvbnMYCSABKAUSEAoIY29tbWVudHMYCiABKAUSDQoFaGVhZHMYCyADKAkiSwoHQmxvYlJlZhITCgZzaGEyNTYYASABKAlCA+BBAhISCgVieXRlcxgCIAEoA0ID4EECEhcKCm1lZGlhX3R5cGUYAyABKAlCA+BBAiKEAQoIQ29kZUJvZHkSDAoEbGFuZxgBIAEoCRIOCgZzb3VyY2UYAiABKAkSJwoEYmxvYhgDIAEoCzIZLmFodG8uYXJ0aWZhY3QudjEuQmxvYlJlZhIQCghjb250cmFjdBgEIAEoDRIMCgRhc2tzGAUgAygJEhEKCXZpZXdfa2luZBgGIAEoCSJBCghTaXRlRmlsZRIMCgRwYXRoGAEgASgJEicKBGJsb2IYAiABKAsyGS5haHRvLmFydGlmYWN0LnYxLkJsb2JSZWYiRAoIU2l0ZUJvZHkSDQoFZW50cnkYASABKAkSKQoFZmlsZXMYAiADKAsyGi5haHRvLmFydGlmYWN0LnYxLlNpdGVGaWxlIiMKB0VsZW1lbnQSDAoEa2luZBgBIAEoCRIKCgJpZBgCIAEoCSKzAQoPQXJ0aWZhY3RWZXJzaW9uEgoKAmlkGAEgASgJEhMKC2FydGlmYWN0X2lkGAIgASgJEgkKAW4YAyABKAMSDgoGYXV0aG9yGAQgASgJEg8KB3BhcmVudHMYBSADKAkSEQoJYm9keV9raW5kGAYgASgJEiUKBGJvZHkYByABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0EgwKBG5vdGUYCCABKAkSCwoDaGxjGAkgASgJIuEBCg9BcnRpZmFjdENvbW1lbnQSCgoCaWQYASABKAkSEwoLYXJ0aWZhY3RfaWQYAiABKAkSEgoKdmVyc2lvbl9pZBgDIAEoCRIqCgdlbGVtZW50GAQgASgLMhkuYWh0by5hcnRpZmFjdC52MS5FbGVtZW50EgwKBHRleHQYBSABKAkSEAoIcmVwbHlfdG8YBiABKAkSCwoDdmlhGAcgASgJEhEKCWRldmljZV9pZBgIIAEoCRIOCgZhdXRob3IYCSABKAkSEAoIcmVzb2x2ZWQYCiABKAgSCwoDaGxjGAsgASgJIoYBCgpBcnRpZmFjdE9wEgoKAmlkGAEgASgJEgwKBGtpbmQYAiABKAkSDAoEcGVlchgDIAEoCRILCgNobGMYBCABKAkSEwoLYXJ0aWZhY3RfaWQYBSABKAkSDAoEYm9keRgGIAEoCRIRCglwcmV2X2hhc2gYByABKAkSDQoFbG9jYWwYCCABKAgiQwoXUmV0aXRsZUFydGlmYWN0UmVzcG9uc2USKAoCb3AYASABKAsyHC5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0T3AiRgoaU2V0QXJ0aWZhY3RQcml2YXRlUmVzcG9uc2USKAoCb3AYASABKAsyHC5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0T3AiQgoWUmVtb3ZlQXJ0aWZhY3RSZXNwb25zZRIoCgJvcBgBIAEoCzIcLmFodG8uYXJ0aWZhY3QudjEuQXJ0aWZhY3RPcCI+ChJBZGRWZXJzaW9uUmVzcG9uc2USKAoCb3AYASABKAsyHC5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0T3AiPgoSQWRkQ29tbWVudFJlc3BvbnNlEigKAm9wGAEgASgLMhwuYWh0by5hcnRpZmFjdC52MS5BcnRpZmFjdE9wIkIKFlJlc29sdmVDb21tZW50UmVzcG9uc2USKAoCb3AYASABKAsyHC5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0T3AiQgoWQXBwcm92ZVZlcnNpb25SZXNwb25zZRIoCgJvcBgBIAEoCzIcLmFodG8uYXJ0aWZhY3QudjEuQXJ0aWZhY3RPcCJBChVDb3NpZ25WZXJzaW9uUmVzcG9uc2USKAoCb3AYASABKAsyHC5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0T3AiQwoXU2V0QXJ0aWZhY3RSb2xlUmVzcG9uc2USKAoCb3AYASABKAsyHC5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0T3AiQwoXU2V0TWlncmF0ZUZsb29yUmVzcG9uc2USKAoCb3AYASABKAsyHC5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0T3AiZQoVQ3JlYXRlQXJ0aWZhY3RSZXF1ZXN0EhQKB3Byb2plY3QYASABKAlCA+BBAhISCgV0aXRsZRgCIAEoCUID4EECEhEKBGtpbmQYAyABKAlCA+BBAhIPCgdwcml2YXRlGAQgASgIInAKFkNyZWF0ZUFydGlmYWN0UmVzcG9uc2USLAoIYXJ0aWZhY3QYASABKAsyGi5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0EigKAm9wGAIgASgLMhwuYWh0by5hcnRpZmFjdC52MS5BcnRpZmFjdE9wImcKFExpc3RBcnRpZmFjdHNSZXF1ZXN0Eg8KB3Byb2plY3QYASABKAkSFwoPaW5jbHVkZV9yZW1vdmVkGAIgASgIEhEKCXBhZ2Vfc2l6ZRgDIAEoBRISCgpwYWdlX3Rva2VuGAQgASgJIm4KFUxpc3RBcnRpZmFjdHNSZXNwb25zZRItCglhcnRpZmFjdHMYASADKAsyGi5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0Eg0KBXRvdGFsGAIgASgFEhcKD25leHRfcGFnZV90b2tlbhgDIAEoCSIlChJHZXRBcnRpZmFjdFJlcXVlc3QSDwoCaWQYASABKAlCA+BBAiJDChNHZXRBcnRpZmFjdFJlc3BvbnNlEiwKCGFydGlmYWN0GAEgASgLMhouYWh0by5hcnRpZmFjdC52MS5BcnRpZmFjdCI9ChZSZXRpdGxlQXJ0aWZhY3RSZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQISEgoFdGl0bGUYAiABKAlCA+BBAiI9ChlTZXRBcnRpZmFjdFByaXZhdGVSZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQISDwoHcHJpdmF0ZRgCIAEoCCIoChVSZW1vdmVBcnRpZmFjdFJlcXVlc3QSDwoCaWQYASABKAlCA+BBAiL6AQoRQWRkVmVyc2lvblJlcXVlc3QSDwoCaWQYASABKAlCA+BBAhIPCgdwYXJlbnRzGAIgAygJEgwKBG5vdGUYAyABKAkSKgoHcGljdHVyZRgEIAEoCzIXLmdvb2dsZS5wcm90b2J1Zi5TdHJ1Y3RIABIpCgRibG9iGAUgASgLMhkuYWh0by5hcnRpZmFjdC52MS5CbG9iUmVmSAASKgoEY29kZRgGIAEoCzIaLmFodG8uYXJ0aWZhY3QudjEuQ29kZUJvZHlIABIqCgRzaXRlGAcgASgLMhouYWh0by5hcnRpZmFjdC52MS5TaXRlQm9keUgAQgYKBGJvZHkiTQoTTGlzdFZlcnNpb25zUmVxdWVzdBIPCgJpZBgBIAEoCUID4EECEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJInMKFExpc3RWZXJzaW9uc1Jlc3BvbnNlEjMKCHZlcnNpb25zGAEgAygLMiEuYWh0by5hcnRpZmFjdC52MS5BcnRpZmFjdFZlcnNpb24SDQoFdG90YWwYAiABKAUSFwoPbmV4dF9wYWdlX3Rva2VuGAMgASgJIq4BChFBZGRDb21tZW50UmVxdWVzdBIPCgJpZBgBIAEoCUID4EECEhcKCnZlcnNpb25faWQYAiABKAlCA+BBAhIqCgdlbGVtZW50GAMgASgLMhkuYWh0by5hcnRpZmFjdC52MS5FbGVtZW50EhEKBHRleHQYBCABKAlCA+BBAhIQCghyZXBseV90bxgFIAEoCRILCgN2aWEYBiABKAkSEQoJZGV2aWNlX2lkGAcgASgJIlMKFVJlc29sdmVDb21tZW50UmVxdWVzdBIPCgJpZBgBIAEoCUID4EECEhcKCmNvbW1lbnRfaWQYAiABKAlCA+BBAhIQCghyZXNvbHZlZBgDIAEoCCJNChNMaXN0Q29tbWVudHNSZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQISEQoJcGFnZV9zaXplGAIgASgFEhIKCnBhZ2VfdG9rZW4YAyABKAkicwoUTGlzdENvbW1lbnRzUmVzcG9uc2USMwoIY29tbWVudHMYASADKAsyIS5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0Q29tbWVudBINCgV0b3RhbBgCIAEoBRIXCg9uZXh0X3BhZ2VfdG9rZW4YAyABKAkiwgEKFUFwcHJvdmVWZXJzaW9uUmVxdWVzdBIPCgJpZBgBIAEoCUID4EECEhcKCnZlcnNpb25faWQYAiABKAlCA+BBAhIUCgd2ZXJkaWN0GAMgASgJQgPgQQISFQoNc2hhZG93X2V2ZW50cxgEIAEoDRIaCg1zaGFkb3dfZGlnZXN0GAUgASgJQgPgQQISFgoOc2hhZG93X2NoYW5nZWQYBiABKAgSEwoGYnVkZ2V0GAcgASgDSACIAQFCCQoHX2J1ZGdldCJAChRDb3NpZ25WZXJzaW9uUmVxdWVzdBIPCgJpZBgBIAEoCUID4EECEhcKCnZlcnNpb25faWQYAiABKAlCA+BBAiJRChZTZXRBcnRpZmFjdFJvbGVSZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQISEwoGbWVtYmVyGAIgASgJQgPgQQISEQoEcm9sZRgDIAEoCUID4EECIlQKFlNldE1pZ3JhdGVGbG9vclJlcXVlc3QSDwoCaWQYASABKAlCA+BBAhIQCghjb250cmFjdBgCIAEoDRIXCg9vdmVycmlkZV9yZWFzb24YAyABKAkiUAoWTGlzdEFydGlmYWN0T3BzUmVxdWVzdBIPCgJpZBgBIAEoCUID4EECEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJImwKF0xpc3RBcnRpZmFjdE9wc1Jlc3BvbnNlEikKA29wcxgBIAMoCzIcLmFodG8uYXJ0aWZhY3QudjEuQXJ0aWZhY3RPcBINCgV0b3RhbBgCIAEoBRIXCg9uZXh0X3BhZ2VfdG9rZW4YAyABKAkiXAoVV2F0Y2hBcnRpZmFjdHNSZXF1ZXN0Eg8KB3Byb2plY3QYASABKAkSEAoIYXJ0aWZhY3QYAiABKAkSEQoJYWZ0ZXJfaGxjGAMgASgJEg0KBWtpbmRzGAQgAygJIkIKFldhdGNoQXJ0aWZhY3RzUmVzcG9uc2USKAoCb3AYASABKAsyHC5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0T3AynxMKD0FydGlmYWN0U2VydmljZRKBAQoOQ3JlYXRlQXJ0aWZhY3QSJy5haHRvLmFydGlmYWN0LnYxLkNyZWF0ZUFydGlmYWN0UmVxdWVzdBooLmFodG8uYXJ0aWZhY3QudjEuQ3JlYXRlQXJ0aWZhY3RSZXNwb25zZSIcyPMYBILT5JMCEjoBKiINL3YxL2FydGlmYWN0cxJ+Cg1MaXN0QXJ0aWZhY3RzEiYuYWh0by5hcnRpZmFjdC52MS5MaXN0QXJ0aWZhY3RzUmVxdWVzdBonLmFodG8uYXJ0aWZhY3QudjEuTGlzdEFydGlmYWN0c1Jlc3BvbnNlIhyQAgHI8xgDgtPkkwIPEg0vdjEvYXJ0aWZhY3RzEn0KC0dldEFydGlmYWN0EiQuYWh0by5hcnRpZmFjdC52MS5HZXRBcnRpZmFjdFJlcXVlc3QaJS5haHRvLmFydGlmYWN0LnYxLkdldEFydGlmYWN0UmVzcG9uc2UiIZACAcjzGAOC0+STAhQSEi92MS9hcnRpZmFjdHMve2lkfRKPAQoPUmV0aXRsZUFydGlmYWN0EiguYWh0by5hcnRpZmFjdC52MS5SZXRpdGxlQXJ0aWZhY3RSZXF1ZXN0GikuYWh0by5hcnRpZmFjdC52MS5SZXRpdGxlQXJ0aWZhY3RSZXNwb25zZSInwvMYAhAAyPMYBILT5JMCFzoBKjISL3YxL2FydGlmYWN0cy97aWR9EqABChJTZXRBcnRpZmFjdFByaXZhdGUSKy5haHRvLmFydGlmYWN0LnYxLlNldEFydGlmYWN0UHJpdmF0ZVJlcXVlc3QaLC5haHRvLmFydGlmYWN0LnYxLlNldEFydGlmYWN0UHJpdmF0ZVJlc3BvbnNlIi/C8xgCEADI8xgEgtPkkwIfOgEqIhovdjEvYXJ0aWZhY3RzL3tpZH0vcHJpdmF0ZRKJAQoOUmVtb3ZlQXJ0aWZhY3QSJy5haHRvLmFydGlmYWN0LnYxLlJlbW92ZUFydGlmYWN0UmVxdWVzdBooLmFodG8uYXJ0aWZhY3QudjEuUmVtb3ZlQXJ0aWZhY3RSZXNwb25zZSIkwvMYAhAByPMYBILT5JMCFCoSL3YxL2FydGlmYWN0cy97aWR9EoMBCgpBZGRWZXJzaW9uEiMuYWh0by5hcnRpZmFjdC52MS5BZGRWZXJzaW9uUmVxdWVzdBokLmFodG8uYXJ0aWZhY3QudjEuQWRkVmVyc2lvblJlc3BvbnNlIirI8xgEgtPkkwIgOgEqIhsvdjEvYXJ0aWZhY3RzL3tpZH0vdmVyc2lvbnMSiQEKDExpc3RWZXJzaW9ucxIlLmFodG8uYXJ0aWZhY3QudjEuTGlzdFZlcnNpb25zUmVxdWVzdBomLmFodG8uYXJ0aWZhY3QudjEuTGlzdFZlcnNpb25zUmVzcG9uc2UiKpACAcjzGAOC0+STAh0SGy92MS9hcnRpZmFjdHMve2lkfS92ZXJzaW9ucxKDAQoKQWRkQ29tbWVudBIjLmFodG8uYXJ0aWZhY3QudjEuQWRkQ29tbWVudFJlcXVlc3QaJC5haHRvLmFydGlmYWN0LnYxLkFkZENvbW1lbnRSZXNwb25zZSIqyPMYBILT5JMCIDoBKiIbL3YxL2FydGlmYWN0cy97aWR9L2NvbW1lbnRzEqoBCg5SZXNvbHZlQ29tbWVudBInLmFodG8uYXJ0aWZhY3QudjEuUmVzb2x2ZUNvbW1lbnRSZXF1ZXN0GiguYWh0by5hcnRpZmFjdC52MS5SZXNvbHZlQ29tbWVudFJlc3BvbnNlIkXC8xgCEADI8xgEgtPkkwI1OgEqIjAvdjEvYXJ0aWZhY3RzL3tpZH0vY29tbWVudHMve2NvbW1lbnRfaWR9L3Jlc29sdmUSiQEKDExpc3RDb21tZW50cxIlLmFodG8uYXJ0aWZhY3QudjEuTGlzdENvbW1lbnRzUmVxdWVzdBomLmFodG8uYXJ0aWZhY3QudjEuTGlzdENvbW1lbnRzUmVzcG9uc2UiKpACAcjzGAOC0+STAh0SGy92MS9hcnRpZmFjdHMve2lkfS9jb21tZW50cxKQAQoOQXBwcm92ZVZlcnNpb24SJy5haHRvLmFydGlmYWN0LnYxLkFwcHJvdmVWZXJzaW9uUmVxdWVzdBooLmFodG8uYXJ0aWZhY3QudjEuQXBwcm92ZVZlcnNpb25SZXNwb25zZSIryPMYBILT5JMCIToBKiIcL3YxL2FydGlmYWN0cy97aWR9L2FwcHJvdmFscxKLAQoNQ29zaWduVmVyc2lvbhImLmFodG8uYXJ0aWZhY3QudjEuQ29zaWduVmVyc2lvblJlcXVlc3QaJy5haHRvLmFydGlmYWN0LnYxLkNvc2lnblZlcnNpb25SZXNwb25zZSIpyPMYBILT5JMCHzoBKiIaL3YxL2FydGlmYWN0cy97aWR9L2Nvc2lnbnMSlQEKD1NldEFydGlmYWN0Um9sZRIoLmFodG8uYXJ0aWZhY3QudjEuU2V0QXJ0aWZhY3RSb2xlUmVxdWVzdBopLmFodG8uYXJ0aWZhY3QudjEuU2V0QXJ0aWZhY3RSb2xlUmVzcG9uc2UiLcLzGAIQAMjzGASC0+STAh06ASoiGC92MS9hcnRpZmFjdHMve2lkfS9yb2xlcxKdAQoPU2V0TWlncmF0ZUZsb29yEiguYWh0by5hcnRpZmFjdC52MS5TZXRNaWdyYXRlRmxvb3JSZXF1ZXN0GikuYWh0by5hcnRpZmFjdC52MS5TZXRNaWdyYXRlRmxvb3JSZXNwb25zZSI1wvMYAhAAyPMYBILT5JMCJToBKiIgL3YxL2FydGlmYWN0cy97aWR9L21pZ3JhdGUtZmxvb3ISjQEKD0xpc3RBcnRpZmFjdE9wcxIoLmFodG8uYXJ0aWZhY3QudjEuTGlzdEFydGlmYWN0T3BzUmVxdWVzdBopLmFodG8uYXJ0aWZhY3QudjEuTGlzdEFydGlmYWN0T3BzUmVzcG9uc2UiJZACAcjzGAOC0+STAhgSFi92MS9hcnRpZmFjdHMve2lkfS9vcHMSjQEKDldhdGNoQXJ0aWZhY3RzEicuYWh0by5hcnRpZmFjdC52MS5XYXRjaEFydGlmYWN0c1JlcXVlc3QaKC5haHRvLmFydGlmYWN0LnYxLldhdGNoQXJ0aWZhY3RzUmVzcG9uc2UiJpACAcjzGAPQ8xgBgtPkkwIVEhMvdjEvYXJ0aWZhY3RzL3dhdGNoMAFCPlo8Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9hcnRpZmFjdC92MTthcnRpZmFjdHYxYgZwcm90bzM", [file_ahto_base_v1_options, file_ahto_options_v1_options, file_google_api_annotations, file_google_api_field_behavior, file_google_protobuf_struct, file_google_protobuf_timestamp]);
+  fileDesc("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YXJ0aWZhY3QudjEuQXJ0aWZhY3RPcCI+ChJBZGRWZXJzaW9uUmVzcG9uc2USKAoCb3AYASABKAsyHC5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0T3AiPgoSQWRkQ29tbWVudFJlc3BvbnNlEigKAm9wGAEgASgLMhwuYWh0by5hcnRpZmFjdC52MS5BcnRpZmFjdE9wIkIKFlJlc29sdmVDb21tZW50UmVzcG9uc2USKAoCb3AYASABKAsyHC5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0T3AiQgoWQXBwcm92ZVZlcnNpb25SZXNwb25zZRIoCgJvcBgBIAEoCzIcLmFodG8uYXJ0aWZhY3QudjEuQXJ0aWZhY3RPcCJBChVDb3NpZ25WZXJzaW9uUmVzcG9uc2USKAoCb3AYASABKAsyHC5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0T3AiQwoXU2V0QXJ0aWZhY3RSb2xlUmVzcG9uc2USKAoCb3AYASABKAsyHC5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0T3AiQwoXU2V0TWlncmF0ZUZsb29yUmVzcG9uc2USKAoCb3AYASABKAsyHC5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0T3AiZQoVQ3JlYXRlQXJ0aWZhY3RSZXF1ZXN0EhQKB3Byb2plY3QYASABKAlCA+BBAhISCgV0aXRsZRgCIAEoCUID4EECEhEKBGtpbmQYAyABKAlCA+BBAhIPCgdwcml2YXRlGAQgASgIInAKFkNyZWF0ZUFydGlmYWN0UmVzcG9uc2USLAoIYXJ0aWZhY3QYASABKAsyGi5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0EigKAm9wGAIgASgLMhwuYWh0by5hcnRpZmFjdC52MS5BcnRpZmFjdE9wImcKFExpc3RBcnRpZmFjdHNSZXF1ZXN0Eg8KB3Byb2plY3QYASABKAkSFwoPaW5jbHVkZV9yZW1vdmVkGAIgASgIEhEKCXBhZ2Vfc2l6ZRgDIAEoBRISCgpwYWdlX3Rva2VuGAQgASgJIm4KFUxpc3RBcnRpZmFjdHNSZXNwb25zZRItCglhcnRpZmFjdHMYASADKAsyGi5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0Eg0KBXRvdGFsGAIgASgFEhcKD25leHRfcGFnZV90b2tlbhgDIAEoCSIlChJHZXRBcnRpZmFjdFJlcXVlc3QSDwoCaWQYASABKAlCA+BBAiJDChNHZXRBcnRpZmFjdFJlc3BvbnNlEiwKCGFydGlmYWN0GAEgASgLMhouYWh0by5hcnRpZmFjdC52MS5BcnRpZmFjdCI9ChZSZXRpdGxlQXJ0aWZhY3RSZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQISEgoFdGl0bGUYAiABKAlCA+BBAiI9ChlTZXRBcnRpZmFjdFByaXZhdGVSZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQISDwoHcHJpdmF0ZRgCIAEoCCIoChVSZW1vdmVBcnRpZmFjdFJlcXVlc3QSDwoCaWQYASABKAlCA+BBAiL6AQoRQWRkVmVyc2lvblJlcXVlc3QSDwoCaWQYASABKAlCA+BBAhIPCgdwYXJlbnRzGAIgAygJEgwKBG5vdGUYAyABKAkSKgoHcGljdHVyZRgEIAEoCzIXLmdvb2dsZS5wcm90b2J1Zi5TdHJ1Y3RIABIpCgRibG9iGAUgASgLMhkuYWh0by5hcnRpZmFjdC52MS5CbG9iUmVmSAASKgoEY29kZRgGIAEoCzIaLmFodG8uYXJ0aWZhY3QudjEuQ29kZUJvZHlIABIqCgRzaXRlGAcgASgLMhouYWh0by5hcnRpZmFjdC52MS5TaXRlQm9keUgAQgYKBGJvZHkiTQoTTGlzdFZlcnNpb25zUmVxdWVzdBIPCgJpZBgBIAEoCUID4EECEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJInMKFExpc3RWZXJzaW9uc1Jlc3BvbnNlEjMKCHZlcnNpb25zGAEgAygLMiEuYWh0by5hcnRpZmFjdC52MS5BcnRpZmFjdFZlcnNpb24SDQoFdG90YWwYAiABKAUSFwoPbmV4dF9wYWdlX3Rva2VuGAMgASgJIq4BChFBZGRDb21tZW50UmVxdWVzdBIPCgJpZBgBIAEoCUID4EECEhcKCnZlcnNpb25faWQYAiABKAlCA+BBAhIqCgdlbGVtZW50GAMgASgLMhkuYWh0by5hcnRpZmFjdC52MS5FbGVtZW50EhEKBHRleHQYBCABKAlCA+BBAhIQCghyZXBseV90bxgFIAEoCRILCgN2aWEYBiABKAkSEQoJZGV2aWNlX2lkGAcgASgJIlMKFVJlc29sdmVDb21tZW50UmVxdWVzdBIPCgJpZBgBIAEoCUID4EECEhcKCmNvbW1lbnRfaWQYAiABKAlCA+BBAhIQCghyZXNvbHZlZBgDIAEoCCJNChNMaXN0Q29tbWVudHNSZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQISEQoJcGFnZV9zaXplGAIgASgFEhIKCnBhZ2VfdG9rZW4YAyABKAkicwoUTGlzdENvbW1lbnRzUmVzcG9uc2USMwoIY29tbWVudHMYASADKAsyIS5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0Q29tbWVudBINCgV0b3RhbBgCIAEoBRIXCg9uZXh0X3BhZ2VfdG9rZW4YAyABKAkiwgEKFUFwcHJvdmVWZXJzaW9uUmVxdWVzdBIPCgJpZBgBIAEoCUID4EECEhcKCnZlcnNpb25faWQYAiABKAlCA+BBAhIUCgd2ZXJkaWN0GAMgASgJQgPgQQISFQoNc2hhZG93X2V2ZW50cxgEIAEoDRIaCg1zaGFkb3dfZGlnZXN0GAUgASgJQgPgQQISFgoOc2hhZG93X2NoYW5nZWQYBiABKAgSEwoGYnVkZ2V0GAcgASgDSACIAQFCCQoHX2J1ZGdldCJAChRDb3NpZ25WZXJzaW9uUmVxdWVzdBIPCgJpZBgBIAEoCUID4EECEhcKCnZlcnNpb25faWQYAiABKAlCA+BBAiJRChZTZXRBcnRpZmFjdFJvbGVSZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQISEwoGbWVtYmVyGAIgASgJQgPgQQISEQoEcm9sZRgDIAEoCUID4EECIlQKFlNldE1pZ3JhdGVGbG9vclJlcXVlc3QSDwoCaWQYASABKAlCA+BBAhIQCghjb250cmFjdBgCIAEoDRIXCg9vdmVycmlkZV9yZWFzb24YAyABKAkiUAoWTGlzdEFydGlmYWN0T3BzUmVxdWVzdBIPCgJpZBgBIAEoCUID4EECEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJImwKF0xpc3RBcnRpZmFjdE9wc1Jlc3BvbnNlEikKA29wcxgBIAMoCzIcLmFodG8uYXJ0aWZhY3QudjEuQXJ0aWZhY3RPcBINCgV0b3RhbBgCIAEoBRIXCg9uZXh0X3BhZ2VfdG9rZW4YAyABKAkiXAoVV2F0Y2hBcnRpZmFjdHNSZXF1ZXN0Eg8KB3Byb2plY3QYASABKAkSEAoIYXJ0aWZhY3QYAiABKAkSEQoJYWZ0ZXJfaGxjGAMgASgJEg0KBWtpbmRzGAQgAygJIkIKFldhdGNoQXJ0aWZhY3RzUmVzcG9uc2USKAoCb3AYASABKAsyHC5haHRvLmFydGlmYWN0LnYxLkFydGlmYWN0T3AyoRUKD0FydGlmYWN0U2VydmljZRKBAQoOQ3JlYXRlQXJ0aWZhY3QSJy5haHRvLmFydGlmYWN0LnYxLkNyZWF0ZUFydGlmYWN0UmVxdWVzdBooLmFodG8uYXJ0aWZhY3QudjEuQ3JlYXRlQXJ0aWZhY3RSZXNwb25zZSIcyPMYBILT5JMCEjoBKiINL3YxL2FydGlmYWN0cxJ+Cg1MaXN0QXJ0aWZhY3RzEiYuYWh0by5hcnRpZmFjdC52MS5MaXN0QXJ0aWZhY3RzUmVxdWVzdBonLmFodG8uYXJ0aWZhY3QudjEuTGlzdEFydGlmYWN0c1Jlc3BvbnNlIhyQAgHI8xgDgtPkkwIPEg0vdjEvYXJ0aWZhY3RzEn0KC0dldEFydGlmYWN0EiQuYWh0by5hcnRpZmFjdC52MS5HZXRBcnRpZmFjdFJlcXVlc3QaJS5haHRvLmFydGlmYWN0LnYxLkdldEFydGlmYWN0UmVzcG9uc2UiIZACAcjzGAOC0+STAhQSEi92MS9hcnRpZmFjdHMve2lkfRKPAQoPUmV0aXRsZUFydGlmYWN0EiguYWh0by5hcnRpZmFjdC52MS5SZXRpdGxlQXJ0aWZhY3RSZXF1ZXN0GikuYWh0by5hcnRpZmFjdC52MS5SZXRpdGxlQXJ0aWZhY3RSZXNwb25zZSInwvMYAhAAyPMYBILT5JMCFzoBKjISL3YxL2FydGlmYWN0cy97aWR9EqABChJTZXRBcnRpZmFjdFByaXZhdGUSKy5haHRvLmFydGlmYWN0LnYxLlNldEFydGlmYWN0UHJpdmF0ZVJlcXVlc3QaLC5haHRvLmFydGlmYWN0LnYxLlNldEFydGlmYWN0UHJpdmF0ZVJlc3BvbnNlIi/C8xgCEADI8xgEgtPkkwIfOgEqIhovdjEvYXJ0aWZhY3RzL3tpZH0vcHJpdmF0ZRKJAQoOUmVtb3ZlQXJ0aWZhY3QSJy5haHRvLmFydGlmYWN0LnYxLlJlbW92ZUFydGlmYWN0UmVxdWVzdBooLmFodG8uYXJ0aWZhY3QudjEuUmVtb3ZlQXJ0aWZhY3RSZXNwb25zZSIkwvMYAhAByPMYBILT5JMCFCoSL3YxL2FydGlmYWN0cy97aWR9EoMBCgpBZGRWZXJzaW9uEiMuYWh0by5hcnRpZmFjdC52MS5BZGRWZXJzaW9uUmVxdWVzdBokLmFodG8uYXJ0aWZhY3QudjEuQWRkVmVyc2lvblJlc3BvbnNlIirI8xgEgtPkkwIgOgEqIhsvdjEvYXJ0aWZhY3RzL3tpZH0vdmVyc2lvbnMSiQEKDExpc3RWZXJzaW9ucxIlLmFodG8uYXJ0aWZhY3QudjEuTGlzdFZlcnNpb25zUmVxdWVzdBomLmFodG8uYXJ0aWZhY3QudjEuTGlzdFZlcnNpb25zUmVzcG9uc2UiKpACAcjzGAOC0+STAh0SGy92MS9hcnRpZmFjdHMve2lkfS92ZXJzaW9ucxKDAQoKQWRkQ29tbWVudBIjLmFodG8uYXJ0aWZhY3QudjEuQWRkQ29tbWVudFJlcXVlc3QaJC5haHRvLmFydGlmYWN0LnYxLkFkZENvbW1lbnRSZXNwb25zZSIqyPMYBILT5JMCIDoBKiIbL3YxL2FydGlmYWN0cy97aWR9L2NvbW1lbnRzEqoBCg5SZXNvbHZlQ29tbWVudBInLmFodG8uYXJ0aWZhY3QudjEuUmVzb2x2ZUNvbW1lbnRSZXF1ZXN0GiguYWh0by5hcnRpZmFjdC52MS5SZXNvbHZlQ29tbWVudFJlc3BvbnNlIkXC8xgCEADI8xgEgtPkkwI1OgEqIjAvdjEvYXJ0aWZhY3RzL3tpZH0vY29tbWVudHMve2NvbW1lbnRfaWR9L3Jlc29sdmUSiQEKDExpc3RDb21tZW50cxIlLmFodG8uYXJ0aWZhY3QudjEuTGlzdENvbW1lbnRzUmVxdWVzdBomLmFodG8uYXJ0aWZhY3QudjEuTGlzdENvbW1lbnRzUmVzcG9uc2UiKpACAcjzGAOC0+STAh0SGy92MS9hcnRpZmFjdHMve2lkfS9jb21tZW50cxKQAQoOQXBwcm92ZVZlcnNpb24SJy5haHRvLmFydGlmYWN0LnYxLkFwcHJvdmVWZXJzaW9uUmVxdWVzdBooLmFodG8uYXJ0aWZhY3QudjEuQXBwcm92ZVZlcnNpb25SZXNwb25zZSIryPMYBILT5JMCIToBKiIcL3YxL2FydGlmYWN0cy97aWR9L2FwcHJvdmFscxKLAQoNQ29zaWduVmVyc2lvbhImLmFodG8uYXJ0aWZhY3QudjEuQ29zaWduVmVyc2lvblJlcXVlc3QaJy5haHRvLmFydGlmYWN0LnYxLkNvc2lnblZlcnNpb25SZXNwb25zZSIpyPMYBILT5JMCHzoBKiIaL3YxL2FydGlmYWN0cy97aWR9L2Nvc2lnbnMSlQEKD1NldEFydGlmYWN0Um9sZRIoLmFodG8uYXJ0aWZhY3QudjEuU2V0QXJ0aWZhY3RSb2xlUmVxdWVzdBopLmFodG8uYXJ0aWZhY3QudjEuU2V0QXJ0aWZhY3RSb2xlUmVzcG9uc2UiLcLzGAIQAMjzGASC0+STAh06ASoiGC92MS9hcnRpZmFjdHMve2lkfS9yb2xlcxKdAQoPU2V0TWlncmF0ZUZsb29yEiguYWh0by5hcnRpZmFjdC52MS5TZXRNaWdyYXRlRmxvb3JSZXF1ZXN0GikuYWh0by5hcnRpZmFjdC52MS5TZXRNaWdyYXRlRmxvb3JSZXNwb25zZSI1wvMYAhAAyPMYBILT5JMCJToBKiIgL3YxL2FydGlmYWN0cy97aWR9L21pZ3JhdGUtZmxvb3ISjQEKD0xpc3RBcnRpZmFjdE9wcxIoLmFodG8uYXJ0aWZhY3QudjEuTGlzdEFydGlmYWN0T3BzUmVxdWVzdBopLmFodG8uYXJ0aWZhY3QudjEuTGlzdEFydGlmYWN0T3BzUmVzcG9uc2UiJZACAcjzGAOC0+STAhgSFi92MS9hcnRpZmFjdHMve2lkfS9vcHMSjQEKDldhdGNoQXJ0aWZhY3RzEicuYWh0by5hcnRpZmFjdC52MS5XYXRjaEFydGlmYWN0c1JlcXVlc3QaKC5haHRvLmFydGlmYWN0LnYxLldhdGNoQXJ0aWZhY3RzUmVzcG9uc2UiJpACAcjzGAPQ8xgBgtPkkwIVEhMvdjEvYXJ0aWZhY3RzL3dhdGNoMAESfAoHUHV0QmxvYhIgLmFodG8uYXJ0aWZhY3QudjEuUHV0QmxvYlJlcXVlc3QaIS5haHRvLmFydGlmYWN0LnYxLlB1dEJsb2JSZXNwb25zZSIswvMYBhAAGAEgAcjzGASC0+STAhg6ASoiEy92MS9hcnRpZmFjdHMvYmxvYnMSgQEKB0dldEJsb2ISIC5haHRvLmFydGlmYWN0LnYxLkdldEJsb2JSZXF1ZXN0GiEuYWh0by5hcnRpZmFjdC52MS5HZXRCbG9iUmVzcG9uc2UiMZACAcLzGAIgAcjzGAOC0+STAh4SHC92MS9hcnRpZmFjdHMvYmxvYnMve3NoYTI1Nn1CPlo8Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9hcnRpZmFjdC92MTthcnRpZmFjdHYxYgZwcm90bzM", [file_ahto_base_v1_options, file_ahto_options_v1_options, file_google_api_annotations, file_google_api_field_behavior, file_google_protobuf_struct, file_google_protobuf_timestamp]);
+
+/**
+ * @generated from message ahto.artifact.v1.PutBlobRequest
+ */
+export type PutBlobRequest = Message<"ahto.artifact.v1.PutBlobRequest"> & {
+  /**
+   * The project (root task) the blob counts against.
+   *
+   * @generated from field: string project = 1;
+   */
+  project: string;
+
+  /**
+   * The lower-case hex SHA-256 of the whole blob.
+   *
+   * @generated from field: string sha256 = 2;
+   */
+  sha256: string;
+
+  /**
+   * The allowlist of BlobRef.media_type.
+   *
+   * @generated from field: string media_type = 3;
+   */
+  mediaType: string;
+
+  /**
+   * The size of the whole blob: 1 to 32 MiB.
+   *
+   * @generated from field: int64 bytes = 4;
+   */
+  bytes: bigint;
+
+  /**
+   * Where this chunk starts: 0, or what the last answer's received said.
+   *
+   * @generated from field: int64 offset = 5;
+   */
+  offset: bigint;
+
+  /**
+   * The chunk: at most 2 MiB.
+   *
+   * @generated from field: bytes data = 6;
+   */
+  data: Uint8Array;
+};
+
+/**
+ * Describes the message ahto.artifact.v1.PutBlobRequest.
+ * Use `create(PutBlobRequestSchema)` to create a new message.
+ */
+export const PutBlobRequestSchema: GenMessage<PutBlobRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_artifact_v1_artifact, 0);
+
+/**
+ * @generated from message ahto.artifact.v1.PutBlobResponse
+ */
+export type PutBlobResponse = Message<"ahto.artifact.v1.PutBlobResponse"> & {
+  /**
+   * @generated from field: string sha256 = 1;
+   */
+  sha256: string;
+
+  /**
+   * How many bytes of the blob are held (the next offset), or all of them once complete.
+   *
+   * @generated from field: int64 received = 2;
+   */
+  received: bigint;
+
+  /**
+   * True once the whole blob was hashed, matched and stored.
+   *
+   * @generated from field: bool complete = 3;
+   */
+  complete: boolean;
+};
+
+/**
+ * Describes the message ahto.artifact.v1.PutBlobResponse.
+ * Use `create(PutBlobResponseSchema)` to create a new message.
+ */
+export const PutBlobResponseSchema: GenMessage<PutBlobResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_artifact_v1_artifact, 1);
+
+/**
+ * @generated from message ahto.artifact.v1.GetBlobRequest
+ */
+export type GetBlobRequest = Message<"ahto.artifact.v1.GetBlobRequest"> & {
+  /**
+   * The lower-case hex SHA-256 of the blob.
+   *
+   * @generated from field: string sha256 = 1;
+   */
+  sha256: string;
+
+  /**
+   * The first byte to read. Past the end is refused bad_range.
+   *
+   * @generated from field: int64 offset = 2;
+   */
+  offset: bigint;
+
+  /**
+   * At most 2 MiB; 0 is 256 KiB. A read near the end answers fewer.
+   *
+   * @generated from field: int64 length = 3;
+   */
+  length: bigint;
+};
+
+/**
+ * Describes the message ahto.artifact.v1.GetBlobRequest.
+ * Use `create(GetBlobRequestSchema)` to create a new message.
+ */
+export const GetBlobRequestSchema: GenMessage<GetBlobRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_artifact_v1_artifact, 2);
+
+/**
+ * @generated from message ahto.artifact.v1.GetBlobResponse
+ */
+export type GetBlobResponse = Message<"ahto.artifact.v1.GetBlobResponse"> & {
+  /**
+   * @generated from field: string sha256 = 1;
+   */
+  sha256: string;
+
+  /**
+   * The media type the signed version names, else the one the upload gave. Never sniffed.
+   *
+   * @generated from field: string media_type = 2;
+   */
+  mediaType: string;
+
+  /**
+   * The size of the whole blob.
+   *
+   * @generated from field: int64 bytes = 3;
+   */
+  bytes: bigint;
+
+  /**
+   * Where data starts.
+   *
+   * @generated from field: int64 offset = 4;
+   */
+  offset: bigint;
+
+  /**
+   * The range. Empty over MCP.
+   *
+   * @generated from field: bytes data = 5;
+   */
+  data: Uint8Array;
+
+  /**
+   * Always "attachment": a blob is never shown inline.
+   *
+   * @generated from field: string disposition = 6;
+   */
+  disposition: string;
+};
+
+/**
+ * Describes the message ahto.artifact.v1.GetBlobResponse.
+ * Use `create(GetBlobResponseSchema)` to create a new message.
+ */
+export const GetBlobResponseSchema: GenMessage<GetBlobResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_artifact_v1_artifact, 3);
 
 /**
  * An artifact.
@@ -110,11 +280,10 @@ export type Artifact = Message<"ahto.artifact.v1.Artifact"> & {
  * Use `create(ArtifactSchema)` to create a new message.
  */
 export const ArtifactSchema: GenMessage<Artifact> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 0);
+  messageDesc(file_ahto_artifact_v1_artifact, 4);
 
 /**
- * A reference to a blob: the signed op covers the hash and the size. The bytes are not kept
- * by this phase.
+ * A reference to a blob: the signed op covers the hash and the size. PutBlob stores the bytes.
  *
  * @generated from message ahto.artifact.v1.BlobRef
  */
@@ -147,7 +316,7 @@ export type BlobRef = Message<"ahto.artifact.v1.BlobRef"> & {
  * Use `create(BlobRefSchema)` to create a new message.
  */
 export const BlobRefSchema: GenMessage<BlobRef> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 1);
+  messageDesc(file_ahto_artifact_v1_artifact, 5);
 
 /**
  * A code version: a module as a blob, or a script inline.
@@ -203,7 +372,7 @@ export type CodeBody = Message<"ahto.artifact.v1.CodeBody"> & {
  * Use `create(CodeBodySchema)` to create a new message.
  */
 export const CodeBodySchema: GenMessage<CodeBody> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 2);
+  messageDesc(file_ahto_artifact_v1_artifact, 6);
 
 /**
  * One file of a site.
@@ -231,7 +400,7 @@ export type SiteFile = Message<"ahto.artifact.v1.SiteFile"> & {
  * Use `create(SiteFileSchema)` to create a new message.
  */
 export const SiteFileSchema: GenMessage<SiteFile> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 3);
+  messageDesc(file_ahto_artifact_v1_artifact, 7);
 
 /**
  * A site version: its files are blobs and entry is one of their paths.
@@ -259,7 +428,7 @@ export type SiteBody = Message<"ahto.artifact.v1.SiteBody"> & {
  * Use `create(SiteBodySchema)` to create a new message.
  */
 export const SiteBodySchema: GenMessage<SiteBody> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 4);
+  messageDesc(file_ahto_artifact_v1_artifact, 8);
 
 /**
  * A node or an edge of a picture; an edge's id is "<from>-><to>".
@@ -287,7 +456,7 @@ export type Element = Message<"ahto.artifact.v1.Element"> & {
  * Use `create(ElementSchema)` to create a new message.
  */
 export const ElementSchema: GenMessage<Element> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 5);
+  messageDesc(file_ahto_artifact_v1_artifact, 9);
 
 /**
  * One immutable version.
@@ -356,7 +525,7 @@ export type ArtifactVersion = Message<"ahto.artifact.v1.ArtifactVersion"> & {
  * Use `create(ArtifactVersionSchema)` to create a new message.
  */
 export const ArtifactVersionSchema: GenMessage<ArtifactVersion> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 6);
+  messageDesc(file_ahto_artifact_v1_artifact, 10);
 
 /**
  * A comment.
@@ -439,7 +608,7 @@ export type ArtifactComment = Message<"ahto.artifact.v1.ArtifactComment"> & {
  * Use `create(ArtifactCommentSchema)` to create a new message.
  */
 export const ArtifactCommentSchema: GenMessage<ArtifactComment> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 7);
+  messageDesc(file_ahto_artifact_v1_artifact, 11);
 
 /**
  * An artifact op as the log holds it.
@@ -501,7 +670,7 @@ export type ArtifactOp = Message<"ahto.artifact.v1.ArtifactOp"> & {
  * Use `create(ArtifactOpSchema)` to create a new message.
  */
 export const ArtifactOpSchema: GenMessage<ArtifactOp> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 8);
+  messageDesc(file_ahto_artifact_v1_artifact, 12);
 
 /**
  * The op that was written.
@@ -520,7 +689,7 @@ export type RetitleArtifactResponse = Message<"ahto.artifact.v1.RetitleArtifactR
  * Use `create(RetitleArtifactResponseSchema)` to create a new message.
  */
 export const RetitleArtifactResponseSchema: GenMessage<RetitleArtifactResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 9);
+  messageDesc(file_ahto_artifact_v1_artifact, 13);
 
 /**
  * The op that was written.
@@ -539,7 +708,7 @@ export type SetArtifactPrivateResponse = Message<"ahto.artifact.v1.SetArtifactPr
  * Use `create(SetArtifactPrivateResponseSchema)` to create a new message.
  */
 export const SetArtifactPrivateResponseSchema: GenMessage<SetArtifactPrivateResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 10);
+  messageDesc(file_ahto_artifact_v1_artifact, 14);
 
 /**
  * The op that was written.
@@ -558,7 +727,7 @@ export type RemoveArtifactResponse = Message<"ahto.artifact.v1.RemoveArtifactRes
  * Use `create(RemoveArtifactResponseSchema)` to create a new message.
  */
 export const RemoveArtifactResponseSchema: GenMessage<RemoveArtifactResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 11);
+  messageDesc(file_ahto_artifact_v1_artifact, 15);
 
 /**
  * The op that was written. Its id is the id of the new version.
@@ -577,7 +746,7 @@ export type AddVersionResponse = Message<"ahto.artifact.v1.AddVersionResponse"> 
  * Use `create(AddVersionResponseSchema)` to create a new message.
  */
 export const AddVersionResponseSchema: GenMessage<AddVersionResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 12);
+  messageDesc(file_ahto_artifact_v1_artifact, 16);
 
 /**
  * The op that was written. Its id is the id of the new comment.
@@ -596,7 +765,7 @@ export type AddCommentResponse = Message<"ahto.artifact.v1.AddCommentResponse"> 
  * Use `create(AddCommentResponseSchema)` to create a new message.
  */
 export const AddCommentResponseSchema: GenMessage<AddCommentResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 13);
+  messageDesc(file_ahto_artifact_v1_artifact, 17);
 
 /**
  * The op that was written.
@@ -615,7 +784,7 @@ export type ResolveCommentResponse = Message<"ahto.artifact.v1.ResolveCommentRes
  * Use `create(ResolveCommentResponseSchema)` to create a new message.
  */
 export const ResolveCommentResponseSchema: GenMessage<ResolveCommentResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 14);
+  messageDesc(file_ahto_artifact_v1_artifact, 18);
 
 /**
  * The op that was written.
@@ -634,7 +803,7 @@ export type ApproveVersionResponse = Message<"ahto.artifact.v1.ApproveVersionRes
  * Use `create(ApproveVersionResponseSchema)` to create a new message.
  */
 export const ApproveVersionResponseSchema: GenMessage<ApproveVersionResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 15);
+  messageDesc(file_ahto_artifact_v1_artifact, 19);
 
 /**
  * The op that was written.
@@ -653,7 +822,7 @@ export type CosignVersionResponse = Message<"ahto.artifact.v1.CosignVersionRespo
  * Use `create(CosignVersionResponseSchema)` to create a new message.
  */
 export const CosignVersionResponseSchema: GenMessage<CosignVersionResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 16);
+  messageDesc(file_ahto_artifact_v1_artifact, 20);
 
 /**
  * The op that was written.
@@ -672,7 +841,7 @@ export type SetArtifactRoleResponse = Message<"ahto.artifact.v1.SetArtifactRoleR
  * Use `create(SetArtifactRoleResponseSchema)` to create a new message.
  */
 export const SetArtifactRoleResponseSchema: GenMessage<SetArtifactRoleResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 17);
+  messageDesc(file_ahto_artifact_v1_artifact, 21);
 
 /**
  * The op that was written.
@@ -691,7 +860,7 @@ export type SetMigrateFloorResponse = Message<"ahto.artifact.v1.SetMigrateFloorR
  * Use `create(SetMigrateFloorResponseSchema)` to create a new message.
  */
 export const SetMigrateFloorResponseSchema: GenMessage<SetMigrateFloorResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 18);
+  messageDesc(file_ahto_artifact_v1_artifact, 22);
 
 /**
  * @generated from message ahto.artifact.v1.CreateArtifactRequest
@@ -731,7 +900,7 @@ export type CreateArtifactRequest = Message<"ahto.artifact.v1.CreateArtifactRequ
  * Use `create(CreateArtifactRequestSchema)` to create a new message.
  */
 export const CreateArtifactRequestSchema: GenMessage<CreateArtifactRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 19);
+  messageDesc(file_ahto_artifact_v1_artifact, 23);
 
 /**
  * @generated from message ahto.artifact.v1.CreateArtifactResponse
@@ -753,7 +922,7 @@ export type CreateArtifactResponse = Message<"ahto.artifact.v1.CreateArtifactRes
  * Use `create(CreateArtifactResponseSchema)` to create a new message.
  */
 export const CreateArtifactResponseSchema: GenMessage<CreateArtifactResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 20);
+  messageDesc(file_ahto_artifact_v1_artifact, 24);
 
 /**
  * @generated from message ahto.artifact.v1.ListArtifactsRequest
@@ -793,7 +962,7 @@ export type ListArtifactsRequest = Message<"ahto.artifact.v1.ListArtifactsReques
  * Use `create(ListArtifactsRequestSchema)` to create a new message.
  */
 export const ListArtifactsRequestSchema: GenMessage<ListArtifactsRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 21);
+  messageDesc(file_ahto_artifact_v1_artifact, 25);
 
 /**
  * @generated from message ahto.artifact.v1.ListArtifactsResponse
@@ -820,7 +989,7 @@ export type ListArtifactsResponse = Message<"ahto.artifact.v1.ListArtifactsRespo
  * Use `create(ListArtifactsResponseSchema)` to create a new message.
  */
 export const ListArtifactsResponseSchema: GenMessage<ListArtifactsResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 22);
+  messageDesc(file_ahto_artifact_v1_artifact, 26);
 
 /**
  * @generated from message ahto.artifact.v1.GetArtifactRequest
@@ -839,7 +1008,7 @@ export type GetArtifactRequest = Message<"ahto.artifact.v1.GetArtifactRequest"> 
  * Use `create(GetArtifactRequestSchema)` to create a new message.
  */
 export const GetArtifactRequestSchema: GenMessage<GetArtifactRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 23);
+  messageDesc(file_ahto_artifact_v1_artifact, 27);
 
 /**
  * @generated from message ahto.artifact.v1.GetArtifactResponse
@@ -856,7 +1025,7 @@ export type GetArtifactResponse = Message<"ahto.artifact.v1.GetArtifactResponse"
  * Use `create(GetArtifactResponseSchema)` to create a new message.
  */
 export const GetArtifactResponseSchema: GenMessage<GetArtifactResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 24);
+  messageDesc(file_ahto_artifact_v1_artifact, 28);
 
 /**
  * @generated from message ahto.artifact.v1.RetitleArtifactRequest
@@ -882,7 +1051,7 @@ export type RetitleArtifactRequest = Message<"ahto.artifact.v1.RetitleArtifactRe
  * Use `create(RetitleArtifactRequestSchema)` to create a new message.
  */
 export const RetitleArtifactRequestSchema: GenMessage<RetitleArtifactRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 25);
+  messageDesc(file_ahto_artifact_v1_artifact, 29);
 
 /**
  * @generated from message ahto.artifact.v1.SetArtifactPrivateRequest
@@ -908,7 +1077,7 @@ export type SetArtifactPrivateRequest = Message<"ahto.artifact.v1.SetArtifactPri
  * Use `create(SetArtifactPrivateRequestSchema)` to create a new message.
  */
 export const SetArtifactPrivateRequestSchema: GenMessage<SetArtifactPrivateRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 26);
+  messageDesc(file_ahto_artifact_v1_artifact, 30);
 
 /**
  * @generated from message ahto.artifact.v1.RemoveArtifactRequest
@@ -927,7 +1096,7 @@ export type RemoveArtifactRequest = Message<"ahto.artifact.v1.RemoveArtifactRequ
  * Use `create(RemoveArtifactRequestSchema)` to create a new message.
  */
 export const RemoveArtifactRequestSchema: GenMessage<RemoveArtifactRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 27);
+  messageDesc(file_ahto_artifact_v1_artifact, 31);
 
 /**
  * @generated from message ahto.artifact.v1.AddVersionRequest
@@ -999,7 +1168,7 @@ export type AddVersionRequest = Message<"ahto.artifact.v1.AddVersionRequest"> & 
  * Use `create(AddVersionRequestSchema)` to create a new message.
  */
 export const AddVersionRequestSchema: GenMessage<AddVersionRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 28);
+  messageDesc(file_ahto_artifact_v1_artifact, 32);
 
 /**
  * @generated from message ahto.artifact.v1.ListVersionsRequest
@@ -1032,7 +1201,7 @@ export type ListVersionsRequest = Message<"ahto.artifact.v1.ListVersionsRequest"
  * Use `create(ListVersionsRequestSchema)` to create a new message.
  */
 export const ListVersionsRequestSchema: GenMessage<ListVersionsRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 29);
+  messageDesc(file_ahto_artifact_v1_artifact, 33);
 
 /**
  * @generated from message ahto.artifact.v1.ListVersionsResponse
@@ -1059,7 +1228,7 @@ export type ListVersionsResponse = Message<"ahto.artifact.v1.ListVersionsRespons
  * Use `create(ListVersionsResponseSchema)` to create a new message.
  */
 export const ListVersionsResponseSchema: GenMessage<ListVersionsResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 30);
+  messageDesc(file_ahto_artifact_v1_artifact, 34);
 
 /**
  * @generated from message ahto.artifact.v1.AddCommentRequest
@@ -1120,7 +1289,7 @@ export type AddCommentRequest = Message<"ahto.artifact.v1.AddCommentRequest"> & 
  * Use `create(AddCommentRequestSchema)` to create a new message.
  */
 export const AddCommentRequestSchema: GenMessage<AddCommentRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 31);
+  messageDesc(file_ahto_artifact_v1_artifact, 35);
 
 /**
  * @generated from message ahto.artifact.v1.ResolveCommentRequest
@@ -1153,7 +1322,7 @@ export type ResolveCommentRequest = Message<"ahto.artifact.v1.ResolveCommentRequ
  * Use `create(ResolveCommentRequestSchema)` to create a new message.
  */
 export const ResolveCommentRequestSchema: GenMessage<ResolveCommentRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 32);
+  messageDesc(file_ahto_artifact_v1_artifact, 36);
 
 /**
  * @generated from message ahto.artifact.v1.ListCommentsRequest
@@ -1186,7 +1355,7 @@ export type ListCommentsRequest = Message<"ahto.artifact.v1.ListCommentsRequest"
  * Use `create(ListCommentsRequestSchema)` to create a new message.
  */
 export const ListCommentsRequestSchema: GenMessage<ListCommentsRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 33);
+  messageDesc(file_ahto_artifact_v1_artifact, 37);
 
 /**
  * @generated from message ahto.artifact.v1.ListCommentsResponse
@@ -1213,7 +1382,7 @@ export type ListCommentsResponse = Message<"ahto.artifact.v1.ListCommentsRespons
  * Use `create(ListCommentsResponseSchema)` to create a new message.
  */
 export const ListCommentsResponseSchema: GenMessage<ListCommentsResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 34);
+  messageDesc(file_ahto_artifact_v1_artifact, 38);
 
 /**
  * @generated from message ahto.artifact.v1.ApproveVersionRequest
@@ -1274,7 +1443,7 @@ export type ApproveVersionRequest = Message<"ahto.artifact.v1.ApproveVersionRequ
  * Use `create(ApproveVersionRequestSchema)` to create a new message.
  */
 export const ApproveVersionRequestSchema: GenMessage<ApproveVersionRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 35);
+  messageDesc(file_ahto_artifact_v1_artifact, 39);
 
 /**
  * @generated from message ahto.artifact.v1.CosignVersionRequest
@@ -1300,7 +1469,7 @@ export type CosignVersionRequest = Message<"ahto.artifact.v1.CosignVersionReques
  * Use `create(CosignVersionRequestSchema)` to create a new message.
  */
 export const CosignVersionRequestSchema: GenMessage<CosignVersionRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 36);
+  messageDesc(file_ahto_artifact_v1_artifact, 40);
 
 /**
  * @generated from message ahto.artifact.v1.SetArtifactRoleRequest
@@ -1333,7 +1502,7 @@ export type SetArtifactRoleRequest = Message<"ahto.artifact.v1.SetArtifactRoleRe
  * Use `create(SetArtifactRoleRequestSchema)` to create a new message.
  */
 export const SetArtifactRoleRequestSchema: GenMessage<SetArtifactRoleRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 37);
+  messageDesc(file_ahto_artifact_v1_artifact, 41);
 
 /**
  * @generated from message ahto.artifact.v1.SetMigrateFloorRequest
@@ -1366,7 +1535,7 @@ export type SetMigrateFloorRequest = Message<"ahto.artifact.v1.SetMigrateFloorRe
  * Use `create(SetMigrateFloorRequestSchema)` to create a new message.
  */
 export const SetMigrateFloorRequestSchema: GenMessage<SetMigrateFloorRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 38);
+  messageDesc(file_ahto_artifact_v1_artifact, 42);
 
 /**
  * @generated from message ahto.artifact.v1.ListArtifactOpsRequest
@@ -1399,7 +1568,7 @@ export type ListArtifactOpsRequest = Message<"ahto.artifact.v1.ListArtifactOpsRe
  * Use `create(ListArtifactOpsRequestSchema)` to create a new message.
  */
 export const ListArtifactOpsRequestSchema: GenMessage<ListArtifactOpsRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 39);
+  messageDesc(file_ahto_artifact_v1_artifact, 43);
 
 /**
  * @generated from message ahto.artifact.v1.ListArtifactOpsResponse
@@ -1426,7 +1595,7 @@ export type ListArtifactOpsResponse = Message<"ahto.artifact.v1.ListArtifactOpsR
  * Use `create(ListArtifactOpsResponseSchema)` to create a new message.
  */
 export const ListArtifactOpsResponseSchema: GenMessage<ListArtifactOpsResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 40);
+  messageDesc(file_ahto_artifact_v1_artifact, 44);
 
 /**
  * WatchArtifactsRequest is the input of WatchArtifacts.
@@ -1468,7 +1637,7 @@ export type WatchArtifactsRequest = Message<"ahto.artifact.v1.WatchArtifactsRequ
  * Use `create(WatchArtifactsRequestSchema)` to create a new message.
  */
 export const WatchArtifactsRequestSchema: GenMessage<WatchArtifactsRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 41);
+  messageDesc(file_ahto_artifact_v1_artifact, 45);
 
 /**
  * WatchArtifactsResponse is the output of WatchArtifacts.
@@ -1489,7 +1658,7 @@ export type WatchArtifactsResponse = Message<"ahto.artifact.v1.WatchArtifactsRes
  * Use `create(WatchArtifactsResponseSchema)` to create a new message.
  */
 export const WatchArtifactsResponseSchema: GenMessage<WatchArtifactsResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_artifact_v1_artifact, 42);
+  messageDesc(file_ahto_artifact_v1_artifact, 46);
 
 /**
  * ArtifactService keeps the node's artifacts and their versions and comments.
@@ -1682,6 +1851,38 @@ export const ArtifactService: GenService<{
     methodKind: "server_streaming";
     input: typeof WatchArtifactsRequestSchema;
     output: typeof WatchArtifactsResponseSchema;
+  },
+  /**
+   * Stores one chunk of a blob, named by its sha256 and size. A blob of up to 2 MiB goes in
+   * one call (offset 0, all its bytes); a larger one in chunks of at most 2 MiB, each at the
+   * offset the last answer gave. The last chunk is hashed: bytes that do not hash to sha256
+   * are refused bad_hash and nothing is kept. A blob over 32 MiB is refused too_large, one
+   * that would take the project past 1 GiB project_full, a media_type off the allowlist
+   * bad_media_type. A repeated chunk answers where the upload stands, so a client resumes.
+   * The blob stays until a version names it; one no version names is dropped after a grace
+   * period (30 days). The bytes are never logged.
+   *
+   * @generated from rpc ahto.artifact.v1.ArtifactService.PutBlob
+   */
+  putBlob: {
+    methodKind: "unary";
+    input: typeof PutBlobRequestSchema;
+    output: typeof PutBlobResponseSchema;
+  },
+  /**
+   * Reads a range of a stored blob: length bytes from offset (at most 2 MiB, 256 KiB when
+   * 0). The answer carries the signed media_type and the whole size; read on until
+   * offset plus the data is bytes. The disposition is always attachment: REST answers it
+   * with Content-Disposition: attachment, nosniff and a sandbox policy. Over MCP the
+   * bytes are left out of the answer (a raster image of at most 1 MiB comes as image
+   * content instead); the answer is never logged.
+   *
+   * @generated from rpc ahto.artifact.v1.ArtifactService.GetBlob
+   */
+  getBlob: {
+    methodKind: "unary";
+    input: typeof GetBlobRequestSchema;
+    output: typeof GetBlobResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_ahto_artifact_v1_artifact, 0);

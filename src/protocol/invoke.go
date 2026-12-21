@@ -483,7 +483,14 @@ func (s *Stream) Close() {
 			s.gateway.streams.release(s.holdKey)
 		}
 		code := status.Code(err)
-		callEvent(s.gateway.opts.Logger, code).Str("surface", s.surface).
+		// The reason is a stable code, safe to log for every call; the message never is.
+		ev := callEvent(s.gateway.opts.Logger, code)
+		if err != nil { // answered calls pay nothing
+			if r := Reason(err); r != "" {
+				ev = ev.Str("reason", r)
+			}
+		}
+		ev.Str("surface", s.surface).
 			Str("backend", s.rpc.Backend).
 			Str("rpc", s.rpc.FullMethod()).
 			Str("tool", s.rpc.Tool).

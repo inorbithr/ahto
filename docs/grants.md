@@ -25,10 +25,12 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.artifact.v1.ArtifactService.CosignVersion` | tasks.write | write |
 | `ahto.artifact.v1.ArtifactService.CreateArtifact` | tasks.write | write |
 | `ahto.artifact.v1.ArtifactService.GetArtifact` | read | read |
+| `ahto.artifact.v1.ArtifactService.GetBlob` | read | read |
 | `ahto.artifact.v1.ArtifactService.ListArtifactOps` | read | read |
 | `ahto.artifact.v1.ArtifactService.ListArtifacts` | read | read |
 | `ahto.artifact.v1.ArtifactService.ListComments` | read | read |
 | `ahto.artifact.v1.ArtifactService.ListVersions` | read | read |
+| `ahto.artifact.v1.ArtifactService.PutBlob` | tasks.write | write |
 | `ahto.artifact.v1.ArtifactService.RemoveArtifact` | tasks.write | write |
 | `ahto.artifact.v1.ArtifactService.ResolveComment` | tasks.write | write |
 | `ahto.artifact.v1.ArtifactService.RetitleArtifact` | tasks.write | write |

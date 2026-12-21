@@ -3,6 +3,7 @@
 # every host. Pass it with `-e @vars/demo-relay.yml` (README.md; demo-server.sh runs in deploy/ansible). The host-specific part
 # (the network id, the CA key, the announce addresses) goes in a second extra-vars file outside the repo
 # as ahto_p2p_network; the role merges it into the one network below.
+ahto_service_description: ahto gateway (read-only demo)
 ahto_ufw_extra:
   - { port: "4100", proto: tcp }
   - { port: "4100", proto: udp }
