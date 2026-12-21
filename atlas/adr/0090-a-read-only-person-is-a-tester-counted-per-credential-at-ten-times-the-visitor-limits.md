@@ -60,6 +60,8 @@ A second, temporary way to the tester rate, for testers without a key: `protocol
 shared secret from a loopback peer, for a visitor who passed a password at `/tester`; counted per client address, off by default.
 It is removed when the signed-in area ships. See RFC 0032 (update 2026-12-21).
 
+Diagram: art-4bcbc7a3d18c1b369c57
+
 ## Note, 2026-12-18: the tester path with the ahto binary alone (issue 1820)
 
 The first tester path (PR 1818) redeemed an invite with `go run ./scripts/rekey-live join`, which needs Go and

@@ -321,13 +321,16 @@ var roleTemplate = []string{
 	`{% if ahto_p2p_relay %}`,
 	`{% set cfg = cfg | combine({'p2p': ahto_p2p_section}, recursive=True) %}`,
 	`{% endif %}`,
+	`{% if ahto_tester_link %}`,
+	`{% set cfg = cfg | combine({'protocol': {'limits': {'tester_proxy': {'header': ahto_tester_link_header, 'secret_file': ahto_tester_link_secret_file}}}}, recursive=True) %}`,
+	`{% endif %}`,
 	`{% set cfg = cfg | combine(ahto_config_overrides, recursive=True) %}`,
 	`{{ cfg | to_nice_yaml(indent=2, sort_keys=False) }}`,
 }
 
 // roleConfig is the ahto.yaml the demo role writes from its defaults: ahto_config_base with
 // each "{{ var }}" replaced by that default, then the read-only deny list, then the monitors, then the
-// p2p relay (empty by default, so it adds nothing), then ahto_config_overrides, each merged recursively (a list is replaced), as the template says.
+// p2p relay (empty by default, so it adds nothing), then the tester link (off by default, so it adds nothing), then ahto_config_overrides, each merged recursively (a list is replaced), as the template says.
 func roleConfig(t *testing.T, defaults, template []byte) string {
 	t.Helper()
 	var lines []string
@@ -428,6 +431,10 @@ func roleConfig(t *testing.T, defaults, template []byte) string {
 		}
 		p2p["networks"] = []any{network}
 		cfg = combine(cfg, map[string]any{"p2p": p2p})
+	}
+	if on, _ := vars["ahto_tester_link"].(bool); on {
+		cfg = combine(cfg, map[string]any{"protocol": map[string]any{"limits": map[string]any{"tester_proxy": map[string]any{
+			"header": vars["ahto_tester_link_header"], "secret_file": vars["ahto_tester_link_secret_file"]}}}})
 	}
 	cfg = combine(cfg, asMap(expand(vars["ahto_config_overrides"])))
 	// The webhook's secret file is placed on the server by its owner, never by the role: a
