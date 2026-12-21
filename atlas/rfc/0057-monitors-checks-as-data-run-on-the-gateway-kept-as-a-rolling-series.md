@@ -141,3 +141,21 @@ Built: `src/monitor` (probe, runner on `tick.Every`, 8-byte ring file per monito
 ## Built (the demo's own monitors, 2026-12-14)
 
 Order step 3, first half, as checks-as-data: the ansible role renders a `monitors:` section into the demo's `ahto.yaml` from `ahto_monitors` and `ahto_monitors_allow_private` (role defaults, next to `public: true`; `ahto_monitors: []` leaves the section out). Four monitors: demo-healthz, site-ahto-dev, site-ahto-sh and node-healthz (the gateway's own loopback `ahto_listen`, the one item with `private: true`). An earlier try that added them with `ahto monitor add` after the deploy was dropped: AddMonitor refuses on a public gateway (src/monitor/service.go), and the demo is public. ahto.sh over HTTPS does not answer yet, so its monitor reads down until it does.
+
+## Slice 2, part 1: run once and created by (2026-12-21)
+
+Diagram: art-cdc370e54568a92da349
+
+**Asked.** Term wants a Monitoring Center. The first gaps that do not depend on its look: run one monitor now and see the result, test an unsaved monitor before saving it, and know who made a monitor.
+
+**Found.** (An earlier head keyed the limit on the monitor id and on the target string, which a different path, case or port bypassed; fixed in this PR.) `MonitorService` had list, get, add, remove, runs, series and summary (`proto/ahto/monitor/v1/monitor.proto`); there is no edit rpc. The scheduler's per-check path is `Runner.run`, which calls the `Prober` with the monitor's `private` flag and `monitors.allow_private`; the address rules live in `Item.normalize` (literal addresses, `localhost`) and the prober's dial guard (`egress.Special` at connect time). Other services read the caller's person from `protocol.FromGateway(ctx, protocol.MDPerson)`; tasks record the log peer, not the person, so the person metadata is the principal to record. Definitions are a YAML list in the saved settings, so `created_by` is a field of that item and needs no table, no column and no migration.
+
+**Decided.**
+- `RunOnce(id)` and `TestMonitor(monitor)`, both `NEED_ADMIN` (the grant of `AddMonitor`, which is the only way monitors are edited), `POST /v1/monitors/{id}/run` and `POST /v1/monitors:test`; the MCP tools and the SDKs follow from the proto, and `ahto monitor run` is the CLI.
+- No second checker: `Runner.Once` and `Runner.Test` call the same `Prober` with the same private rule as `run`, and `TestMonitor` validates through the one `Service.spec` that `AddMonitor` now uses too (`Item.normalize`).
+- `RunOnce` takes the monitor's `busy` flag, so it never overlaps a scheduled check of the same monitor, and records through `Runner.record` (ring and state machine) without touching `nextDue`. `scan` and `run` are unchanged.
+- Rate limit: one key for both rpcs, the dial destination (`Item.dest`, built on the `Item.endpoint` that validation already uses): lower-cased host plus port, the scheme's default port when the URL has none. Another path, letter case, a trailing dot or `:443` is the same slot, and a dry run of a saved monitor's target shares the slot of `RunOnce`. One check per destination every 5 seconds, and at most 10 in 5 seconds across all destinations (`RunBurst`). Refused with `RESOURCE_EXHAUSTED` before any probe; a run refused as busy gives its slot back. The state is a small map and slice pruned on each call, so it holds only the last 5 seconds. `RunOnce` answers `NOT_FOUND` when the monitor was removed during the run. Public gateways refuse both, as they refuse `AddMonitor`.
+- `created_by` is the person the gateway authorized, set on add and kept in the saved settings; a value in the request is ignored. Returned by Get and List, and on a public gateway only to an admin (the rule for `target`). Empty with identity off. Because there is no edit, it is also the last changer; an edit rpc would set it again.
+
+**Built.** Proto fields and rpcs, `src/monitor` (`once_test.go`), `ahto monitor run`, `docs/monitors.md`. Bench against main with the existing benches, `ScanIdle64`, `ScanDue64` and `Record`: unchanged allocations (0 B/op, 0 allocs/op) and times within noise. Not built: peer checks, phone alerts, the Term page.
+

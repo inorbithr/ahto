@@ -35,6 +35,8 @@ const (
 	MonitorService_GetMonitor_FullMethodName    = "/ahto.monitor.v1.MonitorService/GetMonitor"
 	MonitorService_AddMonitor_FullMethodName    = "/ahto.monitor.v1.MonitorService/AddMonitor"
 	MonitorService_RemoveMonitor_FullMethodName = "/ahto.monitor.v1.MonitorService/RemoveMonitor"
+	MonitorService_RunOnce_FullMethodName       = "/ahto.monitor.v1.MonitorService/RunOnce"
+	MonitorService_TestMonitor_FullMethodName   = "/ahto.monitor.v1.MonitorService/TestMonitor"
 	MonitorService_ListRuns_FullMethodName      = "/ahto.monitor.v1.MonitorService/ListRuns"
 	MonitorService_GetSeries_FullMethodName     = "/ahto.monitor.v1.MonitorService/GetSeries"
 	MonitorService_GetSummary_FullMethodName    = "/ahto.monitor.v1.MonitorService/GetSummary"
@@ -62,6 +64,20 @@ type MonitorServiceClient interface {
 	// Removes a monitor by id or name, stops its runs and deletes its history file. Errors:
 	// NOT_FOUND; FAILED_PRECONDITION for a monitor a config file defines (edit it there).
 	RemoveMonitor(ctx context.Context, in *RemoveMonitorRequest, opts ...grpc.CallOption) (*RemoveMonitorResponse, error)
+	// Runs one monitor now, out of its schedule, and answers the result. The run is kept in
+	// the monitor's history and moves its health like a scheduled one; the next scheduled
+	// run does not move. At most one out-of-schedule check every 5 seconds for a destination
+	// (host and port, shared with TestMonitor) and 10 in 5 seconds in all. It reaches the
+	// target by the same address rules as the scheduler. Errors: NOT_FOUND;
+	// RESOURCE_EXHAUSTED over either limit; ABORTED when a check of it is running (the slot
+	// is not used up); NOT_FOUND also when it was removed during the run; FAILED_PRECONDITION on a public gateway.
+	RunOnce(ctx context.Context, in *RunOnceRequest, opts ...grpc.CallOption) (*RunOnceResponse, error)
+	// Checks an unsaved monitor once and answers the result, so a caller can test it before
+	// AddMonitor. Nothing is saved or recorded. The monitor is validated as AddMonitor
+	// validates it (same errors) and reaches its target by the same address rules. At most
+	// the same limits as RunOnce, on the same destinations. Errors: INVALID_ARGUMENT and FAILED_PRECONDITION
+	// as AddMonitor; RESOURCE_EXHAUSTED; FAILED_PRECONDITION on a public gateway.
+	TestMonitor(ctx context.Context, in *TestMonitorRequest, opts ...grpc.CallOption) (*TestMonitorResponse, error)
 	// Lists the runs of a monitor, newest first. Paged with page_size and page_token.
 	ListRuns(ctx context.Context, in *ListRunsRequest, opts ...grpc.CallOption) (*ListRunsResponse, error)
 	// Gets the runs of a monitor in equal buckets: runs, passes, latency percentiles and
@@ -120,6 +136,26 @@ func (c *monitorServiceClient) RemoveMonitor(ctx context.Context, in *RemoveMoni
 	return out, nil
 }
 
+func (c *monitorServiceClient) RunOnce(ctx context.Context, in *RunOnceRequest, opts ...grpc.CallOption) (*RunOnceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RunOnceResponse)
+	err := c.cc.Invoke(ctx, MonitorService_RunOnce_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *monitorServiceClient) TestMonitor(ctx context.Context, in *TestMonitorRequest, opts ...grpc.CallOption) (*TestMonitorResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TestMonitorResponse)
+	err := c.cc.Invoke(ctx, MonitorService_TestMonitor_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *monitorServiceClient) ListRuns(ctx context.Context, in *ListRunsRequest, opts ...grpc.CallOption) (*ListRunsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListRunsResponse)
@@ -172,6 +208,20 @@ type MonitorServiceServer interface {
 	// Removes a monitor by id or name, stops its runs and deletes its history file. Errors:
 	// NOT_FOUND; FAILED_PRECONDITION for a monitor a config file defines (edit it there).
 	RemoveMonitor(context.Context, *RemoveMonitorRequest) (*RemoveMonitorResponse, error)
+	// Runs one monitor now, out of its schedule, and answers the result. The run is kept in
+	// the monitor's history and moves its health like a scheduled one; the next scheduled
+	// run does not move. At most one out-of-schedule check every 5 seconds for a destination
+	// (host and port, shared with TestMonitor) and 10 in 5 seconds in all. It reaches the
+	// target by the same address rules as the scheduler. Errors: NOT_FOUND;
+	// RESOURCE_EXHAUSTED over either limit; ABORTED when a check of it is running (the slot
+	// is not used up); NOT_FOUND also when it was removed during the run; FAILED_PRECONDITION on a public gateway.
+	RunOnce(context.Context, *RunOnceRequest) (*RunOnceResponse, error)
+	// Checks an unsaved monitor once and answers the result, so a caller can test it before
+	// AddMonitor. Nothing is saved or recorded. The monitor is validated as AddMonitor
+	// validates it (same errors) and reaches its target by the same address rules. At most
+	// the same limits as RunOnce, on the same destinations. Errors: INVALID_ARGUMENT and FAILED_PRECONDITION
+	// as AddMonitor; RESOURCE_EXHAUSTED; FAILED_PRECONDITION on a public gateway.
+	TestMonitor(context.Context, *TestMonitorRequest) (*TestMonitorResponse, error)
 	// Lists the runs of a monitor, newest first. Paged with page_size and page_token.
 	ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error)
 	// Gets the runs of a monitor in equal buckets: runs, passes, latency percentiles and
@@ -201,6 +251,12 @@ func (UnimplementedMonitorServiceServer) AddMonitor(context.Context, *AddMonitor
 }
 func (UnimplementedMonitorServiceServer) RemoveMonitor(context.Context, *RemoveMonitorRequest) (*RemoveMonitorResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RemoveMonitor not implemented")
+}
+func (UnimplementedMonitorServiceServer) RunOnce(context.Context, *RunOnceRequest) (*RunOnceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RunOnce not implemented")
+}
+func (UnimplementedMonitorServiceServer) TestMonitor(context.Context, *TestMonitorRequest) (*TestMonitorResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method TestMonitor not implemented")
 }
 func (UnimplementedMonitorServiceServer) ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListRuns not implemented")
@@ -304,6 +360,42 @@ func _MonitorService_RemoveMonitor_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MonitorService_RunOnce_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RunOnceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MonitorServiceServer).RunOnce(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MonitorService_RunOnce_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MonitorServiceServer).RunOnce(ctx, req.(*RunOnceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MonitorService_TestMonitor_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TestMonitorRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MonitorServiceServer).TestMonitor(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MonitorService_TestMonitor_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MonitorServiceServer).TestMonitor(ctx, req.(*TestMonitorRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _MonitorService_ListRuns_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListRunsRequest)
 	if err := dec(in); err != nil {
@@ -380,6 +472,14 @@ var MonitorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RemoveMonitor",
 			Handler:    _MonitorService_RemoveMonitor_Handler,
+		},
+		{
+			MethodName: "RunOnce",
+			Handler:    _MonitorService_RunOnce_Handler,
+		},
+		{
+			MethodName: "TestMonitor",
+			Handler:    _MonitorService_TestMonitor_Handler,
 		},
 		{
 			MethodName: "ListRuns",
