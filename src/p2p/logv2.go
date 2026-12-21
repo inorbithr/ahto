@@ -125,7 +125,8 @@ func SetClockForTest(now func() time.Time) (restore func()) {
 }
 
 // AllowReaderForTest lets a test in another package write KindMinReader up to ReaderVersion,
-// which no service writes yet. The returned func puts the limit back.
+// which production takes as well since SetSignInRules writes ssoReader (so today it changes nothing, and
+// stays for the tests that name the intent). The returned func puts the limit back.
 func AllowReaderForTest() (restore func()) {
 	was := maxReader
 	maxReader = ReaderVersion
@@ -169,9 +170,9 @@ const (
 // apply has no lower bound, so a saved log replays alike on any node at any time. Before it
 // the log takes any time not below the last entry's, as it always did, so an older log
 // replays as it did. A node that does not know the rule is fenced by the KindMinReader entry
-// and authorizes nothing, never more. TimeReader is it, for the service that writes it: no
-// service writes it yet, so a node refuses a KindMinReader above 7 (maxReader) until one does.
-// That service must check the log's last time first (see seal): a fence over an entry stamped
+// and authorizes nothing, never more. TimeReader is it, for the service that writes it:
+// SetSignInRules writes ssoReader (10), which includes it, and a node refuses a KindMinReader above 10
+// (maxReader). That service checks the log's last time first (see seal): a fence over an entry stamped
 // past now plus WallSkew would lock every writer out until the clock caught up.
 const (
 	timeReader = 8
