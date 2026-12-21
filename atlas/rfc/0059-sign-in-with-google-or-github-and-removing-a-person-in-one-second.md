@@ -1307,6 +1307,8 @@ the contract.
 
 **Built.** `src/identity/invites.go`, `invitemeta.go`, `revoke.go`, the proto (`PeekInvite`, fields on `Invite`, `CreateInviteRequest`/`Response`, `AcceptInviteRequest`, `RevokeResponse`), `ui/app` (`InvitePage`, `identity.ts`). Not proven live: a browser on the demo, and the terminal `--code` flag.
 
+**Follow-up (2026-12-21, study 0140).** `/invite` with no readable token shows `InvitePage` in a needs-its-invite state with one field for the link or token, instead of Home.
+
 ## 2026-12-21: sign-in on a fresh Mac from day one (owner decision)
 
 Diagram: art-e0c5ff7229f8bc72d605
