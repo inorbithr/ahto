@@ -96,7 +96,7 @@ class GetSelfRequest(_message.Message):
     def __init__(self, network: _Optional[str] = ...) -> None: ...
 
 class GetSelfResponse(_message.Message):
-    __slots__ = ("network", "peer_id", "mode", "listen", "addrs", "reachability", "routing", "bootstrap", "log_entries", "private_only", "is_member", "holds_ca_key")
+    __slots__ = ("network", "peer_id", "mode", "listen", "addrs", "reachability", "routing", "bootstrap", "log_entries", "private_only", "is_member", "holds_ca_key", "relay_addresses", "relay_client")
     NETWORK_FIELD_NUMBER: _ClassVar[int]
     PEER_ID_FIELD_NUMBER: _ClassVar[int]
     MODE_FIELD_NUMBER: _ClassVar[int]
@@ -109,6 +109,8 @@ class GetSelfResponse(_message.Message):
     PRIVATE_ONLY_FIELD_NUMBER: _ClassVar[int]
     IS_MEMBER_FIELD_NUMBER: _ClassVar[int]
     HOLDS_CA_KEY_FIELD_NUMBER: _ClassVar[int]
+    RELAY_ADDRESSES_FIELD_NUMBER: _ClassVar[int]
+    RELAY_CLIENT_FIELD_NUMBER: _ClassVar[int]
     network: str
     peer_id: str
     mode: str
@@ -121,15 +123,19 @@ class GetSelfResponse(_message.Message):
     private_only: bool
     is_member: bool
     holds_ca_key: bool
-    def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., mode: _Optional[str] = ..., listen: _Optional[_Iterable[str]] = ..., addrs: _Optional[_Iterable[str]] = ..., reachability: _Optional[str] = ..., routing: _Optional[int] = ..., bootstrap: _Optional[_Iterable[_Union[Bootstrap, _Mapping]]] = ..., log_entries: _Optional[int] = ..., private_only: _Optional[bool] = ..., is_member: _Optional[bool] = ..., holds_ca_key: _Optional[bool] = ...) -> None: ...
+    relay_addresses: _containers.RepeatedScalarFieldContainer[str]
+    relay_client: bool
+    def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., mode: _Optional[str] = ..., listen: _Optional[_Iterable[str]] = ..., addrs: _Optional[_Iterable[str]] = ..., reachability: _Optional[str] = ..., routing: _Optional[int] = ..., bootstrap: _Optional[_Iterable[_Union[Bootstrap, _Mapping]]] = ..., log_entries: _Optional[int] = ..., private_only: _Optional[bool] = ..., is_member: _Optional[bool] = ..., holds_ca_key: _Optional[bool] = ..., relay_addresses: _Optional[_Iterable[str]] = ..., relay_client: _Optional[bool] = ...) -> None: ...
 
 class Bootstrap(_message.Message):
-    __slots__ = ("peer_id", "connected")
+    __slots__ = ("peer_id", "connected", "addrs")
     PEER_ID_FIELD_NUMBER: _ClassVar[int]
     CONNECTED_FIELD_NUMBER: _ClassVar[int]
+    ADDRS_FIELD_NUMBER: _ClassVar[int]
     peer_id: str
     connected: bool
-    def __init__(self, peer_id: _Optional[str] = ..., connected: _Optional[bool] = ...) -> None: ...
+    addrs: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, peer_id: _Optional[str] = ..., connected: _Optional[bool] = ..., addrs: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class ListPeersRequest(_message.Message):
     __slots__ = ("network",)
