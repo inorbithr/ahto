@@ -43,6 +43,11 @@ const (
 	hashV3 = "ahto-op-v3"
 )
 
+// taskOps is the one condition that keeps artifact ops out of what speaks of tasks: export,
+// history and watch carry task ops only (an artifact op is private to the artifact service,
+// and import refuses a scoped op).
+const taskOps = `kind NOT LIKE 'artifact.%'`
+
 // errBadScope is the refusal of a kind in the wrong scope.
 var errBadScope = errors.New("bad_scope")
 

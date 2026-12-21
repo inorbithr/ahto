@@ -12,6 +12,8 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 )
 
 const testPicture = `{"kind":"diagram","title":"t","nodes":[{"id":"a","name":"A","x":0,"y":0,"w":10,"h":10},{"id":"b","name":"B","x":20,"y":0,"w":10,"h":10}],"edges":[{"from":"a","to":"b"}]}`
@@ -387,5 +389,45 @@ func TestCheckArtifactOp(t *testing.T) {
 	bad.Kind, bad.Scope = kindRetitle, "01JROOT"
 	if err := checkArtifactOp(&bad, f.st.limits); err == nil || !strings.Contains(err.Error(), "bad_scope") {
 		t.Errorf("wrong scope: %v", err)
+	}
+}
+
+// Export, history and watch carry task ops only: a node with a private and a shared
+// artifact exports cleanly into a fresh store, and a read-only history shows no artifact op.
+func TestTaskExportAndHistoryCarryTaskOpsOnly(t *testing.T) {
+	f := newArtFix(t, Options{})
+	priv := f.create("picture", true)
+	shared := f.create("picture", false)
+	f.write(priv, kindRetitle, &ArtifactBody{Title: "secret"})
+	f.write(shared, kindRetitle, &ArtifactBody{Title: "open"})
+
+	ex, err := f.st.Export(t.Context(), &taskv1.ExportRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range ex.GetExport().GetOps() {
+		if o.GetKind() == taskv1.OpKind_OP_KIND_UNSPECIFIED {
+			t.Errorf("export carries an op of unknown kind: %v", o)
+		}
+	}
+	if len(ex.GetExport().GetOps()) == 0 {
+		t.Fatal("export has no task ops")
+	}
+	fresh := openStore(t)
+	if _, err := fresh.Import(t.Context(), &taskv1.ImportRequest{Export: ex.GetExport()}); err != nil {
+		t.Fatalf("import of an export with artifacts: %v", err)
+	}
+
+	h, err := f.st.ListHistory(t.Context(), &taskv1.ListHistoryRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.GetOps()) == 0 {
+		t.Fatal("history has no task ops")
+	}
+	for _, o := range h.GetOps() {
+		if o.GetTaskId() == priv || o.GetTaskId() == shared {
+			t.Errorf("history shows an op of an artifact: %v", o)
+		}
 	}
 }

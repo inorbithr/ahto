@@ -537,3 +537,7 @@ Two limits of this PR, both for phase 5 to close. Shared ops are signed with the
 re-issues the "local" ops under it. An artifact switched from private to shared has its switch on the local chain,
 so peers never see that switch or the artifact's `create`; phase 5 must re-issue the artifact's state (create,
 versions, comments) when it is shared.
+
+Task history, export and `WatchTasks` carry task ops only (one shared condition, `taskOps` in `src/task/oplog.go`):
+an artifact op, private or shared, is read through the artifact service, and an export of a node with artifacts
+imports cleanly into a fresh store.
