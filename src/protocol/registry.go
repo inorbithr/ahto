@@ -124,6 +124,10 @@ type Options struct {
 	// Authority is the network authority the base service's WatchStatus reports
 	// (identity.Service.AuthorityStatus). Nil leaves it out.
 	Authority func() *identityv1.GetAuthorityStatusResponse
+	// IdentityOff, when set, says why this gateway has no identity service (ReasonIdentityOff,
+	// ReasonRestartRequired) and what to do; a call to an identity rpc then answers
+	// FAILED_PRECONDITION with that reason, not a bare "no route". Unused while identity is on.
+	IdentityOff func(ctx context.Context) (reason, message string)
 	// Grants names the grants the caller of a GetInfo holds (identity.Service.Grants).
 	Grants func(ctx context.Context) []string
 	// UI is the built web app, answered at "/" with the gateway also below /api (ui.go).

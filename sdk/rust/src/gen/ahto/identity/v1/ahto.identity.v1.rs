@@ -2013,6 +2013,12 @@ pub struct SignInRules {
     /// See removals_per_admin_hour.
     #[prost(int32, tag="13")]
     pub removals_per_network_hour: i32,
+    /// Set once, when a network is founded on this node: the first provider sign-in on this
+    /// machine binds the founder (the person of the node's own admin key) and every sign-in after
+    /// it is admitted by hand. It is open only while no account is linked to anyone, and it never
+    /// gives the founder a role the founder does not already hold.
+    #[prost(bool, tag="14")]
+    pub founder_signs_in_first: bool,
 }
 /// StartProviderSignInRequest starts a sign-in with an outside account (atlas/rfc/0059, 4.1).
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -2103,6 +2109,18 @@ pub struct CompleteSignInRequest {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CompleteSignInResponse {
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CancelSignInRequest {
+    /// The sign_in_id StartProviderSignIn gave.
+    #[prost(string, tag="1")]
+    pub sign_in_id: ::prost::alloc::string::String,
+    /// The completion_key StartProviderSignIn gave the starting caller: only that caller may cancel.
+    #[prost(bytes="vec", tag="2")]
+    pub completion_key: ::prost::alloc::vec::Vec<u8>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CancelSignInResponse {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WatchSignInRequest {

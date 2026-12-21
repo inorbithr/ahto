@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/forge"
@@ -147,5 +148,26 @@ func TestBuiltInClientIDIsUsed(t *testing.T) {
 	}
 	if resp, err := f.tryStart(identityv1.Provider_PROVIDER_GITHUB, newDevice(t)); err != nil || resp.resp.GetDevice().GetUserCode() == "" {
 		t.Fatalf("start with the built-in id: %v", err)
+	}
+}
+
+// CancelSignIn on a sign-in by a code ends the watch with "cancelled" and stops the poll.
+func TestDeviceSignInCancel(t *testing.T) {
+	t.Parallel()
+	f := deviceFix(t, "authorization_pending", "authorization_pending", "authorization_pending")
+	s := f.start(t, identityv1.Provider_PROVIDER_GITHUB, newDevice(t))
+	if _, err := f.client.CancelSignIn(ctx(origin, ""), &identityv1.CancelSignInRequest{SignInId: s.resp.GetSignInId(), CompletionKey: s.resp.GetCompletionKey()}); err != nil {
+		t.Fatal(err)
+	}
+	if ev := f.watch(t, s.resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_REFUSED); ev.GetReason() != reasonCancelled {
+		t.Fatalf("reason = %q", ev.GetReason())
+	}
+	f.svc.sso.mu.Lock()
+	p := f.svc.sso.byID[s.resp.GetSignInId()]
+	f.svc.sso.mu.Unlock()
+	select {
+	case <-p.pollCtx.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("the poll was not stopped by the cancel")
 	}
 }

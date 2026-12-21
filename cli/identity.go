@@ -18,6 +18,7 @@ import (
 	"github.com/hashicorp/raft"
 	"github.com/libp2p/go-libp2p/core/peer"
 
+	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/identity/provider"
@@ -37,6 +38,7 @@ type member struct {
 	group   *authority.Group
 	owner   []byte             // the node key, tagged: the one key `ahto ui` mints a one-time code with
 	key     ed25519.PrivateKey // the node key, the delegated admin of a network founded here
+	founder bool               // this node holds the CA key or is the founding's guardian: the network was founded here
 	close   func()
 }
 
@@ -134,7 +136,7 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 	}
 	svc.Checkpoints = g // an offline-signed checkpoint needs no CA key here
 	wireRemoval(svc, nd, g, boot)
-	return &member{network: n.ID, svc: svc, log: log, group: g, owner: owner, key: nk, close: func() { stop(); _ = svc.Close() }}, nil
+	return &member{network: n.ID, svc: svc, log: log, group: g, owner: owner, key: nk, founder: caKey != nil || guardian != nil, close: func() { stop(); _ = svc.Close() }}, nil
 }
 
 // keepGenesis keeps the genesis entry of log at path once the log first holds one, so
@@ -282,11 +284,46 @@ func wireSignIn(cfg Settings, m *member, ph *p2p.PhoneLink) (protocol.Surface, e
 	if err != nil {
 		return nil, fmt.Errorf("protocol.listen: %w", err)
 	}
-	m.svc.SignIn = &identity.SignInConfig{Secrets: secrets, ClientIDs: ids, Device: cfg.Identity.SSO.GitHub.Device, Seed: m.key.Seed(), Port: n}
+	m.svc.SignIn = &identity.SignInConfig{Secrets: secrets, ClientIDs: ids, Device: cfg.Identity.SSO.GitHub.Device, Seed: m.key.Seed(), Port: n, Founding: foundingProviders(cfg)}
 	if ph != nil {
 		ph.WithSignIn(m.network, m.svc.PhoneSignIn)
 	}
+	if m.founder && len(m.svc.SignIn.Founding) > 0 { // the first rules of a network founded here, written once (RFC 0059)
+		ctx, cancel := context.WithCancel(context.Background())
+		prev := m.close
+		m.close = func() { cancel(); prev() }
+		safego.Go("identity founding rules", func() { m.svc.FoundSignIn(ctx) })
+	}
 	return m.svc.SignInSurface(), nil
+}
+
+// identityOffReason answers an identity call on a gateway that started without an identity service:
+// restart_required when the saved settings now hold an authority member (a network founded or joined
+// since this gateway started), identity_off otherwise.
+func identityOffReason(ctx context.Context) func(context.Context) (string, string) {
+	return func(context.Context) (string, string) {
+		if cfg, ok, err := reloadSettings(ctx); err == nil && ok {
+			for _, n := range cfg.P2P.Networks {
+				if n.Authority.Member {
+					return protocol.ReasonRestartRequired, "network " + n.ID + " was founded on this node since the gateway started: restart the gateway, and sign-in is on"
+				}
+			}
+		}
+		return protocol.ReasonIdentityOff, "identity is off on this node: found a network on it (ahto p2p ca init, or CreateNetwork with takes_invites) and restart the gateway"
+	}
+}
+
+// foundingProviders is the providers a network founded on this node turns on in its first rules:
+// each one with a public client id (identity.sso.<provider>.client_id, else the build's own), Google first.
+func foundingProviders(cfg Settings) []*identityv1.ProviderConfig {
+	var out []*identityv1.ProviderConfig
+	if id := cfg.Identity.SSO.Google.ClientIDFor(provider.NameGoogle); id != "" {
+		out = append(out, &identityv1.ProviderConfig{Provider: identityv1.Provider_PROVIDER_GOOGLE, ClientId: id})
+	}
+	if id := cfg.Identity.SSO.GitHub.ClientIDFor(provider.NameGitHub); id != "" {
+		out = append(out, &identityv1.ProviderConfig{Provider: identityv1.Provider_PROVIDER_GITHUB, ClientId: id})
+	}
+	return out
 }
 
 // wireRemoval connects a removal's receipt to the node (RFC 0059): the device cut, the peers

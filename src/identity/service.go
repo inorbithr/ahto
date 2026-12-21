@@ -389,7 +389,7 @@ func (s *Service) CreateSignInChallenge(ctx context.Context, _ *identityv1.Creat
 // NOT_FOUND, not FAILED_PRECONDITION, so a caller never reads it as identity off.
 var ErrNoGenesis = status.Error(codes.NotFound, "the network has no genesis yet: run `ahto p2p ca init` on the node that founds it, or restore its <network>.authority/genesis")
 
-var errOff = status.Error(codes.FailedPrecondition, "identity is off on this node")
+var errOff = protocol.ReasonStatus(codes.FailedPrecondition, protocol.ReasonIdentityOff, "identity is off on this node", nil)
 
 // The ErrorInfo reasons of a refused sign-in (RFC 0047, 2026-12-12), read from details[0].reason
 // and never from the message. Each names a fault of the caller's own request, so it tells an
