@@ -291,3 +291,28 @@ func TestRecordWithNoWatcherAllocatesNothing(t *testing.T) {
 		t.Errorf("record with no watcher: %v allocs", n)
 	}
 }
+
+// A run that finishes after the monitor was removed is not sent: nothing follows removed.
+func TestWatchSendsNoRunAfterRemoval(t *testing.T) {
+	r := NewRunner(RunnerOptions{Dir: t.TempDir(), Prober: nopProber{}, Base: time.Hour})
+	r.Start(t.Context())
+	t.Cleanup(r.Close)
+	it := newItem("m")
+	it.ID = "mon_x"
+	if err := r.Add(it); err != nil {
+		t.Fatal(err)
+	}
+	m := r.Monitors()[0]
+	w, stop := r.watch("")
+	defer stop()
+	r.Remove("mon_x") // sets gone and emits removed
+	r.keep(m, Result{OK: true, LatencyMS: 9, StatusClass: 2}, time.Now(), SourceScheduled)
+	if e := <-w.ch; e.kind != evRemoved {
+		t.Fatalf("first event %v", e.kind)
+	}
+	select {
+	case e := <-w.ch:
+		t.Fatalf("event %v after removed", e.kind)
+	default:
+	}
+}

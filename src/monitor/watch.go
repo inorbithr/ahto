@@ -53,6 +53,12 @@ type fanout struct {
 	list atomic.Pointer[[]*watcher]
 }
 
+// watched reports whether any watcher is registered: one atomic load.
+func (f *fanout) watched() bool {
+	ws := f.list.Load()
+	return ws != nil && len(*ws) > 0
+}
+
 func (f *fanout) emit(e event) {
 	ws := f.list.Load()
 	if ws == nil {

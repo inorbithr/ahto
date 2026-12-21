@@ -240,6 +240,16 @@ func (r *Runner) keep(m *mon, res Result, at time.Time, src Source) {
 		log.Warn().Err(err).Msg("monitor: cannot keep a run in the history file")
 	}
 	from, to := m.observe(res.OK, at.UnixNano())
+	if !r.fan.watched() {
+		return
+	}
+	// The gone check and the emits are one step under m.mu, and Remove sets gone under the
+	// same lock before it emits removed: no run or change follows a removed event.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.gone.Load() {
+		return
+	}
 	r.fan.emit(event{kind: evRun, m: m, res: res, at: at, src: src})
 	if from != to {
 		r.fan.emit(event{kind: evChanged, m: m})
@@ -323,7 +333,9 @@ func (r *Runner) Remove(id string) bool {
 		r.mu.Unlock()
 		return false
 	}
+	gone.mu.Lock()
 	gone.gone.Store(true)
+	gone.mu.Unlock()
 	r.list.Store(&next)
 	r.mu.Unlock()
 	r.fan.emit(event{kind: evRemoved, m: gone})
