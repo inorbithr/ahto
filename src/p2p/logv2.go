@@ -107,15 +107,14 @@ const mldsaReader = 3
 // rekeyReader is the reader version that knows the CA rekey kinds; apply refuses them
 // before the log's KindMinReader is this high. maxReader is the newest version a node takes
 // in a KindMinReader entry: one above it is refused, so a leaked CA cannot fence every node.
-// It stays at expiryReader, the newest a service writes, until the service that writes
-// timeReader or cosignReader exists; ReaderVersion is what the code reads. A test sets it to
+// It is ssoReader, the newest a service writes (SetSignInRules, RFC 0059 step 4); ReaderVersion is what the code reads. A test sets it to
 // ReaderVersion (allowNewestReader): the one switch. RekeyReader is rekeyReader, for the service that writes
 // the entry which requires it.
 const RekeyReader = rekeyReader
 
 const rekeyReader = 4
 
-var maxReader uint64 = expiryReader
+var maxReader uint64 = ssoReader
 
 // SetClockForTest makes the log read its wall clock from now, for a test of another package that
 // moves time on to test the hourly limit of removals. The returned func puts the clock back.

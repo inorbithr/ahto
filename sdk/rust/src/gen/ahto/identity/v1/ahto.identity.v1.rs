@@ -2265,6 +2265,88 @@ pub struct BindDeviceKeyResponse {
     #[prost(bool, tag="4")]
     pub added: bool,
 }
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetSignInRulesRequest {
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GetSignInRulesResponse {
+    #[prost(message, optional, tag="1")]
+    pub rules: ::core::option::Option<SignInRules>,
+    /// One per provider the rules turn on.
+    #[prost(message, repeated, tag="2")]
+    pub providers: ::prost::alloc::vec::Vec<ProviderStatus>,
+}
+/// SetSignInRulesRequest carries the whole set; there is no merge.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SetSignInRulesRequest {
+    #[prost(message, optional, tag="1")]
+    pub rules: ::core::option::Option<SignInRules>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SetSignInRulesResponse {
+    #[prost(message, optional, tag="1")]
+    pub rules: ::core::option::Option<SignInRules>,
+    #[prost(message, repeated, tag="2")]
+    pub providers: ::prost::alloc::vec::Vec<ProviderStatus>,
+}
+/// ProviderStatus says whether one provider can sign people in on this node.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProviderStatus {
+    #[prost(enumeration="Provider", tag="1")]
+    pub provider: i32,
+    /// The public client id in the rules.
+    #[prost(string, tag="2")]
+    pub client_id: ::prost::alloc::string::String,
+    /// The client secret file named by the node's setting was read.
+    #[prost(bool, tag="3")]
+    pub secret_present: bool,
+}
+/// SignInRequest is a newcomer an admin must admit.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SignInRequest {
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    #[prost(enumeration="Provider", tag="2")]
+    pub provider: i32,
+    /// Admin-only text, as FinishProviderSignInResponse.account_label.
+    #[prost(string, tag="3")]
+    pub account_label: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub device_label: ::prost::alloc::string::String,
+    /// What the rules would give.
+    #[prost(string, repeated, tag="5")]
+    pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(message, optional, tag="6")]
+    pub created_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    #[prost(message, optional, tag="7")]
+    pub expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListSignInRequestsRequest {
+    #[prost(int32, tag="1")]
+    pub page_size: i32,
+    #[prost(string, tag="2")]
+    pub page_token: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ListSignInRequestsResponse {
+    #[prost(message, repeated, tag="1")]
+    pub requests: ::prost::alloc::vec::Vec<SignInRequest>,
+    #[prost(string, tag="2")]
+    pub next_page_token: ::prost::alloc::string::String,
+    #[prost(int64, tag="3")]
+    pub total_size: i64,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DecideSignInRequestRequest {
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    #[prost(bool, tag="2")]
+    pub approve: bool,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DecideSignInRequestResponse {
+}
 /// The signature algorithm of a key. The numbers are the key-type tag of the log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]

@@ -500,6 +500,10 @@ func (s *state) setRules(e EntryV2) error {
 	return nil
 }
 
+// CheckSignInRules is checkRules for the service that writes the rules: it refuses before an
+// entry is built what apply would refuse. holders is whether a holder set stands.
+func CheckSignInRules(r *identityv1.SignInRules, holders bool) error { return checkRules(r, holders) }
+
 // checkRules is every rule of the message that needs no state (RFC 0059 section 5, rule 5).
 // Grants are named, and none may be one that needs co-signing; with a holder set in force
 // the admission by hand may be switched off only when every grant is read only.

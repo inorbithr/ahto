@@ -38,9 +38,8 @@ type ssoFix struct {
 	seed []byte
 }
 
-func newSSOFix(t *testing.T, mut func(*identityv1.SignInRules)) *ssoFix {
+func newSSOFix(t testing.TB, mut func(*identityv1.SignInRules)) *ssoFix {
 	t.Helper()
-	t.Cleanup(p2p.AllowReaderForTest()) // no service writes reader 10 yet: the rules writer is the next step
 	f := &ssoFix{fixture: newFixtureAt(t, time.Now().Truncate(time.Second)), ps: providertest.New(t), seed: make([]byte, 32)}
 	_, _ = rand.Read(f.seed)
 	f.writes()

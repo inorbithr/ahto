@@ -1451,3 +1451,87 @@ class BindDeviceKeyResponse(_message.Message):
     credential: Credential
     added: bool
     def __init__(self, person: _Optional[_Union[Person, _Mapping]] = ..., session: _Optional[_Union[Session, _Mapping]] = ..., credential: _Optional[_Union[Credential, _Mapping]] = ..., added: _Optional[bool] = ...) -> None: ...
+
+class GetSignInRulesRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class GetSignInRulesResponse(_message.Message):
+    __slots__ = ("rules", "providers")
+    RULES_FIELD_NUMBER: _ClassVar[int]
+    PROVIDERS_FIELD_NUMBER: _ClassVar[int]
+    rules: SignInRules
+    providers: _containers.RepeatedCompositeFieldContainer[ProviderStatus]
+    def __init__(self, rules: _Optional[_Union[SignInRules, _Mapping]] = ..., providers: _Optional[_Iterable[_Union[ProviderStatus, _Mapping]]] = ...) -> None: ...
+
+class SetSignInRulesRequest(_message.Message):
+    __slots__ = ("rules",)
+    RULES_FIELD_NUMBER: _ClassVar[int]
+    rules: SignInRules
+    def __init__(self, rules: _Optional[_Union[SignInRules, _Mapping]] = ...) -> None: ...
+
+class SetSignInRulesResponse(_message.Message):
+    __slots__ = ("rules", "providers")
+    RULES_FIELD_NUMBER: _ClassVar[int]
+    PROVIDERS_FIELD_NUMBER: _ClassVar[int]
+    rules: SignInRules
+    providers: _containers.RepeatedCompositeFieldContainer[ProviderStatus]
+    def __init__(self, rules: _Optional[_Union[SignInRules, _Mapping]] = ..., providers: _Optional[_Iterable[_Union[ProviderStatus, _Mapping]]] = ...) -> None: ...
+
+class ProviderStatus(_message.Message):
+    __slots__ = ("provider", "client_id", "secret_present")
+    PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    CLIENT_ID_FIELD_NUMBER: _ClassVar[int]
+    SECRET_PRESENT_FIELD_NUMBER: _ClassVar[int]
+    provider: Provider
+    client_id: str
+    secret_present: bool
+    def __init__(self, provider: _Optional[_Union[Provider, str]] = ..., client_id: _Optional[str] = ..., secret_present: _Optional[bool] = ...) -> None: ...
+
+class SignInRequest(_message.Message):
+    __slots__ = ("id", "provider", "account_label", "device_label", "grants", "created_at", "expires_at")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    ACCOUNT_LABEL_FIELD_NUMBER: _ClassVar[int]
+    DEVICE_LABEL_FIELD_NUMBER: _ClassVar[int]
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    provider: Provider
+    account_label: str
+    device_label: str
+    grants: _containers.RepeatedScalarFieldContainer[str]
+    created_at: _timestamp_pb2.Timestamp
+    expires_at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[str] = ..., provider: _Optional[_Union[Provider, str]] = ..., account_label: _Optional[str] = ..., device_label: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class ListSignInRequestsRequest(_message.Message):
+    __slots__ = ("page_size", "page_token")
+    PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
+    PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    page_size: int
+    page_token: str
+    def __init__(self, page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+
+class ListSignInRequestsResponse(_message.Message):
+    __slots__ = ("requests", "next_page_token", "total_size")
+    REQUESTS_FIELD_NUMBER: _ClassVar[int]
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_SIZE_FIELD_NUMBER: _ClassVar[int]
+    requests: _containers.RepeatedCompositeFieldContainer[SignInRequest]
+    next_page_token: str
+    total_size: int
+    def __init__(self, requests: _Optional[_Iterable[_Union[SignInRequest, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., total_size: _Optional[int] = ...) -> None: ...
+
+class DecideSignInRequestRequest(_message.Message):
+    __slots__ = ("id", "approve")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    APPROVE_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    approve: bool
+    def __init__(self, id: _Optional[str] = ..., approve: _Optional[bool] = ...) -> None: ...
+
+class DecideSignInRequestResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
