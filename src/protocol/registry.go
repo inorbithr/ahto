@@ -201,6 +201,7 @@ type Gateway struct {
 	cancel     context.CancelFunc
 
 	requests, calls, global, wrongTokens *limiter     // nil when off (atlas/rfc/0032)
+	testerLink                           *testerLink  // a proxy's tester vouching, nil unless protocol.limits.tester_proxy is set
 	testerRequests, testerCalls          *limiter     // the same limits of a signed-in tester, by person (atlas/prd/0017)
 	rec                                  *recordStore // the stored request record (atlas/rfc/0049)
 
@@ -262,6 +263,10 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 		testerRequests: newLimiter(settings.Limits.Tester.Requests), testerCalls: newLimiter(settings.Limits.Tester.Calls)}
 	if !settings.Limits.Tester.On() {
 		g.opts.Tester = nil // no tester tier unless the gateway sets protocol.limits.tester
+	}
+	var linkErr error
+	if g.testerLink, linkErr = newTesterLink(settings.Limits.TesterProxy); linkErr != nil {
+		return nil, linkErr
 	}
 	g.trusted, _ = ParseTrustedProxies(settings.TrustedProxies) // Validate ran above
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx))

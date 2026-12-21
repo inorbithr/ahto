@@ -89,6 +89,12 @@ type SignInConfig struct {
 	// Secrets is each provider's OAuth client secret by name (provider.NameGoogle, NameGitHub),
 	// read by the caller from identity.sso.<provider>.client_secret_file. It is never logged.
 	Secrets map[string]forge.Secret
+	// ClientIDs is each provider's public client id when the network's rules name none: the
+	// build's own app (BuiltInClientIDs) unless identity.sso.<provider>.client_id overrides it.
+	ClientIDs map[string]string
+	// Device makes GitHub sign in by a code even with a secret (identity.sso.github.device).
+	// Without a GitHub secret it always does.
+	Device bool
 	// Seed is the seed of the node's delegated key; the sealing key of the provider store derives
 	// from it (D12).
 	Seed []byte
@@ -135,9 +141,12 @@ type signIn struct {
 	changed            chan struct{}
 	authURL            string
 	terminal           bool
-	request            string   // the pending request's id, when an admin must decide
-	bind               *binding // what that request would bind
-	founder            bool     // started on this machine for the browser: may claim the founder (founder_signs_in_first)
+	device             *provider.Device   // set for a sign-in by a code; the gateway polls the provider
+	cancel             context.CancelFunc // stops that poll; nil for a browser sign-in
+	pollCtx            context.Context    // the poll's context, done when it is stopped
+	request            string             // the pending request's id, when an admin must decide
+	bind               *binding           // what that request would bind
+	founder            bool               // started on this machine for the browser: may claim the founder (founder_signs_in_first)
 	cancelled          bool
 }
 
@@ -212,6 +221,7 @@ func (g *signIns) sweep(now time.Time) {
 // the byState key.
 func (g *signIns) drop(p *signIn) {
 	delete(g.byBegin, p.begin)
+	p.stop()
 	if !p.terminal {
 		p.set(&identityv1.WatchSignInResponse{State: identityv1.WatchSignInResponse_STATE_EXPIRED, Reason: reasonStateExpired})
 	}
@@ -223,9 +233,17 @@ func (p *signIn) set(ev *identityv1.WatchSignInResponse) {
 	switch ev.GetState() {
 	case identityv1.WatchSignInResponse_STATE_BIND_DEVICE, identityv1.WatchSignInResponse_STATE_REFUSED, identityv1.WatchSignInResponse_STATE_EXPIRED:
 		p.terminal = true
+		p.stop()
 	}
 	close(p.changed)
 	p.changed = make(chan struct{})
+}
+
+// stop ends the background poll of a sign-in by a code, if there is one.
+func (p *signIn) stop() {
+	if p.cancel != nil {
+		p.cancel()
+	}
 }
 
 // refuse is a refusal with a reason; the app learns the same on its watch.
@@ -267,18 +285,36 @@ func configOf(r *identityv1.SignInRules, name string) *identityv1.ProviderConfig
 }
 
 // enabled is the rules' entry for a provider when this node can sign people in with it: the
-// rules turn it on, the node holds its client secret, and the client id (the phone's, for
-// mobile) is set. It is the one test behind providerOf and the sign-in capabilities.
+// rules turn it on, the node holds its client secret (GitHub on a Mac needs none: it signs in
+// by a code), and the client id (the phone's, for mobile) is set. It is the one test behind providerOf and the sign-in capabilities.
 func (s *Service) enabled(r *identityv1.SignInRules, name string, mobile bool) (*identityv1.ProviderConfig, bool) {
 	c := configOf(r, name)
-	if c == nil || s.SignIn == nil || s.SignIn.Secrets[name] == "" {
+	if c == nil || s.SignIn == nil {
 		return nil, false
 	}
-	id := c.GetClientId()
-	if mobile {
-		id = c.GetMobileClientId()
+	if s.SignIn.Secrets[name] == "" && (name != provider.NameGitHub || mobile) { // GitHub on a Mac signs in by a code with no secret
+		return nil, false
 	}
-	return c, id != ""
+	return c, s.clientID(c, name, mobile) != ""
+}
+
+// clientID is the rules' public client id (the phone's, for mobile), else the node's own: the
+// built-in app of this build or the one identity.sso.<provider>.client_id names. The phone has
+// no built-in app.
+func (s *Service) clientID(c *identityv1.ProviderConfig, name string, mobile bool) string {
+	if mobile {
+		return c.GetMobileClientId()
+	}
+	if id := c.GetClientId(); id != "" {
+		return id
+	}
+	return s.SignIn.ClientIDs[name]
+}
+
+// byCode is whether a sign-in with this provider is made by a code: GitHub with no client
+// secret, or with identity.sso.github.device set.
+func (s *Service) byCode(name string, mobile bool) bool {
+	return !mobile && name == provider.NameGitHub && (s.SignIn.Secrets[name] == "" || s.SignIn.Device)
 }
 
 // providerOf builds the provider for one sign-in from the rules' client id and the node's
@@ -289,10 +325,7 @@ func (s *Service) providerOf(r *identityv1.SignInRules, name string, mobile bool
 		return nil, nil, false
 	}
 	cfg := s.SignIn.Base[name]
-	cfg.ClientID, cfg.ClientSecret = c.GetClientId(), s.SignIn.Secrets[name]
-	if mobile {
-		cfg.ClientID = c.GetMobileClientId()
-	}
+	cfg.ClientID, cfg.ClientSecret = s.clientID(c, name, mobile), s.SignIn.Secrets[name]
 	switch name {
 	case provider.NameGoogle:
 		return provider.NewGoogle(cfg), c, true
@@ -396,16 +429,38 @@ func (s *Service) StartProviderSignIn(ctx context.Context, req *identityv1.Start
 	p.challenge = provider.Challenge(p.verifier)
 	copy(p.deviceKeyHash[:], req.GetDeviceKeyHash())
 	_, _ = rand.Read(p.completion[:])
-	authURL, err := prov.Start(provider.StartParams{RedirectURI: redirect, State: p.state, Nonce: p.nonce, Challenge: p.challenge})
-	if err != nil {
-		return nil, status.Error(codes.Internal, "the provider's address was not made")
+	if s.full(now) { // before the provider is asked for a code that would only be dropped
+		return nil, status.Error(codes.ResourceExhausted, "too many sign-ins are open on this node")
 	}
 	resp := &identityv1.StartProviderSignInResponse{
 		ExpiresAt: timestamppb.New(p.expires), SignInId: p.id, CompletionKey: p.completion[:],
 	}
-	if req.GetMobile() {
-		resp.AuthorizationUrl = authURL // the phone opens the provider itself; its app link comes back
+	var authURL string
+	if df, ok := prov.(provider.DeviceFlow); ok && s.byCode(name, req.GetMobile()) {
+		dev, err := df.StartDevice(ctx)
+		if err != nil {
+			return nil, status.Error(codes.Unavailable, "the provider did not give a code")
+		}
+		p.device = dev
+		if dev.Expiry.Before(p.expires) && !dev.Expiry.IsZero() {
+			p.expires = dev.Expiry
+			resp.ExpiresAt = timestamppb.New(p.expires)
+		}
+		resp.Device = &identityv1.DeviceAuthorization{
+			UserCode: dev.UserCode, VerificationUri: dev.VerificationURI,
+			ExpiresIn: int32(max(0, time.Until(p.expires).Seconds())), Interval: int32(dev.Interval / time.Second),
+		}
 	} else {
+		var err error
+		if authURL, err = prov.Start(provider.StartParams{RedirectURI: redirect, State: p.state, Nonce: p.nonce, Challenge: p.challenge}); err != nil {
+			return nil, status.Error(codes.Internal, "the provider's address was not made")
+		}
+	}
+	switch {
+	case p.device != nil:
+	case req.GetMobile():
+		resp.AuthorizationUrl = authURL // the phone opens the provider itself; its app link comes back
+	default:
 		p.authURL, p.begin = authURL, randText(16)
 		resp.BeginUrl = "http://127.0.0.1:" + strconv.Itoa(port) + "/signin/begin/" + p.begin
 	}
@@ -422,7 +477,43 @@ func (s *Service) StartProviderSignIn(ctx context.Context, req *identityv1.Start
 		g.byBegin[p.begin] = p
 	}
 	p.ev = &identityv1.WatchSignInResponse{State: identityv1.WatchSignInResponse_STATE_WAITING_BROWSER}
+	if p.device != nil {
+		p.codeSeen = true // no callback or finish may take this state: the poll below is the only way in
+		p.pollCtx, p.cancel = context.WithDeadline(context.Background(), p.expires)
+		go s.pollDevice(p.pollCtx, p, prov.(provider.DeviceFlow))
+	}
 	return resp, nil
+}
+
+// full is whether the node already holds its most open sign-ins (after the expired ones go).
+func (s *Service) full(now time.Time) bool {
+	g := &s.sso
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.init()
+	g.sweep(now)
+	return len(g.byState) >= maxSignIns
+}
+
+// pollDevice is the gateway's side of a sign-in by a code: it polls the provider until the
+// person has typed the code, then runs the same rules as the code flow. It ends on denial,
+// expiry or a cancel (the context). The provider's token stays in this goroutine's Identity.
+func (s *Service) pollDevice(ctx context.Context, p *signIn, df provider.DeviceFlow) {
+	defer p.stop()
+	out := s.admit(ctx, p, func(ctx context.Context, _ provider.Provider) (*provider.Identity, error) {
+		return df.AwaitDevice(ctx, p.device)
+	})
+	g := &s.sso
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if p.terminal { // cancelled or expired while polling: it already said so
+		return
+	}
+	if p.cancelled { // cancelled while the provider answered: what the exchange made is dropped, the watch keeps "cancelled"
+		g.forget(out)
+		return
+	}
+	s.settle(p, out)
 }
 
 // hostPort is the port of a loopback Host (the address a caller reached the gateway on), when it
@@ -553,6 +644,12 @@ func (s *Service) finish(ctx context.Context, p *signIn, code, verifier string) 
 		g.forget(out)
 		return refused(reasonCancelled, out.GetAccountLabel())
 	}
+	s.settle(p, out)
+	return out
+}
+
+// settle sets the sign-in's event from the outcome. The caller holds mu.
+func (s *Service) settle(p *signIn, out *identityv1.FinishProviderSignInResponse) {
 	switch out.Outcome {
 	case identityv1.FinishProviderSignInResponse_OUTCOME_BIND_DEVICE:
 		p.set(&identityv1.WatchSignInResponse{
@@ -566,12 +663,20 @@ func (s *Service) finish(ctx context.Context, p *signIn, code, verifier string) 
 	default:
 		p.refuse(out.Reason, out.AccountLabel)
 	}
-	return out
 }
 
 // exchange is the work that waits for the provider: the code for the proven person, the
 // rules, and the answer. It holds no lock while it waits.
 func (s *Service) exchange(ctx context.Context, p *signIn, code, verifier string) *identityv1.FinishProviderSignInResponse {
+	return s.admit(ctx, p, func(ctx context.Context, prov provider.Provider) (*provider.Identity, error) {
+		return prov.Exchange(ctx, provider.ExchangeParams{Code: code, Verifier: verifier, RedirectURI: p.redirect, Nonce: p.nonce})
+	})
+}
+
+// admit proves the person with prove (the code exchange, or the poll of a code typed at the
+// provider) and applies the rules: the one path from a proven account to BIND_DEVICE, a pending
+// request or a refusal.
+func (s *Service) admit(ctx context.Context, p *signIn, prove func(context.Context, provider.Provider) (*provider.Identity, error)) *identityv1.FinishProviderSignInResponse {
 	r := s.signInRules()
 	prov, _, ok := s.providerOf(r, p.provider, p.mobile)
 	if !ok {
@@ -581,8 +686,14 @@ func (s *Service) exchange(ctx context.Context, p *signIn, code, verifier string
 	if err != nil {
 		return refused(reasonSecretMissing, "")
 	}
-	id, err := prov.Exchange(ctx, provider.ExchangeParams{Code: code, Verifier: verifier, RedirectURI: p.redirect, Nonce: p.nonce})
+	id, err := prove(ctx, prov)
 	switch {
+	case errors.Is(err, provider.ErrDeviceExpired), errors.Is(err, context.DeadlineExceeded) && p.device != nil && ctx.Err() != nil:
+		return refused(reasonStateExpired, "") // only the pending sign-in's own end is an expiry; a provider timeout is provider_unavailable below
+	case errors.Is(err, provider.ErrDeviceDenied):
+		return refused(reasonCodeRefused, "")
+	case errors.Is(err, context.Canceled):
+		return refused(reasonStateUnknown, "")
 	case errors.Is(err, provider.ErrEmailUnverified):
 		return refused(reasonEmailUnverified, "")
 	case errors.Is(err, provider.ErrExchange), errors.Is(err, provider.ErrIDToken), errors.Is(err, provider.ErrNonce), errors.Is(err, provider.ErrAccount):

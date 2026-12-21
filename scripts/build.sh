@@ -74,6 +74,20 @@ if [ -n "${AHTO_BUNDLE_KEY:-}" ]; then
 	fi
 	ldflags="${ldflags} -X github.com/inorbithr/ahto/cli.publisherKey=${AHTO_BUNDLE_KEY}"
 fi
+# The secret of ahto's Google desktop sign-in app (atlas/rfc/0059, 2026-12-21). The release workflow
+# sets AHTO_GOOGLE_CLIENT_SECRET from a CI secret; it goes into the binary with -X and is never in the
+# repository, a log or an echo (nothing here prints ldflags). A build from source leaves it unset and
+# uses identity.sso.google.client_secret_file.
+if [ -n "${AHTO_GOOGLE_CLIENT_SECRET:-}" ]; then
+	# Google's secret is letters, digits, - and _ only: the value goes into -ldflags, so no space or flag may pass.
+	case "$AHTO_GOOGLE_CLIENT_SECRET" in
+	*[!A-Za-z0-9_-]*)
+		echo "AHTO_GOOGLE_CLIENT_SECRET has a character a Google client secret does not (the value is not shown)" >&2
+		exit 1
+		;;
+	esac
+	ldflags="${ldflags} -X github.com/inorbithr/ahto/src/identity.builtInGoogleSecret=${AHTO_GOOGLE_CLIENT_SECRET}"
+fi
 # The floor of `ahto upgrade` (RFC 0054): the commit time of this build, UTC. A release
 # statement issued before it is older than this binary and is refused as a replay. Empty
 # outside a git checkout (a deploy copy). A build that carries a key (AHTO_BUNDLE_KEY) must

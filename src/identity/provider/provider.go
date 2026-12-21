@@ -177,6 +177,8 @@ type Endpoints struct {
 	Keys, Issuer string
 	// API is GitHub's REST root.
 	API string
+	// Device is GitHub's device authorization endpoint (RFC 8628).
+	Device string
 }
 
 // Config is one provider's settings. The client id is public and comes from the network's
@@ -219,6 +221,12 @@ var (
 	ErrNonce = errors.New("the ID token nonce does not match")
 	// ErrEmailUnverified is an account with no verified (primary) email.
 	ErrEmailUnverified = errors.New("the account has no verified email")
+	// ErrUnreachable is a provider that did not answer in time (an HTTP timeout, a network error).
+	ErrUnreachable = errors.New("the provider did not answer")
+	// ErrDeviceDenied is a person who refused the device code at the provider.
+	ErrDeviceDenied = errors.New("the person refused the sign-in at the provider")
+	// ErrDeviceExpired is a device code that was not entered in time.
+	ErrDeviceExpired = errors.New("the device code expired")
 	// ErrAccount is an account answer with no usable id.
 	ErrAccount = errors.New("the account answer is not usable")
 )

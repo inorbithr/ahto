@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -738,6 +739,9 @@ func serveBehindCaddy(t *testing.T, trusted string, s Settings) string {
 	if !ok {
 		t.Fatal("the Caddyfile template has no {% if ahto_domain %}: update this test")
 	}
+	// The tester link's block is off in this render; its header name is the default.
+	conf = regexp.MustCompile(`(?s)\{% if ahto_tester_link %\}.*?\{% endif %\}\n`).ReplaceAllString(conf, "")
+	conf = strings.ReplaceAll(conf, "{{ ahto_tester_link_header }}", DefaultTesterProxyHeader)
 	for _, r := range [][2]string{
 		{"{{ ahto_cloudflare_ranges | join(' ') }}", trusted},
 		{"reverse_proxy 127.0.0.1:8080", "reverse_proxy " + gu.Host},
@@ -1048,5 +1052,129 @@ func TestTesterWebSocketRechecked(t *testing.T) {
 	}
 	if !refused {
 		t.Error("a tester revoked after the upgrade kept the tester rate on its open socket")
+	}
+}
+
+// The temporary tester link: a proxy on this machine vouches for a request with a header that holds a shared
+// secret; such a request is limited at the tester rates, per client address. Every other request keeps its tier.
+func TestTesterProxy(t *testing.T) {
+	secret := strings.Repeat("ab", 32)
+	file := filepath.Join(t.TempDir(), "tester.secret")
+	if err := os.WriteFile(file, []byte(secret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	limits := Limits{Requests: Rate{PerSecond: 0.001, Burst: 2}, Calls: Rate{PerSecond: 0.001, Burst: 2}, Global: Rate{PerSecond: 1000, Burst: 1000},
+		Tester: Tester{Requests: Rate{PerSecond: 0.001, Burst: 6}, Calls: Rate{PerSecond: 0.001, Burst: 5}}}
+	link := limits
+	link.TesterProxy = TesterProxy{SecretFile: file}
+	// calls makes calls from peer (a socket address) for client ip with the given header values until the first refusal.
+	serve := func(t *testing.T, l Limits) func(peer, ip string, h ...string) int {
+		g, _ := serveBehindProxy(t, Settings{Limits: l}, Options{Local: []Local{echo(t, "echo")}})
+		return func(peer, ip string, h ...string) int {
+			n := 0
+			for n < 20 {
+				req := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/echo/say", strings.NewReader(`{"text":"x"}`))
+				req.RemoteAddr = peer
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set(proxied, ip)
+				for i := 0; i+1 < len(h); i += 2 {
+					req.Header.Set(h[i], h[i+1])
+				}
+				rec := httptest.NewRecorder()
+				g.Router().ServeHTTP(rec, req)
+				if rec.Code != http.StatusOK {
+					break
+				}
+				n++
+			}
+			return n
+		}
+	}
+	const local, remote = "127.0.0.1:5000", "203.0.113.9:5000"
+	calls := serve(t, link)
+	for _, c := range []struct {
+		name, peer, ip string
+		h              []string
+		want           int
+	}{
+		{"loopback peer, right secret: the tester burst", local, "203.0.113.1", []string{DefaultTesterProxyHeader, secret}, 5},
+		{"the same address again: its bucket is spent (per address)", local, "203.0.113.1", []string{DefaultTesterProxyHeader, secret}, 0},
+		{"another address: a bucket of its own", local, "203.0.113.2", []string{DefaultTesterProxyHeader, secret}, 5},
+		{"wrong secret: the client burst", local, "203.0.113.3", []string{DefaultTesterProxyHeader, secret[:63] + "c"}, 2},
+		{"short secret: the client burst", local, "203.0.113.4", []string{DefaultTesterProxyHeader, secret[:10]}, 2},
+		{"no header: the client burst", local, "203.0.113.5", nil, 2},
+		{"untrusted peer, right secret: the client burst", remote, "203.0.113.6", []string{DefaultTesterProxyHeader, secret}, 2},
+	} {
+		if got := calls(c.peer, c.ip, c.h...); got != c.want {
+			t.Errorf("%s: %d calls, want %d", c.name, got, c.want)
+		}
+	}
+
+	// Off by default: with no tester_proxy a right header changes nothing.
+	off := serve(t, limits)
+	if got := off(local, "203.0.113.7", DefaultTesterProxyHeader, secret); got != 2 {
+		t.Errorf("tester_proxy unset: %d calls, want the client burst 2", got)
+	}
+
+	// The secret file is read at start: a missing or short one stops the gateway, and its error never holds the secret.
+	for name, path := range map[string]string{"missing": filepath.Join(t.TempDir(), "none"), "short": func() string {
+		p := filepath.Join(t.TempDir(), "short")
+		_ = os.WriteFile(p, []byte("tooshort-secret"), 0o600)
+		return p
+	}()} {
+		bad := limits
+		bad.TesterProxy = TesterProxy{SecretFile: path}
+		_, err := New(t.Context(), Settings{Limits: bad}, Options{Version: "test"})
+		if err == nil {
+			t.Errorf("%s secret file: no error", name)
+		} else if strings.Contains(err.Error(), "tooshort-secret") {
+			t.Errorf("%s secret file: the error holds the secret: %v", name, err)
+		}
+	}
+
+	// A set tester_proxy turns the tier on with its default rates and a default header.
+	var s Settings
+	s.Limits.TesterProxy = TesterProxy{SecretFile: file}
+	s.SetDefaults()
+	if !s.Limits.Tester.On() || s.Limits.TesterProxy.Header != DefaultTesterProxyHeader {
+		t.Errorf("defaults with tester_proxy: %+v", s.Limits)
+	}
+}
+
+// BenchmarkGuard is the per-request classing in the guard: a client behind a proxy (no tester link),
+// and the same with the link set, a request that passed the password and one that carries no header.
+func BenchmarkGuard(b *testing.B) {
+	file := filepath.Join(b.TempDir(), "s")
+	secret := strings.Repeat("ab", 32)
+	_ = os.WriteFile(file, []byte(secret), 0o600)
+	for _, c := range []struct {
+		name   string
+		link   bool
+		header string
+	}{{"off", false, ""}, {"link_no_header", true, ""}, {"link_vouched", true, secret}} {
+		b.Run(c.name, func(b *testing.B) {
+			s := Settings{AllowRemote: true, Limits: Limits{Requests: Rate{Off: true}, Calls: Rate{Off: true}}}
+			if c.link {
+				s.Limits.TesterProxy = TesterProxy{SecretFile: file}
+			}
+			s.SetDefaults()
+			g, err := New(b.Context(), s, Options{Version: "test"})
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.Cleanup(g.Close)
+			h := g.guard(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+			req := httptest.NewRequestWithContext(b.Context(), "GET", "/healthz", nil)
+			req.RemoteAddr = "127.0.0.1:5000"
+			req.Header.Set(proxied, "203.0.113.1")
+			w := httptest.NewRecorder()
+			b.ReportAllocs()
+			for b.Loop() {
+				if c.header != "" {
+					req.Header[DefaultTesterProxyHeader] = []string{c.header}
+				}
+				h.ServeHTTP(w, req)
+			}
+		})
 	}
 }
