@@ -313,6 +313,11 @@ pub struct JoinNetworkRequest {
     /// network too.
     #[prost(string, repeated, tag="4")]
     pub listen: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Move a global p2p.announce into the one network already there, so this second network can
+    /// be added (each network then sets its own announce). Without it that case is refused
+    /// (settings_invalid, metadata can_move_announce=true).
+    #[prost(bool, tag="5")]
+    pub move_announce: bool,
 }
 /// JoinNetworkResponse is the output of JoinNetwork.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -339,6 +344,9 @@ pub struct JoinNetworkResponse {
     /// key to, to send with the peer ID. Empty otherwise.
     #[prost(string, tag="7")]
     pub grant_key: ::prost::alloc::string::String,
+    /// The id of the network the global p2p.announce moved into, when move_announce moved it.
+    #[prost(string, tag="8")]
+    pub moved_announce_to: ::prost::alloc::string::String,
 }
 /// CreateNetworkRequest is the input of CreateNetwork.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -350,6 +358,15 @@ pub struct CreateNetworkRequest {
     /// network too. Empty takes p2p.listen.
     #[prost(string, repeated, tag="2")]
     pub listen: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Make a network that takes invites: also makes its CA key and the membership log's genesis
+    /// and saves the ca line, so CreateInvite works at once (the CA key stays on this node).
+    #[prost(bool, tag="3")]
+    pub takes_invites: bool,
+    /// Move a global p2p.announce into the one network already there, so this second network can
+    /// be added. Without it that case is refused (settings_invalid, metadata
+    /// can_move_announce=true).
+    #[prost(bool, tag="4")]
+    pub move_announce: bool,
 }
 /// CreateNetworkResponse is the output of CreateNetwork.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -366,6 +383,16 @@ pub struct CreateNetworkResponse {
     /// Always true: the gateway starts the network at its next restart.
     #[prost(bool, tag="4")]
     pub restart_required: bool,
+    /// Whether the network takes invites (the request's takes_invites): this node holds its CA
+    /// key. ListNetworks and GetSelf say it with holds_ca_key.
+    #[prost(bool, tag="5")]
+    pub takes_invites: bool,
+    /// The network's fingerprint, with takes_invites; empty otherwise.
+    #[prost(string, tag="6")]
+    pub fingerprint: ::prost::alloc::string::String,
+    /// The id of the network the global p2p.announce moved into, when move_announce moved it.
+    #[prost(string, tag="7")]
+    pub moved_announce_to: ::prost::alloc::string::String,
 }
 /// AdmitMemberRequest is the input of AdmitMember. It holds secrets.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
