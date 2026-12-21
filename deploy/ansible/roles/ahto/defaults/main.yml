@@ -125,6 +125,8 @@ ahto_tester_link_caddy_secret_file: /etc/caddy/tester-link.secret
 # the owner reads once over ssh and deletes. No agent reads it; a rerun does not make a new one while the secret exists.
 ahto_tester_link_hash_file: /etc/caddy/tester-link.hash
 ahto_tester_link_password_file: /root/ahto-tester-link.password
+# The owner of ahto.yaml after the block edit (root; the test of the step runs as a user).
+ahto_tester_link_config_owner: root
 ahto_tester_link_hash: ""  # set from the hash file by tasks/tester_link.yml
 # The p2p relay node (docs/p2p.md): empty on the demo, so ahto.yaml has no p2p section. The repo's
 # vars/demo-relay.yml sets ahto_p2p_relay (the settings every host shares, with its one network's

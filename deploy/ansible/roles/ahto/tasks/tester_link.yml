@@ -57,6 +57,9 @@
   no_log: true
   when: ahto_tester_link | bool
 
+- name: Put the tester proxy setting in an existing ahto.yaml, or take it out (tasks/tester_link_config.yml)
+  ansible.builtin.include_tasks: tester_link_config.yml
+
 - name: Say where the password is (never what it is)
   ansible.builtin.debug:
     msg: >-

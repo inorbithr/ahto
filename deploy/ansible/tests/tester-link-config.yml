@@ -1,0 +1,167 @@
+---
+# The tester proxy block of an existing ahto.yaml (tasks/tester_link_config.yml, tag ahto_tester_link) on a scratch file that
+# holds the identity block (protocol.limits.tester), the p2p block and hand-tuned keys. No host is touched. It proves:
+#   1. on, the file gains only the tester_proxy lines, under the one `limits:` the identity block has (no second
+#      protocol.limits), parses, and every other byte is the original;
+#   2. a second run changes nothing;
+#   3. off removes only those lines: the file is the original again;
+#   4. a file with no limits at all gets the lines under protocol with their own `limits:`;
+#   5. a setting the file already has outside the block (the template's) is kept and none is written twice;
+#   6. no file (a fresh host: the template writes it) changes nothing and does not fail.
+# Run by scripts/deploy-check.sh ansible.
+- name: Check the tester proxy block of ahto.yaml
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ahto_config_path: "{{ scratch.path }}/ahto.yaml"
+    ahto_tester_link_config_group: "{{ lookup('ansible.builtin.pipe', 'id -gn') }}"
+    ahto_tester_link_config_owner: "{{ lookup('ansible.builtin.env', 'USER') }}"
+    ahto_tester_link_header: X-Ahto-Tester
+    ahto_tester_link_secret_file: /etc/ahto/tester-link.secret
+    base: |
+      # hand tuned: keep
+      public: true
+      protocol:
+        listen: 127.0.0.1:8080
+        allow_remote: true
+      p2p:
+        listen: [/ip4/127.0.0.1/tcp/4101]
+    templated_text: |
+      public: true
+      protocol:
+        listen: 127.0.0.1:8080
+        limits:
+          tester_proxy:
+            header: X-Ahto-Tester
+            secret_file: /etc/ahto/tester-link.secret
+    identity: |
+      protocol:
+        listen: 127.0.0.1:8080
+        allow_remote: true
+        # BEGIN ANSIBLE MANAGED tester tier (ahto_identity)
+        limits:
+          tester:
+            requests: {per_second: 200, burst: 2000}
+        # END ANSIBLE MANAGED tester tier (ahto_identity)
+      p2p:
+        listen: [/ip4/127.0.0.1/tcp/4101]
+  tasks:
+    - name: Make a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: scratch
+
+    - name: Write the identity file
+      ansible.builtin.copy: {content: "{{ identity }}", dest: "{{ ahto_config_path }}", mode: "0640"}
+
+    - name: Turn it on
+      ansible.builtin.include_tasks: ../roles/ahto/tasks/tester_link_config.yml
+      vars: {ahto_tester_link: true}
+
+    - name: Read the file
+      ansible.builtin.slurp: {src: "{{ ahto_config_path }}"}
+      register: on1
+
+    - name: Turn it on again
+      ansible.builtin.include_tasks: ../roles/ahto/tasks/tester_link_config.yml
+      vars: {ahto_tester_link: true}
+
+    - name: Read the file again
+      ansible.builtin.slurp: {src: "{{ ahto_config_path }}"}
+      register: on2
+
+    - name: Check on
+      vars:
+        text: "{{ on1.content | b64decode }}"
+        lines: "{{ text | split('\n') | difference(identity | split('\n')) }}"
+        parsed: "{{ text | from_yaml }}"
+      ansible.builtin.assert:
+        that:
+          - on2.content == on1.content
+          - text | regex_findall('(?m)^  limits:') | length == 1
+          - parsed.protocol.limits.tester.requests.burst == 2000
+          - "parsed.protocol.limits.tester_proxy == {'header': 'X-Ahto-Tester', 'secret_file': '/etc/ahto/tester-link.secret'}"
+          - parsed.p2p.listen == ['/ip4/127.0.0.1/tcp/4101']
+          # only the three lines of the block and its two markers are new
+          - lines | reject('equalto', '') | length == 5
+        quiet: true
+
+    - name: Turn it off
+      ansible.builtin.include_tasks: ../roles/ahto/tasks/tester_link_config.yml
+      vars: {ahto_tester_link: false}
+
+    - name: Read the file after off
+      ansible.builtin.slurp: {src: "{{ ahto_config_path }}"}
+      register: after_off
+
+    - name: Check off
+      ansible.builtin.assert:
+        that: (after_off.content | b64decode) == identity
+        quiet: true
+
+    - name: A file with no limits
+      ansible.builtin.copy: {content: "{{ base }}", dest: "{{ ahto_config_path }}", mode: "0640"}
+
+    - name: Turn it on there
+      ansible.builtin.include_tasks: ../roles/ahto/tasks/tester_link_config.yml
+      vars: {ahto_tester_link: true}
+
+    - name: Read the file with no limits
+      ansible.builtin.slurp: {src: "{{ ahto_config_path }}"}
+      register: nolimits
+
+    - name: Check it
+      vars:
+        parsed: "{{ nolimits.content | b64decode | from_yaml }}"
+      ansible.builtin.assert:
+        that:
+          - (nolimits.content | b64decode) | regex_findall('(?m)^  limits:') | length == 1
+          - parsed.protocol.limits.tester_proxy.header == 'X-Ahto-Tester'
+          - parsed.protocol.listen == '127.0.0.1:8080'
+        quiet: true
+
+    - name: Turn it off there
+      ansible.builtin.include_tasks: ../roles/ahto/tasks/tester_link_config.yml
+      vars: {ahto_tester_link: false}
+
+    - name: Read it
+      ansible.builtin.slurp: {src: "{{ ahto_config_path }}"}
+      register: nolimits_off
+
+    - name: A file the template wrote, with the setting outside any block
+      ansible.builtin.copy:
+        content: "{{ templated_text }}"
+        dest: "{{ ahto_config_path }}"
+        mode: "0640"
+
+    - name: Turn it on over it
+      ansible.builtin.include_tasks: ../roles/ahto/tasks/tester_link_config.yml
+      vars: {ahto_tester_link: true}
+
+    - name: Read the template's file
+      ansible.builtin.slurp: {src: "{{ ahto_config_path }}"}
+      register: kept
+
+    - name: Check the template's setting stays alone, and a missing file is no failure
+      ansible.builtin.assert:
+        that:
+          - (nolimits_off.content | b64decode) == base
+          - (kept.content | b64decode) == templated_text
+        quiet: true
+
+    - name: Remove the file
+      ansible.builtin.file: {path: "{{ ahto_config_path }}", state: absent}
+
+    - name: Run with no file
+      ansible.builtin.include_tasks: ../roles/ahto/tasks/tester_link_config.yml
+      vars: {ahto_tester_link: true}
+
+    - name: Remove the scratch directory
+      ansible.builtin.file: {path: "{{ scratch.path }}", state: absent}
+      changed_when: false
+
+  handlers:
+    - name: Restart ahto
+      ansible.builtin.debug:
+        msg: restart
