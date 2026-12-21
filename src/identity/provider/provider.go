@@ -221,6 +221,8 @@ var (
 	ErrNonce = errors.New("the ID token nonce does not match")
 	// ErrEmailUnverified is an account with no verified (primary) email.
 	ErrEmailUnverified = errors.New("the account has no verified email")
+	// ErrUnreachable is a provider that did not answer in time (an HTTP timeout, a network error).
+	ErrUnreachable = errors.New("the provider did not answer")
 	// ErrDeviceDenied is a person who refused the device code at the provider.
 	ErrDeviceDenied = errors.New("the person refused the sign-in at the provider")
 	// ErrDeviceExpired is a device code that was not entered in time.

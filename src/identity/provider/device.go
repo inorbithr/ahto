@@ -67,9 +67,13 @@ func (g *GitHub) StartDevice(ctx context.Context) (*Device, error) {
 	if da.DeviceCode == "" || da.UserCode == "" || da.VerificationURI == "" {
 		return nil, fail(NameGitHub, ErrExchange, "the device answer is incomplete", da.DeviceCode)
 	}
+	interval := time.Duration(da.Interval) * time.Second
+	if interval <= 0 {
+		interval = 5 * time.Second // RFC 8628, 3.2: a client uses 5 when none is given
+	}
 	return &Device{
 		UserCode: da.UserCode, VerificationURI: da.VerificationURI, Expiry: da.Expiry,
-		Interval: time.Duration(da.Interval) * time.Second, code: forge.Secret(da.DeviceCode),
+		Interval: interval, code: forge.Secret(da.DeviceCode),
 	}, nil
 }
 
@@ -86,12 +90,16 @@ func (g *GitHub) AwaitDevice(ctx context.Context, d *Device) (*Identity, error) 
 		switch {
 		case errors.As(err, &re) && re.ErrorCode == "access_denied":
 			return nil, fail(NameGitHub, ErrDeviceDenied, "", secrets...)
-		case errors.As(err, &re) && re.ErrorCode == "expired_token", errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil:
+		case errors.As(err, &re) && re.ErrorCode == "expired_token":
 			return nil, fail(NameGitHub, ErrDeviceExpired, "", secrets...)
 		case ctx.Err() != nil:
-			return nil, ctx.Err()
+			return nil, ctx.Err() // the caller's own end: a cancel, or its deadline
+		case errors.As(err, &re):
+			return nil, fail(NameGitHub, ErrExchange, retrieveReason(err), secrets...)
+		case !d.Expiry.IsZero() && !time.Now().Before(d.Expiry):
+			return nil, fail(NameGitHub, ErrDeviceExpired, "", secrets...) // the code's own time ran out
 		}
-		return nil, fail(NameGitHub, ErrExchange, retrieveReason(err), secrets...)
+		return nil, fail(NameGitHub, ErrUnreachable, "", secrets...) // an HTTP timeout or a network error is not an expiry
 	}
 	if tok.AccessToken == "" {
 		return nil, fail(NameGitHub, ErrExchange, "the answer has no access token")

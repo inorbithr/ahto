@@ -424,6 +424,9 @@ func (s *Service) StartProviderSignIn(ctx context.Context, req *identityv1.Start
 	p.challenge = provider.Challenge(p.verifier)
 	copy(p.deviceKeyHash[:], req.GetDeviceKeyHash())
 	_, _ = rand.Read(p.completion[:])
+	if s.full(now) { // before the provider is asked for a code that would only be dropped
+		return nil, status.Error(codes.ResourceExhausted, "too many sign-ins are open on this node")
+	}
 	resp := &identityv1.StartProviderSignInResponse{
 		ExpiresAt: timestamppb.New(p.expires), SignInId: p.id, CompletionKey: p.completion[:],
 	}
@@ -475,6 +478,16 @@ func (s *Service) StartProviderSignIn(ctx context.Context, req *identityv1.Start
 		go s.pollDevice(p.pollCtx, p, prov.(provider.DeviceFlow))
 	}
 	return resp, nil
+}
+
+// full is whether the node already holds its most open sign-ins (after the expired ones go).
+func (s *Service) full(now time.Time) bool {
+	g := &s.sso
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.init()
+	g.sweep(now)
+	return len(g.byState) >= maxSignIns
 }
 
 // pollDevice is the gateway's side of a sign-in by a code: it polls the provider until the
@@ -670,8 +683,8 @@ func (s *Service) admit(ctx context.Context, p *signIn, prove func(context.Conte
 	}
 	id, err := prove(ctx, prov)
 	switch {
-	case errors.Is(err, provider.ErrDeviceExpired), errors.Is(err, context.DeadlineExceeded):
-		return refused(reasonStateExpired, "")
+	case errors.Is(err, provider.ErrDeviceExpired), errors.Is(err, context.DeadlineExceeded) && p.device != nil && ctx.Err() != nil:
+		return refused(reasonStateExpired, "") // only the pending sign-in's own end is an expiry; a provider timeout is provider_unavailable below
 	case errors.Is(err, provider.ErrDeviceDenied):
 		return refused(reasonCodeRefused, "")
 	case errors.Is(err, context.Canceled):

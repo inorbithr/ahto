@@ -603,3 +603,38 @@ func TestGitHubDeviceStartRefused(t *testing.T) {
 		t.Errorf("no client id: %v", err)
 	}
 }
+
+// A provider that hangs past the HTTP client's timeout is unreachable, never "expired"; a device
+// answer with no interval gets RFC 8628's 5 seconds.
+func TestGitHubDeviceTimeoutIsNotExpiry(t *testing.T) {
+	t.Parallel()
+	fake := providertest.New(t)
+	stop := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/device") {
+			_, _ = fmt.Fprint(w, `{"device_code":"dc","user_code":"AAAA-BBBB","verification_uri":"https://github.com/login/device","expires_in":900}`)
+			return
+		}
+		select { // the token endpoint never answers
+		case <-stop:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() { close(stop); slow.Close() })
+	cfg := fake.GitHubConfig()
+	cfg.HTTP = &http.Client{Timeout: 200 * time.Millisecond}
+	cfg.Endpoints.Device, cfg.Endpoints.Token = slow.URL+"/device", slow.URL+"/token"
+	gh := provider.NewGitHub(cfg)
+	d, err := gh.StartDevice(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Interval != 5*time.Second {
+		t.Errorf("interval = %v, want the RFC default of 5s", d.Interval)
+	}
+	d.Interval = time.Second
+	_, err = gh.AwaitDevice(t.Context(), d)
+	if !errors.Is(err, provider.ErrUnreachable) || errors.Is(err, provider.ErrDeviceExpired) {
+		t.Errorf("err = %v, want unreachable and not expired", err)
+	}
+}

@@ -2,6 +2,8 @@ package identity
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -169,5 +171,42 @@ func TestDeviceSignInCancel(t *testing.T) {
 	case <-p.pollCtx.Done():
 	case <-time.After(2 * time.Second):
 		t.Fatal("the poll was not stopped by the cancel")
+	}
+}
+
+// A node with its most sign-ins open refuses a device start before it asks GitHub for a code.
+func TestDeviceStartChecksCapacityFirst(t *testing.T) {
+	t.Parallel()
+	f := deviceFix(t)
+	g := &f.svc.sso
+	g.mu.Lock()
+	g.init()
+	for i := range maxSignIns {
+		g.byState[string(rune('a'+i%26))+strings.Repeat("x", i)] = &signIn{expires: time.Now().Add(time.Hour), changed: make(chan struct{})}
+	}
+	g.mu.Unlock()
+	if _, err := f.tryStart(identityv1.Provider_PROVIDER_GITHUB, newDevice(t)); err == nil {
+		t.Fatal("a full node started a sign-in")
+	}
+	if slices.Contains(f.ps.Calls(), "POST /github/device") {
+		t.Fatal("GitHub was asked for a code that would be dropped")
+	}
+}
+
+// A GitHub that stops answering ends the sign-in with provider_unavailable, not state_expired.
+func TestDeviceTimeoutIsUnavailable(t *testing.T) {
+	t.Parallel()
+	f := deviceFix(t)
+	cfg := f.svc.SignIn.Base[provider.NameGitHub]
+	stop := make(chan struct{})
+	hang := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-stop })) // never answers
+	t.Cleanup(hang.Close)
+	t.Cleanup(func() { close(stop) }) // runs first: lets the handler go so Close returns
+	cfg.HTTP = &http.Client{Timeout: 300 * time.Millisecond}
+	cfg.Endpoints.Token = hang.URL
+	f.svc.SignIn.Base[provider.NameGitHub] = cfg
+	s := f.start(t, identityv1.Provider_PROVIDER_GITHUB, newDevice(t))
+	if ev := f.watch(t, s.resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_REFUSED); ev.GetReason() != reasonUnavailable {
+		t.Fatalf("reason = %q, want %q", ev.GetReason(), reasonUnavailable)
 	}
 }
