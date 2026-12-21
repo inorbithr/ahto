@@ -4713,8 +4713,10 @@ the admin check, the name and role validation and the response, and a second RPC
 all of that. With replace the call writes the existing revoke draft for the workload (the one
 `Revoke` uses) and then the admit with the new bits, the same name (a name in the call renames)
 and the same expiry. The entries are two commits, so a failure of the second says the workload
-is revoked and not admitted now. Role grants end with the old admission (they hang on its hash)
-and are given again with `GrantRole`. `Workload.transport_roles` lists every role; `transport_role`
+is revoked and not admitted now. Role grants hang on the admission's hash, so the revoke ends
+them; replace reads them before the revoke and writes each again after the admit (expired ones
+are dropped), and a failed write names the grants not restored (supervisor hold, 2026-12-21).
+Other peers see a brief revoke, so live connections to the node may drop. `Workload.transport_roles` lists every role; `transport_role`
 stays the first. The command line is `ahto identity admit-workload` (`--role` repeated,
 `--replace`): no command called `AdmitWorkload` before, and `ahto p2p admit` is the v1 file log's.
 

@@ -24,11 +24,11 @@ func identityAdmitWorkloadCommand() *ucli.Command {
 			"where the gateway is. `--role` repeats: `--role bootstrap --role relay --role member` makes a public relay node " +
 			"(member when none is given; client cannot be combined). The node holds no role until it is granted one. " +
 			"`--replace` changes the roles of a node that is admitted: it writes the revoke of the admission and the admit " +
-			"with the new roles under the same name and expiry, and the node's role grants end with the old admission.",
+			"with the new roles under the same name and expiry, and writes its role grants again. Other peers see a brief revoke, so live connections to that node may drop.",
 		Flags: []ucli.Flag{listenFlag,
 			&ucli.StringFlag{Name: "name", Usage: "a label for the node (with --replace, empty keeps the current one)"},
 			&ucli.StringSliceFlag{Name: "role", Usage: "member, bootstrap, relay or client; repeat for several (default member)"},
-			&ucli.BoolFlag{Name: "replace", Usage: "change the roles of a node that is admitted"},
+			&ucli.BoolFlag{Name: "replace", Usage: "change the roles of a node that is admitted (other peers see a brief revoke, so live connections to that node may drop)"},
 		},
 		Action: identityAdmitWorkload,
 	}

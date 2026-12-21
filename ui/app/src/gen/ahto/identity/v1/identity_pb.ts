@@ -1580,7 +1580,7 @@ export type AdmitWorkloadRequest = Message<"ahto.identity.v1.AdmitWorkloadReques
   /**
    * Change the roles of a workload that is admitted now: the call revokes its admission and
    * admits it again with these roles, under the same name (name may then be empty) and
-   * expiry. Its role grants end with the old admission and are given again with GrantRole.
+   * expiry, and writes its role grants again after the admit (an error names any not restored).
    * FAILED_PRECONDITION when the peer is not an active workload.
    *
    * @generated from field: bool replace = 5;

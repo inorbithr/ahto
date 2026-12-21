@@ -3765,7 +3765,7 @@ type AdmitWorkloadRequest struct {
 	TransportRoles []TransportRole `protobuf:"varint,4,rep,packed,name=transport_roles,json=transportRoles,proto3,enum=ahto.identity.v1.TransportRole" json:"transport_roles,omitempty"`
 	// Change the roles of a workload that is admitted now: the call revokes its admission and
 	// admits it again with these roles, under the same name (name may then be empty) and
-	// expiry. Its role grants end with the old admission and are given again with GrantRole.
+	// expiry, and writes its role grants again after the admit (an error names any not restored).
 	// FAILED_PRECONDITION when the peer is not an active workload.
 	Replace       bool `protobuf:"varint,5,opt,name=replace,proto3" json:"replace,omitempty"`
 	unknownFields protoimpl.UnknownFields

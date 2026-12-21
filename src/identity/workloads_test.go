@@ -273,6 +273,18 @@ func TestAdmitWorkloadReplace(t *testing.T) {
 		t.Fatalf("%d active rows for the peer", live)
 	}
 
+	// A granted workload keeps its grants across a replace: the same roles, resource and expiry.
+	if _, err := f.client.GrantRole(as, &identityv1.GrantRoleRequest{PrincipalId: pid.String(), Role: identityv1.Role_ROLE_MEMBER}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := f.client.AdmitWorkload(as, &identityv1.AdmitWorkloadRequest{PeerId: pid.String(), TransportRoles: []identityv1.TransportRole{relay, mem}, Replace: true}); err != nil ||
+		len(r.GetWorkload().GetGrants()) != 1 || r.GetWorkload().GetGrants()[0].GetRole() != identityv1.Role_ROLE_MEMBER {
+		t.Fatalf("grants after replace: %v, %v", r, err)
+	}
+	if g, _ := f.log.Snapshot().Lookup(pid); g.Roles == 0 {
+		t.Fatal("the log gives the workload no role after the replace")
+	}
+
 	// A new name goes along; a peer never admitted, a revoked one and a person's device are refused.
 	if r, err := f.client.AdmitWorkload(as, &identityv1.AdmitWorkloadRequest{PeerId: pid.String(), Name: "edge-2", TransportRole: relay, Replace: true}); err != nil || r.GetWorkload().GetName() != "edge-2" {
 		t.Fatalf("rename: %v, %v", r, err)

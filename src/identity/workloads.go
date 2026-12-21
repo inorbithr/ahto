@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
@@ -152,17 +154,18 @@ func (x *netIndex) workload(log *p2p.LogV2, id peer.ID, now int64) *identityv1.W
 	return nil
 }
 
-// liveWorkload is the name and expiry of the workload with peer id when it is admitted and
-// in force at unix time now.
-func (x *netIndex) liveWorkload(log *p2p.LogV2, id peer.ID, now int64) (name string, exp uint64, ok bool) {
+// liveWorkload is the name, expiry and grants (a copy, the ones that have not ended) of the
+// workload with peer id when it is admitted and in force at unix time now.
+func (x *netIndex) liveWorkload(log *p2p.LogV2, id peer.ID, now int64) (name string, exp uint64, grants []grantRow, ok bool) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	x.read(log)
 	w := x.workloads[string(id)]
 	if w == nil || stateOf(w.live, w.exp, now) != identityv1.State_STATE_ACTIVE {
-		return "", 0, false
+		return "", 0, nil, false
 	}
-	return w.name, w.exp, true
+	grants = slices.DeleteFunc(slices.Clone(w.grants), func(g grantRow) bool { return g.exp != 0 && uint64(now) >= g.exp }) //nolint:gosec // now is after 1970
+	return w.name, w.exp, grants, true
 }
 
 // ListWorkloads is the network's workloads in the order they were admitted, revoked ones
@@ -189,7 +192,8 @@ func (s *Service) ListWorkloads(ctx context.Context, req *identityv1.ListWorkloa
 // already, except with replace: that is the one way to change the roles of a workload
 // that is admitted, the log refusing an admit of a live peer, so it writes the revoke of
 // the admission and then the admit with the new roles, the same name (the request's name
-// when it gives one) and expiry. Its role grants end with the old admission. A failure
+// when it gives one) and expiry, and writes its role grants again after the admit; a
+// failure there names the ones not restored. A failure
 // between the two entries says that the workload is revoked and must be admitted again.
 // The gateway lets only an admin call it.
 func (s *Service) AdmitWorkload(ctx context.Context, req *identityv1.AdmitWorkloadRequest) (*identityv1.AdmitWorkloadResponse, error) {
@@ -204,15 +208,16 @@ func (s *Service) AdmitWorkload(ctx context.Context, req *identityv1.AdmitWorklo
 	name := req.GetName()
 	now := s.now().Unix()
 	var exp uint64
+	var keep []grantRow // the grants a replace writes again
 	if req.GetReplace() {
-		old, e, ok := s.audit.liveWorkload(s.log, pid, now)
+		old, e, grants, ok := s.audit.liveWorkload(s.log, pid, now)
 		if !ok {
 			return nil, status.Error(codes.FailedPrecondition, "the peer is not an admitted workload: replace changes the roles of one that is")
 		}
 		if name == "" {
 			name = old
 		}
-		exp = e
+		exp, keep = e, grants
 	}
 	if name == "" || !p2p.Text(name, p2p.MaxNote) {
 		return nil, status.Errorf(codes.InvalidArgument, "a name is 1 to %d bytes of text with no control characters", p2p.MaxNote)
@@ -257,6 +262,18 @@ func (s *Service) AdmitWorkload(ctx context.Context, req *identityv1.AdmitWorklo
 			return nil, status.Errorf(status.Code(err), "the workload's old admission is revoked and the admit with the new roles failed, so it is not admitted now: admit it again (%s)", status.Convert(err).Message())
 		}
 		return nil, err
+	}
+	// The grants hung on the old admission, which the revoke ended: they are written again
+	// against the new one.
+	for i, g := range keep {
+		gd := p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(g.roles), Expires: g.exp, F: [][]byte{[]byte(pid), []byte(g.glob)}}
+		if _, err := s.write(gd, cur.cred, ""); err != nil {
+			var lost []string
+			for _, l := range keep[i:] {
+				lost = append(lost, fmt.Sprintf("roles %d on %q", uint64(l.roles), l.glob))
+			}
+			return nil, status.Errorf(status.Code(err), "the workload's roles changed, but its grants were not all restored (not restored: %s): give them again with GrantRole (%s)", strings.Join(lost, ", "), status.Convert(err).Message())
+		}
 	}
 	return &identityv1.AdmitWorkloadResponse{Workload: s.audit.workload(s.log, pid, now)}, nil
 }
