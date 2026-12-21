@@ -46,6 +46,7 @@ const (
 	ArtifactService_SetArtifactRole_FullMethodName    = "/ahto.artifact.v1.ArtifactService/SetArtifactRole"
 	ArtifactService_SetMigrateFloor_FullMethodName    = "/ahto.artifact.v1.ArtifactService/SetMigrateFloor"
 	ArtifactService_ListArtifactOps_FullMethodName    = "/ahto.artifact.v1.ArtifactService/ListArtifactOps"
+	ArtifactService_WatchArtifacts_FullMethodName     = "/ahto.artifact.v1.ArtifactService/WatchArtifacts"
 )
 
 // ArtifactServiceClient is the client API for ArtifactService service.
@@ -97,6 +98,13 @@ type ArtifactServiceClient interface {
 	// floors included (ahto does not fold those, so this is how a client reads them). Paged
 	// with page_size and page_token.
 	ListArtifactOps(ctx context.Context, in *ListArtifactOpsRequest, opts ...grpc.CallOption) (*ListArtifactOpsResponse, error)
+	// Streams each artifact op as it is applied, from now on, or from after after_hlc first.
+	// With project, only the ops of that project's artifacts; with artifact, only that
+	// artifact's. A private artifact's ops (the node-local chain) go only to a caller with an
+	// unscoped tasks.write grant. A cursor older than the log keeps answers FAILED_PRECONDITION
+	// cursor_too_old (list again, then watch); a client that falls too far behind is cut with
+	// RESOURCE_EXHAUSTED watch_lagged (resume from the last hlc seen).
+	WatchArtifacts(ctx context.Context, in *WatchArtifactsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchArtifactsResponse], error)
 }
 
 type artifactServiceClient struct {
@@ -267,6 +275,25 @@ func (c *artifactServiceClient) ListArtifactOps(ctx context.Context, in *ListArt
 	return out, nil
 }
 
+func (c *artifactServiceClient) WatchArtifacts(ctx context.Context, in *WatchArtifactsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchArtifactsResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &ArtifactService_ServiceDesc.Streams[0], ArtifactService_WatchArtifacts_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchArtifactsRequest, WatchArtifactsResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ArtifactService_WatchArtifactsClient = grpc.ServerStreamingClient[WatchArtifactsResponse]
+
 // ArtifactServiceServer is the server API for ArtifactService service.
 // All implementations must embed UnimplementedArtifactServiceServer
 // for forward compatibility.
@@ -316,6 +343,13 @@ type ArtifactServiceServer interface {
 	// floors included (ahto does not fold those, so this is how a client reads them). Paged
 	// with page_size and page_token.
 	ListArtifactOps(context.Context, *ListArtifactOpsRequest) (*ListArtifactOpsResponse, error)
+	// Streams each artifact op as it is applied, from now on, or from after after_hlc first.
+	// With project, only the ops of that project's artifacts; with artifact, only that
+	// artifact's. A private artifact's ops (the node-local chain) go only to a caller with an
+	// unscoped tasks.write grant. A cursor older than the log keeps answers FAILED_PRECONDITION
+	// cursor_too_old (list again, then watch); a client that falls too far behind is cut with
+	// RESOURCE_EXHAUSTED watch_lagged (resume from the last hlc seen).
+	WatchArtifacts(*WatchArtifactsRequest, grpc.ServerStreamingServer[WatchArtifactsResponse]) error
 	mustEmbedUnimplementedArtifactServiceServer()
 }
 
@@ -373,6 +407,9 @@ func (UnimplementedArtifactServiceServer) SetMigrateFloor(context.Context, *SetM
 }
 func (UnimplementedArtifactServiceServer) ListArtifactOps(context.Context, *ListArtifactOpsRequest) (*ListArtifactOpsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListArtifactOps not implemented")
+}
+func (UnimplementedArtifactServiceServer) WatchArtifacts(*WatchArtifactsRequest, grpc.ServerStreamingServer[WatchArtifactsResponse]) error {
+	return status.Error(codes.Unimplemented, "method WatchArtifacts not implemented")
 }
 func (UnimplementedArtifactServiceServer) mustEmbedUnimplementedArtifactServiceServer() {}
 func (UnimplementedArtifactServiceServer) testEmbeddedByValue()                         {}
@@ -683,6 +720,17 @@ func _ArtifactService_ListArtifactOps_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ArtifactService_WatchArtifacts_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchArtifactsRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(ArtifactServiceServer).WatchArtifacts(m, &grpc.GenericServerStream[WatchArtifactsRequest, WatchArtifactsResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ArtifactService_WatchArtifactsServer = grpc.ServerStreamingServer[WatchArtifactsResponse]
+
 // ArtifactService_ServiceDesc is the grpc.ServiceDesc for ArtifactService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -755,6 +803,12 @@ var ArtifactService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _ArtifactService_ListArtifactOps_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "WatchArtifacts",
+			Handler:       _ArtifactService_WatchArtifacts_Handler,
+			ServerStreams: true,
+		},
+	},
 	Metadata: "ahto/artifact/v1/artifact.proto",
 }

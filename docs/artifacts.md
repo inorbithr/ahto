@@ -5,8 +5,8 @@ op log as tasks ([RFC 0066](../atlas/rfc/0066-artifacts-on-the-signed-log.md), [
 and whose scope is `artifact:<id>`.
 
 **Status.** The store and the API are built: the op kinds, their checks and limits, the views, the private
-chain, and `ArtifactService` over gRPC, REST and MCP. `WatchArtifacts`, the blob store, sync and the
-`artifacts.limits` settings come in the next changes (the limits are RFC 0066's defaults until then).
+chain, and `ArtifactService` over gRPC, REST and MCP. `WatchArtifacts` streams the applied ops (below). The blob store,
+sync and the `artifacts.limits` settings come in the next changes (the limits are RFC 0066's defaults until then).
 
 ## The API
 
@@ -27,6 +27,7 @@ op's id is the id of the new version or comment. A write takes an `Idempotency-K
 | `SetArtifactRole`, `SetMigrateFloor` | `tasks.write` | `POST /v1/artifacts/{id}/roles`, `.../migrate-floor` |
 | `ListArtifacts`, `GetArtifact` | `read` | `GET /v1/artifacts`, `GET /v1/artifacts/{id}` |
 | `ListVersions`, `ListComments`, `ListArtifactOps` | `read` | `GET /v1/artifacts/{id}/versions`, `.../comments`, `.../ops` |
+| `WatchArtifacts` | `read` | `GET /v1/artifacts/watch` (server-sent events) |
 
 Reads that list are paged with `page_size` and `page_token` ([ADR 0004](../atlas/adr/0004-one-paging-rule-for-every-list-rpc.md));
 artifacts come oldest first with their heads, versions and comments newest first, ops in log order (the only
@@ -36,6 +37,26 @@ grant scoped to a repository never covers artifacts (the check refuses them by p
 gateway answers every artifact rpc `permission_denied` ("artifacts are the owner's own; this gateway is public").
 There is no CLI command yet. The MCP tools return text only; the version of an image or a recording names its
 blob by hash, and a tool returns a raster image as image content only once the blob store holds the bytes.
+
+## Watching
+
+`WatchArtifacts` (`project`, `artifact`, `after_hlc`, `kinds`) streams each artifact op as it is applied, one frame
+per op (`{op}`, the same `ArtifactOp` the writes answer; never blob bytes). It is the fan-out of `WatchTasks`, not a
+second one: both follow the op log by row, woken by the one change signal a write already sends, so a writer pays
+nothing per watcher and nothing at all with no watcher. With no `after_hlc` it streams from now on; with one, the
+ops after it first (log order), then the live ones, with no gap and no duplicate. `project` (a root task) or
+`artifact` narrow it; `kinds` filters by kind. It needs `read`, and a public gateway refuses it like every artifact
+rpc. `WatchTasks` no longer carries artifact ops.
+
+Private artifacts: an op on the node-local chain is sent only to a caller with an unscoped `tasks.write` grant (the
+owner's view, as for a role in the task watch); any other reader is sent what a peer would receive, which ends with
+the op that made the artifact private.
+
+Two stable refusals, both closing the stream: `cursor_too_old` (`FAILED_PRECONDITION`: more than 10,000 ops lie
+after the cursor, so list again and watch from the newest hlc) and `watch_lagged` (`RESOURCE_EXHAUSTED`: the client
+was more than 4,096 ops behind; resume from the last hlc it saw). A slow client holds its own stream only: the
+backlog stays in the log, not in memory. The task watch has no buffer and no cut of its own; the bounds are
+`WatchArtifacts`'s. MCP has the tool `artifact_watch_artifacts` like `task_watch_tasks`.
 
 ## Op kinds
 
@@ -75,5 +96,5 @@ peer already holds stays.
 
 ## Not built yet
 
-`WatchArtifacts`, the blob store (`PutBlob`, `GetBlob`, the MCP image content), sync, `artifacts.limits`
+The blob store (`PutBlob`, `GetBlob`, the MCP image content), sync, `artifacts.limits`
 settings, per-repository scoped grants for artifacts, and the check of the op body on import.

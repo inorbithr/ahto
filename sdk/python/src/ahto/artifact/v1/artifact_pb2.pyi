@@ -445,3 +445,21 @@ class ListArtifactOpsResponse(_message.Message):
     total: int
     next_page_token: str
     def __init__(self, ops: _Optional[_Iterable[_Union[ArtifactOp, _Mapping]]] = ..., total: _Optional[int] = ..., next_page_token: _Optional[str] = ...) -> None: ...
+
+class WatchArtifactsRequest(_message.Message):
+    __slots__ = ("project", "artifact", "after_hlc", "kinds")
+    PROJECT_FIELD_NUMBER: _ClassVar[int]
+    ARTIFACT_FIELD_NUMBER: _ClassVar[int]
+    AFTER_HLC_FIELD_NUMBER: _ClassVar[int]
+    KINDS_FIELD_NUMBER: _ClassVar[int]
+    project: str
+    artifact: str
+    after_hlc: str
+    kinds: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, project: _Optional[str] = ..., artifact: _Optional[str] = ..., after_hlc: _Optional[str] = ..., kinds: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class WatchArtifactsResponse(_message.Message):
+    __slots__ = ("op",)
+    OP_FIELD_NUMBER: _ClassVar[int]
+    op: ArtifactOp
+    def __init__(self, op: _Optional[_Union[ArtifactOp, _Mapping]] = ...) -> None: ...

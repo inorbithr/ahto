@@ -521,6 +521,50 @@ func (st *Store) ListArtifactOps(ctx context.Context, id string) ([]*ArtifactOp,
 	return out, err
 }
 
+// Bounds of a WatchArtifacts stream (RFC 0066 phase 3): a cursor that would replay more ops
+// than watchReplayMax is too old to resume (the client lists again), and a client more than
+// watchLagMax ops behind is cut. The backlog stays in the log, not in memory, so a slow
+// client costs the writers nothing.
+const (
+	watchReplayMax = 10000
+	watchLagMax    = 4096
+)
+
+// WatchArtifacts sends each artifact op as it is applied, after the ops past after_hlc when
+// it is set, through the same fan-out as WatchTasks. With project, only the ops of that
+// project's artifacts; with artifact, only that artifact's; with kinds, only those kinds.
+// An op on the node-local chain (a private artifact's) goes only when private is true: the
+// caller's right to see private artifacts, decided by the caller of this method.
+func (st *Store) WatchArtifacts(ctx context.Context, project, artifact, after string, kinds []string, private bool, send func(*ArtifactOp) error) error {
+	f := follow{after: after, where: "kind LIKE 'artifact.%'", replayMax: st.watchReplay, lagMax: st.watchLag}
+	if !private {
+		f.where += " AND network <> ''"
+	}
+	if artifact != "" {
+		if _, err := queryArtifact(ctx, st.db, artifact); errors.Is(err, sql.ErrNoRows) {
+			return notFoundArtifact(artifact)
+		} else if err != nil {
+			return err
+		}
+		f.where, f.args = f.where+" AND scope = ?", append(f.args, scopeArtifact+artifact)
+	}
+	if project != "" {
+		if ok, err := st.exists(ctx, project); err != nil || !ok {
+			return errors.Join(err, notFoundIf(!ok && err == nil, project))
+		}
+		f.where, f.args = f.where+" AND task_id IN (SELECT id FROM artifacts WHERE project = ?)", append(f.args, project)
+	}
+	if len(kinds) > 0 {
+		in := make([]string, len(kinds))
+		for i, k := range kinds {
+			in[i] = "?"
+			f.args = append(f.args, k)
+		}
+		f.where += " AND kind IN (" + strings.Join(in, ", ") + ")"
+	}
+	return st.follow(ctx, f, func(o *op) error { return send(o.artifactOp()) })
+}
+
 // rowQuerier reads one row: the database or a write's transaction.
 type rowQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row

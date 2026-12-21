@@ -155,6 +155,18 @@ service ArtifactService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/artifacts/{id}/ops"};
   }
+  // Streams each artifact op as it is applied, from now on, or from after after_hlc first.
+  // With project, only the ops of that project's artifacts; with artifact, only that
+  // artifact's. A private artifact's ops (the node-local chain) go only to a caller with an
+  // unscoped tasks.write grant. A cursor older than the log keeps answers FAILED_PRECONDITION
+  // cursor_too_old (list again, then watch); a client that falls too far behind is cut with
+  // RESOURCE_EXHAUSTED watch_lagged (resume from the last hlc seen).
+  rpc WatchArtifacts(WatchArtifactsRequest) returns (stream WatchArtifactsResponse) {
+    option (ahto.options.v1.long_lived) = true;
+    option (ahto.options.v1.needs) = NEED_READ;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/artifacts/watch"};
+  }
 }
 
 // An artifact.
@@ -529,4 +541,22 @@ message ListArtifactOpsResponse {
   repeated ArtifactOp ops = 1;
   int32 total = 2;
   string next_page_token = 3;
+}
+
+// WatchArtifactsRequest is the input of WatchArtifacts.
+message WatchArtifactsRequest {
+  // Only ops of this project's artifacts: a root task id.
+  string project = 1;
+  // Only ops of this artifact.
+  string artifact = 2;
+  // Send the ops after this hlc first, then the new ones. Empty is only new ones.
+  string after_hlc = 3;
+  // Only these kinds, such as artifact.version. Empty is every kind.
+  repeated string kinds = 4;
+}
+
+// WatchArtifactsResponse is the output of WatchArtifacts.
+message WatchArtifactsResponse {
+  // The op that was applied. Its hlc is the cursor to resume from.
+  ArtifactOp op = 1;
 }
