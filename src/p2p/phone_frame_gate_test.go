@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"encoding/binary"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -226,4 +227,102 @@ func BenchmarkPhoneHandleFrame(b *testing.B) {
 			<-c.out
 		}
 	}
+}
+
+func detailGetID(t *testing.T, id string) []byte {
+	return marshalFrame(t, &p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: id, ItemId: "a"}}})
+}
+
+// A Deck load's burst of detail_get frames goes through; frames over the burst are refused alone
+// with rate_limited and the stream stays open (RFC 0052, 2026-12-21). The replies pass the
+// hub's own out queue of phoneOutQueue frames, so a reader drains them as they come, and a few
+// frames go over the burst so one refusal is not lost to a full queue.
+func TestPhoneDetailBurstIsPacedNotCutOff(t *testing.T) {
+	r := newPhoneRig(t)
+	s := r.mustDial(t, 0)
+	mustRecv(t, s)
+	frames := make(chan *p2pv1.PhoneFrame, 4096)
+	go func() {
+		for {
+			f, err := s.Recv()
+			if err != nil {
+				close(frames)
+				return
+			}
+			frames <- f
+		}
+	}()
+	for i := 0; i < phoneDetailBurst+20; i++ {
+		sendRawFrame(t, s, detailGetID(t, fmt.Sprint("d", i)))
+	}
+	limited := map[string]bool{}
+	for quiet := false; !quiet; {
+		select {
+		case f, ok := <-frames:
+			if !ok {
+				t.Fatal("the stream was reset by frames over the rate")
+			}
+			if d := f.GetDetail(); d != nil && d.GetRefused() == phoneReasonRateLimited {
+				limited[d.GetRequestId()] = true
+			}
+		case <-time.After(700 * time.Millisecond):
+			quiet = true
+		}
+	}
+	if len(limited) == 0 {
+		t.Fatal("no frame over the burst was refused rate_limited")
+	}
+	for i := 0; i < phoneDetailBurst-100; i++ { // well inside the burst: never refused
+		if limited[fmt.Sprint("d", i)] {
+			t.Errorf("d%d was refused rate_limited inside the burst", i)
+		}
+	}
+	time.Sleep(1100 * time.Millisecond) // the bucket refills; the same stream answers again
+	sendRawFrame(t, s, detailGetID(t, "after"))
+	for end := time.After(3 * time.Second); ; {
+		select {
+		case f, ok := <-frames:
+			if !ok {
+				t.Fatal("the stream did not stay open")
+			}
+			if d := f.GetDetail(); d != nil && d.GetRequestId() == "after" {
+				if d.GetRefused() == phoneReasonRateLimited {
+					t.Fatal("still limited after the refill")
+				}
+				return
+			}
+		case <-end:
+			t.Fatal("no reply after the refusal")
+		}
+	}
+}
+
+// More than phoneFloodRefusals refusals within phoneFloodWindow are a flood; a window that has
+// passed starts the count again.
+func TestPhoneRefusalFloodWindow(t *testing.T) {
+	var p pacedRefusals
+	for i := 0; i < phoneFloodRefusals; i++ {
+		if p.flood(int64(i)) {
+			t.Fatalf("refusal %d of %d is a flood", i+1, phoneFloodRefusals)
+		}
+	}
+	if !p.flood(int64(phoneFloodRefusals)) {
+		t.Fatal("the refusal over the limit within the window is not a flood")
+	}
+	var q pacedRefusals
+	for i := 0; i < phoneFloodRefusals; i++ {
+		q.flood(0)
+	}
+	if q.flood(int64(phoneFloodWindow) + 1) {
+		t.Fatal("a refusal after the window counted with the old ones")
+	}
+}
+
+// A detail frame over its size is still reset at once, rate or not.
+func TestPhoneDetailOversizeResets(t *testing.T) {
+	r := newPhoneRig(t)
+	s := r.mustDial(t, 0)
+	mustRecv(t, s)
+	sendRawFrame(t, s, marshalFrame(t, &p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: strings.Repeat("x", phoneMaxSmall), ItemId: "a"}}}))
+	wantReset(t, s, "an oversize detail frame")
 }
