@@ -1,6 +1,6 @@
 ---
 kind: study
-number: 141
+number: 142
 title: Private artifacts follow the same reader rule on every read
 status: built
 date: 2026-12-21

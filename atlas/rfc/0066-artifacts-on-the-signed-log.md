@@ -627,4 +627,4 @@ take the caller's right to see private artifacts, set from the one role-view che
 (`Server.fullRoles`). For such a caller: `GetArtifact`, `ListVersions` and `ListComments` answer `NOT_FOUND` for a
 private artifact; `ListArtifacts` omits it; `ListArtifactOps` lists the ops on the network chain only, the rule the
 watch matches (the ops from before an artifact was made private, up to the one that made it private, stay; one with
-none is `NOT_FOUND`); `GetBlob` answers `NOT_FOUND` for a blob that only private artifacts name. Study 0141.
+none is `NOT_FOUND`); `GetBlob` answers `NOT_FOUND` for a blob that only private artifacts name. Study 0142.
