@@ -18,7 +18,7 @@ func TestEveryRpcDeclaresANeed(t *testing.T) {
 	// a session may: named here so adding one is a visible change.
 	session := []string{"GetSession", "SignOut", "SignQuorumRequest", "RevokeSession", "AddCredential", "GetPerson", "ListCredentials", "ListSessions", "LiftSuspension", "ConfirmRemovalStep"}
 	public := []string{"CreateSignInChallenge", "VerifySignIn", "CreateOneTimeCode", "AcceptInvite", "PeekInvite",
-		"StartProviderSignIn", "FinishProviderSignIn", "CompleteSignIn", "WatchSignIn", "BindDeviceKey"} // RFC 0059
+		"StartProviderSignIn", "FinishProviderSignIn", "CompleteSignIn", "WatchSignIn", "CancelSignIn", "BindDeviceKey"} // RFC 0059
 	rpcs := CatalogRpcs()
 	if len(rpcs) < 150 {
 		t.Fatalf("only %d rpcs", len(rpcs))

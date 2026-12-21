@@ -82,6 +82,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.identity.v1.IdentityService.AdmitWorkload` | network.admin | write |
 | `ahto.identity.v1.IdentityService.BindDeviceKey` | public | write |
 | `ahto.identity.v1.IdentityService.CancelQuorumRequest` | network.admin | write |
+| `ahto.identity.v1.IdentityService.CancelSignIn` | public | write |
 | `ahto.identity.v1.IdentityService.CheckpointLog` | network.admin | write |
 | `ahto.identity.v1.IdentityService.CompleteSignIn` | public | write |
 | `ahto.identity.v1.IdentityService.ConfirmRemovalStep` | session | write |

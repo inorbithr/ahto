@@ -215,6 +215,11 @@ class IdentityServiceStub:
                 request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchSignInRequest.SerializeToString,
                 response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchSignInResponse.FromString,
                 _registered_method=True)
+        self.CancelSignIn = channel.unary_unary(
+                '/ahto.identity.v1.IdentityService/CancelSignIn',
+                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CancelSignInRequest.SerializeToString,
+                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CancelSignInResponse.FromString,
+                _registered_method=True)
         self.BindDeviceKey = channel.unary_unary(
                 '/ahto.identity.v1.IdentityService/BindDeviceKey',
                 request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.BindDeviceKeyRequest.SerializeToString,
@@ -660,6 +665,17 @@ class IdentityServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def CancelSignIn(self, request, context):
+        """Ends a sign-in the caller started and no longer wants: its state is spent like a finished
+        one, and a watch on it ends with the reason cancelled. Idempotent: a sign-in already
+        cancelled, finished or expired answers OK. Needs the completion_key StartProviderSignIn
+        gave the starting caller; a wrong one is refused with PERMISSION_DENIED, an unknown
+        sign_in_id with NOT_FOUND. No session.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def BindDeviceKey(self, request, context):
         """Binds a device key to the person a provider sign-in proved, with the binding token the
         watch gave and a possession proof over a nonce of CreateSignInChallenge. A newcomer is
@@ -907,6 +923,11 @@ def add_IdentityServiceServicer_to_server(servicer, server):
                     servicer.WatchSignIn,
                     request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchSignInRequest.FromString,
                     response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.WatchSignInResponse.SerializeToString,
+            ),
+            'CancelSignIn': grpc.unary_unary_rpc_method_handler(
+                    servicer.CancelSignIn,
+                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CancelSignInRequest.FromString,
+                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CancelSignInResponse.SerializeToString,
             ),
             'BindDeviceKey': grpc.unary_unary_rpc_method_handler(
                     servicer.BindDeviceKey,
@@ -2015,6 +2036,33 @@ class IdentityService:
             '/ahto.identity.v1.IdentityService/WatchSignIn',
             ahto_dot_identity_dot_v1_dot_identity__pb2.WatchSignInRequest.SerializeToString,
             ahto_dot_identity_dot_v1_dot_identity__pb2.WatchSignInResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CancelSignIn(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.identity.v1.IdentityService/CancelSignIn',
+            ahto_dot_identity_dot_v1_dot_identity__pb2.CancelSignInRequest.SerializeToString,
+            ahto_dot_identity_dot_v1_dot_identity__pb2.CancelSignInResponse.FromString,
             options,
             channel_credentials,
             insecure,

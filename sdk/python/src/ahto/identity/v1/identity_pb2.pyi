@@ -1265,7 +1265,7 @@ class OrgRule(_message.Message):
     def __init__(self, org: _Optional[str] = ..., team: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class SignInRules(_message.Message):
-    __slots__ = ("providers", "allowed_domains", "org_rules", "admit_by_hand", "resign_days", "check_every", "resign_grace", "default_grants", "remove_when_gone", "unknown_cap", "gone_min_gap", "removals_per_admin_hour", "removals_per_network_hour")
+    __slots__ = ("providers", "allowed_domains", "org_rules", "admit_by_hand", "resign_days", "check_every", "resign_grace", "default_grants", "remove_when_gone", "unknown_cap", "gone_min_gap", "removals_per_admin_hour", "removals_per_network_hour", "founder_signs_in_first")
     PROVIDERS_FIELD_NUMBER: _ClassVar[int]
     ALLOWED_DOMAINS_FIELD_NUMBER: _ClassVar[int]
     ORG_RULES_FIELD_NUMBER: _ClassVar[int]
@@ -1279,6 +1279,7 @@ class SignInRules(_message.Message):
     GONE_MIN_GAP_FIELD_NUMBER: _ClassVar[int]
     REMOVALS_PER_ADMIN_HOUR_FIELD_NUMBER: _ClassVar[int]
     REMOVALS_PER_NETWORK_HOUR_FIELD_NUMBER: _ClassVar[int]
+    FOUNDER_SIGNS_IN_FIRST_FIELD_NUMBER: _ClassVar[int]
     providers: _containers.RepeatedCompositeFieldContainer[ProviderConfig]
     allowed_domains: _containers.RepeatedScalarFieldContainer[str]
     org_rules: _containers.RepeatedCompositeFieldContainer[OrgRule]
@@ -1292,7 +1293,8 @@ class SignInRules(_message.Message):
     gone_min_gap: _duration_pb2.Duration
     removals_per_admin_hour: int
     removals_per_network_hour: int
-    def __init__(self, providers: _Optional[_Iterable[_Union[ProviderConfig, _Mapping]]] = ..., allowed_domains: _Optional[_Iterable[str]] = ..., org_rules: _Optional[_Iterable[_Union[OrgRule, _Mapping]]] = ..., admit_by_hand: _Optional[bool] = ..., resign_days: _Optional[int] = ..., check_every: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., resign_grace: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., default_grants: _Optional[_Iterable[str]] = ..., remove_when_gone: _Optional[bool] = ..., unknown_cap: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., gone_min_gap: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., removals_per_admin_hour: _Optional[int] = ..., removals_per_network_hour: _Optional[int] = ...) -> None: ...
+    founder_signs_in_first: bool
+    def __init__(self, providers: _Optional[_Iterable[_Union[ProviderConfig, _Mapping]]] = ..., allowed_domains: _Optional[_Iterable[str]] = ..., org_rules: _Optional[_Iterable[_Union[OrgRule, _Mapping]]] = ..., admit_by_hand: _Optional[bool] = ..., resign_days: _Optional[int] = ..., check_every: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., resign_grace: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., default_grants: _Optional[_Iterable[str]] = ..., remove_when_gone: _Optional[bool] = ..., unknown_cap: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., gone_min_gap: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., removals_per_admin_hour: _Optional[int] = ..., removals_per_network_hour: _Optional[int] = ..., founder_signs_in_first: _Optional[bool] = ...) -> None: ...
 
 class StartProviderSignInRequest(_message.Message):
     __slots__ = ("provider", "redirect_uri", "code_challenge", "device_label", "mobile", "device_key_hash", "callback_port")
@@ -1339,6 +1341,18 @@ class CompleteSignInRequest(_message.Message):
     def __init__(self, state: _Optional[str] = ..., code: _Optional[str] = ..., completion_key: _Optional[bytes] = ...) -> None: ...
 
 class CompleteSignInResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class CancelSignInRequest(_message.Message):
+    __slots__ = ("sign_in_id", "completion_key")
+    SIGN_IN_ID_FIELD_NUMBER: _ClassVar[int]
+    COMPLETION_KEY_FIELD_NUMBER: _ClassVar[int]
+    sign_in_id: str
+    completion_key: bytes
+    def __init__(self, sign_in_id: _Optional[str] = ..., completion_key: _Optional[bytes] = ...) -> None: ...
+
+class CancelSignInResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 

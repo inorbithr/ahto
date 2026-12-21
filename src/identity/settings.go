@@ -41,6 +41,10 @@ type SSOProvider struct {
 	// lake.webhook.secret_file holds the webhook's. The secret never goes in the log or the
 	// config, so the config can be shared or committed. Empty leaves the provider off.
 	ClientSecretFile string `yaml:"client_secret_file"`
+	// ClientID is the provider's public OAuth client id. A network founded on this node writes it
+	// into its first sign-in rules (RFC 0059, "a fresh Mac from day one"); a network's later rules
+	// carry their own. Empty leaves the provider out of the founding rules.
+	ClientID string `yaml:"client_id"`
 }
 
 // ReadClientSecret reads the provider's client secret: "" and no error when the file is not

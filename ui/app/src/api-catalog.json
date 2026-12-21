@@ -534,6 +534,14 @@
   },
   {
     "tag": "identity",
+    "name": "CancelSignIn",
+    "method": "POST",
+    "path": "/v1/identity/provider/signins/{sign_in_id}/cancel",
+    "description": "Ends a sign-in the caller started and no longer wants: its state is spent like a finished\none, and a watch on it ends with the reason cancelled. Idempotent: a sign-in already\ncancelled, finished or expired answers OK. Needs the completion_key StartProviderSignIn\ngave the starting caller; a wrong one is refused with PERMISSION_DENIED, an unknown\nsign_in_id with NOT_FOUND. No session.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
     "name": "CheckpointLog",
     "method": "POST",
     "path": "/v1/identity/checkpoint",

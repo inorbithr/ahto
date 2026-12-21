@@ -405,6 +405,47 @@ Both are needed: a provider with rules but no secret, or a secret but no rules, 
 provider can sign people in (secret mounted and rules enabling it); it follows the rules without a restart.
 Not proven live here: a real Google or GitHub sign-in against a network whose rules were written by these calls.
 
+### A network founded on this node
+
+On a node that founded its network (it holds the CA key, or the founding log names its key as the guardian) and
+holds a provider's client secret, the first start writes the network's first sign-in rules for you, once, as the
+same signed entry `POST /v1/identity/signin-rules` writes. They turn on every provider whose public client id
+`identity.sso.google.client_id` or `identity.sso.github.client_id` sets, and they set `admit_by_hand` and
+`founder_signs_in_first`:
+
+- the **first** provider sign-in started from this machine's browser binds the founder, the person of the node's own
+  admin key, with the roles that person already holds (never more), and a device key as for anyone else;
+- **every sign-in after it** goes to `GET /v1/identity/signin-requests` for an admin to approve, whatever the
+  account's domain or organisation (these rules name none);
+- the waiting list holds at most 64 requests (the next newcomer is refused `join_requests_full`) and one request per
+  account: a second sign-in of the same account replaces the first, whose watch ends `superseded`;
+- **a limit to know:** the claim trusts any caller on this machine's socket, as `ahto ui`'s one-time code does. On a
+  host with several users, any local user can claim the founder until the first sign-in is made, so sign in at once
+  after founding (requiring the founder's own key for the claim is a follow-up);
+- the claim is open only while no account is linked to anyone. A sign-in started off this machine, or for the phone, never
+  claims it. Rules an admin writes later replace these, and the node never writes them again.
+
+Until a node has an identity service (before a network is founded on it, or before the gateway restarts after it),
+an identity call answers `400` (`failed_precondition`) with the reason `identity_off` (no network founded here) or `restart_required` (a
+network with `authority.member` is saved; restart the gateway) instead of "no route".
+
+### Cancel a sign-in
+
+`POST /v1/identity/provider/signins/{sign_in_id}/cancel` with `{completion_key}` (the key `StartProviderSignIn` gave
+the app that started it) ends a sign-in the person walked away from: its state, begin address, binding token and
+waiting request are spent, and a watch on it ends with the reason `cancelled`. Cancelling again is fine; any other
+caller, or a wrong key, is refused with `PERMISSION_DENIED`, an unknown id with `NOT_FOUND`.
+
+### The begin address
+
+`begin_url` is made from the address the caller reached the gateway on: its port when the host is `127.0.0.1`,
+`localhost` or `[::1]` (so a published port such as `127.0.0.1:8088` works from the host), always as
+`http://127.0.0.1:<port>/signin/begin/...`, and the provider's return address uses the same port. `X-Forwarded-Host` counts only
+with `protocol.allow_remote` and a peer on this machine or in `protocol.trusted_proxies`. Any other host gives the
+gateway's own port. The begin and callback routes still answer only a browser whose socket reaches the gateway
+from this machine, so a gateway in a container, whose peer is the bridge, still needs the app's own listener and
+`CompleteSignIn` (the `callback_port` form).
+
 ## Share a link
 
 An invite is shared as `https://<origin>/invite#<token>`. The token is in the fragment, so a browser never
