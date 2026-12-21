@@ -64,6 +64,10 @@ type Caller struct {
 	// machine and no proxy marked the request. Only identity reads it (LocalSocket), for
 	// the lease check and the one-time code of `ahto ui`; it never opens a write.
 	SocketLocal bool
+	// SignInLocal: the request came to a published port of a container (the socket peer is in
+	// protocol.sign_in_peers) with a loopback Host and Origin and no forwarding header. Only the
+	// sign-in routes read it (LocalBrowser); it is never Loopback and opens nothing else.
+	SignInLocal bool
 	TLS         bool
 	// remotePublic: a public node answers a caller that is not on this machine, so the session cookie is
 	// Secure even when TLS ended at a proxy in front.
@@ -93,6 +97,10 @@ func (c *Caller) ReachedAt() string {
 // LocalSocket reports whether c came from this machine's socket with no proxy marking it
 // (SocketLocal), or is Loopback. False for nil.
 func (c *Caller) LocalSocket() bool { return c != nil && (c.Loopback || c.SocketLocal) }
+
+// LocalBrowser reports whether c is a browser the sign-in routes may answer: LocalSocket, or
+// SignInLocal. False for nil.
+func (c *Caller) LocalBrowser() bool { return c.LocalSocket() || c != nil && c.SignInLocal }
 
 // Authorize decides one call before it reaches its backend: the person it runs as ("" for
 // none), or the status that refuses it. c is nil for a call with no Caller. It runs on

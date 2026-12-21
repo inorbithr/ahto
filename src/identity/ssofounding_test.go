@@ -339,3 +339,26 @@ func TestSignInRequestsCapAndDedupe(t *testing.T) {
 		t.Fatalf("past the cap: %v", ev)
 	}
 }
+
+// A sign-in started by a caller that reached the gateway through protocol.sign_in_peers (a
+// container's published port, Caller.SignInLocal) is an ordinary sign-in: it never claims the
+// founder, whatever the rules say.
+func TestSignInPeerNeverClaimsFounder(t *testing.T) {
+	f, _ := foundingFix(t)
+	f.svc.foundSignIn()
+	f.ps.Update(func(s *providertest.State) { s.Sub = "bridge-google" })
+	dev := newDevice(t)
+	key, _ := p2p.KeyV2(dev)
+	h := sha256.Sum256(key)
+	req := &identityv1.StartProviderSignInRequest{Provider: identityv1.Provider_PROVIDER_GOOGLE, DeviceKeyHash: h[:], DeviceLabel: "Mac"}
+	ctx := protocol.WithCaller(context.Background(), &protocol.Caller{Host: "127.0.0.1:8088", SignInLocal: true})
+	resp, err := f.svc.StartProviderSignIn(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := f.browser()
+	b.get(f.via(t, b, signInStart{resp: resp, dev: dev, key: key}))
+	if ev := f.watch(t, resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_PENDING_APPROVAL); ev.GetRequestId() == "" {
+		t.Fatalf("a bridge-peer start did not wait for an admin: %v", ev)
+	}
+}

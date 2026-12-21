@@ -586,6 +586,10 @@ protocol:
                                 # front of the gateway: what arrives from them is never a local
                                 # caller. It opens no write; see "Writes on a gateway open to the
                                 # network". AHTO_PROTOCOL_TRUSTED_PROXIES
+  sign_in_peers: ""             # off. Socket addresses (IP or CIDR, comma separated) of a container
+                                # bridge: a request from them with a loopback Host and no forwarding
+                                # header may use /signin/begin and /signin/callback only. Needs
+                                # allow_remote. AHTO_PROTOCOL_SIGN_IN_PEERS
   origins: []                   # web origins passkeys are used from besides loopback ones,
                                 # e.g. https://ahto.example.com (scheme://host[:port])
 

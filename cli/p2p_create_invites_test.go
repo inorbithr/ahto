@@ -385,3 +385,90 @@ func TestFailedCreateKeepsCAWhenSavedFileUnreadable(t *testing.T) {
 		})
 	}
 }
+
+// identity_authority makes the network the identity authority: authority.member is saved and the
+// founding log is written, so the gateway mounts identity at its next start, and the restart
+// reason of an identity call says so. Another saved authority, or no takes_invites, leaves the
+// network as without the flag and the response says why.
+func TestP2PCreateNetworkIdentityAuthority(t *testing.T) {
+	node, dir, saved := inviteNode(t, "protocol:\n  listen: 127.0.0.1:18099\n")
+	res, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "studio", TakesInvites: true, IdentityAuthority: true})
+	if err != nil || !res.GetIdentityAuthority() || res.GetIdentityAuthorityReason() != "" {
+		t.Fatalf("CreateNetwork: %v %v", res, err)
+	}
+	b, _ := os.ReadFile(saved)
+	if !strings.Contains(string(b), "member: true") {
+		t.Fatalf("saved file has no authority.member:\n%s", b)
+	}
+	genesis := filepath.Join(dir, "p2p", "studio.authority", "genesis")
+	if _, err := os.Stat(genesis); err != nil {
+		t.Fatalf("no founding log: %v", err)
+	}
+	// The saved settings load, the network is the one authority, and the founding log reads.
+	cfg, _, err := reloadSettings(ctxOf(t, filepath.Join(dir, "node.yaml")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := cfg.P2P.Network("studio")
+	if err != nil || !n.Authority.Member {
+		t.Fatalf("reloaded network: %+v %v", n, err)
+	}
+	l, err := p2p.LoadLogV2(cfg.P2P.GenesisPath(n), "studio", nil)
+	if err != nil || l.Len() == 0 {
+		t.Fatalf("founding log: %v len %d", err, l.Len())
+	}
+	// A second network asks too: it is made, is no authority, and the reason names the first.
+	res, err = node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "dogfood", TakesInvites: true, IdentityAuthority: true, Listen: []string{"/ip4/0.0.0.0/udp/4102/quic-v1", "/ip4/0.0.0.0/tcp/4102"}})
+	if err != nil || res.GetIdentityAuthority() || res.GetIdentityAuthorityReason() != ReasonAuthorityExists+"studio" || !res.GetTakesInvites() {
+		t.Fatalf("second create: %v %v", res, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "p2p", "dogfood.authority")); err == nil {
+		t.Error("a network that is not the authority got an authority folder")
+	}
+	b, _ = os.ReadFile(saved)
+	if strings.Count(string(b), "member: true") != 1 {
+		t.Errorf("want one authority.member:\n%s", b)
+	}
+	// Without takes_invites there is no CA to found with.
+	res, err = node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "plain", IdentityAuthority: true, Listen: []string{"/ip4/0.0.0.0/udp/4103/quic-v1", "/ip4/0.0.0.0/tcp/4103"}})
+	if err != nil || res.GetIdentityAuthority() || res.GetIdentityAuthorityReason() != ReasonAuthorityNeedsInvites {
+		t.Fatalf("plain create: %v %v", res, err)
+	}
+}
+
+// The default is today's behaviour: takes_invites alone writes no authority.member and no founding log.
+func TestP2PCreateNetworkDefaultIsNoAuthority(t *testing.T) {
+	node, dir, saved := inviteNode(t, "protocol:\n  listen: 127.0.0.1:18099\n")
+	res, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "studio", TakesInvites: true})
+	if err != nil || res.GetIdentityAuthority() || res.GetIdentityAuthorityReason() != "" {
+		t.Fatalf("CreateNetwork: %v %v", res, err)
+	}
+	if b, _ := os.ReadFile(saved); strings.Contains(string(b), "authority") {
+		t.Errorf("saved file names an authority:\n%s", b)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "p2p", "studio.authority")); err == nil {
+		t.Error("an authority folder was made")
+	}
+}
+
+// A failure after the founding removes the founding log and folder this call made, with the CA.
+func TestP2PCreateNetworkAuthorityFailureUndoes(t *testing.T) {
+	node, dir, saved := inviteNode(t, "p2p:\n  announce: [/ip4/203.0.113.5/tcp/4001]\n")
+	if _, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	// Refused by the settings check after the CA and the founding were made.
+	_, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "second", TakesInvites: true, IdentityAuthority: true})
+	if protocol.Reason(err) != ReasonSettingsInvalid {
+		t.Fatalf("second create: %v", err)
+	}
+	if got := caFiles(dir, "second"); len(got) != 0 {
+		t.Errorf("a failed create left %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "p2p", "second.authority")); err == nil {
+		t.Error("a failed create left the authority folder")
+	}
+	if b, _ := os.ReadFile(saved); strings.Contains(string(b), "second") {
+		t.Errorf("the refused network was saved:\n%s", b)
+	}
+}

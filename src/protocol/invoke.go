@@ -100,8 +100,14 @@ func (g *Gateway) allowWrite(ctx context.Context, surface string, c *Caller) err
 }
 
 // trustedPeer reports whether the socket address addr is in protocol.trusted_proxies.
-func (g *Gateway) trustedPeer(addr string) bool {
-	if len(g.trusted) == 0 {
+func (g *Gateway) trustedPeer(addr string) bool { return inPrefixes(g.trusted, addr) }
+
+// signInPeer reports whether the socket address addr is in protocol.sign_in_peers.
+func (g *Gateway) signInPeerAddr(addr string) bool { return inPrefixes(g.signInPeer, addr) }
+
+// inPrefixes reports whether the IP of the socket address addr lies in one of list.
+func inPrefixes(list []netip.Prefix, addr string) bool {
+	if len(list) == 0 {
 		return false
 	}
 	host, _, err := net.SplitHostPort(addr)
@@ -113,7 +119,7 @@ func (g *Gateway) trustedPeer(addr string) bool {
 		return false
 	}
 	ip = ip.Unmap()
-	for _, p := range g.trusted {
+	for _, p := range list {
 		if p.Contains(ip) {
 			return true
 		}
