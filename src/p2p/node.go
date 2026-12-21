@@ -705,7 +705,8 @@ func (nd *Node) enforce() []peer.ID {
 	p := nd.g.policy.Load()
 	var cut []peer.ID
 	if h := nd.phoneHub.Load(); h != nil {
-		h.SetRelayAddrs(nd.RelayAddrs()) // a no-op unless the relays or their addresses changed
+		a, r, k := nd.relayAddrsWhy()
+		h.setRelayAddrsCounted(a, r, k) // a no-op unless the relays or their addresses changed
 	}
 	nd.pruneRouting()
 	if nd.g.lane != nil {

@@ -393,6 +393,7 @@ The log refuses an admit of a peer that is live, so the roles of a node that is 
 An admin turns a provider on by writing the network's sign-in rules; the node also needs that
 provider's client secret (`identity.sso.google.client_secret_file`, `identity.sso.github.client_secret_file`).
 Both are needed: a provider with rules but no secret, or a secret but no rules, answers `provider_not_enabled`.
+GitHub is the exception: it needs no secret (see [GitHub by a code](#github-by-a-code)).
 
 | Call | What it does |
 |---|---|
@@ -404,6 +405,39 @@ Both are needed: a provider with rules but no secret, or a secret but no rules, 
 `GetInfo` lists `identity.sign_in.google` and `identity.sign_in.github` in its capabilities while that
 provider can sign people in (secret mounted and rules enabling it); it follows the rules without a restart.
 Not proven live here: a real Google or GitHub sign-in against a network whose rules were written by these calls.
+
+### GitHub by a code
+
+GitHub signs a person in with its device flow (RFC 8628, GitHub's "Authorizing OAuth apps" docs): no client
+secret and no return address, so it works on a fresh Mac with nothing set up. It is used when the node has a
+GitHub client id and no GitHub client secret, or when `identity.sso.github.device` is `true`.
+
+1. `StartProviderSignIn` for GitHub answers a `device` block instead of a browser address:
+   `user_code`, `verification_uri`, `expires_in` (seconds) and `interval` (seconds). `authorization_url` and
+   `begin_url` stay empty. The person types `user_code` at `verification_uri` (github.com/login/device).
+2. The gateway polls GitHub in the background, no faster than `interval`, and 5 seconds slower for good after
+   each `slow_down`. It stops when the person cancels or the sign-in expires (10 minutes at most).
+3. `WatchSignIn` moves to `STATE_BIND_DEVICE` when the code is accepted and the account passes the rules.
+   A person who refuses at GitHub ends it with `STATE_REFUSED` and `code_refused`; a code that runs out with
+   `state_expired`. The account is the numeric id, and only a verified primary email counts (RFC 0059, 4.6).
+4. GitHub's device code and the access token stay inside the gateway: they are not in any answer, log line or
+   error. The token is kept sealed for the hourly check, as in the code flow.
+
+A GitHub app needs "Enable Device Flow" ticked in its settings.
+
+### The apps ahto ships
+
+A release carries ahto's own Google and GitHub apps, so a person signs in without registering anything. The
+public client ids are compiled in; `identity.sso.google.client_id` and `identity.sso.github.client_id` (or
+`AHTO_IDENTITY_SSO_GOOGLE_CLIENT_ID`, `AHTO_IDENTITY_SSO_GITHUB_CLIENT_ID`) replace them, and a client id in
+the network's rules wins over both. Google's desktop-app secret is added to the release at build time and is
+never in the repository; `identity.sso.google.client_secret_file` replaces it. `ahto version` shows
+`sso   google secret: built in`, `file` or `none` and never the secret. A build from source has no built-in app
+or secret: set the client ids and the secret file, or GitHub's id alone.
+
+What the project owner registers, once: a Google OAuth client of type "Desktop app" (its id goes in the
+build, its secret in the release secret `AHTO_GOOGLE_CLIENT_SECRET`, see development.md), and a GitHub OAuth
+app with Device Flow enabled (its id goes in the build). Nobody copies these secrets anywhere else.
 
 ### A network founded on this node
 
@@ -579,6 +613,28 @@ person (or the credential id) signs out its sessions and stops the key; an invit
 same way. A suspended or revoked person is refused with 401, and a request that still sends their old session
 header is limited as a visitor, by address. A WebSocket asks again for each call, so an open socket loses the tester
 rate when the tester ends.
+
+
+## Temporary tester link (demo)
+
+**Temporary.** Until the signed-in area (the ahto.dev account) ships, testers can open `https://<demo domain>/tester`,
+pass a password and use the demo at the tester rate (`protocol.limits.tester`, ten times a visitor's by default), with
+no key and no invite. The signed-in area replaces this link and it is then removed (`ahto_tester_link: false`).
+It is off unless the host sets `ahto_tester_link: true` (`deploy/ansible/README.md`, "Temporary tester link").
+
+How it works, and why it cannot be forged:
+
+1. Caddy asks `/tester` for basic auth (user `tester`, a random password made on the host, kept only as a bcrypt hash in the
+   Caddyfile). On success it sets the cookie `ahto_tester` (`Secure; HttpOnly; SameSite=Strict`, 7 days) whose value is a
+   random shared secret in a root-owned file, and redirects to `/`.
+2. Caddy removes `X-Ahto-Tester` from every client's request. For the `/api` proxy it sets that header from the cookie's value.
+3. The gateway (`protocol.limits.tester_proxy`) accepts the header only from a loopback peer and only when it equals the same
+   secret (constant-time compare). Then the request is limited at the tester rates, per client address. A request with a wrong or
+   no secret, or from another peer, is limited as a visitor. The secret is never logged and the header is dropped after the check.
+
+The tester rate is the only thing the link gives: it is not a sign-in, grants no role and reads only what a visitor reads.
+Anyone holding the password (or the cookie) has it, so share it like a password and rotate it (delete
+`/etc/ahto/tester-link.secret` on the host and run the step again) when a tester should lose access.
 
 ## Grants
 

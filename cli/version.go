@@ -12,6 +12,7 @@ import (
 	"github.com/inorbithr/ahto/src/buildinfo"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/identity/provider"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/ui"
 	"github.com/inorbithr/ahto/src/upgrade"
@@ -31,6 +32,7 @@ func VersionCommand() *ucli.Command {
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
 			cs := versions(ctx, cmd.Root().Version, cfg.Lake.Git)
+			cs = append(cs, component{Name: "sso", Version: "google secret: " + cfg.Identity.SSO.Google.SecretSource(provider.NameGoogle)})
 			t := table{Header: []string{"COMPONENT", "VERSION"}}
 			for _, c := range cs {
 				t.Rows = append(t.Rows, []string{c.Name, c.Version})

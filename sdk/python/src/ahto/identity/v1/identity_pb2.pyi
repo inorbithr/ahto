@@ -1315,20 +1315,34 @@ class StartProviderSignInRequest(_message.Message):
     def __init__(self, provider: _Optional[_Union[Provider, str]] = ..., redirect_uri: _Optional[str] = ..., code_challenge: _Optional[str] = ..., device_label: _Optional[str] = ..., mobile: _Optional[bool] = ..., device_key_hash: _Optional[bytes] = ..., callback_port: _Optional[int] = ...) -> None: ...
 
 class StartProviderSignInResponse(_message.Message):
-    __slots__ = ("authorization_url", "state", "expires_at", "sign_in_id", "completion_key", "begin_url")
+    __slots__ = ("authorization_url", "state", "expires_at", "sign_in_id", "completion_key", "begin_url", "device")
     AUTHORIZATION_URL_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
     SIGN_IN_ID_FIELD_NUMBER: _ClassVar[int]
     COMPLETION_KEY_FIELD_NUMBER: _ClassVar[int]
     BEGIN_URL_FIELD_NUMBER: _ClassVar[int]
+    DEVICE_FIELD_NUMBER: _ClassVar[int]
     authorization_url: str
     state: str
     expires_at: _timestamp_pb2.Timestamp
     sign_in_id: str
     completion_key: bytes
     begin_url: str
-    def __init__(self, authorization_url: _Optional[str] = ..., state: _Optional[str] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., sign_in_id: _Optional[str] = ..., completion_key: _Optional[bytes] = ..., begin_url: _Optional[str] = ...) -> None: ...
+    device: DeviceAuthorization
+    def __init__(self, authorization_url: _Optional[str] = ..., state: _Optional[str] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., sign_in_id: _Optional[str] = ..., completion_key: _Optional[bytes] = ..., begin_url: _Optional[str] = ..., device: _Optional[_Union[DeviceAuthorization, _Mapping]] = ...) -> None: ...
+
+class DeviceAuthorization(_message.Message):
+    __slots__ = ("user_code", "verification_uri", "expires_in", "interval")
+    USER_CODE_FIELD_NUMBER: _ClassVar[int]
+    VERIFICATION_URI_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_IN_FIELD_NUMBER: _ClassVar[int]
+    INTERVAL_FIELD_NUMBER: _ClassVar[int]
+    user_code: str
+    verification_uri: str
+    expires_in: int
+    interval: int
+    def __init__(self, user_code: _Optional[str] = ..., verification_uri: _Optional[str] = ..., expires_in: _Optional[int] = ..., interval: _Optional[int] = ...) -> None: ...
 
 class CompleteSignInRequest(_message.Message):
     __slots__ = ("state", "code", "completion_key")

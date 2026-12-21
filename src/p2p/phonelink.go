@@ -237,6 +237,7 @@ type PhoneHub struct {
 	state       published                     // the status value and the relay addresses, as one StatusUpdate frame
 	status      *p2pv1.PhoneStatus            // the app's status value, nil when none is held
 	relayAddrs  []string                      // the relay addresses for the phones (RFC 0051), set by the node
+	relayWhy    [2]int                        // relays known and relays that gave no address, last logged
 	offers      published                     // what the Mac allows the phone to start (RFC 0052, "The phone may start work")
 	fingerprint atomic.Pointer[func() string] // the network fingerprint, for the sealed push; nil falls back to the network id
 	requests    atomic.Bool                   // p2p.phone.requests
@@ -1499,7 +1500,8 @@ func (s *PhoneLink) Follow(nodes []*Node) {
 			h.setGateway(nd.Self().ID.String()) // a node rebuilt with another key
 		}
 		nd.phoneHub.Store(h)
-		h.SetRelayAddrs(nd.RelayAddrs())
+		a, r, k := nd.relayAddrsWhy()
+		h.setRelayAddrsCounted(a, r, k)
 		h.setFingerprint(nd.networkFingerprint)
 		h.terminals.Store(s.terminals)
 		h.setRequests(s.requests)

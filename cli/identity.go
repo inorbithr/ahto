@@ -256,22 +256,24 @@ func groupKeys(ids []peer.ID) ([]byte, error) {
 }
 
 // wireSignIn turns the provider sign-in of RFC 0059 on for member m: the client secrets are read
-// from the files identity.sso.<provider>.client_secret_file name (never logged), the sealing
+// from the files identity.sso.<provider>.client_secret_file name, or the build's own (never logged), the sealing
 // key derives from the node key's seed, the gateway's port makes the browser's return address,
 // and a paired phone's relayed answer reaches the same completion as the loopback route. It
-// answers the surface the gateway mounts at /signin/. A provider with no secret file is off, and with none on it mounts nothing and answers a nil surface.
+// answers the surface the gateway mounts at /signin/. A provider with no secret is off (GitHub with a client id signs in by a code and needs none), and with none on it mounts nothing and answers a nil surface.
 func wireSignIn(cfg Settings, m *member, ph *p2p.PhoneLink) (protocol.Surface, error) {
-	secrets := map[string]forge.Secret{}
+	secrets, ids := map[string]forge.Secret{}, map[string]string{}
 	for name, p := range map[string]identity.SSOProvider{provider.NameGoogle: cfg.Identity.SSO.Google, provider.NameGitHub: cfg.Identity.SSO.GitHub} {
-		sec, err := p.ReadClientSecret("identity.sso." + name)
+		sec, err := p.Secret(name)
 		if err != nil {
 			return nil, err
 		}
 		if sec != "" {
 			secrets[name] = sec
 		}
+		ids[name] = p.ClientIDFor(name)
 	}
-	if len(secrets) == 0 { // sign-in off: nothing mounted, and a listen value main accepts is not parsed
+	// GitHub signs in by a code and needs no secret: a client id alone turns it on.
+	if len(secrets) == 0 && ids[provider.NameGitHub] == "" { // sign-in off: nothing mounted, and a listen value main accepts is not parsed
 		return nil, nil
 	}
 	_, port, err := net.SplitHostPort(cfg.Protocol.Listen)
@@ -282,7 +284,7 @@ func wireSignIn(cfg Settings, m *member, ph *p2p.PhoneLink) (protocol.Surface, e
 	if err != nil {
 		return nil, fmt.Errorf("protocol.listen: %w", err)
 	}
-	m.svc.SignIn = &identity.SignInConfig{Secrets: secrets, Seed: m.key.Seed(), Port: n, Founding: foundingProviders(cfg)}
+	m.svc.SignIn = &identity.SignInConfig{Secrets: secrets, ClientIDs: ids, Device: cfg.Identity.SSO.GitHub.Device, Seed: m.key.Seed(), Port: n, Founding: foundingProviders(cfg)}
 	if ph != nil {
 		ph.WithSignIn(m.network, m.svc.PhoneSignIn)
 	}
@@ -312,13 +314,13 @@ func identityOffReason(ctx context.Context) func(context.Context) (string, strin
 }
 
 // foundingProviders is the providers a network founded on this node turns on in its first rules:
-// each one whose public client id identity.sso.<provider>.client_id sets, Google first.
+// each one with a public client id (identity.sso.<provider>.client_id, else the build's own), Google first.
 func foundingProviders(cfg Settings) []*identityv1.ProviderConfig {
 	var out []*identityv1.ProviderConfig
-	if id := cfg.Identity.SSO.Google.ClientID; id != "" {
+	if id := cfg.Identity.SSO.Google.ClientIDFor(provider.NameGoogle); id != "" {
 		out = append(out, &identityv1.ProviderConfig{Provider: identityv1.Provider_PROVIDER_GOOGLE, ClientId: id})
 	}
-	if id := cfg.Identity.SSO.GitHub.ClientID; id != "" {
+	if id := cfg.Identity.SSO.GitHub.ClientIDFor(provider.NameGitHub); id != "" {
 		out = append(out, &identityv1.ProviderConfig{Provider: identityv1.Provider_PROVIDER_GITHUB, ClientId: id})
 	}
 	return out
