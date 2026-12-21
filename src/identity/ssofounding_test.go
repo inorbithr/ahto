@@ -294,7 +294,7 @@ func TestCancelSignInDropsRequestAndBinding(t *testing.T) {
 		return signInStart{resp: resp, dev: dev, key: key}, resp
 	}
 	// the founder's sign-in offers its binding; cancelling it spends the token
-	s, resp := owner("f", atHost("127.0.0.1:8088"))
+	s, resp := owner("f", atConsole("127.0.0.1:8088"))
 	b := f.browser()
 	b.get(f.via(t, b, s))
 	ev := f.watch(t, resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_BIND_DEVICE)

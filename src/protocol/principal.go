@@ -68,7 +68,7 @@ type Caller struct {
 	// the gateway's write token, whatever allow_remote says (guard). Only identity reads it, to
 	// tell the node's own console from a loopback hop that any forwarder looks like.
 	ConsoleToken bool
-	TLS         bool
+	TLS          bool
 	// remotePublic: a public node answers a caller that is not on this machine, so the session cookie is
 	// Secure even when TLS ended at a proxy in front.
 	remotePublic bool
