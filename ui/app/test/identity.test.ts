@@ -13,6 +13,7 @@ import {
   codeInput,
   identityState,
   inviteFromHash,
+  inviteFromPaste,
   isInviteHash,
   durationDays,
   joinCommand,
@@ -438,4 +439,15 @@ test("isInviteHash is true for any #invite= and false for a route, a code or not
   assert.equal(isInviteHash(`#invite=${TOKEN}`), true);
   assert.equal(isInviteHash("#invite=short"), true, "even a malformed one is not a route");
   for (const h of ["", "#/home", "#ABCD2345", "#/code?invite=x", "invite="]) assert.equal(isInviteHash(h), false);
+});
+
+test("inviteFromPaste takes the full link, a fragment or the bare token, and nothing malformed", () => {
+  assert.equal(inviteFromPaste(`https://demo.example/invite#${TOKEN}`), TOKEN, "the full link");
+  assert.equal(inviteFromPaste(`  https://demo.example/#invite=${TOKEN}\n`), TOKEN, "the older link, with spaces around it");
+  assert.equal(inviteFromPaste(`#${TOKEN}`), TOKEN);
+  assert.equal(inviteFromPaste(TOKEN), TOKEN, "the bare token");
+  assert.equal(inviteFromPaste(`https://demo.example/invite#${TOKEN}x`), null, "too long");
+  assert.equal(inviteFromPaste(`https://demo.example/invite#${"A".repeat(42)}`), null, "too short");
+  assert.equal(inviteFromPaste("https://demo.example/invite"), null, "a link with no token");
+  assert.equal(inviteFromPaste(""), null);
 });

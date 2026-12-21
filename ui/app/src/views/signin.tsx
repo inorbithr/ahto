@@ -27,6 +27,7 @@ import {
   durationDays,
   INVITE_PATH,
   inviteFromHash,
+  inviteFromPaste,
   type InvitePeek,
   joinCommand,
   joinWithInvite,
@@ -191,10 +192,14 @@ export function IdentityGate({ children }: { children: ReactNode }) {
   }, []);
 
   if (!state) return <div className="bg-background h-dvh" />;
-  if (state.kind === "signin" && invite) return <InvitePage token={invite} onIn={signedIn} onOther={() => {
-      setInvite(null);
-      history.replaceState(history.state, "", "/");
-    }} />;
+  const leaveInvite = () => {
+    setInvite(null);
+    history.replaceState(history.state, "", "/");
+  };
+  if (state.kind === "signin" && invite) return <InvitePage token={invite} onIn={signedIn} onOther={leaveInvite} />;
+  // `/invite` with no readable token (bare, or a malformed fragment) stays on the invite page, never on Home or the lake.
+  if ((state.kind === "signin" || state.kind === "off") && typeof location !== "undefined" && location.pathname === INVITE_PATH)
+    return <InvitePage token={null} onToken={(t) => { setInvite(t); history.replaceState(history.state, "", INVITE_PATH + location.search); setState({ kind: "signin", why: "" }); }} onIn={signedIn} onOther={leaveInvite} />;
   if (state.kind === "signin") return <SignInPage failed={failed} onIn={signedIn} />;
   if (state.kind === "in" && state.session.needs_reauth) return <SignInPage again={state.person} failed={failed} onIn={signedIn} onOut={out} />;
   if (state.kind !== "in") return <GateKind.Provider value={state.kind}>{children}</GateKind.Provider>;
@@ -333,13 +338,14 @@ export function SignInPage({ failed, again, onIn, onOut }: { failed: string; aga
  *  command with a Copy button, beside "Create passkey", which makes a passkey for this host and joins with it
  *  (identity.ts joinWithInvite). An invite with a code asks for it. A used, expired or withdrawn link says so and
  *  offers the usual sign-in page. */
-export function InvitePage({ token, onIn, onOther }: { token: string; onIn: (a: SessionAnswer, how?: "code" | "passkey") => void; onOther: () => void }) {
+export function InvitePage({ token, onToken, onIn, onOther }: { token: string | null; onToken?: (t: string) => void; onIn: (a: SessionAnswer, how?: "code" | "passkey") => void; onOther: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [peek, setPeek] = useState<InvitePeek | null>(null);
   const [code, setCode] = useState("");
   const can = canUsePasskey(location);
   useEffect(() => {
+    if (token === null) return;
     let live = true;
     peekInvite(token).then(
       (p) => live && setPeek(p),
@@ -353,6 +359,7 @@ export function InvitePage({ token, onIn, onOther }: { token: string; onIn: (a: 
   const open = (peek === null || peek.state === "STATE_VALID" || needsCode);
   const ready = !needsCode || /^[0-9]{6}$/.test(code);
   const join = async () => {
+    if (token === null) return;
     setBusy(true);
     setError("");
     try {
@@ -362,6 +369,7 @@ export function InvitePage({ token, onIn, onOther }: { token: string; onIn: (a: 
       setBusy(false);
     }
   };
+  if (token === null) return <MissingInvite onToken={onToken} onOther={onOther} />;
   const days = durationDays(peek?.access_ttl);
   const rate = peek?.tester_requests_per_second;
   const closed =
@@ -429,6 +437,45 @@ export function InvitePage({ token, onIn, onOther }: { token: string; onIn: (a: 
           ) : null}
         </div>
         <button type="button" className="text-muted-foreground hover:text-foreground mx-auto mt-4 block text-[12.5px] underline-offset-2 hover:underline" disabled={busy} onClick={onOther}>
+          Sign in another way
+        </button>
+      </div>
+    </main>
+  );
+}
+
+/** `/invite` with no token, or one that is not 43 base64url characters: the same window as InvitePage, asking for the
+ *  invite. The one field takes the full link or the token; a good paste goes to the gate, which shows InvitePage for it
+ *  (and so peeks as it always does). Nothing is read from the lake behind it. */
+export function MissingInvite({ onToken, onOther }: { onToken?: (t: string) => void; onOther: () => void }) {
+  const [text, setText] = useState("");
+  const [bad, setBad] = useState(false);
+  const take = (v: string) => {
+    setText(v);
+    const t = inviteFromPaste(v);
+    setBad(v.trim() !== "" && t === null);
+    if (t) onToken?.(t);
+  };
+  return (
+    <main className="bg-background text-foreground grid min-h-dvh place-items-center px-4 py-10">
+      <div className="w-full max-w-[26rem]">
+        <div className="mb-6 flex flex-col items-center gap-3 text-center">
+          <AhtoMark className="size-9" />
+          <h1 className="text-[19px] font-semibold tracking-[-0.01em]">This link is missing its invite</h1>
+          <p className="text-muted-foreground text-[13px]">Open the full link you were sent, or paste it here.</p>
+        </div>
+        <div className="bg-card space-y-3 rounded-xl border p-5 shadow-xs">
+          <label className="block text-[12.5px]">
+            The invite link or token
+            <input className={cn(FIELD, "mt-1 w-full font-mono")} autoComplete="off" spellCheck={false} autoFocus value={text} onChange={(e) => take(e.target.value)} />
+          </label>
+          {bad ? (
+            <p role="alert" className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-[12.5px] text-red-700 dark:text-red-300">
+              That is not an invite link or token. Paste the whole link you were sent.
+            </p>
+          ) : null}
+        </div>
+        <button type="button" className="text-muted-foreground hover:text-foreground mx-auto mt-4 block text-[12.5px] underline-offset-2 hover:underline" onClick={onOther}>
           Sign in another way
         </button>
       </div>
