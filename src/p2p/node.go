@@ -93,12 +93,14 @@ type Node struct {
 
 	skipped map[peer.ID]struct{} // client members the dial loop logged as skipped; same owner as tried
 
-	rstats   *relayStats
-	acl      *relayACL                 // who the hop let reserve
-	relay    *relayv2.Relay            // the hop of relay_service: always, else nil
-	phoneHub atomic.Pointer[PhoneHub]  // the phone link's hub, told the relay addresses on every enforce (phonerelays.go)
-	relayed  bool                      // a relay setting is on: streams may cross a relayed connection
-	hp       atomic.Pointer[host.Host] // h, for the relay peer source that runs while New is still returning
+	rstats    *relayStats
+	acl       *relayACL                 // who the hop let reserve
+	relay     *relayv2.Relay            // the hop of relay_service: always, else nil
+	phoneHub  atomic.Pointer[PhoneHub]  // the phone link's hub, told the relay addresses on every enforce (phonerelays.go)
+	relayed   bool                      // a relay setting is on: streams may cross a relayed connection
+	autoRelay bool                      // this node asks relays for a reservation (relay client, server mode)
+	rw        relayWatch                // the reservations it holds, for the log
+	hp        atomic.Pointer[host.Host] // h, for the relay peer source that runs while New is still returning
 
 	addrsMu sync.Mutex
 	known   map[peer.ID][]string // members' last-known addresses, as in the addrs file; under addrsMu
@@ -119,6 +121,8 @@ type Status struct {
 	Mode         string
 	Listen       []ma.Multiaddr // what the host listens on
 	Addrs        []ma.Multiaddr // what it tells others
+	RelayClient  bool           // this node asks relays for a reservation
+	RelayAddrs   []ma.Multiaddr // its circuit addresses: one per reservation held, none without
 	Reachability string         // unknown, public or private, from AutoNAT
 	PrivateOnly  bool           // Addrs holds no public address: a peer outside this network cannot dial it
 	Bootstrap    map[peer.ID]bool
@@ -283,6 +287,7 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 		opts = append(opts, libp2p.EnableRelay())
 	}
 	if s.NAT.RelayClient && s.Mode == ModeServer { // a client does not listen: nothing to reserve for
+		nd.autoRelay = true
 		opts = append(opts, nd.relayClientOption())
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -345,6 +350,9 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 		nd.saved = l.Len()
 		ServeStream(h, n.ID, "members", nd.handleSync)
 		nd.goExpire()
+	}
+	if nd.autoRelay && s.NAT.Reachability == ReachAuto {
+		nd.startRelayFinder()
 	}
 	safego.Go("p2p watch", nd.watch)
 	return nd, nil
@@ -697,7 +705,7 @@ func (nd *Node) enforce() []peer.ID {
 	p := nd.g.policy.Load()
 	var cut []peer.ID
 	if h := nd.phoneHub.Load(); h != nil {
-		h.SetRelayAddrs(nd.phoneRelayAddrs()) // a no-op unless the relays or their addresses changed
+		h.SetRelayAddrs(nd.RelayAddrs()) // a no-op unless the relays or their addresses changed
 	}
 	nd.pruneRouting()
 	if nd.g.lane != nil {
@@ -941,6 +949,7 @@ func (nd *Node) Host() host.Host { return nd.h }
 
 // Self is what the node knows about itself.
 func (nd *Node) Self() Status {
+	relay := nd.relayAddrsNow() // before mu: it reads the bootstrap list under it
 	nd.mu.Lock()
 	defer nd.mu.Unlock()
 	return Status{
@@ -949,6 +958,8 @@ func (nd *Node) Self() Status {
 		Mode:         nd.s.Mode,
 		Listen:       nd.h.Network().ListenAddresses(),
 		Addrs:        nd.h.Addrs(),
+		RelayClient:  nd.autoRelay,
+		RelayAddrs:   relay,
 		PrivateOnly:  privateOnly(nd.h.Addrs()),
 		Reachability: reachName(nd.reach),
 		Bootstrap:    maps.Clone(nd.boot),

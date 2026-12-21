@@ -529,7 +529,13 @@ type GetSelfResponse struct {
 	// revoked, not expired. False for a founder that no entry names, and for a node waiting to be admitted.
 	IsMember bool `protobuf:"varint,11,opt,name=is_member,json=isMember,proto3" json:"is_member,omitempty"`
 	// Whether this node holds the network's CA key, so it founds the network and serves join.
-	HoldsCaKey    bool `protobuf:"varint,12,opt,name=holds_ca_key,json=holdsCaKey,proto3" json:"holds_ca_key,omitempty"`
+	HoldsCaKey bool `protobuf:"varint,12,opt,name=holds_ca_key,json=holdsCaKey,proto3" json:"holds_ca_key,omitempty"`
+	// The circuit addresses (/p2p-circuit) a relay holds for this node: where a peer off the local
+	// network reaches it. One per reservation; empty while the node holds none.
+	RelayAddresses []string `protobuf:"bytes,13,rep,name=relay_addresses,json=relayAddresses,proto3" json:"relay_addresses,omitempty"`
+	// Whether this node asks the network's relays for a reservation (nat.relay_client, server mode).
+	// With it set and relay_addresses empty, no relay holds a reservation for the node.
+	RelayClient   bool `protobuf:"varint,14,opt,name=relay_client,json=relayClient,proto3" json:"relay_client,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -648,13 +654,30 @@ func (x *GetSelfResponse) GetHoldsCaKey() bool {
 	return false
 }
 
+func (x *GetSelfResponse) GetRelayAddresses() []string {
+	if x != nil {
+		return x.RelayAddresses
+	}
+	return nil
+}
+
+func (x *GetSelfResponse) GetRelayClient() bool {
+	if x != nil {
+		return x.RelayClient
+	}
+	return false
+}
+
 // Bootstrap is one bootstrap peer of a network.
 type Bootstrap struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Its peer ID.
 	PeerId string `protobuf:"bytes,1,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
 	// Whether this node is connected to it now.
-	Connected     bool `protobuf:"varint,2,opt,name=connected,proto3" json:"connected,omitempty"`
+	Connected bool `protobuf:"varint,2,opt,name=connected,proto3" json:"connected,omitempty"`
+	// Its addresses from this node's settings (the bootstrap list), each ending in /p2p/<peer id>.
+	// Empty for a peer the node learned of otherwise.
+	Addrs         []string `protobuf:"bytes,3,rep,name=addrs,proto3" json:"addrs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -701,6 +724,13 @@ func (x *Bootstrap) GetConnected() bool {
 		return x.Connected
 	}
 	return false
+}
+
+func (x *Bootstrap) GetAddrs() []string {
+	if x != nil {
+		return x.Addrs
+	}
+	return nil
 }
 
 // ListPeersRequest is the input of ListPeers.
@@ -3260,7 +3290,7 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06access\x18\x02 \x01(\tR\x06access\"*\n" +
 	"\x0eGetSelfRequest\x12\x18\n" +
-	"\anetwork\x18\x01 \x01(\tR\anetwork\"\xfd\x02\n" +
+	"\anetwork\x18\x01 \x01(\tR\anetwork\"\xc9\x03\n" +
 	"\x0fGetSelfResponse\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x17\n" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x12\n" +
@@ -3276,10 +3306,13 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	" \x01(\bR\vprivateOnly\x12\x1b\n" +
 	"\tis_member\x18\v \x01(\bR\bisMember\x12 \n" +
 	"\fholds_ca_key\x18\f \x01(\bR\n" +
-	"holdsCaKey\"B\n" +
+	"holdsCaKey\x12'\n" +
+	"\x0frelay_addresses\x18\r \x03(\tR\x0erelayAddresses\x12!\n" +
+	"\frelay_client\x18\x0e \x01(\bR\vrelayClient\"X\n" +
 	"\tBootstrap\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12\x1c\n" +
-	"\tconnected\x18\x02 \x01(\bR\tconnected\",\n" +
+	"\tconnected\x18\x02 \x01(\bR\tconnected\x12\x14\n" +
+	"\x05addrs\x18\x03 \x03(\tR\x05addrs\",\n" +
 	"\x10ListPeersRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\"<\n" +
 	"\x11ListPeersResponse\x12'\n" +

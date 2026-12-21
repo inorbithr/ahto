@@ -44,13 +44,15 @@ func outsideDialable(a ma.Multiaddr) bool {
 	return false
 }
 
-// phoneRelayAddrs are the multiaddrs, each ending in /p2p/<relay peer id>, that the gateway
-// hands the paired phone: the network's relays (relayEntries: the same source autorelay uses)
+// RelayAddrs are the network's relay-role members from the current log, as dialable multiaddrs each
+// ending in /p2p/<relay peer id>: ready to take /p2p-circuit/p2p/<target> for a dial through the relay.
+// The gateway hands them to the paired phone, and the mobile app reads them after any log sync. Nil
+// before the host is made. They are the network's relays (relayEntries: the same source autorelay uses)
 // with an address a phone can dial from outside. An address the operator configured (the
 // bootstrap list) is kept as set, even a private one, because the operator chose it; one learned
 // from peers must pass outsideDialable. Sorted, without duplicates, at most phoneMaxRelayAddrs. A
 // relay with no such address, and a member that is no relay, give nothing.
-func (nd *Node) phoneRelayAddrs() []string {
+func (nd *Node) RelayAddrs() []string {
 	var out []string
 	for _, e := range nd.relayEntries() {
 		var addrs []ma.Multiaddr

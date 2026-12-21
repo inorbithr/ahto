@@ -1499,7 +1499,7 @@ func (s *PhoneLink) Follow(nodes []*Node) {
 			h.setGateway(nd.Self().ID.String()) // a node rebuilt with another key
 		}
 		nd.phoneHub.Store(h)
-		h.SetRelayAddrs(nd.phoneRelayAddrs())
+		h.SetRelayAddrs(nd.RelayAddrs())
 		h.setFingerprint(nd.networkFingerprint)
 		h.terminals.Store(s.terminals)
 		h.setRequests(s.requests)

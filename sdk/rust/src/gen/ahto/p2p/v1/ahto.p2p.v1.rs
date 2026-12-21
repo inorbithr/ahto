@@ -117,6 +117,14 @@ pub struct GetSelfResponse {
     /// Whether this node holds the network's CA key, so it founds the network and serves join.
     #[prost(bool, tag="12")]
     pub holds_ca_key: bool,
+    /// The circuit addresses (/p2p-circuit) a relay holds for this node: where a peer off the local
+    /// network reaches it. One per reservation; empty while the node holds none.
+    #[prost(string, repeated, tag="13")]
+    pub relay_addresses: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Whether this node asks the network's relays for a reservation (nat.relay_client, server mode).
+    /// With it set and relay_addresses empty, no relay holds a reservation for the node.
+    #[prost(bool, tag="14")]
+    pub relay_client: bool,
 }
 /// Bootstrap is one bootstrap peer of a network.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -127,6 +135,10 @@ pub struct Bootstrap {
     /// Whether this node is connected to it now.
     #[prost(bool, tag="2")]
     pub connected: bool,
+    /// Its addresses from this node's settings (the bootstrap list), each ending in /p2p/<peer id>.
+    /// Empty for a peer the node learned of otherwise.
+    #[prost(string, repeated, tag="3")]
+    pub addrs: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// ListPeersRequest is the input of ListPeers.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

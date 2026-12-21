@@ -60,6 +60,11 @@ func newRelayMeshN(t *testing.T, tune func(*Settings), crowd int) *relayMesh {
 // newRelayMeshNAT starts the mesh with natTune applied to the NAT node's settings and
 // natOpts as its extra libp2p options (the other tests force it private to skip AutoNAT).
 func newRelayMeshNAT(t *testing.T, tune func(*Settings), crowd int, natTune func(*Settings), natOpts ...libp2p.Option) *relayMesh {
+	return newRelayMeshRoles(t, tune, crowd, natTune, []string{RoleMember, RoleBootstrap, RoleRelay}, natOpts...)
+}
+
+// newRelayMeshRoles is newRelayMeshNAT with the roles the log gives the relay node.
+func newRelayMeshRoles(t *testing.T, tune func(*Settings), crowd int, natTune func(*Settings), relayRoles []string, natOpts ...libp2p.Option) *relayMesh {
 	t.Helper()
 	key, ca, l := testMeshCA(t)
 	sr, sn := testSettings(t, ModeServer), testSettings(t, ModeServer)
@@ -71,7 +76,7 @@ func newRelayMeshNAT(t *testing.T, tune func(*Settings), crowd int, natTune func
 	sn.Announce = []string{"/ip4/127.0.0.1/tcp/1"}
 	sm, sk, so := testSettings(t, ModeClient), testSettings(t, ModeClient), testSettings(t, ModeClient)
 	rid, nid, mid, kid, oid := keyFor(t, sr), keyFor(t, sn), keyFor(t, sm), keyFor(t, sk), keyFor(t, so)
-	for id, roles := range map[peer.ID][]string{rid: {RoleMember, RoleBootstrap, RoleRelay}, nid: {RoleMember}, mid: {RoleMember}, kid: {RoleMember, RoleClient}} {
+	for id, roles := range map[peer.ID][]string{rid: relayRoles, nid: {RoleMember}, mid: {RoleMember}, kid: {RoleMember, RoleClient}} {
 		if _, err := l.Add(key, Entry{Action: ActAdmit, Peer: id.String(), Name: id.String()[:8], Roles: roles}); err != nil {
 			t.Fatal(err)
 		}
@@ -813,7 +818,7 @@ func TestReachabilitySetting(t *testing.T) {
 	for _, c := range []struct {
 		r    Reachability
 		want bool
-	}{{ReachPrivate, true}, {ReachPublic, false}, {ReachAuto, false}} {
+	}{{ReachPrivate, true}, {ReachPublic, false}, {ReachAuto, true}} { // auto: AutoNAT stays Unknown with few peers, and a relay client reserves while it does
 		m := newRelayMeshNAT(t, nil, 0, func(s *Settings) { s.NAT.Reachability = c.r })
 		if c.want {
 			testwait.Eventually(t, "nat reserves with reachability: "+reachNames[c.r], m.reserved)
