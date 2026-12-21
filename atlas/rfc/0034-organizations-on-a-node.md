@@ -446,4 +446,6 @@ refuses the config. The rest of this document stands. See RFC 0062 and ADR 0084.
 
 ### Refusal reasons 2026-12-21
 
+Diagram: art-ba438fae885e18ea5a53
+
 A refused `CreateNetwork` or `JoinNetwork` carries an ErrorInfo reason (`settings_invalid`, `network_required`, `network_invalid`, `no_free_listen`, `invite_invalid`, `join_conflict`, `join_write_failed`) set with `p2p.CodedReason`, listed in `docs/p2p.md`; the settings-check failure is FAILED_PRECONDITION. The call log line carries the reason, never the message (Study 0138).
