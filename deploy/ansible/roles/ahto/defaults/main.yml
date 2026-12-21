@@ -128,8 +128,10 @@ ahto_tester_link_password_file: /root/ahto-tester-link.password
 # The owner of ahto.yaml after the block edit (root; the test of the step runs as a user).
 ahto_tester_link_config_owner: root
 # The check blockinfile runs on the candidate file before it is put in place: it must parse, with no repeated key.
+# It runs the interpreter ansible uses on the host (ansible_facts.python.executable), which has PyYAML on a real host
+# (python3-yaml, ahto_packages) and in the ansible venv; if it has none the write is refused.
 ahto_tester_link_validate: >-
-  python3 -c 'import sys, yaml; L = type("L", (yaml.SafeLoader,), {});
+  {{ ansible_facts.python.executable }} -c 'import sys, yaml; L = type("L", (yaml.SafeLoader,), {});
   c = lambda l, n, deep=False: dict((l.construct_object(k, deep=deep), l.construct_object(v, deep=deep))
   for k, v in n.value) if len({l.construct_object(k) for k, _ in n.value}) == len(n.value)
   else sys.exit("duplicate key in " + sys.argv[1]);
@@ -297,5 +299,6 @@ ahto_packages:
   - git
   - time
   - python3
+  - python3-yaml  # the tester link step checks ahto.yaml with it before it writes
   - jq
   - curl

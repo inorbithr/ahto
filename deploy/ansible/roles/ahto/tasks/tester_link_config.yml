@@ -13,6 +13,12 @@
 # A fresh host has no file at this step: the template writes the setting. The write is checked by a parse that also
 # refuses a repeated key (ahto_tester_link_validate), so a bad file is never put in place, and the result is checked again.
 # An identity run that rewrites its own block drops these lines when they sit inside it: run this step after it.
+# `--tags ahto_tester_link` runs with no fact gathering of its own, and the write check needs the host's python.
+- name: Find the interpreter ansible uses on the host
+  ansible.builtin.setup:
+    gather_subset: [min]
+  when: ansible_facts.python is not defined
+
 - name: Read ahto.yaml for the tester proxy setting
   ansible.builtin.slurp:
     src: "{{ ahto_config_path }}"
