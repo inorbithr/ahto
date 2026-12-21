@@ -1494,7 +1494,7 @@ No new RPC.
   peer source reads: the live members the log gives the relay role (the v2 log first), else the pinned bootstrap peers
   of a network with no log; never this node, never a disabled peer. Its addresses are the peer store's (learned) and
   the bootstrap entry's (configured). A member that is not a relay, and a relay with no address, are never sent.
-- **The filter** (`Node.phoneRelayAddrs`, `outsideDialable` in `src/p2p/phonerelays.go`). A learned address must be one a phone
+- **The filter** (`Node.RelayAddrs`, `outsideDialable` in `src/p2p/phonerelays.go`). A learned address must be one a phone
   away from home can dial: no loopback, link-local (`localOnly`, `src/p2p/addrs.go`), unspecified, private (RFC 1918,
   unique local), carrier-grade NAT (100.64.0.0/10), multicast, relay circuit, `localhost` or `.local` name. An address
   the operator configured (the bootstrap list) is kept as set, even a private one, because the operator chose it; only a
@@ -1512,3 +1512,44 @@ Proof: `TestPhoneHubRelayAddrs` (hello, status on change, none with no relay), `
 `TestPhoneReachesGatewayThroughRelayFromHello` (a phone gets the field on the LAN path, drops the LAN path and its
 addresses, and reaches the gateway through the relay address alone). Not proven: a real phone on mobile data, and the
 phone-side saving of the list (the phone app is a separate repository).
+
+## Relay reservation visible on the node (2026-12-21)
+
+Diagram: art-ea0c47afa4910a11fec4
+
+**Asked.** A phone off the home network could not tell whether the Mac held a relay reservation: the node's log said
+nothing when a reservation was made, refused or ended, and `GetSelf` did not list its circuit addresses.
+
+**Found** (go-libp2p v0.52.0, read 2026-12-21).
+- autorelay's metrics tracer (`autorelay.WithMetricsTracer`) reports a request finishing (with the relay's error) and a
+  reservation ending, but not which relay. The error is a `circuitv2.ReservationError` carrying the relay's status
+  (`PERMISSION_DENIED` for the relay ACL, `RESERVATION_REFUSED` at the cap) and a reason. The client is not told which
+  relay answered, and the reservation's expiry is not exposed, so neither is logged.
+- autorelay protects the connection of each relay that holds a reservation (tag `autorelay`). That names the relay.
+  It is not lifted when the connection closes, so the node lifts it itself when it sees the reservation gone.
+- `EvtAutoRelayAddrsUpdated` and the host's own address list are no source: autorelay drops private and loopback relay
+  addresses, and an `announce` setting replaces the host's list, circuit addresses included. Peers therefore do not learn
+  a circuit address from a node that sets `announce`; the phone does not need one (it builds it, see above).
+- autorelay starts on a reachability event only. AutoNAT with one or two peers (a node in a container behind NAT) never
+  sends one, so with `nat.reachability: auto` a relay client never looked for a relay.
+
+**Decided and built.**
+- `relayClientOption` wraps autorelay's own tracer (`reservationTracer`, `src/p2p/relay.go`). Each finished request or
+  ended reservation compares the relays that hold a reservation now (`heldRelays`) with the last set and writes one INF
+  line per change: `p2p: relay reservation held` (relay), `lost` (relay, likeliest reason), and `refused` (status and
+  reason, once per distinct answer until a reservation is held again). No line per refresh; event driven, nothing runs on
+  a request path.
+- With `nat.relay_client` on and `nat.reachability: auto`, the node sends one stateful `Unknown` reachability event at
+  start (`startRelayFinder`), so autorelay looks for relays while AutoNAT has no answer; AutoNAT's own answer replaces it
+  and `public` stops the finder. A relay-role member added to the log later is taken up by the next peer-source call, with
+  no restart. Chosen over `ForceReachabilityPrivate`, which would keep a reachable node on relays for good.
+  The reachability change line (`p2p: reachability`) already existed, once per change.
+- `GetSelf` has `relay_client` and `relay_addresses` (each held relay's address with `/p2p-circuit`); each `bootstrap`
+  entry has `addrs` (its configured addresses ending in `/p2p/<id>`). `ahto p2p status` prints the relay addresses or
+  `no relay reservation`.
+- `Node.RelayAddrs` (was `phoneRelayAddrs`) is exported: one source for the phone link and the mobile app.
+
+**Proof.** `TestRelayReservationLoggedAndInGetSelf` (held line once, circuit address in `GetSelf`, then the relay's ACL
+refuses the node: lost line, one `PERMISSION_DENIED` refused line, no address), `TestRelayClientReservesWhenRelayAppearsInLog`
+(a relay role added to the log while the node runs, default reachability), `TestReachabilitySetting`, `TestRelayAddrsExported`,
+and `TestP2PStatus` for the text. Not proven: a real node behind a home router and a phone on mobile data.

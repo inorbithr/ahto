@@ -365,6 +365,12 @@ message GetSelfResponse {
   bool is_member = 11;
   // Whether this node holds the network's CA key, so it founds the network and serves join.
   bool holds_ca_key = 12;
+  // The circuit addresses (/p2p-circuit) a relay holds for this node: where a peer off the local
+  // network reaches it. One per reservation; empty while the node holds none.
+  repeated string relay_addresses = 13;
+  // Whether this node asks the network's relays for a reservation (nat.relay_client, server mode).
+  // With it set and relay_addresses empty, no relay holds a reservation for the node.
+  bool relay_client = 14;
 }
 
 // Bootstrap is one bootstrap peer of a network.
@@ -373,6 +379,9 @@ message Bootstrap {
   string peer_id = 1;
   // Whether this node is connected to it now.
   bool connected = 2;
+  // Its addresses from this node's settings (the bootstrap list), each ending in /p2p/<peer id>.
+  // Empty for a peer the node learned of otherwise.
+  repeated string addrs = 3;
 }
 
 // ListPeersRequest is the input of ListPeers.

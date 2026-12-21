@@ -208,10 +208,17 @@ func printAddressNotes(ctx context.Context, c p2pv1.P2PServiceClient, w io.Write
 		if s.Err != "" {
 			continue
 		}
-		if self, err := c.GetSelf(ctx, &p2pv1.GetSelfRequest{Network: id}); err == nil && self.GetPrivateOnly() {
-			if _, err := fmt.Fprintf(w, "\n%s: this node advertises only private addresses (%s); a peer outside its network cannot dial it. Set announce to an address they can reach (docs/p2p.md).\n",
-				id, strings.Join(self.GetAddrs(), ", ")); err != nil {
-				return err
+		if self, err := c.GetSelf(ctx, &p2pv1.GetSelfRequest{Network: id}); err == nil {
+			if self.GetPrivateOnly() {
+				if _, err := fmt.Fprintf(w, "\n%s: this node advertises only private addresses (%s); a peer outside its network cannot dial it. Set announce to an address they can reach (docs/p2p.md).\n",
+					id, strings.Join(self.GetAddrs(), ", ")); err != nil {
+					return err
+				}
+			}
+			if line := relayLine(id, self); line != "" {
+				if _, err := fmt.Fprintf(w, "\n%s\n", line); err != nil {
+					return err
+				}
 			}
 		}
 		ms, err := c.ListMembers(ctx, &p2pv1.ListMembersRequest{Network: id})
@@ -229,6 +236,18 @@ func printAddressNotes(ctx context.Context, c p2pv1.P2PServiceClient, w io.Write
 		}
 	}
 	return nil
+}
+
+// relayLine says where a peer off the local network reaches this node through a relay, or that
+// no relay holds a reservation for it. "" for a node that does not ask relays for one.
+func relayLine(id string, self *p2pv1.GetSelfResponse) string {
+	if !self.GetRelayClient() {
+		return ""
+	}
+	if len(self.GetRelayAddresses()) == 0 {
+		return id + ": no relay reservation: a peer off the local network cannot reach this node through a relay. See the gateway log for why a relay refused it (docs/p2p.md)."
+	}
+	return id + ": relay addresses: " + strings.Join(self.GetRelayAddresses(), ", ")
 }
 
 // printAuthorityLine says what a node outside authority.voters would otherwise leave
