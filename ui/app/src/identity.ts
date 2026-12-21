@@ -270,6 +270,14 @@ export function inviteFromHash(hash: string, path = ""): string | null {
   const m = path === INVITE_PATH ? /^#(?:invite=)?([A-Za-z0-9_-]{43})$/.exec(hash.trim()) : /^#invite=([A-Za-z0-9_-]{43})$/.exec(hash.trim());
   return m ? m[1] : null;
 }
+/** The token from what a person pastes on the "needs its invite" page: the full link (`https://host/invite#TOKEN`, or the
+ *  older `/#invite=TOKEN`), a `#TOKEN` fragment, or the bare token. Anything else is not an invite: null. */
+export function inviteFromPaste(text: string): string | null {
+  const t = text.trim();
+  const i = t.indexOf("#");
+  if (i >= 0) return inviteFromHash(t.slice(i), INVITE_PATH);
+  return inviteFromHash("#" + t, INVITE_PATH);
+}
 /** Whether an address is an invite link (`/invite#...` or `#invite=...`, whatever follows): the gate takes it, and the
  *  router, the nav and `useHashQuery` skip it so a signed-in tab never routes to "invite=...". */
 export const isInviteHash = (hash: string) => hash.startsWith("#invite=") || (typeof location !== "undefined" && location.pathname === INVITE_PATH);
