@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -419,9 +420,36 @@ func (st *Store) GetArtifact(ctx context.Context, id string) (*Artifact, error) 
 	if err != nil {
 		return nil, err
 	}
-	a.Heads, err = queryIDs(ctx, st.db.DB, `SELECT id FROM artifact_versions v WHERE artifact_id = ? AND NOT EXISTS
-		(SELECT 1 FROM artifact_versions c WHERE c.artifact_id = v.artifact_id AND list_contains(c.parents, v.id)) ORDER BY hlc, id`, id)
+	heads, err := st.ArtifactHeads(ctx, id)
+	a.Heads = heads[id]
 	return a, err
+}
+
+// ArtifactHeads is the heads of each artifact in ids, in one query: the versions no other
+// version names as a parent, oldest first. An artifact with no version has no entry.
+func (st *Store) ArtifactHeads(ctx context.Context, ids ...string) (map[string][]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := st.db.QueryContext(ctx, `SELECT v.artifact_id, v.id FROM artifact_versions v WHERE v.artifact_id IN (?`+strings.Repeat(", ?", len(ids)-1)+`)
+		AND NOT EXISTS (SELECT 1 FROM artifact_versions c WHERE c.artifact_id = v.artifact_id AND list_contains(c.parents, v.id)) ORDER BY v.hlc, v.id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make(map[string][]string, len(ids))
+	for rows.Next() {
+		var art, v string
+		if err := rows.Scan(&art, &v); err != nil {
+			return nil, err
+		}
+		out[art] = append(out[art], v)
+	}
+	return out, rows.Err()
 }
 
 // ListArtifacts lists a project's artifacts, oldest first; project "" lists every project's.

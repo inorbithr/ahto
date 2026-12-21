@@ -34,7 +34,7 @@ type storedMemory struct{ *record.Memory }
 
 func (storedMemory) Stored() {}
 
-// TaskGateway serves a task store through a gateway, as `ahto serve` does, and answers its
+// TaskGateway serves a task store (the task and the artifact service) through a gateway, as `ahto serve` does, and answers its
 // address and the store.
 func TaskGateway(t *testing.T) (addr string, st *task.Store) {
 	t.Helper()
@@ -43,11 +43,16 @@ func TaskGateway(t *testing.T) (addr string, st *task.Store) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	local, err := task.NewServer(st, nil).Local()
+	srv := task.NewServer(st, nil)
+	local, err := srv.Local()
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: "test", Logger: zerolog.Nop(), Local: []protocol.Local{local}, Records: storedMemory{record.NewMemory()}})
+	artifacts, err := srv.Artifacts().Local()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: "test", Logger: zerolog.Nop(), Local: []protocol.Local{local, artifacts}, Records: storedMemory{record.NewMemory()}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	artifactv1 "github.com/inorbithr/ahto/sdk/go/ahto/artifact/v1"
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 )
 
@@ -389,6 +390,26 @@ func TestCheckArtifactOp(t *testing.T) {
 	bad.Kind, bad.Scope = kindRetitle, "01JROOT"
 	if err := checkArtifactOp(&bad, f.st.limits); err == nil || !strings.Contains(err.Error(), "bad_scope") {
 		t.Errorf("wrong scope: %v", err)
+	}
+}
+
+// BenchmarkListArtifactsPage is the ListArtifacts rpc for a page of 200 artifacts of one
+// project, each with two versions: the page's heads are read in one query.
+func BenchmarkListArtifactsPage(b *testing.B) {
+	f := newArtFix(b, Options{})
+	for range 200 {
+		id := f.create("picture", false)
+		v := f.version(id, &ArtifactBody{Picture: json.RawMessage(testPicture)})
+		f.version(id, &ArtifactBody{Picture: json.RawMessage(testPicture), Parents: []string{v}})
+	}
+	srv := NewServer(f.st, nil).Artifacts()
+	req := &artifactv1.ListArtifactsRequest{Project: f.project}
+	b.ReportAllocs()
+	for b.Loop() {
+		resp, err := srv.ListArtifacts(b.Context(), req)
+		if err != nil || len(resp.GetArtifacts()) != 200 || len(resp.GetArtifacts()[0].GetHeads()) != 1 {
+			b.Fatalf("%d artifacts, %v", len(resp.GetArtifacts()), err)
+		}
 	}
 }
 
