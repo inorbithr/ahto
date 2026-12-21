@@ -521,6 +521,32 @@ pub mod artifact_service_client {
                 );
             self.inner.unary(req, path, codec).await
         }
+        pub async fn watch_artifacts(
+            &mut self,
+            request: impl tonic::IntoRequest<super::WatchArtifactsRequest>,
+        ) -> std::result::Result<
+            tonic::Response<tonic::codec::Streaming<super::WatchArtifactsResponse>>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.artifact.v1.ArtifactService/WatchArtifacts",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("ahto.artifact.v1.ArtifactService", "WatchArtifacts"),
+                );
+            self.inner.server_streaming(req, path, codec).await
+        }
     }
 }
 /// Generated server implementations.
@@ -646,6 +672,19 @@ pub mod artifact_service_server {
             request: tonic::Request<super::ListArtifactOpsRequest>,
         ) -> std::result::Result<
             tonic::Response<super::ListArtifactOpsResponse>,
+            tonic::Status,
+        >;
+        /// Server streaming response type for the WatchArtifacts method.
+        type WatchArtifactsStream: tonic::codegen::tokio_stream::Stream<
+                Item = std::result::Result<super::WatchArtifactsResponse, tonic::Status>,
+            >
+            + std::marker::Send
+            + 'static;
+        async fn watch_artifacts(
+            &self,
+            request: tonic::Request<super::WatchArtifactsRequest>,
+        ) -> std::result::Result<
+            tonic::Response<Self::WatchArtifactsStream>,
             tonic::Status,
         >;
     }
@@ -1455,6 +1494,53 @@ pub mod artifact_service_server {
                                 max_encoding_message_size,
                             );
                         let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.artifact.v1.ArtifactService/WatchArtifacts" => {
+                    #[allow(non_camel_case_types)]
+                    struct WatchArtifactsSvc<T: ArtifactService>(pub Arc<T>);
+                    impl<
+                        T: ArtifactService,
+                    > tonic::server::ServerStreamingService<super::WatchArtifactsRequest>
+                    for WatchArtifactsSvc<T> {
+                        type Response = super::WatchArtifactsResponse;
+                        type ResponseStream = T::WatchArtifactsStream;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::ResponseStream>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::WatchArtifactsRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as ArtifactService>::watch_artifacts(&inner, request)
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = WatchArtifactsSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.server_streaming(method, req).await;
                         Ok(res)
                     };
                     Box::pin(fut)

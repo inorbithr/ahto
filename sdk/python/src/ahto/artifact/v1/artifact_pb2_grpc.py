@@ -95,6 +95,11 @@ class ArtifactServiceStub:
                 request_serializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.ListArtifactOpsRequest.SerializeToString,
                 response_deserializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.ListArtifactOpsResponse.FromString,
                 _registered_method=True)
+        self.WatchArtifacts = channel.unary_stream(
+                '/ahto.artifact.v1.ArtifactService/WatchArtifacts',
+                request_serializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.WatchArtifactsRequest.SerializeToString,
+                response_deserializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.WatchArtifactsResponse.FromString,
+                _registered_method=True)
 
 
 class ArtifactServiceServicer:
@@ -224,6 +229,18 @@ class ArtifactServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def WatchArtifacts(self, request, context):
+        """Streams each artifact op as it is applied, from now on, or from after after_hlc first.
+        With project, only the ops of that project's artifacts; with artifact, only that
+        artifact's. A private artifact's ops (the node-local chain) go only to a caller with an
+        unscoped tasks.write grant. A cursor older than the log keeps answers FAILED_PRECONDITION
+        cursor_too_old (list again, then watch); a client that falls too far behind is cut with
+        RESOURCE_EXHAUSTED watch_lagged (resume from the last hlc seen).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_ArtifactServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -306,6 +323,11 @@ def add_ArtifactServiceServicer_to_server(servicer, server):
                     servicer.ListArtifactOps,
                     request_deserializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.ListArtifactOpsRequest.FromString,
                     response_serializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.ListArtifactOpsResponse.SerializeToString,
+            ),
+            'WatchArtifacts': grpc.unary_stream_rpc_method_handler(
+                    servicer.WatchArtifacts,
+                    request_deserializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.WatchArtifactsRequest.FromString,
+                    response_serializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.WatchArtifactsResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -741,6 +763,33 @@ class ArtifactService:
             '/ahto.artifact.v1.ArtifactService/ListArtifactOps',
             ahto_dot_artifact_dot_v1_dot_artifact__pb2.ListArtifactOpsRequest.SerializeToString,
             ahto_dot_artifact_dot_v1_dot_artifact__pb2.ListArtifactOpsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def WatchArtifacts(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/ahto.artifact.v1.ArtifactService/WatchArtifacts',
+            ahto_dot_artifact_dot_v1_dot_artifact__pb2.WatchArtifactsRequest.SerializeToString,
+            ahto_dot_artifact_dot_v1_dot_artifact__pb2.WatchArtifactsResponse.FromString,
             options,
             channel_credentials,
             insecure,

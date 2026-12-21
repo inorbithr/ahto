@@ -6,7 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/internal/paging"
@@ -557,7 +561,8 @@ func (st *Store) rows(ctx context.Context, q string, args ...any) ([]*row, error
 
 // Watch sends each op as it is written (imports included), after the ops past
 // after_hlc when it is set. With task_id it sends only the ops of that task and of the
-// tasks under it at the time. It returns when ctx ends or send fails.
+// tasks under it at the time. It returns when ctx ends or send fails. Artifact ops are not
+// task ops: WatchArtifacts sends them, to the callers who may see them.
 func (st *Store) Watch(ctx context.Context, req *taskv1.WatchTasksRequest, send func(*taskv1.Op) error) error {
 	top := req.GetTaskId()
 	if top != "" {
@@ -577,33 +582,60 @@ func (st *Store) Watch(ctx context.Context, req *taskv1.WatchTasksRequest, send 
 			) SELECT count(*) FROM up WHERE id = ?`, task, top).Scan(&n)
 		return n > 0, err
 	}
-	emit := func(ops []*op) error {
-		for _, o := range ops {
-			ok, err := in(o.Task)
-			if err != nil {
-				return err
-			}
-			if ok {
-				if err := send(o.proto()); err != nil {
-					return err
-				}
-			}
+	return st.follow(ctx, follow{after: req.GetAfterHlc(), where: "kind NOT LIKE 'artifact.%'"}, func(o *op) error {
+		ok, err := in(o.Task)
+		if err != nil || !ok {
+			return err
 		}
-		return nil
+		return send(o.proto())
+	})
+}
+
+// follow is the one fan-out of the op log: the watchers wait on st.changed and read what the
+// writers appended, so a write pays one Notify and nothing per watcher. It sends the ops
+// matching where past after first (in hlc order), then each new op by rowid. The rowid is
+// read before the replay, so an op is sent once: replayed or live, never both, never neither.
+type follow struct {
+	after string // resume after this hlc; empty is only new ops
+	where string // an extra SQL condition on task_ops, "" for none
+	args  []any
+	// replayMax and lagMax bound a stream; 0 is no bound. More than replayMax ops past the
+	// cursor is errCursorTooOld; more than lagMax unsent new ops is errWatchLagged.
+	replayMax, lagMax int
+}
+
+// Stable refusals of a stream: the first needs a fresh list, the second a resume.
+var (
+	errCursorTooOld = status.Error(codes.FailedPrecondition, "cursor_too_old: the cursor is older than the log keeps for a watch; list again, then watch from the newest hlc")
+	errWatchLagged  = status.Error(codes.ResourceExhausted, "watch_lagged: the client fell too far behind and was cut; resume from the last hlc it saw")
+)
+
+func (st *Store) follow(ctx context.Context, f follow, send func(*op) error) error {
+	and := ""
+	if f.where != "" {
+		and = " AND (" + f.where + ")"
 	}
-	// The log is followed by rowid: every op, written or imported, gets the next one.
 	c := st.changed.C()
 	var cursor int64
 	if err := st.db.QueryRowContext(ctx, `SELECT COALESCE(max(rowid), -1) FROM task_ops`).Scan(&cursor); err != nil {
 		return err
 	}
-	if after := req.GetAfterHlc(); after != "" {
-		ops, err := st.ops(ctx, `SELECT `+opColumns+` FROM task_ops WHERE hlc > ? AND rowid <= ? ORDER BY hlc, peer_id, seq`, after, cursor)
+	if f.after != "" {
+		q := `SELECT ` + opColumns + ` FROM task_ops WHERE hlc > ? AND rowid <= ?` + and + ` ORDER BY hlc, peer_id, seq`
+		if f.replayMax > 0 {
+			q += ` LIMIT ` + strconv.Itoa(f.replayMax+1)
+		}
+		ops, err := st.ops(ctx, q, append([]any{f.after, cursor}, f.args...)...)
 		if err != nil {
 			return err
 		}
-		if err := emit(ops); err != nil {
-			return err
+		if f.replayMax > 0 && len(ops) > f.replayMax {
+			return errCursorTooOld
+		}
+		for _, o := range ops {
+			if err := send(o); err != nil {
+				return err
+			}
 		}
 	}
 	for {
@@ -613,7 +645,11 @@ func (st *Store) Watch(ctx context.Context, req *taskv1.WatchTasksRequest, send 
 		case <-c:
 		}
 		c = st.changed.C()
-		rows, err := st.db.QueryContext(ctx, `SELECT `+opColumns+`, rowid FROM task_ops WHERE rowid > ? ORDER BY rowid`, cursor)
+		q := `SELECT ` + opColumns + `, rowid FROM task_ops WHERE rowid > ?` + and + ` ORDER BY rowid`
+		if f.lagMax > 0 {
+			q += ` LIMIT ` + strconv.Itoa(f.lagMax+1)
+		}
+		rows, err := st.db.QueryContext(ctx, q, append([]any{cursor}, f.args...)...)
 		if err != nil {
 			return err
 		}
@@ -628,8 +664,13 @@ func (st *Store) Watch(ctx context.Context, req *taskv1.WatchTasksRequest, send 
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return err
 		}
-		if err := emit(ops); err != nil {
-			return err
+		if f.lagMax > 0 && len(ops) > f.lagMax {
+			return errWatchLagged
+		}
+		for _, o := range ops {
+			if err := send(o); err != nil {
+				return err
+			}
 		}
 	}
 }

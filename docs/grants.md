@@ -35,6 +35,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.artifact.v1.ArtifactService.SetArtifactPrivate` | tasks.write | write |
 | `ahto.artifact.v1.ArtifactService.SetArtifactRole` | tasks.write | write |
 | `ahto.artifact.v1.ArtifactService.SetMigrateFloor` | tasks.write | write |
+| `ahto.artifact.v1.ArtifactService.WatchArtifacts` | read | read, stream |
 | `ahto.base.v1.BaseService.CheckUpdate` | read | read |
 | `ahto.base.v1.BaseService.GetInfo` | read | read |
 | `ahto.base.v1.BaseService.GetSandbox` | read | read |

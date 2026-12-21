@@ -554,3 +554,20 @@ return); `WatchArtifacts` is phase 3; the `artifacts.limits` settings stay at th
 repository never covers artifacts (`scopedForTask` returns nothing for the `ahto.artifact.v1` package, so a task id
 put in `id` does not pass), so only a network-wide `tasks.write` writes; a gateway that allows remote callers with sign-in off keeps the write-token rule of every
 other write and has no artifact refusal of its own, which phase 7 may add.
+
+## Phase 3 built (2026-12-21): WatchArtifacts
+
+Diagram: art-42f55aa060d7b23481b5
+
+Built: `WatchArtifacts` (`project`, `artifact`, `after_hlc`, `kinds`; read grant; REST `GET /v1/artifacts/watch`, MCP
+`artifact_watch_artifacts`, SDKs from the one generation; refused on a public gateway). Read from `WatchTasks`, as
+the RFC asked: it has no buffer and no cut, it follows `task_ops` by rowid after one `changed` signal, so there
+was nothing to copy. Decided: one fan-out, not two (`Store.follow`, which `Watch` now calls too); the stream keeps
+no per-watcher buffer, so a slow client costs the writers nothing, and two bounds with stable codes close it:
+`cursor_too_old` (`FAILED_PRECONDITION`, more than 10,000 ops past the cursor; the log is not pruned, so this
+bound is the "kept" window) and `watch_lagged` (`RESOURCE_EXHAUSTED`, more than 4,096 ops behind), the second
+matching the RFC's `resource_exhausted` rule. Private artifacts: ops on the node-local chain go only to a caller
+with an unscoped `tasks.write` (the role view of `WatchTasks`); other readers get the network chain. `WatchTasks`
+no longer sends artifact ops (it sent every kind, so a private artifact's ops reached any task reader). Not done:
+peer-received ops are streamed when phase 5 lands them (they are rows of the same log, so no change is expected);
+state frames wait for phase 8.

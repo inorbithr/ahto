@@ -192,6 +192,14 @@
     "description": "Records the reader floor for a contract migration."
   },
   {
+    "tag": "artifact",
+    "name": "WatchArtifacts",
+    "method": "GET",
+    "path": "/v1/artifacts/watch",
+    "description": "Streams each artifact op as it is applied, from now on, or from after after_hlc first.\nWith project, only the ops of that project's artifacts; with artifact, only that\nartifact's. A private artifact's ops (the node-local chain) go only to a caller with an\nunscoped tasks.write grant. A cursor older than the log keeps answers FAILED_PRECONDITION\ncursor_too_old (list again, then watch); a client that falls too far behind is cut with\nRESOURCE_EXHAUSTED watch_lagged (resume from the last hlc seen).",
+    "stream": true
+  },
+  {
     "tag": "base",
     "name": "CheckUpdate",
     "method": "GET",
