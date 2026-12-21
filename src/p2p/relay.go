@@ -362,6 +362,14 @@ func (t reservationTracer) ReservationEnded(int) { t.nd.relaysChanged() }
 // own answer still replaces it, and Public stops the finder. The explicit nat.reachability settings
 // are left alone: they already send their own event.
 func (nd *Node) startRelayFinder() {
+	// Only while AutoNAT has said nothing yet: a late Unknown would override its answer, and
+	// AutoNAT does not send again until the answer changes.
+	nd.mu.Lock()
+	known := nd.reach != network.ReachabilityUnknown
+	nd.mu.Unlock()
+	if known {
+		return
+	}
 	em, err := (*nd.hp.Load()).EventBus().Emitter(new(event.EvtLocalReachabilityChanged), eventbus.Stateful)
 	if err != nil {
 		nd.lg.Warn().Err(err).Str("network", nd.n.ID).Msg("p2p: relay client could not start while reachability is unknown")
@@ -439,7 +447,11 @@ func (nd *Node) relaysChanged() {
 			nd.lg.Info().Str("network", nd.n.ID).Str("relay", id.String()).Str("reason", nd.lostReason(id)).Msg("p2p: relay reservation lost")
 			// autorelay forgets a relay whose connection closed without lifting its protection; left
 			// there, the next connection to that relay would look like a held reservation.
-			(*nd.hp.Load()).ConnManager().Unprotect(id, relayProtectTag)
+			// Only while still disconnected: if autorelay has already reconnected and protected it
+			// again, the tag is its own and stays.
+			if h := *nd.hp.Load(); h.Network().Connectedness(id) != network.Connected {
+				h.ConnManager().Unprotect(id, relayProtectTag)
+			}
 		}
 	}
 	nd.rw.held = next
