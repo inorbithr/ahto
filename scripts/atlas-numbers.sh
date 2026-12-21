@@ -6,7 +6,7 @@
 #      the historical pairs in ALLOW below.
 #  (c) a record with a dated section on or after DIAGRAM_FROM (2026-12-21, owner rule) and no
 #      `Diagram: art-<20 hex>` or `Diagram: ![..](atlas/img/..)` line. A dated section is a Markdown
-#      heading, or a front matter `date:`/`updated:` field, that carries an ISO date.
+#      heading (outside fenced code blocks), or a front matter `date:`/`updated:` field, that carries an ISO date.
 # A file with no front matter (a line `---` first) is skipped. Usage: atlas-numbers.sh [atlas dir].
 # Prints one line per problem. Exit 0 clean, 1 on a problem.
 set -euo pipefail
@@ -50,6 +50,8 @@ for kind in prd rfc adr studies; do
 		late=$(awk -v from="$DIAGRAM_FROM" '
 			NR == 1 && $0 == "---" { fm = 1; next }
 			fm && /^---/ { fm = 0; next }
+			!fm && /^[ \t]*(```|~~~)/ { fence = !fence; next }
+			fence { next }
 			fm && !/^(date|updated):/ { next }
 			!fm && !/^#+ / { next }
 			{ while (match($0, /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/)) {
