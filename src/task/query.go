@@ -602,6 +602,7 @@ type follow struct {
 	// replayMax and lagMax bound a stream; 0 is no bound. More than replayMax ops past the
 	// cursor is errCursorTooOld; more than lagMax unsent new ops is errWatchLagged.
 	replayMax, lagMax int
+	moved             func(cursor int64) // tests: called with the cursor after each wake
 }
 
 // Stable refusals of a stream: the first needs a fresh list, the second a resume.
@@ -645,24 +646,26 @@ func (st *Store) follow(ctx context.Context, f follow, send func(*op) error) err
 		case <-c:
 		}
 		c = st.changed.C()
-		q := `SELECT ` + opColumns + `, rowid FROM task_ops WHERE rowid > ?` + and + ` ORDER BY rowid`
+		// The cursor moves to a snapshot of the newest rowid on every wake, matching rows or
+		// not, so rows a watcher's filter skips are scanned once and never again.
+		var snap int64
+		if err := st.db.QueryRowContext(ctx, `SELECT COALESCE(max(rowid), -1) FROM task_ops`).Scan(&snap); err != nil {
+			return err
+		}
+		if snap <= cursor {
+			continue
+		}
+		q := `SELECT ` + opColumns + ` FROM task_ops WHERE rowid > ? AND rowid <= ?` + and + ` ORDER BY rowid`
 		if f.lagMax > 0 {
 			q += ` LIMIT ` + strconv.Itoa(f.lagMax+1)
 		}
-		rows, err := st.db.QueryContext(ctx, q, append([]any{cursor}, f.args...)...)
+		ops, err := st.ops(ctx, q, append([]any{cursor, snap}, f.args...)...)
 		if err != nil {
 			return err
 		}
-		var ops []*op
-		for rows.Next() {
-			o, err := scanOp(rows, &cursor)
-			if err != nil {
-				return errors.Join(err, rows.Close())
-			}
-			ops = append(ops, o)
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			return err
+		cursor = snap
+		if f.moved != nil {
+			f.moved(cursor)
 		}
 		if f.lagMax > 0 && len(ops) > f.lagMax {
 			return errWatchLagged

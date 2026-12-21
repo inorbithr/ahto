@@ -4,8 +4,10 @@ import (
 	"context"
 	encjson "encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -279,4 +281,39 @@ func BenchmarkWriteWithWatchers(b *testing.B) {
 			}
 		})
 	}
+}
+
+// A narrow watcher's cursor moves over the rows its filter skips, so each wake reads only the
+// rows written since the last one, not every skipped row again.
+func TestFollowCursorMovesOverSkippedRows(t *testing.T) {
+	f := newArtFix(t, Options{})
+	var cur atomic.Int64
+	cur.Store(-2)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	go func() {
+		_ = f.st.follow(ctx, follow{where: "kind LIKE 'artifact.%'", moved: cur.Store}, func(*op) error { return nil })
+	}()
+	time.Sleep(100 * time.Millisecond)
+	for i := range 50 {
+		add(t, f.st, f.project, fmt.Sprintf("task %d", i))
+	}
+	var max int64
+	if err := f.st.db.QueryRowContext(ctx, `SELECT max(rowid) FROM task_ops`).Scan(&max); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for cur.Load() != max {
+		if time.Now().After(deadline) {
+			t.Fatalf("cursor %d, newest row %d: it did not move over rows that match nothing", cur.Load(), max)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Resume semantics hold: a matching op after the skipped rows still arrives once.
+	w := f.watch("", "", "", nil, true, nil)
+	id := f.create("picture", false)
+	if o := w.next(t); o.ArtifactID != id {
+		t.Fatalf("got %s", o.ArtifactID)
+	}
+	w.none(t)
 }
