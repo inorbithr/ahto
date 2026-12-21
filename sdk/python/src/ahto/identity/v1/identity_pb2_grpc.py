@@ -358,7 +358,10 @@ class IdentityServiceServicer:
 
     def AdmitWorkload(self, request, context):
         """Admits a service principal by its peer id and returns it. It gets no role until
-        GrantRole gives it one (default deny). Admins only. Writes to the membership log.
+        GrantRole gives it one (default deny). It may hold several transport roles (bootstrap,
+        relay and member together). With replace it changes the transport roles of a workload
+        that is admitted: a revoke and an admit entry, one call. Admins only. Writes to the
+        membership log.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
