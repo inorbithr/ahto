@@ -554,3 +554,7 @@ return); `WatchArtifacts` is phase 3; the `artifacts.limits` settings stay at th
 repository never covers artifacts (`scopedForTask` returns nothing for the `ahto.artifact.v1` package, so a task id
 put in `id` does not pass), so only a network-wide `tasks.write` writes; a gateway that allows remote callers with sign-in off keeps the write-token rule of every
 other write and has no artifact refusal of its own, which phase 7 may add.
+
+Task history, export and `WatchTasks` carry task ops only (one shared condition, `taskOps` in `src/task/oplog.go`):
+an artifact op, private or shared, is read through the artifact service, and an export of a node with artifacts
+imports cleanly into a fresh store.
