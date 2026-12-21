@@ -43,6 +43,8 @@ ahto_allow_remote: true
 # path:     copy ahto_binary_path from the machine running Ansible.
 ahto_binary_source: existing
 ahto_bin: /usr/local/bin/ahto
+# The Description= of ahto.service; the demo's vars/demo-relay.yml sets "ahto gateway (read-only demo)".
+ahto_service_description: ahto gateway
 ahto_version: latest  # release only: latest or a tag such as v0.1.8
 ahto_release_url: https://github.com/inorbithr/ahto/releases
 ahto_binary_path: ""  # path only

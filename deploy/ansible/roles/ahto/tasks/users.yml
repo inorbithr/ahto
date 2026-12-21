@@ -16,7 +16,8 @@
     mode: "{{ item.mode | default('0755') }}"
   loop:
     - { path: /var/lib/ahto/lake, owner: ahto, group: ahto }
-    - { path: /etc/ahto }
+    # Readable by the service through its group only (the ahto group exists since the user task above).
+    - { path: /etc/ahto, group: ahto, mode: "0750" }
     - { path: /var/lib/ahto-speed, owner: ahto, group: ahto }
     - { path: /srv/ahto-site/speed, owner: ahto, group: ahto }
     - { path: /var/lib/ahto-bench, owner: ahto, group: ahto }

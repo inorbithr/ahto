@@ -42,7 +42,9 @@
   ansible.builtin.template:
     src: ahto.yaml.j2
     dest: "/etc/ahto/ahto.yaml"
-    mode: "0644"
+    owner: root
+    group: ahto
+    mode: "0640"
   notify: Restart ahto
 
 - name: Write the systemd units and the Caddyfile
