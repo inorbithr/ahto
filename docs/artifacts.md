@@ -32,7 +32,7 @@ Reads that list are paged with `page_size` and `page_token` ([ADR 0004](../atlas
 artifacts come oldest first with their heads, versions and comments newest first, ops in log order (the only
 place an approval, a role, a cosign or a floor can be read: ahto does not fold them). A write needs the
 `tasks.write` grant and a read needs `read` (a write grant does not imply read); `docs/grants.md` lists both. A
-grant scoped to a repository does not cover artifacts yet: only a network-wide `tasks.write` writes. A public
+grant scoped to a repository never covers artifacts (the check refuses them by package, whatever id the request holds): only a network-wide `tasks.write` writes. A public
 gateway answers every artifact rpc `permission_denied` ("artifacts are the owner's own; this gateway is public").
 There is no CLI command yet. The MCP tools return text only; the version of an image or a recording names its
 blob by hash, and a tool returns a raster image as image content only once the blob store holds the bytes.

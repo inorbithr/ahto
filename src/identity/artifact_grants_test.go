@@ -3,12 +3,15 @@ package identity
 import (
 	"testing"
 
+	"google.golang.org/protobuf/types/dynamicpb"
+
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	artifactv1 "github.com/inorbithr/ahto/sdk/go/ahto/artifact/v1"
 	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
@@ -59,5 +62,52 @@ func TestArtifactServiceGrants(t *testing.T) {
 	}
 	if writes != 11 || reads != 5 {
 		t.Errorf("%d writes and %d reads, want 11 and 5", writes, reads)
+	}
+}
+
+// A tasks.write grant scoped to a repository covers that repository's tasks and no artifact:
+// every artifact write is refused to its holder, also with a task id of its repository as the
+// id (or as the project of CreateArtifact), even when the task lookup answers for every id.
+// A network-wide holder writes them.
+func TestScopedTasksWriteIsRefusedForArtifacts(t *testing.T) {
+	f := newFixture(t)
+	f.svc.Resolve = scopeCatalog().resolve
+	f.svc.TaskRepo = func(string) (string, bool) { return "1", true } // github.com/acme/x for any id
+	scoped := caller(t, f.session(t, f.person(t, "p1", RoleTasksWrite, "github.com/acme/*")))
+	whole := caller(t, f.session(t, f.person(t, "p2", RoleTasksWrite, "")))
+	// The same holder is allowed the task write the lookup covers.
+	if _, err := f.svc.Authorize(scoped, taskRpc(t, "SetState"), dyn(t, &taskv1.SetStateRequest{Id: "t1"})); err != nil {
+		t.Fatalf("a scoped task write: %v", err)
+	}
+
+	svc := artifactv1.File_ahto_artifact_v1_artifact_proto.Services().ByName("ArtifactService")
+	rpcs, err := transcode.Rpcs("artifact", []protoreflect.ServiceDescriptor{svc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writes := 0
+	for i := range rpcs {
+		rpc := &rpcs[i]
+		if protocol.Needs(rpc) != optionsv1.Need_NEED_TASKS_WRITE {
+			continue
+		}
+		writes++
+		for _, field := range []protoreflect.Name{"id", "project"} {
+			fd := rpc.Method.Input().Fields().ByName(field)
+			if fd == nil {
+				continue
+			}
+			req := dynamicpb.NewMessage(rpc.Method.Input())
+			req.Set(fd, protoreflect.ValueOfString("t1")) // a task id of the grant's repository
+			if _, err := f.svc.Authorize(scoped, rpc, req); status.Code(err) != codes.PermissionDenied {
+				t.Errorf("%s with a task id as %s, scoped: %v, want PermissionDenied", rpc.Method.Name(), field, err)
+			}
+			if _, err := f.svc.Authorize(whole, rpc, req); err != nil {
+				t.Errorf("%s with %s, network-wide: %v", rpc.Method.Name(), field, err)
+			}
+		}
+	}
+	if writes != 11 {
+		t.Errorf("%d artifact writes, want 11", writes)
 	}
 }

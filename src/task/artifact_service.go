@@ -110,12 +110,18 @@ func (a *ArtifactServer) ListArtifacts(ctx context.Context, req *artifactv1.List
 		return nil, err
 	}
 	resp := &artifactv1.ListArtifactsResponse{Total: int32(len(all)), NextPageToken: paging.Next(req, offset, size, len(all))}
-	for _, it := range paging.Slice(all, offset, size) {
-		full, err := st.GetArtifact(ctx, it.ID) // the heads are read for the page only
-		if err != nil {
-			return nil, err
-		}
-		resp.Artifacts = append(resp.Artifacts, artifactProto(full))
+	page := paging.Slice(all, offset, size)
+	ids := make([]string, len(page))
+	for i, it := range page {
+		ids[i] = it.ID
+	}
+	heads, err := st.ArtifactHeads(ctx, ids...) // the page's heads, in one query
+	if err != nil {
+		return nil, err
+	}
+	for _, it := range page {
+		it.Heads = heads[it.ID]
+		resp.Artifacts = append(resp.Artifacts, artifactProto(it))
 	}
 	return resp, nil
 }

@@ -551,6 +551,6 @@ generation. Decided here: the first PR of phase 2 named a response per rpc, so e
 `<Rpc>Response` holding the op; `AddVersion` takes the picture as a JSON object and the checker of RFC 0060 runs on it.
 Not done: `PutBlob`, `GetBlob` and the MCP image content wait for phase 4 (there is no blob store, so no bytes to
 return); `WatchArtifacts` is phase 3; the `artifacts.limits` settings stay at the defaults; a grant scoped to a
-repository does not cover artifacts (the check reads task ids and fails closed), so only a network-wide
-`tasks.write` writes; a gateway that allows remote callers with sign-in off keeps the write-token rule of every
+repository never covers artifacts (`scopedForTask` returns nothing for the `ahto.artifact.v1` package, so a task id
+put in `id` does not pass), so only a network-wide `tasks.write` writes; a gateway that allows remote callers with sign-in off keeps the write-token rule of every
 other write and has no artifact refusal of its own, which phase 7 may add.
