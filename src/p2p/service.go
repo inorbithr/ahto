@@ -82,7 +82,8 @@ type Ops struct {
 // codedError is an error from an Op that names its gRPC code.
 type codedError struct {
 	code   codes.Code
-	reason string // the ErrorInfo reason, "" for none
+	reason string            // the ErrorInfo reason, "" for none
+	meta   map[string]string // the ErrorInfo metadata, nil for none
 	err    error
 }
 
@@ -98,12 +99,18 @@ func CodedReason(code codes.Code, reason string, err error) error {
 	return &codedError{code: code, reason: reason, err: err}
 }
 
+// CodedReasonMeta is CodedReason with ErrorInfo metadata, for a fact the caller acts on
+// (can_move_announce).
+func CodedReasonMeta(code codes.Code, reason string, meta map[string]string, err error) error {
+	return &codedError{code: code, reason: reason, meta: meta, err: err}
+}
+
 // opError is the gRPC status of an Op's error: its tag, else INVALID_ARGUMENT.
 func opError(err error) error {
 	var c *codedError
 	if errors.As(err, &c) {
 		if c.reason != "" {
-			return protocol.ReasonStatus(c.code, c.reason, err.Error(), nil)
+			return protocol.ReasonStatus(c.code, c.reason, err.Error(), c.meta)
 		}
 		return status.Error(c.code, err.Error())
 	}

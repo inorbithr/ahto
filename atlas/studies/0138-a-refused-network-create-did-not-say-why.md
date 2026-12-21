@@ -22,7 +22,7 @@ A network create on a Mac answered invalid_argument with no reason shown. Make a
 
 # What was decided
 
-- `p2p.CodedReason(code, reason, err)` sets the field; no other helper. Reasons: `settings_invalid`, `network_not_saved`, `network_required`, `network_invalid`, `no_free_listen`, `invite_invalid`, `join_conflict`, `join_write_failed` (documented in `docs/p2p.md`). Messages are unchanged.
+- `p2p.CodedReason(code, reason, err)` sets the field; no other helper. Reasons: `settings_invalid`, `network_not_saved`, `network_required`, `network_invalid`, `no_free_port`, `invite_invalid`, `join_conflict`, `join_write_failed` (documented in `docs/p2p.md`). Messages are unchanged.
 - The call log line gets `reason` when the status has one. A reason is a fixed code; the message is never logged, so the secret RPCs (invite, join) stay safe.
 
 # What was built

@@ -437,6 +437,7 @@ func (s Settings) FreeListen(tcpOnly bool) ([]string, error) {
 	}
 	var lc net.ListenConfig
 	ctx := context.Background()
+	var tried []string
 	for range 32 {
 		l, err := probeTCP(ctx)
 		if err != nil {
@@ -444,6 +445,7 @@ func (s Settings) FreeListen(tcpOnly bool) ([]string, error) {
 		}
 		port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
 		_ = l.Close()
+		tried = append(tried, port)
 		if used[port] {
 			continue
 		}
@@ -458,7 +460,7 @@ func (s Settings) FreeListen(tcpOnly bool) ([]string, error) {
 		}
 		return out, nil
 	}
-	return nil, errors.New("p2p: no free port to listen on")
+	return nil, fmt.Errorf("p2p: no free port to listen on (tried %s; each was in use by another network or for UDP)", strings.Join(tried, ", "))
 }
 
 // ListenFor is what network n listens on: its own listen, else p2p.listen.
