@@ -1189,6 +1189,116 @@ pub mod identity_service_client {
                 );
             self.inner.unary(req, path, codec).await
         }
+        pub async fn get_sign_in_rules(
+            &mut self,
+            request: impl tonic::IntoRequest<super::GetSignInRulesRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetSignInRulesResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.identity.v1.IdentityService/GetSignInRules",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("ahto.identity.v1.IdentityService", "GetSignInRules"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn set_sign_in_rules(
+            &mut self,
+            request: impl tonic::IntoRequest<super::SetSignInRulesRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::SetSignInRulesResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.identity.v1.IdentityService/SetSignInRules",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("ahto.identity.v1.IdentityService", "SetSignInRules"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn list_sign_in_requests(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ListSignInRequestsRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ListSignInRequestsResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.identity.v1.IdentityService/ListSignInRequests",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "ahto.identity.v1.IdentityService",
+                        "ListSignInRequests",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn decide_sign_in_request(
+            &mut self,
+            request: impl tonic::IntoRequest<super::DecideSignInRequestRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::DecideSignInRequestResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.identity.v1.IdentityService/DecideSignInRequest",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "ahto.identity.v1.IdentityService",
+                        "DecideSignInRequest",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
     }
 }
 /// Generated server implementations.
@@ -1501,6 +1611,34 @@ pub mod identity_service_server {
             request: tonic::Request<super::BindDeviceKeyRequest>,
         ) -> std::result::Result<
             tonic::Response<super::BindDeviceKeyResponse>,
+            tonic::Status,
+        >;
+        async fn get_sign_in_rules(
+            &self,
+            request: tonic::Request<super::GetSignInRulesRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetSignInRulesResponse>,
+            tonic::Status,
+        >;
+        async fn set_sign_in_rules(
+            &self,
+            request: tonic::Request<super::SetSignInRulesRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::SetSignInRulesResponse>,
+            tonic::Status,
+        >;
+        async fn list_sign_in_requests(
+            &self,
+            request: tonic::Request<super::ListSignInRequestsRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ListSignInRequestsResponse>,
+            tonic::Status,
+        >;
+        async fn decide_sign_in_request(
+            &self,
+            request: tonic::Request<super::DecideSignInRequestRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::DecideSignInRequestResponse>,
             tonic::Status,
         >;
     }
@@ -3462,6 +3600,196 @@ pub mod identity_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = BindDeviceKeySvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.identity.v1.IdentityService/GetSignInRules" => {
+                    #[allow(non_camel_case_types)]
+                    struct GetSignInRulesSvc<T: IdentityService>(pub Arc<T>);
+                    impl<
+                        T: IdentityService,
+                    > tonic::server::UnaryService<super::GetSignInRulesRequest>
+                    for GetSignInRulesSvc<T> {
+                        type Response = super::GetSignInRulesResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::GetSignInRulesRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as IdentityService>::get_sign_in_rules(&inner, request)
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = GetSignInRulesSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.identity.v1.IdentityService/SetSignInRules" => {
+                    #[allow(non_camel_case_types)]
+                    struct SetSignInRulesSvc<T: IdentityService>(pub Arc<T>);
+                    impl<
+                        T: IdentityService,
+                    > tonic::server::UnaryService<super::SetSignInRulesRequest>
+                    for SetSignInRulesSvc<T> {
+                        type Response = super::SetSignInRulesResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::SetSignInRulesRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as IdentityService>::set_sign_in_rules(&inner, request)
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = SetSignInRulesSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.identity.v1.IdentityService/ListSignInRequests" => {
+                    #[allow(non_camel_case_types)]
+                    struct ListSignInRequestsSvc<T: IdentityService>(pub Arc<T>);
+                    impl<
+                        T: IdentityService,
+                    > tonic::server::UnaryService<super::ListSignInRequestsRequest>
+                    for ListSignInRequestsSvc<T> {
+                        type Response = super::ListSignInRequestsResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::ListSignInRequestsRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as IdentityService>::list_sign_in_requests(
+                                        &inner,
+                                        request,
+                                    )
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = ListSignInRequestsSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.identity.v1.IdentityService/DecideSignInRequest" => {
+                    #[allow(non_camel_case_types)]
+                    struct DecideSignInRequestSvc<T: IdentityService>(pub Arc<T>);
+                    impl<
+                        T: IdentityService,
+                    > tonic::server::UnaryService<super::DecideSignInRequestRequest>
+                    for DecideSignInRequestSvc<T> {
+                        type Response = super::DecideSignInRequestResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::DecideSignInRequestRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as IdentityService>::decide_sign_in_request(
+                                        &inner,
+                                        request,
+                                    )
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = DecideSignInRequestSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(

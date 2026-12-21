@@ -252,20 +252,32 @@ func configOf(r *identityv1.SignInRules, name string) *identityv1.ProviderConfig
 	return nil
 }
 
+// enabled is the rules' entry for a provider when this node can sign people in with it: the
+// rules turn it on, the node holds its client secret, and the client id (the phone's, for
+// mobile) is set. It is the one test behind providerOf and the sign-in capabilities.
+func (s *Service) enabled(r *identityv1.SignInRules, name string, mobile bool) (*identityv1.ProviderConfig, bool) {
+	c := configOf(r, name)
+	if c == nil || s.SignIn == nil || s.SignIn.Secrets[name] == "" {
+		return nil, false
+	}
+	id := c.GetClientId()
+	if mobile {
+		id = c.GetMobileClientId()
+	}
+	return c, id != ""
+}
+
 // providerOf builds the provider for one sign-in from the rules' client id and the node's
 // secret. ok is false when the rules do not turn it on or the secret file was not set.
 func (s *Service) providerOf(r *identityv1.SignInRules, name string, mobile bool) (provider.Provider, *identityv1.ProviderConfig, bool) {
-	c := configOf(r, name)
-	if c == nil || s.SignIn == nil || s.SignIn.Secrets[name] == "" {
+	c, ok := s.enabled(r, name, mobile)
+	if !ok {
 		return nil, nil, false
 	}
 	cfg := s.SignIn.Base[name]
 	cfg.ClientID, cfg.ClientSecret = c.GetClientId(), s.SignIn.Secrets[name]
 	if mobile {
 		cfg.ClientID = c.GetMobileClientId()
-	}
-	if cfg.ClientID == "" {
-		return nil, nil, false
 	}
 	switch name {
 	case provider.NameGoogle:

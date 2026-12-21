@@ -395,6 +395,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 			out := cfg.P2P.Capabilities()
 			if m != nil {
 				out = append(out, "identity")
+				out = append(out, m.svc.SignInCapabilities()...) // live: the rules and the secret decide, RFC 0059
 			}
 			return out
 		},

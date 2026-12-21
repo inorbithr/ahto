@@ -388,6 +388,23 @@ A node's transport roles say what it does on the network: `member` (it holds the
 
 The log refuses an admit of a peer that is live, so the roles of a node that is admitted change with `replace`: `ahto identity admit-workload <peer id> --role relay --role member --replace` (or `replace: true` in the call) writes the revoke of the node's admission and then an admit with the new roles, under the same name (a name in the call renames it) and expiry, as one call that only an admin makes. The two entries are separate commits: if the second fails, the answer says the node is revoked and not admitted now, and the same call without `replace` admits it again. The node's role grants are written again after the admit (if one fails, the error names the grants not restored; give them with `GrantRole`). Other peers see a brief revoke, so live connections to that node may drop.
 
+## Sign in with Google or GitHub
+
+An admin turns a provider on by writing the network's sign-in rules; the node also needs that
+provider's client secret (`identity.sso.google.client_secret_file`, `identity.sso.github.client_secret_file`).
+Both are needed: a provider with rules but no secret, or a secret but no rules, answers `provider_not_enabled`.
+
+| Call | What it does |
+|---|---|
+| `GET /v1/identity/signin-rules` | the rules in force (empty when none were set) and, per provider, whether this node holds its secret |
+| `POST /v1/identity/signin-rules` | replace the whole rule set (no merge). Admins only. One signed log entry; refused when a rule grants `network.admin` or another gated grant, names an unknown grant or provider, has no client id, or sets `check_every` under 5 minutes. With a holder set it needs the holders' approval (`needs_approval`) |
+| `GET /v1/identity/signin-requests` | newcomers waiting for an admin (rules with `admit_by_hand`), oldest first, paged. Admins only |
+| `POST /v1/identity/signin-requests/decide` | `{id, approve}`: an approval lets the newcomer's sign-in go on to bind their device key; a denial refuses it. A request waits 24 hours and is kept in memory, so a restart drops it |
+
+`GetInfo` lists `identity.sign_in.google` and `identity.sign_in.github` in its capabilities while that
+provider can sign people in (secret mounted and rules enabling it); it follows the rules without a restart.
+Not proven live here: a real Google or GitHub sign-in against a network whose rules were written by these calls.
+
 ## Share a link
 
 An invite is shared as `https://<origin>/invite#<token>`. The token is in the fragment, so a browser never
@@ -674,4 +691,4 @@ trust with the usual revoke.
 ## Not built yet
 
 - Sign-in on a network that is not a members network.
-- Sign-in through a provider, and passwords: not planned.
+- Passwords: not planned. Sign-in with Google or GitHub is built, see [Sign in with Google or GitHub](#sign-in-with-google-or-github); the built-in ahto apps for a fresh Mac and GitHub's device code flow are not built yet (RFC 0059, 2026-12-21).

@@ -220,6 +220,26 @@ class IdentityServiceStub:
                 request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.BindDeviceKeyRequest.SerializeToString,
                 response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.BindDeviceKeyResponse.FromString,
                 _registered_method=True)
+        self.GetSignInRules = channel.unary_unary(
+                '/ahto.identity.v1.IdentityService/GetSignInRules',
+                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.GetSignInRulesRequest.SerializeToString,
+                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.GetSignInRulesResponse.FromString,
+                _registered_method=True)
+        self.SetSignInRules = channel.unary_unary(
+                '/ahto.identity.v1.IdentityService/SetSignInRules',
+                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.SetSignInRulesRequest.SerializeToString,
+                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.SetSignInRulesResponse.FromString,
+                _registered_method=True)
+        self.ListSignInRequests = channel.unary_unary(
+                '/ahto.identity.v1.IdentityService/ListSignInRequests',
+                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ListSignInRequestsRequest.SerializeToString,
+                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ListSignInRequestsResponse.FromString,
+                _registered_method=True)
+        self.DecideSignInRequest = channel.unary_unary(
+                '/ahto.identity.v1.IdentityService/DecideSignInRequest',
+                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.DecideSignInRequestRequest.SerializeToString,
+                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.DecideSignInRequestResponse.FromString,
+                _registered_method=True)
 
 
 class IdentityServiceServicer:
@@ -651,6 +671,40 @@ class IdentityServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetSignInRules(self, request, context):
+        """Returns the network's sign-in rules now in force (empty when none were ever set) and, per
+        provider, whether this node holds its client secret. Admins read it to edit it.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SetSignInRules(self, request, context):
+        """Replaces the whole rule set (no field-by-field merge) with one signed KindSsoRules entry.
+        Admins only. INVALID_ARGUMENT when a rule grants network.admin or any gated role, names an
+        unknown grant, or breaks a limit. FAILED_PRECONDITION (needs_approval) while a holder set
+        stands and k holders have not approved this exact set (class D).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListSignInRequests(self, request, context):
+        """Lists the newcomers waiting for an admin's approval (admit_by_hand), oldest first. Admins only.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DecideSignInRequest(self, request, context):
+        """Approves or denies one waiting newcomer. An approval lets the newcomer's WatchSignIn
+        continue with BIND_DEVICE; a denial ends it as refused. NOT_FOUND when the request is
+        unknown, decided or expired. Admins only.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_IdentityServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -858,6 +912,26 @@ def add_IdentityServiceServicer_to_server(servicer, server):
                     servicer.BindDeviceKey,
                     request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.BindDeviceKeyRequest.FromString,
                     response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.BindDeviceKeyResponse.SerializeToString,
+            ),
+            'GetSignInRules': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetSignInRules,
+                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.GetSignInRulesRequest.FromString,
+                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.GetSignInRulesResponse.SerializeToString,
+            ),
+            'SetSignInRules': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetSignInRules,
+                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.SetSignInRulesRequest.FromString,
+                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.SetSignInRulesResponse.SerializeToString,
+            ),
+            'ListSignInRequests': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListSignInRequests,
+                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ListSignInRequestsRequest.FromString,
+                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ListSignInRequestsResponse.SerializeToString,
+            ),
+            'DecideSignInRequest': grpc.unary_unary_rpc_method_handler(
+                    servicer.DecideSignInRequest,
+                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.DecideSignInRequestRequest.FromString,
+                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.DecideSignInRequestResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -1968,6 +2042,114 @@ class IdentityService:
             '/ahto.identity.v1.IdentityService/BindDeviceKey',
             ahto_dot_identity_dot_v1_dot_identity__pb2.BindDeviceKeyRequest.SerializeToString,
             ahto_dot_identity_dot_v1_dot_identity__pb2.BindDeviceKeyResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetSignInRules(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.identity.v1.IdentityService/GetSignInRules',
+            ahto_dot_identity_dot_v1_dot_identity__pb2.GetSignInRulesRequest.SerializeToString,
+            ahto_dot_identity_dot_v1_dot_identity__pb2.GetSignInRulesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SetSignInRules(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.identity.v1.IdentityService/SetSignInRules',
+            ahto_dot_identity_dot_v1_dot_identity__pb2.SetSignInRulesRequest.SerializeToString,
+            ahto_dot_identity_dot_v1_dot_identity__pb2.SetSignInRulesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListSignInRequests(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.identity.v1.IdentityService/ListSignInRequests',
+            ahto_dot_identity_dot_v1_dot_identity__pb2.ListSignInRequestsRequest.SerializeToString,
+            ahto_dot_identity_dot_v1_dot_identity__pb2.ListSignInRequestsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DecideSignInRequest(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.identity.v1.IdentityService/DecideSignInRequest',
+            ahto_dot_identity_dot_v1_dot_identity__pb2.DecideSignInRequestRequest.SerializeToString,
+            ahto_dot_identity_dot_v1_dot_identity__pb2.DecideSignInRequestResponse.FromString,
             options,
             channel_credentials,
             insecure,

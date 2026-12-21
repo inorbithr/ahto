@@ -88,6 +88,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.identity.v1.IdentityService.CreateInvite` | network.admin | write |
 | `ahto.identity.v1.IdentityService.CreateOneTimeCode` | public | write |
 | `ahto.identity.v1.IdentityService.CreateSignInChallenge` | public | write |
+| `ahto.identity.v1.IdentityService.DecideSignInRequest` | network.admin | write |
 | `ahto.identity.v1.IdentityService.ExportAuditEvents` | network.admin | read, stream |
 | `ahto.identity.v1.IdentityService.FinishProviderSignIn` | public | write |
 | `ahto.identity.v1.IdentityService.GetAuthorityStatus` | read | read |
@@ -95,6 +96,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.identity.v1.IdentityService.GetPerson` | session | read |
 | `ahto.identity.v1.IdentityService.GetRemoval` | network.admin | read |
 | `ahto.identity.v1.IdentityService.GetSession` | session | read |
+| `ahto.identity.v1.IdentityService.GetSignInRules` | read | read |
 | `ahto.identity.v1.IdentityService.GrantRole` | network.admin | write |
 | `ahto.identity.v1.IdentityService.LiftSuspension` | session | write |
 | `ahto.identity.v1.IdentityService.ListAuditEvents` | network.admin | read |
@@ -103,6 +105,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.identity.v1.IdentityService.ListInvites` | network.admin | read |
 | `ahto.identity.v1.IdentityService.ListPersons` | read | read |
 | `ahto.identity.v1.IdentityService.ListSessions` | session | read |
+| `ahto.identity.v1.IdentityService.ListSignInRequests` | network.admin | read |
 | `ahto.identity.v1.IdentityService.ListWorkloads` | network.admin | read |
 | `ahto.identity.v1.IdentityService.PeekInvite` | public | write |
 | `ahto.identity.v1.IdentityService.RekeyCA` | network.admin | write |
@@ -111,6 +114,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.identity.v1.IdentityService.RevokeSession` | session | write |
 | `ahto.identity.v1.IdentityService.SetGuardians` | network.admin | write |
 | `ahto.identity.v1.IdentityService.SetNetworkPolicy` | network.admin | write |
+| `ahto.identity.v1.IdentityService.SetSignInRules` | network.admin | write |
 | `ahto.identity.v1.IdentityService.SignOut` | session | write |
 | `ahto.identity.v1.IdentityService.SignQuorumRequest` | session | write |
 | `ahto.identity.v1.IdentityService.StartProviderSignIn` | public | write |

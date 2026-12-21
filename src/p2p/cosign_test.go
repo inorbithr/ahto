@@ -181,12 +181,23 @@ func TestCosignApprovalsApplyAndCount(t *testing.T) {
 	if _, err := g.log.Add(g.ca, Draft{Kind: KindHolders, Arg: 3, F: [][]byte{make([]byte, 4*keySize)}}); err == nil {
 		t.Fatal("a holder set before KindMinReader 9 was taken")
 	}
-	// Production takes no KindMinReader 9: maxReader stays below it.
-	maxReader = expiryReader
-	if _, err := f.log.Add(f.admin, Draft{Kind: KindMinReader, Arg: cosignReader}); err == nil {
-		t.Fatal("production takes KindMinReader 9")
+	// Production takes the fence SetSignInRules writes, ssoReader (10), which turns on readers 8 and 9
+	// (the log time rule and the co-sign kinds), and nothing above it.
+	maxReader = ssoReader
+	defer func() { maxReader = ReaderVersion }()
+	h := newV2(t)
+	maxReader = ssoReader
+	h.add(t, h.admin, Draft{Kind: KindMinReader, Arg: ssoReader})
+	if h.log.Snapshot().Rotation().MinReader != ssoReader {
+		t.Fatal("production did not take the sign-in fence")
 	}
-	maxReader = ReaderVersion
+	if _, err := h.log.Add(h.admin, Draft{Kind: KindMinReader, Arg: ssoReader + 1}); err == nil {
+		t.Fatal("production takes a fence above ssoReader")
+	}
+	// With that fence the co-sign kinds are stored: the refusal is no longer the reader's.
+	if _, err := h.log.Add(h.ca, Draft{Kind: KindHolders, Arg: 3, F: [][]byte{make([]byte, 4*keySize)}}); err != nil && strings.Contains(err.Error(), "reader") {
+		t.Fatalf("a holder set after fence 10 was refused for the reader: %v", err)
+	}
 }
 
 // A non-holder's, the requester's, a duplicate person's and a forged approval are refused and

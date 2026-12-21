@@ -582,6 +582,14 @@
   },
   {
     "tag": "identity",
+    "name": "DecideSignInRequest",
+    "method": "POST",
+    "path": "/v1/identity/signin-requests/decide",
+    "description": "Approves or denies one waiting newcomer. An approval lets the newcomer's WatchSignIn\ncontinue with BIND_DEVICE; a denial ends it as refused. NOT_FOUND when the request is\nunknown, decided or expired. Admins only.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
     "name": "ExportAuditEvents",
     "method": "GET",
     "path": "/v1/identity/audit/export",
@@ -635,6 +643,14 @@
     "method": "GET",
     "path": "/v1/identity/session",
     "description": "Returns the caller's session and person. UNAUTHENTICATED when there is none. Works\nfor a session that needs reauthentication, so a client can read needs_reauth.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
+    "name": "GetSignInRules",
+    "method": "GET",
+    "path": "/v1/identity/signin-rules",
+    "description": "Returns the network's sign-in rules now in force (empty when none were ever set) and, per\nprovider, whether this node holds its client secret. Admins read it to edit it.",
     "secret": true
   },
   {
@@ -703,6 +719,14 @@
   },
   {
     "tag": "identity",
+    "name": "ListSignInRequests",
+    "method": "GET",
+    "path": "/v1/identity/signin-requests",
+    "description": "Lists the newcomers waiting for an admin's approval (admit_by_hand), oldest first. Admins only.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
     "name": "ListWorkloads",
     "method": "GET",
     "path": "/v1/identity/workloads",
@@ -763,6 +787,14 @@
     "method": "POST",
     "path": "/v1/identity/policy",
     "description": "Changes the network-wide rules and returns the policy now in force. A field left\nUNSPECIFIED or zero keeps its value. Admins only. Writes to the membership log. names\nand epoch_lifetime are not served yet: setting them is UNIMPLEMENTED.\nFAILED_PRECONDITION when the change would refuse the caller's own passkey.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
+    "name": "SetSignInRules",
+    "method": "POST",
+    "path": "/v1/identity/signin-rules",
+    "description": "Replaces the whole rule set (no field-by-field merge) with one signed KindSsoRules entry.\nAdmins only. INVALID_ARGUMENT when a rule grants network.admin or any gated role, names an\nunknown grant, or breaks a limit. FAILED_PRECONDITION (needs_approval) while a holder set\nstands and k holders have not approved this exact set (class D).",
     "secret": true
   },
   {
