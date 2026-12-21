@@ -443,3 +443,17 @@ A node may hold repositories that must stay on it (private code on the owner's o
 adds the node-local `never_share` list. `Shares.Allows` returns false for a listed repository
 before it reads any `share` entry, so no glob shares one; a `share` entry that names one outright
 refuses the config. The rest of this document stands. See RFC 0062 and ADR 0084.
+
+### Refusal reasons 2026-12-21
+
+Diagram: art-ba438fae885e18ea5a53
+
+A refused `CreateNetwork` or `JoinNetwork` carries an ErrorInfo reason (`settings_invalid`, `network_required`, `network_invalid`, `no_free_port`, `invite_invalid`, `join_conflict`, `join_write_failed`) set with `p2p.CodedReason`, listed in `docs/p2p.md`; the settings-check failure is FAILED_PRECONDITION. The call log line carries the reason, never the message (Study 0138).
+
+### A network that takes invites 2026-12-21
+
+Diagram: art-a5d45332a31b3916e92a
+
+`CreateNetworkRequest.takes_invites` makes a network a phone can join. After the node key, `createNetwork` calls `initCA` (the one CA and genesis maker, shared with `ahto p2p ca init`): the CA key, then the membership log's genesis signed by it, then the saved settings with the `ca` line and the settings check. A failure at any step removes the CA key and log this call made (never ones that were there), so a failed create leaves no CA; the node key stays and the message says it will be reused. The response carries `takes_invites` and the `fingerprint`; `ListNetworks` and `GetSelf` already say whether this node holds the CA key (`Network.holds_ca_key`, `GetSelfResponse.holds_ca_key`), which a client gates "Add your phone" on. `ahto p2p init --save --invites` runs the same function.
+
+A global `p2p.announce` and a second network: the check refuses a global announce with more than one network. Adding the second network to a saved file with a global announce and exactly one network is refused with `settings_invalid` (field `p2p.announce`) and ErrorInfo metadata `can_move_announce=true`; it is never moved on its own. `move_announce` on `CreateNetworkRequest` and `JoinNetworkRequest` (CLI `--move-announce`) moves the announce into the existing network's own entry, adds the new network, names the move in `moved_announce_to` and logs it at info. With two networks or more, or an announce set in a config file, the refusal carries no such offer. When no free port is found for a second network the answer is `no_free_port` (renamed from `no_free_listen`, which no release carried), naming the ports tried. Not a hot path: no bench.
