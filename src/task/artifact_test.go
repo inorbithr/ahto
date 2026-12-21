@@ -91,14 +91,14 @@ func TestArtifactOpKindsRoundTrip(t *testing.T) {
 	f.write(id, kindCosign, &ArtifactBody{Version: v2})
 	f.write(id, kindMigrateFlr, &ArtifactBody{Contract: ptr(uint32(2)), OverrideReason: "because"})
 
-	a, err := f.st.GetArtifact(t.Context(), id)
+	a, err := f.st.GetArtifact(t.Context(), id, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a.Title != "Renamed" || a.Versions != 2 || a.Comments != 2 || a.Private || a.Removed || len(a.Heads) != 1 || a.Heads[0] != v2 {
 		t.Fatalf("artifact = %+v", a)
 	}
-	cs, _ := f.st.ListArtifactComments(t.Context(), id)
+	cs, _ := f.st.ListArtifactComments(t.Context(), id, true)
 	resolved := map[string]bool{}
 	for _, c := range cs {
 		resolved[c.ID] = c.Resolved
@@ -106,11 +106,11 @@ func TestArtifactOpKindsRoundTrip(t *testing.T) {
 	if len(cs) != 2 || !resolved[c] {
 		t.Fatalf("comments = %+v", cs)
 	}
-	vs, _ := f.st.ListArtifactVersions(t.Context(), id)
+	vs, _ := f.st.ListArtifactVersions(t.Context(), id, true)
 	if len(vs) != 2 || vs[0].N != 2 || vs[1].N != 1 || vs[1].Note != "first" || vs[0].Parents[0] != v1 {
 		t.Fatalf("versions = %+v", vs)
 	}
-	ops, _ := f.st.ListArtifactOps(t.Context(), id)
+	ops, _ := f.st.ListArtifactOps(t.Context(), id, true)
 	if len(ops) != 11 {
 		t.Fatalf("%d ops in the log, want 11", len(ops))
 	}
@@ -119,13 +119,13 @@ func TestArtifactOpKindsRoundTrip(t *testing.T) {
 	if _, err := f.st.WriteArtifactOp(t.Context(), id, kindRetitle, &ArtifactBody{Title: "x"}); status.Code(err) != codes.NotFound {
 		t.Fatalf("a write to a removed artifact = %v, want NotFound", err)
 	}
-	if a, _ = f.st.GetArtifact(t.Context(), id); !a.Removed || a.Versions != 2 {
+	if a, _ = f.st.GetArtifact(t.Context(), id, true); !a.Removed || a.Versions != 2 {
 		t.Fatalf("removed artifact = %+v: the tombstone keeps versions and comments", a)
 	}
-	if l, _ := f.st.ListArtifacts(t.Context(), f.project, false); len(l) != 0 {
+	if l, _ := f.st.ListArtifacts(t.Context(), f.project, false, true); len(l) != 0 {
 		t.Fatalf("a removed artifact is listed: %+v", l)
 	}
-	if l, _ := f.st.ListArtifacts(t.Context(), f.project, true); len(l) != 1 {
+	if l, _ := f.st.ListArtifacts(t.Context(), f.project, true, true); len(l) != 1 {
 		t.Fatalf("removed = true lists %d, want 1", len(l))
 	}
 }
@@ -146,7 +146,7 @@ func TestArtifactBodiesAndHeads(t *testing.T) {
 	root := f.version(pic, &ArtifactBody{Picture: json.RawMessage(testPicture)})
 	f.version(pic, &ArtifactBody{Picture: json.RawMessage(testPicture), Parents: []string{root}})
 	f.version(pic, &ArtifactBody{Picture: json.RawMessage(testPicture), Parents: []string{root}})
-	a, _ := f.st.GetArtifact(t.Context(), pic)
+	a, _ := f.st.GetArtifact(t.Context(), pic, true)
 	if len(a.Heads) != 2 {
 		t.Fatalf("heads = %v, want two", a.Heads)
 	}
@@ -314,7 +314,7 @@ func TestArtifactPrivateChain(t *testing.T) {
 	if nLocal != 4 {
 		t.Errorf("%d local ops, want 4 (create and retitle of the private artifact, the retitle while private, private:false)", nLocal)
 	}
-	a, _ := f.st.GetArtifact(t.Context(), shared)
+	a, _ := f.st.GetArtifact(t.Context(), shared, true)
 	if a.Private || a.Title != "shared again" {
 		t.Errorf("shared = %+v", a)
 	}
@@ -357,9 +357,9 @@ func TestArtifactRebuildMatchesWrites(t *testing.T) {
 	f.write(id, kindResolve, &ArtifactBody{Comment: c, Resolved: ptr(true)})
 	f.write(id, kindRetitle, &ArtifactBody{Title: "second"})
 	snap := func() string {
-		a, _ := f.st.GetArtifact(t.Context(), id)
-		vs, _ := f.st.ListArtifactVersions(t.Context(), id)
-		cs, _ := f.st.ListArtifactComments(t.Context(), id)
+		a, _ := f.st.GetArtifact(t.Context(), id, true)
+		vs, _ := f.st.ListArtifactVersions(t.Context(), id, true)
+		cs, _ := f.st.ListArtifactComments(t.Context(), id, true)
 		return fmt.Sprintf("%+v %+v %+v", a, vs[0], cs[0])
 	}
 	before := snap()

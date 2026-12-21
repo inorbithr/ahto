@@ -616,3 +616,15 @@ limits with their codes; the retention sweep; the MCP image part. Decided here:
 Not done: the `artifacts.limits` settings (the grace period among them) stay at the defaults; a version may still name
 a blob the node does not hold (phase 5 and 6 fetch it); a blob a version names but no upload gave a row is not served;
 sync, blob fetch between peers and their per-peer limit are phases 5 and 6.
+
+## Private artifacts follow the same reader rule on every read (2026-12-21)
+
+Diagram: art-4a28465cea049839260d
+
+Every artifact read now applies the rule `WatchArtifacts` has: a caller outside the role view (no unscoped
+`tasks.write`) sees what a peer would receive, so "private never leaves the node" holds for reads too. The store reads
+take the caller's right to see private artifacts, set from the one role-view check the watch uses
+(`Server.fullRoles`). For such a caller: `GetArtifact`, `ListVersions` and `ListComments` answer `NOT_FOUND` for a
+private artifact; `ListArtifacts` omits it; `ListArtifactOps` lists the ops on the network chain only, the rule the
+watch matches (the ops from before an artifact was made private, up to the one that made it private, stay; one with
+none is `NOT_FOUND`); `GetBlob` answers `NOT_FOUND` for a blob that only private artifacts name. Study 0140.

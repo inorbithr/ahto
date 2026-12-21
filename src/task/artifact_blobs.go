@@ -255,8 +255,9 @@ func (st *Store) checkBlobRoom(ctx context.Context, project, sha string, total i
 // GetBlob reads length bytes of blob sha from offset: the file is opened and read at the
 // offset, so a range of a large blob costs the range, not the blob. The bytes were hashed
 // when they were stored and are not hashed again. A blob no upload and no version names is
-// not found, whatever the store holds.
-func (st *Store) GetBlob(ctx context.Context, sha string, offset, length int64) (*BlobRead, error) {
+// not found, whatever the store holds. A caller who may not see private artifacts (private
+// false, the rule of WatchArtifacts) is refused a blob that only private artifacts name.
+func (st *Store) GetBlob(ctx context.Context, sha string, offset, length int64, private bool) (*BlobRead, error) {
 	if !sha256Hex.MatchString(sha) {
 		return nil, refuse(CodeBadHash, "sha256 is not 64 lower-case hex digits")
 	}
@@ -264,6 +265,15 @@ func (st *Store) GetBlob(ctx context.Context, sha string, offset, length int64) 
 		length = DefaultBlobRead
 	}
 	length = min(length, MaxBlobChunk)
+	if !private {
+		var named, shared int
+		if err := st.db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE NOT a.private) FROM artifact_blobs b JOIN artifacts a ON a.id = b.artifact_id WHERE b.sha256 = ?`, sha).Scan(&named, &shared); err != nil {
+			return nil, err
+		}
+		if named > 0 && shared == 0 {
+			return nil, notFoundBlob(sha)
+		}
+	}
 	var mediaType string
 	var total int64
 	err := st.db.QueryRowContext(ctx, `SELECT media_type, bytes FROM (

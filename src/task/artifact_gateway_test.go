@@ -431,6 +431,138 @@ func TestWatchArtifactsPrivateByCaller(t *testing.T) {
 	}
 }
 
+// Every read applies the rule of WatchArtifacts: a caller outside the role view does not see a
+// private artifact (not found, as an unknown id), its blob only when a shared artifact names
+// it too, and the ops from before an artifact was made private; the full role sees all.
+func TestArtifactReadsPrivateByCaller(t *testing.T) {
+	st, err := task.Open(t.Context(), task.Settings{Path: filepath.Join(t.TempDir(), "tasks.duckdb")}, task.Options{Network: "studio"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	var owner atomic.Bool
+	srv := task.NewServer(st, nil).WithRoleView(func(context.Context) bool { return owner.Load() })
+	ctx := t.Context()
+	proj, err := st.AddTask(ctx, &taskv1.AddTaskRequest{Title: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := proj.GetTask().GetId()
+	art := srv.Artifacts()
+	owner.Store(true)
+	blob := func(id string, data []byte) string {
+		t.Helper()
+		h := sha256.Sum256(data)
+		sum := hex.EncodeToString(h[:])
+		if _, err := art.PutBlob(ctx, &artifactv1.PutBlobRequest{Project: project, Sha256: sum, MediaType: "application/json", Bytes: int64(len(data)), Data: data}); err != nil {
+			t.Fatal(err)
+		}
+		ref := &artifactv1.BlobRef{Sha256: sum, Bytes: int64(len(data)), MediaType: "application/json"}
+		if _, err := art.AddVersion(ctx, &artifactv1.AddVersionRequest{Id: id, Body: &artifactv1.AddVersionRequest_Blob{Blob: ref}}); err != nil {
+			t.Fatal(err)
+		}
+		return sum
+	}
+	var versions map[string]string
+	create := func(private bool) string {
+		t.Helper()
+		r, err := art.CreateArtifact(ctx, &artifactv1.CreateArtifactRequest{Project: project, Title: "t", Kind: "picture", Private: private})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := r.GetArtifact().GetId()
+		pic, err := structpb.NewStruct(mustMap(t, picture))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := art.AddVersion(ctx, &artifactv1.AddVersionRequest{Id: id, Body: &artifactv1.AddVersionRequest_Picture{Picture: pic}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := art.AddComment(ctx, &artifactv1.AddCommentRequest{Id: id, VersionId: v.GetOp().GetId(), Text: "note"}); err != nil {
+			t.Fatal(err)
+		}
+		versions[id] = v.GetOp().GetId()
+		return id
+	}
+	versions = map[string]string{}
+	shared, private, later := create(false), create(true), create(false)
+	onlyPrivate := blob(private, []byte(`{"only":"private"}`))
+	both := []byte(`{"in":"both"}`)
+	inBoth := blob(private, both)
+	blob(shared, both)
+	if _, err := art.SetArtifactPrivate(ctx, &artifactv1.SetArtifactPrivateRequest{Id: later, Private: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := art.AddComment(ctx, &artifactv1.AddCommentRequest{Id: later, VersionId: versions[later], Text: "after the switch"}); err != nil {
+		t.Fatal(err)
+	}
+
+	reads := map[string]func(id string) error{
+		"GetArtifact": func(id string) error {
+			_, err := art.GetArtifact(ctx, &artifactv1.GetArtifactRequest{Id: id})
+			return err
+		},
+		"ListVersions": func(id string) error {
+			_, err := art.ListVersions(ctx, &artifactv1.ListVersionsRequest{Id: id})
+			return err
+		},
+		"ListComments": func(id string) error {
+			_, err := art.ListComments(ctx, &artifactv1.ListCommentsRequest{Id: id})
+			return err
+		},
+		"ListArtifactOps": func(id string) error {
+			_, err := art.ListArtifactOps(ctx, &artifactv1.ListArtifactOpsRequest{Id: id})
+			return err
+		},
+	}
+	getBlob := func(sum string) error {
+		_, err := art.GetBlob(ctx, &artifactv1.GetBlobRequest{Sha256: sum})
+		return err
+	}
+	// The full role reads everything.
+	for name, read := range reads {
+		if err := read(private); err != nil {
+			t.Errorf("full role, %s: %v", name, err)
+		}
+	}
+	if err := getBlob(onlyPrivate); err != nil {
+		t.Errorf("full role, GetBlob: %v", err)
+	}
+	// A reader outside the role view does not.
+	owner.Store(false)
+	for name, read := range reads {
+		if err := read(private); status.Code(err) != codes.NotFound {
+			t.Errorf("reader, %s on a private artifact: %v", name, err)
+		}
+		if err := read(shared); err != nil {
+			t.Errorf("reader, %s on a shared artifact: %v", name, err)
+		}
+	}
+	if err := getBlob(onlyPrivate); status.Code(err) != codes.NotFound {
+		t.Errorf("reader, a blob only a private artifact names: %v", err)
+	}
+	if err := getBlob(inBoth); err != nil {
+		t.Errorf("reader, a blob a shared artifact also names: %v", err)
+	}
+	list, err := art.ListArtifacts(ctx, &artifactv1.ListArtifactsRequest{Project: project})
+	if err != nil || list.GetTotal() != 1 || list.GetArtifacts()[0].GetId() != shared {
+		t.Errorf("reader, ListArtifacts: %v, %v", list, err)
+	}
+	// The ops from before the switch stay, as in WatchArtifacts: the create, the version, the comment, and the op that made it private.
+	ops, err := art.ListArtifactOps(ctx, &artifactv1.ListArtifactOpsRequest{Id: later})
+	if err != nil || len(ops.GetOps()) != 4 || ops.GetOps()[0].GetKind() != "artifact.create" || ops.GetOps()[3].GetKind() != "artifact.private" {
+		t.Errorf("reader, ops of an artifact made private: %v, %v", ops, err)
+	}
+	if err := reads["GetArtifact"](later); status.Code(err) != codes.NotFound {
+		t.Errorf("reader, GetArtifact of an artifact made private: %v", err)
+	}
+	owner.Store(true)
+	if list, err = art.ListArtifacts(ctx, &artifactv1.ListArtifactsRequest{Project: project}); err != nil || list.GetTotal() != 3 {
+		t.Errorf("full role, ListArtifacts: %v, %v", list, err)
+	}
+}
+
 // Blobs through the gateway: REST carries the bytes as base64 and answers a read with the
 // attachment headers, whatever the type (code and site types included); a refusal keeps its
 // stable code; MCP sends a bounded raster as image content and never bytes in text.

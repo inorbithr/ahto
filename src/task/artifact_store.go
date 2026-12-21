@@ -411,12 +411,22 @@ func queryArtifact(ctx context.Context, q rowQuerier, id string) (*Artifact, err
 	return scanArtifact(q.QueryRowContext(ctx, `SELECT `+artifactColumns+` FROM artifacts a WHERE a.id = ?`, id))
 }
 
-// GetArtifact is an artifact with its heads; a removed one is still returned, marked.
-func (st *Store) GetArtifact(ctx context.Context, id string) (*Artifact, error) {
+// The reads below take private: the caller's right to see private artifacts, decided by the
+// caller of the method (the role view, the same rule as WatchArtifacts). Without it a private
+// artifact is not found, as an unknown id is.
+
+// readable is the artifact when it exists and the caller may see it.
+func (st *Store) readable(ctx context.Context, id string, private bool) (*Artifact, error) {
 	a, err := queryArtifact(ctx, st.db.DB, id)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && a.Private && !private {
 		return nil, notFoundArtifact(id)
 	}
+	return a, err
+}
+
+// GetArtifact is an artifact with its heads; a removed one is still returned, marked.
+func (st *Store) GetArtifact(ctx context.Context, id string, private bool) (*Artifact, error) {
+	a, err := st.readable(ctx, id, private)
 	if err != nil {
 		return nil, err
 	}
@@ -454,9 +464,9 @@ func (st *Store) ArtifactHeads(ctx context.Context, ids ...string) (map[string][
 
 // ListArtifacts lists a project's artifacts, oldest first; project "" lists every project's.
 // Removed ones are left out unless removed is set.
-func (st *Store) ListArtifacts(ctx context.Context, project string, removed bool) ([]*Artifact, error) {
+func (st *Store) ListArtifacts(ctx context.Context, project string, removed, private bool) ([]*Artifact, error) {
 	rows, err := st.db.QueryContext(ctx, `SELECT `+artifactColumns+` FROM artifacts a
-		WHERE (? = '' OR a.project = ?) AND (? OR NOT a.deleted) ORDER BY a.created_at, a.id`, project, project, removed)
+		WHERE (? = '' OR a.project = ?) AND (? OR NOT a.deleted) AND (? OR NOT a.private) ORDER BY a.created_at, a.id`, project, project, removed, private)
 	if err != nil {
 		return nil, err
 	}
@@ -472,7 +482,10 @@ func (st *Store) ListArtifacts(ctx context.Context, project string, removed bool
 }
 
 // ListArtifactVersions lists an artifact's versions, newest first.
-func (st *Store) ListArtifactVersions(ctx context.Context, id string) ([]*ArtifactVersion, error) {
+func (st *Store) ListArtifactVersions(ctx context.Context, id string, private bool) ([]*ArtifactVersion, error) {
+	if _, err := st.readable(ctx, id, private); err != nil {
+		return nil, err
+	}
 	rows, err := st.db.QueryContext(ctx, `SELECT id, artifact_id, n, author, parents, body_kind, CAST(body AS VARCHAR), note, hlc
 		FROM artifact_versions WHERE artifact_id = ? ORDER BY hlc DESC, id`, id)
 	if err != nil {
@@ -493,7 +506,10 @@ func (st *Store) ListArtifactVersions(ctx context.Context, id string) ([]*Artifa
 }
 
 // ListArtifactComments lists an artifact's comments, newest first.
-func (st *Store) ListArtifactComments(ctx context.Context, id string) ([]*ArtifactComment, error) {
+func (st *Store) ListArtifactComments(ctx context.Context, id string, private bool) ([]*ArtifactComment, error) {
+	if _, err := st.readable(ctx, id, private); err != nil {
+		return nil, err
+	}
 	rows, err := st.db.QueryContext(ctx, `SELECT id, artifact_id, version_id, element, text, reply_to, via, device_id, author, resolved, hlc
 		FROM artifact_comments WHERE artifact_id = ? ORDER BY hlc DESC, id`, id)
 	if err != nil {
@@ -511,9 +527,21 @@ func (st *Store) ListArtifactComments(ctx context.Context, id string) ([]*Artifa
 }
 
 // ListArtifactOps lists every op of an artifact's scope in log order (approve, role, cosign
-// and migrate_floor ops are only here: ahto does not fold them).
-func (st *Store) ListArtifactOps(ctx context.Context, id string) ([]*ArtifactOp, error) {
-	ops, err := st.ops(ctx, `SELECT `+opColumns+` FROM task_ops WHERE scope = ? ORDER BY hlc, peer_id, seq`, scopeArtifact+id)
+// and migrate_floor ops are only here: ahto does not fold them). A caller who may not see
+// private artifacts gets the ops on the network chain, as WatchArtifacts sends them: the ones
+// from before an artifact was made private stay, and an artifact with none is not found.
+func (st *Store) ListArtifactOps(ctx context.Context, id string, private bool) ([]*ArtifactOp, error) {
+	a, err := queryArtifact(ctx, st.db.DB, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, notFoundArtifact(id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	ops, err := st.ops(ctx, `SELECT `+opColumns+` FROM task_ops WHERE scope = ? AND (? OR network <> '') ORDER BY hlc, peer_id, seq`, scopeArtifact+id, private)
+	if err == nil && len(ops) == 0 && a.Private && !private {
+		return nil, notFoundArtifact(id)
+	}
 	out := make([]*ArtifactOp, len(ops))
 	for i, o := range ops {
 		out[i] = o.artifactOp()
