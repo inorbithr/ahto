@@ -47,6 +47,29 @@
     mode: "0640"
   notify: Restart ahto
 
+# The apt probe runs as a DynamicUser: its pinned public key must not sit in /etc/ahto (0750 root:ahto).
+- name: Look for the apt probe key at its old place
+  ansible.builtin.stat:
+    path: /etc/ahto/apt/ahto.gpg
+  register: ahto_apt_old_key
+
+- name: Move the apt probe key to its new place (public key, root 0644)
+  ansible.builtin.copy:
+    src: /etc/ahto/apt/ahto.gpg
+    dest: "{{ ahto_apt_probe_key }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+  when: ahto_apt_old_key.stat.exists
+
+- name: Remove the old copy of the apt probe key
+  ansible.builtin.file:
+    path: /etc/ahto/apt/ahto.gpg
+    state: absent
+  when: ahto_apt_old_key.stat.exists
+
 - name: Write the systemd units and the Caddyfile
   ansible.builtin.include_tasks: render.yml
 

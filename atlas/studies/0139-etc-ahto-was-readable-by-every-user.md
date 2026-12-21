@@ -18,7 +18,11 @@ Make `/etc/ahto` readable only by the service, and give the systemd unit a descr
 - `templates/ahto.service.j2` said "read-only demo" on every host.
 - Every unit that reads the config runs as `ahto`; `ahto-bundle` runs as `ahto-publish` with `SupplementaryGroups=ahto`; `publish.env` and `alert.env` are read by systemd as root. The role writes no other file under `/etc/ahto`; the backups of `ahto.yaml` are made as root with `mode: preserve`, and a restore keeps the destination's owner.
 
+- `ahto-apt-probe.service` runs as a `DynamicUser` and read `/etc/ahto/apt/ahto.gpg` (`scripts/apt-probe.sh` said it needed `/etc/ahto` at 0755), so it would have failed under 0750. The health probe and `ahto-failed@` are also DynamicUser units but read nothing there (the alert env file is loaded by systemd as root); Caddy reads nothing there.
+
 # What was decided
+
+The probe key moves to `/usr/share/keyrings/ahto-apt-probe.gpg` (root 0644, variable `ahto_apt_probe_key`); the role copies an old key there and removes the old file.
 
 `/etc/ahto` is root:ahto 0750 and `ahto.yaml` root:ahto 0640, written after the user task that makes the group. `ahto_service_description` (default `ahto gateway`) is the unit's description; `vars/demo-relay.yml` sets the demo's wording. Files the owner puts there keep their own modes.
 

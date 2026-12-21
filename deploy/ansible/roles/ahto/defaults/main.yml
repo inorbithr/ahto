@@ -43,6 +43,10 @@ ahto_allow_remote: true
 # path:     copy ahto_binary_path from the machine running Ansible.
 ahto_binary_source: existing
 ahto_bin: /usr/local/bin/ahto
+# The apt probe's pinned public key. It lives outside /etc/ahto (root:ahto 0750) because the probe runs as a
+# DynamicUser that cannot enter that directory. The key is yours to place; a copy at the old
+# /etc/ahto/apt/ahto.gpg is moved here by the role.
+ahto_apt_probe_key: /usr/share/keyrings/ahto-apt-probe.gpg
 # The Description= of ahto.service; the demo's vars/demo-relay.yml sets "ahto gateway (read-only demo)".
 ahto_service_description: ahto gateway
 ahto_version: latest  # release only: latest or a tag such as v0.1.8
