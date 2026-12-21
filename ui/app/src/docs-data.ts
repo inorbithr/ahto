@@ -54,7 +54,7 @@ export const GROUP_BLURBS: Record<DocGroup, string> = {
 export const LAYOUT: [DocGroup, string[]][] = [
   ["start", ["", "getting-started", "what-you-get", "how-to"]],
   ["api", ["mcp", "gateway", "the-api"]],
-  ["use", ["querying", "parsing", "languages", "lake", "security", "agents", "checks", "commands"]],
+  ["use", ["querying", "parsing", "languages", "lake", "security", "agents", "artifacts", "checks", "commands"]],
   ["config", ["configuration", "identity", "grants", "private-repositories"]],
   ["operate", ["networking", "p2p", "adapters", "debugger"]],
   ["project", ["development", "specs", "bench-baseline", "licence"]],
