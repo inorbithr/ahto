@@ -2747,6 +2747,125 @@ func (x *ListArtifactOpsResponse) GetNextPageToken() string {
 	return ""
 }
 
+// WatchArtifactsRequest is the input of WatchArtifacts.
+type WatchArtifactsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Only ops of this project's artifacts: a root task id.
+	Project string `protobuf:"bytes,1,opt,name=project,proto3" json:"project,omitempty"`
+	// Only ops of this artifact.
+	Artifact string `protobuf:"bytes,2,opt,name=artifact,proto3" json:"artifact,omitempty"`
+	// Send the ops after this hlc first, then the new ones. Empty is only new ones.
+	AfterHlc string `protobuf:"bytes,3,opt,name=after_hlc,json=afterHlc,proto3" json:"after_hlc,omitempty"`
+	// Only these kinds, such as artifact.version. Empty is every kind.
+	Kinds         []string `protobuf:"bytes,4,rep,name=kinds,proto3" json:"kinds,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchArtifactsRequest) Reset() {
+	*x = WatchArtifactsRequest{}
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchArtifactsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchArtifactsRequest) ProtoMessage() {}
+
+func (x *WatchArtifactsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchArtifactsRequest.ProtoReflect.Descriptor instead.
+func (*WatchArtifactsRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *WatchArtifactsRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *WatchArtifactsRequest) GetArtifact() string {
+	if x != nil {
+		return x.Artifact
+	}
+	return ""
+}
+
+func (x *WatchArtifactsRequest) GetAfterHlc() string {
+	if x != nil {
+		return x.AfterHlc
+	}
+	return ""
+}
+
+func (x *WatchArtifactsRequest) GetKinds() []string {
+	if x != nil {
+		return x.Kinds
+	}
+	return nil
+}
+
+// WatchArtifactsResponse is the output of WatchArtifacts.
+type WatchArtifactsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The op that was applied. Its hlc is the cursor to resume from.
+	Op            *ArtifactOp `protobuf:"bytes,1,opt,name=op,proto3" json:"op,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchArtifactsResponse) Reset() {
+	*x = WatchArtifactsResponse{}
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchArtifactsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchArtifactsResponse) ProtoMessage() {}
+
+func (x *WatchArtifactsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchArtifactsResponse.ProtoReflect.Descriptor instead.
+func (*WatchArtifactsResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *WatchArtifactsResponse) GetOp() *ArtifactOp {
+	if x != nil {
+		return x.Op
+	}
+	return nil
+}
+
 var File_ahto_artifact_v1_artifact_proto protoreflect.FileDescriptor
 
 const file_ahto_artifact_v1_artifact_proto_rawDesc = "" +
@@ -2946,7 +3065,14 @@ const file_ahto_artifact_v1_artifact_proto_rawDesc = "" +
 	"\x17ListArtifactOpsResponse\x12.\n" +
 	"\x03ops\x18\x01 \x03(\v2\x1c.ahto.artifact.v1.ArtifactOpR\x03ops\x12\x14\n" +
 	"\x05total\x18\x02 \x01(\x05R\x05total\x12&\n" +
-	"\x0fnext_page_token\x18\x03 \x01(\tR\rnextPageToken2\x8f\x12\n" +
+	"\x0fnext_page_token\x18\x03 \x01(\tR\rnextPageToken\"\x80\x01\n" +
+	"\x15WatchArtifactsRequest\x12\x18\n" +
+	"\aproject\x18\x01 \x01(\tR\aproject\x12\x1a\n" +
+	"\bartifact\x18\x02 \x01(\tR\bartifact\x12\x1b\n" +
+	"\tafter_hlc\x18\x03 \x01(\tR\bafterHlc\x12\x14\n" +
+	"\x05kinds\x18\x04 \x03(\tR\x05kinds\"F\n" +
+	"\x16WatchArtifactsResponse\x12,\n" +
+	"\x02op\x18\x01 \x01(\v2\x1c.ahto.artifact.v1.ArtifactOpR\x02op2\x9f\x13\n" +
 	"\x0fArtifactService\x12\x81\x01\n" +
 	"\x0eCreateArtifact\x12'.ahto.artifact.v1.CreateArtifactRequest\x1a(.ahto.artifact.v1.CreateArtifactResponse\"\x1c\xc8\xf3\x18\x04\x82\xd3\xe4\x93\x02\x12:\x01*\"\r/v1/artifacts\x12~\n" +
 	"\rListArtifacts\x12&.ahto.artifact.v1.ListArtifactsRequest\x1a'.ahto.artifact.v1.ListArtifactsResponse\"\x1c\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/artifacts\x90\x02\x01\x12}\n" +
@@ -2965,7 +3091,8 @@ const file_ahto_artifact_v1_artifact_proto_rawDesc = "" +
 	"\rCosignVersion\x12&.ahto.artifact.v1.CosignVersionRequest\x1a'.ahto.artifact.v1.CosignVersionResponse\")\xc8\xf3\x18\x04\x82\xd3\xe4\x93\x02\x1f:\x01*\"\x1a/v1/artifacts/{id}/cosigns\x12\x95\x01\n" +
 	"\x0fSetArtifactRole\x12(.ahto.artifact.v1.SetArtifactRoleRequest\x1a).ahto.artifact.v1.SetArtifactRoleResponse\"-\xc2\xf3\x18\x02\x10\x00\xc8\xf3\x18\x04\x82\xd3\xe4\x93\x02\x1d:\x01*\"\x18/v1/artifacts/{id}/roles\x12\x9d\x01\n" +
 	"\x0fSetMigrateFloor\x12(.ahto.artifact.v1.SetMigrateFloorRequest\x1a).ahto.artifact.v1.SetMigrateFloorResponse\"5\xc2\xf3\x18\x02\x10\x00\xc8\xf3\x18\x04\x82\xd3\xe4\x93\x02%:\x01*\" /v1/artifacts/{id}/migrate-floor\x12\x8d\x01\n" +
-	"\x0fListArtifactOps\x12(.ahto.artifact.v1.ListArtifactOpsRequest\x1a).ahto.artifact.v1.ListArtifactOpsResponse\"%\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/artifacts/{id}/ops\x90\x02\x01B>Z<github.com/inorbithr/ahto/sdk/go/ahto/artifact/v1;artifactv1b\x06proto3"
+	"\x0fListArtifactOps\x12(.ahto.artifact.v1.ListArtifactOpsRequest\x1a).ahto.artifact.v1.ListArtifactOpsResponse\"%\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/artifacts/{id}/ops\x90\x02\x01\x12\x8d\x01\n" +
+	"\x0eWatchArtifacts\x12'.ahto.artifact.v1.WatchArtifactsRequest\x1a(.ahto.artifact.v1.WatchArtifactsResponse\"&\xc8\xf3\x18\x03\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02\x15\x12\x13/v1/artifacts/watch\x90\x02\x010\x01B>Z<github.com/inorbithr/ahto/sdk/go/ahto/artifact/v1;artifactv1b\x06proto3"
 
 var (
 	file_ahto_artifact_v1_artifact_proto_rawDescOnce sync.Once
@@ -2979,7 +3106,7 @@ func file_ahto_artifact_v1_artifact_proto_rawDescGZIP() []byte {
 	return file_ahto_artifact_v1_artifact_proto_rawDescData
 }
 
-var file_ahto_artifact_v1_artifact_proto_msgTypes = make([]protoimpl.MessageInfo, 41)
+var file_ahto_artifact_v1_artifact_proto_msgTypes = make([]protoimpl.MessageInfo, 43)
 var file_ahto_artifact_v1_artifact_proto_goTypes = []any{
 	(*Artifact)(nil),                   // 0: ahto.artifact.v1.Artifact
 	(*BlobRef)(nil),                    // 1: ahto.artifact.v1.BlobRef
@@ -3022,15 +3149,17 @@ var file_ahto_artifact_v1_artifact_proto_goTypes = []any{
 	(*SetMigrateFloorRequest)(nil),     // 38: ahto.artifact.v1.SetMigrateFloorRequest
 	(*ListArtifactOpsRequest)(nil),     // 39: ahto.artifact.v1.ListArtifactOpsRequest
 	(*ListArtifactOpsResponse)(nil),    // 40: ahto.artifact.v1.ListArtifactOpsResponse
-	(*timestamppb.Timestamp)(nil),      // 41: google.protobuf.Timestamp
-	(*structpb.Struct)(nil),            // 42: google.protobuf.Struct
+	(*WatchArtifactsRequest)(nil),      // 41: ahto.artifact.v1.WatchArtifactsRequest
+	(*WatchArtifactsResponse)(nil),     // 42: ahto.artifact.v1.WatchArtifactsResponse
+	(*timestamppb.Timestamp)(nil),      // 43: google.protobuf.Timestamp
+	(*structpb.Struct)(nil),            // 44: google.protobuf.Struct
 }
 var file_ahto_artifact_v1_artifact_proto_depIdxs = []int32{
-	41, // 0: ahto.artifact.v1.Artifact.created_at:type_name -> google.protobuf.Timestamp
+	43, // 0: ahto.artifact.v1.Artifact.created_at:type_name -> google.protobuf.Timestamp
 	1,  // 1: ahto.artifact.v1.CodeBody.blob:type_name -> ahto.artifact.v1.BlobRef
 	1,  // 2: ahto.artifact.v1.SiteFile.blob:type_name -> ahto.artifact.v1.BlobRef
 	3,  // 3: ahto.artifact.v1.SiteBody.files:type_name -> ahto.artifact.v1.SiteFile
-	42, // 4: ahto.artifact.v1.ArtifactVersion.body:type_name -> google.protobuf.Struct
+	44, // 4: ahto.artifact.v1.ArtifactVersion.body:type_name -> google.protobuf.Struct
 	5,  // 5: ahto.artifact.v1.ArtifactComment.element:type_name -> ahto.artifact.v1.Element
 	8,  // 6: ahto.artifact.v1.RetitleArtifactResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
 	8,  // 7: ahto.artifact.v1.SetArtifactPrivateResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
@@ -3046,7 +3175,7 @@ var file_ahto_artifact_v1_artifact_proto_depIdxs = []int32{
 	8,  // 17: ahto.artifact.v1.CreateArtifactResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
 	0,  // 18: ahto.artifact.v1.ListArtifactsResponse.artifacts:type_name -> ahto.artifact.v1.Artifact
 	0,  // 19: ahto.artifact.v1.GetArtifactResponse.artifact:type_name -> ahto.artifact.v1.Artifact
-	42, // 20: ahto.artifact.v1.AddVersionRequest.picture:type_name -> google.protobuf.Struct
+	44, // 20: ahto.artifact.v1.AddVersionRequest.picture:type_name -> google.protobuf.Struct
 	1,  // 21: ahto.artifact.v1.AddVersionRequest.blob:type_name -> ahto.artifact.v1.BlobRef
 	2,  // 22: ahto.artifact.v1.AddVersionRequest.code:type_name -> ahto.artifact.v1.CodeBody
 	4,  // 23: ahto.artifact.v1.AddVersionRequest.site:type_name -> ahto.artifact.v1.SiteBody
@@ -3054,43 +3183,46 @@ var file_ahto_artifact_v1_artifact_proto_depIdxs = []int32{
 	5,  // 25: ahto.artifact.v1.AddCommentRequest.element:type_name -> ahto.artifact.v1.Element
 	7,  // 26: ahto.artifact.v1.ListCommentsResponse.comments:type_name -> ahto.artifact.v1.ArtifactComment
 	8,  // 27: ahto.artifact.v1.ListArtifactOpsResponse.ops:type_name -> ahto.artifact.v1.ArtifactOp
-	19, // 28: ahto.artifact.v1.ArtifactService.CreateArtifact:input_type -> ahto.artifact.v1.CreateArtifactRequest
-	21, // 29: ahto.artifact.v1.ArtifactService.ListArtifacts:input_type -> ahto.artifact.v1.ListArtifactsRequest
-	23, // 30: ahto.artifact.v1.ArtifactService.GetArtifact:input_type -> ahto.artifact.v1.GetArtifactRequest
-	25, // 31: ahto.artifact.v1.ArtifactService.RetitleArtifact:input_type -> ahto.artifact.v1.RetitleArtifactRequest
-	26, // 32: ahto.artifact.v1.ArtifactService.SetArtifactPrivate:input_type -> ahto.artifact.v1.SetArtifactPrivateRequest
-	27, // 33: ahto.artifact.v1.ArtifactService.RemoveArtifact:input_type -> ahto.artifact.v1.RemoveArtifactRequest
-	28, // 34: ahto.artifact.v1.ArtifactService.AddVersion:input_type -> ahto.artifact.v1.AddVersionRequest
-	29, // 35: ahto.artifact.v1.ArtifactService.ListVersions:input_type -> ahto.artifact.v1.ListVersionsRequest
-	31, // 36: ahto.artifact.v1.ArtifactService.AddComment:input_type -> ahto.artifact.v1.AddCommentRequest
-	32, // 37: ahto.artifact.v1.ArtifactService.ResolveComment:input_type -> ahto.artifact.v1.ResolveCommentRequest
-	33, // 38: ahto.artifact.v1.ArtifactService.ListComments:input_type -> ahto.artifact.v1.ListCommentsRequest
-	35, // 39: ahto.artifact.v1.ArtifactService.ApproveVersion:input_type -> ahto.artifact.v1.ApproveVersionRequest
-	36, // 40: ahto.artifact.v1.ArtifactService.CosignVersion:input_type -> ahto.artifact.v1.CosignVersionRequest
-	37, // 41: ahto.artifact.v1.ArtifactService.SetArtifactRole:input_type -> ahto.artifact.v1.SetArtifactRoleRequest
-	38, // 42: ahto.artifact.v1.ArtifactService.SetMigrateFloor:input_type -> ahto.artifact.v1.SetMigrateFloorRequest
-	39, // 43: ahto.artifact.v1.ArtifactService.ListArtifactOps:input_type -> ahto.artifact.v1.ListArtifactOpsRequest
-	20, // 44: ahto.artifact.v1.ArtifactService.CreateArtifact:output_type -> ahto.artifact.v1.CreateArtifactResponse
-	22, // 45: ahto.artifact.v1.ArtifactService.ListArtifacts:output_type -> ahto.artifact.v1.ListArtifactsResponse
-	24, // 46: ahto.artifact.v1.ArtifactService.GetArtifact:output_type -> ahto.artifact.v1.GetArtifactResponse
-	9,  // 47: ahto.artifact.v1.ArtifactService.RetitleArtifact:output_type -> ahto.artifact.v1.RetitleArtifactResponse
-	10, // 48: ahto.artifact.v1.ArtifactService.SetArtifactPrivate:output_type -> ahto.artifact.v1.SetArtifactPrivateResponse
-	11, // 49: ahto.artifact.v1.ArtifactService.RemoveArtifact:output_type -> ahto.artifact.v1.RemoveArtifactResponse
-	12, // 50: ahto.artifact.v1.ArtifactService.AddVersion:output_type -> ahto.artifact.v1.AddVersionResponse
-	30, // 51: ahto.artifact.v1.ArtifactService.ListVersions:output_type -> ahto.artifact.v1.ListVersionsResponse
-	13, // 52: ahto.artifact.v1.ArtifactService.AddComment:output_type -> ahto.artifact.v1.AddCommentResponse
-	14, // 53: ahto.artifact.v1.ArtifactService.ResolveComment:output_type -> ahto.artifact.v1.ResolveCommentResponse
-	34, // 54: ahto.artifact.v1.ArtifactService.ListComments:output_type -> ahto.artifact.v1.ListCommentsResponse
-	15, // 55: ahto.artifact.v1.ArtifactService.ApproveVersion:output_type -> ahto.artifact.v1.ApproveVersionResponse
-	16, // 56: ahto.artifact.v1.ArtifactService.CosignVersion:output_type -> ahto.artifact.v1.CosignVersionResponse
-	17, // 57: ahto.artifact.v1.ArtifactService.SetArtifactRole:output_type -> ahto.artifact.v1.SetArtifactRoleResponse
-	18, // 58: ahto.artifact.v1.ArtifactService.SetMigrateFloor:output_type -> ahto.artifact.v1.SetMigrateFloorResponse
-	40, // 59: ahto.artifact.v1.ArtifactService.ListArtifactOps:output_type -> ahto.artifact.v1.ListArtifactOpsResponse
-	44, // [44:60] is the sub-list for method output_type
-	28, // [28:44] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	8,  // 28: ahto.artifact.v1.WatchArtifactsResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
+	19, // 29: ahto.artifact.v1.ArtifactService.CreateArtifact:input_type -> ahto.artifact.v1.CreateArtifactRequest
+	21, // 30: ahto.artifact.v1.ArtifactService.ListArtifacts:input_type -> ahto.artifact.v1.ListArtifactsRequest
+	23, // 31: ahto.artifact.v1.ArtifactService.GetArtifact:input_type -> ahto.artifact.v1.GetArtifactRequest
+	25, // 32: ahto.artifact.v1.ArtifactService.RetitleArtifact:input_type -> ahto.artifact.v1.RetitleArtifactRequest
+	26, // 33: ahto.artifact.v1.ArtifactService.SetArtifactPrivate:input_type -> ahto.artifact.v1.SetArtifactPrivateRequest
+	27, // 34: ahto.artifact.v1.ArtifactService.RemoveArtifact:input_type -> ahto.artifact.v1.RemoveArtifactRequest
+	28, // 35: ahto.artifact.v1.ArtifactService.AddVersion:input_type -> ahto.artifact.v1.AddVersionRequest
+	29, // 36: ahto.artifact.v1.ArtifactService.ListVersions:input_type -> ahto.artifact.v1.ListVersionsRequest
+	31, // 37: ahto.artifact.v1.ArtifactService.AddComment:input_type -> ahto.artifact.v1.AddCommentRequest
+	32, // 38: ahto.artifact.v1.ArtifactService.ResolveComment:input_type -> ahto.artifact.v1.ResolveCommentRequest
+	33, // 39: ahto.artifact.v1.ArtifactService.ListComments:input_type -> ahto.artifact.v1.ListCommentsRequest
+	35, // 40: ahto.artifact.v1.ArtifactService.ApproveVersion:input_type -> ahto.artifact.v1.ApproveVersionRequest
+	36, // 41: ahto.artifact.v1.ArtifactService.CosignVersion:input_type -> ahto.artifact.v1.CosignVersionRequest
+	37, // 42: ahto.artifact.v1.ArtifactService.SetArtifactRole:input_type -> ahto.artifact.v1.SetArtifactRoleRequest
+	38, // 43: ahto.artifact.v1.ArtifactService.SetMigrateFloor:input_type -> ahto.artifact.v1.SetMigrateFloorRequest
+	39, // 44: ahto.artifact.v1.ArtifactService.ListArtifactOps:input_type -> ahto.artifact.v1.ListArtifactOpsRequest
+	41, // 45: ahto.artifact.v1.ArtifactService.WatchArtifacts:input_type -> ahto.artifact.v1.WatchArtifactsRequest
+	20, // 46: ahto.artifact.v1.ArtifactService.CreateArtifact:output_type -> ahto.artifact.v1.CreateArtifactResponse
+	22, // 47: ahto.artifact.v1.ArtifactService.ListArtifacts:output_type -> ahto.artifact.v1.ListArtifactsResponse
+	24, // 48: ahto.artifact.v1.ArtifactService.GetArtifact:output_type -> ahto.artifact.v1.GetArtifactResponse
+	9,  // 49: ahto.artifact.v1.ArtifactService.RetitleArtifact:output_type -> ahto.artifact.v1.RetitleArtifactResponse
+	10, // 50: ahto.artifact.v1.ArtifactService.SetArtifactPrivate:output_type -> ahto.artifact.v1.SetArtifactPrivateResponse
+	11, // 51: ahto.artifact.v1.ArtifactService.RemoveArtifact:output_type -> ahto.artifact.v1.RemoveArtifactResponse
+	12, // 52: ahto.artifact.v1.ArtifactService.AddVersion:output_type -> ahto.artifact.v1.AddVersionResponse
+	30, // 53: ahto.artifact.v1.ArtifactService.ListVersions:output_type -> ahto.artifact.v1.ListVersionsResponse
+	13, // 54: ahto.artifact.v1.ArtifactService.AddComment:output_type -> ahto.artifact.v1.AddCommentResponse
+	14, // 55: ahto.artifact.v1.ArtifactService.ResolveComment:output_type -> ahto.artifact.v1.ResolveCommentResponse
+	34, // 56: ahto.artifact.v1.ArtifactService.ListComments:output_type -> ahto.artifact.v1.ListCommentsResponse
+	15, // 57: ahto.artifact.v1.ArtifactService.ApproveVersion:output_type -> ahto.artifact.v1.ApproveVersionResponse
+	16, // 58: ahto.artifact.v1.ArtifactService.CosignVersion:output_type -> ahto.artifact.v1.CosignVersionResponse
+	17, // 59: ahto.artifact.v1.ArtifactService.SetArtifactRole:output_type -> ahto.artifact.v1.SetArtifactRoleResponse
+	18, // 60: ahto.artifact.v1.ArtifactService.SetMigrateFloor:output_type -> ahto.artifact.v1.SetMigrateFloorResponse
+	40, // 61: ahto.artifact.v1.ArtifactService.ListArtifactOps:output_type -> ahto.artifact.v1.ListArtifactOpsResponse
+	42, // 62: ahto.artifact.v1.ArtifactService.WatchArtifacts:output_type -> ahto.artifact.v1.WatchArtifactsResponse
+	46, // [46:63] is the sub-list for method output_type
+	29, // [29:46] is the sub-list for method input_type
+	29, // [29:29] is the sub-list for extension type_name
+	29, // [29:29] is the sub-list for extension extendee
+	0,  // [0:29] is the sub-list for field type_name
 }
 
 func init() { file_ahto_artifact_v1_artifact_proto_init() }
@@ -3111,7 +3243,7 @@ func file_ahto_artifact_v1_artifact_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_artifact_v1_artifact_proto_rawDesc), len(file_ahto_artifact_v1_artifact_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   41,
+			NumMessages:   43,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -1,13 +1,17 @@
 package task_test
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/grpc"
@@ -235,7 +239,7 @@ func TestArtifactServiceRESTAndMCP(t *testing.T) {
 	}
 	for _, name := range []string{"artifact_create_artifact", "artifact_list_artifacts", "artifact_get_artifact", "artifact_retitle_artifact", "artifact_set_artifact_private",
 		"artifact_remove_artifact", "artifact_add_version", "artifact_list_versions", "artifact_add_comment", "artifact_resolve_comment", "artifact_list_comments",
-		"artifact_approve_version", "artifact_cosign_version", "artifact_set_artifact_role", "artifact_set_migrate_floor", "artifact_list_artifact_ops"} {
+		"artifact_approve_version", "artifact_cosign_version", "artifact_set_artifact_role", "artifact_set_migrate_floor", "artifact_list_artifact_ops", "artifact_watch_artifacts"} {
 		if have[name] == nil {
 			t.Errorf("tool %s is not listed", name)
 		}
@@ -280,13 +284,145 @@ func TestArtifactServicePublicRefusesEverything(t *testing.T) {
 	srv := task.NewServer(st, nil)
 	srv.SetPublic(true)
 	desc := artifactv1.ArtifactService_ServiceDesc
-	if want := artifactv1.File_ahto_artifact_v1_artifact_proto.Services().ByName("ArtifactService").Methods().Len(); len(desc.Methods) != want || len(desc.Streams) != 0 {
-		t.Fatalf("%d unary methods of %d, %d streams: add the streams to this test", len(desc.Methods), want, len(desc.Streams))
+	if want := artifactv1.File_ahto_artifact_v1_artifact_proto.Services().ByName("ArtifactService").Methods().Len(); len(desc.Methods)+len(desc.Streams) != want {
+		t.Fatalf("%d unary methods and %d streams of %d: a kind of rpc is not walked", len(desc.Methods), len(desc.Streams), want)
+	}
+	for _, m := range desc.Streams {
+		err := m.Handler(srv.Artifacts(), &fakeStream{ctx: t.Context()})
+		if status.Code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "this gateway is public") {
+			t.Errorf("%s: %v, want PermissionDenied (public)", m.StreamName, err)
+		}
 	}
 	for _, m := range desc.Methods {
 		_, err := m.Handler(srv.Artifacts(), t.Context(), func(any) error { return nil }, nil)
 		if status.Code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "this gateway is public") {
 			t.Errorf("%s: %v, want PermissionDenied (public)", m.MethodName, err)
+		}
+	}
+}
+
+// fakeStream is the server side of a stream for a handler called directly: it reads an empty
+// request and collects what is sent.
+type fakeStream struct {
+	grpc.ServerStream
+	ctx  context.Context
+	sent chan *artifactv1.WatchArtifactsResponse
+}
+
+func (f *fakeStream) Context() context.Context                        { return f.ctx }
+func (f *fakeStream) RecvMsg(any) error                               { return nil }
+func (f *fakeStream) Send(m *artifactv1.WatchArtifactsResponse) error { return f.SendMsg(m) }
+func (f *fakeStream) SendMsg(m any) error {
+	if f.sent != nil {
+		f.sent <- m.(*artifactv1.WatchArtifactsResponse)
+	}
+	return nil
+}
+
+// WatchArtifacts over gRPC and REST: a live op arrives through the gateway, and a caller
+// without the unscoped write view is not sent a private artifact's ops.
+func TestWatchArtifactsGateway(t *testing.T) {
+	addr, _ := gatewaytest.TaskGateway(t)
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	tasks, c := taskv1.NewTaskServiceClient(conn), artifactv1.NewArtifactServiceClient(conn)
+	proj, err := tasks.AddTask(ctx, &taskv1.AddTaskRequest{Title: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := proj.GetTask().GetId()
+	stream, err := c.WatchArtifacts(ctx, &artifactv1.WatchArtifactsRequest{Project: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// REST: the same stream on GET /v1/artifacts/watch (the route is not taken by {id}).
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/v1/artifacts/watch?project="+project, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil || res.StatusCode != http.StatusOK {
+		t.Fatalf("REST watch: %v %v", res, err)
+	}
+	t.Cleanup(func() { _ = res.Body.Close() })
+	made, err := c.CreateArtifact(ctx, &artifactv1.CreateArtifactRequest{Project: project, Title: "design", Kind: "picture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := stream.Recv()
+	if err != nil || got.GetOp().GetKind() != "artifact.create" || got.GetOp().GetArtifactId() != made.GetArtifact().GetId() || got.GetOp().GetHlc() != made.GetOp().GetHlc() {
+		t.Fatalf("gRPC frame: %v, %v", got, err)
+	}
+	// The SSE stream opens with a comment line, then one data frame per op.
+	sc := bufio.NewScanner(res.Body)
+	var frame string
+	for sc.Scan() {
+		if strings.HasPrefix(sc.Text(), "data:") {
+			frame = sc.Text()
+			break
+		}
+	}
+	if !strings.Contains(frame, made.GetArtifact().GetId()) || !strings.Contains(frame, "artifact.create") {
+		t.Fatalf("REST frame: %q, %v", frame, sc.Err())
+	}
+	// An unknown artifact is refused with its code.
+	bad, err := c.WatchArtifacts(ctx, &artifactv1.WatchArtifactsRequest{Artifact: "nope"})
+	if err == nil {
+		_, err = bad.Recv()
+	}
+	if status.Code(err) != codes.NotFound {
+		t.Errorf("unknown artifact: %v", err)
+	}
+}
+
+// A caller outside the role view (no unscoped tasks.write) is sent the shared ops and none of a
+// private artifact's.
+func TestWatchArtifactsPrivateByCaller(t *testing.T) {
+	st, err := task.Open(t.Context(), task.Settings{Path: filepath.Join(t.TempDir(), "tasks.duckdb")}, task.Options{Network: "studio"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	var owner atomic.Bool
+	srv := task.NewServer(st, nil).WithRoleView(func(context.Context) bool { return owner.Load() })
+	ctx := t.Context()
+	proj, err := st.AddTask(ctx, &taskv1.AddTaskRequest{Title: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	art := srv.Artifacts()
+	watch := func() *fakeStream {
+		fs := &fakeStream{ctx: ctx, sent: make(chan *artifactv1.WatchArtifactsResponse, 16)}
+		go func() { _ = art.WatchArtifacts(&artifactv1.WatchArtifactsRequest{}, fs) }()
+		time.Sleep(100 * time.Millisecond)
+		return fs
+	}
+	reader := watch()
+	owner.Store(true)
+	mine := watch()
+	for _, priv := range []bool{false, true} {
+		if _, err := art.CreateArtifact(ctx, &artifactv1.CreateArtifactRequest{Project: proj.GetTask().GetId(), Title: "t", Kind: "picture", Private: priv}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, fs := range []*fakeStream{reader, mine} {
+		want := 1 + i
+		for range want {
+			select {
+			case <-fs.sent:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("watcher %d: missing an op", i)
+			}
+		}
+		select {
+		case o := <-fs.sent:
+			t.Fatalf("watcher %d: extra op %v", i, o)
+		case <-time.After(300 * time.Millisecond):
 		}
 	}
 }

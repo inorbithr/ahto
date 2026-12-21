@@ -515,5 +515,28 @@ pub struct ListArtifactOpsResponse {
     #[prost(string, tag="3")]
     pub next_page_token: ::prost::alloc::string::String,
 }
+/// WatchArtifactsRequest is the input of WatchArtifacts.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchArtifactsRequest {
+    /// Only ops of this project's artifacts: a root task id.
+    #[prost(string, tag="1")]
+    pub project: ::prost::alloc::string::String,
+    /// Only ops of this artifact.
+    #[prost(string, tag="2")]
+    pub artifact: ::prost::alloc::string::String,
+    /// Send the ops after this hlc first, then the new ones. Empty is only new ones.
+    #[prost(string, tag="3")]
+    pub after_hlc: ::prost::alloc::string::String,
+    /// Only these kinds, such as artifact.version. Empty is every kind.
+    #[prost(string, repeated, tag="4")]
+    pub kinds: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// WatchArtifactsResponse is the output of WatchArtifacts.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchArtifactsResponse {
+    /// The op that was applied. Its hlc is the cursor to resume from.
+    #[prost(message, optional, tag="1")]
+    pub op: ::core::option::Option<ArtifactOp>,
+}
 include!("ahto.artifact.v1.tonic.rs");
 // @@protoc_insertion_point(module)

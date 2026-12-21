@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -267,6 +268,20 @@ func (a *ArtifactServer) ListArtifactOps(ctx context.Context, req *artifactv1.Li
 		resp.Ops = append(resp.Ops, opProto(o))
 	}
 	return resp, nil
+}
+
+// WatchArtifacts streams the applied artifact ops. The grant is read (the gateway checks it).
+// A private artifact's ops are streamed only to a caller who may write unscoped, the view
+// that sees a role in full: a reader sees what peers see.
+func (a *ArtifactServer) WatchArtifacts(req *artifactv1.WatchArtifactsRequest, stream grpc.ServerStreamingServer[artifactv1.WatchArtifactsResponse]) error {
+	st, err := a.store()
+	if err != nil {
+		return err
+	}
+	private := a.s.fullRoles(stream.Context())
+	return st.WatchArtifacts(stream.Context(), req.GetProject(), req.GetArtifact(), req.GetAfterHlc(), req.GetKinds(), private, func(o *ArtifactOp) error {
+		return stream.Send(&artifactv1.WatchArtifactsResponse{Op: opProto(o)})
+	})
 }
 
 func artifactProto(a *Artifact) *artifactv1.Artifact {

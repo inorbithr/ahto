@@ -50,6 +50,8 @@ type Store struct {
 
 	network string
 	limits  ArtifactLimits
+	// watchReplay and watchLag bound a WatchArtifacts stream (watchReplayMax, watchLagMax; tests lower them).
+	watchReplay, watchLag int
 	// heads are the last op ids of the node's two scoped chains (RFC 0066): the network
 	// chain, and the node-local chain of private artifacts. Index by chainOf.
 	heads [2]string
@@ -71,7 +73,7 @@ func Open(ctx context.Context, s Settings, o Options) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	st := &Store{db: db, sign: o.Sign, clock: clock{nowFunc: o.Now}, network: o.Network, limits: o.Artifacts.withDefaults()}
+	st := &Store{db: db, sign: o.Sign, clock: clock{nowFunc: o.Now}, network: o.Network, limits: o.Artifacts.withDefaults(), watchReplay: watchReplayMax, watchLag: watchLagMax}
 	if st.network == "" {
 		st.network = "local"
 	}
