@@ -29,7 +29,7 @@
 	handle @tester_entry {
 		# A route, so the password is asked before the redirect (redir runs before basic_auth in directive order).
 		route {
-			basic_auth {
+			basic_auth bcrypt "ahto demo testers" {
 				{{ ahto_tester_link_user }} {{ ahto_tester_link_hash }}
 			}
 			header Set-Cookie "ahto_tester={file.{{ ahto_tester_link_caddy_secret_file }}}; Path=/; Max-Age={{ ahto_tester_link_cookie_days * 86400 }}; Secure; HttpOnly; SameSite=Strict"

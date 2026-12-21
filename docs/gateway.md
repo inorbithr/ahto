@@ -698,7 +698,7 @@ MQTT calls stay at the client rate.
 equals the secret in `secret_file` (32 characters or more, read once at start, compared in constant time, never
 logged or echoed) takes the tester rates, counted per client address so one tester cannot use up another's. Any
 other request, from any peer, with a wrong or no header keeps the tier it had. Setting `secret_file` turns the tester
-tier on; unset, nothing changes.
+tier on, for everyone on that gateway: a signed-in tester (`Options.Tester`) gets the tester rates too, as intended. Unset, nothing changes.
 
 Wrong write tokens have their own limit (`protocol.limits.wrong_token`, 5 at once, then one
 every 12 seconds, per client). The token is compared first, in constant time: a correct token

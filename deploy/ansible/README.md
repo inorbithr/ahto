@@ -233,10 +233,12 @@ text goes to `/root/ahto-tester-link.password` (root 0600). The step has `no_log
 writes `ahto.yaml` (`protocol.limits.tester_proxy`) and the Caddyfile, reloads Caddy and restarts ahto when they changed. An agent
 never sees the password. The owner, alone:
 
-1. `ssh <host> sudo cat /root/ahto-tester-link.password`, then `ssh <host> sudo rm /root/ahto-tester-link.password`.
-2. Give testers `https://<domain>/tester` and the password. They land in the normal UI at the tester rate.
-3. To rotate: `ssh <host> sudo rm /etc/ahto/tester-link.secret`, run the step again (new password file, old cookies stop working).
+1. `ssh <host> sudo cat /root/ahto-tester-link.password` (the file holds the user and the password), then `ssh <host> sudo rm /root/ahto-tester-link.password`.
+2. Give testers `https://<domain>/tester`, the username `tester` and the password. They land in the normal UI at the tester rate; the browser keeps the cookie for 7 days.
+3. To rotate: `ssh <host> sudo rm /etc/ahto/tester-link.secret`, run the step again (new password file). Every tester is signed out and must use the new password.
 4. To remove: run with `-e ahto_tester_link=false`; the route, the setting and all four files go.
+
+Every tester holds the shared secret: the cookie value is visible in their browser's devtools, so treat the password as shared and rotate it when a tester should lose access.
 
 Keep `ahto_tester_link: true` in the host's vars for every later run, or a run without it removes the link.
 

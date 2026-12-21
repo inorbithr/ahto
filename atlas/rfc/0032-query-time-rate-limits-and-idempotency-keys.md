@@ -292,7 +292,7 @@ Built: `protocol.limits.tester_proxy {header, secret_file}`, off by default (uns
 loopback and whose header equals the secret (read once from the file; `crypto/subtle` compare; never logged or echoed; the header is
 deleted after the check) is classed as a tester and counted per client address inside the tester tier (`tester-link:<client>`), not as
 one shared bucket, so one tester cannot starve another; wrong value, no header or another peer keep the client tier. Setting it turns
-the tier on. The Caddyfile (only with `ahto_tester_link: true`) strips the header from every client first, asks `/tester` for
+the whole tier on, so signed-in testers (`Options.Tester`) get it too on that gateway (intended). The Caddyfile (only with `ahto_tester_link: true`) strips the header from every client first, asks `/tester` for
 basic auth, sets the cookie `ahto_tester` (Secure, HttpOnly, SameSite=Strict, 7 days; value: the secret, read from a file by Caddy)
 and the `/api` proxy passes the cookie's value as the header. Chosen over basic auth on a whole path tree (the UI and its API live
 at `/`) and over a Caddy cookie matcher that sets the header (Caddy runs matcher-ed `request_header` before an unmatched one, so a set
