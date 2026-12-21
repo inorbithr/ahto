@@ -56,7 +56,8 @@ removed after a day, or at a restart.
 
 **Limits (the owner's, 2026-12-20).** 32 MiB per blob (`too_large`), 1 GiB per project (`project_full`), the
 media type on the allowlist (`bad_media_type`; no SVG), the same codes the version write already uses for a blob
-it names. A project's bytes count each hash once, as an upload or as a version's reference. A project that is not a
+it names. A project's bytes count each hash once, as an upload or as a version's reference, and the bytes of its half
+uploads count too, so open uploads cannot pass the cap. A project that is not a
 root task is `invalid_argument`.
 
 **Read.** `GetBlob` reads `length` bytes from `offset` (at most 2 MiB, 256 KiB when 0): the file is opened and read
@@ -75,8 +76,8 @@ type is a raster one (`image/png`, `image/jpeg`, `image/webp`, `image/gif`) and 
 larger, any other type and any other tool is text. `artifact_get_blob` never puts bytes in its text (the answer says
 `data_omitted`); a whole raster of at most 1 MiB comes as the same image part.
 
-**Never logged.** The gateway's call log keeps neither arguments nor result for `PutBlob`, `GetBlob` and
-`AddComment`, and no replay store keeps an answer of the two blob rpcs. A blob's bytes live in the blob store only and a
+**Never logged.** The gateway's call log keeps neither arguments nor result for `PutBlob` (named in the log's own
+keep-nothing set as well as marked secret), `GetBlob` and `AddComment`, and no replay store keeps an answer of the two blob rpcs. A blob's bytes live in the blob store only and a
 comment's text in its op; no log line of the gateway carries either (a call is logged with its rpc, code and duration).
 
 **Retention.** A stored blob stays while a version of an artifact that is not removed names it. The sweep (at

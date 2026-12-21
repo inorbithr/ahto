@@ -598,10 +598,12 @@ limits with their codes; the retention sweep; the MCP image part. Decided here:
   media type, stored and idle times). It is not a view of the op log, so a rebuild leaves it alone. A project's
   bytes are the distinct hashes in it and in `artifact_blobs` (the version references #1929 counts); #1929's check
   at `AddVersion` is unchanged.
+- **Half uploads count.** A staging file is named by project and hash, and the project's room check adds the bytes
+  its other half uploads hold, so open uploads cannot pass the 1 GiB cap while they wait up to a day.
 - **Retention.** A stored blob is live while a version of an artifact that is not removed names it. The sweep (at
   start and hourly, under the store's write lock so no version names a blob between the check and the delete) marks
   a blob idle, clears the mark when a version names it again, and drops it after 30 days; the file goes when no
-  project holds the hash. For a removed artifact the grace is counted from the first sweep that saw it idle.
+  project holds the hash; the check and the remove run under the hash's upload lock, so a concurrent upload that found the file present is never left without it. For a removed artifact the grace is counted from the first sweep that saw it idle.
 - **Media type and attachment.** `GetBlob` answers the signed media type (else the uploaded one), never sniffed. The
   REST answer carries `Content-Disposition: attachment`, `nosniff` and `Content-Security-Policy: sandbox` for every
   type, and the message says `disposition: "attachment"`; the answer is JSON, so a code or site blob is never a page.

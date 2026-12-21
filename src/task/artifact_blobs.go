@@ -3,7 +3,9 @@ package task
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -66,6 +69,31 @@ func openBlobStore(dir string) (*blobStore, error) {
 		return nil, fmt.Errorf("blob store: %w", err)
 	}
 	return &blobStore{cas: c, upload: up}, nil
+}
+
+// stagePath is the staging file of project's upload of sha. The project is in the name so the
+// room check can count what each project has staged.
+func (b *blobStore) stagePath(project, sha string) string {
+	h := sha256.Sum256([]byte(project))
+	return filepath.Join(b.upload, sha+"-"+hex.EncodeToString(h[:8])+".part")
+}
+
+// staged is the bytes project holds in staging files other than sha's own.
+func (b *blobStore) staged(project, sha string) int64 {
+	suffix := b.stagePath(project, "")[len(b.upload)+1:] // "-<project hash>.part"
+	ents, err := os.ReadDir(b.upload)
+	if err != nil {
+		return 0
+	}
+	var n int64
+	for _, e := range ents {
+		if name := e.Name(); strings.HasSuffix(name, suffix) && !strings.HasPrefix(name, sha) {
+			if info, err := e.Info(); err == nil {
+				n += info.Size()
+			}
+		}
+	}
+	return n
 }
 
 // lock serialises the uploads of one hash; the shard is its first hex digits.
@@ -133,7 +161,7 @@ func (st *Store) PutBlob(ctx context.Context, project, sha, mediaType string, to
 // stageBlob appends a chunk of a blob of several to its staging file and, when it is whole,
 // stores it.
 func (st *Store) stageBlob(ctx context.Context, out BlobPut, project, mediaType string, total, offset int64, data []byte) (BlobPut, error) {
-	part := filepath.Join(st.blobs.upload, out.SHA256+".part")
+	part := st.blobs.stagePath(project, out.SHA256)
 	flags := os.O_WRONLY | os.O_CREATE | os.O_APPEND
 	if offset == 0 {
 		flags |= os.O_TRUNC
@@ -217,6 +245,7 @@ func (st *Store) checkBlobRoom(ctx context.Context, project, sha string, total i
 	if err != nil {
 		return err
 	}
+	used += st.blobs.staged(project, sha) // half uploads occupy the project's room too
 	if used+total > st.limits.Project {
 		return refuse(CodeProjectFull, "project %s would hold %d blob bytes, the most allowed is %d", project, used+total, st.limits.Project)
 	}
@@ -302,11 +331,11 @@ func (st *Store) SweepBlobs(ctx context.Context, grace time.Duration) (int, erro
 	}
 	removed := 0
 	for _, sha := range slices.Compact(slices.Sorted(slices.Values(dropped))) {
-		var held int
-		if err := st.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM artifact_blob_files WHERE sha256 = ?) + (SELECT count(*) FROM artifact_blobs b JOIN artifacts a ON a.id = b.artifact_id WHERE b.sha256 = ? AND NOT a.deleted)`, sha, sha).Scan(&held); err != nil {
+		gone, err := st.dropBlobFile(ctx, sha)
+		if err != nil {
 			return removed, err
 		}
-		if held == 0 && st.blobs.cas.Remove(sha) {
+		if gone {
 			removed++
 		}
 	}
@@ -318,6 +347,22 @@ func (st *Store) SweepBlobs(ctx context.Context, grace time.Duration) (int, erro
 		}
 	}
 	return removed, nil
+}
+
+// dropBlobFile removes the file of sha when nothing holds it. It holds the hash's upload lock
+// from the check to the remove, as PutBlob does from its check to its record, so an upload
+// that found the file present has recorded it before the check here, and one that comes
+// later finds it gone and writes it again.
+func (st *Store) dropBlobFile(ctx context.Context, sha string) (bool, error) {
+	defer st.blobs.lock(sha)()
+	var held int
+	if err := st.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM artifact_blob_files WHERE sha256 = ?) + (SELECT count(*) FROM artifact_blobs b JOIN artifacts a ON a.id = b.artifact_id WHERE b.sha256 = ? AND NOT a.deleted)`, sha, sha).Scan(&held); err != nil || held > 0 {
+		return false, err
+	}
+	if st.afterBlobCheck != nil {
+		st.afterBlobCheck()
+	}
+	return st.blobs.cas.Remove(sha), nil
 }
 
 // RunBlobSweep sweeps at start and every hour until ctx ends, as the request record prunes

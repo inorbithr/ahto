@@ -344,3 +344,51 @@ func BenchmarkBlobRangeRead(b *testing.B) {
 		off = (off + DefaultBlobRead) % (32<<20 - DefaultBlobRead)
 	}
 }
+
+// A blob that was idle past the grace period and is uploaded again while the sweep is between
+// its check and its remove keeps its file: the sweep holds the hash's lock there.
+func TestBlobSweepRaceWithUpload(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	f := newArtFix(t, Options{Now: func() time.Time { return now }})
+	b, sum := blobBytes(500)
+	if _, err := f.put(sum, "image/png", 500, 0, b); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(BlobGrace + time.Hour)
+	done := make(chan error, 1)
+	f.st.afterBlobCheck = func() { // the upload starts now, while the sweep holds the lock
+		go func() { _, err := f.put(sum, "image/png", 500, 0, b); done <- err }()
+		time.Sleep(100 * time.Millisecond) // long enough for the upload to reach the lock
+	}
+	if _, err := f.st.SweepBlobs(t.Context(), BlobGrace); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	r, err := f.st.GetBlob(t.Context(), sum, 0, 0)
+	if err != nil || !bytes.Equal(r.Data, b) || len(blobFiles(t, f)) != 1 {
+		t.Fatalf("the re-uploaded blob: %v, %d files", err, len(blobFiles(t, f)))
+	}
+}
+
+// Half uploads count against the project's room: many open uploads cannot pass the cap.
+func TestBlobStagedBytesCount(t *testing.T) {
+	f := newArtFix(t, Options{Artifacts: ArtifactLimits{Project: 5 << 20}})
+	chunk := make([]byte, MaxBlobChunk)
+	open := func(i int) error {
+		_, err := f.put(sha(string(rune('A'+i))), "video/mp4", 2*MaxBlobChunk, 0, chunk)
+		return err
+	}
+	// Each open upload holds 2 MiB staged and says it will be 4 MiB: the first fits (4 of 5),
+	// the second would hold 2 staged + 4 more (6 of 5).
+	if err := open(0); err != nil {
+		t.Fatal(err)
+	}
+	refusedWith(t, open(1), CodeProjectFull)
+	// Another project's staging is its own.
+	other := add(t, f.st, "", "second").GetId()
+	if _, err := f.st.PutBlob(t.Context(), other, sha("Z"), "video/mp4", 2*MaxBlobChunk, 0, chunk); err != nil {
+		t.Fatalf("another project: %v", err)
+	}
+}

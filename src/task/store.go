@@ -49,9 +49,10 @@ type Store struct {
 	peer string
 	seq  int64
 
-	network string
-	limits  ArtifactLimits
-	blobs   *blobStore // the files of artifact blobs, in artifacts/ beside the store file
+	network        string
+	limits         ArtifactLimits
+	afterBlobCheck func()     // a test hook: between the sweep's check of a blob and its removal
+	blobs          *blobStore // the files of artifact blobs, in artifacts/ beside the store file
 	// watchReplay and watchLag bound a WatchArtifacts stream (watchReplayMax, watchLagMax; tests lower them).
 	watchReplay, watchLag int
 	// heads are the last op ids of the node's two scoped chains (RFC 0066): the network
