@@ -3,7 +3,7 @@
 Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 `ahto <command> --help` shows the options of each.
 
-Every command that calls a running gateway (`task`, `agent`, `decide`, `query` with `--remote`, `self-review --write-tasks`, `p2p status`, `p2p guardian`, `p2p members`, `node`, `ui`, `identity add-key`, `mcp-headers`, `mcp-proxy`) takes `--listen host:port` (also written `--gateway`) for a gateway on another address than `protocol.listen`. Without it they use `protocol.listen`; `AHTO_PROTOCOL_LISTEN` still works. `task`, `query` and `p2p status` go to that gateway at once instead of opening the store or the lake here.
+Every command that calls a running gateway (`task`, `agent`, `decide`, `query` with `--remote`, `self-review --write-tasks`, `p2p status`, `p2p guardian`, `p2p members`, `node`, `ui`, `identity add-key`, `identity admit-workload`, `mcp-headers`, `mcp-proxy`) takes `--listen host:port` (also written `--gateway`) for a gateway on another address than `protocol.listen`. Without it they use `protocol.listen`; `AHTO_PROTOCOL_LISTEN` still works. `task`, `query` and `p2p status` go to that gateway at once instead of opening the store or the lake here.
 
 ## Start here
 
@@ -53,6 +53,7 @@ Every command that calls a running gateway (`task`, `agent`, `decide`, `query` w
 | `mcp-proxy` | an MCP server on stdio that forwards to the gateway's `/mcp` with those headers, for agents that cannot run a command for headers (Codex, Cursor, VS Code, Gemini CLI, Grok Build). It signs in again and redials through a gateway restart (`--headers-helper`, `--client`, `--status-file`, see [mcp.md](mcp.md)). `ahto setup` writes it |
 | `debug-token` | print a short-lived token, signed with this node's key, for the debug [remote intake](debugger.md#sending-telemetry-from-another-host-or-pod) (`--ttl`, at most 1h) |
 | `identity add-key` | add a device key made in another app as a credential of this node's owner, in two steps (`--begin`, then `--finish` with the key, its signature and the code the app shows) ([identity](identity.md#add-a-device-key-to-the-owner)) |
+| `identity admit-workload` | admit a node by peer id to a v2 network with one or several transport roles (`--role` repeated), or change the roles of one that is admitted (`--replace`) ([identity](identity.md#give-a-node-several-roles)) |
 | `identity status` | show, for each sign-in path of this machine (the command line, a container's ahto, each Claude Code MCP entry and relay), the key in use (fingerprint only), whether it works or is refused, why and the fix; `-o json` for a script; exits non-zero when a path is refused; the lines `doctor` prints ([identity](identity.md#is-my-sign-in-working)) |
 | `ui` | print a one-time code that signs the web UI in as this node's owner, when the node is an authority member ([identity](identity.md)) |
 | `node stats`, `node stats verify` | print one signed snapshot of the CPU, memory and disk the running node uses, and check a saved one ([debugger](debugger.md#node-stats)) |

@@ -448,7 +448,7 @@ class AddCredentialResponse(_message.Message):
     def __init__(self, credential: _Optional[_Union[Credential, _Mapping]] = ...) -> None: ...
 
 class Workload(_message.Message):
-    __slots__ = ("id", "peer_id", "name", "transport_role", "owner_person_id", "state", "grants", "created_at")
+    __slots__ = ("id", "peer_id", "name", "transport_role", "owner_person_id", "state", "grants", "created_at", "transport_roles")
     ID_FIELD_NUMBER: _ClassVar[int]
     PEER_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
@@ -457,6 +457,7 @@ class Workload(_message.Message):
     STATE_FIELD_NUMBER: _ClassVar[int]
     GRANTS_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    TRANSPORT_ROLES_FIELD_NUMBER: _ClassVar[int]
     id: str
     peer_id: str
     name: str
@@ -465,7 +466,8 @@ class Workload(_message.Message):
     state: State
     grants: _containers.RepeatedCompositeFieldContainer[Grant]
     created_at: _timestamp_pb2.Timestamp
-    def __init__(self, id: _Optional[str] = ..., peer_id: _Optional[str] = ..., name: _Optional[str] = ..., transport_role: _Optional[_Union[TransportRole, str]] = ..., owner_person_id: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ..., grants: _Optional[_Iterable[_Union[Grant, _Mapping]]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    transport_roles: _containers.RepeatedScalarFieldContainer[TransportRole]
+    def __init__(self, id: _Optional[str] = ..., peer_id: _Optional[str] = ..., name: _Optional[str] = ..., transport_role: _Optional[_Union[TransportRole, str]] = ..., owner_person_id: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ..., grants: _Optional[_Iterable[_Union[Grant, _Mapping]]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., transport_roles: _Optional[_Iterable[_Union[TransportRole, str]]] = ...) -> None: ...
 
 class ListWorkloadsRequest(_message.Message):
     __slots__ = ("page_size", "page_token")
@@ -486,14 +488,18 @@ class ListWorkloadsResponse(_message.Message):
     def __init__(self, workloads: _Optional[_Iterable[_Union[Workload, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., total_size: _Optional[int] = ...) -> None: ...
 
 class AdmitWorkloadRequest(_message.Message):
-    __slots__ = ("peer_id", "name", "transport_role")
+    __slots__ = ("peer_id", "name", "transport_role", "transport_roles", "replace")
     PEER_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     TRANSPORT_ROLE_FIELD_NUMBER: _ClassVar[int]
+    TRANSPORT_ROLES_FIELD_NUMBER: _ClassVar[int]
+    REPLACE_FIELD_NUMBER: _ClassVar[int]
     peer_id: str
     name: str
     transport_role: TransportRole
-    def __init__(self, peer_id: _Optional[str] = ..., name: _Optional[str] = ..., transport_role: _Optional[_Union[TransportRole, str]] = ...) -> None: ...
+    transport_roles: _containers.RepeatedScalarFieldContainer[TransportRole]
+    replace: bool
+    def __init__(self, peer_id: _Optional[str] = ..., name: _Optional[str] = ..., transport_role: _Optional[_Union[TransportRole, str]] = ..., transport_roles: _Optional[_Iterable[_Union[TransportRole, str]]] = ..., replace: _Optional[bool] = ...) -> None: ...
 
 class AdmitWorkloadResponse(_message.Message):
     __slots__ = ("workload",)

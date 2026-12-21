@@ -374,7 +374,12 @@ from behind NAT. Only the demo's operator deploys this; the steps are:
 1. **Make the CA offline.** On a machine that is not the demo node, set up the network and run
    `ahto p2p ca init`. Keep `<id>.ca.key` there.
 2. **Make the demo node's key** with `ahto p2p init --network <id>` on the demo node, and
-   `admit` its peer ID with `--role bootstrap --role relay` on the CA machine. A new node must
+   `admit` its peer ID with `--role bootstrap --role relay` on the CA machine (add `--role member`
+   when the node also holds repositories: a node admitted as relay and bootstrap only is a live
+   member of the network and no member node). On a v2 network the admin calls `AdmitWorkload` with
+   `transport_roles` (`ahto identity admit-workload <peer id> --name <label> --role bootstrap --role relay --role member`
+   on the gateway's machine), and changes the roles of a node that is admitted with `--replace`
+   ([identity](identity.md), "Give a node several roles"). A new node must
    be seeded by copy: a node with an empty log refuses every peer, so `publish --to` it is
    refused ("this node is not on its list") until the node holds a log that lists it. Copy the
    network's `<id>.members` (the CA-signed log, public data) into the node's p2p directory and

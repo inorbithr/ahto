@@ -489,7 +489,7 @@
     "name": "AdmitWorkload",
     "method": "POST",
     "path": "/v1/identity/workloads",
-    "description": "Admits a service principal by its peer id and returns it. It gets no role until\nGrantRole gives it one (default deny). Admins only. Writes to the membership log.",
+    "description": "Admits a service principal by its peer id and returns it. It gets no role until\nGrantRole gives it one (default deny). It may hold several transport roles (bootstrap,\nrelay and member together). With replace it changes the transport roles of a workload\nthat is admitted: a revoke and an admit entry, one call. Admins only. Writes to the\nmembership log.",
     "secret": true
   },
   {
