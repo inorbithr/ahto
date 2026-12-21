@@ -4,10 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -426,3 +430,156 @@ func TestWatchArtifactsPrivateByCaller(t *testing.T) {
 		}
 	}
 }
+
+// Blobs through the gateway: REST carries the bytes as base64 and answers a read with the
+// attachment headers, whatever the type (code and site types included); a refusal keeps its
+// stable code; MCP sends a bounded raster as image content and never bytes in text.
+func TestArtifactBlobsGatewayRESTAndMCP(t *testing.T) {
+	addr, _ := gatewaytest.TaskGateway(t)
+	base := "http://" + addr
+	type reply struct { // the parts of a response the test reads, once its body is closed
+		StatusCode int
+		Header     http.Header
+	}
+	do := func(method, path, body string) (reply, map[string]any) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), method, base+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		raw, _ := io.ReadAll(res.Body)
+		var out map[string]any
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("%s %s: %s", method, path, raw)
+		}
+		return reply{res.StatusCode, res.Header}, out
+	}
+	_, added := do(http.MethodPost, "/v1/tasks", `{"title":"p"}`)
+	project := added["task"].(map[string]any)["id"].(string)
+	blob := func(media string, n int) (sum string, data []byte) {
+		data = bytes.Repeat([]byte(media+"|"), n)[:n] // each type has its own bytes: one hash names one blob
+		h := sha256.Sum256(data)
+		return hex.EncodeToString(h[:]), data
+	}
+	put := func(sum, media string, data []byte) (reply, map[string]any) {
+		return do(http.MethodPost, "/v1/artifacts/blobs", `{"project":"`+project+`","sha256":"`+sum+`","media_type":"`+media+`","bytes":`+strconv.Itoa(len(data))+`,"data":"`+base64.StdEncoding.EncodeToString(data)+`"}`)
+	}
+
+	// Every allowed type is stored and served as an attachment with nosniff and a sandbox policy.
+	for _, media := range []string{"image/png", "text/html", "text/javascript", "text/css", "application/wasm", "application/json", "video/mp4"} {
+		sum, data := blob(media, 500)
+		if res, out := put(sum, media, data); res.StatusCode != http.StatusOK || out["complete"] != true {
+			t.Fatalf("put %s: %d %v", media, res.StatusCode, out)
+		}
+		res, out := do(http.MethodGet, "/v1/artifacts/blobs/"+sum+"?offset=100&length=50", "")
+		got, _ := base64.StdEncoding.DecodeString(out["data"].(string))
+		if res.StatusCode != http.StatusOK || !bytes.Equal(got, data[100:150]) || out["media_type"] != media || out["disposition"] != "attachment" || out["bytes"] != "500" {
+			t.Fatalf("get %s: %d %v", media, res.StatusCode, out)
+		}
+		if h := res.Header; h.Get("Content-Disposition") != "attachment" || h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Content-Security-Policy") != "sandbox" || h.Get("Content-Type") != "application/json" {
+			t.Errorf("get %s headers: %v", media, h)
+		}
+	}
+	// Refusals keep their codes.
+	sum, data := blob("image/png", 300)
+	if res, out := put(sum, "image/svg+xml", data); res.StatusCode != http.StatusBadRequest || !strings.Contains(mustString(t, out), "bad_media_type") {
+		t.Errorf("svg: %d %v", res.StatusCode, out)
+	}
+	if res, out := put(strings.Repeat("0", 64), "image/png", data); res.StatusCode != http.StatusBadRequest || !strings.Contains(mustString(t, out), "bad_hash") {
+		t.Errorf("bad hash: %d %v", res.StatusCode, out)
+	}
+	if res, out := do(http.MethodGet, "/v1/artifacts/blobs/"+strings.Repeat("1", 64), ""); res.StatusCode != http.StatusNotFound || !strings.Contains(mustString(t, out), "blob_not_found") {
+		t.Errorf("unknown: %d %v", res.StatusCode, out)
+	}
+
+	// An image artifact with a small and a large raster version.
+	_, made := do(http.MethodPost, "/v1/artifacts", `{"project":"`+project+`","title":"shot","kind":"image"}`)
+	id := made["artifact"].(map[string]any)["id"].(string)
+	version := func(sum string, n int) {
+		t.Helper()
+		body := `{"blob":{"sha256":"` + sum + `","bytes":` + strconv.Itoa(n) + `,"media_type":"image/png"}}`
+		if res, out := do(http.MethodPost, "/v1/artifacts/"+id+"/versions", body); res.StatusCode != http.StatusOK {
+			t.Fatalf("version: %d %v", res.StatusCode, out)
+		}
+	}
+	small, smallData := blob("image/png", 2000)
+	put(small, "image/png", smallData)
+	version(small, 2000)
+
+	s := testmcp.Session(t, base+"/mcp?tools=full", nil)
+	call := func(name string, args map[string]any) *mcp.CallToolResult {
+		t.Helper()
+		res, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil || res.IsError {
+			t.Fatalf("%s: %+v, %v", name, res, err)
+		}
+		return res
+	}
+	images := func(res *mcp.CallToolResult) (n int, img *mcp.ImageContent, text string) {
+		for _, c := range res.Content {
+			switch c := c.(type) {
+			case *mcp.ImageContent:
+				n, img = n+1, c
+			case *mcp.TextContent:
+				text += c.Text
+			}
+		}
+		return
+	}
+	n, img, text := images(call("artifact_get_artifact", map[string]any{"id": id}))
+	if n != 1 || img.MIMEType != "image/png" || !bytes.Equal(img.Data, smallData) || strings.Contains(text, base64.StdEncoding.EncodeToString(smallData[:64])) {
+		t.Fatalf("get of a small image: %d parts, %v, text %.80s", n, img, text)
+	}
+	n, img, text = images(call("artifact_get_blob", map[string]any{"sha256": small, "length": 5000}))
+	var meta map[string]any
+	if err := json.Unmarshal([]byte(text), &meta); err != nil {
+		t.Fatal(err)
+	}
+	if _, has := meta["data"]; has || n != 1 || !bytes.Equal(img.Data, smallData) || meta["media_type"] != "image/png" {
+		t.Fatalf("blob read of a small image: %d parts, text %s", n, text)
+	}
+	// Bytes are never in text: not for a code blob, nor for a range of a raster.
+	js, jsData := blob("text/javascript", 400)
+	put(js, "text/javascript", jsData)
+	n, _, text = images(call("artifact_get_blob", map[string]any{"sha256": js}))
+	if n != 0 || strings.Contains(text, base64.StdEncoding.EncodeToString(jsData[:48])) || !strings.Contains(text, "data_omitted") {
+		t.Fatalf("code blob over MCP: %d parts, %s", n, text)
+	}
+	n, _, text = images(call("artifact_get_blob", map[string]any{"sha256": small, "offset": 10, "length": 100}))
+	if n != 0 || strings.Contains(text, base64.StdEncoding.EncodeToString(smallData[10:58])) {
+		t.Fatalf("a raster range over MCP: %d parts, %s", n, text)
+	}
+	// A raster over the 1 MiB bound is text only.
+	bigData := bytes.Repeat([]byte{7}, MCPImageMaxForTest+1)
+	h := sha256.Sum256(bigData)
+	big := hex.EncodeToString(h[:])
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	c := artifactv1.NewArtifactServiceClient(conn)
+	for off := 0; off < len(bigData); off += task.MaxBlobChunk {
+		end := min(off+task.MaxBlobChunk, len(bigData))
+		if _, err := c.PutBlob(t.Context(), &artifactv1.PutBlobRequest{Project: project, Sha256: big, MediaType: "image/png", Bytes: int64(len(bigData)), Offset: int64(off), Data: bigData[off:end]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	version(big, len(bigData))
+	n, _, text = images(call("artifact_get_artifact", map[string]any{"id": id}))
+	if n != 0 || !strings.Contains(text, id) {
+		t.Fatalf("get with an oversize head: %d image parts", n)
+	}
+	// A code artifact never sends image content.
+	if n, _, _ = images(call("artifact_get_blob", map[string]any{"sha256": big, "length": 100})); n != 0 {
+		t.Errorf("a range of the big raster was sent as an image")
+	}
+}
+
+// MCPImageMaxForTest is the bound of the MCP image part, 1 MiB.
+const MCPImageMaxForTest = 1 << 20

@@ -203,3 +203,31 @@ func TestCallLogNotesPersonAndGrant(t *testing.T) {
 		t.Fatalf("calls: %+v", calls)
 	}
 }
+
+// A blob's bytes and a comment's text are never in the call log: the artifact blob tools and
+// the comment write keep neither arguments nor result (RFC 0066, Security), and the version
+// write beside them still does.
+func TestCallLogKeepsNoBlobOrComment(t *testing.T) {
+	l := NewCallLog()
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	ctx := t.Context()
+	l.record(ctx, request("artifact_put_blob", `{"project":"p","data":"BLOBHEAD`+strings.Repeat("A", 4096)+`"}`, "agent/1"), now, time.Millisecond, textResult(`{"received":5}`, false), nil)
+	l.record(ctx, request("artifact_get_blob", `{"sha256":"ab"}`, "agent/1"), now, time.Millisecond, textResult(`{"data":"aGVsbG8="}`, false), nil)
+	l.record(ctx, request("artifact_add_comment", `{"id":"a","text":"private words"}`, "agent/1"), now, time.Millisecond, textResult(`{"op":{}}`, false), nil)
+	l.record(ctx, request("artifact_retitle_artifact", `{"id":"a","title":"t"}`, "agent/1"), now, time.Millisecond, textResult(`{"op":{}}`, false), nil)
+	_, calls, _ := l.Session(l.Sessions()[0].ID)
+	if len(calls) != 4 {
+		t.Fatalf("calls: %+v", calls)
+	}
+	for _, c := range calls[:3] {
+		if c.Arguments != "" || c.Result != "" || strings.Contains(c.Arguments+c.Result, "BLOBHEAD") {
+			t.Errorf("%s kept its text: %+v", c.Tool, c)
+		}
+	}
+	if !keepsNothing("artifact_put_blob") || !keepsNothing("artifact_get_blob") || !keepsNothing("artifact_add_comment") {
+		t.Error("a blob or comment tool is not in the keep-nothing set")
+	}
+	if calls[3].Arguments == "" {
+		t.Errorf("a retitle lost its arguments: %+v", calls[3])
+	}
+}
