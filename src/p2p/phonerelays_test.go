@@ -162,7 +162,21 @@ func TestPhoneReachesGatewayThroughRelayFromHello(t *testing.T) {
 		t.Fatalf("hello relay_addrs = %v", relays)
 	}
 
-	// Away from home: no LAN connection, no LAN address.
+	// Away from home: the gateway's LAN address does not answer, there is no LAN connection and no
+	// LAN address. Without the closed listener a dial that identify's re-added address started before
+	// the clear below could finish as a direct connection, and the stream would take it over the circuit.
+	nw := m.nat.h.Network()
+	closer, ok := nw.(interface{ ListenClose(...ma.Multiaddr) })
+	if !ok {
+		t.Fatalf("%T cannot close its listeners", nw)
+	}
+	var homeAddrs []ma.Multiaddr // the circuit listeners stay: they are the way home that is left
+	for _, a := range nw.ListenAddresses() {
+		if _, err := a.ValueForProtocol(ma.P_CIRCUIT); err != nil {
+			homeAddrs = append(homeAddrs, a)
+		}
+	}
+	closer.ListenClose(homeAddrs...)
 	_ = m.kid.h.Network().ClosePeer(m.nat.ID())
 	m.kid.h.Peerstore().ClearAddrs(m.nat.ID())
 	circuit, err := ma.NewMultiaddr(relays[0] + "/p2p-circuit/p2p/" + m.nat.ID().String())
