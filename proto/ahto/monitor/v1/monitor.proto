@@ -82,6 +82,21 @@ service MonitorService {
       body: "*"
     };
   }
+  // Streams what the Monitoring Center shows, live: first a snapshot (every monitor, or the
+  // one in id, with its latest run), then each finished scheduled run and each RunOnce run
+  // as a run event (marked with its source), and a monitor added, changed (its health moved)
+  // or removed. A TestMonitor check is not sent: it saves nothing and has no monitor. With
+  // id (an id or a name) only that monitor is sent, and the stream ends after its removed
+  // event. A run recorded while the snapshot is built can be in both: compare at. The
+  // gateway never waits for a watcher: one that falls more than 256 events behind is cut
+  // with RESOURCE_EXHAUSTED and the reason watcher_too_slow, and reconnects for a fresh
+  // snapshot. The stream never ends by itself; over REST it is a server-sent event stream.
+  // Errors: NOT_FOUND for an unknown id. The grant is that of ListMonitors.
+  rpc WatchMonitors(WatchMonitorsRequest) returns (stream WatchMonitorsResponse) {
+    option (ahto.options.v1.long_lived) = true;
+    option (ahto.options.v1.needs) = NEED_READ;
+    option (google.api.http) = {get: "/v1/monitors:watch"};
+  }
   // Lists the runs of a monitor, newest first. Paged with page_size and page_token.
   rpc ListRuns(ListRunsRequest) returns (ListRunsResponse) {
     option (ahto.options.v1.needs) = NEED_READ;
@@ -273,6 +288,55 @@ message RemoveMonitorRequest {
 }
 
 message RemoveMonitorResponse {}
+
+// Where a run came from.
+enum RunSource {
+  RUN_SOURCE_UNSPECIFIED = 0;
+  // The scheduler checked it.
+  RUN_SOURCE_SCHEDULED = 1;
+  // A caller asked for it with RunOnce.
+  RUN_SOURCE_RUN_ONCE = 2;
+}
+
+message WatchMonitorsRequest {
+  // An id or a name: watch only this monitor. Empty means all.
+  string id = 1;
+}
+
+// A monitor and its newest kept run.
+message MonitorState {
+  Monitor monitor = 1;
+  // Unset when it has not run yet.
+  Run latest_run = 2;
+}
+
+// Every monitor watched, with its latest run, in the order they were added.
+message MonitorSnapshot {
+  repeated MonitorState monitors = 1;
+}
+
+// A run that just finished.
+message MonitorRun {
+  // The monitor after the run: its health may have moved.
+  Monitor monitor = 1;
+  Run run = 2;
+  RunSource source = 3;
+}
+
+// One message of WatchMonitors: exactly one event is set.
+message WatchMonitorsResponse {
+  oneof event {
+    // First on every stream.
+    MonitorSnapshot snapshot = 1;
+    MonitorRun run = 2;
+    // A monitor was added.
+    Monitor added = 3;
+    // A monitor's health moved (after a run, which a run event also carries).
+    Monitor changed = 4;
+    // The id of a monitor that was removed.
+    string removed = 5;
+  }
+}
 
 message ListRunsRequest {
   // The id, or the name.

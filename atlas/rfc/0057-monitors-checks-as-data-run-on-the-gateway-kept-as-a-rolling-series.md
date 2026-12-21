@@ -159,3 +159,21 @@ Diagram: art-cdc370e54568a92da349
 
 **Built.** Proto fields and rpcs, `src/monitor` (`once_test.go`), `ahto monitor run`, `docs/monitors.md`. Bench against main with the existing benches, `ScanIdle64`, `ScanDue64` and `Record`: unchanged allocations (0 B/op, 0 allocs/op) and times within noise. Not built: peer checks, phone alerts, the Term page.
 
+## Slice 2, part 2: watch monitors (2026-12-21)
+
+Diagram: art-cdc370e54568a92da349
+
+**Asked.** The Monitoring Center should update live instead of polling: each finished run, plus monitor added, changed and removed, for all monitors or one.
+
+**Found.** Three watch patterns exist. `WatchRuns` (functions) and `WatchJoinRequests` (p2p) wake on a `broadcast.Signal` and re-read state, so they carry no events and cannot say where a run came from; a slow client only slows its own goroutine. `WatchRun` (agent) reads a table and polls. The phone link (`PhoneHub`, `src/p2p/phonelink.go`) fans events out through a bounded per-watcher queue with a non-blocking offer, so a slow phone never blocks the sender, and drops the slow one. Events need the second shape. The proto already has `long_lived` and `NEED_READ`, which give the SSE route, the MCP tool, the stream limit and the grant with no new code.
+
+**Decided.**
+- `WatchMonitors(id)` is `GET /v1/monitors:watch`, `NEED_READ`, `long_lived`; the grant of `ListMonitors`. A oneof: `snapshot` (each monitor with its latest run, `Ring.Latest` reads one slot), `run` (monitor after the run, the run, its source), `added`, `changed`, `removed` (the id).
+- One fan-out, in the runner's one recording path. `Runner.keep` (what `record` and `Once` already call) emits a run event after the ring write and state move, and a `changed` event when `observe` reports that health moved; `Add` and `Remove` emit the other two. No second recording path.
+- Sources: scheduled and run-once runs are sent, marked. `TestMonitor` is not: it saves nothing and has no monitor.
+- The fan-out is an atomic pointer to a copy-on-write list. With no watcher `emit` is one atomic load, so the scheduler and `record` add no lock, clock read or allocation (events are values copied into queues). A watcher registers before it reads the snapshot, so nothing is lost; a run in between may be in both.
+- Slow client, as the phone link: a queue of 256, a non-blocking offer, and a full queue closes the watcher's `cut` channel once. The stream then ends with `RESOURCE_EXHAUSTED` and the reason `watcher_too_slow` (`protocol.ReasonStatus`), and the client reconnects for a snapshot. The scheduler's worker never waits.
+- One-id watch is filtered at the offer, so another monitor's events do not fill its queue; it ends after its `removed` event.
+- A `changed` event means health moved; there is no edit rpc, so nothing else about a monitor changes.
+
+**Built.** Proto, `src/monitor/watch.go` (fan-out), `Runner.keep`, `Ring.Latest`, `Service.WatchMonitors`, one shared `sampleRun` for `ListRuns` and the snapshot, tests in `src/monitor/watch_test.go` (scheduled run, run once marked, add, change, remove, one-id filter, snapshot, slow-client cut that leaves the scheduler running, public-gateway target hiding, grants, zero allocations with no watcher), `docs/monitors.md`. Benches against the base branch (Apple M-series, `-count=3`): `ScanDue64` ~109 to 130 µs/op, 0 allocs, on both; `Record` ~970 ns/op, 0 allocs, on both; `Record` with 10 draining watchers ~3.2 µs/op, 0 B/op, 0 allocs/op. Not built: the Term page, alerts, peer checks.

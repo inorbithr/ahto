@@ -43,15 +43,18 @@ type mon struct {
 
 // observe moves the state machine by one result: up after one pass, down after fail_after
 // misses in a row.
-func (m *mon) observe(ok bool, at int64) {
+func (m *mon) observe(ok bool, at int64) (from, to Health) {
 	m.mu.Lock()
+	from = m.health
 	if ok {
 		m.misses, m.health = 0, Up
 	} else if m.misses++; m.misses >= m.item.FailAfter {
 		m.health = Down
 	}
 	m.lastRun = at
+	to = m.health
 	m.mu.Unlock()
+	return from, to
 }
 
 func (m *mon) state() (Health, int64) {
@@ -79,6 +82,7 @@ type Runner struct {
 	stop context.CancelFunc
 	live sync.WaitGroup // the loop and the workers
 	once sync.Once
+	fan  fanout // the watchers of WatchMonitors
 }
 
 // RunnerOptions configure a Runner. Dir and Prober are required.
@@ -210,7 +214,7 @@ func (r *Runner) Once(ctx context.Context, m *mon) (Result, time.Time, error) {
 		return res, time.Time{}, errors.Join(ErrGone, err)
 	}
 	at := r.now()
-	r.record(m, res, at)
+	r.keep(m, res, at, SourceRunOnce)
 	return res, at, nil
 }
 
@@ -222,8 +226,12 @@ func (r *Runner) Test(ctx context.Context, it *Item) Result {
 	return r.prober.Probe(ctx, it, it.Private && r.allowPrivate)
 }
 
-// record keeps res as a sample and moves the state. 0 allocations.
-func (r *Runner) record(m *mon, res Result, at time.Time) {
+// record keeps the result of a scheduled check.
+func (r *Runner) record(m *mon, res Result, at time.Time) { r.keep(m, res, at, SourceScheduled) }
+
+// keep keeps res as a sample, moves the state and tells the watchers. 0 allocations, with
+// or without watchers: the event is a value the fan-out copies into each queue.
+func (r *Runner) keep(m *mon, res Result, at time.Time, src Source) {
 	s := Sample{At: uint32(at.Unix()), LatencyMS: res.LatencyMS, Class: res.Class&0x0f | min(res.StatusClass, 15)<<4}
 	if res.OK {
 		s.Flags = 1
@@ -231,7 +239,21 @@ func (r *Runner) record(m *mon, res Result, at time.Time) {
 	if err := m.ring.Record(s); err != nil && !m.gone.Load() && m.recErr.CompareAndSwap(false, true) {
 		log.Warn().Err(err).Msg("monitor: cannot keep a run in the history file")
 	}
-	m.observe(res.OK, at.UnixNano())
+	from, to := m.observe(res.OK, at.UnixNano())
+	if !r.fan.watched() {
+		return
+	}
+	// The gone check and the emits are one step under m.mu, and Remove sets gone under the
+	// same lock before it emits removed: no run or change follows a removed event.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.gone.Load() {
+		return
+	}
+	r.fan.emit(event{kind: evRun, m: m, res: res, at: at, src: src})
+	if from != to {
+		r.fan.emit(event{kind: evChanged, m: m})
+	}
 }
 
 // Drain waits until every queued check has finished. For tests.
@@ -258,6 +280,7 @@ func (r *Runner) Add(it Item) error {
 	r.list.Store(&next)
 	started := r.ctx != nil
 	r.mu.Unlock()
+	r.fan.emit(event{kind: evAdded, m: m})
 	if started {
 		r.begin()
 	}
@@ -310,9 +333,12 @@ func (r *Runner) Remove(id string) bool {
 		r.mu.Unlock()
 		return false
 	}
+	gone.mu.Lock()
 	gone.gone.Store(true)
+	gone.mu.Unlock()
 	r.list.Store(&next)
 	r.mu.Unlock()
+	r.fan.emit(event{kind: evRemoved, m: gone})
 	_ = gone.ring.Close()
 	if err := os.Remove(r.path(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		log.Warn().Err(err).Msg("monitor: cannot delete a history file")

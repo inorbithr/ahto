@@ -26,7 +26,7 @@ import type { Message, UnknownEnum } from "@bufbuild/protobuf";
  * Describes the file ahto/monitor/v1/monitor.proto.
  */
 export const file_ahto_monitor_v1_monitor: GenFile = /*@__PURE__*/
-  fileDesc("Ch1haHRvL21vbml0b3IvdjEvbW9uaXRvci5wcm90bxIPYWh0by5tb25pdG9yLnYxIvcDCgdNb25pdG9yEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSKgoEa2luZBgDIAEoDjIcLmFodG8ubW9uaXRvci52MS5Nb25pdG9yS2luZBIOCgZ0YXJnZXQYBCABKAkSFQoNaW50ZXJ2YWxfc2VjcxgFIAEoDRISCgp0aW1lb3V0X21zGAYgASgNEhUKDWV4cGVjdF9zdGF0dXMYByABKA0SDgoGbWF4X21zGAggASgNEhIKCmZhaWxfYWZ0ZXIYCSABKA0SDwoHcHJpdmF0ZRgKIAEoCBIOCgZwYXVzZWQYCyABKAgSMAoEdGFncxgMIAMoCzIiLmFodG8ubW9uaXRvci52MS5Nb25pdG9yLlRhZ3NFbnRyeRInCgZoZWFsdGgYDSABKA4yFy5haHRvLm1vbml0b3IudjEuSGVhbHRoEi8KC2xhc3RfcnVuX2F0GA4gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgtuZXh0X3J1bl9hdBgPIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEQoJcmVtb3ZhYmxlGBAgASgIEhIKCmNyZWF0ZWRfYnkYESABKAkaKwoJVGFnc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEilQEKA1J1bhImCgJhdBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASCgoCb2sYAiABKAgSEgoKbGF0ZW5jeV9tcxgDIAEoDRIUCgxzdGF0dXNfY2xhc3MYBCABKA0SMAoLZXJyb3JfY2xhc3MYBSABKA4yGy5haHRvLm1vbml0b3IudjEuRXJyb3JDbGFzcyLbAQoGQnVja2V0EikKBXN0YXJ0GAEgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIMCgRydW5zGAIgASgNEg4KBnBhc3NlcxgDIAEoDRIOCgZwNTBfbXMYBCABKA0SDgoGcDk1X21zGAUgASgNEjcKCGZhaWx1cmVzGAYgAygLMiUuYWh0by5tb25pdG9yLnYxLkJ1Y2tldC5GYWlsdXJlc0VudHJ5Gi8KDUZhaWx1cmVzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgNOgI4ASJnCgZXaW5kb3cSDwoHc2Vjb25kcxgBIAEoDRIMCgRydW5zGAIgASgNEg4KBnBhc3NlcxgDIAEoDRIOCgZ1cHRpbWUYBCABKAESDgoGcDUwX21zGAUgASgNEg4KBnA5NV9tcxgGIAEoDSI8ChNMaXN0TW9uaXRvcnNSZXF1ZXN0EhEKCXBhZ2Vfc2l6ZRgBIAEoBRISCgpwYWdlX3Rva2VuGAIgASgJIm8KFExpc3RNb25pdG9yc1Jlc3BvbnNlEioKCG1vbml0b3JzGAEgAygLMhguYWh0by5tb25pdG9yLnYxLk1vbml0b3ISFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEhIKCnRvdGFsX3NpemUYAyABKAUiHwoRR2V0TW9uaXRvclJlcXVlc3QSCgoCaWQYASABKAkiPwoSR2V0TW9uaXRvclJlc3BvbnNlEikKB21vbml0b3IYASABKAsyGC5haHRvLm1vbml0b3IudjEuTW9uaXRvciI+ChFBZGRNb25pdG9yUmVxdWVzdBIpCgdtb25pdG9yGAEgASgLMhguYWh0by5tb25pdG9yLnYxLk1vbml0b3IiPwoSQWRkTW9uaXRvclJlc3BvbnNlEikKB21vbml0b3IYASABKAsyGC5haHRvLm1vbml0b3IudjEuTW9uaXRvciIcCg5SdW5PbmNlUmVxdWVzdBIKCgJpZBgBIAEoCSJfCg9SdW5PbmNlUmVzcG9uc2USIQoDcnVuGAEgASgLMhQuYWh0by5tb25pdG9yLnYxLlJ1bhIpCgdtb25pdG9yGAIgASgLMhguYWh0by5tb25pdG9yLnYxLk1vbml0b3IiPwoSVGVzdE1vbml0b3JSZXF1ZXN0EikKB21vbml0b3IYASABKAsyGC5haHRvLm1vbml0b3IudjEuTW9uaXRvciI4ChNUZXN0TW9uaXRvclJlc3BvbnNlEiEKA3J1bhgBIAEoCzIULmFodG8ubW9uaXRvci52MS5SdW4iIgoUUmVtb3ZlTW9uaXRvclJlcXVlc3QSCgoCaWQYASABKAkiFwoVUmVtb3ZlTW9uaXRvclJlc3BvbnNlIkQKD0xpc3RSdW5zUmVxdWVzdBIKCgJpZBgBIAEoCRIRCglwYWdlX3NpemUYAiABKAUSEgoKcGFnZV90b2tlbhgDIAEoCSJjChBMaXN0UnVuc1Jlc3BvbnNlEiIKBHJ1bnMYASADKAsyFC5haHRvLm1vbml0b3IudjEuUnVuEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCRISCgp0b3RhbF9zaXplGAMgASgFIkQKEEdldFNlcmllc1JlcXVlc3QSCgoCaWQYASABKAkSEwoLd2luZG93X3NlY3MYAiABKA0SDwoHYnVja2V0cxgDIAEoDSJSChFHZXRTZXJpZXNSZXNwb25zZRIoCgdidWNrZXRzGAEgAygLMhcuYWh0by5tb25pdG9yLnYxLkJ1Y2tldBITCgtidWNrZXRfc2VjcxgCIAEoDSIfChFHZXRTdW1tYXJ5UmVxdWVzdBIKCgJpZBgBIAEoCSKeAQoSR2V0U3VtbWFyeVJlc3BvbnNlEikKB21vbml0b3IYASABKAsyGC5haHRvLm1vbml0b3IudjEuTW9uaXRvchIoCgd3aW5kb3dzGAIgAygLMhcuYWh0by5tb25pdG9yLnYxLldpbmRvdxIzCg9sYXN0X2ZhaWx1cmVfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wKlgKC01vbml0b3JLaW5kEhwKGE1PTklUT1JfS0lORF9VTlNQRUNJRklFRBAAEhUKEU1PTklUT1JfS0lORF9IVFRQEAESFAoQTU9OSVRPUl9LSU5EX1RDUBACKmcKBkhlYWx0aBIWChJIRUFMVEhfVU5TUEVDSUZJRUQQABINCglIRUFMVEhfVVAQARIPCgtIRUFMVEhfRE9XThACEhIKDkhFQUxUSF9VTktOT1dOEAMSEQoNSEVBTFRIX1BBVVNFRBAEKusBCgpFcnJvckNsYXNzEhsKF0VSUk9SX0NMQVNTX1VOU1BFQ0lGSUVEEAASEwoPRVJST1JfQ0xBU1NfRE5TEAESFwoTRVJST1JfQ0xBU1NfUkVGVVNFRBACEhcKE0VSUk9SX0NMQVNTX1RJTUVPVVQQAxITCg9FUlJPUl9DTEFTU19UTFMQBBIWChJFUlJPUl9DTEFTU19TVEFUVVMQBRIUChBFUlJPUl9DTEFTU19TTE9XEAYSHwobRVJST1JfQ0xBU1NfQkxPQ0tFRF9BRERSRVNTEAcSFQoRRVJST1JfQ0xBU1NfT1RIRVIQCDLcCAoOTW9uaXRvclNlcnZpY2USeAoMTGlzdE1vbml0b3JzEiQuYWh0by5tb25pdG9yLnYxLkxpc3RNb25pdG9yc1JlcXVlc3QaJS5haHRvLm1vbml0b3IudjEuTGlzdE1vbml0b3JzUmVzcG9uc2UiG5ACAcjzGAOC0+STAg4SDC92MS9tb25pdG9ycxJ3CgpHZXRNb25pdG9yEiIuYWh0by5tb25pdG9yLnYxLkdldE1vbml0b3JSZXF1ZXN0GiMuYWh0by5tb25pdG9yLnYxLkdldE1vbml0b3JSZXNwb25zZSIgkAIByPMYA4LT5JMCExIRL3YxL21vbml0b3JzL3tpZH0ScgoKQWRkTW9uaXRvchIiLmFodG8ubW9uaXRvci52MS5BZGRNb25pdG9yUmVxdWVzdBojLmFodG8ubW9uaXRvci52MS5BZGRNb25pdG9yUmVzcG9uc2UiG8jzGAeC0+STAhE6ASoiDC92MS9tb25pdG9ycxJ9Cg1SZW1vdmVNb25pdG9yEiUuYWh0by5tb25pdG9yLnYxLlJlbW92ZU1vbml0b3JSZXF1ZXN0GiYuYWh0by5tb25pdG9yLnYxLlJlbW92ZU1vbml0b3JSZXNwb25zZSIdyPMYB4LT5JMCEyoRL3YxL21vbml0b3JzL3tpZH0ScgoHUnVuT25jZRIfLmFodG8ubW9uaXRvci52MS5SdW5PbmNlUmVxdWVzdBogLmFodG8ubW9uaXRvci52MS5SdW5PbmNlUmVzcG9uc2UiJMjzGAeC0+STAho6ASoiFS92MS9tb25pdG9ycy97aWR9L3J1bhJ6CgtUZXN0TW9uaXRvchIjLmFodG8ubW9uaXRvci52MS5UZXN0TW9uaXRvclJlcXVlc3QaJC5haHRvLm1vbml0b3IudjEuVGVzdE1vbml0b3JSZXNwb25zZSIgyPMYB4LT5JMCFjoBKiIRL3YxL21vbml0b3JzOnRlc3QSdgoITGlzdFJ1bnMSIC5haHRvLm1vbml0b3IudjEuTGlzdFJ1bnNSZXF1ZXN0GiEuYWh0by5tb25pdG9yLnYxLkxpc3RSdW5zUmVzcG9uc2UiJZACAcjzGAOC0+STAhgSFi92MS9tb25pdG9ycy97aWR9L3J1bnMSewoJR2V0U2VyaWVzEiEuYWh0by5tb25pdG9yLnYxLkdldFNlcmllc1JlcXVlc3QaIi5haHRvLm1vbml0b3IudjEuR2V0U2VyaWVzUmVzcG9uc2UiJ5ACAcjzGAOC0+STAhoSGC92MS9tb25pdG9ycy97aWR9L3NlcmllcxJ/CgpHZXRTdW1tYXJ5EiIuYWh0by5tb25pdG9yLnYxLkdldFN1bW1hcnlSZXF1ZXN0GiMuYWh0by5tb25pdG9yLnYxLkdldFN1bW1hcnlSZXNwb25zZSIokAIByPMYA4LT5JMCGxIZL3YxL21vbml0b3JzL3tpZH0vc3VtbWFyeUI8WjpnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL21vbml0b3IvdjE7bW9uaXRvcnYxYgZwcm90bzM", [file_ahto_options_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("Ch1haHRvL21vbml0b3IvdjEvbW9uaXRvci5wcm90bxIPYWh0by5tb25pdG9yLnYxIvcDCgdNb25pdG9yEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSKgoEa2luZBgDIAEoDjIcLmFodG8ubW9uaXRvci52MS5Nb25pdG9yS2luZBIOCgZ0YXJnZXQYBCABKAkSFQoNaW50ZXJ2YWxfc2VjcxgFIAEoDRISCgp0aW1lb3V0X21zGAYgASgNEhUKDWV4cGVjdF9zdGF0dXMYByABKA0SDgoGbWF4X21zGAggASgNEhIKCmZhaWxfYWZ0ZXIYCSABKA0SDwoHcHJpdmF0ZRgKIAEoCBIOCgZwYXVzZWQYCyABKAgSMAoEdGFncxgMIAMoCzIiLmFodG8ubW9uaXRvci52MS5Nb25pdG9yLlRhZ3NFbnRyeRInCgZoZWFsdGgYDSABKA4yFy5haHRvLm1vbml0b3IudjEuSGVhbHRoEi8KC2xhc3RfcnVuX2F0GA4gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgtuZXh0X3J1bl9hdBgPIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEQoJcmVtb3ZhYmxlGBAgASgIEhIKCmNyZWF0ZWRfYnkYESABKAkaKwoJVGFnc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEilQEKA1J1bhImCgJhdBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASCgoCb2sYAiABKAgSEgoKbGF0ZW5jeV9tcxgDIAEoDRIUCgxzdGF0dXNfY2xhc3MYBCABKA0SMAoLZXJyb3JfY2xhc3MYBSABKA4yGy5haHRvLm1vbml0b3IudjEuRXJyb3JDbGFzcyLbAQoGQnVja2V0EikKBXN0YXJ0GAEgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIMCgRydW5zGAIgASgNEg4KBnBhc3NlcxgDIAEoDRIOCgZwNTBfbXMYBCABKA0SDgoGcDk1X21zGAUgASgNEjcKCGZhaWx1cmVzGAYgAygLMiUuYWh0by5tb25pdG9yLnYxLkJ1Y2tldC5GYWlsdXJlc0VudHJ5Gi8KDUZhaWx1cmVzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgNOgI4ASJnCgZXaW5kb3cSDwoHc2Vjb25kcxgBIAEoDRIMCgRydW5zGAIgASgNEg4KBnBhc3NlcxgDIAEoDRIOCgZ1cHRpbWUYBCABKAESDgoGcDUwX21zGAUgASgNEg4KBnA5NV9tcxgGIAEoDSI8ChNMaXN0TW9uaXRvcnNSZXF1ZXN0EhEKCXBhZ2Vfc2l6ZRgBIAEoBRISCgpwYWdlX3Rva2VuGAIgASgJIm8KFExpc3RNb25pdG9yc1Jlc3BvbnNlEioKCG1vbml0b3JzGAEgAygLMhguYWh0by5tb25pdG9yLnYxLk1vbml0b3ISFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEhIKCnRvdGFsX3NpemUYAyABKAUiHwoRR2V0TW9uaXRvclJlcXVlc3QSCgoCaWQYASABKAkiPwoSR2V0TW9uaXRvclJlc3BvbnNlEikKB21vbml0b3IYASABKAsyGC5haHRvLm1vbml0b3IudjEuTW9uaXRvciI+ChFBZGRNb25pdG9yUmVxdWVzdBIpCgdtb25pdG9yGAEgASgLMhguYWh0by5tb25pdG9yLnYxLk1vbml0b3IiPwoSQWRkTW9uaXRvclJlc3BvbnNlEikKB21vbml0b3IYASABKAsyGC5haHRvLm1vbml0b3IudjEuTW9uaXRvciIcCg5SdW5PbmNlUmVxdWVzdBIKCgJpZBgBIAEoCSJfCg9SdW5PbmNlUmVzcG9uc2USIQoDcnVuGAEgASgLMhQuYWh0by5tb25pdG9yLnYxLlJ1bhIpCgdtb25pdG9yGAIgASgLMhguYWh0by5tb25pdG9yLnYxLk1vbml0b3IiPwoSVGVzdE1vbml0b3JSZXF1ZXN0EikKB21vbml0b3IYASABKAsyGC5haHRvLm1vbml0b3IudjEuTW9uaXRvciI4ChNUZXN0TW9uaXRvclJlc3BvbnNlEiEKA3J1bhgBIAEoCzIULmFodG8ubW9uaXRvci52MS5SdW4iIgoUUmVtb3ZlTW9uaXRvclJlcXVlc3QSCgoCaWQYASABKAkiFwoVUmVtb3ZlTW9uaXRvclJlc3BvbnNlIiIKFFdhdGNoTW9uaXRvcnNSZXF1ZXN0EgoKAmlkGAEgASgJImMKDE1vbml0b3JTdGF0ZRIpCgdtb25pdG9yGAEgASgLMhguYWh0by5tb25pdG9yLnYxLk1vbml0b3ISKAoKbGF0ZXN0X3J1bhgCIAEoCzIULmFodG8ubW9uaXRvci52MS5SdW4iQgoPTW9uaXRvclNuYXBzaG90Ei8KCG1vbml0b3JzGAEgAygLMh0uYWh0by5tb25pdG9yLnYxLk1vbml0b3JTdGF0ZSKGAQoKTW9uaXRvclJ1bhIpCgdtb25pdG9yGAEgASgLMhguYWh0by5tb25pdG9yLnYxLk1vbml0b3ISIQoDcnVuGAIgASgLMhQuYWh0by5tb25pdG9yLnYxLlJ1bhIqCgZzb3VyY2UYAyABKA4yGi5haHRvLm1vbml0b3IudjEuUnVuU291cmNlIu0BChVXYXRjaE1vbml0b3JzUmVzcG9uc2USNAoIc25hcHNob3QYASABKAsyIC5haHRvLm1vbml0b3IudjEuTW9uaXRvclNuYXBzaG90SAASKgoDcnVuGAIgASgLMhsuYWh0by5tb25pdG9yLnYxLk1vbml0b3JSdW5IABIpCgVhZGRlZBgDIAEoCzIYLmFodG8ubW9uaXRvci52MS5Nb25pdG9ySAASKwoHY2hhbmdlZBgEIAEoCzIYLmFodG8ubW9uaXRvci52MS5Nb25pdG9ySAASEQoHcmVtb3ZlZBgFIAEoCUgAQgcKBWV2ZW50IkQKD0xpc3RSdW5zUmVxdWVzdBIKCgJpZBgBIAEoCRIRCglwYWdlX3NpemUYAiABKAUSEgoKcGFnZV90b2tlbhgDIAEoCSJjChBMaXN0UnVuc1Jlc3BvbnNlEiIKBHJ1bnMYASADKAsyFC5haHRvLm1vbml0b3IudjEuUnVuEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCRISCgp0b3RhbF9zaXplGAMgASgFIkQKEEdldFNlcmllc1JlcXVlc3QSCgoCaWQYASABKAkSEwoLd2luZG93X3NlY3MYAiABKA0SDwoHYnVja2V0cxgDIAEoDSJSChFHZXRTZXJpZXNSZXNwb25zZRIoCgdidWNrZXRzGAEgAygLMhcuYWh0by5tb25pdG9yLnYxLkJ1Y2tldBITCgtidWNrZXRfc2VjcxgCIAEoDSIfChFHZXRTdW1tYXJ5UmVxdWVzdBIKCgJpZBgBIAEoCSKeAQoSR2V0U3VtbWFyeVJlc3BvbnNlEikKB21vbml0b3IYASABKAsyGC5haHRvLm1vbml0b3IudjEuTW9uaXRvchIoCgd3aW5kb3dzGAIgAygLMhcuYWh0by5tb25pdG9yLnYxLldpbmRvdxIzCg9sYXN0X2ZhaWx1cmVfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wKlgKC01vbml0b3JLaW5kEhwKGE1PTklUT1JfS0lORF9VTlNQRUNJRklFRBAAEhUKEU1PTklUT1JfS0lORF9IVFRQEAESFAoQTU9OSVRPUl9LSU5EX1RDUBACKmcKBkhlYWx0aBIWChJIRUFMVEhfVU5TUEVDSUZJRUQQABINCglIRUFMVEhfVVAQARIPCgtIRUFMVEhfRE9XThACEhIKDkhFQUxUSF9VTktOT1dOEAMSEQoNSEVBTFRIX1BBVVNFRBAEKusBCgpFcnJvckNsYXNzEhsKF0VSUk9SX0NMQVNTX1VOU1BFQ0lGSUVEEAASEwoPRVJST1JfQ0xBU1NfRE5TEAESFwoTRVJST1JfQ0xBU1NfUkVGVVNFRBACEhcKE0VSUk9SX0NMQVNTX1RJTUVPVVQQAxITCg9FUlJPUl9DTEFTU19UTFMQBBIWChJFUlJPUl9DTEFTU19TVEFUVVMQBRIUChBFUlJPUl9DTEFTU19TTE9XEAYSHwobRVJST1JfQ0xBU1NfQkxPQ0tFRF9BRERSRVNTEAcSFQoRRVJST1JfQ0xBU1NfT1RIRVIQCCpaCglSdW5Tb3VyY2USGgoWUlVOX1NPVVJDRV9VTlNQRUNJRklFRBAAEhgKFFJVTl9TT1VSQ0VfU0NIRURVTEVEEAESFwoTUlVOX1NPVVJDRV9SVU5fT05DRRACMuMJCg5Nb25pdG9yU2VydmljZRJ4CgxMaXN0TW9uaXRvcnMSJC5haHRvLm1vbml0b3IudjEuTGlzdE1vbml0b3JzUmVxdWVzdBolLmFodG8ubW9uaXRvci52MS5MaXN0TW9uaXRvcnNSZXNwb25zZSIbkAIByPMYA4LT5JMCDhIML3YxL21vbml0b3JzEncKCkdldE1vbml0b3ISIi5haHRvLm1vbml0b3IudjEuR2V0TW9uaXRvclJlcXVlc3QaIy5haHRvLm1vbml0b3IudjEuR2V0TW9uaXRvclJlc3BvbnNlIiCQAgHI8xgDgtPkkwITEhEvdjEvbW9uaXRvcnMve2lkfRJyCgpBZGRNb25pdG9yEiIuYWh0by5tb25pdG9yLnYxLkFkZE1vbml0b3JSZXF1ZXN0GiMuYWh0by5tb25pdG9yLnYxLkFkZE1vbml0b3JSZXNwb25zZSIbyPMYB4LT5JMCEToBKiIML3YxL21vbml0b3JzEn0KDVJlbW92ZU1vbml0b3ISJS5haHRvLm1vbml0b3IudjEuUmVtb3ZlTW9uaXRvclJlcXVlc3QaJi5haHRvLm1vbml0b3IudjEuUmVtb3ZlTW9uaXRvclJlc3BvbnNlIh3I8xgHgtPkkwITKhEvdjEvbW9uaXRvcnMve2lkfRJyCgdSdW5PbmNlEh8uYWh0by5tb25pdG9yLnYxLlJ1bk9uY2VSZXF1ZXN0GiAuYWh0by5tb25pdG9yLnYxLlJ1bk9uY2VSZXNwb25zZSIkyPMYB4LT5JMCGjoBKiIVL3YxL21vbml0b3JzL3tpZH0vcnVuEnoKC1Rlc3RNb25pdG9yEiMuYWh0by5tb25pdG9yLnYxLlRlc3RNb25pdG9yUmVxdWVzdBokLmFodG8ubW9uaXRvci52MS5UZXN0TW9uaXRvclJlc3BvbnNlIiDI8xgHgtPkkwIWOgEqIhEvdjEvbW9uaXRvcnM6dGVzdBKEAQoNV2F0Y2hNb25pdG9ycxIlLmFodG8ubW9uaXRvci52MS5XYXRjaE1vbml0b3JzUmVxdWVzdBomLmFodG8ubW9uaXRvci52MS5XYXRjaE1vbml0b3JzUmVzcG9uc2UiIsjzGAPQ8xgBgtPkkwIUEhIvdjEvbW9uaXRvcnM6d2F0Y2gwARJ2CghMaXN0UnVucxIgLmFodG8ubW9uaXRvci52MS5MaXN0UnVuc1JlcXVlc3QaIS5haHRvLm1vbml0b3IudjEuTGlzdFJ1bnNSZXNwb25zZSIlkAIByPMYA4LT5JMCGBIWL3YxL21vbml0b3JzL3tpZH0vcnVucxJ7CglHZXRTZXJpZXMSIS5haHRvLm1vbml0b3IudjEuR2V0U2VyaWVzUmVxdWVzdBoiLmFodG8ubW9uaXRvci52MS5HZXRTZXJpZXNSZXNwb25zZSInkAIByPMYA4LT5JMCGhIYL3YxL21vbml0b3JzL3tpZH0vc2VyaWVzEn8KCkdldFN1bW1hcnkSIi5haHRvLm1vbml0b3IudjEuR2V0U3VtbWFyeVJlcXVlc3QaIy5haHRvLm1vbml0b3IudjEuR2V0U3VtbWFyeVJlc3BvbnNlIiiQAgHI8xgDgtPkkwIbEhkvdjEvbW9uaXRvcnMve2lkfS9zdW1tYXJ5QjxaOmdpdGh1Yi5jb20vaW5vcmJpdGhyL2FodG8vc2RrL2dvL2FodG8vbW9uaXRvci92MTttb25pdG9ydjFiBnByb3RvMw", [file_ahto_options_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * Monitor is one check and what it says now.
@@ -539,6 +539,158 @@ export const RemoveMonitorResponseSchema: GenMessage<RemoveMonitorResponse> = /*
   messageDesc(file_ahto_monitor_v1_monitor, 15);
 
 /**
+ * @generated from message ahto.monitor.v1.WatchMonitorsRequest
+ */
+export type WatchMonitorsRequest = Message<"ahto.monitor.v1.WatchMonitorsRequest"> & {
+  /**
+   * An id or a name: watch only this monitor. Empty means all.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message ahto.monitor.v1.WatchMonitorsRequest.
+ * Use `create(WatchMonitorsRequestSchema)` to create a new message.
+ */
+export const WatchMonitorsRequestSchema: GenMessage<WatchMonitorsRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_monitor_v1_monitor, 16);
+
+/**
+ * A monitor and its newest kept run.
+ *
+ * @generated from message ahto.monitor.v1.MonitorState
+ */
+export type MonitorState = Message<"ahto.monitor.v1.MonitorState"> & {
+  /**
+   * @generated from field: ahto.monitor.v1.Monitor monitor = 1;
+   */
+  monitor?: Monitor | undefined;
+
+  /**
+   * Unset when it has not run yet.
+   *
+   * @generated from field: ahto.monitor.v1.Run latest_run = 2;
+   */
+  latestRun?: Run | undefined;
+};
+
+/**
+ * Describes the message ahto.monitor.v1.MonitorState.
+ * Use `create(MonitorStateSchema)` to create a new message.
+ */
+export const MonitorStateSchema: GenMessage<MonitorState> = /*@__PURE__*/
+  messageDesc(file_ahto_monitor_v1_monitor, 17);
+
+/**
+ * Every monitor watched, with its latest run, in the order they were added.
+ *
+ * @generated from message ahto.monitor.v1.MonitorSnapshot
+ */
+export type MonitorSnapshot = Message<"ahto.monitor.v1.MonitorSnapshot"> & {
+  /**
+   * @generated from field: repeated ahto.monitor.v1.MonitorState monitors = 1;
+   */
+  monitors: MonitorState[];
+};
+
+/**
+ * Describes the message ahto.monitor.v1.MonitorSnapshot.
+ * Use `create(MonitorSnapshotSchema)` to create a new message.
+ */
+export const MonitorSnapshotSchema: GenMessage<MonitorSnapshot> = /*@__PURE__*/
+  messageDesc(file_ahto_monitor_v1_monitor, 18);
+
+/**
+ * A run that just finished.
+ *
+ * @generated from message ahto.monitor.v1.MonitorRun
+ */
+export type MonitorRun = Message<"ahto.monitor.v1.MonitorRun"> & {
+  /**
+   * The monitor after the run: its health may have moved.
+   *
+   * @generated from field: ahto.monitor.v1.Monitor monitor = 1;
+   */
+  monitor?: Monitor | undefined;
+
+  /**
+   * @generated from field: ahto.monitor.v1.Run run = 2;
+   */
+  run?: Run | undefined;
+
+  /**
+   * @generated from field: ahto.monitor.v1.RunSource source = 3;
+   */
+  source: RunSource;
+};
+
+/**
+ * Describes the message ahto.monitor.v1.MonitorRun.
+ * Use `create(MonitorRunSchema)` to create a new message.
+ */
+export const MonitorRunSchema: GenMessage<MonitorRun> = /*@__PURE__*/
+  messageDesc(file_ahto_monitor_v1_monitor, 19);
+
+/**
+ * One message of WatchMonitors: exactly one event is set.
+ *
+ * @generated from message ahto.monitor.v1.WatchMonitorsResponse
+ */
+export type WatchMonitorsResponse = Message<"ahto.monitor.v1.WatchMonitorsResponse"> & {
+  /**
+   * @generated from oneof ahto.monitor.v1.WatchMonitorsResponse.event
+   */
+  event: {
+    /**
+     * First on every stream.
+     *
+     * @generated from field: ahto.monitor.v1.MonitorSnapshot snapshot = 1;
+     */
+    value: MonitorSnapshot;
+    case: "snapshot";
+  } | {
+    /**
+     * @generated from field: ahto.monitor.v1.MonitorRun run = 2;
+     */
+    value: MonitorRun;
+    case: "run";
+  } | {
+    /**
+     * A monitor was added.
+     *
+     * @generated from field: ahto.monitor.v1.Monitor added = 3;
+     */
+    value: Monitor;
+    case: "added";
+  } | {
+    /**
+     * A monitor's health moved (after a run, which a run event also carries).
+     *
+     * @generated from field: ahto.monitor.v1.Monitor changed = 4;
+     */
+    value: Monitor;
+    case: "changed";
+  } | {
+    /**
+     * The id of a monitor that was removed.
+     *
+     * @generated from field: string removed = 5;
+     */
+    value: string;
+    case: "removed";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message ahto.monitor.v1.WatchMonitorsResponse.
+ * Use `create(WatchMonitorsResponseSchema)` to create a new message.
+ */
+export const WatchMonitorsResponseSchema: GenMessage<WatchMonitorsResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_monitor_v1_monitor, 20);
+
+/**
  * @generated from message ahto.monitor.v1.ListRunsRequest
  */
 export type ListRunsRequest = Message<"ahto.monitor.v1.ListRunsRequest"> & {
@@ -569,7 +721,7 @@ export type ListRunsRequest = Message<"ahto.monitor.v1.ListRunsRequest"> & {
  * Use `create(ListRunsRequestSchema)` to create a new message.
  */
 export const ListRunsRequestSchema: GenMessage<ListRunsRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_monitor_v1_monitor, 16);
+  messageDesc(file_ahto_monitor_v1_monitor, 21);
 
 /**
  * @generated from message ahto.monitor.v1.ListRunsResponse
@@ -596,7 +748,7 @@ export type ListRunsResponse = Message<"ahto.monitor.v1.ListRunsResponse"> & {
  * Use `create(ListRunsResponseSchema)` to create a new message.
  */
 export const ListRunsResponseSchema: GenMessage<ListRunsResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_monitor_v1_monitor, 17);
+  messageDesc(file_ahto_monitor_v1_monitor, 22);
 
 /**
  * @generated from message ahto.monitor.v1.GetSeriesRequest
@@ -629,7 +781,7 @@ export type GetSeriesRequest = Message<"ahto.monitor.v1.GetSeriesRequest"> & {
  * Use `create(GetSeriesRequestSchema)` to create a new message.
  */
 export const GetSeriesRequestSchema: GenMessage<GetSeriesRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_monitor_v1_monitor, 18);
+  messageDesc(file_ahto_monitor_v1_monitor, 23);
 
 /**
  * @generated from message ahto.monitor.v1.GetSeriesResponse
@@ -653,7 +805,7 @@ export type GetSeriesResponse = Message<"ahto.monitor.v1.GetSeriesResponse"> & {
  * Use `create(GetSeriesResponseSchema)` to create a new message.
  */
 export const GetSeriesResponseSchema: GenMessage<GetSeriesResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_monitor_v1_monitor, 19);
+  messageDesc(file_ahto_monitor_v1_monitor, 24);
 
 /**
  * @generated from message ahto.monitor.v1.GetSummaryRequest
@@ -672,7 +824,7 @@ export type GetSummaryRequest = Message<"ahto.monitor.v1.GetSummaryRequest"> & {
  * Use `create(GetSummaryRequestSchema)` to create a new message.
  */
 export const GetSummaryRequestSchema: GenMessage<GetSummaryRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_monitor_v1_monitor, 20);
+  messageDesc(file_ahto_monitor_v1_monitor, 25);
 
 /**
  * @generated from message ahto.monitor.v1.GetSummaryResponse
@@ -703,7 +855,7 @@ export type GetSummaryResponse = Message<"ahto.monitor.v1.GetSummaryResponse"> &
  * Use `create(GetSummaryResponseSchema)` to create a new message.
  */
 export const GetSummaryResponseSchema: GenMessage<GetSummaryResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_monitor_v1_monitor, 21);
+  messageDesc(file_ahto_monitor_v1_monitor, 26);
 
 /**
  * The kind of check.
@@ -865,6 +1017,45 @@ export const ErrorClassSchema: GenEnum<ErrorClass> = /*@__PURE__*/
   enumDesc(file_ahto_monitor_v1_monitor, 2);
 
 /**
+ * Where a run came from.
+ *
+ * @generated from enum ahto.monitor.v1.RunSource
+ */
+export const RunSource = {
+  /**
+   * @generated from enum value: RUN_SOURCE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED: 0,
+
+  /**
+   * The scheduler checked it.
+   *
+   * @generated from enum value: RUN_SOURCE_SCHEDULED = 1;
+   */
+  SCHEDULED: 1,
+
+  /**
+   * A caller asked for it with RunOnce.
+   *
+   * @generated from enum value: RUN_SOURCE_RUN_ONCE = 2;
+   */
+  RUN_ONCE: 2,
+} as const;
+
+/**
+ * Where a run came from.
+ *
+ * @generated from enum ahto.monitor.v1.RunSource
+ */
+export type RunSource = (typeof RunSource)[keyof typeof RunSource] | UnknownEnum;
+
+/**
+ * Describes the enum ahto.monitor.v1.RunSource.
+ */
+export const RunSourceSchema: GenEnum<RunSource> = /*@__PURE__*/
+  enumDesc(file_ahto_monitor_v1_monitor, 3);
+
+/**
  * MonitorService lists, adds and removes monitors and reads their runs.
  *
  * @generated from service ahto.monitor.v1.MonitorService
@@ -947,6 +1138,25 @@ export const MonitorService: GenService<{
     methodKind: "unary";
     input: typeof TestMonitorRequestSchema;
     output: typeof TestMonitorResponseSchema;
+  },
+  /**
+   * Streams what the Monitoring Center shows, live: first a snapshot (every monitor, or the
+   * one in id, with its latest run), then each finished scheduled run and each RunOnce run
+   * as a run event (marked with its source), and a monitor added, changed (its health moved)
+   * or removed. A TestMonitor check is not sent: it saves nothing and has no monitor. With
+   * id (an id or a name) only that monitor is sent, and the stream ends after its removed
+   * event. A run recorded while the snapshot is built can be in both: compare at. The
+   * gateway never waits for a watcher: one that falls more than 256 events behind is cut
+   * with RESOURCE_EXHAUSTED and the reason watcher_too_slow, and reconnects for a fresh
+   * snapshot. The stream never ends by itself; over REST it is a server-sent event stream.
+   * Errors: NOT_FOUND for an unknown id. The grant is that of ListMonitors.
+   *
+   * @generated from rpc ahto.monitor.v1.MonitorService.WatchMonitors
+   */
+  watchMonitors: {
+    methodKind: "server_streaming";
+    input: typeof WatchMonitorsRequestSchema;
+    output: typeof WatchMonitorsResponseSchema;
   },
   /**
    * Lists the runs of a monitor, newest first. Paged with page_size and page_token.

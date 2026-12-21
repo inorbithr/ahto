@@ -37,6 +37,7 @@ const (
 	MonitorService_RemoveMonitor_FullMethodName = "/ahto.monitor.v1.MonitorService/RemoveMonitor"
 	MonitorService_RunOnce_FullMethodName       = "/ahto.monitor.v1.MonitorService/RunOnce"
 	MonitorService_TestMonitor_FullMethodName   = "/ahto.monitor.v1.MonitorService/TestMonitor"
+	MonitorService_WatchMonitors_FullMethodName = "/ahto.monitor.v1.MonitorService/WatchMonitors"
 	MonitorService_ListRuns_FullMethodName      = "/ahto.monitor.v1.MonitorService/ListRuns"
 	MonitorService_GetSeries_FullMethodName     = "/ahto.monitor.v1.MonitorService/GetSeries"
 	MonitorService_GetSummary_FullMethodName    = "/ahto.monitor.v1.MonitorService/GetSummary"
@@ -78,6 +79,17 @@ type MonitorServiceClient interface {
 	// the same limits as RunOnce, on the same destinations. Errors: INVALID_ARGUMENT and FAILED_PRECONDITION
 	// as AddMonitor; RESOURCE_EXHAUSTED; FAILED_PRECONDITION on a public gateway.
 	TestMonitor(ctx context.Context, in *TestMonitorRequest, opts ...grpc.CallOption) (*TestMonitorResponse, error)
+	// Streams what the Monitoring Center shows, live: first a snapshot (every monitor, or the
+	// one in id, with its latest run), then each finished scheduled run and each RunOnce run
+	// as a run event (marked with its source), and a monitor added, changed (its health moved)
+	// or removed. A TestMonitor check is not sent: it saves nothing and has no monitor. With
+	// id (an id or a name) only that monitor is sent, and the stream ends after its removed
+	// event. A run recorded while the snapshot is built can be in both: compare at. The
+	// gateway never waits for a watcher: one that falls more than 256 events behind is cut
+	// with RESOURCE_EXHAUSTED and the reason watcher_too_slow, and reconnects for a fresh
+	// snapshot. The stream never ends by itself; over REST it is a server-sent event stream.
+	// Errors: NOT_FOUND for an unknown id. The grant is that of ListMonitors.
+	WatchMonitors(ctx context.Context, in *WatchMonitorsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchMonitorsResponse], error)
 	// Lists the runs of a monitor, newest first. Paged with page_size and page_token.
 	ListRuns(ctx context.Context, in *ListRunsRequest, opts ...grpc.CallOption) (*ListRunsResponse, error)
 	// Gets the runs of a monitor in equal buckets: runs, passes, latency percentiles and
@@ -156,6 +168,25 @@ func (c *monitorServiceClient) TestMonitor(ctx context.Context, in *TestMonitorR
 	return out, nil
 }
 
+func (c *monitorServiceClient) WatchMonitors(ctx context.Context, in *WatchMonitorsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchMonitorsResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &MonitorService_ServiceDesc.Streams[0], MonitorService_WatchMonitors_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchMonitorsRequest, WatchMonitorsResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type MonitorService_WatchMonitorsClient = grpc.ServerStreamingClient[WatchMonitorsResponse]
+
 func (c *monitorServiceClient) ListRuns(ctx context.Context, in *ListRunsRequest, opts ...grpc.CallOption) (*ListRunsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListRunsResponse)
@@ -222,6 +253,17 @@ type MonitorServiceServer interface {
 	// the same limits as RunOnce, on the same destinations. Errors: INVALID_ARGUMENT and FAILED_PRECONDITION
 	// as AddMonitor; RESOURCE_EXHAUSTED; FAILED_PRECONDITION on a public gateway.
 	TestMonitor(context.Context, *TestMonitorRequest) (*TestMonitorResponse, error)
+	// Streams what the Monitoring Center shows, live: first a snapshot (every monitor, or the
+	// one in id, with its latest run), then each finished scheduled run and each RunOnce run
+	// as a run event (marked with its source), and a monitor added, changed (its health moved)
+	// or removed. A TestMonitor check is not sent: it saves nothing and has no monitor. With
+	// id (an id or a name) only that monitor is sent, and the stream ends after its removed
+	// event. A run recorded while the snapshot is built can be in both: compare at. The
+	// gateway never waits for a watcher: one that falls more than 256 events behind is cut
+	// with RESOURCE_EXHAUSTED and the reason watcher_too_slow, and reconnects for a fresh
+	// snapshot. The stream never ends by itself; over REST it is a server-sent event stream.
+	// Errors: NOT_FOUND for an unknown id. The grant is that of ListMonitors.
+	WatchMonitors(*WatchMonitorsRequest, grpc.ServerStreamingServer[WatchMonitorsResponse]) error
 	// Lists the runs of a monitor, newest first. Paged with page_size and page_token.
 	ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error)
 	// Gets the runs of a monitor in equal buckets: runs, passes, latency percentiles and
@@ -257,6 +299,9 @@ func (UnimplementedMonitorServiceServer) RunOnce(context.Context, *RunOnceReques
 }
 func (UnimplementedMonitorServiceServer) TestMonitor(context.Context, *TestMonitorRequest) (*TestMonitorResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method TestMonitor not implemented")
+}
+func (UnimplementedMonitorServiceServer) WatchMonitors(*WatchMonitorsRequest, grpc.ServerStreamingServer[WatchMonitorsResponse]) error {
+	return status.Error(codes.Unimplemented, "method WatchMonitors not implemented")
 }
 func (UnimplementedMonitorServiceServer) ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListRuns not implemented")
@@ -396,6 +441,17 @@ func _MonitorService_TestMonitor_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MonitorService_WatchMonitors_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchMonitorsRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(MonitorServiceServer).WatchMonitors(m, &grpc.GenericServerStream[WatchMonitorsRequest, WatchMonitorsResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type MonitorService_WatchMonitorsServer = grpc.ServerStreamingServer[WatchMonitorsResponse]
+
 func _MonitorService_ListRuns_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListRunsRequest)
 	if err := dec(in); err != nil {
@@ -494,6 +550,12 @@ var MonitorService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _MonitorService_GetSummary_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "WatchMonitors",
+			Handler:       _MonitorService_WatchMonitors_Handler,
+			ServerStreams: true,
+		},
+	},
 	Metadata: "ahto/monitor/v1/monitor.proto",
 }

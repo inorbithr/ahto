@@ -10,6 +10,7 @@ checks and keeps the last 14 days of results; people and agents read them throug
 | Add or remove a monitor | `AddMonitor`, `RemoveMonitor` | `ahto monitor add`, `remove` | network.admin |
 | Check a monitor now | `RunOnce` (`POST /v1/monitors/{id}/run`) | `ahto monitor run <id or name>` | network.admin |
 | Test an unsaved monitor | `TestMonitor` (`POST /v1/monitors:test`) | | network.admin |
+| Follow runs and changes live | `WatchMonitors` (`GET /v1/monitors:watch`, server-sent events) | | read |
 
 A monitor needs an interval of 30 seconds or more, and a gateway holds at most 64 by default
 (`monitors.max`). A loopback, private or link-local address is refused unless the monitor sets `private`
@@ -36,3 +37,26 @@ seconds, and 10 in 5 seconds in all; over either is `RESOURCE_EXHAUSTED`.
 Every monitor added through the API carries `created_by`: the person the gateway authorized, empty when
 identity is off or a config file defines the monitor. There is no edit, so it is also who last changed it.
 It is returned by `GetMonitor` and `ListMonitors`, and on a public gateway only to an admin, like the target.
+
+## Watch
+
+`WatchMonitors` is a server stream, so a page updates without polling. It needs the grant of
+`ListMonitors` (read). Over REST it is a server-sent event stream at `GET /v1/monitors:watch`; as an MCP tool
+(`monitor_watch_monitors`) it answers the events collected in the time and count the gateway allows.
+
+- The first message is a `snapshot`: every monitor, in the order they were added, each with its latest run.
+  No separate list call is needed.
+- Then, as they happen: a `run` for each finished **scheduled** run and each **`RunOnce`** run, with its
+  `source` (`RUN_SOURCE_SCHEDULED` or `RUN_SOURCE_RUN_ONCE`) and the monitor as it is after the run; `added`
+  with the new monitor; `changed` with the monitor when its health moves (up, down), sent after the run
+  that moved it; and `removed` with the id.
+- A `TestMonitor` check is **not** sent: it keeps nothing and belongs to no monitor.
+- `id` (an id or a name) watches one monitor. The stream ends after its `removed` event, and an unknown id is
+  `NOT_FOUND`.
+- A run recorded while the snapshot is built can be in both the snapshot and a `run` event; compare `at`.
+- Targets and `created_by` are shown on a public gateway only to an admin, as in `ListMonitors`.
+
+The gateway never waits for a watcher. Each watcher has a queue of 256 events; one that falls further behind
+is cut with `RESOURCE_EXHAUSTED` and the reason `watcher_too_slow`, and reconnects to get a fresh snapshot.
+Each open watch counts against `protocol.limits.streams` like any long-lived stream. With no watcher the
+scheduler pays nothing for the feature.

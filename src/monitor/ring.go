@@ -185,6 +185,20 @@ func (r *Ring) Count() uint64 {
 	return r.count
 }
 
+// Latest is the newest sample kept; false when there is none. It reads one slot.
+func (r *Ring) Latest() (Sample, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed || r.count == 0 {
+		return Sample{}, false
+	}
+	var b [sampleSize]byte
+	if _, err := r.f.ReadAt(b[:], r.off(r.count-1)); err != nil {
+		return Sample{}, false
+	}
+	return getSample(b[:]), true
+}
+
 // Samples appends the samples kept, oldest first, to dst.
 func (r *Ring) Samples(dst []Sample) ([]Sample, error) {
 	r.mu.Lock()
