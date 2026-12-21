@@ -10,6 +10,8 @@ summary: "A network create on a Mac answered invalid_argument with no reason sho
 
 # What was asked
 
+Diagram: art-ba438fae885e18ea5a53
+
 A network create on a Mac answered invalid_argument with no reason shown. Make a refused CreateNetwork or JoinNetwork say why, and put the status reason in the gateway's call log line (PRD 0001, RFC 0034).
 
 # What was found
