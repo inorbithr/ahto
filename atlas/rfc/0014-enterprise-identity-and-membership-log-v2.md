@@ -4697,6 +4697,8 @@ status, doctor and the helper agree on every fixture (one function behind all th
 
 ## 2026-12-21: a workload holds several transport roles, and an admin changes them
 
+Diagram: art-3862288028aa307a152e
+
 Asked: a public relay node needs the relay role beside member and bootstrap, and the admin API
 (`AdmitWorkload`) took one `TransportRole` and wrote `1 << (role-1)`. Found (src/p2p/snapshot.go
 `KindAdmit`, src/p2p/authority/found.go `admit()`): the log already keeps the roles as bits of
@@ -4715,7 +4717,7 @@ all of that. With replace the call writes the existing revoke draft for the work
 and the same expiry. The entries are two commits, so a failure of the second says the workload
 is revoked and not admitted now. Role grants hang on the admission's hash, so the revoke ends
 them; replace reads them before the revoke and writes each again after the admit (expired ones
-are dropped), and a failed write names the grants not restored (supervisor hold, 2026-12-21).
+are dropped), and a failed write names the grants not restored (2026-12-21).
 Other peers see a brief revoke, so live connections to the node may drop. `Workload.transport_roles` lists every role; `transport_role`
 stays the first. The command line is `ahto identity admit-workload` (`--role` repeated,
 `--replace`): no command called `AdmitWorkload` before, and `ahto p2p admit` is the v1 file log's.
