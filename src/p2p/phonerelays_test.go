@@ -1,7 +1,10 @@
 package p2p
 
 import (
+	"bytes"
 	"fmt"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -243,5 +246,30 @@ func TestRelayAddrsExported(t *testing.T) {
 	want := "/ip4/203.0.113.7/tcp/4100/p2p/" + m.relay.ID().String()
 	if got := m.mem.RelayAddrs(); len(got) != 1 || got[0] != want {
 		t.Fatalf("RelayAddrs = %v, want [%s]", got, want)
+	}
+}
+
+// SetRelayAddrs logs one line per change, with counts and never the addresses.
+func TestPhoneHubRelayAddrsLog(t *testing.T) {
+	var out bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	h := NewPhoneHub("acme", "gw")
+	h.setRelayAddrsCounted(nil, 1, 1) // empty, but why: logged once
+	h.setRelayAddrsCounted(nil, 1, 1)
+	h.SetRelayAddrs([]string{relayAddrA})
+	h.SetRelayAddrs([]string{relayAddrA}) // equal: silent
+	got := out.String()
+	if n := strings.Count(got, "p2p: phone relay addresses"); n != 2 {
+		t.Fatalf("%d lines, want 2:\n%s", n, got)
+	}
+	for _, want := range []string{"network=acme", "count=0", "before=0", "relays=1", "skipped=1", "count=1"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "203.0.113") || strings.Contains(got, "RelayA") {
+		t.Fatalf("an address was logged:\n%s", got)
 	}
 }
