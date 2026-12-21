@@ -531,3 +531,9 @@ codes, the private chain, the check of a received op (`checkArtifactOp`), reads,
 Deferred to the next PR: `artifact.proto` with REST and MCP, the grants (`tasks.write` writes, `read` reads) and
 the public and demo refusal, the `artifacts.limits` settings with their `.env.example` lines, and the SDKs.
 `artifact.state` stays phase 8 and is refused `not_built`; `effect` and `lease` are refused `reserved_kind`.
+
+Two limits of this PR, both for phase 5 to close. Shared ops are signed with the network "local" because
+`Options.Network` is not wired to a real network yet, so they cannot travel; phase 5 sets the real network and
+re-issues the "local" ops under it. An artifact switched from private to shared has its switch on the local chain,
+so peers never see that switch or the artifact's `create`; phase 5 must re-issue the artifact's state (create,
+versions, comments) when it is shared.
