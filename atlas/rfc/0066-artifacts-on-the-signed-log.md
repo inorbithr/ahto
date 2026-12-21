@@ -537,3 +537,20 @@ Two limits of this PR, both for phase 5 to close. Shared ops are signed with the
 re-issues the "local" ops under it. An artifact switched from private to shared has its switch on the local chain,
 so peers never see that switch or the artifact's `create`; phase 5 must re-issue the artifact's state (create,
 versions, comments) when it is shared.
+
+## Phase 2 built, second half (2026-12-21): the API
+
+Diagram: art-42f55aa060d7b23481b5
+
+Built: `proto/ahto/artifact/v1/artifact.proto` with `ArtifactService`: one rpc per op kind (create, retitle,
+private, remove, add version, add comment, resolve, approve, cosign, role, migrate floor) and the reads (list and
+get artifacts, list versions, comments and ops), each with its `needs` option, its REST route and paging by ADR
+0004. Writes need `tasks.write` and reads `read`; a test walks every rpc of the service for both, and one more
+for the refusal of a public gateway. REST, MCP (`artifact_*` tools, text only) and the SDKs come from the one
+generation. Decided here: the first PR of phase 2 named a response per rpc, so each write answers its own
+`<Rpc>Response` holding the op; `AddVersion` takes the picture as a JSON object and the checker of RFC 0060 runs on it.
+Not done: `PutBlob`, `GetBlob` and the MCP image content wait for phase 4 (there is no blob store, so no bytes to
+return); `WatchArtifacts` is phase 3; the `artifacts.limits` settings stay at the defaults; a grant scoped to a
+repository does not cover artifacts (the check reads task ids and fails closed), so only a network-wide
+`tasks.write` writes; a gateway that allows remote callers with sign-in off keeps the write-token rule of every
+other write and has no artifact refusal of its own, which phase 7 may add.

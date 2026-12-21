@@ -1,0 +1,532 @@
+syntax = "proto3";
+
+// The artifact service: pictures, images, code and sites with their versions and comments,
+// kept as more kinds of the node's signed op log (atlas/rfc/0066-artifacts-on-the-signed-log.md,
+// phase 2).
+//
+// An artifact belongs to a project (a root task). Every write is one op: it is checked
+// (bodies, limits, the one picture checker), signed and applied, and answered with the op.
+// A refusal is a gRPC status whose message starts with a stable code, such as "too_large:" or
+// "bad_picture:". Writes need tasks.write, reads need read. A public gateway refuses every
+// call. The blob store, WatchArtifacts and sync are later phases: a version may name a blob
+// by its hash, but nothing here stores or serves the bytes.
+package ahto.artifact.v1;
+
+import "ahto/base/v1/options.proto";
+import "ahto/options/v1/options.proto";
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/artifact/v1;artifactv1";
+
+// ArtifactService keeps the node's artifacts and their versions and comments.
+service ArtifactService {
+  // Creates an artifact in a project. kind is picture, image or code. A private artifact's
+  // ops never leave this node. Answers the artifact and the op that created it.
+  rpc CreateArtifact(CreateArtifactRequest) returns (CreateArtifactResponse) {
+    option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
+    option (google.api.http) = {
+      post: "/v1/artifacts"
+      body: "*"
+    };
+  }
+  // Lists artifacts, oldest first, with their heads (the versions no other version names as
+  // a parent). Without project, every project's. Removed ones are left out unless
+  // include_removed. Paged with page_size and page_token.
+  rpc ListArtifacts(ListArtifactsRequest) returns (ListArtifactsResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/artifacts"};
+  }
+  // Gets one artifact with its heads. A removed artifact is returned, marked removed.
+  rpc GetArtifact(GetArtifactRequest) returns (GetArtifactResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/artifacts/{id}"};
+  }
+  // Changes an artifact's title. The last change wins by clock reading.
+  rpc RetitleArtifact(RetitleArtifactRequest) returns (RetitleArtifactResponse) {
+    option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
+    option (ahto.base.v1.tool) = {destructive: false};
+    option (google.api.http) = {
+      patch: "/v1/artifacts/{id}"
+      body: "*"
+    };
+  }
+  // Stops (true) or resumes (false) sharing the artifact's later ops. What a peer already
+  // holds stays: there is no recall.
+  rpc SetArtifactPrivate(SetArtifactPrivateRequest) returns (SetArtifactPrivateResponse) {
+    option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
+    option (ahto.base.v1.tool) = {destructive: false};
+    option (google.api.http) = {
+      post: "/v1/artifacts/{id}/private"
+      body: "*"
+    };
+  }
+  // Removes an artifact. It is a tombstone: versions and comments stay, lists leave it out.
+  rpc RemoveArtifact(RemoveArtifactRequest) returns (RemoveArtifactResponse) {
+    option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
+    option (ahto.base.v1.tool) = {destructive: true};
+    option (google.api.http) = {delete: "/v1/artifacts/{id}"};
+  }
+  // Adds one immutable version: exactly one of picture, blob, code or site. A version names
+  // its parents (0 to 2); two writers make two heads. Its number is the author's next one.
+  rpc AddVersion(AddVersionRequest) returns (AddVersionResponse) {
+    option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
+    option (google.api.http) = {
+      post: "/v1/artifacts/{id}/versions"
+      body: "*"
+    };
+  }
+  // Lists an artifact's versions, newest first. Paged with page_size and page_token.
+  rpc ListVersions(ListVersionsRequest) returns (ListVersionsResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/artifacts/{id}/versions"};
+  }
+  // Adds a comment on a version, optionally on one element (a node, or an edge written
+  // "<from>-><to>") of its picture. The element is checked against the stored picture.
+  rpc AddComment(AddCommentRequest) returns (AddCommentResponse) {
+    option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
+    option (google.api.http) = {
+      post: "/v1/artifacts/{id}/comments"
+      body: "*"
+    };
+  }
+  // Marks a comment resolved or open again. The last change wins by clock reading.
+  rpc ResolveComment(ResolveCommentRequest) returns (ResolveCommentResponse) {
+    option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
+    option (ahto.base.v1.tool) = {destructive: false};
+    option (google.api.http) = {
+      post: "/v1/artifacts/{id}/comments/{comment_id}/resolve"
+      body: "*"
+    };
+  }
+  // Lists an artifact's comments, newest first. Paged with page_size and page_token.
+  rpc ListComments(ListCommentsRequest) returns (ListCommentsResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/artifacts/{id}/comments"};
+  }
+  // Records a decision to run a version (verdict run, canary or refuse) with its shadow
+  // replay summary. ahto checks the schema and bounds and stores the op; it never reads
+  // the verdict.
+  rpc ApproveVersion(ApproveVersionRequest) returns (ApproveVersionResponse) {
+    option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
+    option (google.api.http) = {
+      post: "/v1/artifacts/{id}/approvals"
+      body: "*"
+    };
+  }
+  // Records that a person vouches for an agent-signed version.
+  rpc CosignVersion(CosignVersionRequest) returns (CosignVersionResponse) {
+    option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
+    option (google.api.http) = {
+      post: "/v1/artifacts/{id}/cosigns"
+      body: "*"
+    };
+  }
+  // Sets a member's role on the artifact (owner, editor, runner, viewer or none). The last
+  // change per member wins; ahto stores it and never enforces it.
+  rpc SetArtifactRole(SetArtifactRoleRequest) returns (SetArtifactRoleResponse) {
+    option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
+    option (ahto.base.v1.tool) = {destructive: false};
+    option (google.api.http) = {
+      post: "/v1/artifacts/{id}/roles"
+      body: "*"
+    };
+  }
+  // Records the reader floor for a contract migration.
+  rpc SetMigrateFloor(SetMigrateFloorRequest) returns (SetMigrateFloorResponse) {
+    option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
+    option (ahto.base.v1.tool) = {destructive: false};
+    option (google.api.http) = {
+      post: "/v1/artifacts/{id}/migrate-floor"
+      body: "*"
+    };
+  }
+  // Lists every op of an artifact's scope in log order, the approvals, roles, cosigns and
+  // floors included (ahto does not fold those, so this is how a client reads them). Paged
+  // with page_size and page_token.
+  rpc ListArtifactOps(ListArtifactOpsRequest) returns (ListArtifactOpsResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/artifacts/{id}/ops"};
+  }
+}
+
+// An artifact.
+message Artifact {
+  // The artifact's id.
+  string id = 1;
+  // The root task it belongs to.
+  string project = 2;
+  // picture, image or code.
+  string kind = 3;
+  // The new title, at most 200 bytes.
+  string title = 4;
+  // True keeps the artifact's ops on this node.
+  bool private = 5;
+  bool removed = 6;
+  google.protobuf.Timestamp created_at = 7;
+  // The peer that created it.
+  string created_by = 8;
+  int32 versions = 9;
+  int32 comments = 10;
+  // Versions no other version names as a parent.
+  repeated string heads = 11;
+}
+
+// A reference to a blob: the signed op covers the hash and the size. The bytes are not kept
+// by this phase.
+message BlobRef {
+  // 64 lower-case hex digits.
+  string sha256 = 1 [(google.api.field_behavior) = REQUIRED];
+  // At least 1, at most 32 MiB.
+  int64 bytes = 2 [(google.api.field_behavior) = REQUIRED];
+  // image/png, image/jpeg, image/webp, image/gif, video/mp4, application/json,
+  // application/wasm, text/javascript, text/html or text/css. image/svg+xml is refused.
+  string media_type = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+// A code version: a module as a blob, or a script inline.
+message CodeBody {
+  // wasm or js.
+  string lang = 1;
+  // The script, UTF-8, up to 64 KiB. Give this or blob.
+  string source = 2;
+  // The blob this names: a hash, a size and a type.
+  BlobRef blob = 3;
+  // The contract version the code implements.
+  uint32 contract = 4;
+  // The grant names the code asks for, at most 16 of 64 bytes. Stored and shown, never acted on.
+  repeated string asks = 5;
+  // document, table, chart, controls, layout, canvas or site.
+  string view_kind = 6;
+}
+
+// One file of a site.
+message SiteFile {
+  // A clean relative path.
+  string path = 1;
+  // The blob this names: a hash, a size and a type.
+  BlobRef blob = 2;
+}
+
+// A site version: its files are blobs and entry is one of their paths.
+message SiteBody {
+  // The path of the file a viewer opens first.
+  string entry = 1;
+  // The site's files.
+  repeated SiteFile files = 2;
+}
+
+// A node or an edge of a picture; an edge's id is "<from>-><to>".
+message Element {
+  // node or edge.
+  string kind = 1;
+  // The node id, or "<from>-><to>" for an edge.
+  string id = 2;
+}
+
+// One immutable version.
+message ArtifactVersion {
+  // The id of the op that wrote it.
+  string id = 1;
+  string artifact_id = 2;
+  // The author's own number for it.
+  int64 n = 3;
+  string author = 4;
+  repeated string parents = 5;
+  // picture, blob, code or site.
+  string body_kind = 6;
+  // The body as it was signed: the picture JSON, or the blob, code or site object.
+  google.protobuf.Struct body = 7;
+  // A note on the version.
+  string note = 8;
+  string hlc = 9;
+}
+
+// A comment.
+message ArtifactComment {
+  // The id of the op that wrote it.
+  string id = 1;
+  string artifact_id = 2;
+  // The id of the version.
+  string version_id = 3;
+  // Empty for a comment on the whole version.
+  Element element = 4;
+  string text = 5;
+  // The id of the comment this answers.
+  string reply_to = 6;
+  // phone when the app wrote it for a phone, else empty.
+  string via = 7;
+  // The phone's device id, when via is phone.
+  string device_id = 8;
+  string author = 9;
+  // True marks the comment resolved, false opens it again.
+  bool resolved = 10;
+  string hlc = 11;
+}
+
+// An artifact op as the log holds it.
+message ArtifactOp {
+  // The artifact's id.
+  string id = 1;
+  // artifact.create, artifact.version and so on.
+  string kind = 2;
+  string peer = 3;
+  string hlc = 4;
+  string artifact_id = 5;
+  // The signed body, JSON.
+  string body = 6;
+  string prev_hash = 7;
+  // True when the op is on the node-local chain (a private artifact's).
+  bool local = 8;
+}
+
+// The op that was written.
+message RetitleArtifactResponse {
+  ArtifactOp op = 1;
+}
+
+// The op that was written.
+message SetArtifactPrivateResponse {
+  ArtifactOp op = 1;
+}
+
+// The op that was written.
+message RemoveArtifactResponse {
+  ArtifactOp op = 1;
+}
+
+// The op that was written. Its id is the id of the new version.
+message AddVersionResponse {
+  ArtifactOp op = 1;
+}
+
+// The op that was written. Its id is the id of the new comment.
+message AddCommentResponse {
+  ArtifactOp op = 1;
+}
+
+// The op that was written.
+message ResolveCommentResponse {
+  ArtifactOp op = 1;
+}
+
+// The op that was written.
+message ApproveVersionResponse {
+  ArtifactOp op = 1;
+}
+
+// The op that was written.
+message CosignVersionResponse {
+  ArtifactOp op = 1;
+}
+
+// The op that was written.
+message SetArtifactRoleResponse {
+  ArtifactOp op = 1;
+}
+
+// The op that was written.
+message SetMigrateFloorResponse {
+  ArtifactOp op = 1;
+}
+
+message CreateArtifactRequest {
+  // A root task id. Required.
+  string project = 1 [(google.api.field_behavior) = REQUIRED];
+  // At most 200 bytes. Required.
+  string title = 2 [(google.api.field_behavior) = REQUIRED];
+  // picture, image or code. Required.
+  string kind = 3 [(google.api.field_behavior) = REQUIRED];
+  // True keeps the artifact's ops on this node.
+  bool private = 4;
+}
+
+message CreateArtifactResponse {
+  Artifact artifact = 1;
+  ArtifactOp op = 2;
+}
+
+message ListArtifactsRequest {
+  // Only this project's artifacts (a root task id); empty is every project's.
+  string project = 1;
+  // Also list removed artifacts.
+  bool include_removed = 2;
+  // At most 1000; 200 when not given.
+  int32 page_size = 3;
+  // The next_page_token of the page before; empty for the first page.
+  string page_token = 4;
+}
+
+message ListArtifactsResponse {
+  repeated Artifact artifacts = 1;
+  int32 total = 2;
+  string next_page_token = 3;
+}
+
+message GetArtifactRequest {
+  // The artifact's id.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetArtifactResponse {
+  Artifact artifact = 1;
+}
+
+message RetitleArtifactRequest {
+  // The artifact's id.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // The new title, at most 200 bytes.
+  string title = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message SetArtifactPrivateRequest {
+  // The artifact's id.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // True keeps the artifact's ops on this node.
+  bool private = 2;
+}
+
+message RemoveArtifactRequest {
+  // The artifact's id.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message AddVersionRequest {
+  // The artifact's id.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // 0 to 2 different versions of this artifact.
+  repeated string parents = 2;
+  // A note on the version.
+  string note = 3;
+  // Exactly one of these.
+  oneof body {
+    // RFC 0060 picture JSON, as an object; the one picture checker runs on it.
+    google.protobuf.Struct picture = 4;
+    // The blob this names: a hash, a size and a type.
+    BlobRef blob = 5;
+    // A code version.
+    CodeBody code = 6;
+    // A site version.
+    SiteBody site = 7;
+  }
+}
+
+message ListVersionsRequest {
+  // The artifact's id.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // At most 1000; 200 when not given.
+  int32 page_size = 2;
+  // The next_page_token of the page before; empty for the first page.
+  string page_token = 3;
+}
+
+message ListVersionsResponse {
+  repeated ArtifactVersion versions = 1;
+  int32 total = 2;
+  string next_page_token = 3;
+}
+
+message AddCommentRequest {
+  // The artifact's id.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // The id of the version.
+  string version_id = 2 [(google.api.field_behavior) = REQUIRED];
+  // The node or edge the comment is about; empty for the whole version.
+  Element element = 3;
+  // 1 to 1024 bytes of UTF-8. Never rendered as markup by ahto.
+  string text = 4 [(google.api.field_behavior) = REQUIRED];
+  // The id of the comment this answers.
+  string reply_to = 5;
+  // phone, with a device_id, for a comment the app writes for a phone.
+  string via = 6;
+  // The phone's device id, when via is phone.
+  string device_id = 7;
+}
+
+message ResolveCommentRequest {
+  // The artifact's id.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // The id of the comment.
+  string comment_id = 2 [(google.api.field_behavior) = REQUIRED];
+  // True marks the comment resolved, false opens it again.
+  bool resolved = 3;
+}
+
+message ListCommentsRequest {
+  // The artifact's id.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // At most 1000; 200 when not given.
+  int32 page_size = 2;
+  // The next_page_token of the page before; empty for the first page.
+  string page_token = 3;
+}
+
+message ListCommentsResponse {
+  repeated ArtifactComment comments = 1;
+  int32 total = 2;
+  string next_page_token = 3;
+}
+
+message ApproveVersionRequest {
+  // The artifact's id.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // The id of the version.
+  string version_id = 2 [(google.api.field_behavior) = REQUIRED];
+  // run, canary or refuse.
+  string verdict = 3 [(google.api.field_behavior) = REQUIRED];
+  // The shadow replay summary.
+  uint32 shadow_events = 4;
+  // sha256 hex of the replay. Required.
+  string shadow_digest = 5 [(google.api.field_behavior) = REQUIRED];
+  // Whether the shadow replay changed the outcome.
+  bool shadow_changed = 6;
+  // At least 0 when set.
+  optional int64 budget = 7;
+}
+
+message CosignVersionRequest {
+  // The artifact's id.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // The id of the version.
+  string version_id = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message SetArtifactRoleRequest {
+  // The artifact's id.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // A peer or person id, at most 128 bytes.
+  string member = 2 [(google.api.field_behavior) = REQUIRED];
+  // owner, editor, runner, viewer or none.
+  string role = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+message SetMigrateFloorRequest {
+  // The artifact's id.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // The contract version the readers must have.
+  uint32 contract = 2;
+  // At most 512 bytes.
+  string override_reason = 3;
+}
+
+message ListArtifactOpsRequest {
+  // The artifact's id.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // At most 1000; 200 when not given.
+  int32 page_size = 2;
+  // The next_page_token of the page before; empty for the first page.
+  string page_token = 3;
+}
+
+message ListArtifactOpsResponse {
+  repeated ArtifactOp ops = 1;
+  int32 total = 2;
+  string next_page_token = 3;
+}

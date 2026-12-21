@@ -19,7 +19,7 @@ sequenceDiagram
 
 - **The gateway** listens on `127.0.0.1:8080` and speaks MCP at `/mcp`. Each rpc of each backend is one tool, named `<backend>_<method>`. A few built-in functions are tools of their own (`explain_symbol`, `impact` and more).
 - **The lake** (commits, files, symbols, calls and authors) is where the answers come from. `ahto crawl` (or `source_add_repository`) puts a repository in it; the tools read from it and never touch the working copy.
-- **The tools** group by their first word: `source`, `function`, `security`, `task`, `debug`, `agent`, `settings`, `deps`, `base`, `p2p` and `decide`.
+- **The tools** group by their first word: `source`, `function`, `security`, `task`, `artifact`, `debug`, `agent`, `settings`, `deps`, `base`, `p2p` and `decide`.
 - **The default list is short.** A bare `/mcp` lists 16 core tools plus `describe_tools`, so a session starts small. `describe_tools` gives any other tool in full. See [Choose a list](#choose-a-list).
 
 ## Connect an agent
@@ -60,6 +60,7 @@ A tool's name starts with its group.
 | `function` | Calls built-in and added functions: `explain_symbol`, `impact`, `relevant_tests`, `explain_change`, `hot_files`, `symbol_history`, `similar_code` and more. | `explain_symbol` with `{"repository": "<id>", "name": "Server.Close"}` |
 | `security` | Advisories, dependency findings and a safety status per repository and commit (the API's `grade` field carries it). | `security_get_posture` with `{"repo": "<id>"}` |
 | `task` | A task tree kept in the lake: add, move, link, plan and export tasks. | `task_list_tasks` with `{"folder": "<your working folder>"}` |
+| `artifact` | Pictures, images, code and sites with their versions and comments, on the same signed log as tasks: create, version, comment, resolve, retitle, remove and read. See [artifacts](artifacts.md). | `artifact_list_artifacts` with `{"project": "<task id>"}` |
 | `agent` | Runs and lists the agents that ahto can start. Off by default; see [agents](agents.md). | `agent_list_agents` with `{}` |
 | `debug` | Crashes, traces, logs and probes of the debugger. See [the debugger](debugger.md). | `debug_list_crashes` with `{}` |
 | `settings` | Lists and changes the gateway's settings. | `settings_list_settings` with `{}` |
@@ -204,6 +205,7 @@ A tool's name starts with its group.
 | `function` | Calls built-in and added functions: `explain_symbol`, `impact`, `relevant_tests`, `explain_change`, `hot_files`, `symbol_history`, `similar_code` and more. | `explain_symbol` with `{"repository": "<id>", "name": "Server.Close"}` |
 | `security` | Advisories, dependency findings and a safety status per repository and commit (the API's `grade` field carries it). | `security_get_posture` with `{"repo": "<id>"}` |
 | `task` | A task tree kept in the lake: add, move, link, plan and export tasks. | `task_list_tasks` with `{"folder": "<your working folder>"}` |
+| `artifact` | Pictures, images, code and sites with their versions and comments, on the same signed log as tasks: create, version, comment, resolve, retitle, remove and read. See [artifacts](artifacts.md). | `artifact_list_artifacts` with `{"project": "<task id>"}` |
 | `agent` | Runs and lists the agents that ahto can start. Off by default; see [agents](agents.md). | `agent_list_agents` with `{}` |
 | `debug` | Crashes, traces, logs and probes of the debugger. See [the debugger](debugger.md). | `debug_list_crashes` with `{}` |
 | `settings` | Lists and changes the gateway's settings. | `settings_list_settings` with `{}` |

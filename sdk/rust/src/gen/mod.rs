@@ -7,6 +7,13 @@ pub mod ahto {
             // @@protoc_insertion_point(ahto.agent.v1)
         }
     }
+    pub mod artifact {
+        // @@protoc_insertion_point(attribute:ahto.artifact.v1)
+        pub mod v1 {
+            include!("ahto/artifact/v1/ahto.artifact.v1.rs");
+            // @@protoc_insertion_point(ahto.artifact.v1)
+        }
+    }
     pub mod base {
         // @@protoc_insertion_point(attribute:ahto.base.v1)
         pub mod v1 {

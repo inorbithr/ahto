@@ -1,0 +1,292 @@
+package task_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/structpb"
+
+	artifactv1 "github.com/inorbithr/ahto/sdk/go/ahto/artifact/v1"
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
+	"github.com/inorbithr/ahto/src/protocol/gatewaytest"
+	"github.com/inorbithr/ahto/src/task"
+	"github.com/inorbithr/ahto/src/testmcp"
+)
+
+const picture = `{"kind":"diagram","title":"t","nodes":[{"id":"a","name":"A","x":0,"y":0,"w":10,"h":10},{"id":"b","name":"B","x":20,"y":0,"w":10,"h":10}],"edges":[{"from":"a","to":"b"}]}`
+
+func code(err error) string { return status.Code(err).String() + ": " + status.Convert(err).Message() }
+
+// Every ArtifactService rpc round-trips through the gateway: over gRPC the writes and the
+// reads with their paging, and a refusal keeps its stable code.
+func TestArtifactServiceGRPC(t *testing.T) {
+	addr, _ := gatewaytest.TaskGateway(t)
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	ctx := t.Context()
+	tasks, c := taskv1.NewTaskServiceClient(conn), artifactv1.NewArtifactServiceClient(conn)
+	proj, err := tasks.AddTask(ctx, &taskv1.AddTaskRequest{Title: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := proj.GetTask().GetId()
+
+	made, err := c.CreateArtifact(ctx, &artifactv1.CreateArtifactRequest{Project: project, Title: "design", Kind: "picture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := made.GetArtifact().GetId()
+	if id == "" || made.GetOp().GetKind() != "artifact.create" || made.GetOp().GetLocal() || made.GetArtifact().GetProject() != project {
+		t.Fatalf("create: %v", made)
+	}
+	pic, err := structpb.NewStruct(mustMap(t, picture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1, err := c.AddVersion(ctx, &artifactv1.AddVersionRequest{Id: id, Note: "first", Body: &artifactv1.AddVersionRequest_Picture{Picture: pic}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, err := c.AddVersion(ctx, &artifactv1.AddVersionRequest{Id: id, Parents: []string{v1.GetOp().GetId()}, Body: &artifactv1.AddVersionRequest_Picture{Picture: pic}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.GetArtifact(ctx, &artifactv1.GetArtifactRequest{Id: id})
+	if err != nil || got.GetArtifact().GetVersions() != 2 || len(got.GetArtifact().GetHeads()) != 1 || got.GetArtifact().GetHeads()[0] != v2.GetOp().GetId() {
+		t.Fatalf("get: %v, %v", got, err)
+	}
+	vs, err := c.ListVersions(ctx, &artifactv1.ListVersionsRequest{Id: id, PageSize: 1})
+	if err != nil || len(vs.GetVersions()) != 1 || vs.GetTotal() != 2 || vs.GetNextPageToken() == "" || vs.GetVersions()[0].GetBody().GetFields()["kind"].GetStringValue() != "diagram" {
+		t.Fatalf("versions page 1: %v, %v", vs, err)
+	}
+	vs2, err := c.ListVersions(ctx, &artifactv1.ListVersionsRequest{Id: id, PageSize: 1, PageToken: vs.GetNextPageToken()})
+	if err != nil || len(vs2.GetVersions()) != 1 || vs2.GetNextPageToken() != "" || vs2.GetVersions()[0].GetId() == vs.GetVersions()[0].GetId() {
+		t.Fatalf("versions page 2: %v, %v", vs2, err)
+	}
+
+	com, err := c.AddComment(ctx, &artifactv1.AddCommentRequest{Id: id, VersionId: v2.GetOp().GetId(), Text: "move it", Element: &artifactv1.Element{Kind: "edge", Id: "a->b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.AddComment(ctx, &artifactv1.AddCommentRequest{Id: id, VersionId: v2.GetOp().GetId(), Text: "x", Element: &artifactv1.Element{Kind: "node", Id: "zz"}}); !strings.HasPrefix(code(err), "InvalidArgument: bad_element") {
+		t.Errorf("unknown element: %s", code(err))
+	}
+	if _, err := c.ResolveComment(ctx, &artifactv1.ResolveCommentRequest{Id: id, CommentId: com.GetOp().GetId(), Resolved: true}); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := c.ListComments(ctx, &artifactv1.ListCommentsRequest{Id: id})
+	if err != nil || len(cs.GetComments()) != 1 || !cs.GetComments()[0].GetResolved() || cs.GetComments()[0].GetElement().GetId() != "a->b" {
+		t.Fatalf("comments: %v, %v", cs, err)
+	}
+
+	// Term's kinds: stored, read back as ops, never folded.
+	if _, err := c.ApproveVersion(ctx, &artifactv1.ApproveVersionRequest{Id: id, VersionId: v2.GetOp().GetId(), Verdict: "run", ShadowDigest: strings.Repeat("a", 64)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CosignVersion(ctx, &artifactv1.CosignVersionRequest{Id: id, VersionId: v2.GetOp().GetId()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SetArtifactRole(ctx, &artifactv1.SetArtifactRoleRequest{Id: id, Member: "peer-b", Role: "viewer"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SetMigrateFloor(ctx, &artifactv1.SetMigrateFloorRequest{Id: id, Contract: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.RetitleArtifact(ctx, &artifactv1.RetitleArtifactRequest{Id: id, Title: "design 2"}); err != nil {
+		t.Fatal(err)
+	}
+	ops, err := c.ListArtifactOps(ctx, &artifactv1.ListArtifactOpsRequest{Id: id})
+	if err != nil || ops.GetTotal() != 10 {
+		t.Fatalf("ops: %v, %v", ops, err)
+	}
+	// A private artifact's ops go to the node-local chain.
+	priv, err := c.CreateArtifact(ctx, &artifactv1.CreateArtifactRequest{Project: project, Title: "mine", Kind: "picture", Private: true})
+	if err != nil || !priv.GetOp().GetLocal() || !priv.GetArtifact().GetPrivate() {
+		t.Fatalf("private: %v, %v", priv, err)
+	}
+	if _, err := c.SetArtifactPrivate(ctx, &artifactv1.SetArtifactPrivateRequest{Id: id, Private: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	list, err := c.ListArtifacts(ctx, &artifactv1.ListArtifactsRequest{Project: project, PageSize: 1})
+	if err != nil || list.GetTotal() != 2 || len(list.GetArtifacts()) != 1 || list.GetNextPageToken() == "" {
+		t.Fatalf("list: %v, %v", list, err)
+	}
+	if _, err := c.RemoveArtifact(ctx, &artifactv1.RemoveArtifactRequest{Id: id}); err != nil {
+		t.Fatal(err)
+	}
+	if list, err = c.ListArtifacts(ctx, &artifactv1.ListArtifactsRequest{Project: project}); err != nil || list.GetTotal() != 1 {
+		t.Fatalf("list after remove: %v, %v", list, err)
+	}
+	if list, err = c.ListArtifacts(ctx, &artifactv1.ListArtifactsRequest{Project: project, IncludeRemoved: true}); err != nil || list.GetTotal() != 2 {
+		t.Fatalf("list with removed: %v, %v", list, err)
+	}
+
+	// Refusals keep their stable code; a missing artifact is not found.
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"bad kind":     {errOf(c.CreateArtifact(ctx, &artifactv1.CreateArtifactRequest{Project: project, Title: "t", Kind: "video"})), "InvalidArgument: bad_body"},
+		"svg":          {errOf(c.AddVersion(ctx, &artifactv1.AddVersionRequest{Id: priv.GetArtifact().GetId(), Body: &artifactv1.AddVersionRequest_Blob{Blob: &artifactv1.BlobRef{Sha256: strings.Repeat("a", 64), Bytes: 5, MediaType: "image/svg+xml"}}})), "InvalidArgument: bad_media_type"},
+		"too large":    {errOf(c.AddVersion(ctx, &artifactv1.AddVersionRequest{Id: priv.GetArtifact().GetId(), Body: &artifactv1.AddVersionRequest_Blob{Blob: &artifactv1.BlobRef{Sha256: strings.Repeat("a", 64), Bytes: 33 << 20, MediaType: "application/json"}}})), "ResourceExhausted: too_large"},
+		"no version":   {errOf(c.AddVersion(ctx, &artifactv1.AddVersionRequest{Id: priv.GetArtifact().GetId()})), "InvalidArgument: bad_body"},
+		"not found":    {errOf(c.GetArtifact(ctx, &artifactv1.GetArtifactRequest{Id: "nope"})), "NotFound"},
+		"removed":      {errOf(c.RetitleArtifact(ctx, &artifactv1.RetitleArtifactRequest{Id: id, Title: "x"})), "NotFound"},
+		"list of none": {errOf(c.ListVersions(ctx, &artifactv1.ListVersionsRequest{Id: "nope"})), "NotFound"},
+	} {
+		if !strings.HasPrefix(code(tc.err), tc.want) {
+			t.Errorf("%s: %s, want %s", name, code(tc.err), tc.want)
+		}
+	}
+	if _, err := c.ListVersions(ctx, &artifactv1.ListVersionsRequest{Id: priv.GetArtifact().GetId(), PageToken: "junk"}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("a token this server did not give: %v", err)
+	}
+}
+
+func errOf[T any](_ T, err error) error { return err }
+
+func mustMap(t *testing.T, s string) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(s), &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// The same service over REST, with the routes of the proto, and as MCP tools.
+func TestArtifactServiceRESTAndMCP(t *testing.T) {
+	addr, _ := gatewaytest.TaskGateway(t)
+	base := "http://" + addr
+	call := func(method, path, body string) (int, map[string]any) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), method, base+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		raw, _ := io.ReadAll(res.Body)
+		var out map[string]any
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("%s %s: %s", method, path, raw)
+		}
+		return res.StatusCode, out
+	}
+	// The write token a loopback gateway with identity off wants is the gateway's rule for
+	// every write, tasks included; the test gateway has none.
+	_, added := call(http.MethodPost, "/v1/tasks", `{"title":"p"}`)
+	project := added["task"].(map[string]any)["id"].(string)
+
+	code, made := call(http.MethodPost, "/v1/artifacts", `{"project":"`+project+`","title":"design","kind":"picture"}`)
+	if code != http.StatusOK {
+		t.Fatalf("create: %d %v", code, made)
+	}
+	id := made["artifact"].(map[string]any)["id"].(string)
+	code, ver := call(http.MethodPost, "/v1/artifacts/"+id+"/versions", `{"picture":`+picture+`}`)
+	if code != http.StatusOK {
+		t.Fatalf("version: %d %v", code, ver)
+	}
+	vid := ver["op"].(map[string]any)["id"].(string)
+	if code, out := call(http.MethodPost, "/v1/artifacts/"+id+"/comments", `{"version_id":"`+vid+`","text":"hi","element":{"kind":"node","id":"a"}}`); code != http.StatusOK {
+		t.Fatalf("comment: %d %v", code, out)
+	}
+	if code, out := call(http.MethodPost, "/v1/artifacts/"+id+"/versions", `{"note":"empty"}`); code != http.StatusBadRequest || !strings.Contains(mustString(t, out), "bad_body") {
+		t.Fatalf("no body: %d %v", code, out)
+	}
+	for _, path := range []string{"/v1/artifacts?project=" + project, "/v1/artifacts/" + id, "/v1/artifacts/" + id + "/versions", "/v1/artifacts/" + id + "/comments", "/v1/artifacts/" + id + "/ops"} {
+		if code, out := call(http.MethodGet, path, ""); code != http.StatusOK || !strings.Contains(mustString(t, out), id) {
+			t.Fatalf("GET %s: %d %v", path, code, out)
+		}
+	}
+	if code, out := call(http.MethodPatch, "/v1/artifacts/"+id, `{"title":"design 2"}`); code != http.StatusOK {
+		t.Fatalf("retitle: %d %v", code, out)
+	}
+	if code, out := call(http.MethodDelete, "/v1/artifacts/"+id, ""); code != http.StatusOK {
+		t.Fatalf("remove: %d %v", code, out)
+	}
+
+	// MCP: every rpc is a tool; the writes carry their need and the reads theirs.
+	s := testmcp.Session(t, base+"/mcp?tools=full", nil)
+	list, err := s.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := map[string]*mcp.Tool{}
+	for _, tool := range list.Tools {
+		have[tool.Name] = tool
+	}
+	for _, name := range []string{"artifact_create_artifact", "artifact_list_artifacts", "artifact_get_artifact", "artifact_retitle_artifact", "artifact_set_artifact_private",
+		"artifact_remove_artifact", "artifact_add_version", "artifact_list_versions", "artifact_add_comment", "artifact_resolve_comment", "artifact_list_comments",
+		"artifact_approve_version", "artifact_cosign_version", "artifact_set_artifact_role", "artifact_set_migrate_floor", "artifact_list_artifact_ops"} {
+		if have[name] == nil {
+			t.Errorf("tool %s is not listed", name)
+		}
+	}
+	res, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "artifact_list_artifacts", Arguments: map[string]any{"project": project, "include_removed": true}})
+	if err != nil || res.IsError {
+		t.Fatalf("artifact_list_artifacts: %+v, %v", res, err)
+	}
+	var text bytes.Buffer
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			text.WriteString(tc.Text)
+		}
+	}
+	if !strings.Contains(text.String(), id) {
+		t.Errorf("the tool answer lacks the artifact: %s", text.String())
+	}
+	for _, c := range res.Content {
+		if _, ok := c.(*mcp.ImageContent); ok {
+			t.Error("a list answers image content")
+		}
+	}
+}
+
+func mustString(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// A public gateway refuses every artifact rpc, reads included: the test walks the service
+// descriptor's own method list, so an rpc added later is covered.
+func TestArtifactServicePublicRefusesEverything(t *testing.T) {
+	st, err := task.Open(t.Context(), task.Settings{Path: filepath.Join(t.TempDir(), "tasks.duckdb")}, task.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	srv := task.NewServer(st, nil)
+	srv.SetPublic(true)
+	desc := artifactv1.ArtifactService_ServiceDesc
+	if want := artifactv1.File_ahto_artifact_v1_artifact_proto.Services().ByName("ArtifactService").Methods().Len(); len(desc.Methods) != want || len(desc.Streams) != 0 {
+		t.Fatalf("%d unary methods of %d, %d streams: add the streams to this test", len(desc.Methods), want, len(desc.Streams))
+	}
+	for _, m := range desc.Methods {
+		_, err := m.Handler(srv.Artifacts(), t.Context(), func(any) error { return nil }, nil)
+		if status.Code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "this gateway is public") {
+			t.Errorf("%s: %v, want PermissionDenied (public)", m.MethodName, err)
+		}
+	}
+}

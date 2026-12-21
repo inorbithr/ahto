@@ -4,9 +4,38 @@ Artifacts (pictures, images, code and sites, with their versions and comments) a
 op log as tasks ([RFC 0066](../atlas/rfc/0066-artifacts-on-the-signed-log.md), [ADR 0094](../atlas/adr/0094-an-artifact-blob-is-wanted-because-a-signed-op-names-it.md)). There is no second store: an artifact op is a row of the task op log whose kind starts with `artifact.`
 and whose scope is `artifact:<id>`.
 
-**Status.** The store is built: the op kinds, their checks and limits, the views, and the private chain. The RPCs,
-REST and MCP tools, the `tasks.write` and `read` grant checks, `WatchArtifacts` and the blob store come in the
-next changes, so today there is no API or CLI for artifacts. This page grows with them.
+**Status.** The store and the API are built: the op kinds, their checks and limits, the views, the private
+chain, and `ArtifactService` over gRPC, REST and MCP. `WatchArtifacts`, the blob store, sync and the
+`artifacts.limits` settings come in the next changes (the limits are RFC 0066's defaults until then).
+
+## The API
+
+`ArtifactService` (`proto/ahto/artifact/v1/artifact.proto`, backend `artifact`) has one rpc per op kind, the same
+over gRPC, REST (the route is in the table) and MCP (the tool is `artifact_` and the rpc in snake case, in the
+`artifact` group: `/mcp?tools=artifact`). A write answers the op it wrote; for `AddVersion` and `AddComment` the
+op's id is the id of the new version or comment. A write takes an `Idempotency-Key` like every other write.
+
+| Rpc | Needs | REST |
+|---|---|---|
+| `CreateArtifact` | `tasks.write` | `POST /v1/artifacts` |
+| `RetitleArtifact` | `tasks.write` | `PATCH /v1/artifacts/{id}` |
+| `SetArtifactPrivate` | `tasks.write` | `POST /v1/artifacts/{id}/private` |
+| `RemoveArtifact` | `tasks.write` | `DELETE /v1/artifacts/{id}` |
+| `AddVersion` | `tasks.write` | `POST /v1/artifacts/{id}/versions` |
+| `AddComment`, `ResolveComment` | `tasks.write` | `POST /v1/artifacts/{id}/comments`, `.../comments/{comment_id}/resolve` |
+| `ApproveVersion`, `CosignVersion` | `tasks.write` | `POST /v1/artifacts/{id}/approvals`, `.../cosigns` |
+| `SetArtifactRole`, `SetMigrateFloor` | `tasks.write` | `POST /v1/artifacts/{id}/roles`, `.../migrate-floor` |
+| `ListArtifacts`, `GetArtifact` | `read` | `GET /v1/artifacts`, `GET /v1/artifacts/{id}` |
+| `ListVersions`, `ListComments`, `ListArtifactOps` | `read` | `GET /v1/artifacts/{id}/versions`, `.../comments`, `.../ops` |
+
+Reads that list are paged with `page_size` and `page_token` ([ADR 0004](../atlas/adr/0004-one-paging-rule-for-every-list-rpc.md));
+artifacts come oldest first with their heads, versions and comments newest first, ops in log order (the only
+place an approval, a role, a cosign or a floor can be read: ahto does not fold them). A write needs the
+`tasks.write` grant and a read needs `read` (a write grant does not imply read); `docs/grants.md` lists both. A
+grant scoped to a repository does not cover artifacts yet: only a network-wide `tasks.write` writes. A public
+gateway answers every artifact rpc `permission_denied` ("artifacts are the owner's own; this gateway is public").
+There is no CLI command yet. The MCP tools return text only; the version of an image or a recording names its
+blob by hash, and a tool returns a raster image as image content only once the blob store holds the bytes.
 
 ## Op kinds
 
@@ -46,5 +75,5 @@ peer already holds stays.
 
 ## Not built yet
 
-Proto, REST and MCP surfaces and their grants, `WatchArtifacts`, the blob store, sync, `artifacts.limits`
-settings, and the check of the op body on import.
+`WatchArtifacts`, the blob store (`PutBlob`, `GetBlob`, the MCP image content), sync, `artifacts.limits`
+settings, per-repository scoped grants for artifacts, and the check of the op body on import.
