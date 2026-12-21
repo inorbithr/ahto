@@ -2,18 +2,24 @@ package p2p
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/libp2p/go-libp2p"
+	"github.com/libp2p/go-libp2p/core/event"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/p2p/host/autorelay"
+	"github.com/libp2p/go-libp2p/p2p/host/eventbus"
+	circuitv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/client"
 	pbv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/pb"
 	relayv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
 	ma "github.com/multiformats/go-multiaddr"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog"
 )
 
@@ -324,7 +330,148 @@ func (nd *Node) relayClientOption() libp2p.Option {
 		autorelay.WithMinCandidates(1),
 		autorelay.WithBackoff(time.Minute),
 		autorelay.WithMinInterval(10*time.Second),
+		autorelay.WithMetricsTracer(reservationTracer{autorelayBase(), nd}),
 	)
+}
+
+// autorelayBase is autorelay's own tracer, which the one we hand it must wrap (its interface has
+// unexported types). It has a registry of its own, so nothing lands in the process-wide one.
+var autorelayBase = sync.OnceValue(func() autorelay.MetricsTracer {
+	return autorelay.NewMetricsTracer(autorelay.WithRegisterer(prometheus.NewRegistry()))
+})
+
+// reservationTracer hears every reservation request autorelay makes, to say a refusal once.
+type reservationTracer struct {
+	autorelay.MetricsTracer
+	nd *Node
+}
+
+func (t reservationTracer) ReservationRequestFinished(_ bool, err error) {
+	if err != nil {
+		t.nd.relayRefused(err)
+	}
+	t.nd.relaysChanged()
+}
+
+func (t reservationTracer) ReservationEnded(int) { t.nd.relaysChanged() }
+
+// startRelayFinder lets autorelay look for relays while AutoNAT has no answer. AutoRelay starts on
+// a reachability event, and AutoNAT with a few peers (a node in a container behind NAT) never sends
+// one: it stays Unknown, so a node that asked for relays (nat.relay_client) would never reserve. One
+// stateful Unknown event starts it (go-libp2p runs the finder for Unknown and Private alike); AutoNAT's
+// own answer still replaces it, and Public stops the finder. The explicit nat.reachability settings
+// are left alone: they already send their own event.
+func (nd *Node) startRelayFinder() {
+	em, err := (*nd.hp.Load()).EventBus().Emitter(new(event.EvtLocalReachabilityChanged), eventbus.Stateful)
+	if err != nil {
+		nd.lg.Warn().Err(err).Str("network", nd.n.ID).Msg("p2p: relay client could not start while reachability is unknown")
+		return
+	}
+	// The emitter stays open: closing it could drop the retained event, and the host closes the bus.
+	_ = em.Emit(event.EvtLocalReachabilityChanged{Reachability: network.ReachabilityUnknown})
+}
+
+// relayProtectTag is the connection-manager tag autorelay protects a relay's connection with while
+// it holds a reservation there (go-libp2p's own constant, not exported). Its tracer says a
+// reservation changed but not on which relay; this tag says.
+const relayProtectTag = "autorelay"
+
+// relayWatch is the relays the node held when it last looked, and the last refusal it wrote, so
+// each change is one log line.
+type relayWatch struct {
+	mu      sync.Mutex
+	held    map[peer.ID]struct{}
+	refused string
+}
+
+// heldRelays are the network's relays that hold a reservation for this node now: autorelay
+// protects the connection of each, and a relay we lost the connection to holds none for us.
+func (nd *Node) heldRelays() []relayEntry {
+	hp := nd.hp.Load()
+	if hp == nil {
+		return nil
+	}
+	h := *hp
+	return slices.DeleteFunc(nd.relayEntries(), func(e relayEntry) bool {
+		return !h.ConnManager().IsProtected(e.id, relayProtectTag) || h.Network().Connectedness(e.id) != network.Connected
+	})
+}
+
+// relayAddrsNow are the circuit addresses the node holds: each held relay's address with
+// /p2p/<relay>/p2p-circuit, where a peer off the local network reaches this node. Sorted; none
+// without a reservation. It does not hold mu (relayEntries takes it).
+func (nd *Node) relayAddrsNow() []ma.Multiaddr {
+	var out []ma.Multiaddr
+	for _, e := range nd.heldRelays() {
+		for _, a := range slices.Concat(e.configured, e.learned) {
+			if isCircuit(a) {
+				continue
+			}
+			full, err := peer.AddrInfoToP2pAddrs(&peer.AddrInfo{ID: e.id, Addrs: []ma.Multiaddr{a}})
+			if err != nil {
+				continue
+			}
+			out = append(out, full[0].Encapsulate(circuitSuffix))
+		}
+	}
+	slices.SortFunc(out, func(a, b ma.Multiaddr) int { return strings.Compare(a.String(), b.String()) })
+	return slices.CompactFunc(out, ma.Multiaddr.Equal)
+}
+
+var circuitSuffix = ma.StringCast("/p2p-circuit")
+
+// relaysChanged compares the relays holding a reservation with those last seen and logs each
+// change once: autorelay calls it when a request finishes or a reservation ends, never per refresh.
+func (nd *Node) relaysChanged() {
+	now := nd.heldRelays()
+	nd.rw.mu.Lock()
+	defer nd.rw.mu.Unlock()
+	next := make(map[peer.ID]struct{}, len(now))
+	for _, e := range now {
+		next[e.id] = struct{}{}
+		if _, ok := nd.rw.held[e.id]; !ok {
+			nd.rw.refused = ""
+			nd.lg.Info().Str("network", nd.n.ID).Str("relay", e.id.String()).Msg("p2p: relay reservation held")
+		}
+	}
+	for id := range nd.rw.held {
+		if _, ok := next[id]; !ok {
+			nd.lg.Info().Str("network", nd.n.ID).Str("relay", id.String()).Str("reason", nd.lostReason(id)).Msg("p2p: relay reservation lost")
+			// autorelay forgets a relay whose connection closed without lifting its protection; left
+			// there, the next connection to that relay would look like a held reservation.
+			(*nd.hp.Load()).ConnManager().Unprotect(id, relayProtectTag)
+		}
+	}
+	nd.rw.held = next
+}
+
+// lostReason is the likeliest cause of a reservation that is gone, from what the node can see.
+func (nd *Node) lostReason(id peer.ID) string {
+	if nd.h.Network().Connectedness(id) != network.Connected {
+		return "the connection to the relay closed"
+	}
+	if !slices.ContainsFunc(nd.relayEntries(), func(e relayEntry) bool { return e.id == id }) {
+		return "the relay is no longer in the network's relay list"
+	}
+	return "the relay ended it or it was not renewed"
+}
+
+// relayRefused logs a failed reservation request once per distinct answer until a reservation is
+// held again (autorelay asks again every minute). A relay's own answer (an ACL refusal, a full
+// relay) is named by its status; the client is not told which relay answered.
+func (nd *Node) relayRefused(err error) {
+	status, why := pbv2.Status_CONNECTION_FAILED.String(), err.Error()
+	if re, ok := errors.AsType[circuitv2.ReservationError](err); ok {
+		status, why = pbv2.Status_name[int32(re.Status)], re.Reason
+	}
+	key := status + " " + why
+	nd.rw.mu.Lock()
+	same := nd.rw.refused == key
+	nd.rw.refused = key
+	nd.rw.mu.Unlock()
+	if !same {
+		nd.lg.Info().Str("network", nd.n.ID).Str("status", status).Str("reason", why).Msg("p2p: relay reservation refused")
+	}
 }
 
 // limitedProtocols is the one list of member streams allowed on a relayed (limited)
