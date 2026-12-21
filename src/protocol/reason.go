@@ -20,6 +20,12 @@ const (
 	// ReasonPhoneLinkDisabled: a PhoneLinkService call on a gateway with p2p.phone.enabled off
 	// (not_found; RFC 0052).
 	ReasonPhoneLinkDisabled = "phone_link_disabled"
+	// ReasonIdentityOff: a call to an identity rpc on a gateway that has no identity service, and
+	// no network founded on this node waits for a restart. ReasonRestartRequired: the same call
+	// when a network was founded or joined since the gateway started, so the identity service
+	// mounts at its next start.
+	ReasonIdentityOff     = "identity_off"
+	ReasonRestartRequired = "restart_required"
 	// ReasonForeignOrigin: a write that carries the session cookie from a page that is not the
 	// gateway's own origin.
 	ReasonForeignOrigin = "foreign_origin"

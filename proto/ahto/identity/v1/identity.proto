@@ -449,6 +449,18 @@ service IdentityService {
     option (ahto.options.v1.long_lived) = true;
     option (google.api.http) = {get: "/v1/identity/provider/signins/{sign_in_id}/watch"};
   }
+  // Ends a sign-in the caller started and no longer wants: its state is spent like a finished
+  // one, and a watch on it ends with the reason cancelled. Idempotent: a sign-in already
+  // cancelled, finished or expired answers OK. Needs the completion_key StartProviderSignIn
+  // gave the starting caller; a wrong one is refused with PERMISSION_DENIED, an unknown
+  // sign_in_id with NOT_FOUND. No session.
+  rpc CancelSignIn(CancelSignInRequest) returns (CancelSignInResponse) {
+    option (ahto.options.v1.needs) = NEED_PUBLIC;
+    option (google.api.http) = {
+      post: "/v1/identity/provider/signins/{sign_in_id}/cancel"
+      body: "*"
+    };
+  }
   // Binds a device key to the person a provider sign-in proved, with the binding token the
   // watch gave and a possession proof over a nonce of CreateSignInChallenge. A newcomer is
   // made a person first (an invite, a join and a link, as one sequence of log entries); a
@@ -1825,6 +1837,11 @@ message SignInRules {
   int32 removals_per_admin_hour = 12;
   // See removals_per_admin_hour.
   int32 removals_per_network_hour = 13;
+  // Set once, when a network is founded on this node: the first provider sign-in on this
+  // machine binds the founder (the person of the node's own admin key) and every sign-in after
+  // it is admitted by hand. It is open only while no account is linked to anyone, and it never
+  // gives the founder a role the founder does not already hold.
+  bool founder_signs_in_first = 14;
 }
 
 // StartProviderSignInRequest starts a sign-in with an outside account (atlas/rfc/0059, 4.1).
@@ -1877,6 +1894,15 @@ message CompleteSignInRequest {
 }
 
 message CompleteSignInResponse {}
+
+message CancelSignInRequest {
+  // The sign_in_id StartProviderSignIn gave.
+  string sign_in_id = 1;
+  // The completion_key StartProviderSignIn gave the starting caller: only that caller may cancel.
+  bytes completion_key = 2;
+}
+
+message CancelSignInResponse {}
 
 message WatchSignInRequest {
   // The sign_in_id StartProviderSignIn gave: 256 random bits, the capability to watch that one sign-in.

@@ -70,6 +70,9 @@ type Caller struct {
 	remotePublic bool
 	// Addr is the client key of the request (clientOf), "" for a person at this machine.
 	Addr string
+	// Host is the address the caller reached the gateway on: the Host header, or X-Forwarded-Host
+	// when the socket peer is on this machine or in protocol.trusted_proxies and allow_remote is on.
+	Host string
 	grpc bool
 	w    http.ResponseWriter
 }
@@ -77,6 +80,15 @@ type Caller struct {
 // IsLoopback reports whether c is Loopback (on this machine, and with allow_remote on, with the
 // write token). False for nil.
 func (c *Caller) IsLoopback() bool { return c != nil && c.Loopback }
+
+// ReachedAt is the address the caller reached the gateway on (Host), "" for none. A published
+// port of a gateway in a container shows here as the host's address, not the container's.
+func (c *Caller) ReachedAt() string {
+	if c == nil {
+		return ""
+	}
+	return c.Host
+}
 
 // LocalSocket reports whether c came from this machine's socket with no proxy marking it
 // (SocketLocal), or is Loopback. False for nil.

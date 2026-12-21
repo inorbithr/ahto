@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -122,6 +123,7 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		}
 		g.refreshSoon()
 		caller.SocketLocal = local
+		caller.Host = g.reachedAt(r)
 		caller.Addr = v.client
 		caller.remotePublic = g.opts.Public && !local // a public node sits behind a proxy that ends TLS: its session cookie is Secure whatever the hop to it
 		// With allow_remote a proxy on this machine that adds no forwarding header and is not
@@ -183,6 +185,17 @@ func cookieOriginRefused(r *http.Request, c *Caller) bool {
 
 // forwarded reports whether r carries a header a proxy adds for what it forwards:
 // Forwarded, any X-Forwarded-*, X-Real-IP or CF-Connecting-IP (clientOf reads some of them).
+// reachedAt is the address the caller reached the gateway on: the Host header, or the first
+// X-Forwarded-Host when allow_remote is on and the socket peer is on this machine or in
+// trusted_proxies. Any other peer's forwarding header is the caller's to choose and is ignored.
+func (g *Gateway) reachedAt(r *http.Request) string {
+	if f := r.Header.Get("X-Forwarded-Host"); f != "" && g.settings.AllowRemote && (loopback.Addr(r.RemoteAddr) || g.trustedPeer(r.RemoteAddr)) {
+		first, _, _ := strings.Cut(f, ",")
+		return strings.TrimSpace(first)
+	}
+	return r.Host
+}
+
 func forwarded(r *http.Request) bool {
 	for k := range r.Header {
 		switch k = http.CanonicalHeaderKey(k); {
@@ -322,7 +335,42 @@ func (g *Gateway) rest(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, Problem{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "the route does not take " + r.Method})
 		return
 	}
+	if off := g.opts.IdentityOff; off != nil && g.identityRoute(r.Method, path) {
+		reason, msg := off(r.Context())
+		writeProblem(w, FromError(ReasonStatus(codes.FailedPrecondition, reason, msg, nil)))
+		return
+	}
 	writeProblem(w, FromError(status.Error(codes.NotFound, "no route matches the path")))
+}
+
+// identityRoutes is every REST route of the identity service, for the gateway that has none to
+// serve: the answer for them says why (Options.IdentityOff).
+var identityRoutes = sync.OnceValue(func() []*transcode.Rpc {
+	var out []*transcode.Rpc
+	for _, rpc := range CatalogRpcs() {
+		if rpc.Backend == "identity" {
+			out = append(out, rpc)
+		}
+	}
+	return out
+})
+
+// identityRoute reports whether verb and path are a route of the identity service this gateway
+// does not serve.
+func (g *Gateway) identityRoute(verb, path string) bool {
+	for _, b := range g.backends {
+		if b.name == "identity" {
+			return false
+		}
+	}
+	for _, rpc := range identityRoutes() {
+		for _, bd := range rpc.Bindings {
+			if _, ok := bd.Template.Match(path); ok && bd.Verb == verb {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rpc *transcode.Rpc, b transcode.Binding, vars map[string]string) {

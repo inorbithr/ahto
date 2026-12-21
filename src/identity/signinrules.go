@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"time"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/identity/provider"
@@ -93,6 +94,12 @@ func (s *Service) SetSignInRules(ctx context.Context, req *identityv1.SetSignInR
 	if r == nil {
 		r = &identityv1.SignInRules{}
 	}
+	return s.putSignInRules(cur.cred, r)
+}
+
+// putSignInRules is the one writer of the sign-in rules: SetSignInRules writes the caller's, and
+// FoundSignIn the founding network's, through the same checks, approval, fence and entry.
+func (s *Service) putSignInRules(actor []byte, r *identityv1.SignInRules) (*identityv1.SetSignInRulesResponse, error) {
 	snap := s.log.Snapshot()
 	if err := checkProviders(r); err != nil {
 		return nil, err
@@ -119,17 +126,65 @@ func (s *Service) SetSignInRules(ctx context.Context, req *identityv1.SetSignInR
 		if p2p.TimeAhead(uint64(max(s.log.LastTime().Unix(), 0))) {
 			return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonClockBehindLog, "the log's last entry is stamped ahead of this node's clock; try again once the clock has passed it", nil)
 		}
-		if _, err := s.write(p2p.Draft{Kind: p2p.KindMinReader, Arg: p2p.SsoReader}, cur.cred, "needed by the sign-in rules"); err != nil {
+		if _, err := s.write(p2p.Draft{Kind: p2p.KindMinReader, Arg: p2p.SsoReader}, actor, "needed by the sign-in rules"); err != nil {
 			return nil, err
 		}
 	}
-	if _, err := s.write(p2p.Draft{Kind: p2p.KindSsoRules, Arg: 1, F: [][]byte{b}}, cur.cred, ""); err != nil {
+	if _, err := s.write(p2p.Draft{Kind: p2p.KindSsoRules, Arg: 1, F: [][]byte{b}}, actor, ""); err != nil {
 		if errors.Is(err, errNeedsApproval) {
 			return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonNeedsApproval, "changing the sign-in rules needs approvals from k holders", nil)
 		}
 		return nil, err
 	}
 	return &identityv1.SetSignInRulesResponse{Rules: r, Providers: s.providerStatus(r)}, nil
+}
+
+// foundingRetry is how long FoundSignIn waits before it looks again at a log that is not ready.
+var foundingRetry = 2 * time.Second
+
+// FoundSignIn writes the first sign-in rules of a network founded on this node, once: SignIn.Founding
+// providers on, every newcomer admitted by hand, and the first account on this machine the
+// founder's (founder_signs_in_first). It writes through putSignInRules, the writer SetSignInRules
+// uses, signed by the node's own key. It waits for the log's genesis and for this node to lead the
+// authority group, and returns when the rules are written, when any rules were written before
+// (the fence of the first write marks that, so rules an admin set or cleared are never written
+// over), when an account is linked already, or when ctx ends.
+func (s *Service) FoundSignIn(ctx context.Context) {
+	if !s.on() || s.SignIn == nil || len(s.SignIn.Founding) == 0 {
+		return
+	}
+	for {
+		if s.foundSignIn() {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(foundingRetry):
+		}
+	}
+}
+
+// foundSignIn is one try of FoundSignIn: true when it is finished.
+func (s *Service) foundSignIn() bool {
+	snap := s.log.Snapshot()
+	if snap.Rotation().MinReader >= p2p.SsoReader || snap.HasLinks() {
+		return true // rules were written before, or someone signed in: not a fresh network
+	}
+	if s.log.Fingerprint() == "" {
+		return false // no genesis yet
+	}
+	if _, _, err := s.founder(); err != nil {
+		return false // this node's key is not a person: it did not found this network
+	}
+	cred, err := p2p.KeyV2(s.Key)
+	if err != nil {
+		return false
+	}
+	_, err = s.putSignInRules(cred, &identityv1.SignInRules{
+		Providers: s.SignIn.Founding, AdmitByHand: true, FounderSignsInFirst: true,
+	})
+	return err == nil
 }
 
 // checkProviders refuses a provider that no sign-in can use: unknown, twice, or with no client id.

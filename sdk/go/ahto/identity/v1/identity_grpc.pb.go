@@ -73,6 +73,7 @@ const (
 	IdentityService_FinishProviderSignIn_FullMethodName   = "/ahto.identity.v1.IdentityService/FinishProviderSignIn"
 	IdentityService_CompleteSignIn_FullMethodName         = "/ahto.identity.v1.IdentityService/CompleteSignIn"
 	IdentityService_WatchSignIn_FullMethodName            = "/ahto.identity.v1.IdentityService/WatchSignIn"
+	IdentityService_CancelSignIn_FullMethodName           = "/ahto.identity.v1.IdentityService/CancelSignIn"
 	IdentityService_BindDeviceKey_FullMethodName          = "/ahto.identity.v1.IdentityService/BindDeviceKey"
 	IdentityService_GetSignInRules_FullMethodName         = "/ahto.identity.v1.IdentityService/GetSignInRules"
 	IdentityService_SetSignInRules_FullMethodName         = "/ahto.identity.v1.IdentityService/SetSignInRules"
@@ -300,6 +301,12 @@ type IdentityServiceClient interface {
 	// key, pending approval, refused, expired. The app never sees a code, a verifier or a
 	// provider token. The sign_in_id (256 random bits) is the capability. No session.
 	WatchSignIn(ctx context.Context, in *WatchSignInRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSignInResponse], error)
+	// Ends a sign-in the caller started and no longer wants: its state is spent like a finished
+	// one, and a watch on it ends with the reason cancelled. Idempotent: a sign-in already
+	// cancelled, finished or expired answers OK. Needs the completion_key StartProviderSignIn
+	// gave the starting caller; a wrong one is refused with PERMISSION_DENIED, an unknown
+	// sign_in_id with NOT_FOUND. No session.
+	CancelSignIn(ctx context.Context, in *CancelSignInRequest, opts ...grpc.CallOption) (*CancelSignInResponse, error)
 	// Binds a device key to the person a provider sign-in proved, with the binding token the
 	// watch gave and a possession proof over a nonce of CreateSignInChallenge. A newcomer is
 	// made a person first (an invite, a join and a link, as one sequence of log entries); a
@@ -757,6 +764,16 @@ func (c *identityServiceClient) WatchSignIn(ctx context.Context, in *WatchSignIn
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type IdentityService_WatchSignInClient = grpc.ServerStreamingClient[WatchSignInResponse]
 
+func (c *identityServiceClient) CancelSignIn(ctx context.Context, in *CancelSignInRequest, opts ...grpc.CallOption) (*CancelSignInResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CancelSignInResponse)
+	err := c.cc.Invoke(ctx, IdentityService_CancelSignIn_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *identityServiceClient) BindDeviceKey(ctx context.Context, in *BindDeviceKeyRequest, opts ...grpc.CallOption) (*BindDeviceKeyResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(BindDeviceKeyResponse)
@@ -1027,6 +1044,12 @@ type IdentityServiceServer interface {
 	// key, pending approval, refused, expired. The app never sees a code, a verifier or a
 	// provider token. The sign_in_id (256 random bits) is the capability. No session.
 	WatchSignIn(*WatchSignInRequest, grpc.ServerStreamingServer[WatchSignInResponse]) error
+	// Ends a sign-in the caller started and no longer wants: its state is spent like a finished
+	// one, and a watch on it ends with the reason cancelled. Idempotent: a sign-in already
+	// cancelled, finished or expired answers OK. Needs the completion_key StartProviderSignIn
+	// gave the starting caller; a wrong one is refused with PERMISSION_DENIED, an unknown
+	// sign_in_id with NOT_FOUND. No session.
+	CancelSignIn(context.Context, *CancelSignInRequest) (*CancelSignInResponse, error)
 	// Binds a device key to the person a provider sign-in proved, with the binding token the
 	// watch gave and a possession proof over a nonce of CreateSignInChallenge. A newcomer is
 	// made a person first (an invite, a join and a link, as one sequence of log entries); a
@@ -1176,6 +1199,9 @@ func (UnimplementedIdentityServiceServer) CompleteSignIn(context.Context, *Compl
 }
 func (UnimplementedIdentityServiceServer) WatchSignIn(*WatchSignInRequest, grpc.ServerStreamingServer[WatchSignInResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchSignIn not implemented")
+}
+func (UnimplementedIdentityServiceServer) CancelSignIn(context.Context, *CancelSignInRequest) (*CancelSignInResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CancelSignIn not implemented")
 }
 func (UnimplementedIdentityServiceServer) BindDeviceKey(context.Context, *BindDeviceKeyRequest) (*BindDeviceKeyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method BindDeviceKey not implemented")
@@ -1912,6 +1938,24 @@ func _IdentityService_WatchSignIn_Handler(srv interface{}, stream grpc.ServerStr
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type IdentityService_WatchSignInServer = grpc.ServerStreamingServer[WatchSignInResponse]
 
+func _IdentityService_CancelSignIn_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelSignInRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).CancelSignIn(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_CancelSignIn_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).CancelSignIn(ctx, req.(*CancelSignInRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _IdentityService_BindDeviceKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(BindDeviceKeyRequest)
 	if err := dec(in); err != nil {
@@ -2156,6 +2200,10 @@ var IdentityService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CompleteSignIn",
 			Handler:    _IdentityService_CompleteSignIn_Handler,
+		},
+		{
+			MethodName: "CancelSignIn",
+			Handler:    _IdentityService_CancelSignIn_Handler,
 		},
 		{
 			MethodName: "BindDeviceKey",
