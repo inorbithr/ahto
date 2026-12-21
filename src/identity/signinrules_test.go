@@ -2,7 +2,6 @@ package identity
 
 import (
 	"context"
-	"crypto"
 	"slices"
 	"testing"
 	"time"
@@ -29,6 +28,9 @@ func bareRules(t *testing.T) (*ssoFix, context.Context) {
 		Seed:    f.seed, Port: 8088,
 		Base: map[string]provider.Config{provider.NameGoogle: f.ps.GoogleConfig(), provider.NameGitHub: f.ps.GitHubConfig()},
 	}
+	// One clock, the real one, for the log (which stamps entries with it) and the service: a frozen
+	// service clock fell a second behind the log's own stamps and the log refused the write.
+	f.svc.setNow(time.Now)
 	return f, ctx(origin, sessionID(t, f.session(t, f.person(t, "chief", RoleAdmin, ""))))
 }
 
@@ -190,27 +192,53 @@ func TestSignInRequestsDecide(t *testing.T) {
 	}
 }
 
-// With a holder set standing the rules need k approvals; the call says so, and writes nothing.
+// With a holder set standing the rules need k approvals: the call says so before it writes
+// anything, the reader fence included, so a refused call leaves the log as it was. The network
+// here is fenced at the co-sign reader only, so the sign-in fence is still to be written.
 func TestSetSignInRulesNeedsApproval(t *testing.T) {
 	f, c := bareRules(t)
-	f.svc.Writer = refusing{f.svc.Writer, p2p.ErrNeedsApproval}
+	var hashes []byte
+	for _, id := range []string{"h1", "h2", "h3", "h4"} {
+		k, _ := p2p.KeyV2(f.person(t, id, RoleMember, ""))
+		h := p2p.HolderHash(k)
+		hashes = append(hashes, h[:]...)
+	}
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindMinReader, Arg: p2p.CosignReader})
+	if _, err := f.log.Add(f.ca, p2p.Draft{Kind: p2p.KindHolders, Arg: 3, F: [][]byte{hashes}}); err != nil {
+		t.Fatal(err)
+	}
+	n := f.log.Len()
+	for range 2 {
+		_, err := f.client.SetSignInRules(c, &identityv1.SetSignInRulesRequest{Rules: goodRules()})
+		if status.Code(err) != codes.FailedPrecondition || protocol.Reason(err) != ReasonNeedsApproval {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	if f.log.Len() != n || f.log.Snapshot().Rotation().MinReader != p2p.CosignReader {
+		t.Fatalf("a refused call wrote %d entries, fence %d", f.log.Len()-n, f.log.Snapshot().Rotation().MinReader)
+	}
+}
+
+// The fence turns on the log time rule, which the log refuses while its last entry is stamped
+// past the clock: the call says so and writes nothing, and goes through once the clock has passed it.
+func TestSetSignInRulesFutureLastEntry(t *testing.T) {
+	f, c := bareRules(t)
+	ahead := time.Now().Add(time.Hour)
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindPerson, Time: uint64(ahead.Unix()), F: [][]byte{[]byte("late"), []byte("late")}}) //nolint:gosec // a test time
+	n := f.log.Len()
 	_, err := f.client.SetSignInRules(c, &identityv1.SetSignInRulesRequest{Rules: goodRules()})
-	if status.Code(err) != codes.FailedPrecondition || protocol.Reason(err) != ReasonNeedsApproval {
-		t.Fatalf("err = %v", err)
+	if status.Code(err) != codes.FailedPrecondition || protocol.Reason(err) != ReasonClockBehindLog || f.log.Len() != n {
+		t.Fatalf("err = %v, entries written %d", err, f.log.Len()-n)
 	}
-}
-
-// refusing answers a KindSsoRules entry with err, as the log does when no quorum approved it.
-type refusing struct {
-	Writer
-	err error
-}
-
-func (r refusing) Add(k crypto.Signer, d p2p.Draft, w time.Duration) ([]byte, error) {
-	if d.Kind == p2p.KindSsoRules {
-		return nil, r.err
+	later := func() time.Time { return ahead.Add(time.Minute) }
+	t.Cleanup(p2p.SetClockForTest(later))
+	f.svc.setNow(later)
+	if _, err := f.client.SetSignInRules(c, &identityv1.SetSignInRulesRequest{Rules: goodRules()}); err != nil {
+		t.Fatalf("after the clock passed the entry: %v", err)
 	}
-	return r.Writer.Add(k, d, w)
+	if f.log.Snapshot().Rotation().MinReader != p2p.SsoReader || f.log.Snapshot().SignInRules() == nil {
+		t.Fatal("fence or rules missing")
+	}
 }
 
 // signInRules and the provider check run once per provider start, so this is their whole cost.

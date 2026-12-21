@@ -7605,14 +7605,16 @@ func (x *ExportAuditEventsResponse) GetEvent() *AuditEvent {
 
 // ProviderConfig is one provider the network's sign-in rules turn on.
 type ProviderConfig struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Provider Provider               `protobuf:"varint,1,opt,name=provider,proto3,enum=ahto.identity.v1.Provider" json:"provider,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Google or GitHub.
+	Provider Provider `protobuf:"varint,1,opt,name=provider,proto3,enum=ahto.identity.v1.Provider" json:"provider,omitempty"`
 	// The public client id of the network's app at the provider. The client secret is a
 	// setting of the authority node and never goes in the log.
 	ClientId string `protobuf:"bytes,2,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
 	// A second public client for the phone app: its app-link redirect. Empty: the phone does
 	// not sign in with this provider.
-	MobileClientId    string `protobuf:"bytes,3,opt,name=mobile_client_id,json=mobileClientId,proto3" json:"mobile_client_id,omitempty"`
+	MobileClientId string `protobuf:"bytes,3,opt,name=mobile_client_id,json=mobileClientId,proto3" json:"mobile_client_id,omitempty"`
+	// The app link the phone's browser returns to; it must be exactly the one the app uses.
 	MobileRedirectUri string `protobuf:"bytes,4,opt,name=mobile_redirect_uri,json=mobileRedirectUri,proto3" json:"mobile_redirect_uri,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
@@ -7679,7 +7681,8 @@ func (x *ProviderConfig) GetMobileRedirectUri() string {
 // OrgRule maps a GitHub organisation, and optionally one team, to the grants a person gets.
 type OrgRule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Org   string                 `protobuf:"bytes,1,opt,name=org,proto3" json:"org,omitempty"`
+	// The GitHub organisation's login.
+	Org string `protobuf:"bytes,1,opt,name=org,proto3" json:"org,omitempty"`
 	// Empty means every member of the organisation.
 	Team string `protobuf:"bytes,2,opt,name=team,proto3" json:"team,omitempty"`
 	// Grants by name, as an invite takes them (read, tasks.write). network.admin is refused
@@ -7772,7 +7775,8 @@ type SignInRules struct {
 	GoneMinGap *durationpb.Duration `protobuf:"bytes,11,opt,name=gone_min_gap,json=goneMinGap,proto3" json:"gone_min_gap,omitempty"`
 	// Ungated removals and suspensions one signer may make per hour of log time (0 means 5),
 	// and all signers together (0 means 10).
-	RemovalsPerAdminHour   int32 `protobuf:"varint,12,opt,name=removals_per_admin_hour,json=removalsPerAdminHour,proto3" json:"removals_per_admin_hour,omitempty"`
+	RemovalsPerAdminHour int32 `protobuf:"varint,12,opt,name=removals_per_admin_hour,json=removalsPerAdminHour,proto3" json:"removals_per_admin_hour,omitempty"`
+	// See removals_per_admin_hour.
 	RemovalsPerNetworkHour int32 `protobuf:"varint,13,opt,name=removals_per_network_hour,json=removalsPerNetworkHour,proto3" json:"removals_per_network_hour,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
@@ -8765,8 +8769,9 @@ func (x *GetSignInRulesResponse) GetProviders() []*ProviderStatus {
 
 // SetSignInRulesRequest carries the whole set; there is no merge.
 type SetSignInRulesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Rules         *SignInRules           `protobuf:"bytes,1,opt,name=rules,proto3" json:"rules,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The whole set, which replaces the one in force.
+	Rules         *SignInRules `protobuf:"bytes,1,opt,name=rules,proto3" json:"rules,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9019,9 +9024,11 @@ func (x *SignInRequest) GetExpiresAt() *timestamppb.Timestamp {
 }
 
 type ListSignInRequestsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	PageSize      int32                  `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	PageToken     string                 `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// At most this many requests (default 50, at most 200).
+	PageSize int32 `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// The next_page_token of the last page.
+	PageToken     string `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9131,9 +9138,11 @@ func (x *ListSignInRequestsResponse) GetTotalSize() int64 {
 }
 
 type DecideSignInRequestRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Approve       bool                   `protobuf:"varint,2,opt,name=approve,proto3" json:"approve,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The request's id, from ListSignInRequests.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// True lets the newcomer bind a device key; false refuses the sign-in.
+	Approve       bool `protobuf:"varint,2,opt,name=approve,proto3" json:"approve,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

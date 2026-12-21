@@ -4278,6 +4278,8 @@ export const ExportAuditEventsResponseSchema: GenMessage<ExportAuditEventsRespon
  */
 export type ProviderConfig = Message<"ahto.identity.v1.ProviderConfig"> & {
   /**
+   * Google or GitHub.
+   *
    * @generated from field: ahto.identity.v1.Provider provider = 1;
    */
   provider: Provider;
@@ -4299,6 +4301,8 @@ export type ProviderConfig = Message<"ahto.identity.v1.ProviderConfig"> & {
   mobileClientId: string;
 
   /**
+   * The app link the phone's browser returns to; it must be exactly the one the app uses.
+   *
    * @generated from field: string mobile_redirect_uri = 4;
    */
   mobileRedirectUri: string;
@@ -4318,6 +4322,8 @@ export const ProviderConfigSchema: GenMessage<ProviderConfig> = /*@__PURE__*/
  */
 export type OrgRule = Message<"ahto.identity.v1.OrgRule"> & {
   /**
+   * The GitHub organisation's login.
+   *
    * @generated from field: string org = 1;
    */
   org: string;
@@ -4442,6 +4448,8 @@ export type SignInRules = Message<"ahto.identity.v1.SignInRules"> & {
   removalsPerAdminHour: number;
 
   /**
+   * See removals_per_admin_hour.
+   *
    * @generated from field: int32 removals_per_network_hour = 13;
    */
   removalsPerNetworkHour: number;
@@ -5031,6 +5039,8 @@ export const GetSignInRulesResponseSchema: GenMessage<GetSignInRulesResponse> = 
  */
 export type SetSignInRulesRequest = Message<"ahto.identity.v1.SetSignInRulesRequest"> & {
   /**
+   * The whole set, which replaces the one in force.
+   *
    * @generated from field: ahto.identity.v1.SignInRules rules = 1;
    */
   rules?: SignInRules | undefined;
@@ -5156,11 +5166,15 @@ export const SignInRequestSchema: GenMessage<SignInRequest> = /*@__PURE__*/
  */
 export type ListSignInRequestsRequest = Message<"ahto.identity.v1.ListSignInRequestsRequest"> & {
   /**
+   * At most this many requests (default 50, at most 200).
+   *
    * @generated from field: int32 page_size = 1;
    */
   pageSize: number;
 
   /**
+   * The next_page_token of the last page.
+   *
    * @generated from field: string page_token = 2;
    */
   pageToken: string;
@@ -5205,11 +5219,15 @@ export const ListSignInRequestsResponseSchema: GenMessage<ListSignInRequestsResp
  */
 export type DecideSignInRequestRequest = Message<"ahto.identity.v1.DecideSignInRequestRequest"> & {
   /**
+   * The request's id, from ListSignInRequests.
+   *
    * @generated from field: string id = 1;
    */
   id: string;
 
   /**
+   * True lets the newcomer bind a device key; false refuses the sign-in.
+   *
    * @generated from field: bool approve = 2;
    */
   approve: boolean;

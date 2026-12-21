@@ -1768,6 +1768,7 @@ enum Provider {
 
 // ProviderConfig is one provider the network's sign-in rules turn on.
 message ProviderConfig {
+  // Google or GitHub.
   Provider provider = 1;
   // The public client id of the network's app at the provider. The client secret is a
   // setting of the authority node and never goes in the log.
@@ -1775,11 +1776,13 @@ message ProviderConfig {
   // A second public client for the phone app: its app-link redirect. Empty: the phone does
   // not sign in with this provider.
   string mobile_client_id = 3;
+  // The app link the phone's browser returns to; it must be exactly the one the app uses.
   string mobile_redirect_uri = 4;
 }
 
 // OrgRule maps a GitHub organisation, and optionally one team, to the grants a person gets.
 message OrgRule {
+  // The GitHub organisation's login.
   string org = 1;
   // Empty means every member of the organisation.
   string team = 2;
@@ -1820,6 +1823,7 @@ message SignInRules {
   // Ungated removals and suspensions one signer may make per hour of log time (0 means 5),
   // and all signers together (0 means 10).
   int32 removals_per_admin_hour = 12;
+  // See removals_per_admin_hour.
   int32 removals_per_network_hour = 13;
 }
 
@@ -1977,6 +1981,7 @@ message GetSignInRulesResponse {
 
 // SetSignInRulesRequest carries the whole set; there is no merge.
 message SetSignInRulesRequest {
+  // The whole set, which replaces the one in force.
   SignInRules rules = 1;
 }
 
@@ -2008,7 +2013,9 @@ message SignInRequest {
 }
 
 message ListSignInRequestsRequest {
+  // At most this many requests (default 50, at most 200).
   int32 page_size = 1;
+  // The next_page_token of the last page.
   string page_token = 2;
 }
 
@@ -2019,7 +2026,9 @@ message ListSignInRequestsResponse {
 }
 
 message DecideSignInRequestRequest {
+  // The request's id, from ListSignInRequests.
   string id = 1;
+  // True lets the newcomer bind a device key; false refuses the sign-in.
   bool approve = 2;
 }
 

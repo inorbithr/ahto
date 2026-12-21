@@ -1936,6 +1936,7 @@ pub struct ExportAuditEventsResponse {
 /// ProviderConfig is one provider the network's sign-in rules turn on.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ProviderConfig {
+    /// Google or GitHub.
     #[prost(enumeration="Provider", tag="1")]
     pub provider: i32,
     /// The public client id of the network's app at the provider. The client secret is a
@@ -1946,12 +1947,14 @@ pub struct ProviderConfig {
     /// not sign in with this provider.
     #[prost(string, tag="3")]
     pub mobile_client_id: ::prost::alloc::string::String,
+    /// The app link the phone's browser returns to; it must be exactly the one the app uses.
     #[prost(string, tag="4")]
     pub mobile_redirect_uri: ::prost::alloc::string::String,
 }
 /// OrgRule maps a GitHub organisation, and optionally one team, to the grants a person gets.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct OrgRule {
+    /// The GitHub organisation's login.
     #[prost(string, tag="1")]
     pub org: ::prost::alloc::string::String,
     /// Empty means every member of the organisation.
@@ -2007,6 +2010,7 @@ pub struct SignInRules {
     /// and all signers together (0 means 10).
     #[prost(int32, tag="12")]
     pub removals_per_admin_hour: i32,
+    /// See removals_per_admin_hour.
     #[prost(int32, tag="13")]
     pub removals_per_network_hour: i32,
 }
@@ -2279,6 +2283,7 @@ pub struct GetSignInRulesResponse {
 /// SetSignInRulesRequest carries the whole set; there is no merge.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SetSignInRulesRequest {
+    /// The whole set, which replaces the one in force.
     #[prost(message, optional, tag="1")]
     pub rules: ::core::option::Option<SignInRules>,
 }
@@ -2323,8 +2328,10 @@ pub struct SignInRequest {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListSignInRequestsRequest {
+    /// At most this many requests (default 50, at most 200).
     #[prost(int32, tag="1")]
     pub page_size: i32,
+    /// The next_page_token of the last page.
     #[prost(string, tag="2")]
     pub page_token: ::prost::alloc::string::String,
 }
@@ -2339,8 +2346,10 @@ pub struct ListSignInRequestsResponse {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DecideSignInRequestRequest {
+    /// The request's id, from ListSignInRequests.
     #[prost(string, tag="1")]
     pub id: ::prost::alloc::string::String,
+    /// True lets the newcomer bind a device key; false refuses the sign-in.
     #[prost(bool, tag="2")]
     pub approve: bool,
 }

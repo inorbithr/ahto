@@ -500,6 +500,19 @@ func (s *state) setRules(e EntryV2) error {
 	return nil
 }
 
+// SignInRulesApproved is whether the log would take rules at time at as far as co-signing goes:
+// true when no holder set stands, or when k holders approved exactly this message. The service
+// asks it before it writes the reader fence, so a refused change writes nothing.
+func (l *LogV2) SignInRulesApproved(rules []byte, at time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.st.holders) == 0 {
+		return true
+	}
+	_, ok := l.st.approved(OpDigest(KindSsoRules, rules), max(uint64(max(at.Unix(), 0)), l.st.time))
+	return ok
+}
+
 // CheckSignInRules is checkRules for the service that writes the rules: it refuses before an
 // entry is built what apply would refuse. holders is whether a holder set stands.
 func CheckSignInRules(r *identityv1.SignInRules, holders bool) error { return checkRules(r, holders) }

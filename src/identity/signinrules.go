@@ -16,6 +16,9 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
+// ReasonClockBehindLog is the reason of a rules change that waits for this node's clock to pass the log's last entry.
+const ReasonClockBehindLog = "clock_behind_log"
+
 // ReasonNeedsApproval is the ErrorInfo reason of a rules change that a holder set has not approved.
 const ReasonNeedsApproval = "needs_approval"
 
@@ -104,7 +107,18 @@ func (s *Service) SetSignInRules(ctx context.Context, req *identityv1.SetSignInR
 	if len(b) > 4096 {
 		return nil, status.Error(codes.InvalidArgument, "the rules are at most 4096 bytes")
 	}
+	// Nothing is written until the whole change would be taken: a holder set that has not approved
+	// these rules refuses the call before the fence, so a refused call leaves the log as it was.
+	if !s.log.SignInRulesApproved(b, s.now()) {
+		return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonNeedsApproval, "changing the sign-in rules needs approvals from k holders", nil)
+	}
 	if snap.Rotation().MinReader < p2p.SsoReader {
+		// The fence turns on the log time rule (reader 8): the log refuses it while its last entry
+		// is stamped past this node's clock, and then every writer would wait (logv2.go, timeReader).
+		// Say so here, with the way on, instead of a bare refusal.
+		if p2p.TimeAhead(uint64(max(s.log.LastTime().Unix(), 0))) {
+			return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonClockBehindLog, "the log's last entry is stamped ahead of this node's clock; try again once the clock has passed it", nil)
+		}
 		if _, err := s.write(p2p.Draft{Kind: p2p.KindMinReader, Arg: p2p.SsoReader}, cur.cred, "needed by the sign-in rules"); err != nil {
 			return nil, err
 		}
