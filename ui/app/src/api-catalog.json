@@ -497,7 +497,7 @@
     "name": "AdmitWorkload",
     "method": "POST",
     "path": "/v1/identity/workloads",
-    "description": "Admits a service principal by its peer id and returns it. It gets no role until\nGrantRole gives it one (default deny). Admins only. Writes to the membership log.",
+    "description": "Admits a service principal by its peer id and returns it. It gets no role until\nGrantRole gives it one (default deny). It may hold several transport roles (bootstrap,\nrelay and member together). With replace it changes the transport roles of a workload\nthat is admitted: a revoke and an admit entry, one call. Admins only. Writes to the\nmembership log.",
     "secret": true
   },
   {
@@ -855,6 +855,20 @@
     "method": "DELETE",
     "path": "/v1/monitors/{id}",
     "description": "Removes a monitor by id or name, stops its runs and deletes its history file. Errors:\nNOT_FOUND; FAILED_PRECONDITION for a monitor a config file defines (edit it there)."
+  },
+  {
+    "tag": "monitor",
+    "name": "RunOnce",
+    "method": "POST",
+    "path": "/v1/monitors/{id}/run",
+    "description": "Runs one monitor now, out of its schedule, and answers the result. The run is kept in\nthe monitor's history and moves its health like a scheduled one; the next scheduled\nrun does not move. At most one out-of-schedule check every 5 seconds for a destination\n(host and port, shared with TestMonitor) and 10 in 5 seconds in all. It reaches the\ntarget by the same address rules as the scheduler. Errors: NOT_FOUND;\nRESOURCE_EXHAUSTED over either limit; ABORTED when a check of it is running (the slot\nis not used up); NOT_FOUND also when it was removed during the run; FAILED_PRECONDITION on a public gateway."
+  },
+  {
+    "tag": "monitor",
+    "name": "TestMonitor",
+    "method": "POST",
+    "path": "/v1/monitors:test",
+    "description": "Checks an unsaved monitor once and answers the result, so a caller can test it before\nAddMonitor. Nothing is saved or recorded. The monitor is validated as AddMonitor\nvalidates it (same errors) and reaches its target by the same address rules. At most\nthe same limits as RunOnce, on the same destinations. Errors: INVALID_ARGUMENT and FAILED_PRECONDITION\nas AddMonitor; RESOURCE_EXHAUSTED; FAILED_PRECONDITION on a public gateway."
   },
   {
     "tag": "p2p",

@@ -93,7 +93,7 @@ func TestOutsideDialable(t *testing.T) {
 	}
 }
 
-// phoneRelayAddrs gives only the relays' own addresses a phone can dial, each ending in /p2p/<id>:
+// RelayAddrs gives only the relays' own addresses a phone can dial, each ending in /p2p/<id>:
 // private ones and a member that is no relay are left out, a configured address stays as set, the
 // list is sorted, without duplicates and capped.
 func TestPhoneRelayAddrsFilter(t *testing.T) {
@@ -107,7 +107,7 @@ func TestPhoneRelayAddrsFilter(t *testing.T) {
 	}
 
 	// The relay is configured in nat's bootstrap list (a loopback address): kept as the operator set it.
-	got := nat.phoneRelayAddrs()
+	got := nat.RelayAddrs()
 	if want := addr(t, m.relay, "tcp"); len(got) != 1 || got[0] != want {
 		t.Fatalf("configured relay = %v, want [%s]", got, want)
 	}
@@ -117,14 +117,14 @@ func TestPhoneRelayAddrsFilter(t *testing.T) {
 	nat.n.Bootstrap = nil
 	nat.mu.Unlock()
 	ps.ClearAddrs(relay)
-	if got := nat.phoneRelayAddrs(); len(got) != 0 {
+	if got := nat.RelayAddrs(); len(got) != 0 {
 		t.Fatalf("a relay with no address = %v", got)
 	}
 	put(relay, "/ip4/127.0.0.1/tcp/4100", "/ip4/10.0.0.5/tcp/4100", "/ip4/192.168.1.20/tcp/4100", "/ip4/169.254.3.3/tcp/4100",
 		"/ip4/100.64.0.9/tcp/4100", "/ip4/203.0.113.7/tcp/4100", "/ip4/203.0.113.7/tcp/4100", "/ip4/203.0.113.7/udp/4100/quic-v1",
 		"/ip6/2001:db8::1/tcp/4100", "/ip4/198.51.100.9/tcp/4100/p2p-circuit")
 	put(m.mem.ID(), "/ip4/203.0.113.50/tcp/4100") // a member that is no relay
-	got = nat.phoneRelayAddrs()
+	got = nat.RelayAddrs()
 	want := []string{"/ip4/203.0.113.7/tcp/4100/p2p/" + relay.String(), "/ip4/203.0.113.7/udp/4100/quic-v1/p2p/" + relay.String(), "/ip6/2001:db8::1/tcp/4100/p2p/" + relay.String()}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("learned addresses = %v, want %v", got, want)
@@ -133,7 +133,7 @@ func TestPhoneRelayAddrsFilter(t *testing.T) {
 	for i := range 12 { // the cap
 		put(relay, fmt.Sprintf("/ip4/198.51.100.%d/tcp/4100", i+1))
 	}
-	if got := nat.phoneRelayAddrs(); len(got) != phoneMaxRelayAddrs {
+	if got := nat.RelayAddrs(); len(got) != phoneMaxRelayAddrs {
 		t.Fatalf("%d addresses, want the cap of %d", len(got), phoneMaxRelayAddrs)
 	}
 }
@@ -212,5 +212,22 @@ func BenchmarkPhoneStatusFrameRelays(b *testing.B) {
 			b.Fatal(err)
 		}
 		<-c.out
+	}
+}
+
+// RelayAddrs is the one list the phone link and the mobile app read: nil before the host is made,
+// and the relay a log sync taught the node (a mesh member that was never configured with it) after.
+func TestRelayAddrsExported(t *testing.T) {
+	if got := (&Node{}).RelayAddrs(); got != nil {
+		t.Fatalf("before the host is made: %v, want nil", got)
+	}
+	m := newRelayMesh(t, nil)
+	m.mem.mu.Lock()
+	m.mem.n.Bootstrap = nil // no configured address: the relay is known from the log and the peerstore
+	m.mem.mu.Unlock()
+	m.mem.h.Peerstore().AddAddr(m.relay.ID(), ma.StringCast("/ip4/203.0.113.7/tcp/4100"), time.Hour)
+	want := "/ip4/203.0.113.7/tcp/4100/p2p/" + m.relay.ID().String()
+	if got := m.mem.RelayAddrs(); len(got) != 1 || got[0] != want {
+		t.Fatalf("RelayAddrs = %v, want [%s]", got, want)
 	}
 }

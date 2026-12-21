@@ -148,7 +148,10 @@ type IdentityServiceClient interface {
 	// on.
 	ListWorkloads(ctx context.Context, in *ListWorkloadsRequest, opts ...grpc.CallOption) (*ListWorkloadsResponse, error)
 	// Admits a service principal by its peer id and returns it. It gets no role until
-	// GrantRole gives it one (default deny). Admins only. Writes to the membership log.
+	// GrantRole gives it one (default deny). It may hold several transport roles (bootstrap,
+	// relay and member together). With replace it changes the transport roles of a workload
+	// that is admitted: a revoke and an admit entry, one call. Admins only. Writes to the
+	// membership log.
 	AdmitWorkload(ctx context.Context, in *AdmitWorkloadRequest, opts ...grpc.CallOption) (*AdmitWorkloadResponse, error)
 	// Creates an invite for a new person with a role and returns the invite and its token.
 	// The token is in this answer only; the log keeps its hash. The invite lives for ttl, 0
@@ -818,7 +821,10 @@ type IdentityServiceServer interface {
 	// on.
 	ListWorkloads(context.Context, *ListWorkloadsRequest) (*ListWorkloadsResponse, error)
 	// Admits a service principal by its peer id and returns it. It gets no role until
-	// GrantRole gives it one (default deny). Admins only. Writes to the membership log.
+	// GrantRole gives it one (default deny). It may hold several transport roles (bootstrap,
+	// relay and member together). With replace it changes the transport roles of a workload
+	// that is admitted: a revoke and an admit entry, one call. Admins only. Writes to the
+	// membership log.
 	AdmitWorkload(context.Context, *AdmitWorkloadRequest) (*AdmitWorkloadResponse, error)
 	// Creates an invite for a new person with a role and returns the invite and its token.
 	// The token is in this answer only; the log keeps its hash. The invite lives for ttl, 0
