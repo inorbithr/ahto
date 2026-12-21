@@ -154,7 +154,10 @@ service IdentityService {
     option (google.api.http) = {get: "/v1/identity/workloads"};
   }
   // Admits a service principal by its peer id and returns it. It gets no role until
-  // GrantRole gives it one (default deny). Admins only. Writes to the membership log.
+  // GrantRole gives it one (default deny). It may hold several transport roles (bootstrap,
+  // relay and member together). With replace it changes the transport roles of a workload
+  // that is admitted: a revoke and an admit entry, one call. Admins only. Writes to the
+  // membership log.
   rpc AdmitWorkload(AdmitWorkloadRequest) returns (AdmitWorkloadResponse) {
     option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
@@ -913,6 +916,9 @@ message Workload {
   repeated Grant grants = 7;
   // When it was admitted.
   google.protobuf.Timestamp created_at = 8;
+  // Every transport role it holds, in the order of the TransportRole enum. transport_role
+  // is the first of them.
+  repeated TransportRole transport_roles = 9;
 }
 
 // ListWorkloadsRequest is the input of ListWorkloads.
@@ -939,8 +945,17 @@ message AdmitWorkloadRequest {
   string peer_id = 1;
   // A name for the workload.
   string name = 2;
-  // What the workload may do on the transport.
+  // What the workload may do on the transport. Kept for older callers: it is added to
+  // transport_roles. With neither set, the workload is a member.
   TransportRole transport_role = 3;
+  // Every transport role the workload holds, such as bootstrap, relay and member together.
+  // CLIENT is refused beside any other role, and UNSPECIFIED is refused in the list.
+  repeated TransportRole transport_roles = 4;
+  // Change the roles of a workload that is admitted now: the call revokes its admission and
+  // admits it again with these roles, under the same name (name may then be empty) and
+  // expiry. Its role grants end with the old admission and are given again with GrantRole.
+  // FAILED_PRECONDITION when the peer is not an active workload.
+  bool replace = 5;
 }
 
 // AdmitWorkloadResponse is the output of AdmitWorkload.

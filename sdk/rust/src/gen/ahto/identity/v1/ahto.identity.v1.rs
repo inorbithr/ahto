@@ -608,6 +608,10 @@ pub struct Workload {
     /// When it was admitted.
     #[prost(message, optional, tag="8")]
     pub created_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    /// Every transport role it holds, in the order of the TransportRole enum. transport_role
+    /// is the first of them.
+    #[prost(enumeration="TransportRole", repeated, tag="9")]
+    pub transport_roles: ::prost::alloc::vec::Vec<i32>,
 }
 /// ListWorkloadsRequest is the input of ListWorkloads.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -641,9 +645,20 @@ pub struct AdmitWorkloadRequest {
     /// A name for the workload.
     #[prost(string, tag="2")]
     pub name: ::prost::alloc::string::String,
-    /// What the workload may do on the transport.
+    /// What the workload may do on the transport. Kept for older callers: it is added to
+    /// transport_roles. With neither set, the workload is a member.
     #[prost(enumeration="TransportRole", tag="3")]
     pub transport_role: i32,
+    /// Every transport role the workload holds, such as bootstrap, relay and member together.
+    /// CLIENT is refused beside any other role, and UNSPECIFIED is refused in the list.
+    #[prost(enumeration="TransportRole", repeated, tag="4")]
+    pub transport_roles: ::prost::alloc::vec::Vec<i32>,
+    /// Change the roles of a workload that is admitted now: the call revokes its admission and
+    /// admits it again with these roles, under the same name (name may then be empty) and
+    /// expiry. Its role grants end with the old admission and are given again with GrantRole.
+    /// FAILED_PRECONDITION when the peer is not an active workload.
+    #[prost(bool, tag="5")]
+    pub replace: bool,
 }
 /// AdmitWorkloadResponse is the output of AdmitWorkload.
 #[derive(Clone, PartialEq, ::prost::Message)]

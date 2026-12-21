@@ -373,7 +373,7 @@ becomes a member. The calls are on the gateway's REST API under `/v1/identity`:
 | `POST /v1/identity/roles/grant`, `/roles/revoke` | give or take the role `admin` or `member`, or grants by name (see [Grants](#grants)), network-wide or on a resource pattern |
 | `POST /v1/identity/revoke` | sign out a person, a credential or a workload |
 | `POST /v1/identity/credentials`, `GET` the same | add a device key or passkey, list them |
-| `POST /v1/identity/workloads`, `GET` the same | admit a machine (a build server, a service) by peer id with no role until granted, list machines (admins only) |
+| `POST /v1/identity/workloads`, `GET` the same | admit a machine (a build server, a service) by peer id with no role until granted, with one or several transport roles (`transport_roles`) or change them (`replace`), list machines with all their roles (admins only) |
 | `GET`, `POST /v1/identity/policy` | the network's session policy |
 | `GET /v1/identity/session`, `/sessions`; `POST /sessions/revoke`, `/signout` | your sessions |
 | `GET /v1/identity/authority` | whether the group has a leader and is reachable |
@@ -381,6 +381,12 @@ becomes a member. The calls are on the gateway's REST API under `/v1/identity`:
 The network keeps at least one admin: the last one cannot be taken away. Every call is checked
 against the log and is denied unless a rule allows it. The full request and response shapes are
 in `proto/ahto/identity/v1/identity.proto`.
+
+### Give a node several roles
+
+A node's transport roles say what it does on the network: `member` (it holds the network's repositories), `bootstrap` (others start from it), `relay` (others reserve a circuit on it) and `client` (a phone that only dials out). A node may hold several, and a public relay node needs `relay` beside `member` and `bootstrap`. `AdmitWorkload` takes `transport_roles`, a list (the older single `transport_role` still works and is added to it; with neither the node is a member), and `client` is refused beside another role. On the machine the gateway runs on, `ahto identity admit-workload <peer id> --name edge --role bootstrap --role relay --role member` admits the node with all three, and `ListWorkloads` names every role it holds.
+
+The log refuses an admit of a peer that is live, so the roles of a node that is admitted change with `replace`: `ahto identity admit-workload <peer id> --role relay --role member --replace` (or `replace: true` in the call) writes the revoke of the node's admission and then an admit with the new roles, under the same name (a name in the call renames it) and expiry, as one call that only an admin makes. The two entries are separate commits: if the second fails, the answer says the node is revoked and not admitted now, and the same call without `replace` admits it again. A role grant the node held ended with its old admission, so give it again with `GrantRole`.
 
 ## Share a link
 

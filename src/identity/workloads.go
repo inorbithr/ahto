@@ -70,11 +70,56 @@ func transportPB(tr uint64) identityv1.TransportRole {
 	return identityv1.TransportRole_TRANSPORT_ROLE_MEMBER
 }
 
+// transportsPB is every transport role in the admit entry's bits, in the order of the enum:
+// the several roles a node holds, such as bootstrap, relay and member together.
+func transportsPB(tr uint64) []identityv1.TransportRole {
+	var out []identityv1.TransportRole
+	for i := range p2p.Roles {
+		if tr&(1<<i) != 0 {
+			out = append(out, identityv1.TransportRole(i+1)) //nolint:gosec // at most len(p2p.Roles)
+		}
+	}
+	return out
+}
+
+// transportBits is the admit entry's bits for the roles a request names: the old single
+// field and the list together, member when neither names one. client is a phone that
+// only dials out, which Policy treats apart (a relay or a member is never a client), so
+// it is refused beside any other role.
+func transportBits(one identityv1.TransportRole, list []identityv1.TransportRole) (uint64, error) {
+	var bits uint64
+	add := func(r identityv1.TransportRole) error {
+		if r <= 0 || int(r) > len(p2p.Roles) {
+			return status.Error(codes.InvalidArgument, "an unknown transport role")
+		}
+		bits |= 1 << (r - 1)
+		return nil
+	}
+	if one != identityv1.TransportRole_TRANSPORT_ROLE_UNSPECIFIED {
+		if err := add(one); err != nil {
+			return 0, err
+		}
+	}
+	for _, r := range list {
+		if err := add(r); err != nil {
+			return 0, err
+		}
+	}
+	client := uint64(1) << (identityv1.TransportRole_TRANSPORT_ROLE_CLIENT - 1)
+	switch {
+	case bits == 0:
+		return 1, nil // member
+	case bits&client != 0 && bits != client:
+		return 0, status.Error(codes.InvalidArgument, "the client role is for a node that only dials out: it cannot be given with another transport role")
+	}
+	return bits, nil
+}
+
 // workloadPB is the API's workload for w at unix time now.
 func workloadPB(w *workloadRow, now int64) *identityv1.Workload {
 	id := principalID([]byte(w.peer))
 	return &identityv1.Workload{
-		Id: id, PeerId: id, Name: w.name, TransportRole: transportPB(w.tr), OwnerPersonId: w.owner,
+		Id: id, PeerId: id, Name: w.name, TransportRole: transportPB(w.tr), TransportRoles: transportsPB(w.tr), OwnerPersonId: w.owner,
 		State: stateOf(w.live, w.exp, now), CreatedAt: stamp(time.Unix(w.created, 0)), Grants: grantsPB(w.grants, id),
 	}
 }
@@ -107,6 +152,19 @@ func (x *netIndex) workload(log *p2p.LogV2, id peer.ID, now int64) *identityv1.W
 	return nil
 }
 
+// liveWorkload is the name and expiry of the workload with peer id when it is admitted and
+// in force at unix time now.
+func (x *netIndex) liveWorkload(log *p2p.LogV2, id peer.ID, now int64) (name string, exp uint64, ok bool) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.read(log)
+	w := x.workloads[string(id)]
+	if w == nil || stateOf(w.live, w.exp, now) != identityv1.State_STATE_ACTIVE {
+		return "", 0, false
+	}
+	return w.name, w.exp, true
+}
+
 // ListWorkloads is the network's workloads in the order they were admitted, revoked ones
 // included with their state. The gateway lets only an admin call it.
 func (s *Service) ListWorkloads(ctx context.Context, req *identityv1.ListWorkloadsRequest) (*identityv1.ListWorkloadsResponse, error) {
@@ -125,8 +183,15 @@ func (s *Service) ListWorkloads(ctx context.Context, req *identityv1.ListWorkloa
 
 // AdmitWorkload admits a service principal by its peer id: an admit entry with no person,
 // so it holds no role until GrantRole gives it one. The name is 1 to p2p.MaxNote bytes of
-// text. FAILED_PRECONDITION when the peer is admitted already. The gateway lets only an
-// admin call it.
+// text. It holds the transport roles of transport_role and transport_roles together
+// (member alone when neither names one), several at once such as bootstrap, relay and
+// member; client is refused beside another. FAILED_PRECONDITION when the peer is admitted
+// already, except with replace: that is the one way to change the roles of a workload
+// that is admitted, the log refusing an admit of a live peer, so it writes the revoke of
+// the admission and then the admit with the new roles, the same name (the request's name
+// when it gives one) and expiry. Its role grants end with the old admission. A failure
+// between the two entries says that the workload is revoked and must be admitted again.
+// The gateway lets only an admin call it.
 func (s *Service) AdmitWorkload(ctx context.Context, req *identityv1.AdmitWorkloadRequest) (*identityv1.AdmitWorkloadResponse, error) {
 	cur, err := s.signedIn(ctx)
 	if err != nil {
@@ -136,24 +201,39 @@ func (s *Service) AdmitWorkload(ctx context.Context, req *identityv1.AdmitWorklo
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "a peer id is a libp2p peer id")
 	}
-	if req.GetName() == "" || !p2p.Text(req.GetName(), p2p.MaxNote) {
+	name := req.GetName()
+	now := s.now().Unix()
+	var exp uint64
+	if req.GetReplace() {
+		old, e, ok := s.audit.liveWorkload(s.log, pid, now)
+		if !ok {
+			return nil, status.Error(codes.FailedPrecondition, "the peer is not an admitted workload: replace changes the roles of one that is")
+		}
+		if name == "" {
+			name = old
+		}
+		exp = e
+	}
+	if name == "" || !p2p.Text(name, p2p.MaxNote) {
 		return nil, status.Errorf(codes.InvalidArgument, "a name is 1 to %d bytes of text with no control characters", p2p.MaxNote)
 	}
-	tr := req.GetTransportRole()
-	if tr == identityv1.TransportRole_TRANSPORT_ROLE_UNSPECIFIED {
-		tr = identityv1.TransportRole_TRANSPORT_ROLE_MEMBER
+	roles := req.GetTransportRoles()
+	if slices.Contains(roles, identityv1.TransportRole_TRANSPORT_ROLE_UNSPECIFIED) {
+		return nil, status.Error(codes.InvalidArgument, "a transport role in the list is a real one")
 	}
-	if tr < 0 || int(tr) > len(p2p.Roles) {
-		return nil, status.Error(codes.InvalidArgument, "an unknown transport role")
+	bits, err := transportBits(req.GetTransportRole(), roles)
+	if err != nil {
+		return nil, err
 	}
-	now := s.now().Unix()
-	if w := s.audit.workload(s.log, pid, now); w != nil && w.GetState() == identityv1.State_STATE_ACTIVE {
-		return nil, status.Error(codes.FailedPrecondition, "the peer is admitted already")
-	}
-	// A peer that is live as a person's device would be rebound to a workload by an admit
-	// with no person (p2p apply), so it is refused here.
-	if g, ok := s.log.Snapshot().Lookup(pid); ok && g.Live {
-		return nil, status.Error(codes.FailedPrecondition, "the peer is admitted already")
+	if !req.GetReplace() {
+		if w := s.audit.workload(s.log, pid, now); w != nil && w.GetState() == identityv1.State_STATE_ACTIVE {
+			return nil, status.Error(codes.FailedPrecondition, "the peer is admitted already")
+		}
+		// A peer that is live as a person's device would be rebound to a workload by an admit
+		// with no person (p2p apply), so it is refused here.
+		if g, ok := s.log.Snapshot().Lookup(pid); ok && g.Live {
+			return nil, status.Error(codes.FailedPrecondition, "the peer is admitted already")
+		}
 	}
 	// The log refuses an admit of a live peer from reader 5 on (p2p apply), so the check
 	// above is only the better message and the log is the guard once the entry is written.
@@ -162,8 +242,20 @@ func (s *Service) AdmitWorkload(ctx context.Context, req *identityv1.AdmitWorklo
 			return nil, err
 		}
 	}
-	d := p2p.Draft{Kind: p2p.KindAdmit, Arg: 1 << (tr - 1), F: [][]byte{[]byte(pid), []byte(req.GetName()), nil}}
+	if req.GetReplace() {
+		d, err := s.revoke(&identityv1.RevokeRequest{Target: &identityv1.RevokeRequest_WorkloadId{WorkloadId: pid.String()}})
+		if err != nil {
+			return nil, err
+		}
+		if _, err := s.write(d, cur.cred, "roles changed"); err != nil {
+			return nil, err
+		}
+	}
+	d := p2p.Draft{Kind: p2p.KindAdmit, Arg: bits, Expires: exp, F: [][]byte{[]byte(pid), []byte(name), nil}}
 	if _, err := s.write(d, cur.cred, ""); err != nil {
+		if req.GetReplace() {
+			return nil, status.Errorf(status.Code(err), "the workload's old admission is revoked and the admit with the new roles failed, so it is not admitted now: admit it again (%s)", status.Convert(err).Message())
+		}
 		return nil, err
 	}
 	return &identityv1.AdmitWorkloadResponse{Workload: s.audit.workload(s.log, pid, now)}, nil

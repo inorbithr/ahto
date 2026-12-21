@@ -4694,3 +4694,30 @@ status, doctor and the helper agree on every fixture (one function behind all th
   from a key that is live and fine (no repair needed) is decided as: it answers `already_live`.
 - Container gateways: filing and watching run through the same loopback or `--helper-prefix`
   path as today; nothing new on the wire (issue 1789 item 6).
+
+## 2026-12-21: a workload holds several transport roles, and an admin changes them
+
+Asked: a public relay node needs the relay role beside member and bootstrap, and the admin API
+(`AdmitWorkload`) took one `TransportRole` and wrote `1 << (role-1)`. Found (src/p2p/snapshot.go
+`KindAdmit`, src/p2p/authority/found.go `admit()`): the log already keeps the roles as bits of
+the admit entry's Arg, and a log founded from v1 already writes several; `Policy.relays` reads
+the relay bit and `memberNode` the member bit (src/p2p/relay.go). Only the API could not write
+more than one. The log also refuses an admit of a live peer (reader 5 on), so a role change is a
+revoke of the admission and a new admit.
+
+Decided: `AdmitWorkloadRequest.transport_roles` (repeated, field 4) is ORed with the old
+`transport_role`; neither set stays member; client beside any other role is refused, as Policy
+treats a client apart (it is no relay and no member node); an unspecified role in the list is
+refused. The role change is `bool replace` (field 5) on the same call, not a new RPC: it shares
+the admin check, the name and role validation and the response, and a second RPC would repeat
+all of that. With replace the call writes the existing revoke draft for the workload (the one
+`Revoke` uses) and then the admit with the new bits, the same name (a name in the call renames)
+and the same expiry. The entries are two commits, so a failure of the second says the workload
+is revoked and not admitted now. Role grants end with the old admission (they hang on its hash)
+and are given again with `GrantRole`. `Workload.transport_roles` lists every role; `transport_role`
+stays the first. The command line is `ahto identity admit-workload` (`--role` repeated,
+`--replace`): no command called `AdmitWorkload` before, and `ahto p2p admit` is the v1 file log's.
+
+Built: src/identity/workloads.go, proto/ahto/identity/v1/identity.proto, cli/identity_workload.go,
+docs/identity.md, docs/p2p.md, docs/commands.md. Not proven live: a real relay node reserving on a
+node admitted this way.
