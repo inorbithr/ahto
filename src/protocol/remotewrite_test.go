@@ -345,3 +345,42 @@ func TestTrustedPeer(t *testing.T) {
 		}
 	}
 }
+
+// Which callers the guard marks as the node's console (Caller.Console), the one the founder
+// sign-in needs: this machine's socket plus the gateway's write token, with allow_remote on or
+// off. A loopback peer without the token is not the console either way.
+func TestGuardConsole(t *testing.T) {
+	const tok = "s3cret-write-token"
+	for _, tc := range []struct {
+		name   string
+		s      Settings
+		header map[string]string
+		want   bool
+	}{
+		{"allow_remote, no token sent", Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: tok}, nil, false},
+		{"no allow_remote, no token sent", Settings{WriteToken: tok}, nil, false},
+		{"allow_remote, wrong token", Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: tok}, map[string]string{WriteHeader: "guess"}, false},
+		{"no allow_remote, no token configured", Settings{}, nil, false},
+		{"allow_remote, token sent", Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: tok}, map[string]string{WriteHeader: tok}, true},
+		{"no allow_remote, token sent", Settings{WriteToken: tok}, map[string]string{WriteHeader: tok}, true},
+	} {
+		g, err := New(t.Context(), tc.s, Options{Logger: zerolog.Nop()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got, reached bool
+		h := g.guard(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			reached, got = true, CallerOf(r.Context()).Console()
+		}))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost:8080/healthz", nil)
+		req.RemoteAddr = "127.0.0.1:5000"
+		for k, v := range tc.header {
+			req.Header.Set(k, v)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		g.Close()
+		if !reached || got != tc.want {
+			t.Errorf("%s: reached %v, console %v, want %v", tc.name, reached, got, tc.want)
+		}
+	}
+}

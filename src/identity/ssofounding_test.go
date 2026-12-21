@@ -32,6 +32,11 @@ func atHost(host string) context.Context {
 	return protocol.WithCaller(context.Background(), &protocol.Caller{SocketLocal: true, Host: host})
 }
 
+// atConsole is a call from the node's console: this machine's socket with the gateway's write token.
+func atConsole(host string) context.Context {
+	return protocol.WithCaller(context.Background(), &protocol.Caller{Loopback: true, SocketLocal: true, ConsoleToken: true, Host: host})
+}
+
 func mustMarshal(t *testing.T, r *identityv1.SignInRules) []byte {
 	t.Helper()
 	b, err := proto.MarshalOptions{Deterministic: true}.Marshal(r)
@@ -111,13 +116,29 @@ func TestFounderSignsInFirst(t *testing.T) {
 		t.Fatalf("a remote start did not wait for an admin: %v", ev)
 	}
 
-	// The first on this machine is the founder.
-	f.ps.Update(func(s *providertest.State) { s.Sub = "founder-google" })
+	// A caller on this machine's socket without the write token (a forwarder looks the same) waits too.
+	f.ps.Update(func(s *providertest.State) { s.Sub = "socket-only" })
 	dev = newDevice(t)
 	key, _ = p2p.KeyV2(dev)
 	h = sha256.Sum256(key)
 	req.DeviceKeyHash = h[:]
 	resp, err = f.svc.StartProviderSignIn(atHost("127.0.0.1:8088"), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = f.browser()
+	b.get(f.via(t, b, signInStart{resp: resp, dev: dev, key: key}))
+	if ev := f.watch(t, resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_PENDING_APPROVAL); ev.GetRequestId() == "" {
+		t.Fatalf("a socket-local start without the token did not wait for an admin: %v", ev)
+	}
+
+	// The first from the console is the founder.
+	f.ps.Update(func(s *providertest.State) { s.Sub = "founder-google" })
+	dev = newDevice(t)
+	key, _ = p2p.KeyV2(dev)
+	h = sha256.Sum256(key)
+	req.DeviceKeyHash = h[:]
+	resp, err = f.svc.StartProviderSignIn(atConsole("127.0.0.1:8088"), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +174,7 @@ func TestFounderSignsInFirst(t *testing.T) {
 		}
 	}
 	list, err := f.client.ListSignInRequests(c, &identityv1.ListSignInRequestsRequest{})
-	if err != nil || list.GetTotalSize() != 3 {
+	if err != nil || list.GetTotalSize() != 4 {
 		t.Fatalf("requests = %v %v", list, err)
 	}
 	// A phone's sign-in never claims the founder either.

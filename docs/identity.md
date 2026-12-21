@@ -419,9 +419,12 @@ same signed entry `POST /v1/identity/signin-rules` writes. They turn on every pr
   account's domain or organisation (these rules name none);
 - the waiting list holds at most 64 requests (the next newcomer is refused `join_requests_full`) and one request per
   account: a second sign-in of the same account replaces the first, whose watch ends `superseded`;
-- **a limit to know:** the claim trusts any caller on this machine's socket, as `ahto ui`'s one-time code does. On a
-  host with several users, any local user can claim the founder until the first sign-in is made, so sign in at once
-  after founding (requiring the founder's own key for the claim is a follow-up);
+- **who may claim:** only the node's own console: a caller on this machine's socket that also sends the gateway's write
+  token in the `Ahto-Write` header (`ahto write-token` prints it; the app and the CLI send it, as `ahto mcp-headers`
+  shows). A caller on the socket without the token starts a normal sign-in and waits like any newcomer. Forward the
+  gateway's HTTP port only on 127.0.0.1: a gateway without `allow_remote` treats every caller that arrives from loopback
+  as on this machine, and a forwarder looks the same. On a host with several users, any local user who can read the
+  token can claim the founder until the first sign-in is made, so sign in at once after founding;
 - the claim is open only while no account is linked to anyone. A sign-in started off this machine, or for the phone, never
   claims it. Rules an admin writes later replace these, and the node never writes them again.
 

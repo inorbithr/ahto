@@ -391,7 +391,7 @@ func (s *Service) StartProviderSignIn(ctx context.Context, req *identityv1.Start
 		id: randText(32), state: randText(32), nonce: randText(16), provider: name, redirect: redirect,
 		verifier: provider.Verifier(), mobile: req.GetMobile(), deviceLabel: req.GetDeviceLabel(),
 		expires: now.Add(signInLife), changed: make(chan struct{}),
-		founder: !req.GetMobile() && caller.LocalSocket(), // only a browser on this machine may claim the founder
+		founder: !req.GetMobile() && caller.Console(), // only the node's own console (this machine's socket plus the write token) may claim the founder
 	}
 	p.challenge = provider.Challenge(p.verifier)
 	copy(p.deviceKeyHash[:], req.GetDeviceKeyHash())
@@ -624,7 +624,8 @@ func (s *Service) exchange(ctx context.Context, p *signIn, code, verifier string
 }
 
 // founderClaim is the founder's sign-in (founder_signs_in_first): the rules say the first account
-// on this machine is the founder's, the sign-in was started there for a browser, the account is
+// on this machine is the founder's, the sign-in was started from the node's console (this machine's
+// socket with the gateway's write token, Caller.Console) for a browser, the account is
 // linked to no one and no account is linked at all. It answers the founder, the node's own
 // person, and the roles that person already holds, never more. bindPerson checks it again under
 // the claim lock, so two sign-ins that both pass here cannot both link.

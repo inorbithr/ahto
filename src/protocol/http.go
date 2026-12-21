@@ -123,6 +123,7 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		}
 		g.refreshSoon()
 		caller.SocketLocal = local
+		caller.ConsoleToken = local && g.writeToken != "" && g.writeTokenOK(caller.WriteToken)
 		caller.Host = g.reachedAt(r)
 		caller.Addr = v.client
 		caller.remotePublic = g.opts.Public && !local // a public node sits behind a proxy that ends TLS: its session cookie is Secure whatever the hop to it
