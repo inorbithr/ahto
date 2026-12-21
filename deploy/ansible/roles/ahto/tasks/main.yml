@@ -35,6 +35,12 @@
 - name: Create users, groups and directories
   ansible.builtin.include_tasks: users.yml
 
+# The temporary tester link (tasks/tester_link.yml): runs before the config and the Caddyfile that use it, in a normal
+# run, with `--tags ahto_config` and with `--tags ahto_tester_link`. Off (the default) it only removes what it made.
+- name: Make or remove the temporary tester link's secret and password
+  ansible.builtin.import_tasks: tester_link.yml
+  tags: [ahto_config, ahto_tester_link]
+
 # Tagged ahto_config: `scripts/demo-server.sh <host> --tags ahto_config` writes this file and
 # restarts ahto when it changed, and nothing else.
 - name: Write /etc/ahto/ahto.yaml
@@ -91,7 +97,11 @@
     - ahto_apt_new_key.stat.checksum | default('') != ahto_apt_old_key.stat.checksum | default('-')
 
 - name: Write the systemd units and the Caddyfile
-  ansible.builtin.include_tasks: render.yml
+  ansible.builtin.include_tasks:
+    file: render.yml
+    apply:
+      tags: ahto_tester_link
+  tags: ahto_tester_link
 
 - name: Create /etc/caddy/sites (other sites on this host drop a file here)
   ansible.builtin.file:

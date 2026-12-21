@@ -16,6 +16,28 @@
 
 (demo) {
 	encode zstd gzip
+	# The tester header is the proxy's alone: removed from every client's request first. (Caddy runs a
+	# request_header that has a matcher before one that has none, so the header is not SET here: it is set
+	# by header_up on the one proxy below, which replaces whatever the client sent.)
+	request_header -{{ ahto_tester_link_header }}
+{% if ahto_tester_link %}
+	# TEMPORARY tester link (replaced by the signed-in area): /tester asks for the password, then sets a cookie whose
+	# value is the shared secret (read from a file when the request is served, never written in this file). The /api
+	# proxy below passes that cookie's value as the tester header, which ahto accepts from this machine only when it
+	# equals the same secret (protocol.limits.tester_proxy). A client with no cookie sends an empty value.
+	@tester_entry path /tester /tester/
+	handle @tester_entry {
+		# A route, so the password is asked before the redirect (redir runs before basic_auth in directive order).
+		route {
+			basic_auth bcrypt "ahto demo testers" {
+				{{ ahto_tester_link_user }} {{ ahto_tester_link_hash }}
+			}
+			header Set-Cookie "ahto_tester={file.{{ ahto_tester_link_caddy_secret_file }}}; Path=/; Max-Age={{ ahto_tester_link_cookie_days * 86400 }}; Secure; HttpOnly; SameSite=Strict"
+			header Cache-Control "no-store"
+			redir * / 302
+		}
+	}
+{% endif %}
 	# The prefix tells ahto where it is mounted, so /api/openapi.json, /api/llms.txt and
 	# /api/agent name paths that resolve here (atlas/rfc/0012).
 	handle_path /api/* {
@@ -25,6 +47,9 @@
 			header_up CF-Connecting-IP {client_ip}
 			header_up X-Real-IP {client_ip}
 			header_up X-Forwarded-For {client_ip}
+{% if ahto_tester_link %}
+			header_up {{ ahto_tester_link_header }} {http.request.cookie.ahto_tester}
+{% endif %}
 		}
 	}
 	# Hashed chunks never change, so they are cached for good; a missing one is a 404, not

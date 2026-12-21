@@ -158,6 +158,9 @@ func (g *Gateway) testerNow(ctx context.Context) string {
 	if v == nil || v.tester == "" {
 		return ""
 	}
+	if v.link {
+		return v.tester // the proxy vouched for the connection's address; nothing signed-in to ask again
+	}
 	return g.opts.Tester(CallerOf(ctx))
 }
 
