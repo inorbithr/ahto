@@ -360,6 +360,12 @@ func (f *fakeP2P) GetSelf(_ context.Context, r *p2pv1.GetSelfRequest) (*p2pv1.Ge
 	if r.GetNetwork() == "priv" {
 		return &p2pv1.GetSelfResponse{Network: "priv", Addrs: []string{"/ip4/10.0.0.5/tcp/4100"}, PrivateOnly: true}, nil
 	}
+	switch r.GetNetwork() {
+	case "norelay":
+		return &p2pv1.GetSelfResponse{Network: "norelay", RelayClient: true}, nil
+	case "relayed":
+		return &p2pv1.GetSelfResponse{Network: "relayed", RelayClient: true, RelayAddresses: []string{"/ip4/203.0.113.7/tcp/4100/p2p/12D3KooWrelay/p2p-circuit"}}, nil
+	}
 	return &p2pv1.GetSelfResponse{Network: r.GetNetwork()}, nil
 }
 
@@ -454,6 +460,20 @@ func TestP2PStatus(t *testing.T) {
 		if !strings.Contains(privOut, want) {
 			t.Errorf("status lacks %q:\n%s", want, privOut)
 		}
+	}
+	// A relay client says where a relay holds a reservation for it, or that none does; a node that is
+	// not a relay client says nothing about relays.
+	relayOut, err := runCLI(t, "", "p2p", "status", "--gateway", serve(&fakeP2P{nets: []*p2pv1.Network{{Id: "norelay"}, {Id: "relayed"}, {Id: "plain"}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"norelay: no relay reservation", "relayed: relay addresses: /ip4/203.0.113.7/tcp/4100/p2p/12D3KooWrelay/p2p-circuit"} {
+		if !strings.Contains(relayOut, want) {
+			t.Errorf("status lacks %q:\n%s", want, relayOut)
+		}
+	}
+	if strings.Contains(relayOut, "plain: ") {
+		t.Errorf("status says something about relays for a node that is no relay client:\n%s", relayOut)
 	}
 	if strings.Contains(privOut, "member ok") {
 		t.Errorf("status flags a member with an address:\n%s", privOut)

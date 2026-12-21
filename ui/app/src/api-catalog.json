@@ -80,6 +80,118 @@
     "stream": true
   },
   {
+    "tag": "artifact",
+    "name": "AddComment",
+    "method": "POST",
+    "path": "/v1/artifacts/{id}/comments",
+    "description": "Adds a comment on a version, optionally on one element (a node, or an edge written\n\"\u003cfrom\u003e-\u003e\u003cto\u003e\") of its picture. The element is checked against the stored picture."
+  },
+  {
+    "tag": "artifact",
+    "name": "AddVersion",
+    "method": "POST",
+    "path": "/v1/artifacts/{id}/versions",
+    "description": "Adds one immutable version: exactly one of picture, blob, code or site. A version names\nits parents (0 to 2); two writers make two heads. Its number is the author's next one."
+  },
+  {
+    "tag": "artifact",
+    "name": "ApproveVersion",
+    "method": "POST",
+    "path": "/v1/artifacts/{id}/approvals",
+    "description": "Records a decision to run a version (verdict run, canary or refuse) with its shadow\nreplay summary. ahto checks the schema and bounds and stores the op; it never reads\nthe verdict."
+  },
+  {
+    "tag": "artifact",
+    "name": "CosignVersion",
+    "method": "POST",
+    "path": "/v1/artifacts/{id}/cosigns",
+    "description": "Records that a person vouches for an agent-signed version."
+  },
+  {
+    "tag": "artifact",
+    "name": "CreateArtifact",
+    "method": "POST",
+    "path": "/v1/artifacts",
+    "description": "Creates an artifact in a project. kind is picture, image or code. A private artifact's\nops never leave this node. Answers the artifact and the op that created it."
+  },
+  {
+    "tag": "artifact",
+    "name": "GetArtifact",
+    "method": "GET",
+    "path": "/v1/artifacts/{id}",
+    "description": "Gets one artifact with its heads. A removed artifact is returned, marked removed."
+  },
+  {
+    "tag": "artifact",
+    "name": "ListArtifactOps",
+    "method": "GET",
+    "path": "/v1/artifacts/{id}/ops",
+    "description": "Lists every op of an artifact's scope in log order, the approvals, roles, cosigns and\nfloors included (ahto does not fold those, so this is how a client reads them). Paged\nwith page_size and page_token."
+  },
+  {
+    "tag": "artifact",
+    "name": "ListArtifacts",
+    "method": "GET",
+    "path": "/v1/artifacts",
+    "description": "Lists artifacts, oldest first, with their heads (the versions no other version names as\na parent). Without project, every project's. Removed ones are left out unless\ninclude_removed. Paged with page_size and page_token."
+  },
+  {
+    "tag": "artifact",
+    "name": "ListComments",
+    "method": "GET",
+    "path": "/v1/artifacts/{id}/comments",
+    "description": "Lists an artifact's comments, newest first. Paged with page_size and page_token."
+  },
+  {
+    "tag": "artifact",
+    "name": "ListVersions",
+    "method": "GET",
+    "path": "/v1/artifacts/{id}/versions",
+    "description": "Lists an artifact's versions, newest first. Paged with page_size and page_token."
+  },
+  {
+    "tag": "artifact",
+    "name": "RemoveArtifact",
+    "method": "DELETE",
+    "path": "/v1/artifacts/{id}",
+    "description": "Removes an artifact. It is a tombstone: versions and comments stay, lists leave it out."
+  },
+  {
+    "tag": "artifact",
+    "name": "ResolveComment",
+    "method": "POST",
+    "path": "/v1/artifacts/{id}/comments/{comment_id}/resolve",
+    "description": "Marks a comment resolved or open again. The last change wins by clock reading."
+  },
+  {
+    "tag": "artifact",
+    "name": "RetitleArtifact",
+    "method": "PATCH",
+    "path": "/v1/artifacts/{id}",
+    "description": "Changes an artifact's title. The last change wins by clock reading."
+  },
+  {
+    "tag": "artifact",
+    "name": "SetArtifactPrivate",
+    "method": "POST",
+    "path": "/v1/artifacts/{id}/private",
+    "description": "Stops (true) or resumes (false) sharing the artifact's later ops. What a peer already\nholds stays: there is no recall."
+  },
+  {
+    "tag": "artifact",
+    "name": "SetArtifactRole",
+    "method": "POST",
+    "path": "/v1/artifacts/{id}/roles",
+    "description": "Sets a member's role on the artifact (owner, editor, runner, viewer or none). The last\nchange per member wins; ahto stores it and never enforces it."
+  },
+  {
+    "tag": "artifact",
+    "name": "SetMigrateFloor",
+    "method": "POST",
+    "path": "/v1/artifacts/{id}/migrate-floor",
+    "description": "Records the reader floor for a contract migration."
+  },
+  {
     "tag": "base",
     "name": "CheckUpdate",
     "method": "GET",
@@ -377,7 +489,7 @@
     "name": "AdmitWorkload",
     "method": "POST",
     "path": "/v1/identity/workloads",
-    "description": "Admits a service principal by its peer id and returns it. It gets no role until\nGrantRole gives it one (default deny). Admins only. Writes to the membership log.",
+    "description": "Admits a service principal by its peer id and returns it. It gets no role until\nGrantRole gives it one (default deny). It may hold several transport roles (bootstrap,\nrelay and member together). With replace it changes the transport roles of a workload\nthat is admitted: a revoke and an admit entry, one call. Admins only. Writes to the\nmembership log.",
     "secret": true
   },
   {
@@ -749,14 +861,6 @@
     "method": "POST",
     "path": "/v1/monitors:test",
     "description": "Checks an unsaved monitor once and answers the result, so a caller can test it before\nAddMonitor. Nothing is saved or recorded. The monitor is validated as AddMonitor\nvalidates it (same errors) and reaches its target by the same address rules. At most\nthe same limits as RunOnce, on the same destinations. Errors: INVALID_ARGUMENT and FAILED_PRECONDITION\nas AddMonitor; RESOURCE_EXHAUSTED; FAILED_PRECONDITION on a public gateway."
-  },
-  {
-    "tag": "monitor",
-    "name": "WatchMonitors",
-    "method": "GET",
-    "path": "/v1/monitors:watch",
-    "description": "Streams what the Monitoring Center shows, live: first a snapshot (every monitor, or the\none in id, with its latest run), then each finished scheduled run and each RunOnce run\nas a run event (marked with its source), and a monitor added, changed (its health moved)\nor removed. A TestMonitor check is not sent: it saves nothing and has no monitor. With\nid (an id or a name) only that monitor is sent, and the stream ends after its removed\nevent. A run recorded while the snapshot is built can be in both: compare at. The\ngateway never waits for a watcher: one that falls more than 256 events behind is cut\nwith RESOURCE_EXHAUSTED and the reason watcher_too_slow, and reconnects for a fresh\nsnapshot. The stream never ends by itself; over REST it is a server-sent event stream.\nErrors: NOT_FOUND for an unknown id. The grant is that of ListMonitors.",
-    "stream": true
   },
   {
     "tag": "p2p",

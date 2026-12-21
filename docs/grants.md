@@ -19,6 +19,22 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.agent.v1.AgentService.Run` | runs.dispatch | write, stream |
 | `ahto.agent.v1.AgentService.TestMCPServer` | network.admin | write |
 | `ahto.agent.v1.AgentService.WatchRun` | runs.dispatch | read, stream |
+| `ahto.artifact.v1.ArtifactService.AddComment` | tasks.write | write |
+| `ahto.artifact.v1.ArtifactService.AddVersion` | tasks.write | write |
+| `ahto.artifact.v1.ArtifactService.ApproveVersion` | tasks.write | write |
+| `ahto.artifact.v1.ArtifactService.CosignVersion` | tasks.write | write |
+| `ahto.artifact.v1.ArtifactService.CreateArtifact` | tasks.write | write |
+| `ahto.artifact.v1.ArtifactService.GetArtifact` | read | read |
+| `ahto.artifact.v1.ArtifactService.ListArtifactOps` | read | read |
+| `ahto.artifact.v1.ArtifactService.ListArtifacts` | read | read |
+| `ahto.artifact.v1.ArtifactService.ListComments` | read | read |
+| `ahto.artifact.v1.ArtifactService.ListVersions` | read | read |
+| `ahto.artifact.v1.ArtifactService.RemoveArtifact` | tasks.write | write |
+| `ahto.artifact.v1.ArtifactService.ResolveComment` | tasks.write | write |
+| `ahto.artifact.v1.ArtifactService.RetitleArtifact` | tasks.write | write |
+| `ahto.artifact.v1.ArtifactService.SetArtifactPrivate` | tasks.write | write |
+| `ahto.artifact.v1.ArtifactService.SetArtifactRole` | tasks.write | write |
+| `ahto.artifact.v1.ArtifactService.SetMigrateFloor` | tasks.write | write |
 | `ahto.base.v1.BaseService.CheckUpdate` | read | read |
 | `ahto.base.v1.BaseService.GetInfo` | read | read |
 | `ahto.base.v1.BaseService.GetSandbox` | read | read |

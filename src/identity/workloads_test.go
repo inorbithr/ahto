@@ -138,3 +138,162 @@ func TestNodeKeyOfRelayBootstrapNodeIsNoPerson(t *testing.T) {
 		}
 	}
 }
+
+// transportOf is the transport roles the log holds for pid, by name.
+func transportOf(t *testing.T, f *fixture, pid peer.ID) []string {
+	t.Helper()
+	g, ok := f.log.Snapshot().Lookup(pid)
+	if !ok || !g.Live {
+		t.Fatalf("%s is not a live member", pid)
+	}
+	var out []string
+	for i, r := range p2p.Roles {
+		if g.Transport&(1<<i) != 0 {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// A workload holds several transport roles at once (a public relay node is bootstrap, relay
+// and member), ListWorkloads names them all, the single field still works alone and beside
+// the list, and client is refused beside another role.
+func TestAdmitWorkloadSeveralRoles(t *testing.T) {
+	f := newFixture(t)
+	f.writes()
+	admin := f.person(t, "p1", RoleAdmin, "")
+	as := ctx(origin, sessionID(t, f.session(t, admin)))
+	tr := identityv1.TransportRole_TRANSPORT_ROLE_MEMBER
+	boot, relay, client := identityv1.TransportRole_TRANSPORT_ROLE_BOOTSTRAP, identityv1.TransportRole_TRANSPORT_ROLE_RELAY, identityv1.TransportRole_TRANSPORT_ROLE_CLIENT
+
+	pid := newPeer(t)
+	resp, err := f.client.AdmitWorkload(as, &identityv1.AdmitWorkloadRequest{PeerId: pid.String(), Name: "edge", TransportRoles: []identityv1.TransportRole{boot, relay, tr}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := transportOf(t, f, pid); !slices.Equal(got, []string{p2p.RoleMember, p2p.RoleBootstrap, p2p.RoleRelay}) {
+		t.Fatalf("the log holds %v", got)
+	}
+	if got := resp.GetWorkload().GetTransportRoles(); !slices.Equal(got, []identityv1.TransportRole{tr, boot, relay}) || resp.GetWorkload().GetTransportRole() != tr {
+		t.Fatalf("the answer names %v, first %v", got, resp.GetWorkload().GetTransportRole())
+	}
+	list, err := f.client.ListWorkloads(as, &identityv1.ListWorkloadsRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := list.GetWorkloads()[0].GetTransportRoles(); len(got) != 3 {
+		t.Fatalf("ListWorkloads names %v", got)
+	}
+
+	// The old field alone, and with the list (the two are ORed); neither means member.
+	for name, tc := range map[string]struct {
+		req  *identityv1.AdmitWorkloadRequest
+		want []string
+	}{
+		"old field":  {&identityv1.AdmitWorkloadRequest{TransportRole: relay}, []string{p2p.RoleRelay}},
+		"both":       {&identityv1.AdmitWorkloadRequest{TransportRole: relay, TransportRoles: []identityv1.TransportRole{boot}}, []string{p2p.RoleBootstrap, p2p.RoleRelay}},
+		"unspecfied": {&identityv1.AdmitWorkloadRequest{}, []string{p2p.RoleMember}},
+		"client":     {&identityv1.AdmitWorkloadRequest{TransportRoles: []identityv1.TransportRole{client}}, []string{p2p.RoleClient}},
+	} {
+		p := newPeer(t)
+		tc.req.PeerId, tc.req.Name = p.String(), name
+		if _, err := f.client.AdmitWorkload(as, tc.req); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := transportOf(t, f, p); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: the log holds %v, want %v", name, got, tc.want)
+		}
+	}
+
+	// Refused: client beside another role (either field), an unknown role, an unspecified one in the list.
+	for name, r := range map[string]*identityv1.AdmitWorkloadRequest{
+		"client+member": {TransportRoles: []identityv1.TransportRole{client, tr}},
+		"client+old":    {TransportRole: tr, TransportRoles: []identityv1.TransportRole{client}},
+		"unknown":       {TransportRoles: []identityv1.TransportRole{99}},
+		"unspecified":   {TransportRoles: []identityv1.TransportRole{tr, identityv1.TransportRole_TRANSPORT_ROLE_UNSPECIFIED}},
+	} {
+		p := newPeer(t)
+		r.PeerId, r.Name = p.String(), name
+		_, err := f.client.AdmitWorkload(as, r)
+		code(t, err, codes.InvalidArgument)
+		if _, ok := f.log.Snapshot().Lookup(p); ok {
+			t.Errorf("%s: the log admitted the peer", name)
+		}
+	}
+}
+
+// An admin changes the roles of a live workload in one call: the log gets a revoke of the
+// admission and an admit with the new roles, the same name and expiry; a replace of a peer
+// that is not an admitted workload is refused (the admin-only check is the gateway's, as for admit).
+func TestAdmitWorkloadReplace(t *testing.T) {
+	f := newFixture(t)
+	f.writes()
+	admin := f.person(t, "p1", RoleAdmin, "")
+	as := ctx(origin, sessionID(t, f.session(t, admin)))
+	boot, relay, mem := identityv1.TransportRole_TRANSPORT_ROLE_BOOTSTRAP, identityv1.TransportRole_TRANSPORT_ROLE_RELAY, identityv1.TransportRole_TRANSPORT_ROLE_MEMBER
+
+	pid := newPeer(t)
+	if _, err := f.client.AdmitWorkload(as, &identityv1.AdmitWorkloadRequest{PeerId: pid.String(), Name: "edge", TransportRole: relay}); err != nil {
+		t.Fatal(err)
+	}
+	// An admit of the live peer is refused, as before; replace is the way.
+	_, err := f.client.AdmitWorkload(as, &identityv1.AdmitWorkloadRequest{PeerId: pid.String(), Name: "edge", TransportRoles: []identityv1.TransportRole{boot, relay, mem}})
+	code(t, err, codes.FailedPrecondition)
+	before := f.log.Len()
+
+	resp, err := f.client.AdmitWorkload(as, &identityv1.AdmitWorkloadRequest{PeerId: pid.String(), TransportRoles: []identityv1.TransportRole{boot, relay, mem}, Replace: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := f.log.Len() - before; n != 2 {
+		t.Fatalf("replace wrote %d entries, want a revoke and an admit", n)
+	}
+	e := f.lastEntry(t)
+	if e.Kind != p2p.KindAdmit || e.Arg != 0b111 || string(e.F[1]) != "edge" || e.Expires != 0 {
+		t.Fatalf("the admit entry is kind %v, roles %b, name %q, expires %d", e.Kind, e.Arg, e.F[1], e.Expires)
+	}
+	w := resp.GetWorkload()
+	if w.GetState() != identityv1.State_STATE_ACTIVE || w.GetName() != "edge" || len(w.GetTransportRoles()) != 3 {
+		t.Fatalf("workload %v", w)
+	}
+	if got := transportOf(t, f, pid); !slices.Equal(got, []string{p2p.RoleMember, p2p.RoleBootstrap, p2p.RoleRelay}) {
+		t.Fatalf("the log holds %v", got)
+	}
+	list, err := f.client.ListWorkloads(as, &identityv1.ListWorkloadsRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var live int
+	for _, x := range list.GetWorkloads() {
+		if x.GetPeerId() == pid.String() && x.GetState() == identityv1.State_STATE_ACTIVE {
+			live++
+		}
+	}
+	if live != 1 {
+		t.Fatalf("%d active rows for the peer", live)
+	}
+
+	// A granted workload keeps its grants across a replace: the same roles, resource and expiry.
+	if _, err := f.client.GrantRole(as, &identityv1.GrantRoleRequest{PrincipalId: pid.String(), Role: identityv1.Role_ROLE_MEMBER}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := f.client.AdmitWorkload(as, &identityv1.AdmitWorkloadRequest{PeerId: pid.String(), TransportRoles: []identityv1.TransportRole{relay, mem}, Replace: true}); err != nil ||
+		len(r.GetWorkload().GetGrants()) != 1 || r.GetWorkload().GetGrants()[0].GetRole() != identityv1.Role_ROLE_MEMBER {
+		t.Fatalf("grants after replace: %v, %v", r, err)
+	}
+	if g, _ := f.log.Snapshot().Lookup(pid); g.Roles == 0 {
+		t.Fatal("the log gives the workload no role after the replace")
+	}
+
+	// A new name goes along; a peer never admitted, a revoked one and a person's device are refused.
+	if r, err := f.client.AdmitWorkload(as, &identityv1.AdmitWorkloadRequest{PeerId: pid.String(), Name: "edge-2", TransportRole: relay, Replace: true}); err != nil || r.GetWorkload().GetName() != "edge-2" {
+		t.Fatalf("rename: %v, %v", r, err)
+	}
+	_, err = f.client.AdmitWorkload(as, &identityv1.AdmitWorkloadRequest{PeerId: newPeer(t).String(), Name: "x", Replace: true})
+	code(t, err, codes.FailedPrecondition)
+	if _, err := f.client.Revoke(as, &identityv1.RevokeRequest{Target: &identityv1.RevokeRequest_WorkloadId{WorkloadId: pid.String()}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.client.AdmitWorkload(as, &identityv1.AdmitWorkloadRequest{PeerId: pid.String(), Replace: true})
+	code(t, err, codes.FailedPrecondition)
+}

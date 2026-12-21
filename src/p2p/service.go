@@ -498,23 +498,31 @@ func (s *Server) GetSelf(_ context.Context, req *p2pv1.GetSelfRequest) (*p2pv1.G
 	defer nd.leave()
 	st := nd.Self()
 	boot := make([]*p2pv1.Bootstrap, 0, len(st.Bootstrap))
+	configured := map[peer.ID][]string{} // the settings' own addresses, each with /p2p/<id>
+	for _, ai := range nd.bootstrapInfos(st.ID) {
+		if full, err := peer.AddrInfoToP2pAddrs(&ai); err == nil {
+			configured[ai.ID] = append(configured[ai.ID], addrStrings(full)...)
+		}
+	}
 	for id, up := range st.Bootstrap {
-		boot = append(boot, &p2pv1.Bootstrap{PeerId: id.String(), Connected: up})
+		boot = append(boot, &p2pv1.Bootstrap{PeerId: id.String(), Connected: up, Addrs: configured[id]})
 	}
 	slices.SortFunc(boot, func(a, b *p2pv1.Bootstrap) int { return strings.Compare(a.PeerId, b.PeerId) })
 	return &p2pv1.GetSelfResponse{
-		Network:      st.Network,
-		PeerId:       st.ID.String(),
-		Mode:         st.Mode,
-		Listen:       addrStrings(st.Listen),
-		Addrs:        addrStrings(st.Addrs),
-		Reachability: st.Reachability,
-		Routing:      uint32(st.Routing), //nolint:gosec // a routing table size fits
-		Bootstrap:    boot,
-		LogEntries:   st.LogLen,
-		PrivateOnly:  st.PrivateOnly,
-		IsMember:     st.Member,
-		HoldsCaKey:   st.HoldsCA,
+		Network:        st.Network,
+		PeerId:         st.ID.String(),
+		Mode:           st.Mode,
+		Listen:         addrStrings(st.Listen),
+		Addrs:          addrStrings(st.Addrs),
+		Reachability:   st.Reachability,
+		Routing:        uint32(st.Routing), //nolint:gosec // a routing table size fits
+		Bootstrap:      boot,
+		LogEntries:     st.LogLen,
+		PrivateOnly:    st.PrivateOnly,
+		IsMember:       st.Member,
+		HoldsCaKey:     st.HoldsCA,
+		RelayAddresses: addrStrings(st.RelayAddrs),
+		RelayClient:    st.RelayClient,
 	}, nil
 }
 

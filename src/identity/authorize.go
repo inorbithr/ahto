@@ -259,6 +259,9 @@ func (s *Service) barredCall(c *protocol.Caller, cred []byte, rpc *transcode.Rpc
 // taskService is TaskService's full name: its requests name tasks, and a task has a repository.
 const taskService protoreflect.FullName = "ahto.task.v1.TaskService"
 
+// artifactPackage is the package of ArtifactService, whose writes no scoped grant covers.
+const artifactPackage protoreflect.FullName = "ahto.artifact.v1"
+
 // taskFields are the string fields of a task request that name a task.
 func taskFields(d protoreflect.MessageDescriptor) []protoreflect.FieldDescriptor {
 	var out []protoreflect.FieldDescriptor
@@ -587,6 +590,13 @@ func relied(roles p2p.RoleSet, need optionsv1.Need) string {
 // only a network-wide grant covers them.
 func (s *Service) scopedForTask(scoped []p2p.Scope, req proto.Message) p2p.RoleSet {
 	if s.TaskRepo == nil || s.Resolve == nil || req == nil {
+		return 0
+	}
+	// An artifact is project state, not a task: the scope of a grant is a repository's tasks,
+	// and no artifact request is read as a task id (the id of an artifact request is an
+	// artifact's, and a task id put there must not pass). Only a network-wide grant writes
+	// artifacts (atlas/rfc/0066, phase 2).
+	if req.ProtoReflect().Descriptor().ParentFile().Package() == artifactPackage {
 		return 0
 	}
 	// A scoped caller may not clear a task's repository: UpdateTask naming repository_id in

@@ -520,3 +520,41 @@ refused (Service, 2).
 - A `code` kind in the phone's view: the phone still gets no artifact feed.
 - Term's phase 3 kinds (`effect`, `lease`): named and refused until Term's design is accepted and a later revision
   adds their bodies.
+
+## Phase 2 built in part (2026-12-21): the store
+
+Diagram: art-42f55aa060d7b23481b5
+
+Built: every kind of the closed list as one `Store.WriteArtifactOp` on the task op log (migration 00023 drops the
+CHECK on `task_ops.kind` and adds the artifact views), the body schemas and bounds, the limits with their stable
+codes, the private chain, the check of a received op (`checkArtifactOp`), reads, and a rebuild from the log.
+Deferred to the next PR: `artifact.proto` with REST and MCP, the grants (`tasks.write` writes, `read` reads) and
+the public and demo refusal, the `artifacts.limits` settings with their `.env.example` lines, and the SDKs.
+`artifact.state` stays phase 8 and is refused `not_built`; `effect` and `lease` are refused `reserved_kind`.
+
+Two limits of this PR, both for phase 5 to close. Shared ops are signed with the network "local" because
+`Options.Network` is not wired to a real network yet, so they cannot travel; phase 5 sets the real network and
+re-issues the "local" ops under it. An artifact switched from private to shared has its switch on the local chain,
+so peers never see that switch or the artifact's `create`; phase 5 must re-issue the artifact's state (create,
+versions, comments) when it is shared.
+
+## Phase 2 built, second half (2026-12-21): the API
+
+Diagram: art-42f55aa060d7b23481b5
+
+Built: `proto/ahto/artifact/v1/artifact.proto` with `ArtifactService`: one rpc per op kind (create, retitle,
+private, remove, add version, add comment, resolve, approve, cosign, role, migrate floor) and the reads (list and
+get artifacts, list versions, comments and ops), each with its `needs` option, its REST route and paging by ADR
+0004. Writes need `tasks.write` and reads `read`; a test walks every rpc of the service for both, and one more
+for the refusal of a public gateway. REST, MCP (`artifact_*` tools, text only) and the SDKs come from the one
+generation. Decided here: the first PR of phase 2 named a response per rpc, so each write answers its own
+`<Rpc>Response` holding the op; `AddVersion` takes the picture as a JSON object and the checker of RFC 0060 runs on it.
+Not done: `PutBlob`, `GetBlob` and the MCP image content wait for phase 4 (there is no blob store, so no bytes to
+return); `WatchArtifacts` is phase 3; the `artifacts.limits` settings stay at the defaults; a grant scoped to a
+repository never covers artifacts (`scopedForTask` returns nothing for the `ahto.artifact.v1` package, so a task id
+put in `id` does not pass), so only a network-wide `tasks.write` writes; a gateway that allows remote callers with sign-in off keeps the write-token rule of every
+other write and has no artifact refusal of its own, which phase 7 may add.
+
+Task history, export and `WatchTasks` carry task ops only (one shared condition, `taskOps` in `src/task/oplog.go`):
+an artifact op, private or shared, is read through the artifact service, and an export of a node with artifacts
+imports cleanly into a fresh store.
