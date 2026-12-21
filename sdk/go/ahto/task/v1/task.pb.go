@@ -848,7 +848,15 @@ type Op struct {
 	At *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=at,proto3" json:"at,omitempty"`
 	// Who wrote it when it was not a person at a node: forge-sync for the issue sync. Empty
 	// otherwise.
-	Actor         string `protobuf:"bytes,10,opt,name=actor,proto3" json:"actor,omitempty"`
+	Actor string `protobuf:"bytes,10,opt,name=actor,proto3" json:"actor,omitempty"`
+	// What the op is about, part of the hash (RFC 0066). Empty for an op written before
+	// scopes: its op_id is the v1 hash. Otherwise the root task id of the op's tree, or
+	// "artifact:<id>" for an artifact op.
+	Scope string `protobuf:"bytes,11,opt,name=scope,proto3" json:"scope,omitempty"`
+	// The network the op was written in; part of the v3 hash. Empty with an empty scope.
+	Network string `protobuf:"bytes,12,opt,name=network,proto3" json:"network,omitempty"`
+	// The op_id of the author's previous op on the network; part of the v3 hash.
+	PrevHash      string `protobuf:"bytes,13,opt,name=prev_hash,json=prevHash,proto3" json:"prev_hash,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -949,6 +957,27 @@ func (x *Op) GetAt() *timestamppb.Timestamp {
 func (x *Op) GetActor() string {
 	if x != nil {
 		return x.Actor
+	}
+	return ""
+}
+
+func (x *Op) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
+}
+
+func (x *Op) GetNetwork() string {
+	if x != nil {
+		return x.Network
+	}
+	return ""
+}
+
+func (x *Op) GetPrevHash() string {
+	if x != nil {
+		return x.PrevHash
 	}
 	return ""
 }
@@ -5841,7 +5870,7 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\x05to_id\x18\x02 \x01(\tR\x04toId\x12*\n" +
 	"\x04kind\x18\x03 \x01(\x0e2\x16.ahto.task.v1.LinkKindR\x04kind\x12\x14\n" +
 	"\x05title\x18\x04 \x01(\tR\x05title\x12)\n" +
-	"\x05state\x18\x05 \x01(\x0e2\x13.ahto.task.v1.StateR\x05state\"\x81\x02\n" +
+	"\x05state\x18\x05 \x01(\x0e2\x13.ahto.task.v1.StateR\x05state\"\xce\x02\n" +
 	"\x02Op\x12\x13\n" +
 	"\x05op_id\x18\x01 \x01(\tR\x04opId\x12\x17\n" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x10\n" +
@@ -5853,7 +5882,10 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\x03sig\x18\b \x01(\fR\x03sig\x12*\n" +
 	"\x02at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x14\n" +
 	"\x05actor\x18\n" +
-	" \x01(\tR\x05actor\"r\n" +
+	" \x01(\tR\x05actor\x12\x14\n" +
+	"\x05scope\x18\v \x01(\tR\x05scope\x12\x18\n" +
+	"\anetwork\x18\f \x01(\tR\anetwork\x12\x1b\n" +
+	"\tprev_hash\x18\r \x01(\tR\bprevHash\"r\n" +
 	"\aRefusal\x12\x14\n" +
 	"\x05guard\x18\x01 \x01(\tR\x05guard\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1c\n" +

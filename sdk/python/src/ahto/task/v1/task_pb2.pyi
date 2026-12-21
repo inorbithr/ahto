@@ -173,7 +173,7 @@ class Link(_message.Message):
     def __init__(self, from_id: _Optional[str] = ..., to_id: _Optional[str] = ..., kind: _Optional[_Union[LinkKind, str]] = ..., title: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ...) -> None: ...
 
 class Op(_message.Message):
-    __slots__ = ("op_id", "peer_id", "seq", "hlc", "task_id", "kind", "body", "sig", "at", "actor")
+    __slots__ = ("op_id", "peer_id", "seq", "hlc", "task_id", "kind", "body", "sig", "at", "actor", "scope", "network", "prev_hash")
     OP_ID_FIELD_NUMBER: _ClassVar[int]
     PEER_ID_FIELD_NUMBER: _ClassVar[int]
     SEQ_FIELD_NUMBER: _ClassVar[int]
@@ -184,6 +184,9 @@ class Op(_message.Message):
     SIG_FIELD_NUMBER: _ClassVar[int]
     AT_FIELD_NUMBER: _ClassVar[int]
     ACTOR_FIELD_NUMBER: _ClassVar[int]
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    PREV_HASH_FIELD_NUMBER: _ClassVar[int]
     op_id: str
     peer_id: str
     seq: int
@@ -194,7 +197,10 @@ class Op(_message.Message):
     sig: bytes
     at: _timestamp_pb2.Timestamp
     actor: str
-    def __init__(self, op_id: _Optional[str] = ..., peer_id: _Optional[str] = ..., seq: _Optional[int] = ..., hlc: _Optional[str] = ..., task_id: _Optional[str] = ..., kind: _Optional[_Union[OpKind, str]] = ..., body: _Optional[str] = ..., sig: _Optional[bytes] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., actor: _Optional[str] = ...) -> None: ...
+    scope: str
+    network: str
+    prev_hash: str
+    def __init__(self, op_id: _Optional[str] = ..., peer_id: _Optional[str] = ..., seq: _Optional[int] = ..., hlc: _Optional[str] = ..., task_id: _Optional[str] = ..., kind: _Optional[_Union[OpKind, str]] = ..., body: _Optional[str] = ..., sig: _Optional[bytes] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., actor: _Optional[str] = ..., scope: _Optional[str] = ..., network: _Optional[str] = ..., prev_hash: _Optional[str] = ...) -> None: ...
 
 class Refusal(_message.Message):
     __slots__ = ("guard", "message", "forceable", "task_ids")

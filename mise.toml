@@ -479,7 +479,7 @@ description = "README.md and docs/ name the private repository only inside priva
 run = "scripts/docs-public.sh"
 
 [tasks."atlas:numbers"]
-description = "Atlas front matter `number:` matches the file name, and no two files of one kind share a number (scripts/atlas-numbers.sh; seven historical pairs are allowed)"
+description = "Atlas front matter `number:` matches the file name, no two files of one kind share a number, and records dated from 2026-12-21 carry a Diagram: line (scripts/atlas-numbers.sh; seven historical pairs are allowed)"
 run = "scripts/atlas-numbers.sh"
 
 [tasks."merge-markers"]

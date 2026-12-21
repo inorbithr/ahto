@@ -7,7 +7,6 @@ package task
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -216,33 +215,6 @@ func (r *row) values() []any {
 		r.CreatedBy, r.UpdatedAt, r.Issue, list(r.Folders)}
 }
 
-// op is one entry of the op log.
-type op struct {
-	ID, Peer string
-	Seq      int64
-	HLC      string
-	Task     string
-	Kind     string
-	Body     string
-	Sig      []byte
-}
-
-// hash is the op_id of the op's fields.
-func (o *op) hash() string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%s\n%d\n%s\n%s\n%s\n%s", o.Peer, o.Seq, o.HLC, o.Task, o.Kind, o.Body))
-	return hex.EncodeToString(sum[:])
-}
-
-const opColumns = `op_id, peer_id, seq, hlc, task_id, kind, CAST(body AS VARCHAR), sig`
-
-func scanOp(sc scanner) (*op, error) {
-	var o op
-	if err := sc.Scan(&o.ID, &o.Peer, &o.Seq, &o.HLC, &o.Task, &o.Kind, &o.Body, &o.Sig); err != nil {
-		return nil, err
-	}
-	return &o, nil
-}
-
 // body is what an op changes, as JSON. A nil field is not changed.
 type body struct {
 	Title        *string   `json:"title,omitempty"`
@@ -301,12 +273,6 @@ func (st *Store) newOp(task, kind string, b *body) (*op, error) {
 		}
 	}
 	return o, nil
-}
-
-func insertOp(ctx context.Context, x execer, o *op) error {
-	_, err := x.ExecContext(ctx, `INSERT INTO task_ops VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		o.ID, o.Peer, o.Seq, o.HLC, o.Task, o.Kind, o.Body, o.Sig)
-	return err
 }
 
 // model is what apply reads and writes: the database in a write, memory in a rebuild.

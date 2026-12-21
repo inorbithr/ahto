@@ -193,6 +193,17 @@ pub struct Op {
     /// otherwise.
     #[prost(string, tag="10")]
     pub actor: ::prost::alloc::string::String,
+    /// What the op is about, part of the hash (RFC 0066). Empty for an op written before
+    /// scopes: its op_id is the v1 hash. Otherwise the root task id of the op's tree, or
+    /// "artifact:<id>" for an artifact op.
+    #[prost(string, tag="11")]
+    pub scope: ::prost::alloc::string::String,
+    /// The network the op was written in; part of the v3 hash. Empty with an empty scope.
+    #[prost(string, tag="12")]
+    pub network: ::prost::alloc::string::String,
+    /// The op_id of the author's previous op on the network; part of the v3 hash.
+    #[prost(string, tag="13")]
+    pub prev_hash: ::prost::alloc::string::String,
 }
 /// Refusal is the detail of a FAILED_PRECONDITION: the rule that refused the write.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
