@@ -619,11 +619,11 @@ func (st *Store) Watch(ctx context.Context, req *taskv1.WatchTasksRequest, send 
 		}
 		var ops []*op
 		for rows.Next() {
-			var o op
-			if err := rows.Scan(&o.ID, &o.Peer, &o.Seq, &o.HLC, &o.Task, &o.Kind, &o.Body, &o.Sig, &cursor); err != nil {
+			o, err := scanOp(rows, &cursor)
+			if err != nil {
 				return errors.Join(err, rows.Close())
 			}
-			ops = append(ops, &o)
+			ops = append(ops, o)
 		}
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return err

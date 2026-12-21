@@ -76,10 +76,12 @@ func (o *op) proto() *taskv1.Op {
 	return &taskv1.Op{
 		OpId: o.ID, PeerId: o.Peer, Seq: o.Seq, Hlc: o.HLC, TaskId: o.Task,
 		Kind: opOf(o.Kind), Body: o.Body, Sig: o.Sig, At: timestamppb.New(hlcTime(o.HLC)), Actor: o.actor(),
+		Scope: o.Scope, Network: o.Network, PrevHash: o.PrevHash,
 	}
 }
 
 func opFrom(p *taskv1.Op) *op {
 	return &op{ID: p.GetOpId(), Peer: p.GetPeerId(), Seq: p.GetSeq(), HLC: p.GetHlc(),
-		Task: p.GetTaskId(), Kind: opName(p.GetKind()), Body: p.GetBody(), Sig: p.GetSig()}
+		Task: p.GetTaskId(), Kind: opName(p.GetKind()), Body: p.GetBody(), Sig: p.GetSig(),
+		Scope: p.GetScope(), Network: p.GetNetwork(), PrevHash: p.GetPrevHash()}
 }

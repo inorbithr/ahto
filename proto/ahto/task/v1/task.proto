@@ -478,6 +478,14 @@ message Op {
   // Who wrote it when it was not a person at a node: forge-sync for the issue sync. Empty
   // otherwise.
   string actor = 10;
+  // What the op is about, part of the hash (RFC 0066). Empty for an op written before
+  // scopes: its op_id is the v1 hash. Otherwise the root task id of the op's tree, or
+  // "artifact:<id>" for an artifact op.
+  string scope = 11;
+  // The network the op was written in; part of the v3 hash. Empty with an empty scope.
+  string network = 12;
+  // The op_id of the author's previous op on the network; part of the v3 hash.
+  string prev_hash = 13;
 }
 
 // Refusal is the detail of a FAILED_PRECONDITION: the rule that refused the write.
