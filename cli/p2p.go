@@ -455,7 +455,9 @@ func p2pCreate(ctx context.Context, cmd *ucli.Command) error {
 		return err
 	}
 	if res.MovedAnnounceTo != "" {
-		fmt.Fprintf(w, "moved the global announce into network %s's own entry\n", res.MovedAnnounceTo)
+		if _, err = fmt.Fprintf(w, "moved the global announce into network %s's own entry\n", res.MovedAnnounceTo); err != nil {
+			return err
+		}
 	}
 	if cmd.Bool("invites") {
 		_, err = fmt.Fprintf(w, "fingerprint: %s\n\nRestart ahto serve to start it. Then: ahto p2p invite --network %s --bootstrap <multiaddr>/p2p/<id>\n", res.Fingerprint, res.Network)
