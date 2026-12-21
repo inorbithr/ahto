@@ -21,7 +21,7 @@ Diagram: art-4a28465cea049839260d
 
 # What was decided
 
-One rule, in one place: each store read takes `private bool`, the caller's right to see private artifacts, set from `Server.fullRoles`. Artifact and children reads share one helper (`Store.readable`). A caller without it gets `NOT_FOUND` for a private artifact (as for an unknown id), no private artifacts in `ListArtifacts`, only network-chain ops in `ListArtifactOps` (the watch's rule, so the shared history before an artifact was made private stays), and `NOT_FOUND` for a blob that only private artifacts name; a blob a shared artifact also names stays readable.
+One rule, in one place: each store read takes `private bool`, the caller's right to see private artifacts, set from `Server.fullRoles`. Artifact and children reads share one helper (`Store.readable`). A caller without it gets `NOT_FOUND` for a private artifact (as for an unknown id), no private artifacts in `ListArtifacts`, only network-chain ops in `ListArtifactOps` (the watch's rule, so the shared history before an artifact was made private stays), and `NOT_FOUND` for a blob unless a network-chain version of a non-private artifact names it (an upload alone does not count; migration 00025 indexes `artifact_blobs.sha256`). Artifact writes need no change: a caller outside the role view never reaches them (`scopedForTask` gives artifact requests no roles, `src/identity/authorize.go:599`; a read-only grant lacks `tasks.write`), proved by `TestScopedTasksWriteIsRefusedForArtifacts` and `TestArtifactWritesAreRefusedBeforeTheStore`.
 
 # What was built
 

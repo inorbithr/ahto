@@ -146,8 +146,8 @@ Every read follows the same reader rule as `WatchArtifacts`: a caller without an
 what a peer would receive. For that caller a private artifact is not found, as an unknown id is, in `GetArtifact`,
 `ListVersions` and `ListComments`; `ListArtifacts` leaves it out; `ListArtifactOps` lists only the ops on the
 network chain (so the ops from before an artifact was made private, up to the one that made it private, stay, as in
-the watch), and an artifact with none is not found; `GetBlob` refuses a blob that only private artifacts name, and
-serves one a shared artifact names too. A caller with that grant sees everything.
+the watch), and an artifact with none is not found; `GetBlob` serves a blob only when a network-chain version of a non-private
+artifact names it (an upload no version names yet is not served). A caller with that grant sees everything.
 
 ## Not built yet
 

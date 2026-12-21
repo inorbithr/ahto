@@ -545,6 +545,33 @@ func TestArtifactReadsPrivateByCaller(t *testing.T) {
 	if err := getBlob(inBoth); err != nil {
 		t.Errorf("reader, a blob a shared artifact also names: %v", err)
 	}
+	// An upload no version names yet: not for the reader, yes for the full view; named by a shared version: both.
+	upload := []byte(`{"only":"uploaded"}`)
+	uh := sha256.Sum256(upload)
+	uploaded := hex.EncodeToString(uh[:])
+	owner.Store(true)
+	if _, err := art.PutBlob(ctx, &artifactv1.PutBlobRequest{Project: project, Sha256: uploaded, MediaType: "application/json", Bytes: int64(len(upload)), Data: upload}); err != nil {
+		t.Fatal(err)
+	}
+	if err := getBlob(uploaded); err != nil {
+		t.Errorf("full role, an upload no version names: %v", err)
+	}
+	owner.Store(false)
+	if err := getBlob(uploaded); status.Code(err) != codes.NotFound {
+		t.Errorf("reader, an upload no version names: %v", err)
+	}
+	owner.Store(true)
+	ref := &artifactv1.BlobRef{Sha256: uploaded, Bytes: int64(len(upload)), MediaType: "application/json"}
+	if _, err := art.AddVersion(ctx, &artifactv1.AddVersionRequest{Id: shared, Body: &artifactv1.AddVersionRequest_Blob{Blob: ref}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := getBlob(uploaded); err != nil {
+		t.Errorf("full role, a blob a shared version names: %v", err)
+	}
+	owner.Store(false)
+	if err := getBlob(uploaded); err != nil {
+		t.Errorf("reader, a blob a shared version names: %v", err)
+	}
 	list, err := art.ListArtifacts(ctx, &artifactv1.ListArtifactsRequest{Project: project})
 	if err != nil || list.GetTotal() != 1 || list.GetArtifacts()[0].GetId() != shared {
 		t.Errorf("reader, ListArtifacts: %v, %v", list, err)
