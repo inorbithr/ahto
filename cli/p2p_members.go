@@ -493,40 +493,12 @@ func p2pCAInit(ctx context.Context, cmd *ucli.Command) error {
 	if err != nil {
 		return err
 	}
-	keyPath := caKeyPath(cmd, s, n)
-	key, _, err := p2p.LoadKey(keyPath, true)
+	defer lockNetwork(n.ID)()
+	made, err := initCA(s, n, cmd.String("ca-key"), n.CA)
 	if err != nil {
 		return err
 	}
-	ca, err := p2p.PublicCA(key)
-	if err != nil {
-		return err
-	}
-	if n.CA != "" && n.CA != ca {
-		return fmt.Errorf("p2p: the config's ca for network %s is %s, but the key at %s is %s", n.ID, n.CA, keyPath, ca)
-	}
-	logPath := s.LogPath(n)
-	var l *p2p.Log
-	// Read and, when the log is empty, started under the file's lock.
-	err = p2p.WithLogLock(logPath, func() error {
-		var err error
-		if l, err = p2p.LoadLog(logPath, n.ID, nil, n.Fingerprint); err != nil {
-			return err
-		}
-		switch {
-		case l.Len() == 0:
-			if _, err := l.Add(key, p2p.Entry{Action: p2p.ActGenesis, Key: ca}); err != nil {
-				return err
-			}
-			return l.Save(logPath)
-		case l.CA() != ca:
-			return fmt.Errorf("p2p: the log at %s already starts with another CA, %s", logPath, l.CA())
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
+	key, ca, l, keyPath, logPath := made.Key, made.CA, made.Log, made.KeyPath, made.LogPath
 	founded, next := "", ""
 	if n.Authority.Member {
 		if err := foundNetwork(s, n, key, l); err != nil {
@@ -553,6 +525,71 @@ Then: ahto p2p admit <peer id> --name <label>, and ahto p2p publish.
 		return err
 	}
 	return waitRecovery(ctx, cmd)
+}
+
+// madeCA is what initCA made or found: the CA key, its public form, the log started by its
+// genesis, and the files it created (Undo removes only those).
+type madeCA struct {
+	Key              crypto.PrivKey
+	CA               string
+	Log              *p2p.Log
+	KeyPath, LogPath string
+	madeKey, madeLog bool
+}
+
+// Undo removes the CA key and the log this call created, never one that was there before.
+func (m madeCA) Undo() {
+	if m.madeLog {
+		_ = os.Remove(m.LogPath)
+		_ = os.Remove(m.LogPath + ".lock")
+	}
+	if m.madeKey {
+		_ = os.Remove(m.KeyPath)
+	}
+}
+
+// initCA makes network n's CA key (at keyOr, else the network's own path) and the membership
+// log's genesis entry signed by it; run again it changes nothing. wantCA is the config's ca
+// for n, which the key must match. It is the one CA and genesis maker, behind `ahto p2p ca init`
+// and CreateNetwork with takes_invites. A failure undoes what this call made.
+func initCA(s p2p.Settings, n p2p.Network, keyOr, wantCA string) (m madeCA, err error) {
+	m.KeyPath = caKeyOr(keyOr, s, n)
+	m.LogPath = s.LogPath(n)
+	defer func() {
+		if err != nil {
+			m.Undo()
+		}
+	}()
+	// What this call made is known from the making (a stat first would let two calls both
+	// think they made it, and one's undo delete the other's key).
+	if m.Key, _, m.madeKey, err = p2p.LoadKeyMade(m.KeyPath, true); err != nil {
+		return m, err
+	}
+	if m.CA, err = p2p.PublicCA(m.Key); err != nil {
+		return m, err
+	}
+	if wantCA != "" && wantCA != m.CA {
+		return m, fmt.Errorf("p2p: the config's ca for network %s is %s, but the key at %s is %s", n.ID, wantCA, m.KeyPath, m.CA)
+	}
+	// Read and, when the log is empty, started under the file's lock.
+	err = p2p.WithLogLock(m.LogPath, func() error {
+		var err error
+		if m.Log, err = p2p.LoadLog(m.LogPath, n.ID, nil, n.Fingerprint); err != nil {
+			return err
+		}
+		switch {
+		case m.Log.Len() == 0:
+			if _, err := m.Log.Add(m.Key, p2p.Entry{Action: p2p.ActGenesis, Key: m.CA}); err != nil {
+				return err
+			}
+			m.madeLog = true // under the log's lock: the one call that wrote the genesis
+			return m.Log.Save(m.LogPath)
+		case m.Log.CA() != m.CA:
+			return fmt.Errorf("p2p: the log at %s already starts with another CA, %s", m.LogPath, m.Log.CA())
+		}
+		return nil
+	})
+	return m, err
 }
 
 // recoveryNext is what a new authority network still needs before it can be recovered

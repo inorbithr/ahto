@@ -19,57 +19,65 @@ import (
 // missing. The file holds the libp2p protobuf form of an ed25519 private key and is
 // written 0600 in a 0700 directory. A key that others can read is refused.
 func LoadKey(path string, create bool) (crypto.PrivKey, peer.ID, error) {
+	k, id, _, err := LoadKeyMade(path, create)
+	return k, id, err
+}
+
+// LoadKeyMade is LoadKey that also says whether this call wrote the key: false when it read
+// one, and when another call won the race to write it. A caller that must undo only what it
+// made (a failed create) cannot learn that from a stat before the call.
+func LoadKeyMade(path string, create bool) (k crypto.PrivKey, id peer.ID, made bool, err error) {
 	b, err := os.ReadFile(path)
 	switch {
 	case err == nil:
 		fi, err := os.Stat(path)
 		if err != nil {
-			return nil, "", err
+			return nil, "", false, err
 		}
 		if fi.Mode().Perm()&0o077 != 0 {
-			return nil, "", fmt.Errorf("p2p: key %s can be read by others (%v); chmod 600 it", path, fi.Mode().Perm())
+			return nil, "", false, fmt.Errorf("p2p: key %s can be read by others (%v); chmod 600 it", path, fi.Mode().Perm())
 		}
 		k, err := crypto.UnmarshalPrivateKey(b)
 		if err != nil {
-			return nil, "", fmt.Errorf("p2p: key %s: %w", path, err)
+			return nil, "", false, fmt.Errorf("p2p: key %s: %w", path, err)
 		}
 		if k.Type() != crypto.Ed25519 {
-			return nil, "", fmt.Errorf("p2p: key %s is not ed25519", path)
+			return nil, "", false, fmt.Errorf("p2p: key %s is not ed25519", path)
 		}
 		id, err := peer.IDFromPrivateKey(k)
-		return k, id, err
+		return k, id, false, err
 	case !errors.Is(err, fs.ErrNotExist) || !create:
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, "", fmt.Errorf("p2p: no key at %s; run `ahto p2p init` (a CA key: `ahto p2p ca init`)", path)
+			return nil, "", false, fmt.Errorf("p2p: no key at %s; run `ahto p2p init` (a CA key: `ahto p2p ca init`)", path)
 		}
-		return nil, "", err
+		return nil, "", false, err
 	}
-	k, _, err := crypto.GenerateEd25519Key(nil)
+	k, _, err = crypto.GenerateEd25519Key(nil)
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	b, err = crypto.MarshalPrivateKey(k)
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	defer func() { _ = root.Close() }()
 	// Once, so of two processes starting at once one writes the key and the other reads it;
 	// atomic, so a crash leaves no half-written key behind.
 	if err := atomicfile.WriteOnce(root, filepath.Base(path), b); err != nil {
 		if errors.Is(err, fs.ErrExist) {
-			return LoadKey(path, false)
+			return LoadKeyMade(path, false)
 		}
-		return nil, "", err
+		return nil, "", false, err
 	}
-	id, err := peer.IDFromPrivateKey(k)
-	return k, id, err
+	id, err = peer.IDFromPrivateKey(k)
+	return k, id, true, err
 }
 
 // Ed25519 is a node key in the crypto/ed25519 form, the one that signs log entries and
