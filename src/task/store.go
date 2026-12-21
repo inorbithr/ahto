@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,6 +29,11 @@ type Options struct {
 	Sign func(msg []byte) ([]byte, error)
 	// Now is the wall clock; nil is time.Now. Tests set it.
 	Now func() time.Time
+	// Network names the network the node's shared artifact ops are written in (RFC 0066);
+	// empty is "local". Private artifacts never use it.
+	Network string
+	// Artifacts are the artifact limits; a zero field is RFC 0066's default.
+	Artifacts ArtifactLimits
 }
 
 // Store is the task store of one node. It is safe for concurrent use: writes are
@@ -38,9 +44,15 @@ type Store struct {
 	clock   clock
 	changed broadcast.Signal
 
-	mu   sync.Mutex // serialises writes; guards seq
+	mu   sync.Mutex // serialises writes; guards seq and heads
 	peer string
 	seq  int64
+
+	network string
+	limits  ArtifactLimits
+	// heads are the last op ids of the node's two scoped chains (RFC 0066): the network
+	// chain, and the node-local chain of private artifacts. Index by chainOf.
+	heads [2]string
 }
 
 // schema_info keys the store keeps.
@@ -59,7 +71,10 @@ func Open(ctx context.Context, s Settings, o Options) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	st := &Store{db: db, sign: o.Sign, clock: clock{nowFunc: o.Now}}
+	st := &Store{db: db, sign: o.Sign, clock: clock{nowFunc: o.Now}, network: o.Network, limits: o.Artifacts.withDefaults()}
+	if st.network == "" {
+		st.network = "local"
+	}
 	if err := st.init(ctx, o.PeerID); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("task store %s: %w", s.Path, err)
@@ -91,6 +106,13 @@ func (st *Store) init(ctx context.Context, peer string) error {
 		return err
 	}
 	st.clock.observe(last.String)
+	for i, net := range []string{st.network, ""} {
+		var head sql.NullString
+		if err := st.db.QueryRowContext(ctx, `SELECT op_id FROM task_ops WHERE peer_id = ? AND scope <> '' AND network = ? ORDER BY seq DESC LIMIT 1`, peer, net).Scan(&head); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		st.heads[i] = head.String
+	}
 	// An import that stopped between its op log and its rows finishes here.
 	pending, err := st.info(ctx, keyRebuild)
 	if err != nil {
@@ -262,15 +284,38 @@ func (st *Store) newOp(task, kind string, b *body) (*op, error) {
 	if err != nil {
 		return nil, err
 	}
+	return st.seal(&op{Task: task, Kind: kind, Body: string(raw)})
+}
+
+// chainOf is the index in heads of the chain an op belongs to: the node-local chain has no
+// network.
+func chainOf(network string) int {
+	if network == "" {
+		return 1
+	}
+	return 0
+}
+
+// seal gives o its author, number, clock reading and, when it is scoped, the head of its
+// chain, then its id and signature. The caller holds st.mu.
+func (st *Store) seal(o *op) (*op, error) {
 	st.seq++
-	o := &op{Peer: st.peer, Seq: st.seq, HLC: st.clock.now(), Task: task, Kind: kind, Body: string(raw)}
+	o.Peer, o.Seq, o.HLC = st.peer, st.seq, st.clock.now()
+	chain := chainOf(o.Network)
+	if o.Scope != "" {
+		o.PrevHash = st.heads[chain]
+	}
 	o.ID = o.hash()
 	if st.sign != nil {
 		// TODO(chunk 4): other nodes check sig when ops travel over P2P.
+		var err error
 		if o.Sig, err = st.sign([]byte(o.ID)); err != nil {
 			st.seq--
 			return nil, fmt.Errorf("task: sign op: %w", err)
 		}
+	}
+	if o.Scope != "" {
+		st.heads[chain] = o.ID
 	}
 	return o, nil
 }
@@ -287,6 +332,9 @@ type model interface {
 // order. An op that no longer fits (a task that is gone, a move into its own subtree)
 // changes nothing.
 func apply(m model, o *op) error {
+	if strings.HasPrefix(o.Kind, artifactKindPrefix) {
+		return nil // the artifact tables have their own apply (artifact_store.go)
+	}
 	var b body
 	if err := json.Unmarshal([]byte(o.Body), &b); err != nil {
 		return fmt.Errorf("task: op %s: %w", o.ID, err)
@@ -486,6 +534,9 @@ func (st *Store) rebuild(ctx context.Context) error {
 	if _, err := st.db.AppendRows(ctx, "", "task_links", links); err != nil {
 		return err
 	}
+	if err := st.rebuildArtifacts(ctx); err != nil {
+		return err
+	}
 	return st.setInfo(ctx, st.db.DB, keyRebuild, "")
 }
 
@@ -495,7 +546,7 @@ func (st *Store) rebuild(ctx context.Context) error {
 func (st *Store) write(ctx context.Context, fn func(w *writer) error) error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	seq := st.seq
+	seq, heads := st.seq, st.heads
 	tx, err := st.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -510,7 +561,7 @@ func (st *Store) write(ctx context.Context, fn func(w *writer) error) error {
 		err = errors.Join(err, rb)
 	}
 	if err != nil {
-		st.seq = seq
+		st.seq, st.heads = seq, heads
 		return err
 	}
 	if len(w.ops) > 0 {
