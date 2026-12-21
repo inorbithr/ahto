@@ -167,6 +167,6 @@
     }
   ],
   "text": "Term app\nP2PService CreateNetwork (identity_authority + reason) (changed)\ncreateNetwork (changed)\ninitCA\nfoundNetworkMade + undo (new)\nsaved settings authority.member (changed)\nidentity FoundSignIn after restart\nBrowser via Docker published port\nguard: sign_in_peers sets SignInLocal (new)\nbegin/callback LocalBrowser() (changed)\nfounder claim (LocalSocket, unchanged)\nTerm app → P2PService CreateNetwork: takes_invites + identity_authority\nP2PService CreateNetwork → createNetwork\ncreateNetwork → initCA\ncreateNetwork → foundNetworkMade + undo: only if no other authority (new)\ncreateNetwork → saved settings authority.member (changed)\nsaved settings authority.member → identity FoundSignIn after restart: restart\nBrowser via Docker published port → guard: sign_in_peers sets SignInLocal: bridge peer, loopback Host\nguard: sign_in_peers sets SignInLocal → begin/callback LocalBrowser(): SignInLocal (new)\nguard: sign_in_peers sets SignInLocal → founder claim (LocalSocket, unchanged): never",
-  "title": "PR C: network created in Term becomes sign-in authority",
+  "title": "PR 1957 (built): CreateNetwork authority and sign_in_peers",
   "width": 916
 }

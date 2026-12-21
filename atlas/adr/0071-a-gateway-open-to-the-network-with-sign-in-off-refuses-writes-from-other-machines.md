@@ -274,4 +274,6 @@ Update 2026-12-11 (issue 1387, found by the UI session in PR 1474): `ListFolders
 
 ## Update 2026-12-21: protocol.sign_in_peers
 
+Diagram: art-3ffc1dfda29d12cbbc4d
+
 `protocol.sign_in_peers` (off by default, needs `allow_remote`) lets a container bridge peer with a loopback Host and no forwarding header reach the sign-in begin and callback routes only (`Caller.SignInLocal`). It is not Loopback or SocketLocal, so no write and no other route opens, and `trusted_proxies` still takes locality from its peers. See RFC 0059, 2026-12-21.
