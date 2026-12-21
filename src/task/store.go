@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -50,6 +51,7 @@ type Store struct {
 
 	network string
 	limits  ArtifactLimits
+	blobs   *blobStore // the files of artifact blobs, in artifacts/ beside the store file
 	// watchReplay and watchLag bound a WatchArtifacts stream (watchReplayMax, watchLagMax; tests lower them).
 	watchReplay, watchLag int
 	// heads are the last op ids of the node's two scoped chains (RFC 0066): the network
@@ -73,7 +75,12 @@ func Open(ctx context.Context, s Settings, o Options) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	st := &Store{db: db, sign: o.Sign, clock: clock{nowFunc: o.Now}, network: o.Network, limits: o.Artifacts.withDefaults(), watchReplay: watchReplayMax, watchLag: watchLagMax}
+	blobs, err := openBlobStore(filepath.Join(filepath.Dir(s.Path), "artifacts"))
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	st := &Store{blobs: blobs, db: db, sign: o.Sign, clock: clock{nowFunc: o.Now}, network: o.Network, limits: o.Artifacts.withDefaults(), watchReplay: watchReplayMax, watchLag: watchLagMax}
 	if st.network == "" {
 		st.network = "local"
 	}

@@ -5,8 +5,9 @@ op log as tasks ([RFC 0066](../atlas/rfc/0066-artifacts-on-the-signed-log.md), [
 and whose scope is `artifact:<id>`.
 
 **Status.** The store and the API are built: the op kinds, their checks and limits, the views, the private
-chain, and `ArtifactService` over gRPC, REST and MCP. `WatchArtifacts` streams the applied ops (below). The blob store,
-sync and the `artifacts.limits` settings come in the next changes (the limits are RFC 0066's defaults until then).
+chain, and `ArtifactService` over gRPC, REST and MCP. `WatchArtifacts` streams the applied ops (below). The local blob
+store (`PutBlob`, `GetBlob`, the limits, the retention sweep) is built too (below). Sync, blob fetch between peers and
+the `artifacts.limits` settings come in the next changes (the limits are RFC 0066's defaults until then).
 
 ## The API
 
@@ -28,6 +29,8 @@ op's id is the id of the new version or comment. A write takes an `Idempotency-K
 | `ListArtifacts`, `GetArtifact` | `read` | `GET /v1/artifacts`, `GET /v1/artifacts/{id}` |
 | `ListVersions`, `ListComments`, `ListArtifactOps` | `read` | `GET /v1/artifacts/{id}/versions`, `.../comments`, `.../ops` |
 | `WatchArtifacts` | `read` | `GET /v1/artifacts/watch` (server-sent events) |
+| `PutBlob` | `tasks.write` | `POST /v1/artifacts/blobs` |
+| `GetBlob` | `read` | `GET /v1/artifacts/blobs/{sha256}` |
 
 Reads that list are paged with `page_size` and `page_token` ([ADR 0004](../atlas/adr/0004-one-paging-rule-for-every-list-rpc.md));
 artifacts come oldest first with their heads, versions and comments newest first, ops in log order (the only
@@ -35,8 +38,52 @@ place an approval, a role, a cosign or a floor can be read: ahto does not fold t
 `tasks.write` grant and a read needs `read` (a write grant does not imply read); `docs/grants.md` lists both. A
 grant scoped to a repository never covers artifacts (the check refuses them by package, whatever id the request holds): only a network-wide `tasks.write` writes. A public
 gateway answers every artifact rpc `permission_denied` ("artifacts are the owner's own; this gateway is public").
-There is no CLI command yet. The MCP tools return text only; the version of an image or a recording names its
-blob by hash, and a tool returns a raster image as image content only once the blob store holds the bytes.
+There is no CLI command yet. The MCP tools answer text; the one exception is the image part below.
+
+## Blobs
+
+An image, a recording or a module is a blob: a file named by the lower-case hex SHA-256 of its bytes, kept in
+`artifacts/` beside the task store file (`cas/<xx>/<sha256>`, written to a temporary name, hashed on the way and
+renamed). It is never in DuckDB or the lake, and it is not a cache: nothing is evicted, and only the sweep removes
+a blob. The signed `artifact.version` op names `{sha256, bytes, media_type}`; the bytes arrive with `PutBlob`.
+
+**Upload.** `PutBlob` takes `project`, `sha256`, `media_type`, the whole `bytes`, an `offset` and a `data` chunk of
+at most 2 MiB. A blob of up to 2 MiB goes in one call; a larger one in chunks, each at the `received` the last
+answer gave. A chunk sent again answers where the upload stands, so a client resumes. The bytes are hashed before
+anything is named: ones that do not hash to `sha256` are refused `bad_hash` and nothing stays (the same holds
+when the blob is already held: the bytes are still checked). A half upload is invisible to `GetBlob` and is
+removed after a day, or at a restart.
+
+**Limits (the owner's, 2026-12-20).** 32 MiB per blob (`too_large`), 1 GiB per project (`project_full`), the
+media type on the allowlist (`bad_media_type`; no SVG), the same codes the version write already uses for a blob
+it names. A project's bytes count each hash once, as an upload or as a version's reference. A project that is not a
+root task is `invalid_argument`.
+
+**Read.** `GetBlob` reads `length` bytes from `offset` (at most 2 MiB, 256 KiB when 0): the file is opened and read
+at the offset, so a range costs the range and the bytes are not hashed again. The answer holds the signed
+`media_type` (the one a version names; else the one the upload gave), the whole `bytes`, and `disposition`, always
+`attachment`. An offset past the end is `bad_range`; a blob no upload and no version names is `blob_not_found`.
+
+**Served as a download, never shown.** The media type is the signed one, never sniffed, and ahto never decodes,
+runs or renders a blob. A REST read of a blob answers `Content-Disposition: attachment`, `X-Content-Type-Options:
+nosniff` and `Content-Security-Policy: sandbox`, for every type: the answer is JSON (`data` is base64), so
+`application/wasm`, `text/javascript`, `text/html` and `text/css` are never served inline or as a page. No route
+renders a site.
+
+**MCP.** `artifact_get_artifact` of an image artifact adds its newest version's image as MCP image content when the
+type is a raster one (`image/png`, `image/jpeg`, `image/webp`, `image/gif`) and the blob is at most 1 MiB; anything
+larger, any other type and any other tool is text. `artifact_get_blob` never puts bytes in its text (the answer says
+`data_omitted`); a whole raster of at most 1 MiB comes as the same image part.
+
+**Never logged.** The gateway's call log keeps neither arguments nor result for `PutBlob`, `GetBlob` and
+`AddComment`, and no replay store keeps an answer of the two blob rpcs. A blob's bytes live in the blob store only and a
+comment's text in its op; no log line of the gateway carries either (a call is logged with its rpc, code and duration).
+
+**Retention.** A stored blob stays while a version of an artifact that is not removed names it. The sweep (at
+start and every hour) marks a blob idle when none does, clears the mark when one does again, and removes an idle
+blob after 30 days (`task.BlobGrace`; the setting comes with `artifacts.limits`), counted from the upload for one
+no version used and from the first sweep after the artifact was removed. The file goes once no project holds the
+hash. Two projects holding one hash share one file.
 
 ## Watching
 
@@ -96,5 +143,6 @@ peer already holds stays.
 
 ## Not built yet
 
-The blob store (`PutBlob`, `GetBlob`, the MCP image content), sync, `artifacts.limits`
-settings, per-repository scoped grants for artifacts, and the check of the op body on import.
+Sync and blob fetch between peers (phases 5 and 6; a version that names a blob this node does not hold simply has
+none to read), the `artifacts.limits` settings (the blob grace period among them), per-repository scoped grants for
+artifacts, and the check of the op body on import.

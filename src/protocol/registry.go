@@ -89,6 +89,11 @@ type Options struct {
 	// Binary are the rpcs that also answer in a binary format on the WebSocket surface,
 	// for a call frame that asks for it (binary.go).
 	Binary []Binary
+	// MCPResult, when set, may change the answer a tool gives on MCP and add content parts
+	// to it, such as an image (atlas/rfc/0066, phase 4). It gets the rpc and its JSON answer
+	// and returns the text to send and the parts to send beside it. It runs only for the
+	// rpcs of the program that set it, and must return raw as it was for any other.
+	MCPResult func(ctx context.Context, rpc *transcode.Rpc, raw []byte) ([]byte, []mcp.Content)
 	// Authorize, when set, decides every call before Invoke forwards it (principal.go).
 	// Nil lets every call through, as the gateway did before sign-in.
 	Authorize Authorize

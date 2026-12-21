@@ -575,3 +575,42 @@ state frames wait for phase 8.
 Task history, export and `WatchTasks` carry task ops only (one shared condition, `taskOps` in `src/task/oplog.go`):
 an artifact op, private or shared, is read through the artifact service, and an export of a node with artifacts
 imports cleanly into a fresh store.
+
+## Phase 4 built (2026-12-21): local blobs
+
+Diagram: art-42f55aa060d7b23481b5
+
+Built: `PutBlob` and `GetBlob` on `ArtifactService` (REST `POST /v1/artifacts/blobs`, `GET /v1/artifacts/blobs/{sha256}`,
+MCP `artifact_put_blob` and `artifact_get_blob`, SDKs from the one generation); the blob store; the 32 MiB and 1 GiB
+limits with their codes; the retention sweep; the MCP image part. Decided here:
+
+- **One content-addressed store, reused.** The blobs are held in `src/cas` (write to a temporary name, hash on the way,
+  `ErrMismatch` keeps nothing, rename into place), opened with no byte cap so it never evicts; it gained one method,
+  `Remove`, for the sweep. The layout is `artifacts/cas/<xx>/<sha256>` beside the task store file, not the
+  `artifacts/blobs/<xx>/<sha256>` this RFC sketched: that is the cas's own layout, and a second one would have
+  been a second implementation of the same thing.
+- **A chunked unary upload, not a stream.** The gateway has no client streaming on REST or MCP. `PutBlob` carries
+  one chunk of at most 2 MiB (a base64 JSON body stays under the 4 MiB request limit) with the whole blob's hash
+  and size; chunks append to a staging file at the offset the last answer gave, a repeated chunk answers where the
+  upload stands, and the last chunk is hashed through the cas into place. A blob of one chunk goes straight from
+  the request bytes to the cas with no staging file. A half upload is removed after a day or at a restart.
+- **Per-project accounting needs a table.** Migration 00024 adds `artifact_blob_files` (project, sha256, bytes,
+  media type, stored and idle times). It is not a view of the op log, so a rebuild leaves it alone. A project's
+  bytes are the distinct hashes in it and in `artifact_blobs` (the version references #1929 counts); #1929's check
+  at `AddVersion` is unchanged.
+- **Retention.** A stored blob is live while a version of an artifact that is not removed names it. The sweep (at
+  start and hourly, under the store's write lock so no version names a blob between the check and the delete) marks
+  a blob idle, clears the mark when a version names it again, and drops it after 30 days; the file goes when no
+  project holds the hash. For a removed artifact the grace is counted from the first sweep that saw it idle.
+- **Media type and attachment.** `GetBlob` answers the signed media type (else the uploaded one), never sniffed. The
+  REST answer carries `Content-Disposition: attachment`, `nosniff` and `Content-Security-Policy: sandbox` for every
+  type, and the message says `disposition: "attachment"`; the answer is JSON, so a code or site blob is never a page.
+- **MCP.** `artifact_get_artifact` of an image artifact adds the newest version's image as image content (raster
+  only, at most 1 MiB); `artifact_get_blob` never sends bytes in text. The hook is one new gateway option,
+  `MCPResult`.
+- **Never logged.** `PutBlob` and `GetBlob` are `secret` tools (no replay store keeps an answer, the call log keeps no
+  arguments or result) and the call log keeps nothing of `AddComment`, which stays replayable.
+
+Not done: the `artifacts.limits` settings (the grace period among them) stay at the defaults; a version may still name
+a blob the node does not hold (phase 5 and 6 fetch it); a blob a version names but no upload gave a row is not served;
+sync, blob fetch between peers and their per-peer limit are phases 5 and 6.

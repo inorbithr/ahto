@@ -123,6 +123,14 @@
   },
   {
     "tag": "artifact",
+    "name": "GetBlob",
+    "method": "GET",
+    "path": "/v1/artifacts/blobs/{sha256}",
+    "description": "Reads a range of a stored blob: length bytes from offset (at most 2 MiB, 256 KiB when\n0). The answer carries the signed media_type and the whole size; read on until\noffset plus the data is bytes. The disposition is always attachment: REST answers it\nwith Content-Disposition: attachment, nosniff and a sandbox policy. Over MCP the\nbytes are left out of the answer (a raster image of at most 1 MiB comes as image\ncontent instead); the answer is never logged.",
+    "secret": true
+  },
+  {
+    "tag": "artifact",
     "name": "ListArtifactOps",
     "method": "GET",
     "path": "/v1/artifacts/{id}/ops",
@@ -148,6 +156,14 @@
     "method": "GET",
     "path": "/v1/artifacts/{id}/versions",
     "description": "Lists an artifact's versions, newest first. Paged with page_size and page_token."
+  },
+  {
+    "tag": "artifact",
+    "name": "PutBlob",
+    "method": "POST",
+    "path": "/v1/artifacts/blobs",
+    "description": "Stores one chunk of a blob, named by its sha256 and size. A blob of up to 2 MiB goes in\none call (offset 0, all its bytes); a larger one in chunks of at most 2 MiB, each at the\noffset the last answer gave. The last chunk is hashed: bytes that do not hash to sha256\nare refused bad_hash and nothing is kept. A blob over 32 MiB is refused too_large, one\nthat would take the project past 1 GiB project_full, a media_type off the allowlist\nbad_media_type. A repeated chunk answers where the upload stands, so a client resumes.\nThe blob stays until a version names it; one no version names is dropped after a grace\nperiod (30 days). The bytes are never logged.",
+    "secret": true
   },
   {
     "tag": "artifact",

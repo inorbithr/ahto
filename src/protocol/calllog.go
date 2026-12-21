@@ -304,12 +304,16 @@ func newLogID() string {
 var secretTools = sync.OnceValue(func() map[string]bool {
 	out := map[string]bool{}
 	for _, rpc := range CatalogRpcs() {
-		if Secret(rpc) {
+		if Secret(rpc) || rpc.FullMethod() == addCommentMethod {
 			out[rpc.Tool] = true
 		}
 	}
 	return out
 })
+
+// addCommentMethod is the artifact comment write: a comment's text is kept by the artifact,
+// never by the call log (RFC 0066, Security). It stays replayable, unlike a Secret rpc.
+const addCommentMethod = "/ahto.artifact.v1.ArtifactService/AddComment"
 
 // keepsNothing reports whether a tool's arguments and result are kept in no form: a tool
 // whose rpc is Secret (the identity tools, an invite, a one-time code).
