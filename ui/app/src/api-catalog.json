@@ -751,6 +751,14 @@
     "description": "Checks an unsaved monitor once and answers the result, so a caller can test it before\nAddMonitor. Nothing is saved or recorded. The monitor is validated as AddMonitor\nvalidates it (same errors) and reaches its target by the same address rules. At most\nthe same limits as RunOnce, on the same destinations. Errors: INVALID_ARGUMENT and FAILED_PRECONDITION\nas AddMonitor; RESOURCE_EXHAUSTED; FAILED_PRECONDITION on a public gateway."
   },
   {
+    "tag": "monitor",
+    "name": "WatchMonitors",
+    "method": "GET",
+    "path": "/v1/monitors:watch",
+    "description": "Streams what the Monitoring Center shows, live: first a snapshot (every monitor, or the\none in id, with its latest run), then each finished scheduled run and each RunOnce run\nas a run event (marked with its source), and a monitor added, changed (its health moved)\nor removed. A TestMonitor check is not sent: it saves nothing and has no monitor. With\nid (an id or a name) only that monitor is sent, and the stream ends after its removed\nevent. A run recorded while the snapshot is built can be in both: compare at. The\ngateway never waits for a watcher: one that falls more than 256 events behind is cut\nwith RESOURCE_EXHAUSTED and the reason watcher_too_slow, and reconnects for a fresh\nsnapshot. The stream never ends by itself; over REST it is a server-sent event stream.\nErrors: NOT_FOUND for an unknown id. The grant is that of ListMonitors.",
+    "stream": true
+  },
+  {
     "tag": "p2p",
     "name": "AdmitMember",
     "method": "POST",

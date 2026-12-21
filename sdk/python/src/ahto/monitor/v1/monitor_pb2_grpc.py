@@ -45,6 +45,11 @@ class MonitorServiceStub:
                 request_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.TestMonitorRequest.SerializeToString,
                 response_deserializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.TestMonitorResponse.FromString,
                 _registered_method=True)
+        self.WatchMonitors = channel.unary_stream(
+                '/ahto.monitor.v1.MonitorService/WatchMonitors',
+                request_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.WatchMonitorsRequest.SerializeToString,
+                response_deserializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.WatchMonitorsResponse.FromString,
+                _registered_method=True)
         self.ListRuns = channel.unary_unary(
                 '/ahto.monitor.v1.MonitorService/ListRuns',
                 request_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.ListRunsRequest.SerializeToString,
@@ -126,6 +131,22 @@ class MonitorServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def WatchMonitors(self, request, context):
+        """Streams what the Monitoring Center shows, live: first a snapshot (every monitor, or the
+        one in id, with its latest run), then each finished scheduled run and each RunOnce run
+        as a run event (marked with its source), and a monitor added, changed (its health moved)
+        or removed. A TestMonitor check is not sent: it saves nothing and has no monitor. With
+        id (an id or a name) only that monitor is sent, and the stream ends after its removed
+        event. A run recorded while the snapshot is built can be in both: compare at. The
+        gateway never waits for a watcher: one that falls more than 256 events behind is cut
+        with RESOURCE_EXHAUSTED and the reason watcher_too_slow, and reconnects for a fresh
+        snapshot. The stream never ends by itself; over REST it is a server-sent event stream.
+        Errors: NOT_FOUND for an unknown id. The grant is that of ListMonitors.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def ListRuns(self, request, context):
         """Lists the runs of a monitor, newest first. Paged with page_size and page_token.
         """
@@ -181,6 +202,11 @@ def add_MonitorServiceServicer_to_server(servicer, server):
                     servicer.TestMonitor,
                     request_deserializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.TestMonitorRequest.FromString,
                     response_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.TestMonitorResponse.SerializeToString,
+            ),
+            'WatchMonitors': grpc.unary_stream_rpc_method_handler(
+                    servicer.WatchMonitors,
+                    request_deserializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.WatchMonitorsRequest.FromString,
+                    response_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.WatchMonitorsResponse.SerializeToString,
             ),
             'ListRuns': grpc.unary_unary_rpc_method_handler(
                     servicer.ListRuns,
@@ -361,6 +387,33 @@ class MonitorService:
             '/ahto.monitor.v1.MonitorService/TestMonitor',
             ahto_dot_monitor_dot_v1_dot_monitor__pb2.TestMonitorRequest.SerializeToString,
             ahto_dot_monitor_dot_v1_dot_monitor__pb2.TestMonitorResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def WatchMonitors(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/ahto.monitor.v1.MonitorService/WatchMonitors',
+            ahto_dot_monitor_dot_v1_dot_monitor__pb2.WatchMonitorsRequest.SerializeToString,
+            ahto_dot_monitor_dot_v1_dot_monitor__pb2.WatchMonitorsResponse.FromString,
             options,
             channel_credentials,
             insecure,

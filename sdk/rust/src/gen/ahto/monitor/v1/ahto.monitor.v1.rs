@@ -185,6 +185,64 @@ pub struct RemoveMonitorRequest {
 pub struct RemoveMonitorResponse {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchMonitorsRequest {
+    /// An id or a name: watch only this monitor. Empty means all.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+}
+/// A monitor and its newest kept run.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MonitorState {
+    #[prost(message, optional, tag="1")]
+    pub monitor: ::core::option::Option<Monitor>,
+    /// Unset when it has not run yet.
+    #[prost(message, optional, tag="2")]
+    pub latest_run: ::core::option::Option<Run>,
+}
+/// Every monitor watched, with its latest run, in the order they were added.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MonitorSnapshot {
+    #[prost(message, repeated, tag="1")]
+    pub monitors: ::prost::alloc::vec::Vec<MonitorState>,
+}
+/// A run that just finished.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MonitorRun {
+    /// The monitor after the run: its health may have moved.
+    #[prost(message, optional, tag="1")]
+    pub monitor: ::core::option::Option<Monitor>,
+    #[prost(message, optional, tag="2")]
+    pub run: ::core::option::Option<Run>,
+    #[prost(enumeration="RunSource", tag="3")]
+    pub source: i32,
+}
+/// One message of WatchMonitors: exactly one event is set.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct WatchMonitorsResponse {
+    #[prost(oneof="watch_monitors_response::Event", tags="1, 2, 3, 4, 5")]
+    pub event: ::core::option::Option<watch_monitors_response::Event>,
+}
+/// Nested message and enum types in `WatchMonitorsResponse`.
+pub mod watch_monitors_response {
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Event {
+        /// First on every stream.
+        #[prost(message, tag="1")]
+        Snapshot(super::MonitorSnapshot),
+        #[prost(message, tag="2")]
+        Run(super::MonitorRun),
+        /// A monitor was added.
+        #[prost(message, tag="3")]
+        Added(super::Monitor),
+        /// A monitor's health moved (after a run, which a run event also carries).
+        #[prost(message, tag="4")]
+        Changed(super::Monitor),
+        /// The id of a monitor that was removed.
+        #[prost(string, tag="5")]
+        Removed(::prost::alloc::string::String),
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListRunsRequest {
     /// The id, or the name.
     #[prost(string, tag="1")]
@@ -359,6 +417,38 @@ impl ErrorClass {
             "ERROR_CLASS_SLOW" => Some(Self::Slow),
             "ERROR_CLASS_BLOCKED_ADDRESS" => Some(Self::BlockedAddress),
             "ERROR_CLASS_OTHER" => Some(Self::Other),
+            _ => None,
+        }
+    }
+}
+/// Where a run came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum RunSource {
+    Unspecified = 0,
+    /// The scheduler checked it.
+    Scheduled = 1,
+    /// A caller asked for it with RunOnce.
+    RunOnce = 2,
+}
+impl RunSource {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "RUN_SOURCE_UNSPECIFIED",
+            Self::Scheduled => "RUN_SOURCE_SCHEDULED",
+            Self::RunOnce => "RUN_SOURCE_RUN_ONCE",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "RUN_SOURCE_UNSPECIFIED" => Some(Self::Unspecified),
+            "RUN_SOURCE_SCHEDULED" => Some(Self::Scheduled),
+            "RUN_SOURCE_RUN_ONCE" => Some(Self::RunOnce),
             _ => None,
         }
     }

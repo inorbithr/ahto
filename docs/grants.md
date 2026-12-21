@@ -108,6 +108,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.monitor.v1.MonitorService.RemoveMonitor` | network.admin | write |
 | `ahto.monitor.v1.MonitorService.RunOnce` | network.admin | write |
 | `ahto.monitor.v1.MonitorService.TestMonitor` | network.admin | write |
+| `ahto.monitor.v1.MonitorService.WatchMonitors` | read | read, stream |
 | `ahto.p2p.v1.P2PService.AdmitMember` | network.admin | write |
 | `ahto.p2p.v1.P2PService.AnnounceJoin` | network.admin | write |
 | `ahto.p2p.v1.P2PService.CreateInvite` | network.admin | write |

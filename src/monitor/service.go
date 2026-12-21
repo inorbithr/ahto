@@ -3,11 +3,13 @@ package monitor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
 
 	"go.yaml.in/yaml/v4"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -313,6 +315,14 @@ func runOf(r Result, at time.Time) *monitorv1.Run {
 		ErrorClass: monitorv1.ErrorClass(r.Class)}
 }
 
+// sampleRun is a run the ring keeps, as ListRuns and the watch snapshot show it.
+func sampleRun(x Sample) *monitorv1.Run {
+	return &monitorv1.Run{
+		At: timestamppb.New(time.Unix(int64(x.At), 0)), Ok: x.OK(), LatencyMs: uint32(x.LatencyMS),
+		StatusClass: uint32(x.StatusClass()) * 100, ErrorClass: monitorv1.ErrorClass(x.ErrClass()),
+	}
+}
+
 // RunOnce checks one monitor now and keeps the result in its history.
 func (s *Service) RunOnce(ctx context.Context, req *monitorv1.RunOnceRequest) (*monitorv1.RunOnceResponse, error) {
 	if err := s.readOnly(); err != nil {
@@ -441,10 +451,7 @@ func (s *Service) ListRuns(_ context.Context, req *monitorv1.ListRunsRequest) (*
 	slices.Reverse(ss)
 	out := &monitorv1.ListRunsResponse{TotalSize: int32(len(ss)), NextPageToken: paging.Next(req, offset, size, len(ss))}
 	for _, x := range paging.Slice(ss, offset, size) {
-		out.Runs = append(out.Runs, &monitorv1.Run{
-			At: timestamppb.New(time.Unix(int64(x.At), 0)), Ok: x.OK(), LatencyMs: uint32(x.LatencyMS),
-			StatusClass: uint32(x.StatusClass()) * 100, ErrorClass: monitorv1.ErrorClass(x.ErrClass()),
-		})
+		out.Runs = append(out.Runs, sampleRun(x))
 	}
 	return out, nil
 }
@@ -509,4 +516,78 @@ func (s *Service) GetSummary(ctx context.Context, req *monitorv1.GetSummaryReque
 		}
 	}
 	return out, nil
+}
+
+// ReasonWatcherTooSlow is the reason of the RESOURCE_EXHAUSTED that cuts a watcher whose
+// queue of WatchQueue events filled.
+const ReasonWatcherTooSlow = "watcher_too_slow"
+
+// WatchMonitors sends a snapshot of the monitors (or the one in id), then each run, add,
+// health change and removal as the runner records it. It never makes the runner wait.
+func (s *Service) WatchMonitors(req *monitorv1.WatchMonitorsRequest, stream grpc.ServerStreamingServer[monitorv1.WatchMonitorsResponse]) error {
+	ctx := stream.Context()
+	var id string
+	if req.GetId() != "" {
+		m, err := s.one(req.GetId())
+		if err != nil {
+			return err
+		}
+		id = m.item.ID
+	}
+	// Registered before the snapshot is read: a run in between is in both, none is lost.
+	w, stop := s.run.watch(id)
+	defer stop()
+	target := s.showTarget(ctx)
+	snap := &monitorv1.MonitorSnapshot{}
+	for _, m := range s.run.Monitors() {
+		if id != "" && m.item.ID != id {
+			continue
+		}
+		st := &monitorv1.MonitorState{Monitor: s.view(m, target)}
+		if x, ok := m.ring.Latest(); ok {
+			st.LatestRun = sampleRun(x)
+		}
+		snap.Monitors = append(snap.Monitors, st)
+	}
+	if id != "" && len(snap.Monitors) == 0 {
+		return status.Error(codes.NotFound, "monitor: the monitor was removed")
+	}
+	if err := stream.Send(&monitorv1.WatchMonitorsResponse{Event: &monitorv1.WatchMonitorsResponse_Snapshot{Snapshot: snap}}); err != nil {
+		return err
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-w.cut:
+			return protocol.ReasonStatus(codes.ResourceExhausted, ReasonWatcherTooSlow,
+				fmt.Sprintf("monitor: the watcher fell %d events behind and was cut; watch again for a new snapshot", WatchQueue), nil)
+		case e := <-w.ch:
+			if err := stream.Send(s.eventMsg(e, target)); err != nil {
+				return err
+			}
+			if id != "" && e.kind == evRemoved {
+				return nil
+			}
+		}
+	}
+}
+
+func (s *Service) eventMsg(e event, target bool) *monitorv1.WatchMonitorsResponse {
+	out := &monitorv1.WatchMonitorsResponse{}
+	switch e.kind {
+	case evRun:
+		src := monitorv1.RunSource_RUN_SOURCE_SCHEDULED
+		if e.src == SourceRunOnce {
+			src = monitorv1.RunSource_RUN_SOURCE_RUN_ONCE
+		}
+		out.Event = &monitorv1.WatchMonitorsResponse_Run{Run: &monitorv1.MonitorRun{Monitor: s.view(e.m, target), Run: runOf(e.res, e.at), Source: src}}
+	case evAdded:
+		out.Event = &monitorv1.WatchMonitorsResponse_Added{Added: s.view(e.m, target)}
+	case evChanged:
+		out.Event = &monitorv1.WatchMonitorsResponse_Changed{Changed: s.view(e.m, target)}
+	case evRemoved:
+		out.Event = &monitorv1.WatchMonitorsResponse_Removed{Removed: e.m.item.ID}
+	}
+	return out
 }

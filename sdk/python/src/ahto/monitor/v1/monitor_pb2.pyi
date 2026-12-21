@@ -37,6 +37,12 @@ class ErrorClass(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     ERROR_CLASS_SLOW: _ClassVar[ErrorClass]
     ERROR_CLASS_BLOCKED_ADDRESS: _ClassVar[ErrorClass]
     ERROR_CLASS_OTHER: _ClassVar[ErrorClass]
+
+class RunSource(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    RUN_SOURCE_UNSPECIFIED: _ClassVar[RunSource]
+    RUN_SOURCE_SCHEDULED: _ClassVar[RunSource]
+    RUN_SOURCE_RUN_ONCE: _ClassVar[RunSource]
 MONITOR_KIND_UNSPECIFIED: MonitorKind
 MONITOR_KIND_HTTP: MonitorKind
 MONITOR_KIND_TCP: MonitorKind
@@ -54,6 +60,9 @@ ERROR_CLASS_STATUS: ErrorClass
 ERROR_CLASS_SLOW: ErrorClass
 ERROR_CLASS_BLOCKED_ADDRESS: ErrorClass
 ERROR_CLASS_OTHER: ErrorClass
+RUN_SOURCE_UNSPECIFIED: RunSource
+RUN_SOURCE_SCHEDULED: RunSource
+RUN_SOURCE_RUN_ONCE: RunSource
 
 class Monitor(_message.Message):
     __slots__ = ("id", "name", "kind", "target", "interval_secs", "timeout_ms", "expect_status", "max_ms", "fail_after", "private", "paused", "tags", "health", "last_run_at", "next_run_at", "removable", "created_by")
@@ -230,6 +239,50 @@ class RemoveMonitorRequest(_message.Message):
 class RemoveMonitorResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
+
+class WatchMonitorsRequest(_message.Message):
+    __slots__ = ("id",)
+    ID_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    def __init__(self, id: _Optional[str] = ...) -> None: ...
+
+class MonitorState(_message.Message):
+    __slots__ = ("monitor", "latest_run")
+    MONITOR_FIELD_NUMBER: _ClassVar[int]
+    LATEST_RUN_FIELD_NUMBER: _ClassVar[int]
+    monitor: Monitor
+    latest_run: Run
+    def __init__(self, monitor: _Optional[_Union[Monitor, _Mapping]] = ..., latest_run: _Optional[_Union[Run, _Mapping]] = ...) -> None: ...
+
+class MonitorSnapshot(_message.Message):
+    __slots__ = ("monitors",)
+    MONITORS_FIELD_NUMBER: _ClassVar[int]
+    monitors: _containers.RepeatedCompositeFieldContainer[MonitorState]
+    def __init__(self, monitors: _Optional[_Iterable[_Union[MonitorState, _Mapping]]] = ...) -> None: ...
+
+class MonitorRun(_message.Message):
+    __slots__ = ("monitor", "run", "source")
+    MONITOR_FIELD_NUMBER: _ClassVar[int]
+    RUN_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    monitor: Monitor
+    run: Run
+    source: RunSource
+    def __init__(self, monitor: _Optional[_Union[Monitor, _Mapping]] = ..., run: _Optional[_Union[Run, _Mapping]] = ..., source: _Optional[_Union[RunSource, str]] = ...) -> None: ...
+
+class WatchMonitorsResponse(_message.Message):
+    __slots__ = ("snapshot", "run", "added", "changed", "removed")
+    SNAPSHOT_FIELD_NUMBER: _ClassVar[int]
+    RUN_FIELD_NUMBER: _ClassVar[int]
+    ADDED_FIELD_NUMBER: _ClassVar[int]
+    CHANGED_FIELD_NUMBER: _ClassVar[int]
+    REMOVED_FIELD_NUMBER: _ClassVar[int]
+    snapshot: MonitorSnapshot
+    run: MonitorRun
+    added: Monitor
+    changed: Monitor
+    removed: str
+    def __init__(self, snapshot: _Optional[_Union[MonitorSnapshot, _Mapping]] = ..., run: _Optional[_Union[MonitorRun, _Mapping]] = ..., added: _Optional[_Union[Monitor, _Mapping]] = ..., changed: _Optional[_Union[Monitor, _Mapping]] = ..., removed: _Optional[str] = ...) -> None: ...
 
 class ListRunsRequest(_message.Message):
     __slots__ = ("id", "page_size", "page_token")
