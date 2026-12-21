@@ -18,6 +18,7 @@ import (
 const (
 	githubAuth     = "https://github.com/login/oauth/authorize"
 	githubExchange = "https://github.com/login/oauth/access_token"
+	githubDevice   = "https://github.com/login/device/code"
 )
 
 // githubScopes: the profile, the email list, and organisation membership for the rules.
@@ -34,9 +35,10 @@ type GitHub struct {
 // NewGitHub is the GitHub provider for cfg.
 func NewGitHub(cfg Config) *GitHub {
 	return &GitHub{cfg: cfg, ep: Endpoints{
-		Auth:  base(cfg.Endpoints.Auth, githubAuth),
-		Token: base(cfg.Endpoints.Token, githubExchange),
-		API:   base(cfg.Endpoints.API, forge.GitHubAPI),
+		Auth:   base(cfg.Endpoints.Auth, githubAuth),
+		Token:  base(cfg.Endpoints.Token, githubExchange),
+		Device: base(cfg.Endpoints.Device, githubDevice),
+		API:    base(cfg.Endpoints.API, forge.GitHubAPI),
 	}}
 }
 
@@ -47,7 +49,7 @@ func (g *GitHub) oauth(redirectURI string) *oauth2.Config {
 	return &oauth2.Config{
 		ClientID:     g.cfg.ClientID,
 		ClientSecret: g.cfg.ClientSecret.Reveal(),
-		Endpoint:     oauth2.Endpoint{AuthURL: g.ep.Auth, TokenURL: g.ep.Token, AuthStyle: oauth2.AuthStyleInParams},
+		Endpoint:     oauth2.Endpoint{AuthURL: g.ep.Auth, TokenURL: g.ep.Token, DeviceAuthURL: g.ep.Device, AuthStyle: oauth2.AuthStyleInParams},
 		RedirectURL:  redirectURI,
 		Scopes:       githubScopes,
 	}
@@ -97,8 +99,15 @@ func (g *GitHub) Exchange(ctx context.Context, p ExchangeParams) (*Identity, err
 	if tok.AccessToken == "" {
 		return nil, fail(NameGitHub, ErrExchange, "the answer has no access token")
 	}
-	access := forge.Secret(tok.AccessToken)
-	secrets = append(secrets, tok.AccessToken)
+	return g.account(ctx, tok.AccessToken, secrets)
+}
+
+// account reads the person behind an access token (from the code flow or the device flow):
+// GET /user and /user/emails. Only a verified primary email counts. secrets are masked in an
+// error, as is the token.
+func (g *GitHub) account(ctx context.Context, token string, secrets []string) (*Identity, error) {
+	access := forge.Secret(token)
+	secrets = append(secrets, token)
 	var u ghUser
 	if err := g.get(ctx, "/user", access, &u); err != nil {
 		return nil, fail(NameGitHub, ErrAccount, "GET /user: "+err.Error(), secrets...)

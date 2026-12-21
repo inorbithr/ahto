@@ -127,6 +127,20 @@ the repository variable `AHTO_BUNDLE_KEY`; it is not secret. The release builds 
 (`scripts/build.sh`), so a released `ahto bundle fetch` trusts the publisher with no `--key`.
 Empty, the builds trust nothing by default.
 
+### The Google sign-in secret
+
+ahto's built-in Google app (a "Desktop app" client, atlas/rfc/0059) needs its client secret at run time, and
+Google treats a desktop app's secret as not confidential, but the repository still never holds it. The release
+builds add it: put it in the repository secret `AHTO_GOOGLE_CLIENT_SECRET` (Settings, Secrets and variables,
+Actions; a repository secret, because the build jobs have no environment). The release workflow passes it to
+the three steps that run `scripts/build.sh` (the macOS full build, the Linux build through
+`scripts/build-linux.sh`, which hands it to the container by name, and the light build), and `build.sh` puts
+it into the binary with `-ldflags -X github.com/inorbithr/ahto/src/identity.builtInGoogleSecret=...`. The
+script refuses a value with a character outside letters, digits, `-` and `_` without printing it, and no step
+echoes it. Unset (a source build, a rehearsal without the secret, a pull request), the binary carries none and
+Google sign-in needs `identity.sso.google.client_secret_file`. `ahto version` says which. The Windows build
+(`windows.yml`, which also runs for pull requests) does not take the secret yet.
+
 ### Expire incomplete multipart uploads
 
 A multipart upload that failed in transit is kept so the next run can resume it. One that is

@@ -1322,3 +1322,14 @@ What follows from them:
 - **GitHub uses the device code flow**, which needs no client secret. `StartProviderSignInResponse` gains a `device` block (`user_code`, `verification_uri`, `expires_in`, `interval`) and the gateway polls GitHub until the person has entered the code.
 - **Founder defaults.** A fresh network enables both providers, its first sign-in binds the founder, and everyone after is admitted by hand (`admit_by_hand` on).
 - **Capabilities.** `identity.sign_in.google` and `identity.sign_in.github` (built in step 4) tell a client which buttons to show; with the built-in apps they are present on a fresh Mac without a secret file.
+
+### Built 2026-12-21: GitHub by a code, and the apps ahto ships
+
+Diagram: art-4b933ea83519a595f426
+
+Steps 1 and 2 of the decisions above are built; the founder defaults and cancel are another change.
+
+- **Device flow.** `provider.GitHub` gains `StartDevice` and `AwaitDevice` (`src/identity/provider/device.go`) on golang.org/x/oauth2's `DeviceAuth` and `DeviceAccessToken`, so the interval, `authorization_pending` and `slow_down` (+5 s) are the library's, and `access_denied` and `expired_token` map to `ErrDeviceDenied` and `ErrDeviceExpired`. The account is read by the same `account()` the code flow uses (numeric id, verified primary email only). `StartProviderSignInResponse.device` (`DeviceAuthorization`: `user_code`, `verification_uri`, `expires_in`, `interval`) is set instead of the browser address when GitHub has a client id and no secret, or `identity.sso.github.device` is on; the gateway polls under the sign-in's own lifetime, and expiry or a drop stops the poll. The device code and the token never leave the gateway.
+- **Built-in apps.** `src/identity/builtin.go` holds the two client ids (empty until the owner registers the apps) and `builtInGoogleSecret`, set by `scripts/build.sh` with `-ldflags -X` from `AHTO_GOOGLE_CLIENT_SECRET`, a repository secret that `release.yml` passes to the build steps. The settings `identity.sso.<provider>.client_id` and `device` are new; the rules' client id wins, then the setting, then the build's own. `ahto version` shows `sso: google secret: built in | file | none`.
+- **Mounting.** `wireSignIn` mounts sign-in when GitHub has a client id even with no secret, and `identity.sign_in.github` follows `enabled`, which no longer asks GitHub for a secret on a Mac.
+- Not proven live: a real GitHub app and a real Google desktop app (none registered yet), a tag build with the real secret, the Windows build (it does not take the secret).

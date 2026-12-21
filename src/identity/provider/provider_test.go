@@ -498,3 +498,108 @@ func TestGoogleKeySetIsCapped(t *testing.T) {
 		t.Errorf("a 2 MiB key set: %v", err)
 	}
 }
+
+// The device flow (RFC 8628): the start sends the client id and no secret and answers the four
+// things a person needs; the poll waits out authorization_pending and slow_down (+5 seconds),
+// then the account is read exactly as in the code flow, and the device code never appears in an
+// error. Intervals are whole seconds, so these tests take real seconds and run in parallel.
+func TestGitHubDeviceFlow(t *testing.T) {
+	t.Parallel()
+	fake := providertest.New(t)
+	fake.Update(func(s *providertest.State) { s.DevicePolls = []string{"authorization_pending", "slow_down"} })
+	gh := provider.NewGitHub(fake.GitHubConfig())
+	d, err := gh.StartDevice(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.UserCode != providertest.DeviceUserCode || d.VerificationURI != "https://github.com/login/device" || d.Interval != time.Second || time.Until(d.Expiry) < 800*time.Second {
+		t.Fatalf("device = %+v", d)
+	}
+	if strings.Contains(fmt.Sprintf("%v %+v %#v", d, d, d), "CANARY") {
+		t.Error("the device code prints")
+	}
+	start := time.Now()
+	id, err := gh.AwaitDevice(t.Context(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// pending after 1 s, slow_down after 2 s, then the interval is 6 s: success at about 8 s.
+	if el := time.Since(start); el < 7*time.Second {
+		t.Errorf("polled again after %v: slow_down did not add 5 seconds", el)
+	}
+	if id.Provider != "github" || id.Subject != "4242" || id.Email != "ana@corp.example" || !id.EmailVerified || id.Token.Reveal() != providertest.AccessToken {
+		t.Errorf("identity = %+v", id)
+	}
+}
+
+func TestGitHubDeviceEnds(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		polls []string
+		want  error
+	}{
+		{"denied", []string{"access_denied"}, provider.ErrDeviceDenied},
+		{"expired", []string{"expired_token"}, provider.ErrDeviceExpired},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := providertest.New(t)
+			fake.Update(func(s *providertest.State) { s.DevicePolls = tc.polls })
+			gh := provider.NewGitHub(fake.GitHubConfig())
+			d, err := gh.StartDevice(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = gh.AwaitDevice(t.Context(), d)
+			if !errors.Is(err, tc.want) || strings.Contains(err.Error(), "CANARY") {
+				t.Errorf("err = %v, want %v and no token", err, tc.want)
+			}
+		})
+	}
+	t.Run("the code runs out", func(t *testing.T) {
+		t.Parallel()
+		fake := providertest.New(t)
+		fake.Update(func(s *providertest.State) {
+			s.DevicePolls = []string{"authorization_pending", "authorization_pending", "authorization_pending"}
+		})
+		gh := provider.NewGitHub(fake.GitHubConfig())
+		d, err := gh.StartDevice(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Expiry = time.Now().Add(1500 * time.Millisecond)
+		if _, err := gh.AwaitDevice(t.Context(), d); !errors.Is(err, provider.ErrDeviceExpired) {
+			t.Errorf("err = %v, want expired", err)
+		}
+	})
+	t.Run("cancelled", func(t *testing.T) {
+		t.Parallel()
+		fake := providertest.New(t)
+		fake.Update(func(s *providertest.State) {
+			s.DevicePolls = []string{"authorization_pending", "authorization_pending"}
+		})
+		gh := provider.NewGitHub(fake.GitHubConfig())
+		d, _ := gh.StartDevice(t.Context())
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(300*time.Millisecond, cancel)
+		if _, err := gh.AwaitDevice(ctx, d); !errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v, want cancelled", err)
+		}
+	})
+}
+
+// A device start with no client id, or one the provider refuses, fails without a secret in the text.
+func TestGitHubDeviceStartRefused(t *testing.T) {
+	t.Parallel()
+	fake := providertest.New(t)
+	cfg := fake.GitHubConfig()
+	cfg.ClientID = "wrong"
+	if _, err := provider.NewGitHub(cfg).StartDevice(t.Context()); !errors.Is(err, provider.ErrExchange) {
+		t.Errorf("a wrong client id: %v", err)
+	}
+	cfg.ClientID = ""
+	if _, err := provider.NewGitHub(cfg).StartDevice(t.Context()); !errors.Is(err, provider.ErrStart) {
+		t.Errorf("no client id: %v", err)
+	}
+}

@@ -2065,6 +2065,28 @@ pub struct StartProviderSignInResponse {
     /// browser.
     #[prost(string, tag="6")]
     pub begin_url: ::prost::alloc::string::String,
+    /// Set instead of authorization_url and begin_url when the provider signs the person in by a
+    /// code (GitHub's device flow, RFC 8628): the person types user_code at verification_uri,
+    /// and the gateway polls the provider in the background. WatchSignIn reports the rest.
+    #[prost(message, optional, tag="7")]
+    pub device: ::core::option::Option<DeviceAuthorization>,
+}
+/// DeviceAuthorization is what a person is shown to sign in by a code. The provider's device
+/// code stays in the gateway and is never sent.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DeviceAuthorization {
+    /// The short code to type at verification_uri.
+    #[prost(string, tag="1")]
+    pub user_code: ::prost::alloc::string::String,
+    /// The provider's page where the code is typed.
+    #[prost(string, tag="2")]
+    pub verification_uri: ::prost::alloc::string::String,
+    /// Seconds until the code stops working; the sign-in ends then with state_expired.
+    #[prost(int32, tag="3")]
+    pub expires_in: i32,
+    /// Seconds the gateway waits between polls (the provider's, raised when it says slow_down).
+    #[prost(int32, tag="4")]
+    pub interval: i32,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CompleteSignInRequest {

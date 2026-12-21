@@ -158,12 +158,14 @@ jobs:
       - if: ${{ !matrix.linux }}
         env:
           TARGET: ${{ matrix.target }}
+          AHTO_GOOGLE_CLIENT_SECRET: ${{ secrets.AHTO_GOOGLE_CLIENT_SECRET }} # built into the binary by build.sh; never echoed
         run: mise exec -- scripts/build.sh "$TARGET"
       # The Alpine image has Go; the C toolchain and git (scripts/version.sh) come from apk.
       # The files are made the runner user's again at the end, so the later steps can read them.
       - if: ${{ matrix.linux }}
         env:
           TARGET: ${{ matrix.target }}
+          AHTO_GOOGLE_CLIENT_SECRET: ${{ secrets.AHTO_GOOGLE_CLIENT_SECRET }} # passed into the container by name, built into the binary; never echoed
         run: scripts/build-linux.sh "$TARGET"
       - env:
           TARGET: ${{ matrix.target }}
@@ -256,6 +258,7 @@ jobs:
       - env:
           TARGETS: ${{ matrix.targets }}
           RUN_TARGET: ${{ matrix.run }}
+          AHTO_GOOGLE_CLIENT_SECRET: ${{ secrets.AHTO_GOOGLE_CLIENT_SECRET }} # built into the binary by build.sh; never echoed
         run: |
           # shellcheck disable=SC2086 # TARGETS is a list of targets from the matrix
           AHTO_LIGHT=1 mise exec -- scripts/build.sh $TARGETS
