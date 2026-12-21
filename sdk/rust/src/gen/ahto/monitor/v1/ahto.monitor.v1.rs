@@ -53,6 +53,11 @@ pub struct Monitor {
     /// Whether RemoveMonitor can remove it: false for one a config file defines.
     #[prost(bool, tag="16")]
     pub removable: bool,
+    /// Who added it: the person the gateway authorized, empty when identity is off or a
+    /// config file defines it. There is no edit, so this is also who last changed it. Shown
+    /// like target: to an admin on a public gateway. Set by the gateway; ignored on add.
+    #[prost(string, tag="17")]
+    pub created_by: ::prost::alloc::string::String,
 }
 /// Run is one check result.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -143,6 +148,32 @@ pub struct AddMonitorRequest {
 pub struct AddMonitorResponse {
     #[prost(message, optional, tag="1")]
     pub monitor: ::core::option::Option<Monitor>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RunOnceRequest {
+    /// The id, or the name.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct RunOnceResponse {
+    /// The result, as ListRuns shows it.
+    #[prost(message, optional, tag="1")]
+    pub run: ::core::option::Option<Run>,
+    /// The monitor after the run: its health may have changed.
+    #[prost(message, optional, tag="2")]
+    pub monitor: ::core::option::Option<Monitor>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct TestMonitorRequest {
+    /// As AddMonitor takes it; id, health and created_by are ignored.
+    #[prost(message, optional, tag="1")]
+    pub monitor: ::core::option::Option<Monitor>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TestMonitorResponse {
+    #[prost(message, optional, tag="1")]
+    pub run: ::core::option::Option<Run>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemoveMonitorRequest {

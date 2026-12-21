@@ -44,7 +44,7 @@ func MonitorCommand() *ucli.Command {
 		Description: "A monitor checks an HTTP URL or a TCP host:port on a timer and says up or down. It is down after fail_after misses in a row and up again after one pass. The gateway runs the checks, so a running `ahto serve` is needed, at --listen or protocol.listen.",
 		Category:    "Gateway",
 		Flags:       []ucli.Flag{gatewayFlag("host:port of the running gateway")},
-		Commands:    []*ucli.Command{monitorList(), monitorAdd(), monitorRemove(), monitorRuns(), monitorSeries(), monitorSummary()},
+		Commands:    []*ucli.Command{monitorList(), monitorAdd(), monitorRemove(), monitorRun(), monitorRuns(), monitorSeries(), monitorSummary()},
 	}
 }
 
@@ -167,10 +167,35 @@ func monitorRuns() *ucli.Command {
 				}
 				t := newTable(len(out.GetRuns()), "AT", "OK", "MS", "STATUS", "ERROR")
 				for _, r := range out.GetRuns() {
-					t.Add(r.GetAt().AsTime().Local().Format(time.DateTime), strconv.FormatBool(r.GetOk()), strconv.Itoa(int(r.GetLatencyMs())),
-						records.Dash(strconv.Itoa(int(r.GetStatusClass()))), strings.ToLower(strings.TrimPrefix(r.GetErrorClass().String(), "ERROR_CLASS_")))
+					addRun(&t, r)
 				}
 				return printProto(cmd, out.GetRuns(), out, t)
+			})
+		},
+	}
+}
+
+func addRun(t *records.Table, r *monitorv1.Run) {
+	t.Add(r.GetAt().AsTime().Local().Format(time.DateTime), strconv.FormatBool(r.GetOk()), strconv.Itoa(int(r.GetLatencyMs())),
+		records.Dash(strconv.Itoa(int(r.GetStatusClass()))), strings.ToLower(strings.TrimPrefix(r.GetErrorClass().String(), "ERROR_CLASS_")))
+}
+
+func monitorRun() *ucli.Command {
+	return &ucli.Command{
+		Name: "run", Usage: "check a monitor now and keep the result in its history", ArgsUsage: "<id or name>", Flags: []ucli.Flag{outputFlag()},
+		Description: "The same check the schedule runs, out of turn. A monitor runs once at most every 5 seconds this way.",
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			if cmd.Args().Len() != 1 {
+				return fmt.Errorf("monitor run takes an id or a name")
+			}
+			return withMonitors(ctx, cmd, func(ctx context.Context, c monitorv1.MonitorServiceClient) error {
+				out, err := c.RunOnce(ctx, &monitorv1.RunOnceRequest{Id: cmd.Args().First()})
+				if err != nil {
+					return err
+				}
+				t := newTable(1, "AT", "OK", "MS", "STATUS", "ERROR")
+				addRun(&t, out.GetRun())
+				return printProto(cmd, []*monitorv1.Run{out.GetRun()}, out, t)
 			})
 		},
 	}
