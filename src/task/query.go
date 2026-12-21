@@ -481,7 +481,7 @@ func (st *Store) ListHistory(ctx context.Context, req *taskv1.ListHistoryRequest
 		return nil, err
 	}
 	var args []any
-	var where []string
+	where := []string{taskOps}
 	q := `SELECT ` + opColumns + ` FROM task_ops`
 	if id := req.GetTaskId(); id != "" {
 		if req.GetSubtree() {
@@ -582,7 +582,7 @@ func (st *Store) Watch(ctx context.Context, req *taskv1.WatchTasksRequest, send 
 			) SELECT count(*) FROM up WHERE id = ?`, task, top).Scan(&n)
 		return n > 0, err
 	}
-	return st.follow(ctx, follow{after: req.GetAfterHlc(), where: "kind NOT LIKE 'artifact.%'"}, func(o *op) error {
+	return st.follow(ctx, follow{after: req.GetAfterHlc(), where: taskOps}, func(o *op) error {
 		ok, err := in(o.Task)
 		if err != nil || !ok {
 			return err

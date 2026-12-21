@@ -571,3 +571,7 @@ with an unscoped `tasks.write` (the role view of `WatchTasks`); other readers ge
 no longer sends artifact ops (it sent every kind, so a private artifact's ops reached any task reader). Not done:
 peer-received ops are streamed when phase 5 lands them (they are rows of the same log, so no change is expected);
 state frames wait for phase 8.
+
+Task history, export and `WatchTasks` carry task ops only (one shared condition, `taskOps` in `src/task/oplog.go`):
+an artifact op, private or shared, is read through the artifact service, and an export of a node with artifacts
+imports cleanly into a fresh store.
