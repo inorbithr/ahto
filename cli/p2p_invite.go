@@ -615,15 +615,43 @@ func lockNetwork(id string) func() {
 // afterInitCA is called between the CA step and the save (nil outside tests).
 var afterInitCA func()
 
-// undoUnlessSaved removes what made created, unless the saved settings (read under settingsMu)
-// already name network id with this CA: a create that saved first owns those files.
-func undoUnlessSaved(ctx context.Context, made madeCA, id string) {
+// undoUnlessSaved removes what made created, unless the saved settings file (read directly,
+// under settingsMu) names network id with this CA: a create that saved first owns those files.
+// A saved file that cannot be read or parsed is not evidence the CA is unused, so the key and
+// genesis stay (the owner's key rule): it logs a warning naming the paths and returns the
+// sentence for the error. A file that reads cleanly and does not name the network is undone.
+func undoUnlessSaved(ctx context.Context, made madeCA, id string) string {
 	settingsMu.Lock()
 	defer settingsMu.Unlock()
-	if n, err := settingsWithSaved(ctx, id).Network(id); err == nil && n.CA == made.CA {
-		return
+	keep := func(why error) string {
+		log.Warn().Err(why).Str("network", id).Str("ca_key", made.KeyPath).Str("log", made.LogPath).
+			Msg("p2p: the saved settings cannot be read, so the CA key and the log of the failed create were kept")
+		return fmt.Sprintf("the saved settings could not be read (%v), so the CA key %s and the log %s were kept", why, made.KeyPath, made.LogPath)
+	}
+	if tracer, ok := config.FromContext[Tracer](ctx); ok && tracer.SavedFile != "" {
+		data, err := os.ReadFile(tracer.SavedFile)
+		switch {
+		case errors.Is(err, fs.ErrNotExist): // nothing saved: the CA is unused
+		case err != nil:
+			return keep(err)
+		default:
+			var doc struct {
+				P2P struct {
+					Networks []p2p.Network `yaml:"networks"`
+				} `yaml:"p2p"`
+			}
+			if err := config.LoadDocument(data, &doc); err != nil {
+				return keep(err)
+			}
+			for _, n := range doc.P2P.Networks {
+				if n.ID == id && n.CA == made.CA {
+					return ""
+				}
+			}
+		}
 	}
 	made.Undo()
+	return ""
 }
 
 // createdNetwork is a made network. Fingerprint is set for one that takes invites.
@@ -684,6 +712,7 @@ func createNetwork(ctx context.Context, p createParams) (createdNetwork, error) 
 		return err
 	}
 	res := createdNetwork{Network: id, PeerID: pid.String()}
+	undo := func() string { return "" }
 	if p.TakesInvites {
 		// The CA and the genesis, then the ca line with the settings check; the check is the
 		// last step that can refuse, and a refusal removes what this call made.
@@ -696,14 +725,13 @@ func createNetwork(ctx context.Context, p createParams) (createdNetwork, error) 
 		if afterInitCA != nil {
 			afterInitCA()
 		}
-		defer func() {
-			if res.Saved == "" {
-				undoUnlessSaved(ctx, made, id)
-			}
-		}()
+		undo = func() string { return undoUnlessSaved(ctx, made, id) }
 	}
 	move := &announceMove{Allow: p.MoveAnnounce}
 	if res.Saved, err = saveNetwork(ctx, entry, !cfg.P2P.Enabled, move); err != nil {
+		if kept := undo(); kept != "" {
+			err = fmt.Errorf("%w (%s)", err, kept)
+		}
 		return createdNetwork{}, failed(err)
 	}
 	res.MovedAnnounceTo = move.To

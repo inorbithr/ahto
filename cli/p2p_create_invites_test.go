@@ -346,12 +346,42 @@ func TestUndoKeepsACASavedByAnother(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	undoUnlessSaved(ctx, a, "studio") // ...and A's save failed
+	if note := undoUnlessSaved(ctx, a, "studio"); note != "" { // ...and A's save failed
+		t.Errorf("note %q", note)
+	}
 	if got := caFiles(dir, "studio"); len(got) != 2 {
 		t.Errorf("A's undo took B's CA: %v", got)
 	}
 	boot := "/ip4/203.0.113.9/udp/4001/quic-v1/p2p/" + res.GetPeerId()
 	if _, err := node.CreateInvite(t.Context(), &p2pv1.CreateInviteRequest{Network: "studio", Bootstrap: []string{boot}}); err != nil {
 		t.Errorf("CreateInvite: %v", err)
+	}
+}
+
+// A saved file that cannot be read or parsed is no proof the CA is unused: a failed create
+// keeps the CA key and the genesis, and says so in the error.
+func TestFailedCreateKeepsCAWhenSavedFileUnreadable(t *testing.T) {
+	for name, garble := range map[string]func(t *testing.T, saved string){
+		"garbled": func(t *testing.T, saved string) { writeConfig(t, saved, "p2p: [unclosed\n  - : :\n") },
+		"unreadable": func(t *testing.T, saved string) {
+			if err := os.Remove(saved); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(saved, 0o700); err != nil { // reading a directory fails
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			node, dir, saved := inviteNode(t, "protocol:\n  listen: 127.0.0.1:18099\n")
+			garble(t, saved) // after the node's settings loaded
+			_, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "studio", TakesInvites: true})
+			if err == nil || !strings.Contains(err.Error(), "were kept") || !strings.Contains(err.Error(), "studio.ca.key") {
+				t.Fatalf("the error does not say the CA was kept: %v", err)
+			}
+			if got := caFiles(dir, "studio"); len(got) != 2 {
+				t.Errorf("a failed create with an unreadable saved file left %v", got)
+			}
+		})
 	}
 }
