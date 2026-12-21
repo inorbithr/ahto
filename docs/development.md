@@ -135,7 +135,7 @@ builds add it: put it in the repository secret `AHTO_GOOGLE_CLIENT_SECRET` (Sett
 Actions; a repository secret, because the build jobs have no environment). The release workflow passes it to
 the three steps that run `scripts/build.sh` (the macOS full build, the Linux build through
 `scripts/build-linux.sh`, which hands it to the container by name, and the light build), and `build.sh` puts
-it into the binary with `-ldflags -X github.com/inorbithr/ahto/src/identity.builtInGoogleSecret=...`. The
+it into the binary with `-ldflags -X` on the identity package's `builtInGoogleSecret`. The
 script refuses a value with a character outside letters, digits, `-` and `_` without printing it, and no step
 echoes it. Unset (a source build, a rehearsal without the secret, a pull request), the binary carries none and
 Google sign-in needs `identity.sso.google.client_secret_file`. `ahto version` says which. The Windows build
