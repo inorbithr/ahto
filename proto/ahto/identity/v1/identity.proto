@@ -1881,6 +1881,23 @@ message StartProviderSignInResponse {
   // http://127.0.0.1:<port>/signin/begin/<single-use nonce>: what the app opens in the
   // browser.
   string begin_url = 6;
+  // Set instead of authorization_url and begin_url when the provider signs the person in by a
+  // code (GitHub's device flow, RFC 8628): the person types user_code at verification_uri,
+  // and the gateway polls the provider in the background. WatchSignIn reports the rest.
+  DeviceAuthorization device = 7;
+}
+
+// DeviceAuthorization is what a person is shown to sign in by a code. The provider's device
+// code stays in the gateway and is never sent.
+message DeviceAuthorization {
+  // The short code to type at verification_uri.
+  string user_code = 1;
+  // The provider's page where the code is typed.
+  string verification_uri = 2;
+  // Seconds until the code stops working; the sign-in ends then with state_expired.
+  int32 expires_in = 3;
+  // Seconds the gateway waits between polls (the provider's, raised when it says slow_down).
+  int32 interval = 4;
 }
 
 message CompleteSignInRequest {

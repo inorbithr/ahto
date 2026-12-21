@@ -43,8 +43,12 @@ type SSOProvider struct {
 	ClientSecretFile string `yaml:"client_secret_file"`
 	// ClientID is the provider's public OAuth client id. A network founded on this node writes it
 	// into its first sign-in rules (RFC 0059, "a fresh Mac from day one"); a network's later rules
-	// carry their own. Empty leaves the provider out of the founding rules.
+	// carry their own. Empty is the build's own app (BuiltInClientID), which is empty in a build
+	// from source; with neither, the provider is left out of the founding rules.
 	ClientID string `yaml:"client_id"`
+	// Device makes GitHub sign people in by a code typed at github.com (RFC 8628) even when a
+	// client secret is set. Without a secret it always does. Ignored for Google.
+	Device bool `yaml:"device"`
 }
 
 // ReadClientSecret reads the provider's client secret: "" and no error when the file is not
