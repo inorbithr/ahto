@@ -417,6 +417,11 @@ same signed entry `POST /v1/identity/signin-rules` writes. They turn on every pr
   admin key, with the roles that person already holds (never more), and a device key as for anyone else;
 - **every sign-in after it** goes to `GET /v1/identity/signin-requests` for an admin to approve, whatever the
   account's domain or organisation (these rules name none);
+- the waiting list holds at most 64 requests (the next newcomer is refused `join_requests_full`) and one request per
+  account: a second sign-in of the same account replaces the first, whose watch ends `superseded`;
+- **a limit to know:** the claim trusts any caller on this machine's socket, as `ahto ui`'s one-time code does. On a
+  host with several users, any local user can claim the founder until the first sign-in is made, so sign in at once
+  after founding (requiring the founder's own key for the claim is a follow-up);
 - the claim is open only while no account is linked to anyone. A sign-in started off this machine, or for the phone, never
   claims it. Rules an admin writes later replace these, and the node never writes them again.
 

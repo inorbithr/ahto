@@ -137,7 +137,8 @@ Decided: one shell script and one timer, on that existing path, no new service.
   `ahto-bundle.service` uses the fixed user `ahto-publish` only because it needs the lake
   group and a state dir; the probe needs neither. So the pinned key must be a public key,
   mode 0644, in directories every user can traverse (`/etc/ahto` and `/etc/ahto/apt` mode
-  0755). Stated in the script header too.
+  0755). Stated in the script header too. Update 2026-12-21: the key moved to
+  `/usr/share/keyrings/ahto-apt-probe.gpg` (root 0644) when `/etc/ahto` became root:ahto 0750 (Study 0139).
 - An armored pinned key needs `gpg` to dearmor it; the probe checks `command -v gpg` and
   fails with one line when it is missing. A binary key needs only `gpgv`.
 - A `Date` more than 1 day in the future fails (a wrong clock or a forged date); before, a

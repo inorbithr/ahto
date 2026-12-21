@@ -298,3 +298,44 @@ func TestCancelSignInDropsRequestAndBinding(t *testing.T) {
 		t.Fatalf("a cancelled request is still listed: %v", list)
 	}
 }
+
+// The admin's list holds one request per account (a repeat replaces the earlier, whose watch ends
+// superseded) and at most maxRequests in all (the next newcomer is refused join_requests_full).
+func TestSignInRequestsCapAndDedupe(t *testing.T) {
+	f, c := foundingFix(t)
+	f.svc.foundSignIn()
+	// the founder's claim is taken first, so what follows are newcomers
+	f.svc.sso.limit = protocol.NewLimiter(protocol.Rate{PerSecond: 1000, Burst: 1000}) // the start limit is not what this tests
+	later := func(sub string) (*identityv1.StartProviderSignInResponse, signInStart) {
+		f.ps.Update(func(s *providertest.State) { s.Sub = sub })
+		dev := newDevice(t)
+		key, _ := p2p.KeyV2(dev)
+		h := sha256.Sum256(key)
+		resp, err := f.svc.StartProviderSignIn(context.Background(), &identityv1.StartProviderSignInRequest{Provider: identityv1.Provider_PROVIDER_GOOGLE, DeviceKeyHash: h[:]})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := signInStart{resp: resp, dev: dev, key: key}
+		b := f.browser()
+		b.get(f.via(t, b, s))
+		return resp, s
+	}
+	first, _ := later("same")
+	f.watch(t, first.GetSignInId(), identityv1.WatchSignInResponse_STATE_PENDING_APPROVAL)
+	second, _ := later("same")
+	f.watch(t, second.GetSignInId(), identityv1.WatchSignInResponse_STATE_PENDING_APPROVAL)
+	if ev := f.watch(t, first.GetSignInId(), identityv1.WatchSignInResponse_STATE_REFUSED); ev.GetReason() != reasonSuperseded {
+		t.Fatalf("the replaced sign-in ended %v", ev)
+	}
+	if list, _ := f.client.ListSignInRequests(c, &identityv1.ListSignInRequestsRequest{}); list.GetTotalSize() != 1 {
+		t.Fatalf("one account, %d requests", list.GetTotalSize())
+	}
+	for i := 1; i < maxRequests; i++ {
+		r, _ := later("acct" + string(rune('A'+i/26)) + string(rune('a'+i%26)))
+		f.watch(t, r.GetSignInId(), identityv1.WatchSignInResponse_STATE_PENDING_APPROVAL)
+	}
+	over, _ := later("one-too-many")
+	if ev := f.watch(t, over.GetSignInId(), identityv1.WatchSignInResponse_STATE_REFUSED); ev.GetReason() != p2p.ReasonJoinRequestsFull {
+		t.Fatalf("past the cap: %v", ev)
+	}
+}

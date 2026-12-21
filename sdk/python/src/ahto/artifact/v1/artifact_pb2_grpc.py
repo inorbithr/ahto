@@ -100,6 +100,16 @@ class ArtifactServiceStub:
                 request_serializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.WatchArtifactsRequest.SerializeToString,
                 response_deserializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.WatchArtifactsResponse.FromString,
                 _registered_method=True)
+        self.PutBlob = channel.unary_unary(
+                '/ahto.artifact.v1.ArtifactService/PutBlob',
+                request_serializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.PutBlobRequest.SerializeToString,
+                response_deserializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.PutBlobResponse.FromString,
+                _registered_method=True)
+        self.GetBlob = channel.unary_unary(
+                '/ahto.artifact.v1.ArtifactService/GetBlob',
+                request_serializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.GetBlobRequest.SerializeToString,
+                response_deserializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.GetBlobResponse.FromString,
+                _registered_method=True)
 
 
 class ArtifactServiceServicer:
@@ -241,6 +251,32 @@ class ArtifactServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def PutBlob(self, request, context):
+        """Stores one chunk of a blob, named by its sha256 and size. A blob of up to 2 MiB goes in
+        one call (offset 0, all its bytes); a larger one in chunks of at most 2 MiB, each at the
+        offset the last answer gave. The last chunk is hashed: bytes that do not hash to sha256
+        are refused bad_hash and nothing is kept. A blob over 32 MiB is refused too_large, one
+        that would take the project past 1 GiB project_full, a media_type off the allowlist
+        bad_media_type. A repeated chunk answers where the upload stands, so a client resumes.
+        The blob stays until a version names it; one no version names is dropped after a grace
+        period (30 days). The bytes are never logged.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetBlob(self, request, context):
+        """Reads a range of a stored blob: length bytes from offset (at most 2 MiB, 256 KiB when
+        0). The answer carries the signed media_type and the whole size; read on until
+        offset plus the data is bytes. The disposition is always attachment: REST answers it
+        with Content-Disposition: attachment, nosniff and a sandbox policy. Over MCP the
+        bytes are left out of the answer (a raster image of at most 1 MiB comes as image
+        content instead); the answer is never logged.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_ArtifactServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -328,6 +364,16 @@ def add_ArtifactServiceServicer_to_server(servicer, server):
                     servicer.WatchArtifacts,
                     request_deserializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.WatchArtifactsRequest.FromString,
                     response_serializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.WatchArtifactsResponse.SerializeToString,
+            ),
+            'PutBlob': grpc.unary_unary_rpc_method_handler(
+                    servicer.PutBlob,
+                    request_deserializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.PutBlobRequest.FromString,
+                    response_serializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.PutBlobResponse.SerializeToString,
+            ),
+            'GetBlob': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetBlob,
+                    request_deserializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.GetBlobRequest.FromString,
+                    response_serializer=ahto_dot_artifact_dot_v1_dot_artifact__pb2.GetBlobResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -790,6 +836,60 @@ class ArtifactService:
             '/ahto.artifact.v1.ArtifactService/WatchArtifacts',
             ahto_dot_artifact_dot_v1_dot_artifact__pb2.WatchArtifactsRequest.SerializeToString,
             ahto_dot_artifact_dot_v1_dot_artifact__pb2.WatchArtifactsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PutBlob(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.artifact.v1.ArtifactService/PutBlob',
+            ahto_dot_artifact_dot_v1_dot_artifact__pb2.PutBlobRequest.SerializeToString,
+            ahto_dot_artifact_dot_v1_dot_artifact__pb2.PutBlobResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetBlob(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.artifact.v1.ArtifactService/GetBlob',
+            ahto_dot_artifact_dot_v1_dot_artifact__pb2.GetBlobRequest.SerializeToString,
+            ahto_dot_artifact_dot_v1_dot_artifact__pb2.GetBlobResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -44,6 +45,9 @@ const (
 	maxBindTries = 5
 	// provInviteLife is the life, in seconds, of the invite the authority makes for a newcomer.
 	provInviteLife = 60
+	// maxRequests bounds the newcomers waiting for an admin on one node (the pattern of the join
+	// requests: past it a newcomer is refused with join_requests_full).
+	maxRequests = 64
 	// requestLife is how long a newcomer waits for an admin.
 	requestLife = 24 * time.Hour
 	// callbackPath is the path of the browser's return address on the gateway.
@@ -76,6 +80,7 @@ const (
 	reasonUnavailable        = "provider_unavailable"
 	reasonSecretMissing      = "secret_missing"
 	reasonCancelled          = "cancelled"
+	reasonSuperseded         = "superseded" // a newer sign-in of the same account took its place on the admin's list
 )
 
 // SignInConfig is the node's settings for the provider sign-in. A nil one on the Service leaves the
@@ -664,10 +669,22 @@ func (s *Service) offer(b *binding, out *identityv1.FinishProviderSignInResponse
 // built the request waits its day and expires.
 func (s *Service) wait(p *signIn, b *binding, out *identityv1.FinishProviderSignInResponse) *identityv1.FinishProviderSignInResponse {
 	now := s.now()
-	req := &signInRequest{id: randText(16), provider: p.provider, accountLbl: b.label, deviceLabel: p.deviceLabel, roles: b.roles, created: now, expires: now.Add(requestLife), in: p}
 	g := &s.sso
 	g.mu.Lock()
 	g.init()
+	g.sweep(now)
+	for id, old := range g.requests { // one pending request per account: a repeat replaces the earlier one
+		if ob := old.in.bind; ob != nil && ob.provider == b.provider && bytes.Equal(ob.subject, b.subject) {
+			delete(g.requests, id)
+			old.in.request = ""
+			old.in.refuse(reasonSuperseded, old.accountLbl)
+		}
+	}
+	if len(g.requests) >= maxRequests {
+		g.mu.Unlock()
+		return refused(p2p.ReasonJoinRequestsFull, b.label)
+	}
+	req := &signInRequest{id: randText(16), provider: p.provider, accountLbl: b.label, deviceLabel: p.deviceLabel, roles: b.roles, created: now, expires: now.Add(requestLife), in: p}
 	g.requests[req.id] = req
 	p.request, p.bind = req.id, b
 	g.mu.Unlock()

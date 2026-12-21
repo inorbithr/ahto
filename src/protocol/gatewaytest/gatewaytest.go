@@ -52,7 +52,7 @@ func TaskGateway(t *testing.T) (addr string, st *task.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: "test", Logger: zerolog.Nop(), Local: []protocol.Local{local, artifacts}, Records: storedMemory{record.NewMemory()}})
+	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: "test", Logger: zerolog.Nop(), Local: []protocol.Local{local, artifacts}, MCPResult: srv.Artifacts().MCPResult, Records: storedMemory{record.NewMemory()}})
 	if err != nil {
 		t.Fatal(err)
 	}

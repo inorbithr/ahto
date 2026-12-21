@@ -240,7 +240,7 @@ type joinResult struct {
 func joinNetwork(ctx context.Context, p joinParams) (joinResult, error) {
 	inv, l, err := invite.Open(p.Invite, p.Fingerprint, time.Now())
 	if err != nil {
-		return joinResult{}, err
+		return joinResult{}, p2p.CodedReason(codes.InvalidArgument, ReasonInviteInvalid, err)
 	}
 	cfg, _ := config.FromContext[Settings](ctx)
 	// The paths serve will use for the network: the same settings plus it, defaulted.
@@ -266,7 +266,7 @@ func joinNetwork(ctx context.Context, p joinParams) (joinResult, error) {
 	// that stopped after the settings write (issue #362): finish it, under the same CA.
 	if resume {
 		if err := checkHalfJoin(s, n, inv, l); err != nil {
-			return joinResult{}, err
+			return joinResult{}, p2p.CodedReason(codes.FailedPrecondition, ReasonJoinConflict, err)
 		}
 		// A half join from before the pin has no fingerprint saved: the invite's was just
 		// checked, so save it (issue #383).
@@ -290,7 +290,7 @@ func joinNetwork(ctx context.Context, p joinParams) (joinResult, error) {
 				ls, err = freeListenFor(ctx, false)
 			}
 			if err != nil {
-				return joinResult{}, err
+				return joinResult{}, p2p.CodedReason(codes.FailedPrecondition, ReasonNoFreeListen, err)
 			}
 		}
 		if len(ls) > 0 {
@@ -301,7 +301,7 @@ func joinNetwork(ctx context.Context, p joinParams) (joinResult, error) {
 		}
 	}
 	if err := invite.WriteGenesis(s.LogPath(n), l); err != nil {
-		return joinResult{}, err
+		return joinResult{}, p2p.CodedReason(codes.Internal, ReasonJoinWriteFailed, err)
 	}
 	grantPub := ""
 	if inv.NeedsPSK {
@@ -309,13 +309,13 @@ func joinNetwork(ctx context.Context, p joinParams) (joinResult, error) {
 		// finishes the join, never a node key with no grant key.
 		gk, err := loadGrantKey(grantKeyPath(s, n), true)
 		if err != nil {
-			return joinResult{}, err
+			return joinResult{}, p2p.CodedReason(codes.Internal, ReasonJoinWriteFailed, err)
 		}
 		grantPub = base64.RawURLEncoding.EncodeToString(gk.PublicKey().Bytes())
 	}
 	id, err := invite.NodeKey(s.KeyPath(n))
 	if err != nil {
-		return joinResult{}, err
+		return joinResult{}, p2p.CodedReason(codes.Internal, ReasonJoinWriteFailed, err)
 	}
 	return joinResult{Network: inv.Network, Fingerprint: l.Fingerprint(), PeerID: id.String(), Saved: saved, InviteID: inv.ID, GrantKey: grantPub}, nil
 }
@@ -401,7 +401,7 @@ func pinNetworkFingerprint(ctx context.Context, id, ca, fingerprint string) (str
 				return list, nil
 			}
 		}
-		return nil, fmt.Errorf("p2p: network %s is not in the saved settings file; add fingerprint: %s to it by hand", id, fingerprint)
+		return nil, p2p.CodedReason(codes.FailedPrecondition, ReasonNetworkNotSaved, fmt.Errorf("p2p: network %s is not in the saved settings file; add fingerprint: %s to it by hand", id, fingerprint))
 	})
 }
 
@@ -460,7 +460,7 @@ func editNetworks(ctx context.Context, entry map[string]any, enable bool, apply 
 		return "", p2p.Coded(codes.Internal, err)
 	}
 	if _, err := tracer.Trace(ctx, next); err != nil {
-		return "", fmt.Errorf("p2p: the settings with network %s do not hold: %w", entry["id"], err)
+		return "", p2p.CodedReason(codes.FailedPrecondition, ReasonSettingsInvalid, fmt.Errorf("p2p: the settings with network %s do not hold: %w", entry["id"], err))
 	}
 	if err := settings.WriteFile(tracer.SavedFile, next); err != nil {
 		return "", p2p.Coded(codes.Internal, err)
@@ -529,6 +529,18 @@ func freeListenFor(ctx context.Context, tcpOnly bool) ([]string, error) {
 	return s.FreeListen(tcpOnly)
 }
 
+// The ErrorInfo reasons of CreateNetwork and JoinNetwork (docs/p2p.md), with the gRPC code of each.
+const (
+	ReasonSettingsInvalid = "settings_invalid"  // FAILED_PRECONDITION: the settings with the new network do not load; the message names the field
+	ReasonNetworkNotSaved = "network_not_saved" // FAILED_PRECONDITION: the saved file does not hold the network
+	ReasonNetworkRequired = "network_required"  // INVALID_ARGUMENT: no network id
+	ReasonNetworkInvalid  = "network_invalid"   // INVALID_ARGUMENT: the id is not a valid network name
+	ReasonNoFreeListen    = "no_free_listen"    // FAILED_PRECONDITION: no free port for the network
+	ReasonInviteInvalid   = "invite_invalid"    // INVALID_ARGUMENT: the invite does not read, verify or is expired
+	ReasonJoinConflict    = "join_conflict"     // FAILED_PRECONDITION: the network is in the settings with another CA, fingerprint, or joined already
+	ReasonJoinWriteFailed = "join_write_failed" // INTERNAL: the log or a key could not be written
+)
+
 // createdNetwork is a made Personal network.
 type createdNetwork struct{ Network, PeerID, Saved string }
 
@@ -537,7 +549,7 @@ type createdNetwork struct{ Network, PeerID, Saved string }
 // and the service.
 func createNetwork(ctx context.Context, id string, listen []string) (createdNetwork, error) {
 	if id == "" {
-		return createdNetwork{}, errors.New("p2p: give the network id")
+		return createdNetwork{}, p2p.CodedReason(codes.InvalidArgument, ReasonNetworkRequired, errors.New("p2p: give the network id"))
 	}
 	cfg, _ := config.FromContext[Settings](ctx)
 	if _, err := cfg.P2P.Network(id); err == nil {
@@ -545,13 +557,13 @@ func createNetwork(ctx context.Context, id string, listen []string) (createdNetw
 	}
 	s, n, err := networkByID(ctx, id)
 	if err != nil {
-		return createdNetwork{}, err
+		return createdNetwork{}, p2p.CodedReason(codes.InvalidArgument, ReasonNetworkInvalid, err)
 	}
 	entry := map[string]any{"id": id}
 	if len(listen) == 0 { // another network holds the default ports: pick free ones (issue #1583)
 		var err error
 		if listen, err = freeListenFor(ctx, false); err != nil {
-			return createdNetwork{}, err
+			return createdNetwork{}, p2p.CodedReason(codes.FailedPrecondition, ReasonNoFreeListen, err)
 		}
 	}
 	if len(listen) > 0 {

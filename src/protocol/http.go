@@ -405,6 +405,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rpc *transcode.R
 			writeProblem(w, FromError(err))
 			return
 		}
+		if rpc.FullMethod() == getBlobMethod {
+			blobHeaders(w)
+		}
 		WriteJSON(w, http.StatusOK, out)
 		return
 	}
@@ -545,6 +548,16 @@ func sendMessage(w http.ResponseWriter, flush *http.ResponseController, msg prot
 		return false
 	}
 	return flush.Flush() == nil
+}
+
+// getBlobMethod is the artifact service's blob read, whose REST answer carries bytes.
+const getBlobMethod = "/ahto.artifact.v1.ArtifactService/GetBlob"
+
+// blobHeaders mark the answer of GetBlob as a download that is never shown: attachment,
+// nosniff (WriteJSON sets it) and a sandbox policy as a second guard (RFC 0066, Blobs).
+func blobHeaders(w http.ResponseWriter) {
+	w.Header().Set("Content-Disposition", "attachment")
+	w.Header().Set("Content-Security-Policy", "sandbox")
 }
 
 // WriteJSON answers body as JSON with code, and nosniff so a browser never reads it as
