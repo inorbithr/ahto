@@ -1515,6 +1515,8 @@ phone-side saving of the list (the phone app is a separate repository).
 
 ## Relay reservation visible on the node (2026-12-21)
 
+Diagram: art-ea0c47afa4910a11fec4
+
 **Asked.** A phone off the home network could not tell whether the Mac held a relay reservation: the node's log said
 nothing when a reservation was made, refused or ended, and `GetSelf` did not list its circuit addresses.
 
