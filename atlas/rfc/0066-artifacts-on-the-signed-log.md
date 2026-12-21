@@ -627,4 +627,4 @@ take the caller's right to see private artifacts, set from the one role-view che
 (`Server.fullRoles`). For such a caller: `GetArtifact`, `ListVersions` and `ListComments` answer `NOT_FOUND` for a
 private artifact; `ListArtifacts` omits it; `ListArtifactOps` lists the ops on the network chain only, the rule the
 watch matches (the ops from before an artifact was made private, up to the one that made it private, stay; one with
-none is `NOT_FOUND`); `GetBlob` answers `NOT_FOUND` unless a network-chain version of a non-private artifact names the blob (an upload no version names yet does not count; an index on `artifact_blobs.sha256`, migration 00025, keeps the check a seek). Study 0142.
+none is `NOT_FOUND`), and so do `ListVersions`, `ListComments` and the counts and heads of `GetArtifact` and `ListArtifacts` (setting an artifact shared again does not put what it got while private on the chain, so those rows stay hidden); `GetBlob` answers `NOT_FOUND` unless a network-chain version of a non-private artifact names the blob (an upload no version names yet does not count; an index on `artifact_blobs.sha256`, migration 00025, keeps the check a seek). Study 0142.

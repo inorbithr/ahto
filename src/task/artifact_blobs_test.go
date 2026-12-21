@@ -392,3 +392,24 @@ func TestBlobStagedBytesCount(t *testing.T) {
 		t.Fatalf("another project: %v", err)
 	}
 }
+
+// BenchmarkBlobSmallRead is the read of a 1 KiB blob a shared version names: the full view,
+// and a caller who may not see private artifacts (one more lookup on the hash index).
+func BenchmarkBlobSmallRead(b *testing.B) {
+	f := newArtFix(b, Options{})
+	data, sum := blobBytes(1024)
+	if _, err := f.put(sum, "image/png", 1024, 0, data); err != nil {
+		b.Fatal(err)
+	}
+	f.version(f.create("image", false), &ArtifactBody{Blob: &BlobRef{SHA256: sum, Bytes: 1024, MediaType: "image/png"}})
+	for _, private := range []bool{true, false} {
+		b.Run(map[bool]string{true: "full", false: "limited"}[private], func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if r, err := f.st.GetBlob(b.Context(), sum, 0, 1024, private); err != nil || len(r.Data) != 1024 {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

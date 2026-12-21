@@ -584,8 +584,39 @@ func TestArtifactReadsPrivateByCaller(t *testing.T) {
 	if err := reads["GetArtifact"](later); status.Code(err) != codes.NotFound {
 		t.Errorf("reader, GetArtifact of an artifact made private: %v", err)
 	}
+	// Private, then a version, then shared again: the reader lists and fetches the same
+	// versions, the ones that went on the network chain; the full view lists both.
 	owner.Store(true)
-	if list, err = art.ListArtifacts(ctx, &artifactv1.ListArtifactsRequest{Project: project}); err != nil || list.GetTotal() != 3 {
+	reshared := create(true)
+	hidden := blob(reshared, []byte(`{"era":"private"}`))
+	if _, err := art.SetArtifactPrivate(ctx, &artifactv1.SetArtifactPrivateRequest{Id: reshared, Private: false}); err != nil {
+		t.Fatal(err)
+	}
+	seen := blob(reshared, []byte(`{"era":"shared"}`))
+	full, err := art.ListVersions(ctx, &artifactv1.ListVersionsRequest{Id: reshared})
+	if err != nil || len(full.GetVersions()) != 3 {
+		t.Fatalf("full role, versions of a re-shared artifact: %v, %v", full, err)
+	}
+	owner.Store(false)
+	part, err := art.ListVersions(ctx, &artifactv1.ListVersionsRequest{Id: reshared})
+	if err != nil || len(part.GetVersions()) != 1 {
+		t.Fatalf("reader, versions of a re-shared artifact: %v, %v", part, err)
+	}
+	if err := getBlob(seen); err != nil {
+		t.Errorf("reader, the blob of a listed version: %v", err)
+	}
+	if err := getBlob(hidden); status.Code(err) != codes.NotFound {
+		t.Errorf("reader, the blob of a version not on the chain: %v", err)
+	}
+	got, err := art.GetArtifact(ctx, &artifactv1.GetArtifactRequest{Id: reshared})
+	if err != nil || got.GetArtifact().GetVersions() != 1 || got.GetArtifact().GetComments() != 0 || len(got.GetArtifact().GetHeads()) != 1 || got.GetArtifact().GetHeads()[0] != part.GetVersions()[0].GetId() {
+		t.Errorf("reader, GetArtifact of a re-shared artifact: %v, %v", got, err)
+	}
+	if cs, err := art.ListComments(ctx, &artifactv1.ListCommentsRequest{Id: reshared}); err != nil || cs.GetTotal() != 0 {
+		t.Errorf("reader, comments of a re-shared artifact: %v, %v", cs, err)
+	}
+	owner.Store(true)
+	if list, err = art.ListArtifacts(ctx, &artifactv1.ListArtifactsRequest{Project: project}); err != nil || list.GetTotal() != 4 {
 		t.Errorf("full role, ListArtifacts: %v, %v", list, err)
 	}
 }

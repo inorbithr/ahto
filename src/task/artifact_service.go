@@ -116,7 +116,7 @@ func (a *ArtifactServer) ListArtifacts(ctx context.Context, req *artifactv1.List
 	for i, it := range page {
 		ids[i] = it.ID
 	}
-	heads, err := st.ArtifactHeads(ctx, ids...) // the page's heads, in one query
+	heads, err := st.ArtifactHeads(ctx, a.s.fullRoles(ctx), ids...) // the page's heads, in one query
 	if err != nil {
 		return nil, err
 	}

@@ -117,7 +117,7 @@ func (st *Store) WriteArtifactOp(ctx context.Context, id, kind string, b *Artifa
 
 // artifact is the artifact when it exists and is not removed.
 func (w *writer) artifact(id string) (*Artifact, error) {
-	a, err := queryArtifact(w.ctx, w.tx, id)
+	a, err := queryArtifact(w.ctx, w.tx, id, true)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && a.Removed {
 		return nil, notFoundArtifact(id)
 	}
@@ -397,9 +397,23 @@ func (st *Store) rebuildArtifacts(ctx context.Context) error {
 	return tx.Commit()
 }
 
-const artifactColumns = `a.id, a.project, a.kind, a.title, a.private, a.deleted, a.created_at, a.created_by,
-	(SELECT count(*) FROM artifact_versions v WHERE v.artifact_id = a.id),
-	(SELECT count(*) FROM artifact_comments c WHERE c.artifact_id = a.id)`
+// onChain narrows a read of the rows of artifact_versions or artifact_comments (alias, whose
+// id is the id of the op that wrote the row) to the rows of ops on the network chain, as
+// WatchArtifacts sends them: for a caller who may not see private artifacts. It is a lookup on
+// the primary key of task_ops. The rows an artifact got while it was private stay out of
+// sight when it is shared again, since they never reached the chain.
+func onChain(alias string, private bool) string {
+	if private {
+		return ""
+	}
+	return ` AND EXISTS (SELECT 1 FROM task_ops o WHERE o.op_id = ` + alias + `.id AND o.network <> '')`
+}
+
+func artifactColumns(private bool) string {
+	return `a.id, a.project, a.kind, a.title, a.private, a.deleted, a.created_at, a.created_by,
+	(SELECT count(*) FROM artifact_versions v WHERE v.artifact_id = a.id` + onChain("v", private) + `),
+	(SELECT count(*) FROM artifact_comments c WHERE c.artifact_id = a.id` + onChain("c", private) + `)`
+}
 
 func scanArtifact(sc scanner) (*Artifact, error) {
 	var a Artifact
@@ -407,8 +421,8 @@ func scanArtifact(sc scanner) (*Artifact, error) {
 	return &a, err
 }
 
-func queryArtifact(ctx context.Context, q rowQuerier, id string) (*Artifact, error) {
-	return scanArtifact(q.QueryRowContext(ctx, `SELECT `+artifactColumns+` FROM artifacts a WHERE a.id = ?`, id))
+func queryArtifact(ctx context.Context, q rowQuerier, id string, private bool) (*Artifact, error) {
+	return scanArtifact(q.QueryRowContext(ctx, `SELECT `+artifactColumns(private)+` FROM artifacts a WHERE a.id = ?`, id))
 }
 
 // The reads below take private: the caller's right to see private artifacts, decided by the
@@ -417,7 +431,7 @@ func queryArtifact(ctx context.Context, q rowQuerier, id string) (*Artifact, err
 
 // readable is the artifact when it exists and the caller may see it.
 func (st *Store) readable(ctx context.Context, id string, private bool) (*Artifact, error) {
-	a, err := queryArtifact(ctx, st.db.DB, id)
+	a, err := queryArtifact(ctx, st.db.DB, id, private)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && a.Private && !private {
 		return nil, notFoundArtifact(id)
 	}
@@ -430,14 +444,14 @@ func (st *Store) GetArtifact(ctx context.Context, id string, private bool) (*Art
 	if err != nil {
 		return nil, err
 	}
-	heads, err := st.ArtifactHeads(ctx, id)
+	heads, err := st.ArtifactHeads(ctx, private, id)
 	a.Heads = heads[id]
 	return a, err
 }
 
 // ArtifactHeads is the heads of each artifact in ids, in one query: the versions no other
 // version names as a parent, oldest first. An artifact with no version has no entry.
-func (st *Store) ArtifactHeads(ctx context.Context, ids ...string) (map[string][]string, error) {
+func (st *Store) ArtifactHeads(ctx context.Context, private bool, ids ...string) (map[string][]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -446,7 +460,7 @@ func (st *Store) ArtifactHeads(ctx context.Context, ids ...string) (map[string][
 		args[i] = id
 	}
 	rows, err := st.db.QueryContext(ctx, `SELECT v.artifact_id, v.id FROM artifact_versions v WHERE v.artifact_id IN (?`+strings.Repeat(", ?", len(ids)-1)+`)
-		AND NOT EXISTS (SELECT 1 FROM artifact_versions c WHERE c.artifact_id = v.artifact_id AND list_contains(c.parents, v.id)) ORDER BY v.hlc, v.id`, args...)
+		`+onChain("v", private)+` AND NOT EXISTS (SELECT 1 FROM artifact_versions c WHERE c.artifact_id = v.artifact_id AND list_contains(c.parents, v.id)`+onChain("c", private)+`) ORDER BY v.hlc, v.id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -465,7 +479,7 @@ func (st *Store) ArtifactHeads(ctx context.Context, ids ...string) (map[string][
 // ListArtifacts lists a project's artifacts, oldest first; project "" lists every project's.
 // Removed ones are left out unless removed is set.
 func (st *Store) ListArtifacts(ctx context.Context, project string, removed, private bool) ([]*Artifact, error) {
-	rows, err := st.db.QueryContext(ctx, `SELECT `+artifactColumns+` FROM artifacts a
+	rows, err := st.db.QueryContext(ctx, `SELECT `+artifactColumns(private)+` FROM artifacts a
 		WHERE (? = '' OR a.project = ?) AND (? OR NOT a.deleted) AND (? OR NOT a.private) ORDER BY a.created_at, a.id`, project, project, removed, private)
 	if err != nil {
 		return nil, err
@@ -487,7 +501,7 @@ func (st *Store) ListArtifactVersions(ctx context.Context, id string, private bo
 		return nil, err
 	}
 	rows, err := st.db.QueryContext(ctx, `SELECT id, artifact_id, n, author, parents, body_kind, CAST(body AS VARCHAR), note, hlc
-		FROM artifact_versions WHERE artifact_id = ? ORDER BY hlc DESC, id`, id)
+		FROM artifact_versions v WHERE v.artifact_id = ?`+onChain("v", private)+` ORDER BY v.hlc DESC, v.id`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -511,7 +525,7 @@ func (st *Store) ListArtifactComments(ctx context.Context, id string, private bo
 		return nil, err
 	}
 	rows, err := st.db.QueryContext(ctx, `SELECT id, artifact_id, version_id, element, text, reply_to, via, device_id, author, resolved, hlc
-		FROM artifact_comments WHERE artifact_id = ? ORDER BY hlc DESC, id`, id)
+		FROM artifact_comments c WHERE c.artifact_id = ?`+onChain("c", private)+` ORDER BY c.hlc DESC, c.id`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -531,7 +545,7 @@ func (st *Store) ListArtifactComments(ctx context.Context, id string, private bo
 // private artifacts gets the ops on the network chain, as WatchArtifacts sends them: the ones
 // from before an artifact was made private stay, and an artifact with none is not found.
 func (st *Store) ListArtifactOps(ctx context.Context, id string, private bool) ([]*ArtifactOp, error) {
-	a, err := queryArtifact(ctx, st.db.DB, id)
+	a, err := queryArtifact(ctx, st.db.DB, id, true)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, notFoundArtifact(id)
 	}
@@ -569,7 +583,7 @@ func (st *Store) WatchArtifacts(ctx context.Context, project, artifact, after st
 		f.where += " AND network <> ''"
 	}
 	if artifact != "" {
-		if _, err := queryArtifact(ctx, st.db, artifact); errors.Is(err, sql.ErrNoRows) {
+		if _, err := queryArtifact(ctx, st.db, artifact, true); errors.Is(err, sql.ErrNoRows) {
 			return notFoundArtifact(artifact)
 		} else if err != nil {
 			return err

@@ -102,3 +102,45 @@ func TestMigrationsAuto(t *testing.T) {
 		t.Fatal("a table name that is not a plain SQL name passed")
 	}
 }
+
+// Migration 00025 indexes artifact_blobs by hash: it builds on a store that already holds
+// blob rows (the migration is rolled back, rows are added, and it is applied again).
+func TestArtifactBlobsIndexOnPopulatedStore(t *testing.T) {
+	ctx := t.Context()
+	var s adapters.Settings
+	d := &duckdb.Settings{}
+	d.SetDefaults()
+	d.Path = filepath.Join(t.TempDir(), "local.duckdb")
+	if err := s.Set("local", duckdb.Kind, d); err != nil {
+		t.Fatal(err)
+	}
+	set, err := s.Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = set.Close() }()
+	db, err := adapters.As[*duckdb.DB](set, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := set.Migrator("local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := m.Down(ctx); err != nil || r.Version != 25 {
+		t.Fatalf("down: %v, %v", r, err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO artifact_blobs SELECT 'v' || i, 'a' || i, 'p', repeat('a', 64), 1, 'image/png' FROM range(1000) t(i)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Up(ctx); err != nil {
+		t.Fatalf("up over 1000 blob rows: %v", err)
+	}
+	var idx, rows int
+	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM duckdb_indexes() WHERE index_name = 'artifact_blobs_sha256'), (SELECT count(*) FROM artifact_blobs WHERE sha256 = repeat('a', 64))`).Scan(&idx, &rows); err != nil || idx != 1 || rows != 1000 {
+		t.Fatalf("index %d, rows %d, %v", idx, rows, err)
+	}
+}
