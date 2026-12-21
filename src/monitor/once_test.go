@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -73,7 +74,7 @@ func TestRunOnceRecordsARunAndIsRateLimited(t *testing.T) {
 }
 
 func TestRunOnceLeavesTheScheduleAndRefusesWhileBusy(t *testing.T) {
-	s, _, _ := onceService(t)
+	s, _, c := onceService(t)
 	if _, err := s.AddMonitor(context.Background(), &monitorv1.AddMonitorRequest{Monitor: spec("a", "https://example.com/")}); err != nil {
 		t.Fatal(err)
 	}
@@ -85,10 +86,15 @@ func TestRunOnceLeavesTheScheduleAndRefusesWhileBusy(t *testing.T) {
 	if m.nextDue.Load() != due {
 		t.Error("run once moved the next scheduled run")
 	}
+	c.Add(RunGap)
 	m.busy.Store(true)
-	s.gate = limiter{}
 	if _, err := s.RunOnce(context.Background(), &monitorv1.RunOnceRequest{Id: "a"}); status.Code(err) != codes.Aborted {
 		t.Errorf("while a check runs: %v", err)
+	}
+	// A busy run did not use up the slot.
+	m.busy.Store(false)
+	if _, err := s.RunOnce(context.Background(), &monitorv1.RunOnceRequest{Id: "a"}); err != nil {
+		t.Errorf("after a busy refusal: %v", err)
 	}
 }
 
@@ -212,4 +218,69 @@ func mustItems(t *testing.T, st *memStore) []Item {
 		t.Fatal(err)
 	}
 	return items
+}
+
+func TestOneSlotPerDestinationForBothRpcs(t *testing.T) {
+	s, fp, c := onceService(t)
+	if _, err := s.AddMonitor(context.Background(), &monitorv1.AddMonitorRequest{Monitor: spec("a", "https://example.com/health")}); err != nil {
+		t.Fatal(err)
+	}
+	test := func(target string) error {
+		_, err := s.TestMonitor(context.Background(), &monitorv1.TestMonitorRequest{Monitor: spec("t", target)})
+		return err
+	}
+	// Path, case, a trailing dot and the scheme's default port are one destination.
+	if err := test("https://example.com/a"); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"https://example.com/b", "https://EXAMPLE.com/", "https://example.com:443/x", "https://example.com./"} {
+		if err := test(v); status.Code(err) != codes.ResourceExhausted {
+			t.Errorf("%s: %v", v, err)
+		}
+	}
+	// Another port is another destination.
+	if err := test("https://example.com:8443/"); err != nil {
+		t.Errorf("another port: %v", err)
+	}
+	// A dry run of a saved monitor's target shares the slot of RunOnce.
+	if _, err := s.RunOnce(context.Background(), &monitorv1.RunOnceRequest{Id: "a"}); status.Code(err) != codes.ResourceExhausted {
+		t.Errorf("run once after a test of its destination: %v", err)
+	}
+	c.Add(RunGap)
+	if _, err := s.RunOnce(context.Background(), &monitorv1.RunOnceRequest{Id: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := test("https://example.com/other"); status.Code(err) != codes.ResourceExhausted {
+		t.Errorf("a dry run after run once: %v", err)
+	}
+	if n := fp.calls.Load(); n != 3 {
+		t.Errorf("%d probes, want 3", n)
+	}
+}
+
+func TestGlobalCapOnOutOfScheduleChecks(t *testing.T) {
+	s, _, c := onceService(t)
+	for i := range RunBurst {
+		if _, err := s.TestMonitor(context.Background(), &monitorv1.TestMonitorRequest{Monitor: spec("t", "https://h"+strconv.Itoa(i)+".example.com/")}); err != nil {
+			t.Fatalf("check %d: %v", i, err)
+		}
+	}
+	if _, err := s.TestMonitor(context.Background(), &monitorv1.TestMonitorRequest{Monitor: spec("t", "https://other.example.com/")}); status.Code(err) != codes.ResourceExhausted {
+		t.Errorf("the 11th: %v", err)
+	}
+	c.Add(RunGap)
+	if _, err := s.TestMonitor(context.Background(), &monitorv1.TestMonitorRequest{Monitor: spec("t", "https://other.example.com/")}); err != nil {
+		t.Errorf("after the window: %v", err)
+	}
+}
+
+func TestRunOnceOfARemovedMonitorIsNotFound(t *testing.T) {
+	s, _, _ := onceService(t)
+	if _, err := s.AddMonitor(context.Background(), &monitorv1.AddMonitorRequest{Monitor: spec("a", "https://example.com/")}); err != nil {
+		t.Fatal(err)
+	}
+	s.run.Find("a").gone.Store(true) // removed while the check ran
+	if _, err := s.RunOnce(context.Background(), &monitorv1.RunOnceRequest{Id: "a"}); status.Code(err) != codes.NotFound {
+		t.Errorf("a monitor removed during the run: %v", err)
+	}
 }

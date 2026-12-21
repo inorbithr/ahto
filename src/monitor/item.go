@@ -172,7 +172,7 @@ func (it *Item) normalize(allowPrivate bool) error {
 	if it.Private && !allowPrivate {
 		return status.Error(codes.FailedPrecondition, "monitor: private is set but monitors.allow_private is off")
 	}
-	host, err := it.host()
+	host, _, err := it.endpoint()
 	if err != nil {
 		return err
 	}
@@ -196,32 +196,45 @@ func tagText(s string) bool {
 	return true
 }
 
-// host checks the kind and the target and answers the host to dial. http wants a URL with
-// no user, no query and no fragment; tcp wants host:port.
-func (it *Item) host() (string, error) {
+// endpoint checks the kind and the target and answers the host and the port to dial (the
+// scheme's default for an http target with none). http wants a URL with no user, no query
+// and no fragment; tcp wants host:port.
+func (it *Item) endpoint() (host, port string, err error) {
 	switch it.Kind {
 	case KindHTTP:
 		u, err := url.Parse(it.Target)
 		switch {
 		case err != nil || u.Host == "" || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https"):
-			return "", invalid("an http target is an http or https URL with a host")
+			return "", "", invalid("an http target is an http or https URL with a host")
 		case u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
-			return "", invalid("an http target has no user, query or fragment: a secret there would be kept and shown")
+			return "", "", invalid("an http target has no user, query or fragment: a secret there would be kept and shown")
 		}
-		if p := u.Port(); p != "" {
-			if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
-				return "", invalid("the target port is not 1 to 65535")
-			}
+		port = u.Port()
+		if port == "" {
+			port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+		} else if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return "", "", invalid("the target port is not 1 to 65535")
 		}
-		return u.Hostname(), nil
+		return u.Hostname(), port, nil
 	case KindTCP:
 		h, p, err := net.SplitHostPort(it.Target)
 		if n, perr := strconv.Atoi(p); err != nil || h == "" || perr != nil || n < 1 || n > 65535 {
-			return "", invalid("a tcp target is host:port")
+			return "", "", invalid("a tcp target is host:port")
 		}
-		return h, nil
+		return h, p, nil
 	}
-	return "", invalid("kind is %q or %q", KindHTTP, KindTCP)
+	return "", "", invalid("kind is %q or %q", KindHTTP, KindTCP)
+}
+
+// dest is where a check connects: the lower-cased host and the port, so every URL of one
+// server (path, case, explicit default port) is one destination. The key of the limit on
+// out-of-schedule checks.
+func (it *Item) dest() (string, error) {
+	h, p, err := it.endpoint()
+	if err != nil {
+		return "", err
+	}
+	return net.JoinHostPort(strings.TrimSuffix(strings.ToLower(h), "."), p), nil
 }
 
 // specialHost says why a literal address, or localhost, is not a public one; "" for a

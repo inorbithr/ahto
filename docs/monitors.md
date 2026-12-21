@@ -19,14 +19,17 @@ and the setting `monitors.allow_private` is on. A public gateway refuses every w
 
 `RunOnce` runs one monitor now, out of its schedule, and answers the result: pass or fail, latency in
 milliseconds, the HTTP status class and the error class (never an error text). The run is kept in the
-history like a scheduled one and moves the monitor's health; the next scheduled run does not move. A
-monitor runs once at most every 5 seconds this way (`RESOURCE_EXHAUSTED` otherwise), and `ABORTED`
-says a scheduled check of it is running.
+history like a scheduled one and moves the monitor's health; the next scheduled run does not move. `ABORTED` says a scheduled
+check of it is running (that does not use up the limit), and `NOT_FOUND` that it was removed meanwhile.
 
 `TestMonitor` takes the same monitor `AddMonitor` takes, validates it with the same rules and the same
-errors, checks it once and answers the result. Nothing is saved or recorded. A target is tested at
-most once every 5 seconds. Both calls reach the target by the same address rules as the schedule, and
+errors, checks it once and answers the result. Nothing is saved or recorded. Both calls reach the target by the same address rules as the schedule, and
 refuse on a public gateway.
+
+Both calls share one limit, keyed by where the check connects: the lower-cased host and the port (the
+scheme's default when the URL has none), so another path, letter case or `:443` is the same destination,
+and a test of a saved monitor's target uses the slot of `RunOnce`. One check per destination every 5
+seconds, and 10 in 5 seconds in all; over either is `RESOURCE_EXHAUSTED`.
 
 ## Created by
 

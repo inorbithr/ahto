@@ -46,7 +46,7 @@ export const GROUP_BLURBS: Record<DocGroup, string> = {
   api: "The MCP server for coding agents, and the REST, gRPC and other APIs on the same port.",
   use: "Query the lake, read the parsed code, check security, and run agents and checks.",
   config: "Settings, sign-in, and logins for private repositories.",
-  operate: "Closed networks of your own machines, storage adapters and the debugger.",
+  operate: "Closed networks of your own machines, storage adapters, the debugger and monitors.",
   project: "Build and test ahto, check its protocol specs, and its licence.",
 };
 /** The groups in sidebar order, each with its pages' slugs in reading order. The README's sections and the
@@ -56,7 +56,7 @@ export const LAYOUT: [DocGroup, string[]][] = [
   ["api", ["mcp", "gateway", "the-api"]],
   ["use", ["querying", "parsing", "languages", "lake", "security", "agents", "checks", "commands"]],
   ["config", ["configuration", "identity", "grants", "private-repositories"]],
-  ["operate", ["networking", "p2p", "adapters", "debugger"]],
+  ["operate", ["networking", "p2p", "adapters", "debugger", "monitors"]],
   ["project", ["development", "specs", "bench-baseline", "licence"]],
 ];
 export const GROUP_ORDER: DocGroup[] = LAYOUT.map(([g]) => g);

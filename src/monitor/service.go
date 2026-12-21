@@ -296,8 +296,8 @@ func (s *Service) RemoveMonitor(ctx context.Context, req *monitorv1.RemoveMonito
 	return &monitorv1.RemoveMonitorResponse{}, nil
 }
 
-// RunGap is the least time between two runs of one monitor, or two tests of one target,
-// asked for through RunOnce and TestMonitor.
+// RunGap is the least time between two out-of-schedule checks of one destination (host and
+// port), asked for through RunOnce and TestMonitor.
 const RunGap = 5 * time.Second
 
 // readOnly refuses a call that makes the gateway reach out on a public gateway, as AddMonitor does.
@@ -322,17 +322,37 @@ func (s *Service) RunOnce(ctx context.Context, req *monitorv1.RunOnceRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	if !s.gate.allow(m.item.ID, s.opts.Now()) {
-		return nil, status.Errorf(codes.ResourceExhausted, "monitor: a monitor runs once at most every %d seconds", int(RunGap/time.Second))
+	tk, err := s.take(&m.item)
+	if err != nil {
+		return nil, err
 	}
 	res, at, err := s.run.Once(ctx, m)
 	switch {
 	case errors.Is(err, ErrBusy):
+		s.gate.undo(tk) // nothing reached the target: the slot is not used up
 		return nil, status.Error(codes.Aborted, err.Error())
+	case ctx.Err() != nil:
+		return nil, status.FromContextError(ctx.Err()).Err()
 	case err != nil:
-		return nil, status.Error(codes.Canceled, err.Error())
+		return nil, status.Error(codes.NotFound, "monitor: the monitor was removed during the run")
 	}
 	return &monitorv1.RunOnceResponse{Run: runOf(res, at), Monitor: s.view(m, s.showTarget(ctx))}, nil
+}
+
+// take lets one out-of-schedule check of it through: one per destination every RunGap and
+// at most RunBurst across all of them. RunOnce and TestMonitor share it, so neither
+// dodges the other.
+func (s *Service) take(it *Item) (ticket, error) {
+	d, err := it.dest()
+	if err != nil {
+		return ticket{}, status.Error(codes.Internal, "monitor: cannot read the target")
+	}
+	tk, ok := s.gate.allow(d, s.opts.Now())
+	if !ok {
+		return ticket{}, status.Errorf(codes.ResourceExhausted, "monitor: a destination is checked out of schedule once every %d seconds, and %d checks at most every %d seconds",
+			int(RunGap/time.Second), RunBurst, int(RunGap/time.Second))
+	}
+	return tk, nil
 }
 
 // TestMonitor validates an unsaved monitor as AddMonitor does and checks it once.
@@ -344,8 +364,8 @@ func (s *Service) TestMonitor(ctx context.Context, req *monitorv1.TestMonitorReq
 	if err != nil {
 		return nil, err
 	}
-	if !s.gate.allow("test:"+it.Target, s.opts.Now()) {
-		return nil, status.Errorf(codes.ResourceExhausted, "monitor: a target is tested once at most every %d seconds", int(RunGap/time.Second))
+	if _, err := s.take(&it); err != nil {
+		return nil, err
 	}
 	res := s.run.Test(ctx, &it)
 	if err := ctx.Err(); err != nil {
@@ -354,14 +374,25 @@ func (s *Service) TestMonitor(ctx context.Context, req *monitorv1.TestMonitorReq
 	return &monitorv1.TestMonitorResponse{Run: runOf(res, s.opts.Now())}, nil
 }
 
-// limiter lets a key through once every RunGap. Keys older than the gap are dropped as
-// calls come, so it holds only the keys of the last 5 seconds.
+// RunBurst is how many out-of-schedule checks the gateway starts in one RunGap, whatever
+// their targets.
+const RunBurst = 10
+
+// limiter lets a destination through once every RunGap and RunBurst in all per RunGap.
+// It holds only the entries of the last RunGap.
 type limiter struct {
 	mu   sync.Mutex
 	last map[string]time.Time
+	all  []time.Time
 }
 
-func (l *limiter) allow(key string, now time.Time) bool {
+// ticket names a slot taken, to give it back.
+type ticket struct {
+	key string
+	at  time.Time
+}
+
+func (l *limiter) allow(key string, now time.Time) (ticket, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for k, t := range l.last {
@@ -369,14 +400,28 @@ func (l *limiter) allow(key string, now time.Time) bool {
 			delete(l.last, k)
 		}
 	}
-	if _, hit := l.last[key]; hit {
-		return false
+	l.all = slices.DeleteFunc(l.all, func(t time.Time) bool { return now.Sub(t) >= RunGap })
+	if _, hit := l.last[key]; hit || len(l.all) >= RunBurst {
+		return ticket{}, false
 	}
 	if l.last == nil {
 		l.last = map[string]time.Time{}
 	}
 	l.last[key] = now
-	return true
+	l.all = append(l.all, now)
+	return ticket{key, now}, true
+}
+
+// undo gives back a slot whose check never reached the target.
+func (l *limiter) undo(tk ticket) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if t, ok := l.last[tk.key]; ok && t.Equal(tk.at) {
+		delete(l.last, tk.key)
+	}
+	if i := slices.IndexFunc(l.all, tk.at.Equal); i >= 0 {
+		l.all = slices.Delete(l.all, i, i+1)
+	}
 }
 
 // ListRuns lists the runs of a monitor, newest first.

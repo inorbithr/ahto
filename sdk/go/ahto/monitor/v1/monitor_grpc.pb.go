@@ -66,15 +66,16 @@ type MonitorServiceClient interface {
 	RemoveMonitor(ctx context.Context, in *RemoveMonitorRequest, opts ...grpc.CallOption) (*RemoveMonitorResponse, error)
 	// Runs one monitor now, out of its schedule, and answers the result. The run is kept in
 	// the monitor's history and moves its health like a scheduled one; the next scheduled
-	// run does not move. At most one run every 5 seconds for a monitor. It reaches the
+	// run does not move. At most one out-of-schedule check every 5 seconds for a destination
+	// (host and port, shared with TestMonitor) and 10 in 5 seconds in all. It reaches the
 	// target by the same address rules as the scheduler. Errors: NOT_FOUND;
-	// RESOURCE_EXHAUSTED when it ran less than 5 seconds ago; ABORTED when a check of it is
-	// running; FAILED_PRECONDITION on a public gateway.
+	// RESOURCE_EXHAUSTED over either limit; ABORTED when a check of it is running (the slot
+	// is not used up); NOT_FOUND also when it was removed during the run; FAILED_PRECONDITION on a public gateway.
 	RunOnce(ctx context.Context, in *RunOnceRequest, opts ...grpc.CallOption) (*RunOnceResponse, error)
 	// Checks an unsaved monitor once and answers the result, so a caller can test it before
 	// AddMonitor. Nothing is saved or recorded. The monitor is validated as AddMonitor
 	// validates it (same errors) and reaches its target by the same address rules. At most
-	// one test of a target every 5 seconds. Errors: INVALID_ARGUMENT and FAILED_PRECONDITION
+	// the same limits as RunOnce, on the same destinations. Errors: INVALID_ARGUMENT and FAILED_PRECONDITION
 	// as AddMonitor; RESOURCE_EXHAUSTED; FAILED_PRECONDITION on a public gateway.
 	TestMonitor(ctx context.Context, in *TestMonitorRequest, opts ...grpc.CallOption) (*TestMonitorResponse, error)
 	// Lists the runs of a monitor, newest first. Paged with page_size and page_token.
@@ -209,15 +210,16 @@ type MonitorServiceServer interface {
 	RemoveMonitor(context.Context, *RemoveMonitorRequest) (*RemoveMonitorResponse, error)
 	// Runs one monitor now, out of its schedule, and answers the result. The run is kept in
 	// the monitor's history and moves its health like a scheduled one; the next scheduled
-	// run does not move. At most one run every 5 seconds for a monitor. It reaches the
+	// run does not move. At most one out-of-schedule check every 5 seconds for a destination
+	// (host and port, shared with TestMonitor) and 10 in 5 seconds in all. It reaches the
 	// target by the same address rules as the scheduler. Errors: NOT_FOUND;
-	// RESOURCE_EXHAUSTED when it ran less than 5 seconds ago; ABORTED when a check of it is
-	// running; FAILED_PRECONDITION on a public gateway.
+	// RESOURCE_EXHAUSTED over either limit; ABORTED when a check of it is running (the slot
+	// is not used up); NOT_FOUND also when it was removed during the run; FAILED_PRECONDITION on a public gateway.
 	RunOnce(context.Context, *RunOnceRequest) (*RunOnceResponse, error)
 	// Checks an unsaved monitor once and answers the result, so a caller can test it before
 	// AddMonitor. Nothing is saved or recorded. The monitor is validated as AddMonitor
 	// validates it (same errors) and reaches its target by the same address rules. At most
-	// one test of a target every 5 seconds. Errors: INVALID_ARGUMENT and FAILED_PRECONDITION
+	// the same limits as RunOnce, on the same destinations. Errors: INVALID_ARGUMENT and FAILED_PRECONDITION
 	// as AddMonitor; RESOURCE_EXHAUSTED; FAILED_PRECONDITION on a public gateway.
 	TestMonitor(context.Context, *TestMonitorRequest) (*TestMonitorResponse, error)
 	// Lists the runs of a monitor, newest first. Paged with page_size and page_token.
