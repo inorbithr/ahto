@@ -737,6 +737,20 @@
     "description": "Removes a monitor by id or name, stops its runs and deletes its history file. Errors:\nNOT_FOUND; FAILED_PRECONDITION for a monitor a config file defines (edit it there)."
   },
   {
+    "tag": "monitor",
+    "name": "RunOnce",
+    "method": "POST",
+    "path": "/v1/monitors/{id}/run",
+    "description": "Runs one monitor now, out of its schedule, and answers the result. The run is kept in\nthe monitor's history and moves its health like a scheduled one; the next scheduled\nrun does not move. At most one run every 5 seconds for a monitor. It reaches the\ntarget by the same address rules as the scheduler. Errors: NOT_FOUND;\nRESOURCE_EXHAUSTED when it ran less than 5 seconds ago; ABORTED when a check of it is\nrunning; FAILED_PRECONDITION on a public gateway."
+  },
+  {
+    "tag": "monitor",
+    "name": "TestMonitor",
+    "method": "POST",
+    "path": "/v1/monitors:test",
+    "description": "Checks an unsaved monitor once and answers the result, so a caller can test it before\nAddMonitor. Nothing is saved or recorded. The monitor is validated as AddMonitor\nvalidates it (same errors) and reaches its target by the same address rules. At most\none test of a target every 5 seconds. Errors: INVALID_ARGUMENT and FAILED_PRECONDITION\nas AddMonitor; RESOURCE_EXHAUSTED; FAILED_PRECONDITION on a public gateway."
+  },
+  {
     "tag": "p2p",
     "name": "AdmitMember",
     "method": "POST",

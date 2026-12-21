@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -50,6 +51,7 @@ type Options struct {
 type Service struct {
 	monitorv1.UnimplementedMonitorServiceServer
 	opts  Options
+	gate  limiter
 	run   *Runner
 	mu    sync.Mutex // one add or remove at a time
 	smu   sync.RWMutex
@@ -163,7 +165,7 @@ func (s *Service) view(m *mon, target bool) *monitorv1.Monitor {
 		Paused: it.Paused, Tags: it.Tags, Health: monitorv1.Health(h), Removable: s.isSaved(it.ID),
 	}
 	if target {
-		out.Target = it.Target
+		out.Target, out.CreatedBy = it.Target, it.CreatedBy
 	}
 	if it.Paused {
 		out.Health = monitorv1.Health_HEALTH_PAUSED
@@ -207,6 +209,23 @@ func (s *Service) GetMonitor(ctx context.Context, req *monitorv1.GetMonitorReque
 	return &monitorv1.GetMonitorResponse{Monitor: s.view(m, s.showTarget(ctx))}, nil
 }
 
+// spec is the monitor a caller described, validated and with its defaults: the one
+// validation of AddMonitor and TestMonitor. CreatedBy is the person the gateway authorized.
+func (s *Service) spec(ctx context.Context, p *monitorv1.Monitor) (Item, error) {
+	it := Item{
+		Name: p.GetName(), Target: p.GetTarget(), IntervalSecs: int(p.GetIntervalSecs()), TimeoutMS: int(p.GetTimeoutMs()),
+		ExpectStatus: int(p.GetExpectStatus()), MaxMS: int(p.GetMaxMs()), FailAfter: int(p.GetFailAfter()),
+		Private: p.GetPrivate(), Paused: p.GetPaused(), Tags: p.GetTags(), CreatedBy: protocol.FromGateway(ctx, protocol.MDPerson),
+	}
+	switch p.GetKind() {
+	case monitorv1.MonitorKind_MONITOR_KIND_HTTP:
+		it.Kind = KindHTTP
+	case monitorv1.MonitorKind_MONITOR_KIND_TCP:
+		it.Kind = KindTCP
+	}
+	return it, it.normalize(s.opts.Settings.AllowPrivate)
+}
+
 // AddMonitor checks the monitor, saves it in the settings and starts it.
 func (s *Service) AddMonitor(ctx context.Context, req *monitorv1.AddMonitorRequest) (*monitorv1.AddMonitorResponse, error) {
 	if s.opts.Public {
@@ -215,19 +234,8 @@ func (s *Service) AddMonitor(ctx context.Context, req *monitorv1.AddMonitorReque
 	if s.opts.Store == nil {
 		return nil, status.Error(codes.FailedPrecondition, "monitor: no saved settings file: monitors cannot be added here")
 	}
-	p := req.GetMonitor()
-	it := Item{
-		Name: p.GetName(), Target: p.GetTarget(), IntervalSecs: int(p.GetIntervalSecs()), TimeoutMS: int(p.GetTimeoutMs()),
-		ExpectStatus: int(p.GetExpectStatus()), MaxMS: int(p.GetMaxMs()), FailAfter: int(p.GetFailAfter()),
-		Private: p.GetPrivate(), Paused: p.GetPaused(), Tags: p.GetTags(),
-	}
-	switch p.GetKind() {
-	case monitorv1.MonitorKind_MONITOR_KIND_HTTP:
-		it.Kind = KindHTTP
-	case monitorv1.MonitorKind_MONITOR_KIND_TCP:
-		it.Kind = KindTCP
-	}
-	if err := it.normalize(s.opts.Settings.AllowPrivate); err != nil {
+	it, err := s.spec(ctx, req.GetMonitor())
+	if err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
@@ -286,6 +294,89 @@ func (s *Service) RemoveMonitor(ctx context.Context, req *monitorv1.RemoveMonito
 	s.run.Remove(id)
 	s.markSaved(id, false)
 	return &monitorv1.RemoveMonitorResponse{}, nil
+}
+
+// RunGap is the least time between two runs of one monitor, or two tests of one target,
+// asked for through RunOnce and TestMonitor.
+const RunGap = 5 * time.Second
+
+// readOnly refuses a call that makes the gateway reach out on a public gateway, as AddMonitor does.
+func (s *Service) readOnly() error {
+	if s.opts.Public {
+		return status.Error(codes.FailedPrecondition, "monitor: monitors are read only on a public gateway")
+	}
+	return nil
+}
+
+func runOf(r Result, at time.Time) *monitorv1.Run {
+	return &monitorv1.Run{At: timestamppb.New(at), Ok: r.OK, LatencyMs: uint32(r.LatencyMS), StatusClass: uint32(r.StatusClass) * 100,
+		ErrorClass: monitorv1.ErrorClass(r.Class)}
+}
+
+// RunOnce checks one monitor now and keeps the result in its history.
+func (s *Service) RunOnce(ctx context.Context, req *monitorv1.RunOnceRequest) (*monitorv1.RunOnceResponse, error) {
+	if err := s.readOnly(); err != nil {
+		return nil, err
+	}
+	m, err := s.one(req.GetId())
+	if err != nil {
+		return nil, err
+	}
+	if !s.gate.allow(m.item.ID, s.opts.Now()) {
+		return nil, status.Errorf(codes.ResourceExhausted, "monitor: a monitor runs once at most every %d seconds", int(RunGap/time.Second))
+	}
+	res, at, err := s.run.Once(ctx, m)
+	switch {
+	case errors.Is(err, ErrBusy):
+		return nil, status.Error(codes.Aborted, err.Error())
+	case err != nil:
+		return nil, status.Error(codes.Canceled, err.Error())
+	}
+	return &monitorv1.RunOnceResponse{Run: runOf(res, at), Monitor: s.view(m, s.showTarget(ctx))}, nil
+}
+
+// TestMonitor validates an unsaved monitor as AddMonitor does and checks it once.
+func (s *Service) TestMonitor(ctx context.Context, req *monitorv1.TestMonitorRequest) (*monitorv1.TestMonitorResponse, error) {
+	if err := s.readOnly(); err != nil {
+		return nil, err
+	}
+	it, err := s.spec(ctx, req.GetMonitor())
+	if err != nil {
+		return nil, err
+	}
+	if !s.gate.allow("test:"+it.Target, s.opts.Now()) {
+		return nil, status.Errorf(codes.ResourceExhausted, "monitor: a target is tested once at most every %d seconds", int(RunGap/time.Second))
+	}
+	res := s.run.Test(ctx, &it)
+	if err := ctx.Err(); err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
+	return &monitorv1.TestMonitorResponse{Run: runOf(res, s.opts.Now())}, nil
+}
+
+// limiter lets a key through once every RunGap. Keys older than the gap are dropped as
+// calls come, so it holds only the keys of the last 5 seconds.
+type limiter struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+}
+
+func (l *limiter) allow(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for k, t := range l.last {
+		if now.Sub(t) >= RunGap {
+			delete(l.last, k)
+		}
+	}
+	if _, hit := l.last[key]; hit {
+		return false
+	}
+	if l.last == nil {
+		l.last = map[string]time.Time{}
+	}
+	l.last[key] = now
+	return true
 }
 
 // ListRuns lists the runs of a monitor, newest first.

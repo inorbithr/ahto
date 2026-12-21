@@ -35,6 +35,16 @@ class MonitorServiceStub:
                 request_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.RemoveMonitorRequest.SerializeToString,
                 response_deserializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.RemoveMonitorResponse.FromString,
                 _registered_method=True)
+        self.RunOnce = channel.unary_unary(
+                '/ahto.monitor.v1.MonitorService/RunOnce',
+                request_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.RunOnceRequest.SerializeToString,
+                response_deserializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.RunOnceResponse.FromString,
+                _registered_method=True)
+        self.TestMonitor = channel.unary_unary(
+                '/ahto.monitor.v1.MonitorService/TestMonitor',
+                request_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.TestMonitorRequest.SerializeToString,
+                response_deserializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.TestMonitorResponse.FromString,
+                _registered_method=True)
         self.ListRuns = channel.unary_unary(
                 '/ahto.monitor.v1.MonitorService/ListRuns',
                 request_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.ListRunsRequest.SerializeToString,
@@ -92,6 +102,29 @@ class MonitorServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def RunOnce(self, request, context):
+        """Runs one monitor now, out of its schedule, and answers the result. The run is kept in
+        the monitor's history and moves its health like a scheduled one; the next scheduled
+        run does not move. At most one run every 5 seconds for a monitor. It reaches the
+        target by the same address rules as the scheduler. Errors: NOT_FOUND;
+        RESOURCE_EXHAUSTED when it ran less than 5 seconds ago; ABORTED when a check of it is
+        running; FAILED_PRECONDITION on a public gateway.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def TestMonitor(self, request, context):
+        """Checks an unsaved monitor once and answers the result, so a caller can test it before
+        AddMonitor. Nothing is saved or recorded. The monitor is validated as AddMonitor
+        validates it (same errors) and reaches its target by the same address rules. At most
+        one test of a target every 5 seconds. Errors: INVALID_ARGUMENT and FAILED_PRECONDITION
+        as AddMonitor; RESOURCE_EXHAUSTED; FAILED_PRECONDITION on a public gateway.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def ListRuns(self, request, context):
         """Lists the runs of a monitor, newest first. Paged with page_size and page_token.
         """
@@ -137,6 +170,16 @@ def add_MonitorServiceServicer_to_server(servicer, server):
                     servicer.RemoveMonitor,
                     request_deserializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.RemoveMonitorRequest.FromString,
                     response_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.RemoveMonitorResponse.SerializeToString,
+            ),
+            'RunOnce': grpc.unary_unary_rpc_method_handler(
+                    servicer.RunOnce,
+                    request_deserializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.RunOnceRequest.FromString,
+                    response_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.RunOnceResponse.SerializeToString,
+            ),
+            'TestMonitor': grpc.unary_unary_rpc_method_handler(
+                    servicer.TestMonitor,
+                    request_deserializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.TestMonitorRequest.FromString,
+                    response_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.TestMonitorResponse.SerializeToString,
             ),
             'ListRuns': grpc.unary_unary_rpc_method_handler(
                     servicer.ListRuns,
@@ -263,6 +306,60 @@ class MonitorService:
             '/ahto.monitor.v1.MonitorService/RemoveMonitor',
             ahto_dot_monitor_dot_v1_dot_monitor__pb2.RemoveMonitorRequest.SerializeToString,
             ahto_dot_monitor_dot_v1_dot_monitor__pb2.RemoveMonitorResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RunOnce(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.monitor.v1.MonitorService/RunOnce',
+            ahto_dot_monitor_dot_v1_dot_monitor__pb2.RunOnceRequest.SerializeToString,
+            ahto_dot_monitor_dot_v1_dot_monitor__pb2.RunOnceResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def TestMonitor(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.monitor.v1.MonitorService/TestMonitor',
+            ahto_dot_monitor_dot_v1_dot_monitor__pb2.TestMonitorRequest.SerializeToString,
+            ahto_dot_monitor_dot_v1_dot_monitor__pb2.TestMonitorResponse.FromString,
             options,
             channel_credentials,
             insecure,

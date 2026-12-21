@@ -56,7 +56,7 @@ ERROR_CLASS_BLOCKED_ADDRESS: ErrorClass
 ERROR_CLASS_OTHER: ErrorClass
 
 class Monitor(_message.Message):
-    __slots__ = ("id", "name", "kind", "target", "interval_secs", "timeout_ms", "expect_status", "max_ms", "fail_after", "private", "paused", "tags", "health", "last_run_at", "next_run_at", "removable")
+    __slots__ = ("id", "name", "kind", "target", "interval_secs", "timeout_ms", "expect_status", "max_ms", "fail_after", "private", "paused", "tags", "health", "last_run_at", "next_run_at", "removable", "created_by")
     class TagsEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -80,6 +80,7 @@ class Monitor(_message.Message):
     LAST_RUN_AT_FIELD_NUMBER: _ClassVar[int]
     NEXT_RUN_AT_FIELD_NUMBER: _ClassVar[int]
     REMOVABLE_FIELD_NUMBER: _ClassVar[int]
+    CREATED_BY_FIELD_NUMBER: _ClassVar[int]
     id: str
     name: str
     kind: MonitorKind
@@ -96,7 +97,8 @@ class Monitor(_message.Message):
     last_run_at: _timestamp_pb2.Timestamp
     next_run_at: _timestamp_pb2.Timestamp
     removable: bool
-    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., kind: _Optional[_Union[MonitorKind, str]] = ..., target: _Optional[str] = ..., interval_secs: _Optional[int] = ..., timeout_ms: _Optional[int] = ..., expect_status: _Optional[int] = ..., max_ms: _Optional[int] = ..., fail_after: _Optional[int] = ..., private: _Optional[bool] = ..., paused: _Optional[bool] = ..., tags: _Optional[_Mapping[str, str]] = ..., health: _Optional[_Union[Health, str]] = ..., last_run_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., next_run_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., removable: _Optional[bool] = ...) -> None: ...
+    created_by: str
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., kind: _Optional[_Union[MonitorKind, str]] = ..., target: _Optional[str] = ..., interval_secs: _Optional[int] = ..., timeout_ms: _Optional[int] = ..., expect_status: _Optional[int] = ..., max_ms: _Optional[int] = ..., fail_after: _Optional[int] = ..., private: _Optional[bool] = ..., paused: _Optional[bool] = ..., tags: _Optional[_Mapping[str, str]] = ..., health: _Optional[_Union[Health, str]] = ..., last_run_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., next_run_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., removable: _Optional[bool] = ..., created_by: _Optional[str] = ...) -> None: ...
 
 class Run(_message.Message):
     __slots__ = ("at", "ok", "latency_ms", "status_class", "error_class")
@@ -192,6 +194,32 @@ class AddMonitorResponse(_message.Message):
     MONITOR_FIELD_NUMBER: _ClassVar[int]
     monitor: Monitor
     def __init__(self, monitor: _Optional[_Union[Monitor, _Mapping]] = ...) -> None: ...
+
+class RunOnceRequest(_message.Message):
+    __slots__ = ("id",)
+    ID_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    def __init__(self, id: _Optional[str] = ...) -> None: ...
+
+class RunOnceResponse(_message.Message):
+    __slots__ = ("run", "monitor")
+    RUN_FIELD_NUMBER: _ClassVar[int]
+    MONITOR_FIELD_NUMBER: _ClassVar[int]
+    run: Run
+    monitor: Monitor
+    def __init__(self, run: _Optional[_Union[Run, _Mapping]] = ..., monitor: _Optional[_Union[Monitor, _Mapping]] = ...) -> None: ...
+
+class TestMonitorRequest(_message.Message):
+    __slots__ = ("monitor",)
+    MONITOR_FIELD_NUMBER: _ClassVar[int]
+    monitor: Monitor
+    def __init__(self, monitor: _Optional[_Union[Monitor, _Mapping]] = ...) -> None: ...
+
+class TestMonitorResponse(_message.Message):
+    __slots__ = ("run",)
+    RUN_FIELD_NUMBER: _ClassVar[int]
+    run: Run
+    def __init__(self, run: _Optional[_Union[Run, _Mapping]] = ...) -> None: ...
 
 class RemoveMonitorRequest(_message.Message):
     __slots__ = ("id",)

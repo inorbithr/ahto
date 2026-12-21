@@ -65,6 +65,8 @@ type Item struct {
 	Private      bool              `yaml:"private,omitempty"`
 	Paused       bool              `yaml:"paused,omitempty"`
 	Tags         map[string]string `yaml:"tags,omitempty"`
+	// CreatedBy is the person who added it, kept as the gateway named them.
+	CreatedBy string `yaml:"created_by,omitempty"`
 }
 
 // Settings is the monitors section of the settings.
