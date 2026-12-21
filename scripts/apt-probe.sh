@@ -5,7 +5,7 @@
 # this is what notices a stale or broken repository. ahto-apt-probe.timer runs it and
 # ahto-failed@ (scripts/unit-failed.sh) alerts when it exits non-zero.
 #   apt-probe.sh [--base URL|HOST] [--compare URL|HOST] [--key FILE] [--max-age-days N]
-# Defaults: base https://lake.ahto.dev/apt (AHTO_APT_URL; a bare host name means https://HOST/apt), key /etc/ahto/apt/ahto.gpg
+# Defaults: base https://lake.ahto.dev/apt (AHTO_APT_URL; a bare host name means https://HOST/apt), key /usr/share/keyrings/ahto-apt-probe.gpg
 # (AHTO_APT_KEY_FILE, the public key pinned by the owner, never fetched from the repository
 # it checks), 35 days (AHTO_APT_MAX_AGE_DAYS). Healthy: exit 0 and one "ok" line. Any failure:
 # exit 1 and one line "apt-probe: <reason>" on stderr. gpgv is needed (apt installs it); an
@@ -20,16 +20,16 @@
 # file the first name lacks (Release is optional) must be missing from the second too. Same bytes
 # are not enough: no file may be empty, InRelease must be PGP signed, Release must start with a Debian
 # field, and ahto.gpg must be the pinned key.
-# The key must be a PUBLIC key, mode 0644, in directories every user can traverse
-# (/etc/ahto and /etc/ahto/apt mode 0755), because ahto-apt-probe.service runs as a
-# DynamicUser with no group of its own.
+# The key must be a PUBLIC key, mode 0644, in a directory every user can traverse
+# (/usr/share/keyrings, not /etc/ahto, which is root:ahto 0750), because
+# ahto-apt-probe.service runs as a DynamicUser with no group of its own.
 set -uo pipefail
 # shellcheck source=scripts/probe-lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/probe-lib.sh"
 
 base=${AHTO_APT_URL:-https://lake.ahto.dev/apt}
 compare=${AHTO_APT_COMPARE:-}
-key=${AHTO_APT_KEY_FILE:-/etc/ahto/apt/ahto.gpg}
+key=${AHTO_APT_KEY_FILE:-/usr/share/keyrings/ahto-apt-probe.gpg}
 max_days=${AHTO_APT_MAX_AGE_DAYS:-35}
 while (($#)); do
 	case $1 in

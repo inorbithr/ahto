@@ -44,6 +44,7 @@ All are in `roles/ahto/defaults/main.yml`.
 | `ahto_listen` | `127.0.0.1:8080` | where ahto listens; only Caddy reaches it |
 | `ahto_read_only` | `true` | denies every rpc in `ahto_rpcs_deny` (adding and removing repositories, syncs) |
 | `ahto_rpcs_deny` | the demo's list | rpcs denied when read-only |
+| `ahto_service_description` | `ahto gateway` | the `Description=` of `ahto.service`; `vars/demo-relay.yml` sets `ahto gateway (read-only demo)` |
 | `ahto_memory_max`, `ahto_cpu_weight`, `ahto_query_memory` | `10G`, `50`, `4GB` | limits of `ahto.service` and DuckDB |
 | `ahto_advisories_memory_max`, `ahto_speed_memory_max`, `ahto_bundle_memory_max` | `3G`, `5G`, `3G` | limits of the timer jobs |
 | `ahto_monitors`, `ahto_monitors_allow_private` | the demo's four checks, `true` | the `monitors:` section of `ahto.yaml`; `[]` for none (no section); `private: true` on an item reaches a loopback target |
@@ -247,3 +248,7 @@ ansible-lint, production profile), so there is nothing to register. Pin any new 
 Caddy: the Caddyfile uses `handle_errors`, so it needs a recent Caddy. Ubuntu 24.04's package
 (2.6.2) rejects it. Set `ahto_caddy_repo: true` and the role adds the vendor's APT repository
 before it installs `caddy` (the container check does this, so it covers the task).
+
+## Who reads /etc/ahto
+
+`/etc/ahto` is `root:ahto` mode `0750` and `/etc/ahto/ahto.yaml` is `root:ahto` mode `0640` (it was `0755` and `0644`): only root and the `ahto` group read the config, and the group is the service user's, made before the files. The service and the timer jobs that read the config run as `ahto`; `ahto-bundle` runs as `ahto-publish` with `SupplementaryGroups=ahto`; systemd reads the `EnvironmentFile=`s (`publish.env`, `alert.env`) as root; the apt probe and the health probe and failure alert run as a `DynamicUser` that cannot enter the directory, so the probe's pinned public key is `ahto_apt_probe_key` (`/usr/share/keyrings/ahto-apt-probe.gpg`, root 0644), and a copy at the old `/etc/ahto/apt/ahto.gpg` is moved there by the role. Files you put in `/etc/ahto` yourself (`webhook.secret`, a CA, keys, `bench.env`) keep the mode you give them; the role does not change them. A secret the service reads must be readable by group `ahto` (for example `root:ahto 0640`). A host set up earlier gets the new modes on its next run.
