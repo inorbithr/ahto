@@ -93,6 +93,11 @@ func (e *codedError) Unwrap() error { return e.err }
 // tag is a request that does not hold (INVALID_ARGUMENT).
 func Coded(code codes.Code, err error) error { return &codedError{code: code, err: err} }
 
+// CodedReason is Coded with a stable ErrorInfo reason a program tests instead of the message.
+func CodedReason(code codes.Code, reason string, err error) error {
+	return &codedError{code: code, reason: reason, err: err}
+}
+
 // opError is the gRPC status of an Op's error: its tag, else INVALID_ARGUMENT.
 func opError(err error) error {
 	var c *codedError
