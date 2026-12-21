@@ -599,6 +599,33 @@ const (
 	ReasonJoinWriteFailed = "join_write_failed" // INTERNAL: the log or a key could not be written
 )
 
+// networkLocks holds one mutex per network id, for the span that makes a network's files and
+// saves it (createNetwork, `ahto p2p ca init`).
+var networkLocks sync.Map
+
+// lockNetwork locks network id and returns the unlock. It guards one process; a create in
+// another process is caught by undoUnlessSaved.
+func lockNetwork(id string) func() {
+	m, _ := networkLocks.LoadOrStore(id, new(sync.Mutex))
+	mu := m.(*sync.Mutex) //nolint:forcetypeassert // only this function stores
+	mu.Lock()
+	return mu.Unlock
+}
+
+// afterInitCA is called between the CA step and the save (nil outside tests).
+var afterInitCA func()
+
+// undoUnlessSaved removes what made created, unless the saved settings (read under settingsMu)
+// already name network id with this CA: a create that saved first owns those files.
+func undoUnlessSaved(ctx context.Context, made madeCA, id string) {
+	settingsMu.Lock()
+	defer settingsMu.Unlock()
+	if n, err := settingsWithSaved(ctx, id).Network(id); err == nil && n.CA == made.CA {
+		return
+	}
+	made.Undo()
+}
+
 // createdNetwork is a made network. Fingerprint is set for one that takes invites.
 type createdNetwork struct{ Network, PeerID, Saved, Fingerprint, MovedAnnounceTo string }
 
@@ -639,6 +666,9 @@ func createNetwork(ctx context.Context, p createParams) (createdNetwork, error) 
 	if len(listen) > 0 {
 		entry["listen"] = listen
 	}
+	// One create per id runs from the CA to the save: two at once would each make files and
+	// one's undo would take the other's CA.
+	defer lockNetwork(id)()
 	// The key first: settings that name a network with no key must not be left behind.
 	_, statErr := os.Stat(s.KeyPath(n))
 	keyMade := statErr != nil
@@ -663,9 +693,12 @@ func createNetwork(ctx context.Context, p createParams) (createdNetwork, error) 
 		}
 		entry["ca"] = made.CA
 		res.Fingerprint = made.Log.Fingerprint()
+		if afterInitCA != nil {
+			afterInitCA()
+		}
 		defer func() {
 			if res.Saved == "" {
-				made.Undo()
+				undoUnlessSaved(ctx, made, id)
 			}
 		}()
 	}

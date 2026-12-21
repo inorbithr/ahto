@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"go.yaml.in/yaml/v4"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -280,5 +281,77 @@ func TestInitCAUndoesOnlyWhatItMade(t *testing.T) {
 	first.Undo()
 	if _, err := os.Stat(first.KeyPath); err == nil {
 		t.Error("the first call's undo left the key")
+	}
+}
+
+// A pauses between making the CA and saving; B, started then, waits for A's lock instead of
+// racing it. A wins, B answers ALREADY_EXISTS, and the network's CA works.
+func TestP2PCreateNetworkLocksFromCAToSave(t *testing.T) {
+	node, dir, _ := inviteNode(t, "protocol:\n  listen: 127.0.0.1:18099\n")
+	paused, release := make(chan struct{}), make(chan struct{})
+	afterInitCA = func() {
+		afterInitCA = nil // only A pauses
+		close(paused)
+		<-release
+	}
+	t.Cleanup(func() { afterInitCA = nil })
+	var aRes *p2pv1.CreateNetworkResponse
+	var aErr, bErr error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		aRes, aErr = node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "studio", TakesInvites: true})
+	}()
+	<-paused
+	bDone := make(chan struct{})
+	go func() {
+		defer close(bDone)
+		_, bErr = node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "studio", TakesInvites: true})
+	}()
+	select {
+	case <-bDone:
+		t.Fatal("B ran while A held the network")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	<-done
+	<-bDone
+	if aErr != nil || status.Code(bErr) != codes.AlreadyExists {
+		t.Fatalf("A: %v, B: %v", aErr, bErr)
+	}
+	if got := caFiles(dir, "studio"); len(got) != 2 {
+		t.Errorf("CA files %v", got)
+	}
+	boot := "/ip4/203.0.113.9/udp/4001/quic-v1/p2p/" + aRes.GetPeerId()
+	if _, err := node.CreateInvite(t.Context(), &p2pv1.CreateInviteRequest{Network: "studio", Bootstrap: []string{boot}}); err != nil {
+		t.Errorf("CreateInvite: %v", err)
+	}
+}
+
+// A create in another process saved the network between A's CA step and A's undo: A's undo
+// finds the saved settings name the network with the CA, and keeps the files.
+func TestUndoKeepsACASavedByAnother(t *testing.T) {
+	node, dir, _ := inviteNode(t, "protocol:\n  listen: 127.0.0.1:18099\n")
+	cfgPath := filepath.Join(dir, "node.yaml")
+	ctx := ctxOf(t, cfgPath)
+	s, n, err := networkByID(ctx, "studio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := initCA(s, n, "", "") // A made the files...
+	if err != nil || !a.madeKey || !a.madeLog {
+		t.Fatalf("A: %+v %v", a, err)
+	}
+	res, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "studio", TakesInvites: true}) // ...B saved
+	if err != nil {
+		t.Fatal(err)
+	}
+	undoUnlessSaved(ctx, a, "studio") // ...and A's save failed
+	if got := caFiles(dir, "studio"); len(got) != 2 {
+		t.Errorf("A's undo took B's CA: %v", got)
+	}
+	boot := "/ip4/203.0.113.9/udp/4001/quic-v1/p2p/" + res.GetPeerId()
+	if _, err := node.CreateInvite(t.Context(), &p2pv1.CreateInviteRequest{Network: "studio", Bootstrap: []string{boot}}); err != nil {
+		t.Errorf("CreateInvite: %v", err)
 	}
 }

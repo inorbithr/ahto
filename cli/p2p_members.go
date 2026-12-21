@@ -493,6 +493,7 @@ func p2pCAInit(ctx context.Context, cmd *ucli.Command) error {
 	if err != nil {
 		return err
 	}
+	defer lockNetwork(n.ID)()
 	made, err := initCA(s, n, cmd.String("ca-key"), n.CA)
 	if err != nil {
 		return err
