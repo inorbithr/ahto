@@ -783,7 +783,10 @@ func TestDispatchPeerDies(t *testing.T) {
 		t.Errorf("gave up after %v, before the lease", d)
 	}
 	r, _ := st.Get(ctx, id)
-	if r.State != runs.Running {
+	// Running, or still assigned when a loaded machine spent the whole lease before the
+	// peer's first message: the store then refuses running on a lapsed lease (move,
+	// ReasonExpired). Either way the peer may still hold the run and Expire takes the row.
+	if r.State != runs.Running && r.State != runs.Assigned {
 		t.Fatalf("the row of a run the peer may still hold is %s", r.State)
 	}
 	time.Sleep(time.Until(r.LeaseUntil) + 50*time.Millisecond)
