@@ -11,8 +11,10 @@ import {
   clearOfSheet,
   rankCalls,
   calleesFrom,
+  calleesSql,
   callersSql,
   edgesSql,
+  extensionsSql,
   familyOf,
   isCode,
   noParseText,
@@ -24,6 +26,8 @@ import {
   layoutBoard,
   lit,
   moduleOf,
+  namedEdgesSql,
+  namedFamilies,
   parentId,
   patchItem,
   pickSymbols,
@@ -73,7 +77,9 @@ test("SQL quotes every value it is given", () => {
   // (Relative imports in other languages still use starts_with(k.import_path, '.').)
   const bare = edgesSql("c0", "", ["a"]);
   assert.doesNotMatch(bare, /starts_with\(k\.import_path, '[^.]/);
-  assert.match(bare, /JOIN d ON d\.dir = NULL AND d\.name = k\.callee WHERE k\.fam = 'go' AND k\.resolution = 'import'/);
+  assert.match(bare, /JOIN d ON d\.dir = NULL AND d\.name = k\.callee WHERE k\.resolution = 'import'/);
+  assert.match(namedEdgesSql("c0", ["r's"], ["a'b"]), /fam IN \('r''s'\).* IN \('a''b'\)/);
+  assert.match(extensionsSql("c0", ["a'b"]), /IN \('a''b'\)/);
   assert.match(importersSql("c0", "example.com/m", "pkg/x"), /i\.path = 'example\.com\/m\/pkg\/x'/);
 });
 
@@ -82,7 +88,7 @@ test("callers of a method use only the lake's own resolution", () => {
   assert.match(fn, /resolution = 'none'/);
   assert.match(fn, /resolution = 'import' AND k\.import_path = 'm\/p'/);
   const method = callersSql("c0", "m", "p/a.go", "T.Get");
-  assert.match(method, /s\.name = 'Get' AND coalesce\(s\.container, ''\) = 'T'/);
+  assert.match(method, /name = 'Get' AND coalesce\(container, ''\) = 'T'/);
   assert.doesNotMatch(method, /resolution = 'none'/);
 });
 
@@ -408,15 +414,52 @@ test("an unparsed file in a language the server parses says the parse has not re
 test("edges read against every folder on the board, counted only where one end is new", () => {
   const sql = edgesSql("c0", "", ["lib", "src"], ["src"]);
   // The calls and definitions come from both folders, so a call from new src into old lib is found.
-  assert.match(sql, /f\.dir IN \('lib', 'src'\) AND k\.resolution/);
-  assert.match(sql, /u\.dir IN \('lib', 'src'\)/);
+  assert.match(sql, /WHERE f\.dir IN \('lib', 'src'\) AND k\.callee/);
+  assert.match(sql, /WHERE f\.dir IN \('lib', 'src'\)\)/);
   // Pairs with neither end in src were counted when lib came, so they are left out.
   assert.match(sql, /WHERE t\.dir IN \('src'\) OR t\.td IN \('src'\) GROUP BY ALL$/);
   // Outside Go, calls resolve by name in the same family; Rust's module::name needs no use.
-  assert.match(sql, /u\.fam = k\.fam AND u\.name = k\.callee/);
-  assert.match(sql, /k\.fam = 'rs' AND/);
+  const named = namedEdgesSql("c0", ["rs", "ts"], ["lib", "src"], ["src"]);
+  assert.match(named, /fam IN \('rs', 'ts'\)/);
+  assert.match(named, /g\.dir IN \('lib', 'src'\) AND k\.resolution/);
+  assert.match(named, /u\.dir IN \('lib', 'src'\)/);
+  assert.match(named, /u\.fam = k\.fam AND u\.name = k\.callee/);
+  assert.match(named, /k\.fam = 'rs' AND/);
+  assert.match(named, /WHERE t\.dir IN \('src'\) OR t\.td IN \('src'\) GROUP BY ALL$/);
   // With no fresh list, every folder is new.
   assert.match(edgesSql("c0", "", ["a"]), /WHERE t\.dir IN \('a'\) OR t\.td IN \('a'\)/);
+});
+
+// How often a query reads one of the lake's tables.
+const reads = (sql: string, table: string) => sql.match(new RegExp(`(FROM|JOIN) ${table}\\b`, "g"))?.length ?? 0;
+
+test("an edge query reads each of the lake's two largest tables once", () => {
+  // symbols and calls hold every blob the gateway knows, so each further read costs seconds on a large
+  // lake, and the gateway stops a query at ten.
+  for (const sql of [edgesSql("c0", "example.com/m", ["a", "b"], ["b"]), namedEdgesSql("c0", ["ts"], ["a", "b"], ["b"])]) {
+    assert.equal(reads(sql, "symbols"), 1);
+    assert.equal(reads(sql, "calls"), 1);
+    // A plain WITH is inlined at each use, which is a read again.
+    for (const cte of ["f", "k", "sy"]) assert.match(sql, new RegExp(`\\b${cte} AS MATERIALIZED \\(`));
+  }
+});
+
+test("the callers and callees of one function read each of the two largest tables once", () => {
+  for (const [path, qual] of [["p/a.go", "New"], ["p/a.go", "T.Get"], ["src/a.ts", "load"]] as const) {
+    for (const sql of [callersSql("c0", "example.com/m", path, qual), calleesSql("c0", "example.com/m", path, qual)]) {
+      assert.equal(reads(sql, "symbols"), 1);
+      assert.equal(reads(sql, "calls"), 1);
+      // The few files come first, so each large table is joined to them and not read whole.
+      assert.match(sql, /FROM (w|o|sw) f JOIN (calls|symbols)\b/);
+    }
+  }
+});
+
+test("calls are read by name only for the parsed languages on the board, never for Go", () => {
+  assert.deepEqual(namedFamilies(["go", "md", "", "yaml"]), []);
+  assert.deepEqual(namedFamilies(["go", "tsx", "ts", "rs"]), [...new Set([familyOf("x.rs"), familyOf("x.ts")])].sort());
+  // A server that parses Go alone has no names to look up.
+  assert.deepEqual(namedFamilies(["go", "ts"], [{ name: "Go", extensions: [".go"] }]), []);
 });
 
 test("a file's parse status: a status, or null when no parser has seen it", () => {
