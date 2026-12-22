@@ -4,7 +4,7 @@
 // the server lists them; it refuses (403) while it accepts other machines, and the fields hide the button then.
 // Written for the owner's "click to browse should be added too" on 2026-11-24 (atlas/prd/0002, chunk 39).
 import { ArrowUp, Folder, FolderGit2, Home } from "lucide-react";
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ApiError, trackRead, readError } from "../api.ts";
 import { listFolders, type ListFoldersResponse } from "../source.ts";

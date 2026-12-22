@@ -675,3 +675,52 @@ func TestP2PBootstrapCommand(t *testing.T) {
 		t.Fatal("removing an absent address succeeded")
 	}
 }
+
+// When a config file sets p2p.networks, ahto leaves the edit to the person: the error names
+// the edit they asked for, not always "add the network".
+func TestEditNetworksSaysWhatToDoByHand(t *testing.T) {
+	p2pEnv(t)
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "ahto.yaml")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(dir, "saved.yaml"))
+	writeConfig(t, cfgPath, "p2p:\n  enabled: true\n  dir: "+filepath.Join(dir, "keys")+"\n  networks:\n    - {id: studio, listen: [/ip4/127.0.0.1/tcp/0]}\n")
+	const a, b = "/ip4/192.0.2.7/tcp/4100", "/ip4/192.0.2.9/tcp/4100"
+	entry := map[string]any{"id": "studio"}
+	bootstrap := func(add, remove []string) func(context.Context) error {
+		return func(ctx context.Context) error {
+			_, err := setBootstrap(ctx, "studio", add, remove)
+			return err
+		}
+	}
+	for name, tc := range map[string]struct {
+		edit func(context.Context) error
+		want []string
+	}{
+		"create or join": {func(ctx context.Context) error { _, err := saveNetwork(ctx, entry, false, nil); return err }, []string{"; add the network there by hand"}},
+		"leave":          {func(ctx context.Context) error { return forgetNetwork(ctx, "studio") }, []string{"; remove the network there by hand"}},
+		"pin": {func(ctx context.Context) error {
+			_, err := pinNetworkFingerprint(ctx, "studio", "ca", "fp")
+			return err
+		}, []string{"; set the network's fingerprint there by hand", "fingerprint: fp"}},
+		"bootstrap add":    {bootstrap([]string{a}, nil), []string{"; add these to the network's bootstrap there by hand", a}},
+		"bootstrap remove": {bootstrap(nil, []string{b}), []string{"; remove these from the network's bootstrap there by hand", b}},
+		"bootstrap both":   {bootstrap([]string{a}, []string{b}), []string{"; remove " + b + " from the network's bootstrap and add these there by hand", a}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := Options{EnvPrefix: EnvPrefix}
+			cmd := &ucli.Command{
+				Name: "ahto", Flags: Flags(o), Before: Before[Settings](o), Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
+				Action: func(ctx context.Context, _ *ucli.Command) error { return tc.edit(ctx) },
+			}
+			err := cmd.Run(t.Context(), []string{"ahto", "--config", cfgPath, "--log-level", "error"})
+			if err == nil {
+				t.Fatal("edited a list a config file sets")
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("%q does not say %q", err, w)
+				}
+			}
+		})
+	}
+}

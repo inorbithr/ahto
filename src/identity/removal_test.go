@@ -289,6 +289,53 @@ func TestWatchRemovalPartial(t *testing.T) {
 	}
 }
 
+// An admin reports the client's step, as only an admin removes a person, and the receipt keeps
+// who reported it. A member and a holder who is no admin are refused and add nothing.
+func TestConfirmRemovalStepIsAdminOnly(t *testing.T) {
+	h, g := removalRig(t, true)
+	confirm, ok := g.Lookup("identity.ConfirmRemovalStep")
+	if !ok {
+		t.Fatal("no identity.ConfirmRemovalStep")
+	}
+	admin := h.session(t, h.keys["p1"])
+	as := ctx(origin, sessionID(t, admin))
+	resp, err := h.client.Revoke(as, revokePerson("m1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &identityv1.ConfirmRemovalStepRequest{RemovalId: resp.GetRemovalId(), Step: identityv1.WatchRemovalResponse_STEP_SHARED_SESSIONS_CLOSED, N: 2}
+	report := func(person string) error {
+		s, err := g.Invoke(protocol.WithCaller(t.Context(), caller(t, h.session(t, h.keys[person]))), "test", confirm, req)
+		if err == nil {
+			_, err = s.Recv()
+		}
+		return err
+	}
+	if err := report("h1"); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("a holder who is no admin reported a step: %v", err)
+	}
+	for _, person := range []string{"p1", "p2"} {
+		if err := report(person); err != nil {
+			t.Fatalf("admin %s: %v", person, err)
+		}
+	}
+	rc, err := h.client.GetRemoval(as, &identityv1.GetRemovalRequest{RemovalId: resp.GetRemovalId()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var by []string
+	for _, e := range rc.GetReceipt().GetEvents() {
+		if e.GetStep() == identityv1.WatchRemovalResponse_STEP_SHARED_SESSIONS_CLOSED {
+			by = append(by, e.GetReportedBy())
+		} else if e.GetReportedBy() != "" {
+			t.Fatalf("%v is not a client's report but names %q", e.GetStep(), e.GetReportedBy())
+		}
+	}
+	if !slices.Equal(by, []string{"p1", "p2"}) {
+		t.Fatalf("the receipt says the step was reported by %v", by)
+	}
+}
+
 // With every connected peer's ack in, the receipt says DONE and the slowest time is the
 // slowest peer's.
 func TestRemovalDoneWhenAllAck(t *testing.T) {

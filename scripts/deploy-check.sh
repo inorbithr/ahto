@@ -19,7 +19,9 @@
 # (AHTO_IMAGE=<image>; see claude_image below; `mise run claude-image:check`).
 # `scripts/deploy-check.sh ansible` first resolves uv, yamllint, ansible-lint, ansible-playbook
 # and ansible-galaxy to real binaries outside the mise shims and stops at once if one is missing
-# (ansible_guard, issue 1803). `mise run deploy:terraform`, `mise run deploy:ansible`, `mise run helm:check`
+# (ansible_guard, issue 1803). `scripts/deploy-check.sh cloudflare-ranges` compares the proxy ranges the
+# role trusts with the lists Cloudflare publishes (see cloudflare_ranges below; `mise run deploy:cloudflare`;
+# needs network, so it is not part of `ansible`). `mise run deploy:terraform`, `mise run deploy:ansible`, `mise run helm:check`
 # and `mise run helm:kind` run them with the tools pinned in mise.toml. To add a helper, add its
 # case below and a task in mise.toml (deploy/README.md).
 set -euo pipefail
@@ -105,6 +107,38 @@ ansible_check() {
   (cd deploy/ansible && ansible-playbook -i localhost, tests/render-caddy.yml)
 }
 
+# The proxy ranges Caddy trusts (ahto_cloudflare_ranges in the role's defaults) against the two lists
+# Cloudflare publishes (#1822, study 0123). A range missing here makes everyone who comes through it share
+# one rate limit; a range Cloudflare gave up would still be believed. Prints every difference and exits 1;
+# a list that cannot be read, is empty or holds anything but ranges proves nothing and exits 2, never 0.
+# CF_RANGES_V4 and CF_RANGES_V6 name other lists (scripts/deploy-check-test.sh gives file:// ones).
+cloudflare_ranges() (
+  role=deploy/ansible/roles/ahto/defaults/main.yml
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  awk '/^ahto_cloudflare_ranges:/ {on = 1; next} on && /^[^ #]/ {exit} on && $1 == "-" {print $2}' "$role" | sort >"$tmp/ours"
+  [ -s "$tmp/ours" ] || { echo "cloudflare-ranges: no ahto_cloudflare_ranges in $role" >&2; exit 2; }
+  fetch() { # fetch <url> <what a range looks like>
+    curl -fsS --retry 3 --max-time 20 -o "$tmp/list" "$1" || { echo "cloudflare-ranges: could not read $1" >&2; exit 2; }
+    # The published lists may end without a newline and may have blank lines.
+    tr -d '\r' <"$tmp/list" | awk 'NF' >"$tmp/lines"
+    [ -s "$tmp/lines" ] || { echo "cloudflare-ranges: $1 is empty" >&2; exit 2; }
+    if grep -qvE "$2" "$tmp/lines"; then echo "cloudflare-ranges: $1 is not a list of ranges" >&2; exit 2; fi
+    cat "$tmp/lines" >>"$tmp/published"
+  }
+  fetch "${CF_RANGES_V4:-https://www.cloudflare.com/ips-v4}" '^[0-9]+(\.[0-9]+){3}/[0-9]+$'
+  fetch "${CF_RANGES_V6:-https://www.cloudflare.com/ips-v6}" '^[0-9a-f]*:[0-9a-f:]*/[0-9]+$'
+  sort -o "$tmp/published" "$tmp/published"
+  if ! cmp -s "$tmp/ours" "$tmp/published"; then
+    echo "cloudflare-ranges: ahto_cloudflare_ranges in $role differs from Cloudflare's lists:" >&2
+    comm -13 "$tmp/ours" "$tmp/published" | sed 's/^/  + /; s/$/  (published, not in the role)/' >&2
+    comm -23 "$tmp/ours" "$tmp/published" | sed 's/^/  - /; s/$/  (in the role, not published)/' >&2
+    echo "  edit the list, then run the deploy again (deploy/ansible/README.md)" >&2
+    exit 1
+  fi
+  echo "cloudflare-ranges: ok ($(awk 'END {print NR}' "$tmp/ours") ranges, the same as Cloudflare publishes)"
+)
+
 # One Ubuntu container with systemd, a stub binary that answers /healthz (tests/stub-ahto.py) and
 # the role's own Caddy repository task (ahto_caddy_repo; the Caddyfile needs a newer Caddy than
 # Ubuntu's package). ansible-core is pinned to 2.21.7: 2.22 needs a newer Python than the 3.12 of
@@ -138,6 +172,11 @@ ansible_docker() {
   # The service may need a moment after the first start.
   docker exec "$c" sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do curl -fs http://127.0.0.1/api/healthz && exit 0; sleep 1; done; exit 1'
   echo "/api/healthz answers through Caddy"
+  # Only the service and its group may enter the config and the lake (study 0139).
+  out=$(docker exec "$c" stat -c '%a %U:%G %n' /etc/ahto /var/lib/ahto/lake)
+  [ "$out" = "750 root:ahto /etc/ahto
+750 ahto:ahto /var/lib/ahto/lake" ] || { echo "the config or the lake is open to other users: $out" >&2; exit 1; }
+  echo "the config and the lake are closed to other users"
   # A host with only the released binary: the probe runs, a failed unit reaches the alert script, and
   # the speed pass, which needs the whole checkout, is skipped.
   docker exec "$c" systemctl start ahto-health-probe.service || { echo "the health probe does not run" >&2; docker exec "$c" journalctl -u ahto-health-probe.service -n 20 --no-pager >&2; exit 1; }
@@ -557,9 +596,10 @@ case ${1:-} in
   ansible) ansible_check ;;
   ansible-guard) ansible_guard ;;
   ansible-docker) ansible_docker ;;
+  cloudflare-ranges) cloudflare_ranges ;;
   helm) helm_check ;;
   helm-kind) helm_kind ;;
   agent-path) agent_path ;;
   claude-image) claude_image ;;
-  *) echo "usage: $0 terraform|ansible|ansible-guard|ansible-docker|helm|helm-kind|agent-path|claude-image" >&2; exit 2 ;;
+  *) echo "usage: $0 terraform|ansible|ansible-guard|ansible-docker|cloudflare-ranges|helm|helm-kind|agent-path|claude-image" >&2; exit 2 ;;
 esac

@@ -93,20 +93,7 @@
           esac
 
     - name: Start the stub gateway
-      ansible.builtin.command:
-        argv: [python3, "{{ playbook_dir }}/stub-gateway.py", "{{ scratch.path }}"]
-      async: 1800  # the run takes about five minutes on a CI runner; it is stopped below
-      poll: 0
-      register: gateway
-
-    - name: Wait for its port
-      ansible.builtin.wait_for:
-        path: "{{ scratch.path }}/port"
-
-    - name: Read its port
-      ansible.builtin.slurp:
-        src: "{{ scratch.path }}/port"
-      register: gateway_port
+      ansible.builtin.include_tasks: stub-gateway-start.yml
 
     - name: Point the role at the scratch files and the stubs (include_vars outranks play vars, so set them here)
       ansible.builtin.set_fact:

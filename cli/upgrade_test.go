@@ -205,6 +205,25 @@ func TestRunUpgradeFlags(t *testing.T) {
 	if r, err := run("v0.1.5", upgradeOpts{Rollback: true}); err != nil || r.Version != "v0.1.0" || !strings.Contains(r.Note, "rolled back from v0.1.5 to v0.1.0") {
 		t.Fatalf("rollback: %+v, %v", r, err)
 	}
+	// A release candidate installed with --version is a release, not a build from source: --check
+	// names the stable release after it, going back needs --allow-downgrade, and a plain upgrade
+	// installs the stable one.
+	const rc = "v0.2.11-rc.1"
+	stable, older := mk("v0.2.11"), mk("v0.2.10")
+	for want, note := range map[string]string{"v0.2.11": "a newer release exists", "v0.2.10": "up to date"} {
+		if r, err := run(rc, upgradeOpts{Want: want, Check: true}); err != nil || !strings.Contains(r.Note, note) {
+			t.Errorf("%s --check against %s: %q, %v; want %q", rc, want, r.Note, err, note)
+		}
+	}
+	if _, err := run(rc, upgradeOpts{From: older}); err == nil || !strings.Contains(err.Error(), "--allow-downgrade") {
+		t.Errorf("%s to v0.2.10: %v; want a refusal naming --allow-downgrade", rc, err)
+	}
+	if r, err := run(rc, upgradeOpts{From: older, AllowDowngrade: true}); err != nil || r.Version != "v0.2.10" {
+		t.Errorf("%s to v0.2.10 with --allow-downgrade: %+v, %v", rc, r, err)
+	}
+	if r, err := run(rc, upgradeOpts{From: stable}); err != nil || r.Version != "v0.2.11" {
+		t.Errorf("%s to v0.2.11: %+v, %v", rc, r, err)
+	}
 }
 
 // A binary a package manager owns is not replaced, except with --force.
@@ -310,5 +329,26 @@ func TestVerifyOnlyWrongKey(t *testing.T) {
 	}
 	if now, _ := os.ReadFile(exe); string(now) != "old" {
 		t.Fatal("--verify-only changed the file")
+	}
+}
+
+// TestUpgradeVersionTakesReleaseTags: --version takes every tag `ahto release sign` signs, a
+// release candidate too (scripts/verify-statement.sh passes the tag of the release being signed),
+// and refuses a source build's version before anything is read.
+func TestUpgradeVersionTakesReleaseTags(t *testing.T) {
+	const refusal = "is not a release version"
+	for want, ok := range map[string]bool{
+		"v0.2.10": true, "0.2.10": true, "v0.3.0-edge.1": true, "v0.2.10-rc.1": true, "0.2.10-rc.1": true,
+		"v0.2.10-3-gb937550": false, "v0.2.10-3-gb937550-dirty": false, "main": false, "v0.2": false,
+	} {
+		// The empty directory has no statement, so an accepted version fails later, on that.
+		_, err := runUpgrade(t.Context(), upgrade.Client{}, t.TempDir(), "v0.2.0", filepath.Join(t.TempDir(), "ahto"), runtime.GOOS, runtime.GOARCH,
+			upgradeOpts{From: t.TempDir(), Want: want, VerifyOnly: true})
+		if err == nil {
+			t.Fatalf("%s: an empty directory verified", want)
+		}
+		if refused := strings.Contains(err.Error(), refusal); refused == ok {
+			t.Errorf("--version %s: %v", want, err)
+		}
 	}
 }

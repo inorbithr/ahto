@@ -3,7 +3,7 @@
 // move opens a dialog that says which guard and asks for what would meet it. The board follows the task log
 // (WatchTasks): a change written by the CLI, an agent or another tab shows here without a reload.
 
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { CalendarDays, ChevronRight, Clock, FileCheck2, GitPullRequest, ListTree, ShieldAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { agoText } from "../format.ts";

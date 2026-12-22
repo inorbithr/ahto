@@ -4,7 +4,7 @@
 // boxes a person can arrange (views/home-board.tsx and views/home-panels.tsx; atlas/studies/0033). Every
 // number comes from ahto's own API. Rewritten on 2026-11-24 (it was the gateway's health page, now
 // Settings › About and system) and on 2026-12-01 (the tabs).
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { Lock, Play } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { AhtoMark } from "../brand.tsx";

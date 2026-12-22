@@ -6,7 +6,7 @@
 // Sources (the advisory feeds and when they last synced). Every number is ahto's: SecurityService (RFC 0009)
 // for the flaws and the feeds, SourceService.GetUpkeep and StreamActivity for the upkeep.
 // People are shown by name only: GetUpkeep carries emails and they never reach the page.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { ArrowRight } from "lucide-react";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { couldNot, useLoad } from "../api.ts";

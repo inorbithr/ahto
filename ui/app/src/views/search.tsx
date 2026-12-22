@@ -5,7 +5,7 @@
 // Written for ahto on 2026-11-24. Symbols, commits, lines of code and (at the lake) files come from the lake's
 // Search; a repository's files from FindFiles, people from ListAuthors (no email is ever shown), questions from
 // search.ts. While a lake does not serve Search yet, files come from FindFiles in every repository instead.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { BookOpen, Braces, CircleHelp, File, FolderGit2, GitCommitHorizontal, Hash, Search, TerminalSquare, TextSearch } from "lucide-react";
 import { type FormEvent, useId, useMemo, useRef, useState } from "react";
 import { formatCode, overviewOf, sqlHref } from "../code-route.ts";

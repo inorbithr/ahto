@@ -1,0 +1,107 @@
+{
+  "artifact": "art-258a4986a87427e13be7",
+  "edges": [
+    {
+      "from": "agent",
+      "label": "picture",
+      "style": "call",
+      "to": "make"
+    },
+    {
+      "from": "make",
+      "label": "chart rule",
+      "style": "call",
+      "to": "text"
+    },
+    {
+      "from": "make",
+      "label": "writes",
+      "style": "data",
+      "to": "json"
+    },
+    {
+      "from": "text",
+      "label": "words",
+      "state": "changed",
+      "style": "data",
+      "to": "reader"
+    },
+    {
+      "from": "test",
+      "label": "proves",
+      "state": "new",
+      "style": "flow",
+      "to": "text"
+    }
+  ],
+  "height": 230,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "chart with unit \" ms\"",
+      "h": 64,
+      "id": "agent",
+      "kind": "agent",
+      "name": "Agent",
+      "w": 190,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "checks and masks",
+      "h": 64,
+      "id": "make",
+      "kind": "gateway",
+      "name": "picture.Make",
+      "w": 190,
+      "x": 270,
+      "y": 20
+    },
+    {
+      "detail": "trims the unit, adds one space",
+      "h": 64,
+      "id": "text",
+      "kind": "file",
+      "name": "TextForm",
+      "note": "120 ms, was 120  ms",
+      "state": "changed",
+      "w": 230,
+      "x": 520,
+      "y": 20
+    },
+    {
+      "detail": "unit kept as given",
+      "h": 64,
+      "id": "json",
+      "kind": "file",
+      "name": "Picture JSON",
+      "w": 190,
+      "x": 270,
+      "y": 150
+    },
+    {
+      "detail": "show the text form",
+      "h": 64,
+      "id": "reader",
+      "kind": "phone",
+      "name": "Phone and notifications",
+      "w": 230,
+      "x": 520,
+      "y": 150
+    },
+    {
+      "detail": "\"ms\", \" ms\", \" ms \", \" \"",
+      "h": 64,
+      "id": "test",
+      "kind": "test",
+      "name": "TestUnitIsOneSpaceFromItsValue",
+      "state": "new",
+      "w": 270,
+      "x": 810,
+      "y": 20
+    }
+  ],
+  "text": "Agent (chart with unit \" ms\")\npicture.Make (checks and masks)\nTextForm (trims the unit, adds one space) (changed): 120 ms, was 120  ms\nPicture JSON (unit kept as given)\nPhone and notifications (show the text form)\nTestUnitIsOneSpaceFromItsValue (\"ms\", \" ms\", \" ms \", \" \") (new)\nAgent → picture.Make: picture\npicture.Make → TextForm: chart rule\npicture.Make → Picture JSON: writes\nTextForm → Phone and notifications: words (changed)\nTestUnitIsOneSpaceFromItsValue → TextForm: proves (new)",
+  "title": "Chart text: one space before the unit (#1776)",
+  "width": 1096
+}

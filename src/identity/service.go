@@ -330,7 +330,7 @@ func (s *Service) current(ctx context.Context) (*session, bool) {
 func (s *Service) session(id [32]byte, idle, life time.Duration) (*session, bool) {
 	cur, stale := s.sessions.get(id, s.now(), idle, life)
 	if rt := int64(s.log.Snapshot().Rotation().Time); cur != nil && rt != 0 && cur.created <= rt {
-		_, _ = s.sessions.end(cur.id)
+		_, _ = s.sessions.end(cur.id, endRekey)
 		return nil, false
 	}
 	return cur, stale
@@ -627,7 +627,7 @@ func (s *Service) open(ctx context.Context, person string, cred []byte, now time
 		return nil, status.Error(codes.Internal, "the session was not stored")
 	}
 	if err := grpc.SetHeader(ctx, metadata.Pairs(protocol.MDSetSession, hex.EncodeToString(secret[:]))); err != nil {
-		_, _ = s.sessions.end(n.id)
+		_, _ = s.sessions.end(n.id, endUndelivered)
 		return nil, status.Error(codes.Internal, "the session could not be sent")
 	}
 	return n, nil

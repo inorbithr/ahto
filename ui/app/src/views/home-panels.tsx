@@ -4,7 +4,7 @@
 // nothing here is sample data. A box whose service is off on this gateway says so instead of a number.
 // The boards (which boxes each tab shows, in what order and how wide) are at the end; views/home-board.tsx lays
 // them out and lets a person rearrange them.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { BookOpen, Plus } from "lucide-react";
 import { lazy, Suspense, type ComponentType, type ReactNode } from "react";
 import { RPC, useLoad, readError, couldNot, READ_FAILED, abortable, cached } from "../api.ts";

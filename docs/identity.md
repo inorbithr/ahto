@@ -18,7 +18,7 @@ The reverse proxy in front of a public node must send `X-Forwarded-For` (or `CF-
 
 The proxy must also decide the client address itself. The gateway trusts `CF-Connecting-IP`, then `X-Real-IP`, from a proxy on this machine, so a request that reaches the proxy directly (around Cloudflare) could forge either and get a fresh rate-limit bucket every time, which voids the visitor limits, the sign-in throttle and the tester tier. The demo's Caddyfile (`deploy/ansible/roles/ahto/templates/Caddyfile.j2`) trusts only Cloudflare's published ranges (the role variable `ahto_cloudflare_ranges`, with its source and date) as proxies, so Caddy's `{client_ip}` is the real client for a request through Cloudflare and the socket peer for any other. It then overwrites `CF-Connecting-IP`, `X-Real-IP` and `X-Forwarded-For` with `{client_ip}` before ahto sees the request; a client-sent value is never passed on. `scripts/deploy-check.sh ansible` renders the file and asserts all three overwrites (`deploy/ansible/tests/render-caddy.yml`). A proxy of your own needs the same rule: set the address headers from the socket, never pass them on.
 
-After a deploy, run `scripts/demo-header-check.sh https://<origin>` from outside. It sends probes without and then with a different forged `CF-Connecting-IP`, `X-Real-IP` and `X-Forwarded-For` each, and fails unless both runs hit 429 after the same number of answers (one bucket). Only the route's success code (`EXPECT`, default 200) counts as an answer; each run prints its status-code histogram with the split of its 429s, and only the gateway's own 429 counts (its problem body naming `too many requests from this client` or `too many sign-in starts`; a 429 from an edge or CDN in front of it is "other" and ends the run "nothing proven"), a third run forges only `CF-Connecting-IP` to name the header that changes the bucket, and a run answered with other statuses ends "nothing proven" (exit 2) instead of passing or failing. It also fails on any `Set-Cookie` without `Secure` and `HttpOnly`; a sign-in start sets no cookie, so the flags of the session cookie itself are covered by the gateway's tests, not by this script.
+After a deploy, run `scripts/demo-header-check.sh https://<origin>` from outside. It sends probes without and then with a different forged `CF-Connecting-IP`, `X-Real-IP` and `X-Forwarded-For` each, and fails unless both runs hit 429 after the same number of answers (one bucket). Only the route's success code (`EXPECT`, default 200) counts as an answer; each run prints its status-code histogram with the split of its 429s, and only the gateway's own 429 counts (its problem body naming `too many requests from this client` or `too many sign-in starts`; a 429 from an edge or CDN in front of it is "other" and ends the run "nothing proven"), a third run forges only `CF-Connecting-IP` to name the header that changes the bucket, and a run answered with other statuses ends "nothing proven" (exit 2) instead of passing or failing. It also fails on any `Set-Cookie` without `Secure` and `HttpOnly`; a sign-in start sets no cookie, so the flags of the session cookie itself are covered by the gateway's tests, not by this script. Last it compares the Cloudflare ranges the Ansible role trusts with the lists Cloudflare publishes: a difference fails and is printed.
 
 ### Turn it on at an existing public host
 
@@ -179,6 +179,10 @@ How long a session lasts depends on the network's session profile, part of its p
 - **enterprise**: after an hour without use, the session refuses calls until the same device
   key or passkey signs in again (`POST /v1/identity/signin`). That keeps the session. Either
   way it ends 24 hours after sign-in.
+
+When a session ends, the gateway's log says why in one info line, `identity: session ended`, with the
+`session` id and the `credential` id (never the session's secret) and a `reason`: `signed_out`, `revoked`,
+`credential_removed`, `person_removed`, `person_suspended`, `rekey`, `idle`, `life` or `not_delivered`.
 
 A coding agent signs in the same way: `ahto mcp-headers` signs in with the node's key, so by default
 the session carries the owner's rights, and prints the session as a header for the agent's MCP
@@ -632,10 +636,13 @@ It is off unless the host sets `ahto_tester_link: true` (`deploy/ansible/README.
 
 How it works, and why it cannot be forged:
 
-1. Caddy asks `/tester` for basic auth (user `tester`, a random password made on the host, kept only as a bcrypt hash in the
-   Caddyfile). On success it sets the cookie `ahto_tester` (`Secure; HttpOnly; SameSite=Strict`, 7 days) whose value is a
+1. Caddy asks `/tester` for basic auth (user `tester`, a random password made on the host, kept only as a bcrypt hash in
+   a file that Caddy imports). On success it sets the cookie `ahto_tester` (`Secure; HttpOnly; SameSite=Strict`, 7 days) whose value is a
    random shared secret in a root-owned file, and redirects to `/`.
 2. Caddy removes `X-Ahto-Tester` from every client's request. For the `/api` proxy it sets that header from the cookie's value.
+   An MCP client has no cookie, so `/api/mcp` also takes the same user and password as basic auth: Caddy checks them, sets the
+   header itself and removes the password before ahto sees the request. A wrong password gets 401, no password is a visitor, and
+   a `Bearer` login passes through unchanged.
 3. The gateway (`protocol.limits.tester_proxy`) accepts the header only from a loopback peer and only when it equals the same
    secret (constant-time compare). Then the request is limited at the tester rates, per client address. A request with a wrong or
    no secret, or from another peer, is limited as a visitor. The secret is never logged and the header is dropped after the check.

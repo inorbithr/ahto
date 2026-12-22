@@ -816,7 +816,7 @@ class GetRemovalResponse(_message.Message):
     def __init__(self, receipt: _Optional[_Union[RemovalReceipt, _Mapping]] = ...) -> None: ...
 
 class WatchRemovalResponse(_message.Message):
-    __slots__ = ("removal_id", "step", "peer_id", "device_label", "n", "since_commit_ms", "peer_local_ms", "ok", "error")
+    __slots__ = ("removal_id", "step", "peer_id", "device_label", "n", "since_commit_ms", "peer_local_ms", "ok", "error", "reported_by")
     class Step(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STEP_UNSPECIFIED: _ClassVar[WatchRemovalResponse.Step]
@@ -856,6 +856,7 @@ class WatchRemovalResponse(_message.Message):
     PEER_LOCAL_MS_FIELD_NUMBER: _ClassVar[int]
     OK_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
+    REPORTED_BY_FIELD_NUMBER: _ClassVar[int]
     removal_id: str
     step: WatchRemovalResponse.Step
     peer_id: str
@@ -865,7 +866,8 @@ class WatchRemovalResponse(_message.Message):
     peer_local_ms: int
     ok: bool
     error: str
-    def __init__(self, removal_id: _Optional[str] = ..., step: _Optional[_Union[WatchRemovalResponse.Step, str]] = ..., peer_id: _Optional[str] = ..., device_label: _Optional[str] = ..., n: _Optional[int] = ..., since_commit_ms: _Optional[int] = ..., peer_local_ms: _Optional[int] = ..., ok: _Optional[bool] = ..., error: _Optional[str] = ...) -> None: ...
+    reported_by: str
+    def __init__(self, removal_id: _Optional[str] = ..., step: _Optional[_Union[WatchRemovalResponse.Step, str]] = ..., peer_id: _Optional[str] = ..., device_label: _Optional[str] = ..., n: _Optional[int] = ..., since_commit_ms: _Optional[int] = ..., peer_local_ms: _Optional[int] = ..., ok: _Optional[bool] = ..., error: _Optional[str] = ..., reported_by: _Optional[str] = ...) -> None: ...
 
 class RemovalReceipt(_message.Message):
     __slots__ = ("removal_id", "person_id", "reason", "removed_by", "requested_at", "committed_at", "events", "slowest_connected_ms", "offline_peers", "unconfirmed_peers", "partial", "suspension")
