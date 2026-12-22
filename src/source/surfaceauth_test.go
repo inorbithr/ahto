@@ -33,6 +33,7 @@ import (
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"github.com/inorbithr/ahto/src/syncer"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // surfaceRepo is one crawled repository of the two the tests serve.
@@ -390,10 +391,12 @@ func TestNeverShareFiltersSourceAnswers(t *testing.T) {
 	}
 
 	expect("no list", listedJob.GetId(), openJob.GetId())
-	whole := partial()
-	if len(whole) < 3 || !slices.Contains(whole, listedJob.GetRepo()) {
-		t.Fatalf("partial repos = %q, want several, each by its id: they share a display name", whole)
-	}
+	// The lake is polled, so search sees a repository a moment after its job is done.
+	var whole []string
+	testwait.Eventually(t, "every repository in partial_repos, each by its id: they share a display name", func() bool {
+		whole = partial()
+		return len(whole) == 4 && slices.Contains(whole, listedJob.GetRepo()) && slices.Contains(whole, openJob.GetRepo())
+	})
 
 	n.svc.Shares = p2p.NewShares(nil)
 	if err := n.svc.Shares.SetNever([]string{"file:" + listed, "file:" + dirs[1]}); err != nil {
