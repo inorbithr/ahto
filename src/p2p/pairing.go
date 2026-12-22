@@ -51,7 +51,8 @@ const (
 	// ReasonAlreadyMember, ReasonNetworkNotRunning and ReasonAdminUnreachable are the joiner's own
 	// refusals of AnnounceJoin: its log names it, its node is not started, no admin answered.
 	ReasonAlreadyMember = "already_member"
-	// ReasonJoinRequestUnknown: DeclineJoinRequest of a peer with no waiting request (NOT_FOUND).
+	// ReasonJoinRequestUnknown: DeclineJoinRequest of a peer with no waiting request (NOT_FOUND), or
+	// AdmitMember with an invite id when the peer's request waits under another one (FAILED_PRECONDITION).
 	ReasonJoinRequestUnknown = "join_request_unknown"
 	// ReasonNotAdmin: DeclineJoinRequest or RevokeMember on a node without the network's CA key
 	// (FAILED_PRECONDITION).

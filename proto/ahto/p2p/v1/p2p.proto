@@ -118,7 +118,8 @@ service P2PService {
   // and returns it as `grant`. The running node reads the new entry at once; PublishLog
   // sends it out. The grant is shown once and never logged. Errors: INVALID_ARGUMENT for
   // a bad peer id, role, grant key or ttl, a peer under a spent invite, or no CA key,
-  // no log or no psk here; INTERNAL for a failure reading or writing local files.
+  // no log or no psk here; FAILED_PRECONDITION `join_request_unknown` when invite_id names another
+  // invite than the peer's waiting join request; INTERNAL for a failure reading or writing local files.
   rpc AdmitMember(AdmitMemberRequest) returns (AdmitMemberResponse) {
     option (ahto.options.v1.needs) = NEED_ADMIN;
     option (ahto.base.v1.tool) = {secret: true};
@@ -558,6 +559,10 @@ message CreateInviteResponse {
   // node returns a grant key (JoinNetworkResponse), and the admin's `admit --grant <key>`
   // prints the key sealed to that node.
   bool needs_psk = 6;
+  // True when no address in the invite can be dialed from another host: each one is loopback,
+  // link-local or exists only inside the gateway's container. The invite is valid, but a phone
+  // or another computer cannot use it: set announce, or give a bootstrap address they can reach.
+  bool host_only = 7;
 }
 
 // JoinNetworkRequest is the input of JoinNetwork. It holds secrets.

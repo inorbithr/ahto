@@ -355,6 +355,7 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 		nd.startRelayFinder()
 	}
 	safego.Go("p2p watch", nd.watch)
+	nd.warnHostOnly(insideContainer(s.AnnounceFor(n)))
 	return nd, nil
 }
 
