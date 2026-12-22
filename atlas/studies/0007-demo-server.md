@@ -3226,3 +3226,35 @@ Measured the same way as the first one above (16:26, d8271963).
   an extra-vars file outside the repo, so the announce address stays out of it. Two separate variables, because two
   `-e` files that both set `ahto_config_overrides` would replace each other. A demo without the files changes nothing.
 - Unproven: no run against the demo host yet (yamllint, ansible-lint, syntax check and tests/render-p2p.yml only).
+
+## 2026-12-22: the role installs the health probe's scripts itself (#1983)
+
+Diagram: art-bdb184fbbe84e4911acc (artifacts/diagrams/ansible-role-installs-the-health-probe-scripts.json)
+
+**What was asked.** A server set up with the role from a released binary had a health probe that never worked: every run of
+`ahto-health-probe.service` failed because its script was not there. The probe has to work on such a host.
+
+**What was found** (main 14f18927).
+
+- `ahto-health-probe.service` runs `/opt/ahto/src/scripts/health-probe.sh` and `ahto-failed@.service` runs
+  `/opt/ahto/src/scripts/unit-failed.sh`. Only `scripts/deploy.sh` puts a checkout in `/opt/ahto/src`; the role installs the
+  units and enables the timer, but never the two scripts. The demo has them, a host installed from a release does not.
+- The alert unit was missing its script too, so the failed probe raised no alert either.
+- `ahto-speed.service` needs `speed-publish.sh` from the same checkout, plus the tools to build there. It cannot work on a
+  host without the checkout.
+- The container check (`scripts/deploy-check.sh ansible`) enabled the timers but started none of the units, so it stayed green.
+
+**What was decided.** The role copies the two scripts from the checkout it runs from (root:root, 0755) to the path the units
+already name. A later `scripts/deploy.sh` writes the same files over them, and a copy placed by hand is replaced. The speed
+unit is skipped, not failed, when its script is missing (`ConditionPathExists`). Copying the whole checkout to every host was
+not chosen: a host that runs a released binary needs two scripts, not the source.
+
+**What was built.** Two tasks in `roles/ahto/tasks/main.yml`, the condition in `ahto-speed.service.j2`, and a container check
+that starts the probe and the alert unit and expects both to succeed, and expects the speed unit to be skipped. The stub
+gateway answers `/healthz` and `/readyz` for it. `ansible-converge.yml` now also runs when either script changes.
+
+**Evidence** (2026-12-22). The container check passes on ubuntu 24.04 with Caddy 2.11.9: the probe and the alert run, the
+speed unit is skipped, a second run changes nothing, and check mode reports no change. yamllint and ansible-lint are clean.
+
+**What stays unproven.** No run of the changed role on a real server yet. The alert goes to the server's own journal, and to
+`AHTO_ALERT_WEBHOOK` when `/etc/ahto/alert.env` sets one; nothing on the host can report that the host itself is down.
