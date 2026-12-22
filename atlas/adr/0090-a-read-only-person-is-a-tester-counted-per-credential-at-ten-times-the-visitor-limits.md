@@ -62,6 +62,15 @@ It is removed when the signed-in area ships. See RFC 0032 (update 2026-12-21).
 
 Diagram: art-4bcbc7a3d18c1b369c57
 
+## Note, 2026-12-21: the tester link tag sets the proxy on an existing host
+
+`--tags ahto_tester_link` first only wrote the Caddy side: the tag did not reach the template task, so ahto did not trust the header. It now
+adds or removes its own marked block of `protocol.limits.tester_proxy` in the existing `ahto.yaml` (`tasks/tester_link_config.yml`), under the one
+`limits:` mapping (a duplicate key stops ahto), and checks that the file parses with one `protocol.limits`. The identity and p2p blocks are not touched.
+Tested by `deploy/ansible/tests/tester-link-config.yml`.
+
+Diagram: art-4bcbc7a3d18c1b369c57
+
 ## Note, 2026-12-18: the tester path with the ahto binary alone (issue 1820)
 
 The first tester path (PR 1818) redeemed an invite with `go run ./scripts/rekey-live join`, which needs Go and
