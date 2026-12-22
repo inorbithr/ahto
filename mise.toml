@@ -369,6 +369,12 @@ run = "scripts/deploy-check.sh ansible"
 description = "Converge deploy/ansible in a throwaway Ubuntu 24.04 systemd container: healthz through Caddy, second run changed=0, check mode no change. Needs docker; CI runs it (ansible-converge.yml), not a Mac"
 run = "scripts/deploy-check.sh ansible-docker"
 
+# Reads Cloudflare's two public lists, so it is not in ci/checks.json: a required check must not turn red
+# because of somebody else's change. ansible-converge.yml runs it monthly and when the role changes.
+[tasks."deploy:cloudflare"]
+description = "Compare the Cloudflare ranges the ansible role trusts with the lists Cloudflare publishes; prints each difference (needs network)"
+run = "scripts/deploy-check.sh cloudflare-ranges"
+
 # Type-checks .github/workflows (#792, #808): expressions, workflow syntax, reusable calls. Pinned per task like
 # the deploy helpers (CI disables tools, so its check sets MISE_DISABLE_TOOLS=). No finding is suppressed:
 # jactionlint accepts the self-repository `$/` call that #641 once suppressed.
@@ -422,7 +428,7 @@ description = "Prove the sandbox workflow's live-test check: each live host test
 run = "scripts/sandbox-live-check-test.sh"
 
 [tasks."deploy:check:test"]
-description = "Prove deploy-check.sh refuses a recursing mise shim for uv and the ansible tools within seconds (fake shims only)"
+description = "Prove deploy-check.sh refuses a recursing mise shim for uv and the ansible tools within seconds (fake shims only), and that the Cloudflare ranges check names each difference (stub lists)"
 run = "scripts/deploy-check-test.sh"
 
 [tasks."deploy:env:test"]
