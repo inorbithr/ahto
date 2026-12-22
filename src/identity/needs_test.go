@@ -120,7 +120,8 @@ func TestFunctionCallLowersToRead(t *testing.T) {
 }
 
 // AnnounceJoin sends a join request and GetJoinStatus reads its answer: both carry the need
-// JoinNetwork has (network.admin), so a reader, a network reader or a phone link is refused.
+// JoinNetwork has (network.admin), so a reader, a network reader or a phone link is refused;
+// SetNetworkBootstrap is held to the same need.
 func TestAnnounceJoinNeedsAdmin(t *testing.T) {
 	f := newFixture(t)
 	admin := caller(t, f.session(t, f.person(t, "a", RoleAdmin, "")))
@@ -132,12 +133,12 @@ func TestAnnounceJoinNeedsAdmin(t *testing.T) {
 	seen := 0
 	for _, rpc := range protocol.CatalogRpcs() {
 		name := string(rpc.Method.Name())
-		if rpc.Method.Parent().FullName() != "ahto.p2p.v1.P2PService" || (name != "AnnounceJoin" && name != "GetJoinStatus") {
+		if rpc.Method.Parent().FullName() != "ahto.p2p.v1.P2PService" || (name != "AnnounceJoin" && name != "GetJoinStatus" && name != "SetNetworkBootstrap") {
 			continue
 		}
 		seen++
 		if n := protocol.Needs(rpc); n != optionsv1.Need_NEED_ADMIN {
-			t.Errorf("%s needs %s, want admin like JoinNetwork", name, protocol.NeedName(n))
+			t.Errorf("%s needs %s, want admin like JoinNetwork and LeaveNetwork", name, protocol.NeedName(n))
 		}
 		if _, err := f.svc.Authorize(admin, rpc, nil); err != nil {
 			t.Errorf("%s: admin refused: %v", name, err)
@@ -148,7 +149,7 @@ func TestAnnounceJoinNeedsAdmin(t *testing.T) {
 			}
 		}
 	}
-	if seen != 2 {
-		t.Errorf("found %d of the 2 rpcs", seen)
+	if seen != 3 {
+		t.Errorf("found %d of the 3 rpcs", seen)
 	}
 }

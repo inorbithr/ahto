@@ -535,6 +535,7 @@ type madeCA struct {
 	Log              *p2p.Log
 	KeyPath, LogPath string
 	madeKey, madeLog bool
+	authorityDir     string // the network's authority folder, when this call made it (foundNetworkMade)
 }
 
 // Undo removes the CA key and the log this call created, never one that was there before.
@@ -543,9 +544,30 @@ func (m madeCA) Undo() {
 		_ = os.Remove(m.LogPath)
 		_ = os.Remove(m.LogPath + ".lock")
 	}
+	if m.authorityDir != "" {
+		_ = os.RemoveAll(m.authorityDir)
+	}
 	if m.madeKey {
 		_ = os.Remove(m.KeyPath)
 	}
+}
+
+// foundNetworkMade is foundNetwork for a CreateNetwork: it records in made the authority folder
+// when this call made it, so Undo takes it away. A folder that was there already is not
+// this call's, and a failure inside leaves only what it was there before.
+func foundNetworkMade(s p2p.Settings, n p2p.Network, made *madeCA) error {
+	dir := s.AuthorityDir(n)
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		made.authorityDir = dir
+	}
+	if err := foundNetwork(s, n, made.Key, made.Log); err != nil {
+		if made.authorityDir != "" {
+			_ = os.RemoveAll(made.authorityDir)
+			made.authorityDir = ""
+		}
+		return err
+	}
+	return nil
 }
 
 // initCA makes network n's CA key (at keyOr, else the network's own path) and the membership

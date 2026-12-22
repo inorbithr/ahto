@@ -8,7 +8,7 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are fourteen backends, all inside the process, and 171 rpcs (`/readyz`
+With no configuration there are fourteen backends, all inside the process, and 172 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
 [sign-in](identity.md) on adds a fifteenth backend, the identity service (`cli/settings.go`). The
@@ -586,6 +586,10 @@ protocol:
                                 # front of the gateway: what arrives from them is never a local
                                 # caller. It opens no write; see "Writes on a gateway open to the
                                 # network". AHTO_PROTOCOL_TRUSTED_PROXIES
+  sign_in_peers: ""             # off. Socket addresses (IP or CIDR, comma separated) of a container
+                                # bridge: a request from them with a loopback Host and no forwarding
+                                # header may use /signin/begin and /signin/callback only. Give the
+                                # one gateway address (172.17.0.1); a range is refused. Needs allow_remote. AHTO_PROTOCOL_SIGN_IN_PEERS
   origins: []                   # web origins passkeys are used from besides loopback ones,
                                 # e.g. https://ahto.example.com (scheme://host[:port])
 

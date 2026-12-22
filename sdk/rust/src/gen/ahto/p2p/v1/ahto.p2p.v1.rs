@@ -367,6 +367,13 @@ pub struct CreateNetworkRequest {
     /// can_move_announce=true).
     #[prost(bool, tag="4")]
     pub move_announce: bool,
+    /// Make this node the network's identity authority (authority.member, RFC 0059): with
+    /// takes_invites it also writes the founding log, so after the restart the identity service
+    /// runs and the founder signs in. Only one saved network may be the authority: when another
+    /// is, or takes_invites is off, the network is made as without this flag and the response
+    /// says so (identity_authority false, with the reason). Off by default.
+    #[prost(bool, tag="5")]
+    pub identity_authority: bool,
 }
 /// CreateNetworkResponse is the output of CreateNetwork.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -393,6 +400,14 @@ pub struct CreateNetworkResponse {
     /// The id of the network the global p2p.announce moved into, when move_announce moved it.
     #[prost(string, tag="7")]
     pub moved_announce_to: ::prost::alloc::string::String,
+    /// Whether the network was made the identity authority (authority.member saved, founding log
+    /// written). False without the request's identity_authority.
+    #[prost(bool, tag="8")]
+    pub identity_authority: bool,
+    /// Why a requested identity_authority was not done: "needs_takes_invites", or
+    /// "authority_exists:<network>" naming the saved network that is the authority. Empty otherwise.
+    #[prost(string, tag="9")]
+    pub identity_authority_reason: ::prost::alloc::string::String,
 }
 /// AdmitMemberRequest is the input of AdmitMember. It holds secrets.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -569,6 +584,35 @@ pub struct LeaveNetworkResponse {
     pub files_removed: u32,
     /// True when the node could not be stopped without a restart; the files are then kept.
     #[prost(bool, tag="3")]
+    pub restart_required: bool,
+}
+/// SetNetworkBootstrapRequest is the input of SetNetworkBootstrap.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetNetworkBootstrapRequest {
+    /// The network id, one the saved settings hold.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// Bootstrap multiaddresses to add, each ending in /p2p/<peer id>.
+    #[prost(string, repeated, tag="2")]
+    pub add: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Bootstrap multiaddresses to remove; each must be in the network's list.
+    #[prost(string, repeated, tag="3")]
+    pub remove: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// SetNetworkBootstrapResponse is the output of SetNetworkBootstrap.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetNetworkBootstrapResponse {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The network's bootstrap list after the change.
+    #[prost(string, repeated, tag="2")]
+    pub bootstrap: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The saved settings file that was written.
+    #[prost(string, tag="3")]
+    pub settings: ::prost::alloc::string::String,
+    /// Always true: the nodes dial their bootstrap peers at start.
+    #[prost(bool, tag="4")]
     pub restart_required: bool,
 }
 /// JoinRequest is a device waiting for the admin to admit it. Everything but peer_id,

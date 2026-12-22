@@ -1,0 +1,92 @@
+{
+  "artifact": "art-7060d0c3c8c360321c4e",
+  "edges": [
+    {
+      "from": "cmd",
+      "label": "error",
+      "style": "flow",
+      "to": "root"
+    },
+    {
+      "from": "root",
+      "label": "ucli.Exit only",
+      "state": "changed",
+      "style": "call",
+      "to": "lib"
+    },
+    {
+      "from": "root",
+      "label": "every other error",
+      "state": "changed",
+      "style": "flow",
+      "to": "main"
+    },
+    {
+      "from": "test",
+      "label": "checks both ways",
+      "state": "new",
+      "style": "call",
+      "to": "root"
+    }
+  ],
+  "height": 380,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "cli/*.go returns an error",
+      "h": 64,
+      "id": "cmd",
+      "kind": "app",
+      "name": "A command",
+      "w": 190,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "cli.New: exitOnlyWhenAsked",
+      "h": 64,
+      "id": "root",
+      "kind": "app",
+      "name": "Root command",
+      "state": "new",
+      "w": 230,
+      "x": 290,
+      "y": 120
+    },
+    {
+      "detail": "HandleExitCoder ends the process",
+      "h": 64,
+      "id": "lib",
+      "kind": "app",
+      "name": "urfave/cli 3.15.2",
+      "state": "changed",
+      "w": 250,
+      "x": 620,
+      "y": 20
+    },
+    {
+      "detail": "prints ahto: error, exits 1 or 75",
+      "h": 64,
+      "id": "main",
+      "kind": "app",
+      "name": "main",
+      "w": 250,
+      "x": 620,
+      "y": 220
+    },
+    {
+      "detail": "cli/cli_test.go",
+      "h": 64,
+      "id": "test",
+      "kind": "test",
+      "name": "TestOnlyOurExitsEndTheProcess",
+      "state": "new",
+      "w": 260,
+      "x": 275,
+      "y": 300
+    }
+  ],
+  "text": "A command (cli/*.go returns an error)\nRoot command (cli.New: exitOnlyWhenAsked) (new)\nurfave/cli 3.15.2 (HandleExitCoder ends the process) (changed)\nmain (prints ahto: error, exits 1 or 75)\nTestOnlyOurExitsEndTheProcess (cli/cli_test.go) (new)\nA command → Root command: error\nRoot command → urfave/cli 3.15.2: ucli.Exit only (changed)\nRoot command → main: every other error (changed)\nTestOnlyOurExitsEndTheProcess → Root command: checks both ways (new)",
+  "title": "How ahto ends when a command fails",
+  "width": 886
+}

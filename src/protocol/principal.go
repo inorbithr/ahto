@@ -64,6 +64,10 @@ type Caller struct {
 	// machine and no proxy marked the request. Only identity reads it (LocalSocket), for
 	// the lease check and the one-time code of `ahto ui`; it never opens a write.
 	SocketLocal bool
+	// SignInLocal: the request came to a published port of a container (the socket peer is in
+	// protocol.sign_in_peers) with a loopback Host and Origin and no forwarding header. Only the
+	// sign-in routes read it (LocalBrowser); it is never Loopback and opens nothing else.
+	SignInLocal bool
 	// ConsoleToken: the request is on this machine's socket (Loopback or SocketLocal) and sends
 	// the gateway's write token, whatever allow_remote says (guard). Only identity reads it, to
 	// tell the node's own console from a loopback hop that any forwarder looks like.
@@ -97,6 +101,10 @@ func (c *Caller) ReachedAt() string {
 // LocalSocket reports whether c came from this machine's socket with no proxy marking it
 // (SocketLocal), or is Loopback. False for nil.
 func (c *Caller) LocalSocket() bool { return c != nil && (c.Loopback || c.SocketLocal) }
+
+// LocalBrowser reports whether c is a browser the sign-in routes may answer: LocalSocket, or
+// SignInLocal. False for nil.
+func (c *Caller) LocalBrowser() bool { return c.LocalSocket() || c != nil && c.SignInLocal }
 
 // Console reports whether c is the node's own console: on this machine's socket and carrying
 // the gateway's write token (ConsoleToken). False for nil.

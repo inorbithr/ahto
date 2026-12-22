@@ -321,7 +321,7 @@ test("the sign-in gate shows the restarting state in an outage, no sign-in error
   delete (globalThis as { window?: unknown }).window;
 });
 
-test("a public server: the gate reads GetInfo, then asks for no session and no other route (ADR 0005)", async () => {
+test("a public server with no identity service: the gate reads GetInfo, then the session once (404), and lets the page through (ADR 0005)", async () => {
   const { mount } = mini;
   const seen: string[] = [];
   globalThis.fetch = (async (u: string) => {
@@ -331,11 +331,57 @@ test("a public server: the gate reads GetInfo, then asks for no session and no o
   (globalThis as { window?: unknown }).window = new EventTarget();
   const h = mount(gate.IdentityGate as unknown as (p: { children: string }) => unknown, { children: "page-content" });
   await settle(20);
-  assert.deepEqual([...new Set(seen.map((s) => s.replace(/^.*\/v1\//, "/v1/")))], ["/v1/base/info"], "only GetInfo was asked");
+  assert.deepEqual([...new Set(seen.map((s) => s.replace(/^.*\/v1\//, "/v1/")))], ["/v1/base/info", "/v1/identity/session"], "GetInfo, then one session read");
   type El = { props: { children?: unknown } };
   assert.ok([(h.out as El).props.children].flat().includes("page-content"), "the page is let through, signed-out with identity off");
   h.unmount();
   delete (globalThis as { window?: unknown }).window;
+});
+
+test("a public server with identity on: a 401 session lets the public page through, and an invite link gets the invite page, not the no-sign-in page", async () => {
+  const g = globalThis as Record<string, unknown>;
+  const saved = { location: g.location, history: g.history, window: g.window, localStorage: g.localStorage, fetch: g.fetch, navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator") };
+  const token = "Zq-_".repeat(10) + "Zq-";
+  const win = new EventTarget();
+  Object.assign(win, { PublicKeyCredential: class {} });
+  g.window = win;
+  g.localStorage = { getItem: () => null, setItem: () => undefined };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "x", credentials: {} } });
+  g.fetch = (async (u: unknown) => {
+    const path = String(u).replace(/^.*\/v1\//, "/");
+    const body = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
+    if (path === "/base/info") return body({ public: true });
+    if (path === "/identity/invites/peek") return body({ state: "STATE_VALID" });
+    return body({ message: "sign in first" }, 401);
+  }) as typeof fetch;
+  type El = { type: { name?: string }; props: { children?: unknown; token?: string | null } };
+  try {
+    for (const [pathname, hash, want] of [["/", "", "page-content"], ["/invite", `#${token}`, "InvitePage"], ["/invite", "", "InvitePage"]] as const) {
+      g.location = { protocol: "https:", hostname: "gw.example.com", port: "", pathname, search: "", hash };
+      g.history = { state: null, replaceState: () => undefined };
+      vite.moduleGraph.invalidateAll();
+      const [fresh, freshMini] = await Promise.all([vite.ssrLoadModule("/src/views/signin.tsx"), vite.ssrLoadModule("/test/fixtures/mini-react.ts")]) as [typeof gate, typeof mini];
+      const h = freshMini.mount(fresh.IdentityGate as unknown as (p: { children: string }) => unknown, { children: "page-content" });
+      try {
+        await settle(20);
+        const out = h.out as El;
+        if (want === "page-content") assert.ok([out.props.children].flat().includes("page-content"), "public, no session: the public page, not a sign-in wall");
+        else {
+          assert.equal(out.type.name, want, `${pathname}${hash ? "#token" : ""}: the invite page`);
+          assert.equal(out.props.token, hash ? token : null);
+        }
+      } finally {
+        h.unmount();
+      }
+    }
+  } finally {
+    for (const k of ["location", "history", "window", "localStorage", "fetch"] as const) {
+      if (saved[k] === undefined) delete g[k];
+      else g[k] = saved[k];
+    }
+    if (saved.navigator) Object.defineProperty(globalThis, "navigator", saved.navigator);
+    else delete g.navigator;
+  }
 });
 
 // ── The sign-in page's one path (RFC 0014, simplified sign-in) ───────────────
