@@ -197,7 +197,7 @@ func runUpgrade(ctx context.Context, c upgrade.Client, dpkgInfo, current, exe, g
 		from = upgrade.Downloads + "/" + want
 	}
 	r.Latest = want
-	source := !upgrade.IsRelease(current)
+	source := !upgrade.IsTag(current)
 	pkg, managed := upgrade.PackageManaged(exe, dpkgInfo)
 	switch {
 	case o.VerifyOnly:

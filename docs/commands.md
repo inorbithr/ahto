@@ -125,7 +125,7 @@ JSON is byte for byte what it was; read the JSON.
 
 | name | value |
 | --- | --- |
-| `channel` | read from the version string with the detector `ahto upgrade` uses (`upgrade.IsRelease`): `stable` for `vX.Y.Z`, `edge` for `vX.Y.Z-edge.N`, `source` for everything else (a `git describe` string, `-dirty`, `-rc.N`, `dev`). It is information: update logic reads the version, and the two cannot disagree |
+| `channel` | read from the version string (`upgrade.IsRelease`): `stable` for `vX.Y.Z`, `edge` for `vX.Y.Z-edge.N`, `source` for everything else (a `git describe` string, `-dirty`, `-rc.N`, `dev`). It is information: update logic reads the version itself, and takes a signed `-rc.N` for the release it is (`upgrade.IsTag`) |
 | `installed-by` | `homebrew` or `apt` (the path, as `ahto upgrade` decides it); else `source` (not a release, in a container or not); else `container` (a release, with `/.dockerenv`, `/run/.containerenv` or `KUBERNETES_SERVICE_HOST` present); else `script` (`~/.local/bin/ahto`, or `ahto.exe` on Windows, where `scripts/get.sh` puts it); else `manual` |
 | `build` | `<commit, 12 characters> <ci or local>`; `unknown local` when nothing stamped a commit; `<commit>-dirty` when a tracked file was changed at build time |
 | `signer` | the Developer ID Team ID the binary is signed with; `none` (no build is signed with one yet) |
