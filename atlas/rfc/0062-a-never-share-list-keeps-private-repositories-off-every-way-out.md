@@ -116,13 +116,9 @@ public gateway's anonymous reads; (8) peer fetch, once built (RFC 0013, RFC 0049
 - Totals a backend summed over every repository (`total_size`, `ok_count` of `ListRepositories`, a
   `total` of a search group) are not recomputed after rows are dropped, so a count can include a
   barred repository.
-- **Not through `Authorize`.** Read 2026-12-16: the `/raw/v1/` blob route and the `/arrow/v1/`
-  routes of the source service (`src/source/raw.go`, `src/source/arrow.go`) are mounted surfaces
-  that never call `Options.Authorize`, so `never_share` does not reach them, and neither does any
-  other role rule. `function_call` and the Arrow route of built-ins (`/arrow/fn/v1/`) are
-  FunctionService calls and are decided by `Authorize`, but a barred repository named only inside
-  a function's input is the follow-up above. The two source routes need the gateway to run
-  `Authorize` for a surface, a larger change than this list; filed as a follow-up.
+- The `/raw/v1/` blob route and the `/arrow/v1/` routes of the source service were outside
+  `Authorize` when this was written. Since 2026-12-16 (#1737) they go through the same
+  authorization as the rpcs, so `never_share` reaches them too.
 - With identity off (no `p2p` authority member) the gateway has no way to tell its caller from
   the owner, so `never_share` would bar nothing on reads. `Settings.Validate` therefore refuses
   `never_share` on a gateway others reach (`public` or `protocol.allow_remote`) with sign-in off; a
@@ -269,7 +265,7 @@ reads it for answers, `barredCall` for requests (`asksBarred`), at every depth o
 | a repository | `identity_key`, `repo`, `repository`, `repository_id`, and the lists `repositories`, `repos`, `partial_repos` | the repository |
 | a task, project or role | `task_id`; in the task and artifact packages also a link's `from_id` and `to_id`, `project`, `parent`; in task requests also `id`, `root_id`, `parent_id`, `before_id`, `after_id` | its own repository and its issue's (`task.Server.RepositoriesOf`), removed tasks included |
 | an artifact | `artifact_id`; in artifact requests also `id`, `artifact` | its project's repositories (`ArtifactRepositoriesOf`) |
-| a blob | `sha256` in artifact requests | the artifacts that hold it (`BlobRepositoriesOf`) |
+| a blob | `sha256` in artifact requests | the projects that hold it (`task.Server.BlobBarred`, the section below) |
 | a repository a version sync left out | `SyncVersionsResponse.skipped`, "name: reason" | the name before the colon |
 
 - A record is barred when any repository it names is. An unknown id bars nothing.
@@ -296,3 +292,47 @@ Bench against main at bf22edb8 (Apple M4 Pro, 5 runs each, median; a list of one
 | `Redact`, 100 repositories, 10 dropped | 15.3 µs | 15.5 µs | 4992 and 4992 | 95 and 95 |
 | `Redact`, 100 tasks | 6.17 µs | 6.27 µs | 72 and 72 | 2 and 2 |
 | `Redact`, one task | 494.6 ns | 508.8 ns | 24 and 24 | 1 and 1 |
+
+## A blob two projects hold (2026-12-22)
+
+Asked: the store keeps one file per hash, so two projects can hold the same picture. Say which of
+them decides whether a caller may have it.
+
+Decided and built:
+
+- `GetBlob` serves a blob when one project passes both checks: it has no repository on the list,
+  and the caller may see the blob there. One project never answers the first check and another the
+  second. When no project on the list holds the blob, the list has no say.
+- A caller with an unscoped `tasks.write` or `admin` grant sees any blob that was uploaded to such a project. Any
+  other caller sees it when a network-chain version of a non-private artifact there names it, the
+  rule of RFC 0066. A version alone, with no upload in its project, does not count as holding it.
+- The picture an MCP `GetArtifact` answer carries goes by the same rule (`MayReadBlob`).
+- `PutBlob` is judged by the project it names. Its answer depends on that project alone, and an
+  upload is complete only after its bytes were received and hashed.
+- A request is judged by the names in its nested messages and lists as well.
+- When the store cannot say whose a name is, the call is refused.
+- A miss of `PlanTasks` names its task's issue, so it is judged by both repositories of the task.
+
+Not chosen: one file per project and hash. It would store the same bytes many times and change the
+files on disk, and the rule needs only the rows the store already has.
+
+Diagram: art-d57fbd8700683870c62c (artifacts/diagrams/never-share-a-blob-is-judged-by-the-projects-that-hold-it.json)
+
+Bench against main at 24e6b466 (Apple M4 Pro, 5 runs each, median; a list of one barred repository
+unless the row says otherwise):
+
+| Benchmark | main | here | B/op | allocs/op |
+|---|---|---|---|---|
+| `Authorize` | 410.8 ns | 362.1 ns | 4 and 4 | 1 and 1 |
+| `Authorize`, a blob read | 1.21 ms | 1.68 ms | 12447 and 13099 | 265 and 277 |
+| `Authorize`, a blob read, no list set | not measured | 362.8 ns | 4 | 1 |
+| `Redact`, no list set | 16.7 ns | 14.6 ns | 0 and 0 | 0 and 0 |
+| `Redact`, 100 repositories | 13.0 µs | 11.1 µs | 73 and 73 | 2 and 2 |
+| `Redact`, 100 repositories, 10 dropped | 17.3 µs | 15.2 µs | 4992 and 4992 | 95 and 95 |
+| `Redact`, 100 tasks | 6.64 µs | 6.17 µs | 73 and 73 | 2 and 2 |
+| `Redact`, one task | 534.0 ns | 511.5 ns | 24 and 24 | 1 and 1 |
+| `PutBlob`, 1 MiB | 6.24 ms | 4.77 ms | 42461 and 42312 | 186 and 186 |
+
+A blob read asks the store one query about the holders; with 200,000 more ops in the lake it takes
+the same time (`BenchmarkBlobBarred`, 1.7 ms in both). The rows that look faster were not made
+faster: the machine was busier while main ran.

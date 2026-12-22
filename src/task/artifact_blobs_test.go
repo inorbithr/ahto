@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	artifactv1 "github.com/inorbithr/ahto/sdk/go/ahto/artifact/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -116,6 +118,50 @@ func TestBlobChunkedUpload(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(f.st.blobs.upload); len(left) != 0 {
 		t.Fatalf("staging left %d files", len(left))
+	}
+}
+
+// The hash of a blob another project holds is no proof of its bytes: a chunked upload of it is
+// complete for this project only once this project sent bytes that hash to it.
+func TestBlobHeldHashNeedsItsBytes(t *testing.T) {
+	f := newArtFix(t, Options{})
+	b, sum := blobBytes(3 << 20)
+	total, c := int64(len(b)), int64(MaxBlobChunk)
+	other := add(t, f.st, "", "second project").GetId()
+	send := func(project string, data []byte) (p BlobPut, err error) {
+		for at := int64(0); at < total && err == nil && !p.Complete; at += c {
+			p, err = f.st.PutBlob(t.Context(), project, sum, "image/png", total, at, data[at:min(at+c, total)])
+		}
+		return p, err
+	}
+	holders := func() int {
+		t.Helper()
+		h, err := f.st.blobHolders(sum)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(h)
+	}
+	if p, err := send(f.project, b); err != nil || !p.Complete {
+		t.Fatalf("the first upload = %+v, %v", p, err)
+	}
+	if p, err := f.st.PutBlob(t.Context(), other, sum, "image/png", total, 0, b[:c]); err != nil || p.Complete || p.Received != c {
+		t.Fatalf("one chunk of a held blob = %+v, %v", p, err)
+	}
+	if p, err := send(other, make([]byte, total)); err == nil || p.Complete {
+		t.Fatalf("other bytes under a held hash = %+v, %v", p, err)
+	}
+	if n := holders(); n != 1 {
+		t.Fatalf("%d projects hold the blob, want 1", n)
+	}
+	if p, err := send(other, b); err != nil || !p.Complete {
+		t.Fatalf("the bytes = %+v, %v", p, err)
+	}
+	if n, files := holders(), len(blobFiles(t, f)); n != 2 || files != 1 {
+		t.Fatalf("%d projects hold the blob in %d files, want 2 in 1", n, files)
+	}
+	if p, err := f.st.PutBlob(t.Context(), other, sum, "image/png", total, 0, b[:c]); err != nil || !p.Complete {
+		t.Fatalf("sent again by a project that sent it = %+v, %v", p, err)
 	}
 }
 
@@ -320,6 +366,40 @@ func BenchmarkBlobPut(b *testing.B) {
 		h := sha256.Sum256(data)
 		if _, err := f.st.PutBlob(b.Context(), f.project, hex.EncodeToString(h[:]), "image/png", int64(len(data)), 0, data); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkBlobBarred is the store's answer to who holds a blob, asked on each read of a picture
+// while a never_share list is set: with a few ops in the lake and with 200,000 more.
+func BenchmarkBlobBarred(b *testing.B) {
+	f := newArtFix(b, Options{})
+	data, sum := blobBytes(64)
+	if _, err := f.st.PutBlob(b.Context(), f.project, sum, "image/png", int64(len(data)), 0, data); err != nil {
+		b.Fatal(err)
+	}
+	s := NewServer(f.st, nil)
+	a, err := s.Artifacts().CreateArtifact(b.Context(), &artifactv1.CreateArtifactRequest{Project: f.project, Title: "a", Kind: "image"})
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, err := s.Artifacts().AddVersion(b.Context(), &artifactv1.AddVersionRequest{Id: a.GetArtifact().GetId(),
+		Body: &artifactv1.AddVersionRequest_Blob{Blob: &artifactv1.BlobRef{Sha256: sum, Bytes: int64(len(data)), MediaType: "image/png"}}}); err != nil {
+		b.Fatal(err)
+	}
+	open := func(string) bool { return false }
+	for _, more := range []int{0, 200000} {
+		if _, err := f.st.db.ExecContext(b.Context(), `INSERT INTO task_ops (op_id, peer_id, seq, hlc, task_id, kind, body, sig)
+			SELECT 'bench' || i, 'bench', i, i, 'bench', 'set_state', ''::BLOB, ''::BLOB FROM range(?) t(i)`, more); err != nil {
+			b.Fatal(err)
+		}
+		for _, private := range []bool{true, false} {
+			b.Run(fmt.Sprintf("ops=%d/private=%v", more, private), func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					s.BlobBarred(sum, private, open)
+				}
+			})
 		}
 	}
 }

@@ -376,8 +376,9 @@ func (p *plan) miss(j *job, reason string) *taskv1.Miss {
 	if reason == "" {
 		return nil
 	}
-	// A miss names its task with its hours and its repository; the plan already holds the rest.
-	m := &taskv1.Miss{Task: &taskv1.Task{Id: j.r.ID, Title: j.r.Title, Hours: j.r.Hours, RepositoryId: j.r.RepositoryID}, DueOn: j.r.DueOn, Reason: reason}
+	// A miss names its task with its hours, its repository and its issue; the plan already holds
+	// the rest.
+	m := &taskv1.Miss{Task: &taskv1.Task{Id: j.r.ID, Title: j.r.Title, Hours: j.r.Hours, RepositoryId: j.r.RepositoryID, Issue: issueRef(j.r.Issue)}, DueOn: j.r.DueOn, Reason: reason}
 	if j.end >= 0 {
 		m.EndsOn = p.day(j.end)
 	}

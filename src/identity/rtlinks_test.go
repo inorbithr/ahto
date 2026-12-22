@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 
 	artifactv1 "github.com/inorbithr/ahto/sdk/go/ahto/artifact/v1"
 	depsv1 "github.com/inorbithr/ahto/sdk/go/ahto/deps/v1"
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -23,7 +25,7 @@ import (
 )
 
 // neverStore gives f's never_share list a real task store to judge by, wired as cli/settings.go does.
-func neverStore(t *testing.T, f *fixture) (*task.Store, *task.Server) {
+func neverStore(t testing.TB, f *fixture) (*task.Store, *task.Server) {
 	t.Helper()
 	st, err := task.Open(t.Context(), task.Settings{Path: filepath.Join(t.TempDir(), "tasks.duckdb")}, task.Options{})
 	if err != nil {
@@ -32,7 +34,7 @@ func neverStore(t *testing.T, f *fixture) (*task.Store, *task.Server) {
 	t.Cleanup(func() { _ = st.Close() })
 	ts := task.NewServer(st, nil)
 	f.svc.TaskRepo, f.svc.TaskRepos = ts.RepositoryOf, ts.RepositoriesOf
-	f.svc.ArtifactRepos, f.svc.BlobRepos = ts.ArtifactRepositoriesOf, ts.BlobRepositoriesOf
+	f.svc.ArtifactRepos, f.svc.BlobBarred = ts.ArtifactRepositoriesOf, ts.BlobBarred
 	return st, ts
 }
 
@@ -311,12 +313,237 @@ func TestNeverShareArtifactsEndToEnd(t *testing.T) {
 	}
 }
 
+// An open and a barred project can hold the same bytes: the open one keeps them, and a hash only a
+// barred project holds cannot be named, or read, through an open one.
+func TestNeverShareSharedBlob(t *testing.T) {
+	f, _, admin, _, visitor := neverFixture(t)
+	f.svc.Public = true
+	st, ts := neverStore(t, f)
+	as := ts.Artifacts()
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	project := func(repo string) string {
+		p, err := st.AddTask(ctx, &taskv1.AddTaskRequest{Title: "p", RepositoryId: repo})
+		must(err)
+		return p.GetTask().GetId()
+	}
+	open, barred := project("1"), project("3")
+	picture := func(mark string) ([]byte, *artifactv1.BlobRef) {
+		data := []byte("\x89PNG\r\n\x1a\n" + mark)
+		sum := sha256.Sum256(data)
+		return data, &artifactv1.BlobRef{Sha256: hex.EncodeToString(sum[:]), Bytes: int64(len(data)), MediaType: "image/png"}
+	}
+	put := func(project string, data []byte, r *artifactv1.BlobRef) {
+		t.Helper()
+		_, err := st.PutBlob(ctx, project, r.Sha256, r.MediaType, r.Bytes, 0, data)
+		must(err)
+	}
+	artifact := func(project, kind string) string {
+		a, err := as.CreateArtifact(ctx, &artifactv1.CreateArtifactRequest{Project: project, Title: "a", Kind: kind})
+		must(err)
+		return a.GetArtifact().GetId()
+	}
+	blobVersion := func(id string, r *artifactv1.BlobRef) *artifactv1.AddVersionRequest {
+		return &artifactv1.AddVersionRequest{Id: id, Body: &artifactv1.AddVersionRequest_Blob{Blob: r}}
+	}
+	refused := func(c *protocol.Caller, name, verb string, req proto.Message) bool {
+		t.Helper()
+		md := artifactv1.File_ahto_artifact_v1_artifact_proto.Services().ByName("ArtifactService").Methods().ByName(protoreflect.Name(name))
+		r := readRPC(t, "artifact", md)
+		if verb == http.MethodPost {
+			r = rpcOf(t, "artifact", md)
+			r.Bindings = []transcode.Binding{{Verb: verb}}
+		}
+		_, err := f.svc.Authorize(c, r, req)
+		return status.Code(err) == codes.PermissionDenied
+	}
+
+	both, bothRef := picture("both")
+	put(barred, both, bothRef)
+	if !refused(admin, "GetBlob", http.MethodGet, &artifactv1.GetBlobRequest{Sha256: bothRef.Sha256}) {
+		t.Error("a blob only a barred project holds is served")
+	}
+	upload := &artifactv1.PutBlobRequest{Project: open, Sha256: bothRef.Sha256, MediaType: bothRef.MediaType, Bytes: bothRef.Bytes, Data: both}
+	if refused(admin, "PutBlob", http.MethodPost, upload) {
+		t.Error("an upload to an open project is refused for what a barred one holds")
+	}
+	upload.Project = barred
+	if !refused(admin, "PutBlob", http.MethodPost, upload) {
+		t.Error("an upload to a barred project is served")
+	}
+	put(open, both, bothRef)
+	openID := artifact(open, "image")
+	if refused(admin, "AddVersion", http.MethodPost, blobVersion(openID, bothRef)) {
+		t.Error("an open artifact cannot name a picture its project was sent")
+	}
+	for _, p := range []string{openID, artifact(barred, "image")} {
+		_, err := as.AddVersion(ctx, blobVersion(p, bothRef))
+		must(err)
+	}
+	for who, c := range map[string]*protocol.Caller{"admin": admin, "visitor": visitor} {
+		if refused(c, "GetBlob", http.MethodGet, &artifactv1.GetBlobRequest{Sha256: bothRef.Sha256}) {
+			t.Errorf("%s: the picture of an open project is refused for a barred one that holds it too", who)
+		}
+	}
+
+	hidden, hiddenRef := picture("hidden")
+	put(barred, hidden, hiddenRef)
+	for what, req := range map[string]*artifactv1.AddVersionRequest{
+		"a blob": blobVersion(openID, hiddenRef),
+		"code":   {Id: openID, Body: &artifactv1.AddVersionRequest_Code{Code: &artifactv1.CodeBody{Blob: hiddenRef}}},
+		"a site": {Id: openID, Body: &artifactv1.AddVersionRequest_Site{Site: &artifactv1.SiteBody{Files: []*artifactv1.SiteFile{{Path: "ok", Blob: bothRef}, {Path: "x", Blob: hiddenRef}}}}},
+	} {
+		if !refused(admin, "AddVersion", http.MethodPost, req) {
+			t.Errorf("an open artifact can name a barred project's hash as %s", what)
+		}
+	}
+	// A version alone is no proof of the bytes: named by the owner here, or by a peer.
+	_, err := as.AddVersion(ctx, blobVersion(openID, hiddenRef))
+	must(err)
+	if !refused(admin, "GetBlob", http.MethodGet, &artifactv1.GetBlobRequest{Sha256: hiddenRef.Sha256}) {
+		t.Error("a version of an open artifact opens a barred project's blob")
+	}
+
+	must(st.Close()) // what cannot be read counts as barred
+	for name, req := range map[string]proto.Message{
+		"GetBlob": &artifactv1.GetBlobRequest{Sha256: bothRef.Sha256}, "GetArtifact": &artifactv1.GetArtifactRequest{Id: openID}, "ListArtifacts": &artifactv1.ListArtifactsRequest{Project: open},
+	} {
+		if !refused(admin, name, http.MethodGet, req) {
+			t.Errorf("%s is served when the store cannot say whose it is", name)
+		}
+	}
+}
+
+// One and the same open project must hold a shared picture and show it to the caller: a private copy
+// in an open project does not open it because a barred one shares it. The picture of an MCP answer
+// goes by the same rule.
+func TestNeverShareBlobOneHolder(t *testing.T) {
+	f, _, admin, _, visitor := neverFixture(t)
+	f.svc.Public = true
+	st, ts := neverStore(t, f)
+	own := task.NewServer(st, nil).Artifacts() // the owner's own calls
+	ts.WithRoleView(func(ctx context.Context) bool { return f.svc.MayWriteTask(ctx, "") }).WithBlobView(f.svc.MayReadBlob)
+	as := ts.Artifacts()
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	project := func(repo string) string {
+		p, err := st.AddTask(ctx, &taskv1.AddTaskRequest{Title: "p", RepositoryId: repo})
+		must(err)
+		return p.GetTask().GetId()
+	}
+	open, barred := project("1"), project("3")
+	calls := artifactv1.File_ahto_artifact_v1_artifact_proto.Services().ByName("ArtifactService").Methods()
+	getBlob, getArtifact := readRPC(t, "artifact", calls.ByName("GetBlob")), readRPC(t, "artifact", calls.ByName("GetArtifact"))
+	put := rpcOf(t, "artifact", calls.ByName("PutBlob"))
+	put.Bindings = []transcode.Binding{{Verb: http.MethodPost}}
+	// add stores a picture in a project: only its bytes, or also a version of an artifact. It
+	// answers the artifact's id.
+	add := func(project string, data []byte, r *artifactv1.BlobRef, upload, version, private bool) string {
+		t.Helper()
+		if upload {
+			_, err := st.PutBlob(ctx, project, r.Sha256, r.MediaType, r.Bytes, 0, data)
+			must(err)
+		}
+		if !version {
+			return ""
+		}
+		a, err := own.CreateArtifact(ctx, &artifactv1.CreateArtifactRequest{Project: project, Title: "a", Kind: "image", Private: private})
+		must(err)
+		_, err = own.AddVersion(ctx, &artifactv1.AddVersionRequest{Id: a.GetArtifact().GetId(), Body: &artifactv1.AddVersionRequest_Blob{Blob: r}})
+		must(err)
+		return a.GetArtifact().GetId()
+	}
+	for _, c := range []struct {
+		what                     string
+		upload, version, private bool // the open project's copy
+		barred                   bool // the barred project shares the picture too
+		visitor, admin           bool // served
+		flip                     bool // the open copy is shared, or made private, after its version is written
+	}{
+		{"an open private copy, a barred shared one", true, true, true, true, false, true, false},
+		{"an open upload, a barred shared one", true, false, false, true, false, true, false},
+		{"an open shared copy, a barred shared one", true, true, false, true, true, true, false},
+		{"an open version without the bytes, a barred shared one", false, true, false, true, false, false, false},
+		{"an open shared copy alone", true, true, false, false, true, true, false},
+		{"an open copy made private, a barred shared one", true, true, false, true, false, true, true},
+		{"an open version from before it was shared, a barred shared one", true, true, true, true, false, true, true},
+	} {
+		data := []byte("\x89PNG\r\n\x1a\n" + c.what)
+		sum := sha256.Sum256(data)
+		r := &artifactv1.BlobRef{Sha256: hex.EncodeToString(sum[:]), Bytes: int64(len(data)), MediaType: "image/png"}
+		if c.barred {
+			add(barred, data, r, true, true, false)
+		}
+		id := add(open, data, r, c.upload, c.version, c.private)
+		if c.flip {
+			_, err := own.SetArtifactPrivate(ctx, &artifactv1.SetArtifactPrivateRequest{Id: id, Private: !c.private})
+			must(err)
+		}
+		var answer []byte // the JSON of GetArtifact, as the MCP result hook is given it
+		if id != "" {
+			a, err := own.GetArtifact(ctx, &artifactv1.GetArtifactRequest{Id: id})
+			must(err)
+			answer, err = protojson.MarshalOptions{UseProtoNames: true}.Marshal(a)
+			must(err)
+		}
+		for who, x := range map[string]struct {
+			c    *protocol.Caller
+			want bool
+		}{"visitor": {visitor, c.visitor}, "admin": {admin, c.admin}} {
+			_, err := f.svc.Authorize(x.c, getBlob, &artifactv1.GetBlobRequest{Sha256: r.Sha256})
+			if x.want && err != nil || !x.want && status.Code(err) != codes.PermissionDenied {
+				t.Errorf("%s: %s: GetBlob = %v, served should be %v", c.what, who, err, x.want)
+			}
+			if id == "" {
+				continue
+			}
+			_, extra := as.MCPResult(protocol.WithCaller(ctx, x.c), getArtifact, answer)
+			if got := len(extra) == 1; got != x.want {
+				t.Errorf("%s: %s: the picture is in the MCP answer: %v, want %v", c.what, who, got, x.want)
+			}
+		}
+		// An upload is judged by its project alone: the answer never tells what a barred one holds.
+		if _, err := f.svc.Authorize(admin, put, &artifactv1.PutBlobRequest{Project: open, Sha256: r.Sha256, MediaType: r.MediaType, Bytes: r.Bytes, Data: data}); err != nil {
+			t.Errorf("%s: an upload to the open project: %v", c.what, err)
+		}
+	}
+	// The store's answer to a first chunk is the same for bytes a barred project holds and for new ones.
+	held, fresh := []byte("\x89PNG\r\n\x1a\nheld"), []byte("\x89PNG\r\n\x1a\nnew!")
+	var got [2]task.BlobPut
+	for i, data := range [][]byte{held, fresh} {
+		sum := sha256.Sum256(data)
+		sha := hex.EncodeToString(sum[:])
+		if i == 0 {
+			_, err := st.PutBlob(ctx, barred, sha, "image/png", int64(len(data)), 0, data)
+			must(err)
+		}
+		p, err := st.PutBlob(ctx, open, sha, "image/png", int64(len(data)), 0, data[:4])
+		must(err)
+		got[i] = p
+	}
+	if got[0].Complete != got[1].Complete || got[0].Received != got[1].Received {
+		t.Errorf("a first chunk answers %+v for held bytes, %+v for new ones", got[0], got[1])
+	}
+}
+
 // A request is judged by every name it holds, at any depth, and a search by a commit alone is
 // about the one repository that has it.
 func TestNeverShareRequestNames(t *testing.T) {
 	f, _, admin, _, _ := neverFixture(t)
-	repoOf := map[string]string{"in": "1", "out": "3"}
-	f.svc.TaskRepo = func(id string) (string, bool) { r, ok := repoOf[id]; return r, ok }
+	// "far" is about an issue of a repository on the list that was never in this lake.
+	reposOf := map[string][]string{"in": {"1"}, "out": {"3"}, "far": {"github.com/other/never-added"}}
+	f.svc.TaskRepos = func(id string) ([]string, error) { return reposOf[id], nil }
+	calls := functionv1.File_ahto_function_v1_service_proto.Services().ByName("FunctionService").Methods()
 	secret := &taskv1.IssueRef{Kind: "github_issue", Repo: "github.com/other/secret", Number: 1}
 	public := &taskv1.IssueRef{Kind: "github_issue", Repo: "github.com/acme/x", Number: 1}
 	tasks := taskv1.File_ahto_task_v1_task_proto.Services().ByName("TaskService").Methods()
@@ -334,6 +561,11 @@ func TestNeverShareRequestNames(t *testing.T) {
 		{"an issue inside the task", "task", tasks.ByName("UpdateTask"), http.MethodPost, &taskv1.UpdateTaskRequest{Task: &taskv1.Task{Id: "in", Issue: secret}}, true},
 		{"the task inside the request", "task", tasks.ByName("UpdateTask"), http.MethodPost, &taskv1.UpdateTaskRequest{Task: &taskv1.Task{Id: "out"}}, true},
 		{"an open task", "task", tasks.ByName("UpdateTask"), http.MethodPost, &taskv1.UpdateTaskRequest{Task: &taskv1.Task{Id: "in"}}, false},
+		{"a task of a repository not in the lake", "task", tasks.ByName("UpdateTask"), http.MethodPost, &taskv1.UpdateTaskRequest{Task: &taskv1.Task{Id: "far"}}, true},
+		{"a role under one of a barred project", "task", tasks.ByName("ClaimRole"), http.MethodPost, &taskv1.ClaimRoleRequest{Project: "in", Parent: "out/lead"}, true},
+		{"a role under one of an open project", "task", tasks.ByName("ClaimRole"), http.MethodPost, &taskv1.ClaimRoleRequest{Project: "in", Parent: "in/lead"}, false},
+		{"a call over a barred repository", "function", calls.ByName("Call"), http.MethodPost, &functionv1.CallRequest{Name: "f", Repositories: []string{"github.com/acme/x", "github.com/other/secret"}}, true},
+		{"a call over an open one", "function", calls.ByName("Call"), http.MethodPost, &functionv1.CallRequest{Name: "f", Repositories: []string{"github.com/acme/x"}}, false},
 		{"a barred neighbour before", "task", tasks.ByName("MoveTask"), http.MethodPost, &taskv1.MoveTaskRequest{Id: "in", BeforeId: "out"}, true},
 		{"a barred neighbour after", "task", tasks.ByName("MoveTask"), http.MethodPost, &taskv1.MoveTaskRequest{Id: "in", AfterId: "out"}, true},
 		{"open neighbours", "task", tasks.ByName("MoveTask"), http.MethodPost, &taskv1.MoveTaskRequest{Id: "in", AfterId: "in"}, false},

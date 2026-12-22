@@ -1,0 +1,190 @@
+{
+  "artifact": "art-d57fbd8700683870c62c",
+  "edges": [
+    {
+      "from": "call",
+      "label": "names",
+      "style": "call",
+      "to": "asks"
+    },
+    {
+      "from": "mcp",
+      "label": "may the caller see it",
+      "state": "new",
+      "style": "call",
+      "to": "may"
+    },
+    {
+      "from": "may",
+      "label": "sha256",
+      "state": "new",
+      "style": "call",
+      "to": "blob"
+    },
+    {
+      "from": "asks",
+      "label": "task, role, artifact",
+      "style": "call",
+      "to": "repos"
+    },
+    {
+      "from": "asks",
+      "label": "sha256, private access",
+      "state": "new",
+      "style": "call",
+      "to": "blob"
+    },
+    {
+      "from": "asks",
+      "label": "project allowed",
+      "state": "changed",
+      "style": "call",
+      "to": "put"
+    },
+    {
+      "from": "repos",
+      "label": "reads",
+      "style": "data",
+      "to": "tasks"
+    },
+    {
+      "from": "blob",
+      "label": "shared versions",
+      "state": "new",
+      "style": "data",
+      "to": "tasks"
+    },
+    {
+      "from": "blob",
+      "label": "uploads",
+      "state": "new",
+      "style": "data",
+      "to": "files"
+    },
+    {
+      "from": "put",
+      "label": "records after the hash matches",
+      "state": "changed",
+      "style": "data",
+      "to": "files"
+    },
+    {
+      "from": "put",
+      "label": "keeps one copy",
+      "style": "data",
+      "to": "cas"
+    }
+  ],
+  "height": 460,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "GetBlob, PutBlob, AddVersion, CallRequest",
+      "h": 64,
+      "id": "call",
+      "kind": "person",
+      "name": "A caller's request",
+      "w": 220,
+      "x": 20,
+      "y": 140
+    },
+    {
+      "detail": "adds the head picture to its answer",
+      "h": 64,
+      "id": "mcp",
+      "kind": "agent",
+      "name": "MCP GetArtifact",
+      "w": 220,
+      "x": 20,
+      "y": 380
+    },
+    {
+      "detail": "every field, list and nested message",
+      "h": 64,
+      "id": "asks",
+      "kind": "key",
+      "name": "asksBarred",
+      "state": "changed",
+      "w": 240,
+      "x": 300,
+      "y": 140
+    },
+    {
+      "detail": "the same rule, for the picture",
+      "h": 64,
+      "id": "may",
+      "kind": "key",
+      "name": "MayReadBlob",
+      "state": "new",
+      "w": 240,
+      "x": 300,
+      "y": 380
+    },
+    {
+      "detail": "a store error bars the call",
+      "h": 64,
+      "id": "repos",
+      "kind": "app",
+      "name": "RepositoriesOf",
+      "state": "changed",
+      "w": 240,
+      "x": 600,
+      "y": 20
+    },
+    {
+      "detail": "one open project holds it and shows it",
+      "h": 64,
+      "id": "blob",
+      "kind": "app",
+      "name": "BlobBarred",
+      "state": "new",
+      "w": 240,
+      "x": 600,
+      "y": 140
+    },
+    {
+      "detail": "judged by its project; bytes always hashed",
+      "h": 64,
+      "id": "put",
+      "kind": "app",
+      "name": "PutBlob",
+      "state": "changed",
+      "w": 240,
+      "x": 600,
+      "y": 260
+    },
+    {
+      "detail": "private or shared, on the chain or not",
+      "h": 64,
+      "id": "tasks",
+      "kind": "db",
+      "name": "Tasks and artifacts",
+      "w": 220,
+      "x": 920,
+      "y": 20
+    },
+    {
+      "detail": "which project uploaded which hash",
+      "h": 64,
+      "id": "files",
+      "kind": "db",
+      "name": "artifact_blob_files",
+      "w": 220,
+      "x": 920,
+      "y": 140
+    },
+    {
+      "detail": "one file per hash",
+      "h": 64,
+      "id": "cas",
+      "kind": "file",
+      "name": "Blob store",
+      "w": 220,
+      "x": 920,
+      "y": 260
+    }
+  ],
+  "text": "A caller's request (GetBlob, PutBlob, AddVersion, CallRequest)\nMCP GetArtifact (adds the head picture to its answer)\nasksBarred (every field, list and nested message) (changed)\nMayReadBlob (the same rule, for the picture) (new)\nRepositoriesOf (a store error bars the call) (changed)\nBlobBarred (one open project holds it and shows it) (new)\nPutBlob (judged by its project; bytes always hashed) (changed)\nTasks and artifacts (private or shared, on the chain or not)\nartifact_blob_files (which project uploaded which hash)\nBlob store (one file per hash)\nA caller's request → asksBarred: names\nMCP GetArtifact → MayReadBlob: may the caller see it (new)\nMayReadBlob → BlobBarred: sha256 (new)\nasksBarred → RepositoriesOf: task, role, artifact\nasksBarred → BlobBarred: sha256, private access (new)\nasksBarred → PutBlob: project allowed (changed)\nRepositoriesOf → Tasks and artifacts: reads\nBlobBarred → Tasks and artifacts: shared versions (new)\nBlobBarred → artifact_blob_files: uploads (new)\nPutBlob → artifact_blob_files: records after the hash matches (changed)\nPutBlob → Blob store: keeps one copy",
+  "title": "never_share: a blob is judged by the projects that hold it",
+  "width": 1156
+}

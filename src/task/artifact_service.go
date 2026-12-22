@@ -2,7 +2,10 @@ package task
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 
 	"google.golang.org/grpc"
@@ -35,40 +38,78 @@ func (s *Server) Artifacts() *ArtifactServer { return &ArtifactServer{s: s} }
 
 // ArtifactRepositoriesOf is every repository an artifact is about: those of its project
 // (RepositoriesOf), a removed artifact included.
-func (s *Server) ArtifactRepositoriesOf(id string) []string {
-	return s.projectRepositories(`SELECT project FROM artifacts WHERE id = ?`, id)
-}
-
-// BlobRepositoriesOf is every repository a stored blob is about: those of each project that holds
-// it. Two projects can hold the same bytes, and the never_share list counts both.
-func (s *Server) BlobRepositoriesOf(sha string) []string {
-	return s.projectRepositories(`SELECT project FROM artifact_blobs WHERE sha256 = ?1
-		UNION SELECT project FROM artifact_blob_files WHERE sha256 = ?1`, sha)
-}
-
-// projectRepositories is RepositoriesOf over the projects a query finds for one key.
-func (s *Server) projectRepositories(query, key string) []string {
+func (s *Server) ArtifactRepositoriesOf(id string) ([]string, error) {
 	st, err := s.store()
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	rows, err := st.db.QueryContext(context.Background(), query, key)
+	var project string
+	err = st.db.QueryRowContext(context.Background(), `SELECT project FROM artifacts WHERE id = ?`, id).Scan(&project)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	var projects []string
-	for rows.Next() {
-		var p string
-		if rows.Scan(&p) == nil {
-			projects = append(projects, p)
+	return st.repositoriesOf(project)
+}
+
+// BlobBarred says whether blob sha is kept from a caller for a barred project's sake: a project with
+// a barred repository holds it, and no other project both was sent its bytes and shows it to the
+// caller. Two projects can hold the same bytes, and one and the same open project must pass both
+// checks. A version alone does not count as holding the bytes: it can name a hash whose bytes its
+// writer never had. A caller who does not see private artifacts (private false, the rule of GetBlob)
+// is shown a blob by a network-chain version of a non-private artifact. A blob nobody holds is not
+// barred, the store answers for it; one whose holders cannot be read is.
+func (s *Server) BlobBarred(sha string, private bool, barred func(repo string) bool) bool {
+	st, err := s.store()
+	if err != nil {
+		return true
+	}
+	holders, err := st.blobHolders(sha)
+	if err != nil {
+		return true
+	}
+	held := false
+	for _, h := range holders {
+		repos, err := st.repositoriesOf(h.project)
+		switch {
+		case err != nil:
+			return true
+		case slices.ContainsFunc(repos, barred):
+			held = true
+		case h.uploaded && (private || h.shared):
+			return false
 		}
 	}
-	_ = rows.Close()
-	var out []string
-	for _, p := range projects {
-		out = append(out, s.RepositoriesOf(p)...)
+	return held
+}
+
+type blobHolder struct {
+	project  string
+	uploaded bool // its caller sent the bytes; false: only a version names them
+	shared   bool // a network-chain version of a non-private artifact names it
+}
+
+// blobHolders is every project that holds blob sha, the ones that can open it first.
+func (st *Store) blobHolders(sha string) ([]blobHolder, error) {
+	rows, err := st.db.QueryContext(context.Background(), `SELECT project, bool_or(uploaded) AS up, bool_or(shared) AS sh FROM (
+		SELECT b.project, false AS uploaded, coalesce(NOT a.private AND o.network <> '', false) AS shared
+			FROM artifact_blobs b LEFT JOIN artifacts a ON a.id = b.artifact_id LEFT JOIN task_ops o ON o.op_id = b.version_id WHERE b.sha256 = ?1
+		UNION ALL SELECT project, true, false FROM artifact_blob_files WHERE sha256 = ?1) GROUP BY project ORDER BY up DESC, sh DESC`, sha)
+	if err != nil {
+		return nil, err
 	}
-	return out
+	defer func() { _ = rows.Close() }()
+	var out []blobHolder
+	for rows.Next() {
+		var h blobHolder
+		if err := rows.Scan(&h.project, &h.uploaded, &h.shared); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
 }
 
 // Local is the service for the gateway.

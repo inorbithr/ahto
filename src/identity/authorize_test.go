@@ -1074,7 +1074,7 @@ func TestNeverShareHoldsForEveryRole(t *testing.T) {
 }
 
 // neverFixture is a gateway whose lake holds the test catalog and bars github.com/other/*.
-func neverFixture(t *testing.T) (f *fixture, rpc func(string) *transcode.Rpc, admin, owner, visitor *protocol.Caller) {
+func neverFixture(t testing.TB) (f *fixture, rpc func(string) *transcode.Rpc, admin, owner, visitor *protocol.Caller) {
 	t.Helper()
 	f = newFixture(t)
 	cat := scopeCatalog()

@@ -38,7 +38,7 @@ var (
 	errNotShared = status.Error(codes.PermissionDenied, "this repository is not shared with your network (p2p.networks share)")
 	// errNeverShared is a call from off this machine that reaches a repository on the node's
 	// never_share list, whatever role the caller holds (RFC 0062).
-	errNeverShared = status.Error(codes.PermissionDenied, "this repository is private to this node (never_share); it is not served to other callers")
+	errNeverShared = status.Error(codes.PermissionDenied, "this repository is private to this node (never_share); it is not served to other callers; a call that names no repository can reach one, so name the one it is about")
 	// errNoRecord is a read whose one record is about such a repository: the caller learns no more
 	// than of a record that does not exist.
 	errNoRecord = status.Error(codes.NotFound, "no such record")
@@ -118,7 +118,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	if cur == nil {
 		// A visitor of a public gateway may call what only reads and needs only read.
 		if s.Public && !own && need == optionsv1.Need_NEED_READ && protocol.ChangesNothing(rpc, req, s.Builtin) {
-			if s.barredCall(c, nil, rpc, req) {
+			if s.barredCall(c, nil, 0, rpc, req) {
 				return "", deny(m, "", nil, errNeverShared)
 			}
 			return allow("", "public")
@@ -143,7 +143,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	}
 	// A repository on the never_share list leaves this node by no role: not a scoped grant, not a
 	// remote admin, not a member (atlas/rfc/0062). The owner on this machine is not held to it.
-	if !own && s.barredCall(c, cur.cred, rpc, req) {
+	if !own && s.barredCall(c, cur.cred, g.Roles, rpc, req) {
 		return "", deny(m, g.Person, cur.cred, errNeverShared)
 	}
 	roles := g.Roles
@@ -222,7 +222,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 // commit (picksOne). Every other call is served and its answer is filtered by Redact. A caller on
 // this machine (Loopback) and a credential on this node's own agent list are the owner and are not
 // held to it. With no list it costs one atomic load.
-func (s *Service) barredCall(c *protocol.Caller, cred []byte, rpc *transcode.Rpc, req proto.Message) bool {
+func (s *Service) barredCall(c *protocol.Caller, cred []byte, roles p2p.RoleSet, rpc *transcode.Rpc, req proto.Message) bool {
 	if !s.Shares.Barring() || s.ownerCall(c, cred) {
 		return false
 	}
@@ -243,7 +243,7 @@ func (s *Service) barredCall(c *protocol.Caller, cred []byte, rpc *transcode.Rpc
 			spans = spans || r.Get(fd).String() == ""
 		}
 	}
-	if s.asksBarred(r) {
+	if s.asksBarred(r, seesPrivate(roles)) {
 		return true
 	}
 	return spans && (picksOne(r) || !filterable(m.Output())) && protocol.ChangesNothing(rpc, req, s.Builtin) && s.holdsBarred()
@@ -268,8 +268,8 @@ func taskFields(d protoreflect.MessageDescriptor) []protoreflect.FieldDescriptor
 
 // asksBarred says whether a request names something of a barred repository: in a field an answer
 // can carry as well (rowBarred, nameLists), in one only a request has (askFields), or in a message
-// it holds, at any depth.
-func (s *Service) asksBarred(m protoreflect.Message) bool {
+// it holds, at any depth. private is seesPrivate of the caller.
+func (s *Service) asksBarred(m protoreflect.Message, private bool) bool {
 	p := planOf(m.Descriptor())
 	if s.rowBarred(m, p, nil) {
 		return true
@@ -280,26 +280,30 @@ func (s *Service) asksBarred(m protoreflect.Message) bool {
 				continue
 			}
 			if !f.fd.IsList() {
-				if s.barredAs(f.kind, m.Get(f.fd).String()) {
+				if s.barredAs(f.kind, m.Get(f.fd).String(), private) {
 					return true
 				}
 				continue
 			}
 			for l, i := m.Get(f.fd).List(), 0; i < l.Len(); i++ {
-				if s.barredAs(f.kind, l.Get(i).String()) {
+				if s.barredAs(f.kind, l.Get(i).String(), private) {
 					return true
 				}
 			}
 		}
 	}
-	for _, fd := range p.one {
-		if m.Has(fd) && s.asksBarred(m.Get(fd).Message()) {
-			return true
+	for _, fd := range p.below {
+		if !m.Has(fd) {
+			continue
 		}
-	}
-	for _, f := range p.lists {
-		for l, i := m.Get(f.fd).List(), 0; i < l.Len(); i++ {
-			if s.asksBarred(l.Get(i).Message()) {
+		if !fd.IsList() {
+			if s.asksBarred(m.Get(fd).Message(), private) {
+				return true
+			}
+			continue
+		}
+		for l, i := m.Get(fd).List(), 0; i < l.Len(); i++ {
+			if s.asksBarred(l.Get(i).Message(), private) {
 				return true
 			}
 		}
@@ -337,15 +341,16 @@ type named struct {
 	kind nameKind
 }
 
-// barredAs says whether a name belongs to a barred repository.
-func (s *Service) barredAs(k nameKind, name string) bool {
+// barredAs says whether a name belongs to a barred repository. private is seesPrivate of the
+// caller, which only a blob is judged by; no answer is judged by its blobs.
+func (s *Service) barredAs(k nameKind, name string, private bool) bool {
 	switch k {
 	case ofTask:
 		return s.barredTask(name)
 	case ofArtifact:
-		return s.ArtifactRepos != nil && slices.ContainsFunc(s.ArtifactRepos(name), s.barredRepo)
+		return s.ArtifactRepos != nil && s.anyBarred(s.ArtifactRepos(name))
 	case ofBlob:
-		return s.BlobRepos != nil && slices.ContainsFunc(s.BlobRepos(name), s.barredRepo)
+		return s.BlobBarred != nil && s.BlobBarred(name, private, s.barredRepo)
 	case ofSkip:
 		name, _, _ = strings.Cut(name, ": ")
 	}
@@ -358,13 +363,18 @@ func (s *Service) barredRepo(ref string) bool {
 	return s.Shares.Barred(ref) || s.barredName(ref)
 }
 
+// anyBarred says whether one of repos is barred. When they could not be read, it says yes.
+func (s *Service) anyBarred(repos []string, err error) bool {
+	return err != nil || slices.ContainsFunc(repos, s.barredRepo)
+}
+
 // barredTask says whether a task is about a barred repository: any of TaskRepos, or without it
 // the one of TaskRepo. A role id is judged by its project. An unknown task or one with no
 // repository is not barred.
 func (s *Service) barredTask(id string) bool {
 	id, _, _ = strings.Cut(id, "/")
 	if s.TaskRepos != nil {
-		return slices.ContainsFunc(s.TaskRepos(id), s.barredRepo)
+		return s.anyBarred(s.TaskRepos(id))
 	}
 	if s.TaskRepo == nil {
 		return false
@@ -538,12 +548,12 @@ func (s *Service) rowBarred(e protoreflect.Message, p *scrubPlan, seen map[nameK
 // barredCached is barredAs, asked once for each name of an answer.
 func (s *Service) barredCached(seen map[nameKey]bool, kind nameKind, name string) bool {
 	if seen == nil {
-		return s.barredAs(kind, name)
+		return s.barredAs(kind, name, false)
 	}
 	k := nameKey{kind, name}
 	b, ok := seen[k]
 	if !ok {
-		b = s.barredAs(kind, name)
+		b = s.barredAs(kind, name, false)
 		seen[k] = b
 	}
 	return b
@@ -558,7 +568,10 @@ type scrubPlan struct {
 	one   []protoreflect.FieldDescriptor
 	lists []scrubList
 	names []named
-	asks  []named // askFields: read in requests only
+	// Read in requests only: askFields, and the message fields below which one, or a name an
+	// answer has too, can be.
+	asks  []named
+	below []protoreflect.FieldDescriptor
 }
 
 type scrubList struct {
@@ -585,7 +598,14 @@ func planOf(d protoreflect.MessageDescriptor) *scrubPlan {
 	p := &scrubPlan{key: stringField(d, "identity_key"), refs: refFields(d), names: nameLists(d), asks: askFields(d)}
 	for i := 0; i < d.Fields().Len(); i++ {
 		fd := d.Fields().Get(i)
-		if fd.IsMap() || fd.Message() == nil || !namesRepo(fd.Message(), map[protoreflect.FullName]bool{}) {
+		if fd.IsMap() || fd.Message() == nil {
+			continue
+		}
+		names := namesRepo(fd.Message(), map[protoreflect.FullName]bool{})
+		if names || asksRepo(fd.Message(), map[protoreflect.FullName]bool{}) {
+			p.below = append(p.below, fd)
+		}
+		if !names {
 			continue
 		}
 		if fd.IsList() {
@@ -635,7 +655,11 @@ func askFields(d protoreflect.MessageDescriptor) []named {
 	case taskService.Parent():
 		return addNamed(nil, d, ofTask, "id", "root_id", "parent_id", "before_id", "after_id")
 	case artifactPackage:
-		return addNamed(addNamed(nil, d, ofArtifact, "id", "artifact"), d, ofBlob, "sha256")
+		out := addNamed(nil, d, ofArtifact, "id", "artifact")
+		if d.Name() == "PutBlobRequest" { // it brings the bytes: only its project is judged
+			return out
+		}
+		return addNamed(out, d, ofBlob, "sha256")
 	}
 	if fd := d.Fields().ByName("repos"); fd != nil && fd.Kind() == protoreflect.StringKind {
 		return []named{{fd, ofRepo}}
@@ -686,6 +710,23 @@ func namesRepo(d protoreflect.MessageDescriptor, seen map[protoreflect.FullName]
 	}
 	for i := 0; i < d.Fields().Len(); i++ {
 		if fd := d.Fields().Get(i); !fd.IsMap() && fd.Message() != nil && namesRepo(fd.Message(), seen) {
+			return true
+		}
+	}
+	return false
+}
+
+// asksRepo says whether d, or a message below it, has one of askFields.
+func asksRepo(d protoreflect.MessageDescriptor, seen map[protoreflect.FullName]bool) bool {
+	if seen[d.FullName()] {
+		return false
+	}
+	seen[d.FullName()] = true
+	if len(askFields(d)) > 0 {
+		return true
+	}
+	for i := 0; i < d.Fields().Len(); i++ {
+		if fd := d.Fields().Get(i); !fd.IsMap() && fd.Message() != nil && asksRepo(fd.Message(), seen) {
 			return true
 		}
 	}
@@ -906,10 +947,33 @@ func (s *Service) MayWriteTask(ctx context.Context, id string) bool {
 	if !ok {
 		return false
 	}
-	if g.Roles&(RoleAdmin|RoleTasksWrite) != 0 {
+	if seesPrivate(g.Roles) {
 		return true
 	}
 	return s.scopedForTask(g.Scoped, &taskv1.GetTaskRequest{Id: id})&RoleTasksWrite != 0
+}
+
+// seesPrivate says whether network-wide roles show private artifacts: admin or tasks.write.
+func seesPrivate(roles p2p.RoleSet) bool { return roles&(RoleAdmin|RoleTasksWrite) != 0 }
+
+// MayReadBlob says whether the never_share list lets the gateway caller of ctx have blob sha, by
+// the rule of a GetBlob call. The task server asks it for a picture it adds to another answer.
+func (s *Service) MayReadBlob(ctx context.Context, sha string) bool {
+	if !s.on() || !s.Shares.Barring() {
+		return true
+	}
+	c := protocol.CallerOf(ctx)
+	var cred []byte
+	private := false
+	if c != nil && c.HasSession {
+		idle, life := s.limits()
+		if cur, stale := s.session(c.Session, idle, life); cur != nil && !stale {
+			if g, ok := s.log.Snapshot().Credential(cur.cred); ok {
+				cred, private = cur.cred, seesPrivate(g.Roles)
+			}
+		}
+	}
+	return s.ownerCall(c, cred) || !s.barredAs(ofBlob, sha, private)
 }
 
 // idleOK is the identity rpcs a session may call after it went idle: it reads what the
