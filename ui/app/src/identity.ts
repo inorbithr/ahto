@@ -308,7 +308,8 @@ export const codeInput = (s: string) =>
     .slice(0, 8);
 
 /** Where the UI stands with the gateway's identity service, from GetSession's answer or failure.
- *  off: the gateway has no identity service (not in a network, or a public gateway): nothing changes.
+ *  off: the gateway has no identity service (404 or unimplemented; not in a network): nothing changes. A public gateway
+ *  is read like any other (the demo has identity on): only its answer decides.
  *  signin: identity is on and this browser has no session.
  *  in: signed in. error: the service answered something else; the UI says so and does not lock anyone out. */
 export type IdState = { kind: "off" } | { kind: "signin"; why: string } | { kind: "in"; session: Session; person: Person } | { kind: "error"; message: string };
@@ -324,7 +325,7 @@ export function identityState(got: SessionAnswer | null, err: unknown): IdState 
 }
 
 /** Whether the top bar shows "sign-in is off" on a gateway without identity: only on a private one. A public
- *  gateway never has sign-in, so it says nothing; an unknown answer (GetInfo not back yet) says nothing too. */
+ *  gateway lets anyone read, so it says nothing; an unknown answer (GetInfo not back yet) says nothing too. */
 export const showSignInOff = (state: IdState["kind"] | null, info: { public?: boolean } | null | undefined) =>
   state === "off" && !!info && info.public !== true;
 
