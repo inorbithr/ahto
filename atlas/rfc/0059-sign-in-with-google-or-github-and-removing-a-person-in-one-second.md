@@ -1309,7 +1309,7 @@ the contract.
 
 **Follow-up (2026-12-21, study 0140).** `/invite` with no readable token shows `InvitePage` in a needs-its-invite state with one field for the link or token, instead of Home.
 
-**Follow-up (2026-12-22, study 0140).** `/invite#TOKEN` with a token the gateway does not know says so and offers no passkey button; the button stays off until the peek has answered. Any other peek error (network, rate limit, a gateway without the route) still lets the person join, because the accept call decides.
+**Follow-up (2026-12-22, study 0140).** `/invite#TOKEN` with a token the gateway does not know says so and offers no passkey button; the button stays off until the peek has answered, for at most ten seconds; a later answer still counts. Any other peek error (network, rate limit, a gateway without the route) still lets the person join, because the accept call decides.
 
 Diagram: art-e3e508a057bdb8e5941f (artifacts/diagrams/invite-page-a-link-the-gateway-does-not-know.json)
 

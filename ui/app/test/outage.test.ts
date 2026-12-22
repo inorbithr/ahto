@@ -627,8 +627,9 @@ test("an invite page waits for the peek, and says what is wrong with a link that
   const refused = "This invite can't be used";
   const unknown = "This gateway does not know this link. Check that you copied all of it, or ask the person who sent it for a new one.";
   const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
-  const cases: { name: string; peek: () => Response; heading: string; says?: string }[] = [
+  const cases: { name: string; peek: () => Response; heading: string; says?: string; code?: boolean }[] = [
     { name: "good", peek: () => json({ state: "STATE_VALID" }), heading: invited },
+    { name: "needs a code", peek: () => json({ state: "STATE_NEEDS_CODE" }), heading: invited, code: true },
     { name: "unknown", peek: () => json({ code: "not_found", message: "no such invite" }, 404), heading: refused, says: unknown },
     { name: "used", peek: () => json({ state: "STATE_USED" }), heading: refused, says: "This invite was already used. Ask for a new one." },
     { name: "expired", peek: () => json({ state: "STATE_EXPIRED" }), heading: refused, says: "This invite has expired. Ask for a new one." },
@@ -637,9 +638,26 @@ test("an invite page waits for the peek, and says what is wrong with a link that
     { name: "rate limit", peek: () => json({ code: "resource_exhausted", message: "too many tries" }, 429), heading: invited },
     { name: "a gateway without the route", peek: () => new Response("404 page not found", { status: 404, headers: { "content-type": "text/plain" } }), heading: invited },
   ];
+  // The page's own limit on the wait runs by hand; every other timer is real.
+  const timeout = g.setTimeout as (fn: () => void, ms?: number) => unknown;
+  const stop = g.clearTimeout as (id: unknown) => void;
+  let limits: { fn: () => void }[] = [];
+  const holdLimit = () => {
+    limits = [];
+    g.setTimeout = (fn: () => void, ms?: number) => {
+      if (ms !== 10_000) return timeout(fn, ms);
+      limits.push({ fn });
+      return limits.at(-1);
+    };
+    g.clearTimeout = (id: unknown) => {
+      if (limits.some((l) => l === id)) limits = limits.filter((l) => l !== id);
+      else stop(id);
+    };
+  };
   try {
-    for (const c of cases)
-      await t.test(c.name, async () => {
+    for (const late of [false, true]) for (const c of cases)
+      await t.test(late ? `${c.name}, after the limit` : c.name, async () => {
+        holdLimit(); // in each subtest: the file's afterEach puts the real timer back
         let answer = () => undefined as void;
         const held = new Promise<void>((ok) => (answer = ok));
         g.fetch = (async () => {
@@ -651,20 +669,43 @@ test("an invite page waits for the peek, and says what is wrong with a link that
           await settle(20);
           assert.equal(passkey(h.out)?.props.disabled, true, "no passkey before the gateway has answered");
           assert.equal(heading(h.out), invited);
+          assert.equal(limits.length, 1, "one limit on the wait");
+          if (late) {
+            limits[0].fn();
+            await settle(20);
+            assert.equal(passkey(h.out)?.props.disabled, false, "a gateway that never answers does not keep the person out");
+            assert.equal(heading(h.out), invited);
+          }
           answer();
           await settle(20);
           assert.equal(heading(h.out), c.heading);
           if (c.says) {
             assert.ok(textOf(h.out).includes(c.says), `its own line, in: ${textOf(h.out)}`);
             assert.equal(passkey(h.out), undefined, "no passkey for a dead link");
-          } else assert.equal(passkey(h.out)?.props.disabled, false, "the person can join");
+          } else {
+            if (c.code) {
+              const type = async (value: string) => {
+                const input = find(h.out, "input")[0].props as { onChange?: (e: unknown) => void };
+                input.onChange?.({ target: { value } });
+                await settle(20);
+              };
+              assert.equal(passkey(h.out)?.props.disabled, true, "not before the code is typed");
+              await type("12345");
+              assert.equal(passkey(h.out)?.props.disabled, true, "not with five digits");
+              await type("123456");
+            }
+            assert.equal(passkey(h.out)?.props.disabled, false, "the person can join");
+          }
           if (c.name !== "unknown") assert.ok(!textOf(h.out).includes("does not know this link"));
           assert.ok(find(h.out, "button").some((e) => textOf(e.props.children) === "Sign in another way"), "always a way out");
         } finally {
           h.unmount();
         }
+        assert.equal(limits.length, 0, "leaving the page clears the limit");
       });
   } finally {
+    g.setTimeout = timeout;
+    g.clearTimeout = stop;
     for (const k of ["location", "window", "localStorage", "fetch"] as const) {
       if (saved[k] === undefined) delete g[k];
       else g[k] = saved[k];

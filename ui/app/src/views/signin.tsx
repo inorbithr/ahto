@@ -338,13 +338,17 @@ export function SignInPage({ failed, again, onIn, onOut }: { failed: string; aga
   );
 }
 
+/** The longest the invite page keeps its passkey button off while the gateway has not answered the peek. */
+const PEEK_WAIT_MS = 10_000;
+
 /** The window for a person who opened an invite link (`/invite#TOKEN`) and is not signed in. It peeks at the invite (no
  *  secret comes back) and says who invited them, what they get, for how long, how to install ahto and the one join
  *  command with a Copy button, beside "Create passkey", which makes a passkey for this host and joins with it
  *  (identity.ts joinWithInvite). An invite with a code asks for it. A used, expired or withdrawn link, or one the
- *  gateway does not know, says so and offers the usual sign-in page. The passkey button waits for the peek's answer, so a
- *  dead link never leaves a passkey behind; a peek that fails for another reason (network, rate limit) still lets the
- *  person join, and the join says why if the link is no good. */
+ *  gateway does not know, says so and offers the usual sign-in page. The passkey button waits for the peek's answer, but
+ *  no longer than PEEK_WAIT_MS, so a dead link leaves no passkey behind and a gateway that never answers does not keep
+ *  the person out; a later answer still counts. A peek that fails for another reason (network, rate limit) still lets
+ *  the person join, and the join says why if the link is no good. */
 export function InvitePage({ token, onToken, onIn, onOther }: { token: string | null; onToken?: (t: string) => void; onIn: (a: SessionAnswer, how?: "code" | "passkey") => void; onOther: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -357,6 +361,7 @@ export function InvitePage({ token, onToken, onIn, onOther }: { token: string | 
     let live = true;
     setPeek(null);
     setAsked("pending");
+    const limit = setTimeout(() => setAsked((a) => (a === "pending" ? "settled" : a)), PEEK_WAIT_MS);
     peekInvite(token).then(
       (p) => {
         if (!live) return;
@@ -367,6 +372,7 @@ export function InvitePage({ token, onToken, onIn, onOther }: { token: string | 
     );
     return () => {
       live = false;
+      clearTimeout(limit);
     };
   }, [token]);
   const needsCode = peek?.state === "STATE_NEEDS_CODE";

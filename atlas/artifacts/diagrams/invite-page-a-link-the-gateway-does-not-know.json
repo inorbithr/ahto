@@ -25,9 +25,16 @@
       "label": "valid, network error, rate limit",
       "style": "flow",
       "to": "join"
+    },
+    {
+      "from": "page",
+      "label": "no answer in 10 s",
+      "state": "new",
+      "style": "flow",
+      "to": "join"
     }
   ],
-  "height": 356,
+  "height": 386,
   "kind": "diagram",
   "nodes": [
     {
@@ -41,15 +48,15 @@
       "y": 120
     },
     {
-      "detail": "button off until the peek answers",
-      "h": 60,
+      "detail": "button off until the peek answers, 10 s at most",
+      "h": 80,
       "id": "page",
       "kind": "web",
       "name": "InvitePage",
       "state": "changed",
-      "w": 210,
+      "w": 250,
       "x": 230,
-      "y": 120
+      "y": 110
     },
     {
       "detail": "unchanged; limited per address",
@@ -58,7 +65,7 @@
       "kind": "gateway",
       "name": "PeekInvite",
       "w": 210,
-      "x": 540,
+      "x": 600,
       "y": 120
     },
     {
@@ -69,8 +76,8 @@
       "name": "This invite can't be used",
       "state": "new",
       "w": 290,
-      "x": 170,
-      "y": 270
+      "x": 150,
+      "y": 300
     },
     {
       "detail": "valid, needs a code, or the peek failed otherwise",
@@ -79,11 +86,11 @@
       "kind": "key",
       "name": "Create passkey",
       "w": 290,
-      "x": 500,
-      "y": 270
+      "x": 560,
+      "y": 300
     }
   ],
-  "text": "Person (opens /invite#TOKEN)\nInvitePage (button off until the peek answers) (changed)\nPeekInvite (unchanged; limited per address)\nThis invite can't be used (unknown, used, expired, withdrawn: own line, no passkey) (new)\nCreate passkey (valid, needs a code, or the peek failed otherwise)\nPerson → InvitePage: link\nInvitePage → PeekInvite: asks once\nPeekInvite → This invite can't be used: not found, or a closed state (new)\nPeekInvite → Create passkey: valid, network error, rate limit",
+  "text": "Person (opens /invite#TOKEN)\nInvitePage (button off until the peek answers, 10 s at most) (changed)\nPeekInvite (unchanged; limited per address)\nThis invite can't be used (unknown, used, expired, withdrawn: own line, no passkey) (new)\nCreate passkey (valid, needs a code, or the peek failed otherwise)\nPerson → InvitePage: link\nInvitePage → PeekInvite: asks once\nPeekInvite → This invite can't be used: not found, or a closed state (new)\nPeekInvite → Create passkey: valid, network error, rate limit\nInvitePage → Create passkey: no answer in 10 s (new)",
   "title": "Invite page: a link the gateway does not know",
-  "width": 806
+  "width": 866
 }
