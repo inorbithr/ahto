@@ -35,3 +35,21 @@ The probe key moves to `/usr/share/keyrings/ahto-apt-probe.gpg` (root 0644, vari
 # What stays unproven
 
 Only `ansible-playbook --syntax-check` and ansible-lint ran, on the Mac; no host was changed and the play was not run against one.
+
+# The lake folder too (added 2026-12-22)
+
+Diagram: art-c856d4a60d458b80e7f5 (artifacts/diagrams/lake-folder-access.json)
+
+Asked: give `/var/lib/ahto/lake` the same treatment as `/etc/ahto`. The lake holds the crawled history of every repository the host serves, so only the service and its group should enter it.
+
+Found (2026-12-22, read from the role):
+
+- `users.yml` listed the lake without a mode, so it took the loop's default, 0755. The files inside are already 0640 and the folders 0750 when `ahto` writes them (`UMask=0027` in `ahto.service`), so the top folder was the one place that said otherwise.
+- Everything that uses the lake runs as `ahto`, or as `ahto-publish` with `SupplementaryGroups=ahto` (`ahto-bundle`). The `DynamicUser` units (the apt probe, the health probe, `ahto-failed@`) and Caddy do not read it.
+- The later task that opens the lake to the group (`g+rX`) adds nothing to a 0750 folder, so the two tasks do not undo each other and a second run stays without changes.
+
+Decided: the lake is `ahto:ahto` 0750, set where the folder is made. The site and speed folders keep 0755, because Caddy serves them.
+
+Built: the mode in `users.yml`, and a check in `scripts/deploy-check.sh ansible-docker` that reads both folders after a run and fails unless they are `750 root:ahto` and `750 ahto:ahto`. Before this, nothing tested the mode of either folder. The check runs in the `ansible-converge` workflow.
+
+Not proven: no host was changed. A host set up earlier gets the new mode on its next run.

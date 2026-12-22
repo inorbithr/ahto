@@ -10,7 +10,7 @@ ahto_domain: ""
 ahto_listen: 127.0.0.1:8080
 # Cloudflare's published proxy ranges, the only peers whose CF-Connecting-IP Caddy believes
 # (Caddyfile.j2). Source: https://www.cloudflare.com/ips-v4 and https://www.cloudflare.com/ips-v6,
-# read 2026-12-17. Refresh when Cloudflare changes the lists.
+# read 2026-12-22. `scripts/deploy-check.sh cloudflare-ranges` compares the two (monthly in CI) and names what to edit here.
 ahto_cloudflare_ranges:
   - 173.245.48.0/20
   - 103.21.244.0/22
@@ -121,10 +121,14 @@ ahto_tester_link_cookie_days: 7
 # The shared secret: one copy for ahto (root:ahto 0640) and one for Caddy (root:caddy 0640), made on the host.
 ahto_tester_link_secret_file: /etc/ahto/tester-link.secret
 ahto_tester_link_caddy_secret_file: /etc/caddy/tester-link.secret
-# The bcrypt hash of the password (not a secret; the Caddyfile holds it) and the password itself (root 0600), which
+# The bcrypt hash of the password (not a secret) and the password itself (root 0600), which
 # the owner reads once over ssh and deletes. No agent reads it; a rerun does not make a new one while the secret exists.
 ahto_tester_link_hash_file: /etc/caddy/tester-link.hash
 ahto_tester_link_password_file: /root/ahto-tester-link.password
+# The user and that hash as one line, "tester <hash>" (root:caddy 0640), which Caddy imports wherever it asks for the
+# password: here, and on another site of this host that shares the login. It is imported as "<file>*", so that a missing
+# file is no error: no other file may start with this name.
+ahto_tester_link_users_file: /etc/caddy/tester-link.users
 # The owner of ahto.yaml after the block edit (root; the test of the step runs as a user).
 ahto_tester_link_config_owner: root
 # The check blockinfile runs on the candidate file before it is put in place: it must parse, with no repeated key.

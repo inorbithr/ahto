@@ -3,7 +3,7 @@
 // Severity is one red ramp (--sev-*, styles.css), the worst the strongest; a check's level is a status colour
 // that always comes with its icon and words. Every mark has a hover tooltip (a tap on a phone) through useTip,
 // and its numbers are also written as text or a table.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { CircleHelp } from "lucide-react";
 import { timestampMs, type Timestamp } from "@bufbuild/protobuf/wkt";
 import type { ReactNode } from "react";

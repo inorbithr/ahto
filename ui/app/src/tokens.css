@@ -1,0 +1,157 @@
+/* ahto's design tokens (docs/design-tokens.md is the table; test/design-tokens.test.ts checks this file against it).
+   Moved into ui/app on 2026-12-22 from the InOrbit SDK's frame tokens (Apache-2.0, Copyright 2026 InOrbit d.o.o.,
+   an outside UI kit) and trimmed to what ahto uses: the unused grey-scale aliases, the always-dark
+   island set and the canvas and link tokens are left out. The neutrals stay oklch; the test renders them to hex.
+   Import it after "tailwindcss". */
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  /* amber: the mark's dot, live dots, strokes. Never body text on light: amber-ink is the text colour. */
+  --brand-amber: #ff9e1b;
+  --amber-ink: #9a5600;
+  --live: #22c55e;
+  --ink-2: #404040;
+  --panel: #fafafa;
+  --line: oklch(0.922 0 0);
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: var(--line);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --radius: 0.625rem;
+  --sidebar: var(--panel);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.955 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
+  --success: oklch(0.545 0.166 156.743);
+  --warning: oklch(0.666 0.179 58.318);
+  /* White, for Tailwind's white (it stays white in dark mode). */
+  --l-background: oklch(1 0 0);
+  /* Muted tones for kinds of things (the canvas, PRD 0065, and the code view). */
+  --tone-plain: oklch(0.62 0 0);
+  --tone-blue: oklch(0.58 0.11 250);
+  --tone-green: oklch(0.56 0.11 155);
+  --tone-teal: oklch(0.58 0.09 195);
+  --tone-violet: oklch(0.56 0.13 295);
+  --tone-red: oklch(0.58 0.15 28);
+  color-scheme: light;
+}
+
+html.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.715 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --amber-ink: #ff9e1b;
+  --ink-2: #d4d4d4;
+  --panel: #121212;
+  --line: oklch(0.269 0 0);
+  --border: var(--line);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --sidebar: var(--panel);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.922 0 0);
+  --sidebar-primary-foreground: oklch(0.205 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 8%);
+  --sidebar-ring: oklch(0.556 0 0);
+}
+
+/* Dark, whether the window is light or dark: the status colours and tones for dark ground. */
+html.dark {
+  --destructive: oklch(0.704 0.191 22.216);
+  --success: oklch(0.724 0.144 163.278);
+  --warning: oklch(0.795 0.184 86.047);
+  --tone-plain: oklch(0.6 0 0);
+  --tone-blue: oklch(0.7 0.11 250);
+  --tone-green: oklch(0.72 0.12 155);
+  --tone-teal: oklch(0.72 0.09 195);
+  --tone-violet: oklch(0.7 0.13 295);
+  --tone-red: oklch(0.7 0.14 28);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, system-ui, "Helvetica Neue", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-amber: var(--brand-amber);
+  --color-amber-ink: var(--amber-ink);
+  --color-live: var(--live);
+  --color-ink-2: var(--ink-2);
+  --color-panel: var(--panel);
+  /* Amber is the theme's accent; without a theme accent it stays Tailwind's amber. Red, emerald,
+     sky and violet stay status colours, as on the console. */
+  --color-white: var(--l-background);
+  --color-amber-50: var(--amber-50, oklch(98.7% 0.022 95.277));
+  --color-amber-100: var(--amber-100, oklch(96.2% 0.059 95.617));
+  --color-amber-200: var(--amber-200, oklch(92.4% 0.12 95.746));
+  --color-amber-300: var(--amber-300, oklch(87.9% 0.169 91.605));
+  --color-amber-400: var(--amber-400, oklch(82.8% 0.189 84.429));
+  --color-amber-500: var(--amber-500, oklch(76.9% 0.188 70.08));
+  --color-amber-600: var(--amber-600, oklch(66.6% 0.179 58.318));
+  --color-amber-700: var(--amber-700, oklch(55.5% 0.163 48.998));
+  --color-amber-800: var(--amber-800, oklch(47.3% 0.137 46.201));
+  --color-amber-900: var(--amber-900, oklch(41.4% 0.112 45.904));
+  --color-amber-950: var(--amber-950, oklch(27.9% 0.077 45.635));
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}

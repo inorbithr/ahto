@@ -121,6 +121,7 @@ func TestNotOurs(t *testing.T) {
 		{"/home/u/.local/bin/ahto", "v0.2.2-36-gabc1234", false},
 		{"/opt/homebrew/Cellar/ahto/0.2.0/bin/ahto", "v0.2.0-1-gabc1234", true},
 		{"/home/u/.local/bin/ahto", "v0.3.0-edge.2", true},
+		{"/home/u/.local/bin/ahto", "v0.2.11-rc.1", true},
 		{"/home/u/.local/bin/ahto", "v0.3.0-edge.2-3-gabc1234-dirty", false},
 		{"/home/u/.local/bin/ahto", "v0.2.4-3-gabc1234", false},
 		{"/home/u/.local/bin/ahto", "unknown", true}, // cannot tell what it is: fail closed

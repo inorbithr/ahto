@@ -60,17 +60,19 @@ var stableTag = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 // semver too, so semver alone cannot tell.
 var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+(-edge\.\d+)?$`)
 
-// IsRelease says whether version names a release, not a build from source.
+// IsRelease says whether version names a stable or edge release. A release candidate is not one,
+// though it is signed: IsTag tells a signed release of any kind from a build from source.
 func IsRelease(version string) bool { return releaseTag.MatchString(version) }
 
 // IsStable says whether version is a stable release, vX.Y.Z, not an edge prerelease. What is
 // offered as an update is stable only, until channel selection comes with RFC 0054.
 func IsStable(version string) bool { return stableTag.MatchString(version) }
 
-// Newer says whether latest is a later stable release than current. Either one not being a
-// release, or latest being an edge prerelease, makes it false.
+// Newer says whether latest is a later stable release than current. A build from source as
+// current, or a prerelease as latest, makes it false; a release candidate is older than its
+// stable release.
 func Newer(current, latest string) bool {
-	return IsRelease(current) && IsStable(latest) && semver.Compare(latest, current) > 0
+	return IsTag(current) && IsStable(latest) && semver.Compare(latest, current) > 0
 }
 
 // Asset is the release archive for a target, in Go's names: ahto-darwin-arm64.tar.gz, and
@@ -241,7 +243,7 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	if want == "" {
 		want = s.Tag
 	}
-	if cur := c.Current; IsRelease(cur) && semver.Compare(s.Tag, cur) < 0 && !c.AllowDowngrade {
+	if cur := c.Current; IsTag(cur) && semver.Compare(s.Tag, cur) < 0 && !c.AllowDowngrade {
 		return "", fmt.Errorf("%s is older than the running %s: an upgrade never goes back; to install it on purpose run `ahto upgrade --version %s --allow-downgrade`", s.Tag, cur, s.Tag)
 	}
 	wantBin, ok := s.Binaries[PlatformKey(name)]

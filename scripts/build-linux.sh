@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 TARGET="${1:?usage: build-linux.sh linux/amd64|linux/arm64}"
 : "${BUILD_IMAGE:?BUILD_IMAGE is the pinned Alpine Go image}"
 export TARGET
-docker run --rm --security-opt no-new-privileges -v "$PWD:/src" -w /src -e TARGET -e AHTO_VERSION -e AHTO_BUNDLE_KEY -e AHTO_GOOGLE_CLIENT_SECRET -e AHTO_STATIC=1 -e AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a \
+docker run --rm --security-opt no-new-privileges -v "$PWD:/src" -w /src -e TARGET -e AHTO_VERSION -e AHTO_BUNDLE_KEY -e AHTO_GOOGLE_CLIENT_SECRET -e GITHUB_ACTIONS -e AHTO_STATIC=1 -e AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a \
 	-e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" "$BUILD_IMAGE" sh -ec '
 		apk add --no-cache build-base git mimalloc2-dev=2.5.2-r0
 		git config --global --add safe.directory /src

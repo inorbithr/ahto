@@ -1806,6 +1806,13 @@ On a platform with no owner check the command refuses with "no owner check on th
 guard runs `verify`, not the agent that wants the merge, and its keys come from the node's paired-device store
 or from key ids pinned in the guard's own config. A keys file the gated agent can write proves nothing.
 
+Since 2026-12-22 three more cases are refused (issue #1831). The folder must belong to the user or to root, because
+its owner can replace the file whatever its mode says. A named pipe is refused at once: the open no longer waits
+for a writer. A file over 1 MiB is refused; before, only its first 1 MiB was read, so a key further down looked
+unknown. Only the folder that holds the file is checked, not the folders above it.
+
+Diagram: art-dd49394e326571a8d140 (artifacts/diagrams/ahto-ask-verify-how-the-keys-file-is-checked.json)
+
 **What `ahto ask verify --record <file> --pr owner/repo#n --head <sha> --keys <file>` checks**, in order: the
 key id names a known key; the signature is valid over `DomainDigest("ahto-phone-answer-v1", signed)` and its
 s is the low one; the signed bytes parse by the strict rule (no unknown or repeated key, plain integers, no

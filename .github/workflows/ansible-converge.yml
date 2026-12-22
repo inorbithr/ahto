@@ -6,6 +6,11 @@
 # with no docker. It runs only when the role or its script changes and it is not a required
 # check, so a skipped run never blocks a merge. Actions are pinned to commits (tags read
 # 2026-12-02, same pins as tla.yml).
+#
+# The second job compares the Cloudflare ranges the role trusts with the lists Cloudflare publishes
+# (#1822). It also runs on the first of each month, because those lists change without a commit here;
+# the converge does not run then. `gh workflow run ansible-converge.yml` starts both by hand. GitHub
+# mails a failed scheduled run to whoever last changed the cron line.
 name: ansible-converge
 
 on:
@@ -18,6 +23,9 @@ on:
       - ".github/workflows/ansible-converge.yml"
   pull_request:
     paths: *paths
+  schedule:
+    - cron: "23 5 1 * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -29,6 +37,7 @@ concurrency:
 jobs:
   converge:
     name: converge
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -36,3 +45,13 @@ jobs:
         with:
           persist-credentials: false
       - run: scripts/deploy-check.sh ansible-docker
+
+  cloudflare-ranges:
+    name: cloudflare ranges
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/deploy-check.sh cloudflare-ranges

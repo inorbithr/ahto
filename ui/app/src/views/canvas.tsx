@@ -6,7 +6,7 @@
 // iohr.canvas v3 shape. atlas/prd/0002-ahto-ui-code-browser.md, chunk 29. Written for ahto on 2026-11-24.
 import "@xyflow/react/dist/style.css";
 import "../canvas.css";
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import {
   Background,
   BackgroundVariant,

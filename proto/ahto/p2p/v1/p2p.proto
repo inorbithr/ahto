@@ -596,6 +596,12 @@ message CreateNetworkRequest {
   // be added. Without it that case is refused (settings_invalid, metadata
   // can_move_announce=true).
   bool move_announce = 4;
+  // Make this node the network's identity authority (authority.member, RFC 0059): with
+  // takes_invites it also writes the founding log, so after the restart the identity service
+  // runs and the founder signs in. Only one saved network may be the authority: when another
+  // is, or takes_invites is off, the network is made as without this flag and the response
+  // says so (identity_authority false, with the reason). Off by default.
+  bool identity_authority = 5;
 }
 
 // CreateNetworkResponse is the output of CreateNetwork.
@@ -615,6 +621,12 @@ message CreateNetworkResponse {
   string fingerprint = 6;
   // The id of the network the global p2p.announce moved into, when move_announce moved it.
   string moved_announce_to = 7;
+  // Whether the network was made the identity authority (authority.member saved, founding log
+  // written). False without the request's identity_authority.
+  bool identity_authority = 8;
+  // Why a requested identity_authority was not done: "needs_takes_invites", or
+  // "authority_exists:<network>" naming the saved network that is the authority. Empty otherwise.
+  string identity_authority_reason = 9;
 }
 
 // AdmitMemberRequest is the input of AdmitMember. It holds secrets.

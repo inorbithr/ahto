@@ -239,3 +239,48 @@ start time, listen settings and the surface list (`surfaceList` in `src/protocol
 - No endpoint returns the settings in effect, so log, adapter and timeout values are defaults, not live.
 - No way to change a setting from the UI.
 - No screenshots.
+
+## 2026-12-22: ahto's design system lives in ui/app
+
+Diagram: art-591ab72caf08e4e67186 (artifacts/diagrams/ui-design-system.json)
+
+### What was asked
+
+The owner decided ahto's design system on 2026-12-22: its own tokens, fonts and mark, kept in this
+repository. The values are in `docs/design-tokens.md`.
+
+### What was found (ui/app at main, 2026-12-22)
+
+- `@inorbithr/ui`, pinned to sdk commit `92464e85`, was used for two modules only, `frame/cn` and
+  `frame/context-menu` (with `context-menu-core`), and for `frame/tokens.css`. The Frame and the
+  sidebar of the first copy are gone from ahto.
+- No ahto page opens the context menu: the app mounts `ContextMenuHost`, and draws the menu's
+  keycaps (`Keys`) in every key hint.
+- The mark was drawn twice in ui/app (`public/favicon.svg` and inline paths in `brand.tsx`);
+  `docs/images/logo.svg` is a byte copy of the favicon.
+- There was one `cn` helper (the kit's) and no local token file.
+
+### What moved
+
+- `ui/app/src/cn.ts`, `context-menu.tsx`, `context-menu-core.ts`: copied from the SDK (Apache-2.0,
+  headers kept). The SDK was not changed.
+- `ui/app/src/tokens.css`: the kit's tokens, trimmed to what ahto uses, set to the table. New:
+  `--amber-ink` (amber text on light backgrounds), `--live`, `--ink-2`, `--panel`, `--line`.
+- The dependency and its pin left `package.json`, the lockfile and `pnpm-workspace.yaml`.
+- Inter Variable and Geist Mono Variable are npm packages built into the UI; no font is loaded from
+  another host.
+- `brand.tsx` reads `public/favicon.svg`.
+- `ui/app/test/design-tokens.test.ts` compares `tokens.css` with the table, so drift fails CI.
+
+### Why
+
+ahto is public and its look should not depend on a pinned commit of another repository for two
+helpers and a stylesheet. One token file with a test keeps the look and its documentation the same.
+
+### Not done
+
+- The context menu is kept although no page opens it; removing it, or giving pages a menu, is a
+  later choice. Only its keycaps are in use.
+
+The two fonts are under the SIL Open Font License 1.1: their copyright lines and the licence text ship in the
+built UI (`ui/app/public/font-licences.txt`), and `NOTICE` names them.

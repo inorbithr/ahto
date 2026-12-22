@@ -14,7 +14,7 @@
 // before and after as cards. The time bar's months and Play travel with `vs` set, so stepping through time
 // shows what each step changed.
 import { timestampMs } from "@bufbuild/protobuf/wkt";
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { ChevronDown, ChevronUp, Crosshair, Download, History, Link2, X } from "lucide-react";
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { ApiError, RPC, unserved, useLoad } from "../api.ts";

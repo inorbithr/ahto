@@ -292,19 +292,21 @@ class JoinNetworkResponse(_message.Message):
     def __init__(self, network: _Optional[str] = ..., fingerprint: _Optional[str] = ..., peer_id: _Optional[str] = ..., invite_id: _Optional[str] = ..., settings: _Optional[str] = ..., restart_required: _Optional[bool] = ..., grant_key: _Optional[str] = ..., moved_announce_to: _Optional[str] = ...) -> None: ...
 
 class CreateNetworkRequest(_message.Message):
-    __slots__ = ("network", "listen", "takes_invites", "move_announce")
+    __slots__ = ("network", "listen", "takes_invites", "move_announce", "identity_authority")
     NETWORK_FIELD_NUMBER: _ClassVar[int]
     LISTEN_FIELD_NUMBER: _ClassVar[int]
     TAKES_INVITES_FIELD_NUMBER: _ClassVar[int]
     MOVE_ANNOUNCE_FIELD_NUMBER: _ClassVar[int]
+    IDENTITY_AUTHORITY_FIELD_NUMBER: _ClassVar[int]
     network: str
     listen: _containers.RepeatedScalarFieldContainer[str]
     takes_invites: bool
     move_announce: bool
-    def __init__(self, network: _Optional[str] = ..., listen: _Optional[_Iterable[str]] = ..., takes_invites: _Optional[bool] = ..., move_announce: _Optional[bool] = ...) -> None: ...
+    identity_authority: bool
+    def __init__(self, network: _Optional[str] = ..., listen: _Optional[_Iterable[str]] = ..., takes_invites: _Optional[bool] = ..., move_announce: _Optional[bool] = ..., identity_authority: _Optional[bool] = ...) -> None: ...
 
 class CreateNetworkResponse(_message.Message):
-    __slots__ = ("network", "peer_id", "settings", "restart_required", "takes_invites", "fingerprint", "moved_announce_to")
+    __slots__ = ("network", "peer_id", "settings", "restart_required", "takes_invites", "fingerprint", "moved_announce_to", "identity_authority", "identity_authority_reason")
     NETWORK_FIELD_NUMBER: _ClassVar[int]
     PEER_ID_FIELD_NUMBER: _ClassVar[int]
     SETTINGS_FIELD_NUMBER: _ClassVar[int]
@@ -312,6 +314,8 @@ class CreateNetworkResponse(_message.Message):
     TAKES_INVITES_FIELD_NUMBER: _ClassVar[int]
     FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
     MOVED_ANNOUNCE_TO_FIELD_NUMBER: _ClassVar[int]
+    IDENTITY_AUTHORITY_FIELD_NUMBER: _ClassVar[int]
+    IDENTITY_AUTHORITY_REASON_FIELD_NUMBER: _ClassVar[int]
     network: str
     peer_id: str
     settings: str
@@ -319,7 +323,9 @@ class CreateNetworkResponse(_message.Message):
     takes_invites: bool
     fingerprint: str
     moved_announce_to: str
-    def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., settings: _Optional[str] = ..., restart_required: _Optional[bool] = ..., takes_invites: _Optional[bool] = ..., fingerprint: _Optional[str] = ..., moved_announce_to: _Optional[str] = ...) -> None: ...
+    identity_authority: bool
+    identity_authority_reason: str
+    def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., settings: _Optional[str] = ..., restart_required: _Optional[bool] = ..., takes_invites: _Optional[bool] = ..., fingerprint: _Optional[str] = ..., moved_announce_to: _Optional[str] = ..., identity_authority: _Optional[bool] = ..., identity_authority_reason: _Optional[str] = ...) -> None: ...
 
 class AdmitMemberRequest(_message.Message):
     __slots__ = ("network", "peer_id", "name", "roles", "invite_id", "expires", "grant_key", "grant_ttl_seconds", "signing_key")

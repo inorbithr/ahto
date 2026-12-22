@@ -3,7 +3,7 @@
 // hand in SVG and CSS on the theme's tokens with no chart library. Every mark has a hover tooltip (a tap on
 // a phone) through useTip, and its numbers are also written as text. The Security lens's own charts
 // (severity, safety ring, risk matrix, scatter) stay in views/security-charts.tsx and draw on these.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "./cn.ts";
 import { ShieldAlert, ShieldCheck, ShieldQuestion, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
