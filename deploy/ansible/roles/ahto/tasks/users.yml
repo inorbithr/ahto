@@ -15,7 +15,8 @@
     group: "{{ item.group | default('root') }}"
     mode: "{{ item.mode | default('0755') }}"
   loop:
-    - { path: /var/lib/ahto/lake, owner: ahto, group: ahto }
+    # Only the service and its group enter the lake: it holds the crawled history of every repository.
+    - { path: /var/lib/ahto/lake, owner: ahto, group: ahto, mode: "0750" }
     # Readable by the service through its group only (the ahto group exists since the user task above).
     - { path: /etc/ahto, group: ahto, mode: "0750" }
     - { path: /var/lib/ahto-speed, owner: ahto, group: ahto }
