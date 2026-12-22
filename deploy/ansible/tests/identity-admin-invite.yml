@@ -29,19 +29,7 @@
           esac
 
     - name: Start the stub gateway
-      ansible.builtin.command:
-        argv: [python3, "{{ playbook_dir }}/stub-gateway.py", "{{ scratch.path }}"]
-      async: 300
-      poll: 0
-
-    - name: Wait for its port
-      ansible.builtin.wait_for:
-        path: "{{ scratch.path }}/port"
-
-    - name: Read its port
-      ansible.builtin.slurp:
-        src: "{{ scratch.path }}/port"
-      register: gw_port
+      ansible.builtin.include_tasks: stub-gateway-start.yml
 
     - name: Write the values the child run gets
       ansible.builtin.copy:
@@ -54,7 +42,7 @@
           ahto_relay_become: false
           ahto_relay_home: "{{ scratch.path }}/home"
           ahto_config_path: "{{ scratch.path }}/ahto.yaml"
-          ahto_identity_url: "http://127.0.0.1:{{ gw_port.content | b64decode }}"
+          ahto_identity_url: "http://127.0.0.1:{{ gateway_port.content | b64decode }}"
           ahto_identity_admin_invite_file: "{{ scratch.path }}/root/ahto-admin-invite.token"
 
     - name: Make the invite directory
@@ -133,7 +121,7 @@
           ahto_relay_become: false
           ahto_relay_home: "{{ scratch.path }}/home"
           ahto_config_path: "{{ scratch.path }}/ahto.yaml"
-          ahto_identity_url: "http://127.0.0.1:{{ gw_port.content | b64decode }}"
+          ahto_identity_url: "http://127.0.0.1:{{ gateway_port.content | b64decode }}"
           ahto_identity_admin_invite_file: "{{ scratch.path }}/root/second.token"
 
     - name: Make the sign-out do nothing, and a new node-key session live
