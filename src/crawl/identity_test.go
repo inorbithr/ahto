@@ -100,3 +100,28 @@ func TestFindAtSignIsNotAUserInAPath(t *testing.T) {
 		}
 	}
 }
+
+func TestAnyKeyJudgesEveryRepositoryOfAName(t *testing.T) {
+	gone := "1"
+	c := NewCatalog(
+		lake.RepositoryRow{RepoID: "1", IdentityKey: "file:/a/shared", DisplayName: "shared"},
+		lake.RepositoryRow{RepoID: "2", IdentityKey: "file:/b/shared.git", DisplayName: "file:/b/shared.git"},
+		lake.RepositoryRow{RepoID: "3", IdentityKey: "github.com/acme/api", DisplayName: "github.com/acme/api", RemovedRun: &gone},
+	)
+	for _, tc := range []struct {
+		name, key string
+		want      bool
+	}{
+		{"shared", "file:/a/shared", true},
+		{"shared", "file:/b/shared.git", true}, // shown by its folder
+		{"2", "file:/b/shared.git", true},
+		{"acme/api", "github.com/acme/api", true}, // removed
+		{"api", "file:/a/shared", false},
+		{"", "github.com/acme/api", true},
+		{"none", "file:/a/shared", false},
+	} {
+		if got := c.AnyKey(tc.name, func(key string) bool { return key == tc.key }); got != tc.want {
+			t.Errorf("AnyKey(%q) for %s = %v, want %v", tc.name, tc.key, got, tc.want)
+		}
+	}
+}

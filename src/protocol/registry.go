@@ -124,10 +124,11 @@ type Options struct {
 	// before (atlas/prd/0017).
 	Tester func(c *Caller) string
 	// Redact, when set, is asked once for each call Authorize let through and may return a
-	// function that edits each answer of the call before any surface sends it, for the rows the
-	// caller may not see (identity.Service.Redact, the never_share list). Nil, or a nil return,
-	// leaves the answers as the backend sent them.
-	Redact func(c *Caller, rpc *transcode.Rpc) func(proto.Message)
+	// function that edits each answer of the call before any surface sends it, for the records the
+	// caller may not see (identity.Service.Redact, the never_share list). An error it returns takes
+	// the answer's place: it is the status of a call with one answer, and a stream goes on with its
+	// next answer. Nil, or a nil return, leaves the answers as the backend sent them.
+	Redact func(c *Caller, rpc *transcode.Rpc) func(proto.Message) error
 	// RecheckEvery is the longest an idle stream goes between rechecks. 0 is
 	// DefaultRecheckEvery.
 	RecheckEvery time.Duration

@@ -92,8 +92,9 @@ public gateway's anonymous reads; (8) peer fetch, once built (RFC 0013, RFC 0049
      answer by `identity.Service.Redact` (`protocol.Options.Redact`, applied in `Stream.Recv`, so
      every surface, unary and stream, gets it): the elements of any list whose rows carry an
      `identity_key`, `repo`, `repository` or `repository_id` that resolves to a barred repository,
-     or whose `task_id` is a task of one, judged on the element or on a message it holds one level
-     down (the task of a tree node or of a late task).
+     or whose `task_id` is a task of one, judged on the element or on a message it holds at any
+     depth (the task of a tree node or of a late task). An answer that is one such record is
+     judged the same way since 2026-12-22 (last section).
      That covers `ListRepositories`, `WatchSnapshots`, `Search` (a read with an empty `repo` means
      every repository, and was the leak of the first draft) and the lists of tasks and activity.
      `ListFolders` lists folders of the file system, not repositories, and is served as before;
@@ -178,8 +179,12 @@ snapshots and search answers drop the barred repository for a remote admin and a
 for the owner), `TestNeverShareEmptyRepoReads` (a search or an empty-repository read, free SQL, and
 the same calls served when the lake holds nothing barred), `TestSharesNeverBarsWideGlob` (a bad glob
 refuses the list and keeps the one in force), `TestRedactEditsAnswers` (the gateway applies the
-edit on every answer). Bench: `BenchmarkSharesAllows`, `BenchmarkAuthorize`,
-`BenchmarkAuthorizeAdmin` against main, and `BenchmarkSharesAllowsNever` with a list set.
+edit on every answer). For single records: `TestNeverShareFiltersOneRun`,
+`TestNeverShareFiltersOneCrash`, `TestNeverShareReadsEveryFrameOfACrash`,
+`TestNeverShareEmptiesTheAnswerOfAWrite`, `TestNeverShareFiltersEveryAnswer` (every method of every
+service), `TestNoAnswerNamesARepositoryInAMap`, `TestRedactLeavesARefusedMessageOutOfAStream`.
+Bench: `BenchmarkSharesAllows`, `BenchmarkAuthorize`,
+`BenchmarkAuthorizeAdmin` against main, `BenchmarkSharesAllowsNever` with a list set, and `BenchmarkRedact`.
 
 ## Not decided here
 
@@ -191,3 +196,58 @@ red-team re-test of every data-out path are the next steps, in that order, each 
 `BenchmarkAuthorize` 336 to 359 ns/op on main, 343 to 351 ns/op here; `BenchmarkAuthorizeAdmin`
 334 to 339 ns/op on main, 344 to 345 here; both 4 B/op and 1 allocs/op on both. With no list the
 new code adds one atomic load in `barredCall` and one in `Redact`, and no allocation.
+
+## The filter covers single records (2026-12-22)
+
+Asked: the filter should treat an answer that is one record as it treats a row of a list.
+
+Decided and built: `Redact` judges the answer itself and every message below it, and drops barred
+rows from the lists it holds. `barredCall` still refuses a call that names a barred repository or
+task before it runs; this is about answers to calls that did not name one.
+
+| Answer | What the caller gets when it is about a barred repository |
+|---|---|
+| a row of a list, at any depth | the row is left out |
+| one record, on a read | not found, as for a record that does not exist |
+| one record, on a write | an empty message: the write has happened and must not read as failed |
+| one message of a stream | that message is left out and the stream goes on |
+| a crash with a frame in one | not found, whichever goroutine or depth: its panic and raw text say what the frame says |
+
+- A method is a read when `protocol.ReadOnly` says so, the rule the key scopes and MCP use too.
+- A task is judged by its repository and by its issue link, a record of a task by that task.
+- The names are read by a plan made once per message type (`scrubPlan`), so fields that can not
+  name a repository are never visited, and each name in an answer is resolved once.
+- No answer names a repository in a map field. The filter does not look into maps, and a test
+  fails if a new message does.
+- A list of plain names (`repositories`, `partial_repos`, `task_ids`) loses its barred names and
+  keeps the order of the others.
+- A sync job says which repository it is about by its key (`SyncJob.identity_key`), so it is judged
+  after the repository was removed too. A late or planned task carries its repository.
+- Several repositories can show the same name. A name that finds one live repository is judged by
+  that one. Any other name is judged by every repository that carries it, removed ones included,
+  and is barred when one of them is on the list. The cost of failing closed: a record of an
+  unlisted repository is withheld when it shares its display name with a listed one.
+- A search names a repository in `partial_repos` by its display name only when that name finds
+  exactly that repository, else by its id.
+- Counts that a backend summed over every repository are still not recomputed.
+
+`protocol.Options.Redact` now answers an error next to the edit, and `Stream.Recv` is the one place
+that applies it, for unary and stream calls on every surface.
+
+Diagram: art-0900d4a90c5d72a18966 (artifacts/diagrams/never-share-single-records.json)
+
+Bench against main (Apple M4 Pro, 8 runs each, 6 for streams and `Invoke`, alternated, a list of one barred repository):
+
+| Benchmark | main | here | B/op | allocs/op |
+|---|---|---|---|---|
+| `Authorize` | 362.1 ns | 366.6 ns | 4 and 4 | 1 and 1 |
+| `Redact`, no list set | 14.5 ns | 14.7 ns | 0 and 0 | 0 and 0 |
+| `Redact`, 100 repositories | 43.7 µs | 11.3 µs | 9139 to 74 | 407 to 2 |
+| `Redact`, 100 repositories, 10 dropped | 44.1 µs | 15.3 µs | 12.9 to 4.9 KiB | 460 to 95 |
+| `Redact`, 100 tasks | 62.7 µs | 6.1 µs | 11255 to 73 | 608 to 2 |
+| `Redact`, one task | 413 ns | 496 ns | 176 to 24 | 6 to 1 |
+| open a stream | 44.5 µs | 45.0 µs (p = 0.82) | same | same |
+| `Invoke`, a limited key | 3.21 µs | 3.29 µs | same | same |
+
+One task takes 83 ns more because it is now judged. The other `Invoke` benchmarks show no
+significant change.
