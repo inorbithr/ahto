@@ -1,6 +1,6 @@
 import { CANVAS_ADD, Kv, LakeDot, NotYet, RepoMenu, RAIL, Sec, SearchDialog, Shell, shortName, StatusFooter, TopBar, useWorkbenchKeys, type At, type LensId, type RailItem } from "./shell.tsx";
 import { timestampMs } from "@bufbuild/protobuf/wkt";
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { ChevronDown, ChevronLeft, ChevronRight, FolderGit2, GitCommitHorizontal, Info, Pause, Play, Search, Settings, X, ZoomIn } from "lucide-react";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 

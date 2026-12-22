@@ -4,7 +4,7 @@
 // The docs open inside the app's own window (main.tsx hands DocsApp to App): its top bar, its rail in Developer
 // mode, its pages in Simple. Under that: the sidebar with the groups of pages and then the API reference, the page's
 // headings at the right from xl, and a sliding menu on a phone. Search is the app's own ⌘K (views/search.tsx).
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import {
   ArrowLeft,
   ArrowRight,

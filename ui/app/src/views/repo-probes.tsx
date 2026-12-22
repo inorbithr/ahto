@@ -1,6 +1,6 @@
 // "Probes in this repository" under the tree: the open probes whose line is in the repository. Split from
 // workbench.tsx so debug.ts loads with it, not with the entry (study 0073, follow-up 2026-12-14).
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { useLoad } from "../api.ts";
 import { listProbes, LIVE_EVERY, repoProbes } from "../debug.ts";
 import { EYEBROW } from "../parts.tsx";

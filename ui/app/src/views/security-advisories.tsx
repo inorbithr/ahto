@@ -2,7 +2,7 @@
 // EPSS) searched through SecurityService, with filters in the address, charts over what the search found, the
 // table, and one advisory in a drawer (its CVSS vector in words, the KEV entry, the affected ranges, references
 // and the commits of it that are in the lake). Every number is ahto's; the page only lays it out.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { ExternalLink, Search, ShieldAlert, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";

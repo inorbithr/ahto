@@ -2,7 +2,7 @@
 // saved through UpdateSettings (POST /v1/settings, RFC 0011) and each with Reset to default. The Settings rows and the
 // Agents pane's cards both use it; the agents editor's own ChoiceRow, TextRow and SecretRow are gone. The rules (which
 // control, what may change, what a save sends) are in settings-data.ts, where node --test reads them.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { KeyRound, Undo2 } from "lucide-react";
 import { createContext, type FormEvent, useContext, useState } from "react";
 import type { Gate, Setting, SettingsList } from "../agents-settings.ts";

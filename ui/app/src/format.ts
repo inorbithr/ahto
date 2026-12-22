@@ -114,7 +114,7 @@ const JOINERS = new Set(["or", "to", "and", "then", "·"]);
  * A shortcut as written in a key list, in pieces: "⇧⌘Z" is keys, "⌘ click" is the keys ⌘ and the gesture
  * "click", "mouse back or swipe" is two gestures joined by "or", "⌥1 to ⌥9" two keys joined by "to". A gesture
  * is lowercase words (one may run over several words); anything else is keys (letters, glyphs, "Space", "Esc").
- * Shared by the canvas's key sheet and Settings' help, which draw the keys with the SDK's `Keys` (the Mac's caps).
+ * Shared by the canvas's key sheet and Settings' help, which draw the keys with `Keys` from context-menu.tsx (the Mac's caps).
  */
 export function hintParts(combo: string): HintPart[] {
   const out: HintPart[] = [];

@@ -3,7 +3,7 @@
 // events as they come), and the same request on every surface the gateway serves: curl, fetch and Go over REST, JSON-RPC,
 // GraphQL, WebSocket, MQTT, MCP and gRPC. Send goes over the surface of the tab that is open (surface-call.ts); the pure
 // part is in openapi.ts.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { ArrowRight, Bot, Braces, CircleStop, Lock, Play, RotateCcw, Search, Waypoints } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { API, allowedBy, READ_ONLY, type Info } from "../api.ts";
@@ -812,8 +812,8 @@ function AnswerView({ a, stream }: { a: Answer; stream: boolean }) {
         ) : (
           <span className="inline-flex items-center gap-1.5 text-[13px]">
             <span className="relative flex size-2">
-              <span className={cn("absolute inline-flex size-full animate-ping rounded-full opacity-60", connecting ? "bg-warning" : "bg-success")} />
-              <span className={cn("relative inline-flex size-2 rounded-full", connecting ? "bg-warning" : "bg-success")} />
+              <span className={cn("absolute inline-flex size-full animate-ping rounded-full opacity-60", connecting ? "bg-warning" : "bg-live")} />
+              <span className={cn("relative inline-flex size-2 rounded-full", connecting ? "bg-warning" : "bg-live")} />
             </span>
             <span className={connecting ? "text-warning" : "text-success"}>{connecting ? "connecting" : "live"}</span>
             <span className="text-muted-foreground font-mono text-[12.5px] tabular-nums">
