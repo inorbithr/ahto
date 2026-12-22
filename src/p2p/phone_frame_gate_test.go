@@ -235,9 +235,12 @@ func detailGetID(t *testing.T, id string) []byte {
 
 // A Deck load's burst of detail_get frames goes through; frames over the burst are refused alone
 // with rate_limited and the stream stays open (RFC 0052, 2026-12-21). The replies pass the
-// hub's own out queue of phoneOutQueue frames, so a reader drains them as they come, and a few
-// frames go over the burst so one refusal is not lost to a full queue.
+// hub's own out queue of phoneOutQueue frames (a reply offered to a full queue is dropped), so the
+// burst is drained first and the frames over it come after, into an empty queue.
 func TestPhoneDetailBurstIsPacedNotCutOff(t *testing.T) {
+	old := phoneDetailRate
+	phoneDetailRate = 1 // the refill during the send cannot depend on how fast the host runs it
+	t.Cleanup(func() { phoneDetailRate = old })
 	r := newPhoneRig(t)
 	s := r.mustDial(t, 0)
 	mustRecv(t, s)
@@ -252,32 +255,42 @@ func TestPhoneDetailBurstIsPacedNotCutOff(t *testing.T) {
 			frames <- f
 		}
 	}()
-	for i := 0; i < phoneDetailBurst+20; i++ {
+	limited := map[string]bool{}
+	drain := func() {
+		for quiet := false; !quiet; {
+			select {
+			case f, ok := <-frames:
+				if !ok {
+					t.Fatal("the stream was reset by frames over the rate")
+				}
+				if d := f.GetDetail(); d != nil && d.GetRefused() == phoneReasonRateLimited {
+					limited[d.GetRequestId()] = true
+				}
+			case <-time.After(700 * time.Millisecond):
+				quiet = true
+			}
+		}
+	}
+	for i := 0; i < phoneDetailBurst; i++ {
 		sendRawFrame(t, s, detailGetID(t, fmt.Sprint("d", i)))
 	}
-	limited := map[string]bool{}
-	for quiet := false; !quiet; {
-		select {
-		case f, ok := <-frames:
-			if !ok {
-				t.Fatal("the stream was reset by frames over the rate")
-			}
-			if d := f.GetDetail(); d != nil && d.GetRefused() == phoneReasonRateLimited {
-				limited[d.GetRequestId()] = true
-			}
-		case <-time.After(700 * time.Millisecond):
-			quiet = true
+	drain()
+	for i := 0; i < 5; i++ { // at 1 token a second at most one of these is let through
+		sendRawFrame(t, s, detailGetID(t, fmt.Sprint("over", i)))
+	}
+	drain()
+	over := 0
+	for id := range limited {
+		if strings.HasPrefix(id, "over") {
+			over++
+		} else {
+			t.Errorf("%s was refused rate_limited inside the burst", id)
 		}
 	}
-	if len(limited) == 0 {
-		t.Fatal("no frame over the burst was refused rate_limited")
+	if over < 4 {
+		t.Fatalf("%d of 5 frames over the burst were refused rate_limited, want at least 4", over)
 	}
-	for i := 0; i < phoneDetailBurst-100; i++ { // well inside the burst: never refused
-		if limited[fmt.Sprint("d", i)] {
-			t.Errorf("d%d was refused rate_limited inside the burst", i)
-		}
-	}
-	time.Sleep(1100 * time.Millisecond) // the bucket refills; the same stream answers again
+	time.Sleep(1100 * time.Millisecond) // one token refills at 1/s; the same stream answers again
 	sendRawFrame(t, s, detailGetID(t, "after"))
 	for end := time.After(3 * time.Second); ; {
 		select {

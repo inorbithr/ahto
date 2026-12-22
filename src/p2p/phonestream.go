@@ -35,8 +35,7 @@ const (
 	// sending, the ceiling no real phone nears (a detail is typically 1 to 8 KiB); a member is
 	// signed in, paired and holds at most 2 streams, so the ceiling is a bound, not a load. The
 	// bucket sits under phoneFrameBurst, the cap on every frame of any kind.
-	phoneDetailRate  = 1000
-	phoneDetailBurst = 1000
+	phoneDetailBurst = 1000 // the rate is phoneDetailRate, a variable below
 	// A frame over that bucket is refused alone (a detail with a rate_limited reply, the others
 	// dropped) and the stream stays up. Over phoneFloodRefusals refusals within phoneFloodWindow
 	// it is a flood, not a busy Deck, and the stream is reset as before.
@@ -66,6 +65,7 @@ var (
 	// phoneFloodRefusals: refusals within phoneFloodWindow that make a flood (the rate scaled with
 	// the bucket: one second of the refill).
 	phoneFloodRefusals = 1000
+	phoneDetailRate    = 1000 // detail and the like per second per stream; a test slows it so the refill cannot hide a refusal
 )
 
 // newPhoneRate is one stream's limiter: the node's cellLimit (connrate.go) over a single slot,
