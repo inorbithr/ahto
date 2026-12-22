@@ -180,6 +180,10 @@ How long a session lasts depends on the network's session profile, part of its p
   key or passkey signs in again (`POST /v1/identity/signin`). That keeps the session. Either
   way it ends 24 hours after sign-in.
 
+When a session ends, the gateway's log says why in one info line, `identity: session ended`, with the
+`session` id and the `credential` id (never the session's secret) and a `reason`: `signed_out`, `revoked`,
+`credential_removed`, `person_removed`, `person_suspended`, `rekey`, `idle`, `life` or `not_delivered`.
+
 A coding agent signs in the same way: `ahto mcp-headers` signs in with the node's key, so by default
 the session carries the owner's rights, and prints the session as a header for the agent's MCP
 connection (`ahto setup` wires it for Claude Code, see
