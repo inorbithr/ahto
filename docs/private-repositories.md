@@ -87,9 +87,12 @@ never_share:
 - **Refused, not filtered.** Free SQL (`RunQuery`, `StreamQuery`) cannot be narrowed to some
   repositories, and a read with an empty repository that returns counts or authors (such as
   `ListAuthors`) has no rows to filter. A remote caller is refused these while the lake holds a
-  listed repository (removed ones count until a gc), and served them as before when it holds none.
+  listed repository (removed ones count until a gc takes their rows out), and served them as before when it holds none.
   Totals that a call summed over every repository, such as `total_size` of `ListRepositories`, are
   not recomputed.
+- **A removed repository stays on the list.** `ahto repo rm` and `ahto storage gc` take the rows of
+  a repository out of the lake. Tasks, artifacts and pictures that name it stay, and they are judged
+  as before: gc keeps the id, the identity key and the name in `forgotten.json` in the lake's folder.
 - `never_share` needs sign-in on a gateway others reach: with `public` or `protocol.allow_remote`
   and no authority member the node refuses to start, because it could not tell a caller from you.
 - You, on this machine, read them as before.

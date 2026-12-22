@@ -22,6 +22,9 @@ type Catalog struct {
 	// from is the index of the lake each repository's row came from, when the catalog
 	// reads several.
 	from map[string]int
+	// forgotten are the repositories storage gc took out of the lakes. Only AnyKey knows them:
+	// no list, lookup or crawl finds one.
+	forgotten []lake.Forgotten
 }
 
 // NewCatalog is a catalog of the given repositories, as LoadCatalog would hold them.
@@ -52,6 +55,7 @@ func LoadCatalog(ls ...*lake.Lake) (*Catalog, error) {
 		}
 		latest[i] = one.repos
 		remotes = append(remotes, one.remotes)
+		c.forgotten = append(c.forgotten, one.forgotten...)
 	}
 	owner := lake.OwnersOf(latest)
 	for i, rs := range latest {
@@ -84,6 +88,9 @@ func loadCatalog(l *lake.Lake) (*Catalog, error) {
 		c.repos[id] = r
 	}
 	if c.remotes, err = lake.ReadTable[lake.RemoteRow](l, lake.TableRemotes); err != nil {
+		return nil, err
+	}
+	if c.forgotten, err = l.Forgotten(); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -353,13 +360,25 @@ func endsIn(r lake.RepositoryRow, tail string) bool {
 	return ends(r.DisplayName) || ends(r.IdentityKey)
 }
 
-// AnyKey says whether a repository that name may mean, removed ones and several included, has an
-// identity key that match accepts. An empty name means every repository.
+// AnyKey says whether a repository that name may mean has an identity key that match accepts:
+// removed ones, several of one name and those storage gc took out included. An empty name means
+// every repository whose rows the lake still holds.
 func (c *Catalog) AnyKey(name string, match func(key string) bool) bool {
 	tail := nameTail(name)
-	for id, r := range c.repos {
-		if (name == "" || id == name || named(r, name) || lake.DisplayName(r.DisplayName, r.IdentityKey) == name ||
-			(tail != "" && endsIn(r, tail))) && match(r.IdentityKey) {
+	may := func(r lake.RepositoryRow) bool {
+		return r.RepoID == name || named(r, name) || lake.DisplayName(r.DisplayName, r.IdentityKey) == name ||
+			(tail != "" && endsIn(r, tail))
+	}
+	for _, r := range c.repos {
+		if (name == "" || may(r)) && match(r.IdentityKey) {
+			return true
+		}
+	}
+	if name == "" {
+		return false
+	}
+	for _, f := range c.forgotten {
+		if may(lake.RepositoryRow{RepoID: f.RepoID, IdentityKey: f.IdentityKey, DisplayName: f.DisplayName}) && match(f.IdentityKey) {
 			return true
 		}
 	}
