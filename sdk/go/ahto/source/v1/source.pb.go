@@ -1181,7 +1181,10 @@ type SyncJob struct {
 	// What the crawl did, once the job is done.
 	Result *SyncResult `protobuf:"bytes,13,opt,name=result,proto3" json:"result,omitempty"`
 	// While running: the crawl step the job is on, with its counts.
-	Step          *SyncStep `protobuf:"bytes,14,opt,name=step,proto3" json:"step,omitempty"`
+	Step *SyncStep `protobuf:"bytes,14,opt,name=step,proto3" json:"step,omitempty"`
+	// The repository's identity_key, known from the start, also for an add that has no
+	// repository yet.
+	IdentityKey   string `protobuf:"bytes,15,opt,name=identity_key,json=identityKey,proto3" json:"identity_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1312,6 +1315,13 @@ func (x *SyncJob) GetStep() *SyncStep {
 		return x.Step
 	}
 	return nil
+}
+
+func (x *SyncJob) GetIdentityKey() string {
+	if x != nil {
+		return x.IdentityKey
+	}
+	return ""
 }
 
 // SyncStep is the step a running sync job is on.
@@ -7393,7 +7403,8 @@ type SearchGroup struct {
 	// cover only what it read in time, and 0 hits does not mean the text is not there.
 	// Ask again with a longer timeout, or use RunQuery over blob_contents.
 	Partial bool `protobuf:"varint,5,opt,name=partial,proto3" json:"partial,omitempty"`
-	// The repositories, by display name, whose search ran out of time.
+	// The repositories whose search ran out of time: each by its display name, or by its id
+	// when another repository is shown by the same name.
 	PartialRepos []string `protobuf:"bytes,6,rep,name=partial_repos,json=partialRepos,proto3" json:"partial_repos,omitempty"`
 	// The first hits, best first. A name is ranked by how the text matches it: the whole
 	// name, then its start, then the start of a word in it, then anywhere. Commits are
@@ -9221,7 +9232,7 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x15WatchSyncJobsResponse\x12\x14\n" +
 	"\x05reset\x18\x01 \x01(\bR\x05reset\x12+\n" +
 	"\x04jobs\x18\x02 \x03(\v2\x17.ahto.source.v1.SyncJobR\x04jobs\x12\x18\n" +
-	"\aremoved\x18\x03 \x03(\tR\aremoved\"\xe5\x03\n" +
+	"\aremoved\x18\x03 \x03(\tR\aremoved\"\x88\x04\n" +
 	"\aSyncJob\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x18\n" +
@@ -9240,7 +9251,8 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"finishTime\x12\x14\n" +
 	"\x05error\x18\f \x01(\tR\x05error\x122\n" +
 	"\x06result\x18\r \x01(\v2\x1a.ahto.source.v1.SyncResultR\x06result\x12,\n" +
-	"\x04step\x18\x0e \x01(\v2\x18.ahto.source.v1.SyncStepR\x04step\"\x9b\x01\n" +
+	"\x04step\x18\x0e \x01(\v2\x18.ahto.source.v1.SyncStepR\x04step\x12!\n" +
+	"\fidentity_key\x18\x0f \x01(\tR\videntityKey\"\x9b\x01\n" +
 	"\bSyncStep\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04done\x18\x02 \x01(\x03R\x04done\x12\x14\n" +

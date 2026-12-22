@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
@@ -30,6 +32,8 @@ import (
 	"github.com/inorbithr/ahto/src/p2p/p2ptest"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
+	"github.com/inorbithr/ahto/src/syncer"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // surfaceRepo is one crawled repository of the two the tests serve.
@@ -148,9 +152,10 @@ func admit(t *testing.T, srv *Server, local protocol.Local) *admitted {
 	}
 	t.Cleanup(func() { _ = svc.Close() })
 	svc.Self, svc.Network, svc.Resolve = "node-1", "acme", srv.ResolveRepo
+	svc.AnyRepoKey = srv.AnyRepoKey
 	url := gatewayWith(t, protocol.Settings{AllowRemote: true}, protocol.Options{
 		Version: "test", Local: []protocol.Local{svc.Local(), local}, Surfaces: srv.Surfaces(),
-		Authorize: svc.Authorize, NamesVisible: svc.MayListRepositories,
+		Authorize: svc.Authorize, NamesVisible: svc.MayListRepositories, Redact: svc.Redact,
 	})
 	return &admitted{f: &fixtureServer{srv: srv, url: url}, svc: svc, log: log, admin: admin, self: svc.Self}
 }
@@ -309,4 +314,125 @@ func TestRoutedSurfaceFollowsRpcPolicy(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The never_share list holds in the answers of the real source server: a search cut short
+// does not name a listed repository as unfinished, and neither the job list nor its stream
+// carries a listed repository's jobs, whatever state they are in and also after the
+// repository is removed. Other repositories' jobs stay.
+func TestNeverShareFiltersSourceAnswers(t *testing.T) {
+	s, dirs := twoRepos(t)
+	srv, local := startServer(t, s)
+	srv.AllowLocalFolders(true)
+	n := admit(t, srv, local)
+	session := remote(n.person(t, "root", identity.RoleAdmin, ""))
+	read := func(route string, q url.Values, out proto.Message) {
+		t.Helper()
+		ans, body := n.f.get(t, route+"?"+q.Encode(), session...)
+		if ans.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s: %d %.200s", route, ans.StatusCode, body)
+		}
+		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(body, out); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The machine's own caller, on a gateway with no identity service, runs the jobs.
+	own := &fixtureServer{srv: srv, url: gatewayWith(t, protocol.Settings{}, protocol.Options{Version: "test", Local: []protocol.Local{local}})}
+	add := func(name string) (dir string, job *sourcev1.SyncJob) {
+		t.Helper()
+		dir = gittest.Init(t)
+		gittest.Commit(t, dir, "a.txt", name+"\n", "only")
+		var out sourcev1.AddRepositoryResponse
+		if code := own.send(t, http.MethodPost, "/v1/source/repositories", `{"url": "`+dir+`", "sync_interval_seconds": 0}`, &out); code != http.StatusOK {
+			t.Fatalf("add %s: %d", name, code)
+		}
+		if job = own.waitJob(t, out.GetJob().GetId()); job.GetState() != syncer.StateDone {
+			t.Fatalf("add %s: %v", name, job)
+		}
+		return dir, job
+	}
+	listed, listedJob := add("listed")
+	_, openJob := add("open")
+
+	jobs := func() (list, watch []string) {
+		t.Helper()
+		ids := func(jobs []*sourcev1.SyncJob) (out []string) {
+			for _, j := range jobs {
+				out = append(out, j.GetId())
+			}
+			slices.Sort(out)
+			return out
+		}
+		var l sourcev1.ListSyncJobsResponse
+		read("/v1/source/sync-jobs", nil, &l)
+		var w sourcev1.WatchSyncJobsResponse
+		n.f.watchRoute(t, "/v1/source/sync-jobs/watch", nil, session...)(&w)
+		return ids(l.GetJobs()), ids(w.GetJobs())
+	}
+	expect := func(when string, want ...string) {
+		t.Helper()
+		slices.Sort(want)
+		if list, watch := jobs(); !slices.Equal(list, want) || !slices.Equal(watch, want) {
+			t.Errorf("%s: list %v, watch %v, want %v", when, list, watch, want)
+		}
+	}
+	partial := func() []string {
+		t.Helper()
+		var r sourcev1.SearchResponse
+		read("/v1/source/search", url.Values{"text": {"ü"}, "timeout": {"0.000000001s"}}, &r)
+		for _, g := range r.GetGroups() {
+			if g.GetKind() == sourcev1.SearchKind_SEARCH_KIND_CODE {
+				return g.GetPartialRepos()
+			}
+		}
+		t.Fatalf("no code group: %v", &r)
+		return nil
+	}
+
+	expect("no list", listedJob.GetId(), openJob.GetId())
+	// The lake is polled, so search sees a repository a moment after its job is done.
+	var whole []string
+	testwait.Eventually(t, "every repository in partial_repos, each by its id: they share a display name", func() bool {
+		whole = partial()
+		return len(whole) == 4 && slices.Contains(whole, listedJob.GetRepo()) && slices.Contains(whole, openJob.GetRepo())
+	})
+
+	n.svc.Shares = p2p.NewShares(nil)
+	if err := n.svc.Shares.SetNever([]string{"file:" + listed, "file:" + dirs[1]}); err != nil {
+		t.Fatal(err)
+	}
+	expect("done", openJob.GetId())
+	if got := partial(); len(got) != len(whole)-2 || slices.Contains(got, listedJob.GetRepo()) {
+		t.Errorf("partial repos = %q, want %q without the two listed", got, whole)
+	}
+
+	// A sync that fails: the folder is gone.
+	if err := os.Rename(listed, listed+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	var synced sourcev1.SyncRepositoryResponse
+	if code := own.send(t, http.MethodPost, "/v1/source/repositories/"+listedJob.GetRepo()+"/sync", "{}", &synced); code != http.StatusOK {
+		t.Fatalf("sync: %d", code)
+	}
+	if j := own.waitJob(t, synced.GetJob().GetId()); j.GetState() != syncer.StateFailed {
+		t.Fatalf("sync of a missing folder: %v", j)
+	}
+	expect("failed", openJob.GetId())
+
+	// Removed: the server still remembers the jobs.
+	if code := own.send(t, http.MethodDelete, "/v1/source/repositories/"+listedJob.GetRepo(), "", nil); code != http.StatusOK {
+		t.Fatalf("remove: %d", code)
+	}
+	var kept sourcev1.ListSyncJobsResponse
+	own.rest(t, "/v1/source/sync-jobs", nil, &kept)
+	if len(kept.GetJobs()) != 3 {
+		t.Fatalf("the server remembers %d jobs, want 3", len(kept.GetJobs()))
+	}
+	expect("removed", openJob.GetId())
+
+	// Collected: no row of the lake names the repository any more.
+	n.svc.Resolve = func(string) (id, key string, ok bool) { return "", "", false }
+	n.svc.AnyRepoKey = func(string, func(key string) bool) bool { return false }
+	expect("collected", openJob.GetId())
 }
