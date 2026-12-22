@@ -17,14 +17,20 @@ import (
 // sendRawFrame writes b as one length-prefixed frame, bytes the session's helpers would not build.
 func sendRawFrame(t *testing.T, s *PhoneSession, b []byte) {
 	t.Helper()
+	if err := writeRawFrame(s, b); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeRawFrame is sendRawFrame for a write the node may already have closed the stream on.
+func writeRawFrame(s *PhoneSession, b []byte) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	s.buf = binary.BigEndian.AppendUint32(s.buf[:0], uint32(len(b)))
 	s.buf = append(s.buf, b...)
 	_ = s.st.SetWriteDeadline(time.Now().Add(phoneWriteTimeout))
-	if _, err := s.st.Write(s.buf); err != nil {
-		t.Fatal(err)
-	}
+	_, err := s.st.Write(s.buf)
+	return err
 }
 
 func marshalFrame(t *testing.T, f *p2pv1.PhoneFrame) []byte {
@@ -74,7 +80,12 @@ func TestPhoneFrameRequestAfterDetailIsRefused(t *testing.T) {
 	detail := detailGetFrame(t)
 	for i := 0; i < 3; i++ {
 		f, _ := requestFrame("sm-"+string(rune('a'+i)), "ls", 0)
-		sendRawFrame(t, s, append(append([]byte{}, detail...), f...))
+		if err := writeRawFrame(s, append(append([]byte{}, detail...), f...)); err != nil {
+			if i == 0 {
+				t.Fatal(err)
+			}
+			break // the first such frame already closed the stream, which is checked below
+		}
 	}
 	drainFrames(s)
 	for {
@@ -88,9 +99,7 @@ func TestPhoneFrameRequestAfterDetailIsRefused(t *testing.T) {
 		}
 		break
 	}
-	if _, err := recv(s, time.Second); err == nil {
-		t.Error("the stream stays open after a frame with two bodies")
-	}
+	wantReset(t, s, "after a frame with two bodies") // a quiet stream that stays open fails here
 }
 
 // An answer behind a request tag is gated as a request; it is refused, not handled as an answer.
