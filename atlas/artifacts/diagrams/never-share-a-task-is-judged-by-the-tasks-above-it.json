@@ -1,0 +1,120 @@
+{
+  "artifact": "art-977ba7cae4ddba4f8a32",
+  "edges": [
+    {
+      "from": "caller",
+      "label": "call",
+      "style": "call",
+      "to": "auth"
+    },
+    {
+      "from": "auth",
+      "label": "which repositories",
+      "style": "call",
+      "to": "repos"
+    },
+    {
+      "from": "repos",
+      "label": "one recursive query",
+      "state": "changed",
+      "style": "data",
+      "to": "db"
+    },
+    {
+      "from": "db",
+      "label": "rows",
+      "style": "data",
+      "to": "miss"
+    },
+    {
+      "from": "miss",
+      "label": "answer",
+      "state": "changed",
+      "style": "data",
+      "to": "redact"
+    },
+    {
+      "from": "redact",
+      "label": "parent, once",
+      "state": "new",
+      "style": "call",
+      "to": "repos"
+    },
+    {
+      "from": "redact",
+      "label": "open rows only",
+      "style": "data",
+      "to": "caller"
+    }
+  ],
+  "height": 280,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "admin, phone or visitor",
+      "h": 64,
+      "id": "caller",
+      "kind": "person",
+      "name": "Remote caller",
+      "w": 170,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "judges the task a call names",
+      "h": 64,
+      "id": "auth",
+      "kind": "gateway",
+      "name": "Authorize",
+      "w": 210,
+      "x": 260,
+      "y": 40
+    },
+    {
+      "detail": "parent_id counts; one verdict per task",
+      "h": 64,
+      "id": "redact",
+      "kind": "gateway",
+      "name": "Redact",
+      "state": "changed",
+      "w": 210,
+      "x": 260,
+      "y": 200
+    },
+    {
+      "detail": "own, issue and every ancestor's",
+      "h": 64,
+      "id": "repos",
+      "kind": "app",
+      "name": "RepositoriesOf",
+      "state": "changed",
+      "w": 220,
+      "x": 560,
+      "y": 40
+    },
+    {
+      "detail": "now carries parent_id",
+      "h": 64,
+      "id": "miss",
+      "kind": "app",
+      "name": "Miss of ListLate and PlanTasks",
+      "state": "changed",
+      "w": 220,
+      "x": 560,
+      "y": 200
+    },
+    {
+      "detail": "removed rows stay",
+      "h": 64,
+      "id": "db",
+      "kind": "db",
+      "name": "tasks",
+      "w": 150,
+      "x": 870,
+      "y": 120
+    }
+  ],
+  "text": "Remote caller (admin, phone or visitor)\nAuthorize (judges the task a call names)\nRedact (parent_id counts; one verdict per task) (changed)\nRepositoriesOf (own, issue and every ancestor's) (changed)\nMiss of ListLate and PlanTasks (now carries parent_id) (changed)\ntasks (removed rows stay)\nRemote caller → Authorize: call\nAuthorize → RepositoriesOf: which repositories\nRepositoriesOf → tasks: one recursive query (changed)\ntasks → Miss of ListLate and PlanTasks: rows\nMiss of ListLate and PlanTasks → Redact: answer (changed)\nRedact → RepositoriesOf: parent, once (new)\nRedact → Remote caller: open rows only",
+  "title": "never_share: a task is judged by the tasks above it",
+  "width": 1036
+}

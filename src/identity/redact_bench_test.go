@@ -78,6 +78,55 @@ func BenchmarkRedact(b *testing.B) {
 	run("task", never, rpc("task", task, "GetTask"), func() proto.Message { return one })
 }
 
+// BenchmarkRedactTaskList is the filter of one ListTasks answer from a real store: a project of
+// tasks spread over parents, each parent looked up once. "store" is the list call itself.
+func BenchmarkRedactTaskList(b *testing.B) {
+	f, _, admin, _, _ := neverFixture(b)
+	st, _ := neverStore(b, f)
+	add := func(parent string) string {
+		r, err := st.AddTask(b.Context(), &taskv1.AddTaskRequest{ParentId: parent, Title: "t", RepositoryId: "1"})
+		if err != nil {
+			b.Fatal(err)
+		}
+		return r.GetTask().GetId()
+	}
+	list := &transcode.Rpc{
+		Backend: "task", Bindings: []transcode.Binding{{Verb: http.MethodGet}},
+		Method: taskv1.File_ahto_task_v1_task_proto.Services().ByName("TaskService").Methods().ByName("ListTasks"),
+	}
+	for _, size := range [][2]int{{10, 10}, {50, 10}} {
+		root := add("")
+		for range size[0] {
+			parent := add(root)
+			for range size[1] - 1 {
+				add(parent)
+			}
+		}
+		req := &taskv1.ListTasksRequest{ParentId: root}
+		m, err := st.ListTasks(b.Context(), req)
+		if err != nil {
+			b.Fatal(err)
+		}
+		name := fmt.Sprintf("tasks=%d/parents=%d", len(m.GetTasks()), size[0]+1)
+		b.Run(name+"/store", func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := st.ListTasks(b.Context(), req); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+		b.Run(name+"/filter", func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := f.svc.Redact(admin, list)(m); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 // BenchmarkAuthorizeBlobRead is the check of one picture read by an admin: with a repository on the
 // list the store answers which projects hold the blob, with no list it is not asked.
 func BenchmarkAuthorizeBlobRead(b *testing.B) {

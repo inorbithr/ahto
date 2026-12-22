@@ -785,8 +785,8 @@ pub struct PlanItem {
 /// Miss is a task that is late or cannot fit.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Miss {
-    /// The task that cannot be planned in time: its id, title, hours and repository_id, read
-    /// the rest with GetTask.
+    /// The task that cannot be planned in time: its id, parent_id, title, hours, repository_id
+    /// and issue, read the rest with GetTask.
     #[prost(message, optional, tag="1")]
     pub task: ::core::option::Option<Task>,
     /// overdue (its due day is before the plan starts), after_due (the plan ends it after

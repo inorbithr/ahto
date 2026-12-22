@@ -463,9 +463,21 @@ type nameKey struct {
 
 // scrub says whether m is about a barred repository: its own fields (rowBarred) or those of a
 // message it holds, at any depth. It drops the elements that are from the lists below m. seen
-// caches the answer for each name, since one answer names a repository many times.
+// caches the answer for each name, since one answer names a repository many times. What a Task is
+// judged as also goes into seen under its id: it holds for the tasks below it, and a list has a
+// parent before its children, so they are judged without asking the store.
 func (s *Service) scrub(m protoreflect.Message, seen map[nameKey]bool) bool {
 	p := planOf(m.Descriptor())
+	barred := s.scrubPlanned(m, p, seen)
+	if p.self != nil {
+		if id := m.Get(p.self).String(); id != "" {
+			seen[nameKey{ofTask, id}] = barred
+		}
+	}
+	return barred
+}
+
+func (s *Service) scrubPlanned(m protoreflect.Message, p *scrubPlan, seen map[nameKey]bool) bool {
 	if s.rowBarred(m, p, seen) {
 		return true
 	}
@@ -564,6 +576,7 @@ func (s *Service) barredCached(seen map[nameKey]bool, kind nameKind, name string
 // The rest of an answer is never visited.
 type scrubPlan struct {
 	key   protoreflect.FieldDescriptor
+	self  protoreflect.FieldDescriptor // a Task's id
 	refs  []named
 	one   []protoreflect.FieldDescriptor
 	lists []scrubList
@@ -596,6 +609,9 @@ func planOf(d protoreflect.MessageDescriptor) *scrubPlan {
 		return v.(*scrubPlan)
 	}
 	p := &scrubPlan{key: stringField(d, "identity_key"), refs: refFields(d), names: nameLists(d), asks: askFields(d)}
+	if d.FullName() == taskService.Parent().Append("Task") {
+		p.self = stringField(d, "id")
+	}
 	for i := 0; i < d.Fields().Len(); i++ {
 		fd := d.Fields().Get(i)
 		if fd.IsMap() || fd.Message() == nil {
@@ -629,7 +645,8 @@ func stringField(d protoreflect.MessageDescriptor, name protoreflect.Name) proto
 // refFields are d's single fields that name a repository, or a task or an artifact of one: the
 // repoFields and task_id everywhere, and in the packages of tasks and artifacts the ends of a
 // link, a parent, a project and an artifact's id. A record is judged by every one of them. A
-// Task's own id and parent_id are not here: a Task carries its repository and its issue.
+// Task carries its repository and its issue, and its parent_id stands for the tasks above it
+// (every answer that holds a Task fills them), so its own id is not here.
 func refFields(d protoreflect.MessageDescriptor) []named {
 	var out []named
 	for _, fd := range repoFields(d) {
@@ -640,7 +657,7 @@ func refFields(d protoreflect.MessageDescriptor) []named {
 	out = addNamed(out, d, ofTask, "task_id")
 	switch d.ParentFile().Package() {
 	case taskService.Parent():
-		out = addNamed(out, d, ofTask, "from_id", "to_id", "project", "parent")
+		out = addNamed(out, d, ofTask, "from_id", "to_id", "project", "parent", "parent_id")
 	case artifactPackage:
 		out = addNamed(out, d, ofTask, "project")
 		out = addNamed(out, d, ofArtifact, "artifact_id")
@@ -653,7 +670,7 @@ func refFields(d protoreflect.MessageDescriptor) []named {
 func askFields(d protoreflect.MessageDescriptor) []named {
 	switch d.ParentFile().Package() {
 	case taskService.Parent():
-		return addNamed(nil, d, ofTask, "id", "root_id", "parent_id", "before_id", "after_id")
+		return addNamed(nil, d, ofTask, "id", "root_id", "before_id", "after_id")
 	case artifactPackage:
 		out := addNamed(nil, d, ofArtifact, "id", "artifact")
 		if d.Name() == "PutBlobRequest" { // it brings the bytes: only its project is judged
