@@ -3,9 +3,13 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -99,6 +103,47 @@ func TestBadSettingsStopTheCommand(t *testing.T) {
 	} {
 		if cfg, _, err := run(t, args...); err == nil {
 			t.Errorf("%v: accepted, printed %+v", args, cfg)
+		}
+	}
+}
+
+// Only an exit a command asked for (ucli.Exit) ends the process inside the library. A failed
+// child process has an exit code too; wrapped in an error of ours it comes back from Run, so
+// main prints it as "ahto: ..." and picks the exit code.
+func TestOnlyOurExitsEndTheProcess(t *testing.T) {
+	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT"} {
+		t.Setenv(EnvPrefix+k, "")
+	}
+	child := exec.CommandContext(t.Context(), os.Args[0], "-no-such-flag").Run()
+	if _, ok := errors.AsType[*exec.ExitError](child); !ok {
+		t.Fatalf("the child did not fail with an exit code: %v", child)
+	}
+	exiter, errWriter := ucli.OsExiter, ucli.ErrWriter
+	t.Cleanup(func() { ucli.OsExiter, ucli.ErrWriter = exiter, errWriter })
+	for name, c := range map[string]struct {
+		err    error
+		code   int // -1: the library must not exit
+		stderr string
+	}{
+		"a wrapped child failure": {fmt.Errorf("read the commit: %w", child), -1, ""},
+		"a plain error":           {errors.New("no such repository"), -1, ""},
+		"an exit we asked for":    {ucli.Exit("two tests failed", 3), 3, "two tests failed\n"},
+		"a silent exit":           {ucli.Exit("", 4), 4, ""},
+	} {
+		code, printed := -1, bytes.Buffer{}
+		ucli.OsExiter, ucli.ErrWriter = func(n int) { code = n }, &printed
+		cmd := New("test")
+		cmd.Writer, cmd.ErrWriter = io.Discard, io.Discard
+		cmd.Commands = append(cmd.Commands, &ucli.Command{
+			Name: "group",
+			Commands: []*ucli.Command{{
+				Name:   "fail",
+				Action: func(context.Context, *ucli.Command) error { return c.err },
+			}},
+		})
+		err := cmd.Run(t.Context(), []string{"ahto", "group", "fail"})
+		if !errors.Is(err, c.err) || code != c.code || printed.String() != c.stderr {
+			t.Errorf("%s: returned %v, exit code %d, printed %q", name, err, code, printed.String())
 		}
 	}
 }
@@ -218,7 +263,7 @@ func TestProtocolSection(t *testing.T) {
 		"deps_list_outdated,deps_sync_versions,"+
 		"function_add,function_call,function_get,function_get_run,function_list,function_list_runs,function_remove,function_test,function_watch_runs,"+
 		"monitor_add_monitor,monitor_get_monitor,monitor_get_series,monitor_get_summary,monitor_list_monitors,monitor_list_runs,monitor_remove_monitor,monitor_run_once,monitor_test_monitor,monitor_watch_monitors,"+
-		"p2p_admit_member,p2p_announce_join,p2p_create_invite,p2p_create_network,p2p_decline_join_request,p2p_finish_join,p2p_get_join_status,p2p_get_member_at,p2p_get_self,p2p_join_network,p2p_leave_network,p2p_list_join_requests,p2p_list_members,p2p_list_networks,p2p_list_peers,p2p_publish_log,p2p_revoke_invite,p2p_watch_join_requests,p2p_watch_peers,"+
+		"p2p_admit_member,p2p_announce_join,p2p_create_invite,p2p_create_network,p2p_decline_join_request,p2p_finish_join,p2p_get_join_status,p2p_get_member_at,p2p_get_self,p2p_join_network,p2p_leave_network,p2p_list_join_requests,p2p_list_members,p2p_list_networks,p2p_list_peers,p2p_publish_log,p2p_revoke_invite,p2p_revoke_member,p2p_set_network_bootstrap,p2p_watch_join_requests,p2p_watch_peers,"+
 		"security_get_advisory,security_get_posture,security_get_sources,security_list_dependencies,security_list_findings,security_search_advisories,security_stream_findings,security_sync_advisories,"+
 		"settings_list_settings,settings_restart_gateway,settings_update_settings,"+
 		"source_add_repository,source_find_files,source_get_activity,source_get_blame,source_get_commit,source_get_file,source_get_file_summary,source_get_review,source_get_schema,source_get_sync_job,source_get_syntax,source_get_tree,source_get_upkeep,"+
@@ -314,10 +359,12 @@ func TestMigrateCommand(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{[]string{"status"}, []string{"ADAPTER  KIND     MIGRATION", "lake     parquet  -" + strings.Repeat(" ", 30) + "no migrations", "local    duckdb   00001_schema_info.sql" + strings.Repeat(" ", 10) + "pending"}},
-		{[]string{"up"}, []string{"lake (parquet): no migrations", "local (duckdb): applied 00001_schema_info.sql", "local (duckdb): applied 00002_tasks.sql", "local (duckdb): applied 00003_debug.sql", "local (duckdb): applied 00004_runs.sql", "local (duckdb): applied 00005_debug_probes.sql", "local (duckdb): applied 00006_run_patches.sql", "local (duckdb): applied 00007_run_usage.sql", "local (duckdb): applied 00008_decisions.sql", "local (duckdb): applied 00009_decision_outcomes.sql", "local (duckdb): applied 00010_record_probes.sql", "local (duckdb): applied 00011_run_tool_calls.sql", "local (duckdb): applied 00012_debug_sites.sql", "local (duckdb): applied 00013_run_started_by.sql", "local (duckdb): applied 00014_task_issue.sql", "local (duckdb): applied 00015_task_issue_intent.sql", "local (duckdb): applied 00016_run_kept_output.sql", "local (duckdb): applied 00017_request_records.sql", "local (duckdb): applied 00018_run_cancelled.sql", "local (duckdb): applied 00019_run_cost_known.sql", "local (duckdb): applied 00020_run_task_parent.sql", "local (duckdb): applied 00021_task_folders.sql", "local (duckdb): applied 00022_op_scope.sql", "local (duckdb): applied 00023_artifacts.sql", "local (duckdb): applied 00024_artifact_blob_files.sql"}},
-		{[]string{"status", "local"}, []string{"local    duckdb  00001_schema_info.sql" + strings.Repeat(" ", 10) + "applied"}},
-		{[]string{"up", "local"}, []string{"local (duckdb): up to date at version 24"}},
+		{[]string{"status"}, []string{"ADAPTER KIND MIGRATION", "lake parquet - no migrations", "local duckdb 00001_schema_info.sql pending"}},
+		{[]string{"up"}, []string{"lake (parquet): no migrations", "local (duckdb): applied 00001_schema_info.sql", "local (duckdb): applied 00002_tasks.sql", "local (duckdb): applied 00003_debug.sql", "local (duckdb): applied 00004_runs.sql", "local (duckdb): applied 00005_debug_probes.sql", "local (duckdb): applied 00006_run_patches.sql", "local (duckdb): applied 00007_run_usage.sql", "local (duckdb): applied 00008_decisions.sql", "local (duckdb): applied 00009_decision_outcomes.sql", "local (duckdb): applied 00010_record_probes.sql", "local (duckdb): applied 00011_run_tool_calls.sql", "local (duckdb): applied 00012_debug_sites.sql", "local (duckdb): applied 00013_run_started_by.sql", "local (duckdb): applied 00014_task_issue.sql", "local (duckdb): applied 00015_task_issue_intent.sql", "local (duckdb): applied 00016_run_kept_output.sql", "local (duckdb): applied 00017_request_records.sql", "local (duckdb): applied 00018_run_cancelled.sql", "local (duckdb): applied 00019_run_cost_known.sql", "local (duckdb): applied 00020_run_task_parent.sql", "local (duckdb): applied 00021_task_folders.sql", "local (duckdb): applied 00022_op_scope.sql", "local (duckdb): applied 00023_artifacts.sql", "local (duckdb): applied 00024_artifact_blob_files.sql", "local (duckdb): applied 00025_artifact_blobs_by_hash.sql", "local (duckdb): applied 00026_artifact_net_title.sql"}},
+		{[]string{"status", "local"}, []string{"local duckdb 00001_schema_info.sql applied"}},
+		{[]string{"up", "local"}, []string{"local (duckdb): up to date at version 26"}},
+		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00026_artifact_net_title.sql"}},
+		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00025_artifact_blobs_by_hash.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00024_artifact_blob_files.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00023_artifacts.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00022_op_scope.sql"}},
@@ -348,8 +395,9 @@ func TestMigrateCommand(t *testing.T) {
 		if err != nil {
 			t.Fatalf("migrate %v: %v", step.args, err)
 		}
+		squeezed := strings.Join(strings.Fields(out), " ") // the width of a column is not what is tested
 		for _, w := range step.want {
-			if !strings.Contains(out, w) {
+			if !strings.Contains(squeezed, w) {
 				t.Errorf("migrate %v: %q not in\n%s", step.args, w, out)
 			}
 		}

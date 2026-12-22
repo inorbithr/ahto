@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"slices"
+	"strings"
 	"sync"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
@@ -37,7 +38,10 @@ var (
 	errNotShared = status.Error(codes.PermissionDenied, "this repository is not shared with your network (p2p.networks share)")
 	// errNeverShared is a call from off this machine that reaches a repository on the node's
 	// never_share list, whatever role the caller holds (RFC 0062).
-	errNeverShared = status.Error(codes.PermissionDenied, "this repository is private to this node (never_share); it is not served to other callers")
+	errNeverShared = status.Error(codes.PermissionDenied, "this repository is private to this node (never_share); it is not served to other callers; a call that names no repository can reach one, so name the one it is about")
+	// errNoRecord is a read whose one record is about such a repository: the caller learns no more
+	// than of a record that does not exist.
+	errNoRecord = status.Error(codes.NotFound, "no such record")
 )
 
 // Local is the service as the gateway serves it in-process (protocol.Options.Local), under
@@ -114,7 +118,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	if cur == nil {
 		// A visitor of a public gateway may call what only reads and needs only read.
 		if s.Public && !own && need == optionsv1.Need_NEED_READ && protocol.ChangesNothing(rpc, req, s.Builtin) {
-			if s.barredCall(c, nil, rpc, req) {
+			if s.barredCall(c, nil, 0, rpc, req) {
 				return "", deny(m, "", nil, errNeverShared)
 			}
 			return allow("", "public")
@@ -123,7 +127,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	}
 	g, ok := s.log.Snapshot().Credential(cur.cred)
 	if !ok {
-		_, _ = s.sessions.end(cur.id)
+		_, _ = s.sessions.end(cur.id, endKeyRemoved)
 		return "", errNoSession
 	}
 	if own && idleOK(m.Name()) {
@@ -139,7 +143,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	}
 	// A repository on the never_share list leaves this node by no role: not a scoped grant, not a
 	// remote admin, not a member (atlas/rfc/0062). The owner on this machine is not held to it.
-	if !own && s.barredCall(c, cur.cred, rpc, req) {
+	if !own && s.barredCall(c, cur.cred, g.Roles, rpc, req) {
 		return "", deny(m, g.Person, cur.cred, errNeverShared)
 	}
 	roles := g.Roles
@@ -210,14 +214,15 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 }
 
 // barredCall says whether a call that the node's own owner does not make must be refused for the
-// never_share list (atlas/rfc/0062). It is refused when it names a barred repository in the
-// fields of repoFields, when it is a free SQL query (RunQuery, StreamQuery: no filter can narrow
-// SQL) and the lake holds a barred repository, or when it is a read that leaves its repository
-// field empty ("every repository") and its answer has no list of repositories' rows to filter
-// (Redact), again only while the lake holds one. Every other call is served and its answer is
-// filtered by Redact. A caller on this machine (Loopback) and a credential on this node's own
-// agent list are the owner and are not held to it. With no list it costs one atomic load.
-func (s *Service) barredCall(c *protocol.Caller, cred []byte, rpc *transcode.Rpc, req proto.Message) bool {
+// never_share list (atlas/rfc/0062). It is refused when it names a barred repository, or a task,
+// an artifact or a blob of one, anywhere in the request (asksBarred). While the lake holds a barred
+// repository it is also refused when it is a free SQL query (RunQuery, StreamQuery: no filter can
+// narrow SQL), or a read that leaves its repository field empty ("every repository") and either
+// has no list of repositories' rows in its answer to filter (Redact) or picks one repository by a
+// commit (picksOne). Every other call is served and its answer is filtered by Redact. A caller on
+// this machine (Loopback) and a credential on this node's own agent list are the owner and are not
+// held to it. With no list it costs one atomic load.
+func (s *Service) barredCall(c *protocol.Caller, cred []byte, roles p2p.RoleSet, rpc *transcode.Rpc, req proto.Message) bool {
 	if !s.Shares.Barring() || s.ownerCall(c, cred) {
 		return false
 	}
@@ -231,29 +236,17 @@ func (s *Service) barredCall(c *protocol.Caller, cred []byte, rpc *transcode.Rpc
 	r := req.ProtoReflect()
 	spans := false
 	for _, fd := range repoFields(r.Descriptor()) {
-		if fd.IsList() {
-			l := r.Get(fd).List()
-			for i := 0; i < l.Len(); i++ {
-				if s.barredName(l.Get(i).String()) {
-					return true
-				}
-			}
-		} else if name := r.Get(fd).String(); name == "" {
-			spans = true
-		} else if s.barredName(name) {
-			return true
-		}
+		spans = spans || !fd.IsList() && r.Get(fd).String() == ""
 	}
-	if m.Parent().FullName() == taskService && s.TaskRepo != nil {
+	if m.Parent().FullName() == taskService && (s.TaskRepo != nil || s.TaskRepos != nil) {
 		for _, fd := range taskFields(r.Descriptor()) {
-			if id := r.Get(fd).String(); id == "" {
-				spans = true
-			} else if s.barredTask(id) {
-				return true
-			}
+			spans = spans || r.Get(fd).String() == ""
 		}
 	}
-	return spans && !filterable(m.Output()) && protocol.ChangesNothing(rpc, req, s.Builtin) && s.holdsBarred()
+	if s.asksBarred(r, seesPrivate(roles)) {
+		return true
+	}
+	return spans && (picksOne(r) || !filterable(m.Output())) && protocol.ChangesNothing(rpc, req, s.Builtin) && s.holdsBarred()
 }
 
 // taskService is TaskService's full name: its requests name tasks, and a task has a repository.
@@ -273,9 +266,116 @@ func taskFields(d protoreflect.MessageDescriptor) []protoreflect.FieldDescriptor
 	return out
 }
 
-// barredTask says whether a task belongs to a barred repository, as scopedForTask finds a task's
-// repository: TaskRepo, then Resolve. An unknown task or one with no repository is not barred.
+// asksBarred says whether a request names something of a barred repository: in a field an answer
+// can carry as well (rowBarred, nameLists), in one only a request has (askFields), or in a message
+// it holds, at any depth. private is seesPrivate of the caller.
+func (s *Service) asksBarred(m protoreflect.Message, private bool) bool {
+	p := planOf(m.Descriptor())
+	if s.rowBarred(m, p, nil) {
+		return true
+	}
+	for _, names := range [...][]named{p.names, p.asks} {
+		for _, f := range names {
+			if !m.Has(f.fd) {
+				continue
+			}
+			if !f.fd.IsList() {
+				if s.barredAs(f.kind, m.Get(f.fd).String(), private) {
+					return true
+				}
+				continue
+			}
+			for l, i := m.Get(f.fd).List(), 0; i < l.Len(); i++ {
+				if s.barredAs(f.kind, l.Get(i).String(), private) {
+					return true
+				}
+			}
+		}
+	}
+	for _, fd := range p.below {
+		if !m.Has(fd) {
+			continue
+		}
+		if !fd.IsList() {
+			if s.asksBarred(m.Get(fd).Message(), private) {
+				return true
+			}
+			continue
+		}
+		for l, i := m.Get(fd).List(), 0; i < l.Len(); i++ {
+			if s.asksBarred(l.Get(i).Message(), private) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// picksOne says whether a request picks a repository by a commit. A read that does and leaves its
+// repository empty is about the one repository that has the commit, and its error can name it.
+func picksOne(m protoreflect.Message) bool {
+	for _, name := range [...]protoreflect.Name{"commit", "rev"} {
+		if fd := stringField(m.Descriptor(), name); fd != nil {
+			if v := m.Get(fd).String(); v != "" && v != "HEAD" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// nameKind is what a name in a call or an answer names.
+type nameKind uint8
+
+const (
+	ofRepo     nameKind = iota // a repository: its name or id
+	ofTask                     // a task, a project (a root task) or a role ("project/name")
+	ofArtifact                 // an artifact
+	ofBlob                     // a stored blob: its sha256
+	ofSkip                     // "name: reason", a repository a sync left out
+)
+
+// named is a field that holds a name, or a list of names, of one kind.
+type named struct {
+	fd   protoreflect.FieldDescriptor
+	kind nameKind
+}
+
+// barredAs says whether a name belongs to a barred repository. private is seesPrivate of the
+// caller, which only a blob is judged by; no answer is judged by its blobs.
+func (s *Service) barredAs(k nameKind, name string, private bool) bool {
+	switch k {
+	case ofTask:
+		return s.barredTask(name)
+	case ofArtifact:
+		return s.ArtifactRepos != nil && s.anyBarred(s.ArtifactRepos(name))
+	case ofBlob:
+		return s.BlobBarred != nil && s.BlobBarred(name, private, s.barredRepo)
+	case ofSkip:
+		name, _, _ = strings.Cut(name, ": ")
+	}
+	return s.barredName(name)
+}
+
+// barredRepo is barredName for a repository a task's record holds by its id or its identity key: a
+// linked issue's can be on the list without ever having been in this lake.
+func (s *Service) barredRepo(ref string) bool {
+	return s.Shares.Barred(ref) || s.barredName(ref)
+}
+
+// anyBarred says whether one of repos is barred. When they could not be read, it says yes.
+func (s *Service) anyBarred(repos []string, err error) bool {
+	return err != nil || slices.ContainsFunc(repos, s.barredRepo)
+}
+
+// barredTask says whether a task is about a barred repository: any of TaskRepos, or without it
+// the one of TaskRepo. A role id is judged by its project. An unknown task or one with no
+// repository is not barred.
 func (s *Service) barredTask(id string) bool {
+	id, _, _ = strings.Cut(id, "/")
+	if s.TaskRepos != nil {
+		return s.anyBarred(s.TaskRepos(id))
+	}
 	if s.TaskRepo == nil {
 		return false
 	}
@@ -292,16 +392,19 @@ func (s *Service) ownerCall(c *protocol.Caller, cred []byte) bool {
 // holdsBarred says whether the lake holds a repository on the never_share list, removed ones
 // included (their rows stay until a gc). Without AnyRepoKey it assumes it does.
 func (s *Service) holdsBarred() bool {
-	return s.AnyRepoKey == nil || s.AnyRepoKey(s.Shares.Barred)
+	return s.AnyRepoKey == nil || s.AnyRepoKey("", s.Shares.Barred)
 }
 
-// barredName says whether a repository name or id resolves to one on the never_share list.
+// barredName says whether a repository name or id is one on the never_share list. A name that
+// several repositories carry, or a removed one, is barred when any repository carrying it is.
 func (s *Service) barredName(name string) bool {
 	if name == "" || s.Resolve == nil {
 		return false
 	}
-	_, key, ok := s.Resolve(name)
-	return ok && s.Shares.Barred(key)
+	if _, key, ok := s.Resolve(name); ok {
+		return s.Shares.Barred(key)
+	}
+	return s.AnyRepoKey != nil && s.AnyRepoKey(name, s.Shares.Barred)
 }
 
 // repoFields are the string fields of a request that name repositories (a list for
@@ -318,12 +421,14 @@ func repoFields(d protoreflect.MessageDescriptor) []protoreflect.FieldDescriptor
 
 // Redact is protocol.Options.Redact: for a call the never_share list applies to (a caller off
 // this machine and not on the agent list, on a node with a list) it returns the function that
-// takes the rows of barred repositories out of each answer, and nil otherwise. The rows are the
-// elements of the lists that carry an identity_key, repo, repository or repository_id field that
-// resolves to a barred repository: ListRepositories, WatchSnapshots, Search and the lists of
-// tasks and activity are filtered, so one entry never refuses them. Totals and counts that a
-// backend summed over every repository are not recomputed (atlas/rfc/0062).
-func (s *Service) Redact(c *protocol.Caller, rpc *transcode.Rpc) func(proto.Message) {
+// takes the records of barred repositories out of each answer, and nil otherwise. A record is
+// about a barred repository when it, or a message it holds, carries an identity_key or a field of
+// refFields that belongs to one. An element of a list is dropped, and so is a name in a list of
+// names (nameLists), so one entry never refuses ListRepositories, WatchSnapshots, Search and the
+// lists of tasks and activity. An answer that is itself such a record is refused as not found on a read, and comes
+// back empty on a write, which has happened by then and must not read as failed. Totals and
+// counts that a backend summed over every repository are not recomputed (atlas/rfc/0062).
+func (s *Service) Redact(c *protocol.Caller, rpc *transcode.Rpc) func(proto.Message) error {
 	if !s.on() || !s.Shares.Barring() || rpc.Method.Parent().FullName() == service {
 		return nil
 	}
@@ -337,30 +442,50 @@ func (s *Service) Redact(c *protocol.Caller, rpc *transcode.Rpc) func(proto.Mess
 	if s.ownerCall(c, cred) {
 		return nil
 	}
-	return func(m proto.Message) { s.scrub(m.ProtoReflect(), map[string]bool{}) }
+	read := protocol.ReadOnly(rpc)
+	return func(m proto.Message) error {
+		if !s.scrub(m.ProtoReflect(), map[nameKey]bool{}) {
+			return nil
+		}
+		if read {
+			return errNoRecord
+		}
+		proto.Reset(m)
+		return nil
+	}
 }
 
-// scrub drops from m, and from every message below it, the list elements that are about a
-// barred repository. seen caches the answer for each name, since one answer names a repository
-// many times.
-func (s *Service) scrub(m protoreflect.Message, seen map[string]bool) {
-	var lists []protoreflect.FieldDescriptor
-	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
-		switch {
-		case fd.IsMap() || (fd.Kind() != protoreflect.MessageKind && fd.Kind() != protoreflect.GroupKind):
-		case fd.IsList():
-			lists = append(lists, fd)
-		default:
-			s.scrub(v.Message(), seen)
-		}
+// nameKey is a name one answer carries.
+type nameKey struct {
+	kind nameKind
+	name string
+}
+
+// scrub says whether m is about a barred repository: its own fields (rowBarred) or those of a
+// message it holds, at any depth. It drops the elements that are from the lists below m. seen
+// caches the answer for each name, since one answer names a repository many times.
+func (s *Service) scrub(m protoreflect.Message, seen map[nameKey]bool) bool {
+	p := planOf(m.Descriptor())
+	if s.rowBarred(m, p, seen) {
 		return true
-	})
-	for _, fd := range lists {
-		l := m.Get(fd).List()
+	}
+	for _, fd := range p.one {
+		if m.Has(fd) && s.scrub(m.Get(fd).Message(), seen) {
+			return true
+		}
+	}
+	for _, f := range p.lists {
+		if !m.Has(f.fd) {
+			continue
+		}
+		l := m.Get(f.fd).List()
 		var kept []protoreflect.Value // allocated at the first drop
 		for i := 0; i < l.Len(); i++ {
 			e := l.Get(i)
-			if s.barredRow(e.Message(), seen) {
+			if s.scrub(e.Message(), seen) {
+				if f.part {
+					return true
+				}
 				if kept == nil {
 					kept = make([]protoreflect.Value, 0, l.Len()-1)
 					for j := 0; j < i; j++ {
@@ -369,67 +494,239 @@ func (s *Service) scrub(m protoreflect.Message, seen map[string]bool) {
 				}
 				continue
 			}
-			s.scrub(e.Message(), seen)
 			if kept != nil {
 				kept = append(kept, e)
 			}
 		}
 		if kept != nil {
-			out := m.Mutable(fd).List()
+			out := m.Mutable(f.fd).List()
 			out.Truncate(0)
 			for _, e := range kept {
 				out.Append(e)
 			}
 		}
 	}
+	for _, f := range p.names {
+		if m.Has(f.fd) {
+			s.scrubNames(m.Mutable(f.fd).List(), f.kind, seen)
+		}
+	}
+	return false
 }
 
-// barredRow says whether a list element is about a barred repository: the element itself, or a
-// message it holds one level down (the task of a TreeNode or a Miss), carries one (rowBarred).
-func (s *Service) barredRow(e protoreflect.Message, seen map[string]bool) bool {
-	if s.rowBarred(e, seen) {
-		return true
-	}
-	barred := false
-	e.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
-		if fd.Kind() == protoreflect.MessageKind && !fd.IsList() && !fd.IsMap() && s.rowBarred(v.Message(), seen) {
-			barred = true
+// scrubNames takes the names that belong to barred repositories out of a list of names.
+func (s *Service) scrubNames(l protoreflect.List, kind nameKind, seen map[nameKey]bool) {
+	n := 0
+	for i := 0; i < l.Len(); i++ {
+		v := l.Get(i)
+		if s.barredCached(seen, kind, v.String()) {
+			continue
 		}
-		return !barred
-	})
-	return barred
+		if n < i {
+			l.Set(n, v)
+		}
+		n++
+	}
+	l.Truncate(n)
 }
 
 // rowBarred says whether the fields of one message put it in a barred repository: its
-// identity_key is on the list, its repo, repository or repository_id (a name or an id) resolves to
-// one that is, or its task_id is a task of one.
-func (s *Service) rowBarred(e protoreflect.Message, seen map[string]bool) bool {
-	d := e.Descriptor()
-	if fd := d.Fields().ByName("identity_key"); fd != nil && fd.Kind() == protoreflect.StringKind && !fd.IsList() {
-		if s.Shares.Barred(e.Get(fd).String()) {
+// identity_key is on the list, or a field of refFields belongs to a repository that is. seen may
+// be nil: then nothing is cached.
+func (s *Service) rowBarred(e protoreflect.Message, p *scrubPlan, seen map[nameKey]bool) bool {
+	if p.key != nil && s.Shares.Barred(e.Get(p.key).String()) {
+		return true
+	}
+	for _, f := range p.refs {
+		if v := e.Get(f.fd).String(); v != "" && s.barredCached(seen, f.kind, v) {
 			return true
 		}
 	}
-	check := func(key string, barred func(string) bool) bool {
-		if key == "" {
-			return false
-		}
-		b, ok := seen[key]
-		if !ok {
-			b = barred(key[1:])
-			seen[key] = b
-		}
-		return b
+	return false
+}
+
+// barredCached is barredAs, asked once for each name of an answer.
+func (s *Service) barredCached(seen map[nameKey]bool, kind nameKind, name string) bool {
+	if seen == nil {
+		return s.barredAs(kind, name, false)
 	}
+	k := nameKey{kind, name}
+	b, ok := seen[k]
+	if !ok {
+		b = s.barredAs(kind, name, false)
+		seen[k] = b
+	}
+	return b
+}
+
+// scrubPlan is what scrub and asksBarred read of one message type: the fields that name something
+// of a repository, the lists of such names, and the message fields below which one can be named.
+// The rest of an answer is never visited.
+type scrubPlan struct {
+	key   protoreflect.FieldDescriptor
+	refs  []named
+	one   []protoreflect.FieldDescriptor
+	lists []scrubList
+	names []named
+	// Read in requests only: askFields, and the message fields below which one, or a name an
+	// answer has too, can be.
+	asks  []named
+	below []protoreflect.FieldDescriptor
+}
+
+type scrubList struct {
+	fd   protoreflect.FieldDescriptor
+	part bool // recordParts: a barred element bars the message that holds the list
+}
+
+// recordParts are the lists whose elements are parts of one record and not records of their own.
+// A crash without the frames of a barred repository would still show its panic and raw text.
+var recordParts = map[protoreflect.FullName]bool{
+	"ahto.debug.v1.Goroutine.frames":        true,
+	"ahto.debug.v1.GoroutineGroup.frames":   true,
+	"ahto.debug.v1.GetCrashResponse.groups": true,
+}
+
+// scrubPlans is keyed by descriptor and not by name: a message only takes the field descriptors
+// of its own type, and a generated and a dynamic message of one name have different ones.
+var scrubPlans sync.Map // protoreflect.MessageDescriptor -> *scrubPlan
+
+func planOf(d protoreflect.MessageDescriptor) *scrubPlan {
+	if v, ok := scrubPlans.Load(d); ok {
+		return v.(*scrubPlan)
+	}
+	p := &scrubPlan{key: stringField(d, "identity_key"), refs: refFields(d), names: nameLists(d), asks: askFields(d)}
+	for i := 0; i < d.Fields().Len(); i++ {
+		fd := d.Fields().Get(i)
+		if fd.IsMap() || fd.Message() == nil {
+			continue
+		}
+		names := namesRepo(fd.Message(), map[protoreflect.FullName]bool{})
+		if names || asksRepo(fd.Message(), map[protoreflect.FullName]bool{}) {
+			p.below = append(p.below, fd)
+		}
+		if !names {
+			continue
+		}
+		if fd.IsList() {
+			p.lists = append(p.lists, scrubList{fd: fd, part: recordParts[fd.FullName()]})
+		} else {
+			p.one = append(p.one, fd)
+		}
+	}
+	v, _ := scrubPlans.LoadOrStore(d, p)
+	return v.(*scrubPlan)
+}
+
+// stringField is d's single string field of that name, or nil.
+func stringField(d protoreflect.MessageDescriptor, name protoreflect.Name) protoreflect.FieldDescriptor {
+	if fd := d.Fields().ByName(name); fd != nil && fd.Kind() == protoreflect.StringKind && !fd.IsList() {
+		return fd
+	}
+	return nil
+}
+
+// refFields are d's single fields that name a repository, or a task or an artifact of one: the
+// repoFields and task_id everywhere, and in the packages of tasks and artifacts the ends of a
+// link, a parent, a project and an artifact's id. A record is judged by every one of them. A
+// Task's own id and parent_id are not here: a Task carries its repository and its issue.
+func refFields(d protoreflect.MessageDescriptor) []named {
+	var out []named
 	for _, fd := range repoFields(d) {
 		if !fd.IsList() {
-			if v := e.Get(fd).String(); check("r"+v, s.barredName) && v != "" {
-				return true
-			}
+			out = append(out, named{fd, ofRepo})
 		}
 	}
-	if fd := d.Fields().ByName("task_id"); fd != nil && fd.Kind() == protoreflect.StringKind && !fd.IsList() {
-		if v := e.Get(fd).String(); v != "" && check("t"+v, s.barredTask) {
+	out = addNamed(out, d, ofTask, "task_id")
+	switch d.ParentFile().Package() {
+	case taskService.Parent():
+		out = addNamed(out, d, ofTask, "from_id", "to_id", "project", "parent")
+	case artifactPackage:
+		out = addNamed(out, d, ofTask, "project")
+		out = addNamed(out, d, ofArtifact, "artifact_id")
+	}
+	return out
+}
+
+// askFields are the fields that name such a thing in a request and something else, or nothing, in
+// an answer: an artifact request's id is an artifact, an answer's is its own row.
+func askFields(d protoreflect.MessageDescriptor) []named {
+	switch d.ParentFile().Package() {
+	case taskService.Parent():
+		return addNamed(nil, d, ofTask, "id", "root_id", "parent_id", "before_id", "after_id")
+	case artifactPackage:
+		out := addNamed(nil, d, ofArtifact, "id", "artifact")
+		if d.Name() == "PutBlobRequest" { // it brings the bytes: only its project is judged
+			return out
+		}
+		return addNamed(out, d, ofBlob, "sha256")
+	}
+	if fd := d.Fields().ByName("repos"); fd != nil && fd.Kind() == protoreflect.StringKind {
+		return []named{{fd, ofRepo}}
+	}
+	return nil
+}
+
+func addNamed(out []named, d protoreflect.MessageDescriptor, kind nameKind, names ...protoreflect.Name) []named {
+	for _, name := range names {
+		if fd := stringField(d, name); fd != nil {
+			out = append(out, named{fd, kind})
+		}
+	}
+	return out
+}
+
+// syncSkipped is the list of repositories a version sync left out, each with its reason.
+const syncSkipped protoreflect.FullName = "ahto.deps.v1.SyncVersionsResponse.skipped"
+
+// nameLists are d's lists of names of repositories or of tasks.
+func nameLists(d protoreflect.MessageDescriptor) []named {
+	var out []named
+	for i := 0; i < d.Fields().Len(); i++ {
+		fd := d.Fields().Get(i)
+		if fd.Kind() != protoreflect.StringKind || !fd.IsList() {
+			continue
+		}
+		switch name := fd.Name(); {
+		case name == "repositories" || name == "partial_repos":
+			out = append(out, named{fd, ofRepo})
+		case name == "task_ids" || name == "cycle_ids":
+			out = append(out, named{fd, ofTask})
+		case fd.FullName() == syncSkipped:
+			out = append(out, named{fd, ofSkip})
+		}
+	}
+	return out
+}
+
+// namesRepo says whether d, or a message below it, has a field that names a repository.
+func namesRepo(d protoreflect.MessageDescriptor, seen map[protoreflect.FullName]bool) bool {
+	if seen[d.FullName()] {
+		return false
+	}
+	seen[d.FullName()] = true
+	if stringField(d, "identity_key") != nil || len(refFields(d)) > 0 || len(nameLists(d)) > 0 {
+		return true
+	}
+	for i := 0; i < d.Fields().Len(); i++ {
+		if fd := d.Fields().Get(i); !fd.IsMap() && fd.Message() != nil && namesRepo(fd.Message(), seen) {
+			return true
+		}
+	}
+	return false
+}
+
+// asksRepo says whether d, or a message below it, has one of askFields.
+func asksRepo(d protoreflect.MessageDescriptor, seen map[protoreflect.FullName]bool) bool {
+	if seen[d.FullName()] {
+		return false
+	}
+	seen[d.FullName()] = true
+	if len(askFields(d)) > 0 {
+		return true
+	}
+	for i := 0; i < d.Fields().Len(); i++ {
+		if fd := d.Fields().Get(i); !fd.IsMap() && fd.Message() != nil && asksRepo(fd.Message(), seen) {
 			return true
 		}
 	}
@@ -437,8 +734,8 @@ func (s *Service) rowBarred(e protoreflect.Message, seen map[string]bool) bool {
 }
 
 // filterable says whether Redact can narrow the answer of a call: it holds, at any depth, a list
-// of messages that carry a repository (identity_key, repo, repository or repository_id). An
-// answer that is not (a count, a list of authors) cannot be narrowed to the repositories the
+// whose elements name a repository (namesRepo, which scrub's plan is made with too). An answer
+// that is not (a count, a list of authors) cannot be narrowed to the repositories the
 // caller may see, so a read that leaves its repository empty is refused instead.
 func filterable(d protoreflect.MessageDescriptor) bool {
 	if v, ok := filterableCache.Load(d.FullName()); ok {
@@ -451,23 +748,6 @@ func filterable(d protoreflect.MessageDescriptor) bool {
 
 var filterableCache sync.Map // protoreflect.FullName -> bool
 
-// rowCarries says whether the rows of a list of d are told apart by repository: d, or a message
-// it holds one level down, has an identity_key, a repo field (repoFields) or a task_id.
-func rowCarries(d protoreflect.MessageDescriptor) bool {
-	flat := func(d protoreflect.MessageDescriptor) bool {
-		return len(repoFields(d)) > 0 || d.Fields().ByName("identity_key") != nil || d.Fields().ByName("task_id") != nil
-	}
-	if flat(d) {
-		return true
-	}
-	for i := 0; i < d.Fields().Len(); i++ {
-		if fd := d.Fields().Get(i); fd.Kind() == protoreflect.MessageKind && !fd.IsList() && !fd.IsMap() && flat(fd.Message()) {
-			return true
-		}
-	}
-	return false
-}
-
 func carriesRepos(d protoreflect.MessageDescriptor, seen map[protoreflect.FullName]bool) bool {
 	if seen[d.FullName()] {
 		return false
@@ -478,11 +758,7 @@ func carriesRepos(d protoreflect.MessageDescriptor, seen map[protoreflect.FullNa
 		if fd.IsMap() || (fd.Kind() != protoreflect.MessageKind && fd.Kind() != protoreflect.GroupKind) {
 			continue
 		}
-		e := fd.Message()
-		if fd.IsList() && rowCarries(e) {
-			return true
-		}
-		if carriesRepos(e, seen) {
+		if fd.IsList() && namesRepo(fd.Message(), map[protoreflect.FullName]bool{}) || carriesRepos(fd.Message(), seen) {
 			return true
 		}
 	}
@@ -671,10 +947,33 @@ func (s *Service) MayWriteTask(ctx context.Context, id string) bool {
 	if !ok {
 		return false
 	}
-	if g.Roles&(RoleAdmin|RoleTasksWrite) != 0 {
+	if seesPrivate(g.Roles) {
 		return true
 	}
 	return s.scopedForTask(g.Scoped, &taskv1.GetTaskRequest{Id: id})&RoleTasksWrite != 0
+}
+
+// seesPrivate says whether network-wide roles show private artifacts: admin or tasks.write.
+func seesPrivate(roles p2p.RoleSet) bool { return roles&(RoleAdmin|RoleTasksWrite) != 0 }
+
+// MayReadBlob says whether the never_share list lets the gateway caller of ctx have blob sha, by
+// the rule of a GetBlob call. The task server asks it for a picture it adds to another answer.
+func (s *Service) MayReadBlob(ctx context.Context, sha string) bool {
+	if !s.on() || !s.Shares.Barring() {
+		return true
+	}
+	c := protocol.CallerOf(ctx)
+	var cred []byte
+	private := false
+	if c != nil && c.HasSession {
+		idle, life := s.limits()
+		if cur, stale := s.session(c.Session, idle, life); cur != nil && !stale {
+			if g, ok := s.log.Snapshot().Credential(cur.cred); ok {
+				cred, private = cur.cred, seesPrivate(g.Roles)
+			}
+		}
+	}
+	return s.ownerCall(c, cred) || !s.barredAs(ofBlob, sha, private)
 }
 
 // idleOK is the identity rpcs a session may call after it went idle: it reads what the
@@ -835,7 +1134,7 @@ func (s *Service) standing(ctx context.Context) (string, p2p.RoleSet, error) {
 	g, ok := s.log.Snapshot().Credential(cur.cred)
 	switch {
 	case !ok:
-		_, _ = s.sessions.end(cur.id)
+		_, _ = s.sessions.end(cur.id, endKeyRemoved)
 		return "", 0, errNoSession
 	case stale:
 		return "", 0, errReauth

@@ -61,9 +61,9 @@ export function dirOfId(id: string): string | null {
 export const lit = (s: string) => `'${s.replace(/'/g, "''")}'`;
 const list = (xs: readonly string[]) => (xs.length ? xs.map(lit).join(", ") : "NULL");
 
-/** The files at a commit, each with its folder. */
-const filesAt = (commit: string) =>
-  `f AS (SELECT tf.path, tf.oid, CASE WHEN strpos(tf.path, '/') > 0 THEN regexp_extract(tf.path, '^(.*)/[^/]*$', 1) ELSE '' END AS dir ` +
+/** The files at a commit, each with its folder. `once` keeps the list for a query that names it twice. */
+const filesAt = (commit: string, once = false) =>
+  `f AS ${once ? "MATERIALIZED " : ""}(SELECT tf.path, tf.oid, CASE WHEN strpos(tf.path, '/') > 0 THEN regexp_extract(tf.path, '^(.*)/[^/]*$', 1) ELSE '' END AS dir ` +
   `FROM commits c JOIN tree_files tf ON tf.tree_oid = c.tree_oid WHERE c.commit_oid = ${lit(commit)} AND tf.kind IN ('file', 'exec'))`;
 
 /** The kinds a bare or imported name can call or convert to: never a method or a field. */
@@ -126,11 +126,9 @@ const stemSql = (col: string) => `regexp_extract(${col}, '([^/.]+)[^/]*$', 1)`;
 /** The definitions outside Go that a call can name: per family, container and name, the one exported
  *  definition of the commit, the one outside a header when a header declares it too. A name defined twice
  *  names nothing. `names` is a query of the names wanted. */
-const uniqueOf = (names: string) =>
-  `u AS (SELECT fam, ck, name, arg_min(path, hdr) AS path, arg_min(dir, hdr) AS dir, arg_min(kind, hdr) AS kind FROM (` +
-  `SELECT f.path, f.dir, ${famSql("f.path")} AS fam, ${hdrSql("f.path")} AS hdr, s.name, coalesce(s.container, '') AS ck, s.kind ` +
-  `FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE s.exported AND s.kind IN ${CALLABLE} AND s.name IN (${names})) c ` +
-  `WHERE fam <> 'go' GROUP BY fam, ck, name HAVING count(*) FILTER (WHERE hdr = 0) = 1 OR count(*) = 1)`;
+const uniqueIn = (from: string, names: string) =>
+  `SELECT fam, coalesce(container, '') AS ck, name, arg_min(path, hdr) AS path, arg_min(dir, hdr) AS dir, arg_min(kind, hdr) AS kind FROM ${from} ` +
+  `WHERE fam <> 'go' AND exported AND kind IN ${CALLABLE} AND name IN (${names}) GROUP BY ALL HAVING count(*) FILTER (WHERE hdr = 0) = 1 OR count(*) = 1`;
 
 /** Whether call `k` (with path and fam) names definition `u`, outside Go. The join puts fam and name first.
  *  - A bare name the file does not import: only in C and the languages without imports, for a top-level name.
@@ -181,25 +179,56 @@ export const symbolsSql = (commit: string, paths: readonly string[]) =>
   `WITH ${filesAt(commit)} SELECT f.path, s.kind, s.name, s.container, s.start_line, s.end_line, s.exported, s.signature, s.doc ` +
   `FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE f.path IN (${list(paths)}) ORDER BY f.path, s.idx`;
 
+/** The callers and the count per pair, for a query whose calls `t` are resolved and whose symbols `sy` are
+ *  read. Files with the same content share a blob, so a symbol is matched by its path. */
+const countEdges = (fresh: readonly string[]) =>
+  `SELECT t.path AS fp, cs.container AS fc, cs.name AS fn, t.tp, t.tc, t.tn, count(*) AS n ` +
+  `FROM t LEFT JOIN sy cs ON cs.path = t.path AND cs.idx = t.caller_idx WHERE t.dir IN (${list(fresh)}) OR t.td IN (${list(fresh)}) GROUP BY ALL`;
+
 /** The calls between code in the folders `all`, resolved to the symbols they name, counted per pair. Only
  *  pairs with an end in `fresh` (the folders new to the board) are counted, so a board that grows asks only
  *  for what it lacks. The caller is NULL for a call outside any function (a package variable's value).
- *  Go resolves by folder and go.mod; the other languages by name (byName). */
+ *  Go resolves by folder and go.mod, every language within a file; namedEdgesSql has the rest. Symbols and
+ *  calls are the lake's largest tables, so each is read once and the reads are kept. */
 export function edgesSql(commit: string, mod: string, all: readonly string[], fresh: readonly string[] = all): string {
-  const imp = importDir("k.import_path", mod);
+  const go = `${extSql("f.path")} = 'go'`;
   return (
-    `WITH ${filesAt(commit)}, ` +
-    `k AS (SELECT f.path, f.dir, ${famSql("f.path")} AS fam, k.* FROM f JOIN calls k ON k.blob_oid = f.oid WHERE f.dir IN (${list(all)}) AND k.resolution IN ('same_file', 'none', 'import') AND k.callee <> ''), ` +
-    `d AS (SELECT f.path, f.dir, s.name, s.container FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE f.dir IN (${list(all)}) AND s.container IS NULL AND s.kind IN ${NAMED} AND ${extSql("f.path")} = 'go'), ` +
-    `${uniqueOf("SELECT callee FROM k WHERE fam <> 'go' AND resolution IN ('none', 'import')")}, ` +
+    `WITH ${filesAt(commit, true)}, ` +
+    `k AS MATERIALIZED (SELECT f.path, f.dir, k.caller_idx, k.callee, k.qualifier, k.import_path, k.resolution, k.target_symbol_idx FROM f JOIN calls k ON k.blob_oid = f.oid ` +
+    `WHERE f.dir IN (${list(all)}) AND k.callee <> '' AND (k.resolution = 'same_file' OR (${go} AND k.resolution IN ('none', 'import')))), ` +
+    `sy AS MATERIALIZED (SELECT f.path, f.dir, ${go} AS go, s.idx, s.name, s.container, s.kind FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE f.dir IN (${list(all)})), ` +
+    `d AS (SELECT path, dir, name, container FROM sy WHERE go AND container IS NULL AND kind IN ${NAMED}), ` +
     `t AS (` +
-    `SELECT k.path, k.dir, k.blob_oid, k.caller_idx, k.path AS tp, k.dir AS td, s.container AS tc, s.name AS tn FROM k JOIN symbols s ON s.blob_oid = k.blob_oid AND s.idx = k.target_symbol_idx WHERE k.resolution = 'same_file' ` +
-    `UNION ALL SELECT k.path, k.dir, k.blob_oid, k.caller_idx, d.path, d.dir, d.container, d.name FROM k JOIN d ON d.dir = k.dir AND d.name = k.callee WHERE k.fam = 'go' AND k.resolution = 'none' AND coalesce(k.qualifier, '') = '' ` +
-    `UNION ALL SELECT k.path, k.dir, k.blob_oid, k.caller_idx, d.path, d.dir, d.container, d.name FROM k JOIN d ON d.dir = ${imp} AND d.name = k.callee WHERE k.fam = 'go' AND k.resolution = 'import' ` +
-    `UNION ALL SELECT k.path, k.dir, k.blob_oid, k.caller_idx, u.path, u.dir, nullif(u.ck, ''), u.name FROM k JOIN u ON u.fam = k.fam AND u.name = k.callee ` +
-    `WHERE k.fam <> 'go' AND k.resolution IN ('none', 'import') AND u.dir IN (${list(all)}) AND ${byName("k", "u")}) ` +
-    `SELECT t.path AS fp, cs.container AS fc, cs.name AS fn, t.tp, t.tc, t.tn, count(*) AS n ` +
-    `FROM t LEFT JOIN symbols cs ON cs.blob_oid = t.blob_oid AND cs.idx = t.caller_idx WHERE t.dir IN (${list(fresh)}) OR t.td IN (${list(fresh)}) GROUP BY ALL`
+    `SELECT k.path, k.dir, k.caller_idx, k.path AS tp, k.dir AS td, s.container AS tc, s.name AS tn FROM k JOIN sy s ON s.path = k.path AND s.idx = k.target_symbol_idx WHERE k.resolution = 'same_file' ` +
+    `UNION ALL SELECT k.path, k.dir, k.caller_idx, d.path, d.dir, d.container, d.name FROM k JOIN d ON d.dir = k.dir AND d.name = k.callee WHERE k.resolution = 'none' AND coalesce(k.qualifier, '') = '' ` +
+    `UNION ALL SELECT k.path, k.dir, k.caller_idx, d.path, d.dir, d.container, d.name FROM k JOIN d ON d.dir = ${importDir("k.import_path", mod)} AND d.name = k.callee WHERE k.resolution = 'import') ` +
+    countEdges(fresh)
+  );
+}
+
+/** The kinds of file (by extension) in some folders, so a board without other languages skips namedEdgesSql. */
+export const extensionsSql = (commit: string, dirs: readonly string[]) =>
+  `WITH ${filesAt(commit)} SELECT DISTINCT ${extSql("f.path")} AS ext FROM f WHERE f.dir IN (${list(dirs)})`;
+
+/** The language families namedEdgesSql is asked for: those the server parses, without Go. */
+export const namedFamilies = (exts: readonly string[], langs?: readonly ParsedLanguage[]): string[] =>
+  [...new Set(exts.filter((e) => e && isCode(`x.${e}`, langs)).map((e) => familyOf(`x.${e}`)))].filter((f) => f !== "go").sort();
+
+/** The calls from one file to another outside Go, resolved by name (byName), with edgesSql's columns and
+ *  its meaning of `all` and `fresh`. `fams` are the language families read. A name must be unique in the
+ *  whole commit, so this reads the definitions of every folder, and is a request of its own. */
+export function namedEdgesSql(commit: string, fams: readonly string[], all: readonly string[], fresh: readonly string[] = all): string {
+  return (
+    `WITH ${filesAt(commit, true)}, ` +
+    `g AS MATERIALIZED (SELECT * FROM (SELECT f.*, ${famSql("f.path")} AS fam, ${hdrSql("f.path")} AS hdr FROM f) c WHERE fam IN (${list(fams)})), ` +
+    `k AS MATERIALIZED (SELECT g.path, g.dir, g.fam, k.caller_idx, k.callee, k.qualifier, k.import_path, k.resolution FROM g JOIN calls k ON k.blob_oid = g.oid ` +
+    `WHERE g.dir IN (${list(all)}) AND k.resolution IN ('none', 'import') AND k.callee <> ''), ` +
+    `sy AS MATERIALIZED (SELECT g.path, g.dir, g.fam, g.hdr, s.idx, s.name, s.container, s.kind, s.exported FROM g JOIN symbols s ON s.blob_oid = g.oid ` +
+    `WHERE g.dir IN (${list(all)}) OR (s.exported AND s.kind IN ${CALLABLE} AND s.name IN (SELECT callee FROM k))), ` +
+    `u AS (${uniqueIn("sy", "SELECT callee FROM k")}), ` +
+    `t AS (SELECT k.path, k.dir, k.caller_idx, u.path AS tp, u.dir AS td, nullif(u.ck, '') AS tc, u.name AS tn FROM k JOIN u ON u.fam = k.fam AND u.name = k.callee ` +
+    `WHERE u.dir IN (${list(all)}) AND ${byName("k", "u")}) ` +
+    countEdges(fresh)
   );
 }
 
@@ -212,16 +241,30 @@ export const importsSql = (commit: string, mod: string, dirs: readonly string[])
 export const importersSql = (commit: string, mod: string, dir: string) =>
   `WITH ${filesAt(commit)} SELECT DISTINCT f.path FROM f JOIN imports i ON i.blob_oid = f.oid WHERE i.path = ${lit(mod && dir ? `${mod}/${dir}` : mod)} ORDER BY f.path LIMIT 500`;
 
-/** The symbol `qual` of `path` in a query: its blob and index. */
+/** The symbol `qual` of `path` in a query that has read its symbols as `sy`: its index. */
 const meOf = (path: string, qual: string) => {
   const dot = qual.indexOf(".");
   const [container, name] = dot < 0 ? ["", qual] : [qual.slice(0, dot), qual.slice(dot + 1)];
   return {
     name,
     container,
-    cte: `me AS (SELECT s.blob_oid, s.idx FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE f.path = ${lit(path)} AND s.name = ${lit(name)} AND coalesce(s.container, '') = ${lit(container)} LIMIT 1)`,
+    cte: `me AS (SELECT idx FROM sy WHERE path = ${lit(path)} AND name = ${lit(name)} AND coalesce(container, '') = ${lit(container)} ORDER BY idx LIMIT 1)`,
   };
 };
+
+/** The files a question about one symbol can need, picked before the large tables are read: a filter on
+ *  names alone would go through the calls and symbols of every file of the commit. */
+const pick = (name: string, where: string) => `${name} AS MATERIALIZED (SELECT f.* FROM f WHERE ${where})`;
+
+/** The calls of the picked files `from` where `where` holds, read once. */
+const callsIn = (from: string, where: string) =>
+  `c AS MATERIALIZED (SELECT f.path, f.dir, ${famSql("f.path")} AS fam, k.caller_idx, k.callee, k.qualifier, k.import_path, k.resolution, k.target_symbol_idx, k.start_line ` +
+  `FROM ${from} f JOIN calls k ON k.blob_oid = f.oid WHERE ${where})`;
+
+/** The symbols of the picked files `from` where `where` holds, with what uniqueIn needs, read once. */
+const symsIn = (from: string, where: string) =>
+  `sy AS MATERIALIZED (SELECT f.path, f.dir, ${famSql("f.path")} AS fam, ${hdrSql("f.path")} AS hdr, s.idx, s.name, s.container, s.kind, s.exported ` +
+  `FROM ${from} f JOIN symbols s ON s.blob_oid = f.oid WHERE ${where})`;
 
 /** Who calls the symbol, across the whole commit: per calling symbol (NULL outside any function), how many
  *  times and the first line. In Go a method is found only through calls in its own file the lake resolved;
@@ -230,30 +273,34 @@ export function callersSql(commit: string, mod: string, path: string, qual: stri
   const me = meOf(path, qual);
   const dir = dirOf(path);
   const fam = familyOf(path);
-  const parts = [
-    `SELECT f.path, k.blob_oid, k.caller_idx, k.start_line FROM f JOIN calls k ON k.blob_oid = f.oid JOIN me ON me.blob_oid = k.blob_oid AND k.target_symbol_idx = me.idx WHERE k.resolution = 'same_file'`,
-  ];
-  let named = "";
-  if (fam === "go" && !me.container) {
-    parts.push(
-      `SELECT f.path, k.blob_oid, k.caller_idx, k.start_line FROM f JOIN calls k ON k.blob_oid = f.oid WHERE f.dir = ${lit(dir)} AND f.path <> ${lit(path)} AND k.resolution = 'none' AND coalesce(k.qualifier, '') = '' AND k.callee = ${lit(me.name)}`,
+  const go = fam === "go";
+  const pkg = lit(dir ? `${mod}/${dir}` : mod);
+  const same = `f.path = ${lit(path)} AND k.resolution = 'same_file'`;
+  const near = `f.dir = ${lit(dir)} AND f.path <> ${lit(path)} AND k.resolution = 'none' AND coalesce(k.qualifier, '') = ''`;
+  const imported = `k.resolution = 'import' AND k.import_path = ${pkg}`;
+  // The files such a call can be in: the languages other than Go name each other within their family.
+  const own = `f.path = ${lit(path)}`;
+  const importers = mod ? ` OR f.path IN (SELECT f.path FROM f JOIN imports i ON i.blob_oid = f.oid WHERE i.path = ${pkg})` : "";
+  const files = !go ? `${famSql("f.path")} = ${lit(fam)}` : me.container ? own : `f.dir = ${lit(dir)}${importers}`;
+  // The calls that can name it from another file, by the callee's name alone.
+  const others = !go ? "k.resolution IN ('none', 'import')" : me.container ? "" : mod ? `((${near}) OR (${imported}))` : near;
+  const where = others ? `(${same}) OR (k.callee = ${lit(me.name)} AND ${others})` : same;
+  const mine = `${own} OR f.path IN (SELECT path FROM c)`;
+  const syms = go
+    ? `${pick("sw", mine)}, ${symsIn("sw", "true")}`
+    : symsIn("w", `${mine} OR (s.exported AND s.kind IN ${CALLABLE} AND s.name = ${lit(me.name)})`);
+  const hits = [`SELECT c.* FROM c JOIN me ON c.target_symbol_idx = me.idx WHERE c.resolution = 'same_file'`];
+  if (go && others) hits.push(`SELECT c.* FROM c WHERE c.resolution <> 'same_file'`);
+  if (!go)
+    hits.push(
+      `SELECT c.* FROM c JOIN u ON u.fam = c.fam AND u.name = c.callee WHERE c.resolution <> 'same_file' AND u.path = ${lit(path)} AND u.ck = ${lit(me.container)} AND ${byName("c", "u")}`,
     );
-    if (mod)
-      parts.push(
-        `SELECT f.path, k.blob_oid, k.caller_idx, k.start_line FROM f JOIN calls k ON k.blob_oid = f.oid WHERE k.resolution = 'import' AND k.import_path = ${lit(dir ? `${mod}/${dir}` : mod)} AND k.callee = ${lit(me.name)}`,
-      );
-  } else if (fam !== "go") {
-    named =
-      `, n AS (SELECT f.path, f.dir, ${famSql("f.path")} AS fam, k.* FROM f JOIN calls k ON k.blob_oid = f.oid WHERE k.callee = ${lit(me.name)} AND k.resolution IN ('none', 'import')), ` +
-      uniqueOf(lit(me.name));
-    parts.push(
-      `SELECT n.path, n.blob_oid, n.caller_idx, n.start_line FROM n JOIN u ON u.fam = n.fam AND u.name = n.callee WHERE u.path = ${lit(path)} AND u.ck = ${lit(me.container)} AND ${byName("n", "u")}`,
-    );
-  }
   return (
-    `WITH ${filesAt(commit)}, ${me.cte}${named}, k AS (${parts.join(" UNION ALL ")}) ` +
+    `WITH ${filesAt(commit, true)}, ${pick("w", files)}, ${callsIn("w", where)}, ${syms}, ${me.cte}, ` +
+    (go ? "" : `u AS (${uniqueIn("sy", lit(me.name))}), `) +
+    `k AS (${hits.join(" UNION ALL ")}) ` +
     `SELECT k.path, cs.kind, cs.container, cs.name, min(k.start_line) AS line, count(*) AS n FROM k ` +
-    `LEFT JOIN symbols cs ON cs.blob_oid = k.blob_oid AND cs.idx = k.caller_idx GROUP BY ALL ORDER BY n DESC, k.path LIMIT 300`
+    `LEFT JOIN sy cs ON cs.path = k.path AND cs.idx = k.caller_idx GROUP BY ALL ORDER BY n DESC, k.path LIMIT 300`
   );
 }
 
@@ -261,17 +308,27 @@ export function callersSql(commit: string, mod: string, path: string, qual: stri
  *  above name one (tp is NULL otherwise), how many times and the first line. */
 export function calleesSql(commit: string, mod: string, path: string, qual: string): string {
   const me = meOf(path, qual);
+  const fam = familyOf(path);
+  const go = fam === "go";
+  const own = `f.path = ${lit(path)}`;
+  // The files a callee can be in: in Go this folder and those the calls import, else the language's family.
+  const files = go
+    ? `f.dir = ${lit(dirOf(path))} OR f.dir IN (SELECT ${importDir("import_path", mod)} FROM c WHERE resolution = 'import')`
+    : `${famSql("f.path")} = ${lit(fam)}`;
+  // The definitions a call can name: Go's named kinds at the top level, the other languages' by uniqueIn.
+  const defs = go ? `s.container IS NULL AND s.kind IN ${NAMED} AND ${extSql("f.path")} = 'go'` : `s.exported AND s.kind IN ${CALLABLE}`;
   return (
-    `WITH ${filesAt(commit)}, ${me.cte}, ` +
-    `k AS (SELECT f.path, f.dir, ${famSql("f.path")} AS fam, k.* FROM f JOIN calls k ON k.blob_oid = f.oid JOIN me ON me.blob_oid = k.blob_oid AND k.caller_idx = me.idx WHERE k.callee <> ''), ` +
-    `d AS (SELECT f.path, f.dir, s.kind, s.name FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE s.container IS NULL AND s.kind IN ${NAMED} AND ${extSql("f.path")} = 'go'), ` +
-    `${uniqueOf("SELECT callee FROM k WHERE fam <> 'go'")} ` +
+    `WITH ${filesAt(commit, true)}, ${pick("o", own)}, ${callsIn("o", "k.callee <> ''")}, ${pick("w", files)}, ` +
+    `${symsIn("w", `${own} OR (${defs} AND s.name IN (SELECT callee FROM c))`)}, ${me.cte}, ` +
+    `k AS (SELECT c.* FROM c JOIN me ON c.caller_idx = me.idx), ` +
+    `d AS (SELECT path, dir, kind, name FROM sy WHERE fam = 'go' AND container IS NULL AND kind IN ${NAMED}), ` +
+    `u AS (${uniqueIn("sy", "SELECT callee FROM k")}) ` +
     `SELECT k.callee, k.qualifier, k.import_path, k.resolution, ` +
     `CASE WHEN sf.name IS NOT NULL THEN ${lit(path)} ELSE coalesce(nd.path, im.path, un.path) END AS tp, ` +
     `CASE WHEN sf.name IS NOT NULL THEN sf.container WHEN un.name IS NOT NULL THEN nullif(un.ck, '') END AS tc, ` +
     `coalesce(sf.name, nd.name, im.name, un.name) AS tn, coalesce(sf.kind, nd.kind, im.kind, un.kind) AS tk, ` +
     `count(*) AS n, min(k.start_line) AS line FROM k ` +
-    `LEFT JOIN symbols sf ON k.resolution = 'same_file' AND sf.blob_oid = k.blob_oid AND sf.idx = k.target_symbol_idx ` +
+    `LEFT JOIN sy sf ON k.resolution = 'same_file' AND sf.path = k.path AND sf.idx = k.target_symbol_idx ` +
     `LEFT JOIN d nd ON k.fam = 'go' AND k.resolution = 'none' AND coalesce(k.qualifier, '') = '' AND nd.dir = k.dir AND nd.name = k.callee ` +
     `LEFT JOIN d im ON k.fam = 'go' AND k.resolution = 'import' AND im.dir = ${importDir("k.import_path", mod)} AND im.name = k.callee ` +
     `LEFT JOIN u un ON un.fam = k.fam AND un.name = k.callee AND k.fam <> 'go' AND k.resolution IN ('none', 'import') AND ${byName("k", "un")} ` +

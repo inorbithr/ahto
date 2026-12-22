@@ -121,10 +121,25 @@ ahto_tester_link_cookie_days: 7
 # The shared secret: one copy for ahto (root:ahto 0640) and one for Caddy (root:caddy 0640), made on the host.
 ahto_tester_link_secret_file: /etc/ahto/tester-link.secret
 ahto_tester_link_caddy_secret_file: /etc/caddy/tester-link.secret
-# The bcrypt hash of the password (not a secret; the Caddyfile holds it) and the password itself (root 0600), which
+# The bcrypt hash of the password (not a secret) and the password itself (root 0600), which
 # the owner reads once over ssh and deletes. No agent reads it; a rerun does not make a new one while the secret exists.
 ahto_tester_link_hash_file: /etc/caddy/tester-link.hash
 ahto_tester_link_password_file: /root/ahto-tester-link.password
+# The user and that hash as one line, "tester <hash>" (root:caddy 0640), which Caddy imports wherever it asks for the
+# password: here, and on another site of this host that shares the login. It is imported as "<file>*", so that a missing
+# file is no error: no other file may start with this name.
+ahto_tester_link_users_file: /etc/caddy/tester-link.users
+# The owner of ahto.yaml after the block edit (root; the test of the step runs as a user).
+ahto_tester_link_config_owner: root
+# The check blockinfile runs on the candidate file before it is put in place: it must parse, with no repeated key.
+# It runs the interpreter ansible uses on the host (ansible_facts.python.executable), which has PyYAML on a real host
+# (python3-yaml, ahto_packages) and in the ansible venv; if it has none the write is refused.
+ahto_tester_link_validate: >-
+  {{ ansible_facts.python.executable }} -c 'import sys, yaml; L = type("L", (yaml.SafeLoader,), {});
+  c = lambda l, n, deep=False: dict((l.construct_object(k, deep=deep), l.construct_object(v, deep=deep))
+  for k, v in n.value) if len({l.construct_object(k) for k, _ in n.value}) == len(n.value)
+  else sys.exit("duplicate key in " + sys.argv[1]);
+  L.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, c); yaml.load(open(sys.argv[1]), L)' %s
 ahto_tester_link_hash: ""  # set from the hash file by tasks/tester_link.yml
 # The p2p relay node (docs/p2p.md): empty on the demo, so ahto.yaml has no p2p section. The repo's
 # vars/demo-relay.yml sets ahto_p2p_relay (the settings every host shares, with its one network's
@@ -288,5 +303,6 @@ ahto_packages:
   - git
   - time
   - python3
+  - python3-yaml  # the tester link step checks ahto.yaml with it before it writes
   - jq
   - curl

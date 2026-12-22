@@ -299,6 +299,11 @@ pub struct CreateInviteResponse {
     /// prints the key sealed to that node.
     #[prost(bool, tag="6")]
     pub needs_psk: bool,
+    /// True when no address in the invite can be dialed from another host: each one is loopback,
+    /// link-local or exists only inside the gateway's container. The invite is valid, but a phone
+    /// or another computer cannot use it: set announce, or give a bootstrap address they can reach.
+    #[prost(bool, tag="7")]
+    pub host_only: bool,
 }
 /// JoinNetworkRequest is the input of JoinNetwork. It holds secrets.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -367,6 +372,13 @@ pub struct CreateNetworkRequest {
     /// can_move_announce=true).
     #[prost(bool, tag="4")]
     pub move_announce: bool,
+    /// Make this node the network's identity authority (authority.member, RFC 0059): with
+    /// takes_invites it also writes the founding log, so after the restart the identity service
+    /// runs and the founder signs in. Only one saved network may be the authority: when another
+    /// is, or takes_invites is off, the network is made as without this flag and the response
+    /// says so (identity_authority false, with the reason). Off by default.
+    #[prost(bool, tag="5")]
+    pub identity_authority: bool,
 }
 /// CreateNetworkResponse is the output of CreateNetwork.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -393,6 +405,14 @@ pub struct CreateNetworkResponse {
     /// The id of the network the global p2p.announce moved into, when move_announce moved it.
     #[prost(string, tag="7")]
     pub moved_announce_to: ::prost::alloc::string::String,
+    /// Whether the network was made the identity authority (authority.member saved, founding log
+    /// written). False without the request's identity_authority.
+    #[prost(bool, tag="8")]
+    pub identity_authority: bool,
+    /// Why a requested identity_authority was not done: "needs_takes_invites", or
+    /// "authority_exists:<network>" naming the saved network that is the authority. Empty otherwise.
+    #[prost(string, tag="9")]
+    pub identity_authority_reason: ::prost::alloc::string::String,
 }
 /// AdmitMemberRequest is the input of AdmitMember. It holds secrets.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -571,6 +591,35 @@ pub struct LeaveNetworkResponse {
     #[prost(bool, tag="3")]
     pub restart_required: bool,
 }
+/// SetNetworkBootstrapRequest is the input of SetNetworkBootstrap.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetNetworkBootstrapRequest {
+    /// The network id, one the saved settings hold.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// Bootstrap multiaddresses to add, each ending in /p2p/<peer id>.
+    #[prost(string, repeated, tag="2")]
+    pub add: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Bootstrap multiaddresses to remove; each must be in the network's list.
+    #[prost(string, repeated, tag="3")]
+    pub remove: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// SetNetworkBootstrapResponse is the output of SetNetworkBootstrap.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetNetworkBootstrapResponse {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The network's bootstrap list after the change.
+    #[prost(string, repeated, tag="2")]
+    pub bootstrap: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The saved settings file that was written.
+    #[prost(string, tag="3")]
+    pub settings: ::prost::alloc::string::String,
+    /// Always true: the nodes dial their bootstrap peers at start.
+    #[prost(bool, tag="4")]
+    pub restart_required: bool,
+}
 /// JoinRequest is a device waiting for the admin to admit it. Everything but peer_id,
 /// invite_id, compare_code and the times is chosen by the device: show name as untrusted text.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -691,6 +740,26 @@ pub struct DeclineJoinRequestRequest {
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DeclineJoinRequestResponse {
     /// The declined peer.
+    #[prost(string, tag="1")]
+    pub peer_id: ::prost::alloc::string::String,
+    /// The revoke entry's index in the log.
+    #[prost(int64, tag="2")]
+    pub entry_index: i64,
+}
+/// RevokeMemberRequest is the input of RevokeMember.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RevokeMemberRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The peer ID of the member (Member.peer_id).
+    #[prost(string, tag="2")]
+    pub peer_id: ::prost::alloc::string::String,
+}
+/// RevokeMemberResponse is the output of RevokeMember.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RevokeMemberResponse {
+    /// The removed peer.
     #[prost(string, tag="1")]
     pub peer_id: ::prost::alloc::string::String,
     /// The revoke entry's index in the log.

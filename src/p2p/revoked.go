@@ -83,7 +83,7 @@ func (nd *Node) tellRevoked(id peer.ID) bool {
 	if !nd.goHeld(func() {
 		defer nd.telling.Delete(id)
 		nd.sendRevoked(id, e)
-		_ = nd.h.Network().ClosePeer(id)
+		nd.cut(id)
 	}) {
 		nd.telling.Delete(id)
 		return false

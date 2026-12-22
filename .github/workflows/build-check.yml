@@ -10,6 +10,8 @@ on:
     paths:
       - scripts/build.sh
       - scripts/build-linux.sh
+      - scripts/lib/build-stamp.sh
+      - scripts/build-line-check.sh
       - scripts/musl-shim.c
       - deploy/docker/Dockerfile
       - .github/workflows/build-check.yml
@@ -45,3 +47,4 @@ jobs:
           BUILD_IMAGE: ${{ steps.image.outputs.image }}
           AHTO_VERSION: v0.0.0-check
         run: scripts/build-linux.sh linux/amd64
+      - run: scripts/build-line-check.sh dist/ahto-linux-amd64

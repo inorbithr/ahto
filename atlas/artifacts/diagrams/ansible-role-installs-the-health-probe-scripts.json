@@ -1,0 +1,151 @@
+{
+  "artifact": "art-bdb184fbbe84e4911acc",
+  "edges": [
+    {
+      "from": "repo",
+      "label": "two scripts",
+      "state": "new",
+      "style": "data",
+      "to": "role"
+    },
+    {
+      "from": "role",
+      "label": "installs",
+      "state": "new",
+      "style": "data",
+      "to": "dir"
+    },
+    {
+      "from": "dir",
+      "label": "runs",
+      "state": "ok",
+      "style": "call",
+      "to": "probe"
+    },
+    {
+      "from": "dir",
+      "label": "runs",
+      "state": "ok",
+      "style": "call",
+      "to": "failed"
+    },
+    {
+      "from": "probe",
+      "label": "asks",
+      "style": "call",
+      "to": "gw"
+    },
+    {
+      "from": "probe",
+      "label": "on failure",
+      "style": "fail",
+      "to": "failed"
+    },
+    {
+      "from": "check",
+      "label": "applies",
+      "style": "call",
+      "to": "role"
+    },
+    {
+      "from": "check",
+      "label": "expects skipped",
+      "state": "new",
+      "style": "call",
+      "to": "speed"
+    }
+  ],
+  "height": 340,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "scripts/health-probe.sh, unit-failed.sh",
+      "h": 64,
+      "id": "repo",
+      "kind": "file",
+      "name": "Checkout the role runs from",
+      "w": 230,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "copies both scripts, root 0755",
+      "h": 64,
+      "id": "role",
+      "kind": "app",
+      "name": "Ansible role ahto",
+      "state": "changed",
+      "w": 220,
+      "x": 310,
+      "y": 120
+    },
+    {
+      "detail": "the path the units name",
+      "h": 64,
+      "id": "dir",
+      "kind": "file",
+      "name": "/opt/ahto/src/scripts",
+      "state": "new",
+      "w": 220,
+      "x": 590,
+      "y": 120
+    },
+    {
+      "detail": "timer, every 5 minutes",
+      "h": 64,
+      "id": "probe",
+      "kind": "app",
+      "name": "ahto-health-probe",
+      "state": "ok",
+      "w": 210,
+      "x": 870,
+      "y": 20
+    },
+    {
+      "detail": "journal line, optional webhook",
+      "h": 64,
+      "id": "failed",
+      "kind": "app",
+      "name": "ahto-failed@",
+      "state": "ok",
+      "w": 210,
+      "x": 870,
+      "y": 120
+    },
+    {
+      "detail": "skipped when there is no checkout",
+      "h": 64,
+      "id": "speed",
+      "kind": "app",
+      "name": "ahto-speed",
+      "state": "changed",
+      "w": 210,
+      "x": 870,
+      "y": 220
+    },
+    {
+      "detail": "/healthz, /readyz",
+      "h": 64,
+      "id": "gw",
+      "kind": "gateway",
+      "name": "Gateway",
+      "w": 170,
+      "x": 1140,
+      "y": 20
+    },
+    {
+      "detail": "starts the three units, runs the role twice",
+      "h": 64,
+      "id": "check",
+      "kind": "test",
+      "name": "Container check",
+      "state": "changed",
+      "w": 250,
+      "x": 310,
+      "y": 260
+    }
+  ],
+  "text": "Checkout the role runs from (scripts/health-probe.sh, unit-failed.sh)\nAnsible role ahto (copies both scripts, root 0755) (changed)\n/opt/ahto/src/scripts (the path the units name) (new)\nahto-health-probe (timer, every 5 minutes) (ok)\nahto-failed@ (journal line, optional webhook) (ok)\nahto-speed (skipped when there is no checkout) (changed)\nGateway (/healthz, /readyz)\nContainer check (starts the three units, runs the role twice) (changed)\nCheckout the role runs from → Ansible role ahto: two scripts (new)\nAnsible role ahto → /opt/ahto/src/scripts: installs (new)\n/opt/ahto/src/scripts → ahto-health-probe: runs (ok)\n/opt/ahto/src/scripts → ahto-failed@: runs (ok)\nahto-health-probe → Gateway: asks\nahto-health-probe → ahto-failed@: on failure\nContainer check → Ansible role ahto: applies\nContainer check → ahto-speed: expects skipped (new)",
+  "title": "Ansible role installs the health probe scripts",
+  "width": 1326
+}

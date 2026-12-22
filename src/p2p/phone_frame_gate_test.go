@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"encoding/binary"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -17,14 +18,20 @@ import (
 // sendRawFrame writes b as one length-prefixed frame, bytes the session's helpers would not build.
 func sendRawFrame(t *testing.T, s *PhoneSession, b []byte) {
 	t.Helper()
+	if err := writeRawFrame(s, b); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeRawFrame is sendRawFrame for a write the node may already have closed the stream on.
+func writeRawFrame(s *PhoneSession, b []byte) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	s.buf = binary.BigEndian.AppendUint32(s.buf[:0], uint32(len(b)))
 	s.buf = append(s.buf, b...)
 	_ = s.st.SetWriteDeadline(time.Now().Add(phoneWriteTimeout))
-	if _, err := s.st.Write(s.buf); err != nil {
-		t.Fatal(err)
-	}
+	_, err := s.st.Write(s.buf)
+	return err
 }
 
 func marshalFrame(t *testing.T, f *p2pv1.PhoneFrame) []byte {
@@ -74,7 +81,12 @@ func TestPhoneFrameRequestAfterDetailIsRefused(t *testing.T) {
 	detail := detailGetFrame(t)
 	for i := 0; i < 3; i++ {
 		f, _ := requestFrame("sm-"+string(rune('a'+i)), "ls", 0)
-		sendRawFrame(t, s, append(append([]byte{}, detail...), f...))
+		if err := writeRawFrame(s, append(append([]byte{}, detail...), f...)); err != nil {
+			if i == 0 {
+				t.Fatal(err)
+			}
+			break // the first such frame already closed the stream, which is checked below
+		}
 	}
 	drainFrames(s)
 	for {
@@ -88,9 +100,7 @@ func TestPhoneFrameRequestAfterDetailIsRefused(t *testing.T) {
 		}
 		break
 	}
-	if _, err := recv(s, time.Second); err == nil {
-		t.Error("the stream stays open after a frame with two bodies")
-	}
+	wantReset(t, s, "after a frame with two bodies") // a quiet stream that stays open fails here
 }
 
 // An answer behind a request tag is gated as a request; it is refused, not handled as an answer.
@@ -225,5 +235,150 @@ func BenchmarkPhoneHandleFrame(b *testing.B) {
 		for len(c.out) > 0 {
 			<-c.out
 		}
+	}
+}
+
+func detailGetID(t *testing.T, id string) []byte {
+	return marshalFrame(t, &p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: id, ItemId: "nope"}}})
+}
+
+// A Deck load's burst of detail_get frames goes through; frames over the burst are refused alone
+// with rate_limited and the stream stays open (RFC 0052, 2026-12-21). The replies pass the
+// hub's own out queue of phoneOutQueue frames, so the replies are read as they come (a full queue
+// drops the phone: TestPhoneDetailReplyNeverSilent).
+func TestPhoneDetailBurstIsPacedNotCutOff(t *testing.T) {
+	old := phoneDetailRate
+	phoneDetailRate = 1 // the refill during the send cannot depend on how fast the host runs it
+	t.Cleanup(func() { phoneDetailRate = old })
+	r := newPhoneRig(t)
+	s := r.mustDial(t, 0)
+	mustRecv(t, s)
+	frames := make(chan *p2pv1.PhoneFrame, 4096)
+	go func() {
+		for {
+			f, err := s.Recv()
+			if err != nil {
+				close(frames)
+				return
+			}
+			frames <- f
+		}
+	}()
+	// Each request is answered at once (item "nope" is not one, no_detail); the replies are read before the
+	// next chunk goes, so the hub's out queue (phoneOutQueue frames) never fills.
+	sent := 0
+	reply := func() *p2pv1.PhoneDetailReply {
+		select {
+		case f, ok := <-frames:
+			if !ok {
+				t.Fatal("the stream was reset")
+			}
+			return f.GetDetail()
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no reply (%d frames sent so far)", sent)
+		}
+		return nil
+	}
+	const chunk = phoneOutQueue / 4
+	for i := 0; i < phoneDetailBurst; i += chunk {
+		for j := 0; j < chunk; j++ {
+			sendRawFrame(t, s, detailGetID(t, fmt.Sprint("d", i+j)))
+			sent++
+		}
+		for j := 0; j < chunk; j++ {
+			if d := reply(); d.GetRefused() == phoneReasonRateLimited {
+				t.Fatalf("%s was refused rate_limited inside the burst", d.GetRequestId())
+			}
+		}
+	}
+	limitedAt := -1
+	for i := 0; i < 40 && limitedAt < 0; i++ { // the refill (1 a second) may have left a few tokens
+		sendRawFrame(t, s, detailGetID(t, fmt.Sprint("over", i)))
+		sent++
+		if reply().GetRefused() == phoneReasonRateLimited {
+			limitedAt = i
+		}
+	}
+	if limitedAt < 0 {
+		t.Fatal("no frame over the burst was refused rate_limited")
+	}
+	time.Sleep(1100 * time.Millisecond) // one token refills at 1/s; the same stream answers again
+	sendRawFrame(t, s, detailGetID(t, "after"))
+	for end := time.After(3 * time.Second); ; {
+		select {
+		case f, ok := <-frames:
+			if !ok {
+				t.Fatal("the stream did not stay open")
+			}
+			if d := f.GetDetail(); d != nil && d.GetRequestId() == "after" {
+				if d.GetRefused() == phoneReasonRateLimited {
+					t.Fatal("still limited after the refill")
+				}
+				return
+			}
+		case <-end:
+			t.Fatal("no reply after the refusal")
+		}
+	}
+}
+
+// More than phoneFloodRefusals refusals within phoneFloodWindow are a flood; a window that has
+// passed starts the count again.
+func TestPhoneRefusalFloodWindow(t *testing.T) {
+	var p pacedRefusals
+	for i := 0; i < phoneFloodRefusals; i++ {
+		if p.flood(int64(i)) {
+			t.Fatalf("refusal %d of %d is a flood", i+1, phoneFloodRefusals)
+		}
+	}
+	if !p.flood(int64(phoneFloodRefusals)) {
+		t.Fatal("the refusal over the limit within the window is not a flood")
+	}
+	var q pacedRefusals
+	for i := 0; i < phoneFloodRefusals; i++ {
+		q.flood(0)
+	}
+	if q.flood(int64(phoneFloodWindow) + 1) {
+		t.Fatal("a refusal after the window counted with the old ones")
+	}
+}
+
+// A detail frame over its size is still reset at once, rate or not.
+func TestPhoneDetailOversizeResets(t *testing.T) {
+	r := newPhoneRig(t)
+	s := r.mustDial(t, 0)
+	mustRecv(t, s)
+	sendRawFrame(t, s, marshalFrame(t, &p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: strings.Repeat("x", phoneMaxSmall), ItemId: "a"}}}))
+	wantReset(t, s, "an oversize detail frame")
+}
+
+// A phone whose writer does not drain gets every detail reply or is dropped, never silence: a
+// burst of more than phoneOutQueue detail requests, each answered, ends with the conn dropped
+// (it redials) once its queue is full (RFC 0052, "never silence").
+func TestPhoneDetailReplyNeverSilent(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	if _, err := h.Publish(&p2pv1.PublishItemsRequest{Snapshot: true, Upserts: []*p2pv1.PhoneItem{item("a")}, PairedPeers: []string{"phone"}}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := h.Attach("phone", "phone", "ios", false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for len(c.out) > 0 {
+		<-c.out
+	}
+	const asks = phoneOutQueue + 10
+	for i := 0; i < asks; i++ { // item "nope" is not one: each is answered at once, no_detail
+		if !h.HandleFrame(c, detailGetID(t, fmt.Sprint("d", i)), 3) {
+			t.Fatalf("frame %d refused", i)
+		}
+	}
+	select {
+	case <-c.Done():
+	default:
+		t.Fatalf("%d detail requests with a queue of %d and no reader: %d replies queued and the phone was not dropped", asks, phoneOutQueue, len(c.out))
+	}
+	if n := len(h.Phones()); n != 0 {
+		t.Fatalf("%d phones still attached", n)
 	}
 }

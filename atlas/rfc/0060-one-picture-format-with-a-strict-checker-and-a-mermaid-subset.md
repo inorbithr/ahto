@@ -83,7 +83,9 @@ Written by `TextForm` (the agent's own `text` first, then the rule, cut at 64 KB
   group, `2–3: on 401`;
 - diagram: one line per node (`name (detail) (state): note`), then one line per edge
   (`A → B: label (state)`);
-- chart: one line per series, `name (state): Mon 3 min, Tue none`;
+- chart: one line per series, `name (state): Mon 3 min, Tue none`; one space stands before the unit,
+  whatever spaces the unit was given with (`"ms"` and `" ms"` both read `120 ms`), and a unit of
+  spaces alone is left out;
 - table: the columns, then one line per row, cells joined by ` | `, a cell's state in words;
 - page: the address, one line per shot (`Picture 1: phone (390 wide)`), then `- change` lines.
 
@@ -214,3 +216,9 @@ Numbers are in the pull request that adds this document.
 - 2026-12-16 (later): follow-up in the same PR. `PictureService` (Make, Check), the cautious `sk-ant-`
   mask in `internal/redact`, the masker passed in instead of imported, and `CheckDetail` made fail
   closed (a key twice, a value that does not parse at any depth, a visual section with no text body).
+- 2026-12-22: issue 1776. A unit given as `" ms"` came out as `120  ms`, because the chart rule put
+  its own space before a unit that already had one. `TextForm` now trims the unit before it joins it
+  (`src/picture/text.go`). The picture's `unit` stays as given; only its
+  `text` reads differently. The checker still takes both spellings: refusing one would break an agent
+  that sends it. A reader that joins a value and its unit itself follows the same
+  rule. Diagram: art-258a4986a87427e13be7 (artifacts/diagrams/chart-text-one-space-before-the-unit-1776.json)

@@ -330,6 +330,32 @@ pub mod p2p_service_client {
                 .insert(GrpcMethod::new("ahto.p2p.v1.P2PService", "LeaveNetwork"));
             self.inner.unary(req, path, codec).await
         }
+        pub async fn set_network_bootstrap(
+            &mut self,
+            request: impl tonic::IntoRequest<super::SetNetworkBootstrapRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::SetNetworkBootstrapResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.p2p.v1.P2PService/SetNetworkBootstrap",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("ahto.p2p.v1.P2PService", "SetNetworkBootstrap"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
         pub async fn list_networks(
             &mut self,
             request: impl tonic::IntoRequest<super::ListNetworksRequest>,
@@ -498,6 +524,30 @@ pub mod p2p_service_client {
                 .insert(GrpcMethod::new("ahto.p2p.v1.P2PService", "DeclineJoinRequest"));
             self.inner.unary(req, path, codec).await
         }
+        pub async fn revoke_member(
+            &mut self,
+            request: impl tonic::IntoRequest<super::RevokeMemberRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::RevokeMemberResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.p2p.v1.P2PService/RevokeMember",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("ahto.p2p.v1.P2PService", "RevokeMember"));
+            self.inner.unary(req, path, codec).await
+        }
         pub async fn list_members(
             &mut self,
             request: impl tonic::IntoRequest<super::ListMembersRequest>,
@@ -631,6 +681,13 @@ pub mod p2p_service_server {
             tonic::Response<super::LeaveNetworkResponse>,
             tonic::Status,
         >;
+        async fn set_network_bootstrap(
+            &self,
+            request: tonic::Request<super::SetNetworkBootstrapRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::SetNetworkBootstrapResponse>,
+            tonic::Status,
+        >;
         async fn list_networks(
             &self,
             request: tonic::Request<super::ListNetworksRequest>,
@@ -687,6 +744,13 @@ pub mod p2p_service_server {
             request: tonic::Request<super::DeclineJoinRequestRequest>,
         ) -> std::result::Result<
             tonic::Response<super::DeclineJoinRequestResponse>,
+            tonic::Status,
+        >;
+        async fn revoke_member(
+            &self,
+            request: tonic::Request<super::RevokeMemberRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::RevokeMemberResponse>,
             tonic::Status,
         >;
         async fn list_members(
@@ -1230,6 +1294,52 @@ pub mod p2p_service_server {
                     };
                     Box::pin(fut)
                 }
+                "/ahto.p2p.v1.P2PService/SetNetworkBootstrap" => {
+                    #[allow(non_camel_case_types)]
+                    struct SetNetworkBootstrapSvc<T: P2pService>(pub Arc<T>);
+                    impl<
+                        T: P2pService,
+                    > tonic::server::UnaryService<super::SetNetworkBootstrapRequest>
+                    for SetNetworkBootstrapSvc<T> {
+                        type Response = super::SetNetworkBootstrapResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::SetNetworkBootstrapRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as P2pService>::set_network_bootstrap(&inner, request)
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = SetNetworkBootstrapSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
                 "/ahto.p2p.v1.P2PService/ListNetworks" => {
                     #[allow(non_camel_case_types)]
                     struct ListNetworksSvc<T: P2pService>(pub Arc<T>);
@@ -1535,6 +1645,51 @@ pub mod p2p_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = DeclineJoinRequestSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.p2p.v1.P2PService/RevokeMember" => {
+                    #[allow(non_camel_case_types)]
+                    struct RevokeMemberSvc<T: P2pService>(pub Arc<T>);
+                    impl<
+                        T: P2pService,
+                    > tonic::server::UnaryService<super::RevokeMemberRequest>
+                    for RevokeMemberSvc<T> {
+                        type Response = super::RevokeMemberResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::RevokeMemberRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as P2pService>::revoke_member(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = RevokeMemberSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(

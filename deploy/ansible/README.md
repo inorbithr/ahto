@@ -53,7 +53,7 @@ All are in `roles/ahto/defaults/main.yml`.
 | `ahto_version`, `ahto_release_url` | `latest`, GitHub releases | for `release`; the archive is checked against `SHA256SUMS` |
 | `ahto_binary_path` | empty | for `path`: a file on the machine running Ansible |
 | `ahto_apt_url` | `https://lake.ahto.dev/apt` | for `apt` |
-| `ahto_timers_enabled` | advisories, speed, bundle, health-probe | which timers run; `ahto-health-probe.timer` (every 5 min) runs `scripts/health-probe.sh` and alerts through `ahto-failed@` |
+| `ahto_timers_enabled` | advisories, speed, bundle, health-probe | which timers run; `ahto-health-probe.timer` (every 5 min) runs `scripts/health-probe.sh` and alerts through `ahto-failed@`; the role installs both scripts in `/opt/ahto/src/scripts`, and `ahto-speed` is skipped on a host without the checkout |
 | `ahto_bench_enabled` | `false` | the nightly agent benchmark timer (`ahto-bench.timer`, 04:30 UTC, after speed); the unit is always written, the timer runs only when `true` |
 | `ahto_bench_claude_bin`, `ahto_bench_bin`, `ahto_bench_env_file` | `/usr/local/bin/claude`, `/usr/local/bin/bench`, `/etc/ahto/bench.env` | the service starts only when all three exist; the env file holds the claude CLI's credentials and is yours to create |
 | `ahto_bench_max_usd`, `ahto_bench_seeds`, `ahto_bench_parallel`, `ahto_bench_only` | `3.5`, `3`, `4`, `lookup,cross_repo` | the bench's dollar cap per night, seeds, runs at once and task families |
@@ -220,6 +220,7 @@ Secrets are never in the role. Environment files (`/etc/ahto/publish.env` for th
 
 TEMPORARY: until the signed-in area replaces it. With `ahto_tester_link: true` (default false) the role adds `<domain>/tester`:
 a basic-auth password (user `tester`), then the tester rates (`protocol.limits.tester`, per client address) for that browser.
+The same user and password work on `<domain>/api/mcp` as basic auth, for an MCP client that has no browser cookie.
 Needs Caddy 2.8 or newer (`basic_auth`; the vendor repository, `ahto_caddy_repo: true`). Design: `docs/identity.md`, "Temporary
 tester link (demo)".
 
@@ -229,15 +230,21 @@ DOMAIN=<the demo domain> scripts/demo-server.sh root@<host> -e ahto_tester_link=
 
 The tag `ahto_tester_link` (`tasks/tester_link.yml`) makes, on the host and only when the secret file is missing, a random
 secret (`/etc/ahto/tester-link.secret`, root:ahto 0640, and a copy for Caddy at `/etc/caddy/tester-link.secret`, root:caddy 0640)
-and a random password, whose bcrypt hash (`caddy hash-password`, fed on stdin) goes to `/etc/caddy/tester-link.hash` and whose plain
+and a random password, whose bcrypt hash (`caddy hash-password`, fed on stdin) goes to `/etc/caddy/tester-link.hash` and, with the user name, to `/etc/caddy/tester-link.users` (root:caddy 0640), the file Caddy imports for both logins, and whose plain
 text goes to `/root/ahto-tester-link.password` (root 0600). The step has `no_log` and no `register`; the run shows only paths. It then
-writes `ahto.yaml` (`protocol.limits.tester_proxy`) and the Caddyfile, reloads Caddy and restarts ahto when they changed. An agent
+adds the setting to the existing `ahto.yaml` (`tasks/tester_link_config.yml`) and writes the Caddyfile, reloads Caddy and restarts ahto when they changed. The
+setting is a block of its own (marker `ANSIBLE MANAGED tester proxy (ahto_tester_link)`) under the one `protocol.limits`, inside the identity
+run's block when that is there, and nothing else in the file is touched, so the identity and p2p blocks stay and sign-in stays on. Where it goes is decided from the parsed file, never by a bare `limits:` line (every host has `lake.limits`): before the identity block's end marker, or under `protocol:` with its own `limits:`; a `protocol.limits` of anyone else's stops the run before it writes (add the setting by hand). The write is checked by a parse that refuses a repeated key. A setting the file
+already has (from the template on a fresh host, or by hand) is kept and none is written twice. `-e ahto_tester_link=false` removes only that block. An
+identity run that rewrites its own block drops the lines inside it: run the tester link step again after it. `--tags ahto_config` re-renders the whole
+file from the template and so replaces the identity and p2p blocks on an existing host; use `ahto_tester_link` alone there. An agent
 never sees the password. The owner, alone:
 
 1. `ssh <host> sudo cat /root/ahto-tester-link.password` (the file holds the user and the password), then `ssh <host> sudo rm /root/ahto-tester-link.password`.
 2. Give testers `https://<domain>/tester`, the username `tester` and the password. They land in the normal UI at the tester rate; the browser keeps the cookie for 7 days.
-3. To rotate: `ssh <host> sudo rm /etc/ahto/tester-link.secret`, run the step again (new password file). Every tester is signed out and must use the new password.
-4. To remove: run with `-e ahto_tester_link=false`; the route, the setting and all four files go.
+   An MCP client uses `https://<domain>/api/mcp` with the same user and password as basic auth; without them it is a visitor, with a wrong password it gets 401.
+3. To rotate: `ssh <host> sudo rm /etc/ahto/tester-link.secret`, run the step again (new password file, new users file). Every tester is signed out and must use the new password.
+4. To remove: run with `-e ahto_tester_link=false`; the route, the setting and all five files go.
 
 Every tester holds the shared secret: the cookie value is visible in their browser's devtools, so treat the password as shared and rotate it when a tester should lose access.
 
@@ -283,4 +290,4 @@ before it installs `caddy` (the container check does this, so it covers the task
 
 ## Who reads /etc/ahto
 
-`/etc/ahto` is `root:ahto` mode `0750` and `/etc/ahto/ahto.yaml` is `root:ahto` mode `0640` (it was `0755` and `0644`): only root and the `ahto` group read the config, and the group is the service user's, made before the files. The service and the timer jobs that read the config run as `ahto`; `ahto-bundle` runs as `ahto-publish` with `SupplementaryGroups=ahto`; systemd reads the `EnvironmentFile=`s (`publish.env`, `alert.env`) as root; the apt probe and the health probe and failure alert run as a `DynamicUser` that cannot enter the directory, so the probe's pinned public key is `ahto_apt_probe_key` (`/usr/share/keyrings/ahto-apt-probe.gpg`, root 0644), and a copy at the old `/etc/ahto/apt/ahto.gpg` is moved there by the role. Files you put in `/etc/ahto` yourself (`webhook.secret`, a CA, keys, `bench.env`) keep the mode you give them; the role does not change them. A secret the service reads must be readable by group `ahto` (for example `root:ahto 0640`). A host set up earlier gets the new modes on its next run.
+`/etc/ahto` is `root:ahto` mode `0750` and `/etc/ahto/ahto.yaml` is `root:ahto` mode `0640` (it was `0755` and `0644`): only root and the `ahto` group read the config, and the group is the service user's, made before the files. The service and the timer jobs that read the config run as `ahto`; `ahto-bundle` runs as `ahto-publish` with `SupplementaryGroups=ahto`; systemd reads the `EnvironmentFile=`s (`publish.env`, `alert.env`) as root; the apt probe and the health probe and failure alert run as a `DynamicUser` that cannot enter the directory, so the probe's pinned public key is `ahto_apt_probe_key` (`/usr/share/keyrings/ahto-apt-probe.gpg`, root 0644), and a copy at the old `/etc/ahto/apt/ahto.gpg` is moved there by the role. Files you put in `/etc/ahto` yourself (`webhook.secret`, a CA, keys, `bench.env`) keep the mode you give them; the role does not change them. A secret the service reads must be readable by group `ahto` (for example `root:ahto 0640`). The lake, `/var/lib/ahto/lake`, is `ahto:ahto` mode `0750` (it was `0755`): the service writes it and `ahto-bundle` reads it through the group. A host set up earlier gets the new modes on its next run.

@@ -3,13 +3,18 @@ package p2p
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/protocol"
+	ma "github.com/multiformats/go-multiaddr"
+	manet "github.com/multiformats/go-multiaddr/net"
 
 	"github.com/inorbithr/ahto/src/testwait"
 )
@@ -225,14 +230,172 @@ func TestRevokedWindowOpensNothingElse(t *testing.T) {
 		t.Fatalf("the window lasted %v, bound %v", d, RevokedNoticeTimeout)
 	}
 	// The node's own side of the open phone stream: the hub drops it with the connection. What the
-	// peer sees is not asserted: a peer that holds the notice stream unread (as this one does) is
-	// not told of the close by the transport for about 28 s on macOS, so a wait on its Recv
-	// measures the operating system, not the node (issue 1795, study 0094).
+	// peer sees is TestRevokedPeerLearnsOfTheCutAtOnce's (issues 1795 and 1812, study 0094).
 	testwait.Eventually(t, "the hub dropped the phone stream", func() bool { return len(r.hub.Phones()) == 0 })
 	testwait.Eventually(t, "the notice is no longer in flight", func() bool { _, busy := r.relay.telling.Load(r.kid.ID()); return !busy })
 	if _, err := r.dial(t, r.kid, 0); err == nil {
 		t.Fatal("a revoked peer reconnected after the window")
 	}
+}
+
+// A peer that is waiting on an open stream when it is cut learns of the cut at once, also when it
+// never answers the notice: the node resets the peer's streams before it closes the connection.
+// Without the reset the peer waited for its own keep-alive, about 28 s on macOS (issue 1812).
+func TestRevokedPeerLearnsOfTheCutAtOnce(t *testing.T) {
+	r := newPhoneRig(t)
+	s := r.mustDial(t, 0)
+	mustRecv(t, s)
+	held := make(chan struct{})
+	r.kid.h.SetStreamHandler(r.relay.revokedProto(), func(st network.Stream) { <-held; _ = st.Reset() })
+	t.Cleanup(func() { close(held) })
+	ended := make(chan time.Time, 1)
+	go func() {
+		for {
+			if _, err := s.Recv(); err != nil {
+				ended <- time.Now()
+				return
+			}
+		}
+	}()
+
+	revokeKid(t, r.relayMesh, r.relay)
+	testwait.Eventually(t, "the node closed the connection", func() bool {
+		return r.relay.h.Network().Connectedness(r.kid.ID()) != network.Connected
+	})
+	cut := time.Now()
+	select {
+	case at := <-ended:
+		t.Logf("the peer's Recv ended %v after the cut", at.Sub(cut))
+	case <-time.After(time.Second):
+		t.Fatal("a cut peer still waits on its stream a second after the cut")
+	}
+}
+
+// A peer that stopped reading cannot delay its own cut: the write that tells it of the close is
+// stuck behind the data it does not take, and the node ends its streams and moves on all the same.
+func TestCutOfAPeerThatStoppedReadingIsNotDelayed(t *testing.T) {
+	key, ca, l := testMeshCA(t)
+	ss, sk := testSettings(t, ModeServer), testSettings(t, ModeClient)
+	tcpOnly(&ss)
+	sid, kid := keyFor(t, ss), keyFor(t, sk)
+	for id, roles := range map[peer.ID][]string{sid: {RoleMember, RoleBootstrap}, kid: {RoleMember, RoleClient}} {
+		if _, err := l.Add(key, Entry{Action: ActAdmit, Peer: id.String(), Name: id.String()[:8], Roles: roles}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	acme := Network{ID: "acme", CA: ca}
+	for _, s := range []Settings{ss, sk} {
+		if err := l.Save(s.LogPath(acme)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := start(t, ss, acme)
+
+	const flood, wait = protocol.ID("/test/flood"), protocol.ID("/test/wait")
+	stalled, ended := make(chan struct{}), make(chan struct{})
+	srv.h.SetStreamHandler(flood, func(st network.Stream) {
+		<-stalled
+		for buf := make([]byte, 64<<10); ; {
+			if _, err := st.Write(buf); err != nil {
+				return
+			}
+		}
+	})
+	srv.h.SetStreamHandler(wait, func(st network.Stream) { _, _ = io.Copy(io.Discard, st); close(ended) })
+
+	// The proxy is the only address the peer has for the node.
+	via, stall := stallingProxy(t, srv.h.Addrs()[0])
+	acme.Bootstrap = []string{via.String() + "/p2p/" + sid.String()}
+	cli := start(t, sk, acme)
+	if err := cli.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	testwait.Eventually(t, "the peer connected", func() bool { return connected(srv, kid) && connected(cli, sid) })
+	open := func(p protocol.ID) {
+		st, err := cli.h.NewStream(t.Context(), sid, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.Write([]byte{1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open(wait)
+	for range 40 { // 256 KiB of window each, more than the sockets on the way hold
+		open(flood)
+	}
+	stall()
+	close(stalled)
+	time.Sleep(500 * time.Millisecond) // the node's writes fill the way and stop
+
+	at := time.Now()
+	srv.cut(kid)
+	took := time.Since(at)
+	t.Logf("the cut took %v (bound %v)", took, cutWait)
+	if took < cutWait {
+		t.Fatal("the close was written, so the peer was not stalled and this proves nothing")
+	}
+	if took > cutWait+500*time.Millisecond {
+		t.Fatalf("a peer that does not read held the cut for %v", took)
+	}
+	if srv.h.Network().Connectedness(kid) == network.Connected {
+		t.Fatal("still connected after the cut")
+	}
+	select {
+	case <-ended:
+	case <-time.After(time.Second):
+		t.Fatal("a stream of the cut peer was still being read a second after the cut")
+	}
+}
+
+// stallingProxy forwards one TCP connection to the address to. After stall it reads nothing more
+// from there, as a peer that hangs does; the other direction and both connections stay open.
+func stallingProxy(t *testing.T, to ma.Multiaddr) (via ma.Multiaddr, stall func()) {
+	t.Helper()
+	_, target, err := manet.DialArgs(to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	via, err = manet.FromNetAddr(ln.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stopped atomic.Bool
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		in, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = in.Close() }()
+		out, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", target)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = out.Close() }()
+		wg.Go(func() { _, _ = io.Copy(out, in) })
+		wg.Go(func() {
+			buf := make([]byte, 4096)
+			for !stopped.Load() {
+				n, err := out.Read(buf)
+				if err != nil {
+					return
+				}
+				if _, err := in.Write(buf[:n]); err != nil {
+					return
+				}
+			}
+		})
+		<-done
+	})
+	t.Cleanup(func() { _ = ln.Close(); close(done); wg.Wait() })
+	return via, func() { stopped.Store(true) }
 }
 
 // Over a relay circuit: the phone reaches the NAT node only through the relay, and the NAT

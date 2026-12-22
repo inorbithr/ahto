@@ -51,10 +51,18 @@ const (
 	// ReasonAlreadyMember, ReasonNetworkNotRunning and ReasonAdminUnreachable are the joiner's own
 	// refusals of AnnounceJoin: its log names it, its node is not started, no admin answered.
 	ReasonAlreadyMember = "already_member"
-	// ReasonJoinRequestUnknown: DeclineJoinRequest of a peer with no waiting request (NOT_FOUND).
+	// ReasonJoinRequestUnknown: DeclineJoinRequest of a peer with no waiting request (NOT_FOUND), or
+	// AdmitMember with an invite id when the peer's request waits under another one (FAILED_PRECONDITION).
 	ReasonJoinRequestUnknown = "join_request_unknown"
-	// ReasonNotAdmin: DeclineJoinRequest on a node without the network's CA key (FAILED_PRECONDITION).
-	ReasonNotAdmin          = "not_admin"
+	// ReasonNotAdmin: DeclineJoinRequest or RevokeMember on a node without the network's CA key
+	// (FAILED_PRECONDITION).
+	ReasonNotAdmin = "not_admin"
+	// The refusals of RevokeMember. ReasonMemberUnknown: the membership log names no such live
+	// member (NOT_FOUND). ReasonOwnNode: the peer is this node. ReasonIdentityMember: the identity
+	// log admits the peer, and it decides before the membership log (both FAILED_PRECONDITION).
+	ReasonMemberUnknown     = "member_unknown"
+	ReasonOwnNode           = "own_node"
+	ReasonIdentityMember    = "identity_member"
 	ReasonNetworkNotRunning = "network_not_running"
 	ReasonAdminUnreachable  = "admin_unreachable"
 	errPairingRefusedString = "p2p: pairing peers may open join and identify only"
@@ -384,6 +392,15 @@ func (p *pairing) lookup(id peer.ID) *pairConn {
 	return p.peers[id]
 }
 
+// outsideSlot returns the connections of conns that id's pairing slot does not hold; all of them
+// when id has no slot. It filters conns in place.
+func (p *pairing) outsideSlot(id peer.ID, conns []network.Conn) []network.Conn {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	pc := p.peers[id]
+	return slices.DeleteFunc(conns, func(c network.Conn) bool { return pc != nil && pc.has(c) })
+}
+
 // finish ends a pairing slot: it leaves the set, its timers stop, its connections close.
 func (p *pairing) finish(pc *pairConn) {
 	p.mu.Lock()
@@ -472,14 +489,14 @@ func (p *pairing) add(r JoinRequest) bool {
 
 // pending is the newest unexpired request of the peer (under the invite, when invite is not
 // empty), after the expired are dropped, for AdmitMember to check what it admits against.
-func (p *pairing) pending(peerID, invite string) (JoinRequest, bool) {
+func (p *pairing) pending(id peer.ID, invite string) (JoinRequest, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.pruneLocked() {
 		p.signal()
 	}
 	for i := len(p.reqs) - 1; i >= 0; i-- {
-		if r := p.reqs[i]; r.Peer.String() == peerID && (invite == "" || r.InviteID == invite) {
+		if r := p.reqs[i]; r.Peer == id && (invite == "" || r.InviteID == invite) {
 			return r, true
 		}
 	}
@@ -489,17 +506,17 @@ func (p *pairing) pending(peerID, invite string) (JoinRequest, bool) {
 // waiting reports whether peer has an unexpired request under this name (and under invite,
 // when invite is not empty).
 func (p *pairing) waiting(id peer.ID, invite, name string) bool {
-	r, ok := p.pending(id.String(), invite)
+	r, ok := p.pending(id, invite)
 	return ok && r.Name == name
 }
 
 // drop removes the peer's request under the invite and wakes the watchers: it is admitted, and
 // a second admit must not find it.
-func (p *pairing) drop(peerID, invite string) {
+func (p *pairing) drop(id peer.ID, invite string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	n := len(p.reqs)
-	p.reqs = slices.DeleteFunc(p.reqs, func(r JoinRequest) bool { return r.Peer.String() == peerID && r.InviteID == invite })
+	p.reqs = slices.DeleteFunc(p.reqs, func(r JoinRequest) bool { return r.Peer == id && r.InviteID == invite })
 	if len(p.reqs) != n {
 		p.signal()
 	}

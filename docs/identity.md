@@ -180,6 +180,10 @@ How long a session lasts depends on the network's session profile, part of its p
   key or passkey signs in again (`POST /v1/identity/signin`). That keeps the session. Either
   way it ends 24 hours after sign-in.
 
+When a session ends, the gateway's log says why in one info line, `identity: session ended`, with the
+`session` id and the `credential` id (never the session's secret) and a `reason`: `signed_out`, `revoked`,
+`credential_removed`, `person_removed`, `person_suspended`, `rekey`, `idle`, `life` or `not_delivered`.
+
 A coding agent signs in the same way: `ahto mcp-headers` signs in with the node's key, so by default
 the session carries the owner's rights, and prints the session as a header for the agent's MCP
 connection (`ahto setup` wires it for Claude Code, see
@@ -484,9 +488,13 @@ caller, or a wrong key, is refused with `PERMISSION_DENIED`, an unknown id with 
 `localhost` or `[::1]` (so a published port such as `127.0.0.1:8088` works from the host), always as
 `http://127.0.0.1:<port>/signin/begin/...`, and the provider's return address uses the same port. `X-Forwarded-Host` counts only
 with `protocol.allow_remote` and a peer on this machine or in `protocol.trusted_proxies`. Any other host gives the
-gateway's own port. The begin and callback routes still answer only a browser whose socket reaches the gateway
-from this machine, so a gateway in a container, whose peer is the bridge, still needs the app's own listener and
-`CompleteSignIn` (the `callback_port` form).
+gateway's own port. The begin and callback routes answer only a browser whose socket reaches the gateway
+from this machine. A gateway in a container sees the bridge as its peer, so it answers them only when
+`protocol.sign_in_peers` (env `AHTO_PROTOCOL_SIGN_IN_PEERS`, off by default, needs `protocol.allow_remote`) lists that
+bridge gateway address (one address, such as `172.17.0.1`; a range is refused at start (`protocol.sign_in_peers` names the entry), because it would admit every container on the bridge) and the request has a loopback Host and Origin and no forwarding header. Publish the port on
+`127.0.0.1` only. The setting opens these two routes and nothing else: such a caller is not loopback, never claims
+the founder, and a sign-in still needs the begin nonce, the cookie, the state and the PKCE verifier. Without it, use
+the app's own listener and `CompleteSignIn` (the `callback_port` form).
 
 ## Share a link
 
@@ -628,10 +636,13 @@ It is off unless the host sets `ahto_tester_link: true` (`deploy/ansible/README.
 
 How it works, and why it cannot be forged:
 
-1. Caddy asks `/tester` for basic auth (user `tester`, a random password made on the host, kept only as a bcrypt hash in the
-   Caddyfile). On success it sets the cookie `ahto_tester` (`Secure; HttpOnly; SameSite=Strict`, 7 days) whose value is a
+1. Caddy asks `/tester` for basic auth (user `tester`, a random password made on the host, kept only as a bcrypt hash in
+   a file that Caddy imports). On success it sets the cookie `ahto_tester` (`Secure; HttpOnly; SameSite=Strict`, 7 days) whose value is a
    random shared secret in a root-owned file, and redirects to `/`.
 2. Caddy removes `X-Ahto-Tester` from every client's request. For the `/api` proxy it sets that header from the cookie's value.
+   An MCP client has no cookie, so `/api/mcp` also takes the same user and password as basic auth: Caddy checks them, sets the
+   header itself and removes the password before ahto sees the request. A wrong password gets 401, no password is a visitor, and
+   a `Bearer` login passes through unchanged.
 3. The gateway (`protocol.limits.tester_proxy`) accepts the header only from a loopback peer and only when it equals the same
    secret (constant-time compare). Then the request is limited at the tester rates, per client address. A request with a wrong or
    no secret, or from another peer, is limited as a visitor. The secret is never logged and the header is dropped after the check.

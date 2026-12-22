@@ -33,7 +33,7 @@ func (a *ArtifactServer) GetBlob(ctx context.Context, req *artifactv1.GetBlobReq
 	if err != nil {
 		return nil, err
 	}
-	r, err := st.GetBlob(ctx, req.GetSha256(), req.GetOffset(), req.GetLength())
+	r, err := st.GetBlob(ctx, req.GetSha256(), req.GetOffset(), req.GetLength(), a.s.fullRoles(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +104,10 @@ func (a *ArtifactServer) headImage(ctx context.Context, raw []byte) []mcp.Conten
 	if json.Unmarshal(bytes.TrimSpace(body), &ref) != nil || ref.Bytes > MCPImageMax || !slices.Contains(rasterTypes, ref.MediaType) {
 		return nil
 	}
-	r, err := st.GetBlob(ctx, ref.SHA256, 0, ref.Bytes)
+	if a.s.mayBlob != nil && !a.s.mayBlob(ctx, ref.SHA256) {
+		return nil
+	}
+	r, err := st.GetBlob(ctx, ref.SHA256, 0, ref.Bytes, a.s.fullRoles(ctx))
 	if err != nil || int64(len(r.Data)) != ref.Bytes {
 		return nil
 	}

@@ -96,6 +96,27 @@
     - ahto_apt_old_key.stat.exists
     - ahto_apt_new_key.stat.checksum | default('') != ahto_apt_old_key.stat.checksum | default('-')
 
+# The health probe and the failure alert run these two from /opt/ahto/src. Only scripts/deploy.sh puts the
+# whole checkout there, so a host that installs a released binary gets them from here.
+- name: Create the folder of the probe and alert scripts
+  ansible.builtin.file:
+    path: /opt/ahto/src/scripts
+    state: directory
+    mode: "0755"
+  tags: ahto_tester_link
+
+- name: Install the health probe and the failure alert scripts
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../../../scripts/{{ item }}"
+    dest: "/opt/ahto/src/scripts/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - health-probe.sh
+    - unit-failed.sh
+  tags: ahto_tester_link
+
 - name: Write the systemd units and the Caddyfile
   ansible.builtin.include_tasks:
     file: render.yml

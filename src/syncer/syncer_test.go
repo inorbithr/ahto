@@ -192,7 +192,7 @@ func TestJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if j.Kind != KindAdd || j.Trigger != TriggerManual {
+	if j.Kind != KindAdd || j.Trigger != TriggerManual || j.IdentityKey != "file:"+src {
 		t.Fatalf("queued job = %+v", j)
 	}
 	j, steps := watch(t, y, j.ID)
@@ -230,7 +230,7 @@ func TestJobs(t *testing.T) {
 		t.Fatalf("a second sync while one is queued = %+v, %v; want the same job", again, err)
 	}
 	j = wait(t, y, j.ID)
-	if j.State != StateDone || j.Result.NewCommits != 1 {
+	if j.State != StateDone || j.Result.NewCommits != 1 || j.IdentityKey != "file:"+src {
 		t.Fatalf("sync after one commit = %+v", j)
 	}
 	j, _ = y.Sync(t.Context(), repo)

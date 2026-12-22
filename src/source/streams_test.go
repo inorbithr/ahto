@@ -63,14 +63,17 @@ func (f *fixtureServer) streamRoute(t *testing.T, route string, q url.Values) []
 
 // watchRoute GETs a route that streams without end and returns a function that reads the
 // next event: its name, with its data decoded into out when it is a message (out may be
-// nil), and the data. The stream closes when the test ends.
-func (f *fixtureServer) watchRoute(t *testing.T, route string, q url.Values) func(out proto.Message) (string, []byte) {
+// nil), and the data. header holds name, value pairs. The stream closes when the test ends.
+func (f *fixtureServer) watchRoute(t *testing.T, route string, q url.Values, header ...string) func(out proto.Message) (string, []byte) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.url+route+"?"+q.Encode(), nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
 	}
 	resp, err := fixtureClient.Do(req)
 	if err != nil {

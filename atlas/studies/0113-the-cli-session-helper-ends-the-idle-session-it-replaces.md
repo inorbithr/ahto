@@ -155,3 +155,56 @@ person running a command, with the owner approving once on a device. Checked on 
   off; threats and the cost on the success path (none added) are tabled there; six build steps.
 - Not proven: all of it; docs only. The terminal app's side is outside this repository.
 - Design requirements added 2026-12-17: filing only on loopback or the local socket; a fresh key each time and a refusal of any revoked fingerprint; a request names the agent credential it replaces and the gateway verifies it on the log; proof of possession; verified and claimed fields kept apart; two options for the phone's signature (RFC 0014 R3), the owner decides.
+
+## 2026-12-22: the log says why a session ended (issue 1774)
+
+Diagram: art-1f3cbbfe7dd66b1b731f
+
+Asked: one info line in the gateway log for each session that ends, with the reason, the
+session id and the credential id. The two sections above looked for the cause of a "sign in first"
+in the log and found nothing there: a revoke went only to the audit journal, and the other
+ends (idle, life, rekey, a removed key) went nowhere.
+
+Found, on origin/main `677afed85` (2026-12-22):
+
+- Every end passes through `sessions.end` or `sessions.endWhere` (`src/identity/store.go`), and
+  the two held a copy each of the same removal. A third way out had no function: `openStore`
+  dropped sessions over a limit while it loaded the file, and left them in the file.
+- The session id is a hash of the secret, so the id in a log line does not let anyone sign in.
+
+Decided and built:
+
+- `end` and `endWhere` take the reason, a closed list of `endReason` values, so a new caller
+  cannot leave it out. Both use one `remove`; the copy is gone.
+- The line is written after the session file is saved and outside the store's lock. When the save
+  fails, the session has not ended and there is no line.
+- `openStore` saves the file without the sessions over a limit and logs them, so a session that
+  ended while the gateway was down gives one line at the next start, not one at each start. A
+  failed save there does not stop the start.
+- The line: `identity: session ended`, with `reason`, `session` and `credential` (both in hex).
+
+| Reason | When |
+|---|---|
+| `signed_out` | the person signed out |
+| `revoked` | `RevokeSession` |
+| `credential_removed` | the membership log no longer holds the session's key |
+| `person_removed` | the person was removed |
+| `person_suspended` | the person was suspended |
+| `rekey` | the session was opened before the network's CA key was replaced |
+| `idle` | the personal profile's idle limit |
+| `life` | the enterprise profile's life limit |
+| `not_delivered` | the sign-in answer never reached the client |
+
+One case to know when reading the log: after a person is removed or suspended, a call with the old
+session can arrive before the cut runs. That call ends the session first and the line says
+`credential_removed`. It is true, and the removal or suspension itself is in the membership log.
+
+Evidence: `TestSessionEndIsLogged` (each reason but the limits; the secret is not in the log),
+`TestSessionsOverALimitEndAtStart` (idle and life; two starts give one line),
+`TestSessionThatDidNotEndIsNotLogged` (an unknown id; a failed write). Hot path: `Authorize` runs on
+each call and logs only when it ends a session. Against main on an M4 Pro, six alternated runs:
+`Authorize` 378.1 to 377.2 ns/op and `AuthorizeAdmin` 373.8 to 378.9 ns/op (4 B, 1 alloc in both),
+`SessionGet` 12.30 to 12.25 ns/op and `SessionError` 103.5 to 104.1 ns/op (0 B, 0 allocs in both);
+benchstat finds no significant difference.
+
+Not proven live: a running gateway with real clients.

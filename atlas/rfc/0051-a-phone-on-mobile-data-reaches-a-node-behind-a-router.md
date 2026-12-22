@@ -1553,3 +1553,152 @@ nothing when a reservation was made, refused or ended, and `GetSelf` did not lis
 refuses the node: lost line, one `PERMISSION_DENIED` refused line, no address), `TestRelayClientReservesWhenRelayAppearsInLog`
 (a relay role added to the log while the node runs, default reachability), `TestReachabilitySetting`, `TestRelayAddrsExported`,
 and `TestP2PStatus` for the text. Not proven: a real node behind a home router and a phone on mobile data.
+
+## Add or remove a bootstrap peer on one network (2026-12-22)
+
+Diagram: art-11502c4998cfd171f5c1
+
+**Asked.** An admin must be able to add or remove a bootstrap peer of one saved network without rewriting the whole
+`p2p.networks` list. The bootstrap was set only when a network is made, joined or invited; `UpdateSettings` replaces the
+whole list. A founder who adds a relay server needs its TCP and QUIC address in the network's list.
+
+**Found** (read 2026-12-22).
+- `cli/p2p_invite.go` has one edit of the saved file, `editNetworks` (read, change, trace the result, atomic write), used
+  by `saveNetwork`, `forgetNetwork` and `pinNetworkFingerprint`. No second writer exists, so none was added.
+- `Settings.Validate` already parses each bootstrap with `peer.AddrInfoFromString` (and `CheckTCPBootstrap` on a keyed
+  network), so the saved-file trace refuses a list that would not load (`settings_invalid`).
+- `Reload` restarts a node only when its psk file changed (`restartKey`); a changed bootstrap list is not applied live.
+- The edit rewrites the file with `config.Edit`, so comments in the saved file are not kept (as for the existing saves).
+
+**Decided and built.** `SetNetworkBootstrap` (admin, `POST /v1/p2p/networks/{network}/bootstrap`, MCP
+`p2p_set_network_bootstrap`) and `ahto p2p bootstrap add|remove`, over `setBootstrap` in `cli/p2p_invite.go` and the pure
+`p2p.ChangeBootstrap`. Each address must parse and end in `/p2p/<id>`; this node's own id in the network is refused;
+a duplicate add is a no-op; removing an absent address is `bootstrap_not_found`; an unknown network is NOT_FOUND. The
+answer is the list after the change and `restart_required: true`. No hot path: an admin call.
+
+**The by-hand hint names the edit (added 2026-12-22, review note on #1960).** When a config file sets `p2p.networks`, ahto
+does not touch the list and tells the person what to write. `editNetworks` always said "add the network there by hand",
+also for a removed bootstrap peer, for leaving a network and for a pinned fingerprint. Each caller now names its own
+edit ("remove these from the network's bootstrap") and shows the matching lines; making and joining a network keep
+their text. `TestEditNetworksSaysWhatToDoByHand` covers all four callers.
+
+**Not proven live.** A restart of a real gateway dialing the new address.
+
+## Admit finds the waiting join request by the decoded peer id (2026-12-22)
+
+Diagram: art-2fc3c3e7d1b1dcbee4ae (artifacts/diagrams/admit-request-lookup.json)
+
+**Asked.** `AdmitMember` and `DeclineJoinRequest` must treat the two text forms of one peer id (base58 and CIDv1) the
+same way, and the enforce step must have one rule for a peer that is in a pairing slot.
+
+**Found** (read 2026-12-22). `peer.Decode` reads both forms and the membership log keeps the decoded id, while the
+lookup of the waiting join request took the text of the call. The pairing slot holds one connection of a peer; the
+enforce step looked at the peer, not at its connections.
+
+**Decided and built.**
+- `AdmitMember` decodes the peer id first (a bad one is INVALID_ARGUMENT); `pending` and `drop` in `src/p2p/pairing.go`
+  take the decoded id, so admit, decline and the App Attest note read one key.
+- An admit that names an invite, for a peer whose request waits under another invite, is refused
+  (FAILED_PRECONDITION `join_request_unknown`). An admit of a peer with no request works as before.
+- When the log changes, the enforce step keeps the pairing slot's own connection and closes the peer's other
+  connections if the peer is not allowed. It logs "p2p: disconnected outside its pairing slot, no longer allowed".
+
+**Proof.** `src/p2p/admit_form_test.go` and `src/p2p/enforce_slot_test.go` run both forms through admit and decline, an
+admit under another invite, a peer with two requests, and a peer with a slot connection next to a second one.
+
+**Not proven live.** A phone that pairs with a real gateway on this build.
+
+## Remove a member over the API (2026-12-22)
+
+Diagram: art-679c535c469d09b8958e (artifacts/diagrams/remove-a-member-over-the-api.json)
+
+**Asked.** An app that manages a network must be able to remove a device from it. Only the command `ahto p2p revoke`
+could, on the machine that holds the CA key, and the running gateway did not notice until something told it to.
+
+**Found** (read 2026-12-22).
+- `ahto p2p revoke` signs the entry into the log file. The running node applies it on SIGHUP, on a restart, or when it
+  next saves its log; until then the removed peer stays connected.
+- `DeclineJoinRequest` already does the whole job for a peer that is not admitted: it signs with `Ops.Revoke` (the code
+  the command runs) and calls `Node.ReloadLog`, which closes the connections of revoked peers and starts a log sync with
+  the connected members. It refuses an admitted peer (`already_member`).
+- When a network also has an identity log, that log decides first for every peer it names, so a revoke entry in the
+  membership log would not remove such a peer.
+
+**Decided and built.** `RevokeMember` (admin, destructive, `POST /v1/p2p/networks/{network}/members/{peer_id}:revoke`,
+MCP `p2p_revoke_member`) in `src/p2p/joinservice.go`. The checks both calls need (`revokeTarget`) and the sign and reload
+steps (`revokePeer`) are now shared with `DeclineJoinRequest`; there is no second signer. Refusals carry a reason:
+`member_unknown`, `own_node`, `identity_member` and `not_admin`, and none of them signs an entry. A peer the identity log
+admits is refused rather than given an entry that changes nothing. The member stays listed as revoked and can be admitted
+again. The command `ahto p2p revoke` works as before. No hot path: an admin call.
+
+**Proof.** `src/p2p/revokemember_test.go`: a connected member is cut with no signal or restart, another connected member
+stays and its log holds the entry, the removed one cannot come back, and an admit lets it in again. A second test covers
+each refusal and that the log did not grow.
+
+**Limit.** A removed peer that still holds a pairing slot gets no signed notice on its other connections: they close, and it
+learns of the removal from the join status. The slot itself can live up to 30 s.
+
+**Not proven live.** A removal on a real network with members on other machines. A member that is offline at that moment
+learns of the entry when it next connects.
+
+## A warning when no other host can dial a node or an invite (2026-12-22)
+
+Diagram: art-dc01339dc02b40832afa (artifacts/diagrams/invite-reach-warning.json)
+
+**Asked** (issue #1621). A gateway in a container makes invites that carry the container's inside address. A phone cannot
+dial it and gets no reason. The node should say so at start and name the setting, and `CreateInvite` should refuse or flag
+such an invite.
+
+**Found** (read 2026-12-22).
+- `src/p2p/addrs.go` already tells loopback and link-local addresses apart (`localOnly`) and reports `private_only` on
+  `GetSelf`. Neither knows a container's address from a LAN address: both are in the private ranges.
+- `src/internal/container` already says whether the process runs in a container, so no second check was written.
+- An invite carries the bootstrap addresses given with it, else the network's `bootstrap`.
+
+**Decided and built.** Warn, never refuse, so no existing setup stops working.
+- `hostOnly` is the one test. An address is host only when it is loopback or link-local, or when the process runs in a
+  container and the address is a private one of its own interfaces that `announce` does not name. A DNS name, a relay
+  address, a public address and another host's private address all count as reachable.
+- At start a node whose addresses are all host only, on a network with no relay, logs one warning that names `announce`.
+- `CreateInviteResponse.host_only` is true when no address in the invite can be dialed from another host.
+  `ahto p2p invite` prints a warning for it.
+- No hot path: the test runs once at node start and once per invite.
+
+**Limits.** A container on the host's own network looks the same as one behind a bridge, so it gets the warning until the
+address is announced. A virtual machine's own NAT range cannot be told from a LAN and is not flagged. A relay counts by
+being in the network, not by a held reservation.
+
+**Not proven live.** A real container with a phone outside it. The web UI and the apps do not show `host_only` yet.
+
+## A network's creator is its first member (2026-12-22)
+
+Diagram: art-64fd607b0b18601a9eae (artifacts/diagrams/creator-is-a-member.json)
+
+**Asked.** Creating a network should also write the creator's own member entry, and a network created before this change
+needs a clear way to add it.
+
+**Found** (read 2026-12-22).
+- `CreateNetwork` with `takes_invites` made the CA key and the log's founding entry, and signed nobody in. The creator could
+  invite others but was not in its own log.
+- A relay and every other member admit by the log, so they refused the creator. A test with a real relay shows it: without
+  the change the creator is not a live member and gets no reservation.
+- `AdmitMember` already accepts the gateway's own peer id on the machine with the CA key, but nothing said it was needed.
+
+**Decided and built.**
+- `admitSelf` signs this machine's node in as a plain member through `signEntryHeld`, the one place entries are signed.
+  `CreateNetwork` calls it right after the CA is made and before the identity founding. A failure undoes the creation.
+- `ahto p2p admit --self` does the same for an existing network. It takes no peer id, role or expiry.
+- A node the log already names keeps its entry, live or not. A removed or expired node comes back only when an admin admits
+  it by its peer id, so a repeated command cannot undo a removal.
+- `ahto p2p ca init` does not admit its own machine: a CA is often kept on a machine that is not in the network. Its text
+  now names `--self` for the case where it is.
+- No API change and no hot path: the code runs once per creation or command.
+
+**An existing network.** On the machine that created it: `ahto p2p admit --self --network <id>`, then `ahto p2p publish`. A
+relay on another host lets the node in once it has the new log.
+
+**Proof.** `TestP2PCreateNetworkAdmitsItsCreator` creates a network with and without the identity authority and takes a
+reservation on a real relay. It fails without the change. `TestP2PAdmitSelf` covers the older network, the repeated command
+and the removed node.
+
+**Not proven live.** A network created on one machine with its relay on another host.

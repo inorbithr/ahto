@@ -42,6 +42,10 @@ func TestIsReleaseNewer(t *testing.T) {
 		{"v0.1.2-edge.1", "v0.1.3-edge.2", false},
 		{"v0.1.2-edge.1", "v0.1.2", true},
 		{"v0.1.2-edge.1", "v0.1.3", true},
+		{"v0.2.11-rc.1", "v0.2.11", true},
+		{"v0.2.11-rc.1", "v0.2.10", false},
+		{"v0.2.11-rc.1", "v0.2.11-rc.2", false},
+		{"v0.2.10", "v0.2.11-rc.1", false},
 	} {
 		if Newer(c.cur, c.latest) != c.want {
 			t.Errorf("Newer(%s, %s) = %v", c.cur, c.latest, !c.want)

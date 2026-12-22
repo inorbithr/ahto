@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/pprof"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
+	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/testwait"
@@ -532,4 +534,193 @@ func TestReloadRestartGoroutines(t *testing.T) {
 		t.Logf("goroutines: before %d, right after 10 restarts %d, after settle %d", before, right, settled)
 		testwait.Eventually(t, "goroutines did not return to the baseline after restarts", func() bool { return runtime.NumGoroutine() <= before+1 })
 	})
+}
+
+// SetNetworkBootstrap end to end: add, a duplicate, remove, and every refusal; the other
+// network and the unrelated keys of the saved file are untouched, and no node is restarted.
+func TestSetNetworkBootstrapEndToEnd(t *testing.T) {
+	p2pEnv(t)
+	dir := t.TempDir()
+	keys := filepath.Join(dir, "keys")
+	cfgPath := filepath.Join(dir, "ahto.yaml")
+	saved := filepath.Join(dir, "saved.yaml")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	writeConfig(t, cfgPath, "p2p:\n  enabled: true\n  dir: "+keys+"\n  nat: {port_map: false, autonat: false, hole_punching: false}\n")
+	pidA := mustPeer(t, filepath.Join(dir, "a.key"))
+	pidB := mustPeer(t, filepath.Join(dir, "b.key"))
+	a1 := "/ip4/192.0.2.7/tcp/4100/p2p/" + pidA
+	a2 := "/ip4/192.0.2.7/udp/4100/quic-v1/p2p/" + pidA
+	b1 := "/ip4/192.0.2.9/tcp/4100/p2p/" + pidB
+	const tail = "public: false\n"
+	before := "p2p:\n  networks:\n    - {id: acme, listen: [/ip4/127.0.0.1/tcp/0]}\n    - {id: beta, listen: [/ip4/127.0.0.1/tcp/0], bootstrap: [" + b1 + "]}\n" + tail
+	writeConfig(t, saved, before)
+	acmeSelf := ""
+	for _, id := range []string{"acme", "beta"} {
+		pid := mustPeer(t, filepath.Join(keys, id+".key"))
+		if id == "acme" {
+			acmeSelf = pid
+		}
+		if err := os.WriteFile(filepath.Join(keys, id+".members"), []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	serveWith(t, cfgPath, func(ctx context.Context, svc *p2p.Server) {
+		nodes := svc.Nodes()
+		set := func(add, remove []string) (*p2pv1.SetNetworkBootstrapResponse, error) {
+			return svc.SetNetworkBootstrap(ctx, &p2pv1.SetNetworkBootstrapRequest{Network: "acme", Add: add, Remove: remove})
+		}
+		res, err := set([]string{a1, a2}, nil)
+		if err != nil || !res.GetRestartRequired() || len(res.GetBootstrap()) != 2 {
+			t.Fatalf("add: %v %v", res, err)
+		}
+		res, err = set([]string{a1}, nil) // a duplicate is a no-op
+		if err != nil || len(res.GetBootstrap()) != 2 {
+			t.Fatalf("duplicate: %v %v", res, err)
+		}
+		if got := loadSavedNetworks(t, saved); len(got["acme"].Bootstrap) != 2 || len(got["beta"].Bootstrap) != 1 || got["beta"].Bootstrap[0] != b1 {
+			t.Fatalf("saved after add: %+v", got)
+		}
+		afterAdd, _ := os.ReadFile(saved)
+		if !bytes.Contains(afterAdd, []byte(tail)) {
+			t.Errorf("an unrelated key changed:\n%s", afterAdd)
+		}
+		for _, c := range []struct {
+			name        string
+			net         string
+			add, remove []string
+			code        codes.Code
+			reason      string
+		}{
+			{"own id", "acme", []string{"/ip4/192.0.2.7/tcp/4100/p2p/" + acmeSelf}, nil, codes.InvalidArgument, p2p.ReasonBootstrapInvalid},
+			{"malformed", "acme", []string{"/ip4/192.0.2.7/tcp/4100"}, nil, codes.InvalidArgument, p2p.ReasonBootstrapInvalid},
+			{"not an address", "acme", []string{"nonsense"}, nil, codes.InvalidArgument, p2p.ReasonBootstrapInvalid},
+			{"absent removal", "acme", nil, []string{b1}, codes.NotFound, p2p.ReasonBootstrapNotFound},
+			{"unknown network", "gamma", []string{a1}, nil, codes.NotFound, ""},
+			{"empty", "acme", nil, nil, codes.InvalidArgument, ""},
+		} {
+			_, err := svc.SetNetworkBootstrap(ctx, &p2pv1.SetNetworkBootstrapRequest{Network: c.net, Add: c.add, Remove: c.remove})
+			if status.Code(err) != c.code || protocol.Reason(err) != c.reason {
+				t.Errorf("%s: %v, want %v %q", c.name, err, c.code, c.reason)
+			}
+		}
+		if now, _ := os.ReadFile(saved); !bytes.Equal(now, afterAdd) {
+			t.Errorf("a refusal changed the file:\n%s", now)
+		}
+		res, err = set(nil, []string{a1})
+		if err != nil || len(res.GetBootstrap()) != 1 || res.GetBootstrap()[0] != a2 {
+			t.Fatalf("remove: %v %v", res, err)
+		}
+		if got := loadSavedNetworks(t, saved); got["beta"].Bootstrap[0] != b1 || len(got["beta"].Bootstrap) != 1 {
+			t.Fatalf("the other network changed: %+v", got)
+		}
+		if len(svc.Nodes()) != len(nodes) || svc.Nodes()[0] != nodes[0] {
+			t.Error("a node was restarted")
+		}
+	})
+}
+
+func mustPeer(t *testing.T, path string) string {
+	t.Helper()
+	_, pid, err := p2p.LoadKey(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pid.String()
+}
+
+func loadSavedNetworks(t *testing.T, path string) map[string]p2p.Network {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		P2P struct {
+			Networks []p2p.Network `yaml:"networks"`
+		} `yaml:"p2p"`
+	}
+	if err := config.LoadDocument(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]p2p.Network{}
+	for _, n := range doc.P2P.Networks {
+		out[n.ID] = n
+	}
+	return out
+}
+
+// `ahto p2p bootstrap add|remove` edits the saved file through the same function the call uses.
+func TestP2PBootstrapCommand(t *testing.T) {
+	p2pEnv(t)
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "ahto.yaml")
+	saved := filepath.Join(dir, "saved.yaml")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	writeConfig(t, cfgPath, "p2p:\n  enabled: true\n  dir: "+filepath.Join(dir, "keys")+"\n")
+	writeConfig(t, saved, "p2p:\n  networks:\n    - {id: studio, listen: [/ip4/127.0.0.1/tcp/0]}\n")
+	addr := "/ip4/192.0.2.7/tcp/4100/p2p/" + mustPeer(t, filepath.Join(dir, "srv.key"))
+	if out, err := ahtoAt(t, cfgPath, "bootstrap", "add", "--network", "studio", addr); err != nil || !strings.Contains(out, addr) {
+		t.Fatalf("add: %q %v", out, err)
+	}
+	if got := loadSavedNetworks(t, saved)["studio"].Bootstrap; len(got) != 1 || got[0] != addr {
+		t.Fatalf("saved: %v", got)
+	}
+	if _, err := ahtoAt(t, cfgPath, "bootstrap", "remove", "--network", "studio", addr); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadSavedNetworks(t, saved)["studio"].Bootstrap; len(got) != 0 {
+		t.Fatalf("saved after remove: %v", got)
+	}
+	if _, err := ahtoAt(t, cfgPath, "bootstrap", "remove", "--network", "studio", addr); err == nil {
+		t.Fatal("removing an absent address succeeded")
+	}
+}
+
+// When a config file sets p2p.networks, ahto leaves the edit to the person: the error names
+// the edit they asked for, not always "add the network".
+func TestEditNetworksSaysWhatToDoByHand(t *testing.T) {
+	p2pEnv(t)
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "ahto.yaml")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(dir, "saved.yaml"))
+	writeConfig(t, cfgPath, "p2p:\n  enabled: true\n  dir: "+filepath.Join(dir, "keys")+"\n  networks:\n    - {id: studio, listen: [/ip4/127.0.0.1/tcp/0]}\n")
+	const a, b = "/ip4/192.0.2.7/tcp/4100", "/ip4/192.0.2.9/tcp/4100"
+	entry := map[string]any{"id": "studio"}
+	bootstrap := func(add, remove []string) func(context.Context) error {
+		return func(ctx context.Context) error {
+			_, err := setBootstrap(ctx, "studio", add, remove)
+			return err
+		}
+	}
+	for name, tc := range map[string]struct {
+		edit func(context.Context) error
+		want []string
+	}{
+		"create or join": {func(ctx context.Context) error { _, err := saveNetwork(ctx, entry, false, nil); return err }, []string{"; add the network there by hand"}},
+		"leave":          {func(ctx context.Context) error { return forgetNetwork(ctx, "studio") }, []string{"; remove the network there by hand"}},
+		"pin": {func(ctx context.Context) error {
+			_, err := pinNetworkFingerprint(ctx, "studio", "ca", "fp")
+			return err
+		}, []string{"; set the network's fingerprint there by hand", "fingerprint: fp"}},
+		"bootstrap add":    {bootstrap([]string{a}, nil), []string{"; add these to the network's bootstrap there by hand", a}},
+		"bootstrap remove": {bootstrap(nil, []string{b}), []string{"; remove these from the network's bootstrap there by hand", b}},
+		"bootstrap both":   {bootstrap([]string{a}, []string{b}), []string{"; remove " + b + " from the network's bootstrap and add these there by hand", a}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := Options{EnvPrefix: EnvPrefix}
+			cmd := &ucli.Command{
+				Name: "ahto", Flags: Flags(o), Before: Before[Settings](o), Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
+				Action: func(ctx context.Context, _ *ucli.Command) error { return tc.edit(ctx) },
+			}
+			err := cmd.Run(t.Context(), []string{"ahto", "--config", cfgPath, "--log-level", "error"})
+			if err == nil {
+				t.Fatal("edited a list a config file sets")
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("%q does not say %q", err, w)
+				}
+			}
+		})
+	}
 }

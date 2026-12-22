@@ -139,7 +139,7 @@ func checkOnPath(version, pathEnv string, versionOf func(string) string) check {
 	c := check{Name: "ahto on PATH", Level: git.CheckOK}
 	found := upgrade.OnPath(pathEnv, versionOf)
 	var warn []string
-	if !upgrade.IsRelease(version) {
+	if !upgrade.IsTag(version) {
 		warn = append(warn, "this ahto is a build from source ("+ui.Clean(version)+"); `ahto update --force` puts the newest release back")
 	}
 	if len(found) > 1 {

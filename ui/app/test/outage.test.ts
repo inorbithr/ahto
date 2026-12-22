@@ -321,7 +321,7 @@ test("the sign-in gate shows the restarting state in an outage, no sign-in error
   delete (globalThis as { window?: unknown }).window;
 });
 
-test("a public server: the gate reads GetInfo, then asks for no session and no other route (ADR 0005)", async () => {
+test("a public server with no identity service: the gate reads GetInfo, then the session once (404), and lets the page through (ADR 0005)", async () => {
   const { mount } = mini;
   const seen: string[] = [];
   globalThis.fetch = (async (u: string) => {
@@ -331,11 +331,57 @@ test("a public server: the gate reads GetInfo, then asks for no session and no o
   (globalThis as { window?: unknown }).window = new EventTarget();
   const h = mount(gate.IdentityGate as unknown as (p: { children: string }) => unknown, { children: "page-content" });
   await settle(20);
-  assert.deepEqual([...new Set(seen.map((s) => s.replace(/^.*\/v1\//, "/v1/")))], ["/v1/base/info"], "only GetInfo was asked");
+  assert.deepEqual([...new Set(seen.map((s) => s.replace(/^.*\/v1\//, "/v1/")))], ["/v1/base/info", "/v1/identity/session"], "GetInfo, then one session read");
   type El = { props: { children?: unknown } };
   assert.ok([(h.out as El).props.children].flat().includes("page-content"), "the page is let through, signed-out with identity off");
   h.unmount();
   delete (globalThis as { window?: unknown }).window;
+});
+
+test("a public server with identity on: a 401 session lets the public page through, and an invite link gets the invite page, not the no-sign-in page", async () => {
+  const g = globalThis as Record<string, unknown>;
+  const saved = { location: g.location, history: g.history, window: g.window, localStorage: g.localStorage, fetch: g.fetch, navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator") };
+  const token = "Zq-_".repeat(10) + "Zq-";
+  const win = new EventTarget();
+  Object.assign(win, { PublicKeyCredential: class {} });
+  g.window = win;
+  g.localStorage = { getItem: () => null, setItem: () => undefined };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "x", credentials: {} } });
+  g.fetch = (async (u: unknown) => {
+    const path = String(u).replace(/^.*\/v1\//, "/");
+    const body = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
+    if (path === "/base/info") return body({ public: true });
+    if (path === "/identity/invites/peek") return body({ state: "STATE_VALID" });
+    return body({ message: "sign in first" }, 401);
+  }) as typeof fetch;
+  type El = { type: { name?: string }; props: { children?: unknown; token?: string | null } };
+  try {
+    for (const [pathname, hash, want] of [["/", "", "page-content"], ["/invite", `#${token}`, "InvitePage"], ["/invite", "", "InvitePage"]] as const) {
+      g.location = { protocol: "https:", hostname: "gw.example.com", port: "", pathname, search: "", hash };
+      g.history = { state: null, replaceState: () => undefined };
+      vite.moduleGraph.invalidateAll();
+      const [fresh, freshMini] = await Promise.all([vite.ssrLoadModule("/src/views/signin.tsx"), vite.ssrLoadModule("/test/fixtures/mini-react.ts")]) as [typeof gate, typeof mini];
+      const h = freshMini.mount(fresh.IdentityGate as unknown as (p: { children: string }) => unknown, { children: "page-content" });
+      try {
+        await settle(20);
+        const out = h.out as El;
+        if (want === "page-content") assert.ok([out.props.children].flat().includes("page-content"), "public, no session: the public page, not a sign-in wall");
+        else {
+          assert.equal(out.type.name, want, `${pathname}${hash ? "#token" : ""}: the invite page`);
+          assert.equal(out.props.token, hash ? token : null);
+        }
+      } finally {
+        h.unmount();
+      }
+    }
+  } finally {
+    for (const k of ["location", "history", "window", "localStorage", "fetch"] as const) {
+      if (saved[k] === undefined) delete g[k];
+      else g[k] = saved[k];
+    }
+    if (saved.navigator) Object.defineProperty(globalThis, "navigator", saved.navigator);
+    else delete g.navigator;
+  }
 });
 
 // ── The sign-in page's one path (RFC 0014, simplified sign-in) ───────────────
@@ -547,6 +593,120 @@ test("an invite link: the token is read and stripped from the address, the page 
   } finally {
     h.unmount();
     for (const k of ["location", "history", "window", "localStorage", "fetch"] as const) {
+      if (saved[k] === undefined) delete g[k];
+      else g[k] = saved[k];
+    }
+    if (saved.navigator) Object.defineProperty(globalThis, "navigator", saved.navigator);
+    else delete g.navigator;
+  }
+});
+
+test("an invite page waits for the peek, and says what is wrong with a link that cannot be used", async (t) => {
+  const { mount } = mini;
+  const g = globalThis as Record<string, unknown>;
+  const saved = { location: g.location, window: g.window, localStorage: g.localStorage, fetch: g.fetch, navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator") };
+  const token = "Zq-_".repeat(10) + "Zq-";
+  g.location = { protocol: "https:", hostname: "gw.example.com", port: "", pathname: "/invite", search: "", hash: "" };
+  g.window = Object.assign(new EventTarget(), { PublicKeyCredential: class {} });
+  g.localStorage = { getItem: () => null, setItem: () => undefined };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "x", credentials: {} } });
+  type El = { type: unknown; props: { children?: unknown; disabled?: boolean } };
+  const find = (n: unknown, type: string, out: El[] = []): El[] => {
+    if (Array.isArray(n)) n.forEach((c) => find(c, type, out));
+    else if (n && typeof n === "object") {
+      const e = n as El;
+      if (e.type === type) out.push(e);
+      find(e.props.children, type, out);
+    }
+    return out;
+  };
+  const textOf = (k: unknown): string => (Array.isArray(k) ? k.map(textOf).join("") : typeof k === "string" ? k : k && typeof k === "object" ? textOf((k as El).props.children) : "");
+  const passkey = (out: unknown) => find(out, "button").find((e) => textOf(e.props.children) === "Create passkey");
+  const heading = (out: unknown) => textOf(find(out, "h1")[0].props.children);
+  const invited = "You're invited to the ahto demo";
+  const refused = "This invite can't be used";
+  const unknown = "This gateway does not know this link. Check that you copied all of it, or ask the person who sent it for a new one.";
+  const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
+  const cases: { name: string; peek: () => Response; heading: string; says?: string; code?: boolean }[] = [
+    { name: "good", peek: () => json({ state: "STATE_VALID" }), heading: invited },
+    { name: "needs a code", peek: () => json({ state: "STATE_NEEDS_CODE" }), heading: invited, code: true },
+    { name: "unknown", peek: () => json({ code: "not_found", message: "no such invite" }, 404), heading: refused, says: unknown },
+    { name: "used", peek: () => json({ state: "STATE_USED" }), heading: refused, says: "This invite was already used. Ask for a new one." },
+    { name: "expired", peek: () => json({ state: "STATE_EXPIRED" }), heading: refused, says: "This invite has expired. Ask for a new one." },
+    { name: "revoked", peek: () => json({ state: "STATE_REVOKED" }), heading: refused, says: "This invite was withdrawn. Ask for a new one." },
+    { name: "network error", peek: () => { throw new TypeError("fetch failed"); }, heading: invited },
+    { name: "rate limit", peek: () => json({ code: "resource_exhausted", message: "too many tries" }, 429), heading: invited },
+    { name: "a gateway without the route", peek: () => new Response("404 page not found", { status: 404, headers: { "content-type": "text/plain" } }), heading: invited },
+  ];
+  // The page's own limit on the wait runs by hand; every other timer is real.
+  const timeout = g.setTimeout as (fn: () => void, ms?: number) => unknown;
+  const stop = g.clearTimeout as (id: unknown) => void;
+  let limits: { fn: () => void }[] = [];
+  const holdLimit = () => {
+    limits = [];
+    g.setTimeout = (fn: () => void, ms?: number) => {
+      if (ms !== 10_000) return timeout(fn, ms);
+      limits.push({ fn });
+      return limits.at(-1);
+    };
+    g.clearTimeout = (id: unknown) => {
+      if (limits.some((l) => l === id)) limits = limits.filter((l) => l !== id);
+      else stop(id);
+    };
+  };
+  try {
+    for (const late of [false, true]) for (const c of cases)
+      await t.test(late ? `${c.name}, after the limit` : c.name, async () => {
+        holdLimit(); // in each subtest: the file's afterEach puts the real timer back
+        let answer = () => undefined as void;
+        const held = new Promise<void>((ok) => (answer = ok));
+        g.fetch = (async () => {
+          await held;
+          return c.peek();
+        }) as typeof fetch;
+        const h = mount(gate.InvitePage as unknown as (p: { token: string; onIn: () => void; onOther: () => void }) => unknown, { token, onIn: () => undefined, onOther: () => undefined });
+        try {
+          await settle(20);
+          assert.equal(passkey(h.out)?.props.disabled, true, "no passkey before the gateway has answered");
+          assert.equal(heading(h.out), invited);
+          assert.equal(limits.length, 1, "one limit on the wait");
+          if (late) {
+            limits[0].fn();
+            await settle(20);
+            assert.equal(passkey(h.out)?.props.disabled, false, "a gateway that never answers does not keep the person out");
+            assert.equal(heading(h.out), invited);
+          }
+          answer();
+          await settle(20);
+          assert.equal(heading(h.out), c.heading);
+          if (c.says) {
+            assert.ok(textOf(h.out).includes(c.says), `its own line, in: ${textOf(h.out)}`);
+            assert.equal(passkey(h.out), undefined, "no passkey for a dead link");
+          } else {
+            if (c.code) {
+              const type = async (value: string) => {
+                const input = find(h.out, "input")[0].props as { onChange?: (e: unknown) => void };
+                input.onChange?.({ target: { value } });
+                await settle(20);
+              };
+              assert.equal(passkey(h.out)?.props.disabled, true, "not before the code is typed");
+              await type("12345");
+              assert.equal(passkey(h.out)?.props.disabled, true, "not with five digits");
+              await type("123456");
+            }
+            assert.equal(passkey(h.out)?.props.disabled, false, "the person can join");
+          }
+          if (c.name !== "unknown") assert.ok(!textOf(h.out).includes("does not know this link"));
+          assert.ok(find(h.out, "button").some((e) => textOf(e.props.children) === "Sign in another way"), "always a way out");
+        } finally {
+          h.unmount();
+        }
+        assert.equal(limits.length, 0, "leaving the page clears the limit");
+      });
+  } finally {
+    g.setTimeout = timeout;
+    g.clearTimeout = stop;
+    for (const k of ["location", "window", "localStorage", "fetch"] as const) {
       if (saved[k] === undefined) delete g[k];
       else g[k] = saved[k];
     }

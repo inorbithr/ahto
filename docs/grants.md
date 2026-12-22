@@ -85,7 +85,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.identity.v1.IdentityService.CancelSignIn` | public | write |
 | `ahto.identity.v1.IdentityService.CheckpointLog` | network.admin | write |
 | `ahto.identity.v1.IdentityService.CompleteSignIn` | public | write |
-| `ahto.identity.v1.IdentityService.ConfirmRemovalStep` | session | write |
+| `ahto.identity.v1.IdentityService.ConfirmRemovalStep` | network.admin | write |
 | `ahto.identity.v1.IdentityService.CreateInvite` | network.admin | write |
 | `ahto.identity.v1.IdentityService.CreateOneTimeCode` | public | write |
 | `ahto.identity.v1.IdentityService.CreateSignInChallenge` | public | write |
@@ -150,6 +150,8 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.p2p.v1.P2PService.ListPeers` | network.read | read |
 | `ahto.p2p.v1.P2PService.PublishLog` | network.admin | write |
 | `ahto.p2p.v1.P2PService.RevokeInvite` | network.admin | write |
+| `ahto.p2p.v1.P2PService.RevokeMember` | network.admin | write |
+| `ahto.p2p.v1.P2PService.SetNetworkBootstrap` | network.admin | write |
 | `ahto.p2p.v1.P2PService.WatchJoinRequests` | network.admin | read, stream |
 | `ahto.p2p.v1.P2PService.WatchPeers` | network.admin | read, stream |
 | `ahto.p2p.v1.PhoneLinkService.ListPhones` | phone.link | read |

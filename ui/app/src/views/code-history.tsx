@@ -9,7 +9,7 @@
 // A ref is resolved again after a reload or a new snapshot (useSourceLoad); a page of history at a commit
 // is kept, except an empty one, which the lake may fill later.
 import { timestampMs } from "@bufbuild/protobuf/wkt";
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import {
   ChevronDown,
   ChevronRight,

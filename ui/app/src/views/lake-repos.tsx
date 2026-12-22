@@ -2,7 +2,7 @@
 // route, not with the entry: the lake shell (views/lake.tsx) holds what every page needs (study 0073, follow-up 2026-12-14).
 import { BTN, BTN_PRI, CHIP, Faces, IntervalSelect, JobProgress, PinButton, RepoState, TroubleNote, activeJob, followJob, jobsOf, openAdd, useJobs, whereText } from "./lake.tsx";
 import { ChevronDown, Plus, Search } from "lucide-react";
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RPC, READ_ONLY, serverText, useLoad } from "../api.ts";
@@ -127,7 +127,7 @@ export function LakeRepos() {
           <h1 className="mt-1 text-[24px] font-semibold tracking-[-0.01em]">
             Repositories
           </h1>
-          <p className="text-muted-foreground mt-1 text-[13.5px]">
+          <p className="text-muted-foreground mt-1 text-[13.5px] text-pretty">
             Every repository ahto keeps in this lake, with its whole history.
           </p>
         </div>

@@ -4,7 +4,7 @@
 // button carries the gateway's dot and a short amber ring when the lake moves, so nothing is lost by
 // folding them in. Written for ahto on 2026-11-30 (atlas/prd/0005, chunk 2). The panel's position on a phone and on a desktop is the account
 // menu's (views/signin.tsx); its rows are the repository menu's (MENU_ITEM in parts.tsx).
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "./cn.ts";
 import { BookOpen, ChevronLeft, ChevronRight, KeyRound, LifeBuoy, Menu } from "lucide-react";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { personName, roleOf } from "./identity.ts";
@@ -107,7 +107,7 @@ export function TopMenu({ helpHere }: { helpHere: boolean }) {
           aria-hidden
           className={cn(
             "ring-background absolute right-0.5 bottom-0.5 size-2 rounded-full ring-2",
-            up ? "bg-success" : down ? "bg-red-500" : "bg-muted-foreground/50",
+            up ? "bg-live" : down ? "bg-red-500" : "bg-muted-foreground/50",
           )}
         />
       </button>
@@ -130,7 +130,7 @@ export function TopMenu({ helpHere }: { helpHere: boolean }) {
               {/* The gateway in one row; a gateway that does not answer says why underneath. */}
               <section className="border-b px-4 py-2.5">
                 <div className="flex items-center gap-2.5">
-                  <span aria-hidden className={cn("size-2 shrink-0 rounded-full", up ? "bg-success" : down ? "bg-red-500" : "bg-muted-foreground/50")} />
+                  <span aria-hidden className={cn("size-2 shrink-0 rounded-full", up ? "bg-live" : down ? "bg-red-500" : "bg-muted-foreground/50")} />
                   <span className="flex-1 text-[13px] font-medium">{up ? "Gateway up" : down ? "Gateway down" : "Checking the gateway"}</span>
                   {moved ? (
                     <span

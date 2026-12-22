@@ -1,7 +1,7 @@
 // The app entry point.
 import { lazy, StrictMode, Suspense, useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { ContextMenuHost } from "@inorbithr/ui/frame/context-menu";
+import { ContextMenuHost } from "./context-menu.tsx";
 import { App } from "./app.tsx";
 import { NotificationsProvider, ServerBanner } from "./notifications.tsx";
 import { IdentityGate } from "./views/signin.tsx";

@@ -94,3 +94,24 @@ Decision: test fix. The test now asserts the node's own side of the open phone s
 Main CI on 5ea1dae1, a deploy-role change that does not touch `src/debug`, failed `TestParentProbes` in `src/debug/rewrite/toolexec` with `psComm ""` after 2.02 s. The probe helpers (`lsof`, `ps`) run under a 2 s `probeTimeout`. On a runner busy with the whole test job, starting `ps` took longer than that, so the probe returned empty. It was not wrong.
 
 Decision: test fix. `probeTimeout` becomes a package var, and the test raises it to 30 s for its own run, then restores it. No test in the package runs in parallel. The test checks what the probes find, not how fast they answer. The production bound stays 2 s.
+
+# Addendum 2026-12-22: a revoked peer is told of the cut at once (issue 1812)
+
+Diagram: art-647f36e0011af6f51ad3 (artifacts/diagrams/cutting-a-revoked-peer.json)
+
+Asked: a revoked peer that waits on an open stream should learn of the cut at once, not at its keep-alive about 28 s later, the case the addendum on issue 1795 left open.
+
+Found (macOS, libp2p v0.52.0, go-yamux v5.1.0, read from their source): `ClosePeer` closes a TCP connection without writing anything. The yamux session drops the raw connection first and resets its streams afterwards, so neither a GoAway nor a stream reset reaches the peer. The peer then depends on the operating system to report the closed connection, and on macOS it often does not notice until its own keep-alive. `Conn.CloseWithError` does write: yamux sends a GoAway before it closes, QUIC a CONNECTION_CLOSE with the code. Why macOS misses the plain close was not found.
+
+Also found: `CloseWithError` waits for the write in progress. Against a peer that stopped reading, calling it in place held the cut for 14.5 s (3 of 3 runs), which is yamux's write timeout.
+
+Decision: product fix. `Node.cut` replaces the three `ClosePeer` calls that enforce the membership log (`enforce`, `cutIfDenied`, `tellRevoked`). It closes each connection with `network.ConnGated` in a goroutine the node waits for at its own close, resets the node's side of every stream at once, and returns after at most `cutWait` (250 ms). A peer that does not read cannot delay its own cut, and what it held open here ends at once.
+
+Known limit: a node that itself closes within about 15 s of cutting a peer that stopped reading waits for that write, up to the same write timeout. libp2p gives no handle on the raw connection to end it sooner.
+
+Proof (macOS, 2026-12-22):
+- `TestRevokedPeerLearnsOfTheCutAtOnce` (the peer's blocked `Recv` ends within a second) failed 7 of 10 runs before the change and passes 20 of 20 after it.
+- `TestCutOfAPeerThatStoppedReadingIsNotDelayed` puts a proxy that stops reading between the two nodes: 20 of 20 pass, the cut taking 251 to 253 ms. With `CloseWithError` called in place it fails 3 of 3.
+- The p2p, identity and CLI packages pass, and the revoke, cut and reservation tests pass 5 times under the race detector.
+
+Not proven: Windows, and a live network between two machines.

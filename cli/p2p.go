@@ -411,6 +411,7 @@ func P2PCommand() *ucli.Command {
 			p2pGuardianCommand(network),
 			p2pNetworkCommand(network),
 			p2pPublishCommand(network),
+			p2pBootstrapCommand(network),
 			p2pPSKCommand(network),
 			p2pStatusCommand(),
 			p2pPhoneDialCommand(network),

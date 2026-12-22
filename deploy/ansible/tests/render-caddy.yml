@@ -3,7 +3,8 @@
 # the Cloudflare ranges are the only trusted proxies, and CF-Connecting-IP, X-Real-IP and X-Forwarded-For
 # are overwritten with {client_ip} before ahto sees the request, so a forged one gets no fresh rate-limit
 # bucket (atlas/study 0123); and, when docker is there, serves the rendered file from a scratch ui folder in a throwaway
-# caddy container and asks which paths answer (the invite link /invite is the app, /invite/x and /foo are 404).
+# caddy container and asks which paths answer (the invite link /invite is the app, /invite/x and /foo are 404), and
+# whom the tester login lets in at /tester and /api/mcp.
 # No host is touched. Run by scripts/deploy-check.sh ansible; or:
 # ansible-playbook tests/render-caddy.yml [-e caddyfile_out=/path] (the file can then go to `caddy validate`).
 - name: Check the rendered Caddyfile
@@ -40,8 +41,10 @@
           - "'header_up CF-Connecting-IP {client_ip}' in caddyfile"
           - "'header_up X-Real-IP {client_ip}' in caddyfile"
           - "'header_up X-Forwarded-For {client_ip}' in caddyfile"
-          # one proxy, so every header_up of the client address sits in it (none is passed through)
+          # every header_up of the client address sits in the one snippet, and the one proxy imports it
           - caddyfile | regex_findall('reverse_proxy ') | length == 1
+          - caddyfile | regex_findall('import ahto_headers') | length == 1
+          - caddyfile.index('(ahto_headers)') < caddyfile.index('(demo)')
           - caddyfile | regex_findall('header_up (CF-Connecting-IP|X-Real-IP|X-Forwarded-For) \{client_ip\}') | length == 3
           - caddyfile.index('trusted_proxies') < caddyfile.index('(demo)')
         quiet: true
@@ -70,17 +73,31 @@
           - "'request_header -X-Ahto-Tester' in caddyfile"
           - "'/tester' not in caddyfile"
           - "'ahto_tester' not in caddyfile"
+          - "'tester_mcp' not in caddyfile"
+          - "'basic_auth' not in caddyfile"
+          - "'header_up -Authorization' not in caddyfile"
           - "'request_header -X-Ahto-Tester' in caddyfile_link"
           # no other request_header, so none can run before the strip; the proxy sets the header from the cookie
           - caddyfile_link | regex_findall('(?m)^\s*request_header ') | length == 1
           - "'header_up X-Ahto-Tester {http.request.cookie.ahto_tester}' in caddyfile_link"
-          - caddyfile_link | regex_findall('reverse_proxy ') | length == 1
+          # two proxies, /api/* and the tester login at /api/mcp, and both import the client address snippet
+          - caddyfile_link | regex_findall('reverse_proxy ') | length == 2
+          - caddyfile_link | regex_findall('import ahto_headers') | length == 2
+          - caddyfile_link | regex_findall('header_up (CF-Connecting-IP|X-Real-IP|X-Forwarded-For) \{client_ip\}') | length == 3
           - "'header_up X-Ahto-Tester' not in caddyfile"
-          - "'basic_auth' in caddyfile_link"
+          # the login at /api/mcp: only a Basic one, the header from the secret, the password never passed on
+          - "'path /api/mcp /api/mcp/*' in caddyfile_link"
+          - "'header_regexp Authorization \"(?i)^basic \"' in caddyfile_link"
+          - "'header_up X-Ahto-Tester {file./etc/caddy/tester-link.secret}' in caddyfile_link"
+          - "'header_up -Authorization' in caddyfile_link"
+          # both logins read the one users file
+          - caddyfile_link | regex_findall('(?m)^\s*basic_auth ') | length == 2
+          - caddyfile_link | regex_findall('import /etc/caddy/tester-link\.users\*') | length == 2
           - caddyfile_link.index('basic_auth') < caddyfile_link.index('redir * / 302')
           - "'Secure; HttpOnly; SameSite=Strict' in caddyfile_link"
           - "'{file./etc/caddy/tester-link.secret}' in caddyfile_link"
-          # the one hash, no password and no secret (a rendered secret would be a 64-character hex run)
+          # no hash, no password and no secret (a rendered secret would be a 64-character hex run)
+          - "'$2a$' not in caddyfile_link"
           - caddyfile_link | regex_findall('[0-9a-f]{64}') | length == 0
         quiet: true
 
@@ -114,6 +131,9 @@
             - {dest: Caddyfile, content: "{{ lookup('ansible.builtin.template', '../roles/ahto/templates/Caddyfile.j2') }}"}
             - {dest: ahto/ui/index.html, content: "<html>the app</html>\n"}
             - {dest: ahto/ui/404.html, content: "<html>not found</html>\n"}
+            # the user "tester" with a made-up password, "pw-for-this-test", and a made-up secret
+            - {dest: tester-link.users, content: "tester $2a$04$o080OcTIl7ctmA8yn5tIRezo9nlJnPecviNGOXaOwUC3vppV3sHn6\n"}
+            - {dest: tester-link.secret, content: "not-a-secret"}
           vars:
             ahto_domain: ""
           loop_control:
@@ -132,6 +152,8 @@
           loop:
             - {src: Caddyfile, dest: /etc/caddy/Caddyfile}
             - {src: ahto, dest: /opt/ahto}
+            - {src: tester-link.users, dest: /etc/caddy/tester-link.users}
+            - {src: tester-link.secret, dest: /etc/caddy/tester-link.secret}
           loop_control:
             label: "{{ item.src }}"
           changed_when: true
@@ -178,6 +200,37 @@
               - asked.results[2].content is search('not found')
               - asked.results[3].content is search('not found')
               - asked.results[4].content is search('not found')
+            quiet: true
+
+        # No ahto runs behind this caddy, so 502 says the request was let through to it.
+        - name: Ask with and without the tester login
+          ansible.builtin.uri:
+            url: "http://{{ (caddy_port.stdout_lines | first).split(' -> ') | last }}{{ item.path }}"
+            headers: "{{ {'Authorization': item.auth} if item.auth else {} }}"
+            follow_redirects: none
+            status_code: "{{ item.status }}"
+          register: login
+          loop:
+            - {name: tester page with no login, path: /tester, auth: "", status: 401}
+            - {name: tester page with a wrong password, path: /tester, auth: "{{ wrong }}", status: 401}
+            - {name: tester page with the login, path: /tester, auth: "{{ right }}", status: 302}
+            - {name: mcp with no login, path: /api/mcp, auth: "", status: 502}
+            - {name: mcp with a wrong password, path: /api/mcp, auth: "{{ wrong }}", status: 401}
+            - {name: mcp with the login, path: /api/mcp, auth: "{{ right }}", status: 502}
+            - {name: mcp with a bearer token, path: /api/mcp, auth: Bearer x, status: 502}
+            - {name: another api path with a wrong password, path: /api/v1/x, auth: "{{ wrong }}", status: 502}
+          loop_control:
+            label: "{{ item.name }}"
+          vars:
+            right: "Basic {{ 'tester:pw-for-this-test' | b64encode }}"
+            wrong: "Basic {{ 'tester:another' | b64encode }}"
+
+        - name: Check the tester page sets its cookie and the refusals ask for the login
+          ansible.builtin.assert:
+            that:
+              - login.results[2].set_cookie is search('ahto_tester=not-a-secret')
+              - login.results[2].location is match('(http://[^/]+)?/$')
+              - login.results[4].www_authenticate is search('Basic')
             quiet: true
       always:
         - name: Stop caddy

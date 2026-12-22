@@ -63,13 +63,17 @@ type Ops struct {
 	Publish func(context.Context, *p2pv1.PublishLogRequest) (*p2pv1.PublishLogResponse, error)
 	Finish  func(context.Context, *p2pv1.FinishJoinRequest) (*p2pv1.FinishJoinResponse, error)
 	// Revoke signs the revoke entry of peer id into the network's log: what DeclineJoinRequest
-	// does to a waiting request, and what `ahto p2p revoke` does. It answers the entry's index.
+	// does to a waiting request, RevokeMember to a member, and what `ahto p2p revoke` does. It
+	// answers the entry's index.
 	Revoke func(ctx context.Context, network string, id peer.ID) (index int64, err error)
 	// Saved reads the saved settings again, for ListNetworks to list a network that is
 	// saved and not running. Unset, only the running networks are listed.
 	Saved func(context.Context) (Settings, error)
 	// Forget saves the settings without network id (an atomic rename), for LeaveNetwork.
 	Forget func(ctx context.Context, id string) error
+	// SetBootstrap adds and removes bootstrap peers of one saved network (ChangeBootstrap
+	// does the list), for SetNetworkBootstrap.
+	SetBootstrap func(context.Context, *p2pv1.SetNetworkBootstrapRequest) (*p2pv1.SetNetworkBootstrapResponse, error)
 	// RevokedPath is the file of network id's revoked invite ids, beside its log, for
 	// RevokeInvite and AdmitMember. Unset, both answer as if no invite were revoked.
 	RevokedPath func(id string) string
@@ -97,6 +101,16 @@ func Coded(code codes.Code, err error) error { return &codedError{code: code, er
 // CodedReason is Coded with a stable ErrorInfo reason a program tests instead of the message.
 func CodedReason(code codes.Code, reason string, err error) error {
 	return &codedError{code: code, reason: reason, err: err}
+}
+
+// ReasonOf is the reason a CodedReason error carries, "" for any other error: what code that
+// calls an Op's function directly reads, since the ErrorInfo is made only at the service.
+func ReasonOf(err error) string {
+	var c *codedError
+	if errors.As(err, &c) {
+		return c.reason
+	}
+	return ""
 }
 
 // CodedReasonMeta is CodedReason with ErrorInfo metadata, for a fact the caller acts on
@@ -199,7 +213,8 @@ func (s *Server) JoinNetwork(ctx context.Context, req *p2pv1.JoinNetworkRequest)
 	if s.ops.Join == nil {
 		return nil, status.Error(codes.Unimplemented, "this gateway cannot join networks")
 	}
-	if req.GetInvite() == "" || req.GetFingerprint() == "" {
+	// The fingerprint may be inside the invite, when that is an invite link: Join checks for it.
+	if req.GetInvite() == "" {
 		return nil, status.Error(codes.InvalidArgument, "invite and fingerprint are required")
 	}
 	var res *p2pv1.JoinNetworkResponse
@@ -227,14 +242,22 @@ func (s *Server) AdmitMember(ctx context.Context, req *p2pv1.AdmitMemberRequest)
 	if req.GetGrantTtlSeconds() < 0 {
 		return nil, status.Error(codes.InvalidArgument, "grant_ttl_seconds must not be negative")
 	}
+	id, err := peer.Decode(req.GetPeerId()) // one peer has two text forms: compare the id, not the text
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "peer_id: %v", err)
+	}
 	// The pending join request of this peer decides what is checked (RFC 0052): its invite id
 	// is the one tested against the revoked set, whatever the caller sent, and when it holds a
-	// signing key the caller must echo that key. An admit that matches no request is a human act.
+	// signing key the caller must echo that key. An admit of a peer with no request is a human act;
+	// one that names another invite than the peer's request is refused.
 	invite, key := req.GetInviteId(), req.GetSigningKey()
 	var pend JoinRequest
-	var found bool
+	var found, other bool
 	if nd, err := s.node(req.GetNetwork()); err == nil {
-		pend, found = nd.pair.pending(req.GetPeerId(), invite)
+		pend, found = nd.pair.pending(id, invite)
+		if !found && invite != "" {
+			_, other = nd.pair.pending(id, "")
+		}
 		nd.leave()
 	} else if key != "" {
 		return nil, err // the key cannot be checked with no node to hold the request: refuse rather than skip it
@@ -246,6 +269,8 @@ func (s *Server) AdmitMember(ctx context.Context, req *p2pv1.AdmitMemberRequest)
 		}
 	} else if key != "" {
 		return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonSigningKeyChanged, "no pending join request of this peer holds that signing key now", nil)
+	} else if other {
+		return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonJoinRequestUnknown, "the peer's join request came under another invite: leave invite_id empty, or send the request's own", nil)
 	}
 	if invite != "" && s.revoked != nil { // an admit with no invite id and no request is a human act (RFC 0051 S3)
 		revoked, err := s.revoked.Has(req.GetNetwork(), invite, time.Now)
@@ -267,9 +292,9 @@ func (s *Server) AdmitMember(ctx context.Context, req *p2pv1.AdmitMemberRequest)
 	if nd, err := s.node(req.GetNetwork()); err == nil {
 		defer nd.leave()
 		if found { // one admit per request: a second finds none
-			nd.pair.drop(req.GetPeerId(), invite)
+			nd.pair.drop(id, invite)
 			if h := s.phone.hubOf(req.GetNetwork()); h != nil {
-				h.NoteSigningKey(req.GetPeerId(), pend.SigningKey) // App Attest binds to this key
+				h.NoteSigningKey(id.String(), pend.SigningKey) // App Attest binds to this key
 			}
 		}
 		if _, err := nd.ReloadLog(); err != nil {

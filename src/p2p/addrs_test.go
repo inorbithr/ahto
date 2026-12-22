@@ -4,16 +4,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 
+	"github.com/inorbithr/ahto/src/internal/container"
 	"github.com/inorbithr/ahto/src/testwait"
 )
 
@@ -227,6 +232,88 @@ func TestWithoutLocalAndPrivateOnly(t *testing.T) {
 	}
 	if !privateOnly(mixed) || privateOnly(nil) || privateOnly(mas(t, "/ip4/10.0.0.5/tcp/1", "/ip4/8.8.8.8/tcp/1")) {
 		t.Error("privateOnly is wrong")
+	}
+}
+
+func TestHostOnly(t *testing.T) {
+	own := []net.Addr{
+		&net.IPNet{IP: net.IPv4(127, 0, 0, 1), Mask: net.CIDRMask(8, 32)},
+		&net.IPNet{IP: net.IPv4(172, 17, 0, 2), Mask: net.CIDRMask(16, 32)},
+		&net.IPNet{IP: net.IPv4(203, 0, 113, 9), Mask: net.CIDRMask(24, 32)},
+	}
+	inside, outside := insideOf(own, nil), insideOf(nil, nil)
+	announced := insideOf(own, []string{"/ip4/172.17.0.2/tcp/4100"})
+	const relayID = "12D3KooWG452YVwV1Hs7jUoQREyEBnyEXhv4gZKtzUaX2Qz5zRpX"
+	for _, c := range []struct {
+		name  string
+		in    func(netip.Addr) bool
+		addrs []string
+		want  bool
+	}{
+		{"none", inside, nil, false},
+		{"loopback and link-local", outside, []string{"/ip4/127.0.0.1/tcp/4100", "/ip6/::1/tcp/4100", "/ip4/169.254.1.1/tcp/4100"}, true},
+		{"the container's own address", inside, []string{"/ip4/127.0.0.1/tcp/4100", "/ip4/172.17.0.2/udp/4100/quic-v1"}, true},
+		{"the same address, announced", announced, []string{"/ip4/172.17.0.2/tcp/4100"}, false},
+		{"the same address, no container", outside, []string{"/ip4/172.17.0.2/tcp/4100"}, false},
+		{"a LAN address of another host", inside, []string{"/ip4/172.17.0.2/tcp/4100", "/ip4/192.168.1.20/tcp/4100"}, false},
+		{"the container's public address", inside, []string{"/ip4/203.0.113.9/tcp/4100"}, false},
+		{"a DNS name", inside, []string{"/dns4/node.example.com/tcp/4100"}, false},
+		{"a relay", inside, []string{"/ip4/172.17.0.2/tcp/4100", "/ip4/203.0.113.10/tcp/4100/p2p/" + relayID + "/p2p-circuit"}, false},
+	} {
+		if got := hostOnly(mas(t, c.addrs...), c.in); got != c.want {
+			t.Errorf("%s: hostOnly(%v) = %v, want %v", c.name, c.addrs, got, c.want)
+		}
+	}
+	if HostOnly([]string{"not a multiaddr"}, nil) {
+		t.Error("an address that does not parse is host only")
+	}
+}
+
+// The same address of this machine is host only inside a container and not outside one.
+func TestHostOnlyReadsTheContainer(t *testing.T) {
+	as, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(as, func(a net.Addr) bool {
+		p, err := netip.ParsePrefix(a.String())
+		return err == nil && p.Addr().Is4() && p.Addr().IsPrivate()
+	})
+	if i < 0 {
+		t.Skip("this machine has no private IPv4 address")
+	}
+	own := "/ip4/" + netip.MustParsePrefix(as[i].String()).Addr().String() + "/tcp/4100"
+	if container.Kind() == "" && HostOnly([]string{own}, nil) {
+		t.Errorf("outside a container %s is host only", own)
+	}
+	t.Setenv("KUBERNETES_SERVICE_HOST", "192.0.2.1")
+	if !HostOnly([]string{own}, nil) {
+		t.Errorf("inside a container %s is not host only", own)
+	}
+	if HostOnly([]string{own}, []string{own}) {
+		t.Errorf("%s is announced and still host only", own)
+	}
+}
+
+// A node that only its own host can dial says so at start and names the setting; one with
+// an address other hosts can dial says nothing.
+func TestStartWarnsHostOnly(t *testing.T) {
+	const want = "set announce on this network"
+	run := func(listen, announce string) string {
+		var buf testwait.Buffer
+		old := log.Logger
+		log.Logger = zerolog.New(&buf)
+		defer func() { log.Logger = old }()
+		s := testSettings(t, ModeServer)
+		id := keyFor(t, s)
+		startOnFixedPort(t, s, Network{ID: "acme", Peers: []Peer{{ID: id.String(), Name: "a"}}}, listen, announce)
+		return buf.String()
+	}
+	if out := run("/ip4/127.0.0.1/tcp/%d", "/ip4/127.0.0.1/tcp/%d"); !strings.Contains(out, want) || !strings.Contains(out, "/ip4/127.0.0.1/tcp/") {
+		t.Errorf("a node on loopback only started with no warning: %q", out)
+	}
+	if out := run("/ip4/127.0.0.1/tcp/%d", "/ip4/192.0.2.7/tcp/%d"); strings.Contains(out, want) {
+		t.Errorf("a node that announces a reachable address was warned about: %q", out)
 	}
 }
 

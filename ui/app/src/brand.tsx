@@ -1,16 +1,30 @@
 // ahto's mark and logo: an "A" for a gateway with the InOrbit amber dot where traffic crosses it.
 // Written for ahto on 2026-11-23 with a mark of its own.
-// The same drawing is public/favicon.svg.
-import { cn } from "@inorbithr/ui/frame/cn";
+// The drawing lives in one place, public/favicon.svg (docs/design-tokens.md, "The mark"): this file reads its
+// paths, stroke width and dot from that file, so the mark is never typed a second time.
+import { cn } from "./cn.ts";
+import favicon from "../public/favicon.svg?raw";
+
+/** The mark's geometry, read from favicon.svg. The file's stroke colour follows the system's scheme; here the
+ *  strokes use currentColor so they follow the app's own theme. */
+export const MARK = (() => {
+  const attr = (tag: string, name: string) => new RegExp(`<${tag}\\b[^>]*\\s${name}="([^"]+)"`).exec(favicon)?.[1] ?? "";
+  return {
+    paths: [...favicon.matchAll(/<path d="([^"]+)"/g)].map((m) => m[1]),
+    strokeWidth: Number(attr("g", "stroke-width")),
+    dot: { cx: attr("circle", "cx"), cy: attr("circle", "cy"), r: attr("circle", "r") },
+  };
+})();
 
 export function AhtoMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 32 32" fill="none" aria-hidden className={className}>
-      <g stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
-        <path d="M6 25 16 6l10 19" />
-        <path d="M10.5 17.5h11" />
+      <g stroke="currentColor" strokeWidth={MARK.strokeWidth} strokeLinecap="round" strokeLinejoin="round">
+        {MARK.paths.map((d) => (
+          <path key={d} d={d} />
+        ))}
       </g>
-      <circle cx="16" cy="17.5" r="2.6" fill="var(--brand-amber, #ff9e1b)" />
+      <circle cx={MARK.dot.cx} cy={MARK.dot.cy} r={MARK.dot.r} fill="var(--brand-amber)" />
     </svg>
   );
 }
