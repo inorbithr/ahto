@@ -346,8 +346,9 @@ func applyArtifact(ctx context.Context, x execer, o *op, b *ArtifactBody) error 
 		if b.Element != nil {
 			el = b.Element.Kind + ":" + b.Element.ID
 		}
-		_, err = x.ExecContext(ctx, `INSERT OR IGNORE INTO artifact_comments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, false, '', ?)`,
-			o.ID, o.Task, b.Version, el, b.Text, b.ReplyTo, b.Via, b.DeviceID, o.Peer, o.HLC)
+		_, err = x.ExecContext(ctx, `INSERT OR IGNORE INTO artifact_comments (id, artifact_id, version_id, element, text, reply_to, via, device_id, author, resolved, resolved_hlc, hlc, on_chain)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, false, '', ?, ?)`,
+			o.ID, o.Task, b.Version, el, b.Text, b.ReplyTo, b.Via, b.DeviceID, o.Peer, o.HLC, o.Network != "")
 	case kindVersion:
 		err = applyVersion(ctx, x, o, b)
 	}
@@ -367,8 +368,9 @@ func applyVersion(ctx context.Context, x execer, o *op, b *ArtifactBody) error {
 		kind = "site"
 		body, _ = json.Marshal(b.Site)
 	}
-	if _, err := x.ExecContext(ctx, `INSERT OR IGNORE INTO artifact_versions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		o.ID, o.Task, b.N, o.Peer, list(b.Parents), kind, string(body), b.Note, o.HLC); err != nil {
+	if _, err := x.ExecContext(ctx, `INSERT OR IGNORE INTO artifact_versions (id, artifact_id, n, author, parents, body_kind, body, note, hlc, on_chain)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		o.ID, o.Task, b.N, o.Peer, list(b.Parents), kind, string(body), b.Note, o.HLC, o.Network != ""); err != nil {
 		return err
 	}
 	for _, r := range b.blobs() {
@@ -413,16 +415,16 @@ func (st *Store) rebuildArtifacts(ctx context.Context) error {
 	return tx.Commit()
 }
 
-// onChain narrows a read of the rows of artifact_versions or artifact_comments (alias, whose
-// id is the id of the op that wrote the row) to the rows of ops on the network chain, as
-// WatchArtifacts sends them: for a caller who may not see private artifacts. It is a lookup on
-// the primary key of task_ops. The rows an artifact got while it was private stay out of
-// sight when it is shared again, since they never reached the chain.
+// onChain narrows a read of the rows of artifact_versions or artifact_comments (alias) to the
+// rows whose op is on the network chain, as WatchArtifacts sends them: for a caller who may not
+// see private artifacts. The rows an artifact got while it was private stay out of sight when
+// it is shared again, since they never reached the chain. on_chain is set when the row is
+// written (applyArtifact), so the filter is a column.
 func onChain(alias string, private bool) string {
 	if private {
 		return ""
 	}
-	return ` AND EXISTS (SELECT 1 FROM task_ops o WHERE o.op_id = ` + alias + `.id AND o.network <> '')`
+	return ` AND ` + alias + `.on_chain`
 }
 
 // titleColumn is the title to answer: the stored one, or for a caller who may not see private

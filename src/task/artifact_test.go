@@ -498,8 +498,13 @@ func TestNetTitleRebuildMatchesIncremental(t *testing.T) {
 	f := newArtFix(t, Options{Network: "studio"})
 	ctx := t.Context()
 	shared := f.create("picture", false) // title "T"
+	// A version and a comment while shared are on the chain, the same while private are not.
+	vOn := f.version(shared, &ArtifactBody{Picture: json.RawMessage(testPicture)})
+	cOn := f.write(shared, kindComment, &ArtifactBody{Version: vOn, Text: "on the chain"}).ID
 	f.write(shared, kindPrivate, &ArtifactBody{Private: ptr(true)})
 	f.write(shared, kindRetitle, &ArtifactBody{Title: "private title"})
+	vOff := f.version(shared, &ArtifactBody{Picture: json.RawMessage(testPicture), Parents: []string{vOn}})
+	cOff := f.write(shared, kindComment, &ArtifactBody{Version: vOff, Text: "private"}).ID
 	f.write(shared, kindPrivate, &ArtifactBody{Private: ptr(false)})
 	retitled := f.create("picture", false)
 	f.write(retitled, kindRetitle, &ArtifactBody{Title: "second"})
@@ -537,7 +542,33 @@ func TestNetTitleRebuildMatchesIncremental(t *testing.T) {
 		}
 		return m
 	}
-	before := titles()
+	chain := func() map[string]bool {
+		m := map[string]bool{}
+		for _, table := range []string{"artifact_versions", "artifact_comments"} {
+			rows, err := f.st.db.QueryContext(ctx, `SELECT id, on_chain FROM `+table)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for rows.Next() {
+				var id string
+				var on bool
+				if err := rows.Scan(&id, &on); err != nil {
+					t.Fatal(err)
+				}
+				m[id] = on
+			}
+			if err := rows.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return m
+	}
+	before, beforeChain := titles(), chain()
+	for id, w := range map[string]bool{vOn: true, cOn: true, vOff: false, cOff: false} {
+		if beforeChain[id] != w {
+			t.Errorf("on_chain of %s = %v, want %v", id, beforeChain[id], w)
+		}
+	}
 	want := map[string]string{shared: "T", retitled: "second", born: "<none>", peers: "from b"}
 	for id, w := range want {
 		if before[id][0] != w {
@@ -549,6 +580,9 @@ func TestNetTitleRebuildMatchesIncremental(t *testing.T) {
 	}
 	if err := f.st.rebuildArtifacts(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if after := chain(); !maps.Equal(beforeChain, after) {
+		t.Errorf("a rebuild changed on_chain:\n before %v\n after  %v", beforeChain, after)
 	}
 	if after := titles(); !maps.Equal(before, after) {
 		t.Errorf("a rebuild changed the titles:\n before %v\n after  %v", before, after)
