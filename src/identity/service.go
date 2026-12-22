@@ -107,6 +107,10 @@ type Service struct {
 	// (task.Server.RepositoryOf). A scoped tasks.write grant holds for the tasks of the
 	// repositories its glob matches; without it no scoped task grant holds (closed).
 	TaskRepo func(taskID string) (repo string, ok bool)
+	// TaskRepos, ArtifactRepos and BlobRepos are every repository a task, an artifact or a blob is
+	// about, by id or identity key, removed ones included (task.Server.RepositoriesOf). The
+	// never_share list is judged by all of them (RFC 0062). Without TaskRepos it asks TaskRepo.
+	TaskRepos, ArtifactRepos, BlobRepos func(id string) []string
 	// Origins are the web origins passkeys are used from besides loopback ones
 	// (protocol.origins); a loopback gateway refuses every other origin itself.
 	Origins []string
