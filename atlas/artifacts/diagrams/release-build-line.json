@@ -58,9 +58,21 @@
       "label": "installs",
       "style": "call",
       "to": "bin"
+    },
+    {
+      "from": "jobs",
+      "label": "signing runs",
+      "style": "call",
+      "to": "verify"
+    },
+    {
+      "from": "verify",
+      "label": "--verify-only",
+      "style": "call",
+      "to": "upgrade"
     }
   ],
-  "height": 400,
+  "height": 540,
   "kind": "diagram",
   "nodes": [
     {
@@ -149,9 +161,30 @@
       "w": 240,
       "x": 360,
       "y": 320
+    },
+    {
+      "detail": "checks the signed release files",
+      "h": 64,
+      "id": "verify",
+      "kind": "test",
+      "name": "verify-statement.sh",
+      "w": 260,
+      "x": 720,
+      "y": 460
+    },
+    {
+      "detail": "takes an -rc tag, as the signer does",
+      "h": 64,
+      "id": "upgrade",
+      "kind": "app",
+      "name": "ahto upgrade --version",
+      "state": "changed",
+      "w": 240,
+      "x": 360,
+      "y": 460
     }
   ],
-  "text": "mise exec on the runner (installs nothing more; lock untouched) (changed)\nbuild-linux.sh container (now gets GITHUB_ACTIONS) (changed)\nscripts/build.sh (stamps commit and origin) (changed)\nlib/build-stamp.sh (any changed file is -dirty) (new)\nahto binary (build line: commit, ci or local)\nbuild-line-check.sh (refuses -dirty and a wrong origin) (new)\nrelease, windows, build-check (run the check on each binary they can start) (changed)\nTestInstallRealDist (signs for the channel of the tag) (changed)\nmise exec on the runner → scripts/build.sh: runs\nbuild-linux.sh container → scripts/build.sh: runs\nscripts/build.sh → lib/build-stamp.sh: asks (new)\nscripts/build.sh → ahto binary: stamps\nbuild-line-check.sh → ahto binary: ahto version (new)\nbuild-line-check.sh → lib/build-stamp.sh: expects (new)\nrelease, windows, build-check → build-line-check.sh: run (new)\nrelease, windows, build-check → TestInstallRealDist: windows runs\nTestInstallRealDist → ahto binary: installs",
+  "text": "mise exec on the runner (installs nothing more; lock untouched) (changed)\nbuild-linux.sh container (now gets GITHUB_ACTIONS) (changed)\nscripts/build.sh (stamps commit and origin) (changed)\nlib/build-stamp.sh (any changed file is -dirty) (new)\nahto binary (build line: commit, ci or local)\nbuild-line-check.sh (refuses -dirty and a wrong origin) (new)\nrelease, windows, build-check (run the check on each binary they can start) (changed)\nTestInstallRealDist (signs for the channel of the tag) (changed)\nverify-statement.sh (checks the signed release files)\nahto upgrade --version (takes an -rc tag, as the signer does) (changed)\nmise exec on the runner → scripts/build.sh: runs\nbuild-linux.sh container → scripts/build.sh: runs\nscripts/build.sh → lib/build-stamp.sh: asks (new)\nscripts/build.sh → ahto binary: stamps\nbuild-line-check.sh → ahto binary: ahto version (new)\nbuild-line-check.sh → lib/build-stamp.sh: expects (new)\nrelease, windows, build-check → build-line-check.sh: run (new)\nrelease, windows, build-check → TestInstallRealDist: windows runs\nTestInstallRealDist → ahto binary: installs\nrelease, windows, build-check → verify-statement.sh: signing runs\nverify-statement.sh → ahto upgrade --version: --verify-only",
   "title": "Release builds name a clean commit, built by CI",
   "width": 996
 }

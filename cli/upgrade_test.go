@@ -312,3 +312,24 @@ func TestVerifyOnlyWrongKey(t *testing.T) {
 		t.Fatal("--verify-only changed the file")
 	}
 }
+
+// TestUpgradeVersionTakesReleaseTags: --version takes every tag `ahto release sign` signs, a
+// release candidate too (scripts/verify-statement.sh passes the tag of the release being signed),
+// and refuses a source build's version before anything is read.
+func TestUpgradeVersionTakesReleaseTags(t *testing.T) {
+	const refusal = "is not a release version"
+	for want, ok := range map[string]bool{
+		"v0.2.10": true, "0.2.10": true, "v0.3.0-edge.1": true, "v0.2.10-rc.1": true, "0.2.10-rc.1": true,
+		"v0.2.10-3-gb937550": false, "v0.2.10-3-gb937550-dirty": false, "main": false, "v0.2": false,
+	} {
+		// The empty directory has no statement, so an accepted version fails later, on that.
+		_, err := runUpgrade(t.Context(), upgrade.Client{}, t.TempDir(), "v0.2.0", filepath.Join(t.TempDir(), "ahto"), runtime.GOOS, runtime.GOARCH,
+			upgradeOpts{From: t.TempDir(), Want: want, VerifyOnly: true})
+		if err == nil {
+			t.Fatalf("%s: an empty directory verified", want)
+		}
+		if refused := strings.Contains(err.Error(), refusal); refused == ok {
+			t.Errorf("--version %s: %v", want, err)
+		}
+	}
+}

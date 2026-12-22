@@ -166,7 +166,7 @@ func runUpgrade(ctx context.Context, c upgrade.Client, dpkgInfo, current, exe, g
 	if want != "" && !strings.HasPrefix(want, "v") {
 		want = "v" + want
 	}
-	if want != "" && !upgrade.IsRelease(want) {
+	if want != "" && !upgrade.IsTag(want) {
 		return r, fmt.Errorf("--version %s is not a release version, such as v0.1.2", want)
 	}
 	c.Current, c.AllowDowngrade = current, o.AllowDowngrade
