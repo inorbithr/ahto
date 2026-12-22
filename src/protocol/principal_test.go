@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -18,6 +20,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -75,14 +78,19 @@ func TestRedactEditsAnswers(t *testing.T) {
 	asked := 0
 	_, url := serveWith(t, Settings{}, Options{
 		Authorize: func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "p1", nil },
-		Redact: func(_ *Caller, rpc *transcode.Rpc) func(proto.Message) {
+		Redact: func(_ *Caller, rpc *transcode.Rpc) func(proto.Message) error {
 			asked++
 			if rpc.Short != "base.Ping" {
 				return nil
 			}
-			return func(m proto.Message) {
+			return func(m proto.Message) error {
 				r := m.ProtoReflect()
-				r.Set(r.Descriptor().Fields().ByName("message"), protoreflect.ValueOfString("redacted"))
+				fd := r.Descriptor().Fields().ByName("message")
+				if r.Get(fd).String() == "hidden" {
+					return status.Error(codes.NotFound, "no such record")
+				}
+				r.Set(fd, protoreflect.ValueOfString("redacted"))
+				return nil
 			}
 		},
 	})
@@ -92,8 +100,11 @@ func TestRedactEditsAnswers(t *testing.T) {
 	if _, body := do(t, "GET", url+"/v1/base/info", ""); strings.Contains(body, "redacted") {
 		t.Errorf("a call Redact declined was edited: %s", body)
 	}
-	if asked != 2 {
-		t.Errorf("Redact asked %d times for 2 calls", asked)
+	if code, body := do(t, "GET", url+"/v1/base/ping?message=hidden", ""); code != 404 || strings.Contains(body, "hidden") {
+		t.Errorf("a refused answer: %d %s", code, body)
+	}
+	if asked != 3 {
+		t.Errorf("Redact asked %d times for 3 calls", asked)
 	}
 }
 
@@ -102,6 +113,43 @@ func must[T any](v T, err error) T {
 		panic(err)
 	}
 	return v
+}
+
+// A message of a stream that Redact refuses is left out; the stream goes on with the next one.
+func TestRedactLeavesARefusedMessageOutOfAStream(t *testing.T) {
+	g, _ := serveWith(t, Settings{}, Options{
+		Authorize: func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "p1", nil },
+		Redact: func(*Caller, *transcode.Rpc) func(proto.Message) error {
+			return func(m proto.Message) error {
+				r := m.ProtoReflect()
+				if r.Get(r.Descriptor().Fields().ByName("sequence")).Int() == 2 {
+					return status.Error(codes.NotFound, "no such record")
+				}
+				return nil
+			}
+		},
+	})
+	rpc := &transcode.Rpc{Backend: BaseBackend, Method: basev1.File_ahto_base_v1_base_proto.Services().ByName("BaseService").Methods().ByName("Watch"), Bindings: []transcode.Binding{{Verb: http.MethodGet}}}
+	s, err := g.Invoke(WithCaller(t.Context(), &Caller{Loopback: true}), SurfaceREST, rpc, &basev1.WatchRequest{Count: 3, IntervalMs: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var got []int64
+	for {
+		m, err := s.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := m.ProtoReflect()
+		got = append(got, r.Get(r.Descriptor().Fields().ByName("sequence")).Int())
+	}
+	if !slices.Equal(got, []int64{1, 3}) {
+		t.Errorf("the stream sent %v, want 1 and 3", got)
+	}
 }
 
 // A remote caller's loopback Origin is dropped: it does not speak for this machine's pages,

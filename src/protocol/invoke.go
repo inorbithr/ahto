@@ -44,14 +44,14 @@ type Stream struct {
 	ownErr  bool // err came from the recheck, not from the backend's answer
 	unsent  bool // the call failed before anything reached the backend
 	once    sync.Once
-	mu      sync.Mutex            // guards items, err and ownErr, which Recv writes and Close reads from another goroutine
-	req     proto.Message         // what Authorize let through, for Options.Recheck
-	revoked atomic.Pointer[error] // why the recheck ended an open stream
-	claim   *idemClaim            // a keyed write that runs (atlas/rfc/0032)
-	replay  proto.Message         // the kept answer of a keyed write sent again
-	holdKey string                // whose open-stream slot this call holds, "" for none
-	redact  func(proto.Message)   // edits each answer (Options.Redact), nil for none
-	kicked  bool                  // the stream is in Gateway.open, until Close
+	mu      sync.Mutex                // guards items, err and ownErr, which Recv writes and Close reads from another goroutine
+	req     proto.Message             // what Authorize let through, for Options.Recheck
+	revoked atomic.Pointer[error]     // why the recheck ended an open stream
+	claim   *idemClaim                // a keyed write that runs (atlas/rfc/0032)
+	replay  proto.Message             // the kept answer of a keyed write sent again
+	holdKey string                    // whose open-stream slot this call holds, "" for none
+	redact  func(proto.Message) error // edits each answer (Options.Redact), nil for none
+	kicked  bool                      // the stream is in Gateway.open, until Close
 }
 
 // noCancel is the cancel of a unary call that has no context of its own yet.
@@ -358,54 +358,70 @@ func (s *Stream) Recv() (proto.Message, error) {
 		}
 		s.setItems(1)
 		s.session(s.header)
-		s.edit(s.answer)
-		s.claim.finish(s.answer)
-		return s.answer, nil
+		return s.answered(s.answer)
 	}
-	out := dynamicpb.NewMessage(s.rpc.Method.Output())
-	err := s.call.RecvMsg(out)
-	if r := s.revoked.Load(); r != nil {
-		err = *r // the recheck ended the stream: that is its status, not the cancel's
-		s.setOwn()
-	} else if err == nil && s.req != nil {
-		if rerr := s.recheck(); rerr != nil {
-			err = rerr
+	for {
+		out := dynamicpb.NewMessage(s.rpc.Method.Output())
+		err := s.call.RecvMsg(out)
+		if r := s.revoked.Load(); r != nil {
+			err = *r // the recheck ended the stream: that is its status, not the cancel's
 			s.setOwn()
-		}
-	}
-	if err == nil {
-		s.setItems(s.items + 1)
-		if s.rpc.Streaming() {
-			s.edit(out)
-			return out, nil
-		}
-		// A unary call: read the status that follows the one answer.
-		err = s.call.RecvMsg(dynamicpb.NewMessage(s.rpc.Method.Output()))
-		if err == nil {
-			err = status.Error(codes.Internal, "the backend sent two answers to a unary call")
-		}
-		if errors.Is(err, io.EOF) {
-			s.done = true
-			md, herr := s.call.Header()
-			if herr != nil {
-				md = nil
+		} else if err == nil && s.req != nil {
+			if rerr := s.recheck(); rerr != nil {
+				err = rerr
+				s.setOwn()
 			}
-			s.session(md)
-			s.edit(out)
-			s.claim.finish(out)
-			return out, nil
 		}
-	} else if errors.Is(err, io.EOF) && !s.rpc.Streaming() {
-		err = status.Error(codes.Internal, "the backend ended the call without an answer")
+		if err == nil {
+			s.setItems(s.items + 1)
+			if s.rpc.Streaming() {
+				if s.edit(out) != nil {
+					continue // an answer the caller may not see: the stream goes on without it
+				}
+				return out, nil
+			}
+			// A unary call: read the status that follows the one answer.
+			err = s.call.RecvMsg(dynamicpb.NewMessage(s.rpc.Method.Output()))
+			if err == nil {
+				err = status.Error(codes.Internal, "the backend sent two answers to a unary call")
+			}
+			if errors.Is(err, io.EOF) {
+				s.done = true
+				md, herr := s.call.Header()
+				if herr != nil {
+					md = nil
+				}
+				s.session(md)
+				return s.answered(out)
+			}
+		} else if errors.Is(err, io.EOF) && !s.rpc.Streaming() {
+			err = status.Error(codes.Internal, "the backend ended the call without an answer")
+		}
+		s.done = true
+		if errors.Is(err, io.EOF) {
+			return nil, io.EOF
+		}
+		s.fail(err)
+		return nil, err
 	}
-	s.done = true
-	if errors.Is(err, io.EOF) {
-		return nil, io.EOF
+}
+
+// answered ends a call with one answer: m as Redact's function leaves it, or the error the
+// function gives in its place.
+func (s *Stream) answered(m proto.Message) (proto.Message, error) {
+	if err := s.edit(m); err != nil {
+		s.setOwn()
+		s.fail(err)
+		return nil, err
 	}
+	s.claim.finish(m)
+	return m, nil
+}
+
+func (s *Stream) fail(err error) {
 	s.mu.Lock()
 	s.err = err
 	s.mu.Unlock()
-	return nil, err
 }
 
 // setItems, setOwn: Recv's writes of what Close reads, under mu.
@@ -422,10 +438,11 @@ func (s *Stream) setOwn() {
 }
 
 // edit gives one answer to Options.Redact's function for the call, when it has one.
-func (s *Stream) edit(m proto.Message) {
-	if s.redact != nil {
-		s.redact(m)
+func (s *Stream) edit(m proto.Message) error {
+	if s.redact == nil {
+		return nil
 	}
+	return s.redact(m)
 }
 
 // session hands the caller the session a sign-in or sign-out of the identity service

@@ -237,6 +237,10 @@ pub struct SyncJob {
     /// While running: the crawl step the job is on, with its counts.
     #[prost(message, optional, tag="14")]
     pub step: ::core::option::Option<SyncStep>,
+    /// The repository's identity_key, known from the start, also for an add that has no
+    /// repository yet.
+    #[prost(string, tag="15")]
+    pub identity_key: ::prost::alloc::string::String,
 }
 /// SyncStep is the step a running sync job is on.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1761,7 +1765,8 @@ pub struct SearchGroup {
     /// Ask again with a longer timeout, or use RunQuery over blob_contents.
     #[prost(bool, tag="5")]
     pub partial: bool,
-    /// The repositories, by display name, whose search ran out of time.
+    /// The repositories whose search ran out of time: each by its display name, or by its id
+    /// when another repository is shown by the same name.
     #[prost(string, repeated, tag="6")]
     pub partial_repos: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// The first hits, best first. A name is ranked by how the text matches it: the whole
