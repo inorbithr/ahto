@@ -43,7 +43,7 @@ func versionJSON(t *testing.T) []json.RawMessage {
 func TestVersionJSONOldEntriesFirstNewAppended(t *testing.T) {
 	els := versionJSON(t)
 	old := []string{"ahto", "go", "git", "duckdb", "lake schema", "platform", "cgo"}
-	added := []string{"channel", "installed-by", "build", "signer", "api-level", "capabilities"}
+	added := []string{"channel", "installed-by", "build", "signer", "api-level", "capabilities", "sso"}
 	if len(els) != len(old)+len(added) {
 		t.Fatalf("%d entries, want %d: %s", len(els), len(old)+len(added), els)
 	}

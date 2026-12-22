@@ -35,6 +35,12 @@
 - name: Create users, groups and directories
   ansible.builtin.include_tasks: users.yml
 
+# The temporary tester link (tasks/tester_link.yml): runs before the config and the Caddyfile that use it, in a normal
+# run, with `--tags ahto_config` and with `--tags ahto_tester_link`. Off (the default) it only removes what it made.
+- name: Make or remove the temporary tester link's secret and password
+  ansible.builtin.import_tasks: tester_link.yml
+  tags: [ahto_config, ahto_tester_link]
+
 # Tagged ahto_config: `scripts/demo-server.sh <host> --tags ahto_config` writes this file and
 # restarts ahto when it changed, and nothing else.
 - name: Write /etc/ahto/ahto.yaml
@@ -42,11 +48,60 @@
   ansible.builtin.template:
     src: ahto.yaml.j2
     dest: "/etc/ahto/ahto.yaml"
-    mode: "0644"
+    owner: root
+    group: ahto
+    mode: "0640"
   notify: Restart ahto
 
+# The apt probe runs as a DynamicUser: its pinned public key must not sit in /etc/ahto (0750 root:ahto).
+- name: Look for the apt probe key at its old place
+  ansible.builtin.stat:
+    path: /etc/ahto/apt/ahto.gpg
+    checksum_algorithm: sha256
+  register: ahto_apt_old_key
+
+- name: Move the apt probe key to its new place (public key, root 0644)
+  ansible.builtin.copy:
+    src: /etc/ahto/apt/ahto.gpg
+    dest: "{{ ahto_apt_probe_key }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+  when: ahto_apt_old_key.stat.exists
+
+- name: Check the apt probe key at its new place
+  ansible.builtin.stat:
+    path: "{{ ahto_apt_probe_key }}"
+    checksum_algorithm: sha256
+  register: ahto_apt_new_key
+  when: ahto_apt_old_key.stat.exists
+
+# The old copy goes only when the new place holds the same bytes; another file already at the
+# new place (force: false skipped the copy) keeps the old one, and the play says so.
+- name: Remove the old copy of the apt probe key
+  ansible.builtin.file:
+    path: /etc/ahto/apt/ahto.gpg
+    state: absent
+  when:
+    - ahto_apt_old_key.stat.exists
+    - ahto_apt_new_key.stat.exists | default(false)
+    - ahto_apt_new_key.stat.checksum | default('') == ahto_apt_old_key.stat.checksum | default('-')
+
+- name: Say when the old apt probe key was kept
+  ansible.builtin.debug:
+    msg: "{{ ahto_apt_probe_key }} differs from /etc/ahto/apt/ahto.gpg; the old file was kept. Check which key is right."
+  when:
+    - ahto_apt_old_key.stat.exists
+    - ahto_apt_new_key.stat.checksum | default('') != ahto_apt_old_key.stat.checksum | default('-')
+
 - name: Write the systemd units and the Caddyfile
-  ansible.builtin.include_tasks: render.yml
+  ansible.builtin.include_tasks:
+    file: render.yml
+    apply:
+      tags: ahto_tester_link
+  tags: ahto_tester_link
 
 - name: Create /etc/caddy/sites (other sites on this host drop a file here)
   ansible.builtin.file:

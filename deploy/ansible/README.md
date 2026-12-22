@@ -44,6 +44,7 @@ All are in `roles/ahto/defaults/main.yml`.
 | `ahto_listen` | `127.0.0.1:8080` | where ahto listens; only Caddy reaches it |
 | `ahto_read_only` | `true` | denies every rpc in `ahto_rpcs_deny` (adding and removing repositories, syncs) |
 | `ahto_rpcs_deny` | the demo's list | rpcs denied when read-only |
+| `ahto_service_description` | `ahto gateway` | the `Description=` of `ahto.service`; `vars/demo-relay.yml` sets `ahto gateway (read-only demo)` |
 | `ahto_memory_max`, `ahto_cpu_weight`, `ahto_query_memory` | `10G`, `50`, `4GB` | limits of `ahto.service` and DuckDB |
 | `ahto_advisories_memory_max`, `ahto_speed_memory_max`, `ahto_bundle_memory_max` | `3G`, `5G`, `3G` | limits of the timer jobs |
 | `ahto_monitors`, `ahto_monitors_allow_private` | the demo's four checks, `true` | the `monitors:` section of `ahto.yaml`; `[]` for none (no section); `private: true` on an item reaches a loopback target |
@@ -214,6 +215,33 @@ An agent never holds, moves or sees the node key, the CA key, the session or a t
 Secrets are never in the role. Environment files (`/etc/ahto/publish.env` for the bundle job,
 `/etc/ahto/alert.env`, optional, for failure alerts) are yours to create on the host.
 
+### Temporary tester link
+
+TEMPORARY: until the signed-in area replaces it. With `ahto_tester_link: true` (default false) the role adds `<domain>/tester`:
+a basic-auth password (user `tester`), then the tester rates (`protocol.limits.tester`, per client address) for that browser.
+Needs Caddy 2.8 or newer (`basic_auth`; the vendor repository, `ahto_caddy_repo: true`). Design: `docs/identity.md`, "Temporary
+tester link (demo)".
+
+```bash
+DOMAIN=<the demo domain> scripts/demo-server.sh root@<host> -e ahto_tester_link=true --tags ahto_tester_link
+```
+
+The tag `ahto_tester_link` (`tasks/tester_link.yml`) makes, on the host and only when the secret file is missing, a random
+secret (`/etc/ahto/tester-link.secret`, root:ahto 0640, and a copy for Caddy at `/etc/caddy/tester-link.secret`, root:caddy 0640)
+and a random password, whose bcrypt hash (`caddy hash-password`, fed on stdin) goes to `/etc/caddy/tester-link.hash` and whose plain
+text goes to `/root/ahto-tester-link.password` (root 0600). The step has `no_log` and no `register`; the run shows only paths. It then
+writes `ahto.yaml` (`protocol.limits.tester_proxy`) and the Caddyfile, reloads Caddy and restarts ahto when they changed. An agent
+never sees the password. The owner, alone:
+
+1. `ssh <host> sudo cat /root/ahto-tester-link.password` (the file holds the user and the password), then `ssh <host> sudo rm /root/ahto-tester-link.password`.
+2. Give testers `https://<domain>/tester`, the username `tester` and the password. They land in the normal UI at the tester rate; the browser keeps the cookie for 7 days.
+3. To rotate: `ssh <host> sudo rm /etc/ahto/tester-link.secret`, run the step again (new password file). Every tester is signed out and must use the new password.
+4. To remove: run with `-e ahto_tester_link=false`; the route, the setting and all four files go.
+
+Every tester holds the shared secret: the cookie value is visible in their browser's devtools, so treat the password as shared and rotate it when a tester should lose access.
+
+Keep `ahto_tester_link: true` in the host's vars for every later run, or a run without it removes the link.
+
 ## Change what a server runs
 
 Edit the unit, the Caddyfile or the config in `roles/ahto/templates/` (or a variable in
@@ -247,3 +275,7 @@ ansible-lint, production profile), so there is nothing to register. Pin any new 
 Caddy: the Caddyfile uses `handle_errors`, so it needs a recent Caddy. Ubuntu 24.04's package
 (2.6.2) rejects it. Set `ahto_caddy_repo: true` and the role adds the vendor's APT repository
 before it installs `caddy` (the container check does this, so it covers the task).
+
+## Who reads /etc/ahto
+
+`/etc/ahto` is `root:ahto` mode `0750` and `/etc/ahto/ahto.yaml` is `root:ahto` mode `0640` (it was `0755` and `0644`): only root and the `ahto` group read the config, and the group is the service user's, made before the files. The service and the timer jobs that read the config run as `ahto`; `ahto-bundle` runs as `ahto-publish` with `SupplementaryGroups=ahto`; systemd reads the `EnvironmentFile=`s (`publish.env`, `alert.env`) as root; the apt probe and the health probe and failure alert run as a `DynamicUser` that cannot enter the directory, so the probe's pinned public key is `ahto_apt_probe_key` (`/usr/share/keyrings/ahto-apt-probe.gpg`, root 0644), and a copy at the old `/etc/ahto/apt/ahto.gpg` is moved there by the role. Files you put in `/etc/ahto` yourself (`webhook.secret`, a CA, keys, `bench.env`) keep the mode you give them; the role does not change them. A secret the service reads must be readable by group `ahto` (for example `root:ahto 0640`). A host set up earlier gets the new modes on its next run.

@@ -277,6 +277,24 @@ func (s *Store) Get(ctx context.Context, d string) (io.ReadCloser, int64, error)
 	return f, n, nil
 }
 
+// Remove deletes blob d, for a caller that keeps the blob as state, not as a cache
+// (the artifact blobs: they are held with MaxBytes at its largest, so nothing is evicted, and
+// the retention sweep removes what no version names). A pinned blob stays; it reports whether
+// the blob is gone.
+func (s *Store) Remove(d string) bool {
+	if !Valid(d) {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pins[d] > 0 {
+		return false
+	}
+	err := os.Remove(s.blobPath(d))
+	s.forgetLocked(d)
+	return err == nil || errors.Is(err, fs.ErrNotExist)
+}
+
 // Has returns the digests of ds that are not in the store, in order. It checks that the
 // file exists; Get and Path do the hashing.
 func (s *Store) Has(ctx context.Context, ds []string) ([]string, error) {

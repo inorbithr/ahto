@@ -12,8 +12,8 @@
 // (bodies, limits, the one picture checker), signed and applied, and answered with the op.
 // A refusal is a gRPC status whose message starts with a stable code, such as "too_large:" or
 // "bad_picture:". Writes need tasks.write, reads need read. A public gateway refuses every
-// call. The blob store, WatchArtifacts and sync are later phases: a version may name a blob
-// by its hash, but nothing here stores or serves the bytes.
+// call. A version names a blob by its hash; PutBlob stores the bytes (phase 4) and GetBlob
+// reads a range of them. ahto never decodes, runs or renders a blob. Sync is a later phase.
 
 package artifactv1
 
@@ -36,6 +36,310 @@ const (
 	// Verify that runtime/protoimpl is sufficiently up-to-date.
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
+
+type PutBlobRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The project (root task) the blob counts against.
+	Project string `protobuf:"bytes,1,opt,name=project,proto3" json:"project,omitempty"`
+	// The lower-case hex SHA-256 of the whole blob.
+	Sha256 string `protobuf:"bytes,2,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	// The allowlist of BlobRef.media_type.
+	MediaType string `protobuf:"bytes,3,opt,name=media_type,json=mediaType,proto3" json:"media_type,omitempty"`
+	// The size of the whole blob: 1 to 32 MiB.
+	Bytes int64 `protobuf:"varint,4,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	// Where this chunk starts: 0, or what the last answer's received said.
+	Offset int64 `protobuf:"varint,5,opt,name=offset,proto3" json:"offset,omitempty"`
+	// The chunk: at most 2 MiB.
+	Data          []byte `protobuf:"bytes,6,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PutBlobRequest) Reset() {
+	*x = PutBlobRequest{}
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PutBlobRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PutBlobRequest) ProtoMessage() {}
+
+func (x *PutBlobRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PutBlobRequest.ProtoReflect.Descriptor instead.
+func (*PutBlobRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *PutBlobRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *PutBlobRequest) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+func (x *PutBlobRequest) GetMediaType() string {
+	if x != nil {
+		return x.MediaType
+	}
+	return ""
+}
+
+func (x *PutBlobRequest) GetBytes() int64 {
+	if x != nil {
+		return x.Bytes
+	}
+	return 0
+}
+
+func (x *PutBlobRequest) GetOffset() int64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *PutBlobRequest) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+type PutBlobResponse struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Sha256 string                 `protobuf:"bytes,1,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	// How many bytes of the blob are held (the next offset), or all of them once complete.
+	Received int64 `protobuf:"varint,2,opt,name=received,proto3" json:"received,omitempty"`
+	// True once the whole blob was hashed, matched and stored.
+	Complete      bool `protobuf:"varint,3,opt,name=complete,proto3" json:"complete,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PutBlobResponse) Reset() {
+	*x = PutBlobResponse{}
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PutBlobResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PutBlobResponse) ProtoMessage() {}
+
+func (x *PutBlobResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PutBlobResponse.ProtoReflect.Descriptor instead.
+func (*PutBlobResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *PutBlobResponse) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+func (x *PutBlobResponse) GetReceived() int64 {
+	if x != nil {
+		return x.Received
+	}
+	return 0
+}
+
+func (x *PutBlobResponse) GetComplete() bool {
+	if x != nil {
+		return x.Complete
+	}
+	return false
+}
+
+type GetBlobRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The lower-case hex SHA-256 of the blob.
+	Sha256 string `protobuf:"bytes,1,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	// The first byte to read. Past the end is refused bad_range.
+	Offset int64 `protobuf:"varint,2,opt,name=offset,proto3" json:"offset,omitempty"`
+	// At most 2 MiB; 0 is 256 KiB. A read near the end answers fewer.
+	Length        int64 `protobuf:"varint,3,opt,name=length,proto3" json:"length,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetBlobRequest) Reset() {
+	*x = GetBlobRequest{}
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetBlobRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetBlobRequest) ProtoMessage() {}
+
+func (x *GetBlobRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetBlobRequest.ProtoReflect.Descriptor instead.
+func (*GetBlobRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *GetBlobRequest) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+func (x *GetBlobRequest) GetOffset() int64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *GetBlobRequest) GetLength() int64 {
+	if x != nil {
+		return x.Length
+	}
+	return 0
+}
+
+type GetBlobResponse struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Sha256 string                 `protobuf:"bytes,1,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	// The media type the signed version names, else the one the upload gave. Never sniffed.
+	MediaType string `protobuf:"bytes,2,opt,name=media_type,json=mediaType,proto3" json:"media_type,omitempty"`
+	// The size of the whole blob.
+	Bytes int64 `protobuf:"varint,3,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	// Where data starts.
+	Offset int64 `protobuf:"varint,4,opt,name=offset,proto3" json:"offset,omitempty"`
+	// The range. Empty over MCP.
+	Data []byte `protobuf:"bytes,5,opt,name=data,proto3" json:"data,omitempty"`
+	// Always "attachment": a blob is never shown inline.
+	Disposition   string `protobuf:"bytes,6,opt,name=disposition,proto3" json:"disposition,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetBlobResponse) Reset() {
+	*x = GetBlobResponse{}
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetBlobResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetBlobResponse) ProtoMessage() {}
+
+func (x *GetBlobResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetBlobResponse.ProtoReflect.Descriptor instead.
+func (*GetBlobResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *GetBlobResponse) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+func (x *GetBlobResponse) GetMediaType() string {
+	if x != nil {
+		return x.MediaType
+	}
+	return ""
+}
+
+func (x *GetBlobResponse) GetBytes() int64 {
+	if x != nil {
+		return x.Bytes
+	}
+	return 0
+}
+
+func (x *GetBlobResponse) GetOffset() int64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *GetBlobResponse) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *GetBlobResponse) GetDisposition() string {
+	if x != nil {
+		return x.Disposition
+	}
+	return ""
+}
 
 // An artifact.
 type Artifact struct {
@@ -64,7 +368,7 @@ type Artifact struct {
 
 func (x *Artifact) Reset() {
 	*x = Artifact{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[0]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -76,7 +380,7 @@ func (x *Artifact) String() string {
 func (*Artifact) ProtoMessage() {}
 
 func (x *Artifact) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[0]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -89,7 +393,7 @@ func (x *Artifact) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Artifact.ProtoReflect.Descriptor instead.
 func (*Artifact) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{0}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Artifact) GetId() string {
@@ -169,8 +473,7 @@ func (x *Artifact) GetHeads() []string {
 	return nil
 }
 
-// A reference to a blob: the signed op covers the hash and the size. The bytes are not kept
-// by this phase.
+// A reference to a blob: the signed op covers the hash and the size. PutBlob stores the bytes.
 type BlobRef struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 64 lower-case hex digits.
@@ -186,7 +489,7 @@ type BlobRef struct {
 
 func (x *BlobRef) Reset() {
 	*x = BlobRef{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[1]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -198,7 +501,7 @@ func (x *BlobRef) String() string {
 func (*BlobRef) ProtoMessage() {}
 
 func (x *BlobRef) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[1]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -211,7 +514,7 @@ func (x *BlobRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BlobRef.ProtoReflect.Descriptor instead.
 func (*BlobRef) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{1}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *BlobRef) GetSha256() string {
@@ -256,7 +559,7 @@ type CodeBody struct {
 
 func (x *CodeBody) Reset() {
 	*x = CodeBody{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[2]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -268,7 +571,7 @@ func (x *CodeBody) String() string {
 func (*CodeBody) ProtoMessage() {}
 
 func (x *CodeBody) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[2]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -281,7 +584,7 @@ func (x *CodeBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CodeBody.ProtoReflect.Descriptor instead.
 func (*CodeBody) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{2}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CodeBody) GetLang() string {
@@ -339,7 +642,7 @@ type SiteFile struct {
 
 func (x *SiteFile) Reset() {
 	*x = SiteFile{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[3]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -351,7 +654,7 @@ func (x *SiteFile) String() string {
 func (*SiteFile) ProtoMessage() {}
 
 func (x *SiteFile) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[3]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -364,7 +667,7 @@ func (x *SiteFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SiteFile.ProtoReflect.Descriptor instead.
 func (*SiteFile) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{3}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *SiteFile) GetPath() string {
@@ -394,7 +697,7 @@ type SiteBody struct {
 
 func (x *SiteBody) Reset() {
 	*x = SiteBody{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[4]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -406,7 +709,7 @@ func (x *SiteBody) String() string {
 func (*SiteBody) ProtoMessage() {}
 
 func (x *SiteBody) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[4]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -419,7 +722,7 @@ func (x *SiteBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SiteBody.ProtoReflect.Descriptor instead.
 func (*SiteBody) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{4}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *SiteBody) GetEntry() string {
@@ -449,7 +752,7 @@ type Element struct {
 
 func (x *Element) Reset() {
 	*x = Element{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[5]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -461,7 +764,7 @@ func (x *Element) String() string {
 func (*Element) ProtoMessage() {}
 
 func (x *Element) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[5]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -474,7 +777,7 @@ func (x *Element) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Element.ProtoReflect.Descriptor instead.
 func (*Element) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{5}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Element) GetKind() string {
@@ -514,7 +817,7 @@ type ArtifactVersion struct {
 
 func (x *ArtifactVersion) Reset() {
 	*x = ArtifactVersion{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[6]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -526,7 +829,7 @@ func (x *ArtifactVersion) String() string {
 func (*ArtifactVersion) ProtoMessage() {}
 
 func (x *ArtifactVersion) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[6]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -539,7 +842,7 @@ func (x *ArtifactVersion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArtifactVersion.ProtoReflect.Descriptor instead.
 func (*ArtifactVersion) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{6}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ArtifactVersion) GetId() string {
@@ -632,7 +935,7 @@ type ArtifactComment struct {
 
 func (x *ArtifactComment) Reset() {
 	*x = ArtifactComment{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[7]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -644,7 +947,7 @@ func (x *ArtifactComment) String() string {
 func (*ArtifactComment) ProtoMessage() {}
 
 func (x *ArtifactComment) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[7]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -657,7 +960,7 @@ func (x *ArtifactComment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArtifactComment.ProtoReflect.Descriptor instead.
 func (*ArtifactComment) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{7}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ArtifactComment) GetId() string {
@@ -758,7 +1061,7 @@ type ArtifactOp struct {
 
 func (x *ArtifactOp) Reset() {
 	*x = ArtifactOp{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[8]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -770,7 +1073,7 @@ func (x *ArtifactOp) String() string {
 func (*ArtifactOp) ProtoMessage() {}
 
 func (x *ArtifactOp) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[8]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -783,7 +1086,7 @@ func (x *ArtifactOp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArtifactOp.ProtoReflect.Descriptor instead.
 func (*ArtifactOp) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{8}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ArtifactOp) GetId() string {
@@ -852,7 +1155,7 @@ type RetitleArtifactResponse struct {
 
 func (x *RetitleArtifactResponse) Reset() {
 	*x = RetitleArtifactResponse{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[9]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -864,7 +1167,7 @@ func (x *RetitleArtifactResponse) String() string {
 func (*RetitleArtifactResponse) ProtoMessage() {}
 
 func (x *RetitleArtifactResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[9]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -877,7 +1180,7 @@ func (x *RetitleArtifactResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetitleArtifactResponse.ProtoReflect.Descriptor instead.
 func (*RetitleArtifactResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{9}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *RetitleArtifactResponse) GetOp() *ArtifactOp {
@@ -897,7 +1200,7 @@ type SetArtifactPrivateResponse struct {
 
 func (x *SetArtifactPrivateResponse) Reset() {
 	*x = SetArtifactPrivateResponse{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[10]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -909,7 +1212,7 @@ func (x *SetArtifactPrivateResponse) String() string {
 func (*SetArtifactPrivateResponse) ProtoMessage() {}
 
 func (x *SetArtifactPrivateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[10]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -922,7 +1225,7 @@ func (x *SetArtifactPrivateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetArtifactPrivateResponse.ProtoReflect.Descriptor instead.
 func (*SetArtifactPrivateResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{10}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *SetArtifactPrivateResponse) GetOp() *ArtifactOp {
@@ -942,7 +1245,7 @@ type RemoveArtifactResponse struct {
 
 func (x *RemoveArtifactResponse) Reset() {
 	*x = RemoveArtifactResponse{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[11]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -954,7 +1257,7 @@ func (x *RemoveArtifactResponse) String() string {
 func (*RemoveArtifactResponse) ProtoMessage() {}
 
 func (x *RemoveArtifactResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[11]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -967,7 +1270,7 @@ func (x *RemoveArtifactResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveArtifactResponse.ProtoReflect.Descriptor instead.
 func (*RemoveArtifactResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{11}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *RemoveArtifactResponse) GetOp() *ArtifactOp {
@@ -987,7 +1290,7 @@ type AddVersionResponse struct {
 
 func (x *AddVersionResponse) Reset() {
 	*x = AddVersionResponse{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[12]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -999,7 +1302,7 @@ func (x *AddVersionResponse) String() string {
 func (*AddVersionResponse) ProtoMessage() {}
 
 func (x *AddVersionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[12]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1012,7 +1315,7 @@ func (x *AddVersionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddVersionResponse.ProtoReflect.Descriptor instead.
 func (*AddVersionResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{12}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *AddVersionResponse) GetOp() *ArtifactOp {
@@ -1032,7 +1335,7 @@ type AddCommentResponse struct {
 
 func (x *AddCommentResponse) Reset() {
 	*x = AddCommentResponse{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[13]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1044,7 +1347,7 @@ func (x *AddCommentResponse) String() string {
 func (*AddCommentResponse) ProtoMessage() {}
 
 func (x *AddCommentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[13]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1057,7 +1360,7 @@ func (x *AddCommentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddCommentResponse.ProtoReflect.Descriptor instead.
 func (*AddCommentResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{13}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *AddCommentResponse) GetOp() *ArtifactOp {
@@ -1077,7 +1380,7 @@ type ResolveCommentResponse struct {
 
 func (x *ResolveCommentResponse) Reset() {
 	*x = ResolveCommentResponse{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[14]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1089,7 +1392,7 @@ func (x *ResolveCommentResponse) String() string {
 func (*ResolveCommentResponse) ProtoMessage() {}
 
 func (x *ResolveCommentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[14]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1102,7 +1405,7 @@ func (x *ResolveCommentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveCommentResponse.ProtoReflect.Descriptor instead.
 func (*ResolveCommentResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{14}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ResolveCommentResponse) GetOp() *ArtifactOp {
@@ -1122,7 +1425,7 @@ type ApproveVersionResponse struct {
 
 func (x *ApproveVersionResponse) Reset() {
 	*x = ApproveVersionResponse{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[15]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1134,7 +1437,7 @@ func (x *ApproveVersionResponse) String() string {
 func (*ApproveVersionResponse) ProtoMessage() {}
 
 func (x *ApproveVersionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[15]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1147,7 +1450,7 @@ func (x *ApproveVersionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveVersionResponse.ProtoReflect.Descriptor instead.
 func (*ApproveVersionResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{15}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ApproveVersionResponse) GetOp() *ArtifactOp {
@@ -1167,7 +1470,7 @@ type CosignVersionResponse struct {
 
 func (x *CosignVersionResponse) Reset() {
 	*x = CosignVersionResponse{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[16]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1179,7 +1482,7 @@ func (x *CosignVersionResponse) String() string {
 func (*CosignVersionResponse) ProtoMessage() {}
 
 func (x *CosignVersionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[16]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1192,7 +1495,7 @@ func (x *CosignVersionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CosignVersionResponse.ProtoReflect.Descriptor instead.
 func (*CosignVersionResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{16}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *CosignVersionResponse) GetOp() *ArtifactOp {
@@ -1212,7 +1515,7 @@ type SetArtifactRoleResponse struct {
 
 func (x *SetArtifactRoleResponse) Reset() {
 	*x = SetArtifactRoleResponse{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[17]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1224,7 +1527,7 @@ func (x *SetArtifactRoleResponse) String() string {
 func (*SetArtifactRoleResponse) ProtoMessage() {}
 
 func (x *SetArtifactRoleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[17]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1237,7 +1540,7 @@ func (x *SetArtifactRoleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetArtifactRoleResponse.ProtoReflect.Descriptor instead.
 func (*SetArtifactRoleResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{17}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *SetArtifactRoleResponse) GetOp() *ArtifactOp {
@@ -1257,7 +1560,7 @@ type SetMigrateFloorResponse struct {
 
 func (x *SetMigrateFloorResponse) Reset() {
 	*x = SetMigrateFloorResponse{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[18]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1269,7 +1572,7 @@ func (x *SetMigrateFloorResponse) String() string {
 func (*SetMigrateFloorResponse) ProtoMessage() {}
 
 func (x *SetMigrateFloorResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[18]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1282,7 +1585,7 @@ func (x *SetMigrateFloorResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetMigrateFloorResponse.ProtoReflect.Descriptor instead.
 func (*SetMigrateFloorResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{18}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *SetMigrateFloorResponse) GetOp() *ArtifactOp {
@@ -1308,7 +1611,7 @@ type CreateArtifactRequest struct {
 
 func (x *CreateArtifactRequest) Reset() {
 	*x = CreateArtifactRequest{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[19]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1320,7 +1623,7 @@ func (x *CreateArtifactRequest) String() string {
 func (*CreateArtifactRequest) ProtoMessage() {}
 
 func (x *CreateArtifactRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[19]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1333,7 +1636,7 @@ func (x *CreateArtifactRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateArtifactRequest.ProtoReflect.Descriptor instead.
 func (*CreateArtifactRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{19}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *CreateArtifactRequest) GetProject() string {
@@ -1374,7 +1677,7 @@ type CreateArtifactResponse struct {
 
 func (x *CreateArtifactResponse) Reset() {
 	*x = CreateArtifactResponse{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[20]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1386,7 +1689,7 @@ func (x *CreateArtifactResponse) String() string {
 func (*CreateArtifactResponse) ProtoMessage() {}
 
 func (x *CreateArtifactResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[20]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1399,7 +1702,7 @@ func (x *CreateArtifactResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateArtifactResponse.ProtoReflect.Descriptor instead.
 func (*CreateArtifactResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{20}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *CreateArtifactResponse) GetArtifact() *Artifact {
@@ -1432,7 +1735,7 @@ type ListArtifactsRequest struct {
 
 func (x *ListArtifactsRequest) Reset() {
 	*x = ListArtifactsRequest{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[21]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1444,7 +1747,7 @@ func (x *ListArtifactsRequest) String() string {
 func (*ListArtifactsRequest) ProtoMessage() {}
 
 func (x *ListArtifactsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[21]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1457,7 +1760,7 @@ func (x *ListArtifactsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListArtifactsRequest.ProtoReflect.Descriptor instead.
 func (*ListArtifactsRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{21}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ListArtifactsRequest) GetProject() string {
@@ -1499,7 +1802,7 @@ type ListArtifactsResponse struct {
 
 func (x *ListArtifactsResponse) Reset() {
 	*x = ListArtifactsResponse{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[22]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1511,7 +1814,7 @@ func (x *ListArtifactsResponse) String() string {
 func (*ListArtifactsResponse) ProtoMessage() {}
 
 func (x *ListArtifactsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[22]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1524,7 +1827,7 @@ func (x *ListArtifactsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListArtifactsResponse.ProtoReflect.Descriptor instead.
 func (*ListArtifactsResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{22}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ListArtifactsResponse) GetArtifacts() []*Artifact {
@@ -1558,7 +1861,7 @@ type GetArtifactRequest struct {
 
 func (x *GetArtifactRequest) Reset() {
 	*x = GetArtifactRequest{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[23]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1570,7 +1873,7 @@ func (x *GetArtifactRequest) String() string {
 func (*GetArtifactRequest) ProtoMessage() {}
 
 func (x *GetArtifactRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[23]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1583,7 +1886,7 @@ func (x *GetArtifactRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetArtifactRequest.ProtoReflect.Descriptor instead.
 func (*GetArtifactRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{23}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *GetArtifactRequest) GetId() string {
@@ -1602,7 +1905,7 @@ type GetArtifactResponse struct {
 
 func (x *GetArtifactResponse) Reset() {
 	*x = GetArtifactResponse{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[24]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1614,7 +1917,7 @@ func (x *GetArtifactResponse) String() string {
 func (*GetArtifactResponse) ProtoMessage() {}
 
 func (x *GetArtifactResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[24]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1627,7 +1930,7 @@ func (x *GetArtifactResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetArtifactResponse.ProtoReflect.Descriptor instead.
 func (*GetArtifactResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{24}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *GetArtifactResponse) GetArtifact() *Artifact {
@@ -1649,7 +1952,7 @@ type RetitleArtifactRequest struct {
 
 func (x *RetitleArtifactRequest) Reset() {
 	*x = RetitleArtifactRequest{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[25]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1661,7 +1964,7 @@ func (x *RetitleArtifactRequest) String() string {
 func (*RetitleArtifactRequest) ProtoMessage() {}
 
 func (x *RetitleArtifactRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[25]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1674,7 +1977,7 @@ func (x *RetitleArtifactRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetitleArtifactRequest.ProtoReflect.Descriptor instead.
 func (*RetitleArtifactRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{25}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *RetitleArtifactRequest) GetId() string {
@@ -1703,7 +2006,7 @@ type SetArtifactPrivateRequest struct {
 
 func (x *SetArtifactPrivateRequest) Reset() {
 	*x = SetArtifactPrivateRequest{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[26]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1715,7 +2018,7 @@ func (x *SetArtifactPrivateRequest) String() string {
 func (*SetArtifactPrivateRequest) ProtoMessage() {}
 
 func (x *SetArtifactPrivateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[26]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1728,7 +2031,7 @@ func (x *SetArtifactPrivateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetArtifactPrivateRequest.ProtoReflect.Descriptor instead.
 func (*SetArtifactPrivateRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{26}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *SetArtifactPrivateRequest) GetId() string {
@@ -1755,7 +2058,7 @@ type RemoveArtifactRequest struct {
 
 func (x *RemoveArtifactRequest) Reset() {
 	*x = RemoveArtifactRequest{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[27]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1767,7 +2070,7 @@ func (x *RemoveArtifactRequest) String() string {
 func (*RemoveArtifactRequest) ProtoMessage() {}
 
 func (x *RemoveArtifactRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[27]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1780,7 +2083,7 @@ func (x *RemoveArtifactRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveArtifactRequest.ProtoReflect.Descriptor instead.
 func (*RemoveArtifactRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{27}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *RemoveArtifactRequest) GetId() string {
@@ -1813,7 +2116,7 @@ type AddVersionRequest struct {
 
 func (x *AddVersionRequest) Reset() {
 	*x = AddVersionRequest{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[28]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1825,7 +2128,7 @@ func (x *AddVersionRequest) String() string {
 func (*AddVersionRequest) ProtoMessage() {}
 
 func (x *AddVersionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[28]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1838,7 +2141,7 @@ func (x *AddVersionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddVersionRequest.ProtoReflect.Descriptor instead.
 func (*AddVersionRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{28}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *AddVersionRequest) GetId() string {
@@ -1951,7 +2254,7 @@ type ListVersionsRequest struct {
 
 func (x *ListVersionsRequest) Reset() {
 	*x = ListVersionsRequest{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[29]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1963,7 +2266,7 @@ func (x *ListVersionsRequest) String() string {
 func (*ListVersionsRequest) ProtoMessage() {}
 
 func (x *ListVersionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[29]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1976,7 +2279,7 @@ func (x *ListVersionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListVersionsRequest.ProtoReflect.Descriptor instead.
 func (*ListVersionsRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{29}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ListVersionsRequest) GetId() string {
@@ -2011,7 +2314,7 @@ type ListVersionsResponse struct {
 
 func (x *ListVersionsResponse) Reset() {
 	*x = ListVersionsResponse{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[30]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2023,7 +2326,7 @@ func (x *ListVersionsResponse) String() string {
 func (*ListVersionsResponse) ProtoMessage() {}
 
 func (x *ListVersionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[30]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2036,7 +2339,7 @@ func (x *ListVersionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListVersionsResponse.ProtoReflect.Descriptor instead.
 func (*ListVersionsResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{30}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ListVersionsResponse) GetVersions() []*ArtifactVersion {
@@ -2082,7 +2385,7 @@ type AddCommentRequest struct {
 
 func (x *AddCommentRequest) Reset() {
 	*x = AddCommentRequest{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[31]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2094,7 +2397,7 @@ func (x *AddCommentRequest) String() string {
 func (*AddCommentRequest) ProtoMessage() {}
 
 func (x *AddCommentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[31]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2107,7 +2410,7 @@ func (x *AddCommentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddCommentRequest.ProtoReflect.Descriptor instead.
 func (*AddCommentRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{31}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *AddCommentRequest) GetId() string {
@@ -2173,7 +2476,7 @@ type ResolveCommentRequest struct {
 
 func (x *ResolveCommentRequest) Reset() {
 	*x = ResolveCommentRequest{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[32]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2185,7 +2488,7 @@ func (x *ResolveCommentRequest) String() string {
 func (*ResolveCommentRequest) ProtoMessage() {}
 
 func (x *ResolveCommentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[32]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2198,7 +2501,7 @@ func (x *ResolveCommentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveCommentRequest.ProtoReflect.Descriptor instead.
 func (*ResolveCommentRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{32}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ResolveCommentRequest) GetId() string {
@@ -2236,7 +2539,7 @@ type ListCommentsRequest struct {
 
 func (x *ListCommentsRequest) Reset() {
 	*x = ListCommentsRequest{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[33]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2248,7 +2551,7 @@ func (x *ListCommentsRequest) String() string {
 func (*ListCommentsRequest) ProtoMessage() {}
 
 func (x *ListCommentsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[33]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2261,7 +2564,7 @@ func (x *ListCommentsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCommentsRequest.ProtoReflect.Descriptor instead.
 func (*ListCommentsRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{33}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ListCommentsRequest) GetId() string {
@@ -2296,7 +2599,7 @@ type ListCommentsResponse struct {
 
 func (x *ListCommentsResponse) Reset() {
 	*x = ListCommentsResponse{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[34]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2308,7 +2611,7 @@ func (x *ListCommentsResponse) String() string {
 func (*ListCommentsResponse) ProtoMessage() {}
 
 func (x *ListCommentsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[34]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2321,7 +2624,7 @@ func (x *ListCommentsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCommentsResponse.ProtoReflect.Descriptor instead.
 func (*ListCommentsResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{34}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ListCommentsResponse) GetComments() []*ArtifactComment {
@@ -2367,7 +2670,7 @@ type ApproveVersionRequest struct {
 
 func (x *ApproveVersionRequest) Reset() {
 	*x = ApproveVersionRequest{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[35]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2379,7 +2682,7 @@ func (x *ApproveVersionRequest) String() string {
 func (*ApproveVersionRequest) ProtoMessage() {}
 
 func (x *ApproveVersionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[35]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2392,7 +2695,7 @@ func (x *ApproveVersionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveVersionRequest.ProtoReflect.Descriptor instead.
 func (*ApproveVersionRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{35}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ApproveVersionRequest) GetId() string {
@@ -2456,7 +2759,7 @@ type CosignVersionRequest struct {
 
 func (x *CosignVersionRequest) Reset() {
 	*x = CosignVersionRequest{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[36]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2468,7 +2771,7 @@ func (x *CosignVersionRequest) String() string {
 func (*CosignVersionRequest) ProtoMessage() {}
 
 func (x *CosignVersionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[36]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2481,7 +2784,7 @@ func (x *CosignVersionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CosignVersionRequest.ProtoReflect.Descriptor instead.
 func (*CosignVersionRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{36}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *CosignVersionRequest) GetId() string {
@@ -2512,7 +2815,7 @@ type SetArtifactRoleRequest struct {
 
 func (x *SetArtifactRoleRequest) Reset() {
 	*x = SetArtifactRoleRequest{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[37]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2524,7 +2827,7 @@ func (x *SetArtifactRoleRequest) String() string {
 func (*SetArtifactRoleRequest) ProtoMessage() {}
 
 func (x *SetArtifactRoleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[37]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2537,7 +2840,7 @@ func (x *SetArtifactRoleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetArtifactRoleRequest.ProtoReflect.Descriptor instead.
 func (*SetArtifactRoleRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{37}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *SetArtifactRoleRequest) GetId() string {
@@ -2575,7 +2878,7 @@ type SetMigrateFloorRequest struct {
 
 func (x *SetMigrateFloorRequest) Reset() {
 	*x = SetMigrateFloorRequest{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[38]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2587,7 +2890,7 @@ func (x *SetMigrateFloorRequest) String() string {
 func (*SetMigrateFloorRequest) ProtoMessage() {}
 
 func (x *SetMigrateFloorRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[38]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2600,7 +2903,7 @@ func (x *SetMigrateFloorRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetMigrateFloorRequest.ProtoReflect.Descriptor instead.
 func (*SetMigrateFloorRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{38}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *SetMigrateFloorRequest) GetId() string {
@@ -2638,7 +2941,7 @@ type ListArtifactOpsRequest struct {
 
 func (x *ListArtifactOpsRequest) Reset() {
 	*x = ListArtifactOpsRequest{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[39]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2650,7 +2953,7 @@ func (x *ListArtifactOpsRequest) String() string {
 func (*ListArtifactOpsRequest) ProtoMessage() {}
 
 func (x *ListArtifactOpsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[39]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2663,7 +2966,7 @@ func (x *ListArtifactOpsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListArtifactOpsRequest.ProtoReflect.Descriptor instead.
 func (*ListArtifactOpsRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{39}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ListArtifactOpsRequest) GetId() string {
@@ -2698,7 +3001,7 @@ type ListArtifactOpsResponse struct {
 
 func (x *ListArtifactOpsResponse) Reset() {
 	*x = ListArtifactOpsResponse{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[40]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2710,7 +3013,7 @@ func (x *ListArtifactOpsResponse) String() string {
 func (*ListArtifactOpsResponse) ProtoMessage() {}
 
 func (x *ListArtifactOpsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[40]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2723,7 +3026,7 @@ func (x *ListArtifactOpsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListArtifactOpsResponse.ProtoReflect.Descriptor instead.
 func (*ListArtifactOpsResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{40}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ListArtifactOpsResponse) GetOps() []*ArtifactOp {
@@ -2764,7 +3067,7 @@ type WatchArtifactsRequest struct {
 
 func (x *WatchArtifactsRequest) Reset() {
 	*x = WatchArtifactsRequest{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[41]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2776,7 +3079,7 @@ func (x *WatchArtifactsRequest) String() string {
 func (*WatchArtifactsRequest) ProtoMessage() {}
 
 func (x *WatchArtifactsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[41]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2789,7 +3092,7 @@ func (x *WatchArtifactsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchArtifactsRequest.ProtoReflect.Descriptor instead.
 func (*WatchArtifactsRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{41}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *WatchArtifactsRequest) GetProject() string {
@@ -2831,7 +3134,7 @@ type WatchArtifactsResponse struct {
 
 func (x *WatchArtifactsResponse) Reset() {
 	*x = WatchArtifactsResponse{}
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[42]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2843,7 +3146,7 @@ func (x *WatchArtifactsResponse) String() string {
 func (*WatchArtifactsResponse) ProtoMessage() {}
 
 func (x *WatchArtifactsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[42]
+	mi := &file_ahto_artifact_v1_artifact_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2856,7 +3159,7 @@ func (x *WatchArtifactsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchArtifactsResponse.ProtoReflect.Descriptor instead.
 func (*WatchArtifactsResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{42}
+	return file_ahto_artifact_v1_artifact_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *WatchArtifactsResponse) GetOp() *ArtifactOp {
@@ -2870,7 +3173,31 @@ var File_ahto_artifact_v1_artifact_proto protoreflect.FileDescriptor
 
 const file_ahto_artifact_v1_artifact_proto_rawDesc = "" +
 	"\n" +
-	"\x1fahto/artifact/v1/artifact.proto\x12\x10ahto.artifact.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xba\x02\n" +
+	"\x1fahto/artifact/v1/artifact.proto\x12\x10ahto.artifact.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xbc\x01\n" +
+	"\x0ePutBlobRequest\x12\x1d\n" +
+	"\aproject\x18\x01 \x01(\tB\x03\xe0A\x02R\aproject\x12\x1b\n" +
+	"\x06sha256\x18\x02 \x01(\tB\x03\xe0A\x02R\x06sha256\x12\"\n" +
+	"\n" +
+	"media_type\x18\x03 \x01(\tB\x03\xe0A\x02R\tmediaType\x12\x19\n" +
+	"\x05bytes\x18\x04 \x01(\x03B\x03\xe0A\x02R\x05bytes\x12\x16\n" +
+	"\x06offset\x18\x05 \x01(\x03R\x06offset\x12\x17\n" +
+	"\x04data\x18\x06 \x01(\fB\x03\xe0A\x02R\x04data\"a\n" +
+	"\x0fPutBlobResponse\x12\x16\n" +
+	"\x06sha256\x18\x01 \x01(\tR\x06sha256\x12\x1a\n" +
+	"\breceived\x18\x02 \x01(\x03R\breceived\x12\x1a\n" +
+	"\bcomplete\x18\x03 \x01(\bR\bcomplete\"]\n" +
+	"\x0eGetBlobRequest\x12\x1b\n" +
+	"\x06sha256\x18\x01 \x01(\tB\x03\xe0A\x02R\x06sha256\x12\x16\n" +
+	"\x06offset\x18\x02 \x01(\x03R\x06offset\x12\x16\n" +
+	"\x06length\x18\x03 \x01(\x03R\x06length\"\xac\x01\n" +
+	"\x0fGetBlobResponse\x12\x16\n" +
+	"\x06sha256\x18\x01 \x01(\tR\x06sha256\x12\x1d\n" +
+	"\n" +
+	"media_type\x18\x02 \x01(\tR\tmediaType\x12\x14\n" +
+	"\x05bytes\x18\x03 \x01(\x03R\x05bytes\x12\x16\n" +
+	"\x06offset\x18\x04 \x01(\x03R\x06offset\x12\x12\n" +
+	"\x04data\x18\x05 \x01(\fR\x04data\x12 \n" +
+	"\vdisposition\x18\x06 \x01(\tR\vdisposition\"\xba\x02\n" +
 	"\bArtifact\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12\x12\n" +
@@ -3072,7 +3399,7 @@ const file_ahto_artifact_v1_artifact_proto_rawDesc = "" +
 	"\tafter_hlc\x18\x03 \x01(\tR\bafterHlc\x12\x14\n" +
 	"\x05kinds\x18\x04 \x03(\tR\x05kinds\"F\n" +
 	"\x16WatchArtifactsResponse\x12,\n" +
-	"\x02op\x18\x01 \x01(\v2\x1c.ahto.artifact.v1.ArtifactOpR\x02op2\x9f\x13\n" +
+	"\x02op\x18\x01 \x01(\v2\x1c.ahto.artifact.v1.ArtifactOpR\x02op2\xa1\x15\n" +
 	"\x0fArtifactService\x12\x81\x01\n" +
 	"\x0eCreateArtifact\x12'.ahto.artifact.v1.CreateArtifactRequest\x1a(.ahto.artifact.v1.CreateArtifactResponse\"\x1c\xc8\xf3\x18\x04\x82\xd3\xe4\x93\x02\x12:\x01*\"\r/v1/artifacts\x12~\n" +
 	"\rListArtifacts\x12&.ahto.artifact.v1.ListArtifactsRequest\x1a'.ahto.artifact.v1.ListArtifactsResponse\"\x1c\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/artifacts\x90\x02\x01\x12}\n" +
@@ -3092,7 +3419,9 @@ const file_ahto_artifact_v1_artifact_proto_rawDesc = "" +
 	"\x0fSetArtifactRole\x12(.ahto.artifact.v1.SetArtifactRoleRequest\x1a).ahto.artifact.v1.SetArtifactRoleResponse\"-\xc2\xf3\x18\x02\x10\x00\xc8\xf3\x18\x04\x82\xd3\xe4\x93\x02\x1d:\x01*\"\x18/v1/artifacts/{id}/roles\x12\x9d\x01\n" +
 	"\x0fSetMigrateFloor\x12(.ahto.artifact.v1.SetMigrateFloorRequest\x1a).ahto.artifact.v1.SetMigrateFloorResponse\"5\xc2\xf3\x18\x02\x10\x00\xc8\xf3\x18\x04\x82\xd3\xe4\x93\x02%:\x01*\" /v1/artifacts/{id}/migrate-floor\x12\x8d\x01\n" +
 	"\x0fListArtifactOps\x12(.ahto.artifact.v1.ListArtifactOpsRequest\x1a).ahto.artifact.v1.ListArtifactOpsResponse\"%\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/artifacts/{id}/ops\x90\x02\x01\x12\x8d\x01\n" +
-	"\x0eWatchArtifacts\x12'.ahto.artifact.v1.WatchArtifactsRequest\x1a(.ahto.artifact.v1.WatchArtifactsResponse\"&\xc8\xf3\x18\x03\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02\x15\x12\x13/v1/artifacts/watch\x90\x02\x010\x01B>Z<github.com/inorbithr/ahto/sdk/go/ahto/artifact/v1;artifactv1b\x06proto3"
+	"\x0eWatchArtifacts\x12'.ahto.artifact.v1.WatchArtifactsRequest\x1a(.ahto.artifact.v1.WatchArtifactsResponse\"&\xc8\xf3\x18\x03\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02\x15\x12\x13/v1/artifacts/watch\x90\x02\x010\x01\x12|\n" +
+	"\aPutBlob\x12 .ahto.artifact.v1.PutBlobRequest\x1a!.ahto.artifact.v1.PutBlobResponse\",\xc2\xf3\x18\x06\x10\x00\x18\x01 \x01\xc8\xf3\x18\x04\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/artifacts/blobs\x12\x81\x01\n" +
+	"\aGetBlob\x12 .ahto.artifact.v1.GetBlobRequest\x1a!.ahto.artifact.v1.GetBlobResponse\"1\xc2\xf3\x18\x02 \x01\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1e\x12\x1c/v1/artifacts/blobs/{sha256}\x90\x02\x01B>Z<github.com/inorbithr/ahto/sdk/go/ahto/artifact/v1;artifactv1b\x06proto3"
 
 var (
 	file_ahto_artifact_v1_artifact_proto_rawDescOnce sync.Once
@@ -3106,120 +3435,128 @@ func file_ahto_artifact_v1_artifact_proto_rawDescGZIP() []byte {
 	return file_ahto_artifact_v1_artifact_proto_rawDescData
 }
 
-var file_ahto_artifact_v1_artifact_proto_msgTypes = make([]protoimpl.MessageInfo, 43)
+var file_ahto_artifact_v1_artifact_proto_msgTypes = make([]protoimpl.MessageInfo, 47)
 var file_ahto_artifact_v1_artifact_proto_goTypes = []any{
-	(*Artifact)(nil),                   // 0: ahto.artifact.v1.Artifact
-	(*BlobRef)(nil),                    // 1: ahto.artifact.v1.BlobRef
-	(*CodeBody)(nil),                   // 2: ahto.artifact.v1.CodeBody
-	(*SiteFile)(nil),                   // 3: ahto.artifact.v1.SiteFile
-	(*SiteBody)(nil),                   // 4: ahto.artifact.v1.SiteBody
-	(*Element)(nil),                    // 5: ahto.artifact.v1.Element
-	(*ArtifactVersion)(nil),            // 6: ahto.artifact.v1.ArtifactVersion
-	(*ArtifactComment)(nil),            // 7: ahto.artifact.v1.ArtifactComment
-	(*ArtifactOp)(nil),                 // 8: ahto.artifact.v1.ArtifactOp
-	(*RetitleArtifactResponse)(nil),    // 9: ahto.artifact.v1.RetitleArtifactResponse
-	(*SetArtifactPrivateResponse)(nil), // 10: ahto.artifact.v1.SetArtifactPrivateResponse
-	(*RemoveArtifactResponse)(nil),     // 11: ahto.artifact.v1.RemoveArtifactResponse
-	(*AddVersionResponse)(nil),         // 12: ahto.artifact.v1.AddVersionResponse
-	(*AddCommentResponse)(nil),         // 13: ahto.artifact.v1.AddCommentResponse
-	(*ResolveCommentResponse)(nil),     // 14: ahto.artifact.v1.ResolveCommentResponse
-	(*ApproveVersionResponse)(nil),     // 15: ahto.artifact.v1.ApproveVersionResponse
-	(*CosignVersionResponse)(nil),      // 16: ahto.artifact.v1.CosignVersionResponse
-	(*SetArtifactRoleResponse)(nil),    // 17: ahto.artifact.v1.SetArtifactRoleResponse
-	(*SetMigrateFloorResponse)(nil),    // 18: ahto.artifact.v1.SetMigrateFloorResponse
-	(*CreateArtifactRequest)(nil),      // 19: ahto.artifact.v1.CreateArtifactRequest
-	(*CreateArtifactResponse)(nil),     // 20: ahto.artifact.v1.CreateArtifactResponse
-	(*ListArtifactsRequest)(nil),       // 21: ahto.artifact.v1.ListArtifactsRequest
-	(*ListArtifactsResponse)(nil),      // 22: ahto.artifact.v1.ListArtifactsResponse
-	(*GetArtifactRequest)(nil),         // 23: ahto.artifact.v1.GetArtifactRequest
-	(*GetArtifactResponse)(nil),        // 24: ahto.artifact.v1.GetArtifactResponse
-	(*RetitleArtifactRequest)(nil),     // 25: ahto.artifact.v1.RetitleArtifactRequest
-	(*SetArtifactPrivateRequest)(nil),  // 26: ahto.artifact.v1.SetArtifactPrivateRequest
-	(*RemoveArtifactRequest)(nil),      // 27: ahto.artifact.v1.RemoveArtifactRequest
-	(*AddVersionRequest)(nil),          // 28: ahto.artifact.v1.AddVersionRequest
-	(*ListVersionsRequest)(nil),        // 29: ahto.artifact.v1.ListVersionsRequest
-	(*ListVersionsResponse)(nil),       // 30: ahto.artifact.v1.ListVersionsResponse
-	(*AddCommentRequest)(nil),          // 31: ahto.artifact.v1.AddCommentRequest
-	(*ResolveCommentRequest)(nil),      // 32: ahto.artifact.v1.ResolveCommentRequest
-	(*ListCommentsRequest)(nil),        // 33: ahto.artifact.v1.ListCommentsRequest
-	(*ListCommentsResponse)(nil),       // 34: ahto.artifact.v1.ListCommentsResponse
-	(*ApproveVersionRequest)(nil),      // 35: ahto.artifact.v1.ApproveVersionRequest
-	(*CosignVersionRequest)(nil),       // 36: ahto.artifact.v1.CosignVersionRequest
-	(*SetArtifactRoleRequest)(nil),     // 37: ahto.artifact.v1.SetArtifactRoleRequest
-	(*SetMigrateFloorRequest)(nil),     // 38: ahto.artifact.v1.SetMigrateFloorRequest
-	(*ListArtifactOpsRequest)(nil),     // 39: ahto.artifact.v1.ListArtifactOpsRequest
-	(*ListArtifactOpsResponse)(nil),    // 40: ahto.artifact.v1.ListArtifactOpsResponse
-	(*WatchArtifactsRequest)(nil),      // 41: ahto.artifact.v1.WatchArtifactsRequest
-	(*WatchArtifactsResponse)(nil),     // 42: ahto.artifact.v1.WatchArtifactsResponse
-	(*timestamppb.Timestamp)(nil),      // 43: google.protobuf.Timestamp
-	(*structpb.Struct)(nil),            // 44: google.protobuf.Struct
+	(*PutBlobRequest)(nil),             // 0: ahto.artifact.v1.PutBlobRequest
+	(*PutBlobResponse)(nil),            // 1: ahto.artifact.v1.PutBlobResponse
+	(*GetBlobRequest)(nil),             // 2: ahto.artifact.v1.GetBlobRequest
+	(*GetBlobResponse)(nil),            // 3: ahto.artifact.v1.GetBlobResponse
+	(*Artifact)(nil),                   // 4: ahto.artifact.v1.Artifact
+	(*BlobRef)(nil),                    // 5: ahto.artifact.v1.BlobRef
+	(*CodeBody)(nil),                   // 6: ahto.artifact.v1.CodeBody
+	(*SiteFile)(nil),                   // 7: ahto.artifact.v1.SiteFile
+	(*SiteBody)(nil),                   // 8: ahto.artifact.v1.SiteBody
+	(*Element)(nil),                    // 9: ahto.artifact.v1.Element
+	(*ArtifactVersion)(nil),            // 10: ahto.artifact.v1.ArtifactVersion
+	(*ArtifactComment)(nil),            // 11: ahto.artifact.v1.ArtifactComment
+	(*ArtifactOp)(nil),                 // 12: ahto.artifact.v1.ArtifactOp
+	(*RetitleArtifactResponse)(nil),    // 13: ahto.artifact.v1.RetitleArtifactResponse
+	(*SetArtifactPrivateResponse)(nil), // 14: ahto.artifact.v1.SetArtifactPrivateResponse
+	(*RemoveArtifactResponse)(nil),     // 15: ahto.artifact.v1.RemoveArtifactResponse
+	(*AddVersionResponse)(nil),         // 16: ahto.artifact.v1.AddVersionResponse
+	(*AddCommentResponse)(nil),         // 17: ahto.artifact.v1.AddCommentResponse
+	(*ResolveCommentResponse)(nil),     // 18: ahto.artifact.v1.ResolveCommentResponse
+	(*ApproveVersionResponse)(nil),     // 19: ahto.artifact.v1.ApproveVersionResponse
+	(*CosignVersionResponse)(nil),      // 20: ahto.artifact.v1.CosignVersionResponse
+	(*SetArtifactRoleResponse)(nil),    // 21: ahto.artifact.v1.SetArtifactRoleResponse
+	(*SetMigrateFloorResponse)(nil),    // 22: ahto.artifact.v1.SetMigrateFloorResponse
+	(*CreateArtifactRequest)(nil),      // 23: ahto.artifact.v1.CreateArtifactRequest
+	(*CreateArtifactResponse)(nil),     // 24: ahto.artifact.v1.CreateArtifactResponse
+	(*ListArtifactsRequest)(nil),       // 25: ahto.artifact.v1.ListArtifactsRequest
+	(*ListArtifactsResponse)(nil),      // 26: ahto.artifact.v1.ListArtifactsResponse
+	(*GetArtifactRequest)(nil),         // 27: ahto.artifact.v1.GetArtifactRequest
+	(*GetArtifactResponse)(nil),        // 28: ahto.artifact.v1.GetArtifactResponse
+	(*RetitleArtifactRequest)(nil),     // 29: ahto.artifact.v1.RetitleArtifactRequest
+	(*SetArtifactPrivateRequest)(nil),  // 30: ahto.artifact.v1.SetArtifactPrivateRequest
+	(*RemoveArtifactRequest)(nil),      // 31: ahto.artifact.v1.RemoveArtifactRequest
+	(*AddVersionRequest)(nil),          // 32: ahto.artifact.v1.AddVersionRequest
+	(*ListVersionsRequest)(nil),        // 33: ahto.artifact.v1.ListVersionsRequest
+	(*ListVersionsResponse)(nil),       // 34: ahto.artifact.v1.ListVersionsResponse
+	(*AddCommentRequest)(nil),          // 35: ahto.artifact.v1.AddCommentRequest
+	(*ResolveCommentRequest)(nil),      // 36: ahto.artifact.v1.ResolveCommentRequest
+	(*ListCommentsRequest)(nil),        // 37: ahto.artifact.v1.ListCommentsRequest
+	(*ListCommentsResponse)(nil),       // 38: ahto.artifact.v1.ListCommentsResponse
+	(*ApproveVersionRequest)(nil),      // 39: ahto.artifact.v1.ApproveVersionRequest
+	(*CosignVersionRequest)(nil),       // 40: ahto.artifact.v1.CosignVersionRequest
+	(*SetArtifactRoleRequest)(nil),     // 41: ahto.artifact.v1.SetArtifactRoleRequest
+	(*SetMigrateFloorRequest)(nil),     // 42: ahto.artifact.v1.SetMigrateFloorRequest
+	(*ListArtifactOpsRequest)(nil),     // 43: ahto.artifact.v1.ListArtifactOpsRequest
+	(*ListArtifactOpsResponse)(nil),    // 44: ahto.artifact.v1.ListArtifactOpsResponse
+	(*WatchArtifactsRequest)(nil),      // 45: ahto.artifact.v1.WatchArtifactsRequest
+	(*WatchArtifactsResponse)(nil),     // 46: ahto.artifact.v1.WatchArtifactsResponse
+	(*timestamppb.Timestamp)(nil),      // 47: google.protobuf.Timestamp
+	(*structpb.Struct)(nil),            // 48: google.protobuf.Struct
 }
 var file_ahto_artifact_v1_artifact_proto_depIdxs = []int32{
-	43, // 0: ahto.artifact.v1.Artifact.created_at:type_name -> google.protobuf.Timestamp
-	1,  // 1: ahto.artifact.v1.CodeBody.blob:type_name -> ahto.artifact.v1.BlobRef
-	1,  // 2: ahto.artifact.v1.SiteFile.blob:type_name -> ahto.artifact.v1.BlobRef
-	3,  // 3: ahto.artifact.v1.SiteBody.files:type_name -> ahto.artifact.v1.SiteFile
-	44, // 4: ahto.artifact.v1.ArtifactVersion.body:type_name -> google.protobuf.Struct
-	5,  // 5: ahto.artifact.v1.ArtifactComment.element:type_name -> ahto.artifact.v1.Element
-	8,  // 6: ahto.artifact.v1.RetitleArtifactResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
-	8,  // 7: ahto.artifact.v1.SetArtifactPrivateResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
-	8,  // 8: ahto.artifact.v1.RemoveArtifactResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
-	8,  // 9: ahto.artifact.v1.AddVersionResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
-	8,  // 10: ahto.artifact.v1.AddCommentResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
-	8,  // 11: ahto.artifact.v1.ResolveCommentResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
-	8,  // 12: ahto.artifact.v1.ApproveVersionResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
-	8,  // 13: ahto.artifact.v1.CosignVersionResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
-	8,  // 14: ahto.artifact.v1.SetArtifactRoleResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
-	8,  // 15: ahto.artifact.v1.SetMigrateFloorResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
-	0,  // 16: ahto.artifact.v1.CreateArtifactResponse.artifact:type_name -> ahto.artifact.v1.Artifact
-	8,  // 17: ahto.artifact.v1.CreateArtifactResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
-	0,  // 18: ahto.artifact.v1.ListArtifactsResponse.artifacts:type_name -> ahto.artifact.v1.Artifact
-	0,  // 19: ahto.artifact.v1.GetArtifactResponse.artifact:type_name -> ahto.artifact.v1.Artifact
-	44, // 20: ahto.artifact.v1.AddVersionRequest.picture:type_name -> google.protobuf.Struct
-	1,  // 21: ahto.artifact.v1.AddVersionRequest.blob:type_name -> ahto.artifact.v1.BlobRef
-	2,  // 22: ahto.artifact.v1.AddVersionRequest.code:type_name -> ahto.artifact.v1.CodeBody
-	4,  // 23: ahto.artifact.v1.AddVersionRequest.site:type_name -> ahto.artifact.v1.SiteBody
-	6,  // 24: ahto.artifact.v1.ListVersionsResponse.versions:type_name -> ahto.artifact.v1.ArtifactVersion
-	5,  // 25: ahto.artifact.v1.AddCommentRequest.element:type_name -> ahto.artifact.v1.Element
-	7,  // 26: ahto.artifact.v1.ListCommentsResponse.comments:type_name -> ahto.artifact.v1.ArtifactComment
-	8,  // 27: ahto.artifact.v1.ListArtifactOpsResponse.ops:type_name -> ahto.artifact.v1.ArtifactOp
-	8,  // 28: ahto.artifact.v1.WatchArtifactsResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
-	19, // 29: ahto.artifact.v1.ArtifactService.CreateArtifact:input_type -> ahto.artifact.v1.CreateArtifactRequest
-	21, // 30: ahto.artifact.v1.ArtifactService.ListArtifacts:input_type -> ahto.artifact.v1.ListArtifactsRequest
-	23, // 31: ahto.artifact.v1.ArtifactService.GetArtifact:input_type -> ahto.artifact.v1.GetArtifactRequest
-	25, // 32: ahto.artifact.v1.ArtifactService.RetitleArtifact:input_type -> ahto.artifact.v1.RetitleArtifactRequest
-	26, // 33: ahto.artifact.v1.ArtifactService.SetArtifactPrivate:input_type -> ahto.artifact.v1.SetArtifactPrivateRequest
-	27, // 34: ahto.artifact.v1.ArtifactService.RemoveArtifact:input_type -> ahto.artifact.v1.RemoveArtifactRequest
-	28, // 35: ahto.artifact.v1.ArtifactService.AddVersion:input_type -> ahto.artifact.v1.AddVersionRequest
-	29, // 36: ahto.artifact.v1.ArtifactService.ListVersions:input_type -> ahto.artifact.v1.ListVersionsRequest
-	31, // 37: ahto.artifact.v1.ArtifactService.AddComment:input_type -> ahto.artifact.v1.AddCommentRequest
-	32, // 38: ahto.artifact.v1.ArtifactService.ResolveComment:input_type -> ahto.artifact.v1.ResolveCommentRequest
-	33, // 39: ahto.artifact.v1.ArtifactService.ListComments:input_type -> ahto.artifact.v1.ListCommentsRequest
-	35, // 40: ahto.artifact.v1.ArtifactService.ApproveVersion:input_type -> ahto.artifact.v1.ApproveVersionRequest
-	36, // 41: ahto.artifact.v1.ArtifactService.CosignVersion:input_type -> ahto.artifact.v1.CosignVersionRequest
-	37, // 42: ahto.artifact.v1.ArtifactService.SetArtifactRole:input_type -> ahto.artifact.v1.SetArtifactRoleRequest
-	38, // 43: ahto.artifact.v1.ArtifactService.SetMigrateFloor:input_type -> ahto.artifact.v1.SetMigrateFloorRequest
-	39, // 44: ahto.artifact.v1.ArtifactService.ListArtifactOps:input_type -> ahto.artifact.v1.ListArtifactOpsRequest
-	41, // 45: ahto.artifact.v1.ArtifactService.WatchArtifacts:input_type -> ahto.artifact.v1.WatchArtifactsRequest
-	20, // 46: ahto.artifact.v1.ArtifactService.CreateArtifact:output_type -> ahto.artifact.v1.CreateArtifactResponse
-	22, // 47: ahto.artifact.v1.ArtifactService.ListArtifacts:output_type -> ahto.artifact.v1.ListArtifactsResponse
-	24, // 48: ahto.artifact.v1.ArtifactService.GetArtifact:output_type -> ahto.artifact.v1.GetArtifactResponse
-	9,  // 49: ahto.artifact.v1.ArtifactService.RetitleArtifact:output_type -> ahto.artifact.v1.RetitleArtifactResponse
-	10, // 50: ahto.artifact.v1.ArtifactService.SetArtifactPrivate:output_type -> ahto.artifact.v1.SetArtifactPrivateResponse
-	11, // 51: ahto.artifact.v1.ArtifactService.RemoveArtifact:output_type -> ahto.artifact.v1.RemoveArtifactResponse
-	12, // 52: ahto.artifact.v1.ArtifactService.AddVersion:output_type -> ahto.artifact.v1.AddVersionResponse
-	30, // 53: ahto.artifact.v1.ArtifactService.ListVersions:output_type -> ahto.artifact.v1.ListVersionsResponse
-	13, // 54: ahto.artifact.v1.ArtifactService.AddComment:output_type -> ahto.artifact.v1.AddCommentResponse
-	14, // 55: ahto.artifact.v1.ArtifactService.ResolveComment:output_type -> ahto.artifact.v1.ResolveCommentResponse
-	34, // 56: ahto.artifact.v1.ArtifactService.ListComments:output_type -> ahto.artifact.v1.ListCommentsResponse
-	15, // 57: ahto.artifact.v1.ArtifactService.ApproveVersion:output_type -> ahto.artifact.v1.ApproveVersionResponse
-	16, // 58: ahto.artifact.v1.ArtifactService.CosignVersion:output_type -> ahto.artifact.v1.CosignVersionResponse
-	17, // 59: ahto.artifact.v1.ArtifactService.SetArtifactRole:output_type -> ahto.artifact.v1.SetArtifactRoleResponse
-	18, // 60: ahto.artifact.v1.ArtifactService.SetMigrateFloor:output_type -> ahto.artifact.v1.SetMigrateFloorResponse
-	40, // 61: ahto.artifact.v1.ArtifactService.ListArtifactOps:output_type -> ahto.artifact.v1.ListArtifactOpsResponse
-	42, // 62: ahto.artifact.v1.ArtifactService.WatchArtifacts:output_type -> ahto.artifact.v1.WatchArtifactsResponse
-	46, // [46:63] is the sub-list for method output_type
-	29, // [29:46] is the sub-list for method input_type
+	47, // 0: ahto.artifact.v1.Artifact.created_at:type_name -> google.protobuf.Timestamp
+	5,  // 1: ahto.artifact.v1.CodeBody.blob:type_name -> ahto.artifact.v1.BlobRef
+	5,  // 2: ahto.artifact.v1.SiteFile.blob:type_name -> ahto.artifact.v1.BlobRef
+	7,  // 3: ahto.artifact.v1.SiteBody.files:type_name -> ahto.artifact.v1.SiteFile
+	48, // 4: ahto.artifact.v1.ArtifactVersion.body:type_name -> google.protobuf.Struct
+	9,  // 5: ahto.artifact.v1.ArtifactComment.element:type_name -> ahto.artifact.v1.Element
+	12, // 6: ahto.artifact.v1.RetitleArtifactResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
+	12, // 7: ahto.artifact.v1.SetArtifactPrivateResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
+	12, // 8: ahto.artifact.v1.RemoveArtifactResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
+	12, // 9: ahto.artifact.v1.AddVersionResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
+	12, // 10: ahto.artifact.v1.AddCommentResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
+	12, // 11: ahto.artifact.v1.ResolveCommentResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
+	12, // 12: ahto.artifact.v1.ApproveVersionResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
+	12, // 13: ahto.artifact.v1.CosignVersionResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
+	12, // 14: ahto.artifact.v1.SetArtifactRoleResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
+	12, // 15: ahto.artifact.v1.SetMigrateFloorResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
+	4,  // 16: ahto.artifact.v1.CreateArtifactResponse.artifact:type_name -> ahto.artifact.v1.Artifact
+	12, // 17: ahto.artifact.v1.CreateArtifactResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
+	4,  // 18: ahto.artifact.v1.ListArtifactsResponse.artifacts:type_name -> ahto.artifact.v1.Artifact
+	4,  // 19: ahto.artifact.v1.GetArtifactResponse.artifact:type_name -> ahto.artifact.v1.Artifact
+	48, // 20: ahto.artifact.v1.AddVersionRequest.picture:type_name -> google.protobuf.Struct
+	5,  // 21: ahto.artifact.v1.AddVersionRequest.blob:type_name -> ahto.artifact.v1.BlobRef
+	6,  // 22: ahto.artifact.v1.AddVersionRequest.code:type_name -> ahto.artifact.v1.CodeBody
+	8,  // 23: ahto.artifact.v1.AddVersionRequest.site:type_name -> ahto.artifact.v1.SiteBody
+	10, // 24: ahto.artifact.v1.ListVersionsResponse.versions:type_name -> ahto.artifact.v1.ArtifactVersion
+	9,  // 25: ahto.artifact.v1.AddCommentRequest.element:type_name -> ahto.artifact.v1.Element
+	11, // 26: ahto.artifact.v1.ListCommentsResponse.comments:type_name -> ahto.artifact.v1.ArtifactComment
+	12, // 27: ahto.artifact.v1.ListArtifactOpsResponse.ops:type_name -> ahto.artifact.v1.ArtifactOp
+	12, // 28: ahto.artifact.v1.WatchArtifactsResponse.op:type_name -> ahto.artifact.v1.ArtifactOp
+	23, // 29: ahto.artifact.v1.ArtifactService.CreateArtifact:input_type -> ahto.artifact.v1.CreateArtifactRequest
+	25, // 30: ahto.artifact.v1.ArtifactService.ListArtifacts:input_type -> ahto.artifact.v1.ListArtifactsRequest
+	27, // 31: ahto.artifact.v1.ArtifactService.GetArtifact:input_type -> ahto.artifact.v1.GetArtifactRequest
+	29, // 32: ahto.artifact.v1.ArtifactService.RetitleArtifact:input_type -> ahto.artifact.v1.RetitleArtifactRequest
+	30, // 33: ahto.artifact.v1.ArtifactService.SetArtifactPrivate:input_type -> ahto.artifact.v1.SetArtifactPrivateRequest
+	31, // 34: ahto.artifact.v1.ArtifactService.RemoveArtifact:input_type -> ahto.artifact.v1.RemoveArtifactRequest
+	32, // 35: ahto.artifact.v1.ArtifactService.AddVersion:input_type -> ahto.artifact.v1.AddVersionRequest
+	33, // 36: ahto.artifact.v1.ArtifactService.ListVersions:input_type -> ahto.artifact.v1.ListVersionsRequest
+	35, // 37: ahto.artifact.v1.ArtifactService.AddComment:input_type -> ahto.artifact.v1.AddCommentRequest
+	36, // 38: ahto.artifact.v1.ArtifactService.ResolveComment:input_type -> ahto.artifact.v1.ResolveCommentRequest
+	37, // 39: ahto.artifact.v1.ArtifactService.ListComments:input_type -> ahto.artifact.v1.ListCommentsRequest
+	39, // 40: ahto.artifact.v1.ArtifactService.ApproveVersion:input_type -> ahto.artifact.v1.ApproveVersionRequest
+	40, // 41: ahto.artifact.v1.ArtifactService.CosignVersion:input_type -> ahto.artifact.v1.CosignVersionRequest
+	41, // 42: ahto.artifact.v1.ArtifactService.SetArtifactRole:input_type -> ahto.artifact.v1.SetArtifactRoleRequest
+	42, // 43: ahto.artifact.v1.ArtifactService.SetMigrateFloor:input_type -> ahto.artifact.v1.SetMigrateFloorRequest
+	43, // 44: ahto.artifact.v1.ArtifactService.ListArtifactOps:input_type -> ahto.artifact.v1.ListArtifactOpsRequest
+	45, // 45: ahto.artifact.v1.ArtifactService.WatchArtifacts:input_type -> ahto.artifact.v1.WatchArtifactsRequest
+	0,  // 46: ahto.artifact.v1.ArtifactService.PutBlob:input_type -> ahto.artifact.v1.PutBlobRequest
+	2,  // 47: ahto.artifact.v1.ArtifactService.GetBlob:input_type -> ahto.artifact.v1.GetBlobRequest
+	24, // 48: ahto.artifact.v1.ArtifactService.CreateArtifact:output_type -> ahto.artifact.v1.CreateArtifactResponse
+	26, // 49: ahto.artifact.v1.ArtifactService.ListArtifacts:output_type -> ahto.artifact.v1.ListArtifactsResponse
+	28, // 50: ahto.artifact.v1.ArtifactService.GetArtifact:output_type -> ahto.artifact.v1.GetArtifactResponse
+	13, // 51: ahto.artifact.v1.ArtifactService.RetitleArtifact:output_type -> ahto.artifact.v1.RetitleArtifactResponse
+	14, // 52: ahto.artifact.v1.ArtifactService.SetArtifactPrivate:output_type -> ahto.artifact.v1.SetArtifactPrivateResponse
+	15, // 53: ahto.artifact.v1.ArtifactService.RemoveArtifact:output_type -> ahto.artifact.v1.RemoveArtifactResponse
+	16, // 54: ahto.artifact.v1.ArtifactService.AddVersion:output_type -> ahto.artifact.v1.AddVersionResponse
+	34, // 55: ahto.artifact.v1.ArtifactService.ListVersions:output_type -> ahto.artifact.v1.ListVersionsResponse
+	17, // 56: ahto.artifact.v1.ArtifactService.AddComment:output_type -> ahto.artifact.v1.AddCommentResponse
+	18, // 57: ahto.artifact.v1.ArtifactService.ResolveComment:output_type -> ahto.artifact.v1.ResolveCommentResponse
+	38, // 58: ahto.artifact.v1.ArtifactService.ListComments:output_type -> ahto.artifact.v1.ListCommentsResponse
+	19, // 59: ahto.artifact.v1.ArtifactService.ApproveVersion:output_type -> ahto.artifact.v1.ApproveVersionResponse
+	20, // 60: ahto.artifact.v1.ArtifactService.CosignVersion:output_type -> ahto.artifact.v1.CosignVersionResponse
+	21, // 61: ahto.artifact.v1.ArtifactService.SetArtifactRole:output_type -> ahto.artifact.v1.SetArtifactRoleResponse
+	22, // 62: ahto.artifact.v1.ArtifactService.SetMigrateFloor:output_type -> ahto.artifact.v1.SetMigrateFloorResponse
+	44, // 63: ahto.artifact.v1.ArtifactService.ListArtifactOps:output_type -> ahto.artifact.v1.ListArtifactOpsResponse
+	46, // 64: ahto.artifact.v1.ArtifactService.WatchArtifacts:output_type -> ahto.artifact.v1.WatchArtifactsResponse
+	1,  // 65: ahto.artifact.v1.ArtifactService.PutBlob:output_type -> ahto.artifact.v1.PutBlobResponse
+	3,  // 66: ahto.artifact.v1.ArtifactService.GetBlob:output_type -> ahto.artifact.v1.GetBlobResponse
+	48, // [48:67] is the sub-list for method output_type
+	29, // [29:48] is the sub-list for method input_type
 	29, // [29:29] is the sub-list for extension type_name
 	29, // [29:29] is the sub-list for extension extendee
 	0,  // [0:29] is the sub-list for field type_name
@@ -3230,20 +3567,20 @@ func file_ahto_artifact_v1_artifact_proto_init() {
 	if File_ahto_artifact_v1_artifact_proto != nil {
 		return
 	}
-	file_ahto_artifact_v1_artifact_proto_msgTypes[28].OneofWrappers = []any{
+	file_ahto_artifact_v1_artifact_proto_msgTypes[32].OneofWrappers = []any{
 		(*AddVersionRequest_Picture)(nil),
 		(*AddVersionRequest_Blob)(nil),
 		(*AddVersionRequest_Code)(nil),
 		(*AddVersionRequest_Site)(nil),
 	}
-	file_ahto_artifact_v1_artifact_proto_msgTypes[35].OneofWrappers = []any{}
+	file_ahto_artifact_v1_artifact_proto_msgTypes[39].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_artifact_v1_artifact_proto_rawDesc), len(file_ahto_artifact_v1_artifact_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   43,
+			NumMessages:   47,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

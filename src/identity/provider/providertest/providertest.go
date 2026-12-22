@@ -34,7 +34,10 @@ const (
 	ClientSecret = "CANARY-client-secret-0001" //nolint:gosec // G101: a test canary, not a credential
 	RefreshToken = "CANARY-refresh-token-0002"
 	AccessToken  = "CANARY-access-token-0003"
-	keyID        = "fake-key-1"
+	// DeviceCode is the GitHub device code, a secret that must never leave the gateway; DeviceUserCode is what the person types.
+	DeviceCode     = "CANARY-device-code-0004"
+	DeviceUserCode = "WDJB-MJHT"
+	keyID          = "fake-key-1"
 )
 
 // State is what the fake answers. A test changes it with Server.Update before the call.
@@ -76,6 +79,12 @@ type State struct {
 	// Orgs maps an organisation to the membership state the fake answers ("active", "pending");
 	// an organisation not in the map answers 404.
 	Orgs map[string]string
+	// DevicePolls is what the device token endpoint answers to each poll in turn: an OAuth error code
+	// ("authorization_pending", "slow_down", "access_denied", "expired_token"), or "" for the access
+	// token. Past its end every poll succeeds.
+	DevicePolls []string
+	// DeviceInterval is the interval in seconds the device answer asks for (0 is 1); DeviceExpiresIn is its expires_in (0 is 900).
+	DeviceInterval, DeviceExpiresIn int
 	// OrgStatus answers the membership call with this status when set.
 	OrgStatus int
 	// RateLimited adds X-RateLimit-Remaining: 0 to a 403 or 429 answer.
@@ -124,6 +133,7 @@ func New(t testing.TB) *Server {
 	mux.HandleFunc("/certs", s.certs)
 	mux.HandleFunc("/google/token", s.googleToken)
 	mux.HandleFunc("/github/token", s.githubToken)
+	mux.HandleFunc("/github/device", s.githubDevice)
 	mux.HandleFunc("/api/user", s.user)
 	mux.HandleFunc("/api/user/emails", s.emails)
 	mux.HandleFunc("/api/user/{id}", s.publicUser)
@@ -191,7 +201,7 @@ func (s *Server) GoogleConfig() provider.Config {
 func (s *Server) GitHubConfig() provider.Config {
 	return provider.Config{
 		ClientID: ClientID, ClientSecret: ClientSecret, HTTP: s.Client(),
-		Endpoints: provider.Endpoints{Auth: s.URL + "/github/auth", Token: s.URL + "/github/token", API: s.URL + "/api"},
+		Endpoints: provider.Endpoints{Auth: s.URL + "/github/auth", Token: s.URL + "/github/token", API: s.URL + "/api", Device: s.URL + "/github/device"},
 	}
 }
 
@@ -344,8 +354,49 @@ func (s *Server) certs(w http.ResponseWriter, r *http.Request) {
 	}}})
 }
 
+// githubDevice is POST /login/device/code: GitHub's device authorization, for the client id alone.
+func (s *Server) githubDevice(w http.ResponseWriter, r *http.Request) {
+	s.note(r)
+	_ = r.ParseForm()
+	if r.PostForm.Get("client_id") != ClientID || r.PostForm.Get("client_secret") != "" {
+		writeJSON(w, http.StatusOK, map[string]string{"error": "incorrect_client_credentials"})
+		return
+	}
+	st := s.state()
+	interval, expires := max(st.DeviceInterval, 1), st.DeviceExpiresIn
+	if expires == 0 {
+		expires = 900
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"device_code": DeviceCode, "user_code": DeviceUserCode, "verification_uri": "https://github.com/login/device",
+		"expires_in": expires, "interval": interval,
+	})
+}
+
+// deviceToken answers one poll of the device grant from State.DevicePolls.
+func (s *Server) deviceToken(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	var next string
+	if len(s.st.DevicePolls) > 0 {
+		next, s.st.DevicePolls = s.st.DevicePolls[0], s.st.DevicePolls[1:]
+	}
+	s.mu.Unlock()
+	switch {
+	case r.PostForm.Get("client_id") != ClientID, r.PostForm.Get("device_code") != DeviceCode, r.PostForm.Get("client_secret") != "":
+		writeJSON(w, http.StatusOK, map[string]string{"error": "incorrect_device_code"})
+	case next != "":
+		writeJSON(w, http.StatusOK, map[string]string{"error": next, "error_description": "echo " + DeviceCode})
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"access_token": AccessToken, "token_type": "bearer", "scope": "read:user,user:email,read:org"})
+	}
+}
+
 func (s *Server) githubToken(w http.ResponseWriter, r *http.Request) {
 	s.note(r)
+	if r.ParseForm() == nil && r.PostForm.Get("grant_type") == "urn:ietf:params:oauth:grant-type:device_code" {
+		s.deviceToken(w, r)
+		return
+	}
 	if _, bad := s.redeem(r); bad != "" {
 		writeJSON(w, http.StatusOK, map[string]string{"error": bad, "error_description": "echo " + r.PostForm.Get("code")})
 		return

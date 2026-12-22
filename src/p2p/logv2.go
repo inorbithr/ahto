@@ -107,15 +107,14 @@ const mldsaReader = 3
 // rekeyReader is the reader version that knows the CA rekey kinds; apply refuses them
 // before the log's KindMinReader is this high. maxReader is the newest version a node takes
 // in a KindMinReader entry: one above it is refused, so a leaked CA cannot fence every node.
-// It stays at expiryReader, the newest a service writes, until the service that writes
-// timeReader or cosignReader exists; ReaderVersion is what the code reads. A test sets it to
+// It is ssoReader, the newest a service writes (SetSignInRules, RFC 0059 step 4); ReaderVersion is what the code reads. A test sets it to
 // ReaderVersion (allowNewestReader): the one switch. RekeyReader is rekeyReader, for the service that writes
 // the entry which requires it.
 const RekeyReader = rekeyReader
 
 const rekeyReader = 4
 
-var maxReader uint64 = expiryReader
+var maxReader uint64 = ssoReader
 
 // SetClockForTest makes the log read its wall clock from now, for a test of another package that
 // moves time on to test the hourly limit of removals. The returned func puts the clock back.
@@ -126,7 +125,8 @@ func SetClockForTest(now func() time.Time) (restore func()) {
 }
 
 // AllowReaderForTest lets a test in another package write KindMinReader up to ReaderVersion,
-// which no service writes yet. The returned func puts the limit back.
+// which production takes as well since SetSignInRules writes ssoReader (so today it changes nothing, and
+// stays for the tests that name the intent). The returned func puts the limit back.
 func AllowReaderForTest() (restore func()) {
 	was := maxReader
 	maxReader = ReaderVersion
@@ -170,9 +170,9 @@ const (
 // apply has no lower bound, so a saved log replays alike on any node at any time. Before it
 // the log takes any time not below the last entry's, as it always did, so an older log
 // replays as it did. A node that does not know the rule is fenced by the KindMinReader entry
-// and authorizes nothing, never more. TimeReader is it, for the service that writes it: no
-// service writes it yet, so a node refuses a KindMinReader above 7 (maxReader) until one does.
-// That service must check the log's last time first (see seal): a fence over an entry stamped
+// and authorizes nothing, never more. TimeReader is it, for the service that writes it:
+// SetSignInRules writes ssoReader (10), which includes it, and a node refuses a KindMinReader above 10
+// (maxReader). That service checks the log's last time first (see seal): a fence over an entry stamped
 // past now plus WallSkew would lock every writer out until the clock caught up.
 const (
 	timeReader = 8

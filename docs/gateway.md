@@ -8,7 +8,7 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are fourteen backends, all inside the process, and 169 rpcs (`/readyz`
+With no configuration there are fourteen backends, all inside the process, and 171 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
 [sign-in](identity.md) on adds a fifteenth backend, the identity service (`cli/settings.go`). The
@@ -324,7 +324,7 @@ message; a `permission_denied` with no reason, such as a read refused to a membe
 
 `GetInfo` also says which build answers: `channel`, `installed_by`, `build_origin`, `signer`, `api_level` and `capabilities` (the same values as `ahto version -o json`, with the range rule a client applies: [commands](commands.md#ahto-version)).
 
-`api_level` is one integer, 1 today, raised by one only when behavior a client can see changes (a field removed or re-meant, a call changed); a new call, field or capability never raises it. `capabilities` is sorted and says what this gateway has on: the names the binary registers (`version-fields`, `upgrade`) and what its settings switch on, read when the gateway starts: `identity` (sign-in is served), `p2p.phone` (`p2p.phone.enabled` with `p2p.enabled`), `p2p.phone.agents` and `p2p.phone.terminals` (their own switches). A client uses a feature only when its name is in the list and ignores names it does not know. The rule is ADR 0082.
+`api_level` is one integer, 1 today, raised by one only when behavior a client can see changes (a field removed or re-meant, a call changed); a new call, field or capability never raises it. `capabilities` is sorted and says what this gateway has on: the names the binary registers (`version-fields`, `upgrade`) and what its settings switch on, read when the gateway starts: `identity` (sign-in is served), `identity.sign_in.google` and `identity.sign_in.github` (that provider can sign people in now: its secret is mounted and the network's rules enable it; read on every call), `p2p.phone` (`p2p.phone.enabled` with `p2p.enabled`), `p2p.phone.agents` and `p2p.phone.terminals` (their own switches). A client uses a feature only when its name is in the list and ignores names it does not know. The rule is ADR 0082.
 
 `GetInfo.keeps_request_record` is true when the gateway keeps its idempotency record on disk (see "Idempotency keys"), so a client may send a keyed write again after a lost connection.
 
@@ -692,6 +692,13 @@ until the gateway sets any of it; a field left out of a set tester is ten times 
 when the client's is off. `global` still caps their calls with everyone else's. A revoked, ended or
 unknown session is limited as a visitor. WebSocket calls take the tester rate and ask again for each call;
 MQTT calls stay at the client rate.
+
+`protocol.limits.tester_proxy` (`header`, default `X-Ahto-Tester`, and `secret_file`) is the temporary
+[tester link](identity.md#temporary-tester-link-demo): a request whose socket peer is this machine and whose header
+equals the secret in `secret_file` (32 characters or more, read once at start, compared in constant time, never
+logged or echoed) takes the tester rates, counted per client address so one tester cannot use up another's. Any
+other request, from any peer, with a wrong or no header keeps the tier it had. Setting `secret_file` turns the tester
+tier on, for everyone on that gateway: a signed-in tester (`Options.Tester`) gets the tester rates too, as intended. Unset, nothing changes.
 
 Wrong write tokens have their own limit (`protocol.limits.wrong_token`, 5 at once, then one
 every 12 seconds, per client). The token is compared first, in constant time: a correct token

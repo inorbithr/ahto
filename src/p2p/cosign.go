@@ -16,7 +16,7 @@ import (
 // of that request's payload, one entry each (KindApprove). Every rule is checked when the
 // entry applies, so a replica that replays the log decides alike. Nothing in the log or
 // the gateway is blocked by them yet: no rpc asks for an approval (the gate is a later step),
-// and the kinds need KindMinReader cosignReader, which no service writes.
+// and the kinds need KindMinReader cosignReader. The one service that writes a fence is SetSignInRules (RFC 0059 step 4), at ssoReader (10), which includes this one.
 //
 //   - the holder set is the SHA-256 hashes of the holders' tagged credential keys (a tagged
 //     ML-DSA-65 key does not fit 32 to a field), each one a live credential of its own person,
@@ -118,7 +118,7 @@ const (
 
 // cosignReader is the reader version from which apply takes the co-sign kinds; before the
 // log's KindMinReader is this high it refuses them. CosignReader is it, for the service that
-// writes the fence: none does yet, so a node refuses a KindMinReader above 7 (maxReader).
+// writes the fence. The sign-in rules write ssoReader (10), which turns this on, and a node refuses a KindMinReader above 10 (maxReader).
 const (
 	cosignReader = 9
 	CosignReader = cosignReader

@@ -33,6 +33,7 @@ import (
 	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/p2p/invite"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // ahtoAt runs `ahto p2p <args>` with the config at cfgPath and returns what it printed.
@@ -1149,7 +1150,7 @@ func TestP2PServiceSecondJoinPicksListen(t *testing.T) {
 		t.Fatalf("CreateInvite: %v %v", inv, err)
 	}
 	req := &p2pv1.JoinNetworkRequest{Invite: inv.GetInvite(), Fingerprint: inv.GetFingerprint(), Listen: before["work"].Listen}
-	if _, err := node.JoinNetwork(ctx, req); status.Code(err) != codes.InvalidArgument {
+	if _, err := node.JoinNetwork(ctx, req); status.Code(err) != codes.FailedPrecondition || protocol.Reason(err) != ReasonSettingsInvalid {
 		t.Fatalf("a join on another network's listen: %v", err)
 	}
 	if _, ok := read()["acme"]; ok {
@@ -1211,5 +1212,35 @@ func TestP2PServicePSKJoinWithQUICListener(t *testing.T) {
 	b, _ := os.ReadFile(saved)
 	if !strings.Contains(string(b), "/ip4/0.0.0.0/tcp/4311") || strings.Contains(string(b), "quic") {
 		t.Errorf("the psk network is not saved with TCP-only listen:\n%s", b)
+	}
+}
+
+// A create whose new entry fails the settings check answers FAILED_PRECONDITION with the
+// reason settings_invalid and a message that names the field; an existing id stays
+// ALREADY_EXISTS; the other refusals of the path carry reasons too.
+func TestP2PServiceCreateNetworkReasons(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "node.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(dir, "p2p")))
+	saved := filepath.Join(dir, "saved.yaml")
+	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+
+	_, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "bad", Listen: []string{"not-an-address"}})
+	if status.Code(err) != codes.FailedPrecondition || protocol.Reason(err) != ReasonSettingsInvalid || !strings.Contains(err.Error(), "listen") {
+		t.Errorf("a create whose settings do not hold: %v (reason %q)", err, protocol.Reason(err))
+	}
+	if b, _ := os.ReadFile(saved); strings.Contains(string(b), "bad") {
+		t.Errorf("the refused network was saved:\n%s", b)
+	}
+	if _, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "home"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "home"}); status.Code(err) != codes.AlreadyExists {
+		t.Errorf("a second create: %v", err)
+	}
+	if _, err := node.JoinNetwork(t.Context(), &p2pv1.JoinNetworkRequest{Invite: "garbage", Fingerprint: "x"}); status.Code(err) != codes.InvalidArgument || protocol.Reason(err) != ReasonInviteInvalid {
+		t.Errorf("a join with a bad invite: %v (reason %q)", err, protocol.Reason(err))
 	}
 }

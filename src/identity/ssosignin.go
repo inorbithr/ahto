@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -8,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"net"
 	"net/url"
 	"strconv"
 	"sync"
@@ -43,6 +45,9 @@ const (
 	maxBindTries = 5
 	// provInviteLife is the life, in seconds, of the invite the authority makes for a newcomer.
 	provInviteLife = 60
+	// maxRequests bounds the newcomers waiting for an admin on one node (the pattern of the join
+	// requests: past it a newcomer is refused with join_requests_full).
+	maxRequests = 64
 	// requestLife is how long a newcomer waits for an admin.
 	requestLife = 24 * time.Hour
 	// callbackPath is the path of the browser's return address on the gateway.
@@ -74,6 +79,8 @@ const (
 	reasonCodeRefused        = "code_refused"
 	reasonUnavailable        = "provider_unavailable"
 	reasonSecretMissing      = "secret_missing"
+	reasonCancelled          = "cancelled"
+	reasonSuperseded         = "superseded" // a newer sign-in of the same account took its place on the admin's list
 )
 
 // SignInConfig is the node's settings for the provider sign-in. A nil one on the Service leaves the
@@ -82,11 +89,20 @@ type SignInConfig struct {
 	// Secrets is each provider's OAuth client secret by name (provider.NameGoogle, NameGitHub),
 	// read by the caller from identity.sso.<provider>.client_secret_file. It is never logged.
 	Secrets map[string]forge.Secret
+	// ClientIDs is each provider's public client id when the network's rules name none: the
+	// build's own app (BuiltInClientIDs) unless identity.sso.<provider>.client_id overrides it.
+	ClientIDs map[string]string
+	// Device makes GitHub sign in by a code even with a secret (identity.sso.github.device).
+	// Without a GitHub secret it always does.
+	Device bool
 	// Seed is the seed of the node's delegated key; the sealing key of the provider store derives
 	// from it (D12).
 	Seed []byte
 	// Port is the port this gateway listens on, for the loopback return address.
 	Port int
+	// Founding is the providers a network founded on this node turns on in its first rules, each
+	// with its public client id (FoundSignIn). Empty: no founding rules are written.
+	Founding []*identityv1.ProviderConfig
 	// Base is each provider's HTTP client, endpoints and clock; the zero value is the real
 	// provider. A test points it at providertest.
 	Base map[string]provider.Config
@@ -104,6 +120,7 @@ type signIns struct {
 	limit    *protocol.Limiter
 	store    *sealedStore
 	storeErr error
+	claim    sync.Mutex // one founder claim binds at a time: the "no account is linked yet" check and the link are one step
 }
 
 // signIn is one started sign-in. The gateway's half (verifier, completion key, begin nonce,
@@ -124,8 +141,13 @@ type signIn struct {
 	changed            chan struct{}
 	authURL            string
 	terminal           bool
-	request            string   // the pending request's id, when an admin must decide
-	bind               *binding // what that request would bind
+	device             *provider.Device   // set for a sign-in by a code; the gateway polls the provider
+	cancel             context.CancelFunc // stops that poll; nil for a browser sign-in
+	pollCtx            context.Context    // the poll's context, done when it is stopped
+	request            string             // the pending request's id, when an admin must decide
+	bind               *binding           // what that request would bind
+	founder            bool               // started on this machine for the browser: may claim the founder (founder_signs_in_first)
+	cancelled          bool
 }
 
 // binding is what a BIND_DEVICE answer promised: the person, the roles, the subject hash, the
@@ -140,6 +162,7 @@ type binding struct {
 	deviceKeyHash [32]byte
 	expires       time.Time
 	tries         int
+	founder       bool // the founder's claim: the person is the node's own, the account is not linked yet
 }
 
 // signInRequest is a newcomer an admin must admit (RFC 0059, 4.1); the admin's screen and the
@@ -198,6 +221,7 @@ func (g *signIns) sweep(now time.Time) {
 // the byState key.
 func (g *signIns) drop(p *signIn) {
 	delete(g.byBegin, p.begin)
+	p.stop()
 	if !p.terminal {
 		p.set(&identityv1.WatchSignInResponse{State: identityv1.WatchSignInResponse_STATE_EXPIRED, Reason: reasonStateExpired})
 	}
@@ -209,9 +233,17 @@ func (p *signIn) set(ev *identityv1.WatchSignInResponse) {
 	switch ev.GetState() {
 	case identityv1.WatchSignInResponse_STATE_BIND_DEVICE, identityv1.WatchSignInResponse_STATE_REFUSED, identityv1.WatchSignInResponse_STATE_EXPIRED:
 		p.terminal = true
+		p.stop()
 	}
 	close(p.changed)
 	p.changed = make(chan struct{})
+}
+
+// stop ends the background poll of a sign-in by a code, if there is one.
+func (p *signIn) stop() {
+	if p.cancel != nil {
+		p.cancel()
+	}
 }
 
 // refuse is a refusal with a reason; the app learns the same on its watch.
@@ -252,21 +284,48 @@ func configOf(r *identityv1.SignInRules, name string) *identityv1.ProviderConfig
 	return nil
 }
 
+// enabled is the rules' entry for a provider when this node can sign people in with it: the
+// rules turn it on, the node holds its client secret (GitHub on a Mac needs none: it signs in
+// by a code), and the client id (the phone's, for mobile) is set. It is the one test behind providerOf and the sign-in capabilities.
+func (s *Service) enabled(r *identityv1.SignInRules, name string, mobile bool) (*identityv1.ProviderConfig, bool) {
+	c := configOf(r, name)
+	if c == nil || s.SignIn == nil {
+		return nil, false
+	}
+	if s.SignIn.Secrets[name] == "" && (name != provider.NameGitHub || mobile) { // GitHub on a Mac signs in by a code with no secret
+		return nil, false
+	}
+	return c, s.clientID(c, name, mobile) != ""
+}
+
+// clientID is the rules' public client id (the phone's, for mobile), else the node's own: the
+// built-in app of this build or the one identity.sso.<provider>.client_id names. The phone has
+// no built-in app.
+func (s *Service) clientID(c *identityv1.ProviderConfig, name string, mobile bool) string {
+	if mobile {
+		return c.GetMobileClientId()
+	}
+	if id := c.GetClientId(); id != "" {
+		return id
+	}
+	return s.SignIn.ClientIDs[name]
+}
+
+// byCode is whether a sign-in with this provider is made by a code: GitHub with no client
+// secret, or with identity.sso.github.device set.
+func (s *Service) byCode(name string, mobile bool) bool {
+	return !mobile && name == provider.NameGitHub && (s.SignIn.Secrets[name] == "" || s.SignIn.Device)
+}
+
 // providerOf builds the provider for one sign-in from the rules' client id and the node's
 // secret. ok is false when the rules do not turn it on or the secret file was not set.
 func (s *Service) providerOf(r *identityv1.SignInRules, name string, mobile bool) (provider.Provider, *identityv1.ProviderConfig, bool) {
-	c := configOf(r, name)
-	if c == nil || s.SignIn == nil || s.SignIn.Secrets[name] == "" {
+	c, ok := s.enabled(r, name, mobile)
+	if !ok {
 		return nil, nil, false
 	}
 	cfg := s.SignIn.Base[name]
-	cfg.ClientID, cfg.ClientSecret = c.GetClientId(), s.SignIn.Secrets[name]
-	if mobile {
-		cfg.ClientID = c.GetMobileClientId()
-	}
-	if cfg.ClientID == "" {
-		return nil, nil, false
-	}
+	cfg.ClientID, cfg.ClientSecret = s.clientID(c, name, mobile), s.SignIn.Secrets[name]
 	switch name {
 	case provider.NameGoogle:
 		return provider.NewGoogle(cfg), c, true
@@ -319,7 +378,7 @@ func (s *Service) offProvider() error {
 // remembers the device key's hash, and answers the address the browser opens and what the app
 // watches. It is the only place the return address is made, and it is made here, never taken
 // from a caller.
-func (s *Service) StartProviderSignIn(_ context.Context, req *identityv1.StartProviderSignInRequest) (*identityv1.StartProviderSignInResponse, error) {
+func (s *Service) StartProviderSignIn(ctx context.Context, req *identityv1.StartProviderSignInRequest) (*identityv1.StartProviderSignInResponse, error) {
 	if !s.on() {
 		return nil, errOff
 	}
@@ -334,6 +393,12 @@ func (s *Service) StartProviderSignIn(_ context.Context, req *identityv1.StartPr
 	case !p2p.Text(req.GetDeviceLabel(), maxName):
 		return nil, status.Errorf(codes.InvalidArgument, "a device label is at most %d bytes of UTF-8 with no control characters", maxName)
 	}
+	caller := protocol.CallerOf(ctx)
+	// First check, before any work and with nothing written: in the founding window a caller on this machine's socket without the write token is told to
+	// send it, not started as an ordinary sign-in that would wait on an empty admin list.
+	if !req.GetMobile() && s.signInRules().GetFounderSignsInFirst() && caller.LocalSocket() && !caller.Console() && !s.log.Snapshot().HasLinks() {
+		return nil, protocol.ReasonStatus(codes.PermissionDenied, protocol.ReasonWriteToken, "the first sign-in on this node needs the gateway's write token in the Ahto-Write header (`ahto write-token` prints it)", nil)
+	}
 	now := s.now()
 	if wait := s.sso.limit.Take("start", now); wait > 0 {
 		return nil, status.Errorf(codes.ResourceExhausted, "too many sign-ins started; try again in %d seconds", int(wait.Seconds())+1)
@@ -344,6 +409,9 @@ func (s *Service) StartProviderSignIn(_ context.Context, req *identityv1.StartPr
 		return nil, s.offProvider()
 	}
 	port := s.SignIn.Port
+	if p, ok := hostPort(caller.ReachedAt()); ok { // the port the caller reached the gateway on, so a published port works from the host
+		port = p
+	}
 	if p := int(req.GetCallbackPort()); p != 0 {
 		if p < minCallbackPort || p > 65535 {
 			return nil, status.Error(codes.InvalidArgument, "callback_port is 1024 to 65535")
@@ -361,20 +429,43 @@ func (s *Service) StartProviderSignIn(_ context.Context, req *identityv1.StartPr
 		id: randText(32), state: randText(32), nonce: randText(16), provider: name, redirect: redirect,
 		verifier: provider.Verifier(), mobile: req.GetMobile(), deviceLabel: req.GetDeviceLabel(),
 		expires: now.Add(signInLife), changed: make(chan struct{}),
+		founder: !req.GetMobile() && caller.Console(), // only the node's own console (this machine's socket plus the write token) may claim the founder
 	}
 	p.challenge = provider.Challenge(p.verifier)
 	copy(p.deviceKeyHash[:], req.GetDeviceKeyHash())
 	_, _ = rand.Read(p.completion[:])
-	authURL, err := prov.Start(provider.StartParams{RedirectURI: redirect, State: p.state, Nonce: p.nonce, Challenge: p.challenge})
-	if err != nil {
-		return nil, status.Error(codes.Internal, "the provider's address was not made")
+	if s.full(now) { // before the provider is asked for a code that would only be dropped
+		return nil, status.Error(codes.ResourceExhausted, "too many sign-ins are open on this node")
 	}
 	resp := &identityv1.StartProviderSignInResponse{
 		ExpiresAt: timestamppb.New(p.expires), SignInId: p.id, CompletionKey: p.completion[:],
 	}
-	if req.GetMobile() {
-		resp.AuthorizationUrl = authURL // the phone opens the provider itself; its app link comes back
+	var authURL string
+	if df, ok := prov.(provider.DeviceFlow); ok && s.byCode(name, req.GetMobile()) {
+		dev, err := df.StartDevice(ctx)
+		if err != nil {
+			return nil, status.Error(codes.Unavailable, "the provider did not give a code")
+		}
+		p.device = dev
+		if dev.Expiry.Before(p.expires) && !dev.Expiry.IsZero() {
+			p.expires = dev.Expiry
+			resp.ExpiresAt = timestamppb.New(p.expires)
+		}
+		resp.Device = &identityv1.DeviceAuthorization{
+			UserCode: dev.UserCode, VerificationUri: dev.VerificationURI,
+			ExpiresIn: int32(max(0, time.Until(p.expires).Seconds())), Interval: int32(dev.Interval / time.Second),
+		}
 	} else {
+		var err error
+		if authURL, err = prov.Start(provider.StartParams{RedirectURI: redirect, State: p.state, Nonce: p.nonce, Challenge: p.challenge}); err != nil {
+			return nil, status.Error(codes.Internal, "the provider's address was not made")
+		}
+	}
+	switch {
+	case p.device != nil:
+	case req.GetMobile():
+		resp.AuthorizationUrl = authURL // the phone opens the provider itself; its app link comes back
+	default:
 		p.authURL, p.begin = authURL, randText(16)
 		resp.BeginUrl = "http://127.0.0.1:" + strconv.Itoa(port) + "/signin/begin/" + p.begin
 	}
@@ -391,7 +482,58 @@ func (s *Service) StartProviderSignIn(_ context.Context, req *identityv1.StartPr
 		g.byBegin[p.begin] = p
 	}
 	p.ev = &identityv1.WatchSignInResponse{State: identityv1.WatchSignInResponse_STATE_WAITING_BROWSER}
+	if p.device != nil {
+		p.codeSeen = true // no callback or finish may take this state: the poll below is the only way in
+		p.pollCtx, p.cancel = context.WithDeadline(context.Background(), p.expires)
+		go s.pollDevice(p.pollCtx, p, prov.(provider.DeviceFlow))
+	}
 	return resp, nil
+}
+
+// full is whether the node already holds its most open sign-ins (after the expired ones go).
+func (s *Service) full(now time.Time) bool {
+	g := &s.sso
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.init()
+	g.sweep(now)
+	return len(g.byState) >= maxSignIns
+}
+
+// pollDevice is the gateway's side of a sign-in by a code: it polls the provider until the
+// person has typed the code, then runs the same rules as the code flow. It ends on denial,
+// expiry or a cancel (the context). The provider's token stays in this goroutine's Identity.
+func (s *Service) pollDevice(ctx context.Context, p *signIn, df provider.DeviceFlow) {
+	defer p.stop()
+	out := s.admit(ctx, p, func(ctx context.Context, _ provider.Provider) (*provider.Identity, error) {
+		return df.AwaitDevice(ctx, p.device)
+	})
+	g := &s.sso
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if p.terminal { // cancelled or expired while polling: it already said so
+		return
+	}
+	if p.cancelled { // cancelled while the provider answered: what the exchange made is dropped, the watch keeps "cancelled"
+		g.forget(out)
+		return
+	}
+	s.settle(p, out)
+}
+
+// hostPort is the port of a loopback Host (the address a caller reached the gateway on), when it
+// is one a return address may use. Any other host gives none: the return address stays on
+// 127.0.0.1, and with a port the gateway's own.
+func hostPort(host string) (int, bool) {
+	h, ps, err := net.SplitHostPort(host)
+	if err != nil {
+		return 0, false
+	}
+	if ip := net.ParseIP(h); h != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return 0, false
+	}
+	p, err := strconv.Atoi(ps)
+	return p, err == nil && p >= minCallbackPort && p <= 65535
 }
 
 // begun spends the begin nonce: the cookie value the browser must send back, and the
@@ -503,6 +645,16 @@ func (s *Service) finish(ctx context.Context, p *signIn, code, verifier string) 
 	g := &s.sso
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if p.cancelled { // cancelled while the provider answered: what the exchange made is dropped, the watch keeps "cancelled"
+		g.forget(out)
+		return refused(reasonCancelled, out.GetAccountLabel())
+	}
+	s.settle(p, out)
+	return out
+}
+
+// settle sets the sign-in's event from the outcome. The caller holds mu.
+func (s *Service) settle(p *signIn, out *identityv1.FinishProviderSignInResponse) {
 	switch out.Outcome {
 	case identityv1.FinishProviderSignInResponse_OUTCOME_BIND_DEVICE:
 		p.set(&identityv1.WatchSignInResponse{
@@ -516,12 +668,20 @@ func (s *Service) finish(ctx context.Context, p *signIn, code, verifier string) 
 	default:
 		p.refuse(out.Reason, out.AccountLabel)
 	}
-	return out
 }
 
 // exchange is the work that waits for the provider: the code for the proven person, the
 // rules, and the answer. It holds no lock while it waits.
 func (s *Service) exchange(ctx context.Context, p *signIn, code, verifier string) *identityv1.FinishProviderSignInResponse {
+	return s.admit(ctx, p, func(ctx context.Context, prov provider.Provider) (*provider.Identity, error) {
+		return prov.Exchange(ctx, provider.ExchangeParams{Code: code, Verifier: verifier, RedirectURI: p.redirect, Nonce: p.nonce})
+	})
+}
+
+// admit proves the person with prove (the code exchange, or the poll of a code typed at the
+// provider) and applies the rules: the one path from a proven account to BIND_DEVICE, a pending
+// request or a refusal.
+func (s *Service) admit(ctx context.Context, p *signIn, prove func(context.Context, provider.Provider) (*provider.Identity, error)) *identityv1.FinishProviderSignInResponse {
 	r := s.signInRules()
 	prov, _, ok := s.providerOf(r, p.provider, p.mobile)
 	if !ok {
@@ -531,8 +691,14 @@ func (s *Service) exchange(ctx context.Context, p *signIn, code, verifier string
 	if err != nil {
 		return refused(reasonSecretMissing, "")
 	}
-	id, err := prov.Exchange(ctx, provider.ExchangeParams{Code: code, Verifier: verifier, RedirectURI: p.redirect, Nonce: p.nonce})
+	id, err := prove(ctx, prov)
 	switch {
+	case errors.Is(err, provider.ErrDeviceExpired), errors.Is(err, context.DeadlineExceeded) && p.device != nil && ctx.Err() != nil:
+		return refused(reasonStateExpired, "") // only the pending sign-in's own end is an expiry; a provider timeout is provider_unavailable below
+	case errors.Is(err, provider.ErrDeviceDenied):
+		return refused(reasonCodeRefused, "")
+	case errors.Is(err, context.Canceled):
+		return refused(reasonStateUnknown, "")
 	case errors.Is(err, provider.ErrEmailUnverified):
 		return refused(reasonEmailUnverified, "")
 	case errors.Is(err, provider.ErrExchange), errors.Is(err, provider.ErrIDToken), errors.Is(err, provider.ErrNonce), errors.Is(err, provider.ErrAccount):
@@ -553,11 +719,16 @@ func (s *Service) exchange(ctx context.Context, p *signIn, code, verifier string
 	case p2p.SubjectSuspended:
 		return refused(reasonPersonSuspended, id.Label)
 	}
-	roles, reason := s.rolesFor(ctx, prov, r, id)
-	if reason != "" {
+	var roles p2p.RoleSet
+	founder := false
+	if owner, held, ok := s.founderClaim(p, r, person, snap); ok {
+		person, roles, founder = owner, held, true // the first account on this machine is the founder's: no rule decides it
+	} else if rr, reason := s.rolesFor(ctx, prov, r, id); reason != "" {
 		return refused(reason, id.Label)
+	} else {
+		roles = rr
 	}
-	b := &binding{person: person, provider: p.provider, subject: sub, roles: roles, label: id.Label, token: id.Token, deviceKeyHash: p.deviceKeyHash}
+	b := &binding{person: person, provider: p.provider, subject: sub, roles: roles, label: id.Label, token: id.Token, deviceKeyHash: p.deviceKeyHash, founder: founder}
 	out := &identityv1.FinishProviderSignInResponse{AccountLabel: id.Label, NetworkName: s.Network, Role: rolePB(roles).String()}
 	if person != "" {
 		out.PersonName = s.personPB(person).GetDisplayName()
@@ -566,6 +737,33 @@ func (s *Service) exchange(ctx context.Context, p *signIn, code, verifier string
 		return s.wait(p, b, out)
 	}
 	return s.offer(b, out)
+}
+
+// founderClaim is the founder's sign-in (founder_signs_in_first): the rules say the first account
+// on this machine is the founder's, the sign-in was started from the node's console (this machine's
+// socket with the gateway's write token, Caller.Console) for a browser, the account is
+// linked to no one and no account is linked at all. It answers the founder, the node's own
+// person, and the roles that person already holds, never more. bindPerson checks it again under
+// the claim lock, so two sign-ins that both pass here cannot both link.
+func (s *Service) founderClaim(p *signIn, r *identityv1.SignInRules, person string, snap *p2p.Snapshot) (string, p2p.RoleSet, bool) {
+	if person != "" || !p.founder || !r.GetFounderSignsInFirst() || snap.HasLinks() {
+		return "", 0, false
+	}
+	owner, roles, err := s.founder()
+	return owner, roles, err == nil
+}
+
+// founder is the person of this node's own admin key and the roles it holds.
+func (s *Service) founder() (string, p2p.RoleSet, error) {
+	k, err := p2p.KeyV2(s.Key)
+	if err != nil {
+		return "", 0, status.Error(codes.FailedPrecondition, "this node's admin key is not usable")
+	}
+	g, ok := s.log.Snapshot().Credential(k)
+	if !ok {
+		return "", 0, status.Error(codes.FailedPrecondition, "this node's key is not a person of the network")
+	}
+	return g.Person, g.Roles, nil
 }
 
 // offer makes the binding token of b and answers BIND_DEVICE.
@@ -588,10 +786,22 @@ func (s *Service) offer(b *binding, out *identityv1.FinishProviderSignInResponse
 // built the request waits its day and expires.
 func (s *Service) wait(p *signIn, b *binding, out *identityv1.FinishProviderSignInResponse) *identityv1.FinishProviderSignInResponse {
 	now := s.now()
-	req := &signInRequest{id: randText(16), provider: p.provider, accountLbl: b.label, deviceLabel: p.deviceLabel, roles: b.roles, created: now, expires: now.Add(requestLife), in: p}
 	g := &s.sso
 	g.mu.Lock()
 	g.init()
+	g.sweep(now)
+	for id, old := range g.requests { // one pending request per account: a repeat replaces the earlier one
+		if ob := old.in.bind; ob != nil && ob.provider == b.provider && bytes.Equal(ob.subject, b.subject) {
+			delete(g.requests, id)
+			old.in.request = ""
+			old.in.refuse(reasonSuperseded, old.accountLbl)
+		}
+	}
+	if len(g.requests) >= maxRequests {
+		g.mu.Unlock()
+		return refused(p2p.ReasonJoinRequestsFull, b.label)
+	}
+	req := &signInRequest{id: randText(16), provider: p.provider, accountLbl: b.label, deviceLabel: p.deviceLabel, roles: b.roles, created: now, expires: now.Add(requestLife), in: p}
 	g.requests[req.id] = req
 	p.request, p.bind = req.id, b
 	g.mu.Unlock()
@@ -607,7 +817,8 @@ func (s *Service) rolesFor(ctx context.Context, prov provider.Provider, r *ident
 	var names []string
 	switch id.Provider {
 	case provider.NameGoogle:
-		if !id.InDomain(r.GetAllowedDomains()...) {
+		// No domain named and every newcomer waits for an admin: the admin's list is the rule.
+		if (len(r.GetAllowedDomains()) > 0 || !r.GetAdmitByHand()) && !id.InDomain(r.GetAllowedDomains()...) {
 			return 0, reasonDomainNotAllowed
 		}
 		names = r.GetDefaultGrants()
@@ -629,6 +840,8 @@ func (s *Service) rolesFor(ctx context.Context, prov provider.Provider, r *ident
 		}
 		switch {
 		case matched:
+		case len(r.GetOrgRules()) == 0 && r.GetAdmitByHand(): // no organisation named: the admin's list is the rule
+			names = r.GetDefaultGrants()
 		case unknown:
 			return 0, reasonUnavailable
 		default:
@@ -646,6 +859,51 @@ func (s *Service) rolesFor(ctx context.Context, prov provider.Provider, r *ident
 		roles = RoleMember
 	}
 	return roles, ""
+}
+
+// forget drops what an outcome made: its binding token, or its request on the admin's list.
+// The caller holds mu.
+func (g *signIns) forget(out *identityv1.FinishProviderSignInResponse) {
+	if raw, err := base64.RawURLEncoding.DecodeString(out.GetBindingToken()); err == nil {
+		delete(g.binds, sha256.Sum256(raw))
+	}
+	delete(g.requests, out.GetRequestId())
+}
+
+// CancelSignIn ends a sign-in its starting caller no longer wants: the state, the begin nonce, a
+// binding token offered and a request waiting on an admin are spent as a finished sign-in's
+// are, and a watch ends with the reason cancelled. It is idempotent. The completion key, which
+// only the starting caller holds, is the capability; a wrong one changes nothing.
+func (s *Service) CancelSignIn(_ context.Context, req *identityv1.CancelSignInRequest) (*identityv1.CancelSignInResponse, error) {
+	if !s.on() {
+		return nil, errOff
+	}
+	g := &s.sso
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p := g.byID[req.GetSignInId()]
+	if p == nil {
+		return nil, status.Error(codes.NotFound, "no such sign-in: unknown or expired")
+	}
+	if subtle.ConstantTimeCompare(req.GetCompletionKey(), p.completion[:]) != 1 {
+		return nil, status.Error(codes.PermissionDenied, "only the caller that started the sign-in may cancel it")
+	}
+	if p.cancelled {
+		return &identityv1.CancelSignInResponse{}, nil
+	}
+	p.cancelled = true
+	delete(g.byState, p.state)
+	delete(g.byBegin, p.begin)
+	delete(g.requests, p.request)
+	if ev := p.ev; ev.GetState() == identityv1.WatchSignInResponse_STATE_BIND_DEVICE {
+		g.forget(&identityv1.FinishProviderSignInResponse{BindingToken: ev.GetBindingToken()})
+	}
+	switch p.ev.GetState() {
+	case identityv1.WatchSignInResponse_STATE_REFUSED, identityv1.WatchSignInResponse_STATE_EXPIRED: // it ended on its own: that reason stays
+	default:
+		p.set(&identityv1.WatchSignInResponse{State: identityv1.WatchSignInResponse_STATE_REFUSED, Reason: reasonCancelled})
+	}
+	return &identityv1.CancelSignInResponse{}, nil
 }
 
 // WatchSignIn streams the sign-in's steps until it is bound, refused or expired. The sign_in_id,
@@ -778,12 +1036,18 @@ var errBinding = protocol.ReasonStatus(codes.Unauthenticated, "binding_token_inv
 // read again from the log: a person removed or suspended since the exchange is refused.
 func (s *Service) bindPerson(b *binding, nonce []byte, nk newKey, now time.Time) (person string, added bool, err error) {
 	key := nk.f[0]
+	if b.founder { // the "no account is linked yet" check and the link are one step
+		s.sso.claim.Lock()
+		defer s.sso.claim.Unlock()
+	}
 	snap := s.log.Snapshot()
 	who, state := snap.Subject(b.subject)
 	switch {
 	case state == p2p.SubjectRemoved || state == p2p.SubjectSuspended:
 		return "", false, protocol.ReasonStatus(codes.PermissionDenied, reasonPersonRemoved, "the person is not in force", nil)
-	case who != b.person:
+	case b.founder && (who != "" || snap.HasLinks()):
+		return "", false, status.Error(codes.FailedPrecondition, "the founder was claimed by another sign-in while this one was open")
+	case !b.founder && who != b.person:
 		return "", false, status.Error(codes.FailedPrecondition, "the account was linked to another person while the sign-in was open")
 	}
 	person = b.person
@@ -827,15 +1091,8 @@ func joinRefused(err error) error {
 // authorityPerson is the person the node's own admin key belongs to: the maker of the invites
 // the authority writes for a provider's newcomers.
 func (s *Service) authorityPerson() (string, error) {
-	k, err := p2p.KeyV2(s.Key)
-	if err != nil {
-		return "", status.Error(codes.FailedPrecondition, "this node's admin key is not usable")
-	}
-	g, ok := s.log.Snapshot().Credential(k)
-	if !ok {
-		return "", status.Error(codes.FailedPrecondition, "this node's key is not a person of the network: it cannot admit a newcomer")
-	}
-	return g.Person, nil
+	person, _, err := s.founder()
+	return person, err
 }
 
 // decideRequest is an admin's answer to a pending newcomer: approved, the app's watch hears

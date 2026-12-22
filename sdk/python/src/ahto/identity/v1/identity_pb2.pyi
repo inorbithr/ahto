@@ -1265,7 +1265,7 @@ class OrgRule(_message.Message):
     def __init__(self, org: _Optional[str] = ..., team: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class SignInRules(_message.Message):
-    __slots__ = ("providers", "allowed_domains", "org_rules", "admit_by_hand", "resign_days", "check_every", "resign_grace", "default_grants", "remove_when_gone", "unknown_cap", "gone_min_gap", "removals_per_admin_hour", "removals_per_network_hour")
+    __slots__ = ("providers", "allowed_domains", "org_rules", "admit_by_hand", "resign_days", "check_every", "resign_grace", "default_grants", "remove_when_gone", "unknown_cap", "gone_min_gap", "removals_per_admin_hour", "removals_per_network_hour", "founder_signs_in_first")
     PROVIDERS_FIELD_NUMBER: _ClassVar[int]
     ALLOWED_DOMAINS_FIELD_NUMBER: _ClassVar[int]
     ORG_RULES_FIELD_NUMBER: _ClassVar[int]
@@ -1279,6 +1279,7 @@ class SignInRules(_message.Message):
     GONE_MIN_GAP_FIELD_NUMBER: _ClassVar[int]
     REMOVALS_PER_ADMIN_HOUR_FIELD_NUMBER: _ClassVar[int]
     REMOVALS_PER_NETWORK_HOUR_FIELD_NUMBER: _ClassVar[int]
+    FOUNDER_SIGNS_IN_FIRST_FIELD_NUMBER: _ClassVar[int]
     providers: _containers.RepeatedCompositeFieldContainer[ProviderConfig]
     allowed_domains: _containers.RepeatedScalarFieldContainer[str]
     org_rules: _containers.RepeatedCompositeFieldContainer[OrgRule]
@@ -1292,7 +1293,8 @@ class SignInRules(_message.Message):
     gone_min_gap: _duration_pb2.Duration
     removals_per_admin_hour: int
     removals_per_network_hour: int
-    def __init__(self, providers: _Optional[_Iterable[_Union[ProviderConfig, _Mapping]]] = ..., allowed_domains: _Optional[_Iterable[str]] = ..., org_rules: _Optional[_Iterable[_Union[OrgRule, _Mapping]]] = ..., admit_by_hand: _Optional[bool] = ..., resign_days: _Optional[int] = ..., check_every: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., resign_grace: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., default_grants: _Optional[_Iterable[str]] = ..., remove_when_gone: _Optional[bool] = ..., unknown_cap: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., gone_min_gap: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., removals_per_admin_hour: _Optional[int] = ..., removals_per_network_hour: _Optional[int] = ...) -> None: ...
+    founder_signs_in_first: bool
+    def __init__(self, providers: _Optional[_Iterable[_Union[ProviderConfig, _Mapping]]] = ..., allowed_domains: _Optional[_Iterable[str]] = ..., org_rules: _Optional[_Iterable[_Union[OrgRule, _Mapping]]] = ..., admit_by_hand: _Optional[bool] = ..., resign_days: _Optional[int] = ..., check_every: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., resign_grace: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., default_grants: _Optional[_Iterable[str]] = ..., remove_when_gone: _Optional[bool] = ..., unknown_cap: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., gone_min_gap: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., removals_per_admin_hour: _Optional[int] = ..., removals_per_network_hour: _Optional[int] = ..., founder_signs_in_first: _Optional[bool] = ...) -> None: ...
 
 class StartProviderSignInRequest(_message.Message):
     __slots__ = ("provider", "redirect_uri", "code_challenge", "device_label", "mobile", "device_key_hash", "callback_port")
@@ -1313,20 +1315,34 @@ class StartProviderSignInRequest(_message.Message):
     def __init__(self, provider: _Optional[_Union[Provider, str]] = ..., redirect_uri: _Optional[str] = ..., code_challenge: _Optional[str] = ..., device_label: _Optional[str] = ..., mobile: _Optional[bool] = ..., device_key_hash: _Optional[bytes] = ..., callback_port: _Optional[int] = ...) -> None: ...
 
 class StartProviderSignInResponse(_message.Message):
-    __slots__ = ("authorization_url", "state", "expires_at", "sign_in_id", "completion_key", "begin_url")
+    __slots__ = ("authorization_url", "state", "expires_at", "sign_in_id", "completion_key", "begin_url", "device")
     AUTHORIZATION_URL_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
     SIGN_IN_ID_FIELD_NUMBER: _ClassVar[int]
     COMPLETION_KEY_FIELD_NUMBER: _ClassVar[int]
     BEGIN_URL_FIELD_NUMBER: _ClassVar[int]
+    DEVICE_FIELD_NUMBER: _ClassVar[int]
     authorization_url: str
     state: str
     expires_at: _timestamp_pb2.Timestamp
     sign_in_id: str
     completion_key: bytes
     begin_url: str
-    def __init__(self, authorization_url: _Optional[str] = ..., state: _Optional[str] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., sign_in_id: _Optional[str] = ..., completion_key: _Optional[bytes] = ..., begin_url: _Optional[str] = ...) -> None: ...
+    device: DeviceAuthorization
+    def __init__(self, authorization_url: _Optional[str] = ..., state: _Optional[str] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., sign_in_id: _Optional[str] = ..., completion_key: _Optional[bytes] = ..., begin_url: _Optional[str] = ..., device: _Optional[_Union[DeviceAuthorization, _Mapping]] = ...) -> None: ...
+
+class DeviceAuthorization(_message.Message):
+    __slots__ = ("user_code", "verification_uri", "expires_in", "interval")
+    USER_CODE_FIELD_NUMBER: _ClassVar[int]
+    VERIFICATION_URI_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_IN_FIELD_NUMBER: _ClassVar[int]
+    INTERVAL_FIELD_NUMBER: _ClassVar[int]
+    user_code: str
+    verification_uri: str
+    expires_in: int
+    interval: int
+    def __init__(self, user_code: _Optional[str] = ..., verification_uri: _Optional[str] = ..., expires_in: _Optional[int] = ..., interval: _Optional[int] = ...) -> None: ...
 
 class CompleteSignInRequest(_message.Message):
     __slots__ = ("state", "code", "completion_key")
@@ -1339,6 +1355,18 @@ class CompleteSignInRequest(_message.Message):
     def __init__(self, state: _Optional[str] = ..., code: _Optional[str] = ..., completion_key: _Optional[bytes] = ...) -> None: ...
 
 class CompleteSignInResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class CancelSignInRequest(_message.Message):
+    __slots__ = ("sign_in_id", "completion_key")
+    SIGN_IN_ID_FIELD_NUMBER: _ClassVar[int]
+    COMPLETION_KEY_FIELD_NUMBER: _ClassVar[int]
+    sign_in_id: str
+    completion_key: bytes
+    def __init__(self, sign_in_id: _Optional[str] = ..., completion_key: _Optional[bytes] = ...) -> None: ...
+
+class CancelSignInResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
@@ -1451,3 +1479,87 @@ class BindDeviceKeyResponse(_message.Message):
     credential: Credential
     added: bool
     def __init__(self, person: _Optional[_Union[Person, _Mapping]] = ..., session: _Optional[_Union[Session, _Mapping]] = ..., credential: _Optional[_Union[Credential, _Mapping]] = ..., added: _Optional[bool] = ...) -> None: ...
+
+class GetSignInRulesRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class GetSignInRulesResponse(_message.Message):
+    __slots__ = ("rules", "providers")
+    RULES_FIELD_NUMBER: _ClassVar[int]
+    PROVIDERS_FIELD_NUMBER: _ClassVar[int]
+    rules: SignInRules
+    providers: _containers.RepeatedCompositeFieldContainer[ProviderStatus]
+    def __init__(self, rules: _Optional[_Union[SignInRules, _Mapping]] = ..., providers: _Optional[_Iterable[_Union[ProviderStatus, _Mapping]]] = ...) -> None: ...
+
+class SetSignInRulesRequest(_message.Message):
+    __slots__ = ("rules",)
+    RULES_FIELD_NUMBER: _ClassVar[int]
+    rules: SignInRules
+    def __init__(self, rules: _Optional[_Union[SignInRules, _Mapping]] = ...) -> None: ...
+
+class SetSignInRulesResponse(_message.Message):
+    __slots__ = ("rules", "providers")
+    RULES_FIELD_NUMBER: _ClassVar[int]
+    PROVIDERS_FIELD_NUMBER: _ClassVar[int]
+    rules: SignInRules
+    providers: _containers.RepeatedCompositeFieldContainer[ProviderStatus]
+    def __init__(self, rules: _Optional[_Union[SignInRules, _Mapping]] = ..., providers: _Optional[_Iterable[_Union[ProviderStatus, _Mapping]]] = ...) -> None: ...
+
+class ProviderStatus(_message.Message):
+    __slots__ = ("provider", "client_id", "secret_present")
+    PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    CLIENT_ID_FIELD_NUMBER: _ClassVar[int]
+    SECRET_PRESENT_FIELD_NUMBER: _ClassVar[int]
+    provider: Provider
+    client_id: str
+    secret_present: bool
+    def __init__(self, provider: _Optional[_Union[Provider, str]] = ..., client_id: _Optional[str] = ..., secret_present: _Optional[bool] = ...) -> None: ...
+
+class SignInRequest(_message.Message):
+    __slots__ = ("id", "provider", "account_label", "device_label", "grants", "created_at", "expires_at")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    ACCOUNT_LABEL_FIELD_NUMBER: _ClassVar[int]
+    DEVICE_LABEL_FIELD_NUMBER: _ClassVar[int]
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    provider: Provider
+    account_label: str
+    device_label: str
+    grants: _containers.RepeatedScalarFieldContainer[str]
+    created_at: _timestamp_pb2.Timestamp
+    expires_at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[str] = ..., provider: _Optional[_Union[Provider, str]] = ..., account_label: _Optional[str] = ..., device_label: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class ListSignInRequestsRequest(_message.Message):
+    __slots__ = ("page_size", "page_token")
+    PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
+    PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    page_size: int
+    page_token: str
+    def __init__(self, page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+
+class ListSignInRequestsResponse(_message.Message):
+    __slots__ = ("requests", "next_page_token", "total_size")
+    REQUESTS_FIELD_NUMBER: _ClassVar[int]
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_SIZE_FIELD_NUMBER: _ClassVar[int]
+    requests: _containers.RepeatedCompositeFieldContainer[SignInRequest]
+    next_page_token: str
+    total_size: int
+    def __init__(self, requests: _Optional[_Iterable[_Union[SignInRequest, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., total_size: _Optional[int] = ...) -> None: ...
+
+class DecideSignInRequestRequest(_message.Message):
+    __slots__ = ("id", "approve")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    APPROVE_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    approve: bool
+    def __init__(self, id: _Optional[str] = ..., approve: _Optional[bool] = ...) -> None: ...
+
+class DecideSignInRequestResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...

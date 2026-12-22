@@ -388,6 +388,106 @@ A node's transport roles say what it does on the network: `member` (it holds the
 
 The log refuses an admit of a peer that is live, so the roles of a node that is admitted change with `replace`: `ahto identity admit-workload <peer id> --role relay --role member --replace` (or `replace: true` in the call) writes the revoke of the node's admission and then an admit with the new roles, under the same name (a name in the call renames it) and expiry, as one call that only an admin makes. The two entries are separate commits: if the second fails, the answer says the node is revoked and not admitted now, and the same call without `replace` admits it again. The node's role grants are written again after the admit (if one fails, the error names the grants not restored; give them with `GrantRole`). Other peers see a brief revoke, so live connections to that node may drop.
 
+## Sign in with Google or GitHub
+
+An admin turns a provider on by writing the network's sign-in rules; the node also needs that
+provider's client secret (`identity.sso.google.client_secret_file`, `identity.sso.github.client_secret_file`).
+Both are needed: a provider with rules but no secret, or a secret but no rules, answers `provider_not_enabled`.
+GitHub is the exception: it needs no secret (see [GitHub by a code](#github-by-a-code)).
+
+| Call | What it does |
+|---|---|
+| `GET /v1/identity/signin-rules` | the rules in force (empty when none were set) and, per provider, whether this node holds its secret |
+| `POST /v1/identity/signin-rules` | replace the whole rule set (no merge). Admins only. One signed log entry; refused when a rule grants `network.admin` or another gated grant, names an unknown grant or provider, has no client id, or sets `check_every` under 5 minutes. With a holder set it needs the holders' approval (`needs_approval`) |
+| `GET /v1/identity/signin-requests` | newcomers waiting for an admin (rules with `admit_by_hand`), oldest first, paged. Admins only |
+| `POST /v1/identity/signin-requests/decide` | `{id, approve}`: an approval lets the newcomer's sign-in go on to bind their device key; a denial refuses it. A request waits 24 hours and is kept in memory, so a restart drops it |
+
+`GetInfo` lists `identity.sign_in.google` and `identity.sign_in.github` in its capabilities while that
+provider can sign people in (secret mounted and rules enabling it); it follows the rules without a restart.
+Not proven live here: a real Google or GitHub sign-in against a network whose rules were written by these calls.
+
+### GitHub by a code
+
+GitHub signs a person in with its device flow (RFC 8628, GitHub's "Authorizing OAuth apps" docs): no client
+secret and no return address, so it works on a fresh Mac with nothing set up. It is used when the node has a
+GitHub client id and no GitHub client secret, or when `identity.sso.github.device` is `true`.
+
+1. `StartProviderSignIn` for GitHub answers a `device` block instead of a browser address:
+   `user_code`, `verification_uri`, `expires_in` (seconds) and `interval` (seconds). `authorization_url` and
+   `begin_url` stay empty. The person types `user_code` at `verification_uri` (github.com/login/device).
+2. The gateway polls GitHub in the background, no faster than `interval`, and 5 seconds slower for good after
+   each `slow_down`. It stops when the person cancels or the sign-in expires (10 minutes at most).
+3. `WatchSignIn` moves to `STATE_BIND_DEVICE` when the code is accepted and the account passes the rules.
+   A person who refuses at GitHub ends it with `STATE_REFUSED` and `code_refused`; a code that runs out with
+   `state_expired`. The account is the numeric id, and only a verified primary email counts (RFC 0059, 4.6).
+4. GitHub's device code and the access token stay inside the gateway: they are not in any answer, log line or
+   error. The token is kept sealed for the hourly check, as in the code flow.
+
+A GitHub app needs "Enable Device Flow" ticked in its settings.
+
+### The apps ahto ships
+
+A release carries ahto's own Google and GitHub apps, so a person signs in without registering anything. The
+public client ids are compiled in; `identity.sso.google.client_id` and `identity.sso.github.client_id` (or
+`AHTO_IDENTITY_SSO_GOOGLE_CLIENT_ID`, `AHTO_IDENTITY_SSO_GITHUB_CLIENT_ID`) replace them, and a client id in
+the network's rules wins over both. Google's desktop-app secret is added to the release at build time and is
+never in the repository; `identity.sso.google.client_secret_file` replaces it. `ahto version` shows
+`sso   google secret: built in`, `file` or `none` and never the secret. A build from source has no built-in app
+or secret: set the client ids and the secret file, or GitHub's id alone.
+
+What the project owner registers, once: a Google OAuth client of type "Desktop app" (its id goes in the
+build, its secret in the release secret `AHTO_GOOGLE_CLIENT_SECRET`, see development.md), and a GitHub OAuth
+app with Device Flow enabled (its id goes in the build). Nobody copies these secrets anywhere else.
+
+### A network founded on this node
+
+On a node that founded its network (it holds the CA key, or the founding log names its key as the guardian) and
+holds a provider's client secret, the first start writes the network's first sign-in rules for you, once, as the
+same signed entry `POST /v1/identity/signin-rules` writes. They turn on every provider whose public client id
+`identity.sso.google.client_id` or `identity.sso.github.client_id` sets, and they set `admit_by_hand` and
+`founder_signs_in_first`:
+
+- the **first** provider sign-in started from this machine's browser binds the founder, the person of the node's own
+  admin key, with the roles that person already holds (never more), and a device key as for anyone else;
+- **every sign-in after it** goes to `GET /v1/identity/signin-requests` for an admin to approve, whatever the
+  account's domain or organisation (these rules name none);
+- the waiting list holds at most 64 requests (the next newcomer is refused `join_requests_full`) and one request per
+  account: a second sign-in of the same account replaces the first, whose watch ends `superseded`;
+- **who may claim:** only the node's own console: a caller on this machine's socket that also sends, in the
+  `Ahto-Write` header, the token `ahto write-token` prints (the gateway's `protocol.write_token` or `AHTO_WRITE_TOKEN`
+  when one is set, otherwise the token kept under the data dir). The gateway reads it once at start; it gates no write,
+  so a gateway with sign-in on and no `allow_remote` still needs no header for its writes. While no account is linked
+  yet, a caller on the socket without the token is refused first with `write_token_required` and nothing is stored;
+  after the first link, off the socket, and for the phone, a sign-in is ordinary and waits like any newcomer. If the
+  token cannot be kept under the data dir the founder claim is refused the same way: set `protocol.write_token` or
+  `AHTO_WRITE_TOKEN`. Forward the gateway's HTTP port only on 127.0.0.1: a gateway without `allow_remote` treats every
+  caller that arrives from loopback as on this machine, and a forwarder looks the same. On a host with several users,
+  any local user who can read the token can claim the founder until the first sign-in is made, so sign in at once after
+  founding;
+- the claim is open only while no account is linked to anyone. A sign-in started off this machine, or for the phone, never
+  claims it. Rules an admin writes later replace these, and the node never writes them again.
+
+Until a node has an identity service (before a network is founded on it, or before the gateway restarts after it),
+an identity call answers `400` (`failed_precondition`) with the reason `identity_off` (no network founded here) or `restart_required` (a
+network with `authority.member` is saved; restart the gateway) instead of "no route".
+
+### Cancel a sign-in
+
+`POST /v1/identity/provider/signins/{sign_in_id}/cancel` with `{completion_key}` (the key `StartProviderSignIn` gave
+the app that started it) ends a sign-in the person walked away from: its state, begin address, binding token and
+waiting request are spent, and a watch on it ends with the reason `cancelled`. Cancelling again is fine; any other
+caller, or a wrong key, is refused with `PERMISSION_DENIED`, an unknown id with `NOT_FOUND`.
+
+### The begin address
+
+`begin_url` is made from the address the caller reached the gateway on: its port when the host is `127.0.0.1`,
+`localhost` or `[::1]` (so a published port such as `127.0.0.1:8088` works from the host), always as
+`http://127.0.0.1:<port>/signin/begin/...`, and the provider's return address uses the same port. `X-Forwarded-Host` counts only
+with `protocol.allow_remote` and a peer on this machine or in `protocol.trusted_proxies`. Any other host gives the
+gateway's own port. The begin and callback routes still answer only a browser whose socket reaches the gateway
+from this machine, so a gateway in a container, whose peer is the bridge, still needs the app's own listener and
+`CompleteSignIn` (the `callback_port` form).
+
 ## Share a link
 
 An invite is shared as `https://<origin>/invite#<token>`. The token is in the fragment, so a browser never
@@ -517,6 +617,28 @@ person (or the credential id) signs out its sessions and stops the key; an invit
 same way. A suspended or revoked person is refused with 401, and a request that still sends their old session
 header is limited as a visitor, by address. A WebSocket asks again for each call, so an open socket loses the tester
 rate when the tester ends.
+
+
+## Temporary tester link (demo)
+
+**Temporary.** Until the signed-in area (the ahto.dev account) ships, testers can open `https://<demo domain>/tester`,
+pass a password and use the demo at the tester rate (`protocol.limits.tester`, ten times a visitor's by default), with
+no key and no invite. The signed-in area replaces this link and it is then removed (`ahto_tester_link: false`).
+It is off unless the host sets `ahto_tester_link: true` (`deploy/ansible/README.md`, "Temporary tester link").
+
+How it works, and why it cannot be forged:
+
+1. Caddy asks `/tester` for basic auth (user `tester`, a random password made on the host, kept only as a bcrypt hash in the
+   Caddyfile). On success it sets the cookie `ahto_tester` (`Secure; HttpOnly; SameSite=Strict`, 7 days) whose value is a
+   random shared secret in a root-owned file, and redirects to `/`.
+2. Caddy removes `X-Ahto-Tester` from every client's request. For the `/api` proxy it sets that header from the cookie's value.
+3. The gateway (`protocol.limits.tester_proxy`) accepts the header only from a loopback peer and only when it equals the same
+   secret (constant-time compare). Then the request is limited at the tester rates, per client address. A request with a wrong or
+   no secret, or from another peer, is limited as a visitor. The secret is never logged and the header is dropped after the check.
+
+The tester rate is the only thing the link gives: it is not a sign-in, grants no role and reads only what a visitor reads.
+Anyone holding the password (or the cookie) has it, so share it like a password and rotate it (delete
+`/etc/ahto/tester-link.secret` on the host and run the step again) when a tester should lose access.
 
 ## Grants
 
@@ -674,4 +796,4 @@ trust with the usual revoke.
 ## Not built yet
 
 - Sign-in on a network that is not a members network.
-- Sign-in through a provider, and passwords: not planned.
+- Passwords: not planned. Sign-in with Google or GitHub is built, see [Sign in with Google or GitHub](#sign-in-with-google-or-github); the built-in ahto apps for a fresh Mac and GitHub's device code flow are not built yet (RFC 0059, 2026-12-21).

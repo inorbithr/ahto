@@ -1936,6 +1936,7 @@ pub struct ExportAuditEventsResponse {
 /// ProviderConfig is one provider the network's sign-in rules turn on.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ProviderConfig {
+    /// Google or GitHub.
     #[prost(enumeration="Provider", tag="1")]
     pub provider: i32,
     /// The public client id of the network's app at the provider. The client secret is a
@@ -1946,12 +1947,14 @@ pub struct ProviderConfig {
     /// not sign in with this provider.
     #[prost(string, tag="3")]
     pub mobile_client_id: ::prost::alloc::string::String,
+    /// The app link the phone's browser returns to; it must be exactly the one the app uses.
     #[prost(string, tag="4")]
     pub mobile_redirect_uri: ::prost::alloc::string::String,
 }
 /// OrgRule maps a GitHub organisation, and optionally one team, to the grants a person gets.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct OrgRule {
+    /// The GitHub organisation's login.
     #[prost(string, tag="1")]
     pub org: ::prost::alloc::string::String,
     /// Empty means every member of the organisation.
@@ -2007,8 +2010,15 @@ pub struct SignInRules {
     /// and all signers together (0 means 10).
     #[prost(int32, tag="12")]
     pub removals_per_admin_hour: i32,
+    /// See removals_per_admin_hour.
     #[prost(int32, tag="13")]
     pub removals_per_network_hour: i32,
+    /// Set once, when a network is founded on this node: the first provider sign-in on this
+    /// machine binds the founder (the person of the node's own admin key) and every sign-in after
+    /// it is admitted by hand. It is open only while no account is linked to anyone, and it never
+    /// gives the founder a role the founder does not already hold.
+    #[prost(bool, tag="14")]
+    pub founder_signs_in_first: bool,
 }
 /// StartProviderSignInRequest starts a sign-in with an outside account (atlas/rfc/0059, 4.1).
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -2061,6 +2071,28 @@ pub struct StartProviderSignInResponse {
     /// browser.
     #[prost(string, tag="6")]
     pub begin_url: ::prost::alloc::string::String,
+    /// Set instead of authorization_url and begin_url when the provider signs the person in by a
+    /// code (GitHub's device flow, RFC 8628): the person types user_code at verification_uri,
+    /// and the gateway polls the provider in the background. WatchSignIn reports the rest.
+    #[prost(message, optional, tag="7")]
+    pub device: ::core::option::Option<DeviceAuthorization>,
+}
+/// DeviceAuthorization is what a person is shown to sign in by a code. The provider's device
+/// code stays in the gateway and is never sent.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DeviceAuthorization {
+    /// The short code to type at verification_uri.
+    #[prost(string, tag="1")]
+    pub user_code: ::prost::alloc::string::String,
+    /// The provider's page where the code is typed.
+    #[prost(string, tag="2")]
+    pub verification_uri: ::prost::alloc::string::String,
+    /// Seconds until the code stops working; the sign-in ends then with state_expired.
+    #[prost(int32, tag="3")]
+    pub expires_in: i32,
+    /// Seconds the gateway waits between polls (the provider's, raised when it says slow_down).
+    #[prost(int32, tag="4")]
+    pub interval: i32,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CompleteSignInRequest {
@@ -2077,6 +2109,18 @@ pub struct CompleteSignInRequest {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CompleteSignInResponse {
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CancelSignInRequest {
+    /// The sign_in_id StartProviderSignIn gave.
+    #[prost(string, tag="1")]
+    pub sign_in_id: ::prost::alloc::string::String,
+    /// The completion_key StartProviderSignIn gave the starting caller: only that caller may cancel.
+    #[prost(bytes="vec", tag="2")]
+    pub completion_key: ::prost::alloc::vec::Vec<u8>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CancelSignInResponse {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WatchSignInRequest {
@@ -2264,6 +2308,93 @@ pub struct BindDeviceKeyResponse {
     /// False when the key was bound already (a re-sign-in).
     #[prost(bool, tag="4")]
     pub added: bool,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetSignInRulesRequest {
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GetSignInRulesResponse {
+    #[prost(message, optional, tag="1")]
+    pub rules: ::core::option::Option<SignInRules>,
+    /// One per provider the rules turn on.
+    #[prost(message, repeated, tag="2")]
+    pub providers: ::prost::alloc::vec::Vec<ProviderStatus>,
+}
+/// SetSignInRulesRequest carries the whole set; there is no merge.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SetSignInRulesRequest {
+    /// The whole set, which replaces the one in force.
+    #[prost(message, optional, tag="1")]
+    pub rules: ::core::option::Option<SignInRules>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SetSignInRulesResponse {
+    #[prost(message, optional, tag="1")]
+    pub rules: ::core::option::Option<SignInRules>,
+    #[prost(message, repeated, tag="2")]
+    pub providers: ::prost::alloc::vec::Vec<ProviderStatus>,
+}
+/// ProviderStatus says whether one provider can sign people in on this node.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProviderStatus {
+    #[prost(enumeration="Provider", tag="1")]
+    pub provider: i32,
+    /// The public client id in the rules.
+    #[prost(string, tag="2")]
+    pub client_id: ::prost::alloc::string::String,
+    /// The client secret file named by the node's setting was read.
+    #[prost(bool, tag="3")]
+    pub secret_present: bool,
+}
+/// SignInRequest is a newcomer an admin must admit.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SignInRequest {
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    #[prost(enumeration="Provider", tag="2")]
+    pub provider: i32,
+    /// Admin-only text, as FinishProviderSignInResponse.account_label.
+    #[prost(string, tag="3")]
+    pub account_label: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub device_label: ::prost::alloc::string::String,
+    /// What the rules would give.
+    #[prost(string, repeated, tag="5")]
+    pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(message, optional, tag="6")]
+    pub created_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    #[prost(message, optional, tag="7")]
+    pub expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListSignInRequestsRequest {
+    /// At most this many requests (default 50, at most 200).
+    #[prost(int32, tag="1")]
+    pub page_size: i32,
+    /// The next_page_token of the last page.
+    #[prost(string, tag="2")]
+    pub page_token: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ListSignInRequestsResponse {
+    #[prost(message, repeated, tag="1")]
+    pub requests: ::prost::alloc::vec::Vec<SignInRequest>,
+    #[prost(string, tag="2")]
+    pub next_page_token: ::prost::alloc::string::String,
+    #[prost(int64, tag="3")]
+    pub total_size: i64,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DecideSignInRequestRequest {
+    /// The request's id, from ListSignInRequests.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    /// True lets the newcomer bind a device key; false refuses the sign-in.
+    #[prost(bool, tag="2")]
+    pub approve: bool,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DecideSignInRequestResponse {
 }
 /// The signature algorithm of a key. The numbers are the key-type tag of the log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]

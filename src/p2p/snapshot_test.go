@@ -1256,17 +1256,13 @@ func TestEntryTimeUpperBound(t *testing.T) {
 	}
 }
 
-// Production takes no KindMinReader 8 until a service writes it; the switch allows it.
-func TestProductionRefusesReader8(t *testing.T) {
+// Production takes KindMinReader up to ssoReader, the newest a service writes (SetSignInRules),
+// and refuses one above it, so a leaked CA cannot fence every node.
+func TestProductionRefusesReaderAboveSso(t *testing.T) {
 	f := newV2(t)
-	d := Draft{Kind: KindMinReader, Arg: timeReader}
-	if _, err := f.log.Add(f.ca, d); err == nil || !strings.Contains(err.Error(), "is above 7, the newest there is") {
-		t.Fatalf("a production node took reader 8: %v", err)
-	}
-	allowNewestReader(t)
-	f.add(t, f.ca, d)
-	if f.log.Snapshot().Rotation().MinReader != timeReader {
-		t.Fatal("the switch did not allow reader 8")
+	d := Draft{Kind: KindMinReader, Arg: ssoReader + 1}
+	if _, err := f.log.Add(f.ca, d); err == nil || !strings.Contains(err.Error(), "is above 10, the newest there is") {
+		t.Fatalf("a production node took reader 11: %v", err)
 	}
 }
 

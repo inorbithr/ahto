@@ -73,7 +73,12 @@ const (
 	IdentityService_FinishProviderSignIn_FullMethodName   = "/ahto.identity.v1.IdentityService/FinishProviderSignIn"
 	IdentityService_CompleteSignIn_FullMethodName         = "/ahto.identity.v1.IdentityService/CompleteSignIn"
 	IdentityService_WatchSignIn_FullMethodName            = "/ahto.identity.v1.IdentityService/WatchSignIn"
+	IdentityService_CancelSignIn_FullMethodName           = "/ahto.identity.v1.IdentityService/CancelSignIn"
 	IdentityService_BindDeviceKey_FullMethodName          = "/ahto.identity.v1.IdentityService/BindDeviceKey"
+	IdentityService_GetSignInRules_FullMethodName         = "/ahto.identity.v1.IdentityService/GetSignInRules"
+	IdentityService_SetSignInRules_FullMethodName         = "/ahto.identity.v1.IdentityService/SetSignInRules"
+	IdentityService_ListSignInRequests_FullMethodName     = "/ahto.identity.v1.IdentityService/ListSignInRequests"
+	IdentityService_DecideSignInRequest_FullMethodName    = "/ahto.identity.v1.IdentityService/DecideSignInRequest"
 )
 
 // IdentityServiceClient is the client API for IdentityService service.
@@ -296,12 +301,32 @@ type IdentityServiceClient interface {
 	// key, pending approval, refused, expired. The app never sees a code, a verifier or a
 	// provider token. The sign_in_id (256 random bits) is the capability. No session.
 	WatchSignIn(ctx context.Context, in *WatchSignInRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSignInResponse], error)
+	// Ends a sign-in the caller started and no longer wants: its state is spent like a finished
+	// one, and a watch on it ends with the reason cancelled. Idempotent: a sign-in already
+	// cancelled, finished or expired answers OK. Needs the completion_key StartProviderSignIn
+	// gave the starting caller; a wrong one is refused with PERMISSION_DENIED, an unknown
+	// sign_in_id with NOT_FOUND. No session.
+	CancelSignIn(ctx context.Context, in *CancelSignInRequest, opts ...grpc.CallOption) (*CancelSignInResponse, error)
 	// Binds a device key to the person a provider sign-in proved, with the binding token the
 	// watch gave and a possession proof over a nonce of CreateSignInChallenge. A newcomer is
 	// made a person first (an invite, a join and a link, as one sequence of log entries); a
 	// known person gains a credential and a fresh link. The key must hash to the
 	// device_key_hash given at the start. Signs the person in. No session.
 	BindDeviceKey(ctx context.Context, in *BindDeviceKeyRequest, opts ...grpc.CallOption) (*BindDeviceKeyResponse, error)
+	// Returns the network's sign-in rules now in force (empty when none were ever set) and, per
+	// provider, whether this node holds its client secret. Admins read it to edit it.
+	GetSignInRules(ctx context.Context, in *GetSignInRulesRequest, opts ...grpc.CallOption) (*GetSignInRulesResponse, error)
+	// Replaces the whole rule set (no field-by-field merge) with one signed KindSsoRules entry.
+	// Admins only. INVALID_ARGUMENT when a rule grants network.admin or any gated role, names an
+	// unknown grant, or breaks a limit. FAILED_PRECONDITION (needs_approval) while a holder set
+	// stands and k holders have not approved this exact set (class D).
+	SetSignInRules(ctx context.Context, in *SetSignInRulesRequest, opts ...grpc.CallOption) (*SetSignInRulesResponse, error)
+	// Lists the newcomers waiting for an admin's approval (admit_by_hand), oldest first. Admins only.
+	ListSignInRequests(ctx context.Context, in *ListSignInRequestsRequest, opts ...grpc.CallOption) (*ListSignInRequestsResponse, error)
+	// Approves or denies one waiting newcomer. An approval lets the newcomer's WatchSignIn
+	// continue with BIND_DEVICE; a denial ends it as refused. NOT_FOUND when the request is
+	// unknown, decided or expired. Admins only.
+	DecideSignInRequest(ctx context.Context, in *DecideSignInRequestRequest, opts ...grpc.CallOption) (*DecideSignInRequestResponse, error)
 }
 
 type identityServiceClient struct {
@@ -739,10 +764,60 @@ func (c *identityServiceClient) WatchSignIn(ctx context.Context, in *WatchSignIn
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type IdentityService_WatchSignInClient = grpc.ServerStreamingClient[WatchSignInResponse]
 
+func (c *identityServiceClient) CancelSignIn(ctx context.Context, in *CancelSignInRequest, opts ...grpc.CallOption) (*CancelSignInResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CancelSignInResponse)
+	err := c.cc.Invoke(ctx, IdentityService_CancelSignIn_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *identityServiceClient) BindDeviceKey(ctx context.Context, in *BindDeviceKeyRequest, opts ...grpc.CallOption) (*BindDeviceKeyResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(BindDeviceKeyResponse)
 	err := c.cc.Invoke(ctx, IdentityService_BindDeviceKey_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *identityServiceClient) GetSignInRules(ctx context.Context, in *GetSignInRulesRequest, opts ...grpc.CallOption) (*GetSignInRulesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetSignInRulesResponse)
+	err := c.cc.Invoke(ctx, IdentityService_GetSignInRules_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *identityServiceClient) SetSignInRules(ctx context.Context, in *SetSignInRulesRequest, opts ...grpc.CallOption) (*SetSignInRulesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetSignInRulesResponse)
+	err := c.cc.Invoke(ctx, IdentityService_SetSignInRules_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *identityServiceClient) ListSignInRequests(ctx context.Context, in *ListSignInRequestsRequest, opts ...grpc.CallOption) (*ListSignInRequestsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSignInRequestsResponse)
+	err := c.cc.Invoke(ctx, IdentityService_ListSignInRequests_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *identityServiceClient) DecideSignInRequest(ctx context.Context, in *DecideSignInRequestRequest, opts ...grpc.CallOption) (*DecideSignInRequestResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DecideSignInRequestResponse)
+	err := c.cc.Invoke(ctx, IdentityService_DecideSignInRequest_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -969,12 +1044,32 @@ type IdentityServiceServer interface {
 	// key, pending approval, refused, expired. The app never sees a code, a verifier or a
 	// provider token. The sign_in_id (256 random bits) is the capability. No session.
 	WatchSignIn(*WatchSignInRequest, grpc.ServerStreamingServer[WatchSignInResponse]) error
+	// Ends a sign-in the caller started and no longer wants: its state is spent like a finished
+	// one, and a watch on it ends with the reason cancelled. Idempotent: a sign-in already
+	// cancelled, finished or expired answers OK. Needs the completion_key StartProviderSignIn
+	// gave the starting caller; a wrong one is refused with PERMISSION_DENIED, an unknown
+	// sign_in_id with NOT_FOUND. No session.
+	CancelSignIn(context.Context, *CancelSignInRequest) (*CancelSignInResponse, error)
 	// Binds a device key to the person a provider sign-in proved, with the binding token the
 	// watch gave and a possession proof over a nonce of CreateSignInChallenge. A newcomer is
 	// made a person first (an invite, a join and a link, as one sequence of log entries); a
 	// known person gains a credential and a fresh link. The key must hash to the
 	// device_key_hash given at the start. Signs the person in. No session.
 	BindDeviceKey(context.Context, *BindDeviceKeyRequest) (*BindDeviceKeyResponse, error)
+	// Returns the network's sign-in rules now in force (empty when none were ever set) and, per
+	// provider, whether this node holds its client secret. Admins read it to edit it.
+	GetSignInRules(context.Context, *GetSignInRulesRequest) (*GetSignInRulesResponse, error)
+	// Replaces the whole rule set (no field-by-field merge) with one signed KindSsoRules entry.
+	// Admins only. INVALID_ARGUMENT when a rule grants network.admin or any gated role, names an
+	// unknown grant, or breaks a limit. FAILED_PRECONDITION (needs_approval) while a holder set
+	// stands and k holders have not approved this exact set (class D).
+	SetSignInRules(context.Context, *SetSignInRulesRequest) (*SetSignInRulesResponse, error)
+	// Lists the newcomers waiting for an admin's approval (admit_by_hand), oldest first. Admins only.
+	ListSignInRequests(context.Context, *ListSignInRequestsRequest) (*ListSignInRequestsResponse, error)
+	// Approves or denies one waiting newcomer. An approval lets the newcomer's WatchSignIn
+	// continue with BIND_DEVICE; a denial ends it as refused. NOT_FOUND when the request is
+	// unknown, decided or expired. Admins only.
+	DecideSignInRequest(context.Context, *DecideSignInRequestRequest) (*DecideSignInRequestResponse, error)
 	mustEmbedUnimplementedIdentityServiceServer()
 }
 
@@ -1105,8 +1200,23 @@ func (UnimplementedIdentityServiceServer) CompleteSignIn(context.Context, *Compl
 func (UnimplementedIdentityServiceServer) WatchSignIn(*WatchSignInRequest, grpc.ServerStreamingServer[WatchSignInResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchSignIn not implemented")
 }
+func (UnimplementedIdentityServiceServer) CancelSignIn(context.Context, *CancelSignInRequest) (*CancelSignInResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CancelSignIn not implemented")
+}
 func (UnimplementedIdentityServiceServer) BindDeviceKey(context.Context, *BindDeviceKeyRequest) (*BindDeviceKeyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method BindDeviceKey not implemented")
+}
+func (UnimplementedIdentityServiceServer) GetSignInRules(context.Context, *GetSignInRulesRequest) (*GetSignInRulesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSignInRules not implemented")
+}
+func (UnimplementedIdentityServiceServer) SetSignInRules(context.Context, *SetSignInRulesRequest) (*SetSignInRulesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetSignInRules not implemented")
+}
+func (UnimplementedIdentityServiceServer) ListSignInRequests(context.Context, *ListSignInRequestsRequest) (*ListSignInRequestsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSignInRequests not implemented")
+}
+func (UnimplementedIdentityServiceServer) DecideSignInRequest(context.Context, *DecideSignInRequestRequest) (*DecideSignInRequestResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DecideSignInRequest not implemented")
 }
 func (UnimplementedIdentityServiceServer) mustEmbedUnimplementedIdentityServiceServer() {}
 func (UnimplementedIdentityServiceServer) testEmbeddedByValue()                         {}
@@ -1828,6 +1938,24 @@ func _IdentityService_WatchSignIn_Handler(srv interface{}, stream grpc.ServerStr
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type IdentityService_WatchSignInServer = grpc.ServerStreamingServer[WatchSignInResponse]
 
+func _IdentityService_CancelSignIn_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelSignInRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).CancelSignIn(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_CancelSignIn_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).CancelSignIn(ctx, req.(*CancelSignInRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _IdentityService_BindDeviceKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(BindDeviceKeyRequest)
 	if err := dec(in); err != nil {
@@ -1842,6 +1970,78 @@ func _IdentityService_BindDeviceKey_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(IdentityServiceServer).BindDeviceKey(ctx, req.(*BindDeviceKeyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IdentityService_GetSignInRules_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSignInRulesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).GetSignInRules(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_GetSignInRules_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).GetSignInRules(ctx, req.(*GetSignInRulesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IdentityService_SetSignInRules_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetSignInRulesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).SetSignInRules(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_SetSignInRules_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).SetSignInRules(ctx, req.(*SetSignInRulesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IdentityService_ListSignInRequests_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSignInRequestsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).ListSignInRequests(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_ListSignInRequests_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).ListSignInRequests(ctx, req.(*ListSignInRequestsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IdentityService_DecideSignInRequest_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DecideSignInRequestRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).DecideSignInRequest(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_DecideSignInRequest_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).DecideSignInRequest(ctx, req.(*DecideSignInRequestRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -2002,8 +2202,28 @@ var IdentityService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _IdentityService_CompleteSignIn_Handler,
 		},
 		{
+			MethodName: "CancelSignIn",
+			Handler:    _IdentityService_CancelSignIn_Handler,
+		},
+		{
 			MethodName: "BindDeviceKey",
 			Handler:    _IdentityService_BindDeviceKey_Handler,
+		},
+		{
+			MethodName: "GetSignInRules",
+			Handler:    _IdentityService_GetSignInRules_Handler,
+		},
+		{
+			MethodName: "SetSignInRules",
+			Handler:    _IdentityService_SetSignInRules_Handler,
+		},
+		{
+			MethodName: "ListSignInRequests",
+			Handler:    _IdentityService_ListSignInRequests_Handler,
+		},
+		{
+			MethodName: "DecideSignInRequest",
+			Handler:    _IdentityService_DecideSignInRequest_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

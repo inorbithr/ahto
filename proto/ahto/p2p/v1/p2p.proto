@@ -22,13 +22,23 @@ option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1;p2pv1";
 // P2PService reports this node's networks, its own state in each, its peers and the
 // members its network's log names.
 service P2PService {
-  // Makes a Personal network on this node, the way `ahto p2p init --save` does: adds a
-  // network that admits from a peer list (no CA) to the saved settings and makes this
-  // node's key for it. The response carries the peer ID to give the other nodes. The
-  // network starts at the next restart of the gateway. Errors: INVALID_ARGUMENT for an
-  // empty or bad id; ALREADY_EXISTS for a network that exists already; FAILED_PRECONDITION
-  // for a settings file that cannot take it (none saved, set by hand, unreadable); INTERNAL
-  // when the key or the settings file cannot be written.
+  // Makes a network on this node, the way `ahto p2p init --save` does: adds a network to
+  // the saved settings and makes this node's key for it. By default the network admits from
+  // a peer list (no CA). With takes_invites it also makes the network's CA key and the
+  // membership log's genesis entry and saves the ca line, so CreateInvite works at once; any
+  // failure removes the CA key and log this call made. The response carries the peer ID to
+  // give the other nodes, and with takes_invites the fingerprint. The network starts at the
+  // next restart of the gateway. Errors: INVALID_ARGUMENT for an empty or bad id (reasons
+  // network_required, network_invalid); ALREADY_EXISTS for a network that exists already;
+  // FAILED_PRECONDITION for a settings file that cannot take it (none saved, set by hand,
+  // unreadable), reason settings_invalid when the settings with the new network do not load
+  // (the message names the field). A global p2p.announce with exactly one network already
+  // there is refused with settings_invalid, field p2p.announce, and ErrorInfo metadata
+  // can_move_announce=true: call again with move_announce. With two networks or more it is
+  // refused with no such metadata. FAILED_PRECONDITION with reason no_free_port when no free
+  // port can be found for a second network (the message names the ports tried). INTERNAL
+  // when the key, the CA, the log or the settings file cannot be written; the message says
+  // when the node key was kept and will be reused.
   rpc CreateNetwork(CreateNetworkRequest) returns (CreateNetworkResponse) {
     option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
@@ -56,9 +66,12 @@ service P2PService {
   // the peer ID for the admin to admit. The network starts at the next restart of the
   // gateway. The invite is not stored or logged. For a network with a pre-shared key the
   // response also carries a grant key for the admin's `admit --grant`. Errors: INVALID_ARGUMENT
-  // for an invite that does not read, verify or match the fingerprint, an expired one;
-  // ALREADY_EXISTS for a network in the settings already; FAILED_PRECONDITION
-  // for a settings file that cannot take it; INTERNAL when the key or the file cannot be written.
+  // for an invite that does not read, verify or match the fingerprint, an expired one
+  // (reason invite_invalid); ALREADY_EXISTS for a network in the settings already;
+  // FAILED_PRECONDITION for a settings file that cannot take it (reasons settings_invalid,
+  // join_conflict, no_free_port; a global p2p.announce with one network there carries
+  // metadata can_move_announce=true, as CreateNetwork); INTERNAL when the key or the file
+  // cannot be written (reason join_write_failed).
   rpc JoinNetwork(JoinNetworkRequest) returns (JoinNetworkResponse) {
     option (ahto.options.v1.needs) = NEED_ADMIN;
     option (ahto.base.v1.tool) = {secret: true};
@@ -521,6 +534,10 @@ message JoinNetworkRequest {
   // This network's own listen multiaddrs, for a node in server mode that is in another
   // network too.
   repeated string listen = 4;
+  // Move a global p2p.announce into the one network already there, so this second network can
+  // be added (each network then sets its own announce). Without it that case is refused
+  // (settings_invalid, metadata can_move_announce=true).
+  bool move_announce = 5;
 }
 
 // JoinNetworkResponse is the output of JoinNetwork.
@@ -540,6 +557,8 @@ message JoinNetworkResponse {
   // For a network with a pre-shared key: the key the admin's `admit --grant` seals the
   // key to, to send with the peer ID. Empty otherwise.
   string grant_key = 7;
+  // The id of the network the global p2p.announce moved into, when move_announce moved it.
+  string moved_announce_to = 8;
 }
 
 // CreateNetworkRequest is the input of CreateNetwork.
@@ -549,6 +568,13 @@ message CreateNetworkRequest {
   // This network's own listen multiaddrs, for a node in server mode that is in another
   // network too. Empty takes p2p.listen.
   repeated string listen = 2;
+  // Make a network that takes invites: also makes its CA key and the membership log's genesis
+  // and saves the ca line, so CreateInvite works at once (the CA key stays on this node).
+  bool takes_invites = 3;
+  // Move a global p2p.announce into the one network already there, so this second network can
+  // be added. Without it that case is refused (settings_invalid, metadata
+  // can_move_announce=true).
+  bool move_announce = 4;
 }
 
 // CreateNetworkResponse is the output of CreateNetwork.
@@ -561,6 +587,13 @@ message CreateNetworkResponse {
   string settings = 3;
   // Always true: the gateway starts the network at its next restart.
   bool restart_required = 4;
+  // Whether the network takes invites (the request's takes_invites): this node holds its CA
+  // key. ListNetworks and GetSelf say it with holds_ca_key.
+  bool takes_invites = 5;
+  // The network's fingerprint, with takes_invites; empty otherwise.
+  string fingerprint = 6;
+  // The id of the network the global p2p.announce moved into, when move_announce moved it.
+  string moved_announce_to = 7;
 }
 
 // AdmitMemberRequest is the input of AdmitMember. It holds secrets.

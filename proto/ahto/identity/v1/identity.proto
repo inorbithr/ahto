@@ -449,6 +449,18 @@ service IdentityService {
     option (ahto.options.v1.long_lived) = true;
     option (google.api.http) = {get: "/v1/identity/provider/signins/{sign_in_id}/watch"};
   }
+  // Ends a sign-in the caller started and no longer wants: its state is spent like a finished
+  // one, and a watch on it ends with the reason cancelled. Idempotent: a sign-in already
+  // cancelled, finished or expired answers OK. Needs the completion_key StartProviderSignIn
+  // gave the starting caller; a wrong one is refused with PERMISSION_DENIED, an unknown
+  // sign_in_id with NOT_FOUND. No session.
+  rpc CancelSignIn(CancelSignInRequest) returns (CancelSignInResponse) {
+    option (ahto.options.v1.needs) = NEED_PUBLIC;
+    option (google.api.http) = {
+      post: "/v1/identity/provider/signins/{sign_in_id}/cancel"
+      body: "*"
+    };
+  }
   // Binds a device key to the person a provider sign-in proved, with the binding token the
   // watch gave and a possession proof over a nonce of CreateSignInChallenge. A newcomer is
   // made a person first (an invite, a join and a link, as one sequence of log entries); a
@@ -458,6 +470,41 @@ service IdentityService {
     option (ahto.options.v1.needs) = NEED_PUBLIC;
     option (google.api.http) = {
       post: "/v1/identity/provider/bind"
+      body: "*"
+    };
+  }
+
+  // Returns the network's sign-in rules now in force (empty when none were ever set) and, per
+  // provider, whether this node holds its client secret. Admins read it to edit it.
+  rpc GetSignInRules(GetSignInRulesRequest) returns (GetSignInRulesResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/identity/signin-rules"};
+  }
+  // Replaces the whole rule set (no field-by-field merge) with one signed KindSsoRules entry.
+  // Admins only. INVALID_ARGUMENT when a rule grants network.admin or any gated role, names an
+  // unknown grant, or breaks a limit. FAILED_PRECONDITION (needs_approval) while a holder set
+  // stands and k holders have not approved this exact set (class D).
+  rpc SetSignInRules(SetSignInRulesRequest) returns (SetSignInRulesResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (google.api.http) = {
+      post: "/v1/identity/signin-rules"
+      body: "*"
+    };
+  }
+  // Lists the newcomers waiting for an admin's approval (admit_by_hand), oldest first. Admins only.
+  rpc ListSignInRequests(ListSignInRequestsRequest) returns (ListSignInRequestsResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/identity/signin-requests"};
+  }
+  // Approves or denies one waiting newcomer. An approval lets the newcomer's WatchSignIn
+  // continue with BIND_DEVICE; a denial ends it as refused. NOT_FOUND when the request is
+  // unknown, decided or expired. Admins only.
+  rpc DecideSignInRequest(DecideSignInRequestRequest) returns (DecideSignInRequestResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (google.api.http) = {
+      post: "/v1/identity/signin-requests/decide"
       body: "*"
     };
   }
@@ -1733,6 +1780,7 @@ enum Provider {
 
 // ProviderConfig is one provider the network's sign-in rules turn on.
 message ProviderConfig {
+  // Google or GitHub.
   Provider provider = 1;
   // The public client id of the network's app at the provider. The client secret is a
   // setting of the authority node and never goes in the log.
@@ -1740,11 +1788,13 @@ message ProviderConfig {
   // A second public client for the phone app: its app-link redirect. Empty: the phone does
   // not sign in with this provider.
   string mobile_client_id = 3;
+  // The app link the phone's browser returns to; it must be exactly the one the app uses.
   string mobile_redirect_uri = 4;
 }
 
 // OrgRule maps a GitHub organisation, and optionally one team, to the grants a person gets.
 message OrgRule {
+  // The GitHub organisation's login.
   string org = 1;
   // Empty means every member of the organisation.
   string team = 2;
@@ -1785,7 +1835,13 @@ message SignInRules {
   // Ungated removals and suspensions one signer may make per hour of log time (0 means 5),
   // and all signers together (0 means 10).
   int32 removals_per_admin_hour = 12;
+  // See removals_per_admin_hour.
   int32 removals_per_network_hour = 13;
+  // Set once, when a network is founded on this node: the first provider sign-in on this
+  // machine binds the founder (the person of the node's own admin key) and every sign-in after
+  // it is admitted by hand. It is open only while no account is linked to anyone, and it never
+  // gives the founder a role the founder does not already hold.
+  bool founder_signs_in_first = 14;
 }
 
 // StartProviderSignInRequest starts a sign-in with an outside account (atlas/rfc/0059, 4.1).
@@ -1825,6 +1881,23 @@ message StartProviderSignInResponse {
   // http://127.0.0.1:<port>/signin/begin/<single-use nonce>: what the app opens in the
   // browser.
   string begin_url = 6;
+  // Set instead of authorization_url and begin_url when the provider signs the person in by a
+  // code (GitHub's device flow, RFC 8628): the person types user_code at verification_uri,
+  // and the gateway polls the provider in the background. WatchSignIn reports the rest.
+  DeviceAuthorization device = 7;
+}
+
+// DeviceAuthorization is what a person is shown to sign in by a code. The provider's device
+// code stays in the gateway and is never sent.
+message DeviceAuthorization {
+  // The short code to type at verification_uri.
+  string user_code = 1;
+  // The provider's page where the code is typed.
+  string verification_uri = 2;
+  // Seconds until the code stops working; the sign-in ends then with state_expired.
+  int32 expires_in = 3;
+  // Seconds the gateway waits between polls (the provider's, raised when it says slow_down).
+  int32 interval = 4;
 }
 
 message CompleteSignInRequest {
@@ -1838,6 +1911,15 @@ message CompleteSignInRequest {
 }
 
 message CompleteSignInResponse {}
+
+message CancelSignInRequest {
+  // The sign_in_id StartProviderSignIn gave.
+  string sign_in_id = 1;
+  // The completion_key StartProviderSignIn gave the starting caller: only that caller may cancel.
+  bytes completion_key = 2;
+}
+
+message CancelSignInResponse {}
 
 message WatchSignInRequest {
   // The sign_in_id StartProviderSignIn gave: 256 random bits, the capability to watch that one sign-in.
@@ -1931,3 +2013,66 @@ message BindDeviceKeyResponse {
   // False when the key was bound already (a re-sign-in).
   bool added = 4;
 }
+
+message GetSignInRulesRequest {}
+
+message GetSignInRulesResponse {
+  SignInRules rules = 1;
+  // One per provider the rules turn on.
+  repeated ProviderStatus providers = 2;
+}
+
+// SetSignInRulesRequest carries the whole set; there is no merge.
+message SetSignInRulesRequest {
+  // The whole set, which replaces the one in force.
+  SignInRules rules = 1;
+}
+
+message SetSignInRulesResponse {
+  SignInRules rules = 1;
+  repeated ProviderStatus providers = 2;
+}
+
+// ProviderStatus says whether one provider can sign people in on this node.
+message ProviderStatus {
+  Provider provider = 1;
+  // The public client id in the rules.
+  string client_id = 2;
+  // The client secret file named by the node's setting was read.
+  bool secret_present = 3;
+}
+
+// SignInRequest is a newcomer an admin must admit.
+message SignInRequest {
+  string id = 1;
+  Provider provider = 2;
+  // Admin-only text, as FinishProviderSignInResponse.account_label.
+  string account_label = 3;
+  string device_label = 4;
+  // What the rules would give.
+  repeated string grants = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp expires_at = 7;
+}
+
+message ListSignInRequestsRequest {
+  // At most this many requests (default 50, at most 200).
+  int32 page_size = 1;
+  // The next_page_token of the last page.
+  string page_token = 2;
+}
+
+message ListSignInRequestsResponse {
+  repeated SignInRequest requests = 1;
+  string next_page_token = 2;
+  int64 total_size = 3;
+}
+
+message DecideSignInRequestRequest {
+  // The request's id, from ListSignInRequests.
+  string id = 1;
+  // True lets the newcomer bind a device key; false refuses the sign-in.
+  bool approve = 2;
+}
+
+message DecideSignInRequestResponse {}

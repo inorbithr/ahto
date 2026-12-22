@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"log/slog"
 	"net/netip"
 	"slices"
 	"strings"
@@ -53,8 +54,15 @@ func outsideDialable(a ma.Multiaddr) bool {
 // from peers must pass outsideDialable. Sorted, without duplicates, at most phoneMaxRelayAddrs. A
 // relay with no such address, and a member that is no relay, give nothing.
 func (nd *Node) RelayAddrs() []string {
-	var out []string
+	out, _, _ := nd.relayAddrsWhy()
+	return out
+}
+
+// relayAddrsWhy is RelayAddrs with the count of relay-role entries and of those that gave no
+// address, so a log line can say why the list is empty.
+func (nd *Node) relayAddrsWhy() (out []string, relays, skipped int) {
 	for _, e := range nd.relayEntries() {
+		relays++
 		var addrs []ma.Multiaddr
 		for _, a := range e.configured {
 			if _, err := a.ValueForProtocol(ma.P_CIRCUIT); err != nil && !localOnlyUnspecified(a) {
@@ -67,10 +75,12 @@ func (nd *Node) RelayAddrs() []string {
 			}
 		}
 		if len(addrs) == 0 {
+			skipped++
 			continue
 		}
 		full, err := peer.AddrInfoToP2pAddrs(&peer.AddrInfo{ID: e.id, Addrs: addrs})
 		if err != nil {
+			skipped++
 			continue
 		}
 		for _, a := range full {
@@ -82,7 +92,7 @@ func (nd *Node) RelayAddrs() []string {
 	if len(out) > phoneMaxRelayAddrs {
 		out = out[:phoneMaxRelayAddrs]
 	}
-	return out
+	return out, relays, skipped
 }
 
 // localOnlyUnspecified is an address no host could dial even when configured: 0.0.0.0 or ::.
@@ -98,10 +108,22 @@ func localOnlyUnspecified(a ma.Multiaddr) bool {
 
 // SetRelayAddrs tells the hub the relay addresses for the phones. They go out in each hello, and in
 // a status frame to the connected phones when the list changed. Only a count is ever logged.
-func (h *PhoneHub) SetRelayAddrs(addrs []string) {
+func (h *PhoneHub) SetRelayAddrs(addrs []string) { h.setRelayAddrsCounted(addrs, 0, 0) }
+
+// setRelayAddrsCounted is SetRelayAddrs with how many relays the node knows and how many gave no
+// address. It logs one line when the list or those counts change, never the addresses.
+func (h *PhoneHub) setRelayAddrsCounted(addrs []string, relays, skipped int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if slices.Equal(h.relayAddrs, addrs) {
+	same := slices.Equal(h.relayAddrs, addrs)
+	why := [2]int{relays, skipped}
+	if same && h.relayWhy == why {
+		return
+	}
+	before := len(h.relayAddrs)
+	h.relayWhy = why
+	slog.Info("p2p: phone relay addresses", "network", h.network, "count", len(addrs), "before", before, "relays", relays, "skipped", skipped)
+	if same {
 		return
 	}
 	h.relayAddrs = addrs

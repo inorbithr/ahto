@@ -46,6 +46,11 @@ const (
 
 // Options is what the gateway needs besides its settings.
 type Options struct {
+	// ConsoleToken is the token that marks a caller as the node's console (Caller.Console) when
+	// it differs from the write token: a gateway with sign-in on and no allow_remote requires no
+	// write token, but its console still proves itself with the kept one `ahto write-token`
+	// prints. It never gates a write. Empty: the write token is used.
+	ConsoleToken string
 	// Version and Environment are reported by the base service and the MCP server.
 	Version, Environment string
 	// Logger receives one line per forwarded call and the registry's warnings.
@@ -89,6 +94,11 @@ type Options struct {
 	// Binary are the rpcs that also answer in a binary format on the WebSocket surface,
 	// for a call frame that asks for it (binary.go).
 	Binary []Binary
+	// MCPResult, when set, may change the answer a tool gives on MCP and add content parts
+	// to it, such as an image (atlas/rfc/0066, phase 4). It gets the rpc and its JSON answer
+	// and returns the text to send and the parts to send beside it. It runs only for the
+	// rpcs of the program that set it, and must return raw as it was for any other.
+	MCPResult func(ctx context.Context, rpc *transcode.Rpc, raw []byte) ([]byte, []mcp.Content)
 	// Authorize, when set, decides every call before Invoke forwards it (principal.go).
 	// Nil lets every call through, as the gateway did before sign-in.
 	Authorize Authorize
@@ -124,6 +134,10 @@ type Options struct {
 	// Authority is the network authority the base service's WatchStatus reports
 	// (identity.Service.AuthorityStatus). Nil leaves it out.
 	Authority func() *identityv1.GetAuthorityStatusResponse
+	// IdentityOff, when set, says why this gateway has no identity service (ReasonIdentityOff,
+	// ReasonRestartRequired) and what to do; a call to an identity rpc then answers
+	// FAILED_PRECONDITION with that reason, not a bare "no route". Unused while identity is on.
+	IdentityOff func(ctx context.Context) (reason, message string)
 	// Grants names the grants the caller of a GetInfo holds (identity.Service.Grants).
 	Grants func(ctx context.Context) []string
 	// UI is the built web app, answered at "/" with the gateway also below /api (ui.go).
@@ -176,22 +190,24 @@ type Local struct {
 
 // Gateway holds the backends and the table of what they offer.
 type Gateway struct {
-	streams    holds       // the open streams of each person
-	open       openStreams // the rechecked streams of each person, for Kick
-	settings   Settings
-	opts       Options
-	started    time.Time
-	claimLimit time.Duration  // bounds the record write of a key, and the Outcome call of a stale one
-	trusted    []netip.Prefix // protocol.trusted_proxies, parsed
-	writeToken string         // required in the Ahto-Write header on writes when identity is off (atlas/studies/0036)
-	backends   []*backend     // base first, then by name; the slice never changes
-	pipe       *inproc.Pipe   // the local services
-	passthru   *grpc.Server   // the gRPC surface
-	broker     broker         // the MQTT surface
-	ctx        context.Context
-	cancel     context.CancelFunc
+	streams      holds       // the open streams of each person
+	open         openStreams // the rechecked streams of each person, for Kick
+	settings     Settings
+	opts         Options
+	started      time.Time
+	claimLimit   time.Duration  // bounds the record write of a key, and the Outcome call of a stale one
+	trusted      []netip.Prefix // protocol.trusted_proxies, parsed
+	consoleToken string         // the token behind Caller.Console: Options.ConsoleToken, else writeToken
+	writeToken   string         // required in the Ahto-Write header on writes when identity is off (atlas/studies/0036)
+	backends     []*backend     // base first, then by name; the slice never changes
+	pipe         *inproc.Pipe   // the local services
+	passthru     *grpc.Server   // the gRPC surface
+	broker       broker         // the MQTT surface
+	ctx          context.Context
+	cancel       context.CancelFunc
 
 	requests, calls, global, wrongTokens *limiter     // nil when off (atlas/rfc/0032)
+	testerLink                           *testerLink  // a proxy's tester vouching, nil unless protocol.limits.tester_proxy is set
 	testerRequests, testerCalls          *limiter     // the same limits of a signed-in tester, by person (atlas/prd/0017)
 	rec                                  *recordStore // the stored request record (atlas/rfc/0049)
 
@@ -247,12 +263,20 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 	if opts.Version == "" {
 		opts.Version = "dev"
 	}
-	g := &Gateway{settings: settings, opts: opts, started: time.Now(), claimLimit: DefaultTimeout, writeToken: settings.WriteToken,
+	console := opts.ConsoleToken
+	if settings.WriteToken != "" {
+		console = settings.WriteToken
+	}
+	g := &Gateway{consoleToken: console, settings: settings, opts: opts, started: time.Now(), claimLimit: DefaultTimeout, writeToken: settings.WriteToken,
 		requests: newLimiter(settings.Limits.Requests), calls: newLimiter(settings.Limits.Calls), global: newLimiter(settings.Limits.Global),
 		wrongTokens:    newLimiter(settings.Limits.WrongToken),
 		testerRequests: newLimiter(settings.Limits.Tester.Requests), testerCalls: newLimiter(settings.Limits.Tester.Calls)}
 	if !settings.Limits.Tester.On() {
 		g.opts.Tester = nil // no tester tier unless the gateway sets protocol.limits.tester
+	}
+	var linkErr error
+	if g.testerLink, linkErr = newTesterLink(settings.Limits.TesterProxy); linkErr != nil {
+		return nil, linkErr
 	}
 	g.trusted, _ = ParseTrustedProxies(settings.TrustedProxies) // Validate ran above
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx))

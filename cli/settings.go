@@ -247,6 +247,16 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 			warnShortWriteToken(token)
 		}
 	}
+	// The console token marks the node's own console for the founder sign-in. With sign-in on and
+	// no allow_remote no write token is required, so it is the kept one `ahto write-token` prints;
+	// it never gates a write. Not kept: no console token, and the founder claim is refused with
+	// write_token_required (set protocol.write_token or AHTO_WRITE_TOKEN).
+	consoleToken := cfg.Protocol.WriteToken
+	if consoleToken == "" && m != nil {
+		if t, _, notKept := resolveWriteTokenKept(cfg, false); notKept == nil {
+			consoleToken = t
+		}
+	}
 	src, fns, closeBack, err := backends(ctx, cmd, cfg)
 	if err != nil {
 		return nil, nil, nil, err
@@ -377,6 +387,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		go sandbox.Probe(sandboxProbeOptions(cfg))
 	}
 	opts := protocol.Options{
+		ConsoleToken:    consoleToken,
 		Version:         cmd.Root().Version,
 		Environment:     string(cfg.Env),
 		Logger:          log.Logger,
@@ -388,12 +399,14 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		SpillHits:       src.BuildLog().SpillCapHits,
 		Surfaces:        surfaces,
 		Binary:          src.Binaries(),
+		MCPResult:       ts.Artifacts().MCPResult,
 		UI:              webApp(cmd),
 		Calls:           calls,
 		Features: func() []string { // what the settings switch on, for GetInfo capabilities
 			out := cfg.P2P.Capabilities()
 			if m != nil {
 				out = append(out, "identity")
+				out = append(out, m.svc.SignInCapabilities()...) // live: the rules and the secret decide, RFC 0059
 			}
 			return out
 		},
@@ -425,6 +438,9 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		opts.Authorize, opts.Hide, opts.Holds, opts.Recheck, opts.Authority, opts.Grants = m.svc.Authorize, m.svc.Hide, m.svc.Holds, m.svc.Reauthorize, m.svc.AuthorityStatus, m.svc.Grants
 		opts.NamesVisible, opts.Redact, opts.SessionError = m.svc.MayListRepositories, m.svc.Redact, m.svc.SessionError
 		opts.Tester = m.svc.Tester
+	}
+	if m == nil { // no identity service: an identity call says why, and whether a restart brings it (RFC 0059)
+		opts.IdentityOff = identityOffReason(ctx)
 	}
 	opts.Local = local
 	// Only `ahto serve` keeps the request record in a file (it holds the file lock, as for
@@ -575,7 +591,12 @@ func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings, resolve t
 	runCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
 	safego.Go("issue sync", func() { defer close(done); y.Run(runCtx) })
-	return task.NewServer(st, nil).WithIssues(y), st.PeerID(), func() { stop(); <-done; _ = st.Close() }
+	swept := make(chan struct{})
+	safego.Go("artifact blob sweep", func() {
+		defer close(swept)
+		st.RunBlobSweep(runCtx, task.BlobGrace, func(err error) { log.Warn().Err(err).Msg("artifact blob sweep failed") })
+	})
+	return task.NewServer(st, nil).WithIssues(y), st.PeerID(), func() { stop(); <-done; <-swept; _ = st.Close() }
 }
 
 // runTable gives the agent service its run table (package runs, atlas/rfc/0024). Only

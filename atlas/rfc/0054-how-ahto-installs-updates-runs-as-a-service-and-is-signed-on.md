@@ -599,3 +599,9 @@ Pending the maintainer's review. Nothing here is built.
 - 2026-12-16: capabilities now also follow the settings (`identity`, `p2p.phone`, `p2p.phone.agents`,
   `p2p.phone.terminals`), and the Rust SDK reads and writes the proto JSON: ADR 0082 holds the rule
   for when `api_level` rises. Built in the branch `feat/getinfo-api-level`.
+
+### The config directory is private to the service 2026-12-21
+
+Diagram: art-ba438fae885e18ea5a53
+
+The deploy role makes `/etc/ahto` root:ahto 0750 and `/etc/ahto/ahto.yaml` root:ahto 0640, and the unit description is the variable `ahto_service_description` (Study 0139).

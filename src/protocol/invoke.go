@@ -167,6 +167,12 @@ func (g *Gateway) checkWriteToken(ctx context.Context, surface, tok string) erro
 	return errWriteTokenInvalid
 }
 
+// consoleTokenOK reports whether tok is the console token (Caller.Console), in constant time.
+// It is never a write gate.
+func (g *Gateway) consoleTokenOK(tok string) bool {
+	return g.consoleToken != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(g.consoleToken)) == 1
+}
+
 // writeTokenOK reports whether tok is the gateway's write token, in constant time.
 func (g *Gateway) writeTokenOK(tok string) bool {
 	return subtle.ConstantTimeCompare([]byte(tok), []byte(g.writeToken)) == 1
@@ -483,7 +489,14 @@ func (s *Stream) Close() {
 			s.gateway.streams.release(s.holdKey)
 		}
 		code := status.Code(err)
-		callEvent(s.gateway.opts.Logger, code).Str("surface", s.surface).
+		// The reason is a stable code, safe to log for every call; the message never is.
+		ev := callEvent(s.gateway.opts.Logger, code)
+		if err != nil { // answered calls pay nothing
+			if r := Reason(err); r != "" {
+				ev = ev.Str("reason", r)
+			}
+		}
+		ev.Str("surface", s.surface).
 			Str("backend", s.rpc.Backend).
 			Str("rpc", s.rpc.FullMethod()).
 			Str("tool", s.rpc.Tool).

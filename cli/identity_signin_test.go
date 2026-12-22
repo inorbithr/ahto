@@ -71,3 +71,27 @@ func TestWireSignInOff(t *testing.T) {
 		}
 	}
 }
+
+// GitHub signs in by a code and needs no client secret: a client id alone (the setting's, or
+// the build's own) mounts the sign-in, and the secrets stay empty. Google with an id and no
+// secret mounts nothing. The setting's id and the device switch reach the service.
+func TestWireSignInGitHubByCode(t *testing.T) {
+	_, k, _ := ed25519.GenerateKey(rand.Reader)
+	m := &member{network: "acme", svc: &identity.Service{}, key: k}
+	var cfg Settings
+	cfg.Protocol.Listen = "127.0.0.1:8123"
+	cfg.Identity.SSO.Google.ClientID = "google-id"
+	if sf, err := wireSignIn(cfg, m, nil); err != nil || sf != nil || m.svc.SignIn != nil {
+		t.Fatalf("a Google id with no secret: surface %v, err %v", sf, err)
+	}
+	cfg.Identity.SSO.GitHub.ClientID = "github-id"
+	cfg.Identity.SSO.GitHub.Device = true
+	sf, err := wireSignIn(cfg, m, nil)
+	if err != nil || sf == nil || sf.Path() != "/signin/" {
+		t.Fatalf("a GitHub id with no secret: surface %v, err %v", sf, err)
+	}
+	in := m.svc.SignIn
+	if len(in.Secrets) != 0 || in.ClientIDs["github"] != "github-id" || !in.Device {
+		t.Fatalf("config = %d secrets, ids %v, device %v", len(in.Secrets), in.ClientIDs, in.Device)
+	}
+}
