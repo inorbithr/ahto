@@ -89,8 +89,9 @@ type Settings struct {
 	TrustedProxies AddressList `yaml:"trusted_proxies"`
 	// SignInPeers names the socket peers whose browser a published port of a container brings to
 	// the sign-in routes (/signin/begin and /signin/callback) as if it were on this machine: IP
-	// addresses or CIDR ranges, off by default (empty): the Docker bridge's one gateway
-	// address, such as 172.17.0.1/32 (a /16 would admit every container on the bridge). It needs AllowRemote (a container's gateway listens on its own address), and it
+	// addresses (a /32 or /128 is the same as the bare address), off by default (empty): the
+	// Docker bridge's one gateway address, such as 172.17.0.1. A wider range is refused, as it would
+	// admit every container on the bridge. It needs AllowRemote (a container's gateway listens on its own address), and it
 	// opens only those two routes: the request must still carry a loopback Host and Origin and
 	// no forwarding header, and the begin nonce, cookie, state and PKCE verifier decide the rest.
 	// It makes no caller Loopback, so it opens no write and no other route (RFC 0059).
@@ -399,7 +400,13 @@ func ParseTrustedProxies(list AddressList) ([]netip.Prefix, error) {
 
 // ParseSignInPeers reads protocol.sign_in_peers, the same form as trusted_proxies.
 func ParseSignInPeers(list AddressList) ([]netip.Prefix, error) {
-	return parsePeers("protocol.sign_in_peers", list, "the published port arrives from")
+	out, err := parsePeers("protocol.sign_in_peers", list, "the published port arrives from")
+	for _, p := range out {
+		if err == nil && p.Bits() != p.Addr().BitLen() {
+			err = fmt.Errorf("protocol.sign_in_peers: %q is a range; list the one gateway address (for example 172.17.0.1/32): a range admits every container in it", p)
+		}
+	}
+	return out, err
 }
 
 // parsePeers reads a list of socket addresses, each an IP address or a CIDR range, none of

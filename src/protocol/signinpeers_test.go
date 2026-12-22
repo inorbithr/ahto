@@ -119,10 +119,19 @@ func TestSignInPeers(t *testing.T) {
 			t.Error("a listed proxy is never a local browser")
 		}
 	})
+	t.Run("one address is valid", func(t *testing.T) {
+		for _, e := range []string{"172.17.0.1", "172.17.0.1/32", "fd00::1", "fd00::1/128"} {
+			if _, err := ParseSignInPeers(AddressList{e}); err != nil {
+				t.Errorf("%s: %v", e, err)
+			}
+		}
+	})
 	t.Run("validation", func(t *testing.T) {
 		for _, s := range []Settings{
 			{AllowRemote: true, Listen: "0.0.0.0:8080", SignInPeers: AddressList{"0.0.0.0/0"}},
 			{AllowRemote: true, Listen: "0.0.0.0:8080", SignInPeers: AddressList{"nope"}},
+			{AllowRemote: true, Listen: "0.0.0.0:8080", SignInPeers: AddressList{"172.17.0.0/16"}}, // a range
+			{AllowRemote: true, Listen: "0.0.0.0:8080", SignInPeers: AddressList{"fd00::/64"}},
 			{SignInPeers: AddressList{"172.17.0.1"}}, // no allow_remote
 		} {
 			if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "sign_in_peers") {

@@ -99,6 +99,16 @@ func CodedReason(code codes.Code, reason string, err error) error {
 	return &codedError{code: code, reason: reason, err: err}
 }
 
+// ReasonOf is the reason a CodedReason error carries, "" for any other error: what code that
+// calls an Op's function directly reads, since the ErrorInfo is made only at the service.
+func ReasonOf(err error) string {
+	var c *codedError
+	if errors.As(err, &c) {
+		return c.reason
+	}
+	return ""
+}
+
 // CodedReasonMeta is CodedReason with ErrorInfo metadata, for a fact the caller acts on
 // (can_move_announce).
 func CodedReasonMeta(code codes.Code, reason string, meta map[string]string, err error) error {

@@ -603,6 +603,7 @@ const (
 const (
 	ReasonAuthorityNeedsInvites = "needs_takes_invites"
 	ReasonAuthorityExists       = "authority_exists:" // followed by the network id
+	ReasonAuthorityRaced        = "authority_exists"  // FAILED_PRECONDITION: another create became the authority between the check and the save
 )
 
 // authorityBlocked is "" when no saved network is the identity authority, else the reason
@@ -771,6 +772,13 @@ func createNetwork(ctx context.Context, p createParams) (createdNetwork, error) 
 	}
 	move := &announceMove{Allow: p.MoveAnnounce}
 	if res.Saved, err = saveNetwork(ctx, entry, !cfg.P2P.Enabled, move); err != nil {
+		// Two creates that both asked for the authority: the one that saved second fails the
+		// settings check. It gets the same reason as the up-front check, not settings_invalid.
+		if res.Authority && p2p.ReasonOf(err) == ReasonSettingsInvalid {
+			if why := authorityBlocked(ctx); why != "" {
+				err = p2p.CodedReason(codes.FailedPrecondition, ReasonAuthorityRaced, fmt.Errorf("p2p: network %s is the identity authority already; %s was not made one", strings.TrimPrefix(why, ReasonAuthorityExists), id))
+			}
+		}
 		if kept := undo(); kept != "" {
 			err = fmt.Errorf("%w (%s)", err, kept)
 		}

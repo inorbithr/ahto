@@ -472,3 +472,30 @@ func TestP2PCreateNetworkAuthorityFailureUndoes(t *testing.T) {
 		t.Errorf("the refused network was saved:\n%s", b)
 	}
 }
+
+// Two creates that both ask for the authority: the one that saves second is refused with the
+// reason of the up-front check, not settings_invalid, and leaves nothing behind.
+func TestP2PCreateNetworkAuthorityRace(t *testing.T) {
+	node, dir, saved := inviteNode(t, "protocol:\n  listen: 127.0.0.1:18099\n")
+	afterInitCA = func() {
+		afterInitCA = nil // only the first create pauses; this other one saves first
+		// Directly, not through the service: the service holds its own lock for the paused call.
+		if _, err := createNetwork(ctxOf(t, filepath.Join(dir, "node.yaml")), createParams{ID: "winner", TakesInvites: true, Authority: true, Listen: []string{"/ip4/0.0.0.0/udp/4104/quic-v1", "/ip4/0.0.0.0/tcp/4104"}}); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { afterInitCA = nil })
+	_, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "loser", TakesInvites: true, IdentityAuthority: true})
+	if status.Code(err) != codes.FailedPrecondition || protocol.Reason(err) != ReasonAuthorityRaced {
+		t.Fatalf("loser: %v (reason %q)", err, protocol.Reason(err))
+	}
+	if got := caFiles(dir, "loser"); len(got) != 0 {
+		t.Errorf("the loser left %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "p2p", "loser.authority")); err == nil {
+		t.Error("the loser left its authority folder")
+	}
+	if b, _ := os.ReadFile(saved); strings.Contains(string(b), "loser") || strings.Count(string(b), "member: true") != 1 {
+		t.Errorf("saved file:\n%s", b)
+	}
+}
