@@ -1,0 +1,116 @@
+{
+  "artifact": "art-ba2769b91682dbaa7f2c",
+  "edges": [
+    {
+      "from": "check",
+      "label": "runs",
+      "style": "call",
+      "to": "only"
+    },
+    {
+      "from": "check",
+      "label": "runs",
+      "style": "call",
+      "to": "invite"
+    },
+    {
+      "from": "only",
+      "label": "includes",
+      "state": "new",
+      "style": "call",
+      "to": "start"
+    },
+    {
+      "from": "invite",
+      "label": "includes",
+      "state": "new",
+      "style": "call",
+      "to": "start"
+    },
+    {
+      "from": "start",
+      "label": "starts",
+      "state": "new",
+      "style": "call",
+      "to": "stub"
+    },
+    {
+      "from": "old",
+      "label": "killed mid-run",
+      "state": "removed",
+      "style": "fail",
+      "to": "stub"
+    }
+  ],
+  "height": 340,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "runs the role tests in CI",
+      "h": 64,
+      "id": "check",
+      "kind": "file",
+      "name": "scripts/deploy-check.sh",
+      "w": 210,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "about 4 min in CI",
+      "h": 64,
+      "id": "only",
+      "kind": "test",
+      "name": "identity-only.yml",
+      "state": "changed",
+      "w": 210,
+      "x": 300,
+      "y": 40
+    },
+    {
+      "detail": "about 20 s in CI",
+      "h": 64,
+      "id": "invite",
+      "kind": "test",
+      "name": "identity-admin-invite.yml",
+      "state": "changed",
+      "w": 210,
+      "x": 300,
+      "y": 200
+    },
+    {
+      "detail": "start, wait, read the port; limit 1 hour",
+      "h": 64,
+      "id": "start",
+      "kind": "file",
+      "name": "stub-gateway-start.yml",
+      "state": "new",
+      "w": 250,
+      "x": 590,
+      "y": 120
+    },
+    {
+      "detail": "answers /healthz and sign-in calls",
+      "h": 64,
+      "id": "stub",
+      "kind": "gateway",
+      "name": "stub-gateway.py",
+      "w": 230,
+      "x": 920,
+      "y": 120
+    },
+    {
+      "detail": "Ansible killed the stub after 5 min",
+      "h": 64,
+      "id": "old",
+      "kind": "file",
+      "name": "async: 300, in both tests",
+      "state": "removed",
+      "w": 250,
+      "x": 590,
+      "y": 260
+    }
+  ],
+  "text": "scripts/deploy-check.sh (runs the role tests in CI)\nidentity-only.yml (about 4 min in CI) (changed)\nidentity-admin-invite.yml (about 20 s in CI) (changed)\nstub-gateway-start.yml (start, wait, read the port; limit 1 hour) (new)\nstub-gateway.py (answers /healthz and sign-in calls)\nasync: 300, in both tests (Ansible killed the stub after 5 min) (removed)\nscripts/deploy-check.sh → identity-only.yml: runs\nscripts/deploy-check.sh → identity-admin-invite.yml: runs\nidentity-only.yml → stub-gateway-start.yml: includes (new)\nidentity-admin-invite.yml → stub-gateway-start.yml: includes (new)\nstub-gateway-start.yml → stub-gateway.py: starts (new)\nasync: 300, in both tests → stub-gateway.py: killed mid-run (removed)",
+  "title": "Deploy test: how long the stub gateway lives",
+  "width": 1166
+}
