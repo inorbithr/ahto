@@ -39,7 +39,8 @@ func TextForm(p *Picture) string {
 //     "2–3: on 401";
 //   - diagram: one line per node (name, (detail), (state), ": note"), then one line per edge,
 //     "A → B: label (state)";
-//   - chart: one line per series, "name (state): label value unit, ...", a missing value as "none";
+//   - chart: one line per series, "name (state): label value unit, ...", a missing value as "none"
+//     and no spaces around the unit but the one before it;
 //   - table: its columns, then one line per row, cells joined by " | ", a cell's state in words;
 //   - page: its address, one line per picture, then its changes as "- change".
 func rule(p *Picture) string {
@@ -110,6 +111,7 @@ func rule(p *Picture) string {
 			line(l)
 		}
 	case KindChart:
+		unit := strings.TrimSpace(p.Unit) // " ms" and "ms" both read "120 ms"
 		for _, s := range p.Series {
 			l := s.Name
 			if s.State != "" {
@@ -126,8 +128,8 @@ func rule(p *Picture) string {
 					continue
 				}
 				l += strconv.FormatFloat(*v, 'g', -1, 64)
-				if p.Unit != "" {
-					l += " " + p.Unit
+				if unit != "" {
+					l += " " + unit
 				}
 			}
 			line(l)

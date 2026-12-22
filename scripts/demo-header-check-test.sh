@@ -7,7 +7,9 @@
 # but the cf-only run still runs (exit 2, the diag line names server and cf-ray, no cookie value is
 # printed), MODE=cf runs only the plain and cf-only runs (exit 0), and MODE=plain says it proved
 # nothing about (b) (exit 2). Run by the
-# demo:header:test entry of ci/checks.json. The server and the temp dir are gone when it ends.
+# demo:header:test entry of ci/checks.json. The Cloudflare lists are files made here from the role's
+# own list; one more range in them fails a run that passed (exit 1), a missing one is "nothing proven".
+# The server and the temp dir are gone when it ends.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 if ! command -v python3 >/dev/null || ! command -v curl >/dev/null; then
@@ -82,6 +84,10 @@ python3 -I "$w/srv.py" "$w" & srv=$!
 for _ in $(seq 1 100); do [[ -s $w/port ]] && break; sleep 0.1; done
 [[ -s $w/port ]] || { echo "demo-header-check-test: FAIL: stub did not start" >&2; exit 1; }
 url=http://127.0.0.1:$(cat "$w/port")
+role=deploy/ansible/roles/ahto/defaults/main.yml
+sed -n '/^ahto_cloudflare_ranges:/,/^ahto_allow_remote:/s/^  - //p' "$role" >"$w/all"
+grep -v : "$w/all" >"$w/v4"; grep : "$w/all" >"$w/v6"
+export CF_RANGES_V4=file://$w/v4 CF_RANGES_V6=file://$w/v6
 fails=0
 gen=0
 # run <stub mode> <want exit> <text the output must carry> [MODE for the script] [text it must not carry]
@@ -107,5 +113,9 @@ run edgeblock 2 "cf-only: 5 answers" all SECRETVALUE
 run edgeblock 2 'diag forged: first unexpected answer: status 403, server=cloudflare, cf-ray=abc123-AMS, cf-mitigated=-, body="Attention Required blocked"'
 run edgeblock 0 "ok (b, MODE=cf)" cf "forged:"
 run edgeblock 2 "note (b, MODE=plain): only the baseline ran" plain "cf-only:"
+echo 198.51.100.0/24 >>"$w/v4"
+run gateway 1 "FAIL (c): the role's Cloudflare ranges are out of date" cf
+rm "$w/v4"
+run gateway 2 "NOTHING PROVEN (c)" cf
 [[ $fails -eq 0 ]] || exit 1
 echo "demo-header-check-test: ok"

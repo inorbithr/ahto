@@ -3,6 +3,7 @@ package protocol
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -712,6 +713,14 @@ func serveBehindProxy(t *testing.T, s Settings, o Options) (*Gateway, string) {
 // where no working caddy is on PATH.
 func serveBehindCaddy(t *testing.T, trusted string, s Settings) string {
 	t.Helper()
+	return serveBehindCaddyLink(t, trusted, s, Options{}, nil)
+}
+
+// serveBehindCaddyLink is serveBehindCaddy with the gateway's options, and with the temporary
+// tester link on when link holds the variables of its block (the template's {{ ... }} names and
+// their values).
+func serveBehindCaddyLink(t *testing.T, trusted string, s Settings, o Options, link map[string]string) string {
+	t.Helper()
 	bin, err := exec.LookPath("caddy")
 	if err == nil {
 		err = exec.CommandContext(t.Context(), bin, "version").Run()
@@ -719,7 +728,7 @@ func serveBehindCaddy(t *testing.T, trusted string, s Settings) string {
 	if err != nil {
 		t.Skip("no working caddy on PATH")
 	}
-	_, gw := serveBehindProxy(t, s, Options{})
+	_, gw := serveBehindProxy(t, s, o)
 	gu, _ := url.Parse(gw)
 	listen := func() string {
 		l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -739,8 +748,17 @@ func serveBehindCaddy(t *testing.T, trusted string, s Settings) string {
 	if !ok {
 		t.Fatal("the Caddyfile template has no {% if ahto_domain %}: update this test")
 	}
-	// The tester link's block is off in this render; its header name is the default.
-	conf = regexp.MustCompile(`(?s)\{% if ahto_tester_link %\}.*?\{% endif %\}\n`).ReplaceAllString(conf, "")
+	keep := ""
+	if link != nil {
+		keep = "$1"
+	}
+	conf = regexp.MustCompile(`(?s)\{% if ahto_tester_link %\}\n(.*?)\{% endif %\}\n`).ReplaceAllString(conf, keep)
+	for name, value := range link {
+		if !strings.Contains(conf, name) {
+			t.Fatalf("the Caddyfile template no longer has %q: update this test", name)
+		}
+		conf = strings.ReplaceAll(conf, name, value)
+	}
 	conf = strings.ReplaceAll(conf, "{{ ahto_tester_link_header }}", DefaultTesterProxyHeader)
 	for _, r := range [][2]string{
 		{"{{ ahto_cloudflare_ranges | join(' ') }}", trusted},
@@ -750,7 +768,10 @@ func serveBehindCaddy(t *testing.T, trusted string, s Settings) string {
 		if !strings.Contains(conf, r[0]) {
 			t.Fatalf("the Caddyfile template no longer has %q: update this test", r[0])
 		}
-		conf = strings.Replace(conf, r[0], r[1], 1)
+		conf = strings.ReplaceAll(conf, r[0], r[1])
+	}
+	if strings.Contains(conf, "{{ ") || strings.Contains(conf, "{% ") {
+		t.Fatal("the Caddyfile template has a variable this test does not fill: update this test")
 	}
 	conf += "http://" + front + " {\n\timport demo\n}\n"
 
@@ -1052,6 +1073,103 @@ func TestTesterWebSocketRechecked(t *testing.T) {
 	}
 	if !refused {
 		t.Error("a tester revoked after the upgrade kept the tester rate on its open socket")
+	}
+}
+
+// The tester link as testers use it, through a real Caddy with the deploy role's rules: an MCP client signs in on
+// every request with basic auth at /api/mcp, a browser holds the cookie. A right login gets the tester rate; a wrong
+// one is a 401, and a visitor keeps the public rate. The hash is of a password made up for this test.
+func TestTesterLinkBehindCaddy(t *testing.T) {
+	const password, hash = "pw-for-this-test", "$2a$04$o080OcTIl7ctmA8yn5tIRezo9nlJnPecviNGOXaOwUC3vppV3sHn6"
+	secret, dir := strings.Repeat("ab", 32), t.TempDir()
+	secretFile, usersFile := filepath.Join(dir, "link.secret"), filepath.Join(dir, "link.users")
+	for file, text := range map[string]string{secretFile: secret, usersFile: "tester " + hash + "\n"} {
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wide := Rate{PerSecond: 1000, Burst: 1000}
+	const visitor, tester = 2, 5
+	limits := Limits{
+		Requests: wide, Calls: Rate{PerSecond: 0.001, Burst: visitor}, Global: wide,
+		Tester:      Tester{Requests: wide, Calls: Rate{PerSecond: 0.001, Burst: tester}},
+		TesterProxy: TesterProxy{SecretFile: secretFile},
+	}
+	front := serveBehindCaddyLink(t, "127.0.0.1/32", Settings{Limits: limits}, Options{Local: []Local{echo(t, "echo")}}, map[string]string{
+		"{{ ahto_tester_link_users_file }}":          usersFile,
+		"{{ ahto_tester_link_caddy_secret_file }}":   secretFile,
+		"{{ ahto_tester_link_cookie_days * 86400 }}": "86400",
+	})
+	basic := func(scheme, user, pw string) string {
+		return scheme + " " + base64.StdEncoding.EncodeToString([]byte(user+":"+pw))
+	}
+	// Each case has its own client address, so its own bucket.
+	client := 0
+	address := func() string { client++; return fmt.Sprintf("203.0.113.%d", client) }
+
+	for _, c := range []struct {
+		name string
+		h    http.Header
+		want int
+	}{
+		{"mcp, right login", http.Header{"Authorization": {basic("Basic", "tester", password)}}, tester},
+		{"mcp, right login, lower-case scheme", http.Header{"Authorization": {basic("basic", "tester", password)}}, tester},
+		{"mcp, no login", http.Header{}, visitor},
+		{"mcp, no login, forged tester header", http.Header{DefaultTesterProxyHeader: {secret}}, visitor},
+	} {
+		c.h.Set(proxied, address())
+		session := testmcp.Session(t, front+"/api/mcp", &http.Client{Transport: headerTransport{c.h}})
+		n := 0
+		for n < 20 {
+			res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "echo_say", Arguments: map[string]any{"text": "x"}})
+			if err != nil || res.IsError {
+				break
+			}
+			n++
+		}
+		if n != c.want {
+			t.Errorf("%s: %d calls before the first refusal, want %d", c.name, n, c.want)
+		}
+	}
+
+	const hello = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`
+	for _, c := range []struct {
+		name, authorization string
+		caddy               bool
+	}{
+		{"wrong password", basic("Basic", "tester", "wrong"), true},
+		{"wrong password, lower-case scheme", basic("basic", "tester", "wrong"), true},
+		{"wrong user", basic("Basic", "someone", password), true},
+		{"not a login", "Basic x", true},
+		{"a session goes to ahto, not to the tester login", "Bearer x", false},
+	} {
+		code, h, _ := send(t, "POST", front+"/api/mcp", hello, "Accept", "application/json, text/event-stream", "Authorization", c.authorization, proxied, address())
+		asked := code == http.StatusUnauthorized && strings.HasPrefix(h.Get("WWW-Authenticate"), "Basic ")
+		if asked != c.caddy {
+			t.Errorf("%s: status %d, WWW-Authenticate %q; want the tester login's refusal: %v", c.name, code, h.Get("WWW-Authenticate"), c.caddy)
+		}
+	}
+
+	for _, c := range []struct {
+		name, cookie string
+		want         int
+	}{
+		{"browser, the link's cookie", "ahto_tester=" + secret, tester},
+		{"browser, a wrong cookie", "ahto_tester=" + strings.Repeat("cd", 32), visitor},
+	} {
+		n, ip := 0, address()
+		for n < 20 {
+			if code, _, _ := send(t, "POST", front+"/api/v1/echo/say", `{"text":"x"}`, "Cookie", c.cookie, proxied, ip); code != http.StatusOK {
+				break
+			}
+			n++
+		}
+		if n != c.want {
+			t.Errorf("%s: %d calls before the first refusal, want %d", c.name, n, c.want)
+		}
+	}
+	if code, _, _ := send(t, "GET", front+"/tester", "", proxied, address()); code != http.StatusUnauthorized {
+		t.Errorf("/tester with no login: %d, want 401", code)
 	}
 }
 

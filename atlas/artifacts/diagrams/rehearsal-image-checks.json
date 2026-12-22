@@ -1,0 +1,137 @@
+{
+  "artifact": "art-a7dd49a7b5a23c7b9742",
+  "edges": [
+    {
+      "from": "reh",
+      "label": "runs",
+      "style": "call",
+      "to": "act"
+    },
+    {
+      "from": "img",
+      "label": "runs before login",
+      "style": "call",
+      "to": "act"
+    },
+    {
+      "from": "act",
+      "style": "flow",
+      "to": "smoke"
+    },
+    {
+      "from": "act",
+      "style": "flow",
+      "to": "claude"
+    },
+    {
+      "from": "act",
+      "state": "new",
+      "style": "flow",
+      "to": "path"
+    },
+    {
+      "from": "act",
+      "state": "new",
+      "style": "flow",
+      "to": "qs"
+    },
+    {
+      "from": "img",
+      "label": "only when all pass",
+      "style": "flow",
+      "to": "ghcr"
+    }
+  ],
+  "height": 392,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "by hand, no login, no push",
+      "h": 64,
+      "id": "reh",
+      "kind": "cloud",
+      "name": "rehearse-image job",
+      "w": 230,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "on a tag",
+      "h": 64,
+      "id": "img",
+      "kind": "cloud",
+      "name": "image job",
+      "note": "its own agent:path step is gone",
+      "state": "changed",
+      "w": 230,
+      "x": 20,
+      "y": 220
+    },
+    {
+      "detail": "one list of checks",
+      "h": 64,
+      "id": "act",
+      "kind": "file",
+      "name": "image-checks action",
+      "state": "changed",
+      "w": 220,
+      "x": 340,
+      "y": 120
+    },
+    {
+      "detail": "answers its version",
+      "h": 56,
+      "id": "smoke",
+      "kind": "test",
+      "name": "plain image",
+      "w": 240,
+      "x": 660,
+      "y": 20
+    },
+    {
+      "detail": "stopped v0.2.5",
+      "h": 56,
+      "id": "claude",
+      "kind": "test",
+      "name": "claude image",
+      "w": 240,
+      "x": 660,
+      "y": 96
+    },
+    {
+      "detail": "stopped v0.2.7",
+      "h": 56,
+      "id": "path",
+      "kind": "test",
+      "name": "agent:path",
+      "state": "new",
+      "w": 240,
+      "x": 660,
+      "y": 172
+    },
+    {
+      "detail": "builds, answers its version",
+      "h": 56,
+      "id": "qs",
+      "kind": "test",
+      "name": "query service image",
+      "state": "new",
+      "w": 240,
+      "x": 660,
+      "y": 248
+    },
+    {
+      "detail": "login and push",
+      "h": 56,
+      "id": "ghcr",
+      "kind": "web",
+      "name": "container registry",
+      "w": 220,
+      "x": 340,
+      "y": 320
+    }
+  ],
+  "text": "rehearse-image job (by hand, no login, no push)\nimage job (on a tag) (changed): its own agent:path step is gone\nimage-checks action (one list of checks) (changed)\nplain image (answers its version)\nclaude image (stopped v0.2.5)\nagent:path (stopped v0.2.7) (new)\nquery service image (builds, answers its version) (new)\ncontainer registry (login and push)\nrehearse-image job → image-checks action: runs\nimage job → image-checks action: runs before login\nimage-checks action → plain image\nimage-checks action → claude image\nimage-checks action → agent:path (new)\nimage-checks action → query service image (new)\nimage job → container registry: only when all pass",
+  "title": "Release rehearsal runs every check of the container image job",
+  "width": 916
+}

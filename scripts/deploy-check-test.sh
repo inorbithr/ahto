@@ -4,7 +4,9 @@
 # the way a shim of an uninstalled mise tool does, the guard exits non-zero within 5 s and names
 # the tool; with real binaries behind the shims it passes and leaves no shims directory on PATH.
 # Only fake shims are used: the real mise is never called. A runaway fake stops itself at a depth
-# of 20. Takes about 1 s. Run by `mise run deploy:check:test`.
+# of 20. It also proves `cloudflare-ranges` (#1822) on lists made here, no network: the same ranges
+# pass, a new or a dropped range fails and is named, and a list that is missing, empty or a web page
+# is refused. Takes about 1 s. Run by `mise run deploy:check:test`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -54,4 +56,21 @@ ln -s "$tmp/shims/uv" "$tmp/empty/mise"
 rm -rf "$tmp/real"; mkdir "$tmp/real"; ln -s "$tmp/empty/mise" "$tmp/real/uv"
 run_guard "$tmp/real:$base"
 [ "$rc" != 0 ] || { echo "FAIL: the guard accepted a link to mise" >&2; exit 1; }
-echo "deploy-check-test: ok (the guard refuses shims within 5 s and passes real binaries)"
+
+# 5. The Cloudflare ranges. The stub lists start as the role's own, IPv4 and IPv6 apart, without a last newline.
+ranges() { sed -n '/^ahto_cloudflare_ranges:/,/^ahto_allow_remote:/s/^  - //p' deploy/ansible/roles/ahto/defaults/main.yml; }
+same() { printf '%s' "$(ranges | grep -v :)" >"$tmp/v4"; printf '%s' "$(ranges | grep :)" >"$tmp/v6"; }
+run_ranges() { # run_ranges <want exit> <text the output must carry>
+	rc=0
+	out=$(PATH=$base CF_RANGES_V4=file://$tmp/v4 CF_RANGES_V6=file://$tmp/v6 bash scripts/deploy-check.sh cloudflare-ranges 2>&1) || rc=$?
+	[ "$rc" = "$1" ] || { echo "FAIL: cloudflare-ranges: exit $rc, want $1: $out" >&2; exit 1; }
+	case $out in *"$2"*) ;; *) echo "FAIL: cloudflare-ranges: no '$2' in: $out" >&2; exit 1 ;; esac
+}
+same; run_ranges 0 "cloudflare-ranges: ok ($(ranges | grep -c .) ranges"
+same; printf '\n198.51.100.0/24\n' >>"$tmp/v4"; run_ranges 1 "+ 198.51.100.0/24"
+same; printf '\n2001:db8::/32\n' >>"$tmp/v6"; run_ranges 1 "+ 2001:db8::/32"
+same; gone=$(sed -n 1p "$tmp/v4"); sed 1d "$tmp/v4" >"$tmp/v4.new"; mv "$tmp/v4.new" "$tmp/v4"; run_ranges 1 "- $gone"
+same; : >"$tmp/v6"; run_ranges 2 "is empty"
+same; echo '<html>Attention Required</html>' >"$tmp/v4"; run_ranges 2 "is not a list of ranges"
+same; rm "$tmp/v6"; run_ranges 2 "could not read"
+echo "deploy-check-test: ok (the guard refuses shims within 5 s and passes real binaries; the Cloudflare ranges check names each difference)"
