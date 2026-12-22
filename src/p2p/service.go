@@ -199,7 +199,8 @@ func (s *Server) JoinNetwork(ctx context.Context, req *p2pv1.JoinNetworkRequest)
 	if s.ops.Join == nil {
 		return nil, status.Error(codes.Unimplemented, "this gateway cannot join networks")
 	}
-	if req.GetInvite() == "" || req.GetFingerprint() == "" {
+	// The fingerprint may be inside the invite, when that is an invite link: Join checks for it.
+	if req.GetInvite() == "" {
 		return nil, status.Error(codes.InvalidArgument, "invite and fingerprint are required")
 	}
 	var res *p2pv1.JoinNetworkResponse
