@@ -1,0 +1,172 @@
+{
+  "artifact": "art-e885416fc3cbccc1c467",
+  "edges": [
+    {
+      "from": "canvas",
+      "label": "new folders",
+      "style": "call",
+      "to": "edges"
+    },
+    {
+      "from": "canvas",
+      "label": "when files outside Go",
+      "state": "new",
+      "style": "call",
+      "to": "named"
+    },
+    {
+      "from": "canvas",
+      "style": "call",
+      "to": "imports"
+    },
+    {
+      "from": "canvas",
+      "label": "a function opened",
+      "style": "call",
+      "to": "one"
+    },
+    {
+      "from": "edges",
+      "style": "call",
+      "to": "gw"
+    },
+    {
+      "from": "named",
+      "state": "new",
+      "style": "call",
+      "to": "gw"
+    },
+    {
+      "from": "imports",
+      "style": "call",
+      "to": "gw"
+    },
+    {
+      "from": "one",
+      "style": "call",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "label": "read once",
+      "state": "changed",
+      "style": "data",
+      "to": "sym"
+    },
+    {
+      "from": "gw",
+      "label": "read once",
+      "state": "changed",
+      "style": "data",
+      "to": "calls"
+    },
+    {
+      "from": "canvas",
+      "label": "a failed read",
+      "style": "fail",
+      "to": "box"
+    }
+  ],
+  "height": 440,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "views/canvas.tsx loadEdges",
+      "h": 64,
+      "id": "canvas",
+      "kind": "app",
+      "name": "Canvas",
+      "state": "changed",
+      "w": 180,
+      "x": 20,
+      "y": 160
+    },
+    {
+      "detail": "same-file and Go calls",
+      "h": 64,
+      "id": "edges",
+      "kind": "file",
+      "name": "edgesSql",
+      "state": "changed",
+      "w": 190,
+      "x": 290,
+      "y": 60
+    },
+    {
+      "detail": "calls outside Go, by name",
+      "h": 64,
+      "id": "named",
+      "kind": "file",
+      "name": "namedEdgesSql",
+      "state": "new",
+      "w": 190,
+      "x": 290,
+      "y": 160
+    },
+    {
+      "detail": "unchanged",
+      "h": 64,
+      "id": "imports",
+      "kind": "file",
+      "name": "importsSql",
+      "w": 190,
+      "x": 290,
+      "y": 260
+    },
+    {
+      "detail": "and calleesSql: one function",
+      "h": 64,
+      "id": "one",
+      "kind": "file",
+      "name": "callersSql",
+      "state": "changed",
+      "w": 210,
+      "x": 290,
+      "y": 360
+    },
+    {
+      "detail": "source/query, 10 s limit",
+      "h": 64,
+      "id": "gw",
+      "kind": "gateway",
+      "name": "Gateway",
+      "w": 180,
+      "x": 570,
+      "y": 160
+    },
+    {
+      "detail": "474 million rows on the demo",
+      "h": 64,
+      "id": "sym",
+      "kind": "db",
+      "name": "symbols",
+      "w": 200,
+      "x": 850,
+      "y": 90
+    },
+    {
+      "detail": "1.4 billion rows on the demo",
+      "h": 64,
+      "id": "calls",
+      "kind": "db",
+      "name": "calls",
+      "w": 200,
+      "x": 850,
+      "y": 230
+    },
+    {
+      "detail": "its own row, readable at 390 px",
+      "h": 64,
+      "id": "box",
+      "kind": "app",
+      "name": "Message box",
+      "state": "changed",
+      "w": 180,
+      "x": 20,
+      "y": 290
+    }
+  ],
+  "text": "Canvas (views/canvas.tsx loadEdges) (changed)\nedgesSql (same-file and Go calls) (changed)\nnamedEdgesSql (calls outside Go, by name) (new)\nimportsSql (unchanged)\ncallersSql (and calleesSql: one function) (changed)\nGateway (source/query, 10 s limit)\nsymbols (474 million rows on the demo)\ncalls (1.4 billion rows on the demo)\nMessage box (its own row, readable at 390 px) (changed)\nCanvas → edgesSql: new folders\nCanvas → namedEdgesSql: when files outside Go (new)\nCanvas → importsSql\nCanvas → callersSql: a function opened\nedgesSql → Gateway\nnamedEdgesSql → Gateway (new)\nimportsSql → Gateway\ncallersSql → Gateway\nGateway → symbols: read once (changed)\nGateway → calls: read once (changed)\nCanvas → Message box: a failed read",
+  "title": "Canvas edges: one read of the lake per table",
+  "width": 1066
+}
