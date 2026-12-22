@@ -88,7 +88,7 @@ the same login. The rate is still counted per client address, and a client's own
 `deploy/ansible/tests/render-caddy.yml` (a real Caddy in a container: right, wrong and no login) and
 `TestTesterLinkBehindCaddy` in `src/protocol/limit_test.go` (real Caddy in front of the real limiter).
 
-Diagram: art-4cb844998e8b1c859464
+Diagram: art-4cb844998e8b1c859464 (artifacts/diagrams/install-page-for-invited-testers-ahto-dev-download.json)
 
 ## Note, 2026-12-18: the tester path with the ahto binary alone (issue 1820)
 
