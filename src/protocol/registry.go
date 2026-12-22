@@ -197,6 +197,7 @@ type Gateway struct {
 	started      time.Time
 	claimLimit   time.Duration  // bounds the record write of a key, and the Outcome call of a stale one
 	trusted      []netip.Prefix // protocol.trusted_proxies, parsed
+	signInPeer   []netip.Prefix // protocol.sign_in_peers, parsed
 	consoleToken string         // the token behind Caller.Console: Options.ConsoleToken, else writeToken
 	writeToken   string         // required in the Ahto-Write header on writes when identity is off (atlas/studies/0036)
 	backends     []*backend     // base first, then by name; the slice never changes
@@ -279,6 +280,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 		return nil, linkErr
 	}
 	g.trusted, _ = ParseTrustedProxies(settings.TrustedProxies) // Validate ran above
+	g.signInPeer, _ = ParseSignInPeers(settings.SignInPeers)
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	var err error
 	if g.rec, err = openRecords(ctx, opts.Records, settings.Limits.Idempotency, opts.Logger); err != nil {

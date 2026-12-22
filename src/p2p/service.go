@@ -70,6 +70,9 @@ type Ops struct {
 	Saved func(context.Context) (Settings, error)
 	// Forget saves the settings without network id (an atomic rename), for LeaveNetwork.
 	Forget func(ctx context.Context, id string) error
+	// SetBootstrap adds and removes bootstrap peers of one saved network (ChangeBootstrap
+	// does the list), for SetNetworkBootstrap.
+	SetBootstrap func(context.Context, *p2pv1.SetNetworkBootstrapRequest) (*p2pv1.SetNetworkBootstrapResponse, error)
 	// RevokedPath is the file of network id's revoked invite ids, beside its log, for
 	// RevokeInvite and AdmitMember. Unset, both answer as if no invite were revoked.
 	RevokedPath func(id string) string
@@ -97,6 +100,16 @@ func Coded(code codes.Code, err error) error { return &codedError{code: code, er
 // CodedReason is Coded with a stable ErrorInfo reason a program tests instead of the message.
 func CodedReason(code codes.Code, reason string, err error) error {
 	return &codedError{code: code, reason: reason, err: err}
+}
+
+// ReasonOf is the reason a CodedReason error carries, "" for any other error: what code that
+// calls an Op's function directly reads, since the ErrorInfo is made only at the service.
+func ReasonOf(err error) string {
+	var c *codedError
+	if errors.As(err, &c) {
+		return c.reason
+	}
+	return ""
 }
 
 // CodedReasonMeta is CodedReason with ErrorInfo metadata, for a fact the caller acts on

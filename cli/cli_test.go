@@ -3,9 +3,13 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -99,6 +103,47 @@ func TestBadSettingsStopTheCommand(t *testing.T) {
 	} {
 		if cfg, _, err := run(t, args...); err == nil {
 			t.Errorf("%v: accepted, printed %+v", args, cfg)
+		}
+	}
+}
+
+// Only an exit a command asked for (ucli.Exit) ends the process inside the library. A failed
+// child process has an exit code too; wrapped in an error of ours it comes back from Run, so
+// main prints it as "ahto: ..." and picks the exit code.
+func TestOnlyOurExitsEndTheProcess(t *testing.T) {
+	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT"} {
+		t.Setenv(EnvPrefix+k, "")
+	}
+	child := exec.CommandContext(t.Context(), os.Args[0], "-no-such-flag").Run()
+	if _, ok := errors.AsType[*exec.ExitError](child); !ok {
+		t.Fatalf("the child did not fail with an exit code: %v", child)
+	}
+	exiter, errWriter := ucli.OsExiter, ucli.ErrWriter
+	t.Cleanup(func() { ucli.OsExiter, ucli.ErrWriter = exiter, errWriter })
+	for name, c := range map[string]struct {
+		err    error
+		code   int // -1: the library must not exit
+		stderr string
+	}{
+		"a wrapped child failure": {fmt.Errorf("read the commit: %w", child), -1, ""},
+		"a plain error":           {errors.New("no such repository"), -1, ""},
+		"an exit we asked for":    {ucli.Exit("two tests failed", 3), 3, "two tests failed\n"},
+		"a silent exit":           {ucli.Exit("", 4), 4, ""},
+	} {
+		code, printed := -1, bytes.Buffer{}
+		ucli.OsExiter, ucli.ErrWriter = func(n int) { code = n }, &printed
+		cmd := New("test")
+		cmd.Writer, cmd.ErrWriter = io.Discard, io.Discard
+		cmd.Commands = append(cmd.Commands, &ucli.Command{
+			Name: "group",
+			Commands: []*ucli.Command{{
+				Name:   "fail",
+				Action: func(context.Context, *ucli.Command) error { return c.err },
+			}},
+		})
+		err := cmd.Run(t.Context(), []string{"ahto", "group", "fail"})
+		if !errors.Is(err, c.err) || code != c.code || printed.String() != c.stderr {
+			t.Errorf("%s: returned %v, exit code %d, printed %q", name, err, code, printed.String())
 		}
 	}
 }
@@ -218,7 +263,7 @@ func TestProtocolSection(t *testing.T) {
 		"deps_list_outdated,deps_sync_versions,"+
 		"function_add,function_call,function_get,function_get_run,function_list,function_list_runs,function_remove,function_test,function_watch_runs,"+
 		"monitor_add_monitor,monitor_get_monitor,monitor_get_series,monitor_get_summary,monitor_list_monitors,monitor_list_runs,monitor_remove_monitor,monitor_run_once,monitor_test_monitor,monitor_watch_monitors,"+
-		"p2p_admit_member,p2p_announce_join,p2p_create_invite,p2p_create_network,p2p_decline_join_request,p2p_finish_join,p2p_get_join_status,p2p_get_member_at,p2p_get_self,p2p_join_network,p2p_leave_network,p2p_list_join_requests,p2p_list_members,p2p_list_networks,p2p_list_peers,p2p_publish_log,p2p_revoke_invite,p2p_watch_join_requests,p2p_watch_peers,"+
+		"p2p_admit_member,p2p_announce_join,p2p_create_invite,p2p_create_network,p2p_decline_join_request,p2p_finish_join,p2p_get_join_status,p2p_get_member_at,p2p_get_self,p2p_join_network,p2p_leave_network,p2p_list_join_requests,p2p_list_members,p2p_list_networks,p2p_list_peers,p2p_publish_log,p2p_revoke_invite,p2p_set_network_bootstrap,p2p_watch_join_requests,p2p_watch_peers,"+
 		"security_get_advisory,security_get_posture,security_get_sources,security_list_dependencies,security_list_findings,security_search_advisories,security_stream_findings,security_sync_advisories,"+
 		"settings_list_settings,settings_restart_gateway,settings_update_settings,"+
 		"source_add_repository,source_find_files,source_get_activity,source_get_blame,source_get_commit,source_get_file,source_get_file_summary,source_get_review,source_get_schema,source_get_sync_job,source_get_syntax,source_get_tree,source_get_upkeep,"+

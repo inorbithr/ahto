@@ -1060,6 +1060,13 @@
   },
   {
     "tag": "p2p",
+    "name": "SetNetworkBootstrap",
+    "method": "POST",
+    "path": "/v1/p2p/networks/{network}/bootstrap",
+    "description": "Adds or removes bootstrap peers of one saved network, without rewriting the whole\np2p.networks list: only that network's `bootstrap` changes in the saved settings file.\nEach address in add and remove is a multiaddress ending in /p2p/\u003cpeer id\u003e. This node's own\npeer ID in the network is refused. Adding an address the network holds is a no-op;\nremoving one it does not hold is NOT_FOUND. The list the network has after the call is\nanswered. Bootstrap dials are made at start, so restart_required is true. Admin only.\nErrors: INVALID_ARGUMENT, reason bootstrap_invalid, for an address that does not parse,\ndoes not end in /p2p/\u003cid\u003e or is this node's own; NOT_FOUND, reason bootstrap_not_found,\nfor a removal the network does not hold; NOT_FOUND for a network the saved settings do\nnot hold; FAILED_PRECONDITION, reason settings_invalid, when the settings would not load."
+  },
+  {
+    "tag": "p2p",
     "name": "WatchJoinRequests",
     "method": "GET",
     "path": "/v1/p2p/networks/{network}/join-requests/watch",

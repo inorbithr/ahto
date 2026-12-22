@@ -484,9 +484,13 @@ caller, or a wrong key, is refused with `PERMISSION_DENIED`, an unknown id with 
 `localhost` or `[::1]` (so a published port such as `127.0.0.1:8088` works from the host), always as
 `http://127.0.0.1:<port>/signin/begin/...`, and the provider's return address uses the same port. `X-Forwarded-Host` counts only
 with `protocol.allow_remote` and a peer on this machine or in `protocol.trusted_proxies`. Any other host gives the
-gateway's own port. The begin and callback routes still answer only a browser whose socket reaches the gateway
-from this machine, so a gateway in a container, whose peer is the bridge, still needs the app's own listener and
-`CompleteSignIn` (the `callback_port` form).
+gateway's own port. The begin and callback routes answer only a browser whose socket reaches the gateway
+from this machine. A gateway in a container sees the bridge as its peer, so it answers them only when
+`protocol.sign_in_peers` (env `AHTO_PROTOCOL_SIGN_IN_PEERS`, off by default, needs `protocol.allow_remote`) lists that
+bridge gateway address (one address, such as `172.17.0.1`; a range is refused at start (`protocol.sign_in_peers` names the entry), because it would admit every container on the bridge) and the request has a loopback Host and Origin and no forwarding header. Publish the port on
+`127.0.0.1` only. The setting opens these two routes and nothing else: such a caller is not loopback, never claims
+the founder, and a sign-in still needs the begin nonce, the cookie, the state and the PKCE verifier. Without it, use
+the app's own listener and `CompleteSignIn` (the `callback_port` form).
 
 ## Share a link
 

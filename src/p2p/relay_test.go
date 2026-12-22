@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +23,8 @@ import (
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/protocol"
+	"github.com/libp2p/go-libp2p/p2p/host/autorelay"
+	"github.com/libp2p/go-libp2p/p2p/net/swarm"
 	circuitv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/client"
 	pbv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/pb"
 	relayv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
@@ -152,6 +155,26 @@ func (m *relayMesh) circuit(t *testing.T) peer.AddrInfo {
 
 func (m *relayMesh) reserved() bool { return m.relay.RelayStats().Reservations == 1 }
 
+// relaySource replaces the node's AutoRelay peer source with one the test can switch off (src
+// holds nil), and sets how often AutoRelay asks it. The candidate age is set to the same: it is
+// what keeps AutoRelay's timer firing when a request outlasts the interval (its schedule
+// otherwise waits up to a minute). Extra options are applied after the node's own, whose first
+// is the peer source; if that changes, libp2p refuses a second one.
+func relaySource(src *atomic.Pointer[Node], every time.Duration) libp2p.Option {
+	return func(c *libp2p.Config) error {
+		peers := autorelay.WithPeerSource(func(ctx context.Context, num int) <-chan peer.AddrInfo {
+			if nd := src.Load(); nd != nil {
+				return nd.relayPeers(ctx, num)
+			}
+			none := make(chan peer.AddrInfo)
+			close(none)
+			return none
+		})
+		c.AutoRelayOpts = append(append([]autorelay.Option{peers}, c.AutoRelayOpts[1:]...), autorelay.WithMinInterval(every), autorelay.WithMaxCandidateAge(every))
+		return nil
+	}
+}
+
 func echo(m *Node) {
 	m.h.SetStreamHandler(echoProto, func(s network.Stream) {
 		defer func() { _ = s.Close() }()
@@ -190,10 +213,19 @@ func TestRelayClientReservesAndMemberDials(t *testing.T) {
 // its address): the relay forgets the reservation with the connection, and the node must get a
 // new one without a restart (issue 1904). The dial loop is driven the way an expire tick does
 // it, with a short bootstrap backoff; AutoRelay does its own re-reservation.
+//
+// Both waits are on nat's own view as well as the relay's: the relay counts a reservation
+// before nat has read the answer, and a link closed in that gap is a failed request, which
+// AutoRelay retries only after its one minute backoff. AutoRelay asks for relays every
+// 200ms here (10s in a node, as long as a wait), and is given none while the link is down.
 func TestRelayReservationRenewedAfterLinkDrops(t *testing.T) {
-	m := newRelayMesh(t, nil)
+	var src atomic.Pointer[Node] // whose relays AutoRelay is given; nil is none
+	m := newRelayMeshNAT(t, nil, 0, func(*Settings) {}, libp2p.ForceReachabilityPrivate(), relaySource(&src, 200*time.Millisecond))
 	m.nat.bootMin = 10 * time.Millisecond
-	testwait.Eventually(t, "nat holds a reservation on the relay", m.reserved)
+	held := func() bool { return m.reserved() && len(m.nat.heldRelays()) == 1 }
+	src.Store(m.nat)
+	testwait.Eventually(t, "nat holds a reservation on the relay", held)
+	src.Store(nil)
 	for _, c := range m.nat.h.Network().ConnsToPeer(m.relay.ID()) {
 		_ = c.Close()
 	}
@@ -202,10 +234,13 @@ func TestRelayReservationRenewedAfterLinkDrops(t *testing.T) {
 		t.Fatal("nat was still reachable through the relay after its link dropped")
 	}
 
+	src.Store(m.nat)
 	testwait.Eventually(t, "nat reserves on the relay again, with no restart", func() bool {
 		m.nat.goDialMembers() // what each expire tick does
-		return m.reserved()
+		return held()
 	})
+	// The refused dial above is in the swarm's dial backoff (5s); this one stands alone.
+	m.mem.h.Network().(*swarm.Swarm).Backoff().Clear(m.nat.ID())
 	if err := m.mem.h.Connect(t.Context(), m.circuit(t)); err != nil {
 		t.Fatalf("a member could not dial nat through the new reservation: %v", err)
 	}
