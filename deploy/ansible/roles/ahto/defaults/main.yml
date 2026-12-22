@@ -10,7 +10,7 @@ ahto_domain: ""
 ahto_listen: 127.0.0.1:8080
 # Cloudflare's published proxy ranges, the only peers whose CF-Connecting-IP Caddy believes
 # (Caddyfile.j2). Source: https://www.cloudflare.com/ips-v4 and https://www.cloudflare.com/ips-v6,
-# read 2026-12-17. Refresh when Cloudflare changes the lists.
+# read 2026-12-22. `scripts/deploy-check.sh cloudflare-ranges` compares the two (monthly in CI) and names what to edit here.
 ahto_cloudflare_ranges:
   - 173.245.48.0/20
   - 103.21.244.0/22

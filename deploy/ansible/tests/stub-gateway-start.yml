@@ -1,0 +1,22 @@
+---
+# Helper of tests/identity-only.yml and tests/identity-admin-invite.yml: start stub-gateway.py on {{ scratch.path }}
+# and read its port into gateway_port. The test stops the stub itself, through <scratch>/pid.
+#
+# `async` is how long Ansible lets the stub live, not how long it waits for it: at the limit it kills the stub and the
+# next call to it is refused. A green CI run of identity-only.yml keeps the stub for about 4 minutes, so the limit is
+# an hour: longer than a run, and still an end for a stub whose test failed before stopping it (study 0145).
+- name: Start the stub gateway
+  ansible.builtin.command:
+    argv: [python3, "{{ playbook_dir }}/stub-gateway.py", "{{ scratch.path }}"]
+  async: 3600
+  poll: 0
+
+# The stub writes its port once it listens.
+- name: Wait for its port
+  ansible.builtin.wait_for:
+    path: "{{ scratch.path }}/port"
+
+- name: Read its port
+  ansible.builtin.slurp:
+    src: "{{ scratch.path }}/port"
+  register: gateway_port

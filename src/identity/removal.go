@@ -325,7 +325,11 @@ func (s *Service) cutPerson(w logEntry, start time.Time) {
 	r := s.rcpt.ensure(id, start)
 	by := s.audit.personOf(s.log, actor(w.e))
 	creds, grants := s.audit.holds(s.log, person)
-	n, err := s.sessions.endWhere(func(x *session) bool { return x.person == person })
+	suspended, why := w.e.Kind == p2p.KindSuspend, endPersonRemoved
+	if suspended {
+		why = endSuspended
+	}
+	n, err := s.sessions.endWhere(why, func(x *session) bool { return x.person == person })
 	kicked := 0
 	if s.Kick != nil {
 		kicked = s.Kick(person)
@@ -336,7 +340,6 @@ func (s *Service) cutPerson(w logEntry, start time.Time) {
 	}
 	now := time.Now()
 	local := now.Sub(start).Milliseconds()
-	suspended := w.e.Kind == p2p.KindSuspend
 	r.mu.Lock()
 	r.person, r.reason, r.by = person, string(w.e.Note()), by
 	if r.by == "" {
@@ -379,7 +382,7 @@ func errText(err error) string {
 // cutCredential ends the sessions signed in with a revoked credential and the streams of its
 // person, which the recheck keeps open only while some credential still stands.
 func (s *Service) cutCredential(cred []byte) {
-	_, _ = s.sessions.endWhere(func(x *session) bool { return bytes.Equal(x.cred, cred) })
+	_, _ = s.sessions.endWhere(endKeyRemoved, func(x *session) bool { return bytes.Equal(x.cred, cred) })
 	if s.Kick != nil {
 		if person := s.audit.personOf(s.log, cred); person != "" {
 			s.Kick(person)

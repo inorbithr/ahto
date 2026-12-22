@@ -132,7 +132,8 @@ govulncheck v1.10.0 (2026-11-17), gitleaks v8.30.1 (2026-02-21); mise 2026.11.12
 Decided and built:
 
 - `mise.toml` pins the four tools at exact versions; `mise.lock` (written by mise, committed)
-  holds their checksums and download URLs per platform. `min_version` is 2026.9.0.
+  holds their checksums and download URLs per platform. `min_version` is 2026.9.0;
+  below 2026.12.2 mise warns (study 0018, 2026-12-22).
 - `GOTOOLCHAIN=local` so the pinned Go is the one that runs; `GOFLAGS=-mod=readonly` so no
   build or test edits `go.mod`. Only the `tidy` tasks clear it.
 - Tasks: `build`, `run`, `release`, `clean`; `fmt`, `fmt:check`, `vet`, `lint`, `tidy`,
