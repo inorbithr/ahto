@@ -413,10 +413,11 @@ func p2pAdmitCommand(network ucli.Flag) *ucli.Command {
 	return &ucli.Command{
 		Name:        "admit",
 		Usage:       "sign a peer into the membership log, or change it",
-		Description: "A change can set its name, roles or expiry.",
+		Description: "A change can set its name, roles or expiry. --self admits this machine's own node, which a network made before 0.2.11 may lack.",
 		ArgsUsage:   "<peer id>",
 		Flags: []ucli.Flag{
 			network, caKeyFlag,
+			&ucli.BoolFlag{Name: "self", Usage: "admit this machine's own node as a member; takes no peer id, and changes nothing when the log names the node already"},
 			&ucli.StringFlag{Name: "name", Usage: "a label for logs and status"},
 			&ucli.StringSliceFlag{Name: "role", Usage: "member, bootstrap, relay or client; repeat for several (default member)"},
 			&ucli.StringFlag{Name: "invite", Usage: "the invite id `ahto p2p join` printed: it spends the invite, and the log refuses a second peer under it"},
@@ -425,6 +426,9 @@ func p2pAdmitCommand(network ucli.Flag) *ucli.Command {
 			&ucli.StringFlag{Name: "expires", Usage: "when the membership ends: a duration (720h), days (30d), a date (2027-01-31) or RFC 3339"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			if cmd.Bool("self") {
+				return p2pAdmitSelf(ctx, cmd)
+			}
 			expires, err := parseExpires(cmd.String("expires"), time.Now())
 			if err != nil {
 				return err
@@ -434,6 +438,37 @@ func p2pAdmitCommand(network ucli.Flag) *ucli.Command {
 			}, grantHook(cmd))
 		},
 	}
+}
+
+// p2pAdmitSelf is `ahto p2p admit --self`. A node the log already names is left as it is: a
+// removed one comes back only by its peer id, never by this shortcut.
+func p2pAdmitSelf(ctx context.Context, cmd *ucli.Command) error {
+	if cmd.Args().Len() != 0 {
+		return errors.New("p2p admit: --self takes no peer id")
+	}
+	for _, f := range []string{"role", "invite", "grant", "grant-ttl", "expires"} {
+		if cmd.IsSet(f) {
+			return fmt.Errorf("p2p admit: --self does not take --%s; admit this node by its peer id (ahto p2p id) to set it", f)
+		}
+	}
+	s, n, err := p2pNetwork(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	res, added, err := admitSelf(s, n, caKeyPath(cmd, s, n), cmd.String("name"))
+	if err != nil {
+		return err
+	}
+	m := res.Member
+	switch {
+	case added:
+		_, err = fmt.Fprintf(cmd.Root().Writer, "this node, %s, is now a member of %s\nlog: %s, %d entries\n\nSend it out with `ahto p2p publish`, or SIGHUP a node that uses this log file.\n", m.ID, n.ID, res.LogPath, res.Len)
+	case m.Live(time.Now()):
+		_, err = fmt.Fprintf(cmd.Root().Writer, "this node, %s, is already a member of %s; nothing changed\n", m.ID, n.ID)
+	default:
+		err = fmt.Errorf("p2p admit: this node was a member of %s and was removed or has expired; to let it back in: ahto p2p admit %s --network %s", n.ID, m.ID, n.ID)
+	}
+	return err
 }
 
 func p2pRevokeCommand(network ucli.Flag) *ucli.Command {
@@ -519,7 +554,8 @@ Put the ca line in every node's config to let in the members of this log:
       - id: %s
         ca: %s
 
-Then: ahto p2p admit <peer id> --name <label>, and ahto p2p publish.
+Then: ahto p2p admit --self, if this machine's own node is in the network,
+ahto p2p admit <peer id> --name <label> for every other node, and ahto p2p publish.
 %s`, n.ID, ca, l.Fingerprint(), keyPath, logPath, founded, n.ID, ca, next)
 	if err != nil || !cmd.Bool("wait") || !n.Authority.Member {
 		return err
@@ -718,6 +754,7 @@ type signed struct {
 	Added   p2p.Entry
 	Member  p2p.Member // the peer's state after the entry
 	LogPath string
+	Log     *p2p.Log // the log with the entry in it
 	Len     uint64
 	Extra   string // what the hook's second step returned
 }
@@ -778,7 +815,36 @@ func signEntryHeld(s p2p.Settings, n p2p.Network, key crypto.PrivKey, id peer.ID
 		return signed{}, p2p.Coded(codes.Internal, err)
 	}
 	m, _ := l.Member(id)
-	return signed{Added: added, Member: m, LogPath: logPath, Len: l.Len(), Extra: extra}, nil
+	return signed{Added: added, Member: m, LogPath: logPath, Log: l, Len: l.Len(), Extra: extra}, nil
+}
+
+// admitSelf signs this machine's node into network n's log as a member, with the CA key at
+// keyPath. A node the log names already, live or not, keeps its entry, and added is false: a
+// creation or a repeated command must not bring a removed node back.
+func admitSelf(s p2p.Settings, n p2p.Network, keyPath, name string) (res signed, added bool, err error) {
+	key, _, err := p2p.LoadKey(keyPath, false)
+	if err != nil {
+		return signed{}, false, err
+	}
+	_, self, err := p2p.LoadKey(s.KeyPath(n), false)
+	if err != nil {
+		return signed{}, false, err
+	}
+	logPath := s.LogPath(n)
+	err = p2p.WithLogLock(logPath, func() error {
+		l, err := openLog(logPath, n)
+		if err != nil {
+			return err
+		}
+		if m, ok := l.Member(self); ok {
+			res = signed{Member: m, LogPath: logPath, Log: l, Len: l.Len()}
+			return nil
+		}
+		res, err = signEntryHeld(s, n, key, self, p2p.Entry{Action: p2p.ActAdmit, Peer: self.String(), Name: name}, nil, logPath)
+		added = err == nil
+		return err
+	})
+	return res, added, err
 }
 
 // signInFingerprint is the fingerprint a sign-in challenge of network n names (the identity

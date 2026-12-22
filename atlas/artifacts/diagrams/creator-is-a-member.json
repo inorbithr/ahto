@@ -1,0 +1,109 @@
+{
+  "artifact": "art-64fd607b0b18601a9eae",
+  "edges": [
+    {
+      "from": "ui",
+      "label": "after the CA is made",
+      "state": "new",
+      "style": "call",
+      "to": "self"
+    },
+    {
+      "from": "cmd",
+      "label": "on the CA machine",
+      "state": "new",
+      "style": "call",
+      "to": "self"
+    },
+    {
+      "from": "self",
+      "label": "admit, role member",
+      "state": "new",
+      "style": "call",
+      "to": "sign"
+    },
+    {
+      "from": "sign",
+      "label": "appends",
+      "style": "data",
+      "to": "log"
+    },
+    {
+      "from": "log",
+      "label": "p2p publish",
+      "style": "event",
+      "to": "relay"
+    }
+  ],
+  "height": 336,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "UI, app or tool",
+      "h": 60,
+      "id": "ui",
+      "kind": "app",
+      "name": "CreateNetwork",
+      "w": 170,
+      "x": 20,
+      "y": 40
+    },
+    {
+      "detail": "for a network made earlier",
+      "h": 60,
+      "id": "cmd",
+      "kind": "person",
+      "name": "p2p admit --self",
+      "state": "new",
+      "w": 170,
+      "x": 20,
+      "y": 200
+    },
+    {
+      "detail": "adds the node only when the log does not name it",
+      "h": 70,
+      "id": "self",
+      "kind": "gateway",
+      "name": "admitSelf",
+      "state": "new",
+      "w": 200,
+      "x": 270,
+      "y": 120
+    },
+    {
+      "detail": "the one place an entry is signed",
+      "h": 70,
+      "id": "sign",
+      "kind": "key",
+      "name": "signEntryHeld",
+      "state": "changed",
+      "w": 190,
+      "x": 550,
+      "y": 120
+    },
+    {
+      "detail": "founding entry, then the creator",
+      "h": 70,
+      "id": "log",
+      "kind": "db",
+      "name": "Membership log",
+      "state": "changed",
+      "w": 180,
+      "x": 820,
+      "y": 120
+    },
+    {
+      "detail": "let the creator in",
+      "h": 60,
+      "id": "relay",
+      "kind": "cloud",
+      "name": "Relay and members",
+      "w": 180,
+      "x": 820,
+      "y": 260
+    }
+  ],
+  "text": "CreateNetwork (UI, app or tool)\np2p admit --self (for a network made earlier) (new)\nadmitSelf (adds the node only when the log does not name it) (new)\nsignEntryHeld (the one place an entry is signed) (changed)\nMembership log (founding entry, then the creator) (changed)\nRelay and members (let the creator in)\nCreateNetwork → admitSelf: after the CA is made (new)\np2p admit --self → admitSelf: on the CA machine (new)\nadmitSelf → signEntryHeld: admit, role member (new)\nsignEntryHeld → Membership log: appends\nMembership log → Relay and members: p2p publish",
+  "title": "A network's creator is its first member",
+  "width": 1016
+}

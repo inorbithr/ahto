@@ -1669,3 +1669,36 @@ address is announced. A virtual machine's own NAT range cannot be told from a LA
 being in the network, not by a held reservation.
 
 **Not proven live.** A real container with a phone outside it. The web UI and the apps do not show `host_only` yet.
+
+## A network's creator is its first member (2026-12-22)
+
+Diagram: art-64fd607b0b18601a9eae (artifacts/diagrams/creator-is-a-member.json)
+
+**Asked.** Creating a network should also write the creator's own member entry, and a network created before this change
+needs a clear way to add it.
+
+**Found** (read 2026-12-22).
+- `CreateNetwork` with `takes_invites` made the CA key and the log's founding entry, and signed nobody in. The creator could
+  invite others but was not in its own log.
+- A relay and every other member admit by the log, so they refused the creator. A test with a real relay shows it: without
+  the change the creator is not a live member and gets no reservation.
+- `AdmitMember` already accepts the gateway's own peer id on the machine with the CA key, but nothing said it was needed.
+
+**Decided and built.**
+- `admitSelf` signs this machine's node in as a plain member through `signEntryHeld`, the one place entries are signed.
+  `CreateNetwork` calls it right after the CA is made and before the identity founding. A failure undoes the creation.
+- `ahto p2p admit --self` does the same for an existing network. It takes no peer id, role or expiry.
+- A node the log already names keeps its entry, live or not. A removed or expired node comes back only when an admin admits
+  it by its peer id, so a repeated command cannot undo a removal.
+- `ahto p2p ca init` does not admit its own machine: a CA is often kept on a machine that is not in the network. Its text
+  now names `--self` for the case where it is.
+- No API change and no hot path: the code runs once per creation or command.
+
+**An existing network.** On the machine that created it: `ahto p2p admit --self --network <id>`, then `ahto p2p publish`. A
+relay on another host lets the node in once it has the new log.
+
+**Proof.** `TestP2PCreateNetworkAdmitsItsCreator` creates a network with and without the identity authority and takes a
+reservation on a real relay. It fails without the change. `TestP2PAdmitSelf` covers the older network, the repeated command
+and the removed node.
+
+**Not proven live.** A network created on one machine with its relay on another host.
