@@ -1,0 +1,108 @@
+{
+  "artifact": "art-0e2de328a84fb84e9db8",
+  "edges": [
+    {
+      "from": "toml",
+      "label": "warns: use 2026.12.2",
+      "state": "new",
+      "style": "event",
+      "to": "old"
+    },
+    {
+      "from": "toml",
+      "label": "installs the pin",
+      "style": "call",
+      "to": "new"
+    },
+    {
+      "from": "old",
+      "label": "cannot connect",
+      "style": "fail",
+      "to": "tuf"
+    },
+    {
+      "from": "new",
+      "label": "loads",
+      "style": "call",
+      "to": "tuf"
+    },
+    {
+      "from": "new",
+      "label": "checks, installs",
+      "style": "call",
+      "to": "uv"
+    }
+  ],
+  "height": 360,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "soft minimum 2026.12.2, uv 0.13.12",
+      "h": 64,
+      "id": "toml",
+      "kind": "file",
+      "name": "mise.toml",
+      "state": "changed",
+      "w": 230,
+      "x": 20,
+      "y": 130
+    },
+    {
+      "detail": "TLS 1.2 at most",
+      "h": 64,
+      "id": "old",
+      "kind": "mac",
+      "name": "Homebrew mise before 2026.12.2",
+      "state": "error",
+      "w": 270,
+      "x": 330,
+      "y": 30
+    },
+    {
+      "detail": "TLS 1.3",
+      "h": 64,
+      "id": "new",
+      "kind": "app",
+      "name": "mise 2026.12.2 or later, and CI",
+      "state": "ok",
+      "w": 270,
+      "x": 330,
+      "y": 230
+    },
+    {
+      "detail": "refuses TLS 1.2",
+      "h": 64,
+      "id": "tuf",
+      "kind": "key",
+      "name": "sigstore trust root",
+      "w": 220,
+      "x": 700,
+      "y": 130
+    },
+    {
+      "detail": "provenance verifies",
+      "h": 64,
+      "id": "uv",
+      "kind": "cloud",
+      "name": "uv release",
+      "state": "ok",
+      "w": 220,
+      "x": 700,
+      "y": 280
+    },
+    {
+      "detail": "cause, sources, dates",
+      "h": 64,
+      "id": "study",
+      "kind": "file",
+      "name": "study 0018",
+      "state": "changed",
+      "w": 230,
+      "x": 20,
+      "y": 280
+    }
+  ],
+  "text": "mise.toml (soft minimum 2026.12.2, uv 0.13.12) (changed)\nHomebrew mise before 2026.12.2 (TLS 1.2 at most) (error)\nmise 2026.12.2 or later, and CI (TLS 1.3) (ok)\nsigstore trust root (refuses TLS 1.2)\nuv release (provenance verifies) (ok)\nstudy 0018 (cause, sources, dates) (changed)\nmise.toml → Homebrew mise before 2026.12.2: warns: use 2026.12.2 (new)\nmise.toml → mise 2026.12.2 or later, and CI: installs the pin\nHomebrew mise before 2026.12.2 → sigstore trust root: cannot connect\nmise 2026.12.2 or later, and CI → sigstore trust root: loads\nmise 2026.12.2 or later, and CI → uv release: checks, installs",
+  "title": "uv's attestation check and the mise that runs it (issue 1810)",
+  "width": 936
+}

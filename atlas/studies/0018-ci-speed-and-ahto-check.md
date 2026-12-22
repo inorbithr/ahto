@@ -520,6 +520,32 @@ Fix (PR #1379): `scripts/build.sh` takes an optional `AHTO_DIST=<dir>` (default 
 
 **Unproven.** A real `mise run deploy:ansible` was not run on purpose (it is the loop); whether uv 0.12.23 installs on a clean CI runner with attestation checks on is shown only by the CI run.
 
+### uv's attestation check failed in mise, not in uv (2026-12-22, issue #1810)
+
+Diagram: art-0e2de328a84fb84e9db8 (artifacts/diagrams/uv-attestation-mise.json)
+
+**Asked.** On 2026-12-17 uv 0.13.12 failed the release attestation check in `mise install`, and the pin went back to 0.12.23. Find out whether mise's verifier or uv's provenance is at fault, and move the pin up only to a version that verifies on a clean runner with the check on.
+
+**Found** (all on 2026-12-22, macOS arm64 unless named).
+
+- uv's provenance is good. `gh attestation verify --repo astral-sh/uv` (gh 2.106.1) passed for 0.12.23, 0.13.12, 0.13.17 and 0.14.0, each for macOS arm64 and Linux x64: 8 of 8, signed by uv's own `release.yml`.
+- The fault is in the Homebrew build of mise before 2026.12.2. It uses the system TLS library, which stops at TLS 1.2, and `tuf-repo-cdn.sigstore.dev`, where the sigstore trust root comes from, now refuses TLS 1.2. The root does not load, so no attestation can be checked. Source: [jdx/mise #16409](https://github.com/jdx/mise/issues/16409) (opened 2026-12-02), fixed by [#16410](https://github.com/jdx/mise/pull/16410) in mise 2026.12.2.
+- The uv version made no difference. In empty data folders with the check on:
+
+| mise | uv 0.12.23 | uv 0.13.12 | uv 0.14.0 |
+|---|---|---|---|
+| Homebrew 2026.9.12 | fails | fails | not run |
+| Homebrew 2026.12.15 | installs | installs | not run |
+| official 2026.12.15 | not run | installs | installs |
+
+So the 0.12.23 pin protected nobody: it worked only where that uv was already installed. CI installs mise 2026.12.9, which has the fix.
+
+**Decided.** The check stays on. `min_version` gets a soft minimum of 2026.12.2, which warns; the hard minimum stays 2026.9.0, because a hard stop would block every task on a machine whose other tools install fine. uv moves to 0.13.12, the version first wanted: three weeks old, and tried with both builds of the fixed mise. This corrects the 2026-12-17 section above, which took 0.12.23 for the version that installs.
+
+**Built.** `mise.toml` (soft minimum, uv pin, both comments), RFC 0001, `CONTRIBUTING.md`. mise 2026.9.12 reads the new form and prints "mise version 2026.12.2 is recommended, but you are using 2026.9.12". The clean-runner proof is CI's `deploy:ansible` check, which installs the pin.
+
+**Not covered.** A Mac with the older Homebrew mise cannot install the new pin until `brew upgrade mise`; there `deploy:ansible` stops and names the missing tool.
+
 ### Path-only gitleaks allowlists hid every rule in a file (2026-12-17, issue #1823)
 
 **Asked.** `.gitleaks.toml` had three path-only allowlist entries (`.env`, `.cache/`, the Settings key fixture). Check what they hide and shrink it.
