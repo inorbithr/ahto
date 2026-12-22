@@ -417,3 +417,34 @@ and a pull request run logs a cache restore from a `go-delta-` key saved on main
   writer in the checkout. Loops with no new commit per run did not reproduce it (the cache
   already held both variants), nor did four loops with a parallel `go build ./...` on another
   GOCACHE.
+
+## Update 2026-12-23: gate files need the owner's yes
+
+Diagram: art-1a378fef76c28609b96d (artifacts/diagrams/gate-files-need-the-owners-yes.json)
+
+- Asked: a change to the files that decide what CI checks should be seen by an owner before it
+  merges. The owner chose "a check from main's copy that turns red" (2026-12-22).
+- Found (2026-12-22): of the last 150 merged pull requests, 30 changed a gate file (24 `scripts/`,
+  10 `.github/`, 10 a mise file, 8 `ci/`, 2 the lint rules; one can count twice). Without
+  `scripts/` it is 18.
+- Decided: a second workflow, `gate-files.yml`, on `pull_request_target`, which GitHub reads from
+  `main`. It checks out only `scripts` and `.github` of `main`, holds a token that can only read,
+  and never fetches or runs the pull request's code. `scripts/gate-files.sh` reads the list of
+  changed paths, old names of moved files included.
+  - No gate file changed: it passes.
+  - A gate file changed: it is red until a login that `CODEOWNERS` names for `/.github/` writes a
+    comment with the line `gate: yes <full head commit>`. A new commit needs a new yes, and an
+    edited comment does not count. Then the failed job is run again
+    (`gh run rerun <run> --failed`).
+  - It cannot tell (the list is cut, the head moved, GitHub does not answer): it is red.
+- Gate files: `.github/`, `ci/`, `scripts/`, `entrypoint/check/`, `src/check/`, every mise file,
+  `.golangci.*` and `.gitleaks*`. `scripts/` stays in although it is the largest group, because
+  the checks run those scripts.
+- Not chosen: "Require review from Code Owners". The owner's own pull requests would wait for a
+  second person, and there is none.
+- Next: signed answers (ADR 0091) can replace the comment once a merge uses them. Making
+  `gate-files` a required check is a setting the owner decides on after the check has been seen to
+  hold one pull request and pass another.
+- Proof (2026-12-23): `scripts/gate-files-test.sh` runs the script against a fake `gh`. Against
+  GitHub, read only: #1994 and #1975 are held (they change `mise.toml` and scripts, `mise.toml`
+  and `ci/Dockerfile`), #1993 and #1992 pass. The workflow itself first runs after it is on `main`.

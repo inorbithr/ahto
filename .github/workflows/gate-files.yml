@@ -1,0 +1,38 @@
+# Holds a pull request that changes what judges pull requests (.github, the mise tasks, the
+# check list, the gate scripts) until a code owner says yes to its exact commit (RFC 0015).
+# pull_request_target takes this file and the script from main, so the pull request's own copy
+# decides nothing here. It never checks out or runs the pull request's code: the script reads
+# only the changed paths and the comments. After a yes, run the failed job again.
+name: gate-files
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: gate-files-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  gate-files:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            .github
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: scripts/gate-files.sh "$PR" "$HEAD"
