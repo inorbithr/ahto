@@ -1583,3 +1583,27 @@ edit ("remove these from the network's bootstrap") and shows the matching lines;
 their text. `TestEditNetworksSaysWhatToDoByHand` covers all four callers.
 
 **Not proven live.** A restart of a real gateway dialing the new address.
+
+## Admit finds the waiting join request by the decoded peer id (2026-12-22)
+
+Diagram: art-2fc3c3e7d1b1dcbee4ae (artifacts/diagrams/admit-request-lookup.json)
+
+**Asked.** `AdmitMember` and `DeclineJoinRequest` must treat the two text forms of one peer id (base58 and CIDv1) the
+same way, and the enforce step must have one rule for a peer that is in a pairing slot.
+
+**Found** (read 2026-12-22). `peer.Decode` reads both forms and the membership log keeps the decoded id, while the
+lookup of the waiting join request took the text of the call. The pairing slot holds one connection of a peer; the
+enforce step looked at the peer, not at its connections.
+
+**Decided and built.**
+- `AdmitMember` decodes the peer id first (a bad one is INVALID_ARGUMENT); `pending` and `drop` in `src/p2p/pairing.go`
+  take the decoded id, so admit, decline and the App Attest note read one key.
+- An admit that names an invite, for a peer whose request waits under another invite, is refused
+  (FAILED_PRECONDITION `join_request_unknown`). An admit of a peer with no request works as before.
+- When the log changes, the enforce step keeps the pairing slot's own connection and closes the peer's other
+  connections if the peer is not allowed. It logs "p2p: disconnected outside its pairing slot, no longer allowed".
+
+**Proof.** `src/p2p/admit_form_test.go` and `src/p2p/enforce_slot_test.go` run both forms through admit and decline, an
+admit under another invite, a peer with two requests, and a peer with a slot connection next to a second one.
+
+**Not proven live.** A phone that pairs with a real gateway on this build.
