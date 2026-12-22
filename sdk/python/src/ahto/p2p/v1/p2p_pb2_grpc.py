@@ -66,6 +66,11 @@ class P2PServiceStub:
                 request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.LeaveNetworkRequest.SerializeToString,
                 response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.LeaveNetworkResponse.FromString,
                 _registered_method=True)
+        self.SetNetworkBootstrap = channel.unary_unary(
+                '/ahto.p2p.v1.P2PService/SetNetworkBootstrap',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.SetNetworkBootstrapRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.SetNetworkBootstrapResponse.FromString,
+                _registered_method=True)
         self.ListNetworks = channel.unary_unary(
                 '/ahto.p2p.v1.P2PService/ListNetworks',
                 request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.ListNetworksRequest.SerializeToString,
@@ -273,6 +278,22 @@ class P2PServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def SetNetworkBootstrap(self, request, context):
+        """Adds or removes bootstrap peers of one saved network, without rewriting the whole
+        p2p.networks list: only that network's `bootstrap` changes in the saved settings file.
+        Each address in add and remove is a multiaddress ending in /p2p/<peer id>. This node's own
+        peer ID in the network is refused. Adding an address the network holds is a no-op;
+        removing one it does not hold is NOT_FOUND. The list the network has after the call is
+        answered. Bootstrap dials are made at start, so restart_required is true. Admin only.
+        Errors: INVALID_ARGUMENT, reason bootstrap_invalid, for an address that does not parse,
+        does not end in /p2p/<id> or is this node's own; NOT_FOUND, reason bootstrap_not_found,
+        for a removal the network does not hold; NOT_FOUND for a network the saved settings do
+        not hold; FAILED_PRECONDITION, reason settings_invalid, when the settings would not load.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def ListNetworks(self, request, context):
         """Lists every network this node runs, in config order, with this node's peer ID, the
         network's CA and fingerprint, its members, the peers connected now, and what this
@@ -429,6 +450,11 @@ def add_P2PServiceServicer_to_server(servicer, server):
                     servicer.LeaveNetwork,
                     request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.LeaveNetworkRequest.FromString,
                     response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.LeaveNetworkResponse.SerializeToString,
+            ),
+            'SetNetworkBootstrap': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetNetworkBootstrap,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.SetNetworkBootstrapRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.SetNetworkBootstrapResponse.SerializeToString,
             ),
             'ListNetworks': grpc.unary_unary_rpc_method_handler(
                     servicer.ListNetworks,
@@ -748,6 +774,33 @@ class P2PService:
             '/ahto.p2p.v1.P2PService/LeaveNetwork',
             ahto_dot_p2p_dot_v1_dot_p2p__pb2.LeaveNetworkRequest.SerializeToString,
             ahto_dot_p2p_dot_v1_dot_p2p__pb2.LeaveNetworkResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SetNetworkBootstrap(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.P2PService/SetNetworkBootstrap',
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.SetNetworkBootstrapRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.SetNetworkBootstrapResponse.FromString,
             options,
             channel_credentials,
             insecure,

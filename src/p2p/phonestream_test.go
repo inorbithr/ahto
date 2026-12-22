@@ -490,7 +490,7 @@ func TestPhoneStreamFrameFloodReset(t *testing.T) {
 	ping, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Ping{Ping: &p2pv1.PhonePing{}}})
 	for name, f := range map[string][]byte{"ping": ping, "empty": {}} {
 		st := r.rawPhone(t)
-		_, _ = st.Write(bytes.Repeat(AppendFrame(nil, f), 200))
+		_, _ = st.Write(bytes.Repeat(AppendFrame(nil, f), phoneFrameBurst+200))
 		streamEnded(t, st)
 		testwait.Eventually(t, name+" flood: the hub dropped the phone", func() bool { return len(r.hub.Phones()) == 0 })
 	}

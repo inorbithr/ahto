@@ -399,6 +399,89 @@ func forgetNetwork(ctx context.Context, id string) error {
 	return err
 }
 
+// p2pBootstrapCommand is `ahto p2p bootstrap add|remove`: setBootstrap, the one body of this
+// command and of the SetNetworkBootstrap call.
+func p2pBootstrapCommand(network ucli.Flag) *ucli.Command {
+	sub := func(name, usage string) *ucli.Command {
+		return &ucli.Command{
+			Name:        name,
+			Usage:       usage,
+			Description: "Changes only that network's bootstrap in the saved settings file; the nodes dial it at start, so restart `ahto serve` after.",
+			ArgsUsage:   "<multiaddr>...",
+			Flags:       []ucli.Flag{network},
+			Action: func(ctx context.Context, cmd *ucli.Command) error {
+				id, addrs := cmd.String("network"), cmd.Args().Slice()
+				if id == "" || len(addrs) == 0 {
+					return fmt.Errorf("usage: ahto p2p bootstrap %s --network <id> <multiaddr>... (each ending in /p2p/<peer id>)", name)
+				}
+				var add, remove []string
+				if name == "add" {
+					add = addrs
+				} else {
+					remove = addrs
+				}
+				res, err := setBootstrap(ctx, id, add, remove)
+				if err != nil {
+					return err
+				}
+				_, err = fmt.Fprintf(cmd.Root().Writer, "network: %s\nbootstrap: %s\nsettings: %s\nrestart ahto serve for the nodes to dial the new list\n", res.GetNetwork(), strings.Join(res.GetBootstrap(), " "), res.GetSettings())
+				return err
+			},
+		}
+	}
+	return &ucli.Command{
+		Name:     "bootstrap",
+		Usage:    "add or remove a bootstrap peer of one saved network",
+		Commands: []*ucli.Command{sub("add", "add bootstrap multiaddresses to a network"), sub("remove", "remove bootstrap multiaddresses from a network")},
+	}
+}
+
+// setBootstrap adds and removes bootstrap peers of network id in the saved settings file, the
+// one edit (editNetworks) of createNetwork and forgetNetwork: only that network's bootstrap
+// changes. The network must be in the saved file. Its own peer ID is refused when its key is
+// there. It answers the list the network has after the call.
+func setBootstrap(ctx context.Context, id string, add, remove []string) (*p2pv1.SetNetworkBootstrapResponse, error) {
+	var self peer.ID
+	s := settingsWithSaved(ctx, id)
+	if n, err := s.Network(id); err == nil {
+		if _, pid, err := p2p.LoadKey(s.KeyPath(n), false); err == nil {
+			self = pid
+		}
+	}
+	var next []string
+	saved, err := editNetworks(ctx, map[string]any{"id": id, "bootstrap": add}, false, nil, func(list []any) ([]any, error) {
+		for _, it := range list {
+			m, ok := it.(map[string]any)
+			if !ok || m["id"] != id {
+				continue
+			}
+			var cur []string
+			if bs, _ := m["bootstrap"].([]any); bs != nil {
+				for _, b := range bs {
+					if str, ok := b.(string); ok {
+						cur = append(cur, str)
+					}
+				}
+			}
+			var err error
+			if next, err = p2p.ChangeBootstrap(cur, add, remove, self); err != nil {
+				return nil, err
+			}
+			if len(next) == 0 {
+				delete(m, "bootstrap")
+			} else {
+				m["bootstrap"] = slices.Clone(next)
+			}
+			return list, nil
+		}
+		return nil, p2p.Coded(codes.NotFound, fmt.Errorf("p2p: network %s is not in the saved settings file; set bootstrap in the config by hand", id))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &p2pv1.SetNetworkBootstrapResponse{Network: id, Bootstrap: next, Settings: saved, RestartRequired: true}, nil
+}
+
 // pinNetworkFingerprint sets the fingerprint of network id, which the saved settings file
 // already holds, so a half join that predates the pin gets one (issue #383).
 func pinNetworkFingerprint(ctx context.Context, id, ca, fingerprint string) (string, error) {
@@ -749,7 +832,10 @@ func p2pOps(ctx context.Context) p2p.Ops {
 			}
 			return cfg.P2P, err
 		},
-		Forget:     func(_ context.Context, id string) error { return forgetNetwork(ctx, id) },
+		Forget: func(_ context.Context, id string) error { return forgetNetwork(ctx, id) },
+		SetBootstrap: func(_ context.Context, r *p2pv1.SetNetworkBootstrapRequest) (*p2pv1.SetNetworkBootstrapResponse, error) {
+			return setBootstrap(ctx, r.GetNetwork(), r.GetAdd(), r.GetRemove())
+		},
 		OpenInvite: openInviteInfo,
 		RevokedPath: func(id string) string {
 			cfg, _ := config.FromContext[Settings](ctx)
