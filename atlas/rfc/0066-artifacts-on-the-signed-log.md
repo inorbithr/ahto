@@ -616,3 +616,17 @@ limits with their codes; the retention sweep; the MCP image part. Decided here:
 Not done: the `artifacts.limits` settings (the grace period among them) stay at the defaults; a version may still name
 a blob the node does not hold (phase 5 and 6 fetch it); a blob a version names but no upload gave a row is not served;
 sync, blob fetch between peers and their per-peer limit are phases 5 and 6.
+
+## Private artifacts follow the same reader rule on every read (2026-12-21)
+
+Diagram: art-4a28465cea049839260d
+
+Every artifact read now applies the rule `WatchArtifacts` has: a caller outside the role view (no unscoped
+`tasks.write`) sees what a peer would receive, so "private never leaves the node" holds for reads too. The store reads
+take the caller's right to see private artifacts, set from the one role-view check the watch uses
+(`Server.fullRoles`). For such a caller: `GetArtifact`, `ListVersions` and `ListComments` answer `NOT_FOUND` for a
+private artifact; `ListArtifacts` omits it; `ListArtifactOps` lists the ops on the network chain only, the rule the
+watch matches (the ops from before an artifact was made private, up to the one that made it private, stay; one with
+none is `NOT_FOUND`), and so do `ListVersions`, `ListComments` and the counts and heads of `GetArtifact` and `ListArtifacts` (setting an artifact shared again does not put what it got while private on the chain, so those rows stay hidden); `GetBlob` answers `NOT_FOUND` unless a network-chain version of a non-private artifact names the blob (an upload no version names yet does not count; an index on `artifact_blobs.sha256`, migration 00025, keeps the check a seek). Study 0142.
+
+A limited reader sees the title a peer holds: the title of the last create or retitle op on the network chain, since a title set while the artifact was private never left the node. Two things stay visible to that reader and are acceptable: the version number `n`, which counts the private-era versions by the author, and a parent id that names a version the reader cannot list. A network peer receives the same `n` and parents on the network chain, so the reader learns only that private-era versions exist, never their content.

@@ -82,7 +82,7 @@ func (a *ArtifactServer) get(ctx context.Context, id string) (*artifactv1.Artifa
 	if err != nil {
 		return nil, err
 	}
-	art, err := st.GetArtifact(ctx, id)
+	art, err := st.GetArtifact(ctx, id, a.s.fullRoles(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +106,7 @@ func (a *ArtifactServer) ListArtifacts(ctx context.Context, req *artifactv1.List
 	if err != nil {
 		return nil, err
 	}
-	all, err := st.ListArtifacts(ctx, req.GetProject(), req.GetIncludeRemoved())
+	all, err := st.ListArtifacts(ctx, req.GetProject(), req.GetIncludeRemoved(), a.s.fullRoles(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +116,7 @@ func (a *ArtifactServer) ListArtifacts(ctx context.Context, req *artifactv1.List
 	for i, it := range page {
 		ids[i] = it.ID
 	}
-	heads, err := st.ArtifactHeads(ctx, ids...) // the page's heads, in one query
+	heads, err := st.ArtifactHeads(ctx, a.s.fullRoles(ctx), ids...) // the page's heads, in one query
 	if err != nil {
 		return nil, err
 	}
@@ -210,24 +210,22 @@ func (a *ArtifactServer) SetMigrateFloor(ctx context.Context, req *artifactv1.Se
 	return &artifactv1.SetMigrateFloorResponse{Op: op}, err
 }
 
-// page is the store and the page window of a read of an artifact's children, after a check that the artifact exists.
-func (a *ArtifactServer) page(ctx context.Context, id string, req paging.Request) (st *Store, size, offset int, err error) {
+// page is the store and the page window of a read of an artifact's children; the store read
+// checks that the artifact exists and that the caller may see it.
+func (a *ArtifactServer) page(req paging.Request) (st *Store, size, offset int, err error) {
 	if st, err = a.store(); err != nil {
 		return nil, 0, 0, err
 	}
-	if size, offset, err = paging.Args(req, 200, 1000); err != nil {
-		return nil, 0, 0, err
-	}
-	_, err = st.GetArtifact(ctx, id)
+	size, offset, err = paging.Args(req, 200, 1000)
 	return st, size, offset, err
 }
 
 func (a *ArtifactServer) ListVersions(ctx context.Context, req *artifactv1.ListVersionsRequest) (*artifactv1.ListVersionsResponse, error) {
-	st, size, offset, err := a.page(ctx, req.GetId(), req)
+	st, size, offset, err := a.page(req)
 	if err != nil {
 		return nil, err
 	}
-	all, err := st.ListArtifactVersions(ctx, req.GetId())
+	all, err := st.ListArtifactVersions(ctx, req.GetId(), a.s.fullRoles(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -239,11 +237,11 @@ func (a *ArtifactServer) ListVersions(ctx context.Context, req *artifactv1.ListV
 }
 
 func (a *ArtifactServer) ListComments(ctx context.Context, req *artifactv1.ListCommentsRequest) (*artifactv1.ListCommentsResponse, error) {
-	st, size, offset, err := a.page(ctx, req.GetId(), req)
+	st, size, offset, err := a.page(req)
 	if err != nil {
 		return nil, err
 	}
-	all, err := st.ListArtifactComments(ctx, req.GetId())
+	all, err := st.ListArtifactComments(ctx, req.GetId(), a.s.fullRoles(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -255,11 +253,11 @@ func (a *ArtifactServer) ListComments(ctx context.Context, req *artifactv1.ListC
 }
 
 func (a *ArtifactServer) ListArtifactOps(ctx context.Context, req *artifactv1.ListArtifactOpsRequest) (*artifactv1.ListArtifactOpsResponse, error) {
-	st, size, offset, err := a.page(ctx, req.GetId(), req)
+	st, size, offset, err := a.page(req)
 	if err != nil {
 		return nil, err
 	}
-	all, err := st.ListArtifactOps(ctx, req.GetId())
+	all, err := st.ListArtifactOps(ctx, req.GetId(), a.s.fullRoles(ctx))
 	if err != nil {
 		return nil, err
 	}

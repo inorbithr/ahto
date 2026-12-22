@@ -142,6 +142,16 @@ the node (no network, its own `prev_hash` chain). They never enter the network c
 chain to each other with no gap. The op that sets `private: true` is the last one on the network chain; what a
 peer already holds stays.
 
+Every read follows the same reader rule as `WatchArtifacts`: a caller without an unscoped `tasks.write` grant sees
+what a peer would receive, that is the ops on the network chain. For that caller a private artifact is not found, as
+an unknown id is, in `GetArtifact`, `ListVersions` and `ListComments`; `ListArtifacts` leaves it out. The versions,
+comments and ops of an artifact are the ones that went on the chain: `ListArtifactOps`, `ListVersions` and
+`ListComments` list only those, and the counts and heads of `GetArtifact` and `ListArtifacts` count only those, so
+what an artifact got while it was private stays hidden when it is shared again, and the ops from before it was made
+private, up to the one that made it private, stay (an artifact with no op on the chain is not found). `GetBlob`
+serves a blob only when a network-chain version of a non-private artifact names it (an upload no version names yet
+is not served), so what is listed can be fetched. The title it sees is the one a peer holds (the last create or retitle on the chain), not one set while the artifact was private. A caller with that grant sees everything.
+
 ## Not built yet
 
 Sync and blob fetch between peers (phases 5 and 6; a version that names a blob this node does not hold simply has
