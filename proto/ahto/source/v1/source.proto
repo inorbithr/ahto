@@ -526,6 +526,9 @@ message SyncJob {
   SyncResult result = 13;
   // While running: the crawl step the job is on, with its counts.
   SyncStep step = 14;
+  // The repository's identity_key, known from the start, also for an add that has no
+  // repository yet.
+  string identity_key = 15;
 }
 
 // SyncStep is the step a running sync job is on.
@@ -1705,7 +1708,8 @@ message SearchGroup {
   // cover only what it read in time, and 0 hits does not mean the text is not there.
   // Ask again with a longer timeout, or use RunQuery over blob_contents.
   bool partial = 5;
-  // The repositories, by display name, whose search ran out of time.
+  // The repositories whose search ran out of time: each by its display name, or by its id
+  // when another repository is shown by the same name.
   repeated string partial_repos = 6;
   // The first hits, best first. A name is ranked by how the text matches it: the whole
   // name, then its start, then the start of a word in it, then anywhere. Commits are

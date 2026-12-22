@@ -231,7 +231,7 @@ func (s *Server) repository(ctx context.Context, st *state, row lake.RepositoryR
 }
 
 func syncJob(j syncer.Job) *sourcev1.SyncJob {
-	out := &sourcev1.SyncJob{Id: j.ID, Kind: j.Kind, Trigger: j.Trigger, Input: j.Input, Repo: j.Repo, RepoName: j.RepoName,
+	out := &sourcev1.SyncJob{Id: j.ID, Kind: j.Kind, Trigger: j.Trigger, Input: j.Input, IdentityKey: j.IdentityKey, Repo: j.Repo, RepoName: j.RepoName,
 		State: j.State, Stage: j.Stage, QueueTime: protocol.Stamp(j.Queued), StartTime: protocol.Stamp(j.Started), FinishTime: protocol.Stamp(j.Finished), Error: j.Error}
 	if st := j.Step; st != nil {
 		out.Step = &sourcev1.SyncStep{Name: st.Name, Done: st.Done, Total: st.Total, Detail: st.Detail, StartTime: protocol.Stamp(st.Started)}
