@@ -3,7 +3,7 @@
 // mode lets a person drag a box by its grip (mouse, touch, or the arrow keys on the grip), hide it, set a
 // panel's width on wide screens, and pick the tab Home opens on; home-layout.ts keeps all of it per tab in
 // this browser.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { ArrowDown, ArrowUp, Check, EyeOff, GripVertical, MoveHorizontal, PanelRight, Plus, RotateCcw, Shuffle, Star, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { RPC } from "../api.ts";

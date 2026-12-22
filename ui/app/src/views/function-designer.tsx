@@ -3,7 +3,7 @@
 // (functions.ts, manifestProblems), with the steps from the form to a function the lake can call. Nothing here is
 // sent anywhere: the files are copied or saved, built on the reader's machine and added on the Functions page.
 // Written for ahto on 2026-11-26.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { Download, Plus, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { RPC } from "../api.ts";

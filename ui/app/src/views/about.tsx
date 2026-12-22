@@ -3,7 +3,7 @@
 // the lake pages build) it became Settings › About and system, and the Help page (its tasks and ports) was
 // folded in here. The facts come from the gateway's GET /healthz, /v1/base/info and /v1/base/services, read
 // once for the whole app by notifications.tsx; the UI's version and build time are stamped by vite.config.ts.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { BookOpen, RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { type Gateway, type Update, compareNote, couldNot, getUpdate, readError } from "../api.ts";

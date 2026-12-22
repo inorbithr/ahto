@@ -4,7 +4,7 @@
 // on rows from a repository, and its runs (the server's last 50, in memory). Adding and replacing upload the
 // two files; a folder on this Mac is offered only when the server serves this machine alone.
 // Written for ahto on 2026-11-24. Every number comes from the server (functions.ts); nothing is invented.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { ChevronDown, ChevronRight, FileCode, LoaderCircle, Package, Play, Plus, Replace, SquareFunction, Trash2, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";

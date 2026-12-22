@@ -1,5 +1,5 @@
 import { ArrowRight, Building2, Check, ChevronDown, Circle, Database, FolderGit2, GitBranch, Layers, LoaderCircle, Pin, Plus, Shapes, ShieldCheck, X } from "lucide-react";
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { RPC, READ_ONLY, serverText, useLoad, readError } from "../api.ts";

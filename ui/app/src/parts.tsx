@@ -1,8 +1,8 @@
 // Small pieces shared by the pages. Added 2026-11-23: EYEBROW,
 // Pill, Switch, Note, PageHead, Card, PageBoundary, GLASS, FIELD, Dot and Facts, unchanged except that PageBoundary's
 // button is a plain one (the sdk's Button is not used here).
-import { cn } from "@inorbithr/ui/frame/cn";
-import { Keys } from "@inorbithr/ui/frame/context-menu";
+import { cn } from "./cn.ts";
+import { Keys } from "./context-menu.tsx";
 import { ArrowLeft, Check, Copy, TriangleAlert, X } from "lucide-react";
 import { hintParts, initials, num, profileUrl, whenText } from "./format.ts";
 import { splitCommitIds, sqlHref, withQuery } from "./code-route.ts";
@@ -434,8 +434,8 @@ export const FIELD =
   "bg-background/70 focus-visible:ring-ring/50 h-8 w-full rounded-md border px-2.5 text-[13px] outline-none focus-visible:ring-[3px]";
 
 const dot = {
-  running: "bg-success animate-pulse",
-  ok: "bg-success",
+  running: "bg-live animate-pulse",
+  ok: "bg-live",
   warn: "bg-warning",
   bad: "bg-destructive",
   idle: "bg-muted-foreground/35",
@@ -1022,7 +1022,7 @@ export function Seg<T extends string>({
 export const PICKED = "border-[var(--tone-blue)]/40 bg-[var(--tone-blue)]/12 text-[var(--tone-blue)]";
 
 /**
- * A written shortcut drawn the InOrbit way: keys as the SDK's keycaps (`Keys`, the context menu's caps: "⇧⌘Z" is
+ * A written shortcut drawn the InOrbit way: keys as keycaps (`Keys`, the context menu's caps: "⇧⌘Z" is
  * three caps), a mouse or trackpad gesture as a dashed pill, joining words ("or", "·") as quiet text. The whole hint
  * is read once by a screen reader, since the caps are hidden from it. `wide` shows it from sm up only (`cn` does not
  * merge classes, so a hidden one cannot come in through className). Every key hint in ahto goes through this.
