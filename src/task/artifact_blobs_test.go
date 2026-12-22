@@ -370,6 +370,25 @@ func BenchmarkBlobPut(b *testing.B) {
 	}
 }
 
+// A holder whose repositories cannot be read keeps the blob back.
+func TestBlobBarredUnreadableHolder(t *testing.T) {
+	f := newArtFix(t, Options{})
+	b, sum := blobBytes(64)
+	if _, err := f.st.PutBlob(t.Context(), f.project, sum, "image/png", int64(len(b)), 0, b); err != nil {
+		t.Fatal(err)
+	}
+	s, open := NewServer(f.st, nil), func(string) bool { return false }
+	if s.BlobBarred(sum, true, open) {
+		t.Fatal("control: an open project's blob is barred")
+	}
+	if _, err := f.st.db.ExecContext(t.Context(), "ALTER TABLE tasks RENAME COLUMN repository_id TO gone"); err != nil {
+		t.Fatal(err)
+	}
+	if !s.BlobBarred(sum, true, open) {
+		t.Error("a blob is open though its project cannot be read")
+	}
+}
+
 // BenchmarkBlobBarred is the store's answer to who holds a blob, asked on each read of a picture
 // while a never_share list is set: with a few ops in the lake and with 200,000 more.
 func BenchmarkBlobBarred(b *testing.B) {

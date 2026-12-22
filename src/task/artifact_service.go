@@ -55,9 +55,9 @@ func (s *Server) ArtifactRepositoriesOf(id string) ([]string, error) {
 }
 
 // BlobBarred says whether blob sha is kept from a caller for a barred project's sake: a project with
-// a barred repository holds it, and no other project both was sent its bytes and shows it to the
-// caller. Two projects can hold the same bytes, and one and the same open project must pass both
-// checks. A version alone does not count as holding the bytes: it can name a hash whose bytes its
+// a barred repository holds it, and the open projects alone do not give it to the caller: one of them
+// was sent its bytes, and one of them, the same or another, shows it to the caller. A barred project
+// answers neither check. A version alone does not count as holding the bytes: it can name a hash whose bytes its
 // writer never had. A caller who does not see private artifacts (private false, the rule of GetBlob)
 // is shown a blob by a network-chain version of a non-private artifact. A blob nobody holds is not
 // barred, the store answers for it; one whose holders cannot be read is.
@@ -70,7 +70,7 @@ func (s *Server) BlobBarred(sha string, private bool, barred func(repo string) b
 	if err != nil {
 		return true
 	}
-	held := false
+	var held, sent, shown bool
 	for _, h := range holders {
 		repos, err := st.repositoriesOf(h.project)
 		switch {
@@ -78,8 +78,11 @@ func (s *Server) BlobBarred(sha string, private bool, barred func(repo string) b
 			return true
 		case slices.ContainsFunc(repos, barred):
 			held = true
-		case h.uploaded && (private || h.shared):
-			return false
+		default:
+			sent, shown = sent || h.uploaded, shown || private || h.shared
+			if sent && shown {
+				return false
+			}
 		}
 	}
 	return held
@@ -91,7 +94,7 @@ type blobHolder struct {
 	shared   bool // a network-chain version of a non-private artifact names it
 }
 
-// blobHolders is every project that holds blob sha, the ones that can open it first.
+// blobHolders is every project that holds blob sha, the ones that were sent it and show it first.
 func (st *Store) blobHolders(sha string) ([]blobHolder, error) {
 	rows, err := st.db.QueryContext(context.Background(), `SELECT project, bool_or(uploaded) AS up, bool_or(shared) AS sh FROM (
 		SELECT b.project, false AS uploaded, coalesce(NOT a.private AND o.network <> '', false) AS shared
