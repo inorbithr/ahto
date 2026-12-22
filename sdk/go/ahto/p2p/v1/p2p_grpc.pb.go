@@ -30,25 +30,26 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	P2PService_CreateNetwork_FullMethodName      = "/ahto.p2p.v1.P2PService/CreateNetwork"
-	P2PService_CreateInvite_FullMethodName       = "/ahto.p2p.v1.P2PService/CreateInvite"
-	P2PService_JoinNetwork_FullMethodName        = "/ahto.p2p.v1.P2PService/JoinNetwork"
-	P2PService_AnnounceJoin_FullMethodName       = "/ahto.p2p.v1.P2PService/AnnounceJoin"
-	P2PService_GetJoinStatus_FullMethodName      = "/ahto.p2p.v1.P2PService/GetJoinStatus"
-	P2PService_AdmitMember_FullMethodName        = "/ahto.p2p.v1.P2PService/AdmitMember"
-	P2PService_PublishLog_FullMethodName         = "/ahto.p2p.v1.P2PService/PublishLog"
-	P2PService_FinishJoin_FullMethodName         = "/ahto.p2p.v1.P2PService/FinishJoin"
-	P2PService_RevokeInvite_FullMethodName       = "/ahto.p2p.v1.P2PService/RevokeInvite"
-	P2PService_LeaveNetwork_FullMethodName       = "/ahto.p2p.v1.P2PService/LeaveNetwork"
-	P2PService_ListNetworks_FullMethodName       = "/ahto.p2p.v1.P2PService/ListNetworks"
-	P2PService_GetSelf_FullMethodName            = "/ahto.p2p.v1.P2PService/GetSelf"
-	P2PService_ListPeers_FullMethodName          = "/ahto.p2p.v1.P2PService/ListPeers"
-	P2PService_WatchPeers_FullMethodName         = "/ahto.p2p.v1.P2PService/WatchPeers"
-	P2PService_ListJoinRequests_FullMethodName   = "/ahto.p2p.v1.P2PService/ListJoinRequests"
-	P2PService_WatchJoinRequests_FullMethodName  = "/ahto.p2p.v1.P2PService/WatchJoinRequests"
-	P2PService_DeclineJoinRequest_FullMethodName = "/ahto.p2p.v1.P2PService/DeclineJoinRequest"
-	P2PService_ListMembers_FullMethodName        = "/ahto.p2p.v1.P2PService/ListMembers"
-	P2PService_GetMemberAt_FullMethodName        = "/ahto.p2p.v1.P2PService/GetMemberAt"
+	P2PService_CreateNetwork_FullMethodName       = "/ahto.p2p.v1.P2PService/CreateNetwork"
+	P2PService_CreateInvite_FullMethodName        = "/ahto.p2p.v1.P2PService/CreateInvite"
+	P2PService_JoinNetwork_FullMethodName         = "/ahto.p2p.v1.P2PService/JoinNetwork"
+	P2PService_AnnounceJoin_FullMethodName        = "/ahto.p2p.v1.P2PService/AnnounceJoin"
+	P2PService_GetJoinStatus_FullMethodName       = "/ahto.p2p.v1.P2PService/GetJoinStatus"
+	P2PService_AdmitMember_FullMethodName         = "/ahto.p2p.v1.P2PService/AdmitMember"
+	P2PService_PublishLog_FullMethodName          = "/ahto.p2p.v1.P2PService/PublishLog"
+	P2PService_FinishJoin_FullMethodName          = "/ahto.p2p.v1.P2PService/FinishJoin"
+	P2PService_RevokeInvite_FullMethodName        = "/ahto.p2p.v1.P2PService/RevokeInvite"
+	P2PService_LeaveNetwork_FullMethodName        = "/ahto.p2p.v1.P2PService/LeaveNetwork"
+	P2PService_SetNetworkBootstrap_FullMethodName = "/ahto.p2p.v1.P2PService/SetNetworkBootstrap"
+	P2PService_ListNetworks_FullMethodName        = "/ahto.p2p.v1.P2PService/ListNetworks"
+	P2PService_GetSelf_FullMethodName             = "/ahto.p2p.v1.P2PService/GetSelf"
+	P2PService_ListPeers_FullMethodName           = "/ahto.p2p.v1.P2PService/ListPeers"
+	P2PService_WatchPeers_FullMethodName          = "/ahto.p2p.v1.P2PService/WatchPeers"
+	P2PService_ListJoinRequests_FullMethodName    = "/ahto.p2p.v1.P2PService/ListJoinRequests"
+	P2PService_WatchJoinRequests_FullMethodName   = "/ahto.p2p.v1.P2PService/WatchJoinRequests"
+	P2PService_DeclineJoinRequest_FullMethodName  = "/ahto.p2p.v1.P2PService/DeclineJoinRequest"
+	P2PService_ListMembers_FullMethodName         = "/ahto.p2p.v1.P2PService/ListMembers"
+	P2PService_GetMemberAt_FullMethodName         = "/ahto.p2p.v1.P2PService/GetMemberAt"
 )
 
 // P2PServiceClient is the client API for P2PService service.
@@ -163,6 +164,17 @@ type P2PServiceClient interface {
 	// could not be stopped (the settings are saved, no file is deleted); NOT_FOUND for a
 	// network the settings and the data directory do not hold.
 	LeaveNetwork(ctx context.Context, in *LeaveNetworkRequest, opts ...grpc.CallOption) (*LeaveNetworkResponse, error)
+	// Adds or removes bootstrap peers of one saved network, without rewriting the whole
+	// p2p.networks list: only that network's `bootstrap` changes in the saved settings file.
+	// Each address in add and remove is a multiaddress ending in /p2p/<peer id>. This node's own
+	// peer ID in the network is refused. Adding an address the network holds is a no-op;
+	// removing one it does not hold is NOT_FOUND. The list the network has after the call is
+	// answered. Bootstrap dials are made at start, so restart_required is true. Admin only.
+	// Errors: INVALID_ARGUMENT, reason bootstrap_invalid, for an address that does not parse,
+	// does not end in /p2p/<id> or is this node's own; NOT_FOUND, reason bootstrap_not_found,
+	// for a removal the network does not hold; NOT_FOUND for a network the saved settings do
+	// not hold; FAILED_PRECONDITION, reason settings_invalid, when the settings would not load.
+	SetNetworkBootstrap(ctx context.Context, in *SetNetworkBootstrapRequest, opts ...grpc.CallOption) (*SetNetworkBootstrapResponse, error)
 	// Lists every network this node runs, in config order, with this node's peer ID, the
 	// network's CA and fingerprint, its members, the peers connected now, and what this
 	// node shares with it. Takes no input. Empty when p2p is off.
@@ -326,6 +338,16 @@ func (c *p2PServiceClient) LeaveNetwork(ctx context.Context, in *LeaveNetworkReq
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(LeaveNetworkResponse)
 	err := c.cc.Invoke(ctx, P2PService_LeaveNetwork_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *p2PServiceClient) SetNetworkBootstrap(ctx context.Context, in *SetNetworkBootstrapRequest, opts ...grpc.CallOption) (*SetNetworkBootstrapResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetNetworkBootstrapResponse)
+	err := c.cc.Invoke(ctx, P2PService_SetNetworkBootstrap_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -552,6 +574,17 @@ type P2PServiceServer interface {
 	// could not be stopped (the settings are saved, no file is deleted); NOT_FOUND for a
 	// network the settings and the data directory do not hold.
 	LeaveNetwork(context.Context, *LeaveNetworkRequest) (*LeaveNetworkResponse, error)
+	// Adds or removes bootstrap peers of one saved network, without rewriting the whole
+	// p2p.networks list: only that network's `bootstrap` changes in the saved settings file.
+	// Each address in add and remove is a multiaddress ending in /p2p/<peer id>. This node's own
+	// peer ID in the network is refused. Adding an address the network holds is a no-op;
+	// removing one it does not hold is NOT_FOUND. The list the network has after the call is
+	// answered. Bootstrap dials are made at start, so restart_required is true. Admin only.
+	// Errors: INVALID_ARGUMENT, reason bootstrap_invalid, for an address that does not parse,
+	// does not end in /p2p/<id> or is this node's own; NOT_FOUND, reason bootstrap_not_found,
+	// for a removal the network does not hold; NOT_FOUND for a network the saved settings do
+	// not hold; FAILED_PRECONDITION, reason settings_invalid, when the settings would not load.
+	SetNetworkBootstrap(context.Context, *SetNetworkBootstrapRequest) (*SetNetworkBootstrapResponse, error)
 	// Lists every network this node runs, in config order, with this node's peer ID, the
 	// network's CA and fingerprint, its members, the peers connected now, and what this
 	// node shares with it. Takes no input. Empty when p2p is off.
@@ -650,6 +683,9 @@ func (UnimplementedP2PServiceServer) RevokeInvite(context.Context, *RevokeInvite
 }
 func (UnimplementedP2PServiceServer) LeaveNetwork(context.Context, *LeaveNetworkRequest) (*LeaveNetworkResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method LeaveNetwork not implemented")
+}
+func (UnimplementedP2PServiceServer) SetNetworkBootstrap(context.Context, *SetNetworkBootstrapRequest) (*SetNetworkBootstrapResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetNetworkBootstrap not implemented")
 }
 func (UnimplementedP2PServiceServer) ListNetworks(context.Context, *ListNetworksRequest) (*ListNetworksResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListNetworks not implemented")
@@ -879,6 +915,24 @@ func _P2PService_LeaveNetwork_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _P2PService_SetNetworkBootstrap_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetNetworkBootstrapRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(P2PServiceServer).SetNetworkBootstrap(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: P2PService_SetNetworkBootstrap_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(P2PServiceServer).SetNetworkBootstrap(ctx, req.(*SetNetworkBootstrapRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _P2PService_ListNetworks_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListNetworksRequest)
 	if err := dec(in); err != nil {
@@ -1073,6 +1127,10 @@ var P2PService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "LeaveNetwork",
 			Handler:    _P2PService_LeaveNetwork_Handler,
+		},
+		{
+			MethodName: "SetNetworkBootstrap",
+			Handler:    _P2PService_SetNetworkBootstrap_Handler,
 		},
 		{
 			MethodName: "ListNetworks",

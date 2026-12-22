@@ -384,7 +384,7 @@ reset before any item line or detail is sent. Without this every member of a sha
 as another person's phone, could open the stream and read item lines and details. An empty list
 serves nobody. The item id is one the app has published and not resolved; frames from the phone are
 at most 1 KiB (`hello`, `detail_get`, `ping`) or 72 KiB (`answer`), from the Mac at most 128 KiB;
-the peer has not exceeded 10 answers per second (burst 20) or 4 detail requests per second; and the
+the peer has not exceeded 10 answers per second (burst 20) or 1000 detail, terminal, push-token, attestation and sign-in frames per second (burst 1000; 2026-12-21, was 4, which a Deck load of detail requests tripped: a frame over it is refused alone, a detail with `rate_limited`, the stream kept, and only more than 1000 such refusals within 5 s reset it; the worst a stream costs is 1000 replies of at most 64 KiB, 64 MiB/s, for a paired member holding at most 2 streams; any frame of any kind is capped at 1100 per second; Diagram: art-91d1dc5a1668ce64b934); and the
 gateway holds at most 2 phone streams per peer (the redial) and 16 in all, the rest reset. Across all
 peers the app-bound queue holds at most 64 answer frames (8 MiB at the cap); when full the new frame
 is refused with a result `busy`, never queued without bound, and no item has more than 4 answers
