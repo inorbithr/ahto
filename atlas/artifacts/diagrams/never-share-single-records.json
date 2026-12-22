@@ -1,0 +1,143 @@
+{
+  "artifact": "art-0900d4a90c5d72a18966",
+  "edges": [
+    {
+      "from": "caller",
+      "label": "call",
+      "style": "call",
+      "to": "recv"
+    },
+    {
+      "from": "recv",
+      "label": "runs",
+      "style": "call",
+      "to": "backend"
+    },
+    {
+      "from": "recv",
+      "label": "each message",
+      "state": "changed",
+      "style": "call",
+      "to": "redact"
+    },
+    {
+      "from": "redact",
+      "label": "walks",
+      "state": "new",
+      "style": "call",
+      "to": "scrub"
+    },
+    {
+      "from": "scrub",
+      "label": "reads",
+      "state": "new",
+      "style": "data",
+      "to": "plan"
+    },
+    {
+      "from": "scrub",
+      "label": "asks per name, once",
+      "style": "data",
+      "to": "shares"
+    },
+    {
+      "from": "recv",
+      "label": "answers",
+      "state": "changed",
+      "style": "flow",
+      "to": "out"
+    }
+  ],
+  "height": 366,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "HTTP, MCP, SDK, peer",
+      "h": 60,
+      "id": "caller",
+      "kind": "person",
+      "name": "Remote caller",
+      "w": 170,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "src/protocol/invoke.go: one place for unary and stream answers",
+      "h": 70,
+      "id": "recv",
+      "kind": "gateway",
+      "name": "Stream.Recv",
+      "state": "changed",
+      "w": 210,
+      "x": 260,
+      "y": 120
+    },
+    {
+      "detail": "source, task, debug, function",
+      "h": 60,
+      "id": "backend",
+      "kind": "app",
+      "name": "Backends",
+      "w": 190,
+      "x": 560,
+      "y": 20
+    },
+    {
+      "detail": "answers an error or an edited message",
+      "h": 70,
+      "id": "redact",
+      "kind": "key",
+      "name": "Service.Redact",
+      "state": "changed",
+      "w": 190,
+      "x": 560,
+      "y": 120
+    },
+    {
+      "detail": "the message, the messages below it, the rows of its lists",
+      "h": 70,
+      "id": "scrub",
+      "kind": "app",
+      "name": "scrub",
+      "state": "new",
+      "w": 210,
+      "x": 840,
+      "y": 120
+    },
+    {
+      "detail": "which fields to read, once per message type",
+      "h": 60,
+      "id": "plan",
+      "kind": "db",
+      "name": "scrubPlan",
+      "state": "new",
+      "w": 210,
+      "x": 840,
+      "y": 240
+    },
+    {
+      "detail": "Shares.Barred",
+      "h": 70,
+      "id": "shares",
+      "kind": "db",
+      "name": "never_share list",
+      "w": 170,
+      "x": 1130,
+      "y": 120
+    },
+    {
+      "detail": "list: barred rows dropped. read: not found. write: empty answer. stream: message left out",
+      "h": 90,
+      "id": "out",
+      "kind": "file",
+      "name": "What the caller gets",
+      "state": "changed",
+      "w": 290,
+      "x": 260,
+      "y": 260
+    }
+  ],
+  "text": "Remote caller (HTTP, MCP, SDK, peer)\nStream.Recv (src/protocol/invoke.go: one place for unary and stream answers) (changed)\nBackends (source, task, debug, function)\nService.Redact (answers an error or an edited message) (changed)\nscrub (the message, the messages below it, the rows of its lists) (new)\nscrubPlan (which fields to read, once per message type) (new)\nnever_share list (Shares.Barred)\nWhat the caller gets (list: barred rows dropped. read: not found. write: empty answer. stream: message left out) (changed)\nRemote caller → Stream.Recv: call\nStream.Recv → Backends: runs\nStream.Recv → Service.Redact: each message (changed)\nService.Redact → scrub: walks (new)\nscrub → scrubPlan: reads (new)\nscrub → never_share list: asks per name, once\nStream.Recv → What the caller gets: answers (changed)",
+  "title": "The never_share filter covers single records",
+  "width": 1316
+}
