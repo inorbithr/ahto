@@ -17,6 +17,7 @@ A network is a set of ahto nodes that know each other by key. Each node has a ke
   new node that knows one bootstrap address finds the rest;
 - remembers where it last reached each member (`<id>.addrs` in `dir`), so after a restart it
   reaches them even when every bootstrap peer is down;
+- remembers when each member was last connected to it (`<id>.seen` in `dir`);
 - trades the membership log with the peers it reaches, so an admit or a revoke made on one
   machine reaches every node;
 - closes the connections of a peer the moment its revoke arrives;

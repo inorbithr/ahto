@@ -1622,16 +1622,30 @@ owner can remove it. `ListMembers` said only whether a member is connected now.
 - `PhonePeer.last_seen` on the phone link is held in memory and starts empty after a restart.
 
 **Decided and built.** `Member.last_seen`: when the member's last connection to this node ended.
-- It is unset while the member is connected, and when it has not been connected since the gateway started.
-- It is held in memory, as on the phone link, and is not kept over a restart. A client that flags a device after two weeks
-  must read unset as "not known", never as "not seen for a long time". Keeping it over restarts needs a file of its own
-  and is left until a client needs it.
+- It is unset while the member is connected, and when this node knows of no connection to it. A client that flags a device
+  after two weeks must read unset as "not known", never as "not seen for a long time".
+- It is kept over a restart, in a file of its own: `<id>.seen` in `p2p.dir`, a map from peer to time (`src/p2p/seen.go`).
+  A gateway that is updated often restarts often, so a time held only in memory would never reach two weeks.
+- The file is saved where the addresses file is saved: on every dial run, and as the node closes. It is written only when
+  it changes. A member that is connected is saved as seen at the last full hour, so a node that dies loses at most an hour
+  and a quiet one writes once an hour. As the node closes, every connected member is saved as seen now.
+- A peer the log does not name, a bad peer id and a time ahead of the clock are dropped when the file is read. An
+  unreadable file is logged, ignored and then replaced.
+- Reading and writing a saved map is one pair of functions (`readSaved`, `writeSaved`) for this file and the addresses file.
+- `LeaveNetwork` deletes the file, also when the node writes it for the first time as it closes. `files_removed` now counts
+  only files that were there to delete.
 - It is what this node saw. A member that talks only to other members has no time here.
 - Whoever may read `connected` may read it: polling `connected` already gives the same time.
 - Only peers the membership log names are recorded, so strangers that reach the join protocol cannot grow the map.
-- No hot path: one map write when a peer's last connection ends, one lookup per offline member in `ListMembers`.
+- No hot path: one map write when a peer's last connection ends, one lookup per offline member in `ListMembers`, one small
+  file compared on each dial run.
 
 **Proof.** `TestServerListMembers` in `src/p2p/service_test.go`: unset before the first connection and while connected,
 set after the member leaves, unset for a member never connected, and nothing recorded for a peer the log does not name.
+`src/p2p/seen_test.go`: the times are the same after two restarts, also for a member still connected as the node closed
+(both fail when the file is not read); what is dropped from the file; the full hour for a connected member.
+`TestLeaveNetworkDeletesSeen`: the file goes with the network.
+
+**Follow-up.** `LeaveNetwork` leaves the addresses file (`<id>.addrs`) behind; it did so before this change.
 
 **Not proven live.** A real network with devices that come and go.

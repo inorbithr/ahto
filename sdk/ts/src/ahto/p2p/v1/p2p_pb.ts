@@ -614,9 +614,9 @@ export type Member = Message<"ahto.p2p.v1.Member"> & {
   noDialableAddress: boolean;
 
   /**
-   * When its last connection to this node ended, since this gateway started. Unset while it
-   * is connected, and when it has not been connected since the start. The time is not kept
-   * over a restart, so unset does not mean never.
+   * When its last connection to this node ended, kept over a restart. Unset while it is
+   * connected, and when this node knows of no connection to it: it may have been connected
+   * before the node kept these times, so unset does not mean never.
    *
    * @generated from field: google.protobuf.Timestamp last_seen = 9;
    */

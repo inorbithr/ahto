@@ -229,9 +229,9 @@ pub struct Member {
     /// only private, loopback or link-local addresses, or none. False for this node itself.
     #[prost(bool, tag="8")]
     pub no_dialable_address: bool,
-    /// When its last connection to this node ended, since this gateway started. Unset while it
-    /// is connected, and when it has not been connected since the start. The time is not kept
-    /// over a restart, so unset does not mean never.
+    /// When its last connection to this node ended, kept over a restart. Unset while it is
+    /// connected, and when this node knows of no connection to it: it may have been connected
+    /// before the node kept these times, so unset does not mean never.
     #[prost(message, optional, tag="9")]
     pub last_seen: ::core::option::Option<::pbjson_types::Timestamp>,
 }

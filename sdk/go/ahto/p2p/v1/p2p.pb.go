@@ -1111,9 +1111,9 @@ type Member struct {
 	// Whether it is not connected and this node knows no address it may dial: it announces
 	// only private, loopback or link-local addresses, or none. False for this node itself.
 	NoDialableAddress bool `protobuf:"varint,8,opt,name=no_dialable_address,json=noDialableAddress,proto3" json:"no_dialable_address,omitempty"`
-	// When its last connection to this node ended, since this gateway started. Unset while it
-	// is connected, and when it has not been connected since the start. The time is not kept
-	// over a restart, so unset does not mean never.
+	// When its last connection to this node ended, kept over a restart. Unset while it is
+	// connected, and when this node knows of no connection to it: it may have been connected
+	// before the node kept these times, so unset does not mean never.
 	LastSeen      *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=last_seen,json=lastSeen,proto3" json:"last_seen,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

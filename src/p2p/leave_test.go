@@ -104,6 +104,28 @@ func TestLeaveNetworkOrderAndFiles(t *testing.T) {
 	}
 }
 
+// The last-seen file goes too, also when the node writes it for the first time as it closes.
+func TestLeaveNetworkDeletesSeen(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		e := newLeaveEnv(t)
+		seen := e.s.SeenPath(e.n)
+		write := func() {
+			if err := os.WriteFile(seen, []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if late {
+			e.srv.WithReload(func(context.Context) error { write(); return nil })
+		} else {
+			write()
+		}
+		res, err := e.leave(e.pid, false, "")
+		if err != nil || res.GetFilesRemoved() != 5 || e.exists(seen) {
+			t.Errorf("late %v: %v %v, the file is there: %v", late, res, err, e.exists(seen))
+		}
+	}
+}
+
 // A link at the key path is refused, and the file it points at is not read or deleted.
 func TestLeaveNetworkRefusesSymlink(t *testing.T) {
 	e := newLeaveEnv(t)

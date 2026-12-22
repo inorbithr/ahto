@@ -22,6 +22,20 @@
       "to": "seen"
     },
     {
+      "from": "seen",
+      "label": "saved on change",
+      "state": "new",
+      "style": "data",
+      "to": "file"
+    },
+    {
+      "from": "file",
+      "label": "read at start",
+      "state": "new",
+      "style": "data",
+      "to": "seen"
+    },
+    {
       "from": "log",
       "label": "names, roles",
       "style": "data",
@@ -39,6 +53,13 @@
       "label": "GET members",
       "style": "call",
       "to": "list"
+    },
+    {
+      "from": "leave",
+      "label": "deletes",
+      "state": "new",
+      "style": "call",
+      "to": "file"
     }
   ],
   "height": 246,
@@ -76,7 +97,7 @@
       "y": 170
     },
     {
-      "detail": "in memory, empty after a restart",
+      "detail": "one time per member",
       "h": 60,
       "id": "seen",
       "kind": "db",
@@ -84,6 +105,17 @@
       "state": "new",
       "w": 230,
       "x": 540,
+      "y": 40
+    },
+    {
+      "detail": "kept over a restart",
+      "h": 60,
+      "id": "file",
+      "kind": "file",
+      "name": "<id>.seen file",
+      "state": "new",
+      "w": 190,
+      "x": 920,
       "y": 40
     },
     {
@@ -104,11 +136,22 @@
       "kind": "app",
       "name": "App or script",
       "w": 190,
-      "x": 870,
+      "x": 920,
       "y": 170
+    },
+    {
+      "detail": "deletes the network's files",
+      "h": 60,
+      "id": "leave",
+      "kind": "gateway",
+      "name": "LeaveNetwork",
+      "state": "changed",
+      "w": 200,
+      "x": 1230,
+      "y": 40
     }
   ],
-  "text": "Member's node (its last connection ends)\nNode.watch (hears each connection change) (changed)\nMembership log (who is a member)\nLast seen times (in memory, empty after a restart) (new)\nListMembers (last_seen, unset while connected) (changed)\nApp or script (with the network read grant)\nMember's node → Node.watch: disconnects\nNode.watch → Membership log: is it a member? (new)\nNode.watch → Last seen times: saves the time (new)\nMembership log → ListMembers: names, roles\nLast seen times → ListMembers: time (new)\nApp or script → ListMembers: GET members",
+  "text": "Member's node (its last connection ends)\nNode.watch (hears each connection change) (changed)\nMembership log (who is a member)\nLast seen times (one time per member) (new)\n<id>.seen file (kept over a restart) (new)\nListMembers (last_seen, unset while connected) (changed)\nApp or script (with the network read grant)\nLeaveNetwork (deletes the network's files) (changed)\nMember's node → Node.watch: disconnects\nNode.watch → Membership log: is it a member? (new)\nNode.watch → Last seen times: saves the time (new)\nLast seen times → <id>.seen file: saved on change (new)\n<id>.seen file → Last seen times: read at start (new)\nMembership log → ListMembers: names, roles\nLast seen times → ListMembers: time (new)\nApp or script → ListMembers: GET members\nLeaveNetwork → <id>.seen file: deletes (new)",
   "title": "When a member was last seen",
-  "width": 1076
+  "width": 1446
 }

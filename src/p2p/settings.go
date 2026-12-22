@@ -556,18 +556,19 @@ func (s Settings) file(f string) string {
 	return filepath.Join(s.Dir, f)
 }
 
-// NetworkFile is a file a network keeps: its kind (key, log, psk, ca, revoked) and its
+// NetworkFile is a file a network keeps: its kind (key, log, psk, ca, revoked, seen) and its
 // cleaned absolute path.
 type NetworkFile struct{ Kind, Path string }
 
 // Files is the files network n keeps, by the names the settings give: the key, the log, the
-// pre-shared key (when it has one), the CA key and the revoked invite ids. Leaving a network
-// deletes only these, and keeps one another network names too (LeaveNetwork, SharedFiles).
+// pre-shared key (when it has one), the CA key, the revoked invite ids and the last-seen
+// times. Leaving a network deletes only these, and keeps one another network names too
+// (LeaveNetwork, SharedFiles).
 func (s Settings) Files(n Network) []NetworkFile {
 	var out []NetworkFile
 	for _, f := range []NetworkFile{
 		{"key", s.KeyPath(n)}, {"log", s.LogPath(n)}, {"psk", s.PSKPath(n)},
-		{"ca", s.CAKeyPath(n)}, {"revoked", s.RevokedPath(n)},
+		{"ca", s.CAKeyPath(n)}, {"revoked", s.RevokedPath(n)}, {"seen", s.SeenPath(n)},
 	} {
 		if f.Path == "" {
 			continue

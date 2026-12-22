@@ -90,11 +90,13 @@ func (s *Server) LeaveNetwork(ctx context.Context, req *p2pv1.LeaveNetworkReques
 		s.revoked.Forget(id)
 	}
 	removed := 0
-	for _, f := range plan.files {
-		if err := plan.root.Remove(f.rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	for _, f := range append(plan.files, plan.late...) {
+		switch err := plan.root.Remove(f.rel); {
+		case err == nil:
+			removed++
+		case !errors.Is(err, fs.ErrNotExist):
 			return nil, status.Errorf(codes.Internal, "the network is left; a file could not be deleted (call again): %v", err)
 		}
-		removed++
 	}
 	for _, k := range plan.kept {
 		log.Info().Str("network", id).Msg("p2p: leave kept a file another network names: " + k)
@@ -104,7 +106,7 @@ func (s *Server) LeaveNetwork(ctx context.Context, req *p2pv1.LeaveNetworkReques
 
 // leaveFile is a file of a network that exists: rel is its name under the data directory.
 type leaveFile struct {
-	kind string // key, log, psk, ca, revoked
+	kind string // key, log, psk, ca, revoked, seen
 	rel  string
 }
 
@@ -113,6 +115,7 @@ type leavePlan struct {
 	root  *os.Root
 	dir   string
 	files []leaveFile
+	late  []leaveFile       // the seen file when it is missing: the node may write it as it closes
 	has   map[string]string // kind -> rel, for the files that exist
 	kept  []string          // "<kind> file <rel>: <why>", files another network names too
 }
@@ -165,6 +168,9 @@ func planLeave(s Settings, n Network) (*leavePlan, error) {
 		fi, err := root.Lstat(rel)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
+			if f.Kind == "seen" && !shared {
+				p.late = append(p.late, leaveFile{kind: f.Kind, rel: rel})
+			}
 			continue
 		case err != nil: // a link on the way that leaves the directory
 			p.close()

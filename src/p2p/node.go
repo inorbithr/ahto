@@ -106,8 +106,9 @@ type Node struct {
 	known   map[peer.ID][]string // members' last-known addresses, as in the addrs file; under addrsMu
 	wrote   []byte               // the addrs file as last read or written; under addrsMu
 
-	seenMu sync.Mutex
-	seen   map[peer.ID]time.Time // when each member's last connection ended, since the start; under seenMu
+	seenMu    sync.Mutex
+	seen      map[peer.ID]time.Time // when each member's last connection ended; under seenMu
+	seenWrote []byte                // the seen file as last read or written; under seenMu
 
 	admin   bool // this node keeps the CA key file: it serves the join protocol (RFC 0051 section 7)
 	pair    *pairing
@@ -351,6 +352,7 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 	nd.h, nd.sub, nd.ctx, nd.cancel = h, sub, ctx, cancel
 	if l != nil {
 		nd.saved = l.Len()
+		nd.loadSeen()
 		ServeStream(h, n.ID, "members", nd.handleSync)
 		nd.goExpire()
 	}
@@ -399,31 +401,6 @@ func (nd *Node) watch() {
 			}
 		}
 	}
-}
-
-// sawLeave records that id's last connection ended at t. Only a peer the membership log names
-// is recorded: anyone may reach the join protocol, and strangers must not grow the map.
-func (nd *Node) sawLeave(id peer.ID, t time.Time) {
-	if nd.log == nil {
-		return
-	}
-	if _, ok := nd.log.Member(id); !ok {
-		return
-	}
-	nd.seenMu.Lock()
-	defer nd.seenMu.Unlock()
-	if nd.seen == nil {
-		nd.seen = map[peer.ID]time.Time{}
-	}
-	nd.seen[id] = t
-}
-
-// lastSeen is when id's last connection ended, and false when none has since the start.
-func (nd *Node) lastSeen(id peer.ID) (time.Time, bool) {
-	nd.seenMu.Lock()
-	defer nd.seenMu.Unlock()
-	t, ok := nd.seen[id]
-	return t, ok
 }
 
 // dialed reports whether this node opened a connection to id.
@@ -1093,6 +1070,7 @@ func (nd *Node) Close() error {
 	nd.cancel()
 	nd.pair.close()
 	nd.saveAddrs() // before the host closes its peerstore
+	nd.closeSeen()
 	err := nd.sub.Close()
 	if nd.dht != nil {
 		err = errors.Join(err, nd.dht.Close())
