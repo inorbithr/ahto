@@ -300,12 +300,13 @@ them decides whether a caller may have it.
 
 Decided and built:
 
-- `GetBlob` serves a blob when one project passes both checks: it has no repository on the list,
-  and the caller may see the blob there. One project never answers the first check and another the
-  second. When no project on the list holds the blob, the list has no say.
+- `GetBlob` serves a blob when the projects with no repository on the list are enough by themselves:
+  one of them was sent the bytes, and one of them, the same or another, shows the blob to the
+  caller. A project on the list answers neither check. When no project on the list holds the blob,
+  the list has no say.
 - A caller with an unscoped `tasks.write` or `admin` grant sees any blob that was uploaded to such a project. Any
-  other caller sees it when a network-chain version of a non-private artifact there names it, the
-  rule of RFC 0066. A version alone, with no upload in its project, does not count as holding it.
+  other caller sees it when a network-chain version of a non-private artifact in such a project names
+  it, the rule of RFC 0066. A version alone, with no upload in any of them, does not open it.
 - The picture an MCP `GetArtifact` answer carries goes by the same rule (`MayReadBlob`).
 - `PutBlob` is judged by the project it names. Its answer depends on that project alone, and an
   upload is complete only after its bytes were received and hashed.

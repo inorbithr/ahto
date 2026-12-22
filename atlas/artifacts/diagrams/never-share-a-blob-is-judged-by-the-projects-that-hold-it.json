@@ -132,7 +132,7 @@
       "y": 20
     },
     {
-      "detail": "one open project holds it and shows it",
+      "detail": "open projects alone hold it and show it",
       "h": 64,
       "id": "blob",
       "kind": "app",
@@ -184,7 +184,7 @@
       "y": 260
     }
   ],
-  "text": "A caller's request (GetBlob, PutBlob, AddVersion, CallRequest)\nMCP GetArtifact (adds the head picture to its answer)\nasksBarred (every field, list and nested message) (changed)\nMayReadBlob (the same rule, for the picture) (new)\nRepositoriesOf (a store error bars the call) (changed)\nBlobBarred (one open project holds it and shows it) (new)\nPutBlob (judged by its project; bytes always hashed) (changed)\nTasks and artifacts (private or shared, on the chain or not)\nartifact_blob_files (which project uploaded which hash)\nBlob store (one file per hash)\nA caller's request → asksBarred: names\nMCP GetArtifact → MayReadBlob: may the caller see it (new)\nMayReadBlob → BlobBarred: sha256 (new)\nasksBarred → RepositoriesOf: task, role, artifact\nasksBarred → BlobBarred: sha256, private access (new)\nasksBarred → PutBlob: project allowed (changed)\nRepositoriesOf → Tasks and artifacts: reads\nBlobBarred → Tasks and artifacts: shared versions (new)\nBlobBarred → artifact_blob_files: uploads (new)\nPutBlob → artifact_blob_files: records after the hash matches (changed)\nPutBlob → Blob store: keeps one copy",
+  "text": "A caller's request (GetBlob, PutBlob, AddVersion, CallRequest)\nMCP GetArtifact (adds the head picture to its answer)\nasksBarred (every field, list and nested message) (changed)\nMayReadBlob (the same rule, for the picture) (new)\nRepositoriesOf (a store error bars the call) (changed)\nBlobBarred (open projects alone hold it and show it) (new)\nPutBlob (judged by its project; bytes always hashed) (changed)\nTasks and artifacts (private or shared, on the chain or not)\nartifact_blob_files (which project uploaded which hash)\nBlob store (one file per hash)\nA caller's request → asksBarred: names\nMCP GetArtifact → MayReadBlob: may the caller see it (new)\nMayReadBlob → BlobBarred: sha256 (new)\nasksBarred → RepositoriesOf: task, role, artifact\nasksBarred → BlobBarred: sha256, private access (new)\nasksBarred → PutBlob: project allowed (changed)\nRepositoriesOf → Tasks and artifacts: reads\nBlobBarred → Tasks and artifacts: shared versions (new)\nBlobBarred → artifact_blob_files: uploads (new)\nPutBlob → artifact_blob_files: records after the hash matches (changed)\nPutBlob → Blob store: keeps one copy",
   "title": "never_share: a blob is judged by the projects that hold it",
   "width": 1156
 }

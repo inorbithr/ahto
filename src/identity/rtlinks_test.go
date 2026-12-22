@@ -515,10 +515,10 @@ func TestNeverShareSharedBlob(t *testing.T) {
 	}
 }
 
-// One and the same open project must hold a shared picture and show it to the caller: a private copy
-// in an open project does not open it because a barred one shares it. The picture of an MCP answer
-// goes by the same rule.
-func TestNeverShareBlobOneHolder(t *testing.T) {
+// Only the open projects of a shared picture open it: one was sent the bytes, and one, the same or
+// another, shows it to the caller. A private copy in an open project does not open it because a
+// barred one shares it. The picture of an MCP answer goes by the same rule.
+func TestNeverShareBlobOpenHolders(t *testing.T) {
 	f, _, admin, _, visitor := neverFixture(t)
 	f.svc.Public = true
 	st, ts := neverStore(t, f)
@@ -537,7 +537,7 @@ func TestNeverShareBlobOneHolder(t *testing.T) {
 		must(err)
 		return p.GetTask().GetId()
 	}
-	open, barred := project("1"), project("3")
+	open, open2, barred := project("1"), project("2"), project("3")
 	calls := artifactv1.File_ahto_artifact_v1_artifact_proto.Services().ByName("ArtifactService").Methods()
 	getBlob, getArtifact := readRPC(t, "artifact", calls.ByName("GetBlob")), readRPC(t, "artifact", calls.ByName("GetArtifact"))
 	put := rpcOf(t, "artifact", calls.ByName("PutBlob"))
@@ -565,14 +565,18 @@ func TestNeverShareBlobOneHolder(t *testing.T) {
 		barred                   bool // the barred project shares the picture too
 		visitor, admin           bool // served
 		flip                     bool // the open copy is shared, or made private, after its version is written
+		split                    bool // the version is in a second open project
 	}{
-		{"an open private copy, a barred shared one", true, true, true, true, false, true, false},
-		{"an open upload, a barred shared one", true, false, false, true, false, true, false},
-		{"an open shared copy, a barred shared one", true, true, false, true, true, true, false},
-		{"an open version without the bytes, a barred shared one", false, true, false, true, false, false, false},
-		{"an open shared copy alone", true, true, false, false, true, true, false},
-		{"an open copy made private, a barred shared one", true, true, false, true, false, true, true},
-		{"an open version from before it was shared, a barred shared one", true, true, true, true, false, true, true},
+		{"an open private copy, a barred shared one", true, true, true, true, false, true, false, false},
+		{"an open upload, a barred shared one", true, false, false, true, false, true, false, false},
+		{"an open shared copy, a barred shared one", true, true, false, true, true, true, false, false},
+		{"an open version without the bytes, a barred shared one", false, true, false, true, false, false, false, false},
+		{"an open shared copy alone", true, true, false, false, true, true, false, false},
+		{"an open copy made private, a barred shared one", true, true, false, true, false, true, true, false},
+		{"an open version from before it was shared, a barred shared one", true, true, true, true, false, true, true, false},
+		{"an upload and a shared version in two open projects", true, true, false, false, true, true, false, true},
+		{"an upload and a shared version in two open projects, a barred shared one", true, true, false, true, true, true, false, true},
+		{"an upload and a private version in two open projects, a barred shared one", true, true, true, true, false, true, false, true},
 	} {
 		data := []byte("\x89PNG\r\n\x1a\n" + c.what)
 		sum := sha256.Sum256(data)
@@ -580,7 +584,12 @@ func TestNeverShareBlobOneHolder(t *testing.T) {
 		if c.barred {
 			add(barred, data, r, true, true, false)
 		}
-		id := add(open, data, r, c.upload, c.version, c.private)
+		in := open
+		if c.split {
+			add(open, data, r, c.upload, false, false)
+			in = open2
+		}
+		id := add(in, data, r, c.upload && !c.split, c.version, c.private)
 		if c.flip {
 			_, err := own.SetArtifactPrivate(ctx, &artifactv1.SetArtifactPrivateRequest{Id: id, Private: !c.private})
 			must(err)
