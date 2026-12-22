@@ -1577,3 +1577,33 @@ a duplicate add is a no-op; removing an absent address is `bootstrap_not_found`;
 answer is the list after the change and `restart_required: true`. No hot path: an admin call.
 
 **Not proven live.** A restart of a real gateway dialing the new address.
+
+## Remove a member over the API (2026-12-22)
+
+Diagram: art-679c535c469d09b8958e (artifacts/diagrams/remove-a-member-over-the-api.json)
+
+**Asked.** An app that manages a network must be able to remove a device from it. Only the command `ahto p2p revoke`
+could, on the machine that holds the CA key, and the running gateway did not notice until something told it to.
+
+**Found** (read 2026-12-22).
+- `ahto p2p revoke` signs the entry into the log file. The running node applies it on SIGHUP, on a restart, or when it
+  next saves its log; until then the removed peer stays connected.
+- `DeclineJoinRequest` already does the whole job for a peer that is not admitted: it signs with `Ops.Revoke` (the code
+  the command runs) and calls `Node.ReloadLog`, which closes the connections of revoked peers and starts a log sync with
+  the connected members. It refuses an admitted peer (`already_member`).
+- When a network also has an identity log, that log decides first for every peer it names, so a revoke entry in the
+  membership log would not remove such a peer.
+
+**Decided and built.** `RevokeMember` (admin, destructive, `POST /v1/p2p/networks/{network}/members/{peer_id}:revoke`,
+MCP `p2p_revoke_member`) in `src/p2p/joinservice.go`. The checks both calls need (`revokeTarget`) and the sign and reload
+steps (`revokePeer`) are now shared with `DeclineJoinRequest`; there is no second signer. Refusals carry a reason:
+`member_unknown`, `own_node`, `identity_member` and `not_admin`, and none of them signs an entry. A peer the identity log
+admits is refused rather than given an entry that changes nothing. The member stays listed as revoked and can be admitted
+again. The command `ahto p2p revoke` works as before. No hot path: an admin call.
+
+**Proof.** `src/p2p/revokemember_test.go`: a connected member is cut with no signal or restart, another connected member
+stays and its log holds the entry, the removed one cannot come back, and an admit lets it in again. A second test covers
+each refusal and that the log did not grow.
+
+**Not proven live.** A removal on a real network with members on other machines. A member that is offline at that moment
+learns of the entry when it next connects.

@@ -1060,6 +1060,13 @@
   },
   {
     "tag": "p2p",
+    "name": "RevokeMember",
+    "method": "POST",
+    "path": "/v1/p2p/networks/{network}/members/{peer_id}:revoke",
+    "description": "Removes a member from the network, from the admin that holds the network's CA key: it signs\nthe revoke entry for peer_id into the membership log (the same entry `ahto p2p revoke`\nsigns). The running node reads the entry at once, with no signal and no restart: it closes\nthe member's connections, refuses new ones, and sends the entry to the members connected\nnow; the others get it when they next connect. The member stays in ListMembers as revoked,\nand AdmitMember lets it in again. Errors: INVALID_ARGUMENT for an empty network or a bad\npeer_id; NOT_FOUND for a network this node does not run, or, reason member_unknown, for a\npeer that is not a live member of the log (never admitted, expired or revoked already);\nFAILED_PRECONDITION, reason own_node, for this node's own peer ID; FAILED_PRECONDITION,\nreason identity_member, for a peer the identity log admits, which is revoked there;\nFAILED_PRECONDITION, reason not_admin, on a node without the CA key; INTERNAL when the log\ncannot be written or read back."
+  },
+  {
+    "tag": "p2p",
     "name": "SetNetworkBootstrap",
     "method": "POST",
     "path": "/v1/p2p/networks/{network}/bootstrap",

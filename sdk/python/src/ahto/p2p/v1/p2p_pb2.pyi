@@ -565,6 +565,22 @@ class DeclineJoinRequestResponse(_message.Message):
     entry_index: int
     def __init__(self, peer_id: _Optional[str] = ..., entry_index: _Optional[int] = ...) -> None: ...
 
+class RevokeMemberRequest(_message.Message):
+    __slots__ = ("network", "peer_id")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    peer_id: str
+    def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ...) -> None: ...
+
+class RevokeMemberResponse(_message.Message):
+    __slots__ = ("peer_id", "entry_index")
+    PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    ENTRY_INDEX_FIELD_NUMBER: _ClassVar[int]
+    peer_id: str
+    entry_index: int
+    def __init__(self, peer_id: _Optional[str] = ..., entry_index: _Optional[int] = ...) -> None: ...
+
 class WatchJoinRequestsResponse(_message.Message):
     __slots__ = ("requests",)
     REQUESTS_FIELD_NUMBER: _ClassVar[int]

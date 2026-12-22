@@ -106,6 +106,11 @@ class P2PServiceStub:
                 request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.DeclineJoinRequestRequest.SerializeToString,
                 response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.DeclineJoinRequestResponse.FromString,
                 _registered_method=True)
+        self.RevokeMember = channel.unary_unary(
+                '/ahto.p2p.v1.P2PService/RevokeMember',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.RevokeMemberRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.RevokeMemberResponse.FromString,
+                _registered_method=True)
         self.ListMembers = channel.unary_unary(
                 '/ahto.p2p.v1.P2PService/ListMembers',
                 request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.ListMembersRequest.SerializeToString,
@@ -375,6 +380,24 @@ class P2PServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def RevokeMember(self, request, context):
+        """Removes a member from the network, from the admin that holds the network's CA key: it signs
+        the revoke entry for peer_id into the membership log (the same entry `ahto p2p revoke`
+        signs). The running node reads the entry at once, with no signal and no restart: it closes
+        the member's connections, refuses new ones, and sends the entry to the members connected
+        now; the others get it when they next connect. The member stays in ListMembers as revoked,
+        and AdmitMember lets it in again. Errors: INVALID_ARGUMENT for an empty network or a bad
+        peer_id; NOT_FOUND for a network this node does not run, or, reason member_unknown, for a
+        peer that is not a live member of the log (never admitted, expired or revoked already);
+        FAILED_PRECONDITION, reason own_node, for this node's own peer ID; FAILED_PRECONDITION,
+        reason identity_member, for a peer the identity log admits, which is revoked there;
+        FAILED_PRECONDITION, reason not_admin, on a node without the CA key; INTERNAL when the log
+        cannot be written or read back.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def ListMembers(self, request, context):
         """Lists the members the network's membership log names, revoked and expired ones too,
         by name then peer ID, with whether each is connected now. A member that is offline
@@ -490,6 +513,11 @@ def add_P2PServiceServicer_to_server(servicer, server):
                     servicer.DeclineJoinRequest,
                     request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.DeclineJoinRequestRequest.FromString,
                     response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.DeclineJoinRequestResponse.SerializeToString,
+            ),
+            'RevokeMember': grpc.unary_unary_rpc_method_handler(
+                    servicer.RevokeMember,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.RevokeMemberRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.RevokeMemberResponse.SerializeToString,
             ),
             'ListMembers': grpc.unary_unary_rpc_method_handler(
                     servicer.ListMembers,
@@ -990,6 +1018,33 @@ class P2PService:
             '/ahto.p2p.v1.P2PService/DeclineJoinRequest',
             ahto_dot_p2p_dot_v1_dot_p2p__pb2.DeclineJoinRequestRequest.SerializeToString,
             ahto_dot_p2p_dot_v1_dot_p2p__pb2.DeclineJoinRequestResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RevokeMember(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.P2PService/RevokeMember',
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.RevokeMemberRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.RevokeMemberResponse.FromString,
             options,
             channel_credentials,
             insecure,

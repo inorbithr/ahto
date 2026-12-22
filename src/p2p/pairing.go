@@ -53,8 +53,15 @@ const (
 	ReasonAlreadyMember = "already_member"
 	// ReasonJoinRequestUnknown: DeclineJoinRequest of a peer with no waiting request (NOT_FOUND).
 	ReasonJoinRequestUnknown = "join_request_unknown"
-	// ReasonNotAdmin: DeclineJoinRequest on a node without the network's CA key (FAILED_PRECONDITION).
-	ReasonNotAdmin          = "not_admin"
+	// ReasonNotAdmin: DeclineJoinRequest or RevokeMember on a node without the network's CA key
+	// (FAILED_PRECONDITION).
+	ReasonNotAdmin = "not_admin"
+	// The refusals of RevokeMember. ReasonMemberUnknown: the membership log names no such live
+	// member (NOT_FOUND). ReasonOwnNode: the peer is this node. ReasonIdentityMember: the identity
+	// log admits the peer, and it decides before the membership log (both FAILED_PRECONDITION).
+	ReasonMemberUnknown     = "member_unknown"
+	ReasonOwnNode           = "own_node"
+	ReasonIdentityMember    = "identity_member"
 	ReasonNetworkNotRunning = "network_not_running"
 	ReasonAdminUnreachable  = "admin_unreachable"
 	errPairingRefusedString = "p2p: pairing peers may open join and identify only"

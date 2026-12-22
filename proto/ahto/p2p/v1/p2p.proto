@@ -286,6 +286,26 @@ service P2PService {
       body: "*"
     };
   }
+  // Removes a member from the network, from the admin that holds the network's CA key: it signs
+  // the revoke entry for peer_id into the membership log (the same entry `ahto p2p revoke`
+  // signs). The running node reads the entry at once, with no signal and no restart: it closes
+  // the member's connections, refuses new ones, and sends the entry to the members connected
+  // now; the others get it when they next connect. The member stays in ListMembers as revoked,
+  // and AdmitMember lets it in again. Errors: INVALID_ARGUMENT for an empty network or a bad
+  // peer_id; NOT_FOUND for a network this node does not run, or, reason member_unknown, for a
+  // peer that is not a live member of the log (never admitted, expired or revoked already);
+  // FAILED_PRECONDITION, reason own_node, for this node's own peer ID; FAILED_PRECONDITION,
+  // reason identity_member, for a peer the identity log admits, which is revoked there;
+  // FAILED_PRECONDITION, reason not_admin, on a node without the CA key; INTERNAL when the log
+  // cannot be written or read back.
+  rpc RevokeMember(RevokeMemberRequest) returns (RevokeMemberResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.base.v1.tool) = {destructive: true};
+    option (google.api.http) = {
+      post: "/v1/p2p/networks/{network}/members/{peer_id}:revoke"
+      body: "*"
+    };
+  }
   // Lists the members the network's membership log names, revoked and expired ones too,
   // by name then peer ID, with whether each is connected now. A member that is offline
   // is listed; ListPeers shows only the connected. Empty for a network that does not
@@ -889,6 +909,22 @@ message DeclineJoinRequestRequest {
 // DeclineJoinRequestResponse is the output of DeclineJoinRequest.
 message DeclineJoinRequestResponse {
   // The declined peer.
+  string peer_id = 1;
+  // The revoke entry's index in the log.
+  int64 entry_index = 2;
+}
+
+// RevokeMemberRequest is the input of RevokeMember.
+message RevokeMemberRequest {
+  // The network id.
+  string network = 1;
+  // The peer ID of the member (Member.peer_id).
+  string peer_id = 2;
+}
+
+// RevokeMemberResponse is the output of RevokeMember.
+message RevokeMemberResponse {
+  // The removed peer.
   string peer_id = 1;
   // The revoke entry's index in the log.
   int64 entry_index = 2;
