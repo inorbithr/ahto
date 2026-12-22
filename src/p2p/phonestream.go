@@ -28,11 +28,21 @@ const (
 	phoneMaxSignIn   = 4 << 10   // a sign-in: the state, the code and the completion key
 	phoneAnswerRate  = 10        // answers per second per stream
 	phoneAnswerBurst = 20
-	phoneDetailRate  = 4 // detail requests per second per stream
-	phoneDetailBurst = 4
-	phoneMaxPerPeer  = 2  // streams per phone: the redial makes before it breaks
-	phoneFrameRate   = 20 // frames of any kind per second per stream (a ping is one per 30 s)
-	phoneFrameBurst  = 40
+	// Detail, terminal, push-token, attestation and sign-in frames share one bucket, for a
+	// signed-in member's stream only (the pre-join slots and the gater are not touched). A Deck
+	// load is the push token, then one detail_get per ask. At most phoneDetailRate frames a second
+	// each answered by a reply of at most 64 KiB is 1000 x 64 KiB = 64 MiB/s of the Mac's own
+	// sending, the ceiling no real phone nears (a detail is typically 1 to 8 KiB); a member is
+	// signed in, paired and holds at most 2 streams, so the ceiling is a bound, not a load. The
+	// bucket sits under phoneFrameBurst, the cap on every frame of any kind.
+	phoneDetailBurst = 1000 // the rate is phoneDetailRate, a variable below
+	// A frame over that bucket is refused alone (a detail with a rate_limited reply, the others
+	// dropped) and the stream stays up. Over phoneFloodRefusals refusals within phoneFloodWindow
+	// it is a flood, not a busy Deck, and the stream is reset as before.
+	phoneFloodWindow = 5 * time.Second
+	phoneMaxPerPeer  = 2    // streams per phone: the redial makes before it breaks
+	phoneFrameRate   = 1100 // frames of any kind per second per stream (a ping is one per 30 s): above the detail bucket
+	phoneFrameBurst  = 1100
 
 	tagHello  = 1<<3 | 2 // the first byte of a PhoneFrame body by field
 	tagDetail = 3<<3 | 2
@@ -52,6 +62,10 @@ var (
 	phoneHelloTimeout = 10 * time.Second // the phone's hello after it opens the stream
 	phoneIdleTimeout  = 90 * time.Second // the longest the phone may send nothing (it pings every 30s)
 	phoneWriteTimeout = 10 * time.Second // one frame's write: a half-open peer never takes it
+	// phoneFloodRefusals: refusals within phoneFloodWindow that make a flood (the rate scaled with
+	// the bucket: one second of the refill).
+	phoneFloodRefusals = 1000
+	phoneDetailRate    = 1000 // detail and the like per second per stream; a test slows it so the refill cannot hide a refusal
 )
 
 // newPhoneRate is one stream's limiter: the node's cellLimit (connrate.go) over a single slot,
@@ -202,6 +216,7 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 
 	answers, details, frames := newPhoneRate(phoneAnswerRate, phoneAnswerBurst), newPhoneRate(phoneDetailRate, phoneDetailBurst), newPhoneRate(phoneFrameRate, phoneFrameBurst)
 	start := time.Now()
+	var paced pacedRefusals
 	var hdr [4]byte // one for the stream: declared in the loop it escapes through io.ReadFull, an allocation a frame
 	for {
 		_ = st.SetReadDeadline(time.Now().Add(phoneIdleTimeout))
@@ -249,31 +264,66 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 			}
 		case tagSignIn:
 			want = 20
-			if n > phoneMaxSignIn || n < 2 || frame[1] != tagSignIn2 || !details.allowOne(now) {
-				nd.phoneRefuse(from, "frame", "a sign-in frame over its size, with a bad tag or over the rate")
+			if n > phoneMaxSignIn || n < 2 || frame[1] != tagSignIn2 {
+				nd.phoneRefuse(from, "frame", "a sign-in frame over its size or with a bad tag")
 				_ = st.Reset()
 				return
+			}
+			if !details.allowOne(now) {
+				if paced.flood(now) {
+					nd.phoneRefuse(from, "frame", "sign-in frames over the rate, again and again")
+					_ = st.Reset()
+					return
+				}
+				continue
 			}
 		case tagPush:
 			want = 14
-			if n > phoneMaxSmall || !details.allowOne(now) {
-				nd.phoneRefuse(from, "frame", "a push-token frame over its size or the rate")
+			if n > phoneMaxSmall {
+				nd.phoneRefuse(from, "frame", "a push-token frame over its size")
 				_ = st.Reset()
 				return
+			}
+			if !details.allowOne(now) {
+				if paced.flood(now) {
+					nd.phoneRefuse(from, "frame", "push-token frames over the rate, again and again")
+					_ = st.Reset()
+					return
+				}
+				continue
 			}
 		case tagAttest:
 			want = 16
-			if n > phoneMaxAttest || n < 2 || frame[1] != 0x01 || !details.allowOne(now) {
-				nd.phoneRefuse(from, "frame", "an attestation frame over its size, with a bad tag or over the rate")
+			if n > phoneMaxAttest || n < 2 || frame[1] != 0x01 {
+				nd.phoneRefuse(from, "frame", "an attestation frame over its size or with a bad tag")
 				_ = st.Reset()
 				return
 			}
+			if !details.allowOne(now) {
+				if paced.flood(now) {
+					nd.phoneRefuse(from, "frame", "attestation frames over the rate, again and again")
+					_ = st.Reset()
+					return
+				}
+				continue
+			}
 		case tagDetail, tagTermOpen, tagTermClose: // the phone's only terminal messages; any other tag, a frame or input, resets
 			want = protowire.Number(frame[0] >> 3)
-			if n > phoneMaxSmall || !details.allowOne(now) {
-				nd.phoneRefuse(from, "frame", "a detail or terminal frame over its size or the rate")
+			if n > phoneMaxSmall {
+				nd.phoneRefuse(from, "frame", "a detail or terminal frame over its size")
 				_ = st.Reset()
 				return
+			}
+			if !details.allowOne(now) {
+				if paced.flood(now) {
+					nd.phoneRefuse(from, "frame", "detail or terminal frames over the rate, again and again")
+					_ = st.Reset()
+					return
+				}
+				if frame[0] == tagDetail { // the phone reads the reason on its own request and may ask again
+					hub.RefuseDetail(c, frame, phoneReasonRateLimited)
+				}
+				continue
 			}
 		case tagPing, tagHello:
 			if n > phoneMaxSmall {
@@ -293,6 +343,35 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 			return
 		}
 	}
+}
+
+// pacedRefusals counts the frames one stream had refused over the rate: one goroutine owns it.
+type pacedRefusals struct {
+	n    int
+	from int64 // the start of the window, ns since the stream began
+}
+
+// flood notes one more refusal at now and says whether the stream has had more than
+// phoneFloodRefusals of them within phoneFloodWindow.
+func (p *pacedRefusals) flood(now int64) bool {
+	if p.n == 0 || now-p.from > int64(phoneFloodWindow) {
+		p.n, p.from = 0, now
+	}
+	p.n++
+	return p.n > phoneFloodRefusals
+}
+
+// RefuseDetail answers the phone's detail_get in frame (a whole PhoneFrame) with reason and asks
+// the app for nothing: the same as RefuseRequest, for a detail.
+func (h *PhoneHub) RefuseDetail(c *PhoneConn, frame []byte, reason string) {
+	get, _, _ := scanFields(frame, 3, 3)
+	id, _, _ := scanFields(get, 1, 1)
+	if len(id) > phoneMaxID {
+		id = id[:phoneMaxID]
+	}
+	h.mu.Lock()
+	h.offerDetail(c, string(id), nil, reason)
+	h.mu.Unlock()
 }
 
 // helloRefusal is why first is not a hello for network, or "" when it is one.
