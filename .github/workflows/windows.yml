@@ -46,6 +46,12 @@ on:
 
 permissions: {}
 
+env:
+  # Go alone (install_args below), as in release.yml: `mise exec` installs no other tool and
+  # so leaves the tracked mise.lock as it is (atlas/adr/0008).
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+  MISE_EXEC_AUTO_INSTALL: "false"
+
 jobs:
   build:
     name: build windows/amd64
@@ -76,9 +82,8 @@ jobs:
       - name: build
         env:
           AHTO_BUNDLE_KEY: ${{ vars.AHTO_BUNDLE_KEY }} # public half of the publisher key, embedded by build.sh
-          # From release.yml, the tag (or the tag its rehearsal checks): `mise exec` writes the
-          # tracked mise.lock, so `git describe --dirty` would add "-dirty" (v0.1.9). The smoke
-          # test below then wants exactly that version. Empty for a pull request or a hand run.
+          # From release.yml, the tag (or the tag its rehearsal checks). The smoke test below
+          # then wants exactly that version. Empty for a pull request or a hand run.
           AHTO_VERSION: ${{ inputs.version }}
         run: |
           want=${AHTO_VERSION:-$(bash scripts/version.sh)}

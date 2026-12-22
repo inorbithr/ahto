@@ -66,6 +66,9 @@ jobs:
       AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
       AHTO_PUBLISH_R2_JURISDICTION: eu # the ahto-lake bucket is in the EU jurisdiction (#897)
       TAP_REPO: inorbithr/homebrew-tap
+      # Go alone (install_args below), as in release.yml: `mise exec` installs no other tool.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+      MISE_EXEC_AUTO_INSTALL: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

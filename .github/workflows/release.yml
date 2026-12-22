@@ -54,10 +54,15 @@ env:
   ALPINE_IMAGE: alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
   DEBIAN_IMAGE: debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
   # The version every build stamps (scripts/version.sh prefers it) and every version check
-  # wants: the tag, or in the rehearsal the tag it rehearses (checked by the job tag). `mise
-  # exec` writes this runner's platform into the tracked mise.lock, so `git describe --dirty`
-  # would stamp "<tag>-dirty" and the version checks fail (v0.1.9, 2026-12-06).
+  # wants: the tag, or in the rehearsal the tag it rehearses (checked by the job tag).
   AHTO_VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+  # Each job installs the tools it names (install_args, `mise install --locked`) and no other.
+  # Without this, `mise exec` installs every other tool of mise.toml too and writes what it
+  # found into the tracked mise.lock, so the build runs in a changed checkout and says -dirty
+  # (v0.1.9 and v0.2.10, atlas/adr/0008). windows.yml sets the same: a called workflow does
+  # not get this env.
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+  MISE_EXEC_AUTO_INSTALL: "false"
 
 concurrency:
   group: release-${{ github.ref }}

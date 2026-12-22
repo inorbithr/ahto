@@ -10,16 +10,12 @@ build_origin() {
 }
 
 # build_commit : the full commit, with -dirty when a tracked file differs from it; nothing outside
-# a git checkout. On CI mise.lock does not count: `mise exec` writes the runner's platform into it
-# before the build starts, so every macOS and Windows release said -dirty (atlas/adr/0008). On a
-# person's machine it counts, because there a changed lock is a changed toolchain.
+# a git checkout. mise.lock counts like any other file, on CI too: a changed lock can be a changed
+# toolchain. The release workflows keep mise from writing it (atlas/adr/0008).
 build_commit() {
 	stamp_commit="$(git rev-parse HEAD 2>/dev/null)" || return 0
-	if [ "$(build_origin)" = ci ]; then
-		stamp_changes="$(git status --porcelain --untracked-files=no -- . ':(exclude)mise.lock' 2>/dev/null)"
-	else
-		stamp_changes="$(git status --porcelain --untracked-files=no 2>/dev/null)"
+	if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+		stamp_commit="${stamp_commit}-dirty"
 	fi
-	if [ -n "$stamp_changes" ]; then stamp_commit="${stamp_commit}-dirty"; fi
 	echo "$stamp_commit"
 }

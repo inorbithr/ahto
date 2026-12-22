@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Proof for lib/build-stamp.sh and build-line-check.sh, in a throwaway repository: on CI a changed
-# mise.lock leaves the commit clean and any other changed file does not; on a person's machine
-# both make it -dirty. The check passes the right build line and refuses -dirty and the wrong origin.
+# Proof for lib/build-stamp.sh and build-line-check.sh, in a throwaway repository: any changed
+# tracked file, mise.lock too, makes the commit -dirty, on CI and on a person's machine. The check
+# passes the right build line and refuses -dirty and the wrong origin.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/build-stamp.sh
@@ -24,7 +24,7 @@ stamp() { GITHUB_ACTIONS="$1" build_commit; }
 is "clean, ci" "$(stamp true)" "$head"
 is "clean, local" "$(stamp '')" "$head"
 echo b >mise.lock
-is "mise.lock changed, ci" "$(stamp true)" "$head"
+is "mise.lock changed, ci" "$(stamp true)" "$head-dirty"
 is "mise.lock changed, local" "$(stamp '')" "$head-dirty"
 echo b >code.go
 is "code changed, ci" "$(stamp true)" "$head-dirty"
