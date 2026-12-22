@@ -15,6 +15,9 @@
   hosts: localhost
   connection: local
   gather_facts: false
+  vars:
+    # On localhost the interpreter ansible finds may be the system python, which has no PyYAML; the one ansible runs in has.
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
   vars_files:
     - ../roles/ahto/defaults/main.yml
   tasks:

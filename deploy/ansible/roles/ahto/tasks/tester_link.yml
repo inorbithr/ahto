@@ -64,9 +64,7 @@
     state: present
     update_cache: true
     cache_valid_time: 3600
-  when:
-    - ahto_tester_link | bool
-    - ahto_manage_packages | bool
+  when: ahto_manage_packages | bool  # on or off: removing the block runs the same check
 
 - name: Put the tester proxy setting in an existing ahto.yaml, or take it out (tasks/tester_link_config.yml)
   ansible.builtin.include_tasks: tester_link_config.yml
