@@ -285,9 +285,9 @@ service IdentityService {
     option (google.api.http) = {get: "/v1/identity/removals/{removal_id}"};
   }
   // The admin's own client reports a step it did, so far only STEP_SHARED_SESSIONS_CLOSED.
-  // Any signed-in caller may report; the receipt keeps who did not.
+  // Admins only, as Revoke; the receipt keeps who reported it (reported_by).
   rpc ConfirmRemovalStep(ConfirmRemovalStepRequest) returns (ConfirmRemovalStepResponse) {
-    option (ahto.options.v1.needs) = NEED_SESSION;
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/identity/removals/{removal_id}/confirm"
       body: "*"
@@ -1388,6 +1388,9 @@ message WatchRemovalResponse {
   bool ok = 8;
   // Redacted.
   string error = 9;
+  // The person id of the admin whose client reported the step through ConfirmRemovalStep.
+  // Empty for a step this node or a peer recorded itself.
+  string reported_by = 10;
 }
 
 // The whole receipt of a removal or a suspension.

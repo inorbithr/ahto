@@ -1214,6 +1214,10 @@ pub struct WatchRemovalResponse {
     /// Redacted.
     #[prost(string, tag="9")]
     pub error: ::prost::alloc::string::String,
+    /// The person id of the admin whose client reported the step through ConfirmRemovalStep.
+    /// Empty for a step this node or a peer recorded itself.
+    #[prost(string, tag="10")]
+    pub reported_by: ::prost::alloc::string::String,
 }
 /// Nested message and enum types in `WatchRemovalResponse`.
 pub mod watch_removal_response {
