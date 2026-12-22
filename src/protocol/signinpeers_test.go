@@ -73,13 +73,28 @@ func TestSignInPeers(t *testing.T) {
 		})
 	}
 	t.Run("only the sign-in paths", func(t *testing.T) {
-		for _, path := range []string{"/rpc", "/api/healthz", "/v1/base/watch", "/signinx", "/"} {
+		for _, path := range []string{"/rpc", "/api/healthz", "/v1/base/watch", "/signinx", "/", "/signin/../rpc/x", "/signin/%2e%2e/rpc/x", "/signin/./../api/healthz"} {
 			if _, c := runAt(t, path, on, bridge, "127.0.0.1:8088"); c != nil && (c.SignInLocal || c.LocalBrowser()) {
 				t.Errorf("%s: a bridge peer must not be a local browser outside /signin/", path)
 			}
 		}
 		if _, c := runAt(t, "/signin/begin/x", on, bridge, "127.0.0.1:8088"); !c.SignInLocal {
 			t.Error("/signin/begin: a bridge peer is a local browser")
+		}
+		// A gRPC call to a /signin/ path is no browser.
+		g, err := New(t.Context(), on, Options{Version: "test", Environment: "development"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(g.Close)
+		var gc *Caller
+		h := g.guard(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { gc = CallerOf(r.Context()) }))
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/signin/begin/x", nil)
+		r.ProtoMajor, r.RemoteAddr, r.Host = 2, bridge, "127.0.0.1:8088"
+		r.Header.Set("Content-Type", "application/grpc")
+		h.ServeHTTP(httptest.NewRecorder(), r)
+		if gc != nil && (gc.SignInLocal || gc.LocalBrowser()) {
+			t.Error("a gRPC request must not be a local browser")
 		}
 		// Another container on the bridge is not the listed gateway address.
 		if _, c := run(t, on, "172.17.0.7:5555", "127.0.0.1:8088"); c.LocalBrowser() {
