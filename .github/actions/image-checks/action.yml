@@ -1,10 +1,12 @@
 name: image-checks
 description: >-
-  Build the two container targets of the release from the Linux archives in dist/ and check them,
-  with no registry login and no push: the plain image answers its own version (smoke), and the
-  claude image has its binary's file capabilities, mode and owner and refuses the agent user
-  (scripts/deploy-check.sh claude-image). The image job runs it before it logs in, and the
-  rehearsal runs it too, so a tag is never the first run of this leg (issue 1773).
+  Every check a release's container images must pass, from the Linux archives in dist/, with no
+  registry login and no push: the plain image answers its own version (smoke), the claude image has
+  its binary's file capabilities, mode and owner and refuses the agent user
+  (scripts/deploy-check.sh claude-image), a new agent's path works against the plain image
+  (mise run agent:path), and the query service image builds on it and answers its version. The
+  image job runs this before it logs in, and the rehearsal runs it too, so a tag is never the first
+  run of a check (issue 1773). A new check of an image goes here, not into the image job.
 inputs:
   tag:
     description: The version the image is built as, for example v0.2.5.
@@ -29,3 +31,21 @@ runs:
         docker buildx build -f deploy/docker/Dockerfile --target claude-release --load \
           --build-arg "AHTO_VERSION=$TAG" -t ahto:smoke-claude .
         AHTO_IMAGE=ahto:smoke-claude scripts/deploy-check.sh claude-image
+    # A new agent's path against the plain image (#1147). go runs the MCP half of the check;
+    # docker is the runner's.
+    - uses: $/.github/actions/mise
+      with:
+        install_args: go
+    - shell: bash
+      env:
+        AHTO_IMAGE: ahto:smoke
+      run: mise run agent:path
+    # The query service image on the plain image. The runner's own builder (default) sees
+    # ahto:smoke; the one setup-buildx makes runs in a container and does not.
+    - shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+      run: |
+        docker buildx build --builder default -f deploy/docker/Dockerfile.query-service --load \
+          --build-arg AHTO_IMAGE=ahto:smoke -t ahto-query-service:smoke .
+        test "$(docker run --rm --entrypoint ahto ahto-query-service:smoke --version)" = "ahto version $TAG"

@@ -122,3 +122,37 @@ set too. (d) Negative controls, each exit 1: the agent uid changed to 10003 (the
 10003), and file capabilities on `/bin/busybox` (CapPrm and CapEff 0x400). The unchanged image passes
 (exit 0). A `setcap` on the stub script alone is not a fault: file capabilities do not apply to
 scripts.
+
+## 2026-12-22: the rehearsal still missed two checks of the container image (issue 1773)
+
+What was asked: a tag must never be the first run of a check. The section above gave the rehearsal
+the plain and the claude image. This one checks whether that is all the `image` job tests.
+
+What was found, from the release runs on 2026-12-22:
+
+- The v0.2.7 tag run 50309409988 failed in `container image`, after its rehearsal had passed. The
+  claude image check passed there. The next step failed: `mise run agent:path`, "FAILED at step(s)
+  4,5 on ahto:smoke" (a product fault, issue 1846, fixed in 0.2.8). That step was in the `image` job
+  only, so the tag was its first run, although the workflow's comment said the rehearsal runs "the
+  same steps". Nothing was pushed: ghcr.io answers 404 for 0.2.5 and 0.2.7, and 200 for 0.2.6,
+  0.2.8, 0.2.9 and 0.2.10 (anonymous manifest requests).
+- The query service image (`deploy/docker/Dockerfile.query-service`) was also built and started for
+  the first time on a tag, and only after the ahto image had been pushed.
+- `agent-path.yml` runs the same task every night and when its own files change, on an image built
+  from the tree. It is not a required check, so it does not stop a release.
+
+Decided: one list of checks. `agent:path` moves from the `image` job into
+`.github/actions/image-checks`, and the action also builds the query service image on the plain
+image it has just checked and asks it for its version. Both jobs already run that action, so a check
+added to it is in the rehearsal from its first day. Copying the steps into `rehearse-image` was the
+other choice; it would let the two lists drift apart again, which is how this happened.
+
+Built: the two checks in the action; the `image` job loses its own `agent:path` step and keeps the
+order (all checks, then the registry login). The query service check uses the runner's own builder
+(`--builder default`), because the builder that setup-buildx makes runs in a container and cannot see
+a local image. The check of the query service image on the pushed digest stays in the `image` job.
+
+Still first run on a tag: the arm64 half of the pushed images, the push itself, the SBOM and the
+attestations. They need the registry and a signing token, which the rehearsal must not have.
+
+Diagram: art-a7dd49a7b5a23c7b9742 (artifacts/diagrams/rehearsal-image-checks.json)
