@@ -1,4 +1,4 @@
-# Study 0140: a phone's quick detail requests cut off its link
+# Study 0143: a phone's quick detail requests cut off its link
 
 Date: 2026-12-21. Implements: RFC 0052. PRD: 0013.
 
