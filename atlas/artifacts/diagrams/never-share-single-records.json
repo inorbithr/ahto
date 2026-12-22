@@ -41,6 +41,20 @@
       "to": "shares"
     },
     {
+      "from": "scrub",
+      "label": "name not one live repository",
+      "state": "new",
+      "style": "data",
+      "to": "names"
+    },
+    {
+      "from": "names",
+      "label": "asks per key",
+      "state": "new",
+      "style": "data",
+      "to": "shares"
+    },
+    {
       "from": "recv",
       "label": "answers",
       "state": "changed",
@@ -73,14 +87,15 @@
       "y": 120
     },
     {
-      "detail": "source, task, debug, function",
-      "h": 60,
+      "detail": "sync jobs, late and planned tasks now name their repository",
+      "h": 80,
       "id": "backend",
       "kind": "app",
       "name": "Backends",
+      "state": "changed",
       "w": 190,
       "x": 560,
-      "y": 20
+      "y": 10
     },
     {
       "detail": "answers an error or an edited message",
@@ -94,8 +109,8 @@
       "y": 120
     },
     {
-      "detail": "the message, the messages below it, the rows of its lists",
-      "h": 70,
+      "detail": "the message, the messages below it, the rows and the plain name lists",
+      "h": 80,
       "id": "scrub",
       "kind": "app",
       "name": "scrub",
@@ -113,7 +128,7 @@
       "state": "new",
       "w": 210,
       "x": 840,
-      "y": 240
+      "y": 250
     },
     {
       "detail": "Shares.Barred",
@@ -121,9 +136,20 @@
       "id": "shares",
       "kind": "db",
       "name": "never_share list",
-      "w": 170,
+      "w": 190,
       "x": 1130,
       "y": 120
+    },
+    {
+      "detail": "every repository that carries a shared or removed name",
+      "h": 80,
+      "id": "names",
+      "kind": "db",
+      "name": "AnyRepoKey",
+      "state": "new",
+      "w": 190,
+      "x": 1130,
+      "y": 240
     },
     {
       "detail": "list: barred rows dropped. read: not found. write: empty answer. stream: message left out",
@@ -137,7 +163,7 @@
       "y": 260
     }
   ],
-  "text": "Remote caller (HTTP, MCP, SDK, peer)\nStream.Recv (src/protocol/invoke.go: one place for unary and stream answers) (changed)\nBackends (source, task, debug, function)\nService.Redact (answers an error or an edited message) (changed)\nscrub (the message, the messages below it, the rows of its lists) (new)\nscrubPlan (which fields to read, once per message type) (new)\nnever_share list (Shares.Barred)\nWhat the caller gets (list: barred rows dropped. read: not found. write: empty answer. stream: message left out) (changed)\nRemote caller → Stream.Recv: call\nStream.Recv → Backends: runs\nStream.Recv → Service.Redact: each message (changed)\nService.Redact → scrub: walks (new)\nscrub → scrubPlan: reads (new)\nscrub → never_share list: asks per name, once\nStream.Recv → What the caller gets: answers (changed)",
+  "text": "Remote caller (HTTP, MCP, SDK, peer)\nStream.Recv (src/protocol/invoke.go: one place for unary and stream answers) (changed)\nBackends (sync jobs, late and planned tasks now name their repository) (changed)\nService.Redact (answers an error or an edited message) (changed)\nscrub (the message, the messages below it, the rows and the plain name lists) (new)\nscrubPlan (which fields to read, once per message type) (new)\nnever_share list (Shares.Barred)\nAnyRepoKey (every repository that carries a shared or removed name) (new)\nWhat the caller gets (list: barred rows dropped. read: not found. write: empty answer. stream: message left out) (changed)\nRemote caller → Stream.Recv: call\nStream.Recv → Backends: runs\nStream.Recv → Service.Redact: each message (changed)\nService.Redact → scrub: walks (new)\nscrub → scrubPlan: reads (new)\nscrub → never_share list: asks per name, once\nscrub → AnyRepoKey: name not one live repository (new)\nAnyRepoKey → never_share list: asks per key (new)\nStream.Recv → What the caller gets: answers (changed)",
   "title": "The never_share filter covers single records",
-  "width": 1316
+  "width": 1336
 }

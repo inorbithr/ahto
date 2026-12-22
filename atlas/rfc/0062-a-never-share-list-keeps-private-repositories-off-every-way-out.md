@@ -219,6 +219,16 @@ task before it runs; this is about answers to calls that did not name one.
   name a repository are never visited, and each name in an answer is resolved once.
 - No answer names a repository in a map field. The filter does not look into maps, and a test
   fails if a new message does.
+- A list of plain names (`repositories`, `partial_repos`, `task_ids`) loses its barred names and
+  keeps the order of the others.
+- A sync job says which repository it is about by its key (`SyncJob.identity_key`), so it is judged
+  after the repository was removed too. A late or planned task carries its repository.
+- Several repositories can show the same name. A name that finds one live repository is judged by
+  that one. Any other name is judged by every repository that carries it, removed ones included,
+  and is barred when one of them is on the list. The cost of failing closed: a record of an
+  unlisted repository is withheld when it shares its display name with a listed one.
+- A search names a repository in `partial_repos` by its display name only when that name finds
+  exactly that repository, else by its id.
 - Counts that a backend summed over every repository are still not recomputed.
 
 `protocol.Options.Redact` now answers an error next to the edit, and `Stream.Recv` is the one place
@@ -226,16 +236,18 @@ that applies it, for unary and stream calls on every surface.
 
 Diagram: art-0900d4a90c5d72a18966 (artifacts/diagrams/never-share-single-records.json)
 
-Bench against main (Apple M4 Pro, 6 runs each, alternated, a list of one barred repository):
+Bench against main (Apple M4 Pro, 8 runs each, 6 for streams and `Invoke`, alternated, a list of one barred repository):
 
 | Benchmark | main | here | B/op | allocs/op |
 |---|---|---|---|---|
-| `Authorize` | 366.9 ns | 359.9 ns | 4 and 4 | 1 and 1 |
-| `Redact`, no list set | 14.5 ns | 14.6 ns | 0 and 0 | 0 and 0 |
-| `Redact`, 100 repositories | 43.8 µs | 11.2 µs | 9141 to 74 | 407 to 2 |
-| `Redact`, 100 repositories, 10 dropped | 43.6 µs | 15.0 µs | 12.9 to 4.9 KiB | 460 to 95 |
-| `Redact`, 100 tasks | 62.5 µs | 6.1 µs | 11259 to 74 | 608 to 2 |
-| `Redact`, one task | 420 ns | 498 ns | 176 to 24 | 6 to 1 |
-| open a stream | 42.8 µs | 44.9 µs (p = 0.065) | same | same |
+| `Authorize` | 362.1 ns | 366.6 ns | 4 and 4 | 1 and 1 |
+| `Redact`, no list set | 14.5 ns | 14.7 ns | 0 and 0 | 0 and 0 |
+| `Redact`, 100 repositories | 43.7 µs | 11.3 µs | 9139 to 74 | 407 to 2 |
+| `Redact`, 100 repositories, 10 dropped | 44.1 µs | 15.3 µs | 12.9 to 4.9 KiB | 460 to 95 |
+| `Redact`, 100 tasks | 62.7 µs | 6.1 µs | 11255 to 73 | 608 to 2 |
+| `Redact`, one task | 413 ns | 496 ns | 176 to 24 | 6 to 1 |
+| open a stream | 44.5 µs | 45.0 µs (p = 0.82) | same | same |
+| `Invoke`, a limited key | 3.21 µs | 3.29 µs | same | same |
 
-One task takes 78 ns more because it is now judged. `Invoke` shows no significant change.
+One task takes 83 ns more because it is now judged. The other `Invoke` benchmarks show no
+significant change.

@@ -510,7 +510,9 @@ func TestNeverShareJudgesSharedNames(t *testing.T) {
 		lake.RepositoryRow{RepoID: "10", IdentityKey: "file:/c/gone", DisplayName: "gone", RemovedRun: &gone},
 	)}
 	f.svc.Resolve, f.svc.AnyRepoKey = cat.resolve, cat.c.AnyKey
-	f.svc.Shares.SetNever([]string{"file:/b/shared", "file:/c/gone"})
+	if err := f.svc.Shares.SetNever([]string{"file:/b/shared", "file:/c/gone"}); err != nil {
+		t.Fatal(err)
+	}
 	all := []string{"shared", "open", "gone"}
 
 	search := readRPC(t, "source", sourcev1.File_ahto_source_v1_source_proto.Services().ByName("SourceService").Methods().ByName("Search"))

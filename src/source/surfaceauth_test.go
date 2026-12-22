@@ -396,7 +396,9 @@ func TestNeverShareFiltersSourceAnswers(t *testing.T) {
 	}
 
 	n.svc.Shares = p2p.NewShares(nil)
-	n.svc.Shares.SetNever([]string{"file:" + listed, "file:" + dirs[1]})
+	if err := n.svc.Shares.SetNever([]string{"file:" + listed, "file:" + dirs[1]}); err != nil {
+		t.Fatal(err)
+	}
 	expect("done", openJob.GetId())
 	if got := partial(); len(got) != len(whole)-2 || slices.Contains(got, listedJob.GetRepo()) {
 		t.Errorf("partial repos = %q, want %q without the two listed", got, whole)
