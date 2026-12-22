@@ -247,6 +247,16 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 			warnShortWriteToken(token)
 		}
 	}
+	// The console token marks the node's own console for the founder sign-in. With sign-in on and
+	// no allow_remote no write token is required, so it is the kept one `ahto write-token` prints;
+	// it never gates a write. Not kept: no console token, and the founder claim is refused with
+	// write_token_required (set protocol.write_token or AHTO_WRITE_TOKEN).
+	consoleToken := cfg.Protocol.WriteToken
+	if consoleToken == "" && m != nil {
+		if t, _, notKept := resolveWriteTokenKept(cfg, false); notKept == nil {
+			consoleToken = t
+		}
+	}
 	src, fns, closeBack, err := backends(ctx, cmd, cfg)
 	if err != nil {
 		return nil, nil, nil, err
@@ -377,6 +387,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		go sandbox.Probe(sandboxProbeOptions(cfg))
 	}
 	opts := protocol.Options{
+		ConsoleToken:    consoleToken,
 		Version:         cmd.Root().Version,
 		Environment:     string(cfg.Env),
 		Logger:          log.Logger,

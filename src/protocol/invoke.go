@@ -167,6 +167,12 @@ func (g *Gateway) checkWriteToken(ctx context.Context, surface, tok string) erro
 	return errWriteTokenInvalid
 }
 
+// consoleTokenOK reports whether tok is the console token (Caller.Console), in constant time.
+// It is never a write gate.
+func (g *Gateway) consoleTokenOK(tok string) bool {
+	return g.consoleToken != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(g.consoleToken)) == 1
+}
+
 // writeTokenOK reports whether tok is the gateway's write token, in constant time.
 func (g *Gateway) writeTokenOK(tok string) bool {
 	return subtle.ConstantTimeCompare([]byte(tok), []byte(g.writeToken)) == 1
