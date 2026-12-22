@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -30,6 +31,8 @@ type Request struct {
 	// Keys is the path of every setting of the type being loaded, for
 	// example ["log", "level"].
 	Keys [][]string
+	// Fields is the same settings with their types, in the order of Keys.
+	Fields []Field
 }
 
 // Source is one place settings come from: a file, a directory, environment
@@ -63,7 +66,8 @@ func load[T any](ctx context.Context, env Environment, sources []Source) (T, []L
 	if d, ok := any(&cfg).(interface{ SetDefaults(Environment) }); ok {
 		d.SetDefaults(env)
 	}
-	req := Request{Env: env, Keys: keys(reflect.TypeFor[T]())}
+	fs := fields(reflect.TypeFor[T](), nil, 0)
+	req := Request{Env: env, Keys: keys(fs), Fields: fs}
 	var applied []Layer
 	for _, s := range sources {
 		layers, err := s.Layers(ctx, req)
@@ -155,7 +159,9 @@ func File(path string) Source {
 // <environment>.yaml (for example production.yaml), then local.yaml for one
 // machine's own overrides (keep it out of git; it is not read in the test
 // environment, so tests give the same result on every machine). A file that
-// is absent is skipped; a directory that is absent is an error.
+// is absent is skipped. A directory that is absent, or that holds none of them,
+// is an error: a mount or a path that went wrong would else start the program
+// with the defaults and without a word.
 func Dir(dir string) Source {
 	return Func(func(_ context.Context, req Request) ([]Layer, error) {
 		if info, err := os.Stat(dir); err != nil {
@@ -178,6 +184,9 @@ func Dir(dir string) Source {
 				return nil, err
 			}
 			layers = append(layers, Layer{Name: path, Data: data})
+		}
+		if len(layers) == 0 {
+			return nil, fmt.Errorf("%s: a directory with no settings for environment %q: it holds none of %s.yaml", dir, req.Env, strings.Join(names, ".yaml, "))
 		}
 		return layers, nil
 	})
@@ -238,34 +247,74 @@ func set(tree map[string]any, path []string, v any) {
 // Env reads one environment variable per setting of the type being loaded:
 // the prefix, then the key path in capitals joined with "_". With the prefix
 // "AHTO_", log.level is AHTO_LOG_LEVEL and a service's http.addr is
-// AHTO_HTTP_ADDR. An unset or empty variable changes nothing. The "env" key is
-// left out: the environment is chosen before loading (see EnvironmentFrom).
-// A nil lookup means os.LookupEnv.
+// AHTO_HTTP_ADDR. An unset or empty variable changes nothing. A list or a
+// map is written as YAML text ("[a, b]", "{k: v}"), and a list of plain values
+// also with commas alone ("a, b"); a list replaces the one of the layers before
+// it, as in a file. The "env" key is left out: the environment is chosen before
+// loading (see EnvironmentFrom). A nil lookup means os.LookupEnv.
 func Env(prefix string, lookup func(string) (string, bool)) Source {
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
 	return Func(func(ctx context.Context, req Request) ([]Layer, error) {
 		values := map[string]any{}
-		for _, path := range req.Keys {
-			key := strings.Join(path, ".")
+		for _, f := range req.Fields {
+			key := f.Key()
 			if key == "env" {
 				continue
 			}
 			name := prefix + strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(key))
-			if v, ok := lookup(name); ok && v != "" {
-				values[key] = Raw(v)
+			v, ok := lookup(name)
+			if !ok || v == "" {
+				continue
 			}
+			value, err := rawValue(f, v)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+			values[key] = value
 		}
 		return Values("environment "+prefix+"*", values).Layers(ctx, req)
 	})
 }
 
+// rawValue is the value of a variable for f. In a list with commas alone, a quote
+// or an empty entry is refused: kept as part of a value it would make, for
+// example, a pattern that silently matches nothing.
+func rawValue(f Field, v string) (any, error) {
+	kind, text := f.Kind(), strings.TrimSpace(v)
+	switch {
+	case kind == Scalar:
+		return Raw(v), nil
+	case kind == List && strings.HasPrefix(text, "["), kind == Map && strings.HasPrefix(text, "{"):
+		var doc yaml.Node
+		if err := yaml.Load([]byte(text), &doc); err != nil {
+			return nil, fmt.Errorf("not YAML: %w", err)
+		}
+		if f.Plain() && slices.ContainsFunc(doc.Content[0].Content, func(n *yaml.Node) bool { return n.Kind != yaml.ScalarNode }) {
+			return nil, errors.New("is a list of plain values: an entry is a list or a map")
+		}
+		return doc.Content[0], nil
+	case kind == Map:
+		return nil, errors.New("is a map: write it as {key: value}")
+	case !f.Plain():
+		return nil, errors.New("is a list of maps: write it as [{key: value}], or in a settings file")
+	}
+	var list []Raw
+	for item := range strings.SplitSeq(text, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" || strings.ContainsAny(item, "\"'\n") {
+			return nil, errors.New("is a list: write it as [a, b] or a, b with no empty entry and no quotes")
+		}
+		list = append(list, Raw(item))
+	}
+	return list, nil
+}
+
 var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 
-// keys lists the path of every setting of t.
-func keys(t reflect.Type) [][]string {
-	fs := fields(t, nil, 0)
+// keys lists the path of every setting in fs.
+func keys(fs []Field) [][]string {
 	out := make([][]string, len(fs))
 	for i, f := range fs {
 		out[i] = f.Path
