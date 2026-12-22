@@ -29,7 +29,7 @@
     - name: Say where the file is and who owns it here (root is not this user)
       ansible.builtin.set_fact:
         ahto_config_path: "{{ scratch.path }}/ahto.yaml"
-        ahto_tester_link_config_owner: "{{ lookup('ansible.builtin.env', 'USER') }}"
+        ahto_tester_link_config_owner: "{{ lookup('ansible.builtin.pipe', 'id -un') }}"
         ahto_tester_link_config_group: "{{ lookup('ansible.builtin.pipe', 'id -gn') }}"
         ahto_tester_link_hash: "$2a$14$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234"
         ahto_p2p_backup: false
