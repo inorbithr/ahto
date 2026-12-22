@@ -107,10 +107,14 @@ type Service struct {
 	// (task.Server.RepositoryOf). A scoped tasks.write grant holds for the tasks of the
 	// repositories its glob matches; without it no scoped task grant holds (closed).
 	TaskRepo func(taskID string) (repo string, ok bool)
-	// TaskRepos, ArtifactRepos and BlobRepos are every repository a task, an artifact or a blob is
-	// about, by id or identity key, removed ones included (task.Server.RepositoriesOf). The
-	// never_share list is judged by all of them (RFC 0062). Without TaskRepos it asks TaskRepo.
-	TaskRepos, ArtifactRepos, BlobRepos func(id string) []string
+	// TaskRepos and ArtifactRepos are every repository a task or an artifact is about, by id or
+	// identity key, removed ones included (task.Server.RepositoriesOf). The never_share list is
+	// judged by all of them (RFC 0062), and an error counts as barred. Without TaskRepos it asks
+	// TaskRepo.
+	TaskRepos, ArtifactRepos func(id string) ([]string, error)
+	// BlobBarred says whether a stored blob, by its sha256, is kept from a caller for a barred
+	// project's sake; private is whether the caller sees private artifacts (task.Server.BlobBarred).
+	BlobBarred func(sha string, private bool, barred func(repo string) bool) bool
 	// Origins are the web origins passkeys are used from besides loopback ones
 	// (protocol.origins); a loopback gateway refuses every other origin itself.
 	Origins []string

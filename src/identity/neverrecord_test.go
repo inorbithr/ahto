@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -22,7 +21,6 @@ import (
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
-	"github.com/inorbithr/ahto/src/task"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -42,7 +40,7 @@ func filterAnswer(t *testing.T, f *fixture, c *protocol.Caller, rpc *transcode.R
 	return nil
 }
 
-func readRPC(t *testing.T, backend string, md protoreflect.MethodDescriptor) *transcode.Rpc {
+func readRPC(t testing.TB, backend string, md protoreflect.MethodDescriptor) *transcode.Rpc {
 	t.Helper()
 	r := rpcOf(t, backend, md)
 	r.Bindings = []transcode.Binding{{Verb: http.MethodGet}}
@@ -390,27 +388,27 @@ func TestNeverShareFiltersNameLists(t *testing.T) {
 	}
 }
 
-// The late list and the plan of the real task server: a task on a barred repository is in
-// neither, and is not named as the cause of another task's miss.
+// The late list and the plan of the real task server: a task on a barred repository, or on an
+// issue of one, is in neither, and is not named as the cause of another task's miss.
 func TestNeverShareFiltersLateAndPlan(t *testing.T) {
 	f, _, admin, _, visitor := neverFixture(t)
 	f.svc.Public = true
 	ctx := t.Context()
-	st, err := task.Open(ctx, task.Settings{Path: filepath.Join(t.TempDir(), "tasks.duckdb")}, task.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	srv := task.NewServer(st, nil)
-	f.svc.TaskRepo = srv.RepositoryOf
-	add := func(title, repo string) string {
-		r, err := st.AddTask(ctx, &taskv1.AddTaskRequest{Title: title, RepositoryId: repo, Hours: 8, DueOn: "2026-01-02"})
+	st, srv := neverStore(t, f)
+	add := func(title, repo, issue string) string {
+		req := &taskv1.AddTaskRequest{Title: title, RepositoryId: repo, Hours: 8, DueOn: "2026-01-02"}
+		if issue != "" {
+			req.Issue = &taskv1.IssueRef{Kind: "github_issue", Repo: issue, Number: 1}
+		}
+		r, err := st.AddTask(ctx, req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return r.GetTask().GetId()
 	}
-	secret, open := add("secret title", "3"), add("open title", "1")
+	secret, open := add("secret title", "3", ""), add("open title", "1", "")
+	add("linked title", "", "github.com/other/secret")
+	add("mixed title", "1", "github.com/other/secret")
 	if _, err := st.AddLink(ctx, &taskv1.AddLinkRequest{FromId: open, ToId: secret, Kind: taskv1.LinkKind_LINK_KIND_DEPENDS_ON}); err != nil {
 		t.Fatal(err)
 	}
@@ -425,8 +423,11 @@ func TestNeverShareFiltersLateAndPlan(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if s := answerText(t, whole); !strings.Contains(s, "secret title") || !strings.Contains(s, "open title") {
-			t.Fatalf("%s: the server's own answer lacks a task: %s", method, s)
+		barred := []string{"secret title", "linked title", "mixed title"}
+		for _, title := range append([]string{"open title"}, barred...) {
+			if s := answerText(t, whole); !strings.Contains(s, title) {
+				t.Fatalf("%s: the server's own answer lacks %q: %s", method, title, s)
+			}
 		}
 		for who, c := range map[string]*protocol.Caller{"admin": admin, "visitor": visitor} {
 			out, err := call()
@@ -438,8 +439,10 @@ func TestNeverShareFiltersLateAndPlan(t *testing.T) {
 				continue
 			}
 			s := answerText(t, out)
-			if strings.Contains(s, "secret title") || strings.Contains(s, secret) {
-				t.Errorf("%s as %s still names the barred task: %s", method, who, s)
+			for _, name := range append([]string{secret}, barred...) {
+				if strings.Contains(s, name) {
+					t.Errorf("%s as %s still names the barred task %q: %s", method, who, name, s)
+				}
 			}
 			if !strings.Contains(s, "open title") {
 				t.Errorf("%s as %s lost the open task: %s", method, who, s)
