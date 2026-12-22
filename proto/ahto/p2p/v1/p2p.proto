@@ -192,6 +192,23 @@ service P2PService {
       body: "*"
     };
   }
+  // Adds or removes bootstrap peers of one saved network, without rewriting the whole
+  // p2p.networks list: only that network's `bootstrap` changes in the saved settings file.
+  // Each address in add and remove is a multiaddress ending in /p2p/<peer id>. This node's own
+  // peer ID in the network is refused. Adding an address the network holds is a no-op;
+  // removing one it does not hold is NOT_FOUND. The list the network has after the call is
+  // answered. Bootstrap dials are made at start, so restart_required is true. Admin only.
+  // Errors: INVALID_ARGUMENT, reason bootstrap_invalid, for an address that does not parse,
+  // does not end in /p2p/<id> or is this node's own; NOT_FOUND, reason bootstrap_not_found,
+  // for a removal the network does not hold; NOT_FOUND for a network the saved settings do
+  // not hold; FAILED_PRECONDITION, reason settings_invalid, when the settings would not load.
+  rpc SetNetworkBootstrap(SetNetworkBootstrapRequest) returns (SetNetworkBootstrapResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (google.api.http) = {
+      post: "/v1/p2p/networks/{network}/bootstrap"
+      body: "*"
+    };
+  }
   // Lists every network this node runs, in config order, with this node's peer ID, the
   // network's CA and fingerprint, its members, the peers connected now, and what this
   // node shares with it. Takes no input. Empty when p2p is off.
@@ -729,6 +746,28 @@ message LeaveNetworkResponse {
   uint32 files_removed = 2;
   // True when the node could not be stopped without a restart; the files are then kept.
   bool restart_required = 3;
+}
+
+// SetNetworkBootstrapRequest is the input of SetNetworkBootstrap.
+message SetNetworkBootstrapRequest {
+  // The network id, one the saved settings hold.
+  string network = 1;
+  // Bootstrap multiaddresses to add, each ending in /p2p/<peer id>.
+  repeated string add = 2;
+  // Bootstrap multiaddresses to remove; each must be in the network's list.
+  repeated string remove = 3;
+}
+
+// SetNetworkBootstrapResponse is the output of SetNetworkBootstrap.
+message SetNetworkBootstrapResponse {
+  // The network id.
+  string network = 1;
+  // The network's bootstrap list after the change.
+  repeated string bootstrap = 2;
+  // The saved settings file that was written.
+  string settings = 3;
+  // Always true: the nodes dial their bootstrap peers at start.
+  bool restart_required = 4;
 }
 
 // DeviceKind is what a joining device says it is.

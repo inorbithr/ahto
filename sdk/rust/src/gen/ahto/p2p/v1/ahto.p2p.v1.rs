@@ -571,6 +571,35 @@ pub struct LeaveNetworkResponse {
     #[prost(bool, tag="3")]
     pub restart_required: bool,
 }
+/// SetNetworkBootstrapRequest is the input of SetNetworkBootstrap.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetNetworkBootstrapRequest {
+    /// The network id, one the saved settings hold.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// Bootstrap multiaddresses to add, each ending in /p2p/<peer id>.
+    #[prost(string, repeated, tag="2")]
+    pub add: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Bootstrap multiaddresses to remove; each must be in the network's list.
+    #[prost(string, repeated, tag="3")]
+    pub remove: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// SetNetworkBootstrapResponse is the output of SetNetworkBootstrap.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetNetworkBootstrapResponse {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The network's bootstrap list after the change.
+    #[prost(string, repeated, tag="2")]
+    pub bootstrap: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The saved settings file that was written.
+    #[prost(string, tag="3")]
+    pub settings: ::prost::alloc::string::String,
+    /// Always true: the nodes dial their bootstrap peers at start.
+    #[prost(bool, tag="4")]
+    pub restart_required: bool,
+}
 /// JoinRequest is a device waiting for the admin to admit it. Everything but peer_id,
 /// invite_id, compare_code and the times is chosen by the device: show name as untrusted text.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
