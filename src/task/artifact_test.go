@@ -452,3 +452,38 @@ func TestTaskExportAndHistoryCarryTaskOpsOnly(t *testing.T) {
 		}
 	}
 }
+
+// BenchmarkArtifactReadsBigLog is GetArtifact and ListArtifacts (200 artifacts) over a log of
+// 50,000 task ops: the full view, and a caller who may not see private artifacts (whose title
+// is read from the network chain).
+func BenchmarkArtifactReadsBigLog(b *testing.B) {
+	f := newArtFix(b, Options{})
+	if _, err := f.st.db.ExecContext(b.Context(), `INSERT INTO task_ops SELECT 'x' || i, 'p', i, printf('%020d', i), 't' || i, 'task.update', '{}', NULL, 'task:' || i, 'studio', '' FROM range(50000) t(i)`); err != nil {
+		b.Fatal(err)
+	}
+	var first string
+	for range 200 {
+		id := f.create("picture", false)
+		f.version(id, &ArtifactBody{Picture: json.RawMessage(testPicture)})
+		first = id
+	}
+	for _, private := range []bool{true, false} {
+		name := map[bool]string{true: "full", false: "limited"}[private]
+		b.Run("get/"+name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := f.st.GetArtifact(b.Context(), first, private); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+		b.Run("list/"+name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if l, err := f.st.ListArtifacts(b.Context(), f.project, false, private); err != nil || len(l) != 200 {
+					b.Fatalf("%d, %v", len(l), err)
+				}
+			}
+		})
+	}
+}
