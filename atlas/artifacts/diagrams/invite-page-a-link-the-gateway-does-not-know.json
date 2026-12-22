@@ -1,0 +1,89 @@
+{
+  "artifact": "art-e3e508a057bdb8e5941f",
+  "edges": [
+    {
+      "from": "person",
+      "label": "link",
+      "style": "flow",
+      "to": "page"
+    },
+    {
+      "from": "page",
+      "label": "asks once",
+      "style": "call",
+      "to": "peek"
+    },
+    {
+      "from": "peek",
+      "label": "not found, or a closed state",
+      "state": "new",
+      "style": "fail",
+      "to": "closed"
+    },
+    {
+      "from": "peek",
+      "label": "valid, network error, rate limit",
+      "style": "flow",
+      "to": "join"
+    }
+  ],
+  "height": 356,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "opens /invite#TOKEN",
+      "h": 60,
+      "id": "person",
+      "kind": "person",
+      "name": "Person",
+      "w": 150,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "button off until the peek answers",
+      "h": 60,
+      "id": "page",
+      "kind": "web",
+      "name": "InvitePage",
+      "state": "changed",
+      "w": 210,
+      "x": 230,
+      "y": 120
+    },
+    {
+      "detail": "unchanged; limited per address",
+      "h": 60,
+      "id": "peek",
+      "kind": "gateway",
+      "name": "PeekInvite",
+      "w": 210,
+      "x": 540,
+      "y": 120
+    },
+    {
+      "detail": "unknown, used, expired, withdrawn: own line, no passkey",
+      "h": 70,
+      "id": "closed",
+      "kind": "web",
+      "name": "This invite can't be used",
+      "state": "new",
+      "w": 290,
+      "x": 170,
+      "y": 270
+    },
+    {
+      "detail": "valid, needs a code, or the peek failed otherwise",
+      "h": 70,
+      "id": "join",
+      "kind": "key",
+      "name": "Create passkey",
+      "w": 290,
+      "x": 500,
+      "y": 270
+    }
+  ],
+  "text": "Person (opens /invite#TOKEN)\nInvitePage (button off until the peek answers) (changed)\nPeekInvite (unchanged; limited per address)\nThis invite can't be used (unknown, used, expired, withdrawn: own line, no passkey) (new)\nCreate passkey (valid, needs a code, or the peek failed otherwise)\nPerson → InvitePage: link\nInvitePage → PeekInvite: asks once\nPeekInvite → This invite can't be used: not found, or a closed state (new)\nPeekInvite → Create passkey: valid, network error, rate limit",
+  "title": "Invite page: a link the gateway does not know",
+  "width": 806
+}

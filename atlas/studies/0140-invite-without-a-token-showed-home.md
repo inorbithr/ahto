@@ -26,3 +26,15 @@ One view. `InvitePage` takes `token: string | null`; null renders the needs-its-
 # What was built
 
 `identity.ts` (`inviteFromPaste`), `views/signin.tsx` (gate branch, `InvitePage` null token), tests in `test/identity.test.ts` and `test/outage.test.ts`. Seen in headless Chrome against the Vite dev server with the gateway's identity routes stubbed (390 and 1280 wide, light and dark); not seen on the real demo.
+
+# Follow-up, 2026-12-22: a link the gateway does not know
+
+Diagram: art-e3e508a057bdb8e5941f (artifacts/diagrams/invite-page-a-link-the-gateway-does-not-know.json)
+
+**Asked.** An unknown link must show a closed message and no passkey button, and the button must not be pressable before the gateway has answered.
+
+**Found (2026-12-22, code at 1cb46848).** `InvitePage` in `ui/app/src/views/signin.tsx` ignored every error of `PeekInvite`. A well-formed token the gateway does not know (a mistyped or cut link) therefore looked like a good invite: "You're invited", with a working "Create passkey" button, and the refusal came only after the person had made a passkey. The button was also on while the peek was still running. The server was right: `src/identity/invites.go` answers one NOT_FOUND for unknown and malformed tokens alike.
+
+**Decided.** The page keeps how the peek ended: pending, unknown or settled. Only the gateway's own `not_found` closes the page. A network error, a rate limit or a gateway without the route still allows joining, since the accept call checks the token again; closing on those would lock out people with a good link.
+
+**Built.** `views/signin.tsx` (the `asked` state, the closed text, the heading) and one test with eight cases in `test/outage.test.ts`: good, unknown, used, expired, revoked, network error, rate limit, no such route. UI suite: 903 pass, 0 fail. No server change. Not seen on the real demo yet.

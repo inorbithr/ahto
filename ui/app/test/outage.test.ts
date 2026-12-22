@@ -601,6 +601,79 @@ test("an invite link: the token is read and stripped from the address, the page 
   }
 });
 
+test("an invite page waits for the peek, and says what is wrong with a link that cannot be used", async (t) => {
+  const { mount } = mini;
+  const g = globalThis as Record<string, unknown>;
+  const saved = { location: g.location, window: g.window, localStorage: g.localStorage, fetch: g.fetch, navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator") };
+  const token = "Zq-_".repeat(10) + "Zq-";
+  g.location = { protocol: "https:", hostname: "gw.example.com", port: "", pathname: "/invite", search: "", hash: "" };
+  g.window = Object.assign(new EventTarget(), { PublicKeyCredential: class {} });
+  g.localStorage = { getItem: () => null, setItem: () => undefined };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "x", credentials: {} } });
+  type El = { type: unknown; props: { children?: unknown; disabled?: boolean } };
+  const find = (n: unknown, type: string, out: El[] = []): El[] => {
+    if (Array.isArray(n)) n.forEach((c) => find(c, type, out));
+    else if (n && typeof n === "object") {
+      const e = n as El;
+      if (e.type === type) out.push(e);
+      find(e.props.children, type, out);
+    }
+    return out;
+  };
+  const textOf = (k: unknown): string => (Array.isArray(k) ? k.map(textOf).join("") : typeof k === "string" ? k : k && typeof k === "object" ? textOf((k as El).props.children) : "");
+  const passkey = (out: unknown) => find(out, "button").find((e) => textOf(e.props.children) === "Create passkey");
+  const heading = (out: unknown) => textOf(find(out, "h1")[0].props.children);
+  const invited = "You're invited to the ahto demo";
+  const refused = "This invite can't be used";
+  const unknown = "This gateway does not know this link. Check that you copied all of it, or ask the person who sent it for a new one.";
+  const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
+  const cases: { name: string; peek: () => Response; heading: string; says?: string }[] = [
+    { name: "good", peek: () => json({ state: "STATE_VALID" }), heading: invited },
+    { name: "unknown", peek: () => json({ code: "not_found", message: "no such invite" }, 404), heading: refused, says: unknown },
+    { name: "used", peek: () => json({ state: "STATE_USED" }), heading: refused, says: "This invite was already used. Ask for a new one." },
+    { name: "expired", peek: () => json({ state: "STATE_EXPIRED" }), heading: refused, says: "This invite has expired. Ask for a new one." },
+    { name: "revoked", peek: () => json({ state: "STATE_REVOKED" }), heading: refused, says: "This invite was withdrawn. Ask for a new one." },
+    { name: "network error", peek: () => { throw new TypeError("fetch failed"); }, heading: invited },
+    { name: "rate limit", peek: () => json({ code: "resource_exhausted", message: "too many tries" }, 429), heading: invited },
+    { name: "a gateway without the route", peek: () => new Response("404 page not found", { status: 404, headers: { "content-type": "text/plain" } }), heading: invited },
+  ];
+  try {
+    for (const c of cases)
+      await t.test(c.name, async () => {
+        let answer = () => undefined as void;
+        const held = new Promise<void>((ok) => (answer = ok));
+        g.fetch = (async () => {
+          await held;
+          return c.peek();
+        }) as typeof fetch;
+        const h = mount(gate.InvitePage as unknown as (p: { token: string; onIn: () => void; onOther: () => void }) => unknown, { token, onIn: () => undefined, onOther: () => undefined });
+        try {
+          await settle(20);
+          assert.equal(passkey(h.out)?.props.disabled, true, "no passkey before the gateway has answered");
+          assert.equal(heading(h.out), invited);
+          answer();
+          await settle(20);
+          assert.equal(heading(h.out), c.heading);
+          if (c.says) {
+            assert.ok(textOf(h.out).includes(c.says), `its own line, in: ${textOf(h.out)}`);
+            assert.equal(passkey(h.out), undefined, "no passkey for a dead link");
+          } else assert.equal(passkey(h.out)?.props.disabled, false, "the person can join");
+          if (c.name !== "unknown") assert.ok(!textOf(h.out).includes("does not know this link"));
+          assert.ok(find(h.out, "button").some((e) => textOf(e.props.children) === "Sign in another way"), "always a way out");
+        } finally {
+          h.unmount();
+        }
+      });
+  } finally {
+    for (const k of ["location", "window", "localStorage", "fetch"] as const) {
+      if (saved[k] === undefined) delete g[k];
+      else g[k] = saved[k];
+    }
+    if (saved.navigator) Object.defineProperty(globalThis, "navigator", saved.navigator);
+    else delete g.navigator;
+  }
+});
+
 test("the token is stripped on the initial load, through the real takeHash import, before anything renders", async () => {
   const g = globalThis as Record<string, unknown>;
   const saved = { location: g.location, history: g.history, window: g.window, localStorage: g.localStorage, fetch: g.fetch, navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator") };
