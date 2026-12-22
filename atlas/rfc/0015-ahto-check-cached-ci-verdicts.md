@@ -445,6 +445,11 @@ Diagram: art-1a378fef76c28609b96d (artifacts/diagrams/gate-files-need-the-owners
 - Next: signed answers (ADR 0091) can replace the comment once a merge uses them. Making
   `gate-files` a required check is a setting the owner decides on after the check has been seen to
   hold one pull request and pass another.
+- zizmor refuses every `pull_request_target` (dangerous-triggers), because such a workflow often runs
+  the pull request's code with a token that can write. This one has a read-only token, checks out
+  only `main` and passes the pull request's number and commit through the environment, so that one
+  line carries `# zizmor: ignore[dangerous-triggers]` with the reason. The rule stays on for every
+  other workflow.
 - Proof (2026-12-23): `scripts/gate-files-test.sh` runs the script against a fake `gh`. Against
   GitHub, read only: #1994 and #1975 are held (they change `mise.toml` and scripts, `mise.toml`
   and `ci/Dockerfile`), #1993 and #1992 pass. The workflow itself first runs after it is on `main`.

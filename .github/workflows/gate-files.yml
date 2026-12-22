@@ -6,7 +6,7 @@
 name: gate-files
 
 on:
-  pull_request_target:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] reads main's copy only, never the pull request's code
     types: [opened, reopened, synchronize]
 
 permissions: {}
