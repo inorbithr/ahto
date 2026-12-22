@@ -95,7 +95,7 @@
     - name: Start the stub gateway
       ansible.builtin.command:
         argv: [python3, "{{ playbook_dir }}/stub-gateway.py", "{{ scratch.path }}"]
-      async: 300
+      async: 1800  # the run takes about five minutes on a CI runner; it is stopped below
       poll: 0
       register: gateway
 
