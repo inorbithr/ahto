@@ -1576,4 +1576,10 @@ whole list. A founder who adds a relay server needs its TCP and QUIC address in 
 a duplicate add is a no-op; removing an absent address is `bootstrap_not_found`; an unknown network is NOT_FOUND. The
 answer is the list after the change and `restart_required: true`. No hot path: an admin call.
 
+**The by-hand hint names the edit (added 2026-12-22, review note on #1960).** When a config file sets `p2p.networks`, ahto
+does not touch the list and tells the person what to write. `editNetworks` always said "add the network there by hand",
+also for a removed bootstrap peer, for leaving a network and for a pinned fingerprint. Each caller now names its own
+edit ("remove these from the network's bootstrap") and shows the matching lines; making and joining a network keep
+their text. `TestEditNetworksSaysWhatToDoByHand` covers all four callers.
+
 **Not proven live.** A restart of a real gateway dialing the new address.

@@ -371,7 +371,7 @@ func checkHalfJoin(s p2p.Settings, n p2p.Network, inv invite.Invite, l *p2p.Log)
 // p2p.networks, since the saved file would then hide those networks. It returns the
 // file's path.
 func saveNetwork(ctx context.Context, entry map[string]any, enable bool, move *announceMove) (string, error) {
-	return editNetworks(ctx, entry, enable, move, func(list []any) ([]any, error) {
+	return editNetworks(ctx, "add the network", entry, enable, move, func(list []any) ([]any, error) {
 		// A running gateway holds the networks it started with: one joined since is in the file only.
 		for _, it := range list {
 			if m, ok := it.(map[string]any); ok && m["id"] == entry["id"] {
@@ -386,7 +386,7 @@ func saveNetwork(ctx context.Context, entry map[string]any, enable bool, move *a
 // rename, as saveNetwork), for LeaveNetwork. A network the file does not hold is an error: it
 // is set in a config file, which the node must edit by hand.
 func forgetNetwork(ctx context.Context, id string) error {
-	_, err := editNetworks(ctx, map[string]any{"id": id}, false, nil, func(list []any) ([]any, error) {
+	_, err := editNetworks(ctx, "remove the network", map[string]any{"id": id}, false, nil, func(list []any) ([]any, error) {
 		next := slices.DeleteFunc(slices.Clone(list), func(it any) bool {
 			m, ok := it.(map[string]any)
 			return ok && m["id"] == id
@@ -448,8 +448,15 @@ func setBootstrap(ctx context.Context, id string, add, remove []string) (*p2pv1.
 			self = pid
 		}
 	}
+	todo, shown := "add these to the network's bootstrap", add
+	switch {
+	case len(remove) > 0 && len(add) > 0:
+		todo = "remove " + strings.Join(remove, " ") + " from the network's bootstrap and add these"
+	case len(remove) > 0:
+		todo, shown = "remove these from the network's bootstrap", remove
+	}
 	var next []string
-	saved, err := editNetworks(ctx, map[string]any{"id": id, "bootstrap": add}, false, nil, func(list []any) ([]any, error) {
+	saved, err := editNetworks(ctx, todo, map[string]any{"id": id, "bootstrap": shown}, false, nil, func(list []any) ([]any, error) {
 		for _, it := range list {
 			m, ok := it.(map[string]any)
 			if !ok || m["id"] != id {
@@ -486,7 +493,7 @@ func setBootstrap(ctx context.Context, id string, add, remove []string) (*p2pv1.
 // already holds, so a half join that predates the pin gets one (issue #383).
 func pinNetworkFingerprint(ctx context.Context, id, ca, fingerprint string) (string, error) {
 	entry := map[string]any{"id": id, "ca": ca, "fingerprint": fingerprint}
-	return editNetworks(ctx, entry, false, nil, func(list []any) ([]any, error) {
+	return editNetworks(ctx, "set the network's fingerprint", entry, false, nil, func(list []any) ([]any, error) {
 		for _, it := range list {
 			if m, ok := it.(map[string]any); ok && m["id"] == id {
 				m["fingerprint"] = fingerprint
@@ -498,17 +505,17 @@ func pinNetworkFingerprint(ctx context.Context, id, ca, fingerprint string) (str
 }
 
 // editNetworks is the shared edit of the saved settings file: apply changes the saved
-// p2p.networks list, and entry is what the by-hand hint shows when a config file sets
-// p2p.networks.
+// p2p.networks list. When a config file sets p2p.networks the edit is the person's to make:
+// the error tells them todo ("add the network") and shows entry.
 //
 // The edit is read, change, write: settingsMu keeps two of them in one process (two
 // gateway calls) from losing each other's network.
-func editNetworks(ctx context.Context, entry map[string]any, enable bool, move *announceMove, apply func([]any) ([]any, error)) (string, error) {
+func editNetworks(ctx context.Context, todo string, entry map[string]any, enable bool, move *announceMove, apply func([]any) ([]any, error)) (string, error) {
 	settingsMu.Lock()
 	defer settingsMu.Unlock()
 	tracer, ok := config.FromContext[Tracer](ctx)
 	if !ok || tracer.SavedFile == "" {
-		return "", p2p.Coded(codes.FailedPrecondition, errors.New("p2p: no saved settings file; set "+EnvPrefix+"SETTINGS_FILE, or add the network to your config by hand"))
+		return "", p2p.Coded(codes.FailedPrecondition, fmt.Errorf("p2p: no saved settings file; set %sSETTINGS_FILE, or %s in your config by hand", EnvPrefix, todo))
 	}
 	traced, err := tracer.Trace(ctx, nil)
 	if err != nil {
@@ -521,7 +528,7 @@ func editNetworks(ctx context.Context, entry map[string]any, enable bool, move *
 			if err != nil {
 				return "", err
 			}
-			return "", p2p.Coded(codes.FailedPrecondition, fmt.Errorf("p2p: %s is set in %s; add the network there by hand:\n%s", k, t.Layer, hint))
+			return "", p2p.Coded(codes.FailedPrecondition, fmt.Errorf("p2p: %s is set in %s; %s there by hand:\n%s", k, t.Layer, todo, hint))
 		}
 	}
 	old, err := os.ReadFile(tracer.SavedFile)
