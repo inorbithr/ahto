@@ -1553,3 +1553,27 @@ nothing when a reservation was made, refused or ended, and `GetSelf` did not lis
 refuses the node: lost line, one `PERMISSION_DENIED` refused line, no address), `TestRelayClientReservesWhenRelayAppearsInLog`
 (a relay role added to the log while the node runs, default reachability), `TestReachabilitySetting`, `TestRelayAddrsExported`,
 and `TestP2PStatus` for the text. Not proven: a real node behind a home router and a phone on mobile data.
+
+## Add or remove a bootstrap peer on one network (2026-12-22)
+
+Diagram: art-11502c4998cfd171f5c1
+
+**Asked.** An admin must be able to add or remove a bootstrap peer of one saved network without rewriting the whole
+`p2p.networks` list. The bootstrap was set only when a network is made, joined or invited; `UpdateSettings` replaces the
+whole list. A founder who adds a relay server needs its TCP and QUIC address in the network's list.
+
+**Found** (read 2026-12-22).
+- `cli/p2p_invite.go` has one edit of the saved file, `editNetworks` (read, change, trace the result, atomic write), used
+  by `saveNetwork`, `forgetNetwork` and `pinNetworkFingerprint`. No second writer exists, so none was added.
+- `Settings.Validate` already parses each bootstrap with `peer.AddrInfoFromString` (and `CheckTCPBootstrap` on a keyed
+  network), so the saved-file trace refuses a list that would not load (`settings_invalid`).
+- `Reload` restarts a node only when its psk file changed (`restartKey`); a changed bootstrap list is not applied live.
+- The edit rewrites the file with `config.Edit`, so comments in the saved file are not kept (as for the existing saves).
+
+**Decided and built.** `SetNetworkBootstrap` (admin, `POST /v1/p2p/networks/{network}/bootstrap`, MCP
+`p2p_set_network_bootstrap`) and `ahto p2p bootstrap add|remove`, over `setBootstrap` in `cli/p2p_invite.go` and the pure
+`p2p.ChangeBootstrap`. Each address must parse and end in `/p2p/<id>`; this node's own id in the network is refused;
+a duplicate add is a no-op; removing an absent address is `bootstrap_not_found`; an unknown network is NOT_FOUND. The
+answer is the list after the change and `restart_required: true`. No hot path: an admin call.
+
+**Not proven live.** A restart of a real gateway dialing the new address.
