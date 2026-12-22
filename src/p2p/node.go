@@ -721,7 +721,7 @@ func (nd *Node) enforce() []peer.ID {
 	// A reservation is checked once, at the grant: a member whose role became client since
 	// keeps it, and its circuits, until its connection closes.
 	for _, id := range nd.acl.revoked(p, time.Now(), func(id peer.ID) bool { return nd.h.Network().Connectedness(id) != network.Connected }) {
-		_ = nd.h.Network().ClosePeer(id)
+		nd.cut(id)
 		nd.lg.Info().Str("network", nd.n.ID).Str("peer", id.String()).Msg("p2p: relay reservation ended, no longer allowed")
 		cut = append(cut, id)
 	}
@@ -736,10 +736,46 @@ func (nd *Node) cutIfDenied(p *Policy, id peer.ID) bool {
 	}
 	// A peer the log revoked is told first, with the signed entry (RFC 0051), then closed.
 	if !nd.tellRevoked(id) {
-		_ = nd.h.Network().ClosePeer(id)
+		nd.cut(id)
 	}
 	nd.lg.Info().Str("network", nd.n.ID).Str("peer", id.String()).Msg("p2p: disconnected, no longer allowed")
 	return true
+}
+
+// cutWait bounds how long cut waits for a peer to be sent the close.
+const cutWait = 250 * time.Millisecond
+
+// cut closes every connection of id and tells the peer: libp2p writes a close with an error code
+// before it drops a connection, and nothing with a plain close, which left a peer that was waiting
+// on a stream to find out from its own keep-alive (issue 1812, study 0094).
+//
+// That write waits for the peer to read, about 15 s at most (yamux's write timeout). A peer that
+// stopped reading does not get that time: its streams end here first, and cut returns after
+// cutWait. Only a Close of the node within that time still waits for it.
+func (nd *Node) cut(id peer.ID) {
+	conns := nd.h.Network().ConnsToPeer(id)
+	closed := make(chan struct{}, len(conns))
+	left := 0
+	for _, c := range conns {
+		streams := c.GetStreams() // before the close, which forgets them
+		if !nd.goHeld(func() { _ = c.CloseWithError(network.ConnGated); closed <- struct{}{} }) {
+			_ = c.Close() // the node is closing
+			continue
+		}
+		left++
+		for _, s := range streams {
+			_ = s.Reset() // cannot block: the close above ends every write of the connection
+		}
+	}
+	timeout := time.NewTimer(cutWait)
+	defer timeout.Stop()
+	for ; left > 0; left-- {
+		select {
+		case <-closed:
+		case <-timeout.C:
+			return
+		}
+	}
 }
 
 // Publish dials each target and trades membership entries with it; the admin tools use

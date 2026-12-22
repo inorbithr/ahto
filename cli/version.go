@@ -58,7 +58,7 @@ func warnSourceBuild(w io.Writer, version, output string) {
 // build from source, not a release (#1642). terminal is whether stderr, where the line goes,
 // is one: empty for a release, for -o json and when stderr is a file or a pipe.
 func sourceBuildWarning(version, output string, terminal bool) string {
-	if upgrade.IsRelease(version) || output != "text" || !terminal {
+	if upgrade.IsTag(version) || output != "text" || !terminal {
 		return ""
 	}
 	return "warning: this ahto is a build from source (" + ui.Clean(version) + "); `ahto doctor` lists every ahto on PATH, `ahto update --force` installs the newest release"

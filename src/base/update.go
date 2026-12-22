@@ -62,7 +62,7 @@ func (s *Service) CheckUpdate(ctx context.Context, req *basev1.CheckUpdateReques
 
 func (s *Service) checkUpdate(ctx context.Context, now time.Time) *basev1.CheckUpdateResponse {
 	out := &basev1.CheckUpdateResponse{Current: s.Version, Install: updateInstall, CheckedTime: now.UTC().Format(time.RFC3339)}
-	if upgrade.IsRelease(s.Version) {
+	if upgrade.IsTag(s.Version) {
 		return s.checkRelease(ctx, out)
 	}
 	var head struct {

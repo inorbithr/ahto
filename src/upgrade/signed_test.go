@@ -464,7 +464,7 @@ func TestInstallRealDist(t *testing.T) {
 	if !IsTag(tag) { // a build from a branch says v0.2.4-51-g...: sign as a tag the test makes up
 		tag = "v0.0.2"
 	}
-	st, err := BuildStatement(dir, tag, ChannelStable, time.Now())
+	st, err := BuildStatement(dir, tag, ChannelOf(tag), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
