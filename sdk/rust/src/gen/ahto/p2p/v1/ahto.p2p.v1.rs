@@ -299,6 +299,11 @@ pub struct CreateInviteResponse {
     /// prints the key sealed to that node.
     #[prost(bool, tag="6")]
     pub needs_psk: bool,
+    /// True when no address in the invite can be dialed from another host: each one is loopback,
+    /// link-local or exists only inside the gateway's container. The invite is valid, but a phone
+    /// or another computer cannot use it: set announce, or give a bootstrap address they can reach.
+    #[prost(bool, tag="7")]
+    pub host_only: bool,
 }
 /// JoinNetworkRequest is the input of JoinNetwork. It holds secrets.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

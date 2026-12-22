@@ -1,0 +1,129 @@
+{
+  "artifact": "art-dc01339dc02b40832afa",
+  "edges": [
+    {
+      "from": "kind",
+      "label": "in a container?",
+      "state": "new",
+      "style": "data",
+      "to": "test"
+    },
+    {
+      "from": "ann",
+      "label": "not host only",
+      "state": "new",
+      "style": "data",
+      "to": "test"
+    },
+    {
+      "from": "test",
+      "label": "own addresses",
+      "state": "new",
+      "style": "call",
+      "to": "node"
+    },
+    {
+      "from": "test",
+      "label": "invite addresses",
+      "state": "new",
+      "style": "call",
+      "to": "inv"
+    },
+    {
+      "from": "inv",
+      "label": "flag",
+      "state": "new",
+      "style": "data",
+      "to": "cli"
+    },
+    {
+      "from": "inv",
+      "label": "flag",
+      "state": "asked",
+      "style": "data",
+      "to": "client"
+    }
+  ],
+  "height": 340,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "docker, podman, kubernetes",
+      "h": 64,
+      "id": "kind",
+      "kind": "app",
+      "name": "container.Kind",
+      "w": 200,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "names a reachable address",
+      "h": 64,
+      "id": "ann",
+      "kind": "file",
+      "name": "announce",
+      "w": 200,
+      "x": 20,
+      "y": 140
+    },
+    {
+      "detail": "src/p2p/addrs.go",
+      "h": 64,
+      "id": "test",
+      "kind": "app",
+      "name": "hostOnly",
+      "state": "new",
+      "w": 200,
+      "x": 340,
+      "y": 20
+    },
+    {
+      "detail": "warns and names announce",
+      "h": 64,
+      "id": "node",
+      "kind": "gateway",
+      "name": "Node start",
+      "state": "changed",
+      "w": 220,
+      "x": 660,
+      "y": 20
+    },
+    {
+      "detail": "host_only in the answer",
+      "h": 64,
+      "id": "inv",
+      "kind": "gateway",
+      "name": "CreateInvite",
+      "state": "changed",
+      "w": 220,
+      "x": 660,
+      "y": 140
+    },
+    {
+      "detail": "prints a warning",
+      "h": 64,
+      "id": "cli",
+      "kind": "app",
+      "name": "ahto p2p invite",
+      "state": "changed",
+      "w": 200,
+      "x": 980,
+      "y": 140
+    },
+    {
+      "detail": "do not show it yet",
+      "h": 64,
+      "id": "client",
+      "kind": "mac",
+      "name": "Web UI and apps",
+      "state": "asked",
+      "w": 200,
+      "x": 980,
+      "y": 260
+    }
+  ],
+  "text": "container.Kind (docker, podman, kubernetes)\nannounce (names a reachable address)\nhostOnly (src/p2p/addrs.go) (new)\nNode start (warns and names announce) (changed)\nCreateInvite (host_only in the answer) (changed)\nahto p2p invite (prints a warning) (changed)\nWeb UI and apps (do not show it yet) (asked)\ncontainer.Kind → hostOnly: in a container? (new)\nannounce → hostOnly: not host only (new)\nhostOnly → Node start: own addresses (new)\nhostOnly → CreateInvite: invite addresses (new)\nCreateInvite → ahto p2p invite: flag (new)\nCreateInvite → Web UI and apps: flag (asked)",
+  "title": "Invite reach warning",
+  "width": 1196
+}

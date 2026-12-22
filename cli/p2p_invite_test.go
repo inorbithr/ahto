@@ -292,6 +292,19 @@ func TestP2PJoinRefusesWhereItCannotSave(t *testing.T) {
 	}
 }
 
+// The command says when nothing in the invite can be dialed from another host.
+func TestP2PInviteWarnsHostOnly(t *testing.T) {
+	f := newInviteFixture(t)
+	const want = "warning: no address in this invite can be dialed from another host"
+	if out, err := ahtoAt(t, f.adminCfg, "invite"); err != nil || !strings.Contains(out, want) {
+		t.Errorf("a loopback-only invite: %q %v", out, err)
+	}
+	lan := strings.Replace(f.boot, "127.0.0.1", "192.0.2.7", 1)
+	if out, err := ahtoAt(t, f.adminCfg, "invite", "--bootstrap", lan); err != nil || strings.Contains(out, want) {
+		t.Errorf("an invite with a reachable address: %q %v", out, err)
+	}
+}
+
 // Invite refuses what it cannot carry or would make wrong: no bootstrap,
 // a ttl out of range.
 func TestP2PInviteRefuses(t *testing.T) {
@@ -838,6 +851,13 @@ func TestP2PServiceInviteAndJoin(t *testing.T) {
 	}
 	if left := time.Until(inv.GetExpires().AsTime()); left <= 0 || left > time.Hour {
 		t.Errorf("expires in %s, want within the hour", left)
+	}
+	if !inv.GetHostOnly() {
+		t.Error("an invite that carries only a loopback address is not flagged host_only")
+	}
+	lan := strings.Replace(f.boot, "127.0.0.1", "192.0.2.7", 1)
+	if r, err := admin.CreateInvite(t.Context(), &p2pv1.CreateInviteRequest{Network: "acme", Bootstrap: []string{f.boot, lan}}); err != nil || r.GetHostOnly() {
+		t.Errorf("an invite with an address other hosts can dial: host_only %v, %v", r.GetHostOnly(), err)
 	}
 	if _, err := admin.CreateInvite(t.Context(), &p2pv1.CreateInviteRequest{Network: "acme", TtlSeconds: 8 * 24 * 3600}); status.Code(err) != codes.InvalidArgument {
 		t.Errorf("a ttl over 168h: %v", err)

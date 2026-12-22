@@ -1435,7 +1435,11 @@ type CreateInviteResponse struct {
 	// True when the network has a pre-shared key. The invite never carries it: the joining
 	// node returns a grant key (JoinNetworkResponse), and the admin's `admit --grant <key>`
 	// prints the key sealed to that node.
-	NeedsPsk      bool `protobuf:"varint,6,opt,name=needs_psk,json=needsPsk,proto3" json:"needs_psk,omitempty"`
+	NeedsPsk bool `protobuf:"varint,6,opt,name=needs_psk,json=needsPsk,proto3" json:"needs_psk,omitempty"`
+	// True when no address in the invite can be dialed from another host: each one is loopback,
+	// link-local or exists only inside the gateway's container. The invite is valid, but a phone
+	// or another computer cannot use it: set announce, or give a bootstrap address they can reach.
+	HostOnly      bool `protobuf:"varint,7,opt,name=host_only,json=hostOnly,proto3" json:"host_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1501,6 +1505,13 @@ func (x *CreateInviteResponse) GetExpires() *timestamppb.Timestamp {
 func (x *CreateInviteResponse) GetNeedsPsk() bool {
 	if x != nil {
 		return x.NeedsPsk
+	}
+	return false
+}
+
+func (x *CreateInviteResponse) GetHostOnly() bool {
+	if x != nil {
+		return x.HostOnly
 	}
 	return false
 }
@@ -3562,13 +3573,14 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x1f\n" +
 	"\vttl_seconds\x18\x02 \x01(\x03R\n" +
 	"ttlSeconds\x12\x1c\n" +
-	"\tbootstrap\x18\x03 \x03(\tR\tbootstrap\"\xc9\x01\n" +
+	"\tbootstrap\x18\x03 \x03(\tR\tbootstrap\"\xe6\x01\n" +
 	"\x14CreateInviteResponse\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x16\n" +
 	"\x06invite\x18\x02 \x01(\tR\x06invite\x12 \n" +
 	"\vfingerprint\x18\x03 \x01(\tR\vfingerprint\x124\n" +
 	"\aexpires\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\x12\x1b\n" +
-	"\tneeds_psk\x18\x06 \x01(\bR\bneedsPskJ\x04\b\x04\x10\x05R\x04code\"\x97\x01\n" +
+	"\tneeds_psk\x18\x06 \x01(\bR\bneedsPsk\x12\x1b\n" +
+	"\thost_only\x18\a \x01(\bR\bhostOnlyJ\x04\b\x04\x10\x05R\x04code\"\x97\x01\n" +
 	"\x12JoinNetworkRequest\x12\x16\n" +
 	"\x06invite\x18\x01 \x01(\tR\x06invite\x12 \n" +
 	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\x12\x16\n" +

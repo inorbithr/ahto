@@ -1577,3 +1577,32 @@ a duplicate add is a no-op; removing an absent address is `bootstrap_not_found`;
 answer is the list after the change and `restart_required: true`. No hot path: an admin call.
 
 **Not proven live.** A restart of a real gateway dialing the new address.
+
+## A warning when no other host can dial a node or an invite (2026-12-22)
+
+Diagram: art-dc01339dc02b40832afa (artifacts/diagrams/invite-reach-warning.json)
+
+**Asked** (issue #1621). A gateway in a container makes invites that carry the container's inside address. A phone cannot
+dial it and gets no reason. The node should say so at start and name the setting, and `CreateInvite` should refuse or flag
+such an invite.
+
+**Found** (read 2026-12-22).
+- `src/p2p/addrs.go` already tells loopback and link-local addresses apart (`localOnly`) and reports `private_only` on
+  `GetSelf`. Neither knows a container's address from a LAN address: both are in the private ranges.
+- `src/internal/container` already says whether the process runs in a container, so no second check was written.
+- An invite carries the bootstrap addresses given with it, else the network's `bootstrap`.
+
+**Decided and built.** Warn, never refuse, so no existing setup stops working.
+- `hostOnly` is the one test. An address is host only when it is loopback or link-local, or when the process runs in a
+  container and the address is a private one of its own interfaces that `announce` does not name. A DNS name, a relay
+  address, a public address and another host's private address all count as reachable.
+- At start a node whose addresses are all host only, on a network with no relay, logs one warning that names `announce`.
+- `CreateInviteResponse.host_only` is true when no address in the invite can be dialed from another host.
+  `ahto p2p invite` prints a warning for it.
+- No hot path: the test runs once at node start and once per invite.
+
+**Limits.** A container on the host's own network looks the same as one behind a bridge, so it gets the warning until the
+address is announced. A virtual machine's own NAT range cannot be told from a LAN and is not flagged. A relay counts by
+being in the network, not by a held reservation.
+
+**Not proven live.** A real container with a phone outside it. The web UI and the apps do not show `host_only` yet.
