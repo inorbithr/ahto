@@ -805,6 +805,8 @@ GET), which contains `c7b7ba58`. First released in v0.2.10.
 **Lesson.** A rule that grants roles must not rest on where a socket comes from: any forwarder on
 the same machine looks like loopback. Ask for something only the node's own console holds.
 
+Diagram: art-8bf0a7bf748ea54d2b7a (artifacts/diagrams/rt009-founder-console.json)
+
 ## Red team (2026-12-19): a phone frame was gated as one body and handled as another
 
 **What was believed.** RFC 0052's phone stream picks a frame's size cap and rate limit from the
