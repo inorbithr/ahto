@@ -53,6 +53,12 @@
       "from": "guard",
       "label": "never",
       "style": "fail",
+      "to": "rpc"
+    },
+    {
+      "from": "guard",
+      "label": "never",
+      "style": "fail",
       "to": "founder"
     }
   ],
@@ -140,9 +146,9 @@
       "h": 56,
       "id": "guard",
       "kind": "gateway",
-      "name": "guard: sign_in_peers sets SignInLocal",
-      "state": "new",
-      "w": 240,
+      "name": "guard: /signin/ paths + single bridge address set SignInLocal",
+      "state": "changed",
+      "w": 260,
       "x": 280,
       "y": 340
     },
@@ -150,11 +156,20 @@
       "h": 56,
       "id": "route",
       "kind": "web",
-      "name": "begin/callback LocalBrowser()",
+      "name": "begin/callback LocalBrowser() (only reader)",
       "state": "changed",
-      "w": 220,
-      "x": 580,
+      "w": 240,
+      "x": 600,
       "y": 340
+    },
+    {
+      "h": 56,
+      "id": "rpc",
+      "kind": "web",
+      "name": "/rpc, /api/healthz, writes",
+      "w": 240,
+      "x": 280,
+      "y": 440
     },
     {
       "h": 56,
@@ -162,11 +177,11 @@
       "kind": "key",
       "name": "founder claim (LocalSocket, unchanged)",
       "w": 240,
-      "x": 580,
+      "x": 600,
       "y": 440
     }
   ],
-  "text": "Term app\nP2PService CreateNetwork (identity_authority + reason) (changed)\ncreateNetwork (changed)\ninitCA\nfoundNetworkMade + undo (new)\nsaved settings authority.member (changed)\nidentity FoundSignIn after restart\nBrowser via Docker published port\nguard: sign_in_peers sets SignInLocal (new)\nbegin/callback LocalBrowser() (changed)\nfounder claim (LocalSocket, unchanged)\nTerm app → P2PService CreateNetwork: takes_invites + identity_authority\nP2PService CreateNetwork → createNetwork\ncreateNetwork → initCA\ncreateNetwork → foundNetworkMade + undo: only if no other authority (new)\ncreateNetwork → saved settings authority.member (changed)\nsaved settings authority.member → identity FoundSignIn after restart: restart\nBrowser via Docker published port → guard: sign_in_peers sets SignInLocal: bridge peer, loopback Host\nguard: sign_in_peers sets SignInLocal → begin/callback LocalBrowser(): SignInLocal (new)\nguard: sign_in_peers sets SignInLocal → founder claim (LocalSocket, unchanged): never",
+  "text": "Term app\nP2PService CreateNetwork (identity_authority + reason) (changed)\ncreateNetwork (changed)\ninitCA\nfoundNetworkMade + undo (new)\nsaved settings authority.member (changed)\nidentity FoundSignIn after restart\nBrowser via Docker published port\nguard: /signin/ paths + single bridge address set SignInLocal (changed)\nbegin/callback LocalBrowser() (only reader) (changed)\n/rpc, /api/healthz, writes\nfounder claim (LocalSocket, unchanged)\nTerm app → P2PService CreateNetwork: takes_invites + identity_authority\nP2PService CreateNetwork → createNetwork\ncreateNetwork → initCA\ncreateNetwork → foundNetworkMade + undo: only if no other authority (new)\ncreateNetwork → saved settings authority.member (changed)\nsaved settings authority.member → identity FoundSignIn after restart: restart\nBrowser via Docker published port → guard: /signin/ paths + single bridge address set SignInLocal: bridge peer, loopback Host\nguard: /signin/ paths + single bridge address set SignInLocal → begin/callback LocalBrowser() (only reader): SignInLocal (new)\nguard: /signin/ paths + single bridge address set SignInLocal → /rpc, /api/healthz, writes: never\nguard: /signin/ paths + single bridge address set SignInLocal → founder claim (LocalSocket, unchanged): never",
   "title": "PR 1957 (built): CreateNetwork authority and sign_in_peers",
   "width": 916
 }
