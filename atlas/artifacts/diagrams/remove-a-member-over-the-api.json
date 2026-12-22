@@ -1,0 +1,166 @@
+{
+  "artifact": "art-679c535c469d09b8958e",
+  "edges": [
+    {
+      "from": "client",
+      "label": "remove",
+      "state": "new",
+      "style": "call",
+      "to": "rpc"
+    },
+    {
+      "from": "client",
+      "label": "decline",
+      "style": "call",
+      "to": "decline"
+    },
+    {
+      "from": "rpc",
+      "state": "new",
+      "style": "call",
+      "to": "target"
+    },
+    {
+      "from": "decline",
+      "state": "changed",
+      "style": "call",
+      "to": "target"
+    },
+    {
+      "from": "rpc",
+      "state": "new",
+      "style": "call",
+      "to": "shared"
+    },
+    {
+      "from": "decline",
+      "state": "changed",
+      "style": "call",
+      "to": "shared"
+    },
+    {
+      "from": "shared",
+      "style": "call",
+      "to": "sign"
+    },
+    {
+      "from": "sign",
+      "label": "writes",
+      "style": "data",
+      "to": "log"
+    },
+    {
+      "from": "shared",
+      "label": "reload",
+      "style": "call",
+      "to": "node"
+    },
+    {
+      "from": "node",
+      "label": "log sync",
+      "style": "data",
+      "to": "peers"
+    }
+  ],
+  "height": 272,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "Term, web or script",
+      "h": 60,
+      "id": "client",
+      "kind": "mac",
+      "name": "Client with admin",
+      "w": 170,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "refuses own node, unknown and identity-log members",
+      "h": 76,
+      "id": "rpc",
+      "kind": "gateway",
+      "name": "RevokeMember",
+      "state": "new",
+      "w": 210,
+      "x": 260,
+      "y": 50
+    },
+    {
+      "detail": "DeclineJoinRequest, same answers as before",
+      "h": 76,
+      "id": "decline",
+      "kind": "gateway",
+      "name": "Decline request",
+      "state": "changed",
+      "w": 210,
+      "x": 260,
+      "y": 180
+    },
+    {
+      "detail": "shared checks: input, node, CA key",
+      "h": 76,
+      "id": "target",
+      "kind": "app",
+      "name": "revokeTarget",
+      "state": "new",
+      "w": 200,
+      "x": 540,
+      "y": 50
+    },
+    {
+      "detail": "shared: sign, then reload",
+      "h": 76,
+      "id": "shared",
+      "kind": "app",
+      "name": "revokePeer",
+      "state": "new",
+      "w": 200,
+      "x": 540,
+      "y": 180
+    },
+    {
+      "detail": "same signer as ahto p2p revoke",
+      "h": 76,
+      "id": "sign",
+      "kind": "key",
+      "name": "Ops.Revoke",
+      "w": 200,
+      "x": 810,
+      "y": 50
+    },
+    {
+      "detail": "revoke entry",
+      "h": 76,
+      "id": "log",
+      "kind": "db",
+      "name": "Membership log",
+      "w": 180,
+      "x": 1080,
+      "y": 50
+    },
+    {
+      "detail": "reads the log, closes the connections",
+      "h": 76,
+      "id": "node",
+      "kind": "gateway",
+      "name": "Running node",
+      "w": 200,
+      "x": 810,
+      "y": 180
+    },
+    {
+      "detail": "get the entry",
+      "h": 76,
+      "id": "peers",
+      "kind": "phone",
+      "name": "Connected members",
+      "w": 180,
+      "x": 1080,
+      "y": 180
+    }
+  ],
+  "text": "Client with admin (Term, web or script)\nRevokeMember (refuses own node, unknown and identity-log members) (new)\nDecline request (DeclineJoinRequest, same answers as before) (changed)\nrevokeTarget (shared checks: input, node, CA key) (new)\nrevokePeer (shared: sign, then reload) (new)\nOps.Revoke (same signer as ahto p2p revoke)\nMembership log (revoke entry)\nRunning node (reads the log, closes the connections)\nConnected members (get the entry)\nClient with admin → RevokeMember: remove (new)\nClient with admin → Decline request: decline\nRevokeMember → revokeTarget (new)\nDecline request → revokeTarget (changed)\nRevokeMember → revokePeer (new)\nDecline request → revokePeer (changed)\nrevokePeer → Ops.Revoke\nOps.Revoke → Membership log: writes\nrevokePeer → Running node: reload\nRunning node → Connected members: log sync",
+  "title": "Remove a member over the API",
+  "width": 1276
+}

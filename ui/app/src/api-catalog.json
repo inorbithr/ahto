@@ -939,7 +939,7 @@
     "name": "AdmitMember",
     "method": "POST",
     "path": "/v1/p2p/networks/{network}/members",
-    "description": "Admits a peer into a network's membership log, the way `ahto p2p admit` does, signed\nwith the CA key on this node: it adds the entry (or changes the member), and for a\nnetwork with a pre-shared key, given the joiner's grant_key, seals the key to that node\nand returns it as `grant`. The running node reads the new entry at once; PublishLog\nsends it out. The grant is shown once and never logged. Errors: INVALID_ARGUMENT for\na bad peer id, role, grant key or ttl, a peer under a spent invite, or no CA key,\nno log or no psk here; INTERNAL for a failure reading or writing local files.",
+    "description": "Admits a peer into a network's membership log, the way `ahto p2p admit` does, signed\nwith the CA key on this node: it adds the entry (or changes the member), and for a\nnetwork with a pre-shared key, given the joiner's grant_key, seals the key to that node\nand returns it as `grant`. The running node reads the new entry at once; PublishLog\nsends it out. The grant is shown once and never logged. Errors: INVALID_ARGUMENT for\na bad peer id, role, grant key or ttl, a peer under a spent invite, or no CA key,\nno log or no psk here; FAILED_PRECONDITION `join_request_unknown` when invite_id names another\ninvite than the peer's waiting join request; INTERNAL for a failure reading or writing local files.",
     "secret": true
   },
   {
@@ -1057,6 +1057,13 @@
     "method": "POST",
     "path": "/v1/p2p/networks/{network}/invites/{invite_id}:revoke",
     "description": "Revokes an invite by its id (RFC 0051 section 7): AdmitMember on this node then refuses\nan admit under that id. The id goes into a set kept in memory and in a small file of ids\nbeside the log, written before the call answers; it is dropped at the invite's expiry\n(`expires`, at most 168 hours from now; unset is 168 hours, the longest any invite\nlives). An id that is well formed and unknown is recorded and answers OK: the node stores\nno invites. A delegated admin node never sees the set, and v1 logs have no revoke-invite\nentry. Errors: INVALID_ARGUMENT, reason invite_unknown, for an id that is not a\nwell-formed invite id; NOT_FOUND for a network this node does not run;\nRESOURCE_EXHAUSTED, reason revoked_invites_full, at 4096 ids; INTERNAL when the file\ncannot be written."
+  },
+  {
+    "tag": "p2p",
+    "name": "RevokeMember",
+    "method": "POST",
+    "path": "/v1/p2p/networks/{network}/members/{peer_id}:revoke",
+    "description": "Removes a member from the network, from the admin that holds the network's CA key: it signs\nthe revoke entry for peer_id into the membership log (the same entry `ahto p2p revoke`\nsigns). The running node reads the entry at once, with no signal and no restart: it closes\nthe member's connections, refuses new ones, and sends the entry to the members connected\nnow; the others get it when they next connect. The member stays in ListMembers as revoked,\nand AdmitMember lets it in again. Errors: INVALID_ARGUMENT for an empty network or a bad\npeer_id; NOT_FOUND for a network this node does not run, or, reason member_unknown, for a\npeer that is not a live member of the log (never admitted, expired or revoked already);\nFAILED_PRECONDITION, reason own_node, for this node's own peer ID; FAILED_PRECONDITION,\nreason identity_member, for a peer the identity log admits, which is revoked there;\nFAILED_PRECONDITION, reason not_admin, on a node without the CA key; INTERNAL when the log\ncannot be written or read back."
   },
   {
     "tag": "p2p",

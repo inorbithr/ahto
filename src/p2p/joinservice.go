@@ -233,24 +233,11 @@ func (s *Server) GetJoinStatus(ctx context.Context, req *p2pv1.GetJoinStatusRequ
 // into the log (Ops.Revoke, the code `ahto p2p revoke` runs), so the joiner's next status reads
 // declined, and the request leaves the list.
 func (s *Server) DeclineJoinRequest(ctx context.Context, req *p2pv1.DeclineJoinRequestRequest) (*p2pv1.DeclineJoinRequestResponse, error) {
-	if s.ops.Revoke == nil {
-		return nil, status.Error(codes.Unimplemented, "this gateway cannot decline join requests")
-	}
-	if req.GetNetwork() == "" || req.GetPeerId() == "" {
-		return nil, status.Error(codes.InvalidArgument, "network and peer_id are required")
-	}
-	id, err := peer.Decode(req.GetPeerId())
-	if err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "peer_id: %v", err)
-	}
-	nd, err := s.node(req.GetNetwork())
+	nd, id, err := s.revokeTarget(req)
 	if err != nil {
 		return nil, err
 	}
 	defer nd.leave()
-	if !nd.admin {
-		return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonNotAdmin, "this node does not hold the network's CA key", nil)
-	}
 	if live, named := nd.g.policy.Load().standing(id); named && live {
 		return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonAlreadyMember, "the peer is admitted already: revoke it instead", nil)
 	}
@@ -258,13 +245,81 @@ func (s *Server) DeclineJoinRequest(ctx context.Context, req *p2pv1.DeclineJoinR
 	if !ok {
 		return nil, protocol.ReasonStatus(codes.NotFound, ReasonJoinRequestUnknown, "no join request of this peer is waiting", nil)
 	}
-	idx, err := s.ops.Revoke(ctx, req.GetNetwork(), id)
+	idx, err := s.revokePeer(ctx, nd.Node, id, func() { nd.pair.drop(id, pend.InviteID) })
 	if err != nil {
-		return nil, opError(err)
-	}
-	nd.pair.drop(id, pend.InviteID)
-	if _, err := nd.ReloadLog(); err != nil {
-		return nil, status.Errorf(codes.Internal, "declined, but the node could not read its log: %v", err)
+		return nil, err
 	}
 	return &p2pv1.DeclineJoinRequestResponse{PeerId: req.GetPeerId(), EntryIndex: idx}, nil
+}
+
+// RevokeMember removes a live member of the network's membership log: the revoke entry is
+// signed into the log and the running node reads it at once, so the member's connections close
+// and the connected members get the entry. A peer the identity log admits is refused: that log
+// decides first, so an entry in this one would remove nothing.
+func (s *Server) RevokeMember(ctx context.Context, req *p2pv1.RevokeMemberRequest) (*p2pv1.RevokeMemberResponse, error) {
+	nd, id, err := s.revokeTarget(req)
+	if err != nil {
+		return nil, err
+	}
+	defer nd.leave()
+	if id == nd.h.ID() {
+		return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonOwnNode, "this is the node's own peer ID: a node does not remove itself", nil)
+	}
+	pol := nd.g.policy.Load()
+	if pol.v2 != nil {
+		if _, live, _ := pol.v2.admits(id, time.Now()); live {
+			return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonIdentityMember, "the identity log admits this peer: revoke it there", nil)
+		}
+	}
+	if pol.log == nil || !pol.member(id) {
+		return nil, protocol.ReasonStatus(codes.NotFound, ReasonMemberUnknown, "the membership log names no live member with this peer ID", nil)
+	}
+	idx, err := s.revokePeer(ctx, nd.Node, id, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &p2pv1.RevokeMemberResponse{PeerId: req.GetPeerId(), EntryIndex: idx}, nil
+}
+
+// revokeTarget is the running node and the peer a revoke names, on the admin that can sign it.
+// The caller leaves the node (nd.leave) when the error is nil.
+func (s *Server) revokeTarget(req interface {
+	GetNetwork() string
+	GetPeerId() string
+}) (held, peer.ID, error) {
+	if s.ops.Revoke == nil {
+		return held{}, "", status.Error(codes.Unimplemented, "this gateway cannot sign a revoke entry")
+	}
+	if req.GetNetwork() == "" || req.GetPeerId() == "" {
+		return held{}, "", status.Error(codes.InvalidArgument, "network and peer_id are required")
+	}
+	id, err := peer.Decode(req.GetPeerId())
+	if err != nil {
+		return held{}, "", status.Errorf(codes.InvalidArgument, "peer_id: %v", err)
+	}
+	nd, err := s.node(req.GetNetwork())
+	if err != nil {
+		return held{}, "", err
+	}
+	if !nd.admin {
+		nd.leave()
+		return held{}, "", protocol.ReasonStatus(codes.FailedPrecondition, ReasonNotAdmin, "this node does not hold the network's CA key", nil)
+	}
+	return nd, id, nil
+}
+
+// revokePeer signs the revoke entry of id into nd's log, runs signed (nil for nothing), and has
+// the node read its log: it closes the peer's connections and syncs with the connected members.
+func (s *Server) revokePeer(ctx context.Context, nd *Node, id peer.ID, signed func()) (int64, error) {
+	idx, err := s.ops.Revoke(ctx, nd.n.ID, id)
+	if err != nil {
+		return 0, opError(err)
+	}
+	if signed != nil {
+		signed()
+	}
+	if _, err := nd.ReloadLog(); err != nil {
+		return 0, status.Errorf(codes.Internal, "the revoke entry is signed, but the node could not read its log: %v", err)
+	}
+	return idx, nil
 }
