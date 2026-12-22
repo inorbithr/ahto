@@ -169,6 +169,11 @@ ansible_docker() {
   # The service may need a moment after the first start.
   docker exec "$c" sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do curl -fs http://127.0.0.1/api/healthz && exit 0; sleep 1; done; exit 1'
   echo "/api/healthz answers through Caddy"
+  # Only the service and its group may enter the config and the lake (study 0139).
+  out=$(docker exec "$c" stat -c '%a %U:%G %n' /etc/ahto /var/lib/ahto/lake)
+  [ "$out" = "750 root:ahto /etc/ahto
+750 ahto:ahto /var/lib/ahto/lake" ] || { echo "the config or the lake is open to other users: $out" >&2; exit 1; }
+  echo "the config and the lake are closed to other users"
   docker exec "$c" sh -c "$run" | grep -E 'changed=0 .*failed=0' >/dev/null || { echo "second run changed something" >&2; exit 1; }
   echo "second run changes nothing"
   docker exec "$c" sh -c "$run --check" | grep -E 'changed=0 .*failed=0' >/dev/null || { echo "check mode would change something" >&2; exit 1; }
