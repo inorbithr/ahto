@@ -5567,7 +5567,10 @@ type WatchRemovalResponse struct {
 	PeerLocalMs int64 `protobuf:"varint,7,opt,name=peer_local_ms,json=peerLocalMs,proto3" json:"peer_local_ms,omitempty"`
 	Ok          bool  `protobuf:"varint,8,opt,name=ok,proto3" json:"ok,omitempty"`
 	// Redacted.
-	Error         string `protobuf:"bytes,9,opt,name=error,proto3" json:"error,omitempty"`
+	Error string `protobuf:"bytes,9,opt,name=error,proto3" json:"error,omitempty"`
+	// The person id of the admin whose client reported the step through ConfirmRemovalStep.
+	// Empty for a step this node or a peer recorded itself.
+	ReportedBy    string `protobuf:"bytes,10,opt,name=reported_by,json=reportedBy,proto3" json:"reported_by,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5661,6 +5664,13 @@ func (x *WatchRemovalResponse) GetOk() bool {
 func (x *WatchRemovalResponse) GetError() string {
 	if x != nil {
 		return x.Error
+	}
+	return ""
+}
+
+func (x *WatchRemovalResponse) GetReportedBy() string {
+	if x != nil {
+		return x.ReportedBy
 	}
 	return ""
 }
@@ -9855,7 +9865,7 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\n" +
 	"removal_id\x18\x01 \x01(\tR\tremovalId\"P\n" +
 	"\x12GetRemovalResponse\x12:\n" +
-	"\areceipt\x18\x01 \x01(\v2 .ahto.identity.v1.RemovalReceiptR\areceipt\"\xfb\x04\n" +
+	"\areceipt\x18\x01 \x01(\v2 .ahto.identity.v1.RemovalReceiptR\areceipt\"\x9c\x05\n" +
 	"\x14WatchRemovalResponse\x12\x1d\n" +
 	"\n" +
 	"removal_id\x18\x01 \x01(\tR\tremovalId\x12?\n" +
@@ -9866,7 +9876,10 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x0fsince_commit_ms\x18\x06 \x01(\x03R\rsinceCommitMs\x12\"\n" +
 	"\rpeer_local_ms\x18\a \x01(\x03R\vpeerLocalMs\x12\x0e\n" +
 	"\x02ok\x18\b \x01(\bR\x02ok\x12\x14\n" +
-	"\x05error\x18\t \x01(\tR\x05error\"\xc6\x02\n" +
+	"\x05error\x18\t \x01(\tR\x05error\x12\x1f\n" +
+	"\vreported_by\x18\n" +
+	" \x01(\tR\n" +
+	"reportedBy\"\xc6\x02\n" +
 	"\x04Step\x12\x14\n" +
 	"\x10STEP_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eSTEP_COMMITTED\x10\x01\x12\x17\n" +
@@ -10275,7 +10288,7 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\fWatchRemoval\x12%.ahto.identity.v1.WatchRemovalRequest\x1a&.ahto.identity.v1.WatchRemovalResponse\"8\xc8\xf3\x18\a\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02*\x12(/v1/identity/removals/{removal_id}/watch0\x01\x12\x8a\x01\n" +
 	"\n" +
 	"GetRemoval\x12#.ahto.identity.v1.GetRemovalRequest\x1a$.ahto.identity.v1.GetRemovalResponse\"1\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02$\x12\"/v1/identity/removals/{removal_id}\x90\x02\x01\x12\xaa\x01\n" +
-	"\x12ConfirmRemovalStep\x12+.ahto.identity.v1.ConfirmRemovalStepRequest\x1a,.ahto.identity.v1.ConfirmRemovalStepResponse\"9\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02/:\x01*\"*/v1/identity/removals/{removal_id}/confirm\x12\x8d\x01\n" +
+	"\x12ConfirmRemovalStep\x12+.ahto.identity.v1.ConfirmRemovalStepRequest\x1a,.ahto.identity.v1.ConfirmRemovalStepResponse\"9\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02/:\x01*\"*/v1/identity/removals/{removal_id}/confirm\x12\x8d\x01\n" +
 	"\x10GetNetworkPolicy\x12).ahto.identity.v1.GetNetworkPolicyRequest\x1a*.ahto.identity.v1.GetNetworkPolicyResponse\"\"\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x15\x12\x13/v1/identity/policy\x90\x02\x01\x12\x8d\x01\n" +
 	"\x10SetNetworkPolicy\x12).ahto.identity.v1.SetNetworkPolicyRequest\x1a*.ahto.identity.v1.SetNetworkPolicyResponse\"\"\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/identity/policy\x12\x87\x01\n" +
 	"\rListGuardians\x12&.ahto.identity.v1.ListGuardiansRequest\x1a'.ahto.identity.v1.ListGuardiansResponse\"%\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/identity/guardians\x90\x02\x01\x12\x84\x01\n" +

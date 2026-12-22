@@ -112,8 +112,8 @@ func (r *receipt) wake() {
 	}
 }
 
-// add appends an event at now. The caller holds mu.
-func (r *receipt) add(now time.Time, st step, peerID string, n int, localMs int64, ok bool, errMsg string) {
+// add appends an event at now and returns it. The caller holds mu.
+func (r *receipt) add(now time.Time, st step, peerID string, n int, localMs int64, ok bool, errMsg string) *identityv1.WatchRemovalResponse {
 	ev := &identityv1.WatchRemovalResponse{
 		RemovalId: r.id, Step: st, PeerId: peerID, N: int32(n), //nolint:gosec // a count of sessions or streams
 		SinceCommitMs: now.Sub(r.at).Milliseconds(), PeerLocalMs: localMs, Ok: ok, Error: errMsg,
@@ -123,6 +123,7 @@ func (r *receipt) add(now time.Time, st step, peerID string, n int, localMs int6
 		r.slowest = ev.SinceCommitMs
 	}
 	r.wake()
+	return ev
 }
 
 // peerCut records that peerID holds the entry and has cut, and finishes the receipt when it
@@ -537,9 +538,11 @@ func (s *Service) WatchRemoval(req *identityv1.WatchRemovalRequest, stream grpc.
 }
 
 // ConfirmRemovalStep takes the one step only the admin's own client knows: that it closed
-// the person's shared sessions. Any signed-in caller may report it; the receipt keeps it.
+// the person's shared sessions. Admins only (NEED_ADMIN, as Revoke); the receipt keeps who
+// reported it.
 func (s *Service) ConfirmRemovalStep(ctx context.Context, req *identityv1.ConfirmRemovalStepRequest) (*identityv1.ConfirmRemovalStepResponse, error) {
-	if _, err := s.signedIn(ctx); err != nil {
+	cur, err := s.signedIn(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if req.GetStep() != identityv1.WatchRemovalResponse_STEP_SHARED_SESSIONS_CLOSED {
@@ -553,7 +556,7 @@ func (s *Service) ConfirmRemovalStep(ctx context.Context, req *identityv1.Confir
 		return nil, status.Error(codes.NotFound, "this node holds no receipt of that removal")
 	}
 	r.mu.Lock()
-	r.add(time.Now(), identityv1.WatchRemovalResponse_STEP_SHARED_SESSIONS_CLOSED, "", int(req.GetN()), req.GetTookMs(), true, "")
+	r.add(time.Now(), identityv1.WatchRemovalResponse_STEP_SHARED_SESSIONS_CLOSED, "", int(req.GetN()), req.GetTookMs(), true, "").ReportedBy = cur.person
 	r.mu.Unlock()
 	return &identityv1.ConfirmRemovalStepResponse{}, nil
 }

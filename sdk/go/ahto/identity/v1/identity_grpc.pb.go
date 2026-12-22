@@ -224,7 +224,7 @@ type IdentityServiceClient interface {
 	// Admins only.
 	GetRemoval(ctx context.Context, in *GetRemovalRequest, opts ...grpc.CallOption) (*GetRemovalResponse, error)
 	// The admin's own client reports a step it did, so far only STEP_SHARED_SESSIONS_CLOSED.
-	// Any signed-in caller may report; the receipt keeps who did not.
+	// Admins only, as Revoke; the receipt keeps who reported it (reported_by).
 	ConfirmRemovalStep(ctx context.Context, in *ConfirmRemovalStepRequest, opts ...grpc.CallOption) (*ConfirmRemovalStepResponse, error)
 	// Returns the network-wide rules: the session profile and its timeouts, the outage
 	// policy and the passkey authenticator rules. Takes no input.
@@ -967,7 +967,7 @@ type IdentityServiceServer interface {
 	// Admins only.
 	GetRemoval(context.Context, *GetRemovalRequest) (*GetRemovalResponse, error)
 	// The admin's own client reports a step it did, so far only STEP_SHARED_SESSIONS_CLOSED.
-	// Any signed-in caller may report; the receipt keeps who did not.
+	// Admins only, as Revoke; the receipt keeps who reported it (reported_by).
 	ConfirmRemovalStep(context.Context, *ConfirmRemovalStepRequest) (*ConfirmRemovalStepResponse, error)
 	// Returns the network-wide rules: the session profile and its timeouts, the outage
 	// policy and the passkey authenticator rules. Takes no input.

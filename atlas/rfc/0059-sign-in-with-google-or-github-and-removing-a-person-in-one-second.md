@@ -879,7 +879,7 @@ rpc GetRemoval(GetRemovalRequest) returns (GetRemovalResponse) {   // the whole 
   option (google.api.http) = {get: "/v1/identity/removals/{removal_id}"};
 }
 rpc ConfirmRemovalStep(ConfirmRemovalStepRequest) returns (ConfirmRemovalStepResponse) {
-  option (ahto.options.v1.needs) = NEED_SESSION;   // the admin's own client reports a step it did
+  option (ahto.options.v1.needs) = NEED_ADMIN;     // the admin's own client reports a step it did
   option (google.api.http) = {post: "/v1/identity/removals/{removal_id}/confirm" body: "*"};
 }
 
@@ -922,6 +922,7 @@ message WatchRemovalResponse {
   int64 peer_local_ms = 7;
   bool ok = 8;
   string error = 9;                  // redacted
+  string reported_by = 10;           // the admin whose client reported it; empty for a node's own step
 }
 message RemovalReceipt {
   string removal_id = 1;
@@ -1361,3 +1362,14 @@ Built (Implements: RFC 0059; PRD 0017; ADR 0071 for the locality rule).
 Threat reasoning. Who can reach the port: on Docker Desktop the published port arrives from the bridge whatever the client's address, so the peer check cannot tell the owner's browser from a LAN machine when the port is published on all interfaces; the operator publishes it on `127.0.0.1` only, which the docs say. The Host check is the browser's honest signal (a page that rebinds a name, or a LAN browser, sends another Host and is refused), but a program can forge it, so the check is not the defence. What a forged request gains: `begin` needs an unspent 128-bit nonce only the starting app holds, and spends it; `callback` needs the cookie that `begin` set to that browser, the state and the PKCE verifier the gateway keeps; without them it gets the same page as an unknown state. So a forged request reaches nothing a stranger could not already reach, and the setting adds no authority. Not widened: the founder claim.
 
 Tests: `src/protocol/signinpeers_test.go` (loopback ok; bridge peer ok only with the setting; LAN peer, LAN or rebinding Host, foreign Origin, forwarding header, listed proxy and validation refused), `src/identity/ssofounding_test.go` `TestSignInPeerNeverClaimsFounder`, `cli/p2p_create_invites_test.go` (flag on, default, another authority, no invites, failure undo, and two creates racing: the loser gets `authority_exists`, not `settings_invalid`). Not proven live: a real restart that mounts identity on a Term-made network, and a real browser through a Docker published port.
+
+## 2026-12-22: who reports a client's removal step
+
+Diagram: art-bc0366c08107b896381f
+
+`ConfirmRemovalStep` now asks for `NEED_ADMIN`, the same need as `Revoke`, `GetRemoval` and `WatchRemoval`. The step is reported by the client that asked for the removal, and only an admin asks for one, so all four rpcs of a removal have one rule. `LiftSuspension` stays `NEED_SESSION`: a holder signs it, and a holder need not be an admin.
+
+- **`WatchRemovalResponse.reported_by` (field 10)** is the person id of the admin whose client reported the step. It is empty for a step a node recorded itself, so a reader of the receipt can tell a report from a measurement. The number in the report is still the client's word, as said at `STEP_SHARED_SESSIONS_CLOSED` above.
+- **Clients.** No released client calls the rpc against a gateway yet. The terminal app will call it right after `Revoke`, in the same signed-in session, so the new need changes nothing for it.
+- **Not chosen:** only the one person who asked for the removal. An admin may finish what another began, and the receipt now names both (`removed_by`, `reported_by`).
+- **Proof.** `TestConfirmRemovalStepIsAdminOnly` calls through a gateway: a holder who is no admin gets `PERMISSION_DENIED`, two admins are taken, and the receipt names each. With the old need it fails. No hot path: the rpc is one call per removal.
