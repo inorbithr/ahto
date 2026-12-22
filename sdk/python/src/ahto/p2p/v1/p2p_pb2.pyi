@@ -188,7 +188,7 @@ class ListMembersResponse(_message.Message):
     def __init__(self, members: _Optional[_Iterable[_Union[Member, _Mapping]]] = ...) -> None: ...
 
 class Member(_message.Message):
-    __slots__ = ("peer_id", "name", "roles", "expires", "revoked", "live", "connected", "no_dialable_address")
+    __slots__ = ("peer_id", "name", "roles", "expires", "revoked", "live", "connected", "no_dialable_address", "last_seen")
     PEER_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     ROLES_FIELD_NUMBER: _ClassVar[int]
@@ -197,6 +197,7 @@ class Member(_message.Message):
     LIVE_FIELD_NUMBER: _ClassVar[int]
     CONNECTED_FIELD_NUMBER: _ClassVar[int]
     NO_DIALABLE_ADDRESS_FIELD_NUMBER: _ClassVar[int]
+    LAST_SEEN_FIELD_NUMBER: _ClassVar[int]
     peer_id: str
     name: str
     roles: _containers.RepeatedScalarFieldContainer[str]
@@ -205,7 +206,8 @@ class Member(_message.Message):
     live: bool
     connected: bool
     no_dialable_address: bool
-    def __init__(self, peer_id: _Optional[str] = ..., name: _Optional[str] = ..., roles: _Optional[_Iterable[str]] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., revoked: _Optional[bool] = ..., live: _Optional[bool] = ..., connected: _Optional[bool] = ..., no_dialable_address: _Optional[bool] = ...) -> None: ...
+    last_seen: _timestamp_pb2.Timestamp
+    def __init__(self, peer_id: _Optional[str] = ..., name: _Optional[str] = ..., roles: _Optional[_Iterable[str]] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., revoked: _Optional[bool] = ..., live: _Optional[bool] = ..., connected: _Optional[bool] = ..., no_dialable_address: _Optional[bool] = ..., last_seen: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class GetMemberAtRequest(_message.Message):
     __slots__ = ("network", "peer_id", "at")

@@ -1,0 +1,114 @@
+{
+  "artifact": "art-aba5a376f0cb9199319c",
+  "edges": [
+    {
+      "from": "peer",
+      "label": "disconnects",
+      "style": "event",
+      "to": "watch"
+    },
+    {
+      "from": "watch",
+      "label": "is it a member?",
+      "state": "new",
+      "style": "call",
+      "to": "log"
+    },
+    {
+      "from": "watch",
+      "label": "saves the time",
+      "state": "new",
+      "style": "data",
+      "to": "seen"
+    },
+    {
+      "from": "log",
+      "label": "names, roles",
+      "style": "data",
+      "to": "list"
+    },
+    {
+      "from": "seen",
+      "label": "time",
+      "state": "new",
+      "style": "data",
+      "to": "list"
+    },
+    {
+      "from": "client",
+      "label": "GET members",
+      "style": "call",
+      "to": "list"
+    }
+  ],
+  "height": 246,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "its last connection ends",
+      "h": 60,
+      "id": "peer",
+      "kind": "mac",
+      "name": "Member's node",
+      "w": 170,
+      "x": 20,
+      "y": 40
+    },
+    {
+      "detail": "hears each connection change",
+      "h": 60,
+      "id": "watch",
+      "kind": "gateway",
+      "name": "Node.watch",
+      "state": "changed",
+      "w": 200,
+      "x": 260,
+      "y": 40
+    },
+    {
+      "detail": "who is a member",
+      "h": 60,
+      "id": "log",
+      "kind": "file",
+      "name": "Membership log",
+      "w": 200,
+      "x": 260,
+      "y": 170
+    },
+    {
+      "detail": "in memory, empty after a restart",
+      "h": 60,
+      "id": "seen",
+      "kind": "db",
+      "name": "Last seen times",
+      "state": "new",
+      "w": 230,
+      "x": 540,
+      "y": 40
+    },
+    {
+      "detail": "last_seen, unset while connected",
+      "h": 60,
+      "id": "list",
+      "kind": "gateway",
+      "name": "ListMembers",
+      "state": "changed",
+      "w": 230,
+      "x": 540,
+      "y": 170
+    },
+    {
+      "detail": "with the network read grant",
+      "h": 60,
+      "id": "client",
+      "kind": "app",
+      "name": "App or script",
+      "w": 190,
+      "x": 870,
+      "y": 170
+    }
+  ],
+  "text": "Member's node (its last connection ends)\nNode.watch (hears each connection change) (changed)\nMembership log (who is a member)\nLast seen times (in memory, empty after a restart) (new)\nListMembers (last_seen, unset while connected) (changed)\nApp or script (with the network read grant)\nMember's node → Node.watch: disconnects\nNode.watch → Membership log: is it a member? (new)\nNode.watch → Last seen times: saves the time (new)\nMembership log → ListMembers: names, roles\nLast seen times → ListMembers: time (new)\nApp or script → ListMembers: GET members",
+  "title": "When a member was last seen",
+  "width": 1076
+}

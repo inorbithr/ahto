@@ -106,6 +106,9 @@ type Node struct {
 	known   map[peer.ID][]string // members' last-known addresses, as in the addrs file; under addrsMu
 	wrote   []byte               // the addrs file as last read or written; under addrsMu
 
+	seenMu sync.Mutex
+	seen   map[peer.ID]time.Time // when each member's last connection ended, since the start; under seenMu
+
 	admin   bool // this node keeps the CA key file: it serves the join protocol (RFC 0051 section 7)
 	pair    *pairing
 	open    InviteOpener // set by Server.Attach, with revoked
@@ -382,6 +385,9 @@ func (nd *Node) watch() {
 			nd.mu.Unlock()
 			nd.lg.Info().Str("network", nd.n.ID).Str("reachability", e.Reachability.String()).Msg("p2p: reachability")
 		case event.EvtPeerConnectednessChanged:
+			if e.Connectedness == network.NotConnected {
+				nd.sawLeave(e.Peer, time.Now())
+			}
 			// A connection the gater let in before a revoke can register after enforce
 			// took its snapshot; close it here, with the check enforce uses.
 			if e.Connectedness == network.Connected && nd.cutIfDenied(nd.g.policy.Load(), e.Peer) {
@@ -393,6 +399,31 @@ func (nd *Node) watch() {
 			}
 		}
 	}
+}
+
+// sawLeave records that id's last connection ended at t. Only a peer the membership log names
+// is recorded: anyone may reach the join protocol, and strangers must not grow the map.
+func (nd *Node) sawLeave(id peer.ID, t time.Time) {
+	if nd.log == nil {
+		return
+	}
+	if _, ok := nd.log.Member(id); !ok {
+		return
+	}
+	nd.seenMu.Lock()
+	defer nd.seenMu.Unlock()
+	if nd.seen == nil {
+		nd.seen = map[peer.ID]time.Time{}
+	}
+	nd.seen[id] = t
+}
+
+// lastSeen is when id's last connection ended, and false when none has since the start.
+func (nd *Node) lastSeen(id peer.ID) (time.Time, bool) {
+	nd.seenMu.Lock()
+	defer nd.seenMu.Unlock()
+	t, ok := nd.seen[id]
+	return t, ok
 }
 
 // dialed reports whether this node opened a connection to id.

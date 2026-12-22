@@ -641,6 +641,9 @@ func (s *Server) ListMembers(_ context.Context, req *p2pv1.ListMembersRequest) (
 			if !m.Expires.IsZero() {
 				pm.Expires = timestamppb.New(m.Expires)
 			}
+			if t, ok := nd.lastSeen(m.ID); ok && !pm.Connected {
+				pm.LastSeen = timestamppb.New(t)
+			}
 			out = append(out, pm)
 		}
 	}

@@ -1607,3 +1607,31 @@ each refusal and that the log did not grow.
 
 **Not proven live.** A removal on a real network with members on other machines. A member that is offline at that moment
 learns of the entry when it next connects.
+
+## When a member was last seen (2026-12-22)
+
+Diagram: art-aba5a376f0cb9199319c (artifacts/diagrams/when-a-member-was-last-seen.json)
+
+**Asked.** An app that lists the devices of a network wants to point out one that has not been seen for two weeks, so its
+owner can remove it. `ListMembers` said only whether a member is connected now.
+
+**Found** (read 2026-12-22).
+- `Node.watch` already hears when a peer's last connection ends (`EvtPeerConnectednessChanged`), and did nothing with it.
+- The only per-member state a node writes is the addresses file (`<id>.addrs`), a plain map from peer to addresses. A
+  time in it would change a format that older versions read.
+- `PhonePeer.last_seen` on the phone link is held in memory and starts empty after a restart.
+
+**Decided and built.** `Member.last_seen`: when the member's last connection to this node ended.
+- It is unset while the member is connected, and when it has not been connected since the gateway started.
+- It is held in memory, as on the phone link, and is not kept over a restart. A client that flags a device after two weeks
+  must read unset as "not known", never as "not seen for a long time". Keeping it over restarts needs a file of its own
+  and is left until a client needs it.
+- It is what this node saw. A member that talks only to other members has no time here.
+- Whoever may read `connected` may read it: polling `connected` already gives the same time.
+- Only peers the membership log names are recorded, so strangers that reach the join protocol cannot grow the map.
+- No hot path: one map write when a peer's last connection ends, one lookup per offline member in `ListMembers`.
+
+**Proof.** `TestServerListMembers` in `src/p2p/service_test.go`: unset before the first connection and while connected,
+set after the member leaves, unset for a member never connected, and nothing recorded for a peer the log does not name.
+
+**Not proven live.** A real network with devices that come and go.

@@ -503,6 +503,10 @@ message Member {
   // Whether it is not connected and this node knows no address it may dial: it announces
   // only private, loopback or link-local addresses, or none. False for this node itself.
   bool no_dialable_address = 8;
+  // When its last connection to this node ended, since this gateway started. Unset while it
+  // is connected, and when it has not been connected since the start. The time is not kept
+  // over a restart, so unset does not mean never.
+  google.protobuf.Timestamp last_seen = 9;
 }
 
 // GetMemberAtRequest is the input of GetMemberAt.
