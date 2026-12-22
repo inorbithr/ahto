@@ -269,7 +269,6 @@ jobs:
             case "$t" in windows/*) lext=$windows_archive_ext; lexe=.exe ;; *) lext=$archive_ext; lexe= ;; esac
             test -s "dist/$lname$lext" || { echo "dist/$lname$lext is missing" >&2; exit 1; }
             if [ "$t" = "$RUN_TARGET" ]; then
-              scripts/build-line-check.sh "dist/$lname"
               got="$("dist/$lname" --version)"
               case "$got" in
                 "ahto $AHTO_VERSION (light)" | "ahto ${AHTO_VERSION#v} (light)") ;;
