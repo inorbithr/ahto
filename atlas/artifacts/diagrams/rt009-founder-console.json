@@ -1,0 +1,148 @@
+{
+  "artifact": "art-8bf0a7bf748ea54d2b7a",
+  "edges": [
+    {
+      "from": "remote",
+      "label": "connects",
+      "style": "flow",
+      "to": "fwd"
+    },
+    {
+      "from": "fwd",
+      "label": "looks like loopback",
+      "style": "flow",
+      "to": "guard"
+    },
+    {
+      "from": "console",
+      "label": "loopback + Ahto-Write",
+      "style": "call",
+      "to": "guard"
+    },
+    {
+      "from": "token",
+      "label": "compared",
+      "state": "new",
+      "style": "data",
+      "to": "guard"
+    },
+    {
+      "from": "guard",
+      "label": "Caller: SocketLocal, ConsoleToken",
+      "state": "changed",
+      "style": "call",
+      "to": "start"
+    },
+    {
+      "from": "start",
+      "label": "founder only if Console()",
+      "state": "changed",
+      "style": "call",
+      "to": "claim"
+    },
+    {
+      "from": "fwd",
+      "label": "before #1954: SocketLocal was enough",
+      "state": "removed",
+      "style": "fail",
+      "to": "claim"
+    },
+    {
+      "from": "claim",
+      "label": "binds the founder",
+      "style": "data",
+      "to": "log"
+    }
+  ],
+  "height": 386,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "its own provider account",
+      "h": 60,
+      "id": "remote",
+      "kind": "person",
+      "name": "Caller on another machine",
+      "w": 200,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "VM port forward, ssh -L, socat: arrives from loopback, no forwarding header",
+      "h": 80,
+      "id": "fwd",
+      "kind": "cloud",
+      "name": "Raw TCP forward",
+      "w": 200,
+      "x": 20,
+      "y": 140
+    },
+    {
+      "detail": "ahto CLI or Term on this machine, sends Ahto-Write",
+      "h": 70,
+      "id": "console",
+      "kind": "mac",
+      "name": "Node's console",
+      "w": 200,
+      "x": 20,
+      "y": 280
+    },
+    {
+      "detail": "protocol write token, or the 0600 token `ahto write-token` keeps",
+      "h": 70,
+      "id": "token",
+      "kind": "key",
+      "name": "Write token",
+      "state": "new",
+      "w": 200,
+      "x": 300,
+      "y": 300
+    },
+    {
+      "detail": "SocketLocal = loopback peer + Host + Origin; ConsoleToken = SocketLocal + token (constant time)",
+      "h": 90,
+      "id": "guard",
+      "kind": "gateway",
+      "name": "HTTP guard",
+      "state": "changed",
+      "w": 220,
+      "x": 300,
+      "y": 140
+    },
+    {
+      "detail": "founder window: a socket-only start gets write_token_required, nothing written",
+      "h": 90,
+      "id": "start",
+      "kind": "app",
+      "name": "StartProviderSignIn",
+      "state": "changed",
+      "w": 220,
+      "x": 600,
+      "y": 140
+    },
+    {
+      "detail": "founder = Caller.Console()",
+      "h": 70,
+      "id": "claim",
+      "kind": "app",
+      "name": "founderClaim",
+      "state": "changed",
+      "w": 220,
+      "x": 600,
+      "y": 300
+    },
+    {
+      "detail": "founder's person and roles (admin)",
+      "h": 70,
+      "id": "log",
+      "kind": "db",
+      "name": "Identity log",
+      "w": 200,
+      "x": 900,
+      "y": 300
+    }
+  ],
+  "text": "Caller on another machine (its own provider account)\nRaw TCP forward (VM port forward, ssh -L, socat: arrives from loopback, no forwarding header)\nNode's console (ahto CLI or Term on this machine, sends Ahto-Write)\nWrite token (protocol write token, or the 0600 token `ahto write-token` keeps) (new)\nHTTP guard (SocketLocal = loopback peer + Host + Origin; ConsoleToken = SocketLocal + token (constant time)) (changed)\nStartProviderSignIn (founder window: a socket-only start gets write_token_required, nothing written) (changed)\nfounderClaim (founder = Caller.Console()) (changed)\nIdentity log (founder's person and roles (admin))\nCaller on another machine → Raw TCP forward: connects\nRaw TCP forward → HTTP guard: looks like loopback\nNode's console → HTTP guard: loopback + Ahto-Write\nWrite token → HTTP guard: compared (new)\nHTTP guard → StartProviderSignIn: Caller: SocketLocal, ConsoleToken (changed)\nStartProviderSignIn → founderClaim: founder only if Console() (changed)\nRaw TCP forward → founderClaim: before #1954: SocketLocal was enough (removed)\nfounderClaim → Identity log: binds the founder",
+  "title": "RT-009: the founder claim needs the node's console (#1954)",
+  "width": 1116
+}

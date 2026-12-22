@@ -6,7 +6,7 @@
 // locked_reason) with the page's label and help (settings-data.ts); the amber dot marks one that differs from its
 // default. The file view is the same list as YAML. A public server hides its listen address and lake directory. The one pane that writes is Agents and connections (views/agents-pane.tsx,
 // RFC 0016), through the settings API (GET and POST /v1/settings, RFC 0011).
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { Bot, ChevronRight, CircleAlert, Cpu, FileCode, Globe, Info, Layers, ListChecks, Lock, Minus, Monitor, Plus, Search, Server as ServerIcon, Shield, X } from "lucide-react";
 import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Gateway, Info as ApiInfo } from "../api.ts";
@@ -832,7 +832,7 @@ function SettingLine({ s, focus, dev }: { s: SettingRow; focus: boolean; dev: bo
               </>
             )
           )}
-          {s.pending && !s.hidden && <Tag title="Saved. It takes effect when the gateway restarts." className="border-[var(--brand-amber)]/50 text-[var(--brand-amber)]">waits for restart</Tag>}
+          {s.pending && !s.hidden && <Tag title="Saved. It takes effect when the gateway restarts." className="border-[var(--brand-amber)]/50 text-[var(--amber-ink)]">waits for restart</Tag>}
           {s.secret && <Tag className="text-muted-foreground">secret</Tag>}
           {locked && (
             <Tag title={lock} className="text-muted-foreground">

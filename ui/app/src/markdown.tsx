@@ -20,7 +20,7 @@
 //   a Mermaid sequence diagram is drawn as inline SVG (its text escaped), any other Mermaid fence is shown as code.
 
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "./cn.ts";
 import { languageReady, loadLanguage } from "./code-highlight.ts";
 import { renderMarkdown, type LinkTo } from "./markdown-render.ts";
 import { repoLinkOf, repoPathOf } from "./code-route.ts";

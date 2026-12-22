@@ -4,7 +4,7 @@
 // (source.ts walkFiles), activity from GetActivity, the file count from FindFiles. What the lake does not
 // hold yet (people, recent commits, dependencies, vulnerabilities, SQL) says so and names what fills it.
 import { timestampMs } from "@bufbuild/protobuf/wkt";
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import {
   File,
   Folder,

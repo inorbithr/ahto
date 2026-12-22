@@ -9,7 +9,7 @@
 // `/#invite=TOKEN`, which `ahto ui --phone` prints a QR of, is moved there in the browser, the fragment kept):
 // the token stays in the fragment, which no server sees, and a person who is not signed in gets the invite
 // page (InvitePage) instead of the sign-in page.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { BookOpen, KeyRound, LogOut, Plus, X } from "lucide-react";
 import { createContext, type FormEvent, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { forgetGateway, getInfo, SIGNIN_EVENT, useLoad } from "../api.ts";

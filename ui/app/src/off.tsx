@@ -3,7 +3,7 @@
 // here, and under it small drawn pictures of what the page then shows. The pictures are examples, never
 // data. Shared so the pages cannot drift apart; the pictures are each page's own (views/debugger.tsx,
 // views/networks.tsx).
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "./cn.ts";
 import { Lock } from "lucide-react";
 import type { ReactNode } from "react";
 import { CodeText } from "./code.tsx";

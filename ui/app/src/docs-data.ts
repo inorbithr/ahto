@@ -57,7 +57,7 @@ export const LAYOUT: [DocGroup, string[]][] = [
   ["use", ["querying", "parsing", "languages", "lake", "security", "agents", "artifacts", "checks", "commands"]],
   ["config", ["configuration", "identity", "grants", "private-repositories"]],
   ["operate", ["networking", "p2p", "adapters", "debugger", "monitors"]],
-  ["project", ["development", "specs", "bench-baseline", "licence"]],
+  ["project", ["development", "design-tokens", "specs", "bench-baseline", "licence"]],
 ];
 export const GROUP_ORDER: DocGroup[] = LAYOUT.map(([g]) => g);
 const PLACE = new Map<string, [DocGroup, number]>(LAYOUT.flatMap(([g, slugs]) => slugs.map((s, i): [string, [DocGroup, number]] => [s, [g, i]])));

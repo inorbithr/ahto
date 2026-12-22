@@ -2,7 +2,7 @@
 // The list is a listbox the keys of listbox.ts drive: arrows, Home and End light a row, Enter picks it, Esc closes
 // and gives focus back to the button. On a wide screen it opens under its button (above when there is no room
 // below); under 640px it is a sheet from the bottom with a backdrop. Home's panel width picker uses the same list.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { Check, ChevronDown, Send, Settings2 } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { type Agent, MANAGE_AGENTS, availabilityOf, askAgent, listAgents, pickedOf, providerOf, readPick, stateOf, toneOf, writePick } from "../agents.ts";

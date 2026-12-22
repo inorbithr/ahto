@@ -1,5 +1,5 @@
 // The probe form of the file page: loads when a person opens it, with debug.ts (study 0073, follow-up 2026-12-14).
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { useState, type ReactNode } from "react";
 import { formatCode, shortRef } from "../code-route.ts";
 import { createProbe, debuggerAt, PROBE_CAPTURE, PROBE_LIMITS, PROBE_SECRETS, probeProblem, RECORD_LIMITS, siteProblem, type Probe, type ProbeKind } from "../debug.ts";

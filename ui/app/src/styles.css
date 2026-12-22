@@ -1,9 +1,10 @@
-/* The sdk's frame tokens and base layer (sdk
-   ui/src/styles.css), so ahto looks like the other InOrbit apps. Left out: the mesh fabric, the mark's
-   orbit and the Findings hover card. */
+/* ahto's own design tokens (src/tokens.css, docs/design-tokens.md) and base layer, on the fonts it hosts itself.
+   Left out of the SDK's frame styles: the mesh fabric, the mark's orbit and the Findings hover card. */
+/* Self-hosted variable fonts: Inter for text, Geist Mono for code (no request leaves the page for a font). */
+@import "@fontsource-variable/inter/wght.css";
+@import "@fontsource-variable/geist-mono/wght.css";
 @import "tailwindcss";
-@import "@inorbithr/ui/frame/tokens.css";
-@source "../node_modules/@inorbithr/ui/lib/frame";
+@import "./tokens.css";
 
 /* Advisory severity (the Security lens, chunk 50): an ordinal ramp in one red hue, the worst the strongest;
    "none" and "not rated" are neutral grays. Validated with the dataviz validator (--ordinal): light against
@@ -16,8 +17,7 @@
   --sev-none: #dcdbd7;
   --sev-unknown: #bdbcb7;
 }
-html.dark,
-.dark-island {
+html.dark {
   --sev-critical: #ff9a88;
   --sev-high: #e8604f;
   --sev-medium: #b8443a;
@@ -120,7 +120,7 @@ html.dark,
   }
 }
 
-/* The one context menu (@inorbithr/ui/frame/context-menu leaves its surface to the app), a blurred translucent surface on the theme's tokens, a soft shadow, a short open and close. */
+/* The one context menu (src/context-menu.tsx leaves its surface to this file), a blurred translucent surface on the theme's tokens, a soft shadow, a short open and close. */
 .iohr-ctx {
   background: color-mix(in oklab, var(--popover) 84%, transparent);
   -webkit-backdrop-filter: blur(22px) saturate(1.5);
