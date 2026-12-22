@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
 )
@@ -33,6 +36,29 @@ const (
 	// additional authenticator).
 	freshProof = 5 * time.Minute
 )
+
+// endReason is why a session ended, as the gateway's log says it.
+type endReason string
+
+const (
+	endRevoked       endReason = "revoked"            // RevokeSession
+	endSignedOut     endReason = "signed_out"         // SignOut
+	endKeyRemoved    endReason = "credential_removed" // the membership log no longer holds its credential
+	endPersonRemoved endReason = "person_removed"
+	endSuspended     endReason = "person_suspended"
+	endRekey         endReason = "rekey"         // opened before the log replaced its CA
+	endIdle          endReason = "idle"          // the personal profile's limit
+	endLife          endReason = "life"          // the enterprise profile's limit
+	endUndelivered   endReason = "not_delivered" // its secret never reached the client
+)
+
+// limitReason is why a session over its limits ended, by the rule of over.
+func limitReason(life time.Duration) endReason {
+	if life > 0 {
+		return endLife
+	}
+	return endIdle
+}
 
 // session is one signed-in browser or client. The node keeps only the SHA-256 of its
 // secret, beside the credential it was signed in with.
@@ -64,10 +90,11 @@ type store struct {
 	all  atomic.Pointer[map[[32]byte]*session]
 }
 
-// openStore reads the sessions in root, leaving out those over the limits idle and life.
+// openStore reads the sessions in root and ends those over the limits idle and life.
 func openStore(root *os.Root, now time.Time, idle, life time.Duration) (*store, error) {
 	st := &store{root: root}
 	all := map[[32]byte]*session{}
+	var gone []*session
 	b, err := root.ReadFile(sessionFile)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -87,12 +114,19 @@ func openStore(root *os.Root, now time.Time, idle, life time.Duration) (*store, 
 				return nil, errors.New("identity: a malformed session in " + sessionFile)
 			}
 			s.id, s.cred = [32]byte(id), cred
-			if !over(s, now, idle, life) {
+			if over(s, now, idle, life) {
+				gone = append(gone, s)
+			} else {
 				all[s.id] = s
 			}
 		}
 	}
 	st.all.Store(&all)
+	// Out of the file too, or each start would log them again. A failed write does not stop
+	// the node: they are left out all the same, and the next start tries again.
+	if len(gone) > 0 && st.saveLocked(all) == nil {
+		logEnds(gone, limitReason(life))
+	}
 	return st, nil
 }
 
@@ -120,7 +154,7 @@ func (st *store) get(id [32]byte, now time.Time, idle, life time.Duration) (*ses
 	case s == nil:
 		return nil, false
 	case over(s, now, idle, life):
-		_, _ = st.end(id)
+		_, _ = st.end(id, limitReason(life))
 		return nil, false
 	case idleAt(s, now, idle):
 		return s, true
@@ -155,48 +189,51 @@ func (st *store) add(s *session) error {
 	return st.swapLocked(next)
 }
 
-// end removes the session id names and reports whether there was one.
-func (st *store) end(id [32]byte) (bool, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	all := *st.all.Load()
-	if all[id] == nil {
-		return false, nil
-	}
-	next := make(map[[32]byte]*session, len(all))
-	for k, v := range all {
-		if k != id {
-			next[k] = v
-		}
-	}
-	return true, st.swapLocked(next)
+// end ends the session id names for why and reports whether there was one.
+func (st *store) end(id [32]byte, why endReason) (bool, error) {
+	n, err := st.endWhere(why, func(s *session) bool { return s.id == id })
+	return n > 0, err
 }
 
-// endWhere ends every session match takes, in one write, and reports how many it ended. A
-// removal ends all of a person's sessions with one file write, not one per session.
-func (st *store) endWhere(match func(*session) bool) (int, error) {
+// endWhere ends every session match takes for why, in one write, and reports how many it
+// took. A removal ends all of a person's sessions with one file write, not one per session.
+// Each session that ended gets one log line, once the file no longer holds it.
+func (st *store) endWhere(why endReason, match func(*session) bool) (int, error) {
+	gone, err := st.remove(match)
+	if err == nil {
+		logEnds(gone, why)
+	}
+	return len(gone), err
+}
+
+// remove takes the sessions match takes out of the file and the store. It is the one way
+// a session leaves a running store.
+func (st *store) remove(match func(*session) bool) ([]*session, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	all := *st.all.Load()
-	var next map[[32]byte]*session
-	n := 0
-	for k, v := range all {
-		if !match(v) {
-			continue
+	var gone []*session
+	for _, s := range all {
+		if match(s) {
+			gone = append(gone, s)
 		}
-		if next == nil {
-			next = make(map[[32]byte]*session, len(all))
-			for k2, v2 := range all {
-				next[k2] = v2
-			}
-		}
-		delete(next, k)
-		n++
 	}
-	if n == 0 {
-		return 0, nil
+	if len(gone) == 0 {
+		return nil, nil
 	}
-	return n, st.swapLocked(next)
+	next := maps.Clone(all)
+	for _, s := range gone {
+		delete(next, s.id)
+	}
+	return gone, st.swapLocked(next)
+}
+
+// logEnds writes one info line per ended session: why it ended, its id (the SHA-256 of its
+// secret, never the secret) and the public key it was signed in with.
+func logEnds(gone []*session, why endReason) {
+	for _, s := range gone {
+		log.Info().Str("reason", string(why)).Hex("session", s.id[:]).Hex("credential", s.cred).Msg("identity: session ended")
+	}
 }
 
 // of is the sessions of person, newest first; every session for "".
