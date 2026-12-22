@@ -1632,7 +1632,8 @@ owner can remove it. `ListMembers` said only whether a member is connected now.
 - A peer the log does not name, a bad peer id and a time ahead of the clock are dropped when the file is read. An
   unreadable file is logged, ignored and then replaced.
 - Reading and writing a saved map is one pair of functions (`readSaved`, `writeSaved`) for this file and the addresses file.
-- `LeaveNetwork` deletes the file, also when the node writes it for the first time as it closes. `files_removed` now counts
+- `LeaveNetwork` deletes the file, and the addresses file (`<id>.addrs`), which it left behind before. Both go also when the
+  node writes them for the first time as it closes. `files_removed` now counts
   only files that were there to delete.
 - It is what this node saw. A member that talks only to other members has no time here.
 - Whoever may read `connected` may read it: polling `connected` already gives the same time.
@@ -1644,8 +1645,6 @@ owner can remove it. `ListMembers` said only whether a member is connected now.
 set after the member leaves, unset for a member never connected, and nothing recorded for a peer the log does not name.
 `src/p2p/seen_test.go`: the times are the same after two restarts, also for a member still connected as the node closed
 (both fail when the file is not read); what is dropped from the file; the full hour for a connected member.
-`TestLeaveNetworkDeletesSeen`: the file goes with the network.
-
-**Follow-up.** `LeaveNetwork` leaves the addresses file (`<id>.addrs`) behind; it did so before this change.
+`TestLeaveNetworkDeletesSavedState`: both files go with the network.
 
 **Not proven live.** A real network with devices that come and go.

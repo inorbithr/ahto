@@ -106,7 +106,7 @@ func (s *Server) LeaveNetwork(ctx context.Context, req *p2pv1.LeaveNetworkReques
 
 // leaveFile is a file of a network that exists: rel is its name under the data directory.
 type leaveFile struct {
-	kind string // key, log, psk, ca, revoked, seen
+	kind string // key, log, psk, ca, revoked, seen, addrs
 	rel  string
 }
 
@@ -115,7 +115,7 @@ type leavePlan struct {
 	root  *os.Root
 	dir   string
 	files []leaveFile
-	late  []leaveFile       // the seen file when it is missing: the node may write it as it closes
+	late  []leaveFile       // the seen and addrs files when missing: the node may write them as it closes
 	has   map[string]string // kind -> rel, for the files that exist
 	kept  []string          // "<kind> file <rel>: <why>", files another network names too
 }
@@ -168,7 +168,7 @@ func planLeave(s Settings, n Network) (*leavePlan, error) {
 		fi, err := root.Lstat(rel)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			if f.Kind == "seen" && !shared {
+			if (f.Kind == "seen" || f.Kind == "addrs") && !shared {
 				p.late = append(p.late, leaveFile{kind: f.Kind, rel: rel})
 			}
 			continue

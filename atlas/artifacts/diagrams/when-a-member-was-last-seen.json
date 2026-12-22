@@ -60,6 +60,13 @@
       "state": "new",
       "style": "call",
       "to": "file"
+    },
+    {
+      "from": "leave",
+      "label": "deletes",
+      "state": "new",
+      "style": "call",
+      "to": "addrs"
     }
   ],
   "height": 246,
@@ -149,9 +156,20 @@
       "w": 200,
       "x": 1230,
       "y": 40
+    },
+    {
+      "detail": "was left behind before",
+      "h": 60,
+      "id": "addrs",
+      "kind": "file",
+      "name": "<id>.addrs file",
+      "state": "changed",
+      "w": 200,
+      "x": 1230,
+      "y": 170
     }
   ],
-  "text": "Member's node (its last connection ends)\nNode.watch (hears each connection change) (changed)\nMembership log (who is a member)\nLast seen times (one time per member) (new)\n<id>.seen file (kept over a restart) (new)\nListMembers (last_seen, unset while connected) (changed)\nApp or script (with the network read grant)\nLeaveNetwork (deletes the network's files) (changed)\nMember's node → Node.watch: disconnects\nNode.watch → Membership log: is it a member? (new)\nNode.watch → Last seen times: saves the time (new)\nLast seen times → <id>.seen file: saved on change (new)\n<id>.seen file → Last seen times: read at start (new)\nMembership log → ListMembers: names, roles\nLast seen times → ListMembers: time (new)\nApp or script → ListMembers: GET members\nLeaveNetwork → <id>.seen file: deletes (new)",
+  "text": "Member's node (its last connection ends)\nNode.watch (hears each connection change) (changed)\nMembership log (who is a member)\nLast seen times (one time per member) (new)\n<id>.seen file (kept over a restart) (new)\nListMembers (last_seen, unset while connected) (changed)\nApp or script (with the network read grant)\nLeaveNetwork (deletes the network's files) (changed)\n<id>.addrs file (was left behind before) (changed)\nMember's node → Node.watch: disconnects\nNode.watch → Membership log: is it a member? (new)\nNode.watch → Last seen times: saves the time (new)\nLast seen times → <id>.seen file: saved on change (new)\n<id>.seen file → Last seen times: read at start (new)\nMembership log → ListMembers: names, roles\nLast seen times → ListMembers: time (new)\nApp or script → ListMembers: GET members\nLeaveNetwork → <id>.seen file: deletes (new)\nLeaveNetwork → <id>.addrs file: deletes (new)",
   "title": "When a member was last seen",
   "width": 1446
 }
