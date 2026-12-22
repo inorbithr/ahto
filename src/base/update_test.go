@@ -127,7 +127,7 @@ func TestCheckUpdateRelease(t *testing.T) {
 		_, _ = w.Write([]byte(`{"tag_name":"v0.1.2","published_at":"2026-11-30T12:00:00Z","assets":[]}`))
 	}))
 	defer srv.Close()
-	for version, available := range map[string]bool{"v0.1.1": true, "v0.1.2": false, "v0.2.0": false} {
+	for version, available := range map[string]bool{"v0.1.1": true, "v0.1.2": false, "v0.2.0": false, "v0.1.2-rc.1": true, "v0.2.0-rc.1": false} {
 		s := &Service{Version: version, UpdateAPI: srv.URL}
 		out, err := s.CheckUpdate(t.Context(), &basev1.CheckUpdateRequest{})
 		if err != nil {

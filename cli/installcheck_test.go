@@ -57,6 +57,7 @@ func TestSourceBuildWarning(t *testing.T) {
 		terminal, warn  bool
 	}{
 		{"v0.2.4", "text", true, false},
+		{"v0.2.11-rc.1", "text", true, false},
 		{"v0.2.2-3-gabc1234-dirty", "text", true, true},
 		{"v0.2.2-3-gabc1234-dirty", "json", true, false},
 		{"v0.2.2-3-gabc1234-dirty", "text", false, false},
