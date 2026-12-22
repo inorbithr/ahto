@@ -107,6 +107,28 @@ func (s *Server) RepositoryOf(id string) (string, bool) {
 	return r.RepositoryID, true
 }
 
+// RepositoriesOf is every repository a task is about, by id or identity key: its own and the one
+// of its linked issue, of a removed task too. The never_share list is judged by all of them
+// (atlas/rfc/0062); RepositoryOf stays the one a scoped grant is matched on.
+func (s *Server) RepositoriesOf(id string) []string {
+	st, err := s.store()
+	if err != nil {
+		return nil
+	}
+	r, err := st.get(context.Background(), id)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	if r.RepositoryID != "" {
+		out = append(out, r.RepositoryID)
+	}
+	if repo, _, ok := splitKey(r.Issue); ok {
+		out = append(out, repo)
+	}
+	return out
+}
+
 func (s *Server) GetTask(ctx context.Context, req *taskv1.GetTaskRequest) (*taskv1.GetTaskResponse, error) {
 	return call(s, ctx, req, (*Store).GetTask)
 }

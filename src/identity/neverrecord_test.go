@@ -160,7 +160,7 @@ func repoPaths(d protoreflect.MessageDescriptor, depth int, seen map[protoreflec
 		names = append(names, fd)
 	}
 	for _, l := range nameLists(d) {
-		if !l.task && l.fd.Name() != "repositories" {
+		if l.kind == ofRepo && l.fd.Name() != "repositories" {
 			names = append(names, l.fd)
 		}
 	}
@@ -448,26 +448,32 @@ func TestNeverShareFiltersLateAndPlan(t *testing.T) {
 	}
 }
 
-// Every answer field whose name says it holds a repository or a task is one the filter judges,
-// or is listed here with the reason it is not.
+// Every field of an answer or a request whose name says it holds a repository, a task or an
+// artifact is one the filter or the gate judges, or is listed here with the reason it is not.
 func TestEveryNamingFieldIsJudged(t *testing.T) {
 	allowed := map[protoreflect.FullName]string{
-		"ahto.task.v1.Role.project":         "a label inside the role id; a name with slashes is refused",
-		"ahto.task.v1.RoleChild.project":    "a label inside the role id; a name with slashes is refused",
-		"ahto.artifact.v1.Artifact.project": "a root task's opaque id; artifacts have their own private rule (RFC 0066)",
-		"ahto.source.v1.SyncJob.repo_name":  "the job is judged by its identity_key",
+		"ahto.source.v1.SyncJob.repo_name":          "the job is judged by its identity_key",
+		"ahto.source.v1.ListFoldersResponse.parent": "a folder's path on this machine",
+		"ahto.deps.v1.RepoPlan.skipped":             "pin files; the plan is judged by its repo",
+		"ahto.p2p.v1.PhoneItem.project":             "the owner's own screen, sent by the owner's Term to their paired phone",
+		"ahto.p2p.v1.PhoneAgent.project":            "the owner's own screen, sent by the owner's Term to their paired phone",
 	}
-	naming := regexp.MustCompile(`(^|_)(repos?|repository|repositories|repository_ids?|repo_ids?|repo_names?|task_ids?|project|identity_keys?)$`)
-	seen := map[protoreflect.FullName]bool{}
-	var walk func(protoreflect.MessageDescriptor)
-	walk = func(d protoreflect.MessageDescriptor) {
+	naming := regexp.MustCompile(`(^|_)(from_id|to_id|parent|artifact_ids?|skipped|cycle_ids|repos?|repository|repositories|repository_ids?|repo_ids?|repo_names?|task_ids?|project|identity_keys?)$`)
+	var seen map[protoreflect.FullName]bool
+	var walk func(protoreflect.MessageDescriptor, bool)
+	walk = func(d protoreflect.MessageDescriptor, asked bool) {
 		if seen[d.FullName()] {
 			return
 		}
 		seen[d.FullName()] = true
-		judged := map[protoreflect.Name]bool{"identity_key": true, "task_id": true}
-		for _, fd := range repoFields(d) {
-			judged[fd.Name()] = true
+		judged := map[protoreflect.Name]bool{"identity_key": true}
+		if asked {
+			for _, f := range askFields(d) {
+				judged[f.fd.Name()] = true
+			}
+		}
+		for _, f := range refFields(d) {
+			judged[f.fd.Name()] = true
 		}
 		for _, l := range nameLists(d) {
 			judged[l.fd.Name()] = true
@@ -475,24 +481,32 @@ func TestEveryNamingFieldIsJudged(t *testing.T) {
 		for i := range d.Fields().Len() {
 			fd := d.Fields().Get(i)
 			if fd.Message() != nil {
-				walk(fd.Message())
+				walk(fd.Message(), asked)
 			} else if fd.Kind() == protoreflect.StringKind && naming.MatchString(string(fd.Name())) && !judged[fd.Name()] && allowed[fd.FullName()] == "" {
-				t.Errorf("%s names a repository or a task and the never_share filter does not judge it", fd.FullName())
+				t.Errorf("%s names a repository or a task and never_share does not judge it (in a request: %v)", fd.FullName(), asked)
 			}
 		}
 	}
-	protoregistry.GlobalFiles.RangeFiles(func(fl protoreflect.FileDescriptor) bool {
-		for i := range fl.Services().Len() {
-			for ms, j := fl.Services().Get(i).Methods(), 0; j < ms.Len(); j++ {
-				if strings.HasPrefix(string(fl.Package()), "ahto.") {
-					walk(ms.Get(j).Output())
+	for _, asked := range []bool{false, true} {
+		seen = map[protoreflect.FullName]bool{}
+		protoregistry.GlobalFiles.RangeFiles(func(fl protoreflect.FileDescriptor) bool {
+			for i := range fl.Services().Len() {
+				for ms, j := fl.Services().Get(i).Methods(), 0; j < ms.Len(); j++ {
+					if !strings.HasPrefix(string(fl.Package()), "ahto.") {
+						continue
+					}
+					if asked {
+						walk(ms.Get(j).Input(), true)
+					} else {
+						walk(ms.Get(j).Output(), false)
+					}
 				}
 			}
+			return true
+		})
+		if len(seen) == 0 {
+			t.Errorf("nothing was checked (requests: %v)", asked)
 		}
-		return true
-	})
-	if len(seen) == 0 {
-		t.Error("no answer was checked")
 	}
 }
 

@@ -1,0 +1,120 @@
+{
+  "artifact": "art-eb9b6bb16154707b0d35",
+  "edges": [
+    {
+      "from": "cli",
+      "label": "argument",
+      "state": "new",
+      "style": "call",
+      "to": "link"
+    },
+    {
+      "from": "rpc",
+      "label": "invite field",
+      "state": "new",
+      "style": "call",
+      "to": "link"
+    },
+    {
+      "from": "link",
+      "label": "parts",
+      "state": "new",
+      "style": "data",
+      "to": "join"
+    },
+    {
+      "from": "join",
+      "label": "verify",
+      "style": "call",
+      "to": "open"
+    },
+    {
+      "from": "tests",
+      "label": "proves",
+      "state": "new",
+      "style": "call",
+      "to": "link"
+    }
+  ],
+  "height": 282,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "h": 56,
+      "id": "cli",
+      "kind": "app",
+      "name": "ahto p2p join",
+      "state": "changed",
+      "w": 260,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "service + ops.Join",
+      "h": 56,
+      "id": "rpc",
+      "kind": "gateway",
+      "name": "JoinNetwork",
+      "state": "changed",
+      "w": 260,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "token or link",
+      "h": 56,
+      "id": "link",
+      "kind": "app",
+      "name": "invite.ReadLink",
+      "state": "new",
+      "w": 260,
+      "x": 390,
+      "y": 70
+    },
+    {
+      "h": 56,
+      "id": "join",
+      "kind": "app",
+      "name": "joinNetwork",
+      "w": 180,
+      "x": 770,
+      "y": 70
+    },
+    {
+      "detail": "checks fingerprint",
+      "h": 56,
+      "id": "open",
+      "kind": "key",
+      "name": "invite.Open",
+      "state": "changed",
+      "w": 200,
+      "x": 1040,
+      "y": 70
+    },
+    {
+      "detail": "parser, CLI, service",
+      "h": 56,
+      "id": "tests",
+      "kind": "test",
+      "name": "Tests",
+      "state": "new",
+      "w": 260,
+      "x": 390,
+      "y": 210
+    },
+    {
+      "detail": "p2p.md, RFC 0034",
+      "h": 56,
+      "id": "docs",
+      "kind": "file",
+      "name": "Docs",
+      "state": "changed",
+      "w": 260,
+      "x": 20,
+      "y": 210
+    }
+  ],
+  "text": "ahto p2p join (changed)\nJoinNetwork (service + ops.Join) (changed)\ninvite.ReadLink (token or link) (new)\njoinNetwork\ninvite.Open (checks fingerprint) (changed)\nTests (parser, CLI, service) (new)\nDocs (p2p.md, RFC 0034) (changed)\nahto p2p join → invite.ReadLink: argument (new)\nJoinNetwork → invite.ReadLink: invite field (new)\ninvite.ReadLink → joinNetwork: parts (new)\njoinNetwork → invite.Open: verify\nTests → invite.ReadLink: proves (new)",
+  "title": "p2p join accepts the invite link",
+  "width": 1256
+}
