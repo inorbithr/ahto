@@ -57,6 +57,18 @@
   no_log: true
   when: ahto_tester_link | bool
 
+# The packages task of a normal run is not in this tag's path, and the write check below needs PyYAML.
+- name: Make sure python3-yaml is there (the write check of ahto.yaml uses it)
+  ansible.builtin.apt:
+    name: python3-yaml
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: ahto_manage_packages | bool  # on or off: removing the block runs the same check
+
+- name: Put the tester proxy setting in an existing ahto.yaml, or take it out (tasks/tester_link_config.yml)
+  ansible.builtin.include_tasks: tester_link_config.yml
+
 - name: Say where the password is (never what it is)
   ansible.builtin.debug:
     msg: >-
