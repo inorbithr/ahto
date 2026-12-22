@@ -32,6 +32,11 @@ func atHost(host string) context.Context {
 	return protocol.WithCaller(context.Background(), &protocol.Caller{SocketLocal: true, Host: host})
 }
 
+// atConsole is a call from the node's console: this machine's socket with the gateway's write token.
+func atConsole(host string) context.Context {
+	return protocol.WithCaller(context.Background(), &protocol.Caller{Loopback: true, SocketLocal: true, ConsoleToken: true, Host: host})
+}
+
 func mustMarshal(t *testing.T, r *identityv1.SignInRules) []byte {
 	t.Helper()
 	b, err := proto.MarshalOptions{Deterministic: true}.Marshal(r)
@@ -111,13 +116,20 @@ func TestFounderSignsInFirst(t *testing.T) {
 		t.Fatalf("a remote start did not wait for an admin: %v", ev)
 	}
 
-	// The first on this machine is the founder.
+	// In the founding window a caller on this machine's socket without the write token is told to
+	// send it; a caller off the socket starts an ordinary sign-in (above).
+	_, err = f.svc.StartProviderSignIn(atHost("127.0.0.1:8088"), req)
+	if status.Code(err) != codes.PermissionDenied || protocol.Reason(err) != protocol.ReasonWriteToken {
+		t.Fatalf("a socket-local start without the token = %v, want %s", err, protocol.ReasonWriteToken)
+	}
+
+	// The first from the console is the founder.
 	f.ps.Update(func(s *providertest.State) { s.Sub = "founder-google" })
 	dev = newDevice(t)
 	key, _ = p2p.KeyV2(dev)
 	h = sha256.Sum256(key)
 	req.DeviceKeyHash = h[:]
-	resp, err = f.svc.StartProviderSignIn(atHost("127.0.0.1:8088"), req)
+	resp, err = f.svc.StartProviderSignIn(atConsole("127.0.0.1:8088"), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +213,7 @@ func TestBeginURLFollowsHost(t *testing.T) {
 		"127.0.0.1:80":    "http://127.0.0.1:8088/signin/begin/",
 		"":                "http://127.0.0.1:8088/signin/begin/",
 	} {
-		resp, err := f.svc.StartProviderSignIn(atHost(host), &identityv1.StartProviderSignInRequest{Provider: identityv1.Provider_PROVIDER_GOOGLE, DeviceKeyHash: h[:]})
+		resp, err := f.svc.StartProviderSignIn(atConsole(host), &identityv1.StartProviderSignInRequest{Provider: identityv1.Provider_PROVIDER_GOOGLE, DeviceKeyHash: h[:]})
 		if err != nil || !strings.HasPrefix(resp.GetBeginUrl(), want) {
 			t.Fatalf("host %q: begin_url %q (%v), want prefix %q", host, resp.GetBeginUrl(), err, want)
 		}
@@ -221,7 +233,7 @@ func TestCancelSignIn(t *testing.T) {
 	dev := newDevice(t)
 	key, _ := p2p.KeyV2(dev)
 	h := sha256.Sum256(key)
-	resp, err := f.svc.StartProviderSignIn(atHost("127.0.0.1:8088"), &identityv1.StartProviderSignInRequest{Provider: identityv1.Provider_PROVIDER_GOOGLE, DeviceKeyHash: h[:]})
+	resp, err := f.svc.StartProviderSignIn(atConsole("127.0.0.1:8088"), &identityv1.StartProviderSignInRequest{Provider: identityv1.Provider_PROVIDER_GOOGLE, DeviceKeyHash: h[:]})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +285,7 @@ func TestCancelSignInDropsRequestAndBinding(t *testing.T) {
 		return signInStart{resp: resp, dev: dev, key: key}, resp
 	}
 	// the founder's sign-in offers its binding; cancelling it spends the token
-	s, resp := owner("f", atHost("127.0.0.1:8088"))
+	s, resp := owner("f", atConsole("127.0.0.1:8088"))
 	b := f.browser()
 	b.get(f.via(t, b, s))
 	ev := f.watch(t, resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_BIND_DEVICE)
@@ -337,6 +349,59 @@ func TestSignInRequestsCapAndDedupe(t *testing.T) {
 	over, _ := later("one-too-many")
 	if ev := f.watch(t, over.GetSignInId(), identityv1.WatchSignInResponse_STATE_REFUSED); ev.GetReason() != p2p.ReasonJoinRequestsFull {
 		t.Fatalf("past the cap: %v", ev)
+	}
+}
+
+// The write-token refusal is the first check and writes nothing: no sign-in, no waiting entry, no
+// binding is stored. After the first account is linked the same caller starts an ordinary sign-in.
+func TestFounderWindowRefusalWritesNothing(t *testing.T) {
+	f, _ := foundingFix(t)
+	f.svc.foundSignIn()
+	dev := newDevice(t)
+	key, _ := p2p.KeyV2(dev)
+	h := sha256.Sum256(key)
+	req := &identityv1.StartProviderSignInRequest{Provider: identityv1.Provider_PROVIDER_GOOGLE, DeviceKeyHash: h[:]}
+	_, err := f.svc.StartProviderSignIn(atHost("127.0.0.1:8088"), req)
+	if status.Code(err) != codes.PermissionDenied || protocol.Reason(err) != protocol.ReasonWriteToken {
+		t.Fatalf("start without the token = %v, want %s", err, protocol.ReasonWriteToken)
+	}
+	// A phone's sign-in in the window is untouched by the check (whatever else refuses it).
+	mreq := &identityv1.StartProviderSignInRequest{Provider: req.Provider, DeviceKeyHash: req.DeviceKeyHash, Mobile: true}
+	if _, err := f.svc.StartProviderSignIn(atHost("127.0.0.1:8088"), mreq); protocol.Reason(err) == protocol.ReasonWriteToken {
+		t.Fatalf("a mobile start got the write-token refusal: %v", err)
+	}
+	g := &f.svc.sso
+	g.mu.Lock()
+	n := len(g.byState) + len(g.byID) + len(g.byBegin) + len(g.binds) + len(g.requests)
+	g.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("the refusal stored %d entries", n)
+	}
+	// The console claims the founder; then the same socket-local caller is an ordinary newcomer.
+	f.ps.Update(func(s *providertest.State) { s.Sub = "founder-google" })
+	resp, err := f.svc.StartProviderSignIn(atConsole("127.0.0.1:8088"), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := f.browser()
+	b.get(f.via(t, b, signInStart{resp: resp, dev: dev, key: key}))
+	ev := f.watch(t, resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_BIND_DEVICE)
+	if _, _, err := f.bind(ev.GetBindingToken(), dev); err != nil {
+		t.Fatal(err)
+	}
+	f.ps.Update(func(s *providertest.State) { s.Sub = "second" })
+	dev = newDevice(t)
+	key, _ = p2p.KeyV2(dev)
+	h = sha256.Sum256(key)
+	req.DeviceKeyHash = h[:]
+	resp, err = f.svc.StartProviderSignIn(atHost("127.0.0.1:8088"), req)
+	if err != nil {
+		t.Fatalf("after the first link: %v", err)
+	}
+	b = f.browser()
+	b.get(f.via(t, b, signInStart{resp: resp, dev: dev, key: key}))
+	if ev := f.watch(t, resp.GetSignInId(), identityv1.WatchSignInResponse_STATE_PENDING_APPROVAL); ev.GetRequestId() == "" {
+		t.Fatalf("after the first link a socket-local start did not wait: %v", ev)
 	}
 }
 

@@ -46,6 +46,11 @@ const (
 
 // Options is what the gateway needs besides its settings.
 type Options struct {
+	// ConsoleToken is the token that marks a caller as the node's console (Caller.Console) when
+	// it differs from the write token: a gateway with sign-in on and no allow_remote requires no
+	// write token, but its console still proves itself with the kept one `ahto write-token`
+	// prints. It never gates a write. Empty: the write token is used.
+	ConsoleToken string
 	// Version and Environment are reported by the base service and the MCP server.
 	Version, Environment string
 	// Logger receives one line per forwarded call and the registry's warnings.
@@ -185,21 +190,22 @@ type Local struct {
 
 // Gateway holds the backends and the table of what they offer.
 type Gateway struct {
-	streams    holds       // the open streams of each person
-	open       openStreams // the rechecked streams of each person, for Kick
-	settings   Settings
-	opts       Options
-	started    time.Time
-	claimLimit time.Duration  // bounds the record write of a key, and the Outcome call of a stale one
-	trusted    []netip.Prefix // protocol.trusted_proxies, parsed
-	signInPeer []netip.Prefix // protocol.sign_in_peers, parsed
-	writeToken string         // required in the Ahto-Write header on writes when identity is off (atlas/studies/0036)
-	backends   []*backend     // base first, then by name; the slice never changes
-	pipe       *inproc.Pipe   // the local services
-	passthru   *grpc.Server   // the gRPC surface
-	broker     broker         // the MQTT surface
-	ctx        context.Context
-	cancel     context.CancelFunc
+	streams      holds       // the open streams of each person
+	open         openStreams // the rechecked streams of each person, for Kick
+	settings     Settings
+	opts         Options
+	started      time.Time
+	claimLimit   time.Duration  // bounds the record write of a key, and the Outcome call of a stale one
+	trusted      []netip.Prefix // protocol.trusted_proxies, parsed
+	signInPeer   []netip.Prefix // protocol.sign_in_peers, parsed
+	consoleToken string         // the token behind Caller.Console: Options.ConsoleToken, else writeToken
+	writeToken   string         // required in the Ahto-Write header on writes when identity is off (atlas/studies/0036)
+	backends     []*backend     // base first, then by name; the slice never changes
+	pipe         *inproc.Pipe   // the local services
+	passthru     *grpc.Server   // the gRPC surface
+	broker       broker         // the MQTT surface
+	ctx          context.Context
+	cancel       context.CancelFunc
 
 	requests, calls, global, wrongTokens *limiter     // nil when off (atlas/rfc/0032)
 	testerLink                           *testerLink  // a proxy's tester vouching, nil unless protocol.limits.tester_proxy is set
@@ -258,7 +264,11 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 	if opts.Version == "" {
 		opts.Version = "dev"
 	}
-	g := &Gateway{settings: settings, opts: opts, started: time.Now(), claimLimit: DefaultTimeout, writeToken: settings.WriteToken,
+	console := opts.ConsoleToken
+	if settings.WriteToken != "" {
+		console = settings.WriteToken
+	}
+	g := &Gateway{consoleToken: console, settings: settings, opts: opts, started: time.Now(), claimLimit: DefaultTimeout, writeToken: settings.WriteToken,
 		requests: newLimiter(settings.Limits.Requests), calls: newLimiter(settings.Limits.Calls), global: newLimiter(settings.Limits.Global),
 		wrongTokens:    newLimiter(settings.Limits.WrongToken),
 		testerRequests: newLimiter(settings.Limits.Tester.Requests), testerCalls: newLimiter(settings.Limits.Tester.Calls)}

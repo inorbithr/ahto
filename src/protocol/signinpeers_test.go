@@ -86,6 +86,17 @@ func TestSignInPeers(t *testing.T) {
 			t.Error("a container that is not the listed address must not be a local browser")
 		}
 	})
+	t.Run("never the console", func(t *testing.T) {
+		// A bridge peer that sends the gateway's write token is still no console: SignInLocal feeds
+		// neither ConsoleToken nor Console(), and the founder claim reads Console().
+		_, c := runAt(t, "/signin/begin/x", on, bridge, "127.0.0.1:8088", "Ahto-Write", "t")
+		if !c.SignInLocal || c.ConsoleToken || c.Console() || c.IsLoopback() || c.LocalSocket() {
+			t.Errorf("caller %+v: want SignInLocal alone", c)
+		}
+		if (&Caller{SignInLocal: true, ConsoleToken: true}).Console() {
+			t.Error("Console() must not read SignInLocal")
+		}
+	})
 	t.Run("trusted proxy wins", func(t *testing.T) {
 		both := on
 		both.TrustedProxies = AddressList{"172.17.0.1"}

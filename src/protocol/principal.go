@@ -68,7 +68,11 @@ type Caller struct {
 	// protocol.sign_in_peers) with a loopback Host and Origin and no forwarding header. Only the
 	// sign-in routes read it (LocalBrowser); it is never Loopback and opens nothing else.
 	SignInLocal bool
-	TLS         bool
+	// ConsoleToken: the request is on this machine's socket (Loopback or SocketLocal) and sends
+	// the gateway's write token, whatever allow_remote says (guard). Only identity reads it, to
+	// tell the node's own console from a loopback hop that any forwarder looks like.
+	ConsoleToken bool
+	TLS          bool
 	// remotePublic: a public node answers a caller that is not on this machine, so the session cookie is
 	// Secure even when TLS ended at a proxy in front.
 	remotePublic bool
@@ -101,6 +105,10 @@ func (c *Caller) LocalSocket() bool { return c != nil && (c.Loopback || c.Socket
 // LocalBrowser reports whether c is a browser the sign-in routes may answer: LocalSocket, or
 // SignInLocal. False for nil.
 func (c *Caller) LocalBrowser() bool { return c.LocalSocket() || c != nil && c.SignInLocal }
+
+// Console reports whether c is the node's own console: on this machine's socket and carrying
+// the gateway's write token (ConsoleToken). False for nil.
+func (c *Caller) Console() bool { return c != nil && c.ConsoleToken && c.LocalSocket() }
 
 // Authorize decides one call before it reaches its backend: the person it runs as ("" for
 // none), or the status that refuses it. c is nil for a call with no Caller. It runs on

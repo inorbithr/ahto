@@ -133,6 +133,7 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		// Origin are this machine's and no proxy marked it. Nothing else reads the flag.
 		caller.SignInLocal = !local && !proxied && len(g.signInPeer) > 0 && strings.HasPrefix(r.URL.Path, "/signin/") && g.signInPeerAddr(r.RemoteAddr) && !g.trustedPeer(r.RemoteAddr) &&
 			loopback.Addr(r.Host) && (origin == "" || LoopbackOrigin(origin))
+		caller.ConsoleToken = local && g.consoleTokenOK(caller.WriteToken)
 		caller.Host = g.reachedAt(r)
 		caller.Addr = v.client
 		caller.remotePublic = g.opts.Public && !local // a public node sits behind a proxy that ends TLS: its session cookie is Secure whatever the hop to it
