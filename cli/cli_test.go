@@ -3,9 +3,13 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -99,6 +103,47 @@ func TestBadSettingsStopTheCommand(t *testing.T) {
 	} {
 		if cfg, _, err := run(t, args...); err == nil {
 			t.Errorf("%v: accepted, printed %+v", args, cfg)
+		}
+	}
+}
+
+// Only an exit a command asked for (ucli.Exit) ends the process inside the library. A failed
+// child process has an exit code too; wrapped in an error of ours it comes back from Run, so
+// main prints it as "ahto: ..." and picks the exit code.
+func TestOnlyOurExitsEndTheProcess(t *testing.T) {
+	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT"} {
+		t.Setenv(EnvPrefix+k, "")
+	}
+	child := exec.CommandContext(t.Context(), os.Args[0], "-no-such-flag").Run()
+	if _, ok := errors.AsType[*exec.ExitError](child); !ok {
+		t.Fatalf("the child did not fail with an exit code: %v", child)
+	}
+	exiter, errWriter := ucli.OsExiter, ucli.ErrWriter
+	t.Cleanup(func() { ucli.OsExiter, ucli.ErrWriter = exiter, errWriter })
+	for name, c := range map[string]struct {
+		err    error
+		code   int // -1: the library must not exit
+		stderr string
+	}{
+		"a wrapped child failure": {fmt.Errorf("read the commit: %w", child), -1, ""},
+		"a plain error":           {errors.New("no such repository"), -1, ""},
+		"an exit we asked for":    {ucli.Exit("two tests failed", 3), 3, "two tests failed\n"},
+		"a silent exit":           {ucli.Exit("", 4), 4, ""},
+	} {
+		code, printed := -1, bytes.Buffer{}
+		ucli.OsExiter, ucli.ErrWriter = func(n int) { code = n }, &printed
+		cmd := New("test")
+		cmd.Writer, cmd.ErrWriter = io.Discard, io.Discard
+		cmd.Commands = append(cmd.Commands, &ucli.Command{
+			Name: "group",
+			Commands: []*ucli.Command{{
+				Name:   "fail",
+				Action: func(context.Context, *ucli.Command) error { return c.err },
+			}},
+		})
+		err := cmd.Run(t.Context(), []string{"ahto", "group", "fail"})
+		if !errors.Is(err, c.err) || code != c.code || printed.String() != c.stderr {
+			t.Errorf("%s: returned %v, exit code %d, printed %q", name, err, code, printed.String())
 		}
 	}
 }
