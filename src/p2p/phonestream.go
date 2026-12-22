@@ -369,7 +369,9 @@ func (h *PhoneHub) RefuseDetail(c *PhoneConn, frame []byte, reason string) {
 	if len(id) > phoneMaxID {
 		id = id[:phoneMaxID]
 	}
-	c.offer(phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Detail{Detail: &p2pv1.PhoneDetailReply{RequestId: string(id), Refused: reason}}}))
+	h.mu.Lock()
+	h.offerDetail(c, string(id), nil, reason)
+	h.mu.Unlock()
 }
 
 // helloRefusal is why first is not a hello for network, or "" when it is one.
