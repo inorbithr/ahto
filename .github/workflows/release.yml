@@ -485,10 +485,11 @@ jobs:
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
             "${notes[@]}" --generate-notes --title "ahto $TAG"
 
-  # The rehearsal of the container image, by hand only: builds both targets from this run's Linux
-  # archives and runs the smoke and claude-image checks of the `image` job (the same composite
-  # action), so a tag is never the first run of that leg (issue 1773). No environment, no login,
-  # no push: nothing here reaches ghcr.io or a secret.
+  # The rehearsal of the container image, by hand only: runs every check of the `image` job
+  # (the same composite action, .github/actions/image-checks) on this run's Linux archives, so a tag
+  # is never the first run of one (issue 1773). No environment, no login, no push: nothing here
+  # reaches ghcr.io or a secret. What only a tag can run stays in `image`: the two-architecture
+  # build, the push and the attestation.
   rehearse-image:
     name: rehearse the container image (no push)
     needs: build
@@ -554,18 +555,11 @@ jobs:
         run: scripts/verify-release.sh "$TAG" dist
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # The image is built and checked before the registry login, so none of these steps
-      # runs with credentials loaded (#1147). The rehearsal runs the same steps (rehearse-image).
+      # runs with credentials loaded (#1147). The rehearsal runs the same action (rehearse-image),
+      # so a new check goes into the action, not here (issue 1773).
       - uses: $/.github/actions/image-checks
         with:
           tag: ${{ github.ref_name }}
-      # A new agent's path against the image about to be pushed (#1147): nothing is pushed
-      # when it fails. go runs the MCP half of the check; docker is the runner's.
-      - uses: $/.github/actions/mise
-        with:
-          install_args: go
-      - run: mise run agent:path
-        env:
-          AHTO_IMAGE: ahto:smoke
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
