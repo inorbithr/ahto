@@ -1,0 +1,150 @@
+{
+  "artifact": "art-777aaa4dae151eb7b3a1",
+  "edges": [
+    {
+      "from": "caller",
+      "label": "request",
+      "style": "call",
+      "to": "gate"
+    },
+    {
+      "from": "answer",
+      "label": "answer",
+      "style": "data",
+      "to": "caller"
+    },
+    {
+      "from": "gate",
+      "label": "reads",
+      "state": "new",
+      "style": "call",
+      "to": "names"
+    },
+    {
+      "from": "answer",
+      "label": "reads",
+      "style": "call",
+      "to": "names"
+    },
+    {
+      "from": "names",
+      "label": "task ids",
+      "state": "new",
+      "style": "call",
+      "to": "tasks"
+    },
+    {
+      "from": "names",
+      "label": "ids, sha256",
+      "state": "new",
+      "style": "call",
+      "to": "arts"
+    },
+    {
+      "from": "names",
+      "label": "repositories",
+      "style": "call",
+      "to": "list"
+    },
+    {
+      "from": "test",
+      "label": "no field forgotten",
+      "state": "changed",
+      "style": "flow",
+      "to": "names"
+    }
+  ],
+  "height": 406,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "not on this machine",
+      "h": 60,
+      "id": "caller",
+      "kind": "person",
+      "name": "Caller",
+      "w": 160,
+      "x": 20,
+      "y": 160
+    },
+    {
+      "detail": "asksBarred: every name in a request",
+      "h": 70,
+      "id": "gate",
+      "kind": "key",
+      "name": "barredCall",
+      "state": "changed",
+      "w": 240,
+      "x": 260,
+      "y": 60
+    },
+    {
+      "detail": "rows, records, link ends, name lists",
+      "h": 70,
+      "id": "answer",
+      "kind": "key",
+      "name": "Redact",
+      "state": "changed",
+      "w": 240,
+      "x": 260,
+      "y": 260
+    },
+    {
+      "detail": "one field list per message type",
+      "h": 70,
+      "id": "names",
+      "kind": "file",
+      "name": "scrubPlan",
+      "state": "changed",
+      "w": 220,
+      "x": 580,
+      "y": 160
+    },
+    {
+      "detail": "a task's own and its issue's",
+      "h": 70,
+      "id": "tasks",
+      "kind": "db",
+      "name": "RepositoriesOf",
+      "state": "new",
+      "w": 240,
+      "x": 900,
+      "y": 40
+    },
+    {
+      "detail": "judged by their project",
+      "h": 70,
+      "id": "arts",
+      "kind": "db",
+      "name": "Artifacts and blobs",
+      "state": "new",
+      "w": 240,
+      "x": 900,
+      "y": 160
+    },
+    {
+      "detail": "p2p shares, unchanged",
+      "h": 70,
+      "id": "list",
+      "kind": "file",
+      "name": "never_share list",
+      "w": 240,
+      "x": 900,
+      "y": 280
+    },
+    {
+      "detail": "walks every request and answer",
+      "h": 70,
+      "id": "test",
+      "kind": "test",
+      "name": "Naming-field test",
+      "state": "changed",
+      "w": 260,
+      "x": 560,
+      "y": 320
+    }
+  ],
+  "text": "Caller (not on this machine)\nbarredCall (asksBarred: every name in a request) (changed)\nRedact (rows, records, link ends, name lists) (changed)\nscrubPlan (one field list per message type) (changed)\nRepositoriesOf (a task's own and its issue's) (new)\nArtifacts and blobs (judged by their project) (new)\nnever_share list (p2p shares, unchanged)\nNaming-field test (walks every request and answer) (changed)\nCaller → barredCall: request\nRedact → Caller: answer\nbarredCall → scrubPlan: reads (new)\nRedact → scrubPlan: reads\nscrubPlan → RepositoriesOf: task ids (new)\nscrubPlan → Artifacts and blobs: ids, sha256 (new)\nscrubPlan → never_share list: repositories\nNaming-field test → scrubPlan: no field forgotten (changed)",
+  "title": "Never-share: one field list for the gate and the answers",
+  "width": 1156
+}

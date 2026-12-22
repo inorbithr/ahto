@@ -215,13 +215,13 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 
 // barredCall says whether a call that the node's own owner does not make must be refused for the
 // never_share list (atlas/rfc/0062). It is refused when it names a barred repository, or a task,
-// an artifact or a blob of one, anywhere in the request (asksBarred), when it is a free SQL query (RunQuery, StreamQuery: no filter can narrow
-// SQL) and the lake holds a barred repository, or when it is a read that leaves its repository
-// field empty ("every repository") and its answer has no list of repositories' rows to filter
-// (Redact) or it picks one repository by a commit (picksOne), again only while the lake holds
-// one. Every other call is served and its answer is
-// filtered by Redact. A caller on this machine (Loopback) and a credential on this node's own
-// agent list are the owner and are not held to it. With no list it costs one atomic load.
+// an artifact or a blob of one, anywhere in the request (asksBarred). While the lake holds a barred
+// repository it is also refused when it is a free SQL query (RunQuery, StreamQuery: no filter can
+// narrow SQL), or a read that leaves its repository field empty ("every repository") and either
+// has no list of repositories' rows in its answer to filter (Redact) or picks one repository by a
+// commit (picksOne). Every other call is served and its answer is filtered by Redact. A caller on
+// this machine (Loopback) and a credential on this node's own agent list are the owner and are not
+// held to it. With no list it costs one atomic load.
 func (s *Service) barredCall(c *protocol.Caller, cred []byte, rpc *transcode.Rpc, req proto.Message) bool {
 	if !s.Shares.Barring() || s.ownerCall(c, cred) {
 		return false
@@ -414,9 +414,8 @@ func repoFields(d protoreflect.MessageDescriptor) []protoreflect.FieldDescriptor
 // takes the records of barred repositories out of each answer, and nil otherwise. A record is
 // about a barred repository when it, or a message it holds, carries an identity_key or a field of
 // refFields that belongs to one. An element of a list is dropped, and so is a name in a list of
-// names (nameLists), so
-// one entry never refuses ListRepositories, WatchSnapshots, Search and the lists of tasks and
-// activity. An answer that is itself such a record is refused as not found on a read, and comes
+// names (nameLists), so one entry never refuses ListRepositories, WatchSnapshots, Search and the
+// lists of tasks and activity. An answer that is itself such a record is refused as not found on a read, and comes
 // back empty on a write, which has happened by then and must not read as failed. Totals and
 // counts that a backend summed over every repository are not recomputed (atlas/rfc/0062).
 func (s *Service) Redact(c *protocol.Caller, rpc *transcode.Rpc) func(proto.Message) error {
