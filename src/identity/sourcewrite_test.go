@@ -23,7 +23,7 @@ import (
 )
 
 // rpcOf is the rpc of a service in the given file, as the gateway would serve it.
-func rpcOf(t *testing.T, backend string, md protoreflect.MethodDescriptor) *transcode.Rpc {
+func rpcOf(t testing.TB, backend string, md protoreflect.MethodDescriptor) *transcode.Rpc {
 	t.Helper()
 	if md == nil {
 		t.Fatal("no such method")

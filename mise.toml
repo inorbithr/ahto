@@ -431,7 +431,7 @@ description = "Prove the sandbox workflow's live-test check: each live host test
 run = "scripts/sandbox-live-check-test.sh"
 
 [tasks."deploy:check:test"]
-description = "Prove deploy-check.sh refuses a recursing mise shim for uv and the ansible tools within seconds (fake shims only), and that the Cloudflare ranges check names each difference (stub lists)"
+description = "Prove deploy-check.sh refuses a recursing mise shim for uv and the ansible tools within seconds (fake shims only), that the Cloudflare ranges check names each difference (stub lists), and that the converge container setup retries and fails with its log (fake docker)"
 run = "scripts/deploy-check-test.sh"
 
 [tasks."deploy:env:test"]

@@ -1,0 +1,118 @@
+{
+  "artifact": "art-6077ffa56c071e6c6019",
+  "edges": [
+    {
+      "from": "check",
+      "label": "pull, galaxy",
+      "state": "new",
+      "style": "call",
+      "to": "retry"
+    },
+    {
+      "from": "box",
+      "label": "apt, pip",
+      "state": "new",
+      "style": "call",
+      "to": "retry"
+    },
+    {
+      "from": "retry",
+      "label": "download",
+      "style": "data",
+      "to": "net"
+    },
+    {
+      "from": "check",
+      "label": "waits while running",
+      "state": "changed",
+      "style": "call",
+      "to": "box"
+    },
+    {
+      "from": "check",
+      "label": "on failure",
+      "state": "new",
+      "style": "fail",
+      "to": "log"
+    },
+    {
+      "from": "test",
+      "label": "proves",
+      "state": "ok",
+      "style": "call",
+      "to": "check"
+    }
+  ],
+  "height": 366,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "deploy-check.sh",
+      "h": 70,
+      "id": "check",
+      "kind": "app",
+      "name": "ansible-docker check",
+      "state": "changed",
+      "w": 240,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "5 s, then 10 s",
+      "h": 70,
+      "id": "retry",
+      "kind": "app",
+      "name": "retry: 3 tries",
+      "state": "new",
+      "w": 220,
+      "x": 340,
+      "y": 20
+    },
+    {
+      "detail": "registry, apt, PyPI, Galaxy",
+      "h": 70,
+      "id": "net",
+      "kind": "cloud",
+      "name": "Package sources",
+      "w": 240,
+      "x": 660,
+      "y": 20
+    },
+    {
+      "detail": "/ready only on success",
+      "h": 70,
+      "id": "box",
+      "kind": "app",
+      "name": "Setup container",
+      "state": "changed",
+      "w": 220,
+      "x": 340,
+      "y": 220
+    },
+    {
+      "detail": "last 60 lines",
+      "h": 70,
+      "id": "log",
+      "kind": "file",
+      "name": "docker logs tail",
+      "state": "new",
+      "w": 240,
+      "x": 660,
+      "y": 220
+    },
+    {
+      "detail": "fake docker, old fails",
+      "h": 70,
+      "id": "test",
+      "kind": "test",
+      "name": "deploy-check-test.sh",
+      "state": "ok",
+      "w": 240,
+      "x": 20,
+      "y": 280
+    }
+  ],
+  "text": "ansible-docker check (deploy-check.sh) (changed)\nretry: 3 tries (5 s, then 10 s) (new)\nPackage sources (registry, apt, PyPI, Galaxy)\nSetup container (/ready only on success) (changed)\ndocker logs tail (last 60 lines) (new)\ndeploy-check-test.sh (fake docker, old fails) (ok)\nansible-docker check → retry: 3 tries: pull, galaxy (new)\nSetup container → retry: 3 tries: apt, pip (new)\nretry: 3 tries → Package sources: download\nansible-docker check → Setup container: waits while running (changed)\nansible-docker check → docker logs tail: on failure (new)\ndeploy-check-test.sh → ansible-docker check: proves (ok)",
+  "title": "ansible-converge container setup: retry and logs (issue 1727)",
+  "width": 916
+}
