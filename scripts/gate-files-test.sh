@@ -25,7 +25,7 @@ chmod +x "$t/gh"
 # files <path>[<old path] ...: the pull request's changed files, with a matching count.
 files() {
   jq -n '$ARGS.positional | map(split("<") | {filename: .[0]} + (if .[1] then {previous_filename: .[1]} else {} end))' --args "$@" >"$t/files"
-  jq -n --arg h "$h" --argjson n "$#" '{head: {sha: $h}, changed_files: $n}' >"$t/pr"
+  jq -n --arg h "$h" --argjson n "$#" '{head: {sha: $h}, changed_files: $n, base: {ref: "main", repo: {default_branch: "main"}}}' >"$t/pr"
 }
 # comment <login> <body> [edited]: the only comment on the pull request.
 comment() {
@@ -34,7 +34,7 @@ comment() {
 }
 want() { # want <exit code> <what is tested>
   local got=0
-  T="$t" PATH="$t:$PATH" GH_REPO=o/r "$here/gate-files.sh" 7 "$h" >"$t/log" 2>&1 || got=$?
+  T="$t" PATH="${broken:+$t/$broken:}$t:$PATH" GH_REPO=o/r "$here/gate-files.sh" 7 "$h" >"$t/log" 2>&1 || got=$?
   [ "$got" = "$1" ] || { echo "FAIL: $2: exit $got, want $1" >&2; cat "$t/log" >&2; exit 1; }
 }
 
@@ -43,7 +43,9 @@ files src/lake/writer.go docs/lake.md ui/app/src/ci/view.ts atlas/rfc/0015-x.md 
 want 0 "an ordinary pull request"
 for f in .github/workflows/ci.yml .github/CODEOWNERS mise.toml mise.lock .mise.toml mise.local.toml \
   .mise/tasks/lint .config/mise.toml ci/checks.json scripts/gate-files.sh entrypoint/check/main.go \
-  src/check/run.go .golangci.yml .gitleaks.toml .gitleaksignore; do
+  src/check/run.go .golangci.yml .gitleaks.toml .gitleaksignore \
+  .tool-versions proto/buf.yaml proto/buf.gen.yaml ui/app/buf.gen.yaml deploy/ansible/.ansible-lint \
+  deploy/ansible/.yamllint deploy/terraform/.tflint.hcl; do
   files docs/lake.md "$f"
   want 1 "$f changed without a yes"
 done
@@ -71,4 +73,26 @@ jq '.changed_files = 3001' "$t/pr" >"$t/p" && mv "$t/p" "$t/pr"
 want 2 "a cut list of files"
 jq --arg o "$old" '.head.sha = $o | .changed_files = 1' "$t/pr" >"$t/p" && mv "$t/p" "$t/pr"
 want 2 "a head that moved on"
+
+# A list against another base says nothing about main, with or without a gate file in it.
+files docs/lake.md
+jq '.base.ref = "feat/stacked"' "$t/pr" >"$t/p" && mv "$t/p" "$t/pr"
+want 2 "a base that is not the default branch"
+grep -qE '^ *types: .*\bedited\b' "$here/../.github/workflows/gate-files.yml" ||
+  { echo "FAIL: a changed base must run the check again" >&2; exit 1; }
+
+# A tool that fails while it reads the list never means "no gate file changed".
+breaks() { # breaks <tool> <argument that makes it fail>
+  mkdir -p "$t/no-$1"
+  printf '#!/usr/bin/env bash\ncase "$*" in *%s*) exit 5 ;; esac\nexec %q "$@"\n' "$2" "$(command -v "$1")" >"$t/no-$1/$1"
+  chmod +x "$t/no-$1/$1"
+}
+breaks jq gsub
+breaks grep golangci
+breaks sort -u
+echo '[]' >"$t/comments"
+files ci/checks.json
+for tool in jq grep sort; do
+  broken="no-$tool" want 2 "$tool fails"
+done
 echo "gate-files: ok"

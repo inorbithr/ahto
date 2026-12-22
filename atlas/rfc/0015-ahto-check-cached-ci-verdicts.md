@@ -436,10 +436,15 @@ Diagram: art-1a378fef76c28609b96d (artifacts/diagrams/gate-files-need-the-owners
     comment with the line `gate: yes <full head commit>`. A new commit needs a new yes, and an
     edited comment does not count. Then the failed job is run again
     (`gh run rerun <run> --failed`).
-  - It cannot tell (the list is cut, the head moved, GitHub does not answer): it is red.
+  - It cannot tell (the list is cut, the head moved, the base is not `main`, a tool fails, GitHub
+    does not answer): it is red. The list is made against the pull request's base, so the check
+    also runs again when the base is changed.
 - Gate files: `.github/`, `ci/`, `scripts/`, `entrypoint/check/`, `src/check/`, every mise file,
-  `.golangci.*` and `.gitleaks*`. `scripts/` stays in although it is the largest group, because
+  `.tool-versions`, and the linters' rules: `.golangci.*`, `.gitleaks*`, `buf*.yaml`,
+  `.ansible-lint`, `.yamllint`, `.tflint.hcl`. `scripts/` stays in although it is the largest group, because
   the checks run those scripts.
+- Limit: `ui/app/package.json` and `ui/app/tsconfig*.json` stay outside for now, although the
+  UI's own checks read them (4 of the last 200 commits under `ui/app` changed one).
 - Not chosen: "Require review from Code Owners". The owner's own pull requests would wait for a
   second person, and there is none.
 - Next: signed answers (ADR 0091) can replace the comment once a merge uses them. Making
@@ -450,6 +455,8 @@ Diagram: art-1a378fef76c28609b96d (artifacts/diagrams/gate-files-need-the-owners
   only `main` and passes the pull request's number and commit through the environment, so that one
   line carries `# zizmor: ignore[dangerous-triggers]` with the reason. The rule stays on for every
   other workflow.
-- Proof (2026-12-23): `scripts/gate-files-test.sh` runs the script against a fake `gh`. Against
+- Proof (2026-12-23): `scripts/gate-files-test.sh` runs the script against a fake `gh`: held and
+  opened, an old commit, an edited comment, a moved file, a cut list, a base other than `main`, a
+  failing `jq` or `grep` (red, never a pass), and the lint rule files. Against
   GitHub, read only: #1994 and #1975 are held (they change `mise.toml` and scripts, `mise.toml`
   and `ci/Dockerfile`), #1993 and #1992 pass. The workflow itself first runs after it is on `main`.

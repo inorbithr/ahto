@@ -17,12 +17,18 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # What decides a verdict: the workflows, the task runner and its tools, the check list and the
 # program that runs it, the linters' rules, and the scripts the checks run.
-gate='^(\.github/|ci/|scripts/|entrypoint/check/|src/check/|(.*/)?\.?mise(\.[^/]*)?\.(toml|lock)$|(.*/)?\.?mise/|\.golangci\.|\.gitleaks)'
+gate='^(\.github/|ci/|scripts/|entrypoint/check/|src/check/|(.*/)?\.?mise(\.[^/]*)?\.(toml|lock)$|(.*/)?\.?mise/|(.*/)?\.tool-versions$|(.*/)?\.(golangci\.|gitleaks|ansible-lint|yamllint|tflint\.)|(.*/)?buf(\.[^/]*)?\.yaml$)'
 
-read -r now count < <(gh api "repos/$repo/pulls/$pr" --jq '"\(.head.sha) \(.changed_files)"') ||
+read -r now count base main < <(gh api "repos/$repo/pulls/$pr" \
+  --jq '"\(.head.sha) \(.changed_files) \(.base.ref) \(.base.repo.default_branch)"') ||
   { echo "::error::could not read pull request $pr" >&2; exit 2; }
 if [ "$now" != "$head" ]; then
   echo "::error::the head is now $now, not $head: the run for the newer commit decides" >&2
+  exit 2
+fi
+# GitHub lists the changes against the pull request's base, so only a list against main counts.
+if [ -z "$main" ] || [ "$base" != "$main" ]; then
+  echo "::error::the base is $base, not the default branch, so this cannot tell" >&2
   exit 2
 fi
 
@@ -34,7 +40,11 @@ if [ "$listed" != "$count" ]; then
   echo "::error::GitHub listed $listed of $count changed files, so this cannot tell" >&2
   exit 2
 fi
-hits="$(printf '%s\n' "$files" | jq -r '.[] | gsub("[\\n\\r]"; "?")' | grep -E "$gate" | sort -u || true)"
+paths="$(printf '%s\n' "$files" | jq -r '.[] | gsub("[\\n\\r]"; "?")' | sort -u)" ||
+  { echo "::error::could not read the list of changed files" >&2; exit 2; }
+# grep answers 1 for "no match"; anything above is a failure and never means "no gate file".
+hits="$(printf '%s\n' "$paths" | grep -E "$gate")" || [ $? -eq 1 ] ||
+  { echo "::error::could not compare the changed files" >&2; exit 2; }
 if [ -z "$hits" ]; then
   echo "No gate file changed."
   exit 0
