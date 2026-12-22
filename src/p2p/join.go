@@ -265,7 +265,7 @@ func (nd *Node) answerJoinQuery(w network.Stream, from peer.ID) error {
 		if live {
 			st = JoinAdmitted
 		}
-	} else if _, ok := nd.pair.pending(from.String(), ""); ok {
+	} else if _, ok := nd.pair.pending(from, ""); ok {
 		st = JoinPending
 	}
 	return writeStatus(w, 0, []byte{byte(st)})

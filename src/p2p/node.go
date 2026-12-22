@@ -729,10 +729,20 @@ func (nd *Node) enforce() []peer.ID {
 }
 
 // cutIfDenied closes the connections of id when p does not allow it, and reports whether
-// it did. enforce and the connect event share it, so there is one allow check.
+// it did. enforce and the connect event share it, so there is one allow check. A pairing slot
+// has its own 30 seconds: its connections stay, and any other connection of the peer closes.
 func (nd *Node) cutIfDenied(p *Policy, id peer.ID) bool {
-	if p.Allowed(id) || nd.pair.lookup(id) != nil { // a pairing peer has its own 30 seconds
+	if p.Allowed(id) {
 		return false
+	}
+	if nd.pair.lookup(id) != nil {
+		conns := nd.pair.outsideSlot(id, nd.h.Network().ConnsToPeer(id))
+		if len(conns) == 0 {
+			return false
+		}
+		nd.cutConns(conns)
+		nd.lg.Info().Str("network", nd.n.ID).Str("peer", id.String()).Int("connections", len(conns)).Msg("p2p: disconnected outside its pairing slot, no longer allowed")
+		return true
 	}
 	// A peer the log revoked is told first, with the signed entry (RFC 0051), then closed.
 	if !nd.tellRevoked(id) {
@@ -752,8 +762,10 @@ const cutWait = 250 * time.Millisecond
 // That write waits for the peer to read, about 15 s at most (yamux's write timeout). A peer that
 // stopped reading does not get that time: its streams end here first, and cut returns after
 // cutWait. Only a Close of the node within that time still waits for it.
-func (nd *Node) cut(id peer.ID) {
-	conns := nd.h.Network().ConnsToPeer(id)
+func (nd *Node) cut(id peer.ID) { nd.cutConns(nd.h.Network().ConnsToPeer(id)) }
+
+// cutConns is cut for the connections given.
+func (nd *Node) cutConns(conns []network.Conn) {
 	closed := make(chan struct{}, len(conns))
 	left := 0
 	for _, c := range conns {
