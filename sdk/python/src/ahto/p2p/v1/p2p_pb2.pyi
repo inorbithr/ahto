@@ -244,18 +244,20 @@ class CreateInviteRequest(_message.Message):
     def __init__(self, network: _Optional[str] = ..., ttl_seconds: _Optional[int] = ..., bootstrap: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class CreateInviteResponse(_message.Message):
-    __slots__ = ("network", "invite", "fingerprint", "expires", "needs_psk")
+    __slots__ = ("network", "invite", "fingerprint", "expires", "needs_psk", "host_only")
     NETWORK_FIELD_NUMBER: _ClassVar[int]
     INVITE_FIELD_NUMBER: _ClassVar[int]
     FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
     EXPIRES_FIELD_NUMBER: _ClassVar[int]
     NEEDS_PSK_FIELD_NUMBER: _ClassVar[int]
+    HOST_ONLY_FIELD_NUMBER: _ClassVar[int]
     network: str
     invite: str
     fingerprint: str
     expires: _timestamp_pb2.Timestamp
     needs_psk: bool
-    def __init__(self, network: _Optional[str] = ..., invite: _Optional[str] = ..., fingerprint: _Optional[str] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., needs_psk: _Optional[bool] = ...) -> None: ...
+    host_only: bool
+    def __init__(self, network: _Optional[str] = ..., invite: _Optional[str] = ..., fingerprint: _Optional[str] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., needs_psk: _Optional[bool] = ..., host_only: _Optional[bool] = ...) -> None: ...
 
 class JoinNetworkRequest(_message.Message):
     __slots__ = ("invite", "fingerprint", "listen", "move_announce")
@@ -564,6 +566,22 @@ class DeclineJoinRequestRequest(_message.Message):
     def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ...) -> None: ...
 
 class DeclineJoinRequestResponse(_message.Message):
+    __slots__ = ("peer_id", "entry_index")
+    PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    ENTRY_INDEX_FIELD_NUMBER: _ClassVar[int]
+    peer_id: str
+    entry_index: int
+    def __init__(self, peer_id: _Optional[str] = ..., entry_index: _Optional[int] = ...) -> None: ...
+
+class RevokeMemberRequest(_message.Message):
+    __slots__ = ("network", "peer_id")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    peer_id: str
+    def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ...) -> None: ...
+
+class RevokeMemberResponse(_message.Message):
     __slots__ = ("peer_id", "entry_index")
     PEER_ID_FIELD_NUMBER: _ClassVar[int]
     ENTRY_INDEX_FIELD_NUMBER: _ClassVar[int]

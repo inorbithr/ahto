@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -13,20 +14,29 @@ import (
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
 )
 
-// withRevoke gives the rig's server the Revoke op the gateway has: it signs the revoke entry
-// into the admin's log file.
+// withRevoke gives the rig's server the Revoke op the gateway has.
 func (r *pairRig) withRevoke() {
-	net := Network{ID: "acme", CA: r.ca}
-	r.srv.ops.Revoke = func(_ context.Context, _ string, id peer.ID) (int64, error) {
-		l, err := LoadLog(r.sa.LogPath(net), net.ID, nil, "")
-		if err != nil {
-			return 0, err
-		}
-		e, err := l.Add(r.cakey, Entry{Action: ActRevoke, Peer: id.String()})
-		if err != nil {
-			return 0, err
-		}
-		return int64(e.Index), l.Save(r.sa.LogPath(net)) //nolint:gosec // a log index
+	r.srv.ops.Revoke = revokeOp(r.sa, Network{ID: "acme", CA: r.ca}, r.cakey)
+}
+
+// revokeOp is the Revoke op the gateway has: it signs the revoke entry into the log file of s,
+// under the file's lock, as a running node saves the same file.
+func revokeOp(s Settings, net Network, key crypto.PrivKey) func(context.Context, string, peer.ID) (int64, error) {
+	path := s.LogPath(net)
+	return func(_ context.Context, _ string, id peer.ID) (idx int64, err error) {
+		err = WithLogLock(path, func() error {
+			l, err := LoadLog(path, net.ID, nil, "")
+			if err != nil {
+				return err
+			}
+			e, err := l.Add(key, Entry{Action: ActRevoke, Peer: id.String()})
+			if err != nil {
+				return err
+			}
+			idx = int64(e.Index) //nolint:gosec // a log index
+			return l.Save(path)
+		})
+		return idx, err
 	}
 }
 

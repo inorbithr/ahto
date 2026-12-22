@@ -69,6 +69,11 @@ expires: %s
 `, res.Invite, res.Fingerprint, res.Expires.Format(time.RFC3339)); err != nil {
 		return err
 	}
+	if res.HostOnly {
+		if _, err = fmt.Fprint(w, "warning: no address in this invite can be dialed from another host; give --bootstrap with an address the new node can reach, or set announce (docs/p2p.md)\n"); err != nil {
+			return err
+		}
+	}
 	hint := "ahto p2p admit <peer id> --network " + res.Network + " --name <label>"
 	also := ""
 	if res.NeedsPSK {
@@ -95,6 +100,7 @@ type inviteParams struct {
 type inviteResult struct {
 	Network, Invite, Fingerprint string
 	NeedsPSK                     bool
+	HostOnly                     bool // no address in it can be dialed from another host
 	Expires                      time.Time
 }
 
@@ -165,7 +171,7 @@ func createInvite(ctx context.Context, p inviteParams) (inviteResult, error) {
 	if err != nil {
 		return inviteResult{}, err
 	}
-	return inviteResult{Network: n.ID, Invite: text, Fingerprint: l.Fingerprint(), NeedsPSK: inv.NeedsPSK, Expires: inv.Expires}, nil
+	return inviteResult{Network: n.ID, Invite: text, Fingerprint: l.Fingerprint(), NeedsPSK: inv.NeedsPSK, HostOnly: p2p.HostOnly(boot, s.AnnounceFor(n)), Expires: inv.Expires}, nil
 }
 
 func p2pJoinCommand() *ucli.Command {
@@ -925,7 +931,7 @@ func p2pOps(ctx context.Context) p2p.Ops {
 			if err != nil {
 				return nil, err
 			}
-			return &p2pv1.CreateInviteResponse{Network: res.Network, Invite: res.Invite, Fingerprint: res.Fingerprint, NeedsPsk: res.NeedsPSK, Expires: timestamppb.New(res.Expires)}, nil
+			return &p2pv1.CreateInviteResponse{Network: res.Network, Invite: res.Invite, Fingerprint: res.Fingerprint, NeedsPsk: res.NeedsPSK, HostOnly: res.HostOnly, Expires: timestamppb.New(res.Expires)}, nil
 		},
 		Join: func(_ context.Context, r *p2pv1.JoinNetworkRequest) (*p2pv1.JoinNetworkResponse, error) {
 			res, err := joinNetwork(ctx, joinParams{

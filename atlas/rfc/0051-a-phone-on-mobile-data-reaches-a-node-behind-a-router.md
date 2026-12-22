@@ -1607,3 +1607,65 @@ enforce step looked at the peer, not at its connections.
 admit under another invite, a peer with two requests, and a peer with a slot connection next to a second one.
 
 **Not proven live.** A phone that pairs with a real gateway on this build.
+
+## Remove a member over the API (2026-12-22)
+
+Diagram: art-679c535c469d09b8958e (artifacts/diagrams/remove-a-member-over-the-api.json)
+
+**Asked.** An app that manages a network must be able to remove a device from it. Only the command `ahto p2p revoke`
+could, on the machine that holds the CA key, and the running gateway did not notice until something told it to.
+
+**Found** (read 2026-12-22).
+- `ahto p2p revoke` signs the entry into the log file. The running node applies it on SIGHUP, on a restart, or when it
+  next saves its log; until then the removed peer stays connected.
+- `DeclineJoinRequest` already does the whole job for a peer that is not admitted: it signs with `Ops.Revoke` (the code
+  the command runs) and calls `Node.ReloadLog`, which closes the connections of revoked peers and starts a log sync with
+  the connected members. It refuses an admitted peer (`already_member`).
+- When a network also has an identity log, that log decides first for every peer it names, so a revoke entry in the
+  membership log would not remove such a peer.
+
+**Decided and built.** `RevokeMember` (admin, destructive, `POST /v1/p2p/networks/{network}/members/{peer_id}:revoke`,
+MCP `p2p_revoke_member`) in `src/p2p/joinservice.go`. The checks both calls need (`revokeTarget`) and the sign and reload
+steps (`revokePeer`) are now shared with `DeclineJoinRequest`; there is no second signer. Refusals carry a reason:
+`member_unknown`, `own_node`, `identity_member` and `not_admin`, and none of them signs an entry. A peer the identity log
+admits is refused rather than given an entry that changes nothing. The member stays listed as revoked and can be admitted
+again. The command `ahto p2p revoke` works as before. No hot path: an admin call.
+
+**Proof.** `src/p2p/revokemember_test.go`: a connected member is cut with no signal or restart, another connected member
+stays and its log holds the entry, the removed one cannot come back, and an admit lets it in again. A second test covers
+each refusal and that the log did not grow.
+
+**Limit.** A removed peer that still holds a pairing slot gets no signed notice on its other connections: they close, and it
+learns of the removal from the join status. The slot itself can live up to 30 s.
+
+**Not proven live.** A removal on a real network with members on other machines. A member that is offline at that moment
+learns of the entry when it next connects.
+
+## A warning when no other host can dial a node or an invite (2026-12-22)
+
+Diagram: art-dc01339dc02b40832afa (artifacts/diagrams/invite-reach-warning.json)
+
+**Asked** (issue #1621). A gateway in a container makes invites that carry the container's inside address. A phone cannot
+dial it and gets no reason. The node should say so at start and name the setting, and `CreateInvite` should refuse or flag
+such an invite.
+
+**Found** (read 2026-12-22).
+- `src/p2p/addrs.go` already tells loopback and link-local addresses apart (`localOnly`) and reports `private_only` on
+  `GetSelf`. Neither knows a container's address from a LAN address: both are in the private ranges.
+- `src/internal/container` already says whether the process runs in a container, so no second check was written.
+- An invite carries the bootstrap addresses given with it, else the network's `bootstrap`.
+
+**Decided and built.** Warn, never refuse, so no existing setup stops working.
+- `hostOnly` is the one test. An address is host only when it is loopback or link-local, or when the process runs in a
+  container and the address is a private one of its own interfaces that `announce` does not name. A DNS name, a relay
+  address, a public address and another host's private address all count as reachable.
+- At start a node whose addresses are all host only, on a network with no relay, logs one warning that names `announce`.
+- `CreateInviteResponse.host_only` is true when no address in the invite can be dialed from another host.
+  `ahto p2p invite` prints a warning for it.
+- No hot path: the test runs once at node start and once per invite.
+
+**Limits.** A container on the host's own network looks the same as one behind a bridge, so it gets the warning until the
+address is announced. A virtual machine's own NAT range cannot be told from a LAN and is not flagged. A relay counts by
+being in the network, not by a held reservation.
+
+**Not proven live.** A real container with a phone outside it. The web UI and the apps do not show `host_only` yet.

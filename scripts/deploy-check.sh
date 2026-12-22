@@ -158,6 +158,9 @@ ansible_docker() {
   for i in $(seq 1 90); do docker exec "$c" test -f /ready 2>/dev/null && break; sleep 5; done
   docker exec "$c" test -f /ready || { echo "container did not come up" >&2; exit 1; }
   docker cp deploy/ansible "$c:/work"
+  # The role copies these two from the checkout's scripts/ folder, four levels above it.
+  docker exec "$c" mkdir -p /scripts
+  docker cp scripts/health-probe.sh "$c:/scripts/" && docker cp scripts/unit-failed.sh "$c:/scripts/"
   docker exec "$c" sh -c 'mkdir -p /opt/stub && cp /work/tests/stub-ahto.py /opt/stub/ahto && chmod +x /opt/stub/ahto
     printf "[ahto]\nlocalhost ansible_connection=local\n" >/inv.ini; sleep 3
     /v/bin/ansible-galaxy collection install -r /work/requirements.yml -p /col >/dev/null'
@@ -174,6 +177,13 @@ ansible_docker() {
   [ "$out" = "750 root:ahto /etc/ahto
 750 ahto:ahto /var/lib/ahto/lake" ] || { echo "the config or the lake is open to other users: $out" >&2; exit 1; }
   echo "the config and the lake are closed to other users"
+  # A host with only the released binary: the probe runs, a failed unit reaches the alert script, and
+  # the speed pass, which needs the whole checkout, is skipped.
+  docker exec "$c" systemctl start ahto-health-probe.service || { echo "the health probe does not run" >&2; docker exec "$c" journalctl -u ahto-health-probe.service -n 20 --no-pager >&2; exit 1; }
+  docker exec "$c" systemctl start ahto-failed@probe-check.service || { echo "the failure alert does not run" >&2; docker exec "$c" journalctl -u 'ahto-failed@*' -n 20 --no-pager >&2; exit 1; }
+  docker exec "$c" systemctl start ahto-speed.service || { echo "the speed pass fails without the checkout" >&2; exit 1; }
+  [ "$(docker exec "$c" systemctl show -p ConditionResult --value ahto-speed.service)" = no ] || { echo "the speed pass was not skipped" >&2; exit 1; }
+  echo "health probe and failure alert run, speed pass is skipped"
   docker exec "$c" sh -c "$run" | grep -E 'changed=0 .*failed=0' >/dev/null || { echo "second run changed something" >&2; exit 1; }
   echo "second run changes nothing"
   docker exec "$c" sh -c "$run --check" | grep -E 'changed=0 .*failed=0' >/dev/null || { echo "check mode would change something" >&2; exit 1; }
