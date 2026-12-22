@@ -884,6 +884,14 @@ func createNetwork(ctx context.Context, p createParams) (createdNetwork, error) 
 		if err != nil {
 			return createdNetwork{}, failed(p2p.Coded(codes.Internal, err))
 		}
+		// The creator is the network's first member: its relays give a slot only to a live node
+		// the log names. Before the founding, which admits the log's members.
+		self, _, err := admitSelf(s, n, made.KeyPath, "")
+		if err != nil {
+			made.Undo()
+			return createdNetwork{}, failed(p2p.Coded(codes.Internal, err))
+		}
+		made.Log = self.Log
 		entry["ca"] = made.CA
 		res.Fingerprint = made.Log.Fingerprint()
 		if p.Authority {

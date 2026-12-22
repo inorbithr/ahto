@@ -6,11 +6,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/libp2p/go-libp2p"
+	"github.com/libp2p/go-libp2p/core/peer"
+	circuitv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/client"
+	ma "github.com/multiformats/go-multiaddr"
 	"go.yaml.in/yaml/v4"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
@@ -497,5 +502,171 @@ func TestP2PCreateNetworkAuthorityRace(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(saved); strings.Contains(string(b), "loser") || strings.Count(string(b), "member: true") != 1 {
 		t.Errorf("saved file:\n%s", b)
+	}
+}
+
+// creatorNet is a saved network by its id, as the creator's settings load it.
+func creatorNet(t *testing.T, dir, id string) (p2p.Settings, p2p.Network) {
+	t.Helper()
+	cfg, _, err := reloadSettings(ctxOf(t, filepath.Join(dir, "node.yaml")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := cfg.P2P.Network(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg.P2P, n
+}
+
+// memberOf is what the network's log says about a peer.
+func memberOf(t *testing.T, s p2p.Settings, n p2p.Network, id string) (p2p.Member, bool, uint64) {
+	t.Helper()
+	l, err := openLog(s.LogPath(n), n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := peer.Decode(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := l.Member(pid)
+	return m, ok, l.Len()
+}
+
+// The machine that creates a network is its first member, with and without the authority, and a
+// relay that holds the network's log gives it a slot.
+func TestP2PCreateNetworkAdmitsItsCreator(t *testing.T) {
+	for _, authority := range []bool{false, true} {
+		t.Run(fmt.Sprintf("authority=%v", authority), func(t *testing.T) {
+			node, dir, _ := inviteNode(t, "protocol:\n  listen: 127.0.0.1:18099\n")
+			res, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "studio", TakesInvites: true, IdentityAuthority: authority})
+			if err != nil || res.GetIdentityAuthority() != authority {
+				t.Fatalf("CreateNetwork: %v %v", res, err)
+			}
+			s, n := creatorNet(t, dir, "studio")
+			m, ok, _ := memberOf(t, s, n, res.GetPeerId())
+			if !ok || !m.Live(time.Now()) || !slices.Equal(m.Roles, []string{p2p.RoleMember}) {
+				t.Fatalf("the log says %+v (named %v) about the creator, want a live member", m, ok)
+			}
+			relay := relayOf(t, s, n)
+			key, _, err := p2p.LoadKey(s.KeyPath(n), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h, err := libp2p.New(libp2p.Identity(key), libp2p.NoListenAddrs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = h.Close() })
+			if _, err := circuitv2.Reserve(t.Context(), h, relay); err != nil {
+				t.Fatalf("the network's relay refused its creator: %v", err)
+			}
+		})
+	}
+}
+
+// relayOf starts a relay of network n on its own key, with a copy of the creator's log.
+func relayOf(t *testing.T, creator p2p.Settings, n p2p.Network) peer.AddrInfo {
+	t.Helper()
+	off := false
+	s := p2p.Settings{
+		Enabled: true, Mode: p2p.ModeServer, Dir: t.TempDir(), Listen: []string{"/ip4/127.0.0.1/tcp/0"},
+		NAT: p2p.NAT{PortMap: &off, AutoNAT: &off, HolePunching: &off, RelayService: p2p.RelayAlways},
+	}
+	net := p2p.Network{ID: n.ID, CA: n.CA}
+	s.Networks = []p2p.Network{net}
+	s.SetDefaults()
+	b, err := os.ReadFile(creator.LogPath(n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.LogPath(net), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := p2p.LoadKey(s.KeyPath(net), true); err != nil {
+		t.Fatal(err)
+	}
+	nd, err := p2p.New(s, s.Networks[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = nd.Close() })
+	self, err := p2p.NewServer([]*p2p.Node{nd}, nil).GetSelf(t.Context(), &p2pv1.GetSelfRequest{Network: n.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ai := peer.AddrInfo{ID: nd.ID()}
+	for _, a := range self.GetListen() {
+		m, err := ma.NewMultiaddr(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ai.Addrs = append(ai.Addrs, m)
+	}
+	return ai
+}
+
+// `admit --self` adds this node to a network whose log lacks it, changes nothing the second
+// time, and never brings a removed node back.
+func TestP2PAdmitSelf(t *testing.T) {
+	node, dir, _ := inviteNode(t, "protocol:\n  listen: 127.0.0.1:18099\n")
+	res, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "studio", TakesInvites: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, n := creatorNet(t, dir, "studio")
+	// The log as an older ahto left it: the genesis entry alone.
+	if err := os.Remove(s.LogPath(n)); err != nil {
+		t.Fatal(err)
+	}
+	key, _, err := p2p.LoadKey(caKeyOr("", s, n), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := openLog(s.LogPath(n), n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Add(key, p2p.Entry{Action: p2p.ActGenesis, Key: mustPublicCA(t, key)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Save(s.LogPath(n)); err != nil {
+		t.Fatal(err)
+	}
+	admit := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		cmd := New("test")
+		cmd.Writer = &out
+		err := cmd.Run(t.Context(), append([]string{"ahto", "--config", filepath.Join(dir, "node.yaml"), "--log-level", "error", "p2p", "admit", "--network", "studio"}, args...))
+		return out.String(), err
+	}
+	for _, bad := range [][]string{{"--self", res.GetPeerId()}, {"--self", "--role", "relay"}} {
+		if _, err := admit(bad...); err == nil {
+			t.Errorf("admit %v was accepted", bad)
+		}
+	}
+	if out, err := admit("--self"); err != nil || !strings.Contains(out, "is now a member") {
+		t.Fatalf("admit --self: %q %v", out, err)
+	}
+	m, ok, size := memberOf(t, s, n, res.GetPeerId())
+	if !ok || !m.Live(time.Now()) {
+		t.Fatalf("after admit --self the log says %+v (named %v)", m, ok)
+	}
+	if out, err := admit("--self"); err != nil || !strings.Contains(out, "already a member") {
+		t.Fatalf("admit --self again: %q %v", out, err)
+	}
+	if _, _, again := memberOf(t, s, n, res.GetPeerId()); again != size {
+		t.Errorf("a repeated --self grew the log from %d to %d entries", size, again)
+	}
+	id, _ := peer.Decode(res.GetPeerId())
+	if _, err := signEntry(s, n, caKeyOr("", s, n), id, p2p.Entry{Action: p2p.ActRevoke}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admit("--self"); err == nil || !strings.Contains(err.Error(), "was removed") {
+		t.Fatalf("admit --self of a removed node: %v", err)
+	}
+	if m, _, _ := memberOf(t, s, n, res.GetPeerId()); m.Live(time.Now()) {
+		t.Error("--self brought a removed node back")
 	}
 }
