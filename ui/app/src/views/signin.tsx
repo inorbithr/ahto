@@ -98,9 +98,11 @@ export function IdentityGate({ children }: { children: ReactNode }) {
   // sign-in never lands after it.
   const running = useRef(false);
   const again = useRef(false);
-  // "Is this server public?" is GetInfo.public (ADR 0005), asked once before the first session read: a public
-  // server has no identity service, and the UI does not request what it refuses. A failed read is not asked
-  // again here (a 401 would fire SIGNIN_EVENT, which would only run this check again).
+  // "Is this server public?" is GetInfo.public (ADR 0005), asked once before the first session read. A public
+  // server may still have an identity service (the demo does, for invite links), so the session is read here too:
+  // 404 or unimplemented is "off", 401 or a session is "on" (ADR 0005, 2026-12-22). A public server lets an
+  // anonymous browser read its public surface, so there a 401 is not a locked door: only an invite page shows.
+  // A failed GetInfo is not asked again here (a 401 would fire SIGNIN_EVENT, which would only run this check again).
   const isPublic = useRef<boolean | null>(null);
   const check = useCallback(async () => {
     if (running.current) {
@@ -114,10 +116,6 @@ export function IdentityGate({ children }: { children: ReactNode }) {
         let got: SessionAnswer | null = null;
         let err: unknown = null;
         if (isPublic.current === null) isPublic.current = await getInfo().then((i) => i.public === true, () => false);
-        if (isPublic.current) {
-          setState({ kind: "off" });
-          continue;
-        }
         try {
           got = await getSession();
         } catch (e) {
@@ -205,6 +203,8 @@ export function IdentityGate({ children }: { children: ReactNode }) {
     return <InvitePage token={null} onToken={(t) => { setInvite(t); history.replaceState(history.state, "", INVITE_PATH + location.search); }} onIn={signedIn} onOther={leaveInvite} />;
   // Sign-in off: a full link and a bare one get the same plain page, with no sign-in state invented for a pasted token.
   if (state.kind === "off" && onInvitePath) return <MissingInvite noSignIn onOther={leaveInvite} />;
+  // Public and no session: the public surface is open to anyone, so the app shows as it does with identity off.
+  if (state.kind === "signin" && isPublic.current) return <GateKind.Provider value="off">{children}</GateKind.Provider>;
   if (state.kind === "signin") return <SignInPage failed={failed} onIn={signedIn} />;
   if (state.kind === "in" && state.session.needs_reauth) return <SignInPage again={state.person} failed={failed} onIn={signedIn} onOut={out} />;
   if (state.kind !== "in") return <GateKind.Provider value={state.kind}>{children}</GateKind.Provider>;
