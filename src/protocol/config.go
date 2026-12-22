@@ -87,6 +87,15 @@ type Settings struct {
 	// It opens nothing: a write still needs sign-in or WriteToken, because the gateway
 	// cannot see whether the proxy authenticated its callers (atlas/adr/0071).
 	TrustedProxies AddressList `yaml:"trusted_proxies"`
+	// SignInPeers names the socket peers whose browser a published port of a container brings to
+	// the sign-in routes (/signin/begin and /signin/callback) as if it were on this machine: IP
+	// addresses (a /32 or /128 is the same as the bare address), off by default (empty): the
+	// Docker bridge's one gateway address, such as 172.17.0.1. A wider range is refused, as it would
+	// admit every container on the bridge. It needs AllowRemote (a container's gateway listens on its own address), and it
+	// opens only those two routes: the request must still carry a loopback Host and Origin and
+	// no forwarding header, and the begin nonce, cookie, state and PKCE verifier decide the rest.
+	// It makes no caller Loopback, so it opens no write and no other route (RFC 0059).
+	SignInPeers AddressList `yaml:"sign_in_peers"`
 	// LocalRoots bounds which folders on this machine a local-folder write may reach:
 	// source_add_repository, function_add and the folder picker (source_list_folders).
 	// A folder must lie within one of these roots, resolving symlinks so a link cannot
@@ -309,6 +318,11 @@ func (s Settings) Validate() error {
 	if _, err := ParseTrustedProxies(s.TrustedProxies); err != nil {
 		errs = append(errs, err)
 	}
+	if _, err := ParseSignInPeers(s.SignInPeers); err != nil {
+		errs = append(errs, err)
+	} else if len(s.SignInPeers) > 0 && !s.AllowRemote {
+		errs = append(errs, errors.New("protocol.sign_in_peers needs protocol.allow_remote: a gateway without it refuses a peer that is not on this machine before any route"))
+	}
 	for _, o := range s.Origins {
 		if u, err := url.Parse(o); err != nil || u.Scheme == "" || u.Hostname() == "" || u.String() != u.Scheme+"://"+u.Host {
 			errs = append(errs, fmt.Errorf("protocol.origins: %q is not an origin, scheme://host[:port]", o))
@@ -381,6 +395,23 @@ func (l *AddressList) UnmarshalYAML(node *yaml.Node) error {
 
 // ParseTrustedProxies reads protocol.trusted_proxies: each entry an IP address or a CIDR range.
 func ParseTrustedProxies(list AddressList) ([]netip.Prefix, error) {
+	return parsePeers("protocol.trusted_proxies", list, "the proxy connects from")
+}
+
+// ParseSignInPeers reads protocol.sign_in_peers, the same form as trusted_proxies.
+func ParseSignInPeers(list AddressList) ([]netip.Prefix, error) {
+	out, err := parsePeers("protocol.sign_in_peers", list, "the published port arrives from")
+	for _, p := range out {
+		if err == nil && p.Bits() != p.Addr().BitLen() {
+			err = fmt.Errorf("protocol.sign_in_peers: %q is a range; list the one gateway address (for example 172.17.0.1/32): a range admits every container in it", p)
+		}
+	}
+	return out, err
+}
+
+// parsePeers reads a list of socket addresses, each an IP address or a CIDR range, none of
+// them matching every address.
+func parsePeers(field string, list AddressList, what string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
 	for _, e := range list {
 		e = strings.TrimSpace(e)
@@ -388,12 +419,12 @@ func ParseTrustedProxies(list AddressList) ([]netip.Prefix, error) {
 		if err != nil {
 			a, aerr := netip.ParseAddr(e)
 			if aerr != nil {
-				return nil, fmt.Errorf("protocol.trusted_proxies: %q is not an IP address or a CIDR range", e)
+				return nil, fmt.Errorf("%s: %q is not an IP address or a CIDR range", field, e)
 			}
 			p = netip.PrefixFrom(a, a.BitLen())
 		}
 		if p.Bits() == 0 {
-			return nil, fmt.Errorf("protocol.trusted_proxies: %q matches every address; list the address the proxy connects from instead", e)
+			return nil, fmt.Errorf("%s: %q matches every address; list the address %s instead", field, e, what)
 		}
 		out = append(out, p.Masked())
 	}

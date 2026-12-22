@@ -682,6 +682,30 @@ const (
 	ReasonJoinWriteFailed = "join_write_failed" // INTERNAL: the log or a key could not be written
 )
 
+// The reasons CreateNetwork gives when identity_authority was asked and not done.
+const (
+	ReasonAuthorityNeedsInvites = "needs_takes_invites"
+	ReasonAuthorityExists       = "authority_exists:" // followed by the network id
+	ReasonAuthorityRaced        = "authority_exists"  // FAILED_PRECONDITION: another create became the authority between the check and the save
+)
+
+// authorityBlocked is "" when no saved network is the identity authority, else the reason
+// (authority_exists:<id>): authority.member may be set on one network only. The saved file
+// and the running settings are both read.
+func authorityBlocked(ctx context.Context) string {
+	cfg, _ := config.FromContext[Settings](ctx)
+	nets := cfg.P2P.Networks
+	if saved, ok, err := reloadSettings(ctx); ok && err == nil {
+		nets = append(slices.Clone(nets), saved.P2P.Networks...)
+	}
+	for _, n := range nets {
+		if n.Authority.Member {
+			return ReasonAuthorityExists + n.ID
+		}
+	}
+	return ""
+}
+
 // networkLocks holds one mutex per network id, for the span that makes a network's files and
 // saves it (createNetwork, `ahto p2p ca init`).
 var networkLocks sync.Map
@@ -738,7 +762,11 @@ func undoUnlessSaved(ctx context.Context, made madeCA, id string) string {
 }
 
 // createdNetwork is a made network. Fingerprint is set for one that takes invites.
-type createdNetwork struct{ Network, PeerID, Saved, Fingerprint, MovedAnnounceTo string }
+type createdNetwork struct {
+	Network, PeerID, Saved, Fingerprint, MovedAnnounceTo string
+	Authority                                            bool   // saved with authority.member and founded
+	AuthorityWhy                                         string // why a requested authority was not made
+}
 
 // createParams is the input of createNetwork.
 type createParams struct {
@@ -746,6 +774,7 @@ type createParams struct {
 	Listen       []string
 	TakesInvites bool // also make the CA key and the log's genesis, and save the ca line
 	MoveAnnounce bool // move a lone global p2p.announce into the one network already saved
+	Authority    bool // also make it the identity authority (authority.member and the founding log), when none is
 }
 
 // createNetwork adds a network to the saved settings and makes this node's key for it. By
@@ -805,13 +834,34 @@ func createNetwork(ctx context.Context, p createParams) (createdNetwork, error) 
 		}
 		entry["ca"] = made.CA
 		res.Fingerprint = made.Log.Fingerprint()
+		if p.Authority {
+			// Opt-in: the setting is the owner's, and one network at most may hold it.
+			if res.AuthorityWhy = authorityBlocked(ctx); res.AuthorityWhy == "" {
+				n.Authority.Member = true
+				if err := foundNetworkMade(s, n, &made); err != nil {
+					made.Undo()
+					return createdNetwork{}, failed(p2p.Coded(codes.Internal, err))
+				}
+				entry["authority"] = map[string]any{"member": true}
+				res.Authority = true
+			}
+		}
 		if afterInitCA != nil {
 			afterInitCA()
 		}
 		undo = func() string { return undoUnlessSaved(ctx, made, id) }
+	} else if p.Authority {
+		res.AuthorityWhy = ReasonAuthorityNeedsInvites
 	}
 	move := &announceMove{Allow: p.MoveAnnounce}
 	if res.Saved, err = saveNetwork(ctx, entry, !cfg.P2P.Enabled, move); err != nil {
+		// Two creates that both asked for the authority: the one that saved second fails the
+		// settings check. It gets the same reason as the up-front check, not settings_invalid.
+		if res.Authority && p2p.ReasonOf(err) == ReasonSettingsInvalid {
+			if why := authorityBlocked(ctx); why != "" {
+				err = p2p.CodedReason(codes.FailedPrecondition, ReasonAuthorityRaced, fmt.Errorf("p2p: network %s is the identity authority already; %s was not made one", strings.TrimPrefix(why, ReasonAuthorityExists), id))
+			}
+		}
 		if kept := undo(); kept != "" {
 			err = fmt.Errorf("%w (%s)", err, kept)
 		}
@@ -842,12 +892,13 @@ func p2pOps(ctx context.Context) p2p.Ops {
 			return cfg.P2P.RevokedPath(p2p.Network{ID: id})
 		},
 		Create: func(_ context.Context, r *p2pv1.CreateNetworkRequest) (*p2pv1.CreateNetworkResponse, error) {
-			res, err := createNetwork(ctx, createParams{ID: r.GetNetwork(), Listen: r.GetListen(), TakesInvites: r.GetTakesInvites(), MoveAnnounce: r.GetMoveAnnounce()})
+			res, err := createNetwork(ctx, createParams{ID: r.GetNetwork(), Listen: r.GetListen(), TakesInvites: r.GetTakesInvites(), MoveAnnounce: r.GetMoveAnnounce(), Authority: r.GetIdentityAuthority()})
 			if err != nil {
 				return nil, err
 			}
 			return &p2pv1.CreateNetworkResponse{Network: res.Network, PeerId: res.PeerID, Settings: res.Saved, RestartRequired: true,
-				TakesInvites: r.GetTakesInvites(), Fingerprint: res.Fingerprint, MovedAnnounceTo: res.MovedAnnounceTo}, nil
+				TakesInvites: r.GetTakesInvites(), Fingerprint: res.Fingerprint, MovedAnnounceTo: res.MovedAnnounceTo,
+				IdentityAuthority: res.Authority, IdentityAuthorityReason: res.AuthorityWhy}, nil
 		},
 		Invite: func(_ context.Context, r *p2pv1.CreateInviteRequest) (*p2pv1.CreateInviteResponse, error) {
 			res, err := createInvite(ctx, inviteParams{
