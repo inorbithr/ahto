@@ -4,7 +4,7 @@
 // weaknesses, can it be fixed), then the threat landscape of the repository's ecosystem. Every number is
 // ahto's (GetPosture, ListFindings, ListDependencies, SearchAdvisories, GetSources); the page only counts and
 // sorts the rows it was given, in security-data.ts.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { ArrowRight, GitBranch, ShieldAlert, Wrench } from "lucide-react";
 import type { ReactNode } from "react";
 import { couldNot } from "../api.ts";

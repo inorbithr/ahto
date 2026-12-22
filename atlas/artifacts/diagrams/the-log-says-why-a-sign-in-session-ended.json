@@ -1,0 +1,123 @@
+{
+  "artifact": "art-1f3cbbfe7dd66b1b731f",
+  "edges": [
+    {
+      "from": "calls",
+      "label": "end",
+      "style": "call",
+      "to": "store"
+    },
+    {
+      "from": "auth",
+      "label": "end",
+      "style": "call",
+      "to": "store"
+    },
+    {
+      "from": "cut",
+      "label": "endWhere",
+      "style": "call",
+      "to": "store"
+    },
+    {
+      "from": "start",
+      "label": "drops",
+      "state": "changed",
+      "style": "call",
+      "to": "store"
+    },
+    {
+      "from": "store",
+      "label": "saves",
+      "style": "data",
+      "to": "file"
+    },
+    {
+      "from": "store",
+      "label": "then logs",
+      "state": "new",
+      "style": "event",
+      "to": "log"
+    }
+  ],
+  "height": 388,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "revoked, signed_out, not_delivered",
+      "h": 64,
+      "id": "calls",
+      "kind": "person",
+      "name": "RevokeSession, SignOut",
+      "w": 250,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "credential_removed, rekey, idle, life",
+      "h": 64,
+      "id": "auth",
+      "kind": "gateway",
+      "name": "Authorize, SessionError",
+      "w": 250,
+      "x": 20,
+      "y": 110
+    },
+    {
+      "detail": "person_suspended, person_removed, credential_removed",
+      "h": 72,
+      "id": "cut",
+      "kind": "key",
+      "name": "Removal from the log",
+      "w": 250,
+      "x": 20,
+      "y": 200
+    },
+    {
+      "detail": "idle, life: over a limit while it was down",
+      "h": 72,
+      "id": "start",
+      "kind": "app",
+      "name": "Gateway start",
+      "state": "changed",
+      "w": 250,
+      "x": 20,
+      "y": 300
+    },
+    {
+      "detail": "end and endWhere take the reason and share one remove",
+      "h": 80,
+      "id": "store",
+      "kind": "app",
+      "name": "Session store",
+      "state": "changed",
+      "w": 240,
+      "x": 380,
+      "y": 150
+    },
+    {
+      "detail": "saved first; a failed save gives no line",
+      "h": 72,
+      "id": "file",
+      "kind": "file",
+      "name": "sessions.json",
+      "w": 220,
+      "x": 740,
+      "y": 80
+    },
+    {
+      "detail": "one info line an end: reason, session, credential",
+      "h": 72,
+      "id": "log",
+      "kind": "file",
+      "name": "Gateway log",
+      "state": "new",
+      "w": 220,
+      "x": 740,
+      "y": 230
+    }
+  ],
+  "text": "RevokeSession, SignOut (revoked, signed_out, not_delivered)\nAuthorize, SessionError (credential_removed, rekey, idle, life)\nRemoval from the log (person_suspended, person_removed, credential_removed)\nGateway start (idle, life: over a limit while it was down) (changed)\nSession store (end and endWhere take the reason and share one remove) (changed)\nsessions.json (saved first; a failed save gives no line)\nGateway log (one info line an end: reason, session, credential) (new)\nRevokeSession, SignOut → Session store: end\nAuthorize, SessionError → Session store: end\nRemoval from the log → Session store: endWhere\nGateway start → Session store: drops (changed)\nSession store → sessions.json: saves\nSession store → Gateway log: then logs (new)",
+  "title": "The log says why a sign-in session ended",
+  "width": 976
+}

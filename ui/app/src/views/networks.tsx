@@ -11,7 +11,7 @@
 // and live only in that card's state. They are never put in the address, localStorage or a log, and the
 // gateway keeps neither the arguments nor the answer of these two calls in its call log.
 import { localStore, type Store } from "../local.ts";
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { ArrowLeft, Network as NetworkIcon, Plus, TriangleAlert, UserPlus } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { ApiError, useLoad } from "../api.ts";

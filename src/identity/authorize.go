@@ -123,7 +123,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	}
 	g, ok := s.log.Snapshot().Credential(cur.cred)
 	if !ok {
-		_, _ = s.sessions.end(cur.id)
+		_, _ = s.sessions.end(cur.id, endKeyRemoved)
 		return "", errNoSession
 	}
 	if own && idleOK(m.Name()) {
@@ -835,7 +835,7 @@ func (s *Service) standing(ctx context.Context) (string, p2p.RoleSet, error) {
 	g, ok := s.log.Snapshot().Credential(cur.cred)
 	switch {
 	case !ok:
-		_, _ = s.sessions.end(cur.id)
+		_, _ = s.sessions.end(cur.id, endKeyRemoved)
 		return "", 0, errNoSession
 	case stale:
 		return "", 0, errReauth

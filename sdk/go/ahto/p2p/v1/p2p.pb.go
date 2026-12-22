@@ -1705,9 +1705,15 @@ type CreateNetworkRequest struct {
 	// Move a global p2p.announce into the one network already there, so this second network can
 	// be added. Without it that case is refused (settings_invalid, metadata
 	// can_move_announce=true).
-	MoveAnnounce  bool `protobuf:"varint,4,opt,name=move_announce,json=moveAnnounce,proto3" json:"move_announce,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	MoveAnnounce bool `protobuf:"varint,4,opt,name=move_announce,json=moveAnnounce,proto3" json:"move_announce,omitempty"`
+	// Make this node the network's identity authority (authority.member, RFC 0059): with
+	// takes_invites it also writes the founding log, so after the restart the identity service
+	// runs and the founder signs in. Only one saved network may be the authority: when another
+	// is, or takes_invites is off, the network is made as without this flag and the response
+	// says so (identity_authority false, with the reason). Off by default.
+	IdentityAuthority bool `protobuf:"varint,5,opt,name=identity_authority,json=identityAuthority,proto3" json:"identity_authority,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *CreateNetworkRequest) Reset() {
@@ -1768,6 +1774,13 @@ func (x *CreateNetworkRequest) GetMoveAnnounce() bool {
 	return false
 }
 
+func (x *CreateNetworkRequest) GetIdentityAuthority() bool {
+	if x != nil {
+		return x.IdentityAuthority
+	}
+	return false
+}
+
 // CreateNetworkResponse is the output of CreateNetwork.
 type CreateNetworkResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1786,8 +1799,14 @@ type CreateNetworkResponse struct {
 	Fingerprint string `protobuf:"bytes,6,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
 	// The id of the network the global p2p.announce moved into, when move_announce moved it.
 	MovedAnnounceTo string `protobuf:"bytes,7,opt,name=moved_announce_to,json=movedAnnounceTo,proto3" json:"moved_announce_to,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Whether the network was made the identity authority (authority.member saved, founding log
+	// written). False without the request's identity_authority.
+	IdentityAuthority bool `protobuf:"varint,8,opt,name=identity_authority,json=identityAuthority,proto3" json:"identity_authority,omitempty"`
+	// Why a requested identity_authority was not done: "needs_takes_invites", or
+	// "authority_exists:<network>" naming the saved network that is the authority. Empty otherwise.
+	IdentityAuthorityReason string `protobuf:"bytes,9,opt,name=identity_authority_reason,json=identityAuthorityReason,proto3" json:"identity_authority_reason,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *CreateNetworkResponse) Reset() {
@@ -1865,6 +1884,20 @@ func (x *CreateNetworkResponse) GetFingerprint() string {
 func (x *CreateNetworkResponse) GetMovedAnnounceTo() string {
 	if x != nil {
 		return x.MovedAnnounceTo
+	}
+	return ""
+}
+
+func (x *CreateNetworkResponse) GetIdentityAuthority() bool {
+	if x != nil {
+		return x.IdentityAuthority
+	}
+	return false
+}
+
+func (x *CreateNetworkResponse) GetIdentityAuthorityReason() string {
+	if x != nil {
+		return x.IdentityAuthorityReason
 	}
 	return ""
 }
@@ -3692,12 +3725,13 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\bsettings\x18\x05 \x01(\tR\bsettings\x12)\n" +
 	"\x10restart_required\x18\x06 \x01(\bR\x0frestartRequired\x12\x1b\n" +
 	"\tgrant_key\x18\a \x01(\tR\bgrantKey\x12*\n" +
-	"\x11moved_announce_to\x18\b \x01(\tR\x0fmovedAnnounceTo\"\x92\x01\n" +
+	"\x11moved_announce_to\x18\b \x01(\tR\x0fmovedAnnounceTo\"\xc1\x01\n" +
 	"\x14CreateNetworkRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x16\n" +
 	"\x06listen\x18\x02 \x03(\tR\x06listen\x12#\n" +
 	"\rtakes_invites\x18\x03 \x01(\bR\ftakesInvites\x12#\n" +
-	"\rmove_announce\x18\x04 \x01(\bR\fmoveAnnounce\"\x84\x02\n" +
+	"\rmove_announce\x18\x04 \x01(\bR\fmoveAnnounce\x12-\n" +
+	"\x12identity_authority\x18\x05 \x01(\bR\x11identityAuthority\"\xef\x02\n" +
 	"\x15CreateNetworkResponse\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x17\n" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x1a\n" +
@@ -3705,7 +3739,9 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\x10restart_required\x18\x04 \x01(\bR\x0frestartRequired\x12#\n" +
 	"\rtakes_invites\x18\x05 \x01(\bR\ftakesInvites\x12 \n" +
 	"\vfingerprint\x18\x06 \x01(\tR\vfingerprint\x12*\n" +
-	"\x11moved_announce_to\x18\a \x01(\tR\x0fmovedAnnounceTo\"\xae\x02\n" +
+	"\x11moved_announce_to\x18\a \x01(\tR\x0fmovedAnnounceTo\x12-\n" +
+	"\x12identity_authority\x18\b \x01(\bR\x11identityAuthority\x12:\n" +
+	"\x19identity_authority_reason\x18\t \x01(\tR\x17identityAuthorityReason\"\xae\x02\n" +
 	"\x12AdmitMemberRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x17\n" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x12\n" +

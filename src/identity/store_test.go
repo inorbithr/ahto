@@ -48,7 +48,7 @@ func TestStoreSurvivesRestart(t *testing.T) {
 	if got == nil || got.person != "p1" || string(got.cred) != string(s.cred) || got.client != "test" {
 		t.Fatalf("after a restart: %+v", got)
 	}
-	if ok, err := again.end(s.id); !ok || err != nil {
+	if ok, err := again.end(s.id, endSignedOut); !ok || err != nil {
 		t.Fatalf("end: %v %v", ok, err)
 	}
 	third, err := openStore(testRoot(t, dir), now, personalIdle, 0)

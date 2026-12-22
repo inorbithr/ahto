@@ -123,6 +123,28 @@ func TestEachKindIsTakenWithItsTextForm(t *testing.T) {
 	}
 }
 
+// One space stands before a unit, however the agent spaced it; the picture keeps its unit as
+// it was given, and a unit of spaces alone is no unit.
+func TestUnitIsOneSpaceFromItsValue(t *testing.T) {
+	for unit, want := range map[string]string{
+		"ms":   "Builds (changed): Mon 3 ms, Tue none",
+		" ms":  "Builds (changed): Mon 3 ms, Tue none",
+		" ms ": "Builds (changed): Mon 3 ms, Tue none",
+		" ":    "Builds (changed): Mon 3, Tue none",
+	} {
+		m, err := Make(mut(t, chartJSON, func(m map[string]any) { m["unit"] = unit }), "", testMask)
+		if err != nil {
+			t.Fatalf("unit %q: %v", unit, err)
+		}
+		if m.Picture.Text != want {
+			t.Errorf("unit %q: text %q, want %q", unit, m.Picture.Text, want)
+		}
+		if m.Picture.Unit != unit {
+			t.Errorf("unit %q became %q in the picture", unit, m.Picture.Unit)
+		}
+	}
+}
+
 func TestEveryRuleRefusesTheWholePicture(t *testing.T) {
 	many := make([]any, 401)
 	for i := range many {

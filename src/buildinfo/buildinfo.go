@@ -5,7 +5,7 @@
 //
 // Build time sets three strings (scripts/build.sh, `-X .../src/buildinfo.<name>=...`): commit,
 // origin and signer. The channel is not stamped: it is read from the version string with the
-// one detector `ahto upgrade` uses (upgrade.IsRelease), so the two cannot disagree. A build that
+// detector in package upgrade (upgrade.IsRelease); a signed -rc.N reads "source". A build that
 // sets none of them (go build, go run, go test) says so: channel "source", build "unknown
 // local", signer "none".
 //
@@ -82,10 +82,10 @@ func Capabilities() []string {
 	return slices.Clone(capabilities)
 }
 
-// Channel is stable, edge or source, read from version with the detector `ahto upgrade`
-// uses: a release tag (vX.Y.Z) is stable, an edge prerelease is edge, anything else (a
-// describe string, -dirty, -rc.N, dev) is source. It is information; update logic reads
-// upgrade.IsRelease and IsStable itself.
+// Channel is stable, edge or source, read from version: a release tag (vX.Y.Z) is stable, an
+// edge prerelease is edge, anything else (a describe string, -dirty, -rc.N, dev) is source.
+// It is information; update logic reads upgrade.IsTag and IsStable itself, so it takes a
+// signed -rc.N for the release it is.
 func Channel(version string) string {
 	if !upgrade.IsRelease(version) {
 		return Source

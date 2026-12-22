@@ -1,0 +1,79 @@
+{
+  "artifact": "art-bc0366c08107b896381f",
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "mac",
+      "id": "admin",
+      "label": "Admin's client"
+    },
+    {
+      "icon": "person",
+      "id": "other",
+      "label": "Holder, no admin"
+    },
+    {
+      "icon": "gateway",
+      "id": "gw",
+      "label": "Gateway"
+    },
+    {
+      "icon": "app",
+      "id": "id",
+      "label": "Identity service"
+    },
+    {
+      "icon": "file",
+      "id": "rc",
+      "label": "Removal receipt"
+    }
+  ],
+  "steps": [
+    {
+      "from": "admin",
+      "text": "Revoke(person)",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "text": "remove, open the receipt",
+      "to": "id"
+    },
+    {
+      "from": "id",
+      "text": "committed, removed_by",
+      "to": "rc"
+    },
+    {
+      "from": "admin",
+      "text": "ConfirmRemovalStep(shared sessions closed)",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "mark": "changed",
+      "text": "NEED_ADMIN: an admin passes",
+      "to": "id"
+    },
+    {
+      "from": "id",
+      "mark": "new",
+      "text": "the step, with reported_by",
+      "to": "rc"
+    },
+    {
+      "from": "other",
+      "text": "ConfirmRemovalStep",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "mark": "changed",
+      "reply": true,
+      "text": "PERMISSION_DENIED, nothing added",
+      "to": "other"
+    }
+  ],
+  "text": "1. Admin's client → Gateway: Revoke(person)\n2. Gateway → Identity service: remove, open the receipt\n3. Identity service → Removal receipt: committed, removed_by\n4. Admin's client → Gateway: ConfirmRemovalStep(shared sessions closed)\n5. Gateway → Identity service: NEED_ADMIN: an admin passes (changed)\n6. Identity service → Removal receipt: the step, with reported_by (new)\n7. Holder, no admin → Gateway: ConfirmRemovalStep\n8. Gateway → Holder, no admin (reply): PERMISSION_DENIED, nothing added (changed)",
+  "title": "Who may report a removal step"
+}

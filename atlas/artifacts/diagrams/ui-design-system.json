@@ -1,0 +1,204 @@
+{
+  "artifact": "art-591ab72caf08e4e67186",
+  "edges": [
+    {
+      "from": "kit",
+      "label": "was",
+      "state": "removed",
+      "style": "fail",
+      "to": "app"
+    },
+    {
+      "from": "tok",
+      "style": "flow",
+      "to": "styles"
+    },
+    {
+      "from": "fonts",
+      "state": "new",
+      "style": "flow",
+      "to": "styles"
+    },
+    {
+      "from": "cn",
+      "state": "new",
+      "style": "flow",
+      "to": "app"
+    },
+    {
+      "from": "ctx",
+      "state": "new",
+      "style": "flow",
+      "to": "app"
+    },
+    {
+      "from": "fav",
+      "state": "changed",
+      "style": "data",
+      "to": "brand"
+    },
+    {
+      "from": "doc",
+      "state": "new",
+      "style": "data",
+      "to": "test"
+    },
+    {
+      "from": "test",
+      "label": "checks",
+      "state": "new",
+      "style": "call",
+      "to": "tok"
+    },
+    {
+      "from": "test",
+      "label": "same as logo.svg",
+      "state": "new",
+      "style": "call",
+      "to": "fav"
+    },
+    {
+      "from": "docsmenu",
+      "label": "links",
+      "state": "new",
+      "style": "flow",
+      "to": "doc"
+    }
+  ],
+  "height": 476,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "dependency dropped",
+      "h": 60,
+      "id": "kit",
+      "kind": "cloud",
+      "name": "SDK UI kit pin",
+      "state": "removed",
+      "w": 260,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "the table",
+      "h": 60,
+      "id": "doc",
+      "kind": "file",
+      "name": "docs/design-tokens.md",
+      "state": "new",
+      "w": 260,
+      "x": 20,
+      "y": 200
+    },
+    {
+      "detail": "fails CI on drift",
+      "h": 60,
+      "id": "test",
+      "kind": "test",
+      "name": "design-tokens.test.ts",
+      "state": "new",
+      "w": 260,
+      "x": 20,
+      "y": 300
+    },
+    {
+      "detail": "CSS variables",
+      "h": 60,
+      "id": "tok",
+      "kind": "file",
+      "name": "src/tokens.css",
+      "state": "new",
+      "w": 260,
+      "x": 340,
+      "y": 20
+    },
+    {
+      "h": 60,
+      "id": "cn",
+      "kind": "file",
+      "name": "src/cn.ts",
+      "state": "new",
+      "w": 260,
+      "x": 340,
+      "y": 110
+    },
+    {
+      "detail": "menu and keycaps",
+      "h": 60,
+      "id": "ctx",
+      "kind": "file",
+      "name": "src/context-menu.tsx",
+      "state": "new",
+      "w": 260,
+      "x": 340,
+      "y": 200
+    },
+    {
+      "detail": "self-hosted woff2",
+      "h": 60,
+      "id": "fonts",
+      "kind": "file",
+      "name": "Inter, Geist Mono",
+      "state": "new",
+      "w": 260,
+      "x": 340,
+      "y": 300
+    },
+    {
+      "detail": "the one mark",
+      "h": 60,
+      "id": "fav",
+      "kind": "file",
+      "name": "public/favicon.svg",
+      "w": 260,
+      "x": 340,
+      "y": 400
+    },
+    {
+      "h": 60,
+      "id": "styles",
+      "kind": "file",
+      "name": "src/styles.css",
+      "state": "changed",
+      "w": 260,
+      "x": 660,
+      "y": 20
+    },
+    {
+      "detail": "local imports, amber-ink, live",
+      "h": 60,
+      "id": "app",
+      "kind": "app",
+      "name": "ui/app views",
+      "state": "changed",
+      "w": 260,
+      "x": 660,
+      "y": 160
+    },
+    {
+      "detail": "reads favicon.svg",
+      "h": 60,
+      "id": "brand",
+      "kind": "app",
+      "name": "src/brand.tsx",
+      "state": "changed",
+      "w": 260,
+      "x": 660,
+      "y": 400
+    },
+    {
+      "detail": "lists the new page",
+      "h": 60,
+      "id": "docsmenu",
+      "kind": "file",
+      "name": "README, docs-data.ts",
+      "state": "changed",
+      "w": 260,
+      "x": 20,
+      "y": 400
+    }
+  ],
+  "text": "SDK UI kit pin (dependency dropped) (removed)\ndocs/design-tokens.md (the table) (new)\ndesign-tokens.test.ts (fails CI on drift) (new)\nsrc/tokens.css (CSS variables) (new)\nsrc/cn.ts (new)\nsrc/context-menu.tsx (menu and keycaps) (new)\nInter, Geist Mono (self-hosted woff2) (new)\npublic/favicon.svg (the one mark)\nsrc/styles.css (changed)\nui/app views (local imports, amber-ink, live) (changed)\nsrc/brand.tsx (reads favicon.svg) (changed)\nREADME, docs-data.ts (lists the new page) (changed)\nSDK UI kit pin → ui/app views: was (removed)\nsrc/tokens.css → src/styles.css\nInter, Geist Mono → src/styles.css (new)\nsrc/cn.ts → ui/app views (new)\nsrc/context-menu.tsx → ui/app views (new)\npublic/favicon.svg → src/brand.tsx (changed)\ndocs/design-tokens.md → design-tokens.test.ts (new)\ndesign-tokens.test.ts → src/tokens.css: checks (new)\ndesign-tokens.test.ts → public/favicon.svg: same as logo.svg (new)\nREADME, docs-data.ts → docs/design-tokens.md: links (new)",
+  "title": "ui/app owns its design system",
+  "width": 936
+}

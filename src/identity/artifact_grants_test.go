@@ -111,3 +111,36 @@ func TestScopedTasksWriteIsRefusedForArtifacts(t *testing.T) {
 		t.Errorf("%d artifact writes, want 12", writes)
 	}
 }
+
+// A caller outside the role view (the case WatchArtifacts and every artifact read hide private
+// artifacts from) never reaches an artifact write: a read-only grant lacks tasks.write, and a
+// scoped one is refused by scopedForTask. So a write cannot reveal that a private artifact exists.
+func TestArtifactWritesAreRefusedBeforeTheStore(t *testing.T) {
+	f := newFixture(t)
+	f.svc.Resolve = scopeCatalog().resolve
+	f.svc.TaskRepo = func(string) (string, bool) { return "1", true }
+	readOnly := caller(t, f.session(t, f.person(t, "p1", RoleMember, "")))
+	scoped := caller(t, f.session(t, f.person(t, "p2", RoleTasksWrite, "github.com/acme/*")))
+	svc := artifactv1.File_ahto_artifact_v1_artifact_proto.Services().ByName("ArtifactService")
+	rpcs, err := transcode.Rpcs("artifact", []protoreflect.ServiceDescriptor{svc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writes := 0
+	for i := range rpcs {
+		rpc := &rpcs[i]
+		if protocol.Needs(rpc) != optionsv1.Need_NEED_TASKS_WRITE {
+			continue
+		}
+		writes++
+		req := dynamicpb.NewMessage(rpc.Method.Input())
+		for name, c := range map[string]*protocol.Caller{"read-only": readOnly, "scoped": scoped} {
+			if _, err := f.svc.Authorize(c, rpc, req); status.Code(err) != codes.PermissionDenied {
+				t.Errorf("%s, %s: %v, want PermissionDenied", rpc.Method.Name(), name, err)
+			}
+		}
+	}
+	if writes != 12 {
+		t.Errorf("%d artifact writes, want 12", writes)
+	}
+}

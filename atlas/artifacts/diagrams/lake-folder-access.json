@@ -1,0 +1,125 @@
+{
+  "artifact": "art-c856d4a60d458b80e7f5",
+  "edges": [
+    {
+      "from": "role",
+      "label": "sets the mode",
+      "state": "changed",
+      "style": "flow",
+      "to": "lake"
+    },
+    {
+      "from": "svc",
+      "label": "reads and writes",
+      "style": "data",
+      "to": "lake"
+    },
+    {
+      "from": "pub",
+      "label": "reads by group",
+      "style": "data",
+      "to": "lake"
+    },
+    {
+      "from": "other",
+      "label": "refused",
+      "state": "new",
+      "style": "fail",
+      "to": "lake"
+    },
+    {
+      "from": "check",
+      "label": "750 ahto:ahto",
+      "state": "new",
+      "style": "call",
+      "to": "lake"
+    },
+    {
+      "from": "check",
+      "label": "750 root:ahto",
+      "state": "new",
+      "style": "call",
+      "to": "etc"
+    }
+  ],
+  "height": 340,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "makes the folders and their modes",
+      "h": 64,
+      "id": "role",
+      "kind": "app",
+      "name": "Deploy role (users.yml)",
+      "state": "changed",
+      "w": 240,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "reads both folder modes after a run",
+      "h": 64,
+      "id": "check",
+      "kind": "test",
+      "name": "Container check (deploy-check.sh)",
+      "state": "changed",
+      "w": 260,
+      "x": 20,
+      "y": 260
+    },
+    {
+      "detail": "ahto:ahto 0750, was 0755",
+      "h": 64,
+      "id": "lake",
+      "kind": "db",
+      "name": "/var/lib/ahto/lake",
+      "state": "changed",
+      "w": 220,
+      "x": 380,
+      "y": 120
+    },
+    {
+      "detail": "root:ahto 0750",
+      "h": 64,
+      "id": "etc",
+      "kind": "file",
+      "name": "/etc/ahto",
+      "w": 220,
+      "x": 380,
+      "y": 260
+    },
+    {
+      "detail": "run as ahto",
+      "h": 64,
+      "id": "svc",
+      "kind": "gateway",
+      "name": "ahto and its timer jobs",
+      "w": 220,
+      "x": 720,
+      "y": 20
+    },
+    {
+      "detail": "ahto-publish, in group ahto",
+      "h": 64,
+      "id": "pub",
+      "kind": "app",
+      "name": "ahto-bundle",
+      "w": 220,
+      "x": 720,
+      "y": 120
+    },
+    {
+      "detail": "probes, Caddy, other accounts",
+      "h": 64,
+      "id": "other",
+      "kind": "person",
+      "name": "Any other local user",
+      "w": 220,
+      "x": 720,
+      "y": 220
+    }
+  ],
+  "text": "Deploy role (users.yml) (makes the folders and their modes) (changed)\nContainer check (deploy-check.sh) (reads both folder modes after a run) (changed)\n/var/lib/ahto/lake (ahto:ahto 0750, was 0755) (changed)\n/etc/ahto (root:ahto 0750)\nahto and its timer jobs (run as ahto)\nahto-bundle (ahto-publish, in group ahto)\nAny other local user (probes, Caddy, other accounts)\nDeploy role (users.yml) → /var/lib/ahto/lake: sets the mode (changed)\nahto and its timer jobs → /var/lib/ahto/lake: reads and writes\nahto-bundle → /var/lib/ahto/lake: reads by group\nAny other local user → /var/lib/ahto/lake: refused (new)\nContainer check (deploy-check.sh) → /var/lib/ahto/lake: 750 ahto:ahto (new)\nContainer check (deploy-check.sh) → /etc/ahto: 750 root:ahto (new)",
+  "title": "Who can enter the lake folder on a server",
+  "width": 956
+}

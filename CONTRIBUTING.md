@@ -6,7 +6,8 @@ and how a change gets merged.
 ## Setup
 
 1. Install [mise](https://mise.jdx.dev/getting-started.html) and a C compiler (ahto uses
-   cgo for DuckDB and the parsers).
+   cgo for DuckDB and the parsers). On macOS use mise 2026.12.2 or newer: Homebrew's older builds
+   cannot check the signed release of some pinned tools.
 2. `mise install` in the repository root. It installs the pinned Go, Node, pnpm, buf and
    every linter, then builds `dist/ahto` in the clone. It does not put it on your `PATH`:
    `mise run install:global` does, and never over a release or Homebrew ahto without `--force`.

@@ -561,7 +561,7 @@
     "name": "ConfirmRemovalStep",
     "method": "POST",
     "path": "/v1/identity/removals/{removal_id}/confirm",
-    "description": "The admin's own client reports a step it did, so far only STEP_SHARED_SESSIONS_CLOSED.\nAny signed-in caller may report; the receipt keeps who did not.",
+    "description": "The admin's own client reports a step it did, so far only STEP_SHARED_SESSIONS_CLOSED.\nAdmins only, as Revoke; the receipt keeps who reported it (reported_by).",
     "secret": true
   },
   {

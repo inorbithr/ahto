@@ -1,0 +1,127 @@
+{
+  "artifact": "art-160264d02991964bdae9",
+  "edges": [
+    {
+      "from": "cf",
+      "label": "read with curl",
+      "state": "new",
+      "style": "data",
+      "to": "check"
+    },
+    {
+      "from": "list",
+      "label": "read",
+      "state": "new",
+      "style": "data",
+      "to": "check"
+    },
+    {
+      "from": "month",
+      "label": "runs",
+      "state": "new",
+      "style": "call",
+      "to": "check"
+    },
+    {
+      "from": "header",
+      "label": "runs last",
+      "state": "new",
+      "style": "call",
+      "to": "check"
+    },
+    {
+      "from": "test",
+      "label": "same, added, dropped, unreadable",
+      "state": "new",
+      "style": "call",
+      "to": "check"
+    },
+    {
+      "from": "list",
+      "label": "rendered into Caddyfile",
+      "style": "flow",
+      "to": "caddy"
+    }
+  ],
+  "height": 380,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "ips-v4 and ips-v6",
+      "h": 64,
+      "id": "cf",
+      "kind": "cloud",
+      "name": "Cloudflare's published lists",
+      "w": 230,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "the role's defaults, 22 ranges",
+      "h": 64,
+      "id": "list",
+      "kind": "file",
+      "name": "ahto_cloudflare_ranges",
+      "w": 230,
+      "x": 20,
+      "y": 180
+    },
+    {
+      "detail": "0 same, 1 differs, 2 cannot tell",
+      "h": 64,
+      "id": "check",
+      "kind": "app",
+      "name": "deploy-check.sh cloudflare-ranges",
+      "state": "new",
+      "w": 270,
+      "x": 340,
+      "y": 100
+    },
+    {
+      "detail": "first of each month, and when the role changes",
+      "h": 64,
+      "id": "month",
+      "kind": "agent",
+      "name": "ansible-converge.yml",
+      "state": "new",
+      "w": 290,
+      "x": 700,
+      "y": 20
+    },
+    {
+      "detail": "after an identity-on deploy",
+      "h": 64,
+      "id": "header",
+      "kind": "agent",
+      "name": "demo-header-check.sh (c)",
+      "state": "changed",
+      "w": 290,
+      "x": 700,
+      "y": 120
+    },
+    {
+      "detail": "stub lists, no network",
+      "h": 64,
+      "id": "test",
+      "kind": "test",
+      "name": "two test scripts",
+      "state": "changed",
+      "w": 290,
+      "x": 700,
+      "y": 220
+    },
+    {
+      "detail": "trusts CF-Connecting-IP from these ranges only",
+      "h": 64,
+      "id": "caddy",
+      "kind": "gateway",
+      "name": "Caddy on the node",
+      "w": 270,
+      "x": 340,
+      "y": 300
+    }
+  ],
+  "text": "Cloudflare's published lists (ips-v4 and ips-v6)\nahto_cloudflare_ranges (the role's defaults, 22 ranges)\ndeploy-check.sh cloudflare-ranges (0 same, 1 differs, 2 cannot tell) (new)\nansible-converge.yml (first of each month, and when the role changes) (new)\ndemo-header-check.sh (c) (after an identity-on deploy) (changed)\ntwo test scripts (stub lists, no network) (changed)\nCaddy on the node (trusts CF-Connecting-IP from these ranges only)\nCloudflare's published lists → deploy-check.sh cloudflare-ranges: read with curl (new)\nahto_cloudflare_ranges → deploy-check.sh cloudflare-ranges: read (new)\nansible-converge.yml → deploy-check.sh cloudflare-ranges: runs (new)\ndemo-header-check.sh (c) → deploy-check.sh cloudflare-ranges: runs last (new)\ntwo test scripts → deploy-check.sh cloudflare-ranges: same, added, dropped, unreadable (new)\nahto_cloudflare_ranges → Caddy on the node: rendered into Caddyfile",
+  "title": "Cloudflare ranges check",
+  "width": 1006
+}

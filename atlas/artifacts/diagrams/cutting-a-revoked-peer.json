@@ -1,0 +1,85 @@
+{
+  "artifact": "art-647f36e0011af6f51ad3",
+  "groups": [
+    {
+      "first": 1,
+      "label": "The cut",
+      "last": 7
+    }
+  ],
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "gateway",
+      "id": "node",
+      "label": "Node"
+    },
+    {
+      "icon": "app",
+      "id": "cut",
+      "label": "Node.cut"
+    },
+    {
+      "icon": "cloud",
+      "id": "lib",
+      "label": "libp2p connection"
+    },
+    {
+      "icon": "phone",
+      "id": "peer",
+      "label": "Revoked peer"
+    }
+  ],
+  "steps": [
+    {
+      "from": "node",
+      "text": "signed revoke entry, where a notice is due",
+      "to": "peer"
+    },
+    {
+      "from": "node",
+      "mark": "changed",
+      "text": "cut(peer), replaces ClosePeer",
+      "to": "cut"
+    },
+    {
+      "from": "cut",
+      "mark": "new",
+      "text": "close with a code, in the background",
+      "to": "lib"
+    },
+    {
+      "from": "cut",
+      "mark": "new",
+      "text": "reset the node's side of every stream",
+      "to": "lib"
+    },
+    {
+      "from": "lib",
+      "mark": "new",
+      "text": "GoAway (TCP) or CONNECTION_CLOSE (QUIC)",
+      "to": "peer"
+    },
+    {
+      "from": "peer",
+      "mark": "changed",
+      "text": "its blocked Recv ends at once, not after about 28 s",
+      "to": "peer"
+    },
+    {
+      "from": "lib",
+      "mark": "new",
+      "reply": true,
+      "text": "closed, or 250 ms passed (the peer does not read)",
+      "to": "cut"
+    },
+    {
+      "from": "cut",
+      "reply": true,
+      "text": "done",
+      "to": "node"
+    }
+  ],
+  "text": "1. Node → Revoked peer: signed revoke entry, where a notice is due\n2. Node → Node.cut: cut(peer), replaces ClosePeer (changed)\n3. Node.cut → libp2p connection: close with a code, in the background (new)\n4. Node.cut → libp2p connection: reset the node's side of every stream (new)\n5. libp2p connection → Revoked peer: GoAway (TCP) or CONNECTION_CLOSE (QUIC) (new)\n6. Revoked peer → Revoked peer: its blocked Recv ends at once, not after about 28 s (changed)\n7. libp2p connection → Node.cut (reply): closed, or 250 ms passed (the peer does not read) (new)\n8. Node.cut → Node (reply): done\n1–7: The cut",
+  "title": "Cutting a revoked peer (issue 1812)"
+}

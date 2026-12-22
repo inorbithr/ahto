@@ -9,10 +9,10 @@
 // `/#invite=TOKEN`, which `ahto ui --phone` prints a QR of, is moved there in the browser, the fragment kept):
 // the token stays in the fragment, which no server sees, and a person who is not signed in gets the invite
 // page (InvitePage) instead of the sign-in page.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { BookOpen, KeyRound, LogOut, Plus, X } from "lucide-react";
 import { createContext, type FormEvent, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { forgetGateway, getInfo, SIGNIN_EVENT, useLoad } from "../api.ts";
+import { ApiError, forgetGateway, getInfo, SIGNIN_EVENT, unserved, useLoad } from "../api.ts";
 import { AhtoMark } from "../brand.tsx";
 import { docUrl } from "../docs-data.ts";
 import { agoText } from "../format.ts";
@@ -338,31 +338,46 @@ export function SignInPage({ failed, again, onIn, onOut }: { failed: string; aga
   );
 }
 
+/** The longest the invite page keeps its passkey button off while the gateway has not answered the peek. */
+const PEEK_WAIT_MS = 10_000;
+
 /** The window for a person who opened an invite link (`/invite#TOKEN`) and is not signed in. It peeks at the invite (no
  *  secret comes back) and says who invited them, what they get, for how long, how to install ahto and the one join
  *  command with a Copy button, beside "Create passkey", which makes a passkey for this host and joins with it
- *  (identity.ts joinWithInvite). An invite with a code asks for it. A used, expired or withdrawn link says so and
- *  offers the usual sign-in page. */
+ *  (identity.ts joinWithInvite). An invite with a code asks for it. A used, expired or withdrawn link, or one the
+ *  gateway does not know, says so and offers the usual sign-in page. The passkey button waits for the peek's answer, but
+ *  no longer than PEEK_WAIT_MS, so a dead link leaves no passkey behind and a gateway that never answers does not keep
+ *  the person out; a later answer still counts. A peek that fails for another reason (network, rate limit) still lets
+ *  the person join, and the join says why if the link is no good. */
 export function InvitePage({ token, onToken, onIn, onOther }: { token: string | null; onToken?: (t: string) => void; onIn: (a: SessionAnswer, how?: "code" | "passkey") => void; onOther: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [peek, setPeek] = useState<InvitePeek | null>(null);
+  const [asked, setAsked] = useState<"pending" | "unknown" | "settled">("pending"); // how the peek ended
   const [code, setCode] = useState("");
   const can = canUsePasskey(location);
   useEffect(() => {
     if (token === null) return;
     let live = true;
+    setPeek(null);
+    setAsked("pending");
+    const limit = setTimeout(() => setAsked((a) => (a === "pending" ? "settled" : a)), PEEK_WAIT_MS);
     peekInvite(token).then(
-      (p) => live && setPeek(p),
-      () => undefined, // no facts: the join below still says why if the link is no good
+      (p) => {
+        if (!live) return;
+        setPeek(p);
+        setAsked("settled");
+      },
+      (e) => live && setAsked(e instanceof ApiError && e.code === "not_found" && !unserved(e) ? "unknown" : "settled"),
     );
     return () => {
       live = false;
+      clearTimeout(limit);
     };
   }, [token]);
   const needsCode = peek?.state === "STATE_NEEDS_CODE";
-  const open = (peek === null || peek.state === "STATE_VALID" || needsCode);
-  const ready = !needsCode || /^[0-9]{6}$/.test(code);
+  const open = asked !== "unknown" && (peek === null || peek.state === "STATE_VALID" || needsCode);
+  const ready = asked !== "pending" && (!needsCode || /^[0-9]{6}$/.test(code));
   const join = async () => {
     if (token === null) return;
     setBusy(true);
@@ -384,13 +399,15 @@ export function InvitePage({ token, onToken, onIn, onOther }: { token: string | 
         ? "This invite has expired. Ask for a new one."
         : peek?.state === "STATE_REVOKED"
           ? "This invite was withdrawn. Ask for a new one."
-          : "";
+          : asked === "unknown"
+            ? "This gateway does not know this link. Check that you copied all of it, or ask the person who sent it for a new one."
+            : "";
   return (
     <main className="bg-background text-foreground grid min-h-dvh place-items-center px-4 py-10">
       <div className="w-full max-w-[26rem]">
         <div className="mb-6 flex flex-col items-center gap-3 text-center">
           <AhtoMark className="size-9" />
-          <h1 className="text-[19px] font-semibold tracking-[-0.01em]">You&apos;re invited to the ahto demo</h1>
+          <h1 className="text-[19px] font-semibold tracking-[-0.01em]">{closed ? "This invite can't be used" : "You're invited to the ahto demo"}</h1>
           {peek?.display_name ? <p className="text-muted-foreground text-[13px]">Invited by {peek.display_name}</p> : null}
         </div>
         <div className="bg-card space-y-4 rounded-xl border p-5 shadow-xs">

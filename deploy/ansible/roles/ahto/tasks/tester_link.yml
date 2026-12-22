@@ -1,7 +1,7 @@
 ---
 # The temporary tester link (README.md, "Temporary tester link"). With ahto_tester_link true: makes, once, a random
 # shared secret (for ahto and for Caddy) and a random password, keeps the password in a root-only file for the owner,
-# and puts its bcrypt hash where the Caddyfile reads it. With false: removes all four files. The secret and the password
+# and puts its bcrypt hash where Caddy reads it. With false: removes all five files. The secret and the password
 # are made on the host in one shell step with no_log and no register, so no result, callback or -vvv log holds them;
 # the run shows only paths. A rerun keeps them (delete the secret file and run again to rotate; the password file is
 # not remade by itself because the owner deletes it after reading it).
@@ -44,18 +44,30 @@
     - Restart ahto
     - Reload caddy
 
-- name: Read the password's hash for the Caddyfile (a hash, not the password)
+- name: Read the password's hash for the users file (a hash, not the password)
   ansible.builtin.slurp:
     src: "{{ ahto_tester_link_hash_file }}"
   register: ahto_tester_link_hash_slurp
   no_log: true
   when: ahto_tester_link | bool
 
-- name: Keep the hash for the Caddyfile template
+- name: Keep the hash for the users file
   ansible.builtin.set_fact:
     ahto_tester_link_hash: "{{ ahto_tester_link_hash_slurp.content | b64decode | trim }}"
   no_log: true
   when: ahto_tester_link | bool
+
+# Before the Caddyfile that imports it. No backup: Caddy would import a second file that starts with this name.
+- name: Write the users file Caddy imports (the user and the hash)
+  ansible.builtin.copy:
+    content: "{{ ahto_tester_link_user }} {{ ahto_tester_link_hash }}\n"
+    dest: "{{ ahto_tester_link_users_file }}"
+    owner: root
+    group: caddy
+    mode: "0640"
+  no_log: true
+  when: ahto_tester_link | bool
+  notify: Reload caddy
 
 # The packages task of a normal run is not in this tag's path, and the write check below needs PyYAML.
 - name: Make sure python3-yaml is there (the write check of ahto.yaml uses it)
@@ -85,5 +97,6 @@
     - "{{ ahto_tester_link_secret_file }}"
     - "{{ ahto_tester_link_caddy_secret_file }}"
     - "{{ ahto_tester_link_hash_file }}"
+    - "{{ ahto_tester_link_users_file }}"
     - "{{ ahto_tester_link_password_file }}"
   when: not (ahto_tester_link | bool)

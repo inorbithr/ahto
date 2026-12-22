@@ -37,7 +37,7 @@ func (s *Service) signInHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		if c := protocol.CallerOf(r.Context()); !s.on() || s.SignIn == nil || c == nil || !c.SocketLocal {
+		if c := protocol.CallerOf(r.Context()); !s.on() || s.SignIn == nil || c == nil || !c.LocalBrowser() {
 			page(w, http.StatusForbidden, "Sign-in is not available here.")
 			return
 		}

@@ -1,0 +1,164 @@
+{
+  "artifact": "art-2fc3c3e7d1b1dcbee4ae",
+  "edges": [
+    {
+      "from": "admin",
+      "label": "peer id, any form",
+      "style": "call",
+      "to": "admit"
+    },
+    {
+      "from": "admin",
+      "label": "peer id",
+      "style": "call",
+      "to": "decline"
+    },
+    {
+      "from": "admit",
+      "label": "decoded peer and invite",
+      "state": "changed",
+      "style": "data",
+      "to": "reqs"
+    },
+    {
+      "from": "decline",
+      "label": "drops",
+      "style": "data",
+      "to": "reqs"
+    },
+    {
+      "from": "admit",
+      "label": "invite differs",
+      "state": "new",
+      "style": "fail",
+      "to": "refuse"
+    },
+    {
+      "from": "admit",
+      "label": "signs",
+      "style": "data",
+      "to": "log"
+    },
+    {
+      "from": "log",
+      "label": "changed",
+      "style": "event",
+      "to": "enforce"
+    },
+    {
+      "from": "enforce",
+      "label": "keeps",
+      "style": "flow",
+      "to": "slot"
+    },
+    {
+      "from": "enforce",
+      "label": "closes",
+      "state": "changed",
+      "style": "fail",
+      "to": "other"
+    }
+  ],
+  "height": 466,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "admits by peer id",
+      "h": 70,
+      "id": "admin",
+      "kind": "person",
+      "name": "Admin",
+      "w": 170,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "decodes the peer id first",
+      "h": 76,
+      "id": "admit",
+      "kind": "gateway",
+      "name": "AdmitMember",
+      "state": "changed",
+      "w": 210,
+      "x": 270,
+      "y": 60
+    },
+    {
+      "detail": "same lookup",
+      "h": 76,
+      "id": "decline",
+      "kind": "gateway",
+      "name": "DeclineJoinRequest",
+      "w": 210,
+      "x": 270,
+      "y": 190
+    },
+    {
+      "detail": "found by peer, then by invite",
+      "h": 76,
+      "id": "reqs",
+      "kind": "queue",
+      "name": "Waiting join requests",
+      "state": "changed",
+      "w": 230,
+      "x": 580,
+      "y": 120
+    },
+    {
+      "detail": "request came under another invite",
+      "h": 70,
+      "id": "refuse",
+      "kind": "file",
+      "name": "Refused",
+      "state": "new",
+      "w": 230,
+      "x": 580,
+      "y": 10
+    },
+    {
+      "detail": "signed entry",
+      "h": 76,
+      "id": "log",
+      "kind": "db",
+      "name": "Membership log",
+      "w": 180,
+      "x": 900,
+      "y": 60
+    },
+    {
+      "detail": "runs when the log changes",
+      "h": 76,
+      "id": "enforce",
+      "kind": "gateway",
+      "name": "Enforce",
+      "state": "changed",
+      "w": 210,
+      "x": 270,
+      "y": 320
+    },
+    {
+      "detail": "stays open",
+      "h": 70,
+      "id": "slot",
+      "kind": "phone",
+      "name": "Pairing slot's connection",
+      "w": 230,
+      "x": 580,
+      "y": 270
+    },
+    {
+      "detail": "closed when not allowed",
+      "h": 70,
+      "id": "other",
+      "kind": "phone",
+      "name": "Same peer's other connections",
+      "state": "changed",
+      "w": 230,
+      "x": 580,
+      "y": 380
+    }
+  ],
+  "text": "Admin (admits by peer id)\nAdmitMember (decodes the peer id first) (changed)\nDeclineJoinRequest (same lookup)\nWaiting join requests (found by peer, then by invite) (changed)\nRefused (request came under another invite) (new)\nMembership log (signed entry)\nEnforce (runs when the log changes) (changed)\nPairing slot's connection (stays open)\nSame peer's other connections (closed when not allowed) (changed)\nAdmin → AdmitMember: peer id, any form\nAdmin → DeclineJoinRequest: peer id\nAdmitMember → Waiting join requests: decoded peer and invite (changed)\nDeclineJoinRequest → Waiting join requests: drops\nAdmitMember → Refused: invite differs (new)\nAdmitMember → Membership log: signs\nMembership log → Enforce: changed\nEnforce → Pairing slot's connection: keeps\nEnforce → Same peer's other connections: closes (changed)",
+  "title": "Admit looks up the waiting join request",
+  "width": 1096
+}

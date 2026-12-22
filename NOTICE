@@ -21,3 +21,9 @@ third_party/treesitter/<name>, each with its upstream LICENSE file; the others a
 Noir: github.com/hhamud/tree-sitter-noir is GPL-3.0. Its source is in third_party/treesitter/noir
 but it is compiled only with the build tag `noir`. No release build sets that tag, so the
 binaries ahto ships contain no GPL code. A binary built with -tags noir is a GPL-3.0 work.
+
+Fonts in the web UI
+-------------------
+
+Inter and Geist Mono (from the @fontsource-variable packages), SIL Open Font License 1.1.
+Copyright and licence text: ui/app/public/font-licences.txt, which the built UI ships.
