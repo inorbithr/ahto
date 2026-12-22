@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -419,14 +421,16 @@ func TestMCPSSE(t *testing.T) {
 func TestMCPToolsChange(t *testing.T) {
 	// A session that stays open (stdio, SSE) sees a backend whose tools load later and is
 	// told the list changed.
-	var lc net.ListenConfig
-	reserved, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	// The backend's address is a socket file of this test, known before anything listens on it: a
+	// port reserved and released could be another process's by then. Short, for the 104 bytes of
+	// a socket path on macOS.
+	dir, err := os.MkdirTemp("", "late") //nolint:usetesting // t.TempDir is too long for a socket path
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := reserved.Addr().String()
-	_ = reserved.Close()
-	g, url := serve(t, Settings{Services: map[string]Service{"late": {Address: addr}}, MCP: MCP{DefaultTools: DefaultToolsAll}})
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s")
+	g, url := serve(t, Settings{Services: map[string]Service{"late": {Address: "unix:" + sock}}, MCP: MCP{DefaultTools: DefaultToolsAll}})
 	// A session on a view that keeps only the late group, open before it loads.
 	view := connectTo(t, url+"/mcp?tools=late,full")
 	if names := toolNames(t, view); len(names) != 0 {
@@ -452,7 +456,7 @@ func TestMCPToolsChange(t *testing.T) {
 		t.Fatalf("tools of a backend that is down: %s", names)
 	}
 
-	reflectionServerAt(t, addr)
+	reflectionServerAt(t, "unix", sock)
 	deadline := time.Now().Add(15 * time.Second)
 	loaded := func() bool {
 		for _, tool := range g.Tools() {
@@ -489,22 +493,13 @@ func TestMCPToolsChange(t *testing.T) {
 // reflectionServer starts a gRPC server on loopback that describes itself through reflection.
 func reflectionServer(t *testing.T) string {
 	t.Helper()
-	return reflectionServerAt(t, "127.0.0.1:0")
+	return reflectionServerAt(t, "tcp", "127.0.0.1:0")
 }
 
-// reflectionServerAt is reflectionServer on a given address.
-func reflectionServerAt(t *testing.T, addr string) string {
+// reflectionServerAt is reflectionServer on a given network and address.
+func reflectionServerAt(t *testing.T, network, addr string) string {
 	t.Helper()
-	// The address was reserved and released by the caller, so a parallel test can hold it for
-	// a moment (its own listener or a connection's local port); try again for a while.
-	var lc net.ListenConfig
-	var lis net.Listener
-	var err error
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		if lis, err = lc.Listen(t.Context(), "tcp", addr); err == nil || time.Now().After(deadline) {
-			break
-		}
-	}
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), network, addr)
 	if err != nil {
 		t.Fatal(err)
 	}
