@@ -178,7 +178,8 @@ If any step fails, `ahto.yaml` and the Caddyfile are put back from their backups
 and the run fails with that said. The key files stay (the next run finds them, and a run never makes a key twice). A second
 run changes nothing, restarts nothing and leaves no backup. If the host also has the relay block, run the relay tag again
 whenever you like: it keeps the identity network. Afterwards the first admin comes from the invite step below, and
-`scripts/demo-header-check.sh https://<origin>` from outside checks that the proxy decides the client address.
+`scripts/demo-header-check.sh https://<origin>` from outside checks that the proxy decides the client address and that the
+role's Cloudflare ranges are still the published ones.
 `tests/identity-only.yml` checks this on scratch files with stubbed binaries (`scripts/deploy-check.sh ansible`).
 
 #### The first admin and tester invites (the owner's steps)
@@ -271,6 +272,10 @@ ansible-lint, production profile), so there is nothing to register. Pin any new 
   second run with `changed=0` and `--check` with no change, then removes the container. Needs
   docker and network. CI runs it in `.github/workflows/ansible-converge.yml` (path-filtered,
   not a required check; ci.yml's image has no docker).
+- `mise run deploy:cloudflare` (`scripts/deploy-check.sh cloudflare-ranges`): compares `ahto_cloudflare_ranges` with the
+  lists Cloudflare publishes and names every range to add or remove (exit 1); a list it cannot read is exit 2, never a
+  pass. When it fails, edit the list in `roles/ahto/defaults/main.yml` and deploy again. Needs network. CI runs it in the
+  same workflow when the role changes and on the first of each month.
 
 Caddy: the Caddyfile uses `handle_errors`, so it needs a recent Caddy. Ubuntu 24.04's package
 (2.6.2) rejects it. Set `ahto_caddy_repo: true` and the role adds the vendor's APT repository
