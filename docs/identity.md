@@ -479,7 +479,7 @@ with `protocol.allow_remote` and a peer on this machine or in `protocol.trusted_
 gateway's own port. The begin and callback routes answer only a browser whose socket reaches the gateway
 from this machine. A gateway in a container sees the bridge as its peer, so it answers them only when
 `protocol.sign_in_peers` (env `AHTO_PROTOCOL_SIGN_IN_PEERS`, off by default, needs `protocol.allow_remote`) lists that
-bridge address and the request has a loopback Host and Origin and no forwarding header. Publish the port on
+bridge gateway address (one address, such as `172.17.0.1/32`, never the whole `/16`: that admits every container on the bridge) and the request has a loopback Host and Origin and no forwarding header. Publish the port on
 `127.0.0.1` only. The setting opens these two routes and nothing else: such a caller is not loopback, never claims
 the founder, and a sign-in still needs the begin nonce, the cookie, the state and the PKCE verifier. Without it, use
 the app's own listener and `CompleteSignIn` (the `callback_port` form).

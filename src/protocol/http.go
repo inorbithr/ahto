@@ -129,9 +129,9 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		g.refreshSoon()
 		caller.SocketLocal = local
 		// A published port of a container reaches the gateway from the bridge, not from loopback:
-		// with protocol.sign_in_peers the sign-in routes take such a request when its Host and
+		// with protocol.sign_in_peers the sign-in routes (paths under /signin/ only) take such a request when its Host and
 		// Origin are this machine's and no proxy marked it. Nothing else reads the flag.
-		caller.SignInLocal = !local && !proxied && len(g.signInPeer) > 0 && g.signInPeerAddr(r.RemoteAddr) && !g.trustedPeer(r.RemoteAddr) &&
+		caller.SignInLocal = !local && !proxied && len(g.signInPeer) > 0 && strings.HasPrefix(r.URL.Path, "/signin/") && g.signInPeerAddr(r.RemoteAddr) && !g.trustedPeer(r.RemoteAddr) &&
 			loopback.Addr(r.Host) && (origin == "" || LoopbackOrigin(origin))
 		caller.Host = g.reachedAt(r)
 		caller.Addr = v.client

@@ -89,8 +89,8 @@ type Settings struct {
 	TrustedProxies AddressList `yaml:"trusted_proxies"`
 	// SignInPeers names the socket peers whose browser a published port of a container brings to
 	// the sign-in routes (/signin/begin and /signin/callback) as if it were on this machine: IP
-	// addresses or CIDR ranges, off by default (empty), for example the Docker bridge's gateway
-	// address. It needs AllowRemote (a container's gateway listens on its own address), and it
+	// addresses or CIDR ranges, off by default (empty): the Docker bridge's one gateway
+	// address, such as 172.17.0.1/32 (a /16 would admit every container on the bridge). It needs AllowRemote (a container's gateway listens on its own address), and it
 	// opens only those two routes: the request must still carry a loopback Host and Origin and
 	// no forwarding header, and the begin nonce, cookie, state and PKCE verifier decide the rest.
 	// It makes no caller Loopback, so it opens no write and no other route (RFC 0059).

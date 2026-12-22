@@ -1,8 +1,11 @@
 package protocol
 
 import (
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -13,7 +16,7 @@ import (
 // not taken, and the flag is never Loopback.
 func TestSignInPeers(t *testing.T) {
 	const bridge = "172.17.0.1:5555"
-	run := func(t *testing.T, s Settings, remote, host string, hdr ...string) (code int, c *Caller) {
+	runAt := func(t *testing.T, path string, s Settings, remote, host string, hdr ...string) (code int, c *Caller) {
 		t.Helper()
 		g, err := New(t.Context(), s, Options{Version: "test", Environment: "development"})
 		if err != nil {
@@ -21,7 +24,7 @@ func TestSignInPeers(t *testing.T) {
 		}
 		t.Cleanup(g.Close)
 		h := g.guard(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { c = CallerOf(r.Context()) }))
-		r := httptest.NewRequestWithContext(t.Context(), "GET", "/signin/callback", nil)
+		r := httptest.NewRequestWithContext(t.Context(), "GET", path, nil)
 		r.RemoteAddr, r.Host = remote, host
 		for i := 0; i+1 < len(hdr); i += 2 {
 			r.Header.Set(hdr[i], hdr[i+1])
@@ -30,7 +33,11 @@ func TestSignInPeers(t *testing.T) {
 		h.ServeHTTP(w, r)
 		return w.Code, c
 	}
-	on := Settings{AllowRemote: true, Listen: "0.0.0.0:8080", WriteToken: "t", SignInPeers: AddressList{"172.17.0.0/16"}}
+	run := func(t *testing.T, s Settings, remote, host string, hdr ...string) (int, *Caller) {
+		t.Helper()
+		return runAt(t, "/signin/callback", s, remote, host, hdr...)
+	}
+	on := Settings{AllowRemote: true, Listen: "0.0.0.0:8080", WriteToken: "t", SignInPeers: AddressList{"172.17.0.1/32"}}
 	t.Run("loopback browser is local", func(t *testing.T) {
 		if _, c := run(t, Settings{}, "127.0.0.1:5000", "127.0.0.1:8088"); !c.LocalBrowser() {
 			t.Error("a loopback socket must be a local browser")
@@ -65,6 +72,20 @@ func TestSignInPeers(t *testing.T) {
 			}
 		})
 	}
+	t.Run("only the sign-in paths", func(t *testing.T) {
+		for _, path := range []string{"/rpc", "/api/healthz", "/v1/base/watch", "/signinx", "/"} {
+			if _, c := runAt(t, path, on, bridge, "127.0.0.1:8088"); c != nil && (c.SignInLocal || c.LocalBrowser()) {
+				t.Errorf("%s: a bridge peer must not be a local browser outside /signin/", path)
+			}
+		}
+		if _, c := runAt(t, "/signin/begin/x", on, bridge, "127.0.0.1:8088"); !c.SignInLocal {
+			t.Error("/signin/begin: a bridge peer is a local browser")
+		}
+		// Another container on the bridge is not the listed gateway address.
+		if _, c := run(t, on, "172.17.0.7:5555", "127.0.0.1:8088"); c.LocalBrowser() {
+			t.Error("a container that is not the listed address must not be a local browser")
+		}
+	})
 	t.Run("trusted proxy wins", func(t *testing.T) {
 		both := on
 		both.TrustedProxies = AddressList{"172.17.0.1"}
@@ -83,4 +104,36 @@ func TestSignInPeers(t *testing.T) {
 			}
 		}
 	})
+}
+
+// LocalBrowser is the one reader of Caller.SignInLocal outside the guard that sets it: nothing
+// else (a write gate, the console, the founder claim) may take the flag as locality.
+func TestSignInLocalHasOneReader(t *testing.T) {
+	root := filepath.Join("..", "..")
+	allowed := map[string]bool{
+		filepath.Join(root, "src", "protocol", "principal.go"): true, // the field and LocalBrowser
+		filepath.Join(root, "src", "protocol", "http.go"):      true, // the guard sets it
+	}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && (d.Name() == "node_modules" || d.Name() == ".git" || d.Name() == "target") {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || allowed[path] {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(b), "SignInLocal") {
+			t.Errorf("%s reads SignInLocal: use LocalBrowser, and only in the sign-in routes", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
