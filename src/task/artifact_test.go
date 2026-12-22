@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -485,5 +487,70 @@ func BenchmarkArtifactReadsBigLog(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+// The title a peer holds (net_title) is set by the ops on the network chain only, the last by
+// clock reading winning in any order, and a rebuild from the log gives the same value as the
+// writes: private-era retitles never show, and two peers' retitles applied out of order land on
+// the later one.
+func TestNetTitleRebuildMatchesIncremental(t *testing.T) {
+	f := newArtFix(t, Options{Network: "studio"})
+	ctx := t.Context()
+	shared := f.create("picture", false) // title "T"
+	f.write(shared, kindPrivate, &ArtifactBody{Private: ptr(true)})
+	f.write(shared, kindRetitle, &ArtifactBody{Title: "private title"})
+	f.write(shared, kindPrivate, &ArtifactBody{Private: ptr(false)})
+	retitled := f.create("picture", false)
+	f.write(retitled, kindRetitle, &ArtifactBody{Title: "second"})
+	born := f.create("picture", true) // created private: no title on the chain
+	peers := f.create("picture", false)
+	// Two peers retitle at once; the later reading arrives first.
+	base := time.Now().Add(time.Hour).UnixMilli()
+	for _, p := range []struct{ peer, title string }{{"pb", "from b"}, {"pa", "from a"}} {
+		n := int64(2)
+		if p.peer == "pa" {
+			n = 1
+		}
+		o := &op{ID: "peer-" + p.peer, Peer: p.peer, Seq: 1, HLC: fmt.Sprintf(hlcFormat, base, n), Task: peers, Kind: kindRetitle,
+			Body: `{"title":"` + p.title + `"}`, Scope: scopeArtifact + peers, Network: "studio"}
+		if err := insertOp(ctx, f.st.db, o); err != nil {
+			t.Fatal(err)
+		}
+		if err := applyArtifact(ctx, f.st.db, o, &ArtifactBody{Title: p.title}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	titles := func() map[string][2]string {
+		m := map[string][2]string{}
+		rows, err := f.st.db.QueryContext(ctx, `SELECT id, COALESCE(net_title, '<none>'), title FROM artifacts`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var id, net, title string
+			if err := rows.Scan(&id, &net, &title); err != nil {
+				t.Fatal(err)
+			}
+			m[id] = [2]string{net, title}
+		}
+		return m
+	}
+	before := titles()
+	want := map[string]string{shared: "T", retitled: "second", born: "<none>", peers: "from b"}
+	for id, w := range want {
+		if before[id][0] != w {
+			t.Errorf("net_title of %s = %q, want %q", id, before[id][0], w)
+		}
+	}
+	if before[shared][1] != "private title" || before[peers][1] != "from b" {
+		t.Errorf("title: %v", before)
+	}
+	if err := f.st.rebuildArtifacts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if after := titles(); !maps.Equal(before, after) {
+		t.Errorf("a rebuild changed the titles:\n before %v\n after  %v", before, after)
 	}
 }

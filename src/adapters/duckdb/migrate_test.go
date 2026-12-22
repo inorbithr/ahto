@@ -2,6 +2,7 @@ package duckdb_test
 
 import (
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/inorbithr/ahto/src/adapters"
@@ -103,8 +104,8 @@ func TestMigrationsAuto(t *testing.T) {
 	}
 }
 
-// Migration 00025 indexes artifact_blobs by hash: it builds on a store that already holds
-// blob rows (the migration is rolled back, rows are added, and it is applied again).
+// Migrations 00025 (an index of artifact_blobs by hash) and 00026 (the title a peer holds, filled from the network-chain ops) build on a store that already holds
+// blob rows (they are rolled back, rows are added, and they are applied again).
 func TestArtifactBlobsIndexOnPopulatedStore(t *testing.T) {
 	ctx := t.Context()
 	var s adapters.Settings
@@ -130,8 +131,21 @@ func TestArtifactBlobsIndexOnPopulatedStore(t *testing.T) {
 	if _, err := m.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if r, err := m.Down(ctx); err != nil || r.Version != 25 {
-		t.Fatalf("down: %v, %v", r, err)
+	for _, v := range []int64{26, 25} {
+		if r, err := m.Down(ctx); err != nil || r.Version != v {
+			t.Fatalf("down to before %d: %v, %v", v, r, err)
+		}
+	}
+	// An artifact whose network chain holds a create and a retitle, and a later retitle that stayed on the node.
+	if _, err := db.ExecContext(ctx, `INSERT INTO artifacts VALUES ('art1', 'p', 'picture', 'local', '3', false, '1', false, now(), 'me')`); err != nil {
+		t.Fatal(err)
+	}
+	for i, o := range []struct{ kind, title, hlc, network string }{
+		{"artifact.create", "first", "1", "studio"}, {"artifact.retitle", "second", "2", "studio"}, {"artifact.retitle", "local", "3", ""},
+	} {
+		if _, err := db.ExecContext(ctx, `INSERT INTO task_ops VALUES (?, 'pa', ?, ?, 'art1', ?, ?, NULL, 'artifact:art1', ?, '')`, "o"+strconv.Itoa(i), i, o.hlc, o.kind, `{"title":"`+o.title+`"}`, o.network); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO artifact_blobs SELECT 'v' || i, 'a' || i, 'p', repeat('a', 64), 1, 'image/png' FROM range(1000) t(i)`); err != nil {
 		t.Fatal(err)
@@ -142,5 +156,9 @@ func TestArtifactBlobsIndexOnPopulatedStore(t *testing.T) {
 	var idx, rows int
 	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM duckdb_indexes() WHERE index_name = 'artifact_blobs_sha256'), (SELECT count(*) FROM artifact_blobs WHERE sha256 = repeat('a', 64))`).Scan(&idx, &rows); err != nil || idx != 1 || rows != 1000 {
 		t.Fatalf("index %d, rows %d, %v", idx, rows, err)
+	}
+	var net, hlc string
+	if err := db.QueryRowContext(ctx, `SELECT net_title, net_title_hlc FROM artifacts WHERE id = 'art1'`).Scan(&net, &hlc); err != nil || net != "second" || hlc != "2" {
+		t.Fatalf("net_title %q at %q, %v", net, hlc, err)
 	}
 }

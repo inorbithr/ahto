@@ -305,6 +305,16 @@ func hasElement(p *picture.Picture, e *ArtifactElement) bool {
 	return slices.ContainsFunc(p.Edges, func(x picture.Edge) bool { return x.From+"->"+x.To == e.ID })
 }
 
+// setNetTitle records the title a peer holds: that of an op on the network chain, the last by
+// clock reading winning, as for the title.
+func setNetTitle(ctx context.Context, x execer, o *op, b *ArtifactBody) error {
+	if o.Network == "" {
+		return nil
+	}
+	_, err := x.ExecContext(ctx, `UPDATE artifacts SET net_title = ?, net_title_hlc = ? WHERE id = ? AND net_title_hlc <= ?`, b.Title, o.HLC, o.Task, o.HLC)
+	return err
+}
+
 func notFoundArtifact(id string) error { return status.Errorf(codes.NotFound, "no artifact %q", id) }
 
 // applyArtifact changes the artifact tables as the op says. It is the one meaning of an
@@ -315,10 +325,16 @@ func applyArtifact(ctx context.Context, x execer, o *op, b *ArtifactBody) error 
 	var err error
 	switch o.Kind {
 	case kindCreate:
-		_, err = x.ExecContext(ctx, `INSERT OR IGNORE INTO artifacts VALUES (?, ?, ?, ?, ?, ?, ?, false, ?, ?)`,
+		_, err = x.ExecContext(ctx, `INSERT OR IGNORE INTO artifacts (id, project, kind, title, title_hlc, private, private_hlc, deleted, created_at, created_by)
+			VALUES (?, ?, ?, ?, ?, ?, ?, false, ?, ?)`,
 			o.Task, b.Project, b.Kind, b.Title, o.HLC, b.Private != nil && *b.Private, o.HLC, at, o.Peer)
+		if err == nil {
+			err = setNetTitle(ctx, x, o, b)
+		}
 	case kindRetitle:
-		_, err = x.ExecContext(ctx, `UPDATE artifacts SET title = ?, title_hlc = ? WHERE id = ? AND title_hlc <= ?`, b.Title, o.HLC, o.Task, o.HLC)
+		if _, err = x.ExecContext(ctx, `UPDATE artifacts SET title = ?, title_hlc = ? WHERE id = ? AND title_hlc <= ?`, b.Title, o.HLC, o.Task, o.HLC); err == nil {
+			err = setNetTitle(ctx, x, o, b)
+		}
 	case kindPrivate:
 		_, err = x.ExecContext(ctx, `UPDATE artifacts SET private = ?, private_hlc = ? WHERE id = ? AND private_hlc <= ?`, *b.Private, o.HLC, o.Task, o.HLC)
 	case kindRemove:
@@ -410,15 +426,13 @@ func onChain(alias string, private bool) string {
 }
 
 // titleColumn is the title to answer: the stored one, or for a caller who may not see private
-// artifacts the title of the last create or retitle op on the network chain, which is the one
-// a peer holds (a title set while the artifact was private never left the node). It is in the
-// same query as the row: no second round trip.
+// artifacts the title a peer holds (net_title, set by the ops on the network chain only), since
+// a title set while the artifact was private never left the node.
 func titleColumn(private bool) string {
 	if private {
 		return "a.title"
 	}
-	return `COALESCE((SELECT json_extract_string(o.body, '$.title') FROM task_ops o WHERE o.scope = '` + scopeArtifact + `' || a.id AND o.network <> ''
-		AND o.kind IN ('` + kindCreate + `', '` + kindRetitle + `') ORDER BY o.hlc DESC, o.peer_id DESC LIMIT 1), a.title)`
+	return "COALESCE(a.net_title, a.title)"
 }
 
 func artifactColumns(private bool) string {
