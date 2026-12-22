@@ -879,7 +879,7 @@ func (h *PhoneHub) refuseInFlight(reason string) {
 	}
 	for k, d := range h.details {
 		delete(h.details, k)
-		d.conn.offer(phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Detail{Detail: &p2pv1.PhoneDetailReply{RequestId: d.phoneID, Refused: reason}}}))
+		h.offerDetail(d.conn, d.phoneID, nil, reason)
 	}
 	for k, p := range h.reqPending { // a request the app never settled: the Mac's own state is the truth, so tell the phone nothing was done
 		h.closeReq(k)
@@ -1136,9 +1136,7 @@ func (h *PhoneHub) unpend(k answerKey, p pendingAnswer) {
 // the hub's own, so two phones cannot collide.
 func (h *PhoneHub) detailGet(c *PhoneConn, b []byte, now time.Time) {
 	var req p2pv1.PhoneDetailGet
-	reply := func(refused string) {
-		c.offer(phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Detail{Detail: &p2pv1.PhoneDetailReply{RequestId: req.RequestId, Refused: refused}}}))
-	}
+	reply := func(refused string) { h.offerDetail(c, req.RequestId, nil, refused) }
 	if proto.Unmarshal(b, &req) != nil || len(req.RequestId) > phoneMaxID {
 		return
 	}
@@ -1161,6 +1159,16 @@ func (h *PhoneHub) detailGet(c *PhoneConn, b []byte, now time.Time) {
 		return
 	}
 	h.details[rid] = pendingDetail{conn: c, phoneID: req.RequestId, at: now}
+}
+
+// offerDetail sends a phone its reply to a detail request: the detail, or why there is none. A
+// phone whose queue is full cannot be told, and a phone that is not told waits for its timeout,
+// so it is dropped like one that misses an items update: it redials and asks again (never
+// silence). h.mu is held.
+func (h *PhoneHub) offerDetail(c *PhoneConn, id string, d *p2pv1.PhoneDetail, refused string) {
+	if !c.offer(phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Detail{Detail: &p2pv1.PhoneDetailReply{RequestId: id, Detail: d, Refused: refused}}})) {
+		h.drop(c, p2pv1.PhoneState_PHONE_STATE_DISCONNECTED)
+	}
 }
 
 // phoneSnakeCase reports whether a reason is empty or lower case letters, digits and
@@ -1216,12 +1224,10 @@ func (h *PhoneHub) PublishDetail(req *p2pv1.PublishDetailRequest) error {
 	delete(h.details, req.GetRequestId())
 	if pictureErr != nil {
 		// The phone is told the detail was refused, and the app why.
-		p.conn.offer(phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Detail{Detail: &p2pv1.PhoneDetailReply{
-			RequestId: p.phoneID, Refused: PhoneRefusedBadPicture}}}))
+		h.offerDetail(p.conn, p.phoneID, nil, PhoneRefusedBadPicture)
 		return status.Errorf(codes.InvalidArgument, "a visual section is not a picture: %v", pictureErr)
 	}
-	p.conn.offer(phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Detail{Detail: &p2pv1.PhoneDetailReply{
-		RequestId: p.phoneID, Detail: d, Refused: req.GetRefused()}}}))
+	h.offerDetail(p.conn, p.phoneID, d, req.GetRefused())
 	return nil
 }
 
