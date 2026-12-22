@@ -3285,6 +3285,9 @@ Diagram: art-6077ffa56c071e6c6019 (artifacts/diagrams/ansible-converge-container
   install, pip, Galaxy); a step that always fails ends red after 3 tries, with the log for the
   steps inside the container; a container that stops ends the wait at once. Each of these cases
   fails against the script of fe88026f0.
-- **Does not prove.** No run with a real container, registry or package mirror, so no CI run of
-  the changed script yet. No workflow runs `deploy-check-test.sh`; it is run by hand with
-  `mise run deploy:check:test`.
+- **Also in this change** (#1995). The first CI run of this change was red on a test it does not
+  touch: `TestMCPToolsChange` reserved a port, released it and listened on it again later, and
+  something else had taken it. The late backend now listens on a socket file of the test's own.
+- **Does not prove.** A real registry or package mirror failing: the CI run of the changed script
+  passed with a real container and no failed download. No workflow runs
+  `deploy-check-test.sh`; it is run by hand with `mise run deploy:check:test`.
