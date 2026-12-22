@@ -869,7 +869,12 @@ func TestP2PServiceInviteAndJoin(t *testing.T) {
 	if _, err := node.JoinNetwork(t.Context(), &p2pv1.JoinNetworkRequest{Invite: inv.GetInvite(), Fingerprint: "sha256:nope"}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "do not join") {
 		t.Errorf("join with the wrong fingerprint: %v", err)
 	}
-	res, err := node.JoinNetwork(t.Context(), &p2pv1.JoinNetworkRequest{Invite: inv.GetInvite(), Fingerprint: inv.GetFingerprint()})
+	// An invite link does for both fields (issue #1950); one without f= still needs the other.
+	link := "https://ahto.dev/join#v=1&i=" + inv.GetInvite()
+	if _, err := node.JoinNetwork(t.Context(), &p2pv1.JoinNetworkRequest{Invite: link}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "are required") {
+		t.Errorf("a link without f= and no fingerprint: %v", err)
+	}
+	res, err := node.JoinNetwork(t.Context(), &p2pv1.JoinNetworkRequest{Invite: link + "&f=" + inv.GetFingerprint()})
 	if err != nil || res.GetPeerId() == "" || res.GetNetwork() != "acme" || !res.GetRestartRequired() || res.GetInviteId() == "" {
 		t.Fatalf("JoinNetwork: %v %v", res, err)
 	}
@@ -1263,4 +1268,52 @@ func TestP2PServiceCreateNetworkReasons(t *testing.T) {
 	if _, err := node.JoinNetwork(t.Context(), &p2pv1.JoinNetworkRequest{Invite: "garbage", Fingerprint: "x"}); status.Code(err) != codes.InvalidArgument || protocol.Reason(err) != ReasonInviteInvalid {
 		t.Errorf("a join with a bad invite: %v (reason %q)", err, protocol.Reason(err))
 	}
+}
+
+// Join takes the whole invite link (issue #1950): the invite and the fingerprint come out of
+// it, the output says so, a fingerprint given apart must be the same one, and no output or
+// error holds the invite.
+func TestP2PJoinLink(t *testing.T) {
+	f := newInviteFixture(t)
+	cfgPath := filepath.Join(f.dir, "laptop.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(f.dir, "laptop")))
+	saved := filepath.Join(f.dir, "saved.yaml")
+	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	link := "ahto://join#v=1&i=" + f.invite + "&f=" + strings.ToUpper(f.fingerprint) + "&n=acme"
+
+	noInvite := func(name, text string) {
+		t.Helper()
+		if strings.Contains(text, f.invite[:16]) || strings.Contains(text, f.invite[len(f.invite)-16:]) {
+			t.Errorf("%s holds the invite", name)
+		}
+	}
+	for _, c := range []struct {
+		name, says string
+		args       []string
+	}{
+		{"other fingerprint", "differ", []string{link, "--fingerprint", "ffff"}},
+		{"version", "version", []string{strings.Replace(link, "v=1", "v=2", 1)}},
+		{"base", "not an invite link", []string{strings.Replace(link, "ahto://join", "https://example.org/join", 1)}},
+		{"link without f", "--fingerprint", []string{"ahto://join#v=1&i=" + f.invite}},
+		{"wrong f", "do not join", []string{"ahto://join#v=1&i=" + f.invite + "&f=ffff"}},
+		{"bare without fingerprint", "--fingerprint", []string{f.invite}},
+	} {
+		out, err := ahtoAt(t, cfgPath, append([]string{"join"}, c.args...)...)
+		if err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: %v, want %q", c.name, err, c.says)
+		}
+		if err != nil {
+			noInvite(c.name, out+err.Error())
+		}
+	}
+	if b, _ := os.ReadFile(saved); strings.Contains(string(b), "acme") {
+		t.Errorf("a refused join wrote the saved file:\n%s", b)
+	}
+
+	out, err := ahtoAt(t, cfgPath, "join", link)
+	if err != nil || !strings.Contains(out, "from the link: the invite and the fingerprint\n") {
+		t.Fatalf("join by link: %q %v", out, err)
+	}
+	noInvite("output", out)
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -183,10 +184,11 @@ func p2pJoinCommand() *ucli.Command {
 			"Run it again with the same invite (or a new one) after a crash to finish a half join. " +
 			"It prints the peer ID for the admin to admit. For a network with a pre-shared key it also prints a grant key; " +
 			"the admin's `admit --grant <key>` prints a grant, and `join --grant <grant>` writes the key. " +
-			"Restart `ahto serve` to start the network.",
-		ArgsUsage: "<invite>",
+			"Restart `ahto serve` to start the network. The argument may be the whole invite link " +
+			"(ahto://join#... or https://ahto.dev/join#...), in quotes; the fingerprint in it is then used.",
+		ArgsUsage: "<invite | invite link>",
 		Flags: []ucli.Flag{
-			&ucli.StringFlag{Name: "fingerprint", Usage: "the network's fingerprint, from the admin, sent apart from the invite (needed with an invite)"},
+			&ucli.StringFlag{Name: "fingerprint", Usage: "the network's fingerprint, from the admin, sent apart from the invite (needed with an invite, unless an invite link carries it)"},
 			&ucli.StringFlag{Name: "grant", Usage: "the grant `admit --grant` printed: opens the pre-shared key for a network this node joined, and writes it"},
 			&ucli.StringSliceFlag{Name: "p2p-listen", Usage: "this network's own listen multiaddr; repeat for several (needed in server mode when the node is in another network)"},
 			&ucli.BoolFlag{Name: "move-announce", Usage: "move a global p2p.announce into the one network already saved, so a second can be added"},
@@ -199,12 +201,20 @@ func p2pJoin(ctx context.Context, cmd *ucli.Command) error {
 	if cmd.String("grant") != "" {
 		return p2pJoinGrant(ctx, cmd)
 	}
-	if cmd.Args().Len() != 1 || cmd.String("fingerprint") == "" {
-		return errors.New("p2p: give the invite: ahto p2p join <invite> --fingerprint <fingerprint>")
+	usage := errors.New("p2p: give the invite: ahto p2p join <invite> --fingerprint <fingerprint>, or ahto p2p join '<invite link>'")
+	if cmd.Args().Len() != 1 {
+		return usage
+	}
+	given, err := readInvite(cmd.Args().First(), cmd.String("fingerprint"))
+	if err != nil {
+		return err
+	}
+	if given.Fingerprint == "" {
+		return usage
 	}
 	res, err := joinNetwork(ctx, joinParams{
-		Invite:       cmd.Args().First(),
-		Fingerprint:  cmd.String("fingerprint"),
+		Invite:       given.Invite,
+		Fingerprint:  given.Fingerprint,
 		Listen:       cmd.StringSlice("p2p-listen"),
 		MoveAnnounce: cmd.Bool("move-announce"),
 	})
@@ -218,6 +228,9 @@ func p2pJoin(ctx context.Context, cmd *ucli.Command) error {
 		next = "This network has a pre-shared key. The admin's admit prints a grant; give it here: ahto p2p join --grant <grant>\n" +
 			"Then restart ahto serve. Until the key is written and the admin admits this node, the network refuses it.\n"
 	}
+	if err := printFromLink(cmd.Root().Writer, given, cmd.String("fingerprint") != ""); err != nil {
+		return err
+	}
 	_, err = fmt.Fprintf(cmd.Root().Writer, `network: %s
 fingerprint: %s
 peer id: %s
@@ -225,6 +238,32 @@ peer id: %s
 
 Send the peer ID%s%s to the network's admin: ahto p2p admit %s --network %s%s%s --name <label>, then ahto p2p publish.
 %s`, res.Network, res.Fingerprint, res.PeerID, grantKey, res.Saved, withInvite(res.InviteID, " and the invite id"), grantHint, res.PeerID, res.Network, withInvite(res.InviteID, " --invite "+res.InviteID), grantNext, next)
+	return err
+}
+
+// readInvite reads what a join was given, a bare invite or the link that holds one, for the
+// command and the service.
+func readInvite(text, fingerprint string) (invite.Given, error) {
+	g, err := invite.ReadLink(text, fingerprint)
+	if err != nil {
+		return g, p2p.CodedReason(codes.InvalidArgument, ReasonInviteInvalid, err)
+	}
+	return g, nil
+}
+
+// printFromLink says which parts of an invite link a join used; nothing for a bare invite.
+func printFromLink(w io.Writer, g invite.Given, apart bool) error {
+	if !g.Link {
+		return nil
+	}
+	used := "the invite; the fingerprint is the one given with --fingerprint"
+	switch {
+	case g.LinkFingerprint && apart:
+		used = "the invite and the fingerprint (--fingerprint is the same)"
+	case g.LinkFingerprint:
+		used = "the invite and the fingerprint"
+	}
+	_, err := fmt.Fprintf(w, "from the link: %s\n", used)
 	return err
 }
 
@@ -926,8 +965,15 @@ func p2pOps(ctx context.Context) p2p.Ops {
 			return &p2pv1.CreateInviteResponse{Network: res.Network, Invite: res.Invite, Fingerprint: res.Fingerprint, NeedsPsk: res.NeedsPSK, HostOnly: res.HostOnly, Expires: timestamppb.New(res.Expires)}, nil
 		},
 		Join: func(_ context.Context, r *p2pv1.JoinNetworkRequest) (*p2pv1.JoinNetworkResponse, error) {
+			given, err := readInvite(r.GetInvite(), r.GetFingerprint())
+			if err != nil {
+				return nil, err
+			}
+			if given.Fingerprint == "" {
+				return nil, p2p.Coded(codes.InvalidArgument, errors.New("invite and fingerprint are required"))
+			}
 			res, err := joinNetwork(ctx, joinParams{
-				Invite: r.GetInvite(), Fingerprint: r.GetFingerprint(), Listen: r.GetListen(), MoveAnnounce: r.GetMoveAnnounce(),
+				Invite: given.Invite, Fingerprint: given.Fingerprint, Listen: r.GetListen(), MoveAnnounce: r.GetMoveAnnounce(),
 			})
 			if err != nil {
 				return nil, err

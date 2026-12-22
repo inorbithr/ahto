@@ -457,3 +457,33 @@ Diagram: art-a5d45332a31b3916e92a
 `CreateNetworkRequest.takes_invites` makes a network a phone can join. After the node key, `createNetwork` calls `initCA` (the one CA and genesis maker, shared with `ahto p2p ca init`): the CA key, then the membership log's genesis signed by it, then the saved settings with the `ca` line and the settings check. A failure at any step removes the CA key and log this call made (never ones that were there), so a failed create leaves no CA; the node key stays and the message says it will be reused. The response carries `takes_invites` and the `fingerprint`; `ListNetworks` and `GetSelf` already say whether this node holds the CA key (`Network.holds_ca_key`, `GetSelfResponse.holds_ca_key`), which a client gates "Add your phone" on. `ahto p2p init --save --invites` runs the same function.
 
 A global `p2p.announce` and a second network: the check refuses a global announce with more than one network. Adding the second network to a saved file with a global announce and exactly one network is refused with `settings_invalid` (field `p2p.announce`) and ErrorInfo metadata `can_move_announce=true`; it is never moved on its own. `move_announce` on `CreateNetworkRequest` and `JoinNetworkRequest` (CLI `--move-announce`) moves the announce into the existing network's own entry, adds the new network, names the move in `moved_announce_to` and logs it at info. With two networks or more, or an announce set in a config file, the refusal carries no such offer. When no free port is found for a second network the answer is `no_free_port` (renamed from `no_free_listen`, which no release carried), naming the ports tried. Not a hot path: no bench.
+
+## Update 2026-12-22: join takes the invite link
+
+Diagram: art-eb9b6bb16154707b0d35 (artifacts/diagrams/p2p-join-invite-link.json)
+
+Asked (issue 1950): a node on 0.2.9 refused `ahto p2p join` with the whole invite link that
+Term shows (`illegal base64 at byte 4`) and took only the `i=` value out of it. People copy the
+whole link.
+
+Found (2026-12-22, main at 677afed85): ahto had no parser for the link. `invite.Open` reads the
+bare token only. Term and the phone app each parse the link themselves, with the same two bases.
+The web UI's `/invite#TOKEN` is a person's sign-in invite, another thing.
+
+Decided: one Go parser, `invite.ReadLink`, beside the token decoder; `ahto p2p join` and the
+`JoinNetwork` ops call it. It takes `ahto://join#` and `https://ahto.dev/join#` only, with no
+query, `v=1`, `i`, `f` and `n` each at most once, values percent-decoded. A bare token is
+passed through unchanged. The fingerprint is compared by one key (whitespace removed, lower
+case), now also in `invite.Open`. A `--fingerprint` that differs from `f=` is refused before
+anything is read or written. No error holds any part of what was pasted. The peer protocol's
+invite field stays token only. The proto is unchanged: the command says which parts of the link
+it used; the `JoinNetwork` response does not.
+
+Consequence: with `f=` in the link, invite and fingerprint arrive by one channel, and the check
+no longer guards against a swapped invite. That is the link's design; `docs/p2p.md` says so and
+`--fingerprint` still gives the second channel.
+
+Built: `src/p2p/invite/link.go`, `cli/p2p_invite.go`, `src/p2p/service.go` (the fingerprint
+field may be empty when the invite is a link with `f=`). Not a hot path: no bench. Follow-up:
+the web UI's join form still asks for the fingerprint apart.
+

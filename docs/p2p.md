@@ -302,6 +302,31 @@ Send the peer ID to the network's admin: ahto p2p admit 12D3KooWQeoc... --networ
 Restart ahto serve to start the network. Until the admin admits this node, its peers refuse it.
 ```
 
+**Or paste the whole invite link.** An app that shows the invite as a link gives the invite and
+the fingerprint in one piece. `join` and `JoinNetwork` take it as it is (quote it in a shell):
+
+```sh
+ahto p2p join 'ahto://join#v=1&i=eyJ2IjoxLCJuZXR3b3JrIjoiYWNtZSIs...&f=9f2c...&n=acme'
+```
+
+```text
+from the link: the invite and the fingerprint
+network: acme
+...
+```
+
+The link starts with `ahto://join#` or `https://ahto.dev/join#`; any other address, and one
+with a query, is refused. After the `#`: `v=1`, `i=` (the invite), `f=` (the fingerprint, hex,
+optional) and `n=` (a name, not used: the network's name is the one the signed invite holds).
+Values may be percent-encoded. A link with a key twice, another key or another version is
+refused. A link without `f=` needs `--fingerprint` (the `fingerprint` field); given both,
+the two must be the same or nothing happens. The link is as secret as the invite, and no error
+or log repeats it.
+
+A link with `f=` sends the fingerprint the same way as the invite, so it no longer guards
+against someone who can change what you are sent. When that matters, compare the fingerprint
+the link holds, or give `--fingerprint`, with one the admin tells you by another channel.
+
 Join checks the invite's version, the CA's signature, the expiry, and that the fingerprint
 matches (case and spaces do not matter). A changed byte, an expired invite or a different
 fingerprint is refused and nothing is written. Then it:
