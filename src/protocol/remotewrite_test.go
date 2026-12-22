@@ -345,3 +345,68 @@ func TestTrustedPeer(t *testing.T) {
 		}
 	}
 }
+
+// Which callers the guard marks as the node's console (Caller.Console), the one the founder
+// sign-in needs: this machine's socket plus the gateway's write token, with allow_remote on or
+// off. A loopback peer without the token is not the console either way.
+func TestGuardConsole(t *testing.T) {
+	const tok = "s3cret-write-token"
+	for _, tc := range []struct {
+		name   string
+		s      Settings
+		o      Options // Authorize set: sign-in on
+		header map[string]string
+		want   bool
+	}{
+		{"allow_remote, no token sent", Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: tok}, Options{}, nil, false},
+		{"no allow_remote, no token sent", Settings{WriteToken: tok}, Options{}, nil, false},
+		{"allow_remote, wrong token", Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: tok}, Options{}, map[string]string{WriteHeader: "guess"}, false},
+		{"no allow_remote, no token configured", Settings{}, Options{}, nil, false},
+		{"allow_remote, token sent", Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: tok}, Options{}, map[string]string{WriteHeader: tok}, true},
+		{"no allow_remote, token sent", Settings{WriteToken: tok}, Options{}, map[string]string{WriteHeader: tok}, true},
+		// sign-in on, no allow_remote: no write token is required; the kept console token proves the console
+		{"sign-in on, console token sent", Settings{}, Options{ConsoleToken: tok, Authorize: allowAll}, map[string]string{WriteHeader: tok}, true},
+		{"sign-in on, no token sent", Settings{}, Options{ConsoleToken: tok, Authorize: allowAll}, nil, false},
+		{"sign-in on, no console token kept", Settings{}, Options{Authorize: allowAll}, map[string]string{WriteHeader: tok}, false},
+		{"sign-in on with allow_remote, no token", Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: tok}, Options{Authorize: allowAll}, nil, false},
+		{"sign-in on with allow_remote, token sent", Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: tok}, Options{Authorize: allowAll}, map[string]string{WriteHeader: tok}, true},
+	} {
+		tc.o.Logger = zerolog.Nop()
+		g, err := New(t.Context(), tc.s, tc.o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got, reached bool
+		h := g.guard(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			reached, got = true, CallerOf(r.Context()).Console()
+		}))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost:8080/healthz", nil)
+		req.RemoteAddr = "127.0.0.1:5000"
+		for k, v := range tc.header {
+			req.Header.Set(k, v)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		g.Close()
+		if !reached || got != tc.want {
+			t.Errorf("%s: reached %v, console %v, want %v", tc.name, reached, got, tc.want)
+		}
+	}
+}
+
+// The console token never gates a write: with sign-in on and no allow_remote, or with no write
+// token at all, a write passes with or without the Ahto-Write header, as before it existed.
+func TestConsoleTokenGatesNoWrite(t *testing.T) {
+	for _, o := range []Options{{ConsoleToken: "kept", Authorize: allowAll}, {ConsoleToken: "kept"}} {
+		o.Logger = zerolog.Nop()
+		g, err := New(t.Context(), Settings{}, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range []*Caller{{}, {WriteToken: "kept"}, {WriteToken: "other"}} {
+			if err := g.allowWrite(t.Context(), "rest", c); err != nil {
+				t.Errorf("authorize %v, token %q: %v", o.Authorize != nil, c.WriteToken, err)
+			}
+		}
+		g.Close()
+	}
+}
