@@ -393,6 +393,12 @@ func (s *Service) StartProviderSignIn(ctx context.Context, req *identityv1.Start
 	case !p2p.Text(req.GetDeviceLabel(), maxName):
 		return nil, status.Errorf(codes.InvalidArgument, "a device label is at most %d bytes of UTF-8 with no control characters", maxName)
 	}
+	caller := protocol.CallerOf(ctx)
+	// First check, before any work and with nothing written: in the founding window a caller on this machine's socket without the write token is told to
+	// send it, not started as an ordinary sign-in that would wait on an empty admin list.
+	if !req.GetMobile() && s.signInRules().GetFounderSignsInFirst() && caller.LocalSocket() && !caller.Console() && !s.log.Snapshot().HasLinks() {
+		return nil, protocol.ReasonStatus(codes.PermissionDenied, protocol.ReasonWriteToken, "the first sign-in on this node needs the gateway's write token in the Ahto-Write header (`ahto write-token` prints it)", nil)
+	}
 	now := s.now()
 	if wait := s.sso.limit.Take("start", now); wait > 0 {
 		return nil, status.Errorf(codes.ResourceExhausted, "too many sign-ins started; try again in %d seconds", int(wait.Seconds())+1)
@@ -402,7 +408,6 @@ func (s *Service) StartProviderSignIn(ctx context.Context, req *identityv1.Start
 	if !ok {
 		return nil, s.offProvider()
 	}
-	caller := protocol.CallerOf(ctx)
 	port := s.SignIn.Port
 	if p, ok := hostPort(caller.ReachedAt()); ok { // the port the caller reached the gateway on, so a published port works from the host
 		port = p
@@ -424,7 +429,7 @@ func (s *Service) StartProviderSignIn(ctx context.Context, req *identityv1.Start
 		id: randText(32), state: randText(32), nonce: randText(16), provider: name, redirect: redirect,
 		verifier: provider.Verifier(), mobile: req.GetMobile(), deviceLabel: req.GetDeviceLabel(),
 		expires: now.Add(signInLife), changed: make(chan struct{}),
-		founder: !req.GetMobile() && caller.LocalSocket(), // only a browser on this machine may claim the founder
+		founder: !req.GetMobile() && caller.Console(), // only the node's own console (this machine's socket plus the write token) may claim the founder
 	}
 	p.challenge = provider.Challenge(p.verifier)
 	copy(p.deviceKeyHash[:], req.GetDeviceKeyHash())
@@ -735,7 +740,8 @@ func (s *Service) admit(ctx context.Context, p *signIn, prove func(context.Conte
 }
 
 // founderClaim is the founder's sign-in (founder_signs_in_first): the rules say the first account
-// on this machine is the founder's, the sign-in was started there for a browser, the account is
+// on this machine is the founder's, the sign-in was started from the node's console (this machine's
+// socket with the gateway's write token, Caller.Console) for a browser, the account is
 // linked to no one and no account is linked at all. It answers the founder, the node's own
 // person, and the roles that person already holds, never more. bindPerson checks it again under
 // the claim lock, so two sign-ins that both pass here cannot both link.
