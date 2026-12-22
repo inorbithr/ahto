@@ -1,0 +1,132 @@
+{
+  "artifact": "art-dd49394e326571a8d140",
+  "edges": [
+    {
+      "from": "cli",
+      "style": "call",
+      "to": "open"
+    },
+    {
+      "from": "open",
+      "label": "same descriptor",
+      "style": "flow",
+      "to": "file"
+    },
+    {
+      "from": "file",
+      "style": "flow",
+      "to": "dir"
+    },
+    {
+      "from": "dir",
+      "style": "flow",
+      "to": "read"
+    },
+    {
+      "from": "read",
+      "label": "keys",
+      "style": "data",
+      "to": "verify"
+    },
+    {
+      "from": "file",
+      "label": "a pipe",
+      "style": "fail",
+      "to": "no"
+    },
+    {
+      "from": "dir",
+      "label": "another user's folder",
+      "state": "new",
+      "style": "fail",
+      "to": "no"
+    },
+    {
+      "from": "read",
+      "label": "too large",
+      "state": "new",
+      "style": "fail",
+      "to": "no"
+    }
+  ],
+  "height": 360,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "--keys <file>",
+      "h": 64,
+      "id": "cli",
+      "kind": "app",
+      "name": "ahto ask verify",
+      "w": 180,
+      "x": 20,
+      "y": 140
+    },
+    {
+      "detail": "no link followed, never waits on a pipe",
+      "h": 64,
+      "id": "open",
+      "kind": "file",
+      "name": "Open once",
+      "state": "changed",
+      "w": 220,
+      "x": 260,
+      "y": 140
+    },
+    {
+      "detail": "regular, yours, no write by others",
+      "h": 64,
+      "id": "file",
+      "kind": "key",
+      "name": "File checks",
+      "w": 220,
+      "x": 540,
+      "y": 140
+    },
+    {
+      "detail": "yours or root's, no write by others",
+      "h": 64,
+      "id": "dir",
+      "kind": "key",
+      "name": "Folder checks",
+      "state": "changed",
+      "w": 220,
+      "x": 820,
+      "y": 140
+    },
+    {
+      "detail": "over 1 MiB is refused, not cut",
+      "h": 64,
+      "id": "read",
+      "kind": "file",
+      "name": "Read",
+      "state": "changed",
+      "w": 220,
+      "x": 1100,
+      "y": 140
+    },
+    {
+      "detail": "against the known keys",
+      "h": 64,
+      "id": "verify",
+      "kind": "key",
+      "name": "Check the signature",
+      "w": 220,
+      "x": 1100,
+      "y": 280
+    },
+    {
+      "detail": "exit 1 with the reason",
+      "h": 64,
+      "id": "no",
+      "kind": "app",
+      "name": "Refused",
+      "w": 220,
+      "x": 540,
+      "y": 280
+    }
+  ],
+  "text": "ahto ask verify (--keys <file>)\nOpen once (no link followed, never waits on a pipe) (changed)\nFile checks (regular, yours, no write by others)\nFolder checks (yours or root's, no write by others) (changed)\nRead (over 1 MiB is refused, not cut) (changed)\nCheck the signature (against the known keys)\nRefused (exit 1 with the reason)\nahto ask verify → Open once\nOpen once → File checks: same descriptor\nFile checks → Folder checks\nFolder checks → Read\nRead → Check the signature: keys\nFile checks → Refused: a pipe\nFolder checks → Refused: another user's folder (new)\nRead → Refused: too large (new)",
+  "title": "ahto ask verify: how the keys file is checked",
+  "width": 1336
+}
