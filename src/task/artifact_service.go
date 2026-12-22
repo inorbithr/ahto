@@ -33,6 +33,44 @@ type ArtifactServer struct {
 // Artifacts is the artifact service of this server's store.
 func (s *Server) Artifacts() *ArtifactServer { return &ArtifactServer{s: s} }
 
+// ArtifactRepositoriesOf is every repository an artifact is about: those of its project
+// (RepositoriesOf), a removed artifact included.
+func (s *Server) ArtifactRepositoriesOf(id string) []string {
+	return s.projectRepositories(`SELECT project FROM artifacts WHERE id = ?`, id)
+}
+
+// BlobRepositoriesOf is every repository a stored blob is about: those of each project that holds
+// it. Two projects can hold the same bytes, and the never_share list counts both.
+func (s *Server) BlobRepositoriesOf(sha string) []string {
+	return s.projectRepositories(`SELECT project FROM artifact_blobs WHERE sha256 = ?1
+		UNION SELECT project FROM artifact_blob_files WHERE sha256 = ?1`, sha)
+}
+
+// projectRepositories is RepositoriesOf over the projects a query finds for one key.
+func (s *Server) projectRepositories(query, key string) []string {
+	st, err := s.store()
+	if err != nil {
+		return nil
+	}
+	rows, err := st.db.QueryContext(context.Background(), query, key)
+	if err != nil {
+		return nil
+	}
+	var projects []string
+	for rows.Next() {
+		var p string
+		if rows.Scan(&p) == nil {
+			projects = append(projects, p)
+		}
+	}
+	_ = rows.Close()
+	var out []string
+	for _, p := range projects {
+		out = append(out, s.RepositoriesOf(p)...)
+	}
+	return out
+}
+
 // Local is the service for the gateway.
 func (a *ArtifactServer) Local() (protocol.Local, error) {
 	files, err := pb.Files()
