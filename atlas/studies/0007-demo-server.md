@@ -3258,3 +3258,33 @@ speed unit is skipped, a second run changes nothing, and check mode reports no c
 
 **What stays unproven.** No run of the changed role on a real server yet. The alert goes to the server's own journal, and to
 `AHTO_ALERT_WEBHOOK` when `/etc/ahto/alert.env` sets one; nothing on the host can report that the host itself is down.
+
+## The converge check's setup container stops with no log (#1727, 2026-12-22)
+
+Diagram: art-6077ffa56c071e6c6019 (artifacts/diagrams/ansible-converge-container-setup-retry.json)
+
+- **Asked.** The `ansible-converge` check failed with "container did not come up" on a change
+  that had not reached any of the role yet, and passed on the head before it (issue 1727, run
+  49818798899). Retry the downloads and print the container's log on failure.
+- **Found** (main fe88026f0, `ansible_docker()` in `scripts/deploy-check.sh`). The container's
+  start command ran `apt-get update`, `apt-get install` and `pip install` once each. Its lines
+  were not chained and had no `set -e`, so `/ready` could be written after a failed step. The
+  wait loop only looked for `/ready`: for a container that had exited it still waited 90 times
+  5 s, then said "container did not come up" and removed the container with its log. Which
+  download failed in that run is not known, because no log was kept.
+- **Decided.** Each download gets 3 tries, 5 s and then 10 s apart: the image pull, apt, pip and
+  the Galaxy collections. `apt-get update` runs with `APT::Update::Error-Mode=any`, so a list
+  that could not be fetched is a failure. The playbook runs are not retried, because they are
+  what the check tests. A prebuilt image with the packages (optional in the issue) was not
+  chosen: it would need its own build, publish and pin for one workflow.
+- **Built.** A `retry` function in `scripts/deploy-check.sh`, handed to the container with
+  `declare -f` so there is one copy. The start command has `set -e`. The wait loop stops when
+  the container is not running and prints the last 60 lines of `docker logs`.
+- **Evidence** (2026-12-22, on a Mac). `scripts/deploy-check-test.sh` runs the real start
+  command through a fake docker, apt-get and pip. A step that fails once passes (pull, update,
+  install, pip, Galaxy); a step that always fails ends red after 3 tries, with the log for the
+  steps inside the container; a container that stops ends the wait at once. Each of these cases
+  fails against the script of fe88026f0.
+- **Does not prove.** No run with a real container, registry or package mirror, so no CI run of
+  the changed script yet. No workflow runs `deploy-check-test.sh`; it is run by hand with
+  `mise run deploy:check:test`.
