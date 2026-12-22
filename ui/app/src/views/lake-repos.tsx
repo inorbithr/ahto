@@ -127,7 +127,7 @@ export function LakeRepos() {
           <h1 className="mt-1 text-[24px] font-semibold tracking-[-0.01em]">
             Repositories
           </h1>
-          <p className="text-muted-foreground mt-1 text-[13.5px]">
+          <p className="text-muted-foreground mt-1 text-[13.5px] text-pretty">
             Every repository ahto keeps in this lake, with its whole history.
           </p>
         </div>

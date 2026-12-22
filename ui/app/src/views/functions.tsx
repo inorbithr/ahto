@@ -138,7 +138,7 @@ function FunctionList() {
         <div>
           <div className={EYEBROW}>Local lake</div>
           <h1 className="mt-1 text-[24px] font-semibold tracking-[-0.01em]">Functions</h1>
-          <p className="text-muted-foreground mt-1 max-w-[66ch] text-[13.5px]">
+          <p className="text-muted-foreground mt-1 max-w-[66ch] text-[13.5px] text-pretty">
             Questions the lake answers and programs that read it. Built-in functions ship with ahto and answer from a repository and a commit; your own are
             small WebAssembly modules with a function.yaml that says what they read, what they write and what they may touch.
           </p>
@@ -594,7 +594,7 @@ function FunctionDetail({ name }: { name: string }) {
                 </Pill>
               ) : null}
             </h1>
-            {f.description ? <p className="text-muted-foreground mt-1.5 max-w-[72ch] text-[13.5px] leading-[1.5]">{f.description}</p> : null}
+            {f.description ? <p className="text-muted-foreground mt-1.5 max-w-[72ch] text-[13.5px] text-pretty leading-[1.5]">{f.description}</p> : null}
             {f.tags.length ? (
               <div className="mt-2.5 flex flex-wrap gap-1">
                 {f.tags.map((t) => (
@@ -616,7 +616,7 @@ function FunctionDetail({ name }: { name: string }) {
               </Pill>
               {fresh ? <Pill tone="live">{fresh.replaced ? "Replaced" : "Added"} just now</Pill> : null}
             </h1>
-            <p className="text-muted-foreground mt-1 text-[13.5px]">
+            <p className="text-muted-foreground mt-1 text-[13.5px] text-pretty">
               {triggerText(f.trigger)} · reads <span className="font-mono text-[12.5px]">{f.inputColumns.join(", ") || "no columns"}</span> · writes{" "}
               <span className="font-mono text-[12.5px]">{f.outputTable || "rows to the caller"}</span>
             </p>

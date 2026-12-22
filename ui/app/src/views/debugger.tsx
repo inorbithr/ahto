@@ -230,7 +230,7 @@ function Frame({ children, head = true, action }: { children: ReactNode; head?: 
           <div className="min-w-0">
             <div className={EYEBROW}>Debugger</div>
             <h1 className="mt-1 text-[24px] font-semibold tracking-[-0.01em]">Debug running services without stopping them</h1>
-            <p className="text-muted-foreground mt-1.5 max-w-[660px] text-[13.5px] leading-[1.55]">
+            <p className="text-muted-foreground mt-1.5 max-w-[660px] text-[13.5px] text-pretty leading-[1.55]">
               Traces, logs and Go panics from your services, each opened at the line of code that ran. Nothing is paused and no code is changed.
             </p>
           </div>

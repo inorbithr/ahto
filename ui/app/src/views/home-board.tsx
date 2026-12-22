@@ -119,7 +119,7 @@ function Heading({ repos, view, early }: { repos: RepoLake[]; view: View; early:
     <div className="min-w-0">
       <div className={EYEBROW}>Local lake · kept {local ? "on this machine" : "on this server"}</div>
       <h1 className="mt-1 text-[24px] font-semibold tracking-[-0.01em]">Home</h1>
-      <p className="text-muted-foreground mt-1 text-[13.5px]">{INTRO[view]}</p>
+      <p className="text-muted-foreground mt-1 text-[13.5px] text-pretty">{INTRO[view]}</p>
       {line ? <p className="text-muted-foreground mt-1 text-[12.5px]">{line}</p> : null}
     </div>
   );

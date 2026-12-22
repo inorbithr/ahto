@@ -1,6 +1,6 @@
 /* ahto's design tokens (docs/design-tokens.md is the table; test/design-tokens.test.ts checks this file against it).
    Moved into ui/app on 2026-12-22 from the InOrbit SDK's frame tokens (Apache-2.0, Copyright 2026 InOrbit d.o.o.,
-   the tokens.css of @inorbithr/ui) and trimmed to what ahto uses: the unused grey-scale aliases, the always-dark
+   an outside UI kit) and trimmed to what ahto uses: the unused grey-scale aliases, the always-dark
    island set and the canvas and link tokens are left out. The neutrals stay oklch; the test renders them to hex.
    Import it after "tailwindcss". */
 @custom-variant dark (&:where(.dark, .dark *));
