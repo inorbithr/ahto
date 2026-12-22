@@ -447,6 +447,28 @@ class LeaveNetworkResponse(_message.Message):
     restart_required: bool
     def __init__(self, network: _Optional[str] = ..., files_removed: _Optional[int] = ..., restart_required: _Optional[bool] = ...) -> None: ...
 
+class SetNetworkBootstrapRequest(_message.Message):
+    __slots__ = ("network", "add", "remove")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    ADD_FIELD_NUMBER: _ClassVar[int]
+    REMOVE_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    add: _containers.RepeatedScalarFieldContainer[str]
+    remove: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, network: _Optional[str] = ..., add: _Optional[_Iterable[str]] = ..., remove: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class SetNetworkBootstrapResponse(_message.Message):
+    __slots__ = ("network", "bootstrap", "settings", "restart_required")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    BOOTSTRAP_FIELD_NUMBER: _ClassVar[int]
+    SETTINGS_FIELD_NUMBER: _ClassVar[int]
+    RESTART_REQUIRED_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    bootstrap: _containers.RepeatedScalarFieldContainer[str]
+    settings: str
+    restart_required: bool
+    def __init__(self, network: _Optional[str] = ..., bootstrap: _Optional[_Iterable[str]] = ..., settings: _Optional[str] = ..., restart_required: _Optional[bool] = ...) -> None: ...
+
 class JoinRequest(_message.Message):
     __slots__ = ("peer_id", "name", "device_kind", "invite_id", "compare_code", "received", "expires", "signing_key", "key_id")
     PEER_ID_FIELD_NUMBER: _ClassVar[int]

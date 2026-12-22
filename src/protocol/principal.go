@@ -64,7 +64,11 @@ type Caller struct {
 	// machine and no proxy marked the request. Only identity reads it (LocalSocket), for
 	// the lease check and the one-time code of `ahto ui`; it never opens a write.
 	SocketLocal bool
-	TLS         bool
+	// ConsoleToken: the request is on this machine's socket (Loopback or SocketLocal) and sends
+	// the gateway's write token, whatever allow_remote says (guard). Only identity reads it, to
+	// tell the node's own console from a loopback hop that any forwarder looks like.
+	ConsoleToken bool
+	TLS          bool
 	// remotePublic: a public node answers a caller that is not on this machine, so the session cookie is
 	// Secure even when TLS ended at a proxy in front.
 	remotePublic bool
@@ -93,6 +97,10 @@ func (c *Caller) ReachedAt() string {
 // LocalSocket reports whether c came from this machine's socket with no proxy marking it
 // (SocketLocal), or is Loopback. False for nil.
 func (c *Caller) LocalSocket() bool { return c != nil && (c.Loopback || c.SocketLocal) }
+
+// Console reports whether c is the node's own console: on this machine's socket and carrying
+// the gateway's write token (ConsoleToken). False for nil.
+func (c *Caller) Console() bool { return c != nil && c.ConsoleToken && c.LocalSocket() }
 
 // Authorize decides one call before it reaches its backend: the person it runs as ("" for
 // none), or the status that refuses it. c is nil for a call with no Caller. It runs on
