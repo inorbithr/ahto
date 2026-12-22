@@ -220,6 +220,7 @@ Secrets are never in the role. Environment files (`/etc/ahto/publish.env` for th
 
 TEMPORARY: until the signed-in area replaces it. With `ahto_tester_link: true` (default false) the role adds `<domain>/tester`:
 a basic-auth password (user `tester`), then the tester rates (`protocol.limits.tester`, per client address) for that browser.
+The same user and password work on `<domain>/api/mcp` as basic auth, for an MCP client that has no browser cookie.
 Needs Caddy 2.8 or newer (`basic_auth`; the vendor repository, `ahto_caddy_repo: true`). Design: `docs/identity.md`, "Temporary
 tester link (demo)".
 
@@ -229,7 +230,7 @@ DOMAIN=<the demo domain> scripts/demo-server.sh root@<host> -e ahto_tester_link=
 
 The tag `ahto_tester_link` (`tasks/tester_link.yml`) makes, on the host and only when the secret file is missing, a random
 secret (`/etc/ahto/tester-link.secret`, root:ahto 0640, and a copy for Caddy at `/etc/caddy/tester-link.secret`, root:caddy 0640)
-and a random password, whose bcrypt hash (`caddy hash-password`, fed on stdin) goes to `/etc/caddy/tester-link.hash` and whose plain
+and a random password, whose bcrypt hash (`caddy hash-password`, fed on stdin) goes to `/etc/caddy/tester-link.hash` and, with the user name, to `/etc/caddy/tester-link.users` (root:caddy 0640), the file Caddy imports for both logins, and whose plain
 text goes to `/root/ahto-tester-link.password` (root 0600). The step has `no_log` and no `register`; the run shows only paths. It then
 adds the setting to the existing `ahto.yaml` (`tasks/tester_link_config.yml`) and writes the Caddyfile, reloads Caddy and restarts ahto when they changed. The
 setting is a block of its own (marker `ANSIBLE MANAGED tester proxy (ahto_tester_link)`) under the one `protocol.limits`, inside the identity
@@ -241,8 +242,9 @@ never sees the password. The owner, alone:
 
 1. `ssh <host> sudo cat /root/ahto-tester-link.password` (the file holds the user and the password), then `ssh <host> sudo rm /root/ahto-tester-link.password`.
 2. Give testers `https://<domain>/tester`, the username `tester` and the password. They land in the normal UI at the tester rate; the browser keeps the cookie for 7 days.
-3. To rotate: `ssh <host> sudo rm /etc/ahto/tester-link.secret`, run the step again (new password file). Every tester is signed out and must use the new password.
-4. To remove: run with `-e ahto_tester_link=false`; the route, the setting and all four files go.
+   An MCP client uses `https://<domain>/api/mcp` with the same user and password as basic auth; without them it is a visitor, with a wrong password it gets 401.
+3. To rotate: `ssh <host> sudo rm /etc/ahto/tester-link.secret`, run the step again (new password file, new users file). Every tester is signed out and must use the new password.
+4. To remove: run with `-e ahto_tester_link=false`; the route, the setting and all five files go.
 
 Every tester holds the shared secret: the cookie value is visible in their browser's devtools, so treat the password as shared and rotate it when a tester should lose access.
 

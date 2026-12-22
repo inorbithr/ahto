@@ -14,11 +14,21 @@
 	}
 }
 
+# What ahto is told on every proxied request, in one place for each proxy below. The prefix tells it where it is
+# mounted, so /api/openapi.json, /api/llms.txt and /api/agent name paths that resolve here (atlas/rfc/0012). The client
+# address is overwritten, never passed on from the client (header_up with a value replaces).
+(ahto_headers) {
+	header_up X-Forwarded-Prefix /api
+	header_up CF-Connecting-IP {client_ip}
+	header_up X-Real-IP {client_ip}
+	header_up X-Forwarded-For {client_ip}
+}
+
 (demo) {
 	encode zstd gzip
 	# The tester header is the proxy's alone: removed from every client's request first. (Caddy runs a
 	# request_header that has a matcher before one that has none, so the header is not SET here: it is set
-	# by header_up on the one proxy below, which replaces whatever the client sent.)
+	# by header_up on the proxies below, which replaces whatever the client sent.)
 	request_header -{{ ahto_tester_link_header }}
 {% if ahto_tester_link %}
 	# TEMPORARY tester link (replaced by the signed-in area): /tester asks for the password, then sets a cookie whose
@@ -30,23 +40,38 @@
 		# A route, so the password is asked before the redirect (redir runs before basic_auth in directive order).
 		route {
 			basic_auth bcrypt "ahto demo testers" {
-				{{ ahto_tester_link_user }} {{ ahto_tester_link_hash }}
+				import {{ ahto_tester_link_users_file }}*
 			}
 			header Set-Cookie "ahto_tester={file.{{ ahto_tester_link_caddy_secret_file }}}; Path=/; Max-Age={{ ahto_tester_link_cookie_days * 86400 }}; Secure; HttpOnly; SameSite=Strict"
 			header Cache-Control "no-store"
 			redir * / 302
 		}
 	}
+	# The same login for an MCP client, which has no cookie: it sends the user and the password as basic auth on every
+	# request to /api/mcp. A right one gets the tester header, a wrong one is a 401. A request without basic auth (a
+	# visitor, or a Bearer session) does not match and goes to the /api proxy below as before.
+	@tester_mcp {
+		path /api/mcp /api/mcp/*
+		header_regexp Authorization "(?i)^basic "
+	}
+	handle @tester_mcp {
+		route {
+			basic_auth bcrypt "ahto demo testers" {
+				import {{ ahto_tester_link_users_file }}*
+			}
+			uri strip_prefix /api
+			reverse_proxy 127.0.0.1:8080 {
+				import ahto_headers
+				header_up {{ ahto_tester_link_header }} {file.{{ ahto_tester_link_caddy_secret_file }}}
+				# The password stops here: ahto never sees it.
+				header_up -Authorization
+			}
+		}
+	}
 {% endif %}
-	# The prefix tells ahto where it is mounted, so /api/openapi.json, /api/llms.txt and
-	# /api/agent name paths that resolve here (atlas/rfc/0012).
 	handle_path /api/* {
 		reverse_proxy 127.0.0.1:8080 {
-			header_up X-Forwarded-Prefix /api
-			# Overwritten, never passed on from the client (header_up with a value replaces).
-			header_up CF-Connecting-IP {client_ip}
-			header_up X-Real-IP {client_ip}
-			header_up X-Forwarded-For {client_ip}
+			import ahto_headers
 {% if ahto_tester_link %}
 			header_up {{ ahto_tester_link_header }} {http.request.cookie.ahto_tester}
 {% endif %}

@@ -636,10 +636,13 @@ It is off unless the host sets `ahto_tester_link: true` (`deploy/ansible/README.
 
 How it works, and why it cannot be forged:
 
-1. Caddy asks `/tester` for basic auth (user `tester`, a random password made on the host, kept only as a bcrypt hash in the
-   Caddyfile). On success it sets the cookie `ahto_tester` (`Secure; HttpOnly; SameSite=Strict`, 7 days) whose value is a
+1. Caddy asks `/tester` for basic auth (user `tester`, a random password made on the host, kept only as a bcrypt hash in
+   a file that Caddy imports). On success it sets the cookie `ahto_tester` (`Secure; HttpOnly; SameSite=Strict`, 7 days) whose value is a
    random shared secret in a root-owned file, and redirects to `/`.
 2. Caddy removes `X-Ahto-Tester` from every client's request. For the `/api` proxy it sets that header from the cookie's value.
+   An MCP client has no cookie, so `/api/mcp` also takes the same user and password as basic auth: Caddy checks them, sets the
+   header itself and removes the password before ahto sees the request. A wrong password gets 401, no password is a visitor, and
+   a `Bearer` login passes through unchanged.
 3. The gateway (`protocol.limits.tester_proxy`) accepts the header only from a loopback peer and only when it equals the same
    secret (constant-time compare). Then the request is limited at the tester rates, per client address. A request with a wrong or
    no secret, or from another peer, is limited as a visitor. The secret is never logged and the header is dropped after the check.

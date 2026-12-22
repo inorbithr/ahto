@@ -1,0 +1,146 @@
+{
+  "artifact": "art-4cb844998e8b1c859464",
+  "edges": [
+    {
+      "from": "customer",
+      "label": "signs in",
+      "state": "new",
+      "style": "call",
+      "to": "page"
+    },
+    {
+      "from": "hash",
+      "label": "checks",
+      "state": "new",
+      "style": "data",
+      "to": "page"
+    },
+    {
+      "from": "cmds",
+      "label": "shown on",
+      "state": "new",
+      "style": "data",
+      "to": "page"
+    },
+    {
+      "from": "page",
+      "label": "paste one",
+      "state": "new",
+      "style": "flow",
+      "to": "agent"
+    },
+    {
+      "from": "agent",
+      "label": "MCP + login",
+      "state": "new",
+      "style": "call",
+      "to": "mcp"
+    },
+    {
+      "from": "hash",
+      "label": "checks",
+      "state": "new",
+      "style": "data",
+      "to": "mcp"
+    },
+    {
+      "from": "mcp",
+      "label": "tester rate",
+      "state": "new",
+      "style": "call",
+      "to": "ahto"
+    }
+  ],
+  "height": 382,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "Quick start opens the docs",
+      "h": 76,
+      "id": "header",
+      "kind": "web",
+      "name": "Site header menu",
+      "state": "changed",
+      "w": 220,
+      "x": 20,
+      "y": 10
+    },
+    {
+      "detail": "has the address and login",
+      "h": 76,
+      "id": "customer",
+      "kind": "person",
+      "name": "Customer",
+      "w": 220,
+      "x": 20,
+      "y": 130
+    },
+    {
+      "detail": "login filled in, in colour",
+      "h": 76,
+      "id": "cmds",
+      "kind": "file",
+      "name": "Agent commands",
+      "state": "new",
+      "w": 220,
+      "x": 310,
+      "y": 10
+    },
+    {
+      "detail": "asks for the tester login",
+      "h": 92,
+      "id": "page",
+      "kind": "web",
+      "name": "ahto.dev/download/",
+      "state": "changed",
+      "w": 220,
+      "x": 310,
+      "y": 120
+    },
+    {
+      "detail": "one file, only Caddy reads it",
+      "h": 76,
+      "id": "hash",
+      "kind": "key",
+      "name": "Tester login file",
+      "state": "new",
+      "w": 220,
+      "x": 310,
+      "y": 290
+    },
+    {
+      "detail": "Claude Code, Codex, Gemini",
+      "h": 92,
+      "id": "agent",
+      "kind": "agent",
+      "name": "Customer's agent",
+      "w": 220,
+      "x": 620,
+      "y": 120
+    },
+    {
+      "detail": "right login passes, wrong one 401",
+      "h": 92,
+      "id": "mcp",
+      "kind": "gateway",
+      "name": "Caddy: /api/mcp",
+      "state": "changed",
+      "w": 240,
+      "x": 930,
+      "y": 120
+    },
+    {
+      "detail": "no login: visitor rate, as before",
+      "h": 76,
+      "id": "ahto",
+      "kind": "app",
+      "name": "ahto",
+      "w": 240,
+      "x": 930,
+      "y": 290
+    }
+  ],
+  "text": "Site header menu (Quick start opens the docs) (changed)\nCustomer (has the address and login)\nAgent commands (login filled in, in colour) (new)\nahto.dev/download/ (asks for the tester login) (changed)\nTester login file (one file, only Caddy reads it) (new)\nCustomer's agent (Claude Code, Codex, Gemini)\nCaddy: /api/mcp (right login passes, wrong one 401) (changed)\nahto (no login: visitor rate, as before)\nCustomer → ahto.dev/download/: signs in (new)\nTester login file → ahto.dev/download/: checks (new)\nAgent commands → ahto.dev/download/: shown on (new)\nahto.dev/download/ → Customer's agent: paste one (new)\nCustomer's agent → Caddy: /api/mcp: MCP + login (new)\nTester login file → Caddy: /api/mcp: checks (new)\nCaddy: /api/mcp → ahto: tester rate (new)",
+  "title": "A customer connects their agent to the demo",
+  "width": 1186
+}
