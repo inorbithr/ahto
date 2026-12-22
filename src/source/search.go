@@ -67,6 +67,15 @@ type group struct {
 	partial []string // the repositories whose git grep ran out of time
 }
 
+// nameOf is a name that finds exactly this repository: its display name, or its id when another
+// repository is shown by the same one.
+func (st *state) nameOf(r lake.RepositoryRow) string {
+	if f, err := st.catalog.Find(r.DisplayName); err != nil || f.RepoID != r.RepoID {
+		return r.RepoID
+	}
+	return r.DisplayName
+}
+
 // Search finds what holds every word of the text in one repository or in all of them. It
 // is cached per snapshot like the other reads, except an answer git grep cut short.
 func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sourcev1.SearchResponse, error) {
@@ -161,7 +170,7 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 		if p.short {
 			cut = true
 			tr.search.Partial = true
-			g.partial = append(g.partial, repos[p.repo].Row.DisplayName)
+			g.partial = append(g.partial, st.nameOf(repos[p.repo].Row))
 		}
 	}
 	out := &sourcev1.SearchResponse{}

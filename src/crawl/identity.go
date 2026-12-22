@@ -148,15 +148,13 @@ func (c *Catalog) Find(name string) (lake.RepositoryRow, error) {
 	}
 	var found []lake.RepositoryRow
 	for _, r := range c.Repos() {
-		if r.RemovedRun == nil && (r.DisplayName == name || r.IdentityKey == name) {
+		if r.RemovedRun == nil && named(r, name) {
 			found = append(found, r)
 		}
 	}
 	if tail := nameTail(name); len(found) == 0 && tail != "" {
-		ends := func(s string) bool { s = strings.ToLower(s); return s == tail || strings.HasSuffix(s, "/"+tail) }
 		for _, r := range c.Repos() {
-			// The key too: a local repository is shown by its folder but found by its path.
-			if r.RemovedRun == nil && (ends(r.DisplayName) || ends(r.IdentityKey)) {
+			if r.RemovedRun == nil && endsIn(r, tail) {
 				found = append(found, r)
 			}
 		}
@@ -338,4 +336,32 @@ func nameTail(name string) string {
 		n = strings.Replace(rest, ":", "/", 1)
 	}
 	return strings.TrimSuffix(strings.Trim(n, "/"), ".git")
+}
+
+// named says whether name is r's display name or its identity key.
+func named(r lake.RepositoryRow, name string) bool {
+	return r.DisplayName == name || r.IdentityKey == name
+}
+
+// endsIn says whether r's display name or identity key ends in tail (a nameTail, not empty).
+// The key too: a local repository is shown by its folder but found by its path.
+func endsIn(r lake.RepositoryRow, tail string) bool {
+	ends := func(s string) bool {
+		s = strings.ToLower(s)
+		return s == tail || strings.HasSuffix(s, "/"+tail)
+	}
+	return ends(r.DisplayName) || ends(r.IdentityKey)
+}
+
+// AnyKey says whether a repository that name may mean, removed ones and several included, has an
+// identity key that match accepts. An empty name means every repository.
+func (c *Catalog) AnyKey(name string, match func(key string) bool) bool {
+	tail := nameTail(name)
+	for id, r := range c.repos {
+		if (name == "" || id == name || named(r, name) || lake.DisplayName(r.DisplayName, r.IdentityKey) == name ||
+			(tail != "" && endsIn(r, tail))) && match(r.IdentityKey) {
+			return true
+		}
+	}
+	return false
 }

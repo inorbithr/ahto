@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -11,10 +14,15 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/array"
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
+	securityv1 "github.com/inorbithr/ahto/sdk/go/ahto/security/v1"
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
+	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/function"
+	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
+	"github.com/inorbithr/ahto/src/task"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -150,6 +158,11 @@ func repoPaths(d protoreflect.MessageDescriptor, depth int, seen map[protoreflec
 	names := repoFields(d)
 	if fd := d.Fields().ByName("identity_key"); fd != nil && fd.Kind() == protoreflect.StringKind {
 		names = append(names, fd)
+	}
+	for _, l := range nameLists(d) {
+		if !l.task && l.fd.Name() != "repositories" {
+			names = append(names, l.fd)
+		}
 	}
 	for _, fd := range names {
 		out = append(out, []protoreflect.FieldDescriptor{fd})
@@ -349,5 +362,184 @@ func TestNoAnswerNamesARepositoryInAMap(t *testing.T) {
 	})
 	if len(seen) == 0 {
 		t.Error("no answer was checked")
+	}
+}
+
+// A list of plain names loses the barred ones and keeps the rest in their order.
+func TestNeverShareFiltersNameLists(t *testing.T) {
+	f, _, admin, owner, visitor := neverFixture(t)
+	f.svc.Public = true
+	const barred, open = "github.com/other/secret", "github.com/acme/x"
+	rpc := readRPC(t, "source", sourcev1.File_ahto_source_v1_source_proto.Services().ByName("SourceService").Methods().ByName("Search"))
+	for name, tc := range map[string]struct {
+		c    *protocol.Caller
+		want []string
+	}{
+		"admin":   {admin, []string{open, "github.com/acme/api"}},
+		"visitor": {visitor, []string{open, "github.com/acme/api"}},
+		"owner":   {owner, []string{barred, open, barred, "github.com/acme/api"}}, // loopback gets the whole answer
+	} {
+		out := &sourcev1.SearchResponse{Groups: []*sourcev1.SearchGroup{{PartialRepos: []string{barred, open, barred, "github.com/acme/api"}}}}
+		if err := filterAnswer(t, f, tc.c, rpc, out); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if got := out.GetGroups()[0].GetPartialRepos(); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: partial_repos = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// The late list and the plan of the real task server: a task on a barred repository is in
+// neither, and is not named as the cause of another task's miss.
+func TestNeverShareFiltersLateAndPlan(t *testing.T) {
+	f, _, admin, _, visitor := neverFixture(t)
+	f.svc.Public = true
+	ctx := t.Context()
+	st, err := task.Open(ctx, task.Settings{Path: filepath.Join(t.TempDir(), "tasks.duckdb")}, task.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	srv := task.NewServer(st, nil)
+	f.svc.TaskRepo = srv.RepositoryOf
+	add := func(title, repo string) string {
+		r, err := st.AddTask(ctx, &taskv1.AddTaskRequest{Title: title, RepositoryId: repo, Hours: 8, DueOn: "2026-01-02"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.GetTask().GetId()
+	}
+	secret, open := add("secret title", "3"), add("open title", "1")
+	if _, err := st.AddLink(ctx, &taskv1.AddLinkRequest{FromId: open, ToId: secret, Kind: taskv1.LinkKind_LINK_KIND_DEPENDS_ON}); err != nil {
+		t.Fatal(err)
+	}
+	ms := taskv1.File_ahto_task_v1_task_proto.Services().ByName("TaskService").Methods()
+	for method, call := range map[string]func() (proto.Message, error){
+		"ListLate": func() (proto.Message, error) { return srv.ListLate(ctx, &taskv1.ListLateRequest{}) },
+		"PlanTasks": func() (proto.Message, error) {
+			return srv.PlanTasks(ctx, &taskv1.PlanTasksRequest{StartOn: "2026-02-02"})
+		},
+	} {
+		whole, err := call()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := answerText(t, whole); !strings.Contains(s, "secret title") || !strings.Contains(s, "open title") {
+			t.Fatalf("%s: the server's own answer lacks a task: %s", method, s)
+		}
+		for who, c := range map[string]*protocol.Caller{"admin": admin, "visitor": visitor} {
+			out, err := call()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := filterAnswer(t, f, c, readRPC(t, "task", ms.ByName(protoreflect.Name(method))), out); err != nil {
+				t.Errorf("%s as %s: %v", method, who, err)
+				continue
+			}
+			s := answerText(t, out)
+			if strings.Contains(s, "secret title") || strings.Contains(s, secret) {
+				t.Errorf("%s as %s still names the barred task: %s", method, who, s)
+			}
+			if !strings.Contains(s, "open title") {
+				t.Errorf("%s as %s lost the open task: %s", method, who, s)
+			}
+		}
+	}
+}
+
+// Every answer field whose name says it holds a repository or a task is one the filter judges,
+// or is listed here with the reason it is not.
+func TestEveryNamingFieldIsJudged(t *testing.T) {
+	allowed := map[protoreflect.FullName]string{
+		"ahto.task.v1.Role.project":         "a label inside the role id; a name with slashes is refused",
+		"ahto.task.v1.RoleChild.project":    "a label inside the role id; a name with slashes is refused",
+		"ahto.artifact.v1.Artifact.project": "a root task's opaque id; artifacts have their own private rule (RFC 0066)",
+		"ahto.source.v1.SyncJob.repo_name":  "the job is judged by its identity_key",
+	}
+	naming := regexp.MustCompile(`(^|_)(repos?|repository|repositories|repository_ids?|repo_ids?|repo_names?|task_ids?|project|identity_keys?)$`)
+	seen := map[protoreflect.FullName]bool{}
+	var walk func(protoreflect.MessageDescriptor)
+	walk = func(d protoreflect.MessageDescriptor) {
+		if seen[d.FullName()] {
+			return
+		}
+		seen[d.FullName()] = true
+		judged := map[protoreflect.Name]bool{"identity_key": true, "task_id": true}
+		for _, fd := range repoFields(d) {
+			judged[fd.Name()] = true
+		}
+		for _, l := range nameLists(d) {
+			judged[l.fd.Name()] = true
+		}
+		for i := range d.Fields().Len() {
+			fd := d.Fields().Get(i)
+			if fd.Message() != nil {
+				walk(fd.Message())
+			} else if fd.Kind() == protoreflect.StringKind && naming.MatchString(string(fd.Name())) && !judged[fd.Name()] && allowed[fd.FullName()] == "" {
+				t.Errorf("%s names a repository or a task and the never_share filter does not judge it", fd.FullName())
+			}
+		}
+	}
+	protoregistry.GlobalFiles.RangeFiles(func(fl protoreflect.FileDescriptor) bool {
+		for i := range fl.Services().Len() {
+			for ms, j := fl.Services().Get(i).Methods(), 0; j < ms.Len(); j++ {
+				if strings.HasPrefix(string(fl.Package()), "ahto.") {
+					walk(ms.Get(j).Output())
+				}
+			}
+		}
+		return true
+	})
+	if len(seen) == 0 {
+		t.Error("no answer was checked")
+	}
+}
+
+// A name that several repositories carry, or that only a removed one has left, does not resolve to
+// one live repository. It is judged by every repository that carries it.
+func TestNeverShareJudgesSharedNames(t *testing.T) {
+	f, _, admin, owner, visitor := neverFixture(t)
+	f.svc.Public = true
+	gone := "1"
+	cat := scopeRepos{crawl.NewCatalog(
+		lake.RepositoryRow{RepoID: "6", IdentityKey: "file:/a/shared", DisplayName: "shared"},
+		lake.RepositoryRow{RepoID: "7", IdentityKey: "file:/b/shared", DisplayName: "shared"},
+		lake.RepositoryRow{RepoID: "8", IdentityKey: "file:/a/open", DisplayName: "open"},
+		lake.RepositoryRow{RepoID: "9", IdentityKey: "file:/b/open", DisplayName: "open"},
+		lake.RepositoryRow{RepoID: "10", IdentityKey: "file:/c/gone", DisplayName: "gone", RemovedRun: &gone},
+	)}
+	f.svc.Resolve, f.svc.AnyRepoKey = cat.resolve, cat.c.AnyKey
+	f.svc.Shares.SetNever([]string{"file:/b/shared", "file:/c/gone"})
+	all := []string{"shared", "open", "gone"}
+
+	search := readRPC(t, "source", sourcev1.File_ahto_source_v1_source_proto.Services().ByName("SourceService").Methods().ByName("Search"))
+	advisory := readRPC(t, "security", securityv1.File_ahto_security_v1_security_proto.Services().ByName("SecurityService").Methods().ByName("GetAdvisory"))
+	for _, c := range []struct {
+		who    string
+		caller *protocol.Caller
+		want   []string
+	}{{"admin", admin, []string{"open"}}, {"visitor", visitor, []string{"open"}}, {"owner", owner, all}} {
+		found := &sourcev1.SearchResponse{Groups: []*sourcev1.SearchGroup{{PartialRepos: slices.Clone(all)}}}
+		if err := filterAnswer(t, f, c.caller, search, found); err != nil {
+			t.Fatalf("%s: search: %v", c.who, err)
+		}
+		if got := found.GetGroups()[0].GetPartialRepos(); !slices.Equal(got, c.want) {
+			t.Errorf("%s: partial repos = %v, want %v", c.who, got, c.want)
+		}
+		detail := &securityv1.GetAdvisoryResponse{}
+		for _, name := range all {
+			detail.Commits = append(detail.Commits, &securityv1.CommitInLake{Repo: name})
+		}
+		if err := filterAnswer(t, f, c.caller, advisory, detail); err != nil {
+			t.Fatalf("%s: advisory: %v", c.who, err)
+		}
+		var got []string
+		for _, r := range detail.GetCommits() {
+			got = append(got, r.GetRepo())
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: advisory commits = %v, want %v", c.who, got, c.want)
+		}
 	}
 }

@@ -64,6 +64,9 @@ type Job struct {
 	Trigger string `json:"trigger"`
 	// Input is the URL or folder, without credentials.
 	Input string `json:"input"`
+	// IdentityKey is the repository's identity key (git.Normalized). Unlike Repo it is known
+	// before an add has made the repository, and stays when the repository is gone.
+	IdentityKey string `json:"identity_key,omitempty"`
 	// Repo and RepoName are empty until an add finds or makes the repository.
 	Repo     string `json:"repo,omitempty"`
 	RepoName string `json:"repo_name,omitempty"`
@@ -305,7 +308,7 @@ func (y *Syncer) Add(req AddRequest) (Job, error) {
 	if err != nil {
 		return Job{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	j := &job{Job: Job{Kind: KindAdd, Trigger: TriggerManual, Input: in.Arg}, in: in, interval: req.Interval,
+	j := &job{Job: Job{Kind: KindAdd, Trigger: TriggerManual, Input: in.Arg, IdentityKey: in.Remote.IdentityKey}, in: in, interval: req.Interval,
 		opt: crawl.Options{Depth: req.Depth, AhtoVersion: y.opt.Version,
 			Selection: crawl.Selection{Branches: req.Branches, Tags: req.Tags, AllBranches: req.AllBranches}}}
 	return y.enqueue(j)
@@ -325,7 +328,7 @@ func (y *Syncer) sync(repo lake.RepositoryRow, trigger string) (Job, error) {
 	if j, ok := y.ActiveJob(repo.RepoID); ok {
 		return j, nil
 	}
-	return y.enqueue(&job{Job: Job{Kind: KindSync, Trigger: trigger, Input: repo.IdentityKey, Repo: repo.RepoID, RepoName: repo.DisplayName}})
+	return y.enqueue(&job{Job: Job{Kind: KindSync, Trigger: trigger, Input: repo.IdentityKey, IdentityKey: repo.IdentityKey, Repo: repo.RepoID, RepoName: repo.DisplayName}})
 }
 
 // follow is sync for a change the source says happened now: a running job may have
@@ -343,7 +346,7 @@ func (y *Syncer) follow(repo lake.RepositoryRow, trigger string) (Job, error) {
 		}
 	}
 	y.mu.Unlock()
-	return y.enqueue(&job{Job: Job{Kind: KindSync, Trigger: trigger, Input: repo.IdentityKey, Repo: repo.RepoID, RepoName: repo.DisplayName}})
+	return y.enqueue(&job{Job: Job{Kind: KindSync, Trigger: trigger, Input: repo.IdentityKey, IdentityKey: repo.IdentityKey, Repo: repo.RepoID, RepoName: repo.DisplayName}})
 }
 
 // Pushed queues a sync of the repository of the lake whose identity key (git.Normalized)

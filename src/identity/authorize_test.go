@@ -1079,14 +1079,7 @@ func neverFixture(t *testing.T) (f *fixture, rpc func(string) *transcode.Rpc, ad
 	f = newFixture(t)
 	cat := scopeCatalog()
 	f.svc.Resolve = cat.resolve
-	f.svc.AnyRepoKey = func(match func(string) bool) bool {
-		for _, r := range cat.c.Repos() {
-			if match(r.IdentityKey) {
-				return true
-			}
-		}
-		return false
-	}
+	f.svc.AnyRepoKey = cat.c.AnyKey
 	f.svc.Network = "acme"
 	f.svc.Shares = p2p.NewShares(nil)
 	if err := f.svc.Shares.SetNever([]string{"github.com/other/*"}); err != nil {
@@ -1205,7 +1198,7 @@ func TestNeverShareEmptyRepoReads(t *testing.T) {
 		}
 	}
 	// The same entry with nothing barred in the lake costs a caller nothing.
-	f.svc.AnyRepoKey = func(func(string) bool) bool { return false }
+	f.svc.AnyRepoKey = func(string, func(string) bool) bool { return false }
 	for name, c := range map[string]*protocol.Caller{"admin": admin, "visitor": visitor} {
 		for m, req := range map[string]proto.Message{
 			"RunQuery":    &sourcev1.RunQueryRequest{Sql: "select 1"},
