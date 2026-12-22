@@ -538,13 +538,13 @@ Diagram: art-0e2de328a84fb84e9db8 (artifacts/diagrams/uv-attestation-mise.json)
 | Homebrew 2026.12.15 | installs | installs | not run |
 | official 2026.12.15 | not run | installs | installs |
 
-So the 0.12.23 pin protected nobody: it worked only where that uv was already installed. CI installs mise 2026.12.9, which has the fix.
+So the 0.12.23 pin protected nobody: it worked only where that uv was already installed. CI has two versions of mise: the shared action installs 2026.12.9, and the CI image, where the full check runs, had 2026.11.14. The fault is in the macOS build only, so both install uv there.
 
 **Decided.** The check stays on. `min_version` gets a soft minimum of 2026.12.2, which warns; the hard minimum stays 2026.9.0, because a hard stop would block every task on a machine whose other tools install fine. uv moves to 0.13.12, the version first wanted: three weeks old, and tried with both builds of the fixed mise. This corrects the 2026-12-17 section above, which took 0.12.23 for the version that installs.
 
-**Built.** `mise.toml` (soft minimum, uv pin, both comments), RFC 0001, `CONTRIBUTING.md`. mise 2026.9.12 reads the new form and prints "mise version 2026.12.2 is recommended, but you are using 2026.9.12". The clean-runner proof is CI's `deploy:ansible` check, which installs the pin.
+**Built.** `mise.toml` (soft minimum, uv pin, both comments), RFC 0001, `CONTRIBUTING.md`, and `ci/Dockerfile`: the CI image goes from mise 2026.11.14 to 2026.12.9, the action's version, because the first CI run of this change printed the new warning 63 times. mise 2026.9.12 reads the new form and prints "mise version 2026.12.2 is recommended, but you are using 2026.9.12". Clean-runner proof: CI's `deploy:ansible` check installed uv 0.13.12, though its log does not say that the attestation was checked. A clean Ubuntu 26.04 container (arm64) with mise 2026.12.9 does say it: "verify GitHub artifact attestations", then "verification succeeded overall despite 1 failed attestation method(s)" (one of them named another signer workflow), exit 0, and no version warning.
 
-**Not covered.** A Mac with the older Homebrew mise cannot install the new pin until `brew upgrade mise`; there `deploy:ansible` stops and names the missing tool.
+**Not covered.** CI keeps printing the warning until `ci-image` has built the new image, which it does when `ci/Dockerfile` changes on main. A Mac with the older Homebrew mise cannot install the new pin until `brew upgrade mise`; there `deploy:ansible` stops and names the missing tool.
 
 ### Path-only gitleaks allowlists hid every rule in a file (2026-12-17, issue #1823)
 

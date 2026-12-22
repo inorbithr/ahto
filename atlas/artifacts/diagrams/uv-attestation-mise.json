@@ -31,9 +31,16 @@
       "label": "checks, installs",
       "style": "call",
       "to": "uv"
+    },
+    {
+      "from": "image",
+      "label": "sets CI's version",
+      "state": "changed",
+      "style": "data",
+      "to": "new"
     }
   ],
-  "height": 360,
+  "height": 460,
   "kind": "diagram",
   "nodes": [
     {
@@ -100,9 +107,20 @@
       "w": 230,
       "x": 20,
       "y": 280
+    },
+    {
+      "detail": "CI image: mise 2026.12.9",
+      "h": 64,
+      "id": "image",
+      "kind": "file",
+      "name": "ci/Dockerfile",
+      "state": "changed",
+      "w": 270,
+      "x": 330,
+      "y": 380
     }
   ],
-  "text": "mise.toml (soft minimum 2026.12.2, uv 0.13.12) (changed)\nHomebrew mise before 2026.12.2 (TLS 1.2 at most) (error)\nmise 2026.12.2 or later, and CI (TLS 1.3) (ok)\nsigstore trust root (refuses TLS 1.2)\nuv release (provenance verifies) (ok)\nstudy 0018 (cause, sources, dates) (changed)\nmise.toml → Homebrew mise before 2026.12.2: warns: use 2026.12.2 (new)\nmise.toml → mise 2026.12.2 or later, and CI: installs the pin\nHomebrew mise before 2026.12.2 → sigstore trust root: cannot connect\nmise 2026.12.2 or later, and CI → sigstore trust root: loads\nmise 2026.12.2 or later, and CI → uv release: checks, installs",
+  "text": "mise.toml (soft minimum 2026.12.2, uv 0.13.12) (changed)\nHomebrew mise before 2026.12.2 (TLS 1.2 at most) (error)\nmise 2026.12.2 or later, and CI (TLS 1.3) (ok)\nsigstore trust root (refuses TLS 1.2)\nuv release (provenance verifies) (ok)\nstudy 0018 (cause, sources, dates) (changed)\nci/Dockerfile (CI image: mise 2026.12.9) (changed)\nmise.toml → Homebrew mise before 2026.12.2: warns: use 2026.12.2 (new)\nmise.toml → mise 2026.12.2 or later, and CI: installs the pin\nHomebrew mise before 2026.12.2 → sigstore trust root: cannot connect\nmise 2026.12.2 or later, and CI → sigstore trust root: loads\nmise 2026.12.2 or later, and CI → uv release: checks, installs\nci/Dockerfile → mise 2026.12.2 or later, and CI: sets CI's version (changed)",
   "title": "uv's attestation check and the mise that runs it (issue 1810)",
   "width": 936
 }
