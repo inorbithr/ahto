@@ -1,0 +1,108 @@
+{
+  "artifact": "art-741f6a8eb0adee9f6dec",
+  "edges": [
+    {
+      "from": "gate",
+      "label": "raw frames",
+      "style": "call",
+      "to": "phone"
+    },
+    {
+      "from": "relaytest",
+      "label": "on / off",
+      "state": "new",
+      "style": "call",
+      "to": "src"
+    },
+    {
+      "from": "src",
+      "label": "relays",
+      "state": "new",
+      "style": "data",
+      "to": "auto"
+    },
+    {
+      "from": "auto",
+      "label": "reserve",
+      "style": "call",
+      "to": "relay"
+    },
+    {
+      "from": "relaytest",
+      "label": "waits for nat's held relay",
+      "state": "changed",
+      "style": "event",
+      "to": "auto"
+    }
+  ],
+  "height": 406,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "a later write may meet the reset; wantReset checks the close",
+      "h": 70,
+      "id": "gate",
+      "kind": "test",
+      "name": "phone_frame_gate_test",
+      "state": "changed",
+      "w": 300,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "resets on the first two-body frame; unchanged",
+      "h": 70,
+      "id": "phone",
+      "kind": "app",
+      "name": "phone stream (node)",
+      "w": 260,
+      "x": 440,
+      "y": 20
+    },
+    {
+      "detail": "waits on nat's own view; link down hides the relay",
+      "h": 70,
+      "id": "relaytest",
+      "kind": "test",
+      "name": "relay_test",
+      "state": "changed",
+      "w": 300,
+      "x": 20,
+      "y": 180
+    },
+    {
+      "detail": "switchable peer source, asked every 200ms",
+      "h": 70,
+      "id": "src",
+      "kind": "test",
+      "name": "relaySource",
+      "state": "new",
+      "w": 300,
+      "x": 20,
+      "y": 320
+    },
+    {
+      "detail": "1 min backoff after a failed request",
+      "h": 70,
+      "id": "auto",
+      "kind": "app",
+      "name": "go-libp2p AutoRelay",
+      "w": 260,
+      "x": 440,
+      "y": 250
+    },
+    {
+      "detail": "counts a reservation before nat reads the answer",
+      "h": 70,
+      "id": "relay",
+      "kind": "gateway",
+      "name": "relay",
+      "w": 260,
+      "x": 800,
+      "y": 250
+    }
+  ],
+  "text": "phone_frame_gate_test (a later write may meet the reset; wantReset checks the close) (changed)\nphone stream (node) (resets on the first two-body frame; unchanged)\nrelay_test (waits on nat's own view; link down hides the relay) (changed)\nrelaySource (switchable peer source, asked every 200ms) (new)\ngo-libp2p AutoRelay (1 min backoff after a failed request)\nrelay (counts a reservation before nat reads the answer)\nphone_frame_gate_test → phone stream (node): raw frames\nrelay_test → relaySource: on / off (new)\nrelaySource → go-libp2p AutoRelay: relays (new)\ngo-libp2p AutoRelay → relay: reserve\nrelay_test → go-libp2p AutoRelay: waits for nat's held relay (changed)",
+  "title": "p2p test waits (issues 1942, 1959)",
+  "width": 1076
+}
