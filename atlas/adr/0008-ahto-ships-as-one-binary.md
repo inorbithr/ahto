@@ -1009,3 +1009,16 @@ Decided: keep the allocator and the guard as they are and pin `mimalloc2-dev=2.5
 Built: `scripts/build-linux.sh` (the one recipe the release job and the new `build-check` workflow both run), the pin in the Dockerfile, and `.github/workflows/build-check.yml`, which builds linux/amd64 on a pull request that touches the build script, the image recipe, the release workflow or mise.toml.
 
 Built (2026-12-13, RFC 0055 step (b) prerequisite): `apt-probe.sh` fails on a redirect with a message that says the apt paths are never redirected, and `--compare` (or `AHTO_APT_COMPARE`) fetches `InRelease`, `Release` and `ahto.gpg` from two names and fails unless they are the same bytes; `public-safety.sh` takes its sites as arguments or `AHTO_PUBLIC_SAFETY_SITES`. Both share `scripts/probe-lib.sh` for bare host names; `scripts/apt-probe-test.sh` proves it against loopback fixtures only, never a real host.
+
+## Update 2026-12-22: a release's build line names a clean commit, built by CI
+
+Diagram: art-390dca6a4818ad4b89d0 (artifacts/diagrams/release-build-line.json)
+
+- **Asked.** `ahto version` of a downloaded release said `-dirty` in its build line. Find out why and fix it.
+- **Found.** In the logs of the v0.2.10 release run (50939585995, 2026-12-22) the build line was wrong in two ways:
+  - `darwin/arm64`, `darwin/amd64` and `windows/amd64` printed `677afed854bd-dirty ci`. The commit is right and nothing in it was changed. This is the open point of 2026-12-06 above: `mise exec` writes the runner's platform into the tracked `mise.lock` before `scripts/build.sh` looks at the checkout. `AHTO_VERSION` corrected the version string then, not the commit, which RFC 0054 stamps separately.
+  - `linux/amd64` and `linux/arm64` printed `677afed854bd local`. They are built in a container, and `scripts/build-linux.sh` did not pass `GITHUB_ACTIONS` into it, so the build did not know it ran on CI.
+  - No job compared the build line with anything: the release printed it and checked `--version` only.
+- **Decided.** On CI a changed `mise.lock` does not make the commit `-dirty`; any other changed tracked file still does. On a person's machine it still counts, because there a changed lock is a changed toolchain. Committing every runner platform to the lock was not chosen: the lock would have to be complete for each runner, and one missing entry brings the fault back unseen. The write itself stays, so another job that runs `git describe --dirty` on a runner still sees a changed tree; the release does not, because the tag is passed in.
+- **Built.** `scripts/lib/build-stamp.sh` answers the commit and the origin, and `scripts/build.sh` stamps them. `scripts/build-linux.sh` passes `GITHUB_ACTIONS`. `scripts/build-line-check.sh <binary>` refuses a binary whose build line is not this commit and origin; the release's full and light builds, the Windows build and `build-check` run it on every binary they can start. `scripts/build-stamp-test.sh` proves both in a throwaway repository (`mise run release:test`).
+- **Not changed.** Releases up to v0.2.10 keep the build line they were published with; no asset is replaced. `signer none` is right until a Developer ID signs the binaries.

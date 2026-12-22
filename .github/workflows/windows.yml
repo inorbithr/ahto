@@ -19,6 +19,8 @@ on:
     paths:
       - .github/workflows/windows.yml
       - scripts/build.sh
+      - scripts/lib/build-stamp.sh
+      - scripts/build-line-check.sh
       - scripts/get.ps1
       - scripts/msi.sh
       - scripts/ahto.wxs
@@ -89,6 +91,7 @@ jobs:
         run: |
           exe=dist/ahto-windows-amd64.exe
           "$exe" version
+          scripts/build-line-check.sh "$exe"
           got="$("$exe" --version)"
           test "$got" = "ahto version $want" || { echo "says '$got', want 'ahto version $want'" >&2; exit 1; }
           "$exe" --help | head -5
