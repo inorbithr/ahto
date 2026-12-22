@@ -364,9 +364,9 @@ Bench (Apple M4 Pro, a list of one barred repository):
 | Benchmark | before | here | B/op | allocs/op |
 |---|---|---|---|---|
 | `RepositoriesOf`, a root task | 651.9 µs | 587.2 µs | 11424 and 1875 | 223 and 51 |
-| `RepositoriesOf`, 4 tasks above | not judged | 745.6 µs | not kept | not kept |
+| `RepositoriesOf`, 4 tasks above | not judged | 745.6 µs | 1937 | 54 |
 | `RepositoriesOf`, 8 tasks above | not judged | 804.7 µs | 1937 | 54 |
-| `Redact`, one task | 0.50 µs | 0.52 µs | not kept | not kept |
+| `Redact`, one task | 0.50 µs | 0.52 µs | 24 (here) | 1 (here) |
 | `Redact`, 100 tasks | 6.9 µs | 12.1 µs | 72 and 9104 | 2 and 11 |
 
 With a real store behind it, filtering a `ListTasks` answer takes 0.63 ms for 100 tasks under 11
