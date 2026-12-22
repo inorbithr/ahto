@@ -79,7 +79,7 @@ SQL and still answers, so a failed build shows only here and in the log.
 not 200 twice a minute apart (a refused or hung connection, or a 503 whose backend error starts with `loading:`, is a gateway still loading its heads: the probe waits for it up to 150 s of wall time, `AHTO_PROBE_STARTUP`, each request limited to `AHTO_PROBE_MAXTIME` seconds, before it fails; any other 503 is never forgiven); a listen address such as `:8080` or `[::]:8080` is probed on loopback, and a unix socket (`unix:/path`, `/path`) with `curl --unix-socket`; a build with 2 or more consecutive failures, or failing with no
 success for 15 minutes; 3 or more spill cap hits in an hour, or 1 with a build failing now; and
 a warning when the start time changes twice in an hour or `restarts_recent` is 3 or more. The
-Ansible role runs it every 5 minutes (`ahto-health-probe.timer`) and `ahto-failed@` alerts on a
+Ansible role installs it and runs it every 5 minutes (`ahto-health-probe.timer`) and `ahto-failed@` alerts on a
 failure (`AHTO_ALERT_WEBHOOK`, `scripts/unit-failed.sh`); an outside monitor can run the same
 script against the public URL.
 

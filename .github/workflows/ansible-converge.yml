@@ -14,6 +14,8 @@ on:
     paths: &paths
       - "deploy/ansible/**"
       - "scripts/deploy-check.sh"
+      - "scripts/health-probe.sh"
+      - "scripts/unit-failed.sh"
       - "scripts/demo-server.sh"
       - ".github/workflows/ansible-converge.yml"
   pull_request:

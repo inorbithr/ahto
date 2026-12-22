@@ -3,6 +3,8 @@ Description=ahto speed pass for the site
 OnFailure=ahto-failed@%n.service
 After=network-online.target
 Wants=network-online.target
+# The speed pass needs the whole checkout; a host without it skips the run instead of failing.
+ConditionPathExists=/opt/ahto/src/scripts/speed-publish.sh
 
 [Service]
 Type=oneshot
