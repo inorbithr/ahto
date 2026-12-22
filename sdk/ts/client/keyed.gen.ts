@@ -42,6 +42,7 @@ export const keyedMethods: ReadonlySet<string> = new Set([
   "/ahto.p2p.v1.P2PService/LeaveNetwork",
   "/ahto.p2p.v1.P2PService/PublishLog",
   "/ahto.p2p.v1.P2PService/RevokeInvite",
+  "/ahto.p2p.v1.P2PService/SetNetworkBootstrap",
   "/ahto.p2p.v1.PhoneLinkService/PublishAgents",
   "/ahto.p2p.v1.PhoneLinkService/PublishDetail",
   "/ahto.p2p.v1.PhoneLinkService/PublishItems",

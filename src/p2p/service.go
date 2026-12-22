@@ -70,6 +70,9 @@ type Ops struct {
 	Saved func(context.Context) (Settings, error)
 	// Forget saves the settings without network id (an atomic rename), for LeaveNetwork.
 	Forget func(ctx context.Context, id string) error
+	// SetBootstrap adds and removes bootstrap peers of one saved network (ChangeBootstrap
+	// does the list), for SetNetworkBootstrap.
+	SetBootstrap func(context.Context, *p2pv1.SetNetworkBootstrapRequest) (*p2pv1.SetNetworkBootstrapResponse, error)
 	// RevokedPath is the file of network id's revoked invite ids, beside its log, for
 	// RevokeInvite and AdmitMember. Unset, both answer as if no invite were revoked.
 	RevokedPath func(id string) string
