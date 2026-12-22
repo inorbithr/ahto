@@ -427,8 +427,8 @@ export function InvitePage({ token, onToken, onIn, onOther }: { token: string | 
               {peek ? (
               <div className="space-y-2 border-t pt-4">
                 <p className="text-[12.5px] font-medium">Or from a terminal</p>
-                <code className="bg-muted block rounded-md px-2.5 py-2 text-[12px] break-all">curl -fsSL https://ahto.dev/install.sh | sh</code>
-                <code className="bg-muted block rounded-md px-2.5 py-2 text-[12px] break-all">{joinCommand(location.origin, token)}</code>
+                <code className="bg-muted block rounded-md px-2.5 py-2 text-[12px] wrap-anywhere">curl -fsSL https://ahto.dev/install.sh | sh</code>
+                <code className="bg-muted block rounded-md px-2.5 py-2 text-[12px] wrap-anywhere">{joinCommand(location.origin, token)}</code>
                 <CopyButton text={joinCommand(location.origin, token)} label="Copy join command" />
                 {needsCode ? <p className="text-muted-foreground text-[12px]">The command asks for the 6-digit code you were sent.</p> : null}
               </div>
