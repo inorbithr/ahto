@@ -265,23 +265,20 @@ func (st *Store) GetBlob(ctx context.Context, sha string, offset, length int64, 
 		length = DefaultBlobRead
 	}
 	length = min(length, MaxBlobChunk)
-	if !private {
-		// Only a blob a network-chain version of a non-private artifact names: an upload no
-		// version names yet does not count. A seek on the hash index, then two primary keys.
-		var shared int
-		if err := st.db.QueryRowContext(ctx, `SELECT count(*) FROM artifact_blobs b JOIN artifacts a ON a.id = b.artifact_id JOIN task_ops o ON o.op_id = b.version_id
-			WHERE b.sha256 = ? AND NOT a.private AND o.network <> ''`, sha).Scan(&shared); err != nil {
-			return nil, err
-		}
-		if shared == 0 {
-			return nil, notFoundBlob(sha)
-		}
-	}
 	var mediaType string
 	var total int64
-	err := st.db.QueryRowContext(ctx, `SELECT media_type, bytes FROM (
-		SELECT media_type, bytes, 0 AS o FROM artifact_blobs WHERE sha256 = ?
-		UNION ALL SELECT media_type, bytes, 1 FROM artifact_blob_files WHERE sha256 = ?) ORDER BY o LIMIT 1`, sha, sha).Scan(&mediaType, &total)
+	var err error
+	if private {
+		err = st.db.QueryRowContext(ctx, `SELECT media_type, bytes FROM (
+			SELECT media_type, bytes, 0 AS o FROM artifact_blobs WHERE sha256 = ?
+			UNION ALL SELECT media_type, bytes, 1 FROM artifact_blob_files WHERE sha256 = ?) ORDER BY o LIMIT 1`, sha, sha).Scan(&mediaType, &total)
+	} else {
+		// Only a blob a network-chain version of a non-private artifact names: an upload no
+		// version names yet does not count. One query: a seek on the hash index, then two
+		// primary keys.
+		err = st.db.QueryRowContext(ctx, `SELECT b.media_type, b.bytes FROM artifact_blobs b JOIN artifacts a ON a.id = b.artifact_id JOIN task_ops o ON o.op_id = b.version_id
+			WHERE b.sha256 = ? AND NOT a.private AND o.network <> '' LIMIT 1`, sha).Scan(&mediaType, &total)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, notFoundBlob(sha)
 	}

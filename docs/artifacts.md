@@ -150,7 +150,7 @@ comments and ops of an artifact are the ones that went on the chain: `ListArtifa
 what an artifact got while it was private stays hidden when it is shared again, and the ops from before it was made
 private, up to the one that made it private, stay (an artifact with no op on the chain is not found). `GetBlob`
 serves a blob only when a network-chain version of a non-private artifact names it (an upload no version names yet
-is not served), so what is listed can be fetched. A caller with that grant sees everything.
+is not served), so what is listed can be fetched. The title it sees is the one a peer holds (the last create or retitle on the chain), not one set while the artifact was private. A caller with that grant sees everything.
 
 ## Not built yet
 

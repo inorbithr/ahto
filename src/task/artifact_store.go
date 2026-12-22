@@ -409,8 +409,20 @@ func onChain(alias string, private bool) string {
 	return ` AND EXISTS (SELECT 1 FROM task_ops o WHERE o.op_id = ` + alias + `.id AND o.network <> '')`
 }
 
+// titleColumn is the title to answer: the stored one, or for a caller who may not see private
+// artifacts the title of the last create or retitle op on the network chain, which is the one
+// a peer holds (a title set while the artifact was private never left the node). It is in the
+// same query as the row: no second round trip.
+func titleColumn(private bool) string {
+	if private {
+		return "a.title"
+	}
+	return `COALESCE((SELECT json_extract_string(o.body, '$.title') FROM task_ops o WHERE o.scope = '` + scopeArtifact + `' || a.id AND o.network <> ''
+		AND o.kind IN ('` + kindCreate + `', '` + kindRetitle + `') ORDER BY o.hlc DESC, o.peer_id DESC LIMIT 1), a.title)`
+}
+
 func artifactColumns(private bool) string {
-	return `a.id, a.project, a.kind, a.title, a.private, a.deleted, a.created_at, a.created_by,
+	return `a.id, a.project, a.kind, ` + titleColumn(private) + `, a.private, a.deleted, a.created_at, a.created_by,
 	(SELECT count(*) FROM artifact_versions v WHERE v.artifact_id = a.id` + onChain("v", private) + `),
 	(SELECT count(*) FROM artifact_comments c WHERE c.artifact_id = a.id` + onChain("c", private) + `)`
 }

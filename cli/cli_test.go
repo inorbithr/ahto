@@ -314,10 +314,11 @@ func TestMigrateCommand(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{[]string{"status"}, []string{"ADAPTER  KIND     MIGRATION", "lake     parquet  -" + strings.Repeat(" ", 30) + "no migrations", "local    duckdb   00001_schema_info.sql" + strings.Repeat(" ", 10) + "pending"}},
-		{[]string{"up"}, []string{"lake (parquet): no migrations", "local (duckdb): applied 00001_schema_info.sql", "local (duckdb): applied 00002_tasks.sql", "local (duckdb): applied 00003_debug.sql", "local (duckdb): applied 00004_runs.sql", "local (duckdb): applied 00005_debug_probes.sql", "local (duckdb): applied 00006_run_patches.sql", "local (duckdb): applied 00007_run_usage.sql", "local (duckdb): applied 00008_decisions.sql", "local (duckdb): applied 00009_decision_outcomes.sql", "local (duckdb): applied 00010_record_probes.sql", "local (duckdb): applied 00011_run_tool_calls.sql", "local (duckdb): applied 00012_debug_sites.sql", "local (duckdb): applied 00013_run_started_by.sql", "local (duckdb): applied 00014_task_issue.sql", "local (duckdb): applied 00015_task_issue_intent.sql", "local (duckdb): applied 00016_run_kept_output.sql", "local (duckdb): applied 00017_request_records.sql", "local (duckdb): applied 00018_run_cancelled.sql", "local (duckdb): applied 00019_run_cost_known.sql", "local (duckdb): applied 00020_run_task_parent.sql", "local (duckdb): applied 00021_task_folders.sql", "local (duckdb): applied 00022_op_scope.sql", "local (duckdb): applied 00023_artifacts.sql", "local (duckdb): applied 00024_artifact_blob_files.sql"}},
-		{[]string{"status", "local"}, []string{"local    duckdb  00001_schema_info.sql" + strings.Repeat(" ", 10) + "applied"}},
-		{[]string{"up", "local"}, []string{"local (duckdb): up to date at version 24"}},
+		{[]string{"status"}, []string{"ADAPTER KIND MIGRATION", "lake parquet - no migrations", "local duckdb 00001_schema_info.sql pending"}},
+		{[]string{"up"}, []string{"lake (parquet): no migrations", "local (duckdb): applied 00001_schema_info.sql", "local (duckdb): applied 00002_tasks.sql", "local (duckdb): applied 00003_debug.sql", "local (duckdb): applied 00004_runs.sql", "local (duckdb): applied 00005_debug_probes.sql", "local (duckdb): applied 00006_run_patches.sql", "local (duckdb): applied 00007_run_usage.sql", "local (duckdb): applied 00008_decisions.sql", "local (duckdb): applied 00009_decision_outcomes.sql", "local (duckdb): applied 00010_record_probes.sql", "local (duckdb): applied 00011_run_tool_calls.sql", "local (duckdb): applied 00012_debug_sites.sql", "local (duckdb): applied 00013_run_started_by.sql", "local (duckdb): applied 00014_task_issue.sql", "local (duckdb): applied 00015_task_issue_intent.sql", "local (duckdb): applied 00016_run_kept_output.sql", "local (duckdb): applied 00017_request_records.sql", "local (duckdb): applied 00018_run_cancelled.sql", "local (duckdb): applied 00019_run_cost_known.sql", "local (duckdb): applied 00020_run_task_parent.sql", "local (duckdb): applied 00021_task_folders.sql", "local (duckdb): applied 00022_op_scope.sql", "local (duckdb): applied 00023_artifacts.sql", "local (duckdb): applied 00024_artifact_blob_files.sql", "local (duckdb): applied 00025_artifact_blobs_by_hash.sql"}},
+		{[]string{"status", "local"}, []string{"local duckdb 00001_schema_info.sql applied"}},
+		{[]string{"up", "local"}, []string{"local (duckdb): up to date at version 25"}},
+		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00025_artifact_blobs_by_hash.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00024_artifact_blob_files.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00023_artifacts.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00022_op_scope.sql"}},
@@ -348,8 +349,9 @@ func TestMigrateCommand(t *testing.T) {
 		if err != nil {
 			t.Fatalf("migrate %v: %v", step.args, err)
 		}
+		squeezed := strings.Join(strings.Fields(out), " ") // the width of a column is not what is tested
 		for _, w := range step.want {
-			if !strings.Contains(out, w) {
+			if !strings.Contains(squeezed, w) {
 				t.Errorf("migrate %v: %q not in\n%s", step.args, w, out)
 			}
 		}

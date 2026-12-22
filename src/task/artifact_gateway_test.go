@@ -615,8 +615,45 @@ func TestArtifactReadsPrivateByCaller(t *testing.T) {
 	if cs, err := art.ListComments(ctx, &artifactv1.ListCommentsRequest{Id: reshared}); err != nil || cs.GetTotal() != 0 {
 		t.Errorf("reader, comments of a re-shared artifact: %v, %v", cs, err)
 	}
+	// A title set while the artifact was private never left the node: the reader gets the one a peer holds.
 	owner.Store(true)
-	if list, err = art.ListArtifacts(ctx, &artifactv1.ListArtifactsRequest{Project: project}); err != nil || list.GetTotal() != 4 {
+	titled := create(false)
+	for _, step := range []func() error{
+		func() error {
+			_, err := art.SetArtifactPrivate(ctx, &artifactv1.SetArtifactPrivateRequest{Id: titled, Private: true})
+			return err
+		},
+		func() error {
+			_, err := art.RetitleArtifact(ctx, &artifactv1.RetitleArtifactRequest{Id: titled, Title: "private title"})
+			return err
+		},
+		func() error {
+			_, err := art.SetArtifactPrivate(ctx, &artifactv1.SetArtifactPrivateRequest{Id: titled, Private: false})
+			return err
+		},
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if g, err := art.GetArtifact(ctx, &artifactv1.GetArtifactRequest{Id: titled}); err != nil || g.GetArtifact().GetTitle() != "private title" {
+		t.Errorf("full role, title: %v, %v", g, err)
+	}
+	owner.Store(false)
+	if g, err := art.GetArtifact(ctx, &artifactv1.GetArtifactRequest{Id: titled}); err != nil || g.GetArtifact().GetTitle() != "t" {
+		t.Errorf("reader, GetArtifact title after a private retitle: %v, %v", g, err)
+	}
+	if l, err := art.ListArtifacts(ctx, &artifactv1.ListArtifactsRequest{Project: project}); err != nil {
+		t.Error(err)
+	} else {
+		for _, a := range l.GetArtifacts() {
+			if a.GetId() == titled && a.GetTitle() != "t" {
+				t.Errorf("reader, ListArtifacts title after a private retitle: %q", a.GetTitle())
+			}
+		}
+	}
+	owner.Store(true)
+	if list, err = art.ListArtifacts(ctx, &artifactv1.ListArtifactsRequest{Project: project}); err != nil || list.GetTotal() != 5 {
 		t.Errorf("full role, ListArtifacts: %v, %v", list, err)
 	}
 }
