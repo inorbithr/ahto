@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net"
 	"net/netip"
 	"os"
 	"slices"
@@ -13,6 +14,8 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
 	manet "github.com/multiformats/go-multiaddr/net"
+
+	"github.com/inorbithr/ahto/src/internal/container"
 )
 
 // localOnly is an address no other host can use: loopback, link-local (169.254/16,
@@ -204,6 +207,82 @@ func (nd *Node) writeSaved(path, what string, v any, wrote []byte) []byte {
 // a client's, is not private only: there is nothing to report.
 func privateOnly(addrs []ma.Multiaddr) bool {
 	return len(addrs) > 0 && !slices.ContainsFunc(addrs, manet.IsPublicAddr)
+}
+
+// hostOnly reports whether addrs holds no address another host could dial: every one is
+// loopback, link-local or, by inside, an address that exists only within this container.
+// A DNS name counts as reachable, and so does a relay's circuit address, which starts with
+// the relay's own address. No addresses at all is not host only: there is nothing to report.
+func hostOnly(addrs []ma.Multiaddr, inside func(netip.Addr) bool) bool {
+	return len(addrs) > 0 && !slices.ContainsFunc(addrs, func(a ma.Multiaddr) bool {
+		if localOnly(a) {
+			return false
+		}
+		ip, err := manet.ToIP(a)
+		if err != nil {
+			return true // no IP address: a DNS name
+		}
+		v, ok := netip.AddrFromSlice(ip)
+		return !ok || !inside(v.Unmap())
+	})
+}
+
+// insideContainer returns the test for an address that exists only within this container: a
+// private address of one of its own interfaces that announce does not name. Outside a
+// container nothing is, since the same ranges are ordinary LAN addresses there. A container
+// on the host's own network looks the same as one behind a bridge, so callers warn, never
+// refuse, and announcing the address settles it.
+func insideContainer(announce []string) func(netip.Addr) bool {
+	if container.Kind() == "" {
+		return func(netip.Addr) bool { return false }
+	}
+	as, _ := net.InterfaceAddrs() // unreadable: only loopback and link-local are found
+	return insideOf(as, announce)
+}
+
+func insideOf(own []net.Addr, announce []string) func(netip.Addr) bool {
+	in := make(map[netip.Addr]bool, len(own))
+	for _, a := range own {
+		if p, err := netip.ParsePrefix(a.String()); err == nil && p.Addr().IsPrivate() {
+			in[p.Addr().Unmap()] = true
+		}
+	}
+	for _, s := range announce {
+		if a, err := ma.NewMultiaddr(s); err == nil {
+			if ip, err := manet.ToIP(a); err == nil {
+				v, _ := netip.AddrFromSlice(ip)
+				delete(in, v.Unmap())
+			}
+		}
+	}
+	return func(ip netip.Addr) bool { return in[ip] }
+}
+
+// HostOnly reports whether no address of bootstrap, the multiaddrs an invite carries, can be
+// dialed from another host; announce is what this node announces on the network. An entry
+// that does not parse counts as reachable: the join reports it.
+func HostOnly(bootstrap, announce []string) bool {
+	addrs := make([]ma.Multiaddr, 0, len(bootstrap))
+	for _, b := range bootstrap {
+		a, err := ma.NewMultiaddr(b)
+		if err != nil {
+			return false
+		}
+		addrs = append(addrs, a)
+	}
+	return hostOnly(addrs, insideContainer(announce))
+}
+
+// warnHostOnly logs once, at start, that no other host can dial this node: every address it
+// has is host only, and the network has no relay to reach it through.
+func (nd *Node) warnHostOnly(inside func(netip.Addr) bool) {
+	if nd.autoRelay && len(nd.relayEntries()) > 0 {
+		return
+	}
+	if addrs := nd.h.Addrs(); hostOnly(addrs, inside) {
+		nd.lg.Warn().Str("network", nd.n.ID).Strs("addrs", addrStrings(addrs)).
+			Msg("p2p: no other host can dial this node's addresses; set announce on this network (or p2p.announce) to an address they can reach")
+	}
 }
 
 // DialableAddrs are the addresses this node would dial for id, from its peerstore. A

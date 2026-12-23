@@ -7,7 +7,7 @@
 // opens one run with its steps and its event log. Nothing here pauses or runs anything. A public gateway, or one that takes remote clients,
 // refuses the whole service, so the page says so and makes no call.
 // Written for ahto on 2026-11-30. Every number comes from the gateway (debug.ts); nothing is invented.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { Lock, Search, ShieldCheck, X } from "lucide-react";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { API, unserved, useLoad } from "../api.ts";
@@ -230,7 +230,7 @@ function Frame({ children, head = true, action }: { children: ReactNode; head?: 
           <div className="min-w-0">
             <div className={EYEBROW}>Debugger</div>
             <h1 className="mt-1 text-[24px] font-semibold tracking-[-0.01em]">Debug running services without stopping them</h1>
-            <p className="text-muted-foreground mt-1.5 max-w-[660px] text-[13.5px] leading-[1.55]">
+            <p className="text-muted-foreground mt-1.5 max-w-[660px] text-[13.5px] text-pretty leading-[1.55]">
               Traces, logs and Go panics from your services, each opened at the line of code that ran. Nothing is paused and no code is changed.
             </p>
           </div>

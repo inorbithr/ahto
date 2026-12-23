@@ -2,7 +2,7 @@
 // (one provider at the root, `count(page)` for rail badges, an amber count on the bell and a panel that
 // closes on a click away, Escape or a page change) was added on 2026-11-23. Other sources (asks, scouts,
 // crawlers, settings) were left out; ahto's one source is the gateway itself. The Need shape is shared with needs-you.tsx, so the same list feeds the menu and the NeedsYou strip (needs-you.tsx).
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "./cn.ts";
 import { Bell } from "lucide-react";
 import { createContext, type ReactNode, useCallback, useContext, useRef, useState } from "react";
 import { allowedBy, gatewayDownImpact, getGateway, READ_ONLY, useLoad, type Gateway } from "./api.ts";

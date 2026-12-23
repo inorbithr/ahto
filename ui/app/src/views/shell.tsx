@@ -2,7 +2,7 @@
 // search entry) and the small parts the lazy pages share with it. Split out of views/workbench.tsx so the entry chunk
 // holds the shell and not the repository workbench (study 0073, follow-up 2026-12-14).
 
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { Building2, Check, ChevronDown, Code, Database, FolderGit2, History, LayoutDashboard, PanelLeft, PanelLeftClose, PanelRight, Plus, Search, ShieldCheck, Shapes, X } from "lucide-react";
 import { createContext, Fragment, lazy, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -192,7 +192,7 @@ function useRailTip() {
             {at.item.keys ? <KeyHint combo={at.item.keys} /> : null}
           </div>
           {at.item.hint ? <p className="text-muted-foreground mt-0.5 text-[12px] leading-snug">{at.item.hint}</p> : null}
-          {at.item.note ? <p className="mt-1 text-[12px] leading-snug text-[var(--brand-amber)]">{at.item.note}</p> : null}
+          {at.item.note ? <p className="mt-1 text-[12px] leading-snug text-[var(--amber-ink)]">{at.item.note}</p> : null}
         </div>,
         document.body,
       )

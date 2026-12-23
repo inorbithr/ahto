@@ -190,7 +190,7 @@ class WatchSyncJobsResponse(_message.Message):
     def __init__(self, reset: _Optional[bool] = ..., jobs: _Optional[_Iterable[_Union[SyncJob, _Mapping]]] = ..., removed: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class SyncJob(_message.Message):
-    __slots__ = ("id", "kind", "trigger", "input", "repo", "repo_name", "state", "stage", "queue_time", "start_time", "finish_time", "error", "result", "step")
+    __slots__ = ("id", "kind", "trigger", "input", "repo", "repo_name", "state", "stage", "queue_time", "start_time", "finish_time", "error", "result", "step", "identity_key")
     ID_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     TRIGGER_FIELD_NUMBER: _ClassVar[int]
@@ -205,6 +205,7 @@ class SyncJob(_message.Message):
     ERROR_FIELD_NUMBER: _ClassVar[int]
     RESULT_FIELD_NUMBER: _ClassVar[int]
     STEP_FIELD_NUMBER: _ClassVar[int]
+    IDENTITY_KEY_FIELD_NUMBER: _ClassVar[int]
     id: str
     kind: str
     trigger: str
@@ -219,7 +220,8 @@ class SyncJob(_message.Message):
     error: str
     result: SyncResult
     step: SyncStep
-    def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., trigger: _Optional[str] = ..., input: _Optional[str] = ..., repo: _Optional[str] = ..., repo_name: _Optional[str] = ..., state: _Optional[str] = ..., stage: _Optional[str] = ..., queue_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., start_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., finish_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., error: _Optional[str] = ..., result: _Optional[_Union[SyncResult, _Mapping]] = ..., step: _Optional[_Union[SyncStep, _Mapping]] = ...) -> None: ...
+    identity_key: str
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., trigger: _Optional[str] = ..., input: _Optional[str] = ..., repo: _Optional[str] = ..., repo_name: _Optional[str] = ..., state: _Optional[str] = ..., stage: _Optional[str] = ..., queue_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., start_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., finish_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., error: _Optional[str] = ..., result: _Optional[_Union[SyncResult, _Mapping]] = ..., step: _Optional[_Union[SyncStep, _Mapping]] = ..., identity_key: _Optional[str] = ...) -> None: ...
 
 class SyncStep(_message.Message):
     __slots__ = ("name", "done", "total", "detail", "start_time")

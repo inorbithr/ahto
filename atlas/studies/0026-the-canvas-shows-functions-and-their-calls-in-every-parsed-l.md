@@ -190,3 +190,60 @@ Still open:
 - `C_EXT` in `code-graph.ts` keeps `.m` and `.mm`, which no parser lists.
 - `CODE_EXT` keeps `.nr`, which the demo's list leaves out. The demo build has no Noir
   parser (ADR 0006).
+
+## 2026-12-22: no edges on the demo, because the read timed out
+
+Diagram: art-e885416fc3cbccc1c467 (artifacts/diagrams/canvas-edges-one-read-of-the-lake-per-table.json)
+
+### What was asked
+
+The public demo's canvas showed folders and functions of this repository, but no edges. Name
+the query that times out, give its time on the demo's data before and after, and make the
+error box readable at normal and phone width. A longer timeout alone is not a fix.
+
+### What was found
+
+All read from the public demo's query API on 2026-12-22, on this repository at `28935e52fccf`.
+
+- The query is `edgesSql` in `ui/app/src/code-graph.ts`. The gateway stopped it at its
+  ten-second limit and answered 504 after about 10.3 s, so no edge was drawn.
+- The demo's lake holds 474 million rows in `symbols` and 1.4 billion in `calls`. The query
+  read `symbols` four times: a plain `WITH` is inlined at each use.
+- Calls outside Go are matched by name. That part ran in the same query, so a slow match by
+  name also hid the exact edges.
+- `callersSql` and `calleesSql`, the reads for one opened function, had the same shape.
+- The error box shared a row with the board's buttons, which squeezed it to a narrow column.
+
+| Read | Before | After | Same rows |
+|---|---|---|---|
+| edges, four boards | 504 at about 10.3 s | 2.3 to 4.4 s | yes, against the old query run in parts |
+| edges by name | 8.26 s | 6.22 s | yes |
+
+For one function, eight reads were tried. Four could be compared with the old query and all
+four gave the same rows. For three functions the old read of callers through imports times out
+even alone, so there was nothing to compare with: the five callers of `DisplayName` and the
+three of `edgesSql` match `git grep`; the callers of `NewServer` and the callees of
+`edgesSql` were not checked against a second source.
+
+### What was decided
+
+- Read each of the two large tables once, and only for the few files the board shows: the
+  files are picked first, in a `MATERIALIZED` step, and the tables are joined to them.
+- Ask for the calls by name in a second query, `namedEdgesSql`, and only when the board has
+  files outside Go. The exact edges no longer wait for it, and it can fail alone.
+- The gateway's limit stays at ten seconds.
+
+### What was built
+
+UI only: `ui/app/src/code-graph.ts`, `ui/app/src/views/canvas.tsx` and
+`ui/app/test/code-graph.test.ts`. The error box now has its own row.
+
+A test counts how often each query reads `symbols` and `calls`. On the old `edgesSql` it counts
+four reads of `symbols`; now it counts one. The whole UI suite passes (920 tests), and the type
+check is clean. The pages were looked at 1440 and 390 pixels wide, with edges and with a failed
+read.
+
+### What is left
+
+The read by name takes about six seconds on the demo, which is not far from the limit. When it
+fails, the box says so and the exact edges stay.

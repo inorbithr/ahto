@@ -1,7 +1,7 @@
 // Agent tap: what coding agents send to models, tools and MCP through ahto's local gateway. Built from the
 // Debugger's own parts (list tables, side list, waterfall, span inspector, tabs) over the tap's rpcs: the packets
 // (ListAgentTraffic then WatchAgentTraffic), one turn (GetAgentTurn) and the offered-versus-called table (GetAgentEfficiency).
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { useMemo, useState } from "react";
 import { useLoad } from "../api.ts";
 import { debuggerAt, turnAt, usOf, usText, waterfall } from "../debug.ts";
@@ -568,7 +568,7 @@ function Efficiency({ tap, agent }: { tap: TapState; agent: string }) {
                   </td>
                   <td className={NUM}>{dash(Number(t.offered))}</td>
                   <td className={NUM}>{dash(Number(t.called))}</td>
-                  <td className={cn(NUM, t.offered > 0n && t.called === 0n && "text-amber-600")}>{dash(Number(t.offeredUnused))}</td>
+                  <td className={cn(NUM, t.offered > 0n && t.called === 0n && "text-amber-ink")}>{dash(Number(t.offeredUnused))}</td>
                   <td className={NUM}>{dash(Number(t.tokensAroundP50))}</td>
                 </tr>
               ))}

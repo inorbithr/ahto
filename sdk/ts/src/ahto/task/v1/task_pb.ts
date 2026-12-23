@@ -2025,8 +2025,8 @@ export const PlanItemSchema: GenMessage<PlanItem> = /*@__PURE__*/
  */
 export type Miss = Message<"ahto.task.v1.Miss"> & {
   /**
-   * The task that cannot be planned in time: its id, title and hours, read the rest
-   * with GetTask.
+   * The task that cannot be planned in time: its id, title, hours and repository_id, read
+   * the rest with GetTask.
    *
    * @generated from field: ahto.task.v1.Task task = 1;
    */

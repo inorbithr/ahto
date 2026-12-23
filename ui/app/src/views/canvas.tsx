@@ -6,7 +6,7 @@
 // iohr.canvas v3 shape. atlas/prd/0002-ahto-ui-code-browser.md, chunk 29. Written for ahto on 2026-11-24.
 import "@xyflow/react/dist/style.css";
 import "../canvas.css";
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import {
   Background,
   BackgroundVariant,
@@ -93,6 +93,7 @@ import {
   noParseText,
   type ParsedLanguage,
   edgesSql,
+  extensionsSql,
   firstLine,
   splitSignature,
   FRAME_HEAD,
@@ -104,6 +105,8 @@ import {
   layoutBoard,
   moduleOf,
   moduleSql,
+  namedEdgesSql,
+  namedFamilies,
   parentId,
   parsedFrom,
   parsedSql,
@@ -517,13 +520,9 @@ function CodeBoard({ here }: { here: At }) {
       const want = [...new Set(dirs)].filter((d) => !c.edgeWait.has(d));
       if (!want.length) return;
       const all = [...new Set([...c.edgeWait.keys(), ...want])];
-      const wait = Promise.all([ask(edgesSql(c.commit, mod, all, want)), ask(importsSql(c.commit, mod, want))]).then(([calls, imports]) => {
-        if (!calls || !imports) {
-          for (const d of want) c.edgeWait.delete(d);
-          return;
-        }
+      const draw = (edges: readonly GraphEdge[]) => {
         for (const d of want) if (!c.edges.has(d)) c.edges.set(d, []);
-        for (const e of [...callEdgesFrom(calls), ...importEdgesFrom(imports)]) {
+        for (const e of edges) {
           const d = dirOfId(e.from);
           if (d === null) continue;
           const list = c.edges.get(d) ?? [];
@@ -531,7 +530,20 @@ function CodeBoard({ here }: { here: At }) {
           c.edges.set(d, list);
         }
         setVer((v) => v + 1);
+      };
+      const main = Promise.all([ask(edgesSql(c.commit, mod, all, want)), ask(importsSql(c.commit, mod, want))]).then(([calls, imports]) => {
+        if (calls && imports) draw([...callEdgesFrom(calls), ...importEdgesFrom(imports)]);
+        else for (const d of want) c.edgeWait.delete(d);
       });
+      // Calls found by name are a read of their own: the gateway's time limit is for one query, and a
+      // read that fails here leaves the other edges on the board.
+      const named = async () => {
+        const exts = await ask(extensionsSql(c.commit, all));
+        const fams = namedFamilies((exts ?? []).map((r) => String(r[0] ?? "")), c.langs);
+        const calls = fams.length ? await ask(namedEdgesSql(c.commit, fams, all, want)) : null;
+        if (calls) draw(callEdgesFrom(calls));
+      };
+      const wait = Promise.all([main, named()]).then(() => undefined);
       for (const d of want) c.edgeWait.set(d, wait);
     },
     [ask, mod],
@@ -1185,35 +1197,34 @@ function CodeBoard({ here }: { here: At }) {
 
         {keysOpen ? <KeySheet close={() => setKeysOpen(false)} /> : null}
 
-        <div className="pointer-events-none absolute right-3 bottom-3 left-3 flex items-end gap-2 md:right-[232px]">
-          <ZoomBar />
-          <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
-            {fault ? (
-              <div className={cn(GLASS, "pointer-events-auto flex max-w-full items-start gap-2 rounded-lg border px-2.5 py-1.5 text-[12px]")}>
-                <span className="text-[var(--tone-red)]">Could not read the lake:</span>
-                <span className="min-w-0 truncate" title={fault}>
-                  {fault}
-                </span>
-                <button type="button" className="text-muted-foreground hover:text-foreground" title="Dismiss" onClick={() => setFault(null)}>
-                  <X className="size-3.5" />
-                </button>
-              </div>
-            ) : null}
-            <div role="status" aria-live="polite" className="contents">
-              {copied ? (
-                <div className={cn(GLASS, "flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px]")} data-copied={copied.ok ? "ok" : "no"}>
-                  {copied.ok ? <Check className="size-3.5 text-[var(--tone-green)]" /> : <X className="size-3.5 text-[var(--tone-red)]" />}
-                  {copied.ok ? `Copied the ${copied.what}` : `Could not copy the ${copied.what}: this browser keeps the clipboard from the page`}
-                </div>
-              ) : null}
+        <div className="pointer-events-none absolute right-3 bottom-3 left-3 flex flex-col items-start gap-1.5 md:right-[232px]">
+          {fault ? (
+            <div className={cn(GLASS, "pointer-events-auto flex max-w-full items-start gap-2 rounded-lg border px-2.5 py-1.5 text-[12px]")}>
+              <span className="min-w-0 break-words">
+                <span className="text-[var(--tone-red)]">Could not read the lake:</span> {fault}
+              </span>
+              <button type="button" className="mt-0.5 shrink-0 text-muted-foreground hover:text-foreground" title="Dismiss" onClick={() => setFault(null)}>
+                <X className="size-3.5" />
+              </button>
             </div>
-            {cut ? (
-              <div className={cn(GLASS, "rounded-lg border px-2.5 py-1.5 text-[12px]")}>
-                Some answers were longer than {ROWS.toLocaleString()} rows; edges past that are not drawn.
+          ) : null}
+          <div role="status" aria-live="polite" className="contents">
+            {copied ? (
+              <div className={cn(GLASS, "flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px]")} data-copied={copied.ok ? "ok" : "no"}>
+                {copied.ok ? <Check className="size-3.5 text-[var(--tone-green)]" /> : <X className="size-3.5 text-[var(--tone-red)]" />}
+                {copied.ok ? `Copied the ${copied.what}` : `Could not copy the ${copied.what}: this browser keeps the clipboard from the page`}
               </div>
             ) : null}
           </div>
-          <Legend />
+          {cut ? (
+            <div className={cn(GLASS, "rounded-lg border px-2.5 py-1.5 text-[12px]")}>
+              Some answers were longer than {ROWS.toLocaleString()} rows; edges past that are not drawn.
+            </div>
+          ) : null}
+          <div className="flex w-full items-end justify-between gap-2">
+            <ZoomBar />
+            <Legend />
+          </div>
         </div>
 
         {busy === 0 && none ? (

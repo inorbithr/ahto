@@ -62,6 +62,34 @@ It is removed when the signed-in area ships. See RFC 0032 (update 2026-12-21).
 
 Diagram: art-4bcbc7a3d18c1b369c57
 
+## Note, 2026-12-21: the tester link tag sets the proxy on an existing host
+
+`--tags ahto_tester_link` first only wrote the Caddy side: the tag did not reach the template task, so ahto did not trust the header. It now
+adds or removes its own marked block of `protocol.limits.tester_proxy` in the existing `ahto.yaml` (`tasks/tester_link_config.yml`), under the one
+`limits:` mapping (a duplicate key stops ahto), and checks that the file parses with one `protocol.limits`. The identity and p2p blocks are not touched.
+Tested by `deploy/ansible/tests/tester-link-config.yml`.
+
+Diagram: art-4bcbc7a3d18c1b369c57
+
+## Note, 2026-12-22: the tester login also works for an MCP client
+
+**Asked.** Testers want the tester rate from an MCP client. The link only gave it to a browser, because it lives in a cookie.
+
+**Found.** `/tester` sets a cookie and redirects, which an MCP client does not follow or keep. MCP clients can send a fixed
+`Authorization` header. ahto itself knows no basic auth, so a password passed on to it would be refused or logged by mistake.
+
+**Decided.** Caddy takes the same user and password as basic auth on `/api/mcp` only. A right login gets the tester header from
+the secret file, and the password is removed before the request reaches ahto. A wrong one gets 401. No login stays a visitor and
+a `Bearer` login passes through as before, because the match is on `Authorization: Basic` alone. The user and the hash live in
+one file, `/etc/caddy/tester-link.users` (root:caddy 0640), imported by both logins, so another site block on the host can use
+the same login. The rate is still counted per client address, and a client's own `X-Ahto-Tester` is still replaced.
+
+**Built.** `templates/Caddyfile.j2` (one shared snippet for the proxy headers), `tasks/tester_link.yml`. Tested by
+`deploy/ansible/tests/render-caddy.yml` (a real Caddy in a container: right, wrong and no login) and
+`TestTesterLinkBehindCaddy` in `src/protocol/limit_test.go` (real Caddy in front of the real limiter).
+
+Diagram: art-4cb844998e8b1c859464 (artifacts/diagrams/install-page-for-invited-testers-ahto-dev-download.json)
+
 ## Note, 2026-12-18: the tester path with the ahto binary alone (issue 1820)
 
 The first tester path (PR 1818) redeemed an invite with `go run ./scripts/rekey-live join`, which needs Go and

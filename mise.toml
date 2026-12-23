@@ -10,7 +10,10 @@
 #
 # To move a tool to a new version: change it here, run `mise lock`, commit both files.
 
-min_version = "2026.9.0"
+# Below the soft version mise only warns. Homebrew's build of mise before 2026.12.2 cannot check a
+# GitHub release attestation on macOS (it stops at TLS 1.2, which sigstore's trust root refuses),
+# so it cannot install a tool that has one, such as uv (issue 1810, atlas/studies/0018).
+min_version = { hard = "2026.9.0", soft = "2026.12.2" }
 
 [settings]
 lockfile = true
@@ -355,12 +358,12 @@ description = "Check deploy/terraform: fmt, init -backend=false, validate, tflin
 tools = { terraform = "1.17.3", tflint = "0.66.0" }
 run = "scripts/deploy-check.sh terraform"
 
-# uv 0.12.23 is the one that installs with the release attestation check on; 0.13.12 failed it
-# (2026-12-17) and the missing pin made mise fall through to its own shim (issue 1803). The
-# script refuses a shim before it runs anything (scripts/deploy-check-test.sh).
+# uv installs with its release attestation checked; that needs mise 2026.12.2 on macOS (min_version,
+# above). When the pin is missing, mise falls through to its own shim (issue 1803), so the script
+# refuses a shim before it runs anything (scripts/deploy-check-test.sh).
 [tasks."deploy:ansible"]
 description = "Check deploy/ansible: yamllint, ansible-lint, syntax check"
-tools = { uv = "0.12.23", "pipx:ansible-core" = "2.22.1", "pipx:ansible-lint" = "26.11.1", "pipx:yamllint" = "1.38.0" }
+tools = { uv = "0.13.12", "pipx:ansible-core" = "2.22.1", "pipx:ansible-lint" = "26.11.1", "pipx:yamllint" = "1.38.0" }
 run = "scripts/deploy-check.sh ansible"
 
 # The converge runs in the container, so it pins no tools here (ansible-core is installed in the
@@ -368,6 +371,12 @@ run = "scripts/deploy-check.sh ansible"
 [tasks."deploy:converge"]
 description = "Converge deploy/ansible in a throwaway Ubuntu 24.04 systemd container: healthz through Caddy, second run changed=0, check mode no change. Needs docker; CI runs it (ansible-converge.yml), not a Mac"
 run = "scripts/deploy-check.sh ansible-docker"
+
+# Reads Cloudflare's two public lists, so it is not in ci/checks.json: a required check must not turn red
+# because of somebody else's change. ansible-converge.yml runs it monthly and when the role changes.
+[tasks."deploy:cloudflare"]
+description = "Compare the Cloudflare ranges the ansible role trusts with the lists Cloudflare publishes; prints each difference (needs network)"
+run = "scripts/deploy-check.sh cloudflare-ranges"
 
 # Type-checks .github/workflows (#792, #808): expressions, workflow syntax, reusable calls. Pinned per task like
 # the deploy helpers (CI disables tools, so its check sets MISE_DISABLE_TOOLS=). No finding is suppressed:
@@ -422,7 +431,7 @@ description = "Prove the sandbox workflow's live-test check: each live host test
 run = "scripts/sandbox-live-check-test.sh"
 
 [tasks."deploy:check:test"]
-description = "Prove deploy-check.sh refuses a recursing mise shim for uv and the ansible tools within seconds (fake shims only)"
+description = "Prove deploy-check.sh refuses a recursing mise shim for uv and the ansible tools within seconds (fake shims only), that the Cloudflare ranges check names each difference (stub lists), and that the converge container setup retries and fails with its log (fake docker)"
 run = "scripts/deploy-check-test.sh"
 
 [tasks."deploy:env:test"]
@@ -437,8 +446,8 @@ run = "scripts/wait-ready-test.sh"
 # (run=true or false, names only) and winget.sh with the MSI ProductCode (#624). Needs GNU sha256sum, which the CI image has. Run by the
 # release:test entry of ci/checks.json when a release script or the release workflow changes.
 [tasks."release:test"]
-description = "Prove the release scripts: verify-sums.sh, verify-statement.sh, gate.sh, winget.sh, release-sums.sh, tap.sh, release-notes.sh and release-overview-check.sh"
-run = ["scripts/verify-sums-test.sh", "scripts/gate-test.sh", "scripts/winget-test.sh", "scripts/release-sums-test.sh", "scripts/tap-test.sh", "scripts/release-notes-test.sh", "scripts/release-overview-check-test.sh", "scripts/verify-statement-test.sh"]
+description = "Prove the release scripts: verify-sums.sh, verify-statement.sh, gate.sh, winget.sh, release-sums.sh, tap.sh, release-notes.sh, release-overview-check.sh and the build stamp"
+run = ["scripts/verify-sums-test.sh", "scripts/gate-test.sh", "scripts/winget-test.sh", "scripts/release-sums-test.sh", "scripts/tap-test.sh", "scripts/release-notes-test.sh", "scripts/release-overview-check-test.sh", "scripts/verify-statement-test.sh", "scripts/build-stamp-test.sh"]
 
 # The monitor of the loopback write gate (#669): builds dist/ahto, starts it as a throwaway gateway
 # (identity off, its own port and data dir), and fails when a write with no write token is

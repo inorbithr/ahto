@@ -7,7 +7,7 @@
 // (RFC 0011), so the server decides what is editable, what is a secret and what applies live. A key is
 // written once and shown back only as its fingerprint. Ready states are GET /v1/agents; Test is the existing
 // Ask. The data helpers are in ../agents-settings.ts.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { Info, Layers, Link2, Lock, Play, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { RPC, serverText, useLoad } from "../api.ts";

@@ -3,7 +3,7 @@
 // commit. Filters live in the address with their own names (f… for findings, d… for dependencies), so a link
 // opens the same view; the charts are over what ahto answered, and every number is ahto's.
 import { Fragment } from "react";
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { CircleCheck, GitBranch, Search, ShieldAlert, Wrench, X } from "lucide-react";
 import { FIELD, GRID, MoreFooter, Note, Panel, ReadFailed, ScrollStrip, Seg, SwitchField, useHashQuery } from "../parts.tsx";
 import {

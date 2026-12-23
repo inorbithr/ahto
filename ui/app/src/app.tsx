@@ -6,7 +6,7 @@
 // Changed on 2026-11-24 (atlas/prd/0002, chunk 10): the Frame and sidebar are gone. In Developer mode a
 // repository is the workbench (views/workbench.tsx) and every other page sits in the same window at the
 // lake level (views/lake.tsx): the top bar, the icon rail of these pages, the Repositories panel, the status bar.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "./cn.ts";
 import { Bug, Building2, Database, FolderGit2, History, House, Network, Settings, Shapes, ShieldCheck, SquareFunction, SquareKanban } from "lucide-react";
 import { type ReactNode, Suspense, useEffect, useState } from "react";
 import { AhtoLogo, HomeLink } from "./brand.tsx";

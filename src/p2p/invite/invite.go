@@ -111,7 +111,11 @@ func Open(text, fingerprint string, now time.Time) (Invite, *p2p.Log, error) {
 	if _, err := l.Merge([]p2p.Entry{inv.Genesis}); err != nil {
 		return inv, nil, fmt.Errorf("p2p: the invite's genesis: %w", err)
 	}
-	if got, want := l.Fingerprint(), strings.ToLower(strings.TrimSpace(fingerprint)); got != want {
+	if got, want := l.Fingerprint(), FingerprintKey(fingerprint); got != want {
+		// Something longer than any fingerprint may be an invite in the wrong place: not quoted.
+		if len(want) > 2*len(got) {
+			want = "the one given"
+		}
 		return inv, nil, fmt.Errorf("p2p: the network's fingerprint is %s, not %s; do not join, and check with the admin", got, want)
 	}
 	return inv, l, nil

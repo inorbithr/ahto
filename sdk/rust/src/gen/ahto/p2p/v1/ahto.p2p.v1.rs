@@ -304,6 +304,11 @@ pub struct CreateInviteResponse {
     /// prints the key sealed to that node.
     #[prost(bool, tag="6")]
     pub needs_psk: bool,
+    /// True when no address in the invite can be dialed from another host: each one is loopback,
+    /// link-local or exists only inside the gateway's container. The invite is valid, but a phone
+    /// or another computer cannot use it: set announce, or give a bootstrap address they can reach.
+    #[prost(bool, tag="7")]
+    pub host_only: bool,
 }
 /// JoinNetworkRequest is the input of JoinNetwork. It holds secrets.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -372,6 +377,13 @@ pub struct CreateNetworkRequest {
     /// can_move_announce=true).
     #[prost(bool, tag="4")]
     pub move_announce: bool,
+    /// Make this node the network's identity authority (authority.member, RFC 0059): with
+    /// takes_invites it also writes the founding log, so after the restart the identity service
+    /// runs and the founder signs in. Only one saved network may be the authority: when another
+    /// is, or takes_invites is off, the network is made as without this flag and the response
+    /// says so (identity_authority false, with the reason). Off by default.
+    #[prost(bool, tag="5")]
+    pub identity_authority: bool,
 }
 /// CreateNetworkResponse is the output of CreateNetwork.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -398,6 +410,14 @@ pub struct CreateNetworkResponse {
     /// The id of the network the global p2p.announce moved into, when move_announce moved it.
     #[prost(string, tag="7")]
     pub moved_announce_to: ::prost::alloc::string::String,
+    /// Whether the network was made the identity authority (authority.member saved, founding log
+    /// written). False without the request's identity_authority.
+    #[prost(bool, tag="8")]
+    pub identity_authority: bool,
+    /// Why a requested identity_authority was not done: "needs_takes_invites", or
+    /// "authority_exists:<network>" naming the saved network that is the authority. Empty otherwise.
+    #[prost(string, tag="9")]
+    pub identity_authority_reason: ::prost::alloc::string::String,
 }
 /// AdmitMemberRequest is the input of AdmitMember. It holds secrets.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

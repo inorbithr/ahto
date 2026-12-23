@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -91,14 +93,14 @@ func TestArtifactOpKindsRoundTrip(t *testing.T) {
 	f.write(id, kindCosign, &ArtifactBody{Version: v2})
 	f.write(id, kindMigrateFlr, &ArtifactBody{Contract: ptr(uint32(2)), OverrideReason: "because"})
 
-	a, err := f.st.GetArtifact(t.Context(), id)
+	a, err := f.st.GetArtifact(t.Context(), id, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a.Title != "Renamed" || a.Versions != 2 || a.Comments != 2 || a.Private || a.Removed || len(a.Heads) != 1 || a.Heads[0] != v2 {
 		t.Fatalf("artifact = %+v", a)
 	}
-	cs, _ := f.st.ListArtifactComments(t.Context(), id)
+	cs, _ := f.st.ListArtifactComments(t.Context(), id, true)
 	resolved := map[string]bool{}
 	for _, c := range cs {
 		resolved[c.ID] = c.Resolved
@@ -106,11 +108,11 @@ func TestArtifactOpKindsRoundTrip(t *testing.T) {
 	if len(cs) != 2 || !resolved[c] {
 		t.Fatalf("comments = %+v", cs)
 	}
-	vs, _ := f.st.ListArtifactVersions(t.Context(), id)
+	vs, _ := f.st.ListArtifactVersions(t.Context(), id, true)
 	if len(vs) != 2 || vs[0].N != 2 || vs[1].N != 1 || vs[1].Note != "first" || vs[0].Parents[0] != v1 {
 		t.Fatalf("versions = %+v", vs)
 	}
-	ops, _ := f.st.ListArtifactOps(t.Context(), id)
+	ops, _ := f.st.ListArtifactOps(t.Context(), id, true)
 	if len(ops) != 11 {
 		t.Fatalf("%d ops in the log, want 11", len(ops))
 	}
@@ -119,13 +121,13 @@ func TestArtifactOpKindsRoundTrip(t *testing.T) {
 	if _, err := f.st.WriteArtifactOp(t.Context(), id, kindRetitle, &ArtifactBody{Title: "x"}); status.Code(err) != codes.NotFound {
 		t.Fatalf("a write to a removed artifact = %v, want NotFound", err)
 	}
-	if a, _ = f.st.GetArtifact(t.Context(), id); !a.Removed || a.Versions != 2 {
+	if a, _ = f.st.GetArtifact(t.Context(), id, true); !a.Removed || a.Versions != 2 {
 		t.Fatalf("removed artifact = %+v: the tombstone keeps versions and comments", a)
 	}
-	if l, _ := f.st.ListArtifacts(t.Context(), f.project, false); len(l) != 0 {
+	if l, _ := f.st.ListArtifacts(t.Context(), f.project, false, true); len(l) != 0 {
 		t.Fatalf("a removed artifact is listed: %+v", l)
 	}
-	if l, _ := f.st.ListArtifacts(t.Context(), f.project, true); len(l) != 1 {
+	if l, _ := f.st.ListArtifacts(t.Context(), f.project, true, true); len(l) != 1 {
 		t.Fatalf("removed = true lists %d, want 1", len(l))
 	}
 }
@@ -146,7 +148,7 @@ func TestArtifactBodiesAndHeads(t *testing.T) {
 	root := f.version(pic, &ArtifactBody{Picture: json.RawMessage(testPicture)})
 	f.version(pic, &ArtifactBody{Picture: json.RawMessage(testPicture), Parents: []string{root}})
 	f.version(pic, &ArtifactBody{Picture: json.RawMessage(testPicture), Parents: []string{root}})
-	a, _ := f.st.GetArtifact(t.Context(), pic)
+	a, _ := f.st.GetArtifact(t.Context(), pic, true)
 	if len(a.Heads) != 2 {
 		t.Fatalf("heads = %v, want two", a.Heads)
 	}
@@ -314,7 +316,7 @@ func TestArtifactPrivateChain(t *testing.T) {
 	if nLocal != 4 {
 		t.Errorf("%d local ops, want 4 (create and retitle of the private artifact, the retitle while private, private:false)", nLocal)
 	}
-	a, _ := f.st.GetArtifact(t.Context(), shared)
+	a, _ := f.st.GetArtifact(t.Context(), shared, true)
 	if a.Private || a.Title != "shared again" {
 		t.Errorf("shared = %+v", a)
 	}
@@ -357,9 +359,9 @@ func TestArtifactRebuildMatchesWrites(t *testing.T) {
 	f.write(id, kindResolve, &ArtifactBody{Comment: c, Resolved: ptr(true)})
 	f.write(id, kindRetitle, &ArtifactBody{Title: "second"})
 	snap := func() string {
-		a, _ := f.st.GetArtifact(t.Context(), id)
-		vs, _ := f.st.ListArtifactVersions(t.Context(), id)
-		cs, _ := f.st.ListArtifactComments(t.Context(), id)
+		a, _ := f.st.GetArtifact(t.Context(), id, true)
+		vs, _ := f.st.ListArtifactVersions(t.Context(), id, true)
+		cs, _ := f.st.ListArtifactComments(t.Context(), id, true)
 		return fmt.Sprintf("%+v %+v %+v", a, vs[0], cs[0])
 	}
 	before := snap()
@@ -450,5 +452,139 @@ func TestTaskExportAndHistoryCarryTaskOpsOnly(t *testing.T) {
 		if o.GetTaskId() == priv || o.GetTaskId() == shared {
 			t.Errorf("history shows an op of an artifact: %v", o)
 		}
+	}
+}
+
+// BenchmarkArtifactReadsBigLog is GetArtifact and ListArtifacts (200 artifacts) over a log of
+// 50,000 task ops: the full view, and a caller who may not see private artifacts (whose title
+// is read from the network chain).
+func BenchmarkArtifactReadsBigLog(b *testing.B) {
+	f := newArtFix(b, Options{})
+	if _, err := f.st.db.ExecContext(b.Context(), `INSERT INTO task_ops SELECT 'x' || i, 'p', i, printf('%020d', i), 't' || i, 'task.update', '{}', NULL, 'task:' || i, 'studio', '' FROM range(50000) t(i)`); err != nil {
+		b.Fatal(err)
+	}
+	var first string
+	for range 200 {
+		id := f.create("picture", false)
+		f.version(id, &ArtifactBody{Picture: json.RawMessage(testPicture)})
+		first = id
+	}
+	for _, private := range []bool{true, false} {
+		name := map[bool]string{true: "full", false: "limited"}[private]
+		b.Run("get/"+name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := f.st.GetArtifact(b.Context(), first, private); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+		b.Run("list/"+name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if l, err := f.st.ListArtifacts(b.Context(), f.project, false, private); err != nil || len(l) != 200 {
+					b.Fatalf("%d, %v", len(l), err)
+				}
+			}
+		})
+	}
+}
+
+// The title a peer holds (net_title) is set by the ops on the network chain only, the last by
+// clock reading winning in any order, and a rebuild from the log gives the same value as the
+// writes: private-era retitles never show, and two peers' retitles applied out of order land on
+// the later one.
+func TestNetTitleRebuildMatchesIncremental(t *testing.T) {
+	f := newArtFix(t, Options{Network: "studio"})
+	ctx := t.Context()
+	shared := f.create("picture", false) // title "T"
+	// A version and a comment while shared are on the chain, the same while private are not.
+	vOn := f.version(shared, &ArtifactBody{Picture: json.RawMessage(testPicture)})
+	cOn := f.write(shared, kindComment, &ArtifactBody{Version: vOn, Text: "on the chain"}).ID
+	f.write(shared, kindPrivate, &ArtifactBody{Private: ptr(true)})
+	f.write(shared, kindRetitle, &ArtifactBody{Title: "private title"})
+	vOff := f.version(shared, &ArtifactBody{Picture: json.RawMessage(testPicture), Parents: []string{vOn}})
+	cOff := f.write(shared, kindComment, &ArtifactBody{Version: vOff, Text: "private"}).ID
+	f.write(shared, kindPrivate, &ArtifactBody{Private: ptr(false)})
+	retitled := f.create("picture", false)
+	f.write(retitled, kindRetitle, &ArtifactBody{Title: "second"})
+	born := f.create("picture", true) // created private: no title on the chain
+	peers := f.create("picture", false)
+	// Two peers retitle at once; the later reading arrives first.
+	base := time.Now().Add(time.Hour).UnixMilli()
+	for _, p := range []struct{ peer, title string }{{"pb", "from b"}, {"pa", "from a"}} {
+		n := int64(2)
+		if p.peer == "pa" {
+			n = 1
+		}
+		o := &op{ID: "peer-" + p.peer, Peer: p.peer, Seq: 1, HLC: fmt.Sprintf(hlcFormat, base, n), Task: peers, Kind: kindRetitle,
+			Body: `{"title":"` + p.title + `"}`, Scope: scopeArtifact + peers, Network: "studio"}
+		if err := insertOp(ctx, f.st.db, o); err != nil {
+			t.Fatal(err)
+		}
+		if err := applyArtifact(ctx, f.st.db, o, &ArtifactBody{Title: p.title}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	titles := func() map[string][2]string {
+		m := map[string][2]string{}
+		rows, err := f.st.db.QueryContext(ctx, `SELECT id, COALESCE(net_title, '<none>'), title FROM artifacts`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var id, net, title string
+			if err := rows.Scan(&id, &net, &title); err != nil {
+				t.Fatal(err)
+			}
+			m[id] = [2]string{net, title}
+		}
+		return m
+	}
+	chain := func() map[string]bool {
+		m := map[string]bool{}
+		for _, table := range []string{"artifact_versions", "artifact_comments"} {
+			rows, err := f.st.db.QueryContext(ctx, `SELECT id, on_chain FROM `+table)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for rows.Next() {
+				var id string
+				var on bool
+				if err := rows.Scan(&id, &on); err != nil {
+					t.Fatal(err)
+				}
+				m[id] = on
+			}
+			if err := rows.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return m
+	}
+	before, beforeChain := titles(), chain()
+	for id, w := range map[string]bool{vOn: true, cOn: true, vOff: false, cOff: false} {
+		if beforeChain[id] != w {
+			t.Errorf("on_chain of %s = %v, want %v", id, beforeChain[id], w)
+		}
+	}
+	want := map[string]string{shared: "T", retitled: "second", born: "<none>", peers: "from b"}
+	for id, w := range want {
+		if before[id][0] != w {
+			t.Errorf("net_title of %s = %q, want %q", id, before[id][0], w)
+		}
+	}
+	if before[shared][1] != "private title" || before[peers][1] != "from b" {
+		t.Errorf("title: %v", before)
+	}
+	if err := f.st.rebuildArtifacts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if after := chain(); !maps.Equal(beforeChain, after) {
+		t.Errorf("a rebuild changed on_chain:\n before %v\n after  %v", beforeChain, after)
+	}
+	if after := titles(); !maps.Equal(before, after) {
+		t.Errorf("a rebuild changed the titles:\n before %v\n after  %v", before, after)
 	}
 }

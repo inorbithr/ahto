@@ -760,6 +760,53 @@ do not count (`TestReviewedNote`, with the shape of markdown.tsx:185). The reaso
 `aside_reason` (security.proto field 25, `query.Finding.AsideReason`, set from `Hit.Reason`), so the API answer
 carries it (`TestAsideReason`).
 
+## Red team (2026-12-21): the founder's first sign-in trusted any caller on the loopback socket
+
+**What was believed.** #1943 (founder_signs_in_first) lets a freshly founded network's first
+provider sign-in become the founder's person, with the founder's roles, when "a browser on this
+machine" starts it. `StartProviderSignIn` marked a sign-in as the founder's when
+`caller.LocalSocket()` was true: the socket peer is loopback, the Host is loopback and the Origin
+is loopback or absent. `Caller.SocketLocal`'s own doc said it never opens a write.
+
+**Method.** Code reading on main `c5fa3f75` compared the founder rule with the HTTP guard
+(`src/protocol/http.go`). The attacker assumed is someone on another machine who reaches a node's
+HTTP port through a raw TCP forward that delivers every caller from loopback and adds no
+forwarding header: a VM's port forward, `ssh -L`, `socat`. The attacker chooses the Host header.
+The attack needs a network founded with SSO providers whose founder has not signed in yet. Two
+existing tests were composed in the lab: `TestGuardLoopback` shows that such a request (loopback
+peer and Host, no token, no forwarding header) is `SocketLocal` on a gateway with `allow_remote`,
+and `Loopback` without it; `TestFounderSignsInFirst` binds the founder for exactly that caller. No
+shared host, gateway or network was touched, and it was not run end to end through a real forward.
+
+**Result.** Proven by composition on `c5fa3f75`: in the window between founding and the founder's
+first sign-in, such a caller could sign in with their own provider account and be bound to the
+founder's person, with the founder's roles (admin). The real founder would then wait for an admin.
+Rated about High if reached (CVSS 4.0 `AV:N/AC:H/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N`),
+with a narrow window and a setup it depends on. #1943 was in no released tag: the first tag that has it, v0.2.10,
+also has the fix.
+
+**What was built.** #1954, merged as `c7b7ba58`: the founder claim needs the node's console, not
+just the socket. `Caller.Console()` is a caller on this machine's socket that sends the gateway's
+write token (or, with none set, the token `ahto write-token` keeps in a 0600 file), compared in
+constant time; the guard sets it only after the proxy rules. The token opens no write by itself
+and is never returned by an API or put on the identity-on web page. While the founder window is
+open, a socket-local start without the token is refused with `write_token_required` before any
+work, and nothing is written. Tests: `TestGuardConsole`, `TestFounderSignsInFirst` (a socket-only
+start now waits for an admin), `TestFounderWindowRefusalWritesNothing`,
+`TestConsoleTokenGatesNoWrite`. The docs say to forward a gateway's HTTP port only on 127.0.0.1.
+
+The red team reviewed two heads (`8e7c4886`, then `79268997`) against the composed proof, ran the
+protocol and identity suites, and checked that the squash tree of `c7b7ba58` equals the reviewed
+head merged onto its parent. #1957 (sign-in from a gateway in Docker, `protocol.sign_in_peers`)
+was reviewed against the same rule: a bridge peer, even with the write token, is never the console
+and never claims the founder. The demo runs `v0.2.9-71-g677afed85` (checked by one signed-out
+GET), which contains `c7b7ba58`. First released in v0.2.10.
+
+**Lesson.** A rule that grants roles must not rest on where a socket comes from: any forwarder on
+the same machine looks like loopback. Ask for something only the node's own console holds.
+
+Diagram: art-8bf0a7bf748ea54d2b7a (artifacts/diagrams/rt009-founder-console.json)
+
 ## Red team (2026-12-19): a phone frame was gated as one body and handled as another
 
 **What was believed.** RFC 0052's phone stream picks a frame's size cap and rate limit from the

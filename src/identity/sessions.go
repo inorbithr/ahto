@@ -80,7 +80,7 @@ func (s *Service) SessionError(c *protocol.Caller) error {
 		return errNoSession
 	}
 	if _, ok := s.log.Snapshot().Credential(cur.cred); !ok {
-		_, _ = s.sessions.end(cur.id)
+		_, _ = s.sessions.end(cur.id, endKeyRemoved)
 		return errNoSession
 	}
 	if stale {
@@ -132,7 +132,7 @@ func (s *Service) RevokeSession(ctx context.Context, req *identityv1.RevokeSessi
 	if !ok {
 		return nil, status.Error(codes.InvalidArgument, "id is a session id")
 	}
-	ended, err := s.sessions.end(id)
+	ended, err := s.sessions.end(id, endRevoked)
 	switch {
 	case err != nil:
 		err = status.Error(codes.Internal, "the sessions were not stored")
@@ -152,7 +152,7 @@ func (s *Service) SignOut(ctx context.Context, _ *identityv1.SignOutRequest) (*i
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.sessions.end(cur.id); err != nil {
+	if _, err := s.sessions.end(cur.id, endSignedOut); err != nil {
 		err = status.Error(codes.Internal, "the sessions were not stored")
 		s.note("session.sign_out", cur.person, hex.EncodeToString(cur.cred), hex.EncodeToString(cur.id[:]), err)
 		return nil, err

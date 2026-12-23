@@ -302,6 +302,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	// The full view of a role is the tasks.write grant's; with sign-in off every caller is
 	// the owner's own machine and has it.
 	ts.WithRoleView(func(ctx context.Context) bool { return m == nil || m.svc.MayWriteTask(ctx, "") })
+	ts.WithBlobView(func(ctx context.Context, sha string) bool { return m == nil || m.svc.MayReadBlob(ctx, sha) })
 	ags.SetTasks(func(ctx context.Context, id string) (bool, error) { // a run ties to a task the caller may write
 		_, ok := ts.RepositoryOf(id)
 		return ok && (m == nil || m.svc.MayWriteTask(ctx, id)), nil
@@ -434,6 +435,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		m.svc.Resolve = opts.ResolveRepo                      // a scoped role holds for the repository a call resolves to
 		m.svc.Shares, m.svc.Network = net.Shares(), m.network // a member reads what the share list gives its network
 		m.svc.TaskRepo = ts.RepositoryOf                      // and a scoped tasks.write for the tasks of the repositories its glob matches
+		m.svc.TaskRepos, m.svc.ArtifactRepos, m.svc.BlobBarred = ts.RepositoriesOf, ts.ArtifactRepositoriesOf, ts.BlobBarred
 		local = append(local, m.svc.Local())
 		opts.Authorize, opts.Hide, opts.Holds, opts.Recheck, opts.Authority, opts.Grants = m.svc.Authorize, m.svc.Hide, m.svc.Holds, m.svc.Reauthorize, m.svc.AuthorityStatus, m.svc.Grants
 		opts.NamesVisible, opts.Redact, opts.SessionError = m.svc.MayListRepositories, m.svc.Redact, m.svc.SessionError

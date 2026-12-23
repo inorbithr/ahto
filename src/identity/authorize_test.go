@@ -1074,19 +1074,12 @@ func TestNeverShareHoldsForEveryRole(t *testing.T) {
 }
 
 // neverFixture is a gateway whose lake holds the test catalog and bars github.com/other/*.
-func neverFixture(t *testing.T) (f *fixture, rpc func(string) *transcode.Rpc, admin, owner, visitor *protocol.Caller) {
+func neverFixture(t testing.TB) (f *fixture, rpc func(string) *transcode.Rpc, admin, owner, visitor *protocol.Caller) {
 	t.Helper()
 	f = newFixture(t)
 	cat := scopeCatalog()
 	f.svc.Resolve = cat.resolve
-	f.svc.AnyRepoKey = func(match func(string) bool) bool {
-		for _, r := range cat.c.Repos() {
-			if match(r.IdentityKey) {
-				return true
-			}
-		}
-		return false
-	}
+	f.svc.AnyRepoKey = cat.c.AnyKey
 	f.svc.Network = "acme"
 	f.svc.Shares = p2p.NewShares(nil)
 	if err := f.svc.Shares.SetNever([]string{"github.com/other/*"}); err != nil {
@@ -1139,18 +1132,24 @@ func TestNeverShareFiltersAnswers(t *testing.T) {
 		if redact == nil {
 			t.Fatalf("%s: no redaction for a call off this machine", name)
 		}
-		redact(out)
+		if err := redact(out); err != nil {
+			t.Errorf("%s: the list is refused: %v", name, err)
+		}
 		if len(out.Repositories) != 2 || out.Repositories[0].Id != "1" || out.Repositories[1].Id != "2" {
 			t.Errorf("%s: list repositories kept %v, want ids 1 and 2", name, out.Repositories)
 		}
 		snaps := &sourcev1.WatchSnapshotsResponse{Repositories: []*sourcev1.RepositorySnapshot{{Repo: "3", Snapshot: "a"}, {Repo: "1", Snapshot: "b"}}}
-		f.svc.Redact(c, rpc("WatchSnapshots"))(snaps)
+		if err := f.svc.Redact(c, rpc("WatchSnapshots"))(snaps); err != nil {
+			t.Errorf("WatchSnapshots is refused: %v", err)
+		}
 		if len(snaps.Repositories) != 1 || snaps.Repositories[0].Repo != "1" {
 			t.Errorf("%s: snapshots kept %v", name, snaps.Repositories)
 		}
 		found := &sourcev1.SearchResponse{Groups: []*sourcev1.SearchGroup{{Hits: []*sourcev1.SearchHit{
 			{Repo: "github.com/other/secret"}, {Repo: "github.com/acme/x"}}}}}
-		f.svc.Redact(c, rpc("Search"))(found)
+		if err := f.svc.Redact(c, rpc("Search"))(found); err != nil {
+			t.Errorf("Search is refused: %v", err)
+		}
 		if hits := found.Groups[0].Hits; len(hits) != 1 || hits[0].Repo != "github.com/acme/x" {
 			t.Errorf("%s: search kept %v", name, hits)
 		}
@@ -1199,7 +1198,7 @@ func TestNeverShareEmptyRepoReads(t *testing.T) {
 		}
 	}
 	// The same entry with nothing barred in the lake costs a caller nothing.
-	f.svc.AnyRepoKey = func(func(string) bool) bool { return false }
+	f.svc.AnyRepoKey = func(string, func(string) bool) bool { return false }
 	for name, c := range map[string]*protocol.Caller{"admin": admin, "visitor": visitor} {
 		for m, req := range map[string]proto.Message{
 			"RunQuery":    &sourcev1.RunQueryRequest{Sql: "select 1"},
@@ -1263,17 +1262,23 @@ func TestNeverShareTaskReads(t *testing.T) {
 	}
 	tree := &taskv1.GetTreeResponse{Nodes: []*taskv1.TreeNode{
 		{Task: &taskv1.Task{Id: "t1", RepositoryId: "1"}}, {Task: &taskv1.Task{Id: "t3", RepositoryId: "3"}}, {Task: &taskv1.Task{Id: "t0"}}}}
-	f.svc.Redact(admin, rpc("GetTree"))(tree)
+	if err := f.svc.Redact(admin, rpc("GetTree"))(tree); err != nil {
+		t.Errorf("GetTree is refused: %v", err)
+	}
 	if len(tree.Nodes) != 2 || tree.Nodes[0].Task.Id != "t1" || tree.Nodes[1].Task.Id != "t0" {
 		t.Errorf("tree kept %v", tree.Nodes)
 	}
 	late := &taskv1.ListLateResponse{Tasks: []*taskv1.Miss{{Task: &taskv1.Task{Id: "t3", RepositoryId: "3"}}, {Task: &taskv1.Task{Id: "t1", RepositoryId: "1"}}}}
-	f.svc.Redact(admin, rpc("ListLate"))(late)
+	if err := f.svc.Redact(admin, rpc("ListLate"))(late); err != nil {
+		t.Errorf("ListLate is refused: %v", err)
+	}
 	if len(late.Tasks) != 1 || late.Tasks[0].Task.Id != "t1" {
 		t.Errorf("late kept %v", late.Tasks)
 	}
 	hist := &taskv1.ListHistoryResponse{Ops: []*taskv1.Op{{TaskId: "t3"}, {TaskId: "t1"}}}
-	f.svc.Redact(admin, rpc("ListHistory"))(hist)
+	if err := f.svc.Redact(admin, rpc("ListHistory"))(hist); err != nil {
+		t.Errorf("ListHistory is refused: %v", err)
+	}
 	if len(hist.Ops) != 1 || hist.Ops[0].TaskId != "t1" {
 		t.Errorf("history kept %v", hist.Ops)
 	}

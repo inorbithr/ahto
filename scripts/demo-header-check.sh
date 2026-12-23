@@ -18,6 +18,10 @@
 #     "nothing proven" and exit 2 instead of PASS or FAIL. Every run prints its status-code
 #     histogram. A third run forges only CF-Connecting-IP, to name the header that changes the bucket.
 #
+# (c) The proxy ranges the Ansible role trusts are the ones Cloudflare publishes today
+#     (`scripts/deploy-check.sh cloudflare-ranges`, #1822): a range missing there puts every visitor
+#     who comes through it in one bucket. A difference fails; lists that cannot be read prove nothing.
+#
 # Only the gateway's own 429 counts. The gateway marks its refusal with its problem body: JSON
 # {"code":"resource_exhausted","message":"too many requests from this client; try again in Ns"} (the
 # request bucket, src/protocol/limit.go) or "too many sign-in starts; try again in N seconds" (the
@@ -217,4 +221,12 @@ elif [ "${COOKIE_REQUIRED:-}" = 1 ]; then
 else
   echo "note (a): no Set-Cookie was answered (a sign-in start sets none); the cookie's flags were not exercised from outside"
 fi
+# (c) The role's list, compared here because this runs right after the deploy that used it.
+ranges=0
+"$(dirname "$0")/deploy-check.sh" cloudflare-ranges || ranges=$?
+case "$ranges" in
+  0) ;;
+  1) echo "FAIL (c): the role's Cloudflare ranges are out of date" >&2; worse 1 ;;
+  *) echo "NOTHING PROVEN (c): the Cloudflare ranges could not be compared" >&2; worse 2 ;;
+esac
 exit "$rc"

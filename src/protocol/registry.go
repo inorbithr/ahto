@@ -124,10 +124,11 @@ type Options struct {
 	// before (atlas/prd/0017).
 	Tester func(c *Caller) string
 	// Redact, when set, is asked once for each call Authorize let through and may return a
-	// function that edits each answer of the call before any surface sends it, for the rows the
-	// caller may not see (identity.Service.Redact, the never_share list). Nil, or a nil return,
-	// leaves the answers as the backend sent them.
-	Redact func(c *Caller, rpc *transcode.Rpc) func(proto.Message)
+	// function that edits each answer of the call before any surface sends it, for the records the
+	// caller may not see (identity.Service.Redact, the never_share list). An error it returns takes
+	// the answer's place: it is the status of a call with one answer, and a stream goes on with its
+	// next answer. Nil, or a nil return, leaves the answers as the backend sent them.
+	Redact func(c *Caller, rpc *transcode.Rpc) func(proto.Message) error
 	// RecheckEvery is the longest an idle stream goes between rechecks. 0 is
 	// DefaultRecheckEvery.
 	RecheckEvery time.Duration
@@ -197,6 +198,7 @@ type Gateway struct {
 	started      time.Time
 	claimLimit   time.Duration  // bounds the record write of a key, and the Outcome call of a stale one
 	trusted      []netip.Prefix // protocol.trusted_proxies, parsed
+	signInPeer   []netip.Prefix // protocol.sign_in_peers, parsed
 	consoleToken string         // the token behind Caller.Console: Options.ConsoleToken, else writeToken
 	writeToken   string         // required in the Ahto-Write header on writes when identity is off (atlas/studies/0036)
 	backends     []*backend     // base first, then by name; the slice never changes
@@ -279,6 +281,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 		return nil, linkErr
 	}
 	g.trusted, _ = ParseTrustedProxies(settings.TrustedProxies) // Validate ran above
+	g.signInPeer, _ = ParseSignInPeers(settings.SignInPeers)
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	var err error
 	if g.rec, err = openRecords(ctx, opts.Records, settings.Limits.Idempotency, opts.Logger); err != nil {

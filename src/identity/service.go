@@ -95,8 +95,10 @@ type Service struct {
 	Network string
 	// AnyRepoKey says whether some repository of the lake, removed ones included, has an identity
 	// key that match accepts (source.Server.AnyRepoKey). With a never_share list it lets a free SQL
-	// query through while the lake holds nothing barred. Nil: assume it does (closed).
-	AnyRepoKey func(match func(key string) bool) bool
+	// query through while the lake holds nothing barred. A name limits it to the repositories that
+	// carry it, so a name that is not one live repository's is judged by all of them; empty means
+	// every repository. Nil: assume it does (closed).
+	AnyRepoKey func(name string, match func(key string) bool) bool
 	// LocalAgents is this node's own list of agent credentials, kept beside the node's files
 	// and never in the membership log, which every node of the network replays. A credential on
 	// it reads as a caller on this machine does (Authorize), on this node only. Nil: none.
@@ -105,6 +107,14 @@ type Service struct {
 	// (task.Server.RepositoryOf). A scoped tasks.write grant holds for the tasks of the
 	// repositories its glob matches; without it no scoped task grant holds (closed).
 	TaskRepo func(taskID string) (repo string, ok bool)
+	// TaskRepos and ArtifactRepos are every repository a task or an artifact is about, by id or
+	// identity key, removed ones included (task.Server.RepositoriesOf). The never_share list is
+	// judged by all of them (RFC 0062), and an error counts as barred. Without TaskRepos it asks
+	// TaskRepo.
+	TaskRepos, ArtifactRepos func(id string) ([]string, error)
+	// BlobBarred says whether a stored blob, by its sha256, is kept from a caller for a barred
+	// project's sake; private is whether the caller sees private artifacts (task.Server.BlobBarred).
+	BlobBarred func(sha string, private bool, barred func(repo string) bool) bool
 	// Origins are the web origins passkeys are used from besides loopback ones
 	// (protocol.origins); a loopback gateway refuses every other origin itself.
 	Origins []string
@@ -330,7 +340,7 @@ func (s *Service) current(ctx context.Context) (*session, bool) {
 func (s *Service) session(id [32]byte, idle, life time.Duration) (*session, bool) {
 	cur, stale := s.sessions.get(id, s.now(), idle, life)
 	if rt := int64(s.log.Snapshot().Rotation().Time); cur != nil && rt != 0 && cur.created <= rt {
-		_, _ = s.sessions.end(cur.id)
+		_, _ = s.sessions.end(cur.id, endRekey)
 		return nil, false
 	}
 	return cur, stale
@@ -627,7 +637,7 @@ func (s *Service) open(ctx context.Context, person string, cred []byte, now time
 		return nil, status.Error(codes.Internal, "the session was not stored")
 	}
 	if err := grpc.SetHeader(ctx, metadata.Pairs(protocol.MDSetSession, hex.EncodeToString(secret[:]))); err != nil {
-		_, _ = s.sessions.end(n.id)
+		_, _ = s.sessions.end(n.id, endUndelivered)
 		return nil, status.Error(codes.Internal, "the session could not be sent")
 	}
 	return n, nil

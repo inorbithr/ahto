@@ -2,7 +2,7 @@
 // no asks and no hover card, no "is handling" line, no ages. It shows only what a person must act on,
 // blocking before degraded, with the one step that fixes it. Snooze hides an item until reload and the
 // header still counts it. The Need type is the bell's (notifications.tsx).
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "./cn.ts";
 import { BellOff, Check, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import type { Act, Need } from "./notifications.tsx";

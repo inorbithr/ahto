@@ -84,23 +84,24 @@ public gateway's anonymous reads; (8) peer fetch, once built (RFC 0013, RFC 0049
    so one wide share stays harmless.
 6. **Filter, refuse only where filtering is impossible** (review of #1732, 2026-12-16). While the
    list is set, a caller off this machine who is not on the agent list:
-   - is refused, `PERMISSION_DENIED` "private to this node", a call that names a barred repository
-     in `repo`, `repository`, `repository_id` or `repositories`, or a task of one in the `id`,
-     `task_id`, `root_id` or `parent_id` of a task request (`TaskRepo`, then `Resolve`, as
-     `scopedForTask` does), whatever the role;
+   - is refused, `PERMISSION_DENIED` "private to this node", a call that names something of a barred
+     repository anywhere in its request, whatever the role: the repository, a task, an artifact or a
+     blob. Since 2026-12-22 the gate and the filter read the same field list (last section);
    - is served the calls that answer across repositories, with the barred ones taken out of the
      answer by `identity.Service.Redact` (`protocol.Options.Redact`, applied in `Stream.Recv`, so
      every surface, unary and stream, gets it): the elements of any list whose rows carry an
      `identity_key`, `repo`, `repository` or `repository_id` that resolves to a barred repository,
-     or whose `task_id` is a task of one, judged on the element or on a message it holds one level
-     down (the task of a tree node or of a late task).
+     or whose `task_id` is a task of one, judged on the element or on a message it holds at any
+     depth (the task of a tree node or of a late task). An answer that is one such record is
+     judged the same way since 2026-12-22 ("The filter covers single records").
      That covers `ListRepositories`, `WatchSnapshots`, `Search` (a read with an empty `repo` means
      every repository, and was the leak of the first draft) and the lists of tasks and activity.
      `ListFolders` lists folders of the file system, not repositories, and is served as before;
    - is refused, only while the lake holds a barred repository (`source.Server.AnyRepoKey`, removed
      rows included), the two things that cannot be narrowed: free SQL (`RunQuery`, `StreamQuery`)
      and a read that leaves its repository empty and whose answer has no list of repository rows
-     (`filterable`), such as `ListAuthors` without `repo`. A list that bars nothing in the lake
+     (`filterable`), such as `ListAuthors` without `repo`, or that picks one repository by a commit
+     (`picksOne`). A list that bars nothing in the lake
      costs a caller nothing, so one entry cannot break a public site.
    With no list the cost is one atomic load.
 
@@ -115,13 +116,9 @@ public gateway's anonymous reads; (8) peer fetch, once built (RFC 0013, RFC 0049
 - Totals a backend summed over every repository (`total_size`, `ok_count` of `ListRepositories`, a
   `total` of a search group) are not recomputed after rows are dropped, so a count can include a
   barred repository.
-- **Not through `Authorize`.** Read 2026-12-16: the `/raw/v1/` blob route and the `/arrow/v1/`
-  routes of the source service (`src/source/raw.go`, `src/source/arrow.go`) are mounted surfaces
-  that never call `Options.Authorize`, so `never_share` does not reach them, and neither does any
-  other role rule. `function_call` and the Arrow route of built-ins (`/arrow/fn/v1/`) are
-  FunctionService calls and are decided by `Authorize`, but a barred repository named only inside
-  a function's input is the follow-up above. The two source routes need the gateway to run
-  `Authorize` for a surface, a larger change than this list; filed as a follow-up.
+- The `/raw/v1/` blob route and the `/arrow/v1/` routes of the source service were outside
+  `Authorize` when this was written. Since 2026-12-16 (#1737) they go through the same
+  authorization as the rpcs, so `never_share` reaches them too.
 - With identity off (no `p2p` authority member) the gateway has no way to tell its caller from
   the owner, so `never_share` would bar nothing on reads. `Settings.Validate` therefore refuses
   `never_share` on a gateway others reach (`public` or `protocol.allow_remote`) with sign-in off; a
@@ -178,8 +175,12 @@ snapshots and search answers drop the barred repository for a remote admin and a
 for the owner), `TestNeverShareEmptyRepoReads` (a search or an empty-repository read, free SQL, and
 the same calls served when the lake holds nothing barred), `TestSharesNeverBarsWideGlob` (a bad glob
 refuses the list and keeps the one in force), `TestRedactEditsAnswers` (the gateway applies the
-edit on every answer). Bench: `BenchmarkSharesAllows`, `BenchmarkAuthorize`,
-`BenchmarkAuthorizeAdmin` against main, and `BenchmarkSharesAllowsNever` with a list set.
+edit on every answer). For single records: `TestNeverShareFiltersOneRun`,
+`TestNeverShareFiltersOneCrash`, `TestNeverShareReadsEveryFrameOfACrash`,
+`TestNeverShareEmptiesTheAnswerOfAWrite`, `TestNeverShareFiltersEveryAnswer` (every method of every
+service), `TestNoAnswerNamesARepositoryInAMap`, `TestRedactLeavesARefusedMessageOutOfAStream`.
+Bench: `BenchmarkSharesAllows`, `BenchmarkAuthorize`,
+`BenchmarkAuthorizeAdmin` against main, `BenchmarkSharesAllowsNever` with a list set, and `BenchmarkRedact`.
 
 ## Not decided here
 
@@ -191,3 +192,148 @@ red-team re-test of every data-out path are the next steps, in that order, each 
 `BenchmarkAuthorize` 336 to 359 ns/op on main, 343 to 351 ns/op here; `BenchmarkAuthorizeAdmin`
 334 to 339 ns/op on main, 344 to 345 here; both 4 B/op and 1 allocs/op on both. With no list the
 new code adds one atomic load in `barredCall` and one in `Redact`, and no allocation.
+
+## The filter covers single records (2026-12-22)
+
+Asked: the filter should treat an answer that is one record as it treats a row of a list.
+
+Decided and built: `Redact` judges the answer itself and every message below it, and drops barred
+rows from the lists it holds. `barredCall` still refuses a call that names a barred repository or
+task before it runs; this is about answers to calls that did not name one.
+
+| Answer | What the caller gets when it is about a barred repository |
+|---|---|
+| a row of a list, at any depth | the row is left out |
+| one record, on a read | not found, as for a record that does not exist |
+| one record, on a write | an empty message: the write has happened and must not read as failed |
+| one message of a stream | that message is left out and the stream goes on |
+| a crash with a frame in one | not found, whichever goroutine or depth: its panic and raw text say what the frame says |
+
+- A method is a read when `protocol.ReadOnly` says so, the rule the key scopes and MCP use too.
+- A task is judged by its repository and by its issue link, a record of a task by that task.
+- The names are read by a plan made once per message type (`scrubPlan`), so fields that can not
+  name a repository are never visited, and each name in an answer is resolved once.
+- No answer names a repository in a map field. The filter does not look into maps, and a test
+  fails if a new message does.
+- A list of plain names (`repositories`, `partial_repos`, `task_ids`) loses its barred names and
+  keeps the order of the others.
+- A sync job says which repository it is about by its key (`SyncJob.identity_key`), so it is judged
+  after the repository was removed too. A late or planned task carries its repository.
+- Several repositories can show the same name. A name that finds one live repository is judged by
+  that one. Any other name is judged by every repository that carries it, removed ones included,
+  and is barred when one of them is on the list. The cost of failing closed: a record of an
+  unlisted repository is withheld when it shares its display name with a listed one.
+- A search names a repository in `partial_repos` by its display name only when that name finds
+  exactly that repository, else by its id.
+- Counts that a backend summed over every repository are still not recomputed.
+
+`protocol.Options.Redact` now answers an error next to the edit, and `Stream.Recv` is the one place
+that applies it, for unary and stream calls on every surface.
+
+Diagram: art-0900d4a90c5d72a18966 (artifacts/diagrams/never-share-single-records.json)
+
+Bench against main (Apple M4 Pro, 8 runs each, 6 for streams and `Invoke`, alternated, a list of one barred repository):
+
+| Benchmark | main | here | B/op | allocs/op |
+|---|---|---|---|---|
+| `Authorize` | 362.1 ns | 366.6 ns | 4 and 4 | 1 and 1 |
+| `Redact`, no list set | 14.5 ns | 14.7 ns | 0 and 0 | 0 and 0 |
+| `Redact`, 100 repositories | 43.7 µs | 11.3 µs | 9139 to 74 | 407 to 2 |
+| `Redact`, 100 repositories, 10 dropped | 44.1 µs | 15.3 µs | 12.9 to 4.9 KiB | 460 to 95 |
+| `Redact`, 100 tasks | 62.7 µs | 6.1 µs | 11255 to 73 | 608 to 2 |
+| `Redact`, one task | 413 ns | 496 ns | 176 to 24 | 6 to 1 |
+| open a stream | 44.5 µs | 45.0 µs (p = 0.82) | same | same |
+| `Invoke`, a limited key | 3.21 µs | 3.29 µs | same | same |
+
+One task takes 83 ns more because it is now judged. The other `Invoke` benchmarks show no
+significant change.
+
+## One field list for requests and answers (2026-12-22)
+
+Asked: a request and an answer should be judged by the same names, and a record that is about
+several repositories by all of them.
+
+Found: `barredCall` had its own short list of request fields and `Redact` another for answers. A
+task was judged by one repository, though its record can name two: its own and the one of its
+linked issue.
+
+Decided and built: one plan per message type (`scrubPlan`) says which fields name what. `Redact`
+reads it for answers, `barredCall` for requests (`asksBarred`), at every depth of the message.
+
+| Name | Fields | Judged by |
+|---|---|---|
+| a repository | `identity_key`, `repo`, `repository`, `repository_id`, and the lists `repositories`, `repos`, `partial_repos` | the repository |
+| a task, project or role | `task_id`; in the task and artifact packages also a link's `from_id` and `to_id`, `project`, `parent`; in task requests also `id`, `root_id`, `parent_id`, `before_id`, `after_id` | its own repository and its issue's (`task.Server.RepositoriesOf`), removed tasks included |
+| an artifact | `artifact_id`; in artifact requests also `id`, `artifact` | its project's repositories (`ArtifactRepositoriesOf`) |
+| a blob | `sha256` in artifact requests | the projects that hold it (`task.Server.BlobBarred`, the section below) |
+| a repository a version sync left out | `SyncVersionsResponse.skipped`, "name: reason" | the name before the colon |
+
+- A record is barred when any repository it names is. An unknown id bars nothing.
+- A read that leaves the repository empty and picks one by a commit is refused while the lake holds
+  a barred repository, because the answer, or its error, is about that one repository. `HEAD` and a
+  call that names its repository are served as before.
+- `TestEveryNamingFieldIsJudged` walks every request and answer of every service. A new field that
+  can name a repository, a task or an artifact fails it until it is judged or excused with a reason.
+- The owner's own calls on this machine and those of the agent list are not judged, as before.
+
+Not chosen: a second list of request fields kept next to the first, because the two had already
+drifted apart.
+
+Diagram: art-777aaa4dae151eb7b3a1 (artifacts/diagrams/never-share-one-field-list.json)
+
+Bench against main at bf22edb8 (Apple M4 Pro, 5 runs each, median; a list of one barred repository):
+
+| Benchmark | main | here | B/op | allocs/op |
+|---|---|---|---|---|
+| `Authorize` | 363.9 ns | 368.7 ns | 4 and 4 | 1 and 1 |
+| `Authorize`, admin | 363.4 ns | 363.9 ns | 4 and 4 | 1 and 1 |
+| `Redact`, no list set | 14.7 ns | 14.6 ns | 0 and 0 | 0 and 0 |
+| `Redact`, 100 repositories | 11.1 µs | 11.3 µs | 72 and 72 | 2 and 2 |
+| `Redact`, 100 repositories, 10 dropped | 15.3 µs | 15.5 µs | 4992 and 4992 | 95 and 95 |
+| `Redact`, 100 tasks | 6.17 µs | 6.27 µs | 72 and 72 | 2 and 2 |
+| `Redact`, one task | 494.6 ns | 508.8 ns | 24 and 24 | 1 and 1 |
+
+## A blob two projects hold (2026-12-22)
+
+Asked: the store keeps one file per hash, so two projects can hold the same picture. Say which of
+them decides whether a caller may have it.
+
+Decided and built:
+
+- `GetBlob` serves a blob when the projects with no repository on the list are enough by themselves:
+  one of them was sent the bytes, and one of them, the same or another, shows the blob to the
+  caller. A project on the list answers neither check. When no project on the list holds the blob,
+  the list has no say.
+- A caller with an unscoped `tasks.write` or `admin` grant sees any blob that was uploaded to such a project. Any
+  other caller sees it when a network-chain version of a non-private artifact in such a project names
+  it, the rule of RFC 0066. A version alone, with no upload in any of them, does not open it.
+- The picture an MCP `GetArtifact` answer carries goes by the same rule (`MayReadBlob`).
+- `PutBlob` is judged by the project it names. Its answer depends on that project alone, and an
+  upload is complete only after its bytes were received and hashed.
+- A request is judged by the names in its nested messages and lists as well.
+- When the store cannot say whose a name is, the call is refused.
+- A miss of `PlanTasks` names its task's issue, so it is judged by both repositories of the task.
+
+Not chosen: one file per project and hash. It would store the same bytes many times and change the
+files on disk, and the rule needs only the rows the store already has.
+
+Diagram: art-d57fbd8700683870c62c (artifacts/diagrams/never-share-a-blob-is-judged-by-the-projects-that-hold-it.json)
+
+Bench against main at 24e6b466 (Apple M4 Pro, 5 runs each, median; a list of one barred repository
+unless the row says otherwise):
+
+| Benchmark | main | here | B/op | allocs/op |
+|---|---|---|---|---|
+| `Authorize` | 410.8 ns | 362.1 ns | 4 and 4 | 1 and 1 |
+| `Authorize`, a blob read | 1.21 ms | 1.68 ms | 12447 and 13099 | 265 and 277 |
+| `Authorize`, a blob read, no list set | not measured | 362.8 ns | 4 | 1 |
+| `Redact`, no list set | 16.7 ns | 14.6 ns | 0 and 0 | 0 and 0 |
+| `Redact`, 100 repositories | 13.0 µs | 11.1 µs | 73 and 73 | 2 and 2 |
+| `Redact`, 100 repositories, 10 dropped | 17.3 µs | 15.2 µs | 4992 and 4992 | 95 and 95 |
+| `Redact`, 100 tasks | 6.64 µs | 6.17 µs | 73 and 73 | 2 and 2 |
+| `Redact`, one task | 534.0 ns | 511.5 ns | 24 and 24 | 1 and 1 |
+| `PutBlob`, 1 MiB | 6.24 ms | 4.77 ms | 42461 and 42312 | 186 and 186 |
+
+A blob read asks the store one query about the holders; with 200,000 more ops in the lake it takes
+the same time (`BenchmarkBlobBarred`, 1.7 ms in both). The rows that look faster were not made
+faster: the machine was busier while main ran.

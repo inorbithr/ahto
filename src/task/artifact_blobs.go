@@ -149,13 +149,25 @@ func (st *Store) PutBlob(ctx context.Context, project, sha, mediaType string, to
 	if offset == 0 && int64(len(data)) == total { // hashed before anything is kept, held already or not
 		return st.finishBlob(ctx, out, project, mediaType, total, bytes.NewReader(data))
 	}
-	if missing, err := st.blobs.cas.Has(ctx, []string{sha}); err != nil {
+	if sent, err := st.uploaded(ctx, project, sha); err != nil {
 		return out, err
-	} else if len(missing) == 0 { // held: a chunked upload of the same bytes keeps the one file
+	} else if sent {
 		out.Received, out.Complete = total, true
 		return out, st.recordBlob(ctx, project, sha, mediaType, total)
 	}
 	return st.stageBlob(ctx, out, project, mediaType, total, offset, data)
+}
+
+// uploaded says whether project was sent the bytes of blob sha before and the store still has
+// them. A blob only another project holds is not: its hash alone is no proof of the bytes, so
+// they are staged and hashed again (and the store keeps the one file).
+func (st *Store) uploaded(ctx context.Context, project, sha string) (bool, error) {
+	var n int
+	if err := st.db.QueryRowContext(ctx, `SELECT count(*) FROM artifact_blob_files WHERE project = ? AND sha256 = ?`, project, sha).Scan(&n); err != nil || n == 0 {
+		return false, err
+	}
+	missing, err := st.blobs.cas.Has(ctx, []string{sha})
+	return err == nil && len(missing) == 0, err
 }
 
 // stageBlob appends a chunk of a blob of several to its staging file and, when it is whole,
@@ -255,8 +267,9 @@ func (st *Store) checkBlobRoom(ctx context.Context, project, sha string, total i
 // GetBlob reads length bytes of blob sha from offset: the file is opened and read at the
 // offset, so a range of a large blob costs the range, not the blob. The bytes were hashed
 // when they were stored and are not hashed again. A blob no upload and no version names is
-// not found, whatever the store holds.
-func (st *Store) GetBlob(ctx context.Context, sha string, offset, length int64) (*BlobRead, error) {
+// not found, whatever the store holds. A caller who may not see private artifacts (private
+// false, the rule of WatchArtifacts) gets a blob only when a network-chain version of a non-private artifact names it (an upload alone does not count).
+func (st *Store) GetBlob(ctx context.Context, sha string, offset, length int64, private bool) (*BlobRead, error) {
 	if !sha256Hex.MatchString(sha) {
 		return nil, refuse(CodeBadHash, "sha256 is not 64 lower-case hex digits")
 	}
@@ -266,9 +279,18 @@ func (st *Store) GetBlob(ctx context.Context, sha string, offset, length int64) 
 	length = min(length, MaxBlobChunk)
 	var mediaType string
 	var total int64
-	err := st.db.QueryRowContext(ctx, `SELECT media_type, bytes FROM (
-		SELECT media_type, bytes, 0 AS o FROM artifact_blobs WHERE sha256 = ?
-		UNION ALL SELECT media_type, bytes, 1 FROM artifact_blob_files WHERE sha256 = ?) ORDER BY o LIMIT 1`, sha, sha).Scan(&mediaType, &total)
+	var err error
+	if private {
+		err = st.db.QueryRowContext(ctx, `SELECT media_type, bytes FROM (
+			SELECT media_type, bytes, 0 AS o FROM artifact_blobs WHERE sha256 = ?
+			UNION ALL SELECT media_type, bytes, 1 FROM artifact_blob_files WHERE sha256 = ?) ORDER BY o LIMIT 1`, sha, sha).Scan(&mediaType, &total)
+	} else {
+		// Only a blob a network-chain version of a non-private artifact names: an upload no
+		// version names yet does not count. One query: a seek on the hash index, then two
+		// primary keys.
+		err = st.db.QueryRowContext(ctx, `SELECT b.media_type, b.bytes FROM artifact_blobs b JOIN artifacts a ON a.id = b.artifact_id JOIN task_ops o ON o.op_id = b.version_id
+			WHERE b.sha256 = ? AND NOT a.private AND o.network <> '' LIMIT 1`, sha).Scan(&mediaType, &total)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, notFoundBlob(sha)
 	}

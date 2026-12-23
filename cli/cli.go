@@ -50,6 +50,8 @@ func New(version string) *ucli.Command {
 		Flags:       Flags(o),
 		Before:      Before[Settings](o),
 		After:       After,
+		// The library asks the root for every command below it.
+		ExitErrHandler: exitOnlyWhenAsked,
 		// Help lists the groups in the order their first command appears here, and the
 		// commands of a group in this order: the first steps first, then by workflow.
 		Commands: []*ucli.Command{
@@ -70,6 +72,17 @@ func New(version string) *ucli.Command {
 			CheckCommand(), CasCommand(), BundleCommand(), BenchCommand(), SandboxCommand(),
 		},
 	})
+}
+
+// exitOnlyWhenAsked ends the process for an exit the command itself returned (ucli.Exit) and
+// leaves every other error to the caller of Run. Left alone, the library also looks inside a
+// wrapped error, finds the exit code of a failed child process such as git, and ends the
+// process with that code before main can print the error (atlas/studies/0144).
+func exitOnlyWhenAsked(_ context.Context, _ *ucli.Command, err error) {
+	switch err.(type) { //nolint:errorlint // only the error itself counts, not what it wraps
+	case ucli.ExitCoder, ucli.MultiError:
+		ucli.HandleExitCoder(err)
+	}
 }
 
 // keepCommas makes every slice flag in the tree take one value per use, so a label, a

@@ -509,7 +509,7 @@ class IdentityServiceServicer:
 
     def ConfirmRemovalStep(self, request, context):
         """The admin's own client reports a step it did, so far only STEP_SHARED_SESSIONS_CLOSED.
-        Any signed-in caller may report; the receipt keeps who did not.
+        Admins only, as Revoke; the receipt keeps who reported it (reported_by).
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

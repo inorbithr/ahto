@@ -125,7 +125,8 @@ type P2PServiceClient interface {
 	// and returns it as `grant`. The running node reads the new entry at once; PublishLog
 	// sends it out. The grant is shown once and never logged. Errors: INVALID_ARGUMENT for
 	// a bad peer id, role, grant key or ttl, a peer under a spent invite, or no CA key,
-	// no log or no psk here; INTERNAL for a failure reading or writing local files.
+	// no log or no psk here; FAILED_PRECONDITION `join_request_unknown` when invite_id names another
+	// invite than the peer's waiting join request; INTERNAL for a failure reading or writing local files.
 	AdmitMember(ctx context.Context, in *AdmitMemberRequest, opts ...grpc.CallOption) (*AdmitMemberResponse, error)
 	// Hands the membership log to `to`, or when it is empty to the peers this node is connected
 	// to now (the CLI has no running node and uses the bootstrap peers), the way `ahto p2p publish`
@@ -558,7 +559,8 @@ type P2PServiceServer interface {
 	// and returns it as `grant`. The running node reads the new entry at once; PublishLog
 	// sends it out. The grant is shown once and never logged. Errors: INVALID_ARGUMENT for
 	// a bad peer id, role, grant key or ttl, a peer under a spent invite, or no CA key,
-	// no log or no psk here; INTERNAL for a failure reading or writing local files.
+	// no log or no psk here; FAILED_PRECONDITION `join_request_unknown` when invite_id names another
+	// invite than the peer's waiting join request; INTERNAL for a failure reading or writing local files.
 	AdmitMember(context.Context, *AdmitMemberRequest) (*AdmitMemberResponse, error)
 	// Hands the membership log to `to`, or when it is empty to the peers this node is connected
 	// to now (the CLI has no running node and uses the bootstrap peers), the way `ahto p2p publish`

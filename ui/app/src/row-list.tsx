@@ -3,7 +3,7 @@
 // folder listing do not each carry a copy.
 import { useState } from "react";
 import { Search } from "lucide-react";
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "./cn.ts";
 import { useFrame } from "./frame.ts";
 import { FIELD_LG } from "./views/lake.tsx";
 

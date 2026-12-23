@@ -241,11 +241,11 @@ func (s *Server) DeclineJoinRequest(ctx context.Context, req *p2pv1.DeclineJoinR
 	if live, named := nd.g.policy.Load().standing(id); named && live {
 		return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonAlreadyMember, "the peer is admitted already: revoke it instead", nil)
 	}
-	pend, ok := nd.pair.pending(req.GetPeerId(), "")
+	pend, ok := nd.pair.pending(id, "")
 	if !ok {
 		return nil, protocol.ReasonStatus(codes.NotFound, ReasonJoinRequestUnknown, "no join request of this peer is waiting", nil)
 	}
-	idx, err := s.revokePeer(ctx, nd.Node, id, func() { nd.pair.drop(req.GetPeerId(), pend.InviteID) })
+	idx, err := s.revokePeer(ctx, nd.Node, id, func() { nd.pair.drop(id, pend.InviteID) })
 	if err != nil {
 		return nil, err
 	}

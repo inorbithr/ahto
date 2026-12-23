@@ -3,7 +3,7 @@
 // (functions.ts, manifestProblems), with the steps from the form to a function the lake can call. Nothing here is
 // sent anywhere: the files are copied or saved, built on the reader's machine and added on the Functions page.
 // Written for ahto on 2026-11-26.
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { Download, Plus, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { RPC } from "../api.ts";
@@ -111,7 +111,7 @@ export function FunctionDesigner({ onAdd }: { onAdd: () => void }) {
         <div>
           <div className={EYEBROW}>Design a function</div>
           <h1 className="mt-1 text-[24px] font-semibold tracking-[-0.01em]">Design your own</h1>
-          <p className="text-muted-foreground mt-1 max-w-[68ch] text-[13.5px]">
+          <p className="text-muted-foreground mt-1 max-w-[68ch] text-[13.5px] text-pretty">
             A function is a small WebAssembly program and its function.yaml: what it reads, what it writes and what it may touch. Shape it here, take the two files, build the
             module on your machine and add it. The form checks what the server checks when a function is added; nothing is sent from this page.
           </p>

@@ -3226,3 +3226,68 @@ Measured the same way as the first one above (16:26, d8271963).
   an extra-vars file outside the repo, so the announce address stays out of it. Two separate variables, because two
   `-e` files that both set `ahto_config_overrides` would replace each other. A demo without the files changes nothing.
 - Unproven: no run against the demo host yet (yamllint, ansible-lint, syntax check and tests/render-p2p.yml only).
+
+## 2026-12-22: the role installs the health probe's scripts itself (#1983)
+
+Diagram: art-bdb184fbbe84e4911acc (artifacts/diagrams/ansible-role-installs-the-health-probe-scripts.json)
+
+**What was asked.** A server set up with the role from a released binary had a health probe that never worked: every run of
+`ahto-health-probe.service` failed because its script was not there. The probe has to work on such a host.
+
+**What was found** (main 14f18927).
+
+- `ahto-health-probe.service` runs `/opt/ahto/src/scripts/health-probe.sh` and `ahto-failed@.service` runs
+  `/opt/ahto/src/scripts/unit-failed.sh`. Only `scripts/deploy.sh` puts a checkout in `/opt/ahto/src`; the role installs the
+  units and enables the timer, but never the two scripts. The demo has them, a host installed from a release does not.
+- The alert unit was missing its script too, so the failed probe raised no alert either.
+- `ahto-speed.service` needs `speed-publish.sh` from the same checkout, plus the tools to build there. It cannot work on a
+  host without the checkout.
+- The container check (`scripts/deploy-check.sh ansible`) enabled the timers but started none of the units, so it stayed green.
+
+**What was decided.** The role copies the two scripts from the checkout it runs from (root:root, 0755) to the path the units
+already name. A later `scripts/deploy.sh` writes the same files over them, and a copy placed by hand is replaced. The speed
+unit is skipped, not failed, when its script is missing (`ConditionPathExists`). Copying the whole checkout to every host was
+not chosen: a host that runs a released binary needs two scripts, not the source.
+
+**What was built.** Two tasks in `roles/ahto/tasks/main.yml`, the condition in `ahto-speed.service.j2`, and a container check
+that starts the probe and the alert unit and expects both to succeed, and expects the speed unit to be skipped. The stub
+gateway answers `/healthz` and `/readyz` for it. `ansible-converge.yml` now also runs when either script changes.
+
+**Evidence** (2026-12-22). The container check passes on ubuntu 24.04 with Caddy 2.11.9: the probe and the alert run, the
+speed unit is skipped, a second run changes nothing, and check mode reports no change. yamllint and ansible-lint are clean.
+
+**What stays unproven.** No run of the changed role on a real server yet. The alert goes to the server's own journal, and to
+`AHTO_ALERT_WEBHOOK` when `/etc/ahto/alert.env` sets one; nothing on the host can report that the host itself is down.
+
+## The converge check's setup container stops with no log (#1727, 2026-12-22)
+
+Diagram: art-6077ffa56c071e6c6019 (artifacts/diagrams/ansible-converge-container-setup-retry.json)
+
+- **Asked.** The `ansible-converge` check failed with "container did not come up" on a change
+  that had not reached any of the role yet, and passed on the head before it (issue 1727, run
+  49818798899). Retry the downloads and print the container's log on failure.
+- **Found** (main fe88026f0, `ansible_docker()` in `scripts/deploy-check.sh`). The container's
+  start command ran `apt-get update`, `apt-get install` and `pip install` once each. Its lines
+  were not chained and had no `set -e`, so `/ready` could be written after a failed step. The
+  wait loop only looked for `/ready`: for a container that had exited it still waited 90 times
+  5 s, then said "container did not come up" and removed the container with its log. Which
+  download failed in that run is not known, because no log was kept.
+- **Decided.** Each download gets 3 tries, 5 s and then 10 s apart: the image pull, apt, pip and
+  the Galaxy collections. `apt-get update` runs with `APT::Update::Error-Mode=any`, so a list
+  that could not be fetched is a failure. The playbook runs are not retried, because they are
+  what the check tests. A prebuilt image with the packages (optional in the issue) was not
+  chosen: it would need its own build, publish and pin for one workflow.
+- **Built.** A `retry` function in `scripts/deploy-check.sh`, handed to the container with
+  `declare -f` so there is one copy. The start command has `set -e`. The wait loop stops when
+  the container is not running and prints the last 60 lines of `docker logs`.
+- **Evidence** (2026-12-22, on a Mac). `scripts/deploy-check-test.sh` runs the real start
+  command through a fake docker, apt-get and pip. A step that fails once passes (pull, update,
+  install, pip, Galaxy); a step that always fails ends red after 3 tries, with the log for the
+  steps inside the container; a container that stops ends the wait at once. Each of these cases
+  fails against the script of fe88026f0.
+- **Also in this change** (#1995). The first CI run of this change was red on a test it does not
+  touch: `TestMCPToolsChange` reserved a port, released it and listened on it again later, and
+  something else had taken it. The late backend now listens on a socket file of the test's own.
+- **Does not prove.** A real registry or package mirror failing: the CI run of the changed script
+  passed with a real container and no failed download. No workflow runs
+  `deploy-check-test.sh`; it is run by hand with `mise run deploy:check:test`.

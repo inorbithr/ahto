@@ -2,7 +2,10 @@ package task
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 
 	"google.golang.org/grpc"
@@ -32,6 +35,85 @@ type ArtifactServer struct {
 
 // Artifacts is the artifact service of this server's store.
 func (s *Server) Artifacts() *ArtifactServer { return &ArtifactServer{s: s} }
+
+// ArtifactRepositoriesOf is every repository an artifact is about: those of its project
+// (RepositoriesOf), a removed artifact included.
+func (s *Server) ArtifactRepositoriesOf(id string) ([]string, error) {
+	st, err := s.store()
+	if err != nil {
+		return nil, err
+	}
+	var project string
+	err = st.db.QueryRowContext(context.Background(), `SELECT project FROM artifacts WHERE id = ?`, id).Scan(&project)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return st.repositoriesOf(project)
+}
+
+// BlobBarred says whether blob sha is kept from a caller for a barred project's sake: a project with
+// a barred repository holds it, and the open projects alone do not give it to the caller: one of them
+// was sent its bytes, and one of them, the same or another, shows it to the caller. A barred project
+// answers neither check. A version alone does not count as holding the bytes: it can name a hash whose bytes its
+// writer never had. A caller who does not see private artifacts (private false, the rule of GetBlob)
+// is shown a blob by a network-chain version of a non-private artifact. A blob nobody holds is not
+// barred, the store answers for it; one whose holders cannot be read is.
+func (s *Server) BlobBarred(sha string, private bool, barred func(repo string) bool) bool {
+	st, err := s.store()
+	if err != nil {
+		return true
+	}
+	holders, err := st.blobHolders(sha)
+	if err != nil {
+		return true
+	}
+	var held, sent, shown bool
+	for _, h := range holders {
+		repos, err := st.repositoriesOf(h.project)
+		switch {
+		case err != nil:
+			return true
+		case slices.ContainsFunc(repos, barred):
+			held = true
+		default:
+			sent, shown = sent || h.uploaded, shown || private || h.shared
+			if sent && shown {
+				return false
+			}
+		}
+	}
+	return held
+}
+
+type blobHolder struct {
+	project  string
+	uploaded bool // its caller sent the bytes; false: only a version names them
+	shared   bool // a network-chain version of a non-private artifact names it
+}
+
+// blobHolders is every project that holds blob sha, the ones that were sent it and show it first.
+func (st *Store) blobHolders(sha string) ([]blobHolder, error) {
+	rows, err := st.db.QueryContext(context.Background(), `SELECT project, bool_or(uploaded) AS up, bool_or(shared) AS sh FROM (
+		SELECT b.project, false AS uploaded, coalesce(NOT a.private AND o.network <> '', false) AS shared
+			FROM artifact_blobs b LEFT JOIN artifacts a ON a.id = b.artifact_id LEFT JOIN task_ops o ON o.op_id = b.version_id WHERE b.sha256 = ?1
+		UNION ALL SELECT project, true, false FROM artifact_blob_files WHERE sha256 = ?1) GROUP BY project ORDER BY up DESC, sh DESC`, sha)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []blobHolder
+	for rows.Next() {
+		var h blobHolder
+		if err := rows.Scan(&h.project, &h.uploaded, &h.shared); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
 
 // Local is the service for the gateway.
 func (a *ArtifactServer) Local() (protocol.Local, error) {
@@ -82,7 +164,7 @@ func (a *ArtifactServer) get(ctx context.Context, id string) (*artifactv1.Artifa
 	if err != nil {
 		return nil, err
 	}
-	art, err := st.GetArtifact(ctx, id)
+	art, err := st.GetArtifact(ctx, id, a.s.fullRoles(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +188,7 @@ func (a *ArtifactServer) ListArtifacts(ctx context.Context, req *artifactv1.List
 	if err != nil {
 		return nil, err
 	}
-	all, err := st.ListArtifacts(ctx, req.GetProject(), req.GetIncludeRemoved())
+	all, err := st.ListArtifacts(ctx, req.GetProject(), req.GetIncludeRemoved(), a.s.fullRoles(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +198,7 @@ func (a *ArtifactServer) ListArtifacts(ctx context.Context, req *artifactv1.List
 	for i, it := range page {
 		ids[i] = it.ID
 	}
-	heads, err := st.ArtifactHeads(ctx, ids...) // the page's heads, in one query
+	heads, err := st.ArtifactHeads(ctx, a.s.fullRoles(ctx), ids...) // the page's heads, in one query
 	if err != nil {
 		return nil, err
 	}
@@ -210,24 +292,22 @@ func (a *ArtifactServer) SetMigrateFloor(ctx context.Context, req *artifactv1.Se
 	return &artifactv1.SetMigrateFloorResponse{Op: op}, err
 }
 
-// page is the store and the page window of a read of an artifact's children, after a check that the artifact exists.
-func (a *ArtifactServer) page(ctx context.Context, id string, req paging.Request) (st *Store, size, offset int, err error) {
+// page is the store and the page window of a read of an artifact's children; the store read
+// checks that the artifact exists and that the caller may see it.
+func (a *ArtifactServer) page(req paging.Request) (st *Store, size, offset int, err error) {
 	if st, err = a.store(); err != nil {
 		return nil, 0, 0, err
 	}
-	if size, offset, err = paging.Args(req, 200, 1000); err != nil {
-		return nil, 0, 0, err
-	}
-	_, err = st.GetArtifact(ctx, id)
+	size, offset, err = paging.Args(req, 200, 1000)
 	return st, size, offset, err
 }
 
 func (a *ArtifactServer) ListVersions(ctx context.Context, req *artifactv1.ListVersionsRequest) (*artifactv1.ListVersionsResponse, error) {
-	st, size, offset, err := a.page(ctx, req.GetId(), req)
+	st, size, offset, err := a.page(req)
 	if err != nil {
 		return nil, err
 	}
-	all, err := st.ListArtifactVersions(ctx, req.GetId())
+	all, err := st.ListArtifactVersions(ctx, req.GetId(), a.s.fullRoles(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -239,11 +319,11 @@ func (a *ArtifactServer) ListVersions(ctx context.Context, req *artifactv1.ListV
 }
 
 func (a *ArtifactServer) ListComments(ctx context.Context, req *artifactv1.ListCommentsRequest) (*artifactv1.ListCommentsResponse, error) {
-	st, size, offset, err := a.page(ctx, req.GetId(), req)
+	st, size, offset, err := a.page(req)
 	if err != nil {
 		return nil, err
 	}
-	all, err := st.ListArtifactComments(ctx, req.GetId())
+	all, err := st.ListArtifactComments(ctx, req.GetId(), a.s.fullRoles(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -255,11 +335,11 @@ func (a *ArtifactServer) ListComments(ctx context.Context, req *artifactv1.ListC
 }
 
 func (a *ArtifactServer) ListArtifactOps(ctx context.Context, req *artifactv1.ListArtifactOpsRequest) (*artifactv1.ListArtifactOpsResponse, error) {
-	st, size, offset, err := a.page(ctx, req.GetId(), req)
+	st, size, offset, err := a.page(req)
 	if err != nil {
 		return nil, err
 	}
-	all, err := st.ListArtifactOps(ctx, req.GetId())
+	all, err := st.ListArtifactOps(ctx, req.GetId(), a.s.fullRoles(ctx))
 	if err != nil {
 		return nil, err
 	}

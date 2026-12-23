@@ -89,6 +89,11 @@ ahto --config ahto.yaml p2p admit 12D3KooWCA7V...  --name server --role bootstra
 ahto --config ahto.yaml p2p admit 12D3KooWQeoc...  --name laptop
 ```
 
+The machine with the CA is no exception: when its own node is in the network, admit it too, with
+`ahto p2p admit --self`. A network created on the Networks page or with `CreateNetwork` has done this
+already. One created there before 0.2.11 has not: run `ahto p2p admit --self --network <id>` on the
+machine that created it, then `ahto p2p publish`. Repeating it changes nothing.
+
 ```text
 entry 2: admit 12D3KooWQeoc9DxL5mM3yamNkEhTB9tmazW1tv1XY6Grddr1xSFj (laptop), roles member, expires never
 ```
@@ -234,7 +239,7 @@ shows in `GET /v1/p2p/networks/{network}/self`.
 | `p2p id` | print this node's peer ID |
 | `p2p ca init` | make the CA key and the log's first entry; `--wait` waits for recovery to be ready |
 | `p2p ca checkpoint` | sign a log checkpoint now; the gateway must run with `authority.checkpoint_every` and hold the CA key (see [identity](identity.md)) |
-| `p2p admit <peer id>` | sign a peer in, or change it (`--name`, `--role`, `--expires`); `--grant <key>` also prints the psk sealed to that node, bound to the admit entry and valid for `--grant-ttl` (24h default) |
+| `p2p admit <peer id>` | sign a peer in, or change it (`--name`, `--role`, `--expires`); `--self` in place of the peer ID signs in this machine's own node, unless the log already names it; `--grant <key>` also prints the psk sealed to that node, bound to the admit entry and valid for `--grant-ttl` (24h default) |
 | `p2p revoke <peer id>` | sign a peer out |
 | `p2p network` | print the CA, its fingerprint and the members |
 | `p2p publish` | hand the log to the bootstrap peers, or `--to` |

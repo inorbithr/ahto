@@ -1,5 +1,5 @@
 import { ArrowRight, Building2, Check, ChevronDown, Circle, Database, FolderGit2, GitBranch, Layers, LoaderCircle, Pin, Plus, Shapes, ShieldCheck, X } from "lucide-react";
-import { cn } from "@inorbithr/ui/frame/cn";
+import { cn } from "../cn.ts";
 import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { RPC, READ_ONLY, serverText, useLoad, readError } from "../api.ts";
@@ -1337,7 +1337,7 @@ export function LensAtLake({
           <h1 className="mt-1 text-[22px] leading-tight font-semibold">
             {list.length ? "Which repository?" : "Add a repository first"}
           </h1>
-          <p className="text-muted-foreground mt-1.5 text-[13.5px] leading-normal">
+          <p className="text-muted-foreground mt-1.5 text-[13.5px] text-pretty leading-normal">
             {tile ? `${tile[2]} ` : ""}
             {list.length
               ? `${title} looks at one repository at a time, at its default branch; ${plural(list.length, "repository", "repositories")} are in the lake.`
