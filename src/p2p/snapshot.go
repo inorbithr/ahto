@@ -362,8 +362,9 @@ func (s *Snapshot) AdmitsAt(id peer.ID, at time.Time) (live, named bool) {
 
 // Admits says whether the log lets peer id connect, and whether it decides at all: named is
 // false when there is no snapshot, it does not name id, or the log needs a newer reader and
-// id's grant was neither removed nor run out in the part read here; the older rules then
-// decide. It takes no lock and allocates nothing.
+// id's grant in the part read here is neither removed nor run out by now; the older rules
+// then decide. An end that comes after the log was blocked counts from that moment. It takes
+// no lock and allocates nothing.
 func (s *Snapshot) Admits(id peer.ID) (live, named bool) {
 	if s == nil {
 		return false, false

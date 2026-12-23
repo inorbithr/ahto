@@ -4742,8 +4742,16 @@ peer goes to the older rules as before, so a network with nodes on two versions 
 "Neither removed nor run out" is one function, `Grant.countsAt`, used by the readable log and the
 blocked one. A peer the log never names is unchanged.
 
-Not covered: a removal written after the reader version was raised cannot be read by the older
-node. Upgrade it.
+The end of an admission is judged by the clock now, so an admission that ends after the log was
+blocked is refused from that moment too.
+
+Not covered, both ended by upgrading the older node:
+
+- A removal written after the reader version was raised cannot be read by the older node.
+- Neither can a new admission or a longer time. A node that was removed and admitted again, or
+  whose time was extended, in an entry the older node cannot take is refused there, although it is
+  a member. Before this change the older rules could let it in. Refusing is the safe side: the
+  removal or the end was signed and read, and the later entry cannot be known.
 
 Built: src/p2p/snapshot.go (`countsAt`, `AdmitsAt`, `Admits`, `transportRoles`). The gater, the
 relay, the join service and `GetMember` read the answer through these. Proof:

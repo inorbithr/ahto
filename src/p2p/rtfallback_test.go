@@ -102,7 +102,8 @@ func TestRemovedNodeRolesWhenLogIsBlocked(t *testing.T) {
 	check("blocked")
 }
 
-// A node whose admission ran out before the log stopped being readable stays out as well.
+// A node whose admission has run out stays out as well, also when its time comes after the log
+// stopped being readable: the end was signed and read, and a later extension cannot be known.
 func TestExpiredNodeStaysOutWhenLogIsBlocked(t *testing.T) {
 	allowNewestReader(t)
 	f, _, _ := admitted(t)
@@ -127,6 +128,13 @@ func TestExpiredNodeStaysOutWhenLogIsBlocked(t *testing.T) {
 	check("readable")
 	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: ReaderVersion})
 	check("blocked")
+	now := time.Now()
+	if live, named := f.log.Snapshot().AdmitsAt(open, now); live || named {
+		t.Errorf("blocked, before its end: live %v, named %v, want the older rules to decide", live, named)
+	}
+	if live, named := f.log.Snapshot().AdmitsAt(open, now.Add(2*time.Hour)); live || !named {
+		t.Errorf("blocked, after its end: live %v, named %v, want refused by name", live, named)
+	}
 }
 
 // BenchmarkPolicyAllowedV2 is the gater's question about one node, asked on every connection.
