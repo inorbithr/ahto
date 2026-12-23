@@ -115,7 +115,9 @@ func resolveName(path string) (string, error) {
 	}
 }
 
-// temporary are the shared temporary folders no program may write as a whole.
+// temporary are the shared temporary folders no program may write as a whole. The
+// caller's own, $TMPDIR, is one more: on macOS it is a folder of the user that every
+// program of theirs shares. A run writes a folder of its own below them.
 var temporary = []string{"/tmp", "/var/tmp", "/dev/shm"}
 
 // Validate refuses a policy a provider must not apply. p is as Resolve answers it: a path
@@ -166,7 +168,7 @@ func (p Policy) Validate(protected ...string) error {
 		if home != "" && inside(home, path) {
 			bad("write: %q holds the whole home folder", path)
 		}
-		for _, t := range temporary {
+		for _, t := range append(slices.Clone(temporary), filepath.Clean(os.TempDir())) {
 			if exists(t) && inside(t, path) {
 				bad("write: %q holds the whole of %s; give a folder of its own", path, t)
 			}

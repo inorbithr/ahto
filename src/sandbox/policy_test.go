@@ -136,3 +136,26 @@ func TestPolicySealed(t *testing.T) {
 		}
 	}
 }
+
+// TestPolicyOwnTempFolder proves no policy writes the whole of $TMPDIR, only a folder
+// below it.
+func TestPolicyOwnTempFolder(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The home folder is outside $TMPDIR, so the refusal below has no other cause.
+	t.Setenv("HOME", filepath.Join(base, "home"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(base, "data"))
+	tmp := filepath.Join(base, "tmp")
+	if err := os.MkdirAll(filepath.Join(tmp, "run"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", tmp+"/")
+	if err := (Policy{Version: PolicyVersion, Write: []string{tmp}}).Validate(); err == nil {
+		t.Error("the whole of $TMPDIR was taken")
+	}
+	if err := (Policy{Version: PolicyVersion, Write: []string{filepath.Join(tmp, "run")}}).Validate(); err != nil {
+		t.Error(err)
+	}
+}
