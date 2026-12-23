@@ -1545,7 +1545,7 @@
     "name": "Export",
     "method": "GET",
     "path": "/v1/tasks/export",
-    "description": "Exports the node's op log: every op, oldest first. Import reads it back, here or on\nanother node, and the tree, the links and the history come back the same."
+    "description": "Exports the node's op log: every op, oldest first. Import reads it back, here or on\nanother node, and the tree, the links and the history come back the same. The lessons of\nthe roles are private and left out; lessons_withheld says how many."
   },
   {
     "tag": "task",
@@ -1559,7 +1559,14 @@
     "name": "GetRole",
     "method": "GET",
     "path": "/v1/roles",
-    "description": "Reads a role: the holder, the lease, the hop and the log folded to its latest entry\nfor each kind and key. The next holder reads it on start. Reading renews nothing. A\ncaller with only the read grant gets the restricted view (see Role.restricted)."
+    "description": "Reads a role: the holder, the lease, the hop and the log folded to its latest entry\nfor each kind and key. The next holder reads it on start. Reading renews nothing. A\ncaller with only the read grant gets the restricted view (see Role.restricted). The role's\nlessons are answered only with the holder's lease token; without it their number is."
+  },
+  {
+    "tag": "task",
+    "name": "GetRole",
+    "method": "POST",
+    "path": "/v1/roles/read",
+    "description": "Reads a role: the holder, the lease, the hop and the log folded to its latest entry\nfor each kind and key. The next holder reads it on start. Reading renews nothing. A\ncaller with only the read grant gets the restricted view (see Role.restricted). The role's\nlessons are answered only with the holder's lease token; without it their number is."
   },
   {
     "tag": "task",
@@ -1622,7 +1629,7 @@
     "name": "NoteRole",
     "method": "POST",
     "path": "/v1/roles/notes",
-    "description": "Appends one short line to the role's handoff log. Only the holder may, with its lease\ntoken, and only at its own epoch; a second session, or a holder that lost the role, is\nrefused with who holds it. Text is masked for secrets, and cut at 400 characters."
+    "description": "Appends one short line to the role's handoff log. Only the holder may, with its lease\ntoken, and only at its own epoch; a second session, or a holder that lost the role, is\nrefused with who holds it. Text is masked for secrets, and cut at 400 characters. The\nkind lesson is a rule for the role's later sessions: what to do, when, and its proof."
   },
   {
     "tag": "task",
