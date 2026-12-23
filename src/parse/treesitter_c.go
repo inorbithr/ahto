@@ -105,12 +105,18 @@ static uint32_t ahto_ts_count(TSNode root) { return ts_node_descendant_count(roo
 // ahto_ts_flatten writes the tree under root in preorder, the order a TreeCursor visits
 // it: each node's byte range, symbol, field, flags, its parent's index and how many
 // children it has. It returns how many nodes the tree has; when that is more than cap,
-// only the first cap are written and the caller tries again with room for all.
-static uint32_t ahto_ts_flatten(TSNode root, ahto_rec *out, uint32_t cap, bool has_err) {
+// only the first cap are written and the caller tries again with room for all. It returns
+// UINT32_MAX when stop is set: tree-sitter looks for a node's field up through the hidden nodes
+// above it, which for some long lists are as many as the list has items before it.
+static uint32_t ahto_ts_flatten(TSNode root, ahto_rec *out, uint32_t cap, bool has_err, const int32_t *stop) {
 	TSTreeCursor c = ts_tree_cursor_new(root);
 	uint32_t n = 0, cur = 0, parent = UINT32_MAX, depth = 0;
 	bool more;
 	for (;;) {
+		if (stop && n % 256 == 0 && __atomic_load_n(stop, __ATOMIC_RELAXED)) {
+			n = UINT32_MAX;
+			break;
+		}
 		TSNode node = ts_tree_cursor_current_node(&c);
 		if (n < cap) {
 			ahto_rec *r = &out[n];
@@ -148,6 +154,7 @@ static uint32_t ahto_ts_flatten(TSNode root, ahto_rec *out, uint32_t cap, bool h
 import "C"
 
 import (
+	"math"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -183,28 +190,34 @@ func init() {
 // count and not a time, so that one blob gives the same rows on every machine.
 var parseChecks = func(n int) uint64 { return 2000 + uint64(n)/8 } //nolint:gosec // G115: a length
 
-// parseTime ends the parse of a source over parseTimed bytes that is slow within its checks:
-// error recovery can cost more with every token. The largest real files take a fraction of a
+// parseTime ends the parse of a source over parseTimed bytes, with the copy of its tree, that
+// is slow within its checks: error recovery can cost more with every token. The largest real files take a fraction of a
 // second, so the time decides for no file that is only large.
 var parseTime = 20 * time.Second
 
 const parseTimed = 64 << 10
 
+// parseClock is the clock of one parse of n bytes: stop is set after parseTime, and nil for a
+// source too small to need it. The caller calls done at the end.
+func parseClock(n int) (stop *int32, done func()) {
+	if n <= parseTimed {
+		return nil, func() {}
+	}
+	stop = new(int32)
+	timer := time.AfterFunc(parseTime, func() { atomic.StoreInt32(stop, 1) })
+	return stop, func() { timer.Stop() }
+}
+
 // parseSource parses src with p in one cgo call, or returns nil when it takes more than
-// parseChecks or parseTime allow. p must then be closed, not used again: stopped while it
+// parseChecks allows or stop is set (parseClock). p must then be closed, not used again: stopped while it
 // balances the finished tree, tree-sitter v0.25 keeps that state through a reset, and the
 // next parse aborts the process. go-tree-sitter v0.25.0's Parser.Parse hands tree-sitter a read callback from C
 // into Go that copies the rest of the source into a Go string and again into C memory on
 // each call, kept until the parse ends: 177 MB of Go allocations for tokio's parse, and as
 // much C memory (2026-11-30). tree-sitter only reads the source during the call, so the
 // Go bytes are passed as they are: they hold no Go pointers.
-func parseSource(p *ts.Parser, src []byte) *ts.Tree {
+func parseSource(p *ts.Parser, src []byte, stop *int32) *ts.Tree {
 	cp := *(**C.TSParser)(unsafe.Pointer(p))
-	var stop *int32
-	if len(src) > parseTimed {
-		stop = new(int32)
-		defer time.AfterFunc(parseTime, func() { atomic.StoreInt32(stop, 1) }).Stop()
-	}
 	t := C.ahto_ts_parse(cp, (*C.char)(unsafe.Pointer(unsafe.SliceData(src))), C.uint32_t(len(src)), //nolint:gosec // G115: len(src) <= MaxSource
 		C.uint64_t(parseChecks(len(src))), (*C.int32_t)(unsafe.Pointer(stop)))
 	if t == nil {
@@ -234,15 +247,15 @@ const tsRecsKeep = 1 << 16 // records, 1.5 MB
 
 // flatten copies the tree under root into records in preorder with one cgo call, or two
 // when tree-sitter's descendant count is short of what the cursor visits. The caller
-// gives buf back to tsRecs.
-func flatten(root *ts.Node, hasErr bool) (recs []tsRec, buf *[]tsRec) {
+// gives buf back to tsRecs. recs is nil when stop was set.
+func flatten(root *ts.Node, hasErr bool, stop *int32) (recs []tsRec, buf *[]tsRec) {
 	buf = tsRecs.Get().(*[]tsRec)
-	return flattenInto(root, hasErr, buf, 0), buf
+	return flattenInto(root, hasErr, buf, 0, stop), buf
 }
 
 // flattenInto is flatten into buf, sized for want records first (tree-sitter's
 // descendant count when want is 0).
-func flattenInto(root *ts.Node, hasErr bool, buf *[]tsRec, want uint32) []tsRec {
+func flattenInto(root *ts.Node, hasErr bool, buf *[]tsRec, want uint32, stop *int32) []tsRec {
 	node := *(*C.TSNode)(unsafe.Pointer(root))
 	if want == 0 {
 		want = uint32(C.ahto_ts_count(node))
@@ -252,7 +265,10 @@ func flattenInto(root *ts.Node, hasErr bool, buf *[]tsRec, want uint32) []tsRec 
 			*buf = make([]tsRec, want)
 		}
 		b := (*buf)[:cap(*buf)]
-		n := uint32(C.ahto_ts_flatten(node, (*C.ahto_rec)(unsafe.Pointer(unsafe.SliceData(b))), C.uint32_t(len(b)), C.bool(hasErr)))
+		n := uint32(C.ahto_ts_flatten(node, (*C.ahto_rec)(unsafe.Pointer(unsafe.SliceData(b))), C.uint32_t(len(b)), C.bool(hasErr), (*C.int32_t)(unsafe.Pointer(stop))))
+		if n == math.MaxUint32 {
+			return nil
+		}
 		if n <= uint32(len(b)) {
 			return b[:n]
 		}

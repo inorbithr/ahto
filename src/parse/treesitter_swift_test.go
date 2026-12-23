@@ -329,3 +329,6 @@ func TestSwiftStaticUse(t *testing.T) {
 		t.Errorf("refs %q, want %q", got, want)
 	}
 }
+
+// A long chain of calls takes a time that fits its length: no call reads the chain before it.
+func TestSwiftLongChain(t *testing.T) { longChain(t, "Swift", "func f(){a", ".b()", "}") }

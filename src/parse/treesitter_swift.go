@@ -408,7 +408,7 @@ func (t *tsx) swiftReceiver(target *tsn) string {
 	if target == nil {
 		return "()."
 	}
-	s := strings.TrimRight(t.text(target), "?!")
+	s := strings.TrimRight(receiver(t.text(target)), "?!")
 	return strings.ReplaceAll(strings.ReplaceAll(s, "?.", "."), "!.", ".")
 }
 
