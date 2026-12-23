@@ -20,9 +20,12 @@ type Forgotten struct {
 // finished at the next start and a later send of the same events is refused. ErrNotFound
 // for a session that was never the owner's.
 func (st *Store) Forget(ctx context.Context, owner, session string) (Forgotten, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
 	var out Forgotten
+	unlock, err := st.lock(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer unlock()
 	what := "all"
 	if session != "" {
 		what = "session"
@@ -42,6 +45,9 @@ func (st *Store) Forget(ctx context.Context, owner, session string) (Forgotten, 
 	}); err != nil {
 		return out, err
 	}
+	// Marked: it is finished whether or not the caller still waits, since a rewrite cut in
+	// the middle would leave the store shut for everyone.
+	ctx = context.WithoutCancel(ctx)
 	r, err := st.erase(ctx, owner, what, session)
 	if err != nil {
 		return out, err
@@ -108,6 +114,7 @@ func (st *Store) finishForgets(ctx context.Context) error {
 	if len(open) == 0 {
 		return nil
 	}
+	ctx = context.WithoutCancel(ctx)
 	for _, a := range open {
 		if _, err := st.erase(ctx, a.owner, a.what, a.id); err != nil {
 			return err

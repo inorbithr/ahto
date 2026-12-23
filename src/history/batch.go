@@ -176,12 +176,15 @@ func (st *Store) PutBatch(ctx context.Context, owner string, req *pb.PutHistoryB
 		events[i] = check(e, &buf)
 	}
 
-	st.mu.Lock()
-	defer st.mu.Unlock()
+	unlock, err := st.lock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	res := &pb.PutHistoryBatchResponse{}
 	now := st.now()
 	next := st.nextPart
-	err := st.write(ctx, func(conn *sql.Conn, tx *sql.Tx) error {
+	err = st.write(ctx, func(conn *sql.Conn, tx *sql.Tx) error {
 		return st.put(ctx, conn, tx, owner, now, req.GetSessions(), events, parts, &next, res)
 	})
 	if err != nil {

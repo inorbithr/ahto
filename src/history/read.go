@@ -11,18 +11,27 @@ import (
 	pb "github.com/inorbithr/ahto/sdk/go/ahto/history/v1"
 )
 
-// maxPageParts is the most part slots one page of events holds, so a page stays under the
-// size of a message; a page is cut short of its size to keep it.
-const maxPageParts = 65536
+// maxPageBytes is the most one page of events takes as a message, under the 4 MiB a gRPC
+// client takes; a page is cut short of its page_size to keep it. An event counts its
+// row's size, partSlot more for each part (its digest) and eventFrame for the tags and
+// lengths.
+const (
+	maxPageBytes = MaxBatchBytes - 64<<10
+	partSlot     = 34 - 8 // a digest in the answer, less the number the size counts
+	eventFrame   = 256
+)
 
 // Status is what the owner's history holds and what left it. No content.
 func (st *Store) Status(ctx context.Context, owner string) (*pb.GetHistoryStatusResponse, error) {
-	st.mu.RLock()
-	defer st.mu.RUnlock()
+	unlock, err := st.rlock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	out := &pb.GetHistoryStatusResponse{Enabled: true, KeepDays: uint32(st.keepDays), MaxBytes: uint64(st.maxBytes), StoreFull: st.full.Load()} //nolint:gosec // both are 0 or more
 	var from, removedAt sql.NullTime
 	var eventBytes, partBytes int64
-	err := st.db.QueryRowContext(ctx, `SELECT count(*), count(DISTINCT session_id), coalesce(sum(size), 0)::BIGINT, min(happened) FROM history_events WHERE owner = ?`, owner).
+	err = st.db.QueryRowContext(ctx, `SELECT count(*), count(DISTINCT session_id), coalesce(sum(size), 0)::BIGINT, min(happened) FROM history_events WHERE owner = ?`, owner).
 		Scan(&out.Events, &out.Sessions, &eventBytes, &from)
 	if err != nil {
 		return nil, err
@@ -51,8 +60,11 @@ func (st *Store) Missing(ctx context.Context, owner string, digests [][]byte) ([
 	if len(digests) == 0 {
 		return nil, nil
 	}
-	st.mu.RLock()
-	defer st.mu.RUnlock()
+	unlock, err := st.rlock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	kept := make(map[string]bool, len(digests))
 	if err := st.byDigest(ctx, "digest", owner, digests, func(r *sql.Rows) error {
 		var d []byte
@@ -76,8 +88,11 @@ func (st *Store) Missing(ctx context.Context, owner string, digests [][]byte) ([
 // Sessions is a page of the owner's sessions, the newest event first, and how many there
 // are.
 func (st *Store) Sessions(ctx context.Context, owner, program string, limit, offset int) ([]*pb.HistorySession, int, error) {
-	st.mu.RLock()
-	defer st.mu.RUnlock()
+	unlock, err := st.rlock(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer unlock()
 	from := ` FROM history_sessions s JOIN history_events e ON e.owner = s.owner AND e.session_id = s.id WHERE s.owner = ?`
 	args := []any{owner}
 	if program != "" {
@@ -91,7 +106,7 @@ func (st *Store) Sessions(ctx context.Context, owner, program string, limit, off
 	var out []*pb.HistorySession
 	q := "SELECT s.id, s.program, s.title, s.project, min(e.happened), max(e.happened), count(*)" + from +
 		" GROUP BY s.id, s.program, s.title, s.project ORDER BY max(e.happened) DESC, s.id LIMIT ? OFFSET ?"
-	err := each(ctx, st.db, q, append(args, limit, offset), func(r *sql.Rows) error {
+	err = each(ctx, st.db, q, append(args, limit, offset), func(r *sql.Rows) error {
 		s := &pb.HistorySession{}
 		var first, last sql.NullTime
 		if err := r.Scan(&s.Id, &s.Program, &s.Title, &s.Project, &first, &last, &s.Events); err != nil {
@@ -123,8 +138,11 @@ func list[T any](v any) ([]T, error) {
 // parts but with their digests, and whether more follow. ErrNotFound for a session that
 // is not the owner's.
 func (st *Store) Events(ctx context.Context, owner, session string, kinds []string, newestFirst bool, limit, offset int) ([]*pb.HistoryEvent, bool, error) {
-	st.mu.RLock()
-	defer st.mu.RUnlock()
+	unlock, err := st.rlock(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	defer unlock()
 	var found bool
 	if err := st.db.QueryRowContext(ctx, "SELECT count(*) > 0 FROM history_events WHERE owner = ? AND session_id = ?", owner, session).Scan(&found); err != nil {
 		return nil, false, err
@@ -133,7 +151,7 @@ func (st *Store) Events(ctx context.Context, owner, session string, kinds []stri
 		return nil, false, ErrNotFound
 	}
 	q := `SELECT id, happened, position, version, program, model, thread, parent, project, kind, who, whom, tool, file, command, text, error, call_id, ref, source,
-		bytes, tokens_in, tokens_out, tokens_cached, cost_micros, duration_ms, parts, withheld_slots, withheld_reasons, held_back
+		bytes, tokens_in, tokens_out, tokens_cached, cost_micros, duration_ms, parts, withheld_slots, withheld_reasons, held_back, size
 		FROM history_events WHERE owner = ? AND session_id = ?`
 	args := []any{owner, session}
 	if len(kinds) > 0 {
@@ -148,8 +166,8 @@ func (st *Store) Events(ctx context.Context, owner, session string, kinds []stri
 	}
 	var out []*pb.HistoryEvent
 	var nos [][]int64
-	more, cut, slots := false, false, 0
-	err := each(ctx, st.db, q+order+" LIMIT ? OFFSET ?", append(args, limit+1, offset), func(r *sql.Rows) error {
+	more, cut, bytes := false, false, int64(0)
+	err = each(ctx, st.db, q+order+" LIMIT ? OFFSET ?", append(args, limit+1, offset), func(r *sql.Rows) error {
 		if cut || len(out) == limit {
 			more = true
 			return nil
@@ -158,8 +176,9 @@ func (st *Store) Events(ctx context.Context, owner, session string, kinds []stri
 		var happened sql.NullTime
 		var parts, emptyAt, emptyWhy any
 		var held uint8
+		var size int64
 		if err := r.Scan(&e.Id, &happened, &e.Position, &e.Version, &e.Program, &e.Model, &e.Thread, &e.Parent, &e.Project, &e.Kind, &e.Who, &e.Whom, &e.Tool, &e.File, &e.Command, &e.Text, &e.Error, &e.Call, &e.Ref, &e.Source,
-			&e.Bytes, &e.TokensIn, &e.TokensOut, &e.TokensCached, &e.CostMicros, &e.DurationMs, &parts, &emptyAt, &emptyWhy, &held); err != nil {
+			&e.Bytes, &e.TokensIn, &e.TokensOut, &e.TokensCached, &e.CostMicros, &e.DurationMs, &parts, &emptyAt, &emptyWhy, &held, &size); err != nil {
 			return err
 		}
 		e.Happened, e.HeldBack = stampOf(happened), pb.HistoryReason(held)
@@ -167,11 +186,12 @@ func (st *Store) Events(ctx context.Context, owner, session string, kinds []stri
 		if err != nil {
 			return err
 		}
-		if len(out) > 0 && slots+len(n) > maxPageParts {
+		cost := size + partSlot*int64(len(n)) + eventFrame
+		if len(out) > 0 && bytes+cost > maxPageBytes {
 			cut, more = true, true
 			return nil
 		}
-		slots += len(n)
+		bytes += cost
 		if e.WithheldSlots, err = list[uint32](emptyAt); err != nil {
 			return err
 		}
@@ -270,8 +290,11 @@ func (st *Store) Parts(ctx context.Context, owner string, digests [][]byte, enc 
 // frames fills out with the kept zstd frames that fit, and the rest. Both queries are under
 // one read lock, so no part leaves between them.
 func (st *Store) frames(ctx context.Context, owner string, digests [][]byte, out *pb.GetHistoryPartsResponse) error {
-	st.mu.RLock()
-	defer st.mu.RUnlock()
+	unlock, err := st.rlock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	type size struct{ raw, stored uint64 }
 	sizes := make(map[string]size, len(digests))
 	if err := st.byDigest(ctx, "digest, raw_bytes, stored_bytes", owner, digests, func(r *sql.Rows) error {
@@ -340,11 +363,14 @@ func (st *Store) byDigest(ctx context.Context, columns, owner string, digests []
 
 // Part is one part of the owner's by its digest, as the zstd frame kept or decompressed.
 func (st *Store) Part(ctx context.Context, owner string, digest []byte, enc pb.HistoryEncoding) (*pb.GetHistoryPartResponse, error) {
-	st.mu.RLock()
-	defer st.mu.RUnlock()
+	unlock, err := st.rlock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	var data []byte
 	var raw uint64
-	err := st.db.QueryRowContext(ctx, "SELECT data, raw_bytes FROM history_parts WHERE owner = ? AND digest = ? LIMIT 1", owner, digest).Scan(&data, &raw)
+	err = st.db.QueryRowContext(ctx, "SELECT data, raw_bytes FROM history_parts WHERE owner = ? AND digest = ? LIMIT 1", owner, digest).Scan(&data, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

@@ -37,9 +37,12 @@ var ErrFull = errors.New("the disk is full")
 // Store is the history of one node. It is safe for concurrent use: a write, a forget and
 // the rewrite of the file exclude every other call; reads run beside each other.
 type Store struct {
-	mu       sync.RWMutex
-	db       *duckdb.DB
-	file     duckdb.StoreFile
+	mu     sync.RWMutex
+	db     *duckdb.DB // guarded by mu; nil when a rewrite could not open the file again
+	closed bool       // guarded by mu
+	file   duckdb.StoreFile
+	// openFile opens the store's file. Tests replace it.
+	openFile func(context.Context) (*duckdb.DB, error)
 	keepDays int
 	maxBytes int64
 	nowFunc  func() time.Time
@@ -69,13 +72,19 @@ func Open(ctx context.Context, s Settings, o Options) (*Store, error) {
 	if st.dec, err = zstd.NewReader(nil, zstd.WithDecoderConcurrency(0), zstd.WithDecoderMaxMemory(MaxPartBytes)); err != nil {
 		return nil, err
 	}
-	// What a stop left behind holds history: a rewrite that did not finish, and spilled
-	// pages.
-	if err := removeAll(s.Path+compactSuffix, s.Path+compactSuffix+".wal", s.Path+".tmp"); err != nil {
-		return nil, fmt.Errorf("history store %s: %w", s.Path, err)
+	st.openFile = func(ctx context.Context) (*duckdb.DB, error) {
+		db, _, err := duckdb.OpenStore(ctx, st.file)
+		return db, err
 	}
-	if st.db, _, err = duckdb.OpenStore(ctx, st.file); err != nil {
+	if st.db, err = st.openFile(ctx); err != nil {
 		return nil, err
+	}
+	// What a stop left behind holds history: a rewrite that did not finish, and spilled
+	// pages. They go only once the file is ours: before that they may be those of the
+	// process that holds it.
+	if err := removeAll(s.Path+compactSuffix, s.Path+compactSuffix+".wal", s.Path+".tmp"); err != nil {
+		_ = st.Close()
+		return nil, fmt.Errorf("history store %s: %w", s.Path, err)
 	}
 	if err := st.start(ctx); err != nil {
 		_ = st.Close()
@@ -107,9 +116,55 @@ func removeAll(paths ...string) error {
 func (st *Store) Close() error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	st.closed = true
 	err := st.enc.Close()
 	st.dec.Close()
-	return errors.Join(err, st.db.Close(), removeAll(st.file.Path+".tmp"))
+	if st.db != nil {
+		err = errors.Join(err, st.db.Close())
+	}
+	return errors.Join(err, removeAll(st.file.Path+".tmp"))
+}
+
+// reopen opens the file when a rewrite left it shut; the caller holds mu. A caller that
+// gives up does not stop it: the store is everybody's.
+func (st *Store) reopen(ctx context.Context) error {
+	if st.db != nil {
+		return nil
+	}
+	if st.closed {
+		return errors.New("the history store is closed")
+	}
+	db, err := st.openFile(context.WithoutCancel(ctx))
+	if err != nil {
+		return err
+	}
+	st.db = db
+	return nil
+}
+
+// lock takes the write lock with the file open.
+func (st *Store) lock(ctx context.Context) (unlock func(), err error) {
+	st.mu.Lock()
+	if err := st.reopen(ctx); err != nil {
+		st.mu.Unlock()
+		return nil, err
+	}
+	return st.mu.Unlock, nil
+}
+
+// rlock takes the read lock with the file open.
+func (st *Store) rlock(ctx context.Context) (unlock func(), err error) {
+	for {
+		st.mu.RLock()
+		if st.db != nil {
+			return st.mu.RUnlock, nil
+		}
+		st.mu.RUnlock()
+		if unlock, err = st.lock(ctx); err != nil {
+			return nil, err
+		}
+		unlock()
+	}
 }
 
 // Run ends old history every SweepEvery until ctx ends.
@@ -121,9 +176,11 @@ func (st *Store) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			st.mu.Lock()
-			err := st.sweepAll(ctx)
-			st.mu.Unlock()
+			unlock, err := st.lock(ctx)
+			if err == nil {
+				err = st.sweepAll(ctx)
+				unlock()
+			}
 			if err != nil && ctx.Err() == nil {
 				log.Warn().Err(err).Msg("history: ending old rows failed; it runs again")
 			}
@@ -184,22 +241,21 @@ func (st *Store) compact(ctx context.Context) error {
 	if err := errors.Join(os.Chmod(next, 0o600), syncPath(next)); err != nil {
 		return err
 	}
-	if err := st.db.Close(); err != nil {
-		return err
-	}
+	// From here the handle is gone: a failure to open again leaves none, and the next use
+	// tries again.
+	err := st.db.Close()
+	st.db = nil
 	// The old write-ahead log holds old rows and must not be read into the new file.
-	err := removeAll(path + ".wal")
+	if err == nil {
+		err = removeAll(path + ".wal")
+	}
 	if err == nil {
 		err = os.Rename(next, path)
 	}
 	if err == nil {
 		err = syncPath(filepath.Dir(path))
 	}
-	db, _, openErr := duckdb.OpenStore(ctx, st.file)
-	if openErr == nil {
-		st.db = db
-	}
-	return errors.Join(err, openErr, removeAll(next+".wal"))
+	return errors.Join(err, st.reopen(ctx), removeAll(next, next+".wal"))
 }
 
 func (st *Store) copyTo(ctx context.Context, next string) error {

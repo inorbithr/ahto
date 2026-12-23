@@ -1029,5 +1029,19 @@ the two apart.
 A forget writes `history_forgotten` first, deletes, rewrites the file and only then records that it
 is done; it answers after that. At start every forget without that record runs again.
 
+### Three findings of the first review (2026-12-23)
+
+- A caller that gave up during a forget could leave the store closed for everybody: the rewrite
+  closes the file and opened it again under that caller's context, and the closed handle stayed, so
+  every later call of every owner failed until a restart. Now, once the mark is written, the erase
+  and the rewrite run without the caller's cancel, at start too; and a file that could not be opened
+  again is opened by the next call.
+- A page of events could be larger than one gRPC message (500 rows with three long fields made
+  6.2 MB). A page now ends before 4 MiB, counted from each row's stored size, and still holds at
+  least one row; the next page continues from there.
+- Open removed the files of an unfinished rewrite before it held the lock on the file, so a second
+  server on the same data folder could remove the first one's. They are removed once the lock is
+  held.
+
 Not in this slice: forgetting one row, sealing finished days into Parquet, search and the MCP
 tool.

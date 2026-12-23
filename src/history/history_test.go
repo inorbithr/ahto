@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/inorbithr/ahto/sdk/go/ahto/history/v1"
@@ -426,5 +427,114 @@ func TestEndBySize(t *testing.T) {
 	}
 	if got := statusOf(t, st, "local"); got.Sessions != 1 {
 		t.Errorf("status = %v", got)
+	}
+}
+
+// Once a forget is marked it is finished, also when the caller gives up in the middle.
+func TestForgetGivenUp(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	giveUp, asked := false, 0
+	// The clock is read before the mark is written and again after it: the second reading
+	// is where this caller leaves.
+	st, err := history.Open(context.Background(), settings(t), history.Options{Now: func() time.Time {
+		if giveUp {
+			if asked++; asked == 2 {
+				cancel()
+			}
+		}
+		return start
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	put(t, st, "ann", nil, event("e1", "s1", start, "forgotten"))
+	put(t, st, "bob", nil, event("e2", "s2", start, "kept"))
+	giveUp = true
+	f, err := st.Forget(ctx, "ann", "s1")
+	giveUp = false
+	if ctx.Err() == nil {
+		t.Fatal("the caller never gave up")
+	}
+	if err != nil || !f.Rewritten || f.Events != 1 {
+		t.Fatalf("forget = %+v, %v", f, err)
+	}
+	if got := statusOf(t, st, "bob"); got.Events != 1 {
+		t.Fatalf("bob's status = %v", got)
+	}
+}
+
+// A second process that cannot have the file removes nothing beside it: a rewrite in the
+// making and spilled pages are the holder's.
+func TestSecondOpenRemovesNothing(t *testing.T) {
+	if path := os.Getenv("HISTORY_SECOND_PATH"); path != "" {
+		st, err := history.Open(context.Background(), history.Settings{Enabled: true, Path: path}, history.Options{})
+		if err == nil {
+			_ = st.Close()
+			t.Fatal("the held file opened")
+		}
+		return
+	}
+	s := settings(t)
+	st := open(t, s, &clock{start})
+	defer func() { _ = st.Close() }()
+	spill := filepath.Join(s.Path+".tmp", "spilled")
+	if err := os.MkdirAll(filepath.Dir(spill), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	files := []string{s.Path + ".compact", spill}
+	for _, f := range files {
+		if err := os.WriteFile(f, []byte("the holder's"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestSecondOpenRemovesNothing$") //nolint:gosec // this test binary
+	cmd.Env = append(os.Environ(), "HISTORY_SECOND_PATH="+s.Path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("child = %v: %s", err, out)
+	}
+	for _, f := range files {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("the second open removed it: %v", err)
+		}
+	}
+}
+
+// A page of events is cut by its bytes too, so it fits in one message, and the pages
+// together hold every event.
+func TestPageFitsAMessage(t *testing.T) {
+	st := open(t, settings(t), &clock{start})
+	defer func() { _ = st.Close() }()
+	long := strings.Repeat("word ", 819)
+	for b := range 10 {
+		var events []*pb.HistoryEvent
+		for i := range 50 {
+			e := event(fmt.Sprintf("e%d-%d", b, i), "s", start, long)
+			e.Command, e.Error = long, long
+			events = append(events, e)
+		}
+		put(t, st, "local", nil, events...)
+	}
+	srv := history.NewServer(st, settings(t))
+	seen := map[string]bool{}
+	req := &pb.ListHistoryEventsRequest{SessionId: "s", PageSize: 500}
+	for {
+		res, err := srv.ListHistoryEvents(context.Background(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := proto.Size(res); n > history.MaxBatchBytes {
+			t.Fatalf("a page of %d events is %d bytes", len(res.Events), n)
+		}
+		for _, e := range res.Events {
+			seen[e.Id] = true
+		}
+		if req.PageToken = res.NextPageToken; req.PageToken == "" {
+			break
+		}
+	}
+	if len(seen) != 500 {
+		t.Errorf("the pages hold %d events, want 500", len(seen))
 	}
 }
