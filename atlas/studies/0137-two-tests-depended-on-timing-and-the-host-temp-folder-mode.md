@@ -35,17 +35,6 @@ Issue 1837: make `TestInviteCodeTriesRace` catch a missing admit flag in the try
 
 The hook proves the two orderings of one right code against the wrong ones; interleavings inside the metadata file write are not covered. Linux CI is the arbiter.
 
-# Addendum 2026-12-23: the port of a closed server was given to the next one
-
-Diagram: art-8830fe0fcd673b0987c0 (artifacts/diagrams/dead-server-port.json)
-
-`TestTestMCPServer` failed once in CI (issue 2031) with `dead: ok:true tool_count:1`. The test made a "dead" server by
-closing one, and then started the next. The system may give the next server the same port, and then the
-dead address answers. `cli/identity_test.go`, `src/agenttap/tap_test.go` and
-`src/objstore/multipart_test.go` had the same pattern.
-
-All four now use `127.0.0.1:1`, which nobody serves, as many other tests do.
-
 # Addendum 2026-12-23: a ratio of two times on a starved machine
 
 Diagram: none (tests, no part changed)
@@ -56,3 +45,14 @@ eight processes at once. In the CI run all three tries of the larger size were s
 timed three of one size, then three of the other. Now `TimeFitsSize` times both sizes in turn, keeps the shortest of each and
 goes on for up to eight rounds until the ratio fits. The shortest times only get nearer to the true ones, so more rounds do
 not hide a parse that looks through everything for each item. The two tests that compared times use it.
+
+# Addendum 2026-12-23: the port of a closed server was given to the next one
+
+Diagram: art-8830fe0fcd673b0987c0 (artifacts/diagrams/dead-server-port.json)
+
+`TestTestMCPServer` failed once in CI (issue 2031) with `dead: ok:true tool_count:1`. The test made a "dead" server by
+closing one, and then started the next. The system may give the next server the same port, and then the
+dead address answers. `cli/identity_test.go`, `src/agenttap/tap_test.go` and
+`src/objstore/multipart_test.go` had the same pattern.
+
+All four now use `127.0.0.1:1`, which nobody serves, as many other tests do.
