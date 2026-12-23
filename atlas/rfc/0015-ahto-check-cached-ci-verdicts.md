@@ -481,3 +481,23 @@ Diagram: art-2a921d0057923f6e341b (artifacts/diagrams/test-scripts-fail-when-a-t
   `deploy-check.sh` goes on without `tflint`, but its task pins it, so CI always has it.
 - `gate-files-test.sh` now looks for `edited` inside the brackets of the trigger list. Before, the
   comment on the same line was enough to pass.
+
+## Update 2026-12-23: the gate-files check runs, and was seen to pass, hold and release
+
+Diagram: art-1a378fef76c28609b96d (artifacts/diagrams/gate-files-need-the-owners-yes.json)
+
+- Found: every run of `gate-files.yml` on `main` ended as `startup_failure`, with no job and no log.
+  GitHub blocks `pull_request_target` in a public repository until an Actions policy allows it.
+- Decided by the owner (2026-12-23): one policy that allows this event for this one workflow file.
+  Nothing else changed: the repository's token can still only read by default.
+- Proof, on GitHub:
+  - passes: #2009 changes no gate file (run 51219972891);
+  - holds: #2005 changes six gate files; run 51220556956 failed and named them and the commit;
+  - releases: after the owner's yes to that commit the same run passed on its second attempt.
+- Known limit: the check sees a GitHub account, not a person. It stops outsiders and mistakes. It
+  does not stop a program that writes with a code owner's account. Signed answers (ADR 0091) are
+  what can prove a person.
+- Required since 2026-12-23, by the owner's decision: `gate-files` stands next to `check` in the
+  rules of `main`. Proof: #2011 changed one comment line in `.github/ISSUE_TEMPLATE/config.yml`. With
+  every other check green, GitHub reported `BLOCKED` before the owner's yes and `CLEAN` after it
+  (run 51227647620, attempts 1 and 2). It was closed without merging.
