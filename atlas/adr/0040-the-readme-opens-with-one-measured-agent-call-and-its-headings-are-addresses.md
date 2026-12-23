@@ -39,3 +39,12 @@ summary: "The README's first screen shows one real MCP call and the time it took
   those.
 - Renaming a heading needs a matching change in `ui/app/src/docs-data.ts` and every link to
   its anchor, in the same PR.
+
+## Added 2026-12-23: the pictures at the top
+
+Diagram: art-b0f7b959b402671aa667 (artifacts/diagrams/ahto-readme-how-its-top-is-made.json)
+
+- The banner and the four steps above the link line follow the same rule as the example: every word is from a real answer
+  that study 0020 records with its version and repository (eleventh pass). They give no time.
+- When a release answers differently, the study gets a new pass, then `docs/images/draw.mjs` and the line under the
+  pictures change with it.
