@@ -115,3 +115,19 @@ Proof (macOS, 2026-12-22):
 - The p2p, identity and CLI packages pass, and the revoke, cut and reservation tests pass 5 times under the race detector.
 
 Not proven: Windows, and a live network between two machines.
+
+## 2026-12-23: saving read the network settings without the lock (issue 2029)
+
+Diagram: art-308801e788618b5dd197 (artifacts/diagrams/network-settings-lock.json)
+
+`TestRelayAddrsExported` failed in CI with a data race: the test cleared the bootstrap list under the
+node's lock while `saveAddrs` copied the whole network settings without it. The product has the same
+pair. `SetPeers` swaps the peer and bootstrap lists under the lock at a config reload, and four readers
+did not take it: `saveAddrs`, `saveSeen`, the save of the membership log and `ReloadLog`. They only use
+the network's name for a file name, so no wrong file was written.
+
+They now read the settings through `Node.network()`, which takes the lock. The savers call it before
+they take a lock of their own, so no new order of locks exists.
+
+`TestSetPeersWhileSaving` fails under the race detector on the old code, in all four readers, and
+passes on the new one, 3 of 3 together with the address, last-seen, reload and bootstrap tests.

@@ -601,12 +601,13 @@ func (nd *Node) saveLog() error {
 
 // saveLocked is saveLog under saveMu; it returns how many entries it took from the file.
 func (nd *Node) saveLocked() (int, error) {
+	path := nd.s.LogPath(nd.network())
 	nd.saveMu.Lock()
 	defer nd.saveMu.Unlock()
 	if nd.log.Len() == nd.saved {
 		return 0, nil
 	}
-	added, n, err := nd.log.SaveMerged(nd.s.LogPath(nd.n))
+	added, n, err := nd.log.SaveMerged(path)
 	if err != nil {
 		return added, err
 	}
@@ -620,7 +621,7 @@ func (nd *Node) ReloadLog() (int, error) {
 	if nd.log == nil {
 		return 0, nil
 	}
-	entries, err := ReadEntries(nd.s.LogPath(nd.n))
+	entries, err := ReadEntries(nd.s.LogPath(nd.network()))
 	if err != nil {
 		return 0, err
 	}
@@ -1094,6 +1095,15 @@ func (nd *Node) Peers() []PeerInfo {
 	}
 	slices.SortFunc(out, func(a, b PeerInfo) int { return strings.Compare(a.ID.String(), b.ID.String()) })
 	return out
+}
+
+// network is the node's network as it is now. SetPeers swaps its lists under nd.mu, so a reader
+// of the whole of it goes through here, before it takes a lock of its own; nd.n.ID never changes
+// and is read as it is.
+func (nd *Node) network() Network {
+	nd.mu.Lock()
+	defer nd.mu.Unlock()
+	return nd.n
 }
 
 // SetPeers takes a new peer list and bootstrap set for the node's network, as after a

@@ -1,0 +1,47 @@
+{
+  "artifact": "art-308801e788618b5dd197",
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "file",
+      "id": "reload",
+      "label": "Config reload"
+    },
+    {
+      "icon": "gateway",
+      "id": "node",
+      "label": "Node settings"
+    },
+    {
+      "icon": "app",
+      "id": "save",
+      "label": "Saver"
+    }
+  ],
+  "steps": [
+    {
+      "from": "reload",
+      "text": "SetPeers: locks, swaps the lists",
+      "to": "node"
+    },
+    {
+      "from": "save",
+      "mark": "changed",
+      "text": "network(): locks, copies",
+      "to": "node"
+    },
+    {
+      "from": "node",
+      "reply": true,
+      "text": "settings as they are now",
+      "to": "save"
+    },
+    {
+      "from": "save",
+      "text": "takes its own lock, writes the file",
+      "to": "save"
+    }
+  ],
+  "text": "1. Config reload → Node settings: SetPeers: locks, swaps the lists\n2. Saver → Node settings: network(): locks, copies (changed)\n3. Node settings → Saver (reply): settings as they are now\n4. Saver → Saver: takes its own lock, writes the file",
+  "title": "Saving reads the network settings under the node's lock"
+}
