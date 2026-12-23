@@ -8,10 +8,13 @@ Settings come from five places; a later one wins:
 
 1. the defaults of the environment (`development`, `test`, `staging`, `production`; `--env`);
 2. YAML files (`--config`, repeatable; a directory is read as `base.yaml`,
-   `<environment>.yaml`, `local.yaml`);
+   `<environment>.yaml`, `local.yaml`). A path that does not exist, or a directory with none of
+   these files, stops the start with an error that names it;
 3. the saved settings file (`AHTO_SETTINGS_FILE`, else `~/.config/ahto/settings.yaml`), which
    the settings page writes;
-4. `AHTO_*` variables (`log.level` is `AHTO_LOG_LEVEL`);
+4. `AHTO_*` variables (`log.level` is `AHTO_LOG_LEVEL`). A list is YAML text or plain values with
+   commas (`AHTO_NEVER_SHARE='github.com/acme/closed-app, git.example.com/private/*'`), a map is
+   YAML text (`{key: value}`); a list replaces the one from the files;
 5. flags.
 
 `ahto config` prints the result as YAML.

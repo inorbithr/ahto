@@ -77,6 +77,8 @@ never_share:
   - git.example.com/private/*
 ```
 
+- As a variable: `AHTO_NEVER_SHARE='github.com/acme/closed-app, git.example.com/private/*'`. It
+  replaces the list of the settings files, so name every repository in it.
 - No `share` glob, scoped grant, remote admin, `agents.dispatch.repos` entry or bundle publish
   reaches a listed repository. A remote call that names one gets `PERMISSION_DENIED`. A call that
   lists or searches across repositories (`ListRepositories`, `WatchSnapshots`, `Search`, task and
