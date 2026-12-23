@@ -43,7 +43,7 @@ type newPart struct {
 	raw    int
 	refuse pb.HistoryReason
 	no     int64 // set under the lock when the part is new
-	used   bool  // an accepted event names it
+	used   bool  // an accepted event of the batch names it
 	only   bool  // a refused event names it
 }
 
@@ -319,8 +319,7 @@ func (st *Store) put(ctx context.Context, conn *sql.Conn, tx *sql.Tx, owner stri
 		}
 		old, found := known[e.GetId()]
 		if found && e.GetVersion() <= old.version {
-			res.KnownEvents++
-			markUsed(parts, e)
+			res.KnownEvents++ // its row stays as it is, so it names no part of this batch
 			continue
 		}
 		var happened time.Time

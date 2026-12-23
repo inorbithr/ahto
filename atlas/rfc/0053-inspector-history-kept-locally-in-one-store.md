@@ -925,13 +925,15 @@ Diagram: art-251c8fb90e5ced10204f (artifacts/diagrams/history-store-first-slice.
   DuckDB file does not shrink until it is rewritten.
 - Parts that wait for their event are counted apart (2026-12-24): at most 64 MiB for each owner,
   compressed, and past that the ones put first go. So parts whose event never comes push no kept
-  history out. Once an event names a part it counts as any other.
+  history out. A part counts as any other once an event that is kept names it, not when it comes
+  with an event the store has already or refuses. Before the size takes anything, parts that no
+  event names any more, because a new version dropped them, are counted as waiting too.
 - What left stays readable in the file until the file is written anew. When rows left, by age, by
   size or as parts nobody named, the store writes the file anew, at most once a day, at its next
   turn (at start, then every 15 minutes). So a text past its end can be in the file for up to a day
-  more, or longer while ahto does not run. The rewrite needs free disk space for a second file and
-  holds other calls back while it runs. A failed one is tried again a day later or at the next
-  start.
+  more, or longer while ahto does not run. The rewrite needs disk space for a second file. With less
+  than that and 1 GiB free it is left for the next day, or the next start, and the log says so; a
+  forget still tries. Other calls wait while it runs.
 
 ### Bodies come first, as parts
 

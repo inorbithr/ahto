@@ -15,6 +15,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/internal/diskfree"
 )
 
 // Options are what the node gives the store besides its settings.
@@ -23,6 +24,8 @@ type Options struct {
 	Now func() time.Time
 	// MaxWaiting replaces MaxWaitingBytes when above 0. Tests set it.
 	MaxWaiting int64
+	// Free is the space free on the disk of a folder; nil is diskfree.Free. Tests set it.
+	Free func(dir string) (free uint64, ok bool)
 }
 
 // SweepEvery is how often Run ends old history and the parts that got no event.
@@ -48,6 +51,7 @@ type Store struct {
 	waiting  int64 // MaxWaitingBytes
 	nowFunc  func() time.Time
 	tidied   time.Time // guarded by mu; when tidy last tried
+	free     func(dir string) (uint64, bool)
 	// One coder of each kind for the store: EncodeAll and DecodeAll are safe for
 	// concurrent use and take a new buffer per call.
 	enc      *zstd.Encoder
@@ -66,6 +70,9 @@ func Open(ctx context.Context, s Settings, o Options) (*Store, error) {
 	}
 	if st.waiting = o.MaxWaiting; st.waiting <= 0 {
 		st.waiting = MaxWaitingBytes
+	}
+	if st.free = o.Free; st.free == nil {
+		st.free = diskfree.Free
 	}
 	var err error
 	if st.enc, err = zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1), zstd.WithEncoderCRC(true)); err != nil {

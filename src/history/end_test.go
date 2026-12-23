@@ -14,7 +14,7 @@ import (
 	"github.com/inorbithr/ahto/src/history"
 )
 
-// noise is n bytes that compress badly, different for each seed.
+// noise is n bytes that the store keeps at about their size, different for each seed.
 func noise(seed string, n int) string {
 	var b []byte
 	for i := 0; len(b) < n; i++ {
@@ -55,6 +55,47 @@ func TestWaitingPartsKeepHistory(t *testing.T) {
 	}
 }
 
+// A part comes to count only with an event that is kept and names it: not with one the store
+// has already, not with one it refuses, and no more once a new version drops it.
+func TestUnnamedPartsPushNothingOut(t *testing.T) {
+	junk := part(noise("junk", 60000))
+	text := strings.Repeat("w", 1000)
+	for name, sent := range map[string]*pb.HistoryEvent{
+		"known":   event("e4", "s4", start, text, junk),
+		"refused": event("old", "s9", start.AddDate(0, 0, -400), "x", junk),
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := settings(t)
+			s.MaxBytes = 20000
+			st := open(t, s, &clock{start})
+			defer func() { _ = st.Close() }()
+			for i := range 5 {
+				put(t, st, "local", nil, event(fmt.Sprint("e", i), fmt.Sprint("s", i), start.AddDate(0, 0, i-4), text))
+			}
+			before := statusOf(t, st, "local")
+			put(t, st, "local", []*pb.HistoryPart{junk}, sent)
+			if after := statusOf(t, st, "local"); after.Events != before.Events || after.UsedBytes != before.UsedBytes {
+				t.Errorf("%d events and %d bytes, before %d and %d", after.Events, after.UsedBytes, before.Events, before.UsedBytes)
+			}
+		})
+	}
+	t.Run("dropped by a new version", func(t *testing.T) {
+		s := settings(t)
+		s.MaxBytes = 100000
+		st := open(t, s, &clock{start})
+		defer func() { _ = st.Close() }()
+		put(t, st, "local", nil, event("old", "s1", start.AddDate(0, 0, -3), text))
+		put(t, st, "local", []*pb.HistoryPart{junk}, event("e", "s2", start, "x", junk))
+		v2 := event("e", "s2", start, "x")
+		v2.Version = 1
+		put(t, st, "local", nil, v2)
+		put(t, st, "local", []*pb.HistoryPart{part(noise("more", 80000))}, event("f", "s2", start, "x", part(noise("more", 80000))))
+		if got := statusOf(t, st, "local"); got.Events != 3 || got.SizeRemovedEvents != 0 {
+			t.Errorf("%d events, %d removed for the size; want 3 and 0", got.Events, got.SizeRemovedEvents)
+		}
+	})
+}
+
 // Past their limit the waiting parts put first go; another owner's stay.
 func TestWaitingPartsLimit(t *testing.T) {
 	c := &clock{start}
@@ -66,7 +107,7 @@ func TestWaitingPartsLimit(t *testing.T) {
 	put(t, st, "other", []*pb.HistoryPart{part(noise("other", 9000))})
 	var digests [][]byte
 	for i := range 5 {
-		p := part(noise(fmt.Sprint("p", i), 6000)) // about 3 kB compressed
+		p := part(noise(fmt.Sprint("p", i), 6000))
 		digests = append(digests, p.Digest)
 		put(t, st, "local", []*pb.HistoryPart{p})
 		c.t = c.t.Add(time.Second)
@@ -169,5 +210,47 @@ func TestEndedRowsLeaveTheFile(t *testing.T) {
 	step(start.AddDate(0, 0, 4).Add(time.Minute), "e5", "y")
 	if os.SameFile(first, info()) || inFile("ocelot-basalt-text") {
 		t.Error("not written anew a day later")
+	}
+}
+
+// Without room for a second file and a reserve, the store leaves its file as it is.
+func TestNoRewriteOnAFullDisk(t *testing.T) {
+	c := &clock{start}
+	s := settings(t)
+	s.KeepDays = 2
+	room := uint64(1 << 30) // the reserve alone
+	st, err := history.Open(context.Background(), s, history.Options{Now: c.now, Free: func(string) (uint64, bool) { return room, true }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	put(t, st, "local", nil, event("e1", "s1", start, "x"))
+	turn := func() os.FileInfo {
+		t.Helper()
+		if err := st.Turn(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		i, err := os.Stat(s.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return i
+	}
+	first := turn()
+	c.t = start.AddDate(0, 0, 5)
+	if !os.SameFile(first, turn()) {
+		t.Error("written anew with no room")
+	}
+	if n := statusOf(t, st, "local").Events; n != 0 {
+		t.Errorf("%d events are left past their end", n)
+	}
+	room = 4 << 30
+	c.t = c.t.Add(time.Hour)
+	if !os.SameFile(first, turn()) {
+		t.Error("tried again within a day")
+	}
+	c.t = c.t.Add(24 * time.Hour)
+	if os.SameFile(first, turn()) {
+		t.Error("not written anew once there was room")
 	}
 }

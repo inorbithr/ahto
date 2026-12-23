@@ -4,7 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
+	"path/filepath"
 	"time"
+
+	"github.com/rs/zerolog/log"
 )
 
 // Both ends of the history (keep_days, max_bytes) and the one way rows and parts leave:
@@ -20,6 +24,10 @@ const MaxWaitingBytes = 64 << 20
 
 // rewriteEvery is how often the end of old rows may write the file anew.
 const rewriteEvery = 24 * time.Hour
+
+// rewriteReserve is the disk space that must be left beside the new file when the store
+// writes itself anew by itself.
+const rewriteReserve = 1 << 30
 
 // removed counts what left.
 type removed struct{ events, parts, bytes int64 }
@@ -113,7 +121,7 @@ func used(ctx context.Context, q interface {
 
 // tidy writes the file anew when rows left since the last time, at most once in
 // rewriteEvery, so what is past its end does not stay readable in the file. A try that failed
-// counts too: it copies the whole file.
+// or found too little free space counts too.
 func (st *Store) tidy(ctx context.Context) error {
 	now := st.now()
 	var removed bool
@@ -125,6 +133,14 @@ func (st *Store) tidy(ctx context.Context) error {
 		return nil
 	}
 	st.tidied = now
+	info, err := os.Stat(st.file.Path)
+	if err != nil {
+		return err
+	}
+	if free, ok := st.free(filepath.Dir(st.file.Path)); ok && free < uint64(info.Size())+rewriteReserve { //nolint:gosec // a file's size
+		log.Warn().Int64("file_bytes", info.Size()).Uint64("free_bytes", free).Msg("history: too little free disk space to write the file anew; it is tried again in a day")
+		return nil
+	}
 	return st.compact(context.WithoutCancel(ctx))
 }
 
@@ -195,6 +211,15 @@ func (st *Store) sweep(ctx context.Context, owner string, now time.Time) error {
 func (st *Store) shrink(ctx context.Context, tx *sql.Tx, owner string, now time.Time) error {
 	var total removed
 	var floor time.Time
+	// A new version of an event may have dropped parts no other event names: they count with
+	// the waiting ones from here, so they push nothing out.
+	if _, err := tx.ExecContext(ctx, `UPDATE history_parts SET waiting = true WHERE owner = ? AND NOT waiting
+		AND part_no NOT IN (SELECT unnest(parts) FROM history_events WHERE owner = ?)`, owner, owner); err != nil {
+		return err
+	}
+	if err := trimWaiting(ctx, tx, owner, st.waiting); err != nil {
+		return err
+	}
 	for {
 		n, err := used(ctx, tx, owner)
 		if err != nil {
@@ -202,15 +227,6 @@ func (st *Store) shrink(ctx context.Context, tx *sql.Tx, owner string, now time.
 		}
 		if n <= st.maxBytes {
 			break
-		}
-		// Parts that wait for their event go before any event does.
-		r, err := unnamed(ctx, tx, owner, now.Add(-orphanAge))
-		if err != nil {
-			return err
-		}
-		if r.parts > 0 {
-			total.add(r)
-			continue
 		}
 		var newest string
 		err = tx.QueryRowContext(ctx, "SELECT session_id FROM history_events WHERE owner = ? ORDER BY happened DESC, session_id LIMIT 1", owner).Scan(&newest)
@@ -227,7 +243,8 @@ func (st *Store) shrink(ctx context.Context, tx *sql.Tx, owner string, now time.
 		if oldest.Valid {
 			day := midnight(oldest.Time)
 			end := day.AddDate(0, 0, 1)
-			if r, err = remove(ctx, tx, owner, "session_id <> ? AND happened >= ? AND happened < ?", newest, day, end); err != nil {
+			r, err := remove(ctx, tx, owner, "session_id <> ? AND happened >= ? AND happened < ?", newest, day, end)
+			if err != nil {
 				return err
 			}
 			total.add(r)
@@ -243,7 +260,8 @@ func (st *Store) shrink(ctx context.Context, tx *sql.Tx, owner string, now time.
 		if err != nil {
 			return err
 		}
-		if r, err = remove(ctx, tx, owner, "session_id = ?", session); err != nil {
+		r, err := remove(ctx, tx, owner, "session_id = ?", session)
+		if err != nil {
 			return err
 		}
 		total.add(r)
