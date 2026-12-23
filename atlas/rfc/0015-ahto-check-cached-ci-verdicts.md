@@ -497,5 +497,7 @@ Diagram: art-1a378fef76c28609b96d (artifacts/diagrams/gate-files-need-the-owners
 - Known limit: the check sees a GitHub account, not a person. It stops outsiders and mistakes. It
   does not stop a program that writes with a code owner's account. Signed answers (ADR 0091) are
   what can prove a person.
-- Not a required check yet: a red `gate-files` does not block a merge until the owner makes it
-  required.
+- Required since 2026-12-23, by the owner's decision: `gate-files` stands next to `check` in the
+  rules of `main`. Proof: #2011 changed one comment line in `.github/ISSUE_TEMPLATE/config.yml`. With
+  every other check green, GitHub reported `BLOCKED` before the owner's yes and `CLEAN` after it
+  (run 51227647620, attempts 1 and 2). It was closed without merging.
