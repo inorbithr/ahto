@@ -277,3 +277,13 @@ Update 2026-12-11 (issue 1387, found by the UI session in PR 1474): `ListFolders
 Diagram: art-3ffc1dfda29d12cbbc4d
 
 `protocol.sign_in_peers` (off by default, needs `allow_remote`) lets a container bridge peer with a loopback Host and no forwarding header reach the sign-in begin and callback routes only (`Caller.SignInLocal`). It is not Loopback or SocketLocal, so no write and no other route opens, and `trusted_proxies` still takes locality from its peers. See RFC 0059, 2026-12-21.
+
+## Update 2026-12-23: a read that asks for what is private
+
+Diagram: art-9902a0a5de8bd2f98fc5 (artifacts/diagrams/lessons-in-the-role-record.json)
+
+A role's lessons are private (RFC 0068), and a read with `include_private` answers them to the admin grant. With sign-in off there
+is no grant, so on a gateway with `allow_remote` such a read needs the write token, as `FunctionService.Test` does. `Invoke` and
+`AuthorizeHTTP` had the same condition written twice; it is one function now, `Gateway.gate` (src/protocol/invoke.go), and
+`protocol.AsksPrivate` is the one test of the field, also for the grant check. Refused with `remote_write`. Test:
+src/task/lesson_test.go `TestLessonOnAGatewayOpenToTheNetwork`, for every read that has the field.

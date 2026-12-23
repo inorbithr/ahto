@@ -547,26 +547,30 @@ class RemoveTaskResponse(_message.Message):
     def __init__(self, removed: _Optional[int] = ...) -> None: ...
 
 class ListHistoryRequest(_message.Message):
-    __slots__ = ("task_id", "subtree", "kinds", "page_size", "page_token")
+    __slots__ = ("task_id", "subtree", "kinds", "page_size", "page_token", "include_private")
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     SUBTREE_FIELD_NUMBER: _ClassVar[int]
     KINDS_FIELD_NUMBER: _ClassVar[int]
     PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
     PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    INCLUDE_PRIVATE_FIELD_NUMBER: _ClassVar[int]
     task_id: str
     subtree: bool
     kinds: _containers.RepeatedScalarFieldContainer[OpKind]
     page_size: int
     page_token: str
-    def __init__(self, task_id: _Optional[str] = ..., subtree: _Optional[bool] = ..., kinds: _Optional[_Iterable[_Union[OpKind, str]]] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+    include_private: bool
+    def __init__(self, task_id: _Optional[str] = ..., subtree: _Optional[bool] = ..., kinds: _Optional[_Iterable[_Union[OpKind, str]]] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ..., include_private: _Optional[bool] = ...) -> None: ...
 
 class ListHistoryResponse(_message.Message):
-    __slots__ = ("ops", "next_page_token")
+    __slots__ = ("ops", "next_page_token", "lessons_withheld")
     OPS_FIELD_NUMBER: _ClassVar[int]
     NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    LESSONS_WITHHELD_FIELD_NUMBER: _ClassVar[int]
     ops: _containers.RepeatedCompositeFieldContainer[Op]
     next_page_token: str
-    def __init__(self, ops: _Optional[_Iterable[_Union[Op, _Mapping]]] = ..., next_page_token: _Optional[str] = ...) -> None: ...
+    lessons_withheld: int
+    def __init__(self, ops: _Optional[_Iterable[_Union[Op, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., lessons_withheld: _Optional[int] = ...) -> None: ...
 
 class ListNextRequest(_message.Message):
     __slots__ = ("parent_id", "assignee", "label", "repository_id", "page_size", "page_token", "folder")
@@ -715,28 +719,36 @@ class ListLateResponse(_message.Message):
     def __init__(self, tasks: _Optional[_Iterable[_Union[Miss, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., hint: _Optional[str] = ...) -> None: ...
 
 class WatchTasksRequest(_message.Message):
-    __slots__ = ("task_id", "after_hlc")
+    __slots__ = ("task_id", "after_hlc", "include_private")
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     AFTER_HLC_FIELD_NUMBER: _ClassVar[int]
+    INCLUDE_PRIVATE_FIELD_NUMBER: _ClassVar[int]
     task_id: str
     after_hlc: str
-    def __init__(self, task_id: _Optional[str] = ..., after_hlc: _Optional[str] = ...) -> None: ...
+    include_private: bool
+    def __init__(self, task_id: _Optional[str] = ..., after_hlc: _Optional[str] = ..., include_private: _Optional[bool] = ...) -> None: ...
 
 class WatchTasksResponse(_message.Message):
-    __slots__ = ("op",)
+    __slots__ = ("op", "lessons_withheld")
     OP_FIELD_NUMBER: _ClassVar[int]
+    LESSONS_WITHHELD_FIELD_NUMBER: _ClassVar[int]
     op: Op
-    def __init__(self, op: _Optional[_Union[Op, _Mapping]] = ...) -> None: ...
+    lessons_withheld: int
+    def __init__(self, op: _Optional[_Union[Op, _Mapping]] = ..., lessons_withheld: _Optional[int] = ...) -> None: ...
 
 class ExportRequest(_message.Message):
-    __slots__ = ()
-    def __init__(self) -> None: ...
+    __slots__ = ("include_private",)
+    INCLUDE_PRIVATE_FIELD_NUMBER: _ClassVar[int]
+    include_private: bool
+    def __init__(self, include_private: _Optional[bool] = ...) -> None: ...
 
 class ExportResponse(_message.Message):
-    __slots__ = ("export",)
+    __slots__ = ("export", "lessons_withheld")
     EXPORT_FIELD_NUMBER: _ClassVar[int]
+    LESSONS_WITHHELD_FIELD_NUMBER: _ClassVar[int]
     export: TaskExport
-    def __init__(self, export: _Optional[_Union[TaskExport, _Mapping]] = ...) -> None: ...
+    lessons_withheld: int
+    def __init__(self, export: _Optional[_Union[TaskExport, _Mapping]] = ..., lessons_withheld: _Optional[int] = ...) -> None: ...
 
 class TaskExport(_message.Message):
     __slots__ = ("format", "peer_id", "exported_at", "ops")
@@ -767,7 +779,7 @@ class ImportResponse(_message.Message):
     def __init__(self, added: _Optional[int] = ..., skipped: _Optional[int] = ..., tasks: _Optional[int] = ...) -> None: ...
 
 class Role(_message.Message):
-    __slots__ = ("project", "name", "role", "holder", "lease", "hop", "live", "entries", "ops", "conflict", "restricted", "parent", "children")
+    __slots__ = ("project", "name", "role", "holder", "lease", "hop", "live", "entries", "ops", "conflict", "restricted", "parent", "children", "lessons_withheld")
     PROJECT_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
@@ -781,6 +793,7 @@ class Role(_message.Message):
     RESTRICTED_FIELD_NUMBER: _ClassVar[int]
     PARENT_FIELD_NUMBER: _ClassVar[int]
     CHILDREN_FIELD_NUMBER: _ClassVar[int]
+    LESSONS_WITHHELD_FIELD_NUMBER: _ClassVar[int]
     project: str
     name: str
     role: str
@@ -794,7 +807,8 @@ class Role(_message.Message):
     restricted: bool
     parent: str
     children: _containers.RepeatedCompositeFieldContainer[RoleChild]
-    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., role: _Optional[str] = ..., holder: _Optional[_Union[RoleHolder, _Mapping]] = ..., lease: _Optional[_Union[RoleLease, _Mapping]] = ..., hop: _Optional[int] = ..., live: _Optional[bool] = ..., entries: _Optional[_Iterable[_Union[RoleEntry, _Mapping]]] = ..., ops: _Optional[int] = ..., conflict: _Optional[_Union[RoleConflict, _Mapping]] = ..., restricted: _Optional[bool] = ..., parent: _Optional[str] = ..., children: _Optional[_Iterable[_Union[RoleChild, _Mapping]]] = ...) -> None: ...
+    lessons_withheld: int
+    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., role: _Optional[str] = ..., holder: _Optional[_Union[RoleHolder, _Mapping]] = ..., lease: _Optional[_Union[RoleLease, _Mapping]] = ..., hop: _Optional[int] = ..., live: _Optional[bool] = ..., entries: _Optional[_Iterable[_Union[RoleEntry, _Mapping]]] = ..., ops: _Optional[int] = ..., conflict: _Optional[_Union[RoleConflict, _Mapping]] = ..., restricted: _Optional[bool] = ..., parent: _Optional[str] = ..., children: _Optional[_Iterable[_Union[RoleChild, _Mapping]]] = ..., lessons_withheld: _Optional[int] = ...) -> None: ...
 
 class RoleChild(_message.Message):
     __slots__ = ("project", "name", "role", "parent", "holder_name", "live", "lease", "last_note_at", "depth")
@@ -860,8 +874,22 @@ class RoleRef(_message.Message):
     title: str
     def __init__(self, kind: _Optional[str] = ..., ref: _Optional[str] = ..., title: _Optional[str] = ...) -> None: ...
 
+class RoleWhen(_message.Message):
+    __slots__ = ("start", "files", "commands", "tools", "repeat_error")
+    START_FIELD_NUMBER: _ClassVar[int]
+    FILES_FIELD_NUMBER: _ClassVar[int]
+    COMMANDS_FIELD_NUMBER: _ClassVar[int]
+    TOOLS_FIELD_NUMBER: _ClassVar[int]
+    REPEAT_ERROR_FIELD_NUMBER: _ClassVar[int]
+    start: bool
+    files: _containers.RepeatedScalarFieldContainer[str]
+    commands: _containers.RepeatedScalarFieldContainer[str]
+    tools: _containers.RepeatedScalarFieldContainer[str]
+    repeat_error: bool
+    def __init__(self, start: _Optional[bool] = ..., files: _Optional[_Iterable[str]] = ..., commands: _Optional[_Iterable[str]] = ..., tools: _Optional[_Iterable[str]] = ..., repeat_error: _Optional[bool] = ...) -> None: ...
+
 class RoleEntry(_message.Message):
-    __slots__ = ("kind", "key", "text", "why", "refs", "state", "blocked_on", "task_id", "by", "name", "epoch", "at", "op_id")
+    __slots__ = ("kind", "key", "text", "why", "refs", "state", "blocked_on", "task_id", "by", "name", "epoch", "at", "op_id", "standing", "when", "said", "scope", "expires_at", "check")
     KIND_FIELD_NUMBER: _ClassVar[int]
     KEY_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
@@ -875,6 +903,12 @@ class RoleEntry(_message.Message):
     EPOCH_FIELD_NUMBER: _ClassVar[int]
     AT_FIELD_NUMBER: _ClassVar[int]
     OP_ID_FIELD_NUMBER: _ClassVar[int]
+    STANDING_FIELD_NUMBER: _ClassVar[int]
+    WHEN_FIELD_NUMBER: _ClassVar[int]
+    SAID_FIELD_NUMBER: _ClassVar[int]
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    CHECK_FIELD_NUMBER: _ClassVar[int]
     kind: str
     key: str
     text: str
@@ -888,7 +922,13 @@ class RoleEntry(_message.Message):
     epoch: int
     at: _timestamp_pb2.Timestamp
     op_id: str
-    def __init__(self, kind: _Optional[str] = ..., key: _Optional[str] = ..., text: _Optional[str] = ..., why: _Optional[str] = ..., refs: _Optional[_Iterable[_Union[RoleRef, _Mapping]]] = ..., state: _Optional[str] = ..., blocked_on: _Optional[str] = ..., task_id: _Optional[str] = ..., by: _Optional[str] = ..., name: _Optional[str] = ..., epoch: _Optional[int] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., op_id: _Optional[str] = ...) -> None: ...
+    standing: str
+    when: RoleWhen
+    said: str
+    scope: str
+    expires_at: _timestamp_pb2.Timestamp
+    check: str
+    def __init__(self, kind: _Optional[str] = ..., key: _Optional[str] = ..., text: _Optional[str] = ..., why: _Optional[str] = ..., refs: _Optional[_Iterable[_Union[RoleRef, _Mapping]]] = ..., state: _Optional[str] = ..., blocked_on: _Optional[str] = ..., task_id: _Optional[str] = ..., by: _Optional[str] = ..., name: _Optional[str] = ..., epoch: _Optional[int] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., op_id: _Optional[str] = ..., standing: _Optional[str] = ..., when: _Optional[_Union[RoleWhen, _Mapping]] = ..., said: _Optional[str] = ..., scope: _Optional[str] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., check: _Optional[str] = ...) -> None: ...
 
 class ClaimRoleRequest(_message.Message):
     __slots__ = ("project", "name", "session", "holder_name", "node", "pane", "token", "epoch", "parent")
@@ -913,16 +953,18 @@ class ClaimRoleRequest(_message.Message):
     def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., session: _Optional[str] = ..., holder_name: _Optional[str] = ..., node: _Optional[str] = ..., pane: _Optional[str] = ..., token: _Optional[str] = ..., epoch: _Optional[int] = ..., parent: _Optional[str] = ...) -> None: ...
 
 class ClaimRoleResponse(_message.Message):
-    __slots__ = ("role", "renewed", "took_over", "token")
+    __slots__ = ("role", "renewed", "took_over", "token", "entry_kinds")
     ROLE_FIELD_NUMBER: _ClassVar[int]
     RENEWED_FIELD_NUMBER: _ClassVar[int]
     TOOK_OVER_FIELD_NUMBER: _ClassVar[int]
     TOKEN_FIELD_NUMBER: _ClassVar[int]
+    ENTRY_KINDS_FIELD_NUMBER: _ClassVar[int]
     role: Role
     renewed: bool
     took_over: bool
     token: str
-    def __init__(self, role: _Optional[_Union[Role, _Mapping]] = ..., renewed: _Optional[bool] = ..., took_over: _Optional[bool] = ..., token: _Optional[str] = ...) -> None: ...
+    entry_kinds: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, role: _Optional[_Union[Role, _Mapping]] = ..., renewed: _Optional[bool] = ..., took_over: _Optional[bool] = ..., token: _Optional[str] = ..., entry_kinds: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class ReleaseRoleRequest(_message.Message):
     __slots__ = ("project", "name", "session", "token", "epoch")
@@ -963,7 +1005,7 @@ class TakeOverRoleResponse(_message.Message):
     def __init__(self, role: _Optional[_Union[Role, _Mapping]] = ..., from_session: _Optional[str] = ..., token: _Optional[str] = ...) -> None: ...
 
 class NoteRoleRequest(_message.Message):
-    __slots__ = ("project", "name", "session", "epoch", "kind", "key", "text", "why", "refs", "state", "blocked_on", "task_id", "token")
+    __slots__ = ("project", "name", "session", "epoch", "kind", "key", "text", "why", "refs", "state", "blocked_on", "task_id", "token", "standing", "when", "said", "scope", "expires_at", "check")
     PROJECT_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     SESSION_FIELD_NUMBER: _ClassVar[int]
@@ -977,6 +1019,12 @@ class NoteRoleRequest(_message.Message):
     BLOCKED_ON_FIELD_NUMBER: _ClassVar[int]
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     TOKEN_FIELD_NUMBER: _ClassVar[int]
+    STANDING_FIELD_NUMBER: _ClassVar[int]
+    WHEN_FIELD_NUMBER: _ClassVar[int]
+    SAID_FIELD_NUMBER: _ClassVar[int]
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    CHECK_FIELD_NUMBER: _ClassVar[int]
     project: str
     name: str
     session: str
@@ -990,7 +1038,13 @@ class NoteRoleRequest(_message.Message):
     blocked_on: str
     task_id: str
     token: str
-    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., session: _Optional[str] = ..., epoch: _Optional[int] = ..., kind: _Optional[str] = ..., key: _Optional[str] = ..., text: _Optional[str] = ..., why: _Optional[str] = ..., refs: _Optional[_Iterable[_Union[RoleRef, _Mapping]]] = ..., state: _Optional[str] = ..., blocked_on: _Optional[str] = ..., task_id: _Optional[str] = ..., token: _Optional[str] = ...) -> None: ...
+    standing: str
+    when: RoleWhen
+    said: str
+    scope: str
+    expires_at: _timestamp_pb2.Timestamp
+    check: str
+    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., session: _Optional[str] = ..., epoch: _Optional[int] = ..., kind: _Optional[str] = ..., key: _Optional[str] = ..., text: _Optional[str] = ..., why: _Optional[str] = ..., refs: _Optional[_Iterable[_Union[RoleRef, _Mapping]]] = ..., state: _Optional[str] = ..., blocked_on: _Optional[str] = ..., task_id: _Optional[str] = ..., token: _Optional[str] = ..., standing: _Optional[str] = ..., when: _Optional[_Union[RoleWhen, _Mapping]] = ..., said: _Optional[str] = ..., scope: _Optional[str] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., check: _Optional[str] = ...) -> None: ...
 
 class NoteRoleResponse(_message.Message):
     __slots__ = ("entry", "masked")
@@ -1001,14 +1055,18 @@ class NoteRoleResponse(_message.Message):
     def __init__(self, entry: _Optional[_Union[RoleEntry, _Mapping]] = ..., masked: _Optional[bool] = ...) -> None: ...
 
 class GetRoleRequest(_message.Message):
-    __slots__ = ("project", "name", "subtree")
+    __slots__ = ("project", "name", "subtree", "token", "include_private")
     PROJECT_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     SUBTREE_FIELD_NUMBER: _ClassVar[int]
+    TOKEN_FIELD_NUMBER: _ClassVar[int]
+    INCLUDE_PRIVATE_FIELD_NUMBER: _ClassVar[int]
     project: str
     name: str
     subtree: bool
-    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., subtree: _Optional[bool] = ...) -> None: ...
+    token: str
+    include_private: bool
+    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., subtree: _Optional[bool] = ..., token: _Optional[str] = ..., include_private: _Optional[bool] = ...) -> None: ...
 
 class GetRoleResponse(_message.Message):
     __slots__ = ("role", "summary")

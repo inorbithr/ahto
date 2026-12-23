@@ -332,7 +332,8 @@ class TaskServiceServicer:
 
     def Export(self, request, context):
         """Exports the node's op log: every op, oldest first. Import reads it back, here or on
-        another node, and the tree, the links and the history come back the same.
+        another node, and the tree, the links and the history come back the same. The lessons of
+        the roles are private and left out; lessons_withheld says how many.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -379,7 +380,8 @@ class TaskServiceServicer:
     def NoteRole(self, request, context):
         """Appends one short line to the role's handoff log. Only the holder may, with its lease
         token, and only at its own epoch; a second session, or a holder that lost the role, is
-        refused with who holds it. Text is masked for secrets, and cut at 400 characters.
+        refused with who holds it. Text is masked for secrets, and cut at 400 characters. The
+        kind lesson is a rule for the role's later sessions: what to do, when, and its proof.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -388,7 +390,8 @@ class TaskServiceServicer:
     def GetRole(self, request, context):
         """Reads a role: the holder, the lease, the hop and the log folded to its latest entry
         for each kind and key. The next holder reads it on start. Reading renews nothing. A
-        caller with only the read grant gets the restricted view (see Role.restricted).
+        caller with only the read grant gets the restricted view (see Role.restricted). The role's
+        lessons are answered only with the holder's lease token; without it their number is.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

@@ -15,6 +15,7 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
@@ -87,19 +88,7 @@ func keepToken(project, name, session, token string, epoch int64) (string, error
 // file the claim wrote; with a token and no epoch the epoch is read with GetRole. The token is
 // empty when there is none.
 func creds(ctx context.Context, cmd *ucli.Command, tc taskv1.TaskServiceClient, project, name string) (token string, epoch int64, err error) {
-	token, epoch = strings.TrimSpace(cmd.String("token")), cmd.Int64("epoch")
-	if token == "" {
-		if path, perr := tokenFile(project, name, cmd.String("session")); perr == nil {
-			raw, _ := os.ReadFile(path) //nolint:gosec // the file this command wrote
-			lines := strings.Fields(string(raw))
-			if len(lines) > 0 {
-				token = lines[0]
-			}
-			if len(lines) > 1 && epoch == 0 {
-				epoch, _ = strconv.ParseInt(lines[1], 10, 64)
-			}
-		}
-	}
+	token, epoch = savedToken(cmd, project, name)
 	if token != "" && epoch == 0 {
 		got, err := tc.GetRole(ctx, &taskv1.GetRoleRequest{Project: project, Name: name})
 		if err != nil {
@@ -108,6 +97,27 @@ func creds(ctx context.Context, cmd *ucli.Command, tc taskv1.TaskServiceClient, 
 		epoch = got.GetRole().GetLease().GetEpoch()
 	}
 	return token, epoch, nil
+}
+
+// savedToken is --token and --epoch, else what the claim's file of --session holds.
+func savedToken(cmd *ucli.Command, project, name string) (token string, epoch int64) {
+	token, epoch = strings.TrimSpace(cmd.String("token")), cmd.Int64("epoch")
+	if token != "" {
+		return token, epoch
+	}
+	path, err := tokenFile(project, name, cmd.String("session"))
+	if err != nil {
+		return "", epoch
+	}
+	raw, _ := os.ReadFile(path) //nolint:gosec // the file the claim wrote
+	lines := strings.Fields(string(raw))
+	if len(lines) > 0 {
+		token = lines[0]
+	}
+	if len(lines) > 1 && epoch == 0 {
+		epoch, _ = strconv.ParseInt(lines[1], 10, 64)
+	}
+	return token, epoch
 }
 
 var errNoToken = errors.New("no lease token for this session: claim the role first, or pass --token")
@@ -139,19 +149,27 @@ func claimOf(cmd *ucli.Command, verb string) (*taskv1.ClaimRoleRequest, error) {
 		HolderName: cmd.String("name"), Node: cmd.String("node"), Pane: cmd.String("pane"), Parent: cmd.String("parent")}, nil
 }
 
+func includePrivateFlag() ucli.Flag {
+	return &ucli.BoolFlag{Name: "include-private", Usage: "with the private lessons of the roles (needs the admin grant)"}
+}
+
 func roleShow() *ucli.Command {
 	return &ucli.Command{
-		Name:      "show",
-		Usage:     "read a role: who holds it, until when, and the handoff log",
-		ArgsUsage: "<project> <name>",
-		Flags:     []ucli.Flag{&ucli.BoolFlag{Name: "subtree", Usage: "list every descendant role, not only the direct children"}, outputFlag()},
+		Name:        "show",
+		Usage:       "read a role: who holds it, until when, and the handoff log",
+		Description: "The role's lessons are shown to its holder only: pass the --session that claimed it, and the token file of the claim is read.",
+		ArgsUsage:   "<project> <name>",
+		Flags: []ucli.Flag{&ucli.BoolFlag{Name: "subtree", Usage: "list every descendant role, not only the direct children"},
+			&ucli.StringFlag{Name: "session", Usage: "the holder's session id, to show the role's lessons too"}, tokenFlags()[0], includePrivateFlag(), outputFlag()},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			project, name, err := roleArgs(cmd, "show")
 			if err != nil {
 				return err
 			}
+			token, _ := savedToken(cmd, project, name)
 			return withTasks(ctx, cmd, func(tc taskv1.TaskServiceClient) error {
-				out, err := tc.GetRole(ctx, &taskv1.GetRoleRequest{Project: project, Name: name, Subtree: cmd.Bool("subtree")})
+				out, err := tc.GetRole(ctx, &taskv1.GetRoleRequest{Project: project, Name: name, Subtree: cmd.Bool("subtree"),
+					Token: token, IncludePrivate: cmd.Bool("include-private")})
 				if err != nil {
 					return err
 				}
@@ -271,9 +289,10 @@ func roleNote() *ucli.Command {
 	return &ucli.Command{
 		Name:  "note",
 		Usage: "add one line to the handoff log (the holder only)",
-		Description: "Kinds: objective, decision, done, pending, constraint, note, link, monitor, worker, drop (drop removes the entry with --key). " +
+		Description: "Kinds: objective, decision, done, pending, constraint, note, link, monitor, worker, lesson, drop (drop removes the entry with --key). " +
 			"The text is cut at 400 characters and anything that looks like a secret is masked. " +
-			"--ref is kind:ref (commit, pr, task, ask, artifact, rfc, adr, test or worktree), for example --ref ask:apr_123; repeat it, at most eight.",
+			"--ref is kind:ref (commit, pr, task, ask, artifact, rfc, adr, test, worktree or history), for example --ref ask:apr_123; repeat it, at most eight. " +
+			"A lesson is private to the role: what to do in at most 160 characters, at least one --on, and a --ref as proof. With --said (the owner's sentence) the proof is the message it stands in (ask or history) and the lesson counts at once; without, it is what failed and then passed (test, commit or pr) and the lesson is proposed.",
 		ArgsUsage: "<project> <name> [text]",
 		Flags: []ucli.Flag{
 			sessionFlag(), tokenFlags()[0], tokenFlags()[1],
@@ -284,6 +303,11 @@ func roleNote() *ucli.Command {
 			&ucli.StringFlag{Name: "blocked-on", Usage: "an approval id, a task id or a worker session"},
 			&ucli.StringFlag{Name: "task", Usage: "the ahto task of a pending item"},
 			&ucli.StringSliceFlag{Name: "ref", Usage: "kind:ref; repeat for more"},
+			&ucli.StringSliceFlag{Name: "on", Usage: "when a lesson is given: start, repeat-error, file:<glob>, command:<words> or tool:<name>; repeat for more"},
+			&ucli.StringFlag{Name: "said", Usage: "the owner's sentence behind a lesson, word for word"},
+			&ucli.StringFlag{Name: "standing", Usage: "for a lesson: active or proposed (default: active with --said, else proposed)"},
+			&ucli.TimestampFlag{Name: "expires", Usage: "a lesson is not given after this time, as 2027-01-31T00:00:00Z", Config: ucli.TimestampConfig{Layouts: []string{time.RFC3339}}},
+			&ucli.StringFlag{Name: "check", Usage: "the id of the check that does the lesson in code"},
 			outputFlag(),
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
@@ -302,6 +326,13 @@ func roleNote() *ucli.Command {
 			req := &taskv1.NoteRoleRequest{Project: project, Name: name, Session: cmd.String("session"),
 				Kind: cmd.String("kind"), Key: cmd.String("key"), Text: strings.Join(cmd.Args().Slice()[min(2, cmd.Args().Len()):], " "),
 				Why: cmd.String("why"), Refs: refs, State: cmd.String("state"), BlockedOn: cmd.String("blocked-on"), TaskId: cmd.String("task")}
+			req.Said, req.Standing, req.Check = cmd.String("said"), cmd.String("standing"), cmd.String("check")
+			if t := cmd.Timestamp("expires"); !t.IsZero() {
+				req.ExpiresAt = timestamppb.New(t)
+			}
+			if req.When, err = lessonWhen(cmd.StringSlice("on")); err != nil {
+				return err
+			}
 			return withTasks(ctx, cmd, func(tc taskv1.TaskServiceClient) error {
 				var err error
 				if req.Token, req.Epoch, err = creds(ctx, cmd, tc, project, name); err != nil {
@@ -323,6 +354,32 @@ func roleNote() *ucli.Command {
 	}
 }
 
+// lessonWhen reads the --on flags of a lesson; none is nil.
+func lessonWhen(on []string) (*taskv1.RoleWhen, error) {
+	if len(on) == 0 {
+		return nil, nil
+	}
+	w := &taskv1.RoleWhen{}
+	for _, c := range on {
+		kind, v, _ := strings.Cut(c, ":")
+		switch {
+		case c == "start":
+			w.Start = true
+		case c == "repeat-error":
+			w.RepeatError = true
+		case kind == "file" && v != "":
+			w.Files = append(w.Files, v)
+		case kind == "command" && v != "":
+			w.Commands = append(w.Commands, v)
+		case kind == "tool" && v != "":
+			w.Tools = append(w.Tools, v)
+		default:
+			return nil, fmt.Errorf("--on %q is not start, repeat-error, file:<glob>, command:<words> or tool:<name>", c)
+		}
+	}
+	return w, nil
+}
+
 // printRole prints a role: a line for a person (what happened, who holds it), then the
 // log as rows; doc is the json answer.
 func printRole(cmd *ucli.Command, r *taskv1.Role, doc proto.Message, line string) error {
@@ -339,6 +396,9 @@ func printRole(cmd *ucli.Command, r *taskv1.Role, doc proto.Message, line string
 		_, _ = fmt.Fprintf(cmd.Root().Writer, "%s: %s; holder %s; epoch %d, hop %d\n", printable(r.GetRole()), printable(line), holder, r.GetLease().GetEpoch(), r.GetHop())
 	}
 	if textOutput(cmd) {
+		if n := r.GetLessonsWithheld(); n > 0 {
+			_, _ = fmt.Fprintf(cmd.Root().Writer, "lessons not shown: %d; they are private to the role's holder\n", n)
+		}
 		for _, c := range r.GetChildren() {
 			state := "free"
 			switch {
