@@ -82,7 +82,7 @@ Found 2026-12-18 to 2026-12-23:
 | A role moves to another folder or agent program | it has all its lessons at the first start |
 | A lesson for a command | it stands right before that command, not only at the start |
 | Added to one step of an agent | at most 3 lessons, about 120 tokens together |
-| Another role asks for a private lesson | it gets a count, no words |
+| Another role asks for a role's private lessons | it gets a count, no words. On one Mac this prevents accidents; it is no wall (RFC 0068, "Limits") |
 | The gateway is stopped | lessons are still given and written |
 | A forgotten lesson | its words are in no file of ahto or Ahto Term on that machine |
 | Did it help | after 4 weeks: for each lesson, given how often, corrected again how often |

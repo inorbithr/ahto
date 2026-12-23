@@ -56,19 +56,21 @@ exists, and Ahto Term already writes to it. The history store keeps what happene
 1. **A lesson is an entry of kind `lesson`** in the role's log. No new table, log or service.
 2. **One home, two copies of one log.** Ahto Term's journal is the first place written and the one lessons are given
    from. The role record is the copy that outlives the Mac. That is how the other kinds work today.
-3. **Private means: given to its role only.** `GetRole` answers a lesson's fields to a call that carries the role's lease
-   token, or has the admin grant. Everyone else gets their number (`lessons_withheld`). `ListHistory`, `WatchTasks` and
-   `Export` leave lesson events out for callers without the admin grant. `GetTask`, `GetChain`, search and SQL must not
-   show them either; each gets a test.
+3. **Private means: given to its role only.** `GetRole` answers a lesson's words to a call that carries the role's lease
+   token. Everyone else, the admin grant included, gets their number (`lessons_withheld`). The admin grant gets the words
+   only when the call asks for them with `include_private`; the owner's console does, and agents are not told of it.
+   `ListHistory`, `WatchTasks` and `Export` follow the same rule. `GetTask`, `GetChain`, search and SQL never show them.
+   Each way out gets a test. This is a check of its own: today's full view (`MayWriteTask`) is open to `tasks.write`.
 4. **The lesson says when, and only an exact fit counts.** No similarity.
 5. **Term gives, ahto keeps.** ahto never pushes a lesson into a model's request.
 6. **A lesson never holds a call by itself.** It is text. See "Checks".
 
 ### Limits of "private", said plainly
 
-On one Mac all agents run as the same person. An agent that reads Ahto Term's files can read another role's journal.
-So privacy between roles on one machine is about what is given, not a wall. The walls are between people (rights) and
-between machines (nothing of this log syncs today).
+On one Mac all agents run as the same person, and their calls to the local gateway count as the owner's. So between roles
+on one machine this is about what is given, not a wall: an agent can read another role's journal in Ahto Term's files, and
+one that sets `include_private` itself gets the words from ahto. What holds is that no ordinary call gives them by
+accident. The walls are between people (rights) and between machines (nothing of this log syncs today).
 
 ## The entry
 
@@ -156,14 +158,20 @@ call** (the owner, 2026-12-22).
 `drop` hides an entry; its words stay in the append-only log. For a lesson with the owner's sentence that is not enough,
 and RFC 0053 already promises that a lesson goes when its proof is forgotten. So:
 
-1. A new event `forget` names the ids of the entries. The writer needs the role's lease token or the admin grant, and each
-   id must be a **note** of the same role's record. A claim, takeover, release or parent is refused: the seat is worked out
-   from them.
+1. A new event `forget` names the entries. For each it carries the id, `seq`, `hlc`, `task_id`, `kind` and the entry's own
+   kind. The writer needs the role's lease token or the admin grant, and each must be a **note** of the same role's record.
+   A claim, takeover, release or parent is refused: the seat is worked out from them.
 2. In the same transaction the body of each named event becomes exactly `{"forgotten":"<id of the forget event>"}`. Its id,
-   author, number, time and signature stay, so the log has no gap and the signature over the id still holds.
-3. **Import.** `checkOp` sees one event and no log, so it only recognises this exact body. After reading the whole batch,
-   `Import` checks that the `forget` event is in the batch or already in the store, and comes from the same node. Otherwise
-   the import is refused; else a stranger could blank out somebody's entry.
+   author, number, time and signature stay, so the log has no gap.
+3. **Import verifies signatures here, which it does nowhere today.** `checkOp` only works the hash out again, and `peer_id`
+   is a field that anybody can write. Without this, whoever may import could blank another node's notes for good, and a
+   marker has lost even the hash check. So `Import` verifies the signature of every `forget` event and of every marker
+   against the key of its `peer_id`, and refuses a missing or wrong one. A node without a key signs nothing: it can forget in
+   its own store, but nobody else accepts that.
+   `checkOp` sees one event and no log, so it only recognises the marker's exact body. After reading the whole batch,
+   `Import` finds the `forget` event in the batch or in the store, from the same node, and compares the fields of point 1.
+   The signature covers only the id, and without the body the id no longer proves `seq`, `hlc`, `task_id` or `kind`; the
+   `forget` event does, under its own hash and signature. Any difference refuses the import.
 4. **Both orders.** `Import` skips an id it already has. So a `forget` event that arrives blanks the bodies it names, and an
    older export that brings the full entry after the `forget` event is stored as the marker. Otherwise the words stay, or
    come back.
@@ -173,8 +181,7 @@ and RFC 0053 already promises that a lesson goes when its proof is forgotten. So
    Its lock holds inside one process only, and two copies can live for a moment at a restart, so rewriting needs a lock on
    the file.
 
-Two limits. A marker does not say what the entry was, so an importer cannot check afterwards that it was a note; rule 1
-holds at the writer only. And "the same node" is not "the same agent": all roles on one gateway write as one node.
+One limit: "the same node" is not "the same agent". All roles on one gateway write as one node.
 
 Not reached: backups, an export made earlier, what a model already read, and other machines once syncing exists.
 
@@ -205,9 +212,9 @@ alone, but needs a table, a second write for every lesson, and an export format 
 
 | # | Where | What | Proof |
 |---|---|---|---|
-| 1a | ahto | kind `lesson`, reference kind `history`, the fields with the random bytes, the checks, `entry_kinds`, `lessons_withheld`, CLI and MCP by the proto | refused: no `when`, no proof, `said` without its message, 161 characters, the fields on another kind. Without the token: a number and no words, one test for each way out named above. Two equal lessons have different ids. An older log still folds the same |
+| 1a | ahto | kind `lesson`, reference kind `history`, the fields with the random bytes, the checks, `entry_kinds`, `lessons_withheld`, CLI and MCP by the proto | refused: no `when`, no proof, `said` without its message, 161 characters, the fields on another kind. Without the token, also with the admin grant: a number and no words, one test for each way out named above. Two equal lessons have different ids. An older log still folds the same |
 | 1b | Ahto Term | kind `lesson` in the journal and `ahto_state`; the copy to ahto with its new fields; the hook gives them | fits by file and command; never more than three; once in a session; again after compaction; all of it with the gateway stopped; the 2 ms |
-| 2 | both | `forget` | the words are in no byte of the store's files, the journal or its fold; refused: a `forget` without the token, for another role's entry, for a claim; both orders of import end without the words; a marker with no `forget` event is refused |
+| 2 | both | `forget` | the words are in no byte of the store's files, the journal or its fold; refused: a `forget` without the token, for another role's entry, for a claim; both orders of import end without the words. Import refuses: a forged or unsigned `forget` event, a marker with somebody else's signature, with a changed `seq` or role, or with no `forget` event |
 | 3a | Improver | goes through the old notes and proposes lessons, duplicates and contradictions listed. No bulk import | each role's holder or the owner says yes; the old files stay until then |
 | 3b | Ahto Term, SRE | the one-clone trial | as above |
 | 4 | both | tags, `share` with a project and a role; the count | another role gets a shared lesson, and none after `unshare` |
@@ -250,3 +257,5 @@ None blocks step 1. Before step 4: may a lesson with the owner's own sentence co
 - 2026-12-23: read by the leads of ahto and Ahto Term against both mains. Changed: who can forget what and both orders of
   import, the random bytes, every way out, `entry_kinds`, the proof behind a sentence, the budget, and a lesson without the
   owner's sentence stays a proposal.
+- 2026-12-23: reviewed by the Manager. Changed: signatures are verified for forgetting, the `forget` event proves a marker's
+  fields, and the admin grant alone no longer gets private words.
