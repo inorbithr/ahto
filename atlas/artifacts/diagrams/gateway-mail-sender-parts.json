@@ -37,8 +37,8 @@
     },
     {
       "from": "mail",
-      "label": "STARTTLS 587",
-      "state": "new",
+      "label": "TLS 587 or 465",
+      "state": "changed",
       "style": "flow",
       "to": "g"
     },
@@ -64,7 +64,7 @@
       "y": 40
     },
     {
-      "detail": "CreateInvite, send_email",
+      "detail": "send_email, fresh passkey",
       "h": 60,
       "id": "inv",
       "kind": "app",
@@ -75,18 +75,18 @@
       "y": 40
     },
     {
-      "detail": "address, IP, hour, day",
+      "detail": "admin, recipient, domain",
       "h": 60,
       "id": "lim",
       "kind": "app",
       "name": "Send limits",
-      "state": "new",
+      "state": "changed",
       "w": 180,
       "x": 500,
       "y": 40
     },
     {
-      "detail": "SMTP submission, TLS only",
+      "detail": "STARTTLS or implicit TLS",
       "h": 60,
       "id": "mail",
       "kind": "app",
@@ -140,7 +140,7 @@
       "y": 300
     }
   ],
-  "text": "Admin (asks to mail an invitation)\nIdentity service (CreateInvite, send_email) (changed)\nSend limits (address, IP, hour, day) (new)\nMail sender (SMTP submission, TLS only) (new)\nmail.smtp settings (off by default) (new)\nPassword file (owner writes it) (new)\nGoogle SMTP relay (or any SMTP server) (new)\nInvited person (opens the link)\nAdmin → Identity service: create invite\nIdentity service → Send limits: may send? (new)\nIdentity service → Mail sender: address and link (new)\nmail.smtp settings → Mail sender: read at start (new)\nPassword file → Mail sender: read on send (new)\nMail sender → Google SMTP relay: STARTTLS 587 (new)\nGoogle SMTP relay → Invited person: email (new)",
+  "text": "Admin (asks to mail an invitation)\nIdentity service (CreateInvite, send_email) (changed)\nSend limits (address, IP, hour, day) (new)\nMail sender (SMTP submission, TLS only) (new)\nmail.smtp settings (off by default) (new)\nPassword file (owner writes it) (new)\nGoogle SMTP relay (or any SMTP server) (new)\nInvited person (opens the link)\nAdmin → Identity service: create invite\nIdentity service → Send limits: may send? (new)\nIdentity service → Mail sender: address and link (new)\nmail.smtp settings → Mail sender: read at start (new)\nPassword file → Mail sender: read on send (new)\nMail sender → Google SMTP relay: STARTTLS 587 (new)\nGoogle SMTP relay → Invited person: email (new)\n\nAdmin (asks to mail an invitation)\nIdentity service (send_email, fresh passkey) (changed)\nSend limits (admin, recipient, domain) (changed)\nMail sender (STARTTLS or implicit TLS) (new)\nmail.smtp settings (off by default) (new)\nPassword file (owner writes it) (new)\nGoogle SMTP relay (or any SMTP server) (new)\nInvited person (opens the link)\nAdmin → Identity service: create invite\nIdentity service → Send limits: may send? (new)\nIdentity service → Mail sender: address and link (new)\nmail.smtp settings → Mail sender: read at start (new)\nPassword file → Mail sender: read on send (new)\nMail sender → Google SMTP relay: TLS 587 or 465 (changed)\nGoogle SMTP relay → Invited person: email (new)",
   "title": "Gateway mail sender: parts",
   "width": 936
 }
