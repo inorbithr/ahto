@@ -278,9 +278,11 @@ func Env(prefix string, lookup func(string) (string, bool)) Source {
 	})
 }
 
-// rawValue is the value of a variable for f. In a list with commas alone, a quote
-// or an empty entry is refused: kept as part of a value it would make, for
-// example, a pattern that silently matches nothing.
+// rawValue is the value of a variable for f. A list type that decodes itself gets
+// the text as it is, unless it is YAML: which separators it takes is its own rule.
+// In any other list with commas alone, a quote or an empty entry is refused: kept
+// as part of a value it would make, for example, a pattern that silently matches
+// nothing.
 func rawValue(f Field, v string) (any, error) {
 	kind, text := f.Kind(), strings.TrimSpace(v)
 	switch {
@@ -295,6 +297,8 @@ func rawValue(f Field, v string) (any, error) {
 			return nil, errors.New("is a list of plain values: an entry is a list or a map")
 		}
 		return doc.Content[0], nil
+	case reflect.PointerTo(f.Type).Implements(yamlUnmarshaler):
+		return Raw(v), nil
 	case kind == Map:
 		return nil, errors.New("is a map: write it as {key: value}")
 	case !f.Plain():
@@ -311,7 +315,10 @@ func rawValue(f Field, v string) (any, error) {
 	return list, nil
 }
 
-var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
+var (
+	textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
+	yamlUnmarshaler = reflect.TypeFor[yaml.Unmarshaler]()
+)
 
 // keys lists the path of every setting in fs.
 func keys(fs []Field) [][]string {

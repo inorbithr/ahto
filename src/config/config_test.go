@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.yaml.in/yaml/v4"
 )
 
 func lookup(m map[string]string) func(string) (string, bool) {
@@ -234,6 +236,32 @@ func TestEnvList(t *testing.T) {
 	for _, v := range []string{",", "a,,b", "a,", "[a, b", "[*, a]", "[a] b", "[{a: b}]", `"a"`, "'a,b'", "a\nb"} {
 		if got, err := load(v); err == nil || !strings.Contains(err.Error(), "X_PEERS") {
 			t.Errorf("%q: peers = %q, err = %v, want a refusal that names X_PEERS", v, got.Peers, err)
+		}
+	}
+}
+
+// words reads itself from text split at spaces or commas, as protocol.AddressList does.
+type words []string
+
+func (w *words) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		*w = strings.FieldsFunc(n.Value, func(r rune) bool { return r == ',' || r == ' ' })
+		return nil
+	}
+	return n.Decode((*[]string)(w))
+}
+
+// A list type that decodes itself gets the text of its variable unchanged, and a YAML list as one.
+func TestEnvOwnDecoder(t *testing.T) {
+	type cfg struct {
+		Peers words `yaml:"peers"`
+	}
+	for v, want := range map[string]words{
+		"a": {"a"}, "a,b": {"a", "b"}, "a b": {"a", "b"}, " a, b , ": {"a", "b"}, ",": {}, "[a, b]": {"a", "b"},
+	} {
+		got, err := Load[cfg](context.Background(), Development, Env("X_", lookup(map[string]string{"X_PEERS": v})))
+		if err != nil || !slices.Equal(got.Peers, want) {
+			t.Errorf("%q: peers = %q, %v, want %q", v, got.Peers, err, want)
 		}
 	}
 }

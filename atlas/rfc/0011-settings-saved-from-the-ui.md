@@ -339,8 +339,10 @@ a missing file must stop the start and name the path.
 Found (read in `src/config/source.go` and tried, 2026-12-22):
 
 - `Env` handed every variable over as one plain YAML scalar. A setting that is a list or a map
-  then never decoded: any value of `AHTO_NEVER_SHARE`, `AHTO_LAKE_LOCATIONS` and the other list
+  then never decoded: any value of `AHTO_NEVER_SHARE`, `AHTO_LAKE_LOCATIONS` and most other list
   settings stopped the settings from loading, also in the form `.env.example` documents (`[a, b]`).
+  `protocol.trusted_proxies` and `protocol.sign_in_peers` did work: their type (`AddressList`) reads
+  a text with commas or spaces itself.
 - `Dir` skipped each file that is absent. A folder with none of them gave no settings and no error,
   so the program started with the defaults. A container runtime makes such an empty folder when the
   file to mount is missing. A path that does not exist was refused already.
@@ -350,6 +352,8 @@ Decided:
 - `Env` reads the variable by the setting's type. A list or a map is YAML text, as documented. A
   list of plain values is also read with commas (`a, b`). There a quote or an empty entry is refused
   with the variable's name, because a pattern that keeps a quote matches nothing without a word.
+- A list type that decodes itself keeps getting the text as it is, so every form of the two address
+  settings that worked still works. New for them: `[a, b]` in a variable is read as a list.
 - A list from a variable replaces the list from the files, as every later layer does.
 - `Dir` refuses a folder in which it read no file, and names the folder and the files it looked
   for. **This changes one case**: a folder that is empty, or that only has another environment's
@@ -359,6 +363,7 @@ Rejected: a warning in the log for the empty folder (the gateway would still run
 settings the operator wrote), and splitting on commas inside each setting's own code.
 
 Built: `Request.Fields`, `rawValue` and the check in `Dir` (`src/config/source.go`); tests
-`TestDirWithoutSettings`, `TestEnvList`, `TestEnvMap` (`src/config/config_test.go`) and
+`TestDirWithoutSettings`, `TestEnvList`, `TestEnvOwnDecoder`, `TestEnvMap`
+(`src/config/config_test.go`), `TestAddressListFromVariable` (`cli/neversignin_test.go`) and
 `TestNeverShareFromVariable` (`cli/neversignin_test.go`). Settings load once at start and on a
 reload, so no request path changes.
