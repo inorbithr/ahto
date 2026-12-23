@@ -707,12 +707,15 @@ stays in `forgotten` after the text is gone, and a hash of a short text can be g
     history_events(owner_no, id, happened TIMESTAMPTZ, day DATE, program, model, session, thread, parent,
       project, kind, who, whom, tool, file, command, text, bytes, error, call,
       tokens_in, tokens_out, tokens_cached, cost, ref, body, source, held_back, PRIMARY KEY (owner_no, id))
-    history_lessons(owner_no, id, scope, applies_when, rule, said, by, proof VARCHAR[], since, replaced_by, state)
     history_sealed_files(owner_no, day, name, rows, ids_sha256, sealed_at)
     history_sources(owner_no, source, generation, bytes, newest, forgot)   -- how far each file was taken
     history_forgotten(owner_no, what, id, at_time, done_at)     -- ids only, no words
 
 `at` is a reserved word in DuckDB 2 and is not used as a column name.
+
+Lessons have no table here (changed 2026-12-23, RFC 0067): they are entries of the role record, which can be
+shared, and their proof points to a row of this store. `ForgetHistory` asks the role record to forget the
+lessons whose proof it removed.
 
 **Calls**
 
@@ -880,7 +883,8 @@ year, not after somebody finds the search slow.
    forget at its next start; and a search for the
    forgotten words in the raw bytes of every file in the folder finds nothing after `done_at`, for an
    open and for a sealed day.
-7. Lessons: refused without a proof that exists and an `applies_when`.
+7. Lessons: built in the role record (RFC 0067). Here only: a proof that names a row is checked, and a
+   forgotten proof takes its lesson along.
 8. The word index, before the first full year.
 9. Later: bodies, encrypted files.
 
