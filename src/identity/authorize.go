@@ -329,6 +329,7 @@ type nameKind uint8
 
 const (
 	ofRepo     nameKind = iota // a repository: its name or id
+	ofTaskRepo                 // a repository a task or its issue names, which may never have been in this lake
 	ofTask                     // a task, a project (a root task) or a role ("project/name")
 	ofArtifact                 // an artifact
 	ofBlob                     // a stored blob: its sha256
@@ -345,6 +346,8 @@ type named struct {
 // caller, which only a blob is judged by; no answer is judged by its blobs.
 func (s *Service) barredAs(k nameKind, name string, private bool) bool {
 	switch k {
+	case ofTaskRepo:
+		return s.barredRepo(name)
 	case ofTask:
 		return s.barredTask(name)
 	case ofArtifact:
@@ -646,12 +649,17 @@ func stringField(d protoreflect.MessageDescriptor, name protoreflect.Name) proto
 // repoFields and task_id everywhere, and in the packages of tasks and artifacts the ends of a
 // link, a parent, a project and an artifact's id. A record is judged by every one of them. A
 // Task carries its repository and its issue, and its parent_id stands for the tasks above it
-// (every answer that holds a Task fills them), so its own id is not here.
+// (every answer that holds a Task fills them), so its own id is not here. A repository there is
+// judged as barredTask judges it, so a task and those below it get one verdict.
 func refFields(d protoreflect.MessageDescriptor) []named {
 	var out []named
+	repo := ofRepo
+	if d.ParentFile().Package() == taskService.Parent() {
+		repo = ofTaskRepo
+	}
 	for _, fd := range repoFields(d) {
 		if !fd.IsList() {
-			out = append(out, named{fd, ofRepo})
+			out = append(out, named{fd, repo})
 		}
 	}
 	out = addNamed(out, d, ofTask, "task_id")

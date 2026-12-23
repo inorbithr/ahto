@@ -176,13 +176,8 @@ func TestNeverShareChildTasksEndToEnd(t *testing.T) {
 	if _, err := st.RemoveTask(t.Context(), &taskv1.RemoveTaskRequest{Id: gone}); err != nil {
 		t.Fatal(err)
 	}
-	rpc := func(name, verb string) *transcode.Rpc {
-		r := rpcOf(t, "task", taskv1.File_ahto_task_v1_task_proto.Services().ByName("TaskService").Methods().ByName(protoreflect.Name(name)))
-		r.Bindings = []transcode.Binding{{Verb: verb}}
-		return r
-	}
 	for who, c := range map[string]*protocol.Caller{"admin": admin, "visitor": visitor} {
-		get := rpc("GetTask", http.MethodGet)
+		get := taskRPC(t, "GetTask", http.MethodGet)
 		for _, id := range []string{barred, child, leaf, mixed, goneLeaf} {
 			if _, err := f.svc.Authorize(c, get, &taskv1.GetTaskRequest{Id: id}); err == nil {
 				t.Errorf("%s: GetTask of a task under a barred project is allowed (%s)", who, id)
@@ -193,7 +188,7 @@ func TestNeverShareChildTasksEndToEnd(t *testing.T) {
 				t.Errorf("%s: GetTask under the open project: %v", who, err)
 			}
 		}
-		list := rpc("ListTasks", http.MethodGet)
+		list := taskRPC(t, "ListTasks", http.MethodGet)
 		req := &taskv1.ListTasksRequest{}
 		if _, err := f.svc.Authorize(c, list, req); err != nil {
 			t.Fatalf("%s: ListTasks: %v", who, err)
@@ -230,13 +225,13 @@ func TestNeverShareChildTasksEndToEnd(t *testing.T) {
 	if n := len(late.GetTasks()); n != 2 {
 		t.Fatalf("control: the store lists %d late tasks, want 2", n)
 	}
-	if err := filterAnswer(t, f, admin, rpc("ListLate", http.MethodGet), late); err != nil {
+	if err := filterAnswer(t, f, admin, taskRPC(t, "ListLate", http.MethodGet), late); err != nil {
 		t.Fatal(err)
 	}
 	if got := late.GetTasks(); len(got) != 1 || got[0].GetTask().GetId() != openLeaf {
 		t.Errorf("ListLate serves %v, want only the task of the open project", got)
 	}
-	w := rpc("SetState", http.MethodPost)
+	w := taskRPC(t, "SetState", http.MethodPost)
 	if _, err := f.svc.Authorize(admin, w, &taskv1.SetStateRequest{Id: leaf}); status.Code(err) != codes.PermissionDenied {
 		t.Errorf("SetState under a barred project = %v, want PermissionDenied", err)
 	}

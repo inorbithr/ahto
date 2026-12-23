@@ -352,6 +352,11 @@ Decided and built:
   project on the list and keeps its neighbours.
 - Each task is judged once per answer. Its children reuse the verdict.
 - A miss of `PlanTasks` and `ListLate` carries its task's `parent_id` for the same reason.
+- `repository_id` and an issue's `repo` in the task package are judged by the listed name as well as
+  by the repositories in this lake (`barredRepo`), the same for a request, an answer and
+  `RepositoriesOf`. A task can name a repository this node never had. Other packages keep their rule.
+- `TestNeverShareTaskTrees` builds random trees and compares every read that serves tasks with the
+  rule worked out by hand.
 - An ancestor the store does not know has no say. It cannot occur in a normal answer: task rows are
   marked as removed and never deleted one by one.
 

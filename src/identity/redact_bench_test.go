@@ -90,10 +90,7 @@ func BenchmarkRedactTaskList(b *testing.B) {
 		}
 		return r.GetTask().GetId()
 	}
-	list := &transcode.Rpc{
-		Backend: "task", Bindings: []transcode.Binding{{Verb: http.MethodGet}},
-		Method: taskv1.File_ahto_task_v1_task_proto.Services().ByName("TaskService").Methods().ByName("ListTasks"),
-	}
+	list := taskRPC(b, "ListTasks", http.MethodGet)
 	for _, size := range [][2]int{{10, 10}, {50, 10}} {
 		root := add("")
 		for range size[0] {
