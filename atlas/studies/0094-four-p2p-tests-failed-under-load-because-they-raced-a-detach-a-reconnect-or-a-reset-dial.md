@@ -116,6 +116,18 @@ Proof (macOS, 2026-12-22):
 
 Not proven: Windows, and a live network between two machines.
 
+## 2026-12-23: a fifth one, the bounds of the phone hub
+
+`TestPhoneHubPendingAndResultBounds` failed once in CI with `pending = 63` (issue 2022). The hub keeps 64 events for the
+app, and the phone's arrival is one of them. The test sent 64 answers without reading any, so with a reader that was
+not scheduled meanwhile the last answer found no place and was refused as busy, as it should be.
+
+- **Shown.** With a reader that waits 2 ms after the hello, the old test failed 5 times of 5 with `pending = 63`, and the
+  new one passed 5 times of 5. Without the wait the old one failed once in 11,000 runs on a laptop.
+- **Fixed.** The test reads up to each answer's event before it sends the next answer. The hub did not change.
+
+Diagram: none (one test, no part changed)
+
 ## 2026-12-23: saving read the network settings without the lock (issue 2029)
 
 Diagram: art-308801e788618b5dd197 (artifacts/diagrams/network-settings-lock.json)
@@ -131,3 +143,4 @@ they take a lock of their own, so no new order of locks exists.
 
 `TestSetPeersWhileSaving` fails under the race detector on the old code, in all four readers, and
 passes on the new one, 3 of 3 together with the address, last-seen, reload and bootstrap tests.
+||||||| 6017f32ea
