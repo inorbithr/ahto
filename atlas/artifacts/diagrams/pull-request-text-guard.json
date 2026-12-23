@@ -1,0 +1,127 @@
+{
+  "artifact": "art-b577c4d7ab0154dbb41d",
+  "edges": [
+    {
+      "from": "pr",
+      "label": "event",
+      "style": "event",
+      "to": "wf"
+    },
+    {
+      "from": "main",
+      "label": "sparse checkout",
+      "state": "new",
+      "style": "data",
+      "to": "wf"
+    },
+    {
+      "from": "wf",
+      "label": "body in env",
+      "state": "new",
+      "style": "call",
+      "to": "sh"
+    },
+    {
+      "from": "sh",
+      "label": "reads",
+      "state": "new",
+      "style": "call",
+      "to": "api"
+    },
+    {
+      "from": "wf",
+      "label": "errors",
+      "state": "new",
+      "style": "fail",
+      "to": "red"
+    },
+    {
+      "from": "test",
+      "label": "proves",
+      "state": "new",
+      "style": "call",
+      "to": "sh"
+    }
+  ],
+  "height": 322,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "text, head, changed files",
+      "h": 60,
+      "id": "pr",
+      "kind": "web",
+      "name": "Pull request",
+      "w": 190,
+      "x": 20,
+      "y": 130
+    },
+    {
+      "detail": "pull_request_target, read only",
+      "h": 60,
+      "id": "wf",
+      "kind": "app",
+      "name": "pr-body.yml",
+      "state": "changed",
+      "w": 210,
+      "x": 280,
+      "y": 130
+    },
+    {
+      "detail": "workflow and script source",
+      "h": 56,
+      "id": "main",
+      "kind": "db",
+      "name": "main",
+      "w": 210,
+      "x": 280,
+      "y": 20
+    },
+    {
+      "detail": "headings, follow-ups, mermaid, pictures",
+      "h": 60,
+      "id": "sh",
+      "kind": "file",
+      "name": "scripts/pr-text.sh",
+      "state": "new",
+      "w": 270,
+      "x": 570,
+      "y": 130
+    },
+    {
+      "detail": "file names and blob ids",
+      "h": 60,
+      "id": "api",
+      "kind": "cloud",
+      "name": "GitHub API",
+      "w": 200,
+      "x": 920,
+      "y": 130
+    },
+    {
+      "detail": "quotes the line, prints the picture line",
+      "h": 56,
+      "id": "red",
+      "kind": "web",
+      "name": "Red run",
+      "state": "new",
+      "w": 210,
+      "x": 280,
+      "y": 250
+    },
+    {
+      "detail": "stand-in gh, mise pr-text:test, ci/checks.json",
+      "h": 56,
+      "id": "test",
+      "kind": "test",
+      "name": "pr-text-test.sh",
+      "state": "new",
+      "w": 270,
+      "x": 570,
+      "y": 250
+    }
+  ],
+  "text": "Pull request (text, head, changed files)\npr-body.yml (pull_request_target, read only) (changed)\nmain (workflow and script source)\nscripts/pr-text.sh (headings, follow-ups, mermaid, pictures) (new)\nGitHub API (file names and blob ids)\nRed run (quotes the line, prints the picture line) (new)\npr-text-test.sh (stand-in gh, mise pr-text:test, ci/checks.json) (new)\nPull request → pr-body.yml: event\nmain → pr-body.yml: sparse checkout (new)\npr-body.yml → scripts/pr-text.sh: body in env (new)\nscripts/pr-text.sh → GitHub API: reads (new)\npr-body.yml → Red run: errors (new)\npr-text-test.sh → scripts/pr-text.sh: proves (new)",
+  "title": "ahto: the guard on a pull request's text",
+  "width": 1136
+}

@@ -764,3 +764,64 @@ twice, the issue numbers and the task ids shown in the implementing PR.
 - 2026-12-17: update written from origin/main at 448eee0b after a study of 150 PRs merged
   2026-12-03 to 2026-12-17 (232 follow-up bullets, 22 linked). Design only; the three build
   steps are filed as issues.
+
+## Update 2026-12-23: the pull request text check is built (in shell)
+
+Diagram: art-b577c4d7ab0154dbb41d
+
+### Asked (owner, 2026-12-23)
+
+Follow-ups are written but nothing is assigned: the check must require it. And a change that
+has a diagram should show the picture in its pull request. A drawing GitHub cannot read should
+be caught (on #2058 a semicolon in a sequence diagram's message ended the line and GitHub showed
+an error box).
+
+### Found (2026-12-23)
+
+- The only check of a pull request's text was three headings in `pr-body.yml`. F1 and F2 of the
+  2026-12-17 update were not built (#1757). No other code parses a pull request's text.
+- Mermaid 11 parses all 63 blocks of the last 100 merged and the open pull requests. It rejects
+  `;` followed by more text in a message, a note, a block label or a participant alias. It
+  accepts bare `<` and `>`. DOMPurify, which it cleans labels with, removes `<head commit>`.
+- A picture at `raw.githubusercontent.com/<repo>/<head commit>/<path>` is still served after the
+  pull request is squash merged (tried on three merged ones).
+
+### Decisions
+
+- **T1. Shell in `scripts/pr-text.sh`, not the Go parser of F1 and F2.** `go run` in the
+  workflow would run the pull request's copy, so a pull request could weaken its own check. A
+  script taken from `main` cannot be changed by the pull request, needs no toolchain, and is
+  tested by `mise run pr-text:test`. When #1758 is built there must still be one parser: it
+  takes these rules to Go and the script calls a binary built from `main`, or the script goes.
+- **T2. `pull_request_target`, read only.** As in `gate-files.yml`: the workflow and the script
+  come from `main`, the head is never checked out, the permissions are `contents: read` and
+  `pull-requests: read`, and the text arrives in an environment variable.
+- **T3. A point needs where the work is kept and who has it.** A task id or an issue (not the
+  pull request itself), and `ahto-<lane>`, `@login` or "the owner". "None" passes when it is
+  followed by nothing or by punctuation; "None in code. ..." does not. "Done in #n" passes. A
+  line that only introduces sub-points passes when each of them does.
+- **T4. The check prints the picture's line; it does not write it.** A job that writes into the
+  text needs `pull-requests: write` on a run that pull requests from forks start. That token
+  can edit any pull request's text and title, the text update has no precondition so it can
+  overwrite the author's edit, and its own edits start no new run. Reading is enough: the red
+  line is pasted once. An older commit in the address stays good while it holds the same
+  picture, so only a changed picture asks for a new line.
+- **T5. Drawings: four mistakes, no parser.** A block that is never closed, an unknown first
+  word, a `;` that ends a sequence line early, and `<like this>` in a sequence text. Bare `<`
+  and `>` pass, because they render. A full parser would be a package from the network in a
+  check that has none.
+- No cut-off date (F2a): the pull requests open on 2026-12-23 pass, except a bot's, which is
+  skipped.
+
+### Built and measured
+
+`scripts/pr-text.sh`, its test, the workflow, the `pr-text:test` task and its `ci/checks.json`
+entry. Over the last 100 merged pull requests (text rules only): 51 would have been stopped by a
+follow-up with no task or name (90 points, among them four that start "None in ..." or "None
+for ..."), one by a drawing (#1997, `<head commit>`), five by a missing heading (all from a bot,
+which the workflow skips). No false alarm of the drawing rules was found.
+
+Not covered: the check does not look the task up, so a made-up or unassigned id passes; work
+written after "None." in the same paragraph passes; a name is taken on its form; mistakes in
+other kinds of drawing and other sequence mistakes pass.
+

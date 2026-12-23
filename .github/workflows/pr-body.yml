@@ -1,30 +1,40 @@
-# Checks that a pull request out of draft keeps the template's proof sections: "Proof",
-# "Not proven live" and "Follow-ups" (CONTRIBUTING.md). Dependabot's pull requests are
-# skipped. The body is read from the event through an environment variable, never
-# interpolated into the script.
+# Checks a pull request's text (RFC 0046, update 2026-12-23): the template's headings, a task or
+# issue and a name on every follow-up, drawings GitHub can read, and the picture of a change that
+# has a diagram. The rules are in scripts/pr-text.sh.
+# pull_request_target takes this file and the script from main, so the pull request's own copy
+# decides nothing here. It never checks out or runs the pull request's code: the script reads the
+# text and, through the API, the names of the changed files. Nothing is written.
 name: pr-body
 
 on:
-  pull_request:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] reads main's copy only, never the pull request's code
     types: [opened, edited, reopened, ready_for_review, synchronize]
 
 permissions: {}
+
+concurrency:
+  group: pr-body-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   sections:
     if: ${{ !github.event.pull_request.draft && github.event.pull_request.user.type != 'Bot' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
-      - name: Check the proof sections
-        env:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts
+      - env:
           BODY: ${{ github.event.pull_request.body }}
-        run: |
-          missing=0
-          for h in "## Proof" "## Not proven live" "## Follow-ups"; do
-            if ! printf '%s\n' "$BODY" | tr -d '\r' | sed 's/[[:space:]]*$//' | grep -qxF "$h"; then
-              echo "::error::The pull request body has no \"$h\" section (see .github/PULL_REQUEST_TEMPLATE.md)."
-              missing=1
-            fi
-          done
-          exit "$missing"
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: scripts/pr-text.sh

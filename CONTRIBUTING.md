@@ -64,9 +64,11 @@ Every issue gets labels so anyone can see how urgent it is and where it lands:
 - A change to a file that decides what CI checks (`.github/`, `ci/`, `scripts/`, a mise file, the
   lint rules) stays red on `gate-files` until a code owner comments `gate: yes <head commit>`.
 - The body keeps the template's sections. **Not proven live** says what only a unit test, a
-  mock or another setup shows. **Follow-ups** links an issue for each piece of work left for
-  later; work named only in a pull request's text gets lost. A known security hole is fixed in
-  the pull request, never left as a follow-up.
+  mock or another setup shows. **Follow-ups** says "None", or ends each point with a task or
+  an issue and who has it (`Task 01MAJ03R63JBXGWT541GS43ZCR, ahto-engineer.`); work named only
+  in a pull request's text gets lost. A known security hole is fixed in the pull request, never
+  left as a follow-up. A pull request with a `Diagram:` line shows the picture it draws. The
+  `pr-body` run prints what to write (`scripts/pr-text.sh`).
 - A pull request leaves draft only after a review by someone other than its author. A report
   that the work is done is checked against the diff, not taken on trust.
 - By contributing, you agree that your contribution is licensed under the
