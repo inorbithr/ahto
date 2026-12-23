@@ -1001,7 +1001,9 @@ targets are refused without one:
 - `Asker.Ask(ctx, Question) (yes bool, err error)` blocks until the owner answers or `ctx` ends, at
   `Until` or when the gate closes. It returns as soon as `ctx` ends.
 - A question the owner dismisses is a no (`false, nil`), not an error. An error means nobody
-  answered. The error `ErrNotShown`, plain or wrapped, means nobody saw the question.
+  answered. The error `ErrNotShown`, plain or wrapped, means nobody saw the question. Any other
+  error counts as a person asked: only a clear "nobody saw it" leaves the target open, since what
+  is unclear has to lead to fewer questions, not more.
 - `Question` holds the ask id, run id, program, pane id (optional, passed by whoever starts the run;
   never a pane's secret token), the project folder's name, host, port, the reason, first asked, the
   tries so far and valid until. No resolved address, and never a path, query, header or body.
@@ -1117,7 +1119,7 @@ the start line and lets the tab run it, so the program is not a child of the gat
 | --- | --- |
 | R21. Before the queries of R6 the launcher ends any half-sent control sequence, with `CAN` and then `ST`, so its query is not swallowed. It then turns off what the program may have left on in the outer terminal: the alternate screen, mouse and focus reports, bracketed paste, application cursor and keypad keys, the keyboard protocol, synchronized output, the scroll region, the character set; and it shows the cursor. | A program that stops inside an OSC, DCS or CSI sequence: the query is still answered. A program that turns each of these on and is killed: each is off afterwards. |
 | R22. The launcher checks from outside the sandbox that no process of the run is left, and says so on the terminal when it cannot tell. A helper inside the profile is in the same sandbox as the program, which can kill it, so the helper's word is not the proof. | A program that kills the helper and leaves a detached child: the launcher reports the child gone only if it is, and otherwise says it cannot tell. Unproven on macOS. |
-| R23. A helper that signals every process it may signal first proves that signal 0 to a known process outside the run is refused (`EPERM`, not merely no such process). If it is not refused, it signals nothing: under a wrong profile that signal would end the owner's session. | With a stand-in that allows the signal, nothing is signalled. On the platform, two runs with the same profile text do not count as one sandbox: each is refused signal 0 to the other. Unproven. |
+| R23. A helper that signals every process it may signal first proves that signal 0 to a known process outside the run is refused (`EPERM`, not merely no such process). That process belongs to the same user, best the launcher itself: a process of root always answers `EPERM`, also without a sandbox, and would prove nothing. If it is not refused, it signals nothing: under a wrong profile that signal would end the owner's session. | With a stand-in that allows the signal, nothing is signalled. On the platform, two runs with the same profile text do not count as one sandbox: each is refused signal 0 to the other. Unproven. |
 
 With `SIGKILL` none of this runs (below).
 
@@ -1142,7 +1144,7 @@ not flushed and the terminal's modes are not restored.
 | Rule | Test |
 | --- | --- |
 | R7. The program may open `/dev/tty` and its own pty by literal path, and no other terminal device; no `ioctl` on another terminal. | Golden profile: no `/dev/tty*` pattern. On the platform: opening the outer terminal fails. |
-| R8. On the network it reaches its own run's gate port and nothing else, the ports of other gates and other loopback services included. No name lookup leaves the machine. Each Mach service the profile ends up with, those `system.sb` brings in included, is checked one by one and denied unless the run needs it (`cfprefsd`, for one, serves other programs' settings, and its shared memory is allowed there too). | From inside: a second listener on loopback cannot be reached; a lookup of a made-up name sends nothing out; a lookup of each listed Mach service that is not needed is refused. Unproven on macOS. |
+| R8. On the network it reaches its own run's gate port and nothing else, the ports of other gates and other loopback services included. No name lookup leaves the machine. Each Mach service the profile ends up with, those `system.sb` brings in included, is checked one by one and denied unless the run needs it (`cfprefsd`, for one, serves other programs' settings, and its shared memory is allowed there too). `system.sb` allows the lookup of every XPC service only for a profile compatible with version 1, so the profile uses a newer version or, after the import, denies `(xpc-service-name-prefix "")`; the self-test decides. | From inside: a second listener on loopback cannot be reached; a lookup of a made-up name sends nothing out; a lookup of each listed Mach service that is not needed is refused. Unproven on macOS. |
 | R9. It cannot read the process list of the machine, nor the arguments, environment or descriptors of a process outside the run. On macOS these come through `sysctl` (`kern.proc`, `kern.procargs2`), so R12 does not cover them; after the import of `system.sb` the profile denies `sysctl-read` for names starting `kern.proc`, denies `process-info*`, and then allows `process-info*` for the process itself. | From inside: the launcher, the gate and a marker process are not listed and cannot be read, by `kern.proc` and by `kern.procargs2`. Unproven on macOS; the provider's self-test decides. |
 | R10. The file named by `--policy` lies outside the project and every folder the run may write, after links are followed, and no link on the way to it sits in such a folder. It is opened once; the checks are made on that open file and the policy is read from it. | A policy file in the project, and a link to one, are refused; so is a file swapped after the open (the opened one is read). A hard link made in the project to a readable file outside is refused or cannot be written through. |
 | R11. The starter names folders the run is closed out of. They are applied after the policy file: a policy path equal to or inside one is refused, and one inside a listed folder is hidden. A policy file cannot open them. | Table test of the built policy. |
@@ -1176,7 +1178,7 @@ not work inside.
 | R18. Once the channel has ended, a new question is refused at once without asking, open ones end as not answered, and a yes already given stays. Listed hosts work as before. | Close the pair with a question open. |
 | R19. An answer counts once: each id takes the first answer, a second one, an unknown id and an answer after the question ended change nothing. An answer is written before the other side calls it sent. | Table test with a test peer. |
 | R20. Nothing of the channel is in the program's environment, files or open descriptors. The launcher never receives it. | From inside: `env` and `/proc/self/fd` (Linux) show none of it. |
-| R25. The gate ends with the run, not with the tab: the launcher holds one connection to the gate, and when it closes, however the launcher ended, the gate closes every tunnel and stops. The hold is proven with a second random value that the launcher gets and the program never does, since the program can reach the port (R8). A gate that gets no hold within a short time ends. | Close the hold: the gate is gone and its tunnels are closed. A hold without the value, and a second hold, are refused. |
+| R25. The gate ends with the run, not with the tab: the launcher holds one connection to the gate, and when it closes, however the launcher ended, the gate closes every tunnel and stops. The hold is proven with a second random value that the launcher gets and the program never does, since the program can reach the port (R8). The launcher makes its hold before the program starts and takes the value out of the program's environment; a second hold is refused, so the value is worthless afterwards, even to a program that could read the launcher's environment. A gate that gets no hold within a short time ends. When the launcher reports that no process of the run is left (R22), the gate ends and frees the port. When the launcher cannot tell, or goes without a report, the gate closes all tunnels, keeps the port and refuses everything until the tab closes. | Close the hold with the report: the gate is gone and its tunnels are closed. Close it without one: the tunnels are closed, the port stays taken and refuses. A hold without the value, and a second hold, are refused. |
 
 Messages from the gate: `hello` (protocol version, the port and password the start line needs,
 the value for the launcher's hold (R25), whether "always" can be kept), `ask` (id, host, port, reason, seconds left, tries), `tries`, `end`
@@ -1212,9 +1214,9 @@ questions.
 **Without a channel** (a shell, CI, ssh, the gateway's container) `Gate.Ask` stays nil and a target
 that is not listed is refused at once, as today. Test: the existing gate tests.
 
-**What this does not close.** A process left behind that R22 could not see can still reach whatever
-later listens on the gate's old port; keeping that port bound, refusing everything, until the tab
-closes would close this, and is not decided. The program learns from the refusal text whether a person answered. A
+**What this does not close.** The old port is kept only when needed (R25). Known limit: once the
+tab has closed, the port is free again, and a process left behind that R22 could not see can reach
+whatever later listens on it. The program learns from the refusal text whether a person answered. A
 process of the same user outside the sandbox can read a gate's password from a process's
 environment or memory. A yes to a long or odd name is itself a way out (above).
 
