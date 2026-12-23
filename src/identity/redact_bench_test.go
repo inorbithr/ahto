@@ -76,6 +76,21 @@ func BenchmarkRedact(b *testing.B) {
 	run("repositories_100_drop_10", never, rpc("source", src, "ListRepositories"), fill(some))
 	run("tasks_100", never, rpc("task", task, "ListTasks"), func() proto.Message { return tl })
 	run("task", never, rpc("task", task, "GetTask"), func() proto.Message { return one })
+	// One message of an open stream: the function is made once, when the stream opens.
+	b.Run("stream_message", func(b *testing.B) {
+		if err := f.svc.Shares.SetNever(never); err != nil {
+			b.Fatal(err)
+		}
+		edit := f.svc.Redact(&x, rpc("source", src, "WatchSnapshots"))
+		rows, m := []*sourcev1.RepositorySnapshot{{Repo: "1"}}, &sourcev1.WatchSnapshotsResponse{}
+		b.ReportAllocs()
+		for b.Loop() {
+			m.Repositories = append(m.Repositories[:0], rows...)
+			if err := edit(m); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
 
 // BenchmarkRedactTaskList is the filter of one ListTasks answer from a real store: a project of

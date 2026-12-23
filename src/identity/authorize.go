@@ -334,6 +334,7 @@ const (
 	ofArtifact                 // an artifact
 	ofBlob                     // a stored blob: its sha256
 	ofSkip                     // "name: reason", a repository a sync left out
+	ofBuild                    // a build's repository, as openCached keeps it
 )
 
 // named is a field that holds a name, or a list of names, of one kind.
@@ -432,8 +433,12 @@ func repoFields(d protoreflect.MessageDescriptor) []protoreflect.FieldDescriptor
 // lists of tasks and activity. An answer that is itself such a record is refused as not found on a read, and comes
 // back empty on a write, which has happened by then and must not read as failed. Totals and
 // counts that a backend summed over every repository are not recomputed (atlas/rfc/0062).
+// For a stream the function is returned with no list too, so a list set while it is open holds.
 func (s *Service) Redact(c *protocol.Caller, rpc *transcode.Rpc) func(proto.Message) error {
-	if !s.on() || !s.Shares.Barring() || rpc.Method.Parent().FullName() == service {
+	// A stream outlives the list it was opened under, so it always gets the function and asks
+	// about the list for each message.
+	stream := rpc.Streaming()
+	if !s.on() || s.Shares == nil || !stream && !s.Shares.Barring() || rpc.Method.Parent().FullName() == service {
 		return nil
 	}
 	var cred []byte
@@ -447,7 +452,7 @@ func (s *Service) Redact(c *protocol.Caller, rpc *transcode.Rpc) func(proto.Mess
 		return nil
 	}
 	read := protocol.ReadOnly(rpc)
-	return func(m proto.Message) error {
+	edit := func(m proto.Message) error {
 		if !s.scrub(m.ProtoReflect(), map[nameKey]bool{}) {
 			return nil
 		}
@@ -456,6 +461,15 @@ func (s *Service) Redact(c *protocol.Caller, rpc *transcode.Rpc) func(proto.Mess
 		}
 		proto.Reset(m)
 		return nil
+	}
+	if !stream {
+		return edit
+	}
+	return func(m proto.Message) error {
+		if !s.Shares.Barring() {
+			return nil
+		}
+		return edit(m)
 	}
 }
 
@@ -487,6 +501,17 @@ func (s *Service) scrubPlanned(m protoreflect.Message, p *scrubPlan, seen map[na
 	}
 	for _, fd := range p.one {
 		if m.Has(fd) && s.scrub(m.Get(fd).Message(), seen) {
+			return true
+		}
+	}
+	for _, fd := range p.unbuilt {
+		if !m.Has(fd) {
+			continue
+		}
+		sub := m.Get(fd).Message()
+		q := *planOf(sub.Descriptor())
+		q.builds = nil
+		if s.scrubPlanned(sub, &q, seen) {
 			return true
 		}
 	}
@@ -553,12 +578,39 @@ func (s *Service) rowBarred(e protoreflect.Message, p *scrubPlan, seen map[nameK
 	if p.key != nil && s.Shares.Barred(e.Get(p.key).String()) {
 		return true
 	}
+	for _, f := range p.builds {
+		if f.text != nil && e.Get(f.text).String() == "" || !s.Shares.Barring() {
+			continue
+		}
+		if !s.openCached(seen, e.Get(f.repo).String()) {
+			return true
+		}
+	}
 	for _, f := range p.refs {
 		if v := e.Get(f.fd).String(); v != "" && s.barredCached(seen, f.kind, v) {
 			return true
 		}
 	}
 	return false
+}
+
+// openCached says whether ref is a repository the lake holds that is not on the list, asked
+// once for each name of an answer. No name, and one the lake no longer holds, are not.
+func (s *Service) openCached(seen map[nameKey]bool, ref string) bool {
+	k := nameKey{ofBuild, ref}
+	barred, ok := seen[k]
+	if !ok {
+		barred = true
+		if ref != "" && s.Resolve != nil {
+			if _, key, held := s.Resolve(ref); held {
+				barred = s.Shares.Barred(key)
+			}
+		}
+		if seen != nil {
+			seen[k] = barred
+		}
+	}
+	return !barred
 }
 
 // barredCached is barredAs, asked once for each name of an answer.
@@ -589,6 +641,29 @@ type scrubPlan struct {
 	// answer has too, can be.
 	asks  []named
 	below []protoreflect.FieldDescriptor
+	// The repositories a record of a service's text must name (buildRecords).
+	builds []buildRef
+	// Single messages judged as any other, but not by buildRecords.
+	unbuilt []protoreflect.FieldDescriptor
+}
+
+type buildRef struct {
+	repo protoreflect.FieldDescriptor
+	text protoreflect.FieldDescriptor // nil, or the field the name is only needed with
+}
+
+// buildRecords are the records that carry what a running service said, by the field that names
+// their build's repository. While there is a list, one that does not name a repository the lake
+// holds is barred: what it says cannot be judged (atlas/rfc/0062). A second field is needed only
+// when the text field it goes with is set.
+var buildRecords = map[protoreflect.FullName][][2]protoreflect.Name{
+	"ahto.debug.v1.TraceSummary":          {{"repository", ""}, {"error_repository", "error_message"}},
+	"ahto.debug.v1.CrashSummary":          {{"repository", ""}},
+	"ahto.debug.v1.Span":                  {{"repository", ""}},
+	"ahto.debug.v1.LogRecord":             {{"repository", ""}},
+	"ahto.debug.v1.Probe":                 {{"repository", ""}},
+	"ahto.debug.v1.GetProbeSitesResponse": {{"repository", ""}},
+	"ahto.debug.v1.Build":                 {{"repository", ""}},
 }
 
 type scrubList struct {
@@ -602,6 +677,8 @@ var recordParts = map[protoreflect.FullName]bool{
 	"ahto.debug.v1.Goroutine.frames":        true,
 	"ahto.debug.v1.GoroutineGroup.frames":   true,
 	"ahto.debug.v1.GetCrashResponse.groups": true,
+	"ahto.debug.v1.GetTraceResponse.spans":  true,
+	"ahto.debug.v1.GetTraceResponse.logs":   true,
 }
 
 // scrubPlans is keyed by descriptor and not by name: a message only takes the field descriptors
@@ -616,6 +693,13 @@ func planOf(d protoreflect.MessageDescriptor) *scrubPlan {
 	if d.FullName() == taskService.Parent().Append("Task") {
 		p.self = stringField(d, "id")
 	}
+	for _, f := range buildRecords[d.FullName()] {
+		ref := buildRef{repo: stringField(d, f[0])}
+		if f[1] != "" {
+			ref.text = stringField(d, f[1])
+		}
+		p.builds = append(p.builds, ref)
+	}
 	for i := 0; i < d.Fields().Len(); i++ {
 		fd := d.Fields().Get(i)
 		if fd.IsMap() || fd.Message() == nil {
@@ -628,7 +712,9 @@ func planOf(d protoreflect.MessageDescriptor) *scrubPlan {
 		if !names {
 			continue
 		}
-		if fd.IsList() {
+		if fd.FullName() == agentSpan {
+			p.unbuilt = append(p.unbuilt, fd)
+		} else if fd.IsList() {
 			p.lists = append(p.lists, scrubList{fd: fd, part: recordParts[fd.FullName()]})
 		} else {
 			p.one = append(p.one, fd)
@@ -637,6 +723,10 @@ func planOf(d protoreflect.MessageDescriptor) *scrubPlan {
 	v, _ := scrubPlans.LoadOrStore(d, p)
 	return v.(*scrubPlan)
 }
+
+// agentSpan is made from an agent's traffic and not from what a service sent, so it has no build
+// to name. What it does name is judged as anywhere.
+const agentSpan protoreflect.FullName = "ahto.debug.v1.GetAgentTurnResponse.span"
 
 // stringField is d's single string field of that name, or nil.
 func stringField(d protoreflect.MessageDescriptor, name protoreflect.Name) protoreflect.FieldDescriptor {

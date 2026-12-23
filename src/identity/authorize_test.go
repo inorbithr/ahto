@@ -1283,3 +1283,108 @@ func TestNeverShareTaskReads(t *testing.T) {
 		t.Errorf("history kept %v", hist.Ops)
 	}
 }
+
+// What a running service said is judged by the repository of its build. While there is a list, a
+// record that names none, or one the lake no longer holds, is held back from a caller off this
+// machine (atlas/rfc/0062).
+func TestNeverShareDebugRecords(t *testing.T) {
+	f, _, admin, owner, _ := neverFixture(t)
+	methods := debugv1.File_ahto_debug_v1_debug_proto.Services().ByName("DebugService").Methods()
+	edit := func(c *protocol.Caller, method string) func(proto.Message) error {
+		return f.svc.Redact(c, readRPC(t, "debug", methods.ByName(protoreflect.Name(method))))
+	}
+	// "1" is held and open, "3" is on the list, "99" is gone from the lake, "" is a build
+	// that maps to nothing.
+	for _, repo := range []string{"1", "3", "99", ""} {
+		open := repo == "1"
+		crashes := &debugv1.ListCrashesResponse{Crashes: []*debugv1.CrashSummary{{Id: "a", Panic: "boom", Repository: repo}}}
+		if err := edit(admin, "ListCrashes")(crashes); err != nil || (len(crashes.Crashes) == 1) != open {
+			t.Errorf("repository %q: crashes %v, %v", repo, crashes.Crashes, err)
+		}
+		crash := &debugv1.GetCrashResponse{Summary: &debugv1.CrashSummary{Repository: repo}, Raw: "panic: boom"}
+		if err := edit(admin, "GetCrash")(crash); (err == nil) != open {
+			t.Errorf("repository %q: one crash: %v", repo, err)
+		}
+		logs := &debugv1.ListLogsResponse{Logs: []*debugv1.LogRecord{{Body: "boom", Repository: repo}}}
+		if err := edit(admin, "ListLogs")(logs); err != nil || (len(logs.Logs) == 1) != open {
+			t.Errorf("repository %q: logs %v, %v", repo, logs.Logs, err)
+		}
+		probes := &debugv1.ListProbesResponse{Probes: []*debugv1.Probe{{Id: "p", Repository: repo}}}
+		if err := edit(admin, "ListProbes")(probes); err != nil || (len(probes.Probes) == 1) != open {
+			t.Errorf("repository %q: probes %v, %v", repo, probes.Probes, err)
+		}
+		sites := &debugv1.GetProbeSitesResponse{File: "a.go", Repository: repo}
+		if err := edit(admin, "GetProbeSites")(sites); (err == nil) != open {
+			t.Errorf("repository %q: probe sites: %v", repo, err)
+		}
+		targets := &debugv1.ListTargetsResponse{Targets: []*debugv1.Target{{Builds: []*debugv1.Build{{Version: "v", Repository: repo}}}}}
+		if err := edit(admin, "ListTargets")(targets); err != nil || (len(targets.Targets[0].Builds) == 1) != open {
+			t.Errorf("repository %q: builds %v, %v", repo, targets.Targets, err)
+		}
+		// One span or one log of another build holds back the whole trace.
+		for name, tr := range map[string]*debugv1.GetTraceResponse{
+			"span": {Summary: &debugv1.TraceSummary{Repository: "1"}, Spans: []*debugv1.Span{{Repository: "1"}, {Repository: repo}}},
+			"log":  {Summary: &debugv1.TraceSummary{Repository: "1"}, Spans: []*debugv1.Span{{Repository: "1"}}, Logs: []*debugv1.LogRecord{{Repository: repo}}},
+		} {
+			err := edit(admin, "GetTrace")(tr)
+			if (err == nil) != open || open && (len(tr.Spans) == 0 || name == "log" && len(tr.Logs) != 1 || name == "span" && len(tr.Spans) != 2) {
+				t.Errorf("repository %q: trace by %s: %v %v", repo, name, tr, err)
+			}
+		}
+		// The error message of a summary is judged by the build it came from.
+		found := &debugv1.FindTracesResponse{Traces: []*debugv1.TraceSummary{{Repository: "1", ErrorMessage: "boom", ErrorRepository: repo}}}
+		if err := edit(admin, "FindTraces")(found); err != nil || (len(found.Traces) == 1) != open {
+			t.Errorf("error repository %q: traces %v, %v", repo, found.Traces, err)
+		}
+	}
+	ok := &debugv1.FindTracesResponse{Traces: []*debugv1.TraceSummary{{Repository: "1"}}}
+	if err := edit(admin, "FindTraces")(ok); err != nil || len(ok.Traces) != 1 {
+		t.Errorf("a summary with no error: %v, %v", ok.Traces, err)
+	}
+	if edit(owner, "ListCrashes") != nil {
+		t.Error("the owner on loopback is redacted")
+	}
+	if err := f.svc.Shares.SetNever(nil); err != nil {
+		t.Fatal(err)
+	}
+	if edit(admin, "ListCrashes") != nil {
+		t.Error("redaction with no list")
+	}
+}
+
+// A list set while a stream is open holds for what the stream sends next, whether or not there
+// was one when it opened (atlas/rfc/0062).
+func TestNeverShareOpenStream(t *testing.T) {
+	for name, before := range map[string][]string{"no list": nil, "another entry": {"github.com/nobody/*"}} {
+		f, rpc, admin, _, _ := neverFixture(t)
+		if err := f.svc.Shares.SetNever(before); err != nil {
+			t.Fatal(err)
+		}
+		edit := f.svc.Redact(admin, rpc("WatchSnapshots"))
+		if edit == nil {
+			t.Fatalf("%s: a stream opened with no function", name)
+		}
+		send := func() []*sourcev1.RepositorySnapshot {
+			m := &sourcev1.WatchSnapshotsResponse{Repositories: []*sourcev1.RepositorySnapshot{{Repo: "3"}, {Repo: "1"}}}
+			if err := edit(m); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return m.Repositories
+		}
+		if got := send(); len(got) != 2 {
+			t.Errorf("%s: before the list: %v", name, got)
+		}
+		if err := f.svc.Shares.SetNever([]string{"github.com/other/*"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := send(); len(got) != 1 || got[0].Repo != "1" {
+			t.Errorf("%s: after the list was set: %v", name, got)
+		}
+		if err := f.svc.Shares.SetNever(nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := send(); len(got) != 2 {
+			t.Errorf("%s: after the list was emptied: %v", name, got)
+		}
+	}
+}
