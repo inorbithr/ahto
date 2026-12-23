@@ -116,9 +116,9 @@ func (s *Server) RepositoryOf(id string) (string, bool) {
 	return r.RepositoryID, true
 }
 
-// RepositoriesOf is every repository a task is about, by id or identity key: its own and the one
-// of its linked issue, of a removed task too. The never_share list is judged by all of them
-// (atlas/rfc/0062); RepositoryOf stays the one a scoped grant is matched on.
+// RepositoriesOf is every repository a task is about, by id or identity key: its own, the one of
+// its linked issue and those of the tasks above it, removed ones included. The never_share list is
+// judged by all of them (atlas/rfc/0062); RepositoryOf stays the one a scoped grant is matched on.
 func (s *Server) RepositoriesOf(id string) ([]string, error) {
 	st, err := s.store()
 	if err != nil {
@@ -128,23 +128,31 @@ func (s *Server) RepositoriesOf(id string) ([]string, error) {
 }
 
 // repositoriesOf is RepositoriesOf: none for a task the store does not have, an error when it
-// cannot be read.
+// cannot be read. The UNION drops an id it has seen, so a loop of parents ends.
 func (st *Store) repositoriesOf(id string) ([]string, error) {
-	r, err := st.get(context.Background(), id)
-	if status.Code(err) == codes.NotFound {
-		return nil, nil
-	}
+	rows, err := st.db.QueryContext(context.Background(), `WITH RECURSIVE up(id) AS (
+			SELECT ?::VARCHAR
+			UNION
+			SELECT t.parent_id FROM tasks t JOIN up ON t.id = up.id WHERE t.parent_id IS NOT NULL
+		) SELECT DISTINCT coalesce(t.repository_id, ''), coalesce(t.issue, '') FROM up JOIN tasks t ON t.id = up.id`, id)
 	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = rows.Close() }()
 	var out []string
-	if r.RepositoryID != "" {
-		out = append(out, r.RepositoryID)
+	for rows.Next() {
+		var own, issue string
+		if err := rows.Scan(&own, &issue); err != nil {
+			return nil, err
+		}
+		if own != "" {
+			out = append(out, own)
+		}
+		if repo, _, ok := splitKey(issue); ok {
+			out = append(out, repo)
+		}
 	}
-	if repo, _, ok := splitKey(r.Issue); ok {
-		out = append(out, repo)
-	}
-	return out, nil
+	return out, rows.Err()
 }
 
 func (s *Server) GetTask(ctx context.Context, req *taskv1.GetTaskRequest) (*taskv1.GetTaskResponse, error) {
