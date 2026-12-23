@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 
 	"github.com/inorbithr/ahto/src/testwait"
@@ -164,5 +165,22 @@ func TestSeenWhileConnected(t *testing.T) {
 	}
 	if _, ok := na.lastSeen(b); ok {
 		t.Error("the saved hour shows as the end of a connection")
+	}
+}
+
+// A member reached only through a relay is connected too, so the file moves on for it.
+func TestSeenThroughRelay(t *testing.T) {
+	m := newRelayMesh(t, nil)
+	testwait.Eventually(t, "nat holds a reservation on the relay", m.reserved)
+	if err := m.mem.h.Connect(t.Context(), m.circuit(t)); err != nil {
+		t.Fatal(err)
+	}
+	if c := m.mem.h.Network().Connectedness(m.nat.ID()); c != network.Limited {
+		t.Fatalf("control: nat is %v to mem, want reached through a relay only", c)
+	}
+	m.mem.saveSeen()
+	got := savedSeen(t, m.mem.s, m.mem.n)[m.nat.ID().String()]
+	if age := time.Since(got); !got.Equal(got.Truncate(seenEvery)) || age < 0 || age > seenEvery+time.Minute {
+		t.Errorf("nat, connected through the relay, is saved as seen at %v", got)
 	}
 }

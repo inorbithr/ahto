@@ -1722,8 +1722,8 @@ owner can remove it. `ListMembers` said only whether a member is connected now.
 - It is kept over a restart, in a file of its own: `<id>.seen` in `p2p.dir`, a map from peer to time (`src/p2p/seen.go`).
   A gateway that is updated often restarts often, so a time held only in memory would never reach two weeks.
 - The file is saved where the addresses file is saved: on every dial run, and as the node closes. It is written only when
-  it changes. A member that is connected is saved as seen at the last full hour, so a node that dies loses at most an hour
-  and a quiet one writes once an hour. As the node closes, every connected member is saved as seen now.
+  it changes. A member that is connected, also only through a relay, is saved as seen at the last full hour, so a node
+  that dies loses at most an hour and a quiet one writes once an hour. As the node closes, every connected member is saved as seen now.
 - A peer the log does not name, a bad peer id and a time ahead of the clock are dropped when the file is read. An
   unreadable file is logged, ignored and then replaced.
 - Reading and writing a saved map is one pair of functions (`readSaved`, `writeSaved`) for this file and the addresses file.
@@ -1739,7 +1739,8 @@ owner can remove it. `ListMembers` said only whether a member is connected now.
 **Proof.** `TestServerListMembers` in `src/p2p/service_test.go`: unset before the first connection and while connected,
 set after the member leaves, unset for a member never connected, and nothing recorded for a peer the log does not name.
 `src/p2p/seen_test.go`: the times are the same after two restarts, also for a member still connected as the node closed
-(both fail when the file is not read); what is dropped from the file; the full hour for a connected member.
+(both fail when the file is not read); what is dropped from the file; the full hour for a connected member, also for one
+reached only through a relay (`TestSeenThroughRelay`, fails when only direct connections count).
 `TestLeaveNetworkDeletesSavedState`: both files go with the network.
 
 **Not proven live.** A real network with devices that come and go.

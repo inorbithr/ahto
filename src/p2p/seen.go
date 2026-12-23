@@ -60,8 +60,8 @@ func (nd *Node) loadSeen() {
 	}
 }
 
-// saveSeen writes when each member was last connected. One that is connected now counts as
-// seen at the last full seenEvery.
+// saveSeen writes when each member was last connected. One that is connected now, also only
+// through a relay, counts as seen at the last full seenEvery.
 func (nd *Node) saveSeen() {
 	if nd.log == nil {
 		return
@@ -72,7 +72,7 @@ func (nd *Node) saveSeen() {
 	out := make(map[string]time.Time, len(nd.seen))
 	for _, m := range nd.log.Members() {
 		t := nd.seen[m.ID]
-		if t.Before(hour) && nd.h.Network().Connectedness(m.ID) == network.Connected {
+		if t.Before(hour) && nd.h.Network().Connectedness(m.ID) != network.NotConnected {
 			t = hour
 		}
 		if !t.IsZero() {
