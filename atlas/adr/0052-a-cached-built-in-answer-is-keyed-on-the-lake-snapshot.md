@@ -45,3 +45,10 @@ built-ins had no Version, so nothing in their key moved with the lake.
   call after a write pays the query once.
 - An answer is never older than the lake the gateway has opened. A built-in added later is
   covered without setting a Version, and the test fails if one escapes `lake`.
+
+## Amendment, 2026-12-23: the snapshot of the repository, not of the lake
+
+Diagram: art-3102248284a3f4f2558a (artifacts/diagrams/kept-answers-per-repository.json)
+
+ADR 0096 replaces the first consequence: a crawl of one repository no longer starts the answers of the
+others over. `atVersion` is now `repoVersion`.

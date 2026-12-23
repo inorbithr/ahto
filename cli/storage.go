@@ -176,9 +176,13 @@ func storageGC(ctx context.Context, cmd *ucli.Command) error {
 		return printRewritten(cmd, c.Tables, c)
 	}
 	w := cmd.Root().Writer
-	if len(c.Repos) == 0 {
+	switch {
+	case len(c.Repos) == 0 && len(c.Tables) == 0:
 		_, err := io.WriteString(w, "no removed repository; nothing to collect\n")
 		return err
+	case len(c.Repos) == 0:
+		_, _ = io.WriteString(w, "no removed repository; took out the rows an older gc left\n\n")
+		return printRewritten(cmd, c.Tables, nil)
 	}
 	_, _ = fmt.Fprintf(w, "forgot %d removed repositories; dropped %d snapshots, %d commits, %d trees, %d blobs, %d tags\n\n",
 		len(c.Repos), c.Dropped["snapshots"], c.Dropped["commits"], c.Dropped["trees"], c.Dropped["blobs"], c.Dropped["tags"])

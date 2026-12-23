@@ -185,11 +185,18 @@ func serveWith(t *testing.T, w string, s lake.Settings, with func(*Server) ([]pr
 // startServer opens the server over the lake of s and waits for its heads.
 func startServer(t *testing.T, s lake.Settings) (*Server, protocol.Local) {
 	t.Helper()
+	return startWith(t, s, (*Server).Start)
+}
+
+// startWith is startServer with start in place of Start: with StartReader the server does not
+// sync by itself, so only the test writes the lake.
+func startWith(t *testing.T, s lake.Settings, start func(*Server)) (*Server, protocol.Local) {
+	t.Helper()
 	srv, err := New(s, "test", zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.Start()
+	start(srv)
 	t.Cleanup(func() { _ = srv.Close() })
 	// Start answers at once and gates a cold repository (#1422): the fixtures read the lake,
 	// so they wait for the heads as `--warm-wait` used to.

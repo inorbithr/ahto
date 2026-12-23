@@ -1,0 +1,70 @@
+{
+  "artifact": "art-9ab576e9bdf2676a40a8",
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "app",
+      "id": "a",
+      "label": "client"
+    },
+    {
+      "icon": "queue",
+      "id": "b",
+      "label": "broker /mqtt"
+    },
+    {
+      "icon": "gateway",
+      "id": "g",
+      "label": "Gateway.Call"
+    },
+    {
+      "icon": "app",
+      "id": "o",
+      "label": "other clients"
+    }
+  ],
+  "steps": [
+    {
+      "from": "a",
+      "mark": "changed",
+      "text": "connect: a new id, no last will, no old session",
+      "to": "b"
+    },
+    {
+      "from": "a",
+      "text": "subscribe to rpc/base.Ping/reply",
+      "to": "b"
+    },
+    {
+      "from": "a",
+      "text": "publish to rpc/base.Ping",
+      "to": "b"
+    },
+    {
+      "from": "b",
+      "text": "the call, as the caller of the upgrade",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "reply": true,
+      "text": "answer",
+      "to": "b"
+    },
+    {
+      "from": "b",
+      "mark": "new",
+      "reply": true,
+      "text": "written to this connection only",
+      "to": "a"
+    },
+    {
+      "from": "b",
+      "mark": "removed",
+      "text": "publish to every subscriber",
+      "to": "o"
+    }
+  ],
+  "text": "1. client → broker /mqtt: connect: a new id, no last will, no old session (changed)\n2. client → broker /mqtt: subscribe to rpc/base.Ping/reply\n3. client → broker /mqtt: publish to rpc/base.Ping\n4. broker /mqtt → Gateway.Call: the call, as the caller of the upgrade\n5. Gateway.Call → broker /mqtt (reply): answer\n6. broker /mqtt → client (reply): written to this connection only (new)\n7. broker /mqtt → other clients: publish to every subscriber (removed)",
+  "title": "ahto: an MQTT answer goes to the connection that asked"
+}

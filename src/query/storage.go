@@ -582,13 +582,20 @@ var gcKeep = map[string]string{
 var gcSeen = map[lake.SeenKind]string{
 	lake.SeenCommit: "drop_commits", lake.SeenDiffed: "drop_commits", lake.SeenTree: "drop_trees",
 	lake.SeenBlob: "drop_blobs", lake.SeenTag: "drop_tags",
+	// A derived table's index holds the blobs or commits its function ran over.
+	lake.SeenFunction: "(SELECT oid FROM drop_blobs UNION SELECT oid FROM drop_commits)",
 }
+
+// gcDerived is the rows a derived table keeps: every one is made by an on_blob function
+// (atlas/rfc/0006) and keyed by its blob.
+const gcDerived = "(t.blob_oid IS NULL OR t.blob_oid NOT IN (SELECT oid FROM drop_blobs))"
 
 // GC takes out what ahto repo rm left: the rows of the removed repositories, and the
 // snapshots and objects they reach that no other repository reaches. Objects no
 // repository reaches (a crawl may list dangling ones) stay. It rewrites only the tables
 // that lose rows, takes the dropped ids out of the seen indexes and forgets the removed
-// repositories, all but their names (lake.Remember). The lake must be open for writing.
+// repositories, all but their names (lake.Remember). With no removed repository it still
+// takes out what a gc of an older ahto left (leftovers). The lake must be open for writing.
 func GC(ctx context.Context, l *lake.Lake) (Collected, error) {
 	var c Collected
 	m := l.Current()
@@ -598,7 +605,9 @@ func GC(ctx context.Context, l *lake.Lake) (Collected, error) {
 		}
 	}
 	if len(c.Repos) == 0 {
-		return c, nil
+		if left, err := leftovers(ctx, l, m); err != nil || !left {
+			return c, err
+		}
 	}
 	if err := l.Remember(c.Repos); err != nil {
 		return Collected{}, err
@@ -617,6 +626,48 @@ func GC(ctx context.Context, l *lake.Lake) (Collected, error) {
 		c.Tables[i] = result(m, after, c.Tables[i].Table)
 	}
 	return c, nil
+}
+
+// leftovers reports whether the lake holds rows of a repository it no longer knows, which a
+// gc of an older ahto left: rows of deps_shadow under a name no repository has, and rows of
+// a derived table whose blob is gone. It reads only those tables, and stages nothing.
+func leftovers(ctx context.Context, l *lake.Lake, m lake.Manifest) (left bool, err error) {
+	shadow, derived := len(m.Files(lake.TableDepsShadow)) > 0, m.Derived()
+	if !shadow && len(derived) == 0 {
+		return false, nil
+	}
+	e, err := open(ctx, l, true, "", stageMemory(l))
+	if err != nil {
+		return false, err
+	}
+	defer func() { err = errors.Join(err, e.Close()) }()
+	mt := &maintenance{l: l, e: e, m: m}
+	var checks []string
+	if shadow {
+		if err := mt.keepNames(ctx, nil); err != nil {
+			return false, err
+		}
+		checks = append(checks, fmt.Sprintf("SELECT 1 FROM %s AS t WHERE NOT (%s)",
+			duckdb.QuoteName(lake.TableDepsShadow), gcKeep[lake.TableDepsShadow]))
+	}
+	for _, t := range derived {
+		checks = append(checks, mt.unlisted(t))
+	}
+	for _, q := range checks {
+		if err := e.db.QueryRowContext(ctx, "SELECT EXISTS ("+q+")").Scan(&left); err != nil {
+			return false, fmt.Errorf("query: gc: %w", err)
+		}
+		if left {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// unlisted selects the blobs that derived table t has rows of and the lake no longer lists.
+func (mt *maintenance) unlisted(t string) string {
+	return fmt.Sprintf("SELECT blob_oid FROM %s WHERE blob_oid IS NOT NULL EXCEPT SELECT blob_oid FROM blobs",
+		readParquet(mt.e.dir, mt.m.Files(t), false))
 }
 
 func (mt *maintenance) gc(ctx context.Context, c *Collected) (map[string]int64, lake.ManifestChange, error) {
@@ -662,6 +713,16 @@ func (mt *maintenance) gc(ctx context.Context, c *Collected) (map[string]int64, 
 		dropped[s.name] = n
 	}
 
+	if err := mt.keepNames(ctx, c.Repos); err != nil {
+		return nil, change, err
+	}
+	// A derived row whose blob the lake no longer lists (an earlier gc left it) goes too,
+	// with its id in the seen index, so a later crawl runs the function again.
+	for _, t := range mt.m.Derived() {
+		if err := exec(fmt.Sprintf("INSERT INTO drop_blobs (%s) EXCEPT SELECT oid FROM drop_blobs", mt.unlisted(t))); err != nil {
+			return nil, change, err
+		}
+	}
 	// The file versions that go, for the fileversion seen index.
 	if err := exec(fmt.Sprintf("CREATE TEMP TABLE drop_file_versions AS SELECT path, path_raw, blob_oid, mode FROM file_versions AS t WHERE NOT (%s)",
 		gcKeep[lake.TableFileVersions])); err != nil {
@@ -690,6 +751,11 @@ func (mt *maintenance) gc(ctx context.Context, c *Collected) (map[string]int64, 
 		change.Replace = append(change.Replace, t)
 		c.Tables = append(c.Tables, Rewritten{Table: t})
 	}
+	for _, t := range mt.m.Derived() {
+		if err := mt.gcDerivedTable(ctx, t, c, &change); err != nil {
+			return nil, change, err
+		}
+	}
 	change.Seen = map[string]string{}
 	for _, key := range slices.Sorted(maps.Keys(mt.m.Seen)) {
 		out, err := mt.dropSeen(ctx, key)
@@ -703,17 +769,58 @@ func (mt *maintenance) gc(ctx context.Context, c *Collected) (map[string]int64, 
 	return dropped, change, nil
 }
 
+// keepNames fills keep_names with the names of the repositories outside gone, for the
+// tables that name a repository so: the column as written and the name ahto shows.
+func (mt *maintenance) keepNames(ctx context.Context, gone []string) error {
+	rows, err := lake.ReadTable[lake.RepositoryRow](mt.l, lake.TableRepositories)
+	if err != nil {
+		return fmt.Errorf("query: gc: %w", err)
+	}
+	if _, err := mt.e.db.ExecContext(ctx, "CREATE TEMP TABLE keep_names(name VARCHAR)"); err != nil {
+		return fmt.Errorf("query: gc: %w", err)
+	}
+	for _, r := range rows {
+		if slices.Contains(gone, r.RepoID) {
+			continue
+		}
+		if _, err := mt.e.db.ExecContext(ctx, fmt.Sprintf("INSERT INTO keep_names VALUES (%s), (%s)",
+			duckdb.QuoteText(r.DisplayName), duckdb.QuoteText(lake.DisplayName(r.DisplayName, r.IdentityKey)))); err != nil {
+			return fmt.Errorf("query: gc: %w", err)
+		}
+	}
+	return nil
+}
+
+// gcDerivedTable stages the derived table t without the rows of the blobs GC drops, in the
+// order they have: a derived table has no sort key.
+func (mt *maintenance) gcDerivedTable(ctx context.Context, t string, c *Collected, change *lake.ManifestChange) error {
+	from := readParquet(mt.e.dir, mt.m.Files(t), false)
+	var lose int64
+	q := fmt.Sprintf("SELECT count(*) FROM %s AS t WHERE NOT (%s)", from, gcDerived)
+	if err := mt.e.db.QueryRowContext(ctx, q).Scan(&lose); err != nil {
+		return fmt.Errorf("query: gc: %s: %w", t, err)
+	}
+	if lose == 0 {
+		return nil
+	}
+	n, _, err := mt.stage(ctx, t, "rewrite-"+t, fmt.Sprintf("SELECT * FROM %s AS t WHERE %s", from, gcDerived), CompactFileBytes)
+	if err != nil {
+		return err
+	}
+	if want := mt.m.Rows(t) - lose; n != want {
+		return fmt.Errorf("query: gc: %s kept %d rows, not %d", t, n, want)
+	}
+	change.Replace = append(change.Replace, t)
+	c.Tables = append(c.Tables, Rewritten{Table: t})
+	return nil
+}
+
 // dropSeen stages the seen index key without the ids GC dropped, or returns "" when it
 // loses none.
 func (mt *maintenance) dropSeen(ctx context.Context, key string) (string, error) {
 	kind, hashLen, ok := lake.ParseSeenKey(key)
 	if !ok {
 		return "", fmt.Errorf("query: gc: seen key %q is not valid", key)
-	}
-	if kind == lake.SeenFunction {
-		// A derived table keeps its rows of dropped blobs, so its index keeps their ids:
-		// a blob that comes back is not run again.
-		return "", nil
 	}
 	var gone [][]byte
 	if kind == lake.SeenFileVersion {
