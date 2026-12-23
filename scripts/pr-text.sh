@@ -4,9 +4,9 @@
 #   - every point under Follow-ups is "None", or names a task or an issue and who has it;
 #   - no ```mermaid drawing has one of the mistakes GitHub answers with an error box;
 #   - a changed picture in atlas/artifacts/diagrams is shown, when the text has a Diagram line.
-# The workflow (.github/workflows/pr-body.yml) runs main's copy of this file. It reads the text
-# from BODY and, through the API, the names of the changed files. It never writes and never runs
-# anything from the pull request.
+# The workflow (.github/workflows/pr-body.yml) runs it on pull_request. It reads the text from
+# BODY, which anybody may have written, and, through the API, the names of the changed files. It
+# never writes and never runs anything it reads.
 #
 #   BODY="$(cat text.md)" scripts/pr-text.sh                  the text alone
 #   BODY=... GH_REPO=o/r PR=12 HEAD=<sha> scripts/pr-text.sh  and the pictures, with gh

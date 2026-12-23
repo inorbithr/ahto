@@ -140,8 +140,8 @@ Limits:
 
 `.github/workflows/pr-body.yml` runs `scripts/pr-text.sh` on the text of every pull request
 that is not a draft and not a bot's. It is not a cached check: a pull request's text is not a
-git input, so it stays out of `ci/checks.json` and runs on every edit. The script comes from
-`main`, not from the pull request. It goes red when:
+git input, so it stays out of `ci/checks.json` and runs on every edit. A pull
+request that changes the script or the workflow is held by `gate-files`. It goes red when:
 
 - a `## Proof`, `## Not proven live` or `## Follow-ups` heading is missing;
 - a point under Follow-ups is neither "None" nor ends with where the work is kept and who has

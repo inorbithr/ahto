@@ -789,13 +789,18 @@ an error box).
 ### Decisions
 
 - **T1. Shell in `scripts/pr-text.sh`, not the Go parser of F1 and F2.** `go run` in the
-  workflow would run the pull request's copy, so a pull request could weaken its own check. A
-  script taken from `main` cannot be changed by the pull request, needs no toolchain, and is
-  tested by `mise run pr-text:test`. When #1758 is built there must still be one parser: it
-  takes these rules to Go and the script calls a binary built from `main`, or the script goes.
-- **T2. `pull_request_target`, read only.** As in `gate-files.yml`: the workflow and the script
-  come from `main`, the head is never checked out, the permissions are `contents: read` and
-  `pull-requests: read`, and the text arrives in an environment variable.
+  workflow would run the pull request's copy of code under `src/`, which `gate-files` does not
+  hold, so a pull request could weaken its own check. `scripts/` is held until a code owner's
+  yes. A script also needs no toolchain, and is tested by `mise run pr-text:test`. When #1758 is
+  built there must still be one parser: it takes these rules to Go in a place `gate-files` holds,
+  or the script goes.
+- **T2. `pull_request`, read only.** The workflow and the script are the ones of the merge commit.
+  A fork's token can only read there and no secret is in reach; the permissions are `contents:
+  read` and `pull-requests: read`, and the text arrives in an environment variable. A pull
+  request that changes the workflow or the script is held by `gate-files`. Not
+  `pull_request_target`: the owner's Actions policy allows that event for `gate-files.yml` only
+  (RFC 0015), so each run would end as `startup_failure` without a job, and since `sections` is
+  not a required check nobody would see that the headings are no longer checked either.
 - **T3. A point needs where the work is kept and who has it.** A task id or an issue (not the
   pull request itself), and `ahto-<lane>`, `@login` or "the owner". "None" passes when it is
   followed by nothing or by punctuation; "None in code. ..." does not. "Done in #n" passes. A

@@ -8,11 +8,17 @@
       "to": "wf"
     },
     {
-      "from": "main",
+      "from": "merge",
       "label": "sparse checkout",
       "state": "new",
       "style": "data",
       "to": "wf"
+    },
+    {
+      "from": "gate",
+      "label": "owner's yes",
+      "style": "call",
+      "to": "merge"
     },
     {
       "from": "wf",
@@ -57,7 +63,7 @@
       "y": 130
     },
     {
-      "detail": "pull_request_target, read only",
+      "detail": "pull_request, read only",
       "h": 60,
       "id": "wf",
       "kind": "app",
@@ -70,11 +76,21 @@
     {
       "detail": "workflow and script source",
       "h": 56,
-      "id": "main",
+      "id": "merge",
       "kind": "db",
-      "name": "main",
+      "name": "Merge commit",
       "w": 210,
       "x": 280,
+      "y": 20
+    },
+    {
+      "detail": "holds a change to either file",
+      "h": 56,
+      "id": "gate",
+      "kind": "key",
+      "name": "gate-files",
+      "w": 240,
+      "x": 600,
       "y": 20
     },
     {
@@ -85,7 +101,7 @@
       "name": "scripts/pr-text.sh",
       "state": "new",
       "w": 270,
-      "x": 570,
+      "x": 600,
       "y": 130
     },
     {
@@ -95,7 +111,7 @@
       "kind": "cloud",
       "name": "GitHub API",
       "w": 200,
-      "x": 920,
+      "x": 950,
       "y": 130
     },
     {
@@ -105,8 +121,8 @@
       "kind": "web",
       "name": "Red run",
       "state": "new",
-      "w": 210,
-      "x": 280,
+      "w": 270,
+      "x": 250,
       "y": 250
     },
     {
@@ -116,12 +132,12 @@
       "kind": "test",
       "name": "pr-text-test.sh",
       "state": "new",
-      "w": 270,
-      "x": 570,
+      "w": 300,
+      "x": 600,
       "y": 250
     }
   ],
-  "text": "Pull request (text, head, changed files)\npr-body.yml (pull_request_target, read only) (changed)\nmain (workflow and script source)\nscripts/pr-text.sh (headings, follow-ups, mermaid, pictures) (new)\nGitHub API (file names and blob ids)\nRed run (quotes the line, prints the picture line) (new)\npr-text-test.sh (stand-in gh, mise pr-text:test, ci/checks.json) (new)\nPull request → pr-body.yml: event\nmain → pr-body.yml: sparse checkout (new)\npr-body.yml → scripts/pr-text.sh: body in env (new)\nscripts/pr-text.sh → GitHub API: reads (new)\npr-body.yml → Red run: errors (new)\npr-text-test.sh → scripts/pr-text.sh: proves (new)",
+  "text": "Pull request (text, head, changed files)\npr-body.yml (pull_request, read only) (changed)\nMerge commit (workflow and script source)\ngate-files (holds a change to either file)\nscripts/pr-text.sh (headings, follow-ups, mermaid, pictures) (new)\nGitHub API (file names and blob ids)\nRed run (quotes the line, prints the picture line) (new)\npr-text-test.sh (stand-in gh, mise pr-text:test, ci/checks.json) (new)\nPull request → pr-body.yml: event\nMerge commit → pr-body.yml: sparse checkout (new)\ngate-files → Merge commit: owner's yes\npr-body.yml → scripts/pr-text.sh: body in env (new)\nscripts/pr-text.sh → GitHub API: reads (new)\npr-body.yml → Red run: errors (new)\npr-text-test.sh → scripts/pr-text.sh: proves (new)",
   "title": "ahto: the guard on a pull request's text",
-  "width": 1136
+  "width": 1166
 }

@@ -68,7 +68,8 @@ Every issue gets labels so anyone can see how urgent it is and where it lands:
   an issue and who has it (`Task 01MAJ03R63JBXGWT541GS43ZCR, ahto-engineer.`); work named only
   in a pull request's text gets lost. A known security hole is fixed in the pull request, never
   left as a follow-up. A pull request with a `Diagram:` line shows the picture it draws. The
-  `pr-body` run prints what to write (`scripts/pr-text.sh`).
+  `pr-body` run prints what to write (`scripts/pr-text.sh`). It checks the form only: it does not
+  look the task up, so open the task and give it to someone before you name it.
 - A pull request leaves draft only after a review by someone other than its author. A report
   that the work is done is checked against the diff, not taken on trust.
 - By contributing, you agree that your contribution is licensed under the
