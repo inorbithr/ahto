@@ -931,6 +931,10 @@ worktree (below).
 - *A name that is a link* is held by its own name, so that it cannot be swapped, and by what it
   leads to, through every link on the way. A link to nothing seals the place it names. Hooks kept
   elsewhere through a link are a normal layout: held, not refused.
+  A link with a name before a `..` (`x/../y`) is refused: the system follows `x` first, so where it
+  leads can change.
+- *A submodule of any name* is held. No folder under `modules/` is skipped for being called `objects`,
+  since a file beside it that would say what it is can be the program's own.
 - *A folder with only a file `HEAD`* is not a repository and is not refused.
 
 A provider must also keep *the folders above* a held name. A read-only or sealed path keeps

@@ -186,8 +186,9 @@ func DefaultPolicy(set OSSandbox, task Task, run, goos string) (sandbox.Policy, 
 // folder of a linked worktree, which a commit writes to, and read are the files and
 // folders inside a writable one that stay read only, because git runs what they say
 // outside any sandbox (RFC 0061 section 11 item 3). sealed are those that do not exist
-// yet, which nothing may make. The repository's files are read; git is never run. A dir that is no repository adds nothing. The agent can write dir, so a
-// .git that points elsewhere is followed only when the other side points back.
+// yet, which nothing may make. The repository's files are read; git is never run. A dir
+// that is no repository adds nothing. The agent can write dir, so a .git that points
+// elsewhere is followed only when the other side points back.
 func gitPaths(dir string, isolated bool) (write, read, sealed []string, err error) {
 	dot := filepath.Join(dir, ".git")
 	fi, err := os.Lstat(dot)
@@ -266,9 +267,8 @@ func gitPaths(dir string, isolated bool) (write, read, sealed []string, err erro
 				return nil
 			case err != nil:
 				return err
-			// The objects of a git folder, not a submodule of that name.
-			case d.IsDir() && d.Name() == "objects" && exists(filepath.Join(filepath.Dir(path), "HEAD")):
-				return fs.SkipDir
+			// No folder is skipped by its name: a submodule may be called objects, and a file
+			// beside it that says otherwise may be the program's own.
 			case d.IsDir():
 				if _, err := os.Stat(filepath.Join(path, "HEAD")); err == nil {
 					keep(path, each...)
@@ -305,6 +305,10 @@ func followLinks(path string) (links []string, end string, err error) {
 			dest, err := os.Readlink(cur)
 			if err != nil {
 				return links, path, err
+			}
+			// The system follows x before it goes up in x/../y; a joined path would not.
+			if up := strings.TrimLeft(filepath.ToSlash(dest), "./"); strings.Contains("/"+up+"/", "/../") {
+				return links, path, fmt.Errorf("%s: the link goes to %s; write it without a .. in the middle", cur, dest)
 			}
 			at, to = cur, filepath.Join(append([]string{gitdir.From(filepath.Dir(cur), dest)}, parts[i+2:]...)...)
 			break
