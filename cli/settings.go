@@ -101,6 +101,9 @@ type Settings struct {
 	// `ahto serve` opens its file.
 	Tasks task.Settings `yaml:"tasks"`
 
+	// Source is what the source service asks outside the lake: source.pulls (atlas/rfc/0071).
+	Source source.Settings `yaml:"source"`
+
 	// Debug is the debugger's store of telemetry and crashes; see package debug and
 	// atlas/rfc/0021. Only `ahto serve` opens its file.
 	Debug debug.Settings `yaml:"debug"`
@@ -154,7 +157,7 @@ func (s Settings) Validate() error { return s.ValidateContext(context.Background
 func (s Settings) ValidateContext(ctx context.Context) error {
 	// The query engine may read every file under lake.dir (query.Engine.LockDown), so
 	// the run table, which holds prompts and tool output, must live elsewhere.
-	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir), s.Monitors.Validate(), p2p.CheckNeverShare(s.NeverShare, s.P2P.Networks, s.Agents.Dispatch.Repos), s.neverNeedsSignIn(), s.publicAuthority(!printOnly(ctx)))
+	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Source.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir), s.Monitors.Validate(), p2p.CheckNeverShare(s.NeverShare, s.P2P.Networks, s.Agents.Dispatch.Repos), s.neverNeedsSignIn(), s.publicAuthority(!printOnly(ctx)))
 }
 
 // neverNeedsSignIn refuses never_share on a gateway others reach (public, or protocol.allow_remote)
@@ -271,6 +274,18 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	fns.SetLocalRoots(cfg.Protocol.LocalRoots)
 	src.SetPublic(cfg.Public)
 	fns.SetPublic(cfg.Public)
+	// ahto's GitHub token may read more than a caller may see, so GetPulls asks who it is
+	// (atlas/rfc/0071). Without sign-in, on a gateway others reach, only what the lake holds.
+	src.SetPulls(cfg.Source.Pulls.Repos, &forge.Client{Token: task.TokenSource(cfg.Tasks.Issues, cfg.Lake.Git)}, func(ctx context.Context, repo string) bool {
+		if m != nil {
+			return m.svc.MayReadRepo(ctx, repo)
+		}
+		if !cfg.Public && !cfg.Protocol.AllowRemote {
+			return true
+		}
+		_, _, held := src.ResolveRepo(repo)
+		return held
+	})
 	agents := agent.NewRegistry(cfg.Agents, agent.Options{Version: cmd.Root().Version, SavedMCP: savedMCP(ctx)})
 	ags := agent.NewServer(agents)
 	ags.SetPublic(cfg.Public)

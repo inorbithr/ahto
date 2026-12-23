@@ -2,7 +2,7 @@
 kind: rfc
 number: 71
 title: A stream of pull request states
-status: proposed
+status: built
 date: 2026-12-23
 public: true
 summary: "While somebody listens for a repository, ahto reads the state of its pull requests on GitHub once a minute and sends what differs, with the time of each read. It says merged with the merge commit, closed, checks and reviews. Off until the owner lists the repositories."
@@ -108,15 +108,32 @@ can later say "read now". Storing the states: nothing asks for their history, an
 
 ## Cost
 
-One GraphQL request for each read. By GitHub's rule, 50 pull requests with checks and reviews are 2 points, 120 an hour of
-5,000. This is computed, not measured. A refusal for the limit is a `problem`, and the next read waits as long as GitHub says.
+One GraphQL request for each read. By GitHub's rule (nested connections counted, divided by 100), 50 open and 50 closed
+pull requests with their reviews, last commit and checks are 3 points, 180 an hour of 5,000; with 50 more named by number
+about 5 points. This is computed, not measured. A refusal for the limit is a `problem`, and the next read waits as long as
+GitHub says.
 
-## To prove when it is built
+## Built and proven (2026-12-23)
 
-- Merged, closed and reopened between two reads; a merge while nobody listened; a pull request from years ago by number.
-- A message after a read without a change; a failed read; two listeners and one request; no request after the last left.
-- A repository that is not listed, on `never_share`, or added to it while the stream is open.
-- Whether a fine-grained token reads the checks. If it does not, `checks.state` is unknown and the rest is answered.
+Built as decided above, in `src/forge/pulls.go` and `src/source/pulls.go`, on the one GitHub client, the token source and
+the glob form of `tasks.issues.repos`. Details that the decision left open:
+
+- The closed list is the first 50 closed or merged pull requests by last change, then cut to those ended in the last day.
+- One repository's reader holds at most 200 named numbers across its listeners.
+- `source.pulls.repos` is read at the start (a restart applies it); `never_share` is judged per message and reloads.
+- The two calls are also MCP tools, `source_get_pulls` and `source_watch_pulls`. There is no CLI command: the other
+  Watch calls have none.
+
+Proven against a fake GitHub server, with `testing/synctest` for time (Linux, Threadripper 3960X):
+
+- Merged, closed, reopened and named old pull requests; a message without a change; a failed read and the limit wait;
+  listeners sharing one read; no request and no goroutine after the last left; an unlisted and a hidden repository.
+- Refused checks give `checks.state` UNKNOWN and the rest of the answer.
+- A 60 s run under the race detector, 5,924 rounds of 80 callers: 2 goroutines before and after, heap flat at about
+  18 MiB.
+- One read of 100 pull requests, fake server included: 2.4 ms, 420 KB, 4044 allocations.
+
+Not proven live: whether a fine-grained token reads the checks, and the point cost. Nothing was sent to GitHub.
 
 ## Later
 

@@ -1012,6 +1012,36 @@ func (s *Service) MayReadBlob(ctx context.Context, sha string) bool {
 	return s.ownerCall(c, cred) || !s.barredAs(ofBlob, sha, private)
 }
 
+// MayReadRepo says whether the gateway caller of ctx may be shown what this node asks another
+// service about the repository name, which its own token may read past what the caller may
+// see (GetPulls, atlas/rfc/0071). The node's own owner may for any name, as may an admin on a
+// node with no never_share list; every other caller only when the lake holds the repository
+// and never_share does not list it.
+func (s *Service) MayReadRepo(ctx context.Context, name string) bool {
+	if !s.on() {
+		return true
+	}
+	c := protocol.CallerOf(ctx)
+	var cred []byte
+	admin := false
+	if c != nil && c.HasSession {
+		idle, life := s.limits()
+		if cur, stale := s.session(c.Session, idle, life); cur != nil && !stale {
+			if g, ok := s.log.Snapshot().Credential(cur.cred); ok {
+				cred, admin = cur.cred, g.Roles&RoleAdmin != 0
+			}
+		}
+	}
+	if s.ownerCall(c, cred) || admin && !s.Shares.Barring() {
+		return true
+	}
+	if s.Resolve == nil {
+		return false
+	}
+	_, key, held := s.Resolve(name)
+	return held && !s.Shares.Barred(key) && !s.barredName(name)
+}
+
 // idleOK is the identity rpcs a session may call after it went idle: it reads what the
 // session is and ends it, nothing else.
 func idleOK(name protoreflect.Name) bool { return name == "GetSession" || name == "SignOut" }

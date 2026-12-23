@@ -10,35 +10,47 @@
     {
       "from": "rpc",
       "label": "listen",
+      "state": "new",
       "style": "flow",
       "to": "reader"
     },
     {
       "from": "reader",
       "label": "once a minute, or when asked",
+      "state": "new",
       "style": "call",
       "to": "forge"
     },
     {
       "from": "forge",
-      "label": "state, checks, reviews, merge commit",
+      "label": "one query: state, checks, reviews",
+      "state": "new",
       "style": "call",
       "to": "gh"
     },
     {
       "from": "reader",
       "label": "every read, with its time",
+      "state": "new",
       "style": "event",
       "to": "rpc"
     },
     {
       "from": "rpc",
       "label": "may this caller see it",
+      "state": "new",
       "style": "call",
       "to": "seen"
+    },
+    {
+      "from": "rpc",
+      "label": "listed",
+      "state": "new",
+      "style": "data",
+      "to": "set"
     }
   ],
-  "height": 270,
+  "height": 280,
   "kind": "diagram",
   "nodes": [
     {
@@ -74,13 +86,13 @@
       "y": 60
     },
     {
-      "detail": "GraphQL, one request",
+      "detail": "PullStates, shared GraphQL",
       "h": 64,
       "id": "forge",
       "kind": "app",
       "name": "forge.Client",
       "state": "changed",
-      "w": 170,
+      "w": 190,
       "x": 800,
       "y": 60
     },
@@ -91,7 +103,7 @@
       "kind": "cloud",
       "name": "GitHub",
       "w": 150,
-      "x": 1040,
+      "x": 1060,
       "y": 60
     },
     {
@@ -99,13 +111,25 @@
       "h": 64,
       "id": "seen",
       "kind": "key",
-      "name": "never_share and the caller's grants",
+      "name": "MayReadRepo and never_share",
+      "state": "changed",
       "w": 230,
       "x": 260,
-      "y": 190
+      "y": 200
+    },
+    {
+      "detail": "empty is off; restart",
+      "h": 64,
+      "id": "set",
+      "kind": "file",
+      "name": "source.pulls.repos",
+      "state": "new",
+      "w": 210,
+      "x": 520,
+      "y": 200
     }
   ],
-  "text": "Ahto Term (listens, compares, shows)\nWatchPulls, GetPulls (source service) (new)\nOne reader per repository (reads while somebody listens) (new)\nforge.Client (GraphQL, one request) (changed)\nGitHub (read only)\nnever_share and the caller's grants (judged for each message)\nAhto Term → WatchPulls, GetPulls: repository, numbers\nWatchPulls, GetPulls → One reader per repository: listen\nOne reader per repository → forge.Client: once a minute, or when asked\nforge.Client → GitHub: state, checks, reviews, merge commit\nOne reader per repository → WatchPulls, GetPulls: every read, with its time\nWatchPulls, GetPulls → never_share and the caller's grants: may this caller see it",
+  "text": "Ahto Term (listens, compares, shows)\nWatchPulls, GetPulls (source service) (new)\nOne reader per repository (reads while somebody listens) (new)\nforge.Client (PullStates, shared GraphQL) (changed)\nGitHub (read only)\nMayReadRepo and never_share (judged for each message) (changed)\nsource.pulls.repos (empty is off; restart) (new)\nAhto Term → WatchPulls, GetPulls: repository, numbers\nWatchPulls, GetPulls → One reader per repository: listen (new)\nOne reader per repository → forge.Client: once a minute, or when asked (new)\nforge.Client → GitHub: one query: state, checks, reviews (new)\nOne reader per repository → WatchPulls, GetPulls: every read, with its time (new)\nWatchPulls, GetPulls → MayReadRepo and never_share: may this caller see it (new)\nWatchPulls, GetPulls → source.pulls.repos: listed (new)",
   "title": "A stream of pull request states",
-  "width": 1206
+  "width": 1226
 }

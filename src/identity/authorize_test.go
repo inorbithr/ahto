@@ -1099,6 +1099,34 @@ func neverFixture(t testing.TB) (f *fixture, rpc func(string) *transcode.Rpc, ad
 	return f, rpc, admin, owner, visitor
 }
 
+// MayReadRepo decides which names GetPulls and WatchPulls answer for, and every message of the
+// stream is judged by never_share (atlas/rfc/0071).
+func TestMayReadRepo(t *testing.T) {
+	f, rpc, admin, owner, visitor := neverFixture(t)
+	f.svc.Public = true
+	for name, c := range map[string]*protocol.Caller{"owner here": {Loopback: true}, "admin": admin, "owner signed in here": owner, "visitor": visitor} {
+		ctx := protocol.WithCaller(t.Context(), c)
+		mine := strings.HasPrefix(name, "owner")
+		for repo, want := range map[string]bool{"github.com/acme/x": true, "github.com/other/secret": mine, "github.com/acme/unheld": mine} {
+			if got := f.svc.MayReadRepo(ctx, repo); got != want {
+				t.Errorf("%s reads %s: %v, want %v", name, repo, got, want)
+			}
+		}
+	}
+	for _, c := range []*protocol.Caller{admin, visitor} {
+		redact := f.svc.Redact(c, rpc("WatchPulls"))
+		if redact == nil {
+			t.Fatal("no redaction of WatchPulls for a call off this machine")
+		}
+		if err := redact(&sourcev1.WatchPullsResponse{Repo: "github.com/acme/x"}); err != nil {
+			t.Errorf("a listed repository's message is refused: %v", err)
+		}
+		if err := redact(&sourcev1.WatchPullsResponse{Repo: "github.com/other/secret"}); err == nil {
+			t.Error("a barred repository's message passes")
+		}
+	}
+}
+
 // The calls that answer across repositories are served to a remote admin, the phone and a public
 // visitor while a never_share list is set, with the barred repositories taken out of the answer
 // (atlas/rfc/0062, M2 of the review of #1732): one entry must not break the list, the snapshots
