@@ -1373,20 +1373,28 @@ func TestRelevantTestsOtherFolderCSharpBareJSMacroRust(t *testing.T) {
 	}
 }
 
-// TestRelevantTestsSwift: a Swift test is linked by its call, in a file named for tests or,
-// for a @Test function, in any file; a bare call reaches the definition across the folders
-// of one module (Sources/App from Tests/AppTests), not from another module's tests; no
-// command is made up for it.
-func TestRelevantTestsSwift(t *testing.T) {
-	duckdbtest.NeedArrow(t)
+// swiftFixture is a Swift package of two modules' tests over one module's sources, with a
+// comment, so a lake of it has a file of every table.
+func swiftFixture(t *testing.T) string {
+	t.Helper()
 	w := gittest.Init(t)
-	gittest.Commit(t, w, "Sources/App/Calc.swift", "public func add(_ a: Int) -> Int { a + 1 }\n", "calc")
+	gittest.Commit(t, w, "Sources/App/Calc.swift", "public func add(_ a: Int) -> Int { a + 1 }\n\n// TODO: subtract\n", "calc")
 	gittest.Commit(t, w, "Sources/App/Inline.swift", "import Testing\n\n@Test func adds() { _ = add(1) }\n\nfunc notATest() { _ = add(2) }\n", "inline")
 	gittest.Commit(t, w, "Tests/AppTests/CalcTests.swift", "import XCTest\n\nfinal class CalcTests: XCTestCase {\n    func testAdd() { _ = add(1) }\n}\n", "xctest")
 	gittest.Commit(t, w, "Tests/OtherTests/OtherTests.swift", "import XCTest\n\nfinal class OtherTests: XCTestCase {\n    func testOther() { _ = add(3) }\n}\n", "other module")
 	gittest.Commit(t, w, "Sources/App/Mode.swift", "public enum Mode { case fast }\n", "mode")
 	gittest.Commit(t, w, "Tests/AppTests/ModeTests.swift", "import XCTest\n\nfinal class ModeTests: XCTestCase {\n    func testFast() { _ = Mode.fast }\n}\n", "member read")
 	gittest.Git(t, w, "tag", "v1")
+	return w
+}
+
+// TestRelevantTestsSwift: a Swift test is linked by its call, in a file named for tests or,
+// for a @Test function, in any file; a bare call reaches the definition across the folders
+// of one module (Sources/App from Tests/AppTests), not from another module's tests; no
+// command is made up for it.
+func TestRelevantTestsSwift(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := swiftFixture(t)
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
@@ -2100,9 +2108,27 @@ func TestExplainSymbolScansTheNameOnce(t *testing.T) {
 // TestAgentAnswersDoNotDependOnTheHeadIndex checks that the questions about a file, a diff or a
 // name answer the same rows with the head uses index (which names the files to read) as without
 // it (which reads the tables whole), and that with it no question reads calls or symbol_refs whole.
+// The Swift tree runs the branch of the site queries only a tree with Swift has.
 func TestAgentAnswersDoNotDependOnTheHeadIndex(t *testing.T) {
 	t.Parallel()
-	srv, id := benchServer(t, agentFixture(t))
+	t.Run("go", func(t *testing.T) {
+		t.Parallel()
+		sameWithoutHeadIndex(t, agentFixture(t), "pkg/a", []string{"Open", "Run", "T.Run", "helper", "First", "T", "Nope"},
+			"--- a/pkg/a/a.go\n+++ b/pkg/a/a.go\n@@ -11,3 +11,3 @@\n-x\n+y\n", 3)
+	})
+	t.Run("swift", func(t *testing.T) {
+		t.Parallel()
+		sameWithoutHeadIndex(t, swiftFixture(t), "Sources/App", []string{"add", "adds", "Mode", "testAdd", "CalcTests", "Nope"},
+			"--- a/Sources/App/Calc.swift\n+++ b/Sources/App/Calc.swift\n@@ -1 +1 @@\n-x\n+y\n", 1)
+	})
+}
+
+// sameWithoutHeadIndex compares every agent tool's answers over the repository w: names are
+// asked by themselves and the first one in dir too, then diff and each path. Every tool must
+// answer minRows rows or more in all.
+func sameWithoutHeadIndex(t *testing.T, w, dir string, symbols []string, diff string, minRows int) {
+	t.Helper()
+	srv, id := benchServer(t, w)
 	st, release, err := srv.acquire(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -2136,8 +2162,11 @@ func TestAgentAnswersDoNotDependOnTheHeadIndex(t *testing.T) {
 	}); err != nil || len(paths) == 0 {
 		t.Fatal(len(paths), err)
 	}
-	names := []map[string]string{{"name": "Open"}, {"name": "Open", "path": "pkg/a"}, {"name": "Run"}, {"name": "T.Run"}, {"name": "helper"}, {"name": "First"}, {"name": "T"}, {"name": "Nope"}}
-	changes := []map[string]string{{"paths": strings.Join(paths, ",")}, {"diff": "--- a/pkg/a/a.go\n+++ b/pkg/a/a.go\n@@ -11,3 +11,3 @@\n-x\n+y\n"}}
+	names := []map[string]string{{"name": symbols[0], "path": dir}}
+	for _, n := range symbols {
+		names = append(names, map[string]string{"name": n})
+	}
+	changes := []map[string]string{{"paths": strings.Join(paths, ",")}, {"diff": diff}}
 	for _, p := range paths {
 		changes = append(changes, map[string]string{"path": p})
 	}
@@ -2161,6 +2190,7 @@ func TestAgentAnswersDoNotDependOnTheHeadIndex(t *testing.T) {
 			t.Errorf("%s is not compared here", name)
 		}
 	}
+	swift := false // a query had the Swift branch
 	read := regexp.MustCompile(`(?:FROM|JOIN) (calls|symbol_refs|symbols|imports|blob_contents|comments)\b`)
 	for name, tool := range tools {
 		rows := 0
@@ -2173,6 +2203,7 @@ func TestAgentAnswersDoNotDependOnTheHeadIndex(t *testing.T) {
 				if err != nil {
 					t.Fatal(name, ask, err)
 				}
+				swift = swift || strings.Contains(n.SQL, swiftOf("c", "cf.path"))
 				for _, m := range read.FindAllStringSubmatch(n.SQL, -1) {
 					if narrowed := strings.Contains(n.SQL, m[1]+" AS NOT MATERIALIZED ("); narrowed != (r == with) {
 						t.Errorf("%s %v: %s narrowed: %v, with the index: %v", name, ask, m[1], narrowed, r == with)
@@ -2190,9 +2221,12 @@ func TestAgentAnswersDoNotDependOnTheHeadIndex(t *testing.T) {
 				t.Errorf("%s %v: without the index %v\nwith it %v", name, ask, got[0], got[1])
 			}
 		}
-		if rows < 3 {
+		if rows < minRows {
 			t.Errorf("%s: only %d rows compared", name, rows)
 		}
+	}
+	if has := slices.ContainsFunc(paths, func(p string) bool { return strings.HasSuffix(p, ".swift") }); swift != has {
+		t.Errorf("a query had the Swift branch: %v, the tree has Swift: %v", swift, has)
 	}
 }
 

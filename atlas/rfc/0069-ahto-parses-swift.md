@@ -99,6 +99,22 @@ Hot paths: the parse walk runs once for each Swift file (`swiftCall` and the cal
 guard copies a source only when it does not end in a newline, and the query that links calls is the one the
 other languages use, with the module rule added for Swift files.
 
+### A tree without Swift (measured 2026-12-24)
+
+The site queries get their Swift branch only when the tree holds a `.swift` file. Straight calls over the generated
+repository of the benchmarks, against main with the change that narrows every table to the asked repository's files,
+old and new in turns, five rounds of 20 calls each; the median and the range in ms:
+
+| Benchmark | Before | After |
+|---|---|---|
+| `BenchmarkAgentTests` | 18.2 (18.0 to 18.6) | 18.4 (18.0 to 19.4) |
+| `BenchmarkAgentTestsPolyglot` | 28.9 (28.8 to 30.2) | 29.3 (28.9 to 29.7) |
+| `BenchmarkAgentImpact` | 22.5 (21.5 to 22.6) | 22.0 (21.2 to 25.0) |
+| `BenchmarkAgentExplain` | 41.3 (41.2 to 41.4) | 41.5 (39.2 to 43.1) |
+
+Memory is the same (0.23 to 0.29 MB a call). In a tree with Swift the branch reads the same narrowed tables as the rest:
+`TestAgentAnswersDoNotDependOnTheHeadIndex` compares every tool's answers over a Swift tree too.
+
 ### The parse limit (set 2026-12-23)
 
 Swift passes the limit of parser work that every language has (study 0148). 834 Swift files, 15.4 MB, took 13.6
