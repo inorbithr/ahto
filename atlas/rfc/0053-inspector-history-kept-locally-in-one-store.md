@@ -893,3 +893,60 @@ year, not after somebody finds the search slow.
 None of ahto's own code was run. Not measured: Parquet written by `src/adapters/parquet`, the
 alias-buffer path, sealing under load, the refusal of a known id against sealed files, and a
 volume's encryption seen from inside a container.
+
+## Amendment 2026-12-23 (second): the first slice, with an end
+
+Asked 2026-12-23: a restart two seconds after a model's answer was stopped lost the request and
+the answer for good. History must be kept on this machine, compressed well, for a time that can
+be set. This section changes the amendment above where they differ; history stays off until it is
+switched on.
+
+Diagram: art-251c8fb90e5ced10204f (artifacts/diagrams/history-store-first-slice.json)
+
+### There is an end
+
+- `history.keep_days`, first value 30. A day past its end is removed whole (the UTC day of
+  `happened`) and counted in the status. A row that arrives later for such a day is refused
+  (`PAST_END`).
+- `history.max_bytes`, first value 2 GB, for each owner. At the limit new rows are still taken
+  and the owner's oldest go first: whole finished days, then whole sessions, oldest first. The
+  newest session is never removed, so one session larger than the limit stays and the status
+  shows more than 100 percent.
+- Rows are not refused at the limit, and "nobody's data is evicted" does not hold for an owner's
+  own limit: the newest rows are what the owner looks for, and a store that refuses them loses
+  exactly those. Between owners it still holds: only the owner's own rows are removed for the
+  owner's own limit (question 3, finding S9). A store-wide ceiling is not in this slice.
+- Nothing is dropped silently. `GetHistoryStatus` says the first day kept, how many events and
+  bytes left because of the size and when, how many because of age, and how full the store is, so
+  a client can warn at 80 percent before anything goes.
+- `store_full` means only that the disk itself is full.
+- A part goes when no kept event names it.
+- The limit counts the bytes of kept rows and compressed parts, not the size of the file: a
+  DuckDB file does not shrink until it is rewritten.
+
+### Bodies come first, as parts
+
+The request and the answer are masked by the client and scanned again here. A request repeats the
+whole conversation, so a body is a list of parts (the split parts of 2026-12-12). A part is named
+by the sha256 of its bytes, kept once for each owner, and an event lists its parts in order.
+Inside the store an event holds small part numbers, not digests, so a long conversation costs
+little for each event. `HasHistoryParts` and `GetHistoryPart` are back.
+
+A part with a secret is not kept: its slot in the event is emptied with `SECRET_FOUND`. An event
+whose text fields hold a secret is kept without them and marked held back.
+
+### Names and limits
+
+`ahto.history.v1`, `HistoryService`, `/v1/history/...`, tables `history_`, settings `history.`.
+The proto is `proto/ahto/history/v1/history.proto`: `GetHistoryStatus`, `HasHistoryParts`,
+`PutHistoryBatch`, `ListHistorySessions`, `ListHistoryEvents`, `GetHistoryPart`, `ForgetHistory`
+(a session, or everything with `confirm`). A batch is at most 4 MiB encoded (the gateway's
+request limit), 512 events and 256 parts; a part at most 2 MiB; `HasHistoryParts` at most 4096
+digests. A batch may carry session records (title, program, project); an event naming an unknown
+session creates it.
+
+Every method needs a sign-in, answers only its caller's own rows (another owner's session is
+`NOT_FOUND`, for an admin too) and is in no MCP tool, not in GraphQL and not in `Call`.
+
+Not in this slice: forgetting one row, sealing finished days into Parquet, search and the MCP
+tool.

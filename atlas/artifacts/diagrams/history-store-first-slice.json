@@ -1,0 +1,125 @@
+{
+  "artifact": "art-251c8fb90e5ced10204f",
+  "edges": [
+    {
+      "from": "client",
+      "label": "parts and events",
+      "style": "call",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "label": "/v1/history",
+      "state": "new",
+      "style": "call",
+      "to": "svc"
+    },
+    {
+      "from": "svc",
+      "label": "new part",
+      "style": "call",
+      "to": "scan"
+    },
+    {
+      "from": "svc",
+      "label": "one transaction",
+      "state": "new",
+      "style": "data",
+      "to": "db"
+    },
+    {
+      "from": "end",
+      "label": "removes oldest, counts",
+      "state": "new",
+      "style": "data",
+      "to": "db"
+    },
+    {
+      "from": "gw",
+      "label": "never offered",
+      "style": "fail",
+      "to": "mcp"
+    }
+  ],
+  "height": 332,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "masks, splits into parts",
+      "h": 64,
+      "id": "client",
+      "kind": "app",
+      "name": "Client Inspector",
+      "w": 180,
+      "x": 20,
+      "y": 140
+    },
+    {
+      "detail": "sign-in, need session; REST and gRPC only",
+      "h": 64,
+      "id": "gw",
+      "kind": "gateway",
+      "name": "Gateway",
+      "w": 220,
+      "x": 260,
+      "y": 140
+    },
+    {
+      "detail": "loopback check, owner from sign-in",
+      "h": 64,
+      "id": "svc",
+      "kind": "app",
+      "name": "HistoryService",
+      "note": "proto first, store next",
+      "state": "new",
+      "w": 220,
+      "x": 540,
+      "y": 140
+    },
+    {
+      "detail": "scan each new part once",
+      "h": 56,
+      "id": "scan",
+      "kind": "app",
+      "name": "secscan",
+      "w": 220,
+      "x": 540,
+      "y": 30
+    },
+    {
+      "detail": "events, parts, sessions, forgotten",
+      "h": 64,
+      "id": "db",
+      "kind": "db",
+      "name": "history.duckdb",
+      "state": "new",
+      "w": 220,
+      "x": 820,
+      "y": 140
+    },
+    {
+      "detail": "keep_days 30, max_bytes 2 GB, oldest first",
+      "h": 64,
+      "id": "end",
+      "kind": "app",
+      "name": "End of history",
+      "state": "new",
+      "w": 240,
+      "x": 820,
+      "y": 250
+    },
+    {
+      "detail": "service is kept out by code",
+      "h": 56,
+      "id": "mcp",
+      "kind": "agent",
+      "name": "MCP, GraphQL, Call",
+      "w": 220,
+      "x": 260,
+      "y": 260
+    }
+  ],
+  "text": "Client Inspector (masks, splits into parts)\nGateway (sign-in, need session; REST and gRPC only)\nHistoryService (loopback check, owner from sign-in) (new): proto first, store next\nsecscan (scan each new part once)\nhistory.duckdb (events, parts, sessions, forgotten) (new)\nEnd of history (keep_days 30, max_bytes 2 GB, oldest first) (new)\nMCP, GraphQL, Call (service is kept out by code)\nClient Inspector → Gateway: parts and events\nGateway → HistoryService: /v1/history (new)\nHistoryService → secscan: new part\nHistoryService → history.duckdb: one transaction (new)\nEnd of history → history.duckdb: removes oldest, counts (new)\nGateway → MCP, GraphQL, Call: never offered",
+  "title": "ahto history store, first slice",
+  "width": 1076
+}
