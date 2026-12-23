@@ -86,6 +86,13 @@ never_share:
   that restarts or reloads with a bad entry keeps the list it had. A share or dispatch entry that
   names a listed repository outright stops the node starting; a wildcard entry is allowed and
   leaves the listed repositories out.
+- **A local folder** is listed as `file:` and its path, such as `file:/repos/closed-app`. The
+  entry and the repository match with or without a trailing `/.git` or `.git` on either side.
+  After a `*` a `.git` is part of the pattern.
+- At start the node logs each entry that matches no repository in its lake, so a misspelled one is
+  seen. The line stays in this node's log and refuses nothing.
+- To add a folder give its path (`ahto crawl /repos/closed-app`), not `file:/repos/closed-app`:
+  that form reads as an ssh address and is refused.
 - **Refused, not filtered.** Free SQL (`RunQuery`, `StreamQuery`) cannot be narrowed to some
   repositories, and a read with an empty repository that returns counts or authors (such as
   `ListAuthors`) has no rows to filter. A remote caller is refused these while the lake holds a

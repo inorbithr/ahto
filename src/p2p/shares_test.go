@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -551,5 +552,65 @@ func TestBarredTrimsGit(t *testing.T) {
 	}
 	if s.Barred("github.com/acme/other.git") {
 		t.Error("another repository is barred")
+	}
+}
+
+// A never_share entry for a local folder matches its key with and without the git directory,
+// on either side.
+func TestBarredGitDirectory(t *testing.T) {
+	const dir = "file:/repos/probe"
+	for _, entry := range []string{dir, dir + "/", dir + "/.git", dir + ".git"} {
+		s := NewShares(nil)
+		if err := s.SetNever([]string{entry}); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{dir, dir + "/.git", dir + ".git"} {
+			if !s.Barred(key) {
+				t.Errorf("entry %q does not bar %q", entry, key)
+			}
+		}
+		for _, key := range []string{dir + "-2", "file:/repos", "file:/repos/other/.git", ""} {
+			if s.Barred(key) {
+				t.Errorf("entry %q bars %q", entry, key)
+			}
+		}
+	}
+	for glob, want := range map[string]bool{"file:/repos/*/.git": true, "file:/repos/*.git": false, "*.git": false} {
+		s := NewShares(nil)
+		if err := s.SetNever([]string{glob}); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Barred(dir); got != want {
+			t.Errorf("entry %q bars %q = %v, want %v", glob, dir, got, want)
+		}
+	}
+}
+
+func TestUnmatchedNever(t *testing.T) {
+	s := NewShares(nil)
+	if err := s.SetNever([]string{"file:/repos/probe", "github.com/acme/*", "github.com/nobody/here"}); err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{"file:/repos/probe/.git", "github.com/acme/app"}
+	got := s.Unmatched(func(_ string, match func(string) bool) bool { return slices.ContainsFunc(keys, match) })
+	if !slices.Equal(got, []string{"github.com/nobody/here"}) {
+		t.Errorf("unmatched = %q", got)
+	}
+}
+
+// BenchmarkSharesBarred is the check of one repository key that no entry bars: a remote
+// repository, and a local one whose key ends in its git directory.
+func BenchmarkSharesBarred(b *testing.B) {
+	s := NewShares(nil)
+	_ = s.SetNever([]string{"example.com/closed/*", "file:/repos/closed/.git"})
+	for name, key := range map[string]string{"remote": "example.com/team/app", "local": "file:/repos/app/.git"} {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if s.Barred(key) {
+					b.Fatal("barred")
+				}
+			}
+		})
 	}
 }

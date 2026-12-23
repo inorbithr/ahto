@@ -46,6 +46,14 @@ func onHangup(ctx context.Context, name string, f func()) (stop func()) {
 	}
 }
 
+// logUnmatchedNever logs each never_share entry that matches no repository of the lake, so
+// a misspelled one shows. It changes nothing about who may read.
+func logUnmatchedNever(shares *p2p.Shares, anyKey func(string, func(string) bool) bool) {
+	for _, g := range shares.Unmatched(anyKey) {
+		log.Warn().Str("entry", g).Msg("never_share: this entry matches no repository in the lake; check how it is written")
+	}
+}
+
 // serveP2P starts the P2P nodes when p2p.enabled is set and reloads them on SIGHUP, and
 // after a call that saves a network (Reload). Bootstrap dials run in the background, so a
 // bootstrap peer that is down does not hold the gateway back. m is the node's identity

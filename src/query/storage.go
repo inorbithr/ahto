@@ -668,10 +668,16 @@ func (mt *maintenance) gc(ctx context.Context, c *Collected) (map[string]int64, 
 		dropped[s.name] = n
 	}
 
-	// The names only removed repositories have, for the tables that name one so.
-	if err := exec("CREATE TEMP TABLE drop_names AS SELECT display_name AS name FROM repositories WHERE repo_id IN (SELECT repo_id FROM gone)" +
-		" EXCEPT SELECT display_name FROM repositories WHERE repo_id NOT IN (SELECT repo_id FROM gone)"); err != nil {
+	if err := mt.keepNames(ctx, c.Repos); err != nil {
 		return nil, change, err
+	}
+	// A derived row whose blob the lake no longer lists (an earlier gc left it) goes too,
+	// with its id in the seen index, so a later crawl runs the function again.
+	for _, t := range mt.m.Derived() {
+		if err := exec(fmt.Sprintf("INSERT INTO drop_blobs SELECT blob_oid FROM %s EXCEPT SELECT blob_oid FROM blobs EXCEPT SELECT oid FROM drop_blobs",
+			readParquet(mt.e.dir, mt.m.Files(t), false))); err != nil {
+			return nil, change, err
+		}
 	}
 	// The file versions that go, for the fileversion seen index.
 	if err := exec(fmt.Sprintf("CREATE TEMP TABLE drop_file_versions AS SELECT path, path_raw, blob_oid, mode FROM file_versions AS t WHERE NOT (%s)",
@@ -717,6 +723,28 @@ func (mt *maintenance) gc(ctx context.Context, c *Collected) (map[string]int64, 
 		}
 	}
 	return dropped, change, nil
+}
+
+// keepNames fills keep_names with the names of the repositories outside gone, for the
+// tables that name a repository so: the column as written and the name ahto shows.
+func (mt *maintenance) keepNames(ctx context.Context, gone []string) error {
+	rows, err := lake.ReadTable[lake.RepositoryRow](mt.l, lake.TableRepositories)
+	if err != nil {
+		return fmt.Errorf("query: gc: %w", err)
+	}
+	if _, err := mt.e.db.ExecContext(ctx, "CREATE TEMP TABLE keep_names(name VARCHAR)"); err != nil {
+		return fmt.Errorf("query: gc: %w", err)
+	}
+	for _, r := range rows {
+		if slices.Contains(gone, r.RepoID) {
+			continue
+		}
+		if _, err := mt.e.db.ExecContext(ctx, fmt.Sprintf("INSERT INTO keep_names VALUES (%s), (%s)",
+			duckdb.QuoteText(r.DisplayName), duckdb.QuoteText(lake.DisplayName(r.DisplayName, r.IdentityKey)))); err != nil {
+			return fmt.Errorf("query: gc: %w", err)
+		}
+	}
+	return nil
 }
 
 // gcDerivedTable stages the derived table t without the rows of the blobs GC drops, in the

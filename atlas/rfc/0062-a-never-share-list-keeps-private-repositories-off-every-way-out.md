@@ -449,10 +449,39 @@ names, and a repository id given as free text is compared without `.git`.
 | `fn_*` function tables and their seen index | yes, with their blob or commit (added here) |
 | `languages`, `package_versions`, `advisories`, `advisory_events`, `advisory_versions`, `advisory_refs`, `advisory_sources`, `kev`, `epss` | no: they hold no rows of a repository (language data, registry versions, public feeds) |
 
-**Limits.** Rows an earlier gc left behind are not cleaned. A `deps_shadow` row names its repository by display name
-only, so rows stay when a kept repository has the same name. Rows of a blob that a kept repository
-also holds stay, including a column such a row took from a path. A `never_share` pattern that
-itself ends in `.git` is compared as before.
+**Rows of names and blobs the lake no longer lists.** A gc that takes a repository out also drops
+`deps_shadow` rows whose name is no longer a repository's, and `fn_*` rows, with their seen index,
+whose blob is no longer in `blobs`. A gc with no repository to take out does nothing, as before.
+
+**Limits.** A `deps_shadow` row names its repository by display name only, so rows stay when a kept
+repository has the same name. Rows of a blob that a kept repository also holds stay, including a
+column such a row took from a path.
 
 **Speed.** gc is not a hot path. On a scratch lake of 3 repositories with 20 commits each, removing
 one, `query.GC` took a median of 172 ms before and 174 ms after (5 runs each, one Mac).
+
+## Local folders on the list (2026-12-23)
+
+Diagram: art-2172cfb9fd24d8c6c3df (artifacts/diagrams/ahto-storage-gc-bundle-install-and-reload-signal.json)
+
+**Asked.** An entry for a local folder matches however its git directory is written, the folder is
+shown by its own name, a misspelled entry is noticed, and the docs say how to write one.
+
+**Built.**
+
+- The one comparison (`neverShared`) takes the entry and the key as written, and both without a
+  trailing `/`, `/.git` or `.git` (`repoglob.TrimGit`). A `.git` after a wildcard is part of the
+  pattern and stays. `Shares.Barred`, `CheckNeverShare` and the start check use it.
+- `lake.DisplayName` of a key that ends in `/.git` is the folder's name.
+- With a network, the gateway logs one warning at start for each entry that matches no repository in
+  its lake (`Shares.Unmatched`). It names the entry only, stays in the node's log and refuses nothing.
+- `file:/dir` given as a repository address reads as an ssh address, so it is now an error that says
+  to give the path. A `lake.locations` entry written that way is an error too.
+
+**Limits.** The warning compares identity keys, is written once at start and not on a reload, and a
+node with P2P off writes none (nothing leaves it).
+
+**Speed.** `Barred` is on the read path. Two entries, one of them ending in `.git`, a key no entry
+bars, Apple Silicon Mac, 3 runs each against main: a remote key 133-135 ns/op before and 213-240
+after, a local key 132-136 before and 269-282 after; 0 B/op and 0 allocs/op before and after. The
+added time is the second comparison.

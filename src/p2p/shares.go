@@ -141,14 +141,48 @@ func (s *Shares) Barred(repo string) bool {
 	return n != nil && neverShared(*n, repo)
 }
 
-// neverShared is the one comparison with the never_share list: of repo as it is written, and
-// without the ".git" a clone URL ends in.
+// neverShared is the one comparison with the never_share list: of repo and each entry as
+// written, and both without what names the git directory (repoglob.TrimGit).
 func neverShared(never []string, repo string) bool {
-	if repoglob.DenyAny(never, repo) {
-		return true
+	if repo == "" {
+		return false
 	}
 	bare := repoglob.TrimGit(repo)
-	return len(bare) != len(repo) && repoglob.DenyAny(never, bare)
+	for _, g := range never {
+		if repoglob.Deny(g, repo) {
+			return true
+		}
+		if t := entryBare(g); (t != g || bare != repo) && bare != "" && repoglob.Deny(t, bare) {
+			return true
+		}
+	}
+	return false
+}
+
+// entryBare is repoglob.TrimGit of a never_share entry. A ".git" right after a wildcard is
+// part of the pattern and stays: without it "*.git" would name every repository.
+func entryBare(g string) string {
+	s := strings.TrimSuffix(g, "/")
+	if stem, ok := strings.CutSuffix(s, ".git"); ok && stem != "" && strings.IndexByte("*?]", stem[len(stem)-1]) >= 0 {
+		return g
+	}
+	return repoglob.TrimGit(g)
+}
+
+// Unmatched is the never_share entries that match no repository anyKey knows: anyKey is
+// source.Server.AnyRepoKey, asked for every repository whose rows the lake holds.
+func (s *Shares) Unmatched(anyKey func(name string, match func(key string) bool) bool) []string {
+	n := s.never.Load()
+	if n == nil {
+		return nil
+	}
+	var out []string
+	for _, g := range *n {
+		if !anyKey("", func(key string) bool { return neverShared([]string{g}, key) }) {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 // CheckNeverShare is the startup refusal of RFC 0062: a never_share entry must be a repository

@@ -44,7 +44,8 @@ func TestGCDropsShadowRows(t *testing.T) {
 		}
 		names[i] = r.DisplayName
 	}
-	shadow := []lake.DepsShadowRow{{Repo: names[0], Name: "x"}, {Repo: names[1], Name: "y"}}
+	shadow := []lake.DepsShadowRow{{Repo: names[0], Name: "x"}, {Repo: names[1], Name: "y"},
+		{Repo: "removed-earlier", Name: "z"}} // a row of a repository no longer listed
 	if err := publish(t.Context(), l, nil, shadow); err != nil {
 		t.Fatal(err)
 	}

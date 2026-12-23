@@ -4,21 +4,18 @@
     {
       "from": "gc",
       "label": "rewrites",
-      "state": "new",
       "style": "data",
       "to": "shadow"
     },
     {
       "from": "gc",
       "label": "rewrites",
-      "state": "new",
       "style": "data",
       "to": "fn"
     },
     {
       "from": "bundle",
       "label": "carries over",
-      "state": "new",
       "style": "data",
       "to": "names"
     },
@@ -29,14 +26,21 @@
       "to": "barred"
     },
     {
+      "from": "start",
+      "label": "ask",
+      "state": "new",
+      "style": "call",
+      "to": "barred"
+    },
+    {
       "from": "serve",
       "label": "signal",
-      "state": "new",
+      "state": "changed",
       "style": "event",
       "to": "reload"
     }
   ],
-  "height": 476,
+  "height": 576,
   "kind": "diagram",
   "nodes": [
     {
@@ -51,7 +55,7 @@
       "y": 20
     },
     {
-      "detail": "rows of removed repositories dropped",
+      "detail": "removed and unlisted names dropped",
       "h": 60,
       "id": "shadow",
       "kind": "db",
@@ -62,7 +66,7 @@
       "y": 20
     },
     {
-      "detail": "rows of dropped files and seen index dropped",
+      "detail": "rows of dropped and unlisted blobs",
       "h": 60,
       "id": "fn",
       "kind": "db",
@@ -78,7 +82,6 @@
       "id": "bundle",
       "kind": "app",
       "name": "bundle install",
-      "state": "changed",
       "w": 180,
       "x": 20,
       "y": 200
@@ -89,7 +92,6 @@
       "id": "names",
       "kind": "db",
       "name": "removed names list",
-      "state": "changed",
       "w": 220,
       "x": 280,
       "y": 200
@@ -105,18 +107,40 @@
       "y": 300
     },
     {
-      "detail": "compares with .git trimmed too",
+      "detail": "git directory trimmed on both sides",
       "h": 60,
       "id": "barred",
       "kind": "key",
-      "name": "Barred",
+      "name": "neverShared",
       "state": "changed",
       "w": 220,
       "x": 280,
       "y": 300
     },
     {
-      "detail": "SIGHUP",
+      "detail": "logs entries that match no repository",
+      "h": 60,
+      "id": "start",
+      "kind": "app",
+      "name": "gateway start",
+      "state": "new",
+      "w": 180,
+      "x": 20,
+      "y": 400
+    },
+    {
+      "detail": "file:/dir refused, give the path",
+      "h": 60,
+      "id": "url",
+      "kind": "app",
+      "name": "repository address",
+      "state": "changed",
+      "w": 220,
+      "x": 280,
+      "y": 400
+    },
+    {
+      "detail": "SIGHUP, p2p off",
       "h": 60,
       "id": "serve",
       "kind": "gateway",
@@ -124,21 +148,21 @@
       "state": "changed",
       "w": 180,
       "x": 20,
-      "y": 400
+      "y": 500
     },
     {
-      "detail": "p2p off: one log line",
+      "detail": "no terminal: log; terminal: end",
       "h": 60,
       "id": "reload",
       "kind": "app",
-      "name": "reload or log line",
-      "state": "new",
+      "name": "log line or end",
+      "state": "changed",
       "w": 220,
       "x": 280,
-      "y": 400
+      "y": 500
     }
   ],
-  "text": "storage gc (src/query GC) (changed)\ndeps_shadow (rows of removed repositories dropped) (changed)\nfunction tables (rows of dropped files and seen index dropped) (changed)\nbundle install (src/bundle) (changed)\nremoved names list (forgotten.json, the node keeps its own) (changed)\nnever_share callers (identity, agents, bundle, forge sync)\nBarred (compares with .git trimmed too) (changed)\nserve (SIGHUP) (changed)\nreload or log line (p2p off: one log line) (new)\nstorage gc → deps_shadow: rewrites (new)\nstorage gc → function tables: rewrites (new)\nbundle install → removed names list: carries over (new)\nnever_share callers → Barred: ask\nserve → reload or log line: signal (new)",
+  "text": "storage gc (src/query GC) (changed)\ndeps_shadow (removed and unlisted names dropped) (changed)\nfunction tables (rows of dropped and unlisted blobs) (changed)\nbundle install (src/bundle)\nremoved names list (forgotten.json, the node keeps its own)\nnever_share callers (identity, agents, bundle, forge sync)\nneverShared (git directory trimmed on both sides) (changed)\ngateway start (logs entries that match no repository) (new)\nrepository address (file:/dir refused, give the path) (changed)\nserve (SIGHUP, p2p off) (changed)\nlog line or end (no terminal: log; terminal: end) (changed)\nstorage gc → deps_shadow: rewrites\nstorage gc → function tables: rewrites\nbundle install → removed names list: carries over\nnever_share callers → neverShared: ask\ngateway start → neverShared: ask (new)\nserve → log line or end: signal (changed)",
   "title": "ahto storage gc, bundle install and reload signal",
   "width": 516
 }

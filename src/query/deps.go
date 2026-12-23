@@ -11,9 +11,9 @@ import (
 func init() {
 	sortKeys[lake.TablePackageVersions] = "ecosystem, name, version"
 	sortKeys[lake.TableDepsShadow] = "repo, ecosystem, name, seen_ts"
-	// A shadow row names its repository by display name; drop_names is the names gc leaves
-	// no repository under.
-	gcKeep[lake.TableDepsShadow] = "t.repo NOT IN (SELECT name FROM drop_names)"
+	// A shadow row names its repository by display name; keep_names is the names of the
+	// repositories gc keeps.
+	gcKeep[lake.TableDepsShadow] = "t.repo IN (SELECT name FROM keep_names)"
 }
 
 // PackageVersions are the versions the last dependency sync read, by ecosystem and name;
