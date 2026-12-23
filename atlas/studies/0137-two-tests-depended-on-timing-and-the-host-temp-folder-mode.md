@@ -45,3 +45,14 @@ dead address answers. `cli/identity_test.go`, `src/agenttap/tap_test.go` and
 `src/objstore/multipart_test.go` had the same pattern.
 
 All four now use `127.0.0.1:1`, which nobody serves, as many other tests do.
+
+# Addendum 2026-12-23: a ratio of two times on a starved machine
+
+Diagram: none (tests, no part changed)
+
+`TestTablesOfManyItems` failed once in CI and once on a busy laptop: four times the items took 13.9 times as long. Measured on
+a Linux server, the parse of one line of 25,000 to 400,000 items takes 0.16 to 2.4 s, exactly in step with the size, also with
+eight processes at once. In the CI run all three tries of the larger size were slow and the smaller one was not: the test
+timed three of one size, then three of the other. Now `TimeFitsSize` times both sizes in turn, keeps the shortest of each and
+goes on for up to eight rounds until the ratio fits. The shortest times only get nearer to the true ones, so more rounds do
+not hide a parse that looks through everything for each item. The two tests that compared times use it.

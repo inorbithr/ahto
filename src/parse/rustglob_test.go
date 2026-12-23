@@ -149,23 +149,11 @@ func TestRustGlobsOfManyScopes(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			// The shortest of three: another process on the machine only ever adds time.
-			took := func(n int) time.Duration {
-				b, best := []byte(src(n)), time.Duration(0)
-				for range 3 {
-					t0 := time.Now()
-					parse.Parse("Rust", b, parse.Options{Tables: true})
-					if d := time.Since(t0); best == 0 || d < best {
-						best = d
-					}
-				}
-				return best
-			}
-			small, large := took(20000), took(80000)
-			t.Logf("%s: %s, and %s for four times the source", name, small, large)
-			if large > 9*small {
-				t.Errorf("four times the source took %.1f times as long (%s, %s)", float64(large)/float64(small), small, large)
-			}
+			parse.TimeFitsSize(t, 20000, func(n int) time.Duration {
+				b, t0 := []byte(src(n)), time.Now()
+				parse.Parse("Rust", b, parse.Options{Tables: true})
+				return time.Since(t0)
+			})
 		})
 	}
 }
