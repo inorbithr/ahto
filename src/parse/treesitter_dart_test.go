@@ -194,3 +194,6 @@ func TestDartSuperCall(t *testing.T) {
 		t.Errorf("calls %q, want %q", calls, want)
 	}
 }
+
+// A long chain of calls takes a time that fits its length: no call reads the chain before it.
+func TestDartLongChain(t *testing.T) { longChain(t, "Dart", "f(){a", ".b()", ";}") }
