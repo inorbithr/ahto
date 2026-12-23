@@ -56,7 +56,8 @@ was 9,946 checks, for 712 kB.
   most used by a large file, and no file of the 28,500 comes near it. A count gives the same rows for one blob
   on every machine; a clock would not.
 - **A clock behind it, 20 seconds, only for a source over 64 KiB** (`parseTime`). It is there for error recovery, where each
-  operation costs more. Real files of 1 MB take a fraction of a second.
+  operation costs more. Real files of 1 MB take a fraction of a second. The same clock covers the copy of the tree that follows (`parseClock`): tree-sitter
+  looks for the field of a node upward through hidden nodes, and a grammar can put one below the other for a long list.
 - **Body hashes stop after 64 times the size of the file** (`maxHashed`). A symbol nested deeper than that has no hash.
 - **A parser that was stopped is closed**, never used for another file. A parser costs little next to a file over the limit.
 - **No walk over all items for one item.** A node knows its place among its siblings (`tsn.at`), re-exported items are marked
@@ -72,12 +73,14 @@ was 9,946 checks, for 712 kB.
   of the machine; 3 or 4 allocations more for a file over 64 KiB, none for a smaller one.
 - The tables of 14,242 different real files of 10 languages, before and after the walk was changed: not one row differs.
 - 400,000 small functions, `mod` lines, items after a comment, or attributes: about a second each. Half as many took between
-  3 s and two minutes before.
+  3 s and two minutes before. The test compares two sizes and no time: four times the items take four times as long here,
+  and 13.6 to 14.3 times on the code before. A first form asked for 10 s, which a CI machine with the race detector does not keep.
+- The copy under the clock costs nothing that shows: 18 benchmarks, five rounds in turn, from 2.2 % faster to 1.7 % slower.
 - Every small piece of the sample of each of 16 languages, repeated to 60 and 240 kB: 1,221 pieces. What
   is still far slower at 240 kB than its size explains spends that time in the parser, on a file that is one large syntax
   error or one endless expression; the clock ends it. ahto's own walk shows none.
 - Tests: `TestParseStoppedAnywhere` stops one parse at each of its checks and reads another file after it (it ends the
-  process on the code without the fix), `TestTablesOfManyItems`, `TestParseChecks`, `TestParseTime`, `TestParsePieces` (names of several bytes across the border of two pieces),
+  process on the code without the fix), `TestTablesOfManyItems`, `TestParseChecks`, `TestParseTime`, `TestCopyTreeStops`, `TestParsePieces` (names of several bytes across the border of two pieces),
   `TestBodyHashOfDeepNesting`.
 
 # Not covered

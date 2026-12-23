@@ -108,41 +108,92 @@ func TestParseStoppedAnywhere(t *testing.T) {
 }
 
 // The tables of a file of very many small items take a time that fits its size: nothing looks
-// through all the items again for each one. Before, these took from 12 s to minutes.
+// through all the items again for each one. Four times the items take about four times as long,
+// on any machine; with such a look they take about sixteen times as long.
 func TestTablesOfManyItems(t *testing.T) {
-	const n = 400000
+	const n = 50000
 	for name, c := range map[string]struct {
-		src     string
-		symbols int
+		src     func(n int) string
+		symbols func(n int) int
 	}{
-		"functions":              {strings.Repeat("fn a(){}\n", n) + "#[test]\nfn b(){}\n", n + 1},
-		"modules":                {strings.Repeat("mod a;\n", n), 0},
-		"one line":               {"// a\n;" + strings.Repeat("fn a(){}", n), n},
-		"attributes, then items": {"// a\n" + strings.Repeat("#![a]\n", n/2) + ";\n" + strings.Repeat("fn a(){}\n", n/2), n / 2},
-		"re-exports":             {"mod m {" + strings.Repeat("pub fn a(){}\n", n/4) + "}\npub use m::*;\n", n / 4},
+		"functions": {
+			func(n int) string { return strings.Repeat("fn a(){}\n", n) + "#[test]\nfn b(){}\n" },
+			func(n int) int { return n + 1 },
+		},
+		"modules": {
+			func(n int) string { return strings.Repeat("mod a;\n", n) },
+			func(int) int { return 0 },
+		},
+		"one line": {
+			func(n int) string { return "// a\n;" + strings.Repeat("fn a(){}", n) },
+			func(n int) int { return n },
+		},
+		"attributes, then items": {
+			func(n int) string {
+				return "// a\n" + strings.Repeat("#![a]\n", n) + ";\n" + strings.Repeat("fn a(){}\n", n)
+			},
+			func(n int) int { return n },
+		},
+		"re-exports": {
+			func(n int) string { return "mod m {" + strings.Repeat("pub fn a(){}\n", n) + "}\npub use m::*;\n" },
+			func(n int) int { return n },
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t0 := time.Now()
-			r := Parse("Rust", []byte(c.src), Options{Tables: true})
-			if d := time.Since(t0); d > 10*time.Second {
-				t.Errorf("took %s", d)
-			} else {
-				t.Logf("%s, %d bytes", d.Round(time.Millisecond), len(c.src))
-			}
-			fns, tests := 0, 0
-			for i := range r.Symbols {
-				if r.Symbols[i].Kind == "function" {
-					fns++
+			// The shortest of three: another process on the machine only ever adds time.
+			took := func(n int) time.Duration {
+				src, best := []byte(c.src(n)), time.Duration(0)
+				for range 3 {
+					t0 := time.Now()
+					r := Parse("Rust", src, Options{Tables: true})
+					if d := time.Since(t0); best == 0 || d < best {
+						best = d
+					}
+					fns, tests := 0, 0
+					for i := range r.Symbols {
+						if r.Symbols[i].Kind == "function" {
+							fns++
+						}
+					}
+					for i := range r.Imports {
+						if k := r.Imports[i].Kind; k != nil && *k == "test_fn" {
+							tests++
+						}
+					}
+					if want := c.symbols(n); r.Status != lake.ParseOK || fns != want || (tests == 1) != (name == "functions") {
+						t.Fatalf("status %s, %d functions, want %d; %d tests", r.Status, fns, want, tests)
+					}
 				}
+				return best
 			}
-			for i := range r.Imports {
-				if k := r.Imports[i].Kind; k != nil && *k == "test_fn" {
-					tests++
-				}
-			}
-			if fns != c.symbols || (tests == 1) != (name == "functions") {
-				t.Errorf("%s: %d functions, want %d; %d tests", r.Status, fns, c.symbols, tests)
+			small, large := took(n), took(4*n)
+			t.Logf("%s, and %s for four times the items", small, large)
+			if large > 9*small {
+				t.Errorf("four times the items took %.1f times as long (%s, %s)", float64(large)/float64(small), small, large)
 			}
 		})
+	}
+}
+
+// longChain parses one item n and 4n times and fails when the time grows with the square of n.
+func longChain(t *testing.T, lang, before, item, after string) {
+	t.Helper()
+	took := func(n int) time.Duration {
+		src, best := []byte(before+strings.Repeat(item, n)+after), time.Duration(0)
+		for range 3 {
+			t0 := time.Now()
+			r := Parse(lang, src, Options{Tables: true})
+			if d := time.Since(t0); best == 0 || d < best {
+				best = d
+			}
+			if r.Status != lake.ParseOK || len(r.Calls) != n {
+				t.Fatalf("status %s, %d calls, want %d", r.Status, len(r.Calls), n)
+			}
+		}
+		return best
+	}
+	const n = 60000
+	if small, large := took(n), took(4*n); large > 9*small {
+		t.Errorf("four times the calls took %.1f times as long (%s, %s)", float64(large)/float64(small), small, large)
 	}
 }
