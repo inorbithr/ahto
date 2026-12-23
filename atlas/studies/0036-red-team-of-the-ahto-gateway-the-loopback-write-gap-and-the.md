@@ -792,9 +792,8 @@ All five were in v0.2.10. The first four were shown in process.
 **What was built.** #1987 (`685accc2`) judges a single record like a row. #1990 (`7a436b13`) replaces the
 separate cases with one list of naming fields, used for requests and for answers, and judges a record by
 every repository it names. #1998 (`04e1d94f`) judges a task by its issue and by every task above it.
-Two gaps of the same kind were found and closed in the same work: #1993 (`4cd22668`) judges a file by the
-projects that hold it, and #2014 (`3f9fda5f`) keeps the names of removed repositories after a storage
-cleanup. `TestEveryNamingFieldIsJudged` fails when a new API field names a repository, a task or an
+Two changes of the same kind came with the same work: #1993 (`4cd22668`) judges a file by the projects that
+hold it, and #2014 (`3f9fda5f`) is about the names of removed repositories. `TestEveryNamingFieldIsJudged` fails when a new API field names a repository, a task or an
 artifact and is not judged. The other tests are in `src/identity/neverrecord_test.go`, `rtlinks_test.go`
 and `nevertree_test.go`.
 
