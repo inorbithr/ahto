@@ -17,17 +17,6 @@ import (
 	"github.com/inorbithr/ahto/src/sandbox"
 )
 
-// standIn is a provider that confines nothing: it puts its own word before the argv.
-type standIn struct{ sandbox.Provider }
-
-func (standIn) Name() string { return "seatbelt" }
-func (standIn) Confinement() sandbox.Confinement {
-	return sandbox.Confinement{FS: "seatbelt", Net: "gate", Proc: "seatbelt"}
-}
-func (standIn) Command(p sandbox.Policy, argv []string) ([]string, []string, error) {
-	return append([]string{"confine"}, argv...), []string{"WRITE=" + strings.Join(p.Write, ":"), "HOSTS=" + strings.Join(p.Egress, ",")}, nil
-}
-
 func runSandboxCommand(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	var out bytes.Buffer

@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"go.yaml.in/yaml/v4"
@@ -140,6 +142,17 @@ var protectedSettings = []string{
 	"tasks.path",
 }
 
+// standIn is a provider that confines nothing: it puts its own word before the argv.
+type standIn struct{ sandbox.Provider }
+
+func (standIn) Name() string { return "seatbelt" }
+func (standIn) Confinement() sandbox.Confinement {
+	return sandbox.Confinement{FS: "seatbelt", Net: "gate", Proc: "seatbelt"}
+}
+func (standIn) Command(p sandbox.Policy, argv []string) ([]string, []string, error) {
+	return append([]string{"confine"}, argv...), []string{"WRITE=" + strings.Join(p.Write, ":"), "HOSTS=" + strings.Join(p.Egress, ",")}, nil
+}
+
 // A certificate may lie in a folder a program reads, and not in one it writes. A key file
 // beside it, or the same file named as the key, may be in neither.
 func TestSandboxCertificates(t *testing.T) {
@@ -159,6 +172,14 @@ func TestSandboxCertificates(t *testing.T) {
 	t.Cleanup(func() { sandboxConfiner = old })
 	sandboxConfiner = func(agent.OSSandbox) (sandbox.Confiner, error) { return standIn{}, nil }
 	readable, writable := filepath.Join(certs, "a.pem"), filepath.Join(work, "a.pem")
+	// Links that lie where no program comes: to each, and by way of a link the program can change.
+	links := filepath.Join(base, "links")
+	toRead, toWrite, byWrite := filepath.Join(links, "read.pem"), filepath.Join(links, "write.pem"), filepath.Join(links, "way", "a.pem")
+	if err := errors.Join(os.Mkdir(links, 0o700), os.WriteFile(readable, nil, 0o600), os.WriteFile(writable, nil, 0o600),
+		os.Symlink(readable, toRead), os.Symlink("../work/a.pem", toWrite),
+		os.Symlink(certs, filepath.Join(work, "certs")), os.Symlink(filepath.Join(work, "certs"), filepath.Join(links, "way"))); err != nil {
+		t.Skip(err)
+	}
 	for name, c := range map[string]struct {
 		change  func(*Settings)
 		refused bool
@@ -168,6 +189,11 @@ func TestSandboxCertificates(t *testing.T) {
 		"node, written":       {func(c *Settings) { c.Protocol.TLS.CertFile = writable }, true},
 		"peer, read":          {func(c *Settings) { c.Agents.Dispatch.Peers = map[string]agent.DispatchPeer{"p": {CAFile: readable}} }, false},
 		"peer, written":       {func(c *Settings) { c.Agents.Dispatch.Peers = map[string]agent.DispatchPeer{"p": {CAFile: writable}} }, true},
+		"a link, read":        {func(c *Settings) { c.Protocol.TLS.CertFile = toRead }, false},
+		"a link, written":     {func(c *Settings) { c.Protocol.TLS.CertFile = toWrite }, true},
+		"by a link, written":  {func(c *Settings) { c.Protocol.TLS.CertFile = byWrite }, true},
+		"key by a link, read": {func(c *Settings) { c.Protocol.TLS.KeyFile = toRead }, true},
+		"key by a link":       {func(c *Settings) { c.Protocol.TLS.KeyFile = toWrite }, true},
 		"key":                 {func(c *Settings) { c.Protocol.TLS.KeyFile = readable }, true},
 		"certificate and key": {func(c *Settings) { c.Protocol.TLS.CertFile, c.Protocol.TLS.KeyFile = readable, readable }, true},
 	} {

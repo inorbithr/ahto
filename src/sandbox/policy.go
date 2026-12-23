@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/inorbithr/ahto/src/egress"
 	"github.com/inorbithr/ahto/src/internal/datadir"
@@ -129,7 +130,7 @@ func (p Policy) Validate(protected ...string) error {
 	}
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
-	protected = append(slices.Clone(protected), datadir.Join())
+	protected = onTheWay(append(slices.Clone(protected), datadir.Join()))
 	home, _ := os.UserHomeDir()
 	check := func(field, path string) bool {
 		r, err := resolvePath(path)
@@ -218,6 +219,7 @@ func (p Policy) Validate(protected ...string) error {
 // the certificate of the node.
 func (p Policy) WritesNone(paths ...string) error {
 	var errs []error
+	paths = onTheWay(paths)
 	for _, w := range p.Write {
 		for _, path := range paths {
 			if inside(w, path) || inside(path, w) {
@@ -226,6 +228,48 @@ func (p Policy) WritesNone(paths ...string) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// maxLinks is how many links onTheWay follows for one path, as many as Linux does.
+const maxLinks = 40
+
+// onTheWay is paths with all that reading them goes through: each link, and what it leads to. A
+// program that may write one of those can change what is read, and one that may read the last of
+// them reads the file. A path that is not there, or goes in a circle, is followed as far as it goes.
+func onTheWay(paths []string) []string {
+	var out []string
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		out = append(out, path)
+		at, rest := filepath.VolumeName(path)+string(filepath.Separator), split(path)
+		for links := 0; len(rest) > 0; {
+			next := filepath.Join(at, rest[0])
+			rest = rest[1:]
+			to, err := os.Readlink(next)
+			if err != nil {
+				at = next
+				continue
+			}
+			if links++; links > maxLinks {
+				break
+			}
+			out = append(out, next)
+			if filepath.IsAbs(to) {
+				at = filepath.VolumeName(to) + string(filepath.Separator)
+			}
+			rest = append(split(to), rest...)
+		}
+		out = append(out, filepath.Join(append([]string{at}, rest...)...))
+	}
+	return out
+}
+
+// split is the names of a path, without its volume.
+func split(path string) []string {
+	path = filepath.ToSlash(path[len(filepath.VolumeName(path)):])
+	return slices.DeleteFunc(strings.Split(path, "/"), func(s string) bool { return s == "" || s == "." })
 }
 
 func exists(p string) bool {
