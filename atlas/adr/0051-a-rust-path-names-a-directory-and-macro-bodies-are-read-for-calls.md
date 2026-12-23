@@ -52,3 +52,39 @@ call sites. Two causes:
   repository root without `src/`.
 - Cairo and Sway share `rustVisit`, so they read macro bodies the same way; their goldens did
   not change.
+
+## A bare call through a glob use (2026-12-23, task "bare Rust call through use super::*")
+
+Asked: tie a bare Rust call whose name comes in through a glob use (`use super::*`,
+`use crate::a::b::*`) to the function it calls, so callers, references, impact and
+`relevant_tests` find it, with no new wrong callers.
+
+Found: such a call has resolution `none` and no import path, so only the same-folder rule
+could tie it. A count on 2026-12-23 over all parsed Rust versions in one lake gave 225,630
+such bare calls in files with `use super::*`, 127,761 of them with the name of a top-level
+function and 19,741 with one in the same folder. The `imports` table cannot say which
+inline module a `use` stands in (an inline `mod` leaves no row), so a join at query time
+cannot tell what `super` means.
+
+Decided: the parser, which has the tree, writes on each unresolved Rust call the module
+paths of the glob uses its own scope sees, comma-joined, in `calls.import_path`
+(`src/parse/rustglob.go`); the resolution stays `none`. `rustOf` looks the callee up in
+`rx` under each of them, so a name the module imports with `use` is found one step away.
+`super` in an inline module is the module that holds it, and `super` at the top of a file
+is the folder's module. No scope is written for a method call, a macro invocation, a name
+bound in the function (parameter, `let`, pattern, closure, nested `fn`), a path that starts
+with `crate`, `self`, `super`, `Self` or a child module of the file, or a call in a macro
+body that declares a `mod`. A call already tied keeps its tie. `RustVersion` goes up, so
+Rust blobs re-parse. `explain_symbol` shows a callee's import path only when the call has a
+resolution.
+
+Not handled: a chain of two or more `super` that leaves the file, `#[path]`, modules made
+by a build script, visibility, type references through a glob (calls only), and an inline
+module's own `use` still counts as a re-export of the whole file (`rx` is by file).
+
+Not built: leaving out a Rust method call by its parameter's type, as is done for a Go
+parameter. A Rust method's container is the impl type or the trait, and generics, trait
+objects, aliases and `Deref` mean a different written type does not prove a different
+receiver, so it is not a small change.
+
+Diagram: art-80560e40666d221c08d7
