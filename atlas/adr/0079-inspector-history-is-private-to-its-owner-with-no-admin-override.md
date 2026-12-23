@@ -30,8 +30,9 @@ others hold. The owner decided on 2026-12-12 that history is private to the pers
 5. No admin override in v1, no break-glass path. An admin reads `GetInspectStatus` (counts,
    bytes, retention, shared-session metadata). A later break-glass path needs notice to the
    person, an audit record and a legal review first.
-6. Never offered on MCP, GraphQL or `Call`, by a code rule and not by config. No owner's data is
-   evicted for another's writes.
+6. Never offered on MCP, GraphQL or `Call`, by a code rule and not by config, with one exception
+   since 2026-12-23: the read-only MCP tool `history_search` (see the amendment below). No owner's
+   data is evicted for another's writes.
 7. The capability answer says `private_visibility: true` only while the owner check is live.
 
 ## Alternatives rejected
@@ -48,3 +49,21 @@ others hold. The owner decided on 2026-12-12 that history is private to the pers
 - Dedupe is per person, so the store is somewhat larger than a shared pool.
 - Whoever runs the machine can still read the file; "private" is from other members through
   ahto, and the capability text says so.
+
+## Amendment 2026-12-23: one read-only tool on MCP
+
+Diagram: art-d92adccd02a2779757b2 (artifacts/diagrams/agent-history-store-and-search.json)
+
+The owner asked on 2026-12-23 that agents can search the whole history and learn from it. Decision
+6 kept every call of this service off MCP, so it gets one exception, and only this one:
+
+- `history_search` reads. Writing, opening settings, sharing and forgetting stay off MCP, and
+  GraphQL and `Call` stay closed for all of it.
+- It answers with the caller's own history only. Decisions 1, 2 and 5 hold on it: the store checks
+  the owner, and an admin gets nothing of anybody else's.
+- It needs the right `history.read`, which the owner gives once, and each search is recorded without
+  its words.
+- The code rule stays a code rule. The tool is added by name, and a test fails when the catalog
+  offers anything else of this service.
+
+RFC 0053, "Amendment 2026-12-23", has the design. Nothing of it is built yet.
