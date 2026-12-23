@@ -593,8 +593,11 @@ func (st *Store) Watch(ctx context.Context, req *taskv1.WatchTasksRequest, send 
 
 // follow is the one fan-out of the op log: the watchers wait on st.changed and read what the
 // writers appended, so a write pays one Notify and nothing per watcher. It sends the ops
-// matching where past after first (in hlc order), then each new op by rowid. The rowid is
-// read before the replay, so an op is sent once: replayed or live, never both, never neither.
+// matching where past after first (in hlc order), then each new op by rowid. Past after are the
+// ops with a later hlc and those that reached this node after the op of that hlc: another node's
+// op can arrive late and carry an older hlc. The rowid is read before the replay, so a stream
+// sends an op once: replayed or live, never both, never neither. A client that resumes from an
+// hlc below the newest it saw is sent some ops again; op_id names them.
 type follow struct {
 	after string // resume after this hlc; empty is only new ops
 	where string // an extra SQL condition on task_ops, "" for none
@@ -622,11 +625,18 @@ func (st *Store) follow(ctx context.Context, f follow, send func(*op) error) err
 		return err
 	}
 	if f.after != "" {
-		q := `SELECT ` + opColumns + ` FROM task_ops WHERE hlc > ? AND rowid <= ?` + and + ` ORDER BY hlc, peer_id, seq`
+		var seen sql.NullInt64 // where the client's last op is; NULL when this node does not hold it
+		if err := st.db.QueryRowContext(ctx, `SELECT min(rowid) FROM task_ops WHERE hlc = ?`, f.after).Scan(&seen); err != nil {
+			return err
+		}
+		if !seen.Valid {
+			seen.Int64 = cursor
+		}
+		q := `SELECT ` + opColumns + ` FROM task_ops WHERE (hlc > ? OR rowid > ?) AND rowid <= ?` + and + ` ORDER BY hlc, peer_id, seq`
 		if f.replayMax > 0 {
 			q += ` LIMIT ` + strconv.Itoa(f.replayMax+1)
 		}
-		ops, err := st.ops(ctx, q, append([]any{f.after, cursor}, f.args...)...)
+		ops, err := st.ops(ctx, q, append([]any{f.after, seen.Int64, cursor}, f.args...)...)
 		if err != nil {
 			return err
 		}
