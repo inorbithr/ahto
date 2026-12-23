@@ -33,10 +33,26 @@ docker build -q -f deploy/docker/Dockerfile --build-arg "AHTO_VERSION=$(scripts/
 docker run -d --name "$name" -p "127.0.0.1:$port:8080" -v "$name:/data" \
   -e AHTO_HISTORY_ENABLED=true -e "AHTO_HISTORY_CONTAINER_PEER=$peer" "$image" >/dev/null
 
-for _ in $(seq 60); do
-  curl -fsS "http://127.0.0.1:$port/healthz" >/dev/null 2>&1 && break
+# Wait for health; stop at once when the gateway has ended. The log is read here because the
+# trap removes the container.
+healthy=0
+for _ in $(seq 90); do
+  if curl -fsS --max-time 5 "http://127.0.0.1:$port/healthz" >/dev/null 2>&1; then
+    healthy=1
+    break
+  fi
+  [ "$(docker inspect -f '{{.State.Running}}' "$name")" = true ] || break
   sleep 1
 done
+if [ "$healthy" -ne 1 ]; then
+  echo "the first lines of the log that name a failure:" >&2
+  docker logs "$name" 2>&1 | grep -m 8 -E 'panic|fatal|SIG[A-Z]{3,}| ERR | FTL |[Ee]rror:' >&2 || true
+  echo "the last lines of the log:" >&2
+  docker logs --tail 40 "$name" >&2 || true
+  state=$(docker inspect -f '{{.State.Status}}, exit code {{.State.ExitCode}}, killed for memory: {{.State.OOMKilled}}' "$name")
+  echo "FAIL  the gateway in the container did not become healthy (state: $state); no rule was checked" >&2
+  exit 1
+fi
 token=$(docker exec "$name" ahto write-token)
 ip=$(docker inspect "$name" -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
 
