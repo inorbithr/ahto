@@ -1235,13 +1235,12 @@ func (t *tsx) rustReexport() {
 		names[key{rustLocalMod(u.Path[:i]), u.Path[i+2:]}] = true
 	}
 	types := map[key]bool{}
-	mark := func(h hiddenItem) {
-		for i := range t.res.Symbols {
-			if s := &t.res.Symbols[i]; s.StartByte == h.start && s.Name == h.name {
-				s.Exported = true
-			}
-		}
+	type item struct {
+		start int32
+		name  string
 	}
+	marked := map[item]bool{}
+	mark := func(h hiddenItem) { marked[item{h.start, h.name}] = true }
 	for _, h := range t.hiddenPub {
 		if h.container == "" && (names[key{h.mod, h.name}] || globs[h.mod]) {
 			types[key{h.mod, h.name}] = true
@@ -1251,6 +1250,11 @@ func (t *tsx) rustReexport() {
 	for _, h := range t.hiddenPub {
 		if h.container != "" && types[key{h.mod, h.container}] {
 			mark(h)
+		}
+	}
+	for i := range t.res.Symbols {
+		if s := &t.res.Symbols[i]; marked[item{s.StartByte, s.Name}] {
+			s.Exported = true
 		}
 	}
 }
@@ -1312,11 +1316,7 @@ func (t *tsx) rustTestAttr(n *tsn) bool {
 		return false
 	}
 	k := n.parent.kids
-	i := 0
-	for i < len(k) && k[i] != n {
-		i++
-	}
-	for i--; i >= 0 && (k[i].kind == "attribute_item" || strings.HasSuffix(k[i].kind, "comment")); i-- {
+	for i := n.at - 1; i >= 0 && (k[i].kind == "attribute_item" || strings.HasSuffix(k[i].kind, "comment")); i-- {
 		if rustTestAttrRe.MatchString(strings.TrimSpace(t.text(k[i]))) {
 			return true
 		}
@@ -1770,11 +1770,7 @@ func (t *tsx) rustPathAttr(n *tsn) string {
 		return ""
 	}
 	k := n.parent.kids
-	i := 0
-	for i < len(k) && k[i] != n {
-		i++
-	}
-	for i--; i >= 0 && (k[i].kind == "attribute_item" || strings.HasSuffix(k[i].kind, "comment")); i-- {
+	for i := n.at - 1; i >= 0 && (k[i].kind == "attribute_item" || strings.HasSuffix(k[i].kind, "comment")); i-- {
 		if m := rustPathAttrRe.FindStringSubmatch(strings.TrimSpace(t.text(k[i]))); m != nil {
 			return m[1]
 		}

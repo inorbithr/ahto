@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	ts "github.com/tree-sitter/go-tree-sitter"
@@ -116,6 +117,7 @@ type tsn struct {
 	kind, field    string
 	named, missing bool
 	start, end     int32
+	at             int32 // its place among the children of parent
 	parent         *tsn
 	kids           []*tsn
 }
@@ -278,12 +280,13 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 		return nil
 	}
 	tree := parseSource(p, src)
-	g.put(p)
 	if tree == nil {
+		p.Close()
 		res.Status, res.Errors, res.Error = lake.ParseSyntaxError, 1, "more parser work than the limit for its size"
 		res.Duration = time.Since(t0)
 		return res
 	}
+	g.put(p)
 	root := tree.RootNode()
 	hasErr := root.HasError()
 	tt := copyTree(g, root, hasErr, int32(len(src))) //nolint:gosec // G115: len(src) <= MaxSource
@@ -379,7 +382,7 @@ func copyTree(g *grammar, root *ts.Node, hasErr bool, size int32) *tsTree {
 		}
 		if i > 0 {
 			p := &nodes[r.parent]
-			k.parent = p
+			k.parent, k.at = p, int32(len(p.kids)) //nolint:gosec // G115: at most one node a byte
 			p.kids = append(p.kids, k)
 		}
 	}
@@ -732,12 +735,18 @@ func (t *tsx) docs() {
 		}
 		return t.src[a:b]
 	}
+	// far is the comment that was last found too far from a declaration, and farAt where
+	// that one starts: the comment is too far from every later declaration too.
+	far, farAt := -1, int32(0)
 	for i := range t.res.Symbols {
 		s := &t.res.Symbols[i]
 		decl := t.declAt[i]
 		// The last comment that ends before the declaration.
 		j := sort.Search(len(starts), func(k int) bool { return starts[k] >= decl.start }) - 1
-		if j < 0 || owner[j] >= 0 || t.comments[j].end > decl.start || !t.ownLine(t.comments[j]) || !gap(between(t.comments[j], decl.start)) {
+		if j < 0 || owner[j] >= 0 || t.comments[j].end > decl.start || (j == far && decl.start >= farAt) || !t.ownLine(t.comments[j]) || !gap(between(t.comments[j], decl.start)) {
+			if j >= 0 && t.comments[j].end <= decl.start && (j != far || decl.start < farAt) {
+				far, farAt = j, decl.start
+			}
 			if doc := pyDocstring(t, decl); doc != nil {
 				s.Doc = doc
 			}
@@ -781,10 +790,13 @@ func (t *tsx) docs() {
 // gap is whether b, between a comment and what it documents, holds only white space and at
 // most one line break per line of attributes, annotations or decorators.
 func gap(b []byte) bool {
-	l, rest, more := bytes.Cut(b, newline)
-	if len(bytes.TrimSpace(l)) != 0 {
+	// Text on the first line ends it here: that line may be the whole file.
+	b = bytes.TrimLeftFunc(b, func(r rune) bool { return r != '\n' && unicode.IsSpace(r) })
+	if len(b) > 0 && b[0] != '\n' {
 		return false
 	}
+	_, rest, more := bytes.Cut(b, newline)
+	var l []byte
 	// Every line but the first and the last.
 	for more {
 		l, rest, more = bytes.Cut(rest, newline)
@@ -959,11 +971,6 @@ func isExportTypeStar(n *tsn) bool {
 	if n.kind != "ERROR" || len(n.kids) != 1 || n.kids[0].kind != "type" || n.parent == nil || n.parent.kind != "export_statement" {
 		return false
 	}
-	sib := n.parent.kids
-	for i, k := range sib {
-		if k == n && i+1 < len(sib) && (sib[i+1].kind == "*" || sib[i+1].kind == "namespace_export") {
-			return true
-		}
-	}
-	return false
+	next := n.parent.kids[n.at+1:]
+	return len(next) > 0 && (next[0].kind == "*" || next[0].kind == "namespace_export")
 }

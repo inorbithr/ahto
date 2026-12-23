@@ -23,6 +23,11 @@ are parsed today must give the same rows.
   every 100 parse operations, and none of them happens while a scanner reads.
 - Error recovery in tree-sitter costs more with each token when a large part of a file is one error.
 - ahto hashes the body of every symbol, so a body inside a body is hashed once more for each level.
+- After the parse, ahto's own walk looked through all items of a file again for each Rust function (is there a
+  `#[test]` before it?), each `mod` line and each re-exported item, and through the text between the last comment and each
+  declaration. 4 MiB of very small functions took 30 s, of which the parse was under one.
+- tree-sitter v0.25 keeps one flag through a reset when a parse is stopped while it balances the finished tree. The next
+  parse with that parser then ends the process with a failed assertion. Nothing in ahto stopped a parse before this limit.
 
 # What real code needs
 
@@ -53,6 +58,9 @@ was 9,946 checks, for 712 kB.
 - **A clock behind it, 20 seconds, only for a source over 64 KiB** (`parseTime`). It is there for error recovery, where each
   operation costs more. Real files of 1 MB take a fraction of a second.
 - **Body hashes stop after 64 times the size of the file** (`maxHashed`). A symbol nested deeper than that has no hash.
+- **A parser that was stopped is closed**, never used for another file. A parser costs little next to a file over the limit.
+- **No walk over all items for one item.** A node knows its place among its siblings (`tsn.at`), re-exported items are marked
+  in one pass, and a comment found too far from one declaration is not measured again for the later ones.
 - A file over a limit is a syntax error with no rows, and the next file goes on. No extraction version changes: a file
   within the limits gives the rows it gave.
 
@@ -62,7 +70,14 @@ was 9,946 checks, for 712 kB.
   and field; none is over the limit. 14.6 s before, 14.1 s after.
 - `BenchmarkTreeSitter`, 16 languages, five rounds in turn against main: between 1.5 % faster and 1.9 % slower, which is the spread
   of the machine; 3 or 4 allocations more for a file over 64 KiB, none for a smaller one.
-- Tests: `TestParseChecks`, `TestParseTime`, `TestParsePieces` (names of several bytes across the border of two pieces),
+- The tables of 14,242 different real files of 10 languages, before and after the walk was changed: not one row differs.
+- 400,000 small functions, `mod` lines, items after a comment, or attributes: about a second each. Half as many took between
+  3 s and two minutes before.
+- Every small piece of the sample of each of 16 languages, repeated to 60 and 240 kB: 1,221 pieces. What
+  is still far slower at 240 kB than its size explains spends that time in the parser, on a file that is one large syntax
+  error or one endless expression; the clock ends it. ahto's own walk shows none.
+- Tests: `TestParseStoppedAnywhere` stops one parse at each of its checks and reads another file after it (it ends the
+  process on the code without the fix), `TestTablesOfManyItems`, `TestParseChecks`, `TestParseTime`, `TestParsePieces` (names of several bytes across the border of two pieces),
   `TestBodyHashOfDeepNesting`.
 
 # Not covered
