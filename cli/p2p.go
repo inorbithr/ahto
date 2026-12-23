@@ -19,6 +19,7 @@ import (
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/safego"
+	"github.com/inorbithr/ahto/src/ui"
 )
 
 // onHangup calls f on each SIGHUP until ctx is done or stop is called. While it listens,
@@ -54,6 +55,11 @@ func logUnmatchedNever(shares *p2p.Shares, anyKey func(string, func(string) bool
 	}
 }
 
+// hasTerminal says whether one of the process's standard streams is a terminal.
+var hasTerminal = func() bool {
+	return ui.Terminal(os.Stdin) != nil || ui.Terminal(os.Stdout) != nil || ui.Terminal(os.Stderr) != nil
+}
+
 // serveP2P starts the P2P nodes when p2p.enabled is set and reloads them on SIGHUP, and
 // after a call that saves a network (Reload). Bootstrap dials run in the background, so a
 // bootstrap peer that is down does not hold the gateway back. m is the node's identity
@@ -62,7 +68,11 @@ func logUnmatchedNever(shares *p2p.Shares, anyKey func(string, func(string) bool
 func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err error) {
 	cfg, _ := config.FromContext[Settings](ctx)
 	if !cfg.P2P.Enabled {
-		// No node, and nothing holds never_share: a SIGHUP is only logged.
+		// No node, and nothing holds never_share. With a terminal SIGHUP is not listened
+		// for, so closing the terminal ends the process; without one it is only logged.
+		if hasTerminal() {
+			return nil, nil, func() {}, nil
+		}
 		return nil, nil, onHangup(ctx, "SIGHUP with p2p off", func() {
 			log.Info().Msg("SIGHUP: p2p is off, there is nothing to reload")
 		}), nil

@@ -159,8 +159,9 @@ ahto p2p publish           # hand the log to the bootstrap peers; or --to <multi
 ```
 
 `publish` needs a `bootstrap` list, or `--to`; without one it says so. A node that reads its log
-from a file takes in a change on `SIGHUP`. A running gateway never ends on `SIGHUP`: with P2P off
-it logs one line that there is nothing to reload.
+from a file takes in a change on `SIGHUP`. With P2P off there is nothing to reload: a gateway
+started from a terminal ends on `SIGHUP`, as when that terminal is closed, and one without a
+terminal (a service, a container, `ahto serve -b`) logs one line and keeps running.
 
 If the CA key sits on the node that is itself the bootstrap and runs the gateway (one server and
 a laptop or two), there is no other node to publish to, and a node cannot dial itself.

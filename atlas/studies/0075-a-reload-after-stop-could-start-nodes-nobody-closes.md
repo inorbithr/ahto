@@ -30,11 +30,20 @@ A real SIGHUP delivered by the OS during stop (the test calls `Reload`, the SIGH
 
 Diagram: art-2172cfb9fd24d8c6c3df (artifacts/diagrams/ahto-storage-gc-bundle-install-and-reload-signal.json)
 
-With P2P off the gateway did not listen for `SIGHUP`, so the signal ended the process. A gateway
-never ends on `SIGHUP` now. With P2P off there is no running copy of the settings a reload would
-replace (`never_share` is handed to the gateway only with a network), so it logs one line that
-there is nothing to reload. Both cases use one helper, `onHangup` in `cli/p2p.go`.
+With P2P off the gateway did not listen for `SIGHUP`, so the signal ended the process, also for a
+gateway run as a service or in the background. A closed terminal sends the same signal to a
+foreground `ahto serve`, and that one should still end: otherwise it would live on unseen, holding
+the port and the lake. So with P2P off:
 
-`TestServeBackground` sends the signal to a running gateway with P2P off and checks that it still
-answers. Not covered: a signal that arrives before the gateway has read its config or after it
+- the gateway has a terminal (stdin, stdout or stderr, asked through `ui.Terminal`): it does not
+  listen, and `SIGHUP` ends it as before;
+- it has none (service, container, `-b`): it logs one line that there is nothing to reload. There is
+  no running copy of the settings a reload would replace (`never_share` is handed to the gateway
+  only with a network).
+
+The P2P-on path is as before. Both use one helper, `onHangup` in `cli/p2p.go`.
+
+`TestServeBackground` sends the signal to a running gateway with P2P off and no terminal and checks
+that it still answers. `TestHangupWithP2POff` checks both cases, with the terminal question stubbed.
+A real terminal being closed was not tried. Not covered: a signal that arrives before the gateway has read its config or after it
 began to stop. Windows has no `SIGHUP`.
