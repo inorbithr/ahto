@@ -1952,3 +1952,37 @@ Update (2026-12-20, issue #1911): the refusal limiter also caps each step at 20 
 ## The phone notices a dead stream (2026-12-20, issue #1915)
 
 Implements ADR 0008 for PRD 0013. After each `PhonePing` the phone session runs one libp2p ping round (32 random bytes echoed, 10 s bound) on the connection the phone stream itself runs on, not on any connection to the gateway. Two misses in a row (a failed `PhonePing` write counts) close that connection, reset the stream and make `Recv` return `ErrPhoneStreamDead`; the caller dials in full instead of redialling on the same connection. The gateway is unchanged and old gateways work, since libp2p's ping is on in every node. The phone has no frame rate limit, so nothing counts against one. Study 0136.
+
+## Why an item closed, and a locked Mac (2026-12-24)
+
+Implements ADR 0008 for PRD 0013. Diagram: art-bb316e31832f9c86818c (artifacts/diagrams/phone-why-closed-and-mac-locked.json).
+
+**Asked** 2026-12-23 by the terminal app and the phone. A phone that shows a question learned only that it closed, so
+"answered on the Mac" and "the agent is gone" looked the same. And an app that sends no offers because the Mac's screen
+is locked looked the same as one with everything switched off.
+
+| Message | Field | Number |
+| --- | --- | --- |
+| `ResolvedItem` | `id`, `why`, `replaced_by` (strings) | 1, 2, 3 |
+| `PublishItemsRequest` | `resolved` (repeated `ResolvedItem`) | 7 |
+| `ItemsUpdate` | `resolved` (repeated `ResolvedItem`) | 5 |
+| `PhoneOffers` | `mac_locked` (bool) | 10 |
+
+**Why an item closed.** `why` is one of answered, dismissed, withdrawn, replaced, agent_gone and expired. It never says
+who closed the item and carries no free text. It is a string and not an enum, as the other reasons of the phone link
+are. The gateway empties a word it does not know, so a newer app never loses an update for it; the phone reads an empty
+word as closed. `resolved_ids` stays the list of what closed: an id that is only in `resolved`, or twice, is refused
+`InvalidArgument`, and so is an id over 128 bytes or not UTF-8. More than 256 entries are refused `ResourceExhausted`.
+A row the gateway refuses for its length stands in `resolved_ids` with no reason.
+
+An update that would pass the 128 KiB of one frame only because of the reasons goes without them. What closed matters
+more to the phone than why.
+
+A phone that was away gets the whole table, which holds no closed items, so it learns no reason later.
+
+**A locked Mac.** The app sets `mac_locked` beside empty lists and publishes again when the Mac is unlocked. The gateway
+hands it on as the other offers: to paired phones, as the last value, replaced by an empty `PhoneOffers` when the app
+leaves or `p2p.phone.requests` is off. It says the screen is locked, not that the Mac sleeps.
+
+**Older versions.** An older gateway refuses a field it does not know, so the app sends the new fields only to a gateway
+that has them. An older phone ignores them.
