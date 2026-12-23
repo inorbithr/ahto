@@ -496,3 +496,46 @@ node with P2P off writes none (nothing leaves it).
 bars, Apple Silicon Mac, 3 runs each against main: a remote key 133-135 ns/op before and 213-240
 after, a local key 132-136 before and 269-282 after; 0 B/op and 0 allocs/op before and after. The
 added time is the second comparison.
+
+## Debug records and open streams (2026-12-23)
+
+Diagram: art-5b729962f39736adc1c6 (artifacts/diagrams/never-share-two-nodes.json)
+
+**Asked.** An acceptance test with two real gateways on loopback, one of them with a list, shows that
+a listed repository reaches the other by no way out while an open one does, and what it finds is fixed.
+
+**The test.** `TWO_NODE_NEVER_SHARE=1 go test -tags=duckdb_arrow ./cli -run TestNeverShareTwoNodes`
+starts both gateways, asks every way out for a listed and an open repository before and after a restart,
+after a reload that adds the list entry, and after the repository is removed, then searches the other
+node's folder. `TWO_NODE_BREAK=1` runs it with no list, and it fails.
+
+**What is judged.** A trace, a span, a log record, a crash, a probe, a probe site list and a build carry
+text a running service sent. Each names the repository its build maps to (`repository`, empty when the
+build maps to none), whether or not a path in it maps. A trace summary also names the repository of the
+build its error message came from (`error_repository`), which can differ from the root's.
+
+**What is withheld, and why.** While the list has an entry, a caller it applies to is not given such a
+record when it names no repository, names one the lake no longer holds, or names a listed one. The list
+is a list of repositories, so text whose repository cannot be told cannot be shown to be open. One
+withheld span or log withholds the whole trace, as one frame does a crash.
+
+**Open streams.** A stream asks for the list on each message, so a list set or changed while the stream
+is open holds for what it sends next. A unary answer with no list is not touched.
+
+**Limits.** A build with no version that resolves to a commit maps to nothing, so its records stay on
+this machine while there is a list. Service names and record counts of a target are not judged. Agent
+traffic records carry no commit and no file contents and are not changed here.
+
+**Speed.** Redaction is on the answer path of every remote call. See the table below (Apple Silicon Mac,
+3 runs each, against the branch point).
+
+| `Redact` case (median of 3) | before ns/op | after ns/op | B/op | allocs/op |
+|---|---|---|---|---|
+| nothing listed | 14.8 | 15.5 | 0 | 0 |
+| one unary answer | 607 | 616 | 24 | 1 |
+| one stream message | 209 | 222 | 48 | 1 |
+| 100 repositories | 12539 | 12423 | 72 | 2 |
+| 100 repositories, 10 dropped | 16283 | 16642 | 4992 | 95 |
+| 100 tasks | 12592 | 13003 | 9104 | 11 |
+
+B/op and allocs/op are the same before and after.

@@ -99,6 +99,10 @@ never_share:
   listed repository (removed ones count until a gc takes their rows out), and served them as before when it holds none.
   Totals that a call summed over every repository, such as `total_size` of `ListRepositories`, are
   not recomputed.
+- **What a running service said** (traces, logs, crashes, probes) is judged by the repository its
+  build maps to. A remote caller is not given a record whose build maps to no repository, or to one
+  the lake no longer holds, while the list has an entry. Name the build (`service.version`) after a
+  commit of a held repository to share it.
 - **A removed repository stays on the list.** `ahto repo rm` and `ahto storage gc` take the rows of
   a repository out of the lake. Tasks, artifacts and pictures that name it stay, and they are judged
   as before: gc keeps the id, the identity key and the name in `forgotten.json` in the lake's folder.

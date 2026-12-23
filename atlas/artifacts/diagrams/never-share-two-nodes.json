@@ -1,0 +1,134 @@
+{
+  "artifact": "art-5b729962f39736adc1c6",
+  "edges": [
+    {
+      "from": "test",
+      "label": "starts",
+      "style": "call",
+      "to": "a"
+    },
+    {
+      "from": "test",
+      "label": "starts",
+      "style": "call",
+      "to": "b"
+    },
+    {
+      "from": "b",
+      "label": "asks",
+      "style": "call",
+      "to": "ways"
+    },
+    {
+      "from": "ways",
+      "label": "answers pass",
+      "state": "ok",
+      "style": "data",
+      "to": "filter"
+    },
+    {
+      "from": "a",
+      "label": "every answer",
+      "state": "changed",
+      "style": "flow",
+      "to": "filter"
+    },
+    {
+      "from": "debug",
+      "label": "repository",
+      "state": "changed",
+      "style": "data",
+      "to": "filter"
+    },
+    {
+      "from": "b",
+      "label": "then searched",
+      "style": "data",
+      "to": "proof"
+    }
+  ],
+  "height": 516,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "starts A and B, asks every way, list on and off",
+      "h": 60,
+      "id": "test",
+      "kind": "test",
+      "name": "Go test in cli/",
+      "state": "new",
+      "w": 260,
+      "x": 360,
+      "y": 20
+    },
+    {
+      "detail": "private repositories on never_share, normal ones shared",
+      "h": 70,
+      "id": "a",
+      "kind": "gateway",
+      "name": "Node A: ahto serve",
+      "state": "ok",
+      "w": 260,
+      "x": 40,
+      "y": 160
+    },
+    {
+      "detail": "unnamed text withheld; open streams ask per message",
+      "h": 70,
+      "id": "filter",
+      "kind": "gateway",
+      "name": "Answer filter on A",
+      "state": "changed",
+      "w": 260,
+      "x": 40,
+      "y": 300
+    },
+    {
+      "detail": "now name their build's repository",
+      "h": 60,
+      "id": "debug",
+      "kind": "db",
+      "name": "Debug records",
+      "state": "changed",
+      "w": 260,
+      "x": 40,
+      "y": 440
+    },
+    {
+      "detail": "joined by invite; member, admin, grant *",
+      "h": 70,
+      "id": "b",
+      "kind": "gateway",
+      "name": "Node B: ahto serve",
+      "state": "ok",
+      "w": 260,
+      "x": 680,
+      "y": 160
+    },
+    {
+      "detail": "REST, streams, MCP, raw, Arrow, bundle, crawl",
+      "h": 70,
+      "id": "ways",
+      "kind": "web",
+      "name": "Ways out",
+      "state": "ok",
+      "w": 260,
+      "x": 360,
+      "y": 300
+    },
+    {
+      "detail": "nothing private on disk",
+      "h": 60,
+      "id": "proof",
+      "kind": "file",
+      "name": "B's folder and log",
+      "state": "ok",
+      "w": 260,
+      "x": 680,
+      "y": 300
+    }
+  ],
+  "text": "Go test in cli/ (starts A and B, asks every way, list on and off) (new)\nNode A: ahto serve (private repositories on never_share, normal ones shared) (ok)\nAnswer filter on A (unnamed text withheld; open streams ask per message) (changed)\nDebug records (now name their build's repository) (changed)\nNode B: ahto serve (joined by invite; member, admin, grant *) (ok)\nWays out (REST, streams, MCP, raw, Arrow, bundle, crawl) (ok)\nB's folder and log (nothing private on disk) (ok)\nGo test in cli/ → Node A: ahto serve: starts\nGo test in cli/ → Node B: ahto serve: starts\nNode B: ahto serve → Ways out: asks\nWays out → Answer filter on A: answers pass (ok)\nNode A: ahto serve → Answer filter on A: every answer (changed)\nDebug records → Answer filter on A: repository (changed)\nNode B: ahto serve → B's folder and log: then searched",
+  "title": "Two nodes: never_share acceptance test",
+  "width": 956
+}
