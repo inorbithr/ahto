@@ -307,7 +307,9 @@ const importRow = query.ImportRow
 // private use of the name in a module counts too; a call through that module path would
 // not compile, so nothing is lost. A use is a re-export when the path it names, read as
 // Rust reads it (crate::, self::, super:: or relative to the module it is in), is a module
-// that names the definition. A glob use (use a::*) re-exports all of a.
+// that names the definition. A glob use (use a::*) re-exports all of a. A module that uses
+// a module (use crate::index;) also names that module's items under it (a::index), which is
+// how a call reads them through use super::*: one step, outside the recursion.
 var rustExportsSQL = `WITH RECURSIVE ux AS (
   SELECT i.name, i.alias, fi.path, CASE WHEN i.name = '*' THEN i.path ELSE regexp_replace(i.path, '::[^:]*$', '') END AS up
   FROM imports i JOIN f fi ON fi.oid = i.blob_oid
@@ -319,7 +321,13 @@ var rustExportsSQL = `WITH RECURSIVE ux AS (
   SELECT r.blob_oid, r.idx, ` + modKey("u.path") + `
   FROM r JOIN d ON d.blob_oid = r.blob_oid AND d.idx = r.idx JOIN ux u ON u.name = d.name OR u.name = '*'
   WHERE ` + rustUseMod("u.path", "u.up") + ` = r.mk
-) SELECT * FROM r`
+), um AS (
+  SELECT ` + modKey("fi.path") + ` AS src, i.name, ` + rustUseMod("fi.path", "i.path") + ` AS target
+  FROM imports i JOIN f fi ON fi.oid = i.blob_oid
+  WHERE ` + extOf("fi.path") + ` IN (` + filerole.ExtsSQL(filerole.RustExts) + `) AND ` + importRow + ` AND i.name NOT IN ('', '*', '_')
+) SELECT * FROM r
+UNION
+SELECT r.blob_oid, r.idx, um.src || '/' || um.name FROM r JOIN um ON um.target = r.mk`
 
 // cratesSQL is crates: the package name of each Cargo.toml (dir, with a trailing slash and
 // empty at the root, and cn, the name with - for _), so a test that names its crate by the
