@@ -3,9 +3,11 @@
 package agent
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/inorbithr/ahto/src/sandbox"
@@ -128,10 +130,42 @@ func TestGitModuleNamedObjects(t *testing.T) {
 	for _, m := range []string{a + "/.git/modules/objects", a + "/.git/modules/lib/objects"} {
 		put(t, m+"/HEAD", m+"/config", m+"/objects/x", m+"/hooks/h")
 	}
-	p := gitPolicy(t, OSSandbox{}, a)
-	for _, m := range []string{a + "/.git/modules/objects", a + "/.git/modules/lib/objects"} {
-		held(t, p, m+"/hooks", m+"/config")
+	// A HEAD beside a submodule, which a program can make, changes nothing.
+	for _, head := range []string{"", a + "/.git/modules/HEAD", a + "/.git/modules/lib/HEAD"} {
+		if head != "" {
+			put(t, head)
+		}
+		p := gitPolicy(t, OSSandbox{}, a)
+		for _, m := range []string{a + "/.git/modules/objects", a + "/.git/modules/lib/objects"} {
+			held(t, p, m+"/hooks", m+"/config")
+		}
 	}
+}
+
+// A link with a name before a .. leads elsewhere than its text says once that name is a
+// link too, so it is refused; one that only starts with .. is followed.
+func TestGitLinkThroughAName(t *testing.T) {
+	base := gitBase(t)
+	a := checkout(t, filepath.Join(base, "a"))
+	put(t, a+"/deep/dir/f")
+	hooks := a + "/.git/hooks"
+	link := func(to string) {
+		t.Helper()
+		if err := errors.Join(os.RemoveAll(hooks), os.Symlink(to, hooks)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("deep/dir", a+"/x"); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{"../x/../late", a + "/x/../late"} {
+		link(to)
+		if _, err := DefaultPolicy(OSSandbox{}, Task{Dir: a}, "", "linux"); err == nil || !strings.Contains(err.Error(), "..") {
+			t.Errorf("a hooks link to %s: %v", to, err)
+		}
+	}
+	link("../late/")
+	held(t, gitPolicy(t, OSSandbox{}, a), a+"/late", hooks)
 }
 
 // TestPlainFolderWithHead proves a folder that only has a file HEAD is no repository.
