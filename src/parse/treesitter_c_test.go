@@ -62,7 +62,7 @@ func TestCopyTreeMatchesCursorWalk(t *testing.T) {
 			// The reference tree comes from go-tree-sitter's own Parse, the copy from parseSource.
 			p := g.get()
 			tree := p.Parse([]byte(src), nil)
-			direct := parseSource(p, []byte(src))
+			direct := parseSource(p, []byte(src), nil)
 			g.put(p)
 			size := int32(len(src)) //nolint:gosec // G115: a small test source
 			cur := tree.Walk()
@@ -71,9 +71,9 @@ func TestCopyTreeMatchesCursorWalk(t *testing.T) {
 			tree.Close()
 			root := direct.RootNode()
 			hasErr := root.HasError()
-			got := copyTree(g, root, hasErr, size).top
+			got := copyTree(g, root, hasErr, size, nil).top
 			var buf []tsRec
-			recs := flattenInto(root, hasErr, &buf, 1)
+			recs := flattenInto(root, hasErr, &buf, 1, nil)
 			direct.Close()
 			if n := sameTree(t, want, got, nil, nil); n < 2 {
 				t.Errorf("%s %d: %d nodes", lang, i, n)
@@ -94,7 +94,7 @@ func TestParseSourceEmpty(t *testing.T) {
 	p := g.get()
 	defer g.put(p)
 	for _, src := range [][]byte{nil, {}} {
-		tree := parseSource(p, src)
+		tree := parseSource(p, src, nil)
 		if tree == nil {
 			t.Fatal("no tree for an empty source")
 		}
@@ -183,12 +183,12 @@ func BenchmarkFlatten(b *testing.B) {
 		b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N)/float64(n), "ns/node")
 	}
 	b.Run("warm", func(b *testing.B) {
-		tree := parseSource(p, src)
+		tree := parseSource(p, src, nil)
 		defer tree.Close()
 		root := tree.RootNode()
-		n := len(flattenInto(root, false, &buf, 0))
+		n := len(flattenInto(root, false, &buf, 0, nil))
 		for b.Loop() {
-			flattenInto(root, false, &buf, 0)
+			flattenInto(root, false, &buf, 0, nil)
 		}
 		perNode(b, n)
 	})
@@ -196,14 +196,33 @@ func BenchmarkFlatten(b *testing.B) {
 		var n int
 		for b.Loop() {
 			b.StopTimer()
-			tree := parseSource(p, src)
+			tree := parseSource(p, src, nil)
 			root := tree.RootNode()
 			b.StartTimer()
-			n = len(flattenInto(root, false, &buf, 0))
+			n = len(flattenInto(root, false, &buf, 0, nil))
 			b.StopTimer()
 			tree.Close()
 			b.StartTimer()
 		}
 		perNode(b, n)
 	})
+}
+
+// The copy of a tree ends when the clock of its parse has run out.
+func TestCopyTreeStops(t *testing.T) {
+	loadGrammars()
+	g := grammars["Rust"]
+	p := g.get()
+	defer g.put(p)
+	src := []byte("fn a() { b(c); }\n")
+	tree := parseSource(p, src, nil)
+	defer tree.Close()
+	stop := new(int32)
+	if tt := copyTree(g, tree.RootNode(), false, int32(len(src)), stop); tt == nil {
+		t.Fatal("no copy within the time")
+	}
+	*stop = 1
+	if tt := copyTree(g, tree.RootNode(), false, int32(len(src)), stop); tt != nil {
+		t.Fatal("copied a tree after the time was over")
+	}
 }
