@@ -131,7 +131,7 @@ func TestArtifactBlobsIndexOnPopulatedStore(t *testing.T) {
 	if _, err := m.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range []int64{27, 26, 25} {
+	for _, v := range []int64{28, 27, 26, 25} {
 		if r, err := m.Down(ctx); err != nil || r.Version != v {
 			t.Fatalf("down to before %d: %v, %v", v, r, err)
 		}

@@ -173,7 +173,7 @@ func (t *tsx) solidityImport(n *tsn) {
 			if a != "" {
 				bind = a
 			}
-			t.imp(nm.at, src+"#"+name, a, bind)
+			t.imp(nm.at, t.member(src, name), a, bind)
 		}
 	case alias != nil:
 		t.imp(n, src, t.text(alias), t.text(alias))
@@ -497,7 +497,7 @@ func (t *tsx) moveUse(n *tsn) {
 			for _, m := range u.kidsOf("use_member") {
 				member := t.text(m.f("member"))
 				alias := t.text(m.kid("use_alias").f("alias"))
-				p, bind := path+"::"+member, member
+				p, bind := t.join(path, "::", member), member
 				if member == "Self" {
 					p, bind = path, module
 				}

@@ -241,19 +241,21 @@ type memberKey struct{ container, name string }
 
 // tsx turns one tree into rows.
 type tsx struct {
-	lang     string
-	src      []byte
-	str      string // src as a string, to cut texts from
-	x        *extractor
-	res      *Result
-	visit    func(t *tsx, n *tsn, c tctx) (tctx, bool)
-	syms     map[string]int32
-	methods  map[memberKey]int32
-	imports  map[string]string
-	comments []*tsn
-	declAt   []*tsn // the node each symbol was declared by
-	calls    []rawCall
-	refs     []rawRef
+	pathsText int  // bytes of the paths join wrote
+	lostUse   bool // imp left out an import since rustAddGlobs last looked
+	lang      string
+	src       []byte
+	str       string // src as a string, to cut texts from
+	x         *extractor
+	res       *Result
+	visit     func(t *tsx, n *tsn, c tctx) (tctx, bool)
+	syms      map[string]int32
+	methods   map[memberKey]int32
+	imports   map[string]string
+	comments  []*tsn
+	declAt    []*tsn // the node each symbol was declared by
+	calls     []rawCall
+	refs      []rawRef
 	// pubUse and hiddenPub tie a Rust pub use back to an item in a private module
 	// (rustReexport).
 	pubUse    []lake.ImportRow
@@ -591,8 +593,47 @@ func enter(c tctx, idx int32, fn bool) tctx {
 	return c
 }
 
-// imp adds an import binding name to path.
+// A path is written out for each name under it, so the length of one and of all together are limited.
+// No real file (of 181,130 of published crates) reaches either limit.
+const (
+	maxPath      = 4096    // bytes of one module path that is kept
+	maxPathsText = 1 << 20 // bytes of all paths written out for a file, besides
+	maxPathsOf   = 16      // this many times its size
+)
+
+// noPath stands for a path over a limit. What takes a path leaves out one that long.
+var noPath = strings.Repeat("?", maxPath+1)
+
+// join is the path b under a, or noPath over a limit.
+func (t *tsx) join(a, sep, b string) string {
+	switch {
+	case a == "":
+		return b
+	case b == "" || len(a) > maxPath:
+		return a
+	}
+	n := len(a) + len(sep) + len(b)
+	if t.pathsText += n; n > maxPath || t.pathsText > maxPathsText+maxPathsOf*len(t.src) {
+		return noPath
+	}
+	return a + sep + b
+}
+
+// member is the path of a name that a JavaScript, TypeScript or Solidity file imports from the module p.
+func (t *tsx) member(p, name string) string {
+	if p == "" {
+		return "#" + name
+	}
+	return t.join(p, "#", name)
+}
+
+// imp adds an import binding name to path. A path over maxPath is no import, but that there was one is
+// kept in mind: which name a Rust scope binds, or which globs it sees, is then not known (rustGlobScope).
 func (t *tsx) imp(n *tsn, path, alias, name string) {
+	if len(path) > maxPath {
+		t.lostUse = true
+		return
+	}
 	if path == "" && name == "" {
 		return
 	}
