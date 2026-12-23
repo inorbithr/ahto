@@ -47,6 +47,7 @@ type writers struct {
 	all          []interface {
 		Close() error
 		Abort()
+		Empty() bool
 	}
 }
 
@@ -85,6 +86,16 @@ func (w *writers) close() error {
 		errs = append(errs, t.Close())
 	}
 	return errors.Join(errs...)
+}
+
+// empty is whether no table got a row.
+func (w *writers) empty() bool {
+	for _, t := range w.all {
+		if !t.Empty() {
+			return false
+		}
+	}
+	return true
 }
 
 func (w *writers) abort() {
