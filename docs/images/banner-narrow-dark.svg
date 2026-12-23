@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 340" width="480" height="340" role="img"><title>ahto: code and history, one call away</title>
+<g transform="translate(24 20) scale(3.125)"><path d="M6 25 16 6l10 19M10.5 17.5h11" fill="none" stroke="#fafafa" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="16" cy="17.5" r="2.6" fill="#ff9e1b"/></g>
+<text x="142" y="70" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="32" font-weight="700" fill="#fafafa" letter-spacing="-0.9" xml:space="preserve">Code and history,</text>
+<text x="142" y="110" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="32" font-weight="700" fill="#fafafa" letter-spacing="-0.9" xml:space="preserve">one call away</text>
+<text x="20" y="175" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="19" font-weight="400" fill="#a3a3a3" xml:space="preserve">your repository, as tables</text>
+<path d="M28 188V202q0 12 12 12h8" fill="none" stroke="#30343b" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="58" cy="214" r="4" fill="#ff9e1b"/>
+<text x="72" y="219" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="19" font-weight="600" fill="#fafafa" xml:space="preserve">commits</text>
+<text x="192" y="219" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="19" font-weight="400" fill="#a3a3a3" xml:space="preserve">who changed it, and why</text>
+<path d="M28 202V246q0 12 12 12h8" fill="none" stroke="#30343b" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="58" cy="258" r="4" fill="#ff9e1b"/>
+<text x="72" y="263" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="19" font-weight="600" fill="#fafafa" xml:space="preserve">symbols</text>
+<text x="192" y="263" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="19" font-weight="400" fill="#a3a3a3" xml:space="preserve">what it is</text>
+<path d="M28 246V290q0 12 12 12h8" fill="none" stroke="#30343b" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="58" cy="302" r="4" fill="#ff9e1b"/>
+<text x="72" y="307" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="19" font-weight="600" fill="#fafafa" xml:space="preserve">calls</text>
+<text x="192" y="307" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="19" font-weight="400" fill="#a3a3a3" xml:space="preserve">who needs it</text>
+</svg>

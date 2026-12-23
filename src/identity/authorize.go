@@ -116,8 +116,9 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	}
 	cur, stale := s.callerSession(c)
 	if cur == nil {
-		// A visitor of a public gateway may call what only reads and needs only read.
-		if s.Public && !own && need == optionsv1.Need_NEED_READ && protocol.ChangesNothing(rpc, req, s.Builtin) {
+		// A visitor of a public gateway may call what only reads and needs only read, and may
+		// not ask for what is private: that needs admin, as below.
+		if s.Public && !own && !protocol.AsksPrivate(req) && need == optionsv1.Need_NEED_READ && protocol.ChangesNothing(rpc, req, s.Builtin) {
 			if s.barredCall(c, nil, 0, rpc, req) {
 				return "", deny(m, "", nil, errNeverShared)
 			}

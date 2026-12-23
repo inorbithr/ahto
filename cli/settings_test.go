@@ -734,7 +734,7 @@ func TestGetInfoCapabilitiesFollowSettings(t *testing.T) {
 						t.Errorf("capabilities %v lack %s", info.Capabilities, w)
 					}
 				}
-				for _, n := range tc.not {
+				for _, n := range append(tc.not, "agent-sandbox", "agent-sandbox.seatbelt") {
 					if slices.Contains(info.Capabilities, n) {
 						t.Errorf("capabilities %v hold %s", info.Capabilities, n)
 					}

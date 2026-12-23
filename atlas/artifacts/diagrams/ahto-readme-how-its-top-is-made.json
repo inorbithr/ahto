@@ -1,0 +1,178 @@
+{
+  "artifact": "art-b0f7b959b402671aa667",
+  "edges": [
+    {
+      "from": "ex",
+      "label": "crawl",
+      "style": "data",
+      "to": "ahto"
+    },
+    {
+      "from": "ahto",
+      "label": "answers",
+      "state": "new",
+      "style": "data",
+      "to": "study"
+    },
+    {
+      "from": "ahto",
+      "label": "words",
+      "state": "new",
+      "style": "learn",
+      "to": "draw"
+    },
+    {
+      "from": "logo",
+      "label": "read",
+      "state": "new",
+      "style": "data",
+      "to": "lib"
+    },
+    {
+      "from": "lib",
+      "label": "used by",
+      "state": "new",
+      "style": "call",
+      "to": "draw"
+    },
+    {
+      "from": "draw",
+      "label": "writes",
+      "state": "new",
+      "style": "data",
+      "to": "svgs"
+    },
+    {
+      "from": "svgs",
+      "label": "shown",
+      "state": "new",
+      "style": "flow",
+      "to": "readme"
+    },
+    {
+      "from": "readme",
+      "label": "text",
+      "style": "flow",
+      "to": "docs"
+    },
+    {
+      "from": "readme",
+      "label": "links",
+      "state": "new",
+      "style": "flow",
+      "to": "kit"
+    }
+  ],
+  "height": 422,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "public, 76 commits",
+      "h": 56,
+      "id": "ex",
+      "kind": "db",
+      "name": "golang/example",
+      "w": 180,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "explain_symbol, relevant_tests",
+      "h": 56,
+      "id": "ahto",
+      "kind": "gateway",
+      "name": "ahto v0.2.11",
+      "w": 210,
+      "x": 280,
+      "y": 20
+    },
+    {
+      "detail": "the one mark",
+      "h": 56,
+      "id": "logo",
+      "kind": "file",
+      "name": "logo.svg",
+      "w": 180,
+      "x": 20,
+      "y": 130
+    },
+    {
+      "detail": "colours, cards, mark",
+      "h": 56,
+      "id": "lib",
+      "kind": "file",
+      "name": "picture.mjs",
+      "state": "new",
+      "w": 180,
+      "x": 20,
+      "y": 240
+    },
+    {
+      "detail": "what the pictures say",
+      "h": 56,
+      "id": "draw",
+      "kind": "app",
+      "name": "draw.mjs",
+      "state": "new",
+      "w": 210,
+      "x": 280,
+      "y": 130
+    },
+    {
+      "detail": "light, dark, wide, phone",
+      "h": 56,
+      "id": "svgs",
+      "kind": "file",
+      "name": "8 .svg files",
+      "state": "new",
+      "w": 190,
+      "x": 580,
+      "y": 130
+    },
+    {
+      "detail": "header, starter kit line",
+      "h": 56,
+      "id": "readme",
+      "kind": "file",
+      "name": "README.md",
+      "state": "changed",
+      "w": 190,
+      "x": 580,
+      "y": 240
+    },
+    {
+      "detail": "text only, heading stays",
+      "h": 56,
+      "id": "docs",
+      "kind": "web",
+      "name": "/docs and llms.txt",
+      "w": 200,
+      "x": 850,
+      "y": 240
+    },
+    {
+      "detail": "calls, answers, date",
+      "h": 56,
+      "id": "study",
+      "kind": "file",
+      "name": "study 0020",
+      "state": "changed",
+      "w": 190,
+      "x": 580,
+      "y": 20
+    },
+    {
+      "detail": "its own draw.mjs today",
+      "h": 56,
+      "id": "kit",
+      "kind": "file",
+      "name": "starter-kit",
+      "w": 190,
+      "x": 580,
+      "y": 350
+    }
+  ],
+  "text": "golang/example (public, 76 commits)\nahto v0.2.11 (explain_symbol, relevant_tests)\nlogo.svg (the one mark)\npicture.mjs (colours, cards, mark) (new)\ndraw.mjs (what the pictures say) (new)\n8 .svg files (light, dark, wide, phone) (new)\nREADME.md (header, starter kit line) (changed)\n/docs and llms.txt (text only, heading stays)\nstudy 0020 (calls, answers, date) (changed)\nstarter-kit (its own draw.mjs today)\ngolang/example → ahto v0.2.11: crawl\nahto v0.2.11 → study 0020: answers (new)\nahto v0.2.11 → draw.mjs: words (new)\nlogo.svg → picture.mjs: read (new)\npicture.mjs → draw.mjs: used by (new)\ndraw.mjs → 8 .svg files: writes (new)\n8 .svg files → README.md: shown (new)\nREADME.md → /docs and llms.txt: text\nREADME.md → starter-kit: links (new)",
+  "title": "ahto README: how its top is made",
+  "width": 1066
+}
