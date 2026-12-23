@@ -13,7 +13,7 @@ syntax = "proto3";
 // A body (a request to a model, an answer) is a list of parts. A part is kept once for its
 // owner and is named by the sha256 of its bytes, so a conversation that repeats in every
 // request is stored once. A client asks HasHistoryParts, sends the missing parts and the
-// events that list them in one PutHistoryBatch, and sending a batch again changes nothing.
+// events that list them in PutHistoryBatch, and sending a batch again changes nothing.
 package ahto.history.v1;
 
 import "ahto/base/v1/options.proto";
@@ -47,8 +47,11 @@ service HistoryService {
     };
   }
   // Keeps sessions, parts and events. It answers after they are on disk, all of the batch
-  // or none. An id that is kept already changes nothing. A part or an event that is
-  // refused is named in rejected; the rest is kept. Errors: INVALID_ARGUMENT for a batch
+  // or none. An id that is kept already changes nothing unless the event's version is higher,
+  // which replaces the row. A large row may come as several batches, its parts before its
+  // event: a part that no kept event names stays at least 15 minutes, then it may be
+  // removed (only ForgetHistory removes it sooner). A part or an event that is refused is
+  // named in rejected; the rest is kept. Errors: INVALID_ARGUMENT for a batch
   // over a limit of GetHistoryStatus; RESOURCE_EXHAUSTED with reason store_full only when
   // the disk is full. The limit history.max_bytes refuses nothing: the oldest history
   // goes first.
@@ -138,17 +141,20 @@ message HistorySession {
 }
 
 // HistoryEvent is one thing that happened. Every text field is scanned; an event with a
-// secret in one of them is kept without any of them, with held_back set.
+// secret in one of them is kept without any of them, with held_back set. A text field is
+// at most 4096 bytes unless it says less.
 message HistoryEvent {
   // The client's stable id, unique for its owner: 1 to 128 of A-Z a-z 0-9 . _ : -
   // Never built from the text or a hash of it.
   string id = 1;
   string session_id = 2;
-  // When it happened. A time after the gateway's clock counts as none.
+  // When it happened. A time up to a minute after the gateway's clock counts as the
+  // gateway's time; a later one counts as none.
   google.protobuf.Timestamp happened = 3;
   // The client's order within a session, for events of the same time.
   uint64 position = 4;
   string program = 5;
+  // At most 256 bytes.
   string model = 6;
   string thread = 7;
   string parent = 8;
@@ -157,15 +163,19 @@ message HistoryEvent {
   string kind = 10;
   string who = 11;
   string whom = 12;
+  // At most 256 bytes.
   string tool = 13;
+  // At most 4096 bytes.
   string file = 14;
   string command = 15;
   // A short line that says what it was, at most 4096 bytes.
   string text = 16;
+  // At most 4096 bytes, like text.
   string error = 17;
   // The id that ties a tool call to its result.
   string call = 18;
   string ref = 19;
+  // At most 256 bytes.
   string source = 20;
   // The size of what happened, as the client counts it.
   uint64 bytes = 21;
@@ -184,6 +194,11 @@ message HistoryEvent {
   repeated HistoryReason withheld_reasons = 29;
   // Set by the gateway: why the text fields are empty.
   HistoryReason held_back = 30;
+  // Which state of this id the row is: a request is sent at its start and again, with a
+  // higher version, at its end. A higher version replaces the kept row whole; the same or a
+  // lower one counts as known. Lists and counts show rows, never versions. A forgotten id
+  // stays refused whatever its version.
+  uint32 version = 31;
 }
 
 // HistoryPart is a piece of a body.
@@ -259,8 +274,9 @@ message PutHistoryBatchRequest {
 }
 
 message PutHistoryBatchResponse {
+  // Events written, new or replacing a lower version.
   uint32 kept_events = 1;
-  // Events that were kept already.
+  // Events that were kept already, at this version or a higher one.
   uint32 known_events = 2;
   uint32 kept_parts = 3;
   uint32 known_parts = 4;
@@ -269,7 +285,7 @@ message PutHistoryBatchResponse {
 
 message ListHistorySessionsRequest {
   // At most 200; 0 means 50.
-  uint32 page_size = 1;
+  int32 page_size = 1;
   string page_token = 2;
   // Only this program.
   string program = 3;
@@ -284,7 +300,7 @@ message ListHistorySessionsResponse {
 message ListHistoryEventsRequest {
   string session_id = 1;
   // At most 500; 0 means 100.
-  uint32 page_size = 2;
+  int32 page_size = 2;
   string page_token = 3;
   // Only these kinds.
   repeated string kinds = 4;
