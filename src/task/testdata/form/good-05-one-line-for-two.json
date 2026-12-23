@@ -1,0 +1,14 @@
+{
+ "name": "good-05-one-line-for-two",
+ "why": "One acceptance line proves two rules; headings with ##.",
+ "want": [],
+ "input": {
+  "to": "ready",
+  "title": "A mail is sent once and in the language of the buyer",
+  "body": "## Must\n- M1: One mail for one order.\n- M2: The language is the buyer's, never the shop's.\n\n## Today\n`src/mail.rs:12` takes the shop's language.\n\n## Do\n1. Read `order.lang`.",
+  "acceptance": [
+   "(M1, M2) a test orders in Croatian from an English shop: 1 mail, in Croatian"
+  ],
+  "evidence": []
+ }
+}

@@ -34,3 +34,14 @@ Issue 1837: make `TestInviteCodeTriesRace` catch a missing admit flag in the try
 # What stays unproven
 
 The hook proves the two orderings of one right code against the wrong ones; interleavings inside the metadata file write are not covered. Linux CI is the arbiter.
+
+# Addendum 2026-12-23: the port of a closed server was given to the next one
+
+Diagram: art-8830fe0fcd673b0987c0 (artifacts/diagrams/dead-server-port.json)
+
+`TestTestMCPServer` failed once in CI (issue 2031) with `dead: ok:true tool_count:1`. The test made a "dead" server by
+closing one, and then started the next. The system may give the next server the same port, and then the
+dead address answers. `cli/identity_test.go`, `src/agenttap/tap_test.go` and
+`src/objstore/multipart_test.go` had the same pattern.
+
+All four now use `127.0.0.1:1`, which nobody serves, as many other tests do.

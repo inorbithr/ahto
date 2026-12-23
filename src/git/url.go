@@ -58,6 +58,10 @@ func NormalizeURL(raw string) (Normalized, error) {
 	}
 	// scp-like: [user@]host:path, read by git as ssh://[user@]host/path.
 	userHost, p := s[:colon], s[colon+1:]
+	// "file:/dir" is how a local repository is listed, not how one is addressed.
+	if strings.EqualFold(userHost, "file") && strings.HasPrefix(p, "/") {
+		return Normalized{}, fmt.Errorf("git: %q reads as an ssh address with the host %q; give the folder's path, %q", raw, userHost, p)
+	}
 	user, host, hasUser := strings.Cut(userHost, "@")
 	if !hasUser {
 		user, host = "", userHost

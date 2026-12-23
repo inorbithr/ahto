@@ -1,0 +1,126 @@
+{
+  "artifact": "art-3102248284a3f4f2558a",
+  "edges": [
+    {
+      "from": "crawl",
+      "label": "publishes",
+      "style": "event",
+      "to": "man"
+    },
+    {
+      "from": "man",
+      "label": "compared with A's and B's last",
+      "state": "new",
+      "style": "data",
+      "to": "same"
+    },
+    {
+      "from": "same",
+      "label": "yes",
+      "state": "new",
+      "style": "flow",
+      "to": "va"
+    },
+    {
+      "from": "same",
+      "label": "no",
+      "state": "new",
+      "style": "flow",
+      "to": "vb"
+    },
+    {
+      "from": "va",
+      "label": "in the key",
+      "state": "changed",
+      "style": "data",
+      "to": "cache"
+    },
+    {
+      "from": "agent",
+      "label": "answer in 3 ms",
+      "style": "call",
+      "to": "cache"
+    }
+  ],
+  "height": 268,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "4 to 5 manifests per commit, 1 when nothing is new",
+      "h": 72,
+      "id": "crawl",
+      "kind": "queue",
+      "name": "Crawl of repository B",
+      "w": 250,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "files added, files removed",
+      "h": 72,
+      "id": "man",
+      "kind": "file",
+      "name": "New manifest",
+      "w": 190,
+      "x": 330,
+      "y": 20
+    },
+    {
+      "detail": "new rows only about objects new to the lake?",
+      "h": 72,
+      "id": "same",
+      "kind": "app",
+      "name": "SameSince",
+      "state": "new",
+      "w": 230,
+      "x": 580,
+      "y": 20
+    },
+    {
+      "detail": "kept",
+      "h": 64,
+      "id": "va",
+      "kind": "app",
+      "name": "Version of A",
+      "state": "new",
+      "w": 170,
+      "x": 880,
+      "y": 20
+    },
+    {
+      "detail": "new",
+      "h": 64,
+      "id": "vb",
+      "kind": "app",
+      "name": "Version of B",
+      "state": "changed",
+      "w": 170,
+      "x": 880,
+      "y": 130
+    },
+    {
+      "detail": "function, repository, commit, args, version",
+      "h": 72,
+      "id": "cache",
+      "kind": "db",
+      "name": "Kept answers",
+      "state": "changed",
+      "w": 230,
+      "x": 580,
+      "y": 180
+    },
+    {
+      "detail": "asks about A",
+      "h": 64,
+      "id": "agent",
+      "kind": "agent",
+      "name": "Agent",
+      "w": 190,
+      "x": 330,
+      "y": 184
+    }
+  ],
+  "text": "Crawl of repository B (4 to 5 manifests per commit, 1 when nothing is new)\nNew manifest (files added, files removed)\nSameSince (new rows only about objects new to the lake?) (new)\nVersion of A (kept) (new)\nVersion of B (new) (changed)\nKept answers (function, repository, commit, args, version) (changed)\nAgent (asks about A)\nCrawl of repository B → New manifest: publishes\nNew manifest → SameSince: compared with A's and B's last (new)\nSameSince → Version of A: yes (new)\nSameSince → Version of B: no (new)\nVersion of A → Kept answers: in the key (changed)\nAgent → Kept answers: answer in 3 ms",
+  "title": "Kept answers live as long as their repository does not change",
+  "width": 1066
+}

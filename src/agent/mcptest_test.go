@@ -53,9 +53,7 @@ func TestTestMCPServer(t *testing.T) {
 		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":%q}}`, in.ID, msg)
 	}))
 	t.Cleanup(encoded.Close)
-	dead := httptest.NewServer(http.NotFoundHandler())
-	deadURL := dead.URL
-	dead.Close()
+	const deadURL = "http://127.0.0.1:1" // never served; the port of a closed server may be the next one's
 	other := httptest.NewServer(calc)
 	t.Cleanup(other.Close)
 	hop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

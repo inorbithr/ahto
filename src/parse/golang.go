@@ -43,17 +43,21 @@ const TreeSitterVersion = 6
 // their invocations with the test name it gives (issue 924). 13 reads the names of tests a macro writes in a $(...),* repetition or by
 // paste ([<test_ $name>]) and the calls inside a repetition (issue 927). 14 names no test for a chunk a separator cut inside a closure or a
 // generic list. 15 adds test_macro_tpl and test_macro_use rows, so an invocation in another file than the
-// macro's definition can be given the test names (issue 932).
-const RustVersion = TreeSitterVersion + 9
+// macro's definition can be given the test names (issue 932). 16 records a method call on a value
+// (x.iter().find()) as value, not as a call of the function find of the file.
+const RustVersion = TreeSitterVersion + 10
 
 // TypeScriptVersion is TreeSitterVersion plus 1 for TypeScript and TSX: 7 reads `export type *
 // from` as valid (issue 730), 8 adds the it() and test() titles as symbols of kind test (issue
-// 674), so only those blobs parse again.
-const TypeScriptVersion = TreeSitterVersion + 2
+// 674), 9 records a method call on a value as RustVersion 16 does, so only those blobs parse again.
+//
+// Every language records such calls that way since then. Go and the others keep their version: their
+// blobs parse again with their next change, because a new version would parse every blob of a lake.
+const TypeScriptVersion = TreeSitterVersion + 3
 
 // JavaScriptVersion is TreeSitterVersion plus 2 for JavaScript: it() and test() titles, as in
 // TypeScriptVersion.
-const JavaScriptVersion = TreeSitterVersion + 2
+const JavaScriptVersion = TreeSitterVersion + 3
 
 // versionOf is the extraction version that parses lang today.
 func versionOf(lang string) int {

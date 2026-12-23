@@ -1,0 +1,104 @@
+{
+  "artifact": "art-83e549f5e873ccff3516",
+  "edges": [
+    {
+      "from": "src",
+      "style": "data",
+      "to": "parser"
+    },
+    {
+      "from": "parser",
+      "label": "now",
+      "state": "new",
+      "style": "data",
+      "to": "calls"
+    },
+    {
+      "from": "parser",
+      "label": "before",
+      "state": "removed",
+      "style": "data",
+      "to": "old"
+    },
+    {
+      "from": "calls",
+      "style": "data",
+      "to": "ans"
+    },
+    {
+      "from": "calls",
+      "style": "data",
+      "to": "ui"
+    }
+  ],
+  "height": 238,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "what is before the dot is no plain name",
+      "h": 72,
+      "id": "src",
+      "kind": "file",
+      "name": "xs.iter().find(1)",
+      "w": 240,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "Go and the tree-sitter languages",
+      "h": 72,
+      "id": "parser",
+      "kind": "app",
+      "name": "Parser",
+      "state": "changed",
+      "w": 220,
+      "x": 330,
+      "y": 20
+    },
+    {
+      "detail": "resolution: value",
+      "h": 72,
+      "id": "calls",
+      "kind": "db",
+      "name": "calls",
+      "state": "changed",
+      "w": 200,
+      "x": 620,
+      "y": 20
+    },
+    {
+      "detail": "a sure call of the function find",
+      "h": 72,
+      "id": "old",
+      "kind": "db",
+      "name": "same_file, import or package",
+      "state": "removed",
+      "w": 240,
+      "x": 620,
+      "y": 150
+    },
+    {
+      "detail": "96 to 10 callers in the reported case",
+      "h": 72,
+      "id": "ans",
+      "kind": "app",
+      "name": "impact, explain_symbol, relevant_tests",
+      "w": 290,
+      "x": 920,
+      "y": 20
+    },
+    {
+      "detail": "reads the same column",
+      "h": 64,
+      "id": "ui",
+      "kind": "app",
+      "name": "Code graph",
+      "w": 200,
+      "x": 920,
+      "y": 150
+    }
+  ],
+  "text": "xs.iter().find(1) (what is before the dot is no plain name)\nParser (Go and the tree-sitter languages) (changed)\ncalls (resolution: value) (changed)\nsame_file, import or package (a sure call of the function find) (removed)\nimpact, explain_symbol, relevant_tests (96 to 10 callers in the reported case)\nCode graph (reads the same column)\nxs.iter().find(1) → Parser\nParser → calls: now (new)\nParser → same_file, import or package: before (removed)\ncalls → impact, explain_symbol, relevant_tests\ncalls → Code graph",
+  "title": "A method call on a value is no call of a function by that name",
+  "width": 1226
+}

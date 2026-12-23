@@ -1,0 +1,48 @@
+{
+  "artifact": "art-8830fe0fcd673b0987c0",
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "test",
+      "id": "test",
+      "label": "Test"
+    },
+    {
+      "icon": "gateway",
+      "id": "os",
+      "label": "System"
+    },
+    {
+      "icon": "app",
+      "id": "next",
+      "label": "Next server"
+    }
+  ],
+  "steps": [
+    {
+      "from": "test",
+      "mark": "removed",
+      "text": "closes the dead server on port P",
+      "to": "os"
+    },
+    {
+      "from": "os",
+      "text": "gives it port P",
+      "to": "next"
+    },
+    {
+      "from": "test",
+      "mark": "error",
+      "text": "calls the dead address: answered",
+      "to": "next"
+    },
+    {
+      "from": "test",
+      "mark": "changed",
+      "text": "now: calls 127.0.0.1:1, refused",
+      "to": "os"
+    }
+  ],
+  "text": "1. Test → System: closes the dead server on port P (removed)\n2. System → Next server: gives it port P\n3. Test → Next server: calls the dead address: answered (error)\n4. Test → System: now: calls 127.0.0.1:1, refused (changed)",
+  "title": "The port of a closed test server was given to the next one"
+}

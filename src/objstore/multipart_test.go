@@ -305,9 +305,7 @@ func TestMultipartStopsWhenFileGrows(t *testing.T) {
 // A transport error does not show the internal query separator.
 func TestMultipartTransportErrorIsClean(t *testing.T) {
 	_, c := rig(t)
-	srv := httptest.NewServer(nil)
-	c.Endpoint = srv.URL
-	srv.Close()
+	c.Endpoint = "http://127.0.0.1:1" // a refused connection
 	b, sum := data(11 * mib)
 	err := put(c, "objects/ii/down", b, sum, objstore.PutOptions{})
 	if err == nil {

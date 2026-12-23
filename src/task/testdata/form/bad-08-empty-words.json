@@ -1,0 +1,18 @@
+{
+ "name": "bad-08-empty-words",
+ "why": "A line for each Must, and none says what is seen.",
+ "want": [
+  "acceptance_vague",
+  "acceptance_vague"
+ ],
+ "input": {
+  "to": "ready",
+  "title": "The new cart page",
+  "body": "**Must**\nM1 The total is right.\nM2 It is usable on a phone.\n**Today** `src/cart.rs:101` draws it.",
+  "acceptance": [
+   "M1 is implemented correctly",
+   "M2 looks good"
+  ],
+  "evidence": []
+ }
+}

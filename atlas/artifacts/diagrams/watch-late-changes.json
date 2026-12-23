@@ -1,0 +1,56 @@
+{
+  "artifact": "art-d62f7ce79c2373cab943",
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "mac",
+      "id": "far",
+      "label": "Other Mac"
+    },
+    {
+      "icon": "gateway",
+      "id": "node",
+      "label": "This node"
+    },
+    {
+      "icon": "app",
+      "id": "client",
+      "label": "Client"
+    }
+  ],
+  "steps": [
+    {
+      "from": "far",
+      "text": "writes L at 10:00, offline",
+      "to": "far"
+    },
+    {
+      "from": "node",
+      "text": "sends X, written at 10:05",
+      "to": "client"
+    },
+    {
+      "from": "client",
+      "text": "connection lost",
+      "to": "node"
+    },
+    {
+      "from": "far",
+      "text": "L arrives, its clock says 10:00",
+      "to": "node"
+    },
+    {
+      "from": "client",
+      "text": "resume after X",
+      "to": "node"
+    },
+    {
+      "from": "node",
+      "mark": "changed",
+      "text": "L (arrived after X), then what is newer",
+      "to": "client"
+    }
+  ],
+  "text": "1. Other Mac → Other Mac: writes L at 10:00, offline\n2. This node → Client: sends X, written at 10:05\n3. Client → This node: connection lost\n4. Other Mac → This node: L arrives, its clock says 10:00\n5. Client → This node: resume after X\n6. This node → Client: L (arrived after X), then what is newer (changed)",
+  "title": "A client that reconnects also gets changes that arrived late"
+}

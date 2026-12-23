@@ -130,14 +130,59 @@ func (s *Shares) Barring() bool {
 	return n != nil && len(*n) > 0
 }
 
-// Barred reports whether repo, an identity key, is on the never_share list. A nil Shares and an
-// empty list bar nothing. It takes no lock and allocates nothing.
+// Barred reports whether repo, an identity key or a repository id as somebody typed it, is
+// on the never_share list. A nil Shares and an empty list bar nothing. It takes no lock and
+// allocates nothing.
 func (s *Shares) Barred(repo string) bool {
 	if s == nil {
 		return false
 	}
 	n := s.never.Load()
-	return n != nil && repoglob.DenyAny(*n, repo)
+	return n != nil && neverShared(*n, repo)
+}
+
+// neverShared is the one comparison with the never_share list: of repo and each entry as
+// written, and both without what names the git directory (repoglob.TrimGit).
+func neverShared(never []string, repo string) bool {
+	if repo == "" {
+		return false
+	}
+	bare := repoglob.TrimGit(repo)
+	for _, g := range never {
+		if repoglob.Deny(g, repo) {
+			return true
+		}
+		if t := entryBare(g); (t != g || bare != repo) && bare != "" && repoglob.Deny(t, bare) {
+			return true
+		}
+	}
+	return false
+}
+
+// entryBare is repoglob.TrimGit of a never_share entry. A ".git" right after a wildcard is
+// part of the pattern and stays: without it "*.git" would name every repository.
+func entryBare(g string) string {
+	s := strings.TrimSuffix(g, "/")
+	if stem, ok := strings.CutSuffix(s, ".git"); ok && stem != "" && strings.IndexByte("*?]", stem[len(stem)-1]) >= 0 {
+		return g
+	}
+	return repoglob.TrimGit(g)
+}
+
+// Unmatched is the never_share entries that match no repository anyKey knows: anyKey is
+// source.Server.AnyRepoKey, asked for every repository whose rows the lake holds.
+func (s *Shares) Unmatched(anyKey func(name string, match func(key string) bool) bool) []string {
+	n := s.never.Load()
+	if n == nil {
+		return nil
+	}
+	var out []string
+	for _, g := range *n {
+		if !anyKey("", func(key string) bool { return neverShared([]string{g}, key) }) {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 // CheckNeverShare is the startup refusal of RFC 0062: a never_share entry must be a repository
@@ -150,7 +195,7 @@ func CheckNeverShare(never []string, networks []Network, dispatchRepos []string)
 	}
 	errs := badNeverGlobs(never)
 	named := func(where, entry string) {
-		if !strings.ContainsAny(entry, `*?[\`) && repoglob.DenyAny(never, entry) {
+		if !strings.ContainsAny(entry, `*?[\`) && neverShared(never, entry) {
 			errs = append(errs, fmt.Errorf("%s: %q is on never_share; take it off one of the two lists", where, entry))
 		}
 	}
