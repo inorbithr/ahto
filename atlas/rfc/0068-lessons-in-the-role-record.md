@@ -304,3 +304,7 @@ None blocks step 1. Before step 4: may a lesson with the owner's own sentence co
 - 2026-12-23: reviewed by the Manager. Changed: signatures are verified for forgetting, the `forget` event proves a marker's
   fields, and the admin grant alone no longer gets private words.
 - 2026-12-23: step 1a built in ahto, on the owner's yes of 2026-12-22 (ask-797aabab41). See "Built".
+- 2026-12-23: after the review of step 1a. A visitor of a public gateway is refused a read with `include_private` by the
+  gateway too, before the rule that lets visitors read; the task service refused it already. A test holds that an op of
+  another kind than a comment is no entry of a role. The call log was measured again in turn with main, on one quiet
+  server: a small call 31.6 and 31.4 µs, 16 KiB 106.3 and 105.4 µs (main, then with lessons; median of ten).
