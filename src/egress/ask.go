@@ -23,7 +23,7 @@ import (
 const (
 	askWait   = 12 * time.Second // how long a request waits for the answer
 	askFor    = 10 * time.Minute // how long a question stays open
-	askAgain  = 5 * time.Minute  // the least between two questions about one target
+	askAgain  = 5 * time.Minute  // the least between a question nobody answered and the one more
 	askPerRun = 3                // questions open at once for one gate
 	askTotal  = 10               // questions open at once for all gates of the process
 	askNew    = 20               // different host and port pairs one gate asks about
@@ -37,7 +37,8 @@ type Asker interface {
 	// q.Until or when the gate closes, and withdraws the question. true lets the program
 	// reach q.Host and q.Port for as long as this gate runs. A question the owner
 	// dismissed is a no (false, nil). An error means that nobody could be asked or that
-	// nobody answered; the gate may ask again about that target after 5 minutes.
+	// nobody answered; the gate then asks about that target once more, no sooner than 5
+	// minutes after the first time, and after that never again.
 	//
 	// The program chose q.Host, so the owner must be shown it in full, its end included,
 	// and as it is: an xn-- label is shown as written, never decoded into letters. Mark a
@@ -95,6 +96,7 @@ type question struct {
 	done  chan struct{} // closed when it ended; err and again are set before
 	err   error         // nil after a yes
 	again time.Time     // after no answer: when the next question may be asked
+	last  bool          // the one more question about a target nobody answered for
 	until time.Time
 	tries atomic.Int32
 }
@@ -112,9 +114,10 @@ func (q *question) ended() bool {
 	}
 }
 
-// spent reports whether q ended without the owner's answer, so a next try asks again.
+// spent reports whether q ended without the owner's answer and a next try asks again.
+// The last question about a target is never spent.
 func (q *question) spent() bool {
-	return q.ended() && q.err != nil && q.err != errSaidNo //nolint:errorlint // the value itself, never wrapped
+	return !q.last && q.ended() && q.err != nil && q.err != errSaidNo //nolint:errorlint // the value itself, never wrapped
 }
 
 // localSuffixes end the names that only a local resolver answers, and the names of
@@ -187,7 +190,7 @@ func (gt *gate) ask(ctx context.Context, host string, port uint16, ip netip.Addr
 		return no(full)
 	}
 	if fresh {
-		q = &question{done: make(chan struct{}), until: time.Now().Add(askFor)}
+		q = &question{done: make(chan struct{}), until: time.Now().Add(askFor), last: q != nil} // q: nobody answered it
 		gt.asked[key] = q
 		gt.pending++
 		go gt.raise(q, key, why)
@@ -249,7 +252,9 @@ func (gt *gate) raise(q *question, key target, why string) {
 	case a.err != nil || ctx.Err() != nil: // an answer after the end changes nothing
 		ev.Info().AnErr("error", a.err).Msg("egress: gate question ended without an answer")
 		no := &refused{status: http.StatusForbidden, reason: why + ", no answer"}
-		if again := ask.Since.Add(askAgain); time.Now().Before(again) {
+		if q.last {
+			no.say = "ahto asked a person twice and got no answer; it does not ask again in this run"
+		} else if again := ask.Since.Add(askAgain); time.Now().Before(again) {
 			q.again = again
 			no.say = "ahto asked a person and got no answer; it may ask again after " + again.UTC().Format(time.RFC3339)
 		}

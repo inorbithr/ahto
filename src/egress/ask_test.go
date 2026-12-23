@@ -460,6 +460,39 @@ func TestAskFailingAskerIsNotAskedAtEveryTry(t *testing.T) {
 	})
 }
 
+// A target nobody answers for is asked about twice in a run, however long and often the
+// program tries.
+func TestAskNightWithoutAnAnswer(t *testing.T) {
+	for _, names := range []int{1, askNew} {
+		synctest.Test(t, func(t *testing.T) {
+			r := newAskRig(t, Gate{})
+			defer r.gt.stop()
+			host := func(n int) string { return fmt.Sprintf("n%d.example.org", n) }
+			for range 8 * 60 { // 8 hours, one try a minute for each name
+				for n := range names {
+					go r.try(t, host(n), 443)
+				}
+				time.Sleep(time.Minute)
+			}
+			synctest.Wait()
+			per := map[string]int{}
+			asked, _ := r.asker.got()
+			for _, q := range asked {
+				per[q.Host]++
+			}
+			if len(asked) != 2*names || len(per) != names {
+				t.Errorf("%d names: %d questions, %v", names, len(asked), per)
+			}
+			_, _, err := r.gt.open(t.Context(), host(0), 443)
+			var no *refused
+			if !errors.As(err, &no) || no.status != http.StatusForbidden || no.reason != "host not allowed, no answer" ||
+				no.say != "ahto asked a person twice and got no answer; it does not ask again in this run" {
+				t.Errorf("refusal %v", err)
+			}
+		})
+	}
+}
+
 // deafAsker ignores its context and answers only when told.
 type deafAsker struct {
 	say   chan bool

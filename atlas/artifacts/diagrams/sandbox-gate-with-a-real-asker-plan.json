@@ -1,0 +1,158 @@
+{
+  "artifact": "art-09650593f8f88088bdac",
+  "edges": [
+    {
+      "from": "app",
+      "label": "JSON lines, both ways",
+      "state": "new",
+      "style": "data",
+      "to": "gate"
+    },
+    {
+      "from": "app",
+      "label": "asks for the start line",
+      "state": "new",
+      "style": "call",
+      "to": "command"
+    },
+    {
+      "from": "app",
+      "label": "tab runs argv",
+      "state": "new",
+      "style": "flow",
+      "to": "launcher"
+    },
+    {
+      "from": "launcher",
+      "label": "starts on its pty",
+      "state": "new",
+      "style": "call",
+      "to": "agent"
+    },
+    {
+      "from": "agent",
+      "label": "CONNECT, own port only",
+      "style": "call",
+      "to": "gate"
+    },
+    {
+      "from": "gate",
+      "label": "after a yes",
+      "style": "flow",
+      "to": "host"
+    },
+    {
+      "from": "gate",
+      "label": "keeps always",
+      "state": "new",
+      "style": "data",
+      "to": "settings"
+    }
+  ],
+  "groups": [
+    {
+      "h": 390,
+      "id": "out",
+      "label": "outside the sandbox",
+      "w": 980,
+      "x": 10,
+      "y": 10
+    },
+    {
+      "h": 120,
+      "id": "in",
+      "label": "inside the sandbox",
+      "w": 220,
+      "x": 260,
+      "y": 420
+    }
+  ],
+  "height": 556,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "asks the owner; holds one end",
+      "group": "out",
+      "h": 60,
+      "id": "app",
+      "kind": "mac",
+      "name": "Tab app",
+      "state": "new",
+      "w": 200,
+      "x": 30,
+      "y": 60
+    },
+    {
+      "detail": "one per run; channel on stdin",
+      "group": "out",
+      "h": 60,
+      "id": "gate",
+      "kind": "gateway",
+      "name": "ahto sandbox gate",
+      "state": "new",
+      "w": 220,
+      "x": 400,
+      "y": 60
+    },
+    {
+      "detail": "per-project always list",
+      "group": "out",
+      "h": 60,
+      "id": "settings",
+      "kind": "file",
+      "name": "ahto settings",
+      "state": "new",
+      "w": 200,
+      "x": 760,
+      "y": 60
+    },
+    {
+      "detail": "builds the start line; policy checks",
+      "group": "out",
+      "h": 60,
+      "id": "command",
+      "kind": "app",
+      "name": "ahto sandbox command",
+      "state": "changed",
+      "w": 220,
+      "x": 30,
+      "y": 180
+    },
+    {
+      "detail": "own pty and setsid; stops and flushes",
+      "group": "out",
+      "h": 60,
+      "id": "launcher",
+      "kind": "app",
+      "name": "ahto launcher",
+      "state": "new",
+      "w": 220,
+      "x": 280,
+      "y": 300
+    },
+    {
+      "group": "out",
+      "h": 60,
+      "id": "host",
+      "kind": "cloud",
+      "name": "Public host",
+      "w": 200,
+      "x": 760,
+      "y": 180
+    },
+    {
+      "detail": "proxy URL only; no channel",
+      "group": "in",
+      "h": 60,
+      "id": "agent",
+      "kind": "agent",
+      "name": "Agent program",
+      "w": 180,
+      "x": 280,
+      "y": 460
+    }
+  ],
+  "text": "Tab app (asks the owner; holds one end) (new)\nahto sandbox gate (one per run; channel on stdin) (new)\nahto settings (per-project always list) (new)\nahto sandbox command (builds the start line; policy checks) (changed)\nahto launcher (own pty and setsid; stops and flushes) (new)\nPublic host\nAgent program (proxy URL only; no channel)\nTab app → ahto sandbox gate: JSON lines, both ways (new)\nTab app → ahto sandbox command: asks for the start line (new)\nTab app → ahto launcher: tab runs argv (new)\nahto launcher → Agent program: starts on its pty (new)\nAgent program → ahto sandbox gate: CONNECT, own port only\nahto sandbox gate → Public host: after a yes\nahto sandbox gate → ahto settings: keeps always (new)",
+  "title": "Sandbox gate with a real asker: launcher, gate process and channel (plan)",
+  "width": 1006
+}
