@@ -228,8 +228,16 @@ func gitPaths(dir string, isolated bool) (write, read, sealed []string, err erro
 	if !sameFile(git, common) {
 		keep(git, each...)
 	}
-	others, _ := filepath.Glob(filepath.Join(common, "worktrees", "*"))
-	for _, w := range others {
+	// Read the folder: a repository's own path may look like a pattern.
+	others, err := os.ReadDir(filepath.Join(common, "worktrees"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil, err
+	}
+	for _, o := range others {
+		if !o.IsDir() {
+			continue
+		}
+		w := filepath.Join(common, "worktrees", o.Name())
 		keep(w, each...)
 		keep(w, "gitdir")
 	}

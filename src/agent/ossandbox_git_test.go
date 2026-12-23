@@ -110,3 +110,13 @@ func TestGitLinkHeld(t *testing.T) {
 		}
 	}
 }
+
+// TestGitWorktreesOfAnyName proves a repository whose path reads as a pattern still has
+// its linked worktrees' folders held.
+func TestGitWorktreesOfAnyName(t *testing.T) {
+	base := gitBase(t)
+	a := checkout(t, filepath.Join(base, "x[1]"))
+	w := a + "/.git/worktrees/w"
+	put(t, w+"/commondir", w+"/gitdir")
+	held(t, gitPolicy(t, OSSandbox{}, a), w+"/commondir", w+"/gitdir", w+"/config.worktree")
+}
