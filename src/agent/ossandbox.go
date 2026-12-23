@@ -149,12 +149,17 @@ func DefaultPolicy(set OSSandbox, task Task, run, goos string) (sandbox.Policy, 
 	if err != nil {
 		return p, err
 	}
-	write, read, sealed, err := gitPaths(task.Dir, task.Isolated)
-	if err != nil {
-		return p, err
+	// Every folder the program may write is looked at, not only its own.
+	var sealed []string
+	for i, dir := range append([]string{task.Dir}, set.Write...) {
+		write, read, names, err := gitPaths(dir, task.Isolated && i == 0)
+		if err != nil {
+			return p, err
+		}
+		p.Write = append(p.Write, write...)
+		p.Read = append(p.Read, read...)
+		sealed = append(sealed, names...)
 	}
-	p.Write = append(p.Write, write...)
-	p.Read = append(p.Read, read...)
 	p.Sealed = sealed
 	if p, err = p.Resolve(); err != nil {
 		return p, err

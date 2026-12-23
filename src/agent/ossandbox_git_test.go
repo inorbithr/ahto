@@ -142,3 +142,12 @@ func TestPlainFolderWithHead(t *testing.T) {
 		t.Errorf("sealed = %v", p.Sealed)
 	}
 }
+
+// TestGitInEveryWriteFolder proves a repository a setting lets the program write is held
+// as its own folder is.
+func TestGitInEveryWriteFolder(t *testing.T) {
+	base := gitBase(t)
+	a, o := checkout(t, filepath.Join(base, "a")), checkout(t, filepath.Join(base, "o"))
+	p := gitPolicy(t, OSSandbox{Write: []string{o}}, a)
+	held(t, p, a+"/.git/hooks", a+"/.git/config", o+"/.git/hooks", o+"/.git/config", o+"/.git/commondir")
+}
