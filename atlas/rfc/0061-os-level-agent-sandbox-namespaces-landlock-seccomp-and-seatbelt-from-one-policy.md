@@ -52,6 +52,8 @@ Overlap found while writing this (to be resolved, not duplicated):
   sandbox. Under this RFC `Task.Sandboxed` stays as it is for the CLI's tool-level sandbox; it is
   not a provider. When the OS sandbox is active the CLI's own sandbox is left off (running one
   inside the other fails on the CLI's own namespace use and adds nothing ahto can report).
+  Corrected 2026-12-23: on macOS sandboxes do not nest, so an agent's own sandbox setting does
+  not start inside ours. This was seen with the own sandboxes of both claude and codex.
 - `localrun.go` (`LocalSandbox`, `NewLocalRunner`, `ErrNoSandbox`) runs a local run in the
   Firecracker provider. It is the same path with a different provider; the new providers plug
   into `sandbox.Provider` and `LocalRunner` is reused, not copied.
@@ -126,6 +128,12 @@ type Policy struct {
 func (p Policy) Validate() error // absolute, clean (CleanPath), no overlap Hide and Write that widens, no "/" in Write
 ```
 
+Added 2026-12-23: **a path in `Read` that lies inside a path in `Write` is read only there.** It
+narrows the write, and no `Write` path may lie inside it. This is how the git hooks and config of
+item 3 in section 11 stay read only inside a writable worktree or git folder. The `landlock`
+provider cannot enforce it, for the reason under "Who enforces Hide" (Landlock only allows, it
+cannot carve a hole out of a subtree it granted).
+
 - A path is checked with `sandbox.CleanPath`; a symlink is resolved once when the policy is built
   (`filepath.EvalSymlinks`) and the resolved path is the one that is allowed, so a policy can never
   name a link that later points elsewhere. A path that does not exist is refused, not created.
@@ -141,6 +149,10 @@ func (p Policy) Validate() error // absolute, clean (CleanPath), no overlap Hide
   `/bin`, `/private/etc/ssl`. the git hook and config files are protected in every mode and on every provider, not only
   for `Task.Isolated` (section 11, item 3), because an agent that writes a hook can make the
   owner's later git commands run its code outside any sandbox.
+- Added 2026-12-23: in a linked git worktree a commit writes to the repository's common git folder
+  (`worktrees/<name>/index.lock`, `objects`, `refs`), so it fails when only the worktree is
+  writable. `DefaultPolicy` puts that folder into `Write`, found from the worktree's `.git` file
+  and its `commondir` file, never by running git.
 
 **Who enforces Hide.** Landlock only allows: a rule can grant a subtree but cannot carve a
 hole out of one it granted, and granting a directory's children one by one gives no create,
@@ -173,6 +185,10 @@ agents:
     extra_read: []
     # AHTO_AGENTS_OS_SANDBOX_MODE, AHTO_AGENTS_OS_SANDBOX_PROVIDER, ...
 ```
+
+Corrected 2026-12-23: `extra_read` and `extra_write` are left out. `read` and `write` are
+already the machine owner's own settings, so one pair is enough. `provider` also takes
+`landlock`.
 
 `off` changes nothing for existing installs (the same rule PR 1411 follows). `auto` uses the best
 provider the host can run and says which in GetInfo and in the run's first event. `require`
@@ -444,6 +460,9 @@ line, not a file, so nothing is left on disk and nothing can be swapped between 
   report says `fs: seatbelt, net: seatbelt, proc: none`. The run user (layer 1) is optional on a
   Mac; with `agents.run_as` empty the profile is the only boundary, and a process inside it can
   still use any Mach service the profile allows, which is why the Mach lookups are a named list.
+  Corrected 2026-12-23: on macOS 27.0.1 signals can be limited to the same sandbox
+  (`(deny signal)(allow signal (target same-sandbox))`), so a profile with these two rules
+  does not let the program signal processes outside it.
 - **Deprecation, honestly.** Apple's man page marks `sandbox-exec` deprecated (not removed); the underlying Seatbelt/SBPL mechanism is what App Sandbox and
   Apple's own daemons use, is unchanged through the macOS versions we run, and Apple ships
   `sandbox-exec` in the base system. There is no public replacement for a command-line, per-process
@@ -534,7 +553,8 @@ started by a program is not seen at all. The log is extended, not replaced:
   regardless). The log says the content is "what the supervisor read at the time of the call".
   The notification descriptor needs `no_new_privs` and no `CAP_SYS_ADMIN`, so it works in Docker
   (to be proven, see Not proven live).
-- **macOS.** Seatbelt cannot log allowed operations. The Mac log is built from the agent's own tool
+- **macOS.** Corrected 2026-12-23: the kernel's sandbox log drops lines under load, so it is no
+  complete exec log. Seatbelt cannot log allowed operations. The Mac log is built from the agent's own tool
   events: the existing `tool_call` for `Bash`, `Write` and `Edit` is parsed in
   `src/agent/sandboxed.go` today only for Bash command text (`p.commands`). That code moves to a
   small function that both the Linux and macOS paths call, and it extends to: an inline body is
@@ -598,7 +618,7 @@ What each layer is meant to stop, and what stays open. "Run user" is layer 1; "L
 | Symlink in the worktree to `/etc`, `~/.ssh`, `/data` | | the link resolves inside the new root, where the target is absent or read-only | Landlock checks the resolved file, not the link, so it is denied | | | a link to something in `Read` is readable (it already was) |
 | `.git/hooks` or `.git/config` written by the agent, run later by the owner's git outside the sandbox | | | | | | hooks and `info` are read only on the namespace provider and Seatbelt, config keys that run code are removed at run end, and the landlock provider reports `hide: partial` (section 11 item 3); the Makefile, package scripts, `.envrc` and editor task files stay writable and are the residual, recorded by the exec log. The log shows the write |
 | `/proc/<pid>/mem`, `/proc/self/root`, `/proc/<pid>/environ` of the gateway | stops (other uid) | stops: new pid namespace, new `/proc` | `/proc` not in `Read` for the Docker provider | | | in the Docker (no pid ns) provider the process list is visible; environ of other uids is denied by the kernel, of the same uid is not (so layer 1 matters) |
-| `ptrace` another process of the same user | | stops: pid ns | | stops (denied) | | the macOS provider has no pid namespace: a process can signal the user's other processes. Run user helps there |
+| `ptrace` another process of the same user | | stops: pid ns | | stops (denied) | | the macOS provider has no pid namespace: a process can signal the user's other processes. Run user helps there. Corrected 2026-12-23: signals can be limited to the same sandbox on macOS 27.0.1 (section 5) |
 | Mount tricks: bind a path back, `mount` a new fs, `open_by_handle_at` to reach a file outside | | stops (private mount propagation; mounting needs a capability the shim dropped) | | stops (`mount`, `open_by_handle_at`, `fsopen` denied) | | a kernel bug in a syscall the filter allows |
 | New user namespace inside to get capabilities again | | | | stops: `unshare`/`clone` with `CLONE_NEWUSER` denied; `no_new_privs` | | |
 | Unix socket to the gateway or a sibling (a pathname socket, the Docker socket) | file mode | stops: not mounted | pathname connect is not covered by Landlock before newer ABIs; the mount is what stops it on the netns provider | | Seatbelt denies unlisted `network*` | on the Docker provider, a socket the user may open and that is reachable at a path in `Read` or `Write` stays reachable; do not put one there. Abstract sockets: ABI 6 scope, else open |
@@ -875,6 +895,86 @@ one Docker version and kernel; older Docker versions and kernels are still to ru
 namespaces refused (the profile blocks `clone(CLONE_NEWUSER)`), cgroup v2 not writable, `/dev/kvm`
 absent. macOS 27 (arm64): `sandbox-exec` exists and runs `/usr/bin/true` under the self-test
 profile (not deprecated away on this release); no Landlock, no namespaces.
+
+## Phase 1 built (2026-12-23)
+
+The policy and the question for the start line, with no program sandboxed: the Seatbelt profile
+comes next, the Linux providers after it. With `agents.os_sandbox.mode: off`, the default, nothing
+changes for anybody.
+
+Diagram: art-53f08b00ed34e84e0bbd (artifacts/diagrams/agent-sandbox-phase-1-policy-settings-sandbox-command.json)
+
+- `src/sandbox`: `Policy` (`PolicyVersion` 1), `Policy.Resolve` (refuses a relative, unclean or
+  missing path and resolves links, once) and `Policy.Validate(protected...)`, which also refuses
+  the data folder and the folders the caller names, `/proc`, `/sys`, the whole home, the temporary
+  folders as a whole in `Write`, and `Hide` outside `Read` and `Write`. `Confiner` is the
+  `Provider` that answers a start line (`Start`), and `CapabilityNames` the only source of the
+  section 7 names, from the active provider.
+- `src/agent`: the settings `agents.os_sandbox` and `DefaultPolicy(settings, task, run, goos)`.
+  An empty run folder is a terminal tab: the task's folder is writable and there is no run folder.
+- `src/internal/gitdir`: finds a repository's git folders from its files; the syncer's reader
+  moved here. `DefaultPolicy` follows a `.git` file only when it names a linked worktree's git
+  folder that points back, so a submodule checkout or a separate git folder is refused for now.
+- `ahto sandbox command --worktree <dir> [--policy <file.json>] --output json -- <program> <args>`
+  answers `argv`, `env`, `provider`, `fs`, `net`, `proc` and `policy_version`. No provider is
+  built, so outside tests it fails and prints no start line. `GetInfo` answers as before.
+
+**What git runs or follows.** `DefaultPolicy` looks at every writable folder that is a
+repository, the run's own and those of `write` and `--policy`, in every mode. In each of its git
+folders (the common one, the worktree's own, each linked worktree's and each submodule's)
+`hooks`, `info`, `config`, `config.worktree` and `commondir` are held, and `gitdir` of a linked
+worktree's: a `Read` path where there is one, a `Policy.Sealed` name where there is none. A
+provider must refuse to make, write, move or remove a sealed name, and these names are the ones
+to refuse to create or write. One exception stands: the common `config` of an isolated linked
+worktree (below).
+
+- *A name that is a link* is held by its own name, so that it cannot be swapped, and by what it
+  leads to, through every link on the way. A link to nothing seals the place it names. Hooks kept
+  elsewhere through a link are a normal layout: held, not refused.
+  A link with a name before a `..` (`x/../y`) is refused: the system follows `x` first, so where it
+  leads can change.
+- *A submodule of any name* is held. No folder under `modules/` is skipped for being called `objects`,
+  since a file beside it that would say what it is can be the program's own.
+- *A folder with only a file `HEAD`* is not a repository and is not refused.
+
+A provider must also keep *the folders above* a held name. A read-only or sealed path keeps
+nothing when a folder between it and the `Write` path can be renamed or replaced: with `.git`
+moved away, a new `.git` holds other hooks. So `.git` itself, and every folder from the `Write`
+path down to a held name, cannot be renamed, removed or replaced. A mount namespace refuses the
+rename of a folder that holds a mount; a Seatbelt profile needs its own `deny` for each of these
+folders. A git folder made after the policy was built (a submodule or worktree added by the run)
+is not covered.
+
+**Protected paths.** No policy reaches the data folder, the node's key folders and files, any
+file or folder a setting names (the lake, the task, run and debug databases, secret and key files,
+adapter files), a file named by an `AHTO_*_FILE` variable or `AHTO_CAS_DIR`, or ahto's saved
+settings file, there yet or not. They come from one walk over the settings
+(`cli/sandbox_protected.go`): a setting named `file`, `path` or `dir`, or ending so, is protected
+unless listed as naming no file (a URL path), and a test fails on a setting in neither list. The
+certificates a setting names (`protocol.tls.cert_file`, a peer's `ca_file`) are public and often lie
+in a folder every program reads, such as `/etc/ssl`: a policy may read them and may not write them. A
+file that is also named as a key is not read. Links are followed: a path is judged by itself and
+by the file it ends at, and no policy writes the folder of a link on the way, as another link there would
+change what is read (`onTheWay` in `src/sandbox/policy.go`). A
+`--config` file and a folder given only as a command flag are not covered.
+
+**Temporary folders.** No policy writes the whole of `/tmp`, `/var/tmp`, `/dev/shm` or the
+caller's `$TMPDIR` (on macOS a folder under `/var/folders` that all programs of the user share).
+A run writes a folder of its own below them.
+
+**Residual.** A repository added inside a repository as a gitlink, with no entry under
+`modules/`, keeps its own `.git` in the worktree. `git status` run by the owner in the parent
+looks into it and runs that repository's `core.fsmonitor`. No list of paths stops this: the run
+can make such a repository anywhere it may write. Git commands run on a tree an agent wrote need
+`-c core.fsmonitor=false` or a sandbox.
+
+`DefaultPolicy` leaves the common `config` writable for an isolated linked worktree only, as
+section 11 item 3 says. The allow-list rebuild at run end that guards it is not built: a
+provider must not start such a run before it is.
+
+**Left out.** The exec event kind (section 8) and the `agent.State` field for the probe in a
+run's first event; `Spec.Policy`; the owner override per run (`--allow-write`, `--allow-read`);
+refusing `require` with an empty `agents.run_as` at start-up; every provider.
 
 ## Test plan
 

@@ -223,6 +223,12 @@ type rawCall struct {
 	qual      string
 	hasQual   bool
 	container string
+	// mod, fn, path and macro are what a Rust glob use is read by (rustGlobScope): the
+	// inline module and function the call is in, whether its qualifier is written with ::,
+	// and whether no glob may answer it (a macro invocation).
+	mod         string
+	fn          int32
+	path, macro bool
 }
 
 type rawRef struct {
@@ -254,6 +260,9 @@ type tsx struct {
 	hiddenPub []hiddenItem
 	// testMacros are the macro_rules macros of the file that write tests, by name (issue 924).
 	testMacros map[string]*testMacro
+	// globs are the glob uses of a Rust file, childMods the modules it declares at its top.
+	globs     []rustGlob
+	childMods map[string]bool
 	// macroTpl are the name templates of the test fns the rule being read writes, in order.
 	macroTpl []nameTpl
 	hashed   int // the bytes of the bodies hashed so far
@@ -616,7 +625,7 @@ func (t *tsx) call(n *tsn, callee, qual string, args int32, c tctx) {
 	if c.fn >= 0 {
 		row.CallerIdx = t.x.i32p(c.fn)
 	}
-	rc := rawCall{row: len(t.res.Calls), callee: callee, container: c.container}
+	rc := rawCall{row: len(t.res.Calls), callee: callee, container: c.container, mod: c.mod, fn: c.fn}
 	if simpleName(qual) {
 		row.Qualifier = t.x.strp(qual)
 		rc.qual, rc.hasQual = qual, true
@@ -713,6 +722,7 @@ func (t *tsx) finish() {
 			}
 		}
 	}
+	t.rustGlobScope()
 	for _, rr := range t.refs {
 		row := &t.res.Refs[rr.row]
 		switch {

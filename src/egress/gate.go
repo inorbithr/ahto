@@ -139,6 +139,19 @@ func StartGate(ctx context.Context, g Gate) (*Server, error) {
 	}), gt.stop)
 }
 
+// CheckName checks one host of an allow list: a host name, not a wildcard or an address.
+func CheckName(h string) error {
+	switch {
+	case strings.Contains(h, "*"):
+		return fmt.Errorf("egress host %q is a wildcard; name each host", h)
+	case net.ParseIP(strings.Trim(h, "[]")) != nil:
+		return fmt.Errorf("egress host %q is an address; name the host", h)
+	case !ValidName(h):
+		return fmt.Errorf("egress host %q is not a host name", h)
+	}
+	return nil
+}
+
 // ValidName reports whether h is a DNS name of letters, digits, hyphens and dots.
 func ValidName(h string) bool {
 	if h == "" || len(h) > 253 {
