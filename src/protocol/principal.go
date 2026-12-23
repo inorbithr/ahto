@@ -68,6 +68,9 @@ type Caller struct {
 	// protocol.sign_in_peers) with a loopback Host and Origin and no forwarding header. Only the
 	// sign-in routes read it (LocalBrowser); it is never Loopback and opens nothing else.
 	SignInLocal bool
+	// PublishedLocal: the same, with the socket peer in Options.PublishedPeers, on any route. Only
+	// ThisMachine reads it; it is never Loopback and opens no write by itself.
+	PublishedLocal bool
 	// ConsoleToken: the request is on this machine's socket (Loopback or SocketLocal) and sends
 	// the gateway's write token, whatever allow_remote says (guard). Only identity reads it, to
 	// tell the node's own console from a loopback hop that any forwarder looks like.
@@ -88,6 +91,18 @@ type Caller struct {
 // IsLoopback reports whether c is Loopback (on this machine, and with allow_remote on, with the
 // write token). False for nil.
 func (c *Caller) IsLoopback() bool { return c != nil && c.Loopback }
+
+// ThisMachine reports whether c is on this machine for a service that serves no one else
+// (history): Loopback (with allow_remote on that needs the write token), or PublishedLocal. With
+// sign-in off such a service asks for the write token too (SentWriteToken): the address alone
+// proves nothing behind a proxy or in a container. False for nil.
+func (c *Caller) ThisMachine() bool { return c != nil && (c.Loopback || c.PublishedLocal) }
+
+// SentWriteToken reports whether c sent token in Ahto-Write, in constant time. False for nil and
+// for an empty token.
+func (c *Caller) SentWriteToken(token string) bool {
+	return c != nil && token != "" && sameToken(c.WriteToken, token)
+}
 
 // ReachedAt is the address the caller reached the gateway on (Host), "" for none. A published
 // port of a gateway in a container shows here as the host's address, not the container's.

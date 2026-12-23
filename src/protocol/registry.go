@@ -51,6 +51,10 @@ type Options struct {
 	// write token, but its console still proves itself with the kept one `ahto write-token`
 	// prints. It never gates a write. Empty: the write token is used.
 	ConsoleToken string
+	// PublishedPeers are socket addresses a published port of a container arrives from
+	// (history.container_peer): a request from one, with a loopback Host and Origin and no
+	// forwarding header, is Caller.PublishedLocal. Each is one address (ParsePublishedPeers).
+	PublishedPeers []netip.Prefix
 	// Version and Environment are reported by the base service and the MCP server.
 	Version, Environment string
 	// Logger receives one line per forwarded call and the registry's warnings.
