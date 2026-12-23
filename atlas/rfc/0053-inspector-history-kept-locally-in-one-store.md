@@ -876,7 +876,8 @@ year, not after somebody finds the search slow.
    a file without record ids that was shortened, reordered and written again brings nothing back,
    and its new lines are taken; new work after forgetting a session, a project and everything is
    accepted; a row dated years ahead is forgotten with its project, new work there is accepted at
-   once, and a complete import does not bring the row back; ahto killed at every step finishes the forget at its next start; and a search for the
+   once, and a complete import does not bring the row back; ahto killed at every step finishes the
+   forget at its next start; and a search for the
    forgotten words in the raw bytes of every file in the folder finds nothing after `done_at`, for an
    open and for a sealed day.
 7. Lessons: refused without a proof that exists and an `applies_when`.
