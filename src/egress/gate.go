@@ -48,8 +48,10 @@ type Gate struct {
 	// net.Dialer whose Control checks the address again at the socket.
 	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 	// Decided, when set, hears every CONNECT the gate decided on a valid target: the host
-	// and port asked for and whether a tunnel opened. It runs on the request's goroutine
-	// and must not block. A run's summary lists the hosts it reached from it (RFC 0030).
+	// and port asked for and whether a tunnel opened. A try refused while its question to
+	// the owner is still open is not decided and not told. It runs on the request's
+	// goroutine and must not block. A run's summary lists the hosts it reached from it
+	// (RFC 0030).
 	Decided func(host string, port uint16, allowed bool)
 	// Route, when set, serves every request that is not a CONNECT, such as a Handler: a
 	// client that may not hold the real credential sends its API calls to the gate's own
@@ -85,7 +87,7 @@ type gate struct {
 	mu      sync.Mutex
 	closed  bool
 	conns   map[net.Conn]struct{} // both ends of every tunnel
-	running sync.WaitGroup        // one per tunnel and per question in flight
+	running sync.WaitGroup        // one per tunnel
 
 	log     zerolog.Logger
 	asked   map[target]*question // by host and port; only with Ask
@@ -199,6 +201,8 @@ type refused struct {
 	status int
 	reason string
 	say    string // when set, what the client is told, in the status line and the body
+	// undecided marks a try refused while its question is open: Decided does not hear it.
+	undecided bool
 }
 
 func (e *refused) Error() string { return e.reason }
@@ -235,7 +239,9 @@ func (gt *gate) serveHTTP(log zerolog.Logger, w http.ResponseWriter, r *http.Req
 			no = &refused{status: http.StatusBadGateway, reason: err.Error()}
 		}
 		ev.Warn().Str("decision", "refuse").Str("reason", no.reason).Msg("egress: gate refused")
-		gt.decided(host, port, false)
+		if !no.undecided {
+			gt.decided(host, port, false)
+		}
 		if no.say != "" {
 			tell(w, no.status, no.say)
 			return
@@ -315,14 +321,15 @@ func (gt *gate) open(ctx context.Context, host string, port uint16) (net.Conn, n
 	} else if !gt.listed(host, ip, literal) {
 		why = "host not allowed"
 	}
-	// The addresses of a host the owner allowed, when the owner was asked.
-	var public []netip.AddrPort
 	if why != "" {
 		if gt.Ask == nil {
 			return nil, netip.AddrPort{}, &refused{status: http.StatusForbidden, reason: why}
 		}
-		var err error
-		if public, err = gt.ask(ctx, host, port, ip, literal, why); err != nil {
+		// The owner must learn of an unknown host, whatever the port.
+		if why == "port not allowed" && !gt.listed(host, ip, literal) {
+			why = "host and port not allowed"
+		}
+		if err := gt.ask(ctx, host, port, ip, literal, why); err != nil {
 			return nil, netip.AddrPort{}, err
 		}
 	}
@@ -339,11 +346,10 @@ func (gt *gate) open(ctx context.Context, host string, port uint16) (net.Conn, n
 	defer cancel()
 	defer context.AfterFunc(gt.ctx, cancel)()
 
-	if public == nil {
-		var err error
-		if public, err = gt.resolve(ctx, host, port, ip, literal); err != nil {
-			return nil, netip.AddrPort{}, err
-		}
+	// A host the owner allowed is looked up and checked like a listed one, each time.
+	public, err := gt.resolve(ctx, host, port, ip, literal)
+	if err != nil {
+		return nil, netip.AddrPort{}, err
 	}
 	var last error
 	for _, ap := range public {
@@ -361,16 +367,13 @@ func (gt *gate) open(ctx context.Context, host string, port uint16) (net.Conn, n
 	return nil, netip.AddrPort{}, &refused{status: http.StatusBadGateway, reason: "dial failed"}
 }
 
-// errLookup is a name that could not be looked up.
-var errLookup = &refused{status: http.StatusBadGateway, reason: "lookup failed"}
-
 // resolve looks host up and keeps the addresses the gate may dial.
 func (gt *gate) resolve(ctx context.Context, host string, port uint16, ip netip.Addr, literal bool) ([]netip.AddrPort, error) {
 	addrs := []netip.Addr{ip}
 	if !literal {
 		var err error
 		if addrs, err = gt.Resolver.LookupNetIP(ctx, "ip", host); err != nil {
-			return nil, errLookup
+			return nil, &refused{status: http.StatusBadGateway, reason: "lookup failed"}
 		}
 	}
 	var public []netip.AddrPort

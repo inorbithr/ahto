@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -24,6 +23,7 @@ import (
 const (
 	askWait   = 12 * time.Second // how long a request waits for the answer
 	askFor    = 10 * time.Minute // how long a question stays open
+	askAgain  = 5 * time.Minute  // the least between two questions about one target
 	askPerRun = 3                // questions open at once for one gate
 	askTotal  = 10               // questions open at once for all gates of the process
 	askNew    = 20               // different host and port pairs one gate asks about
@@ -35,9 +35,13 @@ const (
 type Asker interface {
 	// Ask blocks until the owner answers or ctx ends, which it must honour: ctx ends at
 	// q.Until or when the gate closes, and withdraws the question. true lets the program
-	// reach q.Host and q.Port for as long as this gate runs. An error means that nobody
-	// answered or nobody could be asked; a later try may ask again. The owner must be
-	// shown q.Host in full, its end included: the program chose it.
+	// reach q.Host and q.Port for as long as this gate runs. A question the owner
+	// dismissed is a no (false, nil). An error means that nobody could be asked or that
+	// nobody answered; the gate may ask again about that target after 5 minutes.
+	//
+	// The program chose q.Host, so the owner must be shown it in full, its end included,
+	// and as it is: an xn-- label is shown as written, never decoded into letters. Mark a
+	// name with a very long or random-looking label: it may carry data.
 	Ask(ctx context.Context, q Question) (bool, error)
 }
 
@@ -50,7 +54,7 @@ type Question struct {
 	Project string // the project folder's name, not its path
 	Host    string
 	Port    uint16
-	Reason  string     // "host not allowed" or "port not allowed"
+	Reason  string     // "host not allowed", "port not allowed" or "host and port not allowed"
 	Since   time.Time  // the first try
 	Until   time.Time  // the answer counts until then
 	Tries   func() int // the tries so far; safe to call at any time
@@ -86,15 +90,11 @@ type target struct {
 	port uint16
 }
 
-// lookup answers the addresses of a host the owner said yes to. It runs once, however
-// many requests call it.
-type lookup func() ([]netip.AddrPort, error)
-
 // question is one asking about one host and port, shared by every try while it is open.
 type question struct {
-	done  chan struct{} // closed when it ended; err and look are set before
+	done  chan struct{} // closed when it ended; err and again are set before
 	err   error         // nil after a yes
-	look  *lookup       // after a yes; under gate.mu once done is closed
+	again time.Time     // after no answer: when the next question may be asked
 	until time.Time
 	tries atomic.Int32
 }
@@ -102,18 +102,25 @@ type question struct {
 // errSaidNo is the owner's no. It stays for as long as the gate runs.
 var errSaidNo = &refused{status: http.StatusForbidden, reason: "the owner said no", say: "ahto asked a person, who said no"}
 
-// spent reports whether q ended without the owner's answer, so a next try asks again.
-func (q *question) spent() bool {
+// ended reports whether q is over; err and again are then safe to read.
+func (q *question) ended() bool {
 	select {
 	case <-q.done:
-		return q.err != nil && q.err != errSaidNo //nolint:errorlint // the value itself, never wrapped
+		return true
 	default:
 		return false
 	}
 }
 
-// localSuffixes end the names that only a local resolver answers.
-var localSuffixes = [...]string{".localhost", ".local", ".internal", ".lan", ".home.arpa"}
+// spent reports whether q ended without the owner's answer, so a next try asks again.
+func (q *question) spent() bool {
+	return q.ended() && q.err != nil && q.err != errSaidNo //nolint:errorlint // the value itself, never wrapped
+}
+
+// localSuffixes end the names that only a local resolver answers, and the names of
+// addresses (reverse lookups).
+var localSuffixes = [...]string{".localhost", ".local", ".localdomain", ".internal", ".intranet", ".corp", ".home", ".lan",
+	".home.arpa", ".in-addr.arpa", ".ip6.arpa"}
 
 // localName reports whether h, a lowercase name without a trailing dot, can only be
 // local: a single label, or under one of localSuffixes.
@@ -122,49 +129,68 @@ func localName(h string) bool {
 		slices.ContainsFunc(localSuffixes[:], func(s string) bool { return strings.HasSuffix("."+h, s) })
 }
 
-// ask answers the addresses the owner allowed for host and port, or why there are none.
+// numeric reports whether the last label of h starts with a digit. No top level domain
+// does, and a resolver may read such a name as an address (127.1, 0x7f.1).
+func numeric(h string) bool {
+	last := h[strings.LastIndexByte(h, '.')+1:]
+	return last != "" && last[0] >= '0' && last[0] <= '9'
+}
+
+// ask answers nil when the owner allows host and port, or why the request is refused.
 // The first try raises the question; it and every other wait Asking.Wait for the end.
-func (gt *gate) ask(ctx context.Context, host string, port uint16, ip netip.Addr, literal bool, why string) ([]netip.AddrPort, error) {
+func (gt *gate) ask(ctx context.Context, host string, port uint16, ip netip.Addr, literal bool, why string) error {
 	no := func(more string) error { return &refused{status: http.StatusForbidden, reason: why + more} }
 	switch {
 	case literal:
 		if r := gt.addrRefusal(ip); r != "" {
-			return nil, &refused{status: http.StatusForbidden, reason: "address refused: " + r}
+			return &refused{status: http.StatusForbidden, reason: "address refused: " + r}
 		}
+		host = ip.Unmap().String() // one address is one target however it is written
 	case !ValidName(host):
-		return nil, no("") // the owner is only shown a name or an address
+		return no("") // the owner is only shown a name or an address
 	case localName(host):
-		return nil, no(", local name")
+		return no(", local name")
+	case numeric(host):
+		return no(", not a name")
 	}
 	key := target{host, port}
 	gt.mu.Lock()
 	q := gt.asked[key]
-	if q == nil || q.spent() {
-		full := ""
-		switch {
-		case gt.closed:
-			full = ", gate closed"
-		case q == nil && len(gt.asked) >= askNew:
-			full = ", too many new addresses in this run"
-		case gt.pending >= askPerRun:
-			full = ", too many open questions in this run"
-		case openQuestions.Add(1) > askTotal:
-			openQuestions.Add(-1)
-			full = ", too many open questions"
-		}
-		if full != "" {
-			gt.mu.Unlock()
-			return nil, no(full)
-		}
+	fresh := q == nil || q.spent()
+	switch {
+	case !fresh && q.ended():
+		q.tries.Add(1)
+		gt.mu.Unlock()
+		return q.err
+	case fresh && q != nil && time.Now().Before(q.again):
+		gt.mu.Unlock()
+		return q.err
+	}
+	// Every limit comes before a question is raised: past one, nobody is asked.
+	full := ""
+	switch {
+	case gt.waiting >= gt.MaxTunnels:
+		full = ", too many requests waiting"
+	case !fresh:
+	case gt.closed:
+		full = ", gate closed"
+	case q == nil && len(gt.asked) >= askNew:
+		full = ", too many new addresses in this run"
+	case gt.pending >= askPerRun:
+		full = ", too many open questions in this run"
+	case openQuestions.Add(1) > askTotal:
+		openQuestions.Add(-1)
+		full = ", too many open questions"
+	}
+	if full != "" {
+		gt.mu.Unlock()
+		return no(full)
+	}
+	if fresh {
 		q = &question{done: make(chan struct{}), until: time.Now().Add(askFor)}
 		gt.asked[key] = q
 		gt.pending++
-		gt.running.Add(1)
-		go gt.raise(q, key, ip, literal, why)
-	}
-	if gt.waiting >= gt.MaxTunnels {
-		gt.mu.Unlock()
-		return nil, no(", too many requests waiting")
+		go gt.raise(q, key, why)
 	}
 	gt.waiting++
 	q.tries.Add(1)
@@ -178,26 +204,23 @@ func (gt *gate) ask(ctx context.Context, host string, port uint16, ip netip.Addr
 	defer t.Stop()
 	select {
 	case <-q.done:
-		if q.err != nil {
-			return nil, q.err
-		}
-		return gt.pinned(q, key, ip, literal)
+		return q.err
 	case <-ctx.Done():
 	case <-gt.ctx.Done():
 	case <-t.C:
 	}
-	return nil, &refused{status: http.StatusServiceUnavailable, reason: "waiting for the owner",
+	return &refused{status: http.StatusServiceUnavailable, reason: "waiting for the owner", undecided: true,
 		say: "ahto asked a person; try again before " + q.until.UTC().Format(time.RFC3339)}
 }
 
-// raise asks the owner about key, by name, and ends q with the answer.
-func (gt *gate) raise(q *question, key target, ip netip.Addr, literal bool, why string) {
-	defer gt.running.Done()
+// raise asks the owner about key, by name, and ends q with the answer, or with none when
+// q.until passes or the gate closes. The end of a run does not wait for it, and an Asker
+// that ignores its context holds only its place among openQuestions, until it returns.
+func (gt *gate) raise(q *question, key target, why string) {
 	defer func() {
 		gt.mu.Lock()
 		gt.pending--
 		gt.mu.Unlock()
-		openQuestions.Add(-1)
 		close(q.done)
 	}()
 	ask := Question{ID: rand.Text(), Run: gt.Ask.Run, Program: gt.Ask.Program, Pane: gt.Ask.Pane, Project: gt.Ask.Project,
@@ -207,54 +230,36 @@ func (gt *gate) raise(q *question, key target, ip netip.Addr, literal bool, why 
 	ev.Info().Str("reason", why).Msg("egress: gate asks the owner")
 	ctx, cancel := context.WithDeadline(gt.ctx, q.until)
 	defer cancel()
-	yes, err := gt.Ask.Asker.Ask(ctx, ask)
+	type answer struct {
+		yes bool
+		err error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		yes, err := gt.Ask.Asker.Ask(ctx, ask)
+		openQuestions.Add(-1)
+		got <- answer{yes, err}
+	}()
+	var a answer
+	select {
+	case a = <-got:
+	case <-ctx.Done():
+	}
 	switch {
-	case err != nil || ctx.Err() != nil:
-		ev.Info().AnErr("error", err).Msg("egress: gate question ended without an answer")
-		q.err = &refused{status: http.StatusForbidden, reason: why + ", no answer"}
-	case !yes:
+	case a.err != nil || ctx.Err() != nil: // an answer after the end changes nothing
+		ev.Info().AnErr("error", a.err).Msg("egress: gate question ended without an answer")
+		no := &refused{status: http.StatusForbidden, reason: why + ", no answer"}
+		if again := ask.Since.Add(askAgain); time.Now().Before(again) {
+			q.again = again
+			no.say = "ahto asked a person and got no answer; it may ask again after " + again.UTC().Format(time.RFC3339)
+		}
+		q.err = no
+	case !a.yes:
 		ev.Info().Str("answer", "no").Msg("egress: gate question answered")
 		q.err = errSaidNo
 	default:
 		ev.Info().Str("answer", "yes").Msg("egress: gate question answered")
-		q.look = gt.lookUp(key, ip, literal)
 	}
-}
-
-// lookUp makes the one lookup of a host the owner allowed. It is bounded by the gate, not
-// by the request that happens to run it, since every try shares its answer.
-func (gt *gate) lookUp(key target, ip netip.Addr, literal bool) *lookup {
-	l := lookup(sync.OnceValues(func() ([]netip.AddrPort, error) {
-		ctx, cancel := context.WithTimeout(gt.ctx, gt.DialTimeout)
-		defer cancel()
-		return gt.resolve(ctx, key.host, key.port, ip, literal)
-	}))
-	return &l
-}
-
-// pinned answers the addresses of a host the owner said yes to: looked up by the first
-// request after the yes and kept for the run, so a later DNS answer changes nothing. A
-// failed lookup is not kept: the yes stays and the next request looks again.
-func (gt *gate) pinned(q *question, key target, ip netip.Addr, literal bool) ([]netip.AddrPort, error) {
-	gt.mu.Lock()
-	l := q.look
-	gt.mu.Unlock()
-	addrs, err := (*l)()
-	var no *refused
-	switch {
-	case errors.Is(err, errLookup):
-		gt.mu.Lock()
-		if q.look == l {
-			q.look = gt.lookUp(key, ip, literal)
-		}
-		gt.mu.Unlock()
-		return nil, &refused{status: errLookup.status, reason: errLookup.reason,
-			say: "ahto asked a person, who said yes, but the lookup failed; try again"}
-	case errors.As(err, &no):
-		return nil, &refused{status: no.status, reason: no.reason,
-			say: "ahto asked a person, who said yes, but the name has no address the gate may dial"}
-	}
-	return addrs, err
 }
 
 // tell refuses a CONNECT with say as the status line's reason and as the body: most

@@ -16,7 +16,6 @@
     {
       "from": "book",
       "label": "3 ask by name",
-      "state": "changed",
       "style": "event",
       "to": "asker"
     },
@@ -28,7 +27,7 @@
     },
     {
       "from": "gate",
-      "label": "4 lookup after yes",
+      "label": "4 lookup, each time",
       "state": "changed",
       "style": "call",
       "to": "dns"
@@ -71,12 +70,13 @@
       "id": "gate",
       "kind": "gateway",
       "name": "Gate (CONNECT)",
+      "state": "changed",
       "w": 200,
       "x": 260,
       "y": 120
     },
     {
-      "detail": "src/egress/ask.go: by name; no local names; limits",
+      "detail": "ask.go: by name; limits before asking",
       "h": 60,
       "id": "book",
       "kind": "app",
@@ -107,7 +107,7 @@
       "y": 240
     },
     {
-      "detail": "only after a yes, once, then pinned",
+      "detail": "only after a yes, at each request",
       "h": 60,
       "id": "dns",
       "kind": "web",
@@ -127,7 +127,7 @@
       "y": 120
     },
     {
-      "detail": "ask_test.go (synctest), gate_bench_test.go",
+      "detail": "ask_test.go: deaf and failing askers",
       "h": 60,
       "id": "tests",
       "kind": "test",
@@ -149,7 +149,7 @@
       "y": 360
     }
   ],
-  "text": "Agent program (inside the sandbox)\nGate (CONNECT) (src/egress/gate.go: listed path unchanged)\nQuestion book (src/egress/ask.go: by name; no local names; limits) (changed)\nAsker interface (outside the sandbox; only a test double so far)\nOwner (Term builds the real asker later)\nResolver (only after a yes, once, then pinned) (changed)\nPublic host\nTests (ask_test.go (synctest), gate_bench_test.go) (changed)\nRFC 0061 section (rules, limits, measured client waits) (changed)\nAgent program → Gate (CONNECT): 1 CONNECT\nGate (CONNECT) → Question book: 2 not listed\nQuestion book → Asker interface: 3 ask by name (changed)\nAsker interface → Owner: yes or no\nGate (CONNECT) → Resolver: 4 lookup after yes (changed)\nGate (CONNECT) → Public host: 5 dial\nTests → Question book: proves\nRFC 0061 section → Asker interface: states the rule",
+  "text": "Agent program (inside the sandbox)\nGate (CONNECT) (src/egress/gate.go: listed path unchanged) (changed)\nQuestion book (ask.go: by name; limits before asking) (changed)\nAsker interface (outside the sandbox; only a test double so far)\nOwner (Term builds the real asker later)\nResolver (only after a yes, at each request) (changed)\nPublic host\nTests (ask_test.go: deaf and failing askers) (changed)\nRFC 0061 section (rules, limits, measured client waits) (changed)\nAgent program → Gate (CONNECT): 1 CONNECT\nGate (CONNECT) → Question book: 2 not listed\nQuestion book → Asker interface: 3 ask by name\nAsker interface → Owner: yes or no\nGate (CONNECT) → Resolver: 4 lookup, each time (changed)\nGate (CONNECT) → Public host: 5 dial\nTests → Question book: proves\nRFC 0061 section → Asker interface: states the rule",
   "title": "Sandbox gate asks the owner before a new address",
   "width": 996
 }
