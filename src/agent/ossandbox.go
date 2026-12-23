@@ -147,56 +147,73 @@ func DefaultPolicy(set OSSandbox, task Task, run, goos string) (sandbox.Policy, 
 	if err != nil {
 		return p, err
 	}
-	write, read, err := gitPaths(task.Dir, task.Isolated)
+	write, read, sealed, err := gitPaths(task.Dir, task.Isolated)
 	if err != nil {
 		return p, err
 	}
 	p.Write = append(p.Write, write...)
 	p.Read = append(p.Read, read...)
+	p.Sealed = sealed
 	return p.Resolve()
 }
 
 // gitPaths are what the repository at dir adds to a policy: write is the common git
 // folder of a linked worktree, which a commit writes to, and read are the files and
 // folders inside a writable one that stay read only, because git runs what they say
-// outside any sandbox (RFC 0061 section 11 item 3). The repository's files are read; git
-// is never run. A dir that is no repository adds nothing. The agent can write dir, so a
+// outside any sandbox (RFC 0061 section 11 item 3). sealed are those that do not exist
+// yet, which nothing may make. The repository's files are read; git is never run. A dir that is no repository adds nothing. The agent can write dir, so a
 // .git that points elsewhere is followed only when the other side points back.
-func gitPaths(dir string, isolated bool) (write, read []string, err error) {
+func gitPaths(dir string, isolated bool) (write, read, sealed []string, err error) {
 	dot := filepath.Join(dir, ".git")
 	fi, err := os.Lstat(dot)
 	if err == nil && fi.Mode()&fs.ModeSymlink != 0 {
-		return nil, nil, fmt.Errorf("%s is a symbolic link", dot)
+		return nil, nil, nil, fmt.Errorf("%s is a symbolic link", dot)
 	}
 	git, common, err := gitdir.Dirs(dir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	case err != nil:
-		return nil, nil, err
+		return nil, nil, nil, err
 	case !isGitDir(git, common):
-		return nil, nil, fmt.Errorf("%s: %s is not a git folder", dot, git)
+		return nil, nil, nil, fmt.Errorf("%s: %s is not a git folder", dot, git)
 	}
 	if fi != nil && !fi.IsDir() { // a .git file: only a linked worktree of common
 		if !sameFile(filepath.Dir(git), filepath.Join(common, "worktrees")) || !pointsBack(git, dot) {
-			return nil, nil, fmt.Errorf("%s: %s is not the git folder of a linked worktree here", dot, git)
+			return nil, nil, nil, fmt.Errorf("%s: %s is not the git folder of a linked worktree here", dot, git)
 		}
 		write = []string{common}
 		read = []string{dot}
 	} else if !sameFile(git, common) {
-		return nil, nil, fmt.Errorf("%s: commondir points at %s", git, common)
+		return nil, nil, nil, fmt.Errorf("%s: commondir points at %s", git, common)
 	}
-	config := []string{"config", "config.worktree"}
-	read = append(read, under(common, "hooks", "info", "config.worktree")...)
+	// keep holds names in a git folder: what is there is read only, the rest is sealed.
+	keep := func(dir string, names ...string) {
+		for _, n := range names {
+			if p := filepath.Join(dir, n); exists(p) {
+				read = append(read, p)
+			} else {
+				sealed = append(sealed, p)
+			}
+		}
+	}
+	// gitNames are what git runs or follows from any git folder of a repository.
+	gitNames := []string{"hooks", "info", "config.worktree", "commondir"}
+	shared := gitNames
 	// An isolated linked worktree may write the repository's config, as git push -u
 	// does. A provider must then rebuild it from the allow-list at the run's end.
 	if !isolated || write == nil {
-		read = append(read, under(common, "config")...)
+		shared = append(slices.Clone(gitNames), "config")
 	}
-	read = append(read, under(git, append(config, "hooks")...)...)
+	keep(common, shared...)
+	each := append(slices.Clone(gitNames), "config")
+	if !sameFile(git, common) {
+		keep(git, each...)
+	}
 	others, _ := filepath.Glob(filepath.Join(common, "worktrees", "*"))
 	for _, w := range others {
-		read = append(read, under(w, "config.worktree", "commondir", "gitdir")...)
+		keep(w, each...)
+		keep(w, "gitdir")
 	}
 	for _, g := range []string{common, git} {
 		err := filepath.WalkDir(filepath.Join(g, "modules"), func(path string, d fs.DirEntry, err error) error {
@@ -209,28 +226,21 @@ func gitPaths(dir string, isolated bool) (write, read []string, err error) {
 				return fs.SkipDir
 			case d.IsDir():
 				if _, err := os.Stat(filepath.Join(path, "HEAD")); err == nil {
-					read = append(read, under(path, append(config, "hooks")...)...)
+					keep(path, each...)
 				}
 			}
 			return nil
 		})
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
-	return write, read, nil
+	return write, read, sealed, nil
 }
 
-// under are the names that exist in dir.
-func under(dir string, names ...string) []string {
-	var out []string
-	for _, n := range names {
-		p := filepath.Join(dir, n)
-		if _, err := os.Stat(p); err == nil {
-			out = append(out, p)
-		}
-	}
-	return out
+func exists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 func isGitDir(git, common string) bool {
