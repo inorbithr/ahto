@@ -346,6 +346,8 @@ message Span {
   repeated SpanEvent events = 11;
   // From the code.* attributes, mapped to the lake. Unset when the span has none.
   CodeRef code = 12;
+  // The lake's repository id the build maps to, empty when none.
+  string repository = 13;
 }
 
 // A trace in brief, as FindTraces lists it.
@@ -368,6 +370,11 @@ message TraceSummary {
   string error_message = 8;
   // The build, as service.version.
   string version = 9;
+  // The lake's repository id the build maps to, empty when none.
+  string repository = 10;
+  // The lake's repository id of the build error_message came from, empty when none or when
+  // there is no error message.
+  string error_repository = 11;
 }
 
 // FindTracesRequest is the input of FindTraces.
@@ -432,6 +439,8 @@ message LogRecord {
   CodeRef code = 8;
   // The probe whose hit this is (ahto.probe.id); empty for any other record.
   string probe_id = 9;
+  // The lake's repository id the build maps to, empty when none.
+  string repository = 10;
 }
 
 // ListLogsRequest is the input of ListLogs.
@@ -520,6 +529,8 @@ message CrashSummary {
   google.protobuf.Timestamp last_seen = 8;
   // report (ReportCrash) or otel (an exception event with exception.stacktrace).
   string source = 9;
+  // The lake's repository id the build maps to, empty when none.
+  string repository = 10;
 }
 
 // ReportCrashRequest is the input of ReportCrash.
@@ -614,6 +625,8 @@ message Probe {
   int32 max_hits = 16;
   // Where the line is in the lake, when the build maps to a repository.
   CodeRef code = 17;
+  // The lake's repository id the build maps to, empty when none.
+  string repository = 18;
 }
 
 // CreateProbeRequest is the input of CreateProbe.
@@ -698,6 +711,8 @@ message GetProbeSitesResponse {
   string file = 2;
   // The lines with a site, in line order.
   repeated ProbeSite sites = 3;
+  // The lake's repository id the build maps to, empty when none.
+  string repository = 4;
 }
 
 // RemoveProbeRequest is the input of RemoveProbe.

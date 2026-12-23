@@ -106,7 +106,7 @@ class SpanEvent(_message.Message):
     def __init__(self, name: _Optional[str] = ..., time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., attributes: _Optional[_Iterable[_Union[Attribute, _Mapping]]] = ...) -> None: ...
 
 class Span(_message.Message):
-    __slots__ = ("span_id", "parent_span_id", "name", "service", "kind", "start", "duration_us", "error", "status_message", "attributes", "events", "code")
+    __slots__ = ("span_id", "parent_span_id", "name", "service", "kind", "start", "duration_us", "error", "status_message", "attributes", "events", "code", "repository")
     SPAN_ID_FIELD_NUMBER: _ClassVar[int]
     PARENT_SPAN_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
@@ -119,6 +119,7 @@ class Span(_message.Message):
     ATTRIBUTES_FIELD_NUMBER: _ClassVar[int]
     EVENTS_FIELD_NUMBER: _ClassVar[int]
     CODE_FIELD_NUMBER: _ClassVar[int]
+    REPOSITORY_FIELD_NUMBER: _ClassVar[int]
     span_id: str
     parent_span_id: str
     name: str
@@ -131,10 +132,11 @@ class Span(_message.Message):
     attributes: _containers.RepeatedCompositeFieldContainer[Attribute]
     events: _containers.RepeatedCompositeFieldContainer[SpanEvent]
     code: CodeRef
-    def __init__(self, span_id: _Optional[str] = ..., parent_span_id: _Optional[str] = ..., name: _Optional[str] = ..., service: _Optional[str] = ..., kind: _Optional[str] = ..., start: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., duration_us: _Optional[int] = ..., error: _Optional[bool] = ..., status_message: _Optional[str] = ..., attributes: _Optional[_Iterable[_Union[Attribute, _Mapping]]] = ..., events: _Optional[_Iterable[_Union[SpanEvent, _Mapping]]] = ..., code: _Optional[_Union[CodeRef, _Mapping]] = ...) -> None: ...
+    repository: str
+    def __init__(self, span_id: _Optional[str] = ..., parent_span_id: _Optional[str] = ..., name: _Optional[str] = ..., service: _Optional[str] = ..., kind: _Optional[str] = ..., start: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., duration_us: _Optional[int] = ..., error: _Optional[bool] = ..., status_message: _Optional[str] = ..., attributes: _Optional[_Iterable[_Union[Attribute, _Mapping]]] = ..., events: _Optional[_Iterable[_Union[SpanEvent, _Mapping]]] = ..., code: _Optional[_Union[CodeRef, _Mapping]] = ..., repository: _Optional[str] = ...) -> None: ...
 
 class TraceSummary(_message.Message):
-    __slots__ = ("trace_id", "service", "root", "start", "duration_us", "spans", "error", "error_message", "version")
+    __slots__ = ("trace_id", "service", "root", "start", "duration_us", "spans", "error", "error_message", "version", "repository", "error_repository")
     TRACE_ID_FIELD_NUMBER: _ClassVar[int]
     SERVICE_FIELD_NUMBER: _ClassVar[int]
     ROOT_FIELD_NUMBER: _ClassVar[int]
@@ -144,6 +146,8 @@ class TraceSummary(_message.Message):
     ERROR_FIELD_NUMBER: _ClassVar[int]
     ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
+    REPOSITORY_FIELD_NUMBER: _ClassVar[int]
+    ERROR_REPOSITORY_FIELD_NUMBER: _ClassVar[int]
     trace_id: str
     service: str
     root: str
@@ -153,7 +157,9 @@ class TraceSummary(_message.Message):
     error: bool
     error_message: str
     version: str
-    def __init__(self, trace_id: _Optional[str] = ..., service: _Optional[str] = ..., root: _Optional[str] = ..., start: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., duration_us: _Optional[int] = ..., spans: _Optional[int] = ..., error: _Optional[bool] = ..., error_message: _Optional[str] = ..., version: _Optional[str] = ...) -> None: ...
+    repository: str
+    error_repository: str
+    def __init__(self, trace_id: _Optional[str] = ..., service: _Optional[str] = ..., root: _Optional[str] = ..., start: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., duration_us: _Optional[int] = ..., spans: _Optional[int] = ..., error: _Optional[bool] = ..., error_message: _Optional[str] = ..., version: _Optional[str] = ..., repository: _Optional[str] = ..., error_repository: _Optional[str] = ...) -> None: ...
 
 class FindTracesRequest(_message.Message):
     __slots__ = ("service", "errors_only", "min_duration_us", "since", "query", "page_size", "page_token")
@@ -198,7 +204,7 @@ class GetTraceResponse(_message.Message):
     def __init__(self, summary: _Optional[_Union[TraceSummary, _Mapping]] = ..., spans: _Optional[_Iterable[_Union[Span, _Mapping]]] = ..., logs: _Optional[_Iterable[_Union[LogRecord, _Mapping]]] = ...) -> None: ...
 
 class LogRecord(_message.Message):
-    __slots__ = ("time", "service", "severity", "body", "trace_id", "span_id", "attributes", "code", "probe_id")
+    __slots__ = ("time", "service", "severity", "body", "trace_id", "span_id", "attributes", "code", "probe_id", "repository")
     TIME_FIELD_NUMBER: _ClassVar[int]
     SERVICE_FIELD_NUMBER: _ClassVar[int]
     SEVERITY_FIELD_NUMBER: _ClassVar[int]
@@ -208,6 +214,7 @@ class LogRecord(_message.Message):
     ATTRIBUTES_FIELD_NUMBER: _ClassVar[int]
     CODE_FIELD_NUMBER: _ClassVar[int]
     PROBE_ID_FIELD_NUMBER: _ClassVar[int]
+    REPOSITORY_FIELD_NUMBER: _ClassVar[int]
     time: _timestamp_pb2.Timestamp
     service: str
     severity: str
@@ -217,7 +224,8 @@ class LogRecord(_message.Message):
     attributes: _containers.RepeatedCompositeFieldContainer[Attribute]
     code: CodeRef
     probe_id: str
-    def __init__(self, time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., service: _Optional[str] = ..., severity: _Optional[str] = ..., body: _Optional[str] = ..., trace_id: _Optional[str] = ..., span_id: _Optional[str] = ..., attributes: _Optional[_Iterable[_Union[Attribute, _Mapping]]] = ..., code: _Optional[_Union[CodeRef, _Mapping]] = ..., probe_id: _Optional[str] = ...) -> None: ...
+    repository: str
+    def __init__(self, time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., service: _Optional[str] = ..., severity: _Optional[str] = ..., body: _Optional[str] = ..., trace_id: _Optional[str] = ..., span_id: _Optional[str] = ..., attributes: _Optional[_Iterable[_Union[Attribute, _Mapping]]] = ..., code: _Optional[_Union[CodeRef, _Mapping]] = ..., probe_id: _Optional[str] = ..., repository: _Optional[str] = ...) -> None: ...
 
 class ListLogsRequest(_message.Message):
     __slots__ = ("service", "min_severity", "trace_id", "query", "since", "page_size", "page_token", "probe_id")
@@ -286,7 +294,7 @@ class GoroutineGroup(_message.Message):
     def __init__(self, state: _Optional[str] = ..., count: _Optional[int] = ..., ids: _Optional[_Iterable[int]] = ..., frames: _Optional[_Iterable[_Union[Frame, _Mapping]]] = ...) -> None: ...
 
 class CrashSummary(_message.Message):
-    __slots__ = ("id", "service", "version", "panic", "top", "count", "first_seen", "last_seen", "source")
+    __slots__ = ("id", "service", "version", "panic", "top", "count", "first_seen", "last_seen", "source", "repository")
     ID_FIELD_NUMBER: _ClassVar[int]
     SERVICE_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
@@ -296,6 +304,7 @@ class CrashSummary(_message.Message):
     FIRST_SEEN_FIELD_NUMBER: _ClassVar[int]
     LAST_SEEN_FIELD_NUMBER: _ClassVar[int]
     SOURCE_FIELD_NUMBER: _ClassVar[int]
+    REPOSITORY_FIELD_NUMBER: _ClassVar[int]
     id: str
     service: str
     version: str
@@ -305,7 +314,8 @@ class CrashSummary(_message.Message):
     first_seen: _timestamp_pb2.Timestamp
     last_seen: _timestamp_pb2.Timestamp
     source: str
-    def __init__(self, id: _Optional[str] = ..., service: _Optional[str] = ..., version: _Optional[str] = ..., panic: _Optional[str] = ..., top: _Optional[_Union[Frame, _Mapping]] = ..., count: _Optional[int] = ..., first_seen: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_seen: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., source: _Optional[str] = ...) -> None: ...
+    repository: str
+    def __init__(self, id: _Optional[str] = ..., service: _Optional[str] = ..., version: _Optional[str] = ..., panic: _Optional[str] = ..., top: _Optional[_Union[Frame, _Mapping]] = ..., count: _Optional[int] = ..., first_seen: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_seen: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., source: _Optional[str] = ..., repository: _Optional[str] = ...) -> None: ...
 
 class ReportCrashRequest(_message.Message):
     __slots__ = ("service", "version", "text")
@@ -364,7 +374,7 @@ class GetCrashResponse(_message.Message):
     def __init__(self, summary: _Optional[_Union[CrashSummary, _Mapping]] = ..., crashing: _Optional[_Union[Goroutine, _Mapping]] = ..., groups: _Optional[_Iterable[_Union[GoroutineGroup, _Mapping]]] = ..., trace_id: _Optional[str] = ..., raw: _Optional[str] = ...) -> None: ...
 
 class Probe(_message.Message):
-    __slots__ = ("id", "service", "version", "file", "line", "kind", "message", "state", "requested_by", "approved_by", "create_time", "approve_time", "end_time", "expire_time", "hits", "max_hits", "code")
+    __slots__ = ("id", "service", "version", "file", "line", "kind", "message", "state", "requested_by", "approved_by", "create_time", "approve_time", "end_time", "expire_time", "hits", "max_hits", "code", "repository")
     ID_FIELD_NUMBER: _ClassVar[int]
     SERVICE_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
@@ -382,6 +392,7 @@ class Probe(_message.Message):
     HITS_FIELD_NUMBER: _ClassVar[int]
     MAX_HITS_FIELD_NUMBER: _ClassVar[int]
     CODE_FIELD_NUMBER: _ClassVar[int]
+    REPOSITORY_FIELD_NUMBER: _ClassVar[int]
     id: str
     service: str
     version: str
@@ -399,7 +410,8 @@ class Probe(_message.Message):
     hits: int
     max_hits: int
     code: CodeRef
-    def __init__(self, id: _Optional[str] = ..., service: _Optional[str] = ..., version: _Optional[str] = ..., file: _Optional[str] = ..., line: _Optional[int] = ..., kind: _Optional[str] = ..., message: _Optional[str] = ..., state: _Optional[str] = ..., requested_by: _Optional[str] = ..., approved_by: _Optional[str] = ..., create_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., approve_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., end_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expire_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., hits: _Optional[int] = ..., max_hits: _Optional[int] = ..., code: _Optional[_Union[CodeRef, _Mapping]] = ...) -> None: ...
+    repository: str
+    def __init__(self, id: _Optional[str] = ..., service: _Optional[str] = ..., version: _Optional[str] = ..., file: _Optional[str] = ..., line: _Optional[int] = ..., kind: _Optional[str] = ..., message: _Optional[str] = ..., state: _Optional[str] = ..., requested_by: _Optional[str] = ..., approved_by: _Optional[str] = ..., create_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., approve_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., end_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expire_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., hits: _Optional[int] = ..., max_hits: _Optional[int] = ..., code: _Optional[_Union[CodeRef, _Mapping]] = ..., repository: _Optional[str] = ...) -> None: ...
 
 class CreateProbeRequest(_message.Message):
     __slots__ = ("service", "version", "file", "line", "kind", "message")
@@ -476,14 +488,16 @@ class ProbeSite(_message.Message):
     def __init__(self, line: _Optional[int] = ..., function: _Optional[str] = ..., variables: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class GetProbeSitesResponse(_message.Message):
-    __slots__ = ("known", "file", "sites")
+    __slots__ = ("known", "file", "sites", "repository")
     KNOWN_FIELD_NUMBER: _ClassVar[int]
     FILE_FIELD_NUMBER: _ClassVar[int]
     SITES_FIELD_NUMBER: _ClassVar[int]
+    REPOSITORY_FIELD_NUMBER: _ClassVar[int]
     known: bool
     file: str
     sites: _containers.RepeatedCompositeFieldContainer[ProbeSite]
-    def __init__(self, known: _Optional[bool] = ..., file: _Optional[str] = ..., sites: _Optional[_Iterable[_Union[ProbeSite, _Mapping]]] = ...) -> None: ...
+    repository: str
+    def __init__(self, known: _Optional[bool] = ..., file: _Optional[str] = ..., sites: _Optional[_Iterable[_Union[ProbeSite, _Mapping]]] = ..., repository: _Optional[str] = ...) -> None: ...
 
 class RemoveProbeRequest(_message.Message):
     __slots__ = ("id",)
