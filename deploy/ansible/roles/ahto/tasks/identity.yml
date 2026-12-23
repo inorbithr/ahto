@@ -223,13 +223,14 @@
       when: ahto_manage_caddy | bool
 
     # Every proxy to a loopback upstream (ahto) must overwrite the three headers, the imported site files' too:
-    # Caddy passes a client-sent CF-Connecting-IP or X-Real-IP on, and ahto trusts them from loopback.
+    # Caddy passes a client-sent CF-Connecting-IP or X-Real-IP on, and ahto trusts them from loopback. Every server
+    # that holds such a proxy must be strict itself. python3 -I: a module in the working directory is not imported.
     - name: Check what the installed Caddyfile adapts to (trusted_proxies strict, the three header_up), with no request sent
       ansible.builtin.shell:
         executable: /bin/bash
         cmd: |
           set -o pipefail
-          {{ ahto_caddy_adapt | replace('%s', ahto_caddyfile_path | quote) }} 2>/dev/null | python3 -c '
+          {{ ahto_caddy_adapt | replace('%s', ahto_caddyfile_path | quote) }} 2>/dev/null | python3 -I -c '
           import json, re, sys
           c = json.load(sys.stdin)
           def walk(o):
@@ -241,11 +242,13 @@
                   for v in o:
                       yield from walk(v)
           servers = ((c.get("apps") or {}).get("http") or {}).get("servers") or {}
-          strict = any((s.get("trusted_proxies") or {}).get("ranges") and s.get("trusted_proxies_strict") == 1
-                       for s in servers.values())
           loop = re.compile(r"^(127\.|localhost:|\[::1\]|0\.0\.0\.0:)")
-          proxies = [o for o in walk(c) if o.get("handler") == "reverse_proxy"
-                     and any(loop.match(str((u or {}).get("dial") or "")) for u in o.get("upstreams") or [])]
+          def to_ahto(part):
+              return [o for o in walk(part) if o.get("handler") == "reverse_proxy"
+                      and any(loop.match(str((u or {}).get("dial") or "")) for u in o.get("upstreams") or [])]
+          proxies = to_ahto(c)
+          strict = all((s.get("trusted_proxies") or {}).get("ranges") and s.get("trusted_proxies_strict") == 1
+                       for s in servers.values() if to_ahto(s))
           def overwrites(o):
               sets = {k.lower(): v for k, v in
                       ((((o.get("headers") or {}).get("request") or {}).get("set")) or {}).items()}
