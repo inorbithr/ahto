@@ -26,6 +26,12 @@ updates:
     groups:
       go: { patterns: ["*"], update-types: [minor, patch] }
       go-major: { patterns: ["*"], update-types: [major] }
+    # go-libp2p has one old tag above its real v0 releases, v6.0.23 of 2018, which does not
+    # resolve. Dependabot took it for the newest version and never offered a real one. An
+    # ignore rule also holds back security updates, so this range holds that tag and nothing else.
+    ignore:
+      - dependency-name: github.com/libp2p/go-libp2p
+        versions: [">= 6.0.0, < 7.0.0"]
     commit-message: { prefix: "build(go)" }
 
   # The web app uses pnpm; Dependabot's npm ecosystem reads and updates pnpm-lock.yaml.

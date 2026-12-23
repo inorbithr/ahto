@@ -78,7 +78,7 @@ want 2 "a head that moved on"
 files docs/lake.md
 jq '.base.ref = "feat/stacked"' "$t/pr" >"$t/p" && mv "$t/p" "$t/pr"
 want 2 "a base that is not the default branch"
-grep -qE '^ *types: .*\bedited\b' "$here/../.github/workflows/gate-files.yml" ||
+grep -qE '^ *types: \[[^]]*\bedited\b' "$here/../.github/workflows/gate-files.yml" ||
   { echo "FAIL: a changed base must run the check again" >&2; exit 1; }
 
 # A tool that fails while it reads the list never means "no gate file changed".

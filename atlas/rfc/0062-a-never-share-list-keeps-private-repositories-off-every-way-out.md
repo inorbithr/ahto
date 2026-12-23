@@ -263,7 +263,7 @@ reads it for answers, `barredCall` for requests (`asksBarred`), at every depth o
 | Name | Fields | Judged by |
 |---|---|---|
 | a repository | `identity_key`, `repo`, `repository`, `repository_id`, and the lists `repositories`, `repos`, `partial_repos` | the repository |
-| a task, project or role | `task_id`; in the task and artifact packages also a link's `from_id` and `to_id`, `project`, `parent`; in task requests also `id`, `root_id`, `parent_id`, `before_id`, `after_id` | its own repository and its issue's (`task.Server.RepositoriesOf`), removed tasks included |
+| a task, project or role | `task_id`; in the task and artifact packages also a link's `from_id` and `to_id`, `project`, `parent`, `parent_id`; in task requests also `id`, `root_id`, `before_id`, `after_id` | its own repository, its issue's, and those of every task above it (`task.Server.RepositoriesOf`), removed tasks included |
 | an artifact | `artifact_id`; in artifact requests also `id`, `artifact` | its project's repositories (`ArtifactRepositoriesOf`) |
 | a blob | `sha256` in artifact requests | the projects that hold it (`task.Server.BlobBarred`, the section below) |
 | a repository a version sync left out | `SyncVersionsResponse.skipped`, "name: reason" | the name before the colon |
@@ -337,3 +337,85 @@ unless the row says otherwise):
 A blob read asks the store one query about the holders; with 200,000 more ops in the lake it takes
 the same time (`BenchmarkBlobBarred`, 1.7 ms in both). The rows that look faster were not made
 faster: the machine was busier while main ran.
+
+## A task is judged by the tasks above it (2026-12-22)
+
+Asked: a project's tasks are a tree, and most of them name no repository of their own. Say how a
+task without one is judged.
+
+Decided and built:
+
+- A task belongs to its own repository, to its issue's, and to those of every task above it up to
+  the root. One of them on the list is enough. `task.Server.RepositoriesOf` answers this with one
+  recursive query. A removed task still counts, and a loop in the parents ends the walk.
+- In an answer, `parent_id` is a name to judge like `repository_id`, so a list drops a task under a
+  project on the list and keeps its neighbours.
+- Each task is judged once per answer. Its children reuse the verdict.
+- A miss of `PlanTasks` and `ListLate` carries its task's `parent_id` for the same reason.
+- `repository_id` and an issue's `repo` in the task package are judged by the listed name as well as
+  by the repositories in this lake (`barredRepo`), the same for a request, an answer and
+  `RepositoriesOf`. A task can name a repository this node never had. Other packages keep their rule.
+- `TestNeverShareTaskTrees` builds random trees and compares every read that serves tasks with the
+  rule worked out by hand.
+- An ancestor the store does not know has no say. It cannot occur in a normal answer: task rows are
+  marked as removed and never deleted one by one.
+
+Not chosen: copying the repository into every child when it is written. A project that gets its
+repository later, or a task that moves, would leave old copies behind.
+
+Diagram: art-977ba7cae4ddba4f8a32 (artifacts/diagrams/never-share-a-task-is-judged-by-the-tasks-above-it.json)
+
+Bench (Apple M4 Pro, a list of one barred repository):
+
+| Benchmark | before | here | B/op | allocs/op |
+|---|---|---|---|---|
+| `RepositoriesOf`, a root task | 651.9 µs | 587.2 µs | 11424 and 1875 | 223 and 51 |
+| `RepositoriesOf`, 4 tasks above | not judged | 745.6 µs | 1937 | 54 |
+| `RepositoriesOf`, 8 tasks above | not judged | 804.7 µs | 1937 | 54 |
+| `Redact`, one task | 0.50 µs | 0.52 µs | 24 (here) | 1 (here) |
+| `Redact`, 100 tasks | 6.9 µs | 12.1 µs | 72 and 9104 | 2 and 11 |
+
+With a real store behind it, filtering a `ListTasks` answer takes 0.63 ms for 100 tasks under 11
+parents and 0.67 ms for 200 tasks under 51; the list itself takes 3.3 ms and 3.9 ms. Judging each
+row anew, without the reuse, took 7.72 ms and 15.36 ms (`BenchmarkRedactTaskList`).
+
+## What gc takes out keeps its name (2026-12-22)
+
+Diagram: art-c5a6d229eba6d39c6a37 (artifacts/diagrams/storage-gc-keeps-the-names-of-what-it-removed.json)
+
+A task, an artifact and a picture name their repository by its id, and the never_share list names it
+by its identity key. The `repositories` table ties the two together. `ahto repo rm` keeps the row,
+marked removed. `ahto storage gc` deletes it, and from then on nothing could say which repository an
+id had meant.
+
+**Decided.** gc remembers what it takes out. Before it deletes anything it writes the id, the
+identity key and the display name of each repository to `forgotten.json` in the lake's folder.
+`Catalog.AnyKey` reads that list next to the live rows when it is asked about a name:
+
+| The repository | Its tasks, artifacts and pictures |
+| --- | --- |
+| on the list, collected | refused to a remote caller, as before the gc |
+| not on the list, collected | served, as before the gc |
+| put on or taken off the list after the gc | judged by the list as it is now |
+| never in this lake | served; nothing says what the id means |
+
+Free SQL and the reads that cannot be filtered ask another question: whether a repository the lake
+holds now is on the list. A collected one has no row in `repositories`, so remembered names do not
+count there.
+
+**Why a file of its own.** The manifest refuses fields it does not know, so an older ahto could not
+open the lake any more. A kept row would show in `ahto repo list --all`, in SQL and in bundles. The
+file holds names of private repositories, so it stays on the machine: a bundle ships only the files
+the manifest names. A missing file means nothing was collected; one that does not parse is an error,
+because reading it as empty would open what it keeps closed. It is written before the rows go, so a gc
+that stops halfway leaves a name too many and never one too few.
+
+**Limits.** Repositories collected before this version are not in the file, and their names cannot be
+recovered. Crawling a collected repository again makes a new row with a new id; the old id keeps its
+entry in the file, so what was written under it is still judged by the same identity key.
+
+Hot path: `Catalog.AnyKey`, which every judged name goes through. `BenchmarkAnyKey` with 100
+repositories, two rounds of three runs by turns on a busy laptop: 5.1 to 6.2 µs a call, against 5.3 to
+7.4 µs before, and no allocations in either. The runs spread more than the two versions differ, so
+this shows no cost, not a gain. A collected repository adds one more comparison to a call that names
+one.

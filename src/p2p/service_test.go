@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // With p2p off the service lists no networks, and a network it does not run is NOT_FOUND,
@@ -242,13 +243,35 @@ func TestServerListMembers(t *testing.T) {
 	if ms["laptop-b"].GetConnected() {
 		t.Error("laptop-b is not connected yet")
 	}
+	if ms["laptop-b"].GetLastSeen() != nil {
+		t.Error("laptop-b was never connected and has a last_seen")
+	}
 
 	nb := start(t, sb, Network{ID: "acme", CA: ca, Bootstrap: []string{addr(t, na, "tcp")}})
 	if err := nb.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if !list()["laptop-b"].GetConnected() {
-		t.Error("laptop-b is connected and not marked")
+	if m := list()["laptop-b"]; !m.GetConnected() || m.GetLastSeen() != nil {
+		t.Errorf("laptop-b is connected, so it has no last_seen: %v", m)
+	}
+
+	// Its last connection ends: the member says when. One never connected says nothing, and a
+	// peer the log does not name is not recorded.
+	before := time.Now()
+	if err := nb.Close(); err != nil {
+		t.Fatal(err)
+	}
+	testwait.Eventually(t, "laptop-b has a last_seen", func() bool { return list()["laptop-b"].GetLastSeen() != nil })
+	if m := list()["laptop-b"]; m.GetConnected() || m.GetLastSeen().AsTime().Before(before) || m.GetLastSeen().AsTime().After(time.Now()) {
+		t.Errorf("laptop-b after it left: %v", m)
+	}
+	if m := list()["offline-1"]; m.GetLastSeen() != nil {
+		t.Errorf("a member never connected: %v", m)
+	}
+	stranger := randomID(t)
+	na.sawLeave(stranger, time.Now())
+	if _, ok := na.lastSeen(stranger); ok {
+		t.Error("a peer the log does not name was recorded")
 	}
 
 	so := testSettings(t, ModeClient)

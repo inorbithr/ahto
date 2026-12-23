@@ -873,8 +873,8 @@ func (s *Server) ResolveRepo(name string) (id, key string, ok bool) {
 }
 
 // AnyRepoKey says whether a repository that name may mean has an identity key that match accepts:
-// removed ones (their rows stay until a gc) and several of one name included. An empty name means
-// every repository.
+// removed ones, before and after a gc, and several of one name included. An empty name means every
+// repository whose rows the lake still holds.
 func (s *Server) AnyRepoKey(name string, match func(key string) bool) bool {
 	st, done, err := s.acquire(context.Background())
 	if err != nil {

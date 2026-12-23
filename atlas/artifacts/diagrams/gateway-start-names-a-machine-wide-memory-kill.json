@@ -1,0 +1,144 @@
+{
+  "artifact": "art-5c17d58a9f0444130fe3",
+  "edges": [
+    {
+      "from": "cg",
+      "style": "data",
+      "to": "own"
+    },
+    {
+      "from": "vm",
+      "state": "new",
+      "style": "data",
+      "to": "own"
+    },
+    {
+      "from": "boot",
+      "state": "new",
+      "style": "data",
+      "to": "own"
+    },
+    {
+      "from": "own",
+      "label": "every beat",
+      "style": "data",
+      "to": "rec"
+    },
+    {
+      "from": "rec",
+      "label": "last run",
+      "style": "data",
+      "to": "cause"
+    },
+    {
+      "from": "own",
+      "label": "now",
+      "style": "data",
+      "to": "cause"
+    },
+    {
+      "from": "cause",
+      "style": "flow",
+      "to": "log"
+    },
+    {
+      "from": "test",
+      "style": "call",
+      "to": "cause"
+    }
+  ],
+  "height": 406,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "own cgroup, 0 again after a container restart",
+      "h": 70,
+      "id": "cg",
+      "kind": "file",
+      "name": "memory.events",
+      "w": 250,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "oom_kill of the whole machine",
+      "h": 70,
+      "id": "vm",
+      "kind": "file",
+      "name": "/proc/vmstat",
+      "state": "new",
+      "w": 250,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "counts compare within one boot",
+      "h": 70,
+      "id": "boot",
+      "kind": "file",
+      "name": "boot id",
+      "state": "new",
+      "w": 250,
+      "x": 20,
+      "y": 220
+    },
+    {
+      "detail": "read at start and every 3 s",
+      "h": 70,
+      "id": "own",
+      "kind": "app",
+      "name": "sysmem.OwnCgroup",
+      "state": "changed",
+      "w": 230,
+      "x": 340,
+      "y": 120
+    },
+    {
+      "detail": "machine_oom_kill, boot",
+      "h": 70,
+      "id": "rec",
+      "kind": "db",
+      "name": "serve-starts.json",
+      "state": "changed",
+      "w": 230,
+      "x": 640,
+      "y": 20
+    },
+    {
+      "detail": "last record against now",
+      "h": 70,
+      "id": "cause",
+      "kind": "app",
+      "name": "Report.Cause",
+      "state": "changed",
+      "w": 230,
+      "x": 640,
+      "y": 220
+    },
+    {
+      "detail": "machine out of memory, no kill, new boot, or not known",
+      "h": 70,
+      "id": "log",
+      "kind": "file",
+      "name": "Start line",
+      "state": "changed",
+      "w": 260,
+      "x": 940,
+      "y": 220
+    },
+    {
+      "detail": "8 cases",
+      "h": 60,
+      "id": "test",
+      "kind": "test",
+      "name": "TestCauseFromTheMachine",
+      "state": "new",
+      "w": 230,
+      "x": 640,
+      "y": 330
+    }
+  ],
+  "text": "memory.events (own cgroup, 0 again after a container restart)\n/proc/vmstat (oom_kill of the whole machine) (new)\nboot id (counts compare within one boot) (new)\nsysmem.OwnCgroup (read at start and every 3 s) (changed)\nserve-starts.json (machine_oom_kill, boot) (changed)\nReport.Cause (last record against now) (changed)\nStart line (machine out of memory, no kill, new boot, or not known) (changed)\nTestCauseFromTheMachine (8 cases) (new)\nmemory.events → sysmem.OwnCgroup\n/proc/vmstat → sysmem.OwnCgroup (new)\nboot id → sysmem.OwnCgroup (new)\nsysmem.OwnCgroup → serve-starts.json: every beat\nserve-starts.json → Report.Cause: last run\nsysmem.OwnCgroup → Report.Cause: now\nReport.Cause → Start line\nTestCauseFromTheMachine → Report.Cause",
+  "title": "Gateway start names a machine-wide memory kill",
+  "width": 1216
+}

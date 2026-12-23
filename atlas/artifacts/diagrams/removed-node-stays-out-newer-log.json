@@ -1,0 +1,107 @@
+{
+  "artifact": "art-56d061d6185d73b3e7bf",
+  "edges": [
+    {
+      "from": "peer",
+      "label": "asks to connect",
+      "style": "call",
+      "to": "gater"
+    },
+    {
+      "from": "gater",
+      "label": "is it let in?",
+      "style": "call",
+      "to": "snap"
+    },
+    {
+      "from": "snap",
+      "label": "uses",
+      "state": "new",
+      "style": "data",
+      "to": "rule"
+    },
+    {
+      "from": "snap",
+      "label": "newer reader needed, grant ended",
+      "state": "new",
+      "style": "fail",
+      "to": "no"
+    },
+    {
+      "from": "snap",
+      "label": "newer reader needed, all others",
+      "style": "flow",
+      "to": "old"
+    }
+  ],
+  "height": 340,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "dial, relay or join",
+      "h": 64,
+      "id": "peer",
+      "kind": "mac",
+      "name": "A node connects",
+      "w": 170,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "Policy: gater, relay, join",
+      "h": 64,
+      "id": "gater",
+      "kind": "gateway",
+      "name": "Connection rules",
+      "w": 190,
+      "x": 260,
+      "y": 120
+    },
+    {
+      "detail": "Snapshot.Admits, transportRoles",
+      "h": 64,
+      "id": "snap",
+      "kind": "db",
+      "name": "Log as read here",
+      "state": "changed",
+      "w": 220,
+      "x": 530,
+      "y": 120
+    },
+    {
+      "detail": "countsAt: not removed, not run out",
+      "h": 64,
+      "id": "rule",
+      "kind": "key",
+      "name": "One rule for a grant",
+      "state": "new",
+      "w": 220,
+      "x": 530,
+      "y": 260
+    },
+    {
+      "detail": "removed or run out in the part read",
+      "h": 64,
+      "id": "no",
+      "kind": "app",
+      "name": "Refused",
+      "state": "changed",
+      "w": 210,
+      "x": 840,
+      "y": 40
+    },
+    {
+      "detail": "v1 log, peers list, bootstrap pins",
+      "h": 64,
+      "id": "old",
+      "kind": "file",
+      "name": "Older rules",
+      "w": 210,
+      "x": 840,
+      "y": 200
+    }
+  ],
+  "text": "A node connects (dial, relay or join)\nConnection rules (Policy: gater, relay, join)\nLog as read here (Snapshot.Admits, transportRoles) (changed)\nOne rule for a grant (countsAt: not removed, not run out) (new)\nRefused (removed or run out in the part read) (changed)\nOlder rules (v1 log, peers list, bootstrap pins)\nA node connects → Connection rules: asks to connect\nConnection rules → Log as read here: is it let in?\nLog as read here → One rule for a grant: uses (new)\nLog as read here → Refused: newer reader needed, grant ended (new)\nLog as read here → Older rules: newer reader needed, all others",
+  "title": "A removed node stays out when the log needs a newer reader",
+  "width": 1066
+}

@@ -12,8 +12,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 command -v gpg >/dev/null && command -v gpgv >/dev/null || {
-	[[ -n ${CI:-} ]] && { echo "apt-probe-test: FAIL: no gpg or gpgv in CI" >&2; exit 1; }
-	echo "apt-probe-test: no gpg, skipped"; exit 0
+	echo "apt-probe-test: FAIL: no gpg or gpgv" >&2; exit 1
 }
 w=$(mktemp -d); chmod 700 "$w"
 srv=

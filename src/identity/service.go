@@ -96,8 +96,9 @@ type Service struct {
 	// AnyRepoKey says whether some repository of the lake, removed ones included, has an identity
 	// key that match accepts (source.Server.AnyRepoKey). With a never_share list it lets a free SQL
 	// query through while the lake holds nothing barred. A name limits it to the repositories that
-	// carry it, so a name that is not one live repository's is judged by all of them; empty means
-	// every repository. Nil: assume it does (closed).
+	// carry it, those a gc took out of the lake included, so a name that is not one live
+	// repository's is judged by all of them; empty means every repository whose rows are still in
+	// the lake. Nil: assume it does (closed).
 	AnyRepoKey func(name string, match func(key string) bool) bool
 	// LocalAgents is this node's own list of agent credentials, kept beside the node's files
 	// and never in the membership log, which every node of the network replays. A credential on
