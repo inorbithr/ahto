@@ -464,7 +464,8 @@ line, not a file, so nothing is left on disk and nothing can be swapped between 
   (`(deny signal)(allow signal (target same-sandbox))`), so a profile with these two rules
   does not let the program signal processes outside it.
   Before asking about new addresses is turned on, the profile must also keep the program from
-  listing processes (see "The real asker: a plan", R9).
+  listing processes (see "The real asker: a plan", R9): the `(allow sysctl-read)` above and the one
+  in `system.sb` are too wide for that, and R8 narrows the Mach services.
 - **Deprecation, honestly.** Apple's man page marks `sandbox-exec` deprecated (not removed); the underlying Seatbelt/SBPL mechanism is what App Sandbox and
   Apple's own daemons use, is unchanged through the macOS versions we run, and Apple ships
   `sandbox-exec` in the base system. There is no public replacement for a command-line, per-process
@@ -1000,7 +1001,7 @@ targets are refused without one:
 - `Asker.Ask(ctx, Question) (yes bool, err error)` blocks until the owner answers or `ctx` ends, at
   `Until` or when the gate closes. It returns as soon as `ctx` ends.
 - A question the owner dismisses is a no (`false, nil`), not an error. An error means nobody
-  answered.
+  answered. The error `ErrNotShown`, plain or wrapped, means nobody saw the question.
 - `Question` holds the ask id, run id, program, pane id (optional, passed by whoever starts the run;
   never a pane's secret token), the project folder's name, host, port, the reason, first asked, the
   tries so far and valid until. No resolved address, and never a path, query, header or body.
@@ -1030,6 +1031,9 @@ port, not a name below it.
 - A target nobody answered for is asked about once more, no sooner than 5 minutes after it was
   first asked, and after that never again in the run. Without this a program that keeps trying
   would raise a question every 10 minutes through a night (46 in 8 hours at a try a minute).
+- A question nobody saw (`ErrNotShown`, for example because the asker's list is full) is not one of
+  those two: the target waits its 5 minutes and stays askable, however often this happens
+  (`TestAskNotShownUsesUpNoQuestion`). The other limits below still count it.
 - At most 3 questions open in a run, 10 in the gate's process, 20 different host and port pairs a
   run may raise, and `MaxTunnels` requests waiting. Every limit is checked before a question is
   raised: past one, the request is refused and nobody is asked.
@@ -1042,7 +1046,8 @@ port, not a name below it.
 `403 ahto asked a person, who said no`. When nobody answered and a new question is not yet due:
 `403 ahto asked a person and got no answer; it may ask again after <time, UTC>`, and after the
 second question `403 ahto asked a person twice and got no answer; it does not ask again in this
-run`. A try that is
+run`, only when a person was asked twice. After a question nobody saw: `403 ahto could not ask a
+person; it may try again after <time, UTC>`. A try that is
 refused while its question is still open is not decided, so it is not told to `Decided` and is not
 in a run's list of refused hosts.
 
@@ -1080,7 +1085,10 @@ to an odd long name is itself a way out. The asker shows the full name, its end 
 
 Nothing in this section is built. No channel and no launcher is written before this text has had a
 security review, and asking stays off until every rule that applies to the platform has its test.
-Until then the only `Asker` is the test double. Each rule names the test that will hold it.
+Until then the only `Asker` is the test double. Each rule names the test that will hold it. R1 to
+R7, R11 to R25 are for the launcher and the channel; R8 to R10 are conditions for the Seatbelt
+provider too. What only a run on macOS can show is marked unproven: no sandbox was run for this
+text.
 
 Diagram: art-09650593f8f88088bdac (artifacts/diagrams/sandbox-gate-with-a-real-asker-plan.json)
 
@@ -1101,30 +1109,52 @@ the start line and lets the tab run it, so the program is not a child of the gat
 
 | Rule | Test |
 | --- | --- |
-| R4. On every end the launcher can see (the program exits; `SIGHUP`, `SIGINT`, `SIGTERM`; the tab closes) it first stops every process of the run, those that called `setsid` or were reparented included. | A program that leaves a detached child behind: after the launcher returns, the child is gone. |
-| R5. Only then does it close the pty, throw away the input of the tab's terminal that nobody read (`tcflush`), restore the terminal's modes and return to the shell. While a process of the run lives, the terminal is not given back. | Bytes typed to a program that does not read them never reach the next reader of the outer terminal. |
-| R6. A program can make the outer terminal answer a query, and the answer arrives as input. Before the flush the launcher sends a status query of its own after the last output and reads up to its answer, with a short time limit. | A test terminal that answers late: none of the answer is left for the shell. |
+| R4. On every end the launcher can see (the program exits; `SIGHUP`, `SIGINT`, `SIGTERM`; the tab closes) it first stops every process of the run, those that called `setsid` or were reparented included. R22 says how it knows. | A program that leaves a detached child behind: after the launcher returns, the child is gone. |
+| R5. Only then does it close the pty, clean up the tab's terminal (R21, R6) and restore its old modes with `TCSAFLUSH`, which throws away unread input in the same step, so nothing arrives between a flush and the restore. While a process of the run lives, the terminal is not given back. | Bytes typed to a program that does not read them never reach the next reader of the outer terminal. |
+| R6. A program can make the outer terminal answer a query, and the answer arrives as input. A status query is no marker: its answer (`ESC[0n`) is the same for everyone, so a program can leave old ones behind. After the last output the launcher sends three mode queries `ESC[?<n>$p` with random numbers that name no known mode, and reads and discards until the three answers come back to back and in order, with a time limit. | A program that sends many status and mode queries and exits, on a test terminal that answers late: nothing is left for the shell. |
+
+| Rule | Test |
+| --- | --- |
+| R21. Before the queries of R6 the launcher ends any half-sent control sequence, with `CAN` and then `ST`, so its query is not swallowed. It then turns off what the program may have left on in the outer terminal: the alternate screen, mouse and focus reports, bracketed paste, application cursor and keypad keys, the keyboard protocol, synchronized output, the scroll region, the character set; and it shows the cursor. | A program that stops inside an OSC, DCS or CSI sequence: the query is still answered. A program that turns each of these on and is killed: each is off afterwards. |
+| R22. The launcher checks from outside the sandbox that no process of the run is left, and says so on the terminal when it cannot tell. A helper inside the profile is in the same sandbox as the program, which can kill it, so the helper's word is not the proof. | A program that kills the helper and leaves a detached child: the launcher reports the child gone only if it is, and otherwise says it cannot tell. Unproven on macOS. |
+| R23. A helper that signals every process it may signal first proves that signal 0 to a known process outside the run is refused (`EPERM`, not merely no such process). If it is not refused, it signals nothing: under a wrong profile that signal would end the owner's session. | With a stand-in that allows the signal, nothing is signalled. On the platform, two runs with the same profile text do not count as one sandbox: each is refused signal 0 to the other. Unproven. |
+
+With `SIGKILL` none of this runs (below).
+
+What the answers to R6 rest on, read and not run: alacritty_terminal 0.26 answers a mode query for
+an unknown number with that number (`ESC[?<n>;0$y`). The number has 16 bits and larger ones are
+capped at 65535, which is why there are three of them and 65535 is not used. Its parser (vte 0.15)
+leaves a half-sent sequence on `CAN`, but carries out an unfinished OSC as it stands instead of
+dropping it; the program could have finished it itself. A terminal that does not answer the query
+(others were not checked) runs into the time limit, and a late answer can then reach the shell.
 
 How R4 is met differs. On the namespace provider, ending the process-id namespace ends every
 process in it. On macOS there is no such namespace, and a child that calls `setsid` leaves the
-process group. Proposed there: ahto's own small parent is the first process inside the profile,
-and at the end it signals every process it may signal, which the profile limits to the same
-sandbox. This is not proven. `kill -9` of the launcher skips R5: the pty closes and the program
-gets `SIGHUP`, but typed input is not flushed.
+process group. There, ahto's own small parent as the first process inside the profile may help: at
+the end it signals every process it may signal (R23), which the profile limits to the same
+sandbox. It cannot be the proof (R22). Worth trying for that: one `launchd` job per run, on the
+expectation that a child cannot leave the job's coalition. Neither is proven. `kill -9` of the
+launcher skips R4, R5, R6 and R21: the pty closes and the program gets `SIGHUP`, but typed input is
+not flushed and the terminal's modes are not restored.
 
 ### What the program reaches and reads
 
 | Rule | Test |
 | --- | --- |
 | R7. The program may open `/dev/tty` and its own pty by literal path, and no other terminal device; no `ioctl` on another terminal. | Golden profile: no `/dev/tty*` pattern. On the platform: opening the outer terminal fails. |
-| R8. On the network it reaches its own run's gate port and nothing else, the ports of other gates and other loopback services included. | From inside: a second listener on loopback cannot be reached. |
-| R9. It cannot read the process list of the machine, nor the arguments, environment or descriptors of a process outside the run. | From inside: the launcher, the gate and a marker process are not listed and cannot be read. |
-| R10. The file named by `--policy` lies outside the project and every folder the run may write, after links are followed, and no link on the way to it sits in such a folder. | A policy file in the project, and a link to one, are refused. |
+| R8. On the network it reaches its own run's gate port and nothing else, the ports of other gates and other loopback services included. No name lookup leaves the machine. Each Mach service the profile ends up with, those `system.sb` brings in included, is checked one by one and denied unless the run needs it (`cfprefsd`, for one, serves other programs' settings, and its shared memory is allowed there too). | From inside: a second listener on loopback cannot be reached; a lookup of a made-up name sends nothing out; a lookup of each listed Mach service that is not needed is refused. Unproven on macOS. |
+| R9. It cannot read the process list of the machine, nor the arguments, environment or descriptors of a process outside the run. On macOS these come through `sysctl` (`kern.proc`, `kern.procargs2`), so R12 does not cover them; after the import of `system.sb` the profile denies `sysctl-read` for names starting `kern.proc`, denies `process-info*`, and then allows `process-info*` for the process itself. | From inside: the launcher, the gate and a marker process are not listed and cannot be read, by `kern.proc` and by `kern.procargs2`. Unproven on macOS; the provider's self-test decides. |
+| R10. The file named by `--policy` lies outside the project and every folder the run may write, after links are followed, and no link on the way to it sits in such a folder. It is opened once; the checks are made on that open file and the policy is read from it. | A policy file in the project, and a link to one, are refused; so is a file swapped after the open (the opened one is read). A hard link made in the project to a readable file outside is refused or cannot be written through. |
 | R11. The starter names folders the run is closed out of. They are applied after the policy file: a policy path equal to or inside one is refused, and one inside a listed folder is hidden. A policy file cannot open them. | Table test of the built policy. |
-| R12. The port and password of a gate travel in the environment, never in an argv, of `ahto sandbox command` and of the launcher. | The answer's argv holds no password; the command has no flag that takes one. |
+| R12. The port and password of a gate travel in the environment, never in an argv, of `ahto sandbox command` and of the launcher. The one who starts the run sets them in the started process's environment; nobody types them, since `HTTPS_PROXY=... ahto ...` in a shell would put the password on the screen and into its history. | The answer's argv and the line the tab runs hold no password; the command has no flag that takes one. |
+| R24. The start line is run without a shell. Where a shell cannot be avoided, every argument is quoted. `argv[0]` is the full path of the ahto binary the tab app trusts. | Folder and file names holding `$(...)`, backticks, quotes, spaces and a newline: nothing of them runs, and they arrive unchanged. |
 
 The namespace provider gives R8 and R9 through its own network and process-id namespaces and its
-own `/proc`. The Landlock-only provider inside Docker restricts by port, not address, and leaves
+own `/proc`. On macOS, reading Apple's `system.sb` (macOS 27.0.1) shows why R8 and R9 need their
+own lines: it has an unrestricted `(allow sysctl-read)` (as the sketch in section 5 does), allows a
+list of Mach services with `cfprefsd` among them, and for a profile of `(version 1)` allows the
+lookup of any XPC service by name. What the later deny rules take back of this is unproven.
+The Landlock-only provider inside Docker restricts by port, not address, and leaves
 `/proc` readable, so **asking stays off there**. On macOS R8 is a rule for the one loopback port,
 and R9 asks the profile to deny process listing and process information outside the sandbox. That
 is not proven; if the provider's self-test can still read the list, asking stays off.
@@ -1140,18 +1170,19 @@ not work inside.
 | --- | --- |
 | R13. The channel is the gate's standard input: one end of a connected pair, whose other end only the starter holds. It has no name, port or token to connect to. The proxy port carries none of it. | The gate opens no listener but the proxy; `TestAskProxyPortCannotAnswer`. |
 | R14. One gate per run. It starts no child process and marks the channel's descriptor close-on-exec. | A descriptor listing of a child started in a test shows no channel. |
-| R15. Messages are JSON objects, one per line, at most 2 KB, in both directions. A longer or unreadable line ends the channel. A type or field the reader does not know is ignored. | Table and fuzz test of the reader. |
+| R15. Messages are JSON objects, one per line, at most 2 KB, in both directions. A line the reader cannot read, an empty one included, is dropped; only a line longer than 2 KB ends the channel. A type or field the reader does not know is ignored. | Table and fuzz test of the reader: an empty line, half a line followed by a whole one, and a long line. |
 | R16. Only the two ends speak. The only outside text the gate sends is the host: the characters `a-z 0-9 - _ .`, or a number address, whole, an `xn--` label never decoded. No program, tab or project name is sent. | Encode test with hostile names; the message type has no such field. |
-| R17. The gate never waits for the other side. Writes go through a bounded queue; a full queue ends the channel. No request, and no lock a request needs, waits on a write. | `synctest`: a peer that never reads; requests are answered in the usual time. |
+| R17. The gate never waits for the other side. Writes go through a bounded queue. When it is full a `tries` message, and any other that is not `ask` or `end`, is dropped; the channel ends only when an `ask` or an `end` does not fit. No request, and no lock a request needs, waits on a write. | `synctest`: a peer that never reads; requests are answered in the usual time, `tries` are dropped, and the channel ends at the first `ask` that does not fit. |
 | R18. Once the channel has ended, a new question is refused at once without asking, open ones end as not answered, and a yes already given stays. Listed hosts work as before. | Close the pair with a question open. |
 | R19. An answer counts once: each id takes the first answer, a second one, an unknown id and an answer after the question ended change nothing. An answer is written before the other side calls it sent. | Table test with a test peer. |
 | R20. Nothing of the channel is in the program's environment, files or open descriptors. The launcher never receives it. | From inside: `env` and `/proc/self/fd` (Linux) show none of it. |
+| R25. The gate ends with the run, not with the tab: the launcher holds one connection to the gate, and when it closes, however the launcher ended, the gate closes every tunnel and stops. The hold is proven with a second random value that the launcher gets and the program never does, since the program can reach the port (R8). A gate that gets no hold within a short time ends. | Close the hold: the gate is gone and its tunnels are closed. A hold without the value, and a second hold, are refused. |
 
 Messages from the gate: `hello` (protocol version, the port and password the start line needs,
-whether "always" can be kept), `ask` (id, host, port, reason, seconds left, tries), `tries`, `end`
+the value for the launcher's hold (R25), whether "always" can be kept), `ask` (id, host, port, reason, seconds left, tries), `tries`, `end`
 (the run or the time is over), `open` (the answer to `sync`: a question still open) and `kept` (an
 "always" was saved). Messages to the gate: `answer`, `closed`, `full` (the question cannot be shown
-now; it counts as not answered), `sync` (send the open questions again, after a restart) and `end`.
+now), `sync` (send the open questions again, after a restart) and `end`.
 
 The reason in `ask` is one of three: the host is not allowed, the port is not allowed, or both.
 
@@ -1163,10 +1194,11 @@ The answers:
 | always | yes for this run, and the pair is added to the project's list; where the gate said it cannot keep, it counts as run |
 | no | refused for the run |
 | `closed` | no answer, and never ask about this target again in the run |
+| `full` | nobody saw it: `Ask` returns `ErrNotShown`; it uses up no question about the target, which is asked again after 5 minutes at the earliest (built in the gate) |
 | none in time | no answer; asked once more after 5 minutes at the earliest, then no longer (built) |
 
 `Asker.Ask` then returns which of these it was, not a `bool`, with an error of its own for
-`closed`.
+`closed`, next to `ErrNotShown`.
 
 **The per-project list.** "Always" is stored in ahto's own settings, which a run cannot write,
 under the project's resolved root as `host:port` pairs, never in a file of the project. The starter
@@ -1180,34 +1212,37 @@ questions.
 **Without a channel** (a shell, CI, ssh, the gateway's container) `Gate.Ask` stays nil and a target
 that is not listed is refused at once, as today. Test: the existing gate tests.
 
-**What this does not close.** The program learns from the refusal text whether a person answered. A
+**What this does not close.** A process left behind that R22 could not see can still reach whatever
+later listens on the gate's old port; keeping that port bound, refusing everything, until the tab
+closes would close this, and is not decided. The program learns from the refusal text whether a person answered. A
 process of the same user outside the sandbox can read a gate's password from a process's
 environment or memory. A yes to a long or odd name is itself a way out (above).
 
 ### Platforms, decisions, steps
 
-- **macOS only:** stopping processes without a process-id namespace (R4); the terminal device rules
-  (R7); the profile rules for the one port and for process listing (R8, R9); no pty pairs for the
-  program.
+- **macOS only:** stopping processes without a process-id namespace (R4, R22, R23); the terminal
+  device rules (R7); the profile rules for the one port, Mach services and process listing (R8, R9);
+  no pty pairs for the program.
 - **Linux only:** the namespaces that give R4, R8 and R9; the Landlock-only provider keeps asking
   off; the descriptor check through `/proc` (R20).
-- **For the owner:**
-  1. Is it right that asking stays off with the Landlock-only provider, and on macOS if process
-     listing cannot be denied?
-  2. Is "always" part of the first release?
-  3. Is 45 s the wait for a real asker (12 s is built)?
-  4. When may Seatbelt be run on a Mac again, so that R4 and R7 to R9 can be proven there?
+- **Proposals for the owner, none decided:**
+  1. Asking stays off wherever R8 or R9 is not proven, the Landlock-only provider included.
+  2. No sandboxed tab at all on macOS without R2 and R4 to R7, with R21 to R23.
+  3. "Always" is not in the first release.
+  4. A real asker waits 45 s (12 s is built).
+  5. The macOS proofs run on a throwaway macOS machine, such as a hosted CI runner, never on the
+     owner's Mac. Whether such a runner can run them is not checked.
 
 As separate pull requests, each after the one before:
 
-1. Ask once more after no answer, and this plan.
+1. Ask once more after no answer, a question nobody saw not counted, and this plan.
 2. The launcher, `terminal` in the answer, the `--policy` place and the closed folders, with a
-   stand-in provider (R1 to R6, R10 to R12).
-3. `ahto sandbox gate` and the channel, against a test peer (R13 to R20). A security review passes
-   it before a real peer connects.
-4. The per-project "always" list.
-5. The providers: Linux namespaces, then Seatbelt, with R4 and R7 to R9 proven on each.
-6. Turning asking on, proven end to end with the tab app.
+   stand-in provider (R1 to R6, R10 to R12, R21 to R24).
+3. `ahto sandbox gate`, the channel and the launcher's hold, against a test peer (R13 to R20, R25).
+   A security review passes it before a real peer connects.
+4. The providers: Linux namespaces, then Seatbelt, with R4, R7 to R10, R22 and R23 proven on each.
+5. Turning asking on, proven end to end with the tab app.
+6. Later, if wanted: the per-project "always" list.
 
 ## Test plan
 
