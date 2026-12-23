@@ -85,6 +85,9 @@ pub struct Task {
     /// needs admin.
     #[prost(string, tag="25")]
     pub form: ::prost::alloc::string::String,
+    /// The ids of the open tasks it depends on. Filled in short answers only (TaskView).
+    #[prost(string, repeated, tag="26")]
+    pub waits_for: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// One thing a task's text does not say yet, or says in a way that helps nobody (RFC 0067).
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -304,6 +307,10 @@ pub struct ListTasksRequest {
     /// the answer is empty and hint says how to bind one.
     #[prost(string, tag="11")]
     pub folder: ::prost::alloc::string::String,
+    /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+    /// for id, title, state and what it waits for (an MCP call's default).
+    #[prost(enumeration="TaskView", tag="12")]
+    pub view: i32,
 }
 /// ListTasksResponse is the output of ListTasks.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -320,6 +327,10 @@ pub struct ListTasksResponse {
     /// Set when folder is bound to no task: it says how to bind the folder to a project.
     #[prost(string, tag="4")]
     pub hint: ::prost::alloc::string::String,
+    /// True when the tasks here are short (TaskView): a field one does not have was left out,
+    /// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+    #[prost(bool, tag="5")]
+    pub short: bool,
 }
 /// GetTaskRequest is the input of GetTask.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -371,6 +382,10 @@ pub struct GetTreeRequest {
     /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="5")]
     pub page_token: ::prost::alloc::string::String,
+    /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+    /// for id, title, state and what it waits for (an MCP call's default).
+    #[prost(enumeration="TaskView", tag="6")]
+    pub view: i32,
 }
 /// GetTreeResponse is the output of GetTree.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -384,6 +399,10 @@ pub struct GetTreeResponse {
     /// How many nodes the tree has, over every page.
     #[prost(int32, tag="3")]
     pub total: i32,
+    /// True when the tasks here are short (TaskView): a field one does not have was left out,
+    /// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+    #[prost(bool, tag="4")]
+    pub short: bool,
 }
 /// TreeNode is a task in a tree.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -458,6 +477,10 @@ pub struct AddTaskRequest {
     /// tasks.write alone does not file issues (atlas/rfc/0047).
     #[prost(bool, tag="16")]
     pub issue_create: bool,
+    /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+    /// for id, title, state and what it waits for (an MCP call's default).
+    #[prost(enumeration="TaskView", tag="18")]
+    pub view: i32,
 }
 /// AddTaskResponse is the output of AddTask.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -471,6 +494,10 @@ pub struct AddTaskResponse {
     /// What the task's text does not say, when its project's form is tell or refuse.
     #[prost(message, repeated, tag="3")]
     pub points: ::prost::alloc::vec::Vec<FormPoint>,
+    /// True when the tasks here are short (TaskView): a field one does not have was left out,
+    /// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+    #[prost(bool, tag="4")]
+    pub short: bool,
 }
 /// CreateTaskIssueRequest is the input of CreateTaskIssue.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -478,6 +505,10 @@ pub struct CreateTaskIssueRequest {
     /// The task. It must have a repository_id and no issue link.
     #[prost(string, tag="1")]
     pub id: ::prost::alloc::string::String,
+    /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+    /// for id, title, state and what it waits for (an MCP call's default).
+    #[prost(enumeration="TaskView", tag="2")]
+    pub view: i32,
 }
 /// CreateTaskIssueResponse is the output of CreateTaskIssue.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -488,6 +519,10 @@ pub struct CreateTaskIssueResponse {
     /// True when this call filed the issue; false when it found the one an earlier try filed.
     #[prost(bool, tag="2")]
     pub created: bool,
+    /// True when the tasks here are short (TaskView): a field one does not have was left out,
+    /// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+    #[prost(bool, tag="3")]
+    pub short: bool,
 }
 /// UpdateTaskRequest is the input of UpdateTask.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -506,6 +541,10 @@ pub struct UpdateTaskRequest {
     /// and, on a project, form (admin).
     #[prost(message, optional, tag="4")]
     pub update_mask: ::core::option::Option<::pbjson_types::FieldMask>,
+    /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+    /// for id, title, state and what it waits for (an MCP call's default).
+    #[prost(enumeration="TaskView", tag="5")]
+    pub view: i32,
 }
 /// UpdateTaskResponse is the output of UpdateTask.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -516,6 +555,10 @@ pub struct UpdateTaskResponse {
     /// What the task's text does not say, when its project's form is tell or refuse.
     #[prost(message, repeated, tag="2")]
     pub points: ::prost::alloc::vec::Vec<FormPoint>,
+    /// True when the tasks here are short (TaskView): a field one does not have was left out,
+    /// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+    #[prost(bool, tag="3")]
+    pub short: bool,
 }
 /// SyncIssuesRequest is the input of SyncIssues.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -561,6 +604,10 @@ pub struct MoveTaskRequest {
     /// Place it just after this sibling under the new parent.
     #[prost(string, tag="5")]
     pub after_id: ::prost::alloc::string::String,
+    /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+    /// for id, title, state and what it waits for (an MCP call's default).
+    #[prost(enumeration="TaskView", tag="6")]
+    pub view: i32,
 }
 /// MoveTaskResponse is the output of MoveTask.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -568,6 +615,10 @@ pub struct MoveTaskResponse {
     /// The task as it is now.
     #[prost(message, optional, tag="1")]
     pub task: ::core::option::Option<Task>,
+    /// True when the tasks here are short (TaskView): a field one does not have was left out,
+    /// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+    #[prost(bool, tag="2")]
+    pub short: bool,
 }
 /// SetStateRequest is the input of SetState.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -601,6 +652,10 @@ pub struct SetStateRequest {
     /// leaves them.
     #[prost(string, repeated, tag="9")]
     pub acceptance: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+    /// for id, title, state and what it waits for (an MCP call's default).
+    #[prost(enumeration="TaskView", tag="10")]
+    pub view: i32,
 }
 /// SetStateResponse is the output of SetState.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -611,6 +666,10 @@ pub struct SetStateResponse {
     /// What the task's text does not say, when its project's form is tell or refuse.
     #[prost(message, repeated, tag="2")]
     pub points: ::prost::alloc::vec::Vec<FormPoint>,
+    /// True when the tasks here are short (TaskView): a field one does not have was left out,
+    /// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+    #[prost(bool, tag="3")]
+    pub short: bool,
 }
 /// AddLinkRequest is the input of AddLink.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -747,6 +806,10 @@ pub struct ListNextRequest {
     /// it, the answer is empty and hint says how to bind one.
     #[prost(string, tag="7")]
     pub folder: ::prost::alloc::string::String,
+    /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+    /// for id, title, state and what it waits for (an MCP call's default).
+    #[prost(enumeration="TaskView", tag="8")]
+    pub view: i32,
 }
 /// ListNextResponse is the output of ListNext.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -762,6 +825,10 @@ pub struct ListNextResponse {
     /// dropped), and when folder is bound to no task.
     #[prost(string, tag="3")]
     pub hint: ::prost::alloc::string::String,
+    /// True when the tasks here are short (TaskView): a field one does not have was left out,
+    /// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+    #[prost(bool, tag="4")]
+    pub short: bool,
 }
 /// PlanTasksRequest is the input of PlanTasks.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -781,6 +848,10 @@ pub struct PlanTasksRequest {
     /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="5")]
     pub page_token: ::prost::alloc::string::String,
+    /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+    /// for id, title, state and what it waits for (an MCP call's default).
+    #[prost(enumeration="TaskView", tag="6")]
+    pub view: i32,
 }
 /// PlanTasksResponse is the output of PlanTasks.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -806,6 +877,10 @@ pub struct PlanTasksResponse {
     /// Set when no task is open under the root: every task is done or dropped, or there are none.
     #[prost(string, tag="7")]
     pub hint: ::prost::alloc::string::String,
+    /// True when the tasks here are short (TaskView): a field one does not have was left out,
+    /// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+    #[prost(bool, tag="8")]
+    pub short: bool,
 }
 /// PlanDay is one day of a plan.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -874,6 +949,10 @@ pub struct GetChainRequest {
     /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="3")]
     pub page_token: ::prost::alloc::string::String,
+    /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+    /// for id, title, state and what it waits for (an MCP call's default).
+    #[prost(enumeration="TaskView", tag="4")]
+    pub view: i32,
 }
 /// GetChainResponse is the output of GetChain.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -893,6 +972,10 @@ pub struct GetChainResponse {
     /// Set when no task is open under the root: every task is done or dropped, or there are none.
     #[prost(string, tag="5")]
     pub hint: ::prost::alloc::string::String,
+    /// True when the tasks here are short (TaskView): a field one does not have was left out,
+    /// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+    #[prost(bool, tag="6")]
+    pub short: bool,
 }
 /// ListLateRequest is the input of ListLate.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -913,6 +996,10 @@ pub struct ListLateRequest {
     /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="5")]
     pub page_token: ::prost::alloc::string::String,
+    /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+    /// for id, title, state and what it waits for (an MCP call's default).
+    #[prost(enumeration="TaskView", tag="6")]
+    pub view: i32,
 }
 /// ListLateResponse is the output of ListLate.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -926,6 +1013,10 @@ pub struct ListLateResponse {
     /// Set when no task is open under the root: every task is done or dropped, or there are none.
     #[prost(string, tag="3")]
     pub hint: ::prost::alloc::string::String,
+    /// True when the tasks here are short (TaskView): a field one does not have was left out,
+    /// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+    #[prost(bool, tag="4")]
+    pub short: bool,
 }
 /// WatchTasksRequest is the input of WatchTasks.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1567,6 +1658,40 @@ impl OpKind {
             "OP_KIND_UNLINK" => Some(Self::Unlink),
             "OP_KIND_COMMENT" => Some(Self::Comment),
             "OP_KIND_DELETE" => Some(Self::Delete),
+            _ => None,
+        }
+    }
+}
+/// TaskView is how much of each task an answer holds (RFC 0020). GetTask is always whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum TaskView {
+    /// What the surface does by default: an MCP call answers short tasks, REST, gRPC and the
+    /// CLI answer whole ones.
+    Unspecified = 0,
+    /// id, parent_id, title, state, due_on and assignee when set, and waits_for. Nothing else.
+    Short = 1,
+    /// Whole tasks.
+    Whole = 2,
+}
+impl TaskView {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "TASK_VIEW_UNSPECIFIED",
+            Self::Short => "TASK_VIEW_SHORT",
+            Self::Whole => "TASK_VIEW_WHOLE",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "TASK_VIEW_UNSPECIFIED" => Some(Self::Unspecified),
+            "TASK_VIEW_SHORT" => Some(Self::Short),
+            "TASK_VIEW_WHOLE" => Some(Self::Whole),
             _ => None,
         }
     }
