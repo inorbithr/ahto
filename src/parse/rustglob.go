@@ -26,11 +26,12 @@ func (t *tsx) rustAddGlobs(first int, c tctx) {
 	}
 }
 
-// The limits of what is kept for one call. Of the scopes of 5,700 published crates none comes near them;
-// a scope over one of them has no list, and its calls stay unresolved.
+// The limits of what is kept for one call. The largest scope in 181,130 files of published crates
+// sees 58 globs, in 953 bytes (2026-12-23). A scope over a limit has no list, so its calls stay
+// unresolved: half a list could name the wrong function.
 const (
-	maxGlobs    = 64   // globs one scope sees
-	maxGlobText = 4096 // bytes of the list, and of the path of the module it is for
+	maxGlobs    = 256  // globs one scope sees
+	maxGlobText = 8192 // bytes of the list, and of the path of the module it is for
 )
 
 // rustScopeKey is a function of an inline module of the file, or the module itself (fn -1).
@@ -62,7 +63,7 @@ func (t *tsx) rustGlobScope() {
 		gs.own[k] = append(gs.own[k], g.path)
 	}
 	bound := map[int32]map[string]bool{}
-	steps := 64 * len(t.src) // of rustBound: functions nested in each other are read once for each
+	steps := 8 * len(t.src) // of rustBound: functions nested in each other are read once for each
 	for _, rc := range t.calls {
 		row := &t.res.Calls[rc.row]
 		if row.Resolution != "none" || rc.macro || (rc.hasQual && !rc.path) || len(rc.mod) > maxGlobText {
