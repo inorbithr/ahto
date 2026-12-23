@@ -15,7 +15,7 @@ import (
 // call that leaves view unset asks for it (mcpDefaults). Another service joins by the same
 // two names and a line here.
 var shortKeeps = map[protoreflect.FullName][]protoreflect.Name{
-	"ahto.task.v1.Task": {"id", "parent_id", "title", "state", "due_on", "assignee", "waits_for"},
+	"ahto.task.v1.Task": {"id", "parent_id", "title", "state", "due_on", "assignee", "waits_for", "deleted"},
 }
 
 // shortValue is req's view field and the number that asks for a short answer; a nil field when

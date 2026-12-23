@@ -84,6 +84,46 @@ func TestShortColumns(t *testing.T) {
 	}
 }
 
+// A short list with include_deleted says which of its tasks were removed, so none of them reads
+// as work to start.
+func TestShortListShowsARemovedTask(t *testing.T) {
+	st := openStore(t)
+	kept := add(t, st, "", "Kept").GetId()
+	gone := add(t, st, "", "Removed", func(r *taskv1.AddTaskRequest) { r.State = taskv1.State_STATE_READY }).GetId()
+	if _, err := st.RemoveTask(t.Context(), &taskv1.RemoveTaskRequest{Id: gone}); err != nil {
+		t.Fatal(err)
+	}
+	local, err := NewServer(st, nil).Local()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: "test", Logger: zerolog.Nop(), Local: []protocol.Local{local}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Close)
+	hs := httptest.NewServer(g.Router())
+	t.Cleanup(hs.Close)
+	res, err := testmcp.Session(t, hs.URL+"/mcp?tools=all", nil).CallTool(t.Context(), &mcp.CallToolParams{Name: "task_list_tasks", Arguments: map[string]any{"include_deleted": true}})
+	if err != nil || res.IsError {
+		t.Fatal(err, resultText(res))
+	}
+	var out struct {
+		Short bool
+		Tasks []map[string]any
+	}
+	if err := json.Unmarshal([]byte(resultText(res)), &out); err != nil {
+		t.Fatal(err)
+	}
+	removed := map[any]any{}
+	for _, x := range out.Tasks {
+		removed[x["id"]] = x["deleted"]
+	}
+	if !out.Short || len(removed) != 2 || removed[gone] != true || removed[kept] != nil {
+		t.Errorf("a short list of a removed and a kept task: %s", resultText(res))
+	}
+}
+
 // keptRecords is a request record that says it is stored, so a keyed write is replayed.
 type keptRecords struct{ *record.Memory }
 
@@ -160,7 +200,7 @@ func TestShortAnswers(t *testing.T) {
 		return res.Content[0].(*mcp.TextContent).Text
 	}
 	// The keys a task may have in a short answer.
-	allowed := []string{"id", "parent_id", "title", "state", "due_on", "assignee", "waits_for"}
+	allowed := []string{"id", "parent_id", "title", "state", "due_on", "assignee", "waits_for", "deleted"}
 	var check func(tool string, v any)
 	check = func(tool string, v any) {
 		switch v := v.(type) {

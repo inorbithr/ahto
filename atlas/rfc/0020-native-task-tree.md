@@ -689,7 +689,8 @@ Diagram: art-8f409db720f2121f4a15
     `AddComment`, `RemoveTask` and `SyncIssues` answer no task.
   - A short task is `id`, `parent_id`, `title`, `state`, `due_on`, `assignee` and `waits_for`
     (new field: the open tasks it depends on, the same guard `ListNext` uses). The answer says
-    `short: true` and leaves unset fields out.
+    `short: true` and leaves unset fields out. A removed task (`include_deleted`) keeps
+    `deleted: true`, so it does not look like one to start.
   - A write of one task also keeps its `version`, the `expected_version` of the next write;
     lists, trees and next go without.
   - A write that has happened never reads as failed because of its short form: `waits_for` is

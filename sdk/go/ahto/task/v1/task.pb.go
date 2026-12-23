@@ -245,8 +245,9 @@ const (
 	// shows (agents: /mcp?tools=core+task) answers short tasks. A call of a tool the list does
 	// not show (Ahto Term on ?tools=core), REST, gRPC and the CLI answer whole ones.
 	TaskView_TASK_VIEW_UNSPECIFIED TaskView = 0
-	// id, parent_id, title, state, due_on and assignee when set, and waits_for. A write of
-	// one task also gives its version, the expected_version of the next write. Nothing else.
+	// id, parent_id, title, state, due_on and assignee when set, waits_for, and deleted on a
+	// removed task (include_deleted). A write of one task also gives its version, the
+	// expected_version of the next write. Nothing else.
 	TaskView_TASK_VIEW_SHORT TaskView = 1
 	// Whole tasks.
 	TaskView_TASK_VIEW_WHOLE TaskView = 2

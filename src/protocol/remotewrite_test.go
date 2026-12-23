@@ -269,7 +269,7 @@ func TestLoopbackDecisionsNeedTheToken(t *testing.T) {
 		if rec.Code != http.StatusOK || len(seen) != 1 || seen[0] != tc.want {
 			t.Errorf("%s: %d, Authorize saw loopback %v, want %v", tc.name, rec.Code, seen, tc.want)
 		}
-		md, _ := metadata.FromOutgoingContext((&Caller{Loopback: len(seen) == 1 && seen[0]}).outgoing(t.Context(), "", SurfaceREST))
+		md, _ := metadata.FromOutgoingContext((&Caller{Loopback: len(seen) == 1 && seen[0]}).outgoing(t.Context(), "", SurfaceREST, false))
 		if got := len(md.Get(MDLoopback)) == 1; got != tc.want {
 			t.Errorf("%s: ahto-loopback sent %v, want %v", tc.name, got, tc.want)
 		}

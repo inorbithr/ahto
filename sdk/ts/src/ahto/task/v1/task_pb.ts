@@ -4015,8 +4015,9 @@ export const TaskView = {
   UNSPECIFIED: 0,
 
   /**
-   * id, parent_id, title, state, due_on and assignee when set, and waits_for. A write of
-   * one task also gives its version, the expected_version of the next write. Nothing else.
+   * id, parent_id, title, state, due_on and assignee when set, waits_for, and deleted on a
+   * removed task (include_deleted). A write of one task also gives its version, the
+   * expected_version of the next write. Nothing else.
    *
    * @generated from enum value: TASK_VIEW_SHORT = 1;
    */

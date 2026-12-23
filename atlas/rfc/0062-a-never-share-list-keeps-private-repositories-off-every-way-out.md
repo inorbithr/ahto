@@ -496,3 +496,86 @@ node with P2P off writes none (nothing leaves it).
 bars, Apple Silicon Mac, 3 runs each against main: a remote key 133-135 ns/op before and 213-240
 after, a local key 132-136 before and 269-282 after; 0 B/op and 0 allocs/op before and after. The
 added time is the second comparison.
+
+## Debug records and open streams (2026-12-23)
+
+Diagram: art-5b729962f39736adc1c6 (artifacts/diagrams/never-share-two-nodes.json)
+
+**Asked.** An acceptance test with two real gateways on loopback, one of them with a list, shows that
+a listed repository reaches the other by no way out while an open one does, and what it finds is fixed.
+
+**The test.** `TWO_NODE_NEVER_SHARE=1 go test -tags=duckdb_arrow ./cli -run TestNeverShareTwoNodes`
+starts both gateways, asks every way out for a listed and an open repository before and after a restart,
+after a reload that adds the list entry, and after the repository is removed, then searches the other
+node's folder. `TWO_NODE_BREAK=1` runs it with no list, and it fails.
+
+**What is judged.** A trace, a span, a log record, a crash, a probe, a probe site list and a build carry
+text a running service sent. Each names the repositories it can be from (`built_from`); a trace summary
+also those of the build its error message came from (`error_built_from`), which can differ from the root's.
+
+**How a record is tied to a repository.** By the commit its sender named: `vcs.revision`, or with none sent
+the commit in `service.version` (at least 12 hex digits). Every repository of the lake that holds the commit
+counts. A tag or a branch does not count, as any repository can have one of that name, and neither does a
+commit the lake does not have. This is apart from the mapping that opens a frame in the code (`repository`
+of a `Build` and a `CodeRef`), which may try a tag. Two builds can send the same service and version, so the
+store keeps every commit it got for them (`debug_build_commits`), and a record is judged by all of them; one
+sender that named no commit makes the answer empty. What was stored before this table existed is from an
+unknown build until the retention drops it.
+
+**What is withheld, and why.** While the list has an entry, a caller it applies to is not given such a
+record when `built_from` is empty, names a repository the lake no longer holds, or names a listed one. The
+list is a list of repositories, so text whose repository cannot be told cannot be shown to be open. One
+withheld span or log withholds the whole trace, as one frame does a crash.
+
+**Lists, pages and queries.** The gateway marks a call it filters (`ahto-filtered`), and the debug service
+then leaves the withheld builds out in the query of `FindTraces`, `ListLogs`, `ListCrashes`, `ListProbes` and
+`ListTargets`. Rows, totals, page tokens and what `query` matches are over the records the caller gets. It
+asks the same judgement as `Redact` (`OpenRepository`), which stays as the second layer. The commits are read
+before the records and again after them, and the call starts over when a build sent its first record in
+between. The lake is asked for all commits in one query (15 ms for 200, and for one, over the commits of the Go
+repository), once for each change of the lake. A call that is not filtered runs the query it always did and
+gets no `built_from`.
+
+**Probes.** A filtered call that names a build whose records the caller may not read, or a probe on one, is
+answered as one that names none that exists, before anything else is looked up. A site table is not a record
+of its build, so each file of it is judged by the commit its sender named (`revision` of `POST /v1/sites`, which
+`probebuild publish` fills in from git), and one that names none is as if it had not been sent.
+
+A crash and a trace asked for by id are judged in the same place, so a withheld one has the answer of one
+that is not there: a crash's id is a hash of the build and the text, which a caller can guess. That a
+withheld span failed is not told either, also when it gave no message: the trace is left out of the list.
+
+**Open streams.** A stream asks for the list on each message, so a list set or changed while the stream
+is open holds for what it sends next. A unary answer with no list is not touched.
+
+**Limits.** A trace whose root and error may be read is listed with its whole count of spans and its
+whole duration, also when spans of a withheld build are in it; those spans are not answered.
+A service that sends only a tag is not shown to a caller the list applies to; sending
+`vcs.revision` (the OpenTelemetry resource attribute, or what `go build` stamps) is the way out. So is a
+build of a commit that is not crawled yet. A crash reported by hand with a tag makes the whole build one of
+unknown commit. A service is left out when no build of it is left to show, and its counts are of the builds
+that are. Agent
+traffic records carry no commit and no file contents and are not changed here.
+
+**Speed.** Redaction is on the answer path of every remote call. See the table below (Apple Silicon Mac,
+3 runs each, against the branch point).
+
+| `Redact` case (median of 3) | before ns/op | after ns/op | B/op | allocs/op |
+|---|---|---|---|---|
+| nothing listed | 14.8 | 15.5 | 0 | 0 |
+| one unary answer | 607 | 616 | 24 | 1 |
+| one stream message | 209 | 222 | 48 | 1 |
+| 100 repositories | 12539 | 12423 | 72 | 2 |
+| 100 repositories, 10 dropped | 16283 | 16642 | 4992 | 95 |
+| 100 tasks | 12592 | 13003 | 9104 | 11 |
+
+B/op and allocs/op are the same before and after.
+
+`BenchmarkList`: a page of 100 of 1,000 records of 20 builds, medians of 5 rounds in turn against main, on a busy Linux server.
+
+| case | main ms/op | here ms/op | main allocs | here allocs |
+|---|---|---|---|---|
+| `ListLogs`, not filtered | 5.58 | 5.42 | 2,012 | 2,013 |
+| `ListLogs`, filtered | | 8.39 | | 3,160 |
+| `FindTraces`, not filtered | 5.68 | 5.83 | 1,555 | 1,568 |
+| `FindTraces`, filtered | | 10.1 | | 2,941 |

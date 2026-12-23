@@ -24,6 +24,10 @@ func (t *tsx) rustAddGlobs(first int, c tctx) {
 			t.globs = append(t.globs, rustGlob{mod: c.mod, path: i.Path, fn: c.fn})
 		}
 	}
+	if t.lostUse {
+		t.lostUse = false
+		t.globs = append(t.globs, rustGlob{path: noPath, mod: c.mod, fn: c.fn})
+	}
 }
 
 // The limits of what is kept for one call. The largest scope in 181,130 files of published crates
@@ -31,7 +35,7 @@ func (t *tsx) rustAddGlobs(first int, c tctx) {
 // unresolved: half a list could name the wrong function.
 const (
 	maxGlobs    = 256  // globs one scope sees
-	maxGlobText = 8192 // bytes of the list, and of the path of the module it is for
+	maxGlobText = 8192 // bytes of the list
 	// maxFileGlobText is the bytes of all lists of a file, each scope's counted once. Over it, no
 	// further call of the file gets a list.
 	maxFileGlobText = 1 << 20
@@ -80,7 +84,7 @@ func (t *tsx) rustGlobScope() {
 	steps := 8 * len(t.src) // of rustBound: functions nested in each other are read once for each
 	for _, rc := range t.calls {
 		row := &t.res.Calls[rc.row]
-		if row.Resolution != "none" || rc.macro || (rc.hasQual && !rc.path) || len(rc.mod) > maxGlobText {
+		if row.Resolution != "none" || rc.macro || (rc.hasQual && !rc.path) || len(rc.mod) > maxPath {
 			continue
 		}
 		list := gs.list(rc.mod, rc.fn)
@@ -163,7 +167,7 @@ func (gs *rustGlobs) scope(k rustScopeKey) rustSees {
 		take(gs.scope(rustScopeKey{k.mod, -1}))
 	}
 	for _, path := range gs.own[k] {
-		if out.over {
+		if out.over = out.over || len(path) > maxPath; out.over {
 			break
 		}
 		segs := strings.Split(strings.TrimPrefix(path, "::"), "::")
