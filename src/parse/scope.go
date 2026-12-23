@@ -582,6 +582,8 @@ func (s *scope) call(e *ast.CallExpr) {
 				if s.local(root) {
 					row.Resolution = "local"
 				}
+			} else {
+				row.Resolution = onValue
 			}
 			s.value(f.X)
 		}

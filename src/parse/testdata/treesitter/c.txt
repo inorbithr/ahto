@@ -12,7 +12,7 @@ imp stdio.h alias=- name=stdio
 imp util/list.h alias=- name=list
 call printf qual=- path=- predeclared target=- caller=9 args=2
 call area qual=- path=- same_file target=8 caller=9 args=1
-call len qual=- path=- none target=- caller=9 args=1
+call len qual=- path=- value target=- caller=9 args=1
 ref node qual=- path=- same_file target=2 in=2
 ref point qual=- path=- same_file target=5 in=-
 ref node qual=- path=- same_file target=2 in=9

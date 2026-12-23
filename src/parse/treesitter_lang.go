@@ -366,6 +366,8 @@ func (t *tsx) rustTokenCall(ks []*tsn, i int, c tctx) int {
 	callee, qual := segs[len(segs)-1], strings.Join(segs[:len(segs)-1], "::")
 	if i >= 2 && ks[i-1].kind == "." && rustWord(ks[i-2]) && (i < 3 || (ks[i-3].kind != "." && ks[i-3].kind != "::")) {
 		qual = t.text(ks[i-2])
+	} else if i >= 1 && ks[i-1].kind == "." {
+		qual = "()." // a method of what the tokens before make, which is no plain name
 	}
 	if j+1 >= len(ks) {
 		return j
