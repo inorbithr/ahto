@@ -689,6 +689,18 @@ func (t *tsx) ref(n *tsn, name, qual string, c tctx) {
 	t.refs = append(t.refs, rr)
 }
 
+// maxReceiver is the longest text before a called name that is read as a path. In a long chain
+// each call has the whole chain before it, so a longer text is taken for a value unread.
+const maxReceiver = 1024
+
+// receiver is s, or the sign of a value ("().") when s is too long to be a path.
+func receiver(s string) string {
+	if len(s) > maxReceiver {
+		return "()."
+	}
+	return s
+}
+
 // simpleName is whether q is a name or a path of names, such as a, a.b, a::b or a\b.
 func simpleName(q string) bool {
 	if q == "" || len(q) > 256 {
