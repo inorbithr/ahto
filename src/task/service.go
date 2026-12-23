@@ -267,11 +267,11 @@ func (s *Server) WatchTasks(req *taskv1.WatchTasksRequest, stream grpc.ServerStr
 		return err
 	}
 	full := s.fullRoles(stream.Context())
-	return st.Watch(stream.Context(), req, func(o *taskv1.Op) error {
-		if !full && isRoleOp(o) {
+	return st.Watch(stream.Context(), req, func(m *taskv1.WatchTasksResponse) error {
+		if !full && isRoleOp(m.GetOp()) {
 			return nil
 		}
-		return stream.Send(&taskv1.WatchTasksResponse{Op: o})
+		return stream.Send(m)
 	})
 }
 

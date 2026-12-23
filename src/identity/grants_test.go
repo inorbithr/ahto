@@ -93,6 +93,13 @@ func TestTasksWriteGrant(t *testing.T) {
 		// The form setting of a project needs admin; a text edit does not (atlas/rfc/0067).
 		{"tasks set form", tasks, taskRpc(t, "UpdateTask"), "", codes.PermissionDenied, "needs network.admin", dyn(t, &taskv1.UpdateTaskRequest{UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"form"}}})},
 		{"tasks edit body", tasks, taskRpc(t, "UpdateTask"), "p2", codes.OK, "", dyn(t, &taskv1.UpdateTaskRequest{UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"body"}}})},
+		// The lessons of a role are private: a read that asks for them needs admin (atlas/rfc/0068).
+		{"tasks export", tasks, taskRpc(t, "Export"), "p2", codes.OK, "", dyn(t, &taskv1.ExportRequest{})},
+		{"tasks export private", tasks, taskRpc(t, "Export"), "", codes.PermissionDenied, "needs network.admin", dyn(t, &taskv1.ExportRequest{IncludePrivate: true})},
+		{"tasks role private", tasks, taskRpc(t, "GetRole"), "", codes.PermissionDenied, "needs network.admin", dyn(t, &taskv1.GetRoleRequest{IncludePrivate: true})},
+		{"tasks history private", tasks, taskRpc(t, "ListHistory"), "", codes.PermissionDenied, "needs network.admin", dyn(t, &taskv1.ListHistoryRequest{IncludePrivate: true})},
+		{"tasks watch private", tasks, taskRpc(t, "WatchTasks"), "", codes.PermissionDenied, "needs network.admin", dyn(t, &taskv1.WatchTasksRequest{IncludePrivate: true})},
+		{"admin export private", admin, taskRpc(t, "Export"), "p4", codes.OK, "", dyn(t, &taskv1.ExportRequest{IncludePrivate: true})},
 		{"admin set form", admin, taskRpc(t, "UpdateTask"), "p4", codes.OK, "", dyn(t, &taskv1.UpdateTaskRequest{UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"form"}}})},
 		{"admin add filing an issue", admin, taskRpc(t, "AddTask"), "p4", codes.OK, "", dyn(t, &taskv1.AddTaskRequest{IssueCreate: true})},
 		{"admin add", admin, taskRpc(t, "AddTask"), "p4", codes.OK, "", nil},
