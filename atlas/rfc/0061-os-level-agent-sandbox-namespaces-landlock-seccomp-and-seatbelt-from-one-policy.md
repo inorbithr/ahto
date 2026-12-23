@@ -1085,7 +1085,8 @@ to an odd long name is itself a way out. The asker shows the full name, its end 
 
 ## The real asker: a plan (2026-12-23)
 
-Nothing in this section is built. No channel and no launcher is written before this text has had a
+Of this section, step 2 is built ([below](#step-2-built-the-launcher-2026-12-23)); the channel and
+the providers are not. No channel and no launcher was written before this text had a
 security review, and asking stays off until every rule that applies to the platform has its test.
 Until then the only `Asker` is the test double. Each rule names the test that will hold it. R1 to
 R7, R11 to R25 are for the launcher and the channel; R8 to R10 are conditions for the Seatbelt
@@ -1245,6 +1246,48 @@ As separate pull requests, each after the one before:
 4. The providers: Linux namespaces, then Seatbelt, with R4, R7 to R10, R22 and R23 proven on each.
 5. Turning asking on, proven end to end with the tab app.
 6. Later, if wanted: the per-project "always" list.
+
+## Step 2 built: the launcher (2026-12-23)
+
+Built after the plan's review: `src/sandbox/launch`, the hidden command `sandbox launch`, the field
+`terminal` in the answer of `sandbox command` and the checks on the `--policy` file. No provider and
+no channel are built, no sandbox was run, and no user reaches any of it: the only providers are
+stand-ins in test files, and with none `sandbox command` answers no argv and `sandbox launch` fails
+before it makes a pty, dials a gate or starts a program (`TestSandboxLaunchRefused`). No setting,
+flag or variable adds a provider.
+
+Diagram: art-2fd8687332bef001a820 (artifacts/diagrams/sandbox-launcher-step-2.json)
+
+| Rule | What is built | Held by, run on Linux unless said |
+| --- | --- | --- |
+| R1, R24 | The start line is the running ahto, its `--env`, `--config` and `--lake`, `sandbox launch --worktree <dir> [--policy <file>] --` and the program's argv. No shell. | `TestSandboxStartLineRuns` |
+| R2 | A fresh pty; the program leads a new session with it as controlling terminal and gets descriptors 0, 1 and 2. Bytes and the window size are copied. | `TestProgramHasItsOwnTerminal`, `TestWindowSize` |
+| R3 | `terminal: "own"`. The tab app's refusal is not built here. | `cli` tests, on macOS too |
+| R4 | The launcher is a child subreaper. On the program's exit, `SIGHUP`, `SIGINT`, `SIGTERM`, `SIGQUIT` or a closed terminal it sends `SIGHUP` and `SIGTERM`, waits, then stops and kills every descendant until it has no child. | `TestDetachedChildren`, `TestEndedBySignal`, `TestTerminalClosed` |
+| R5, R6, R21 | Then it ends a half-sent sequence, turns the modes off, asks three mode queries, reads until their answers or 2 s, and restores the modes with a flush. | `TestHostileOutput`, `TestUnreadInput`, against the test's own small terminal parser |
+| R7 | The policy carries the pty's path (`Terminal`) for the provider. No profile exists. | nothing yet |
+| R10 | The file is opened once, without blocking, and must be a regular file under 1 MiB with one name, outside the project and every folder the run may write; the checks are made on the open file. | `TestSandboxPolicyPlace`, on macOS too |
+| R12 | The gate's address and password and the hold value come from the environment; no flag takes them. | the command's flags |
+| R22 | With no proof that every process is gone the launcher says so on the terminal and does not report "clear". On macOS it has no proof: it ends the process group only. | the Linux proof by `TestDetachedChildren`; the macOS warning is untested |
+| R25 | The launcher's side. It reads `AHTO_SANDBOX_HOLD` and removes it from its environment, then sends `GET /ahto/hold HTTP/1.1` with `Authorization: Bearer <value>` to the loopback address in `HTTPS_PROXY`, and starts the program only after `200`. It writes `clear` and a line break before closing when no process is left, and closes without it otherwise. The gate's side is step 3. | `TestHold`, `TestHoldOfARun`, `TestLauncherKilled`, against a test peer |
+
+Not built in this step: R11 (folders the starter closes) and R23 (there is no helper). Both move to
+step 4, with the provider that needs them.
+
+The launcher builds the policy again from the settings when the tab runs the line, so a setting
+changed in between applies.
+
+The copy between the two terminals is the hot path, one `read` and one `write` per chunk of at most
+32 KiB. `BenchmarkPass` on a Linux host (AMD 3960X): 2.1 us per 32 KiB chunk without a pty, 14 us
+per 1 KiB chunk through one (the write that fills the pty included), 0 B and 0 allocations in both.
+There is no earlier figure: `main` has no launcher.
+
+Limits, beyond those of the plan: the proof covers the launcher's descendants, so a process started
+for the program by one outside the run is not seen. A killed launcher runs none of R4 to R6 and
+R21; a program that ignores `SIGHUP` then lives on, and the hold ends without "clear". A terminal
+that does not answer the mode queries costs 2 s at the end and a line saying its modes are not
+restored. How a real terminal treats the half-sent sequences and the queries is not proven by the
+test's parser.
 
 ## Test plan
 

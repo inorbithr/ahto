@@ -202,7 +202,7 @@ func TestSandboxCertificates(t *testing.T) {
 			cfg.SetDefaults(config.Test)
 			cfg.Agents.OSSandbox.Read = []string{certs}
 			c.change(&cfg)
-			if _, err := sandboxStart(cfg, work, "", []string{"x"}); (err != nil) != c.refused {
+			if _, _, err := sandboxPolicy(cfg, work, ""); (err != nil) != c.refused {
 				t.Errorf("refused %v, want %v: %v", err != nil, c.refused, err)
 			}
 		})

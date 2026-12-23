@@ -65,7 +65,14 @@ func TestSandboxCommand(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &s); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	if !slices.Equal(s.Argv, []string{"confine", "agent", "--flag", "a b"}) || s.Provider != "seatbelt" ||
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The start line is ahto's launcher, with the program's own arguments after "--"; no
+	// provider's program comes first (RFC 0061 R1, R3).
+	want := []string{self, "sandbox", "launch", "--worktree", dir, "--policy", file, "--", "agent", "--flag", "a b"}
+	if !slices.Equal(s.Argv, want) || s.Terminal != "own" || s.Provider != "seatbelt" ||
 		s.Net != "gate" || s.PolicyVersion != sandbox.PolicyVersion ||
 		s.Env[0] != "WRITE="+more+":"+dir || !strings.Contains(s.Env[1], "extra.example.org") {
 		t.Errorf("start = %+v", s)
@@ -83,7 +90,7 @@ func TestSandboxCommand(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if out, err := runSandboxCommand(t, args...); err == nil || strings.Contains(out, "confine") {
+		if out, err := runSandboxCommand(t, args...); err == nil || strings.Contains(out, "launch") {
 			t.Errorf("%s: %q, %v", name, out, err)
 		}
 	}
