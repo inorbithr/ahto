@@ -153,6 +153,7 @@ func sectionLimit(def int) function.Param {
 // parts are the named queries of an agent tool, as the CTEs of one query in order, with
 // their args (positional, so in the same order) and what each holds.
 type parts struct {
+	tables  []query.HeadTable
 	names   []string
 	ctes    []string
 	args    []any
@@ -192,7 +193,7 @@ func agentQuery(build agentTool) lakeQuery {
 		if _, _, _, err := symbolName(call); err != nil {
 			return query.Named{}, err
 		}
-		p := &parts{}
+		p := &parts{tables: r.HeadTables(c)}
 		sel, args, err := build(ctx, r, c, call, p)
 		if err != nil {
 			p.free()
@@ -208,8 +209,21 @@ func agentQuery(build agentTool) lakeQuery {
 func (p *parts) with(sel string) string {
 	var b strings.Builder
 	b.WriteString("WITH ")
+	// The narrowed tables come first, each under its table's name, so the text of every
+	// query reads them in place of the tables. Only those the query names are added.
+	sep := ""
+	for _, t := range p.tables {
+		if wordUses(sel, t.Table, 1) == 0 && !slices.ContainsFunc(p.ctes, func(c string) bool { return wordUses(c, t.Table, 1) > 0 }) {
+			continue
+		}
+		b.WriteString(sep + t.Table + " AS NOT MATERIALIZED (SELECT * FROM " + t.From + " t)")
+		sep = ",\n"
+	}
+	if sep == "" && len(p.names) == 0 {
+		return sel
+	}
 	for i, name := range p.names {
-		if i > 0 {
+		if i > 0 || sep != "" {
 			b.WriteString(",\n")
 		}
 		b.WriteString(name)
@@ -627,7 +641,7 @@ func callSitesSQL(l langs, name string, h headBlobs) string {
     WHEN ` + dirOf("cf.path") + ` = d.dir THEN 1
     WHEN di.blob_oid IS NOT NULL THEN 2
     ELSE 3 END AS near0
-FROM d JOIN ` + h.from("calls") + ` c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
+FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
 LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '' AND container IS NOT NULL) dd
   JOIN imports i ON ` + importRow + ` AND ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
 WHERE d.kind <> 'field'` + nameIs("c.callee", name) + h.in("c.blob_oid") + ` AND ` + where
@@ -673,7 +687,7 @@ func refSitesSQL(l langs, name string, h headBlobs) string {
 	sel := func(where string) string {
 		return `SELECT d.path AS d_path, d.line AS d_line, d.name AS d_name, rf.path, x.start_line::BIGINT AS line,
   x.kind, x.blob_oid, x.symbol_idx
-FROM d JOIN ` + h.from("symbol_refs") + ` x ON x.name = d.name JOIN f rf ON rf.oid = x.blob_oid
+FROM d JOIN symbol_refs x ON x.name = d.name JOIN f rf ON rf.oid = x.blob_oid
 WHERE d.container IS NULL AND d.kind <> 'field'` + nameIs("x.name", name) + h.in("x.blob_oid") + ` AND ` + where
 	}
 	base := useOf("x", "rf.path")
@@ -694,21 +708,12 @@ func nameIs(col, name string) string {
 
 // headBlobs is the head files that call (or refer to) one name, from the head uses index
 // (query.Repo.HeadUses), or ok false when the index cannot answer and the site query scans
-// calls or symbol_refs whole. The site queries join their rows to f, the files of the tree
+// calls or symbol_refs for the name. The site queries join their rows to f, the files of the tree
 // at the commit, so at the head commit the list is the same files the join keeps: the
 // filter changes no row, only how many rows the scan reads.
 type headBlobs struct {
 	oids []string
 	ok   bool
-	rows string // the table narrowed to the head's lake files, "" when they are not known
-}
-
-// from is the FROM item of table t: its rows in the head's lake files, else all of it.
-func (h headBlobs) from(t string) string {
-	if h.rows != "" {
-		return h.rows
-	}
-	return t
 }
 
 // in is " AND col IN (...)", " AND false" for a name no head file uses, or nothing when the
@@ -734,12 +739,11 @@ type useFiles func(use query.Use) headBlobs
 // usesOfName is useFiles of the one name every definition has; the zero value without a name.
 func usesOfName(r *query.Repo, c git.OID, name string) useFiles {
 	return func(use query.Use) headBlobs {
-		rows, _ := r.HeadRows(c, use)
 		if name == "" {
-			return headBlobs{rows: rows}
+			return headBlobs{}
 		}
 		oids, ok := r.HeadUses(c, use, name)
-		return headBlobs{oids, ok, rows}
+		return headBlobs{oids, ok}
 	}
 }
 
@@ -747,9 +751,8 @@ func usesOfName(r *query.Repo, c git.OID, name string) useFiles {
 // whole files, or of lines in them).
 func usesOfFiles(r *query.Repo, c git.OID, in func(path string) bool) useFiles {
 	return func(use query.Use) headBlobs {
-		rows, _ := r.HeadRows(c, use)
 		oids, ok := r.HeadUsesOf(c, use, in)
-		return headBlobs{oids, ok, rows}
+		return headBlobs{oids, ok}
 	}
 }
 
@@ -777,7 +780,7 @@ func addUses(p *parts, l langs, callers, refs bool, name string, of useFiles) {
 		p.sql("rc", refSitesSQL(l, name, of(query.UseRefs)))
 		files = append(files, "SELECT blob_oid FROM rc")
 	}
-	p.sql("us", `SELECT blob_oid, idx, kind, name, container, signature FROM `+of(query.UseSymbols).from("symbols")+` WHERE blob_oid IN (`+strings.Join(files, " UNION ")+`)`)
+	p.sql("us", `SELECT blob_oid, idx, kind, name, container, signature FROM symbols WHERE blob_oid IN (`+strings.Join(files, " UNION ")+`)`)
 	if callers {
 		p.sql("callers", callersSQL)
 	}
@@ -800,14 +803,16 @@ func addHistory(p *parts, call function.BuiltinCall) {
 	// of h from symbols, a few row groups of the table sorted by blob.
 	from := `FROM h JOIN nsym s ON s.blob_oid = h.new_oid
 WHERE `
-	if p.has("nsb") {
-		from = `FROM h JOIN symbols s ON s.blob_oid = h.new_oid
+	// Old versions are not blobs of the head tree, so they are read from the whole tables
+	// (main.symbols, main.comments), not from the ones narrowed to it (parts.tables).
+	if p.has("nsb") || len(p.tables) > 0 {
+		from = `FROM h JOIN main.symbols s ON s.blob_oid = h.new_oid
 WHERE s.blob_oid IN (SELECT new_oid FROM h) AND `
 	}
 	p.sql("v_s", `SELECT h.pos, h.path, s.blob_oid, s.idx, s.kind, s.container, s.signature, s.body_hash, s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line
 `+from+cond+` AND s.kind <> 'field'
 QUALIFY row_number() OVER (PARTITION BY h.pos, h.path, s.kind, s.container ORDER BY s.start_line, s.idx) = 1`, args...)
-	p.sql("v_dc", query.DocEndSQL(`SELECT blob_oid, idx FROM v_s WHERE name_line IS NULL`))
+	p.sql("v_dc", query.DocEndFromSQL("main.comments", `SELECT blob_oid, idx FROM v_s WHERE name_line IS NULL`))
 	p.sql("v", `SELECT vs.pos, vs.path, vs.kind, vs.container, vs.signature, vs.body_hash, vs.start_line, `+query.DeclLineFromSQL("vs", "dc.l")+` AS line, vs.end_line
 FROM v_s vs LEFT JOIN v_dc dc ON dc.blob_oid = vs.blob_oid AND dc.symbol_idx = vs.idx`)
 	p.sql("k", `SELECT DISTINCT path, kind, container FROM v`)
@@ -1279,8 +1284,7 @@ func addChange(ctx context.Context, r *query.Repo, c git.OID, call function.Buil
 			p.sql("chg", `SELECT * FROM (VALUES `+strings.Join(values, ", ")+`) v(path, lo, hi)`, args...)
 		}
 		// d is the changed symbols: each declaration a range overlaps, fields left to their type.
-		syms, _ := r.HeadRows(c, query.UseSymbols)
-		addSymbols(p, "d", `FROM chg JOIN f ON f.path = chg.path JOIN `+headBlobs{rows: syms}.from("symbols")+` s ON s.blob_oid = f.oid
+		addSymbols(p, "d", `FROM chg JOIN f ON f.path = chg.path JOIN symbols s ON s.blob_oid = f.oid
 WHERE s.kind <> 'field' AND s.start_line <= chg.hi AND s.end_line >= chg.lo
 QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.lo) = 1`)
 	}
@@ -1707,8 +1711,9 @@ func rustMacros(ctx context.Context, r *query.Repo, c git.OID) (macros, uses boo
 			return langs{}, err
 		}
 		defer f.Release()
-		rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT coalesce(bool_or(ti.kind = 'test_macro'), false), coalesce(bool_or(ti.kind = 'test_macro_use'), false) FROM (` + f.SQL + `) tf
-JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind IN ('test_macro', 'test_macro_use') WHERE ` + filerole.EndsWith("tf.path", filerole.RustExts) + ``, Args: f.Args})
+		narrowed := parts{tables: r.HeadTables(c)}
+		rd, err := r.Arrow(ctx, query.Named{SQL: narrowed.with(`SELECT coalesce(bool_or(ti.kind = 'test_macro'), false), coalesce(bool_or(ti.kind = 'test_macro_use'), false) FROM (` + f.SQL + `) tf
+JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind IN ('test_macro', 'test_macro_use') WHERE ` + filerole.EndsWith("tf.path", filerole.RustExts)), Args: f.Args})
 		if err != nil {
 			return langs{}, err
 		}

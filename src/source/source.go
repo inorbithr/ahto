@@ -58,6 +58,8 @@ type Server struct {
 	runner   *git.Runner
 	// forge asks GitHub and Gerrit for the review of a commit (GetReview).
 	forge *forge.Client
+	// pulls reads pull requests for GetPulls and WatchPulls (SetPulls).
+	pulls pullHub
 
 	ctx    context.Context // lives until Close; the held cat-file streams run under it
 	cancel context.CancelFunc
@@ -211,6 +213,7 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	srv := &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
 		blobs: blobs{held: map[string]*heldStream{}}, heavy: make(chan struct{}, 1), sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
 		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning))}
+	srv.pulls.start(ctx)
 	srv.workers = NewWorkers(s, &srv.public, logger)
 	if n := s.Limits.SearchBytes(); n > 0 {
 		srv.codeIndexes, srv.codeIndexLimit, srv.codeIndexBytes = newWholeLRU(codeIndexEntries, n), n-n/4, n // room for the paths and filters
@@ -339,7 +342,7 @@ func (s *Server) Loading() string {
 // held streams.
 func (s *Server) Close() error {
 	s.sync.Close()
-	s.cancel()
+	s.pulls.close(s.cancel)
 	s.workers.Close()
 	s.warmDone(nil)
 	s.poll.Wait()
@@ -938,6 +941,39 @@ func (st *state) repoAt(ctx context.Context, name, commit string) (*query.Repo, 
 		return h, nil
 	}
 	return nil, err
+}
+
+// CommitHolders is the ids of all repositories with each of the commits, sorted, by the commit as it
+// was asked for (12 hex digits or more of it). One that no repository has has no ids. An answer is
+// kept as holdersOfPath's is, and what is not kept is asked in one query.
+func (s *Server) CommitHolders(ctx context.Context, commits []string) (map[string][]string, error) {
+	st, release, err := s.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	key := func(c string) string { return "commit\x00" + st.snaps + "\x00" + c }
+	out := make(map[string][]string, len(commits))
+	var ask []string
+	for _, c := range commits {
+		if ids, ok := s.kept.get(key(c)); ok {
+			out[c] = ids.([]string)
+		} else {
+			ask = append(ask, c)
+		}
+	}
+	if len(ask) == 0 {
+		return out, nil
+	}
+	held, err := st.engine.HoldersOfCommits(ctx, ask)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range ask {
+		out[c] = held[c]
+		s.kept.add(key(c), held[c])
+	}
+	return out, nil
 }
 
 // holdersOfPath is the ids of the repositories whose default branch head has path, sorted.

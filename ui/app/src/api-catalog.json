@@ -1374,6 +1374,13 @@
   },
   {
     "tag": "source",
+    "name": "GetPulls",
+    "method": "GET",
+    "path": "/v1/source/pulls",
+    "description": "Where the pull requests of a GitHub repository listed in source.pulls.repos stand: the\nopen ones and those closed in the last day, or the named ones however old. It reads\nGitHub now, unless a read under 5 seconds old held what is asked. A repository that is\nnot listed is not found."
+  },
+  {
+    "tag": "source",
     "name": "GetReview",
     "method": "GET",
     "path": "/v1/source/review",
@@ -1552,6 +1559,14 @@
     "method": "POST",
     "path": "/v1/source/repositories/{repo}/sync",
     "description": "Crawls a repository again now, from the remote of its last crawl with that crawl's\nrefs and depth, then derives the read models and parses the new Go files. It returns\nthe job at once; a repository with a job already waiting or running gets that job."
+  },
+  {
+    "tag": "source",
+    "name": "WatchPulls",
+    "method": "GET",
+    "path": "/v1/source/pulls/watch",
+    "description": "Streams the state of the pull requests of a repository, as GetPulls answers it: first\nall of them, then after each read, once a minute, those that differ, often none, with\nthe time of that read. ahto reads GitHub only while somebody listens. State, not\nevents: what happened between two reads is not told apart.",
+    "stream": true
   },
   {
     "tag": "source",

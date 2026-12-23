@@ -54,6 +54,8 @@ const (
 	SourceService_GetSchema_FullMethodName        = "/ahto.source.v1.SourceService/GetSchema"
 	SourceService_GetBlame_FullMethodName         = "/ahto.source.v1.SourceService/GetBlame"
 	SourceService_WatchSnapshots_FullMethodName   = "/ahto.source.v1.SourceService/WatchSnapshots"
+	SourceService_GetPulls_FullMethodName         = "/ahto.source.v1.SourceService/GetPulls"
+	SourceService_WatchPulls_FullMethodName       = "/ahto.source.v1.SourceService/WatchPulls"
 	SourceService_StreamFileStats_FullMethodName  = "/ahto.source.v1.SourceService/StreamFileStats"
 	SourceService_StreamHistory_FullMethodName    = "/ahto.source.v1.SourceService/StreamHistory"
 	SourceService_StreamTimeLapse_FullMethodName  = "/ahto.source.v1.SourceService/StreamTimeLapse"
@@ -175,6 +177,16 @@ type SourceServiceClient interface {
 	// Streams the state of the lake: first the current one, then one message each time a
 	// crawl publishes. A page that receives one resolves its refs again.
 	WatchSnapshots(ctx context.Context, in *WatchSnapshotsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSnapshotsResponse], error)
+	// Where the pull requests of a GitHub repository listed in source.pulls.repos stand: the
+	// open ones and those closed in the last day, or the named ones however old. It reads
+	// GitHub now, unless a read under 5 seconds old held what is asked. A repository that is
+	// not listed is not found.
+	GetPulls(ctx context.Context, in *GetPullsRequest, opts ...grpc.CallOption) (*GetPullsResponse, error)
+	// Streams the state of the pull requests of a repository, as GetPulls answers it: first
+	// all of them, then after each read, once a minute, those that differ, often none, with
+	// the time of that read. ahto reads GitHub only while somebody listens. State, not
+	// events: what happened between two reads is not told apart.
+	WatchPulls(ctx context.Context, in *WatchPullsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchPullsResponse], error)
 	// Streams every file of the tree of a commit under a path, by path, with the fields of
 	// ListFileStats, in chunks, as DuckDB reads them: the first chunk arrives before the
 	// last file is read. Each message says how many files were sent and how many there are;
@@ -457,9 +469,38 @@ func (c *sourceServiceClient) WatchSnapshots(ctx context.Context, in *WatchSnaps
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SourceService_WatchSnapshotsClient = grpc.ServerStreamingClient[WatchSnapshotsResponse]
 
+func (c *sourceServiceClient) GetPulls(ctx context.Context, in *GetPullsRequest, opts ...grpc.CallOption) (*GetPullsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPullsResponse)
+	err := c.cc.Invoke(ctx, SourceService_GetPulls_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sourceServiceClient) WatchPulls(ctx context.Context, in *WatchPullsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchPullsResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[1], SourceService_WatchPulls_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchPullsRequest, WatchPullsResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type SourceService_WatchPullsClient = grpc.ServerStreamingClient[WatchPullsResponse]
+
 func (c *sourceServiceClient) StreamFileStats(ctx context.Context, in *StreamFileStatsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamFileStatsResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[1], SourceService_StreamFileStats_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[2], SourceService_StreamFileStats_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -478,7 +519,7 @@ type SourceService_StreamFileStatsClient = grpc.ServerStreamingClient[StreamFile
 
 func (c *sourceServiceClient) StreamHistory(ctx context.Context, in *StreamHistoryRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamHistoryResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[2], SourceService_StreamHistory_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[3], SourceService_StreamHistory_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -497,7 +538,7 @@ type SourceService_StreamHistoryClient = grpc.ServerStreamingClient[StreamHistor
 
 func (c *sourceServiceClient) StreamTimeLapse(ctx context.Context, in *StreamTimeLapseRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamTimeLapseResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[3], SourceService_StreamTimeLapse_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[4], SourceService_StreamTimeLapse_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -516,7 +557,7 @@ type SourceService_StreamTimeLapseClient = grpc.ServerStreamingClient[StreamTime
 
 func (c *sourceServiceClient) StreamActivity(ctx context.Context, in *StreamActivityRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamActivityResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[4], SourceService_StreamActivity_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[5], SourceService_StreamActivity_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -535,7 +576,7 @@ type SourceService_StreamActivityClient = grpc.ServerStreamingClient[StreamActiv
 
 func (c *sourceServiceClient) StreamUpkeep(ctx context.Context, in *StreamUpkeepRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamUpkeepResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[5], SourceService_StreamUpkeep_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[6], SourceService_StreamUpkeep_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -554,7 +595,7 @@ type SourceService_StreamUpkeepClient = grpc.ServerStreamingClient[StreamUpkeepR
 
 func (c *sourceServiceClient) StreamQuery(ctx context.Context, in *StreamQueryRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamQueryResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[6], SourceService_StreamQuery_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[7], SourceService_StreamQuery_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -623,7 +664,7 @@ func (c *sourceServiceClient) SetSyncSchedule(ctx context.Context, in *SetSyncSc
 
 func (c *sourceServiceClient) WatchSyncJobs(ctx context.Context, in *WatchSyncJobsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSyncJobsResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[7], SourceService_WatchSyncJobs_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[8], SourceService_WatchSyncJobs_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -765,6 +806,16 @@ type SourceServiceServer interface {
 	// Streams the state of the lake: first the current one, then one message each time a
 	// crawl publishes. A page that receives one resolves its refs again.
 	WatchSnapshots(*WatchSnapshotsRequest, grpc.ServerStreamingServer[WatchSnapshotsResponse]) error
+	// Where the pull requests of a GitHub repository listed in source.pulls.repos stand: the
+	// open ones and those closed in the last day, or the named ones however old. It reads
+	// GitHub now, unless a read under 5 seconds old held what is asked. A repository that is
+	// not listed is not found.
+	GetPulls(context.Context, *GetPullsRequest) (*GetPullsResponse, error)
+	// Streams the state of the pull requests of a repository, as GetPulls answers it: first
+	// all of them, then after each read, once a minute, those that differ, often none, with
+	// the time of that read. ahto reads GitHub only while somebody listens. State, not
+	// events: what happened between two reads is not told apart.
+	WatchPulls(*WatchPullsRequest, grpc.ServerStreamingServer[WatchPullsResponse]) error
 	// Streams every file of the tree of a commit under a path, by path, with the fields of
 	// ListFileStats, in chunks, as DuckDB reads them: the first chunk arrives before the
 	// last file is read. Each message says how many files were sent and how many there are;
@@ -897,6 +948,12 @@ func (UnimplementedSourceServiceServer) GetBlame(context.Context, *GetBlameReque
 }
 func (UnimplementedSourceServiceServer) WatchSnapshots(*WatchSnapshotsRequest, grpc.ServerStreamingServer[WatchSnapshotsResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchSnapshots not implemented")
+}
+func (UnimplementedSourceServiceServer) GetPulls(context.Context, *GetPullsRequest) (*GetPullsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPulls not implemented")
+}
+func (UnimplementedSourceServiceServer) WatchPulls(*WatchPullsRequest, grpc.ServerStreamingServer[WatchPullsResponse]) error {
+	return status.Error(codes.Unimplemented, "method WatchPulls not implemented")
 }
 func (UnimplementedSourceServiceServer) StreamFileStats(*StreamFileStatsRequest, grpc.ServerStreamingServer[StreamFileStatsResponse]) error {
 	return status.Error(codes.Unimplemented, "method StreamFileStats not implemented")
@@ -1314,6 +1371,35 @@ func _SourceService_WatchSnapshots_Handler(srv interface{}, stream grpc.ServerSt
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SourceService_WatchSnapshotsServer = grpc.ServerStreamingServer[WatchSnapshotsResponse]
 
+func _SourceService_GetPulls_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPullsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).GetPulls(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_GetPulls_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).GetPulls(ctx, req.(*GetPullsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SourceService_WatchPulls_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchPullsRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(SourceServiceServer).WatchPulls(m, &grpc.GenericServerStream[WatchPullsRequest, WatchPullsResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type SourceService_WatchPullsServer = grpc.ServerStreamingServer[WatchPullsResponse]
+
 func _SourceService_StreamFileStats_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(StreamFileStatsRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -1601,6 +1687,10 @@ var SourceService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _SourceService_GetBlame_Handler,
 		},
 		{
+			MethodName: "GetPulls",
+			Handler:    _SourceService_GetPulls_Handler,
+		},
+		{
 			MethodName: "AddRepository",
 			Handler:    _SourceService_AddRepository_Handler,
 		},
@@ -1633,6 +1723,11 @@ var SourceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "WatchSnapshots",
 			Handler:       _SourceService_WatchSnapshots_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "WatchPulls",
+			Handler:       _SourceService_WatchPulls_Handler,
 			ServerStreams: true,
 		},
 		{

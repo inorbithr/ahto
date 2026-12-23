@@ -760,6 +760,102 @@ do not count (`TestReviewedNote`, with the shape of markdown.tsx:185). The reaso
 `aside_reason` (security.proto field 25, `query.Finding.AsideReason`, set from `Hit.Reason`), so the API answer
 carries it (`TestAsideReason`).
 
+## Red team (2026-12-22): the never_share list held for lists, not for every record that names a repository
+
+Diagram: art-777aaa4dae151eb7b3a1 (drawn with the fix in #1990); art-977ba7cae4ddba4f8a32 (#1998)
+
+**What was believed.** RFC 0062 says that nothing about a repository on the `never_share` list leaves
+the node: a remote call that names one is refused, and an answer about many repositories has the
+listed ones taken out.
+
+**Method.** Code reading of the request check and the answer filter (`src/identity/authorize.go`), then
+in-process tests with the real task store and an invented repository. The attackers assumed are a
+signed-out visitor of a public gateway, and a remote caller with the admin role, whom the list also
+bars. No running node was attacked.
+
+**Result.** The filter worked on rows of a list, but it decided by field names, one case at a time. Five
+kinds of record were not covered:
+
+- An answer that is one record. A visitor could read the run record of a function that ran on a listed
+  repository: its status, times, repository id and error text. Medium (CVSS 4.0
+  `AV:N/AC:L/AT:P/PR:N/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N`, vector set by hand).
+- A record about several repositories. A task linked from an open one showed its title and state, and the
+  history of a deleted task could still be read by its id. Medium, same vector.
+- A request that names a task in a field the check did not read, such as the two ends of a link. A remote
+  admin who knew the id of such a task could read its title. Low.
+- An artifact of a listed project. Medium.
+- A child task that names no repository itself, although the task above it belongs to a listed one. Low.
+  The Engineer stated this one and the red team read it in the code; the proof is the fix's own tests.
+
+All five were in v0.2.10. The first four were shown in process.
+
+**What was built.** #1987 (`685accc2`) judges a single record like a row. #1990 (`7a436b13`) replaces the
+separate cases with one list of naming fields, used for requests and for answers, and judges a record by
+every repository it names. #1998 (`04e1d94f`) judges a task by its issue and by every task above it.
+Two changes of the same kind came with the same work: #1993 (`4cd22668`) judges a file by the projects that
+hold it, and #2014 (`3f9fda5f`) is about the names of removed repositories. `TestEveryNamingFieldIsJudged` fails when a new API field names a repository, a task or an
+artifact and is not judged. The other tests are in `src/identity/neverrecord_test.go`, `rtlinks_test.go`
+and `nevertree_test.go`.
+
+The red team reviewed each head, broke the fixes on purpose to see the tests fail, and checked each squash
+tree. First released in v0.2.11 (`6017f32e`), which the demo runs (one signed-out GET, 2026-12-23).
+Not proven live: a second node and a signed-in person against a running node with a list.
+
+**Lesson.** A filter that lists the cases it knows is open for the next one. Name the fields once, use them
+in both directions, and let a test fail when a new field is not in the list.
+
+## Red team (2026-12-22): three ways a peer's standing was read wrongly
+
+Diagram: art-2fc3c3e7d1b1dcbee4ae (#1988); art-56d061d6185d73b3e7bf (#2009)
+
+**What was believed.** An admin's approval of a waiting device checks the key in its request; a node whose
+membership ended is disconnected at the next check; and a node removed from the membership log stays out.
+
+**Method.** Code reading of `src/p2p`, then in-process tests with nodes on loopback made by the test
+itself. The attackers assumed are a device that asks to join and a former member.
+
+**Result.** All three are Low, and none gave a stranger access.
+
+- **Admitting a device.** A peer id has two written forms. With the second form the waiting request was not
+  found, so the check of its key did not run. An admin still had to approve, and no right was gained.
+- **A member whose time had ended** kept its open connection past the regular check while it held a pairing
+  slot. Its streams were already limited to joining, and the paths that give out data ask for membership
+  on each request, so the gain was a later disconnection.
+- **A removal and an older node.** When the membership log asked for a newer version of ahto, an older node
+  left every decision to the older rules. A removed node could then connect again if those rules still
+  knew it. The removed node cannot cause this state; an entry by an admin does.
+
+**What was built.** #1988 (`28935e52`) reads both forms of a peer id the same way, and closes the connections
+outside the pairing slot while the pairing itself goes on. #2009 (`3b5b9231`) keeps each removal, and each
+end of an admission, that the node has already read. What an older node cannot read is written in RFC 0014,
+section 2026-12-23. Tests: `admit_form_test.go`, `enforce_slot_test.go` and `rtfallback_test.go` in
+`src/p2p`; the red team's own tests pass on the release source. First released in v0.2.11. Not proven
+live: two nodes with different versions on one network.
+
+**Lesson.** When a node cannot read all of a record, the part it has read still counts, above all a removal.
+
+## Red team (2026-12-21): a private artifact was hidden in one read and open in the others
+
+Diagram: art-4a28465cea049839260d
+
+**What was believed.** A private artifact is seen by those who may write tasks on the node; a reader sees
+what the network's peers see (RFC 0066).
+
+**Method.** Code reading on main `c5fa3f75`, then an in-process test that asks every read method as a
+signed-in caller with read rights only.
+
+**Result.** Only `WatchArtifacts` applied the rule. `GetArtifact`, `ListArtifacts`, `ListVersions`,
+`ListComments`, `ListArtifactOps` and `GetBlob` answered such a caller in full. Medium (CVSS 4.0
+`AV:N/AC:L/AT:P/PR:L/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N`, vector set by hand; higher when the content is
+sensitive). The artifact API was first released in v0.2.10, with this gap.
+
+**What was built.** #1956 (`14f18927`): every read follows one rule. To a reader without the right, a private
+artifact and its files are not found, and the list leaves it out. Content added while an artifact was
+private stays hidden after it is shared again. The limits that remain are in RFC 0066. The red team's
+probes passed on the merged head and again on the source of v0.2.11, the first release with the fix.
+
+**Lesson.** A rule for who may read belongs in the store that all reads share, not in one method.
+
 ## Red team (2026-12-21): the founder's first sign-in trusted any caller on the loopback socket
 
 **What was believed.** #1943 (founder_signs_in_first) lets a freshly founded network's first

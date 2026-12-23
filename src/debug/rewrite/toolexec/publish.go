@@ -114,7 +114,7 @@ const batchSites = 4000
 // Publish sends a build's site table to the gateway's receiver (its --otlp-listen address,
 // loopback), replacing the table the version had. sites must be in file order, as
 // BuildSites answers them.
-func Publish(ctx context.Context, receiver, service, version string, sites []rewrite.Site) error {
+func Publish(ctx context.Context, receiver, service, version, revision string, sites []rewrite.Site) error {
 	u := strings.TrimSuffix(receiver, "/")
 	if !strings.Contains(u, "://") {
 		u = "http://" + u
@@ -125,7 +125,7 @@ func Publish(ctx context.Context, receiver, service, version string, sites []rew
 		for n < len(sites) && sites[n].File == sites[n-1].File {
 			n++
 		}
-		if err := post(ctx, u+"/v1/sites", map[string]any{"service": service, "version": version, "reset": first, "sites": sites[:n]}); err != nil {
+		if err := post(ctx, u+"/v1/sites", map[string]any{"service": service, "version": version, "revision": revision, "reset": first, "sites": sites[:n]}); err != nil {
 			return err
 		}
 		sites, first = sites[n:], false
