@@ -75,6 +75,9 @@ type Engine struct {
 	// the macros, made before the first statement that names one.
 	macroOnce sync.Once
 	macroErr  error
+	// headFilesOnce chooses the body of head_files (headFiles).
+	headFilesOnce sync.Once
+	headFilesErr  error
 
 	// head_reach, the commits each repository's default branch reaches (heads.go), made
 	// on first use; headFilled holds the repositories it has rows for.
@@ -144,7 +147,8 @@ var latest = map[string]struct{ key, order string }{
 //     under repo@rev first).
 //   - head_tree(repo): a scalar, the root tree of the commit the default branch of the
 //     repository's last snapshot points at, or the commit of a detached HEAD.
-//   - head_files(repo): the columns of files_at, for head_tree(repo).
+//   - head_files(repo): the columns of files_at, for head_tree(repo). It reads tree_files
+//     alone once headFiles has seen that tree_files has the head of every repository.
 var macros = []string{
 	// files_at reads tree_files when it has the root, and walks tree_entries otherwise:
 	// the walk starts from nothing when tree_files has the root. DuckDB still scans
@@ -193,6 +197,19 @@ WHERE mode <> 'head' AND h.arg = repo || '@' || mode`,
 SELECT * FROM files_at(head_tree(repo))`,
 }
 
+// headFilesFlat is head_files with no walk, for a lake whose tree_files has every head.
+// files_at reads all of tree_entries even when its walk starts from nothing: on golang/go
+// that spilled gigabytes and ran out of memory for a question with LIMIT 2.
+const headFilesFlat = `CREATE OR REPLACE MACRO head_files(repo) AS TABLE
+SELECT path, mode, kind, oid FROM tree_files WHERE tree_oid = head_tree(repo)`
+
+// headsNotListed counts the heads tree_files does not have: a repository crawled a moment
+// ago, before the derive stage. The empty tree (SHA-1 and SHA-256) has no files to list.
+const headsNotListed = `SELECT count(*) FROM (SELECT DISTINCT head_tree(repo_id) AS oid FROM repositories) h
+WHERE h.oid IS NOT NULL
+  AND h.oid NOT IN ('4b825dc642cb6eb9a060e54bf8d69288fbee4904', '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321')
+  AND NOT EXISTS (SELECT 1 FROM tree_files t WHERE t.tree_oid = h.oid)`
+
 // macroNames are the names of macros, in lower case.
 var macroNames = []string{"files_at", "commits_of", "head_tree", "head_files"}
 
@@ -211,10 +228,38 @@ func (e *Engine) withMacros(ctx context.Context, q string) error {
 	if !slices.ContainsFunc(macroNames, func(n string) bool { return strings.Contains(lower, n) }) {
 		return nil
 	}
-	if err := e.makeMacros(ctx); err != nil || !strings.Contains(lower, "commits_of") {
+	if err := e.makeMacros(ctx); err != nil {
 		return err
 	}
+	if strings.Contains(lower, "head_files") {
+		if err := e.headFiles(ctx); err != nil {
+			return err
+		}
+	}
+	if !strings.Contains(lower, "commits_of") {
+		return nil
+	}
 	return e.fillArgs(ctx, q)
+}
+
+// headFiles takes the walk out of head_files when no head needs it, once per engine: the
+// engine reads one manifest, so the answer does not change.
+func (e *Engine) headFiles(ctx context.Context) error {
+	e.headFilesOnce.Do(func() {
+		ctx := context.WithoutCancel(ctx)
+		var missing int64
+		if err := e.db.QueryRowContext(ctx, headsNotListed).Scan(&missing); err != nil {
+			e.headFilesErr = fmt.Errorf("query: head_files: %w", err)
+			return
+		}
+		if missing > 0 {
+			return
+		}
+		if _, err := e.db.ExecContext(ctx, headFilesFlat); err != nil {
+			e.headFilesErr = fmt.Errorf("query: head_files: %w", err)
+		}
+	})
+	return e.headFilesErr
 }
 
 // makeMacros creates head_reach and the macros, once per engine.
