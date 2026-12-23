@@ -99,6 +99,27 @@ func (g *Gateway) allowWrite(ctx context.Context, surface string, c *Caller) err
 	return errWriteToken
 }
 
+// allowHere gates every call of a Local.ThisMachineOnly service: the caller is on this
+// machine, and with sign-in off it sends the gateway's write token, reads too, because a
+// loopback or published-port address alone proves nothing behind a proxy or in a container.
+// A call with no Caller is refused.
+func (g *Gateway) allowHere(ctx context.Context, surface string, c *Caller) error {
+	switch {
+	case !c.ThisMachine():
+		return errNotThisMachine
+	case g.opts.Authorize != nil:
+		return nil
+	case g.writeToken == "" || c.WriteToken == "":
+		return errHereToken
+	}
+	return g.checkWriteToken(ctx, surface, c.WriteToken)
+}
+
+var (
+	errNotThisMachine = ReasonStatus(codes.PermissionDenied, ReasonNotThisMachine, "this service answers only callers on the machine that runs the gateway", nil)
+	errHereToken      = ReasonStatus(codes.PermissionDenied, ReasonWriteToken, "sign-in is off, so every call to this service, reads too, needs the gateway's write token in the Ahto-Write header. `ahto write-token` prints it", nil)
+)
+
 // trustedPeer reports whether the socket address addr is in protocol.trusted_proxies.
 func (g *Gateway) trustedPeer(addr string) bool { return inPrefixes(g.trusted, addr) }
 
@@ -200,6 +221,11 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	v := visitOf(ctx)
 	if err := g.admitCall(v, surface); err != nil {
 		return nil, err
+	}
+	if b.here {
+		if err := g.allowHere(ctx, surface, CallerOf(ctx)); err != nil {
+			return nil, err
+		}
 	}
 	if !ChangesNothing(rpc, req, g.opts.Builtin) || (g.settings.AllowRemote && RunsCallerCode(rpc)) {
 		if err := g.allowWrite(ctx, surface, CallerOf(ctx)); err != nil {

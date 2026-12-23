@@ -17,6 +17,9 @@ func TestEveryRpcDeclaresANeed(t *testing.T) {
 	// The identity rpcs a signed-in person calls on its own, and the ones a visitor without
 	// a session may: named here so adding one is a visible change.
 	session := []string{"GetSession", "SignOut", "SignQuorumRequest", "RevokeSession", "AddCredential", "GetPerson", "ListCredentials", "ListSessions", "LiftSuspension"}
+	// The history rpcs serve only the caller's own rows, so any signed-in person calls them
+	// (atlas/rfc/0053).
+	history := []string{"GetHistoryStatus", "HasHistoryParts", "PutHistoryBatch", "ListHistorySessions", "ListHistoryEvents", "GetHistoryPart", "ForgetHistory"}
 	public := []string{"CreateSignInChallenge", "VerifySignIn", "CreateOneTimeCode", "AcceptInvite", "PeekInvite",
 		"StartProviderSignIn", "FinishProviderSignIn", "CompleteSignIn", "WatchSignIn", "CancelSignIn", "BindDeviceKey"} // RFC 0059
 	rpcs := CatalogRpcs()
@@ -27,6 +30,7 @@ func TestEveryRpcDeclaresANeed(t *testing.T) {
 		full, n := string(rpc.Method.FullName()), Needs(rpc)
 		name := string(rpc.Method.Name())
 		own := rpc.Method.Parent().FullName() == "ahto.identity.v1.IdentityService"
+		theirs := rpc.Method.Parent().FullName() == "ahto.history.v1.HistoryService" && slices.Contains(history, name)
 		if n == optionsv1.Need_NEED_UNSPECIFIED || NeedName(n) == "" {
 			t.Errorf("%s declares no (ahto.options.v1.needs)", full)
 			continue
@@ -49,10 +53,10 @@ func TestEveryRpcDeclaresANeed(t *testing.T) {
 		if n == optionsv1.Need_NEED_PUBLIC != (own && slices.Contains(public, name)) {
 			t.Errorf("%s: public is the sign-in rpcs and no other, has %s", full, NeedName(n))
 		}
-		if n == optionsv1.Need_NEED_SESSION != (own && slices.Contains(session, name)) {
-			t.Errorf("%s: session is the listed identity rpcs and no other, has %s", full, NeedName(n))
+		if n == optionsv1.Need_NEED_SESSION != (own && slices.Contains(session, name) || theirs) {
+			t.Errorf("%s: session is the listed identity and history rpcs and no other, has %s", full, NeedName(n))
 		}
-		if !own && (n == optionsv1.Need_NEED_PUBLIC || n == optionsv1.Need_NEED_SESSION) {
+		if !own && (n == optionsv1.Need_NEED_PUBLIC || n == optionsv1.Need_NEED_SESSION && !theirs) {
 			t.Errorf("%s is not an identity rpc but needs %s", full, NeedName(n))
 		}
 	}

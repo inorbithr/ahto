@@ -31,6 +31,9 @@ const ServerName = "ahto"
 func (g *Gateway) buildMCP(t *table) {
 	var entries []toolEntry
 	for _, rpc := range t.rpcs {
+		if g.thisMachineOnly(rpc) {
+			continue
+		}
 		if !(Policy{Allow: g.settings.MCP.Allow, Deny: g.settings.MCP.Deny}).Allows(rpc.Name, rpc.Short, rpc.Tool) {
 			continue
 		}

@@ -920,7 +920,7 @@ Diagram: art-251c8fb90e5ced10204f (artifacts/diagrams/history-store-first-slice.
   bytes left because of the size and when, how many because of age, and how full the store is, so
   a client can warn at 80 percent before anything goes.
 - `store_full` means only that the disk itself is full.
-- A part goes when no kept event names it.
+- A part goes when no kept event names it (a part that waits for its event: see below).
 - The limit counts the bytes of kept rows and compressed parts, not the size of the file: a
   DuckDB file does not shrink until it is rewritten.
 
@@ -947,6 +947,71 @@ session creates it.
 
 Every method needs a sign-in, answers only its caller's own rows (another owner's session is
 `NOT_FOUND`, for an admin too) and is in no MCP tool, not in GraphQL and not in `Call`.
+
+### A large row, and a row that grows
+
+- A row larger than one batch comes as several batches, its parts before its event. A part that no
+  kept event names waits at least 15 minutes; then it may go. Sending a part again that no event
+  names starts its wait again. `HasHistoryParts` does not, so an event can still meet a part that
+  was removed: it is refused as `BAD_REFERENCE`, and the client sends the part again. A forget
+  removes every part that no kept event names, the waiting ones too.
+- A request's row is sent at its start and again at its end. `HistoryEvent.version` orders the two:
+  for one id a higher version replaces the row whole, the same or a lower one counts as known.
+  "A kept event never changes" therefore reads "only a higher version replaces it". Lists and counts
+  show rows, never versions.
+- A day that is sealed already (not built yet) takes a higher version into its later file, and for
+  one id the later file wins, by version. Joining the files of a day drops the older row.
+- A forgotten id stays refused, whatever its version. For that a forget keeps the ids of the rows it
+  removed, and nothing else of them.
+
+### Field limits
+
+`tool`, `model` and `source` are at most 256 bytes; `file` and `error` at most 4096, like `text`;
+ids 128, `kind` 32, `program` 64, a session's title 256. A row over a limit is refused and the
+reason says so.
+
+### Which callers are this machine
+
+The history service is for this machine only, on every call, reads too.
+
+- With sign-in on, the grants decide, as for every other service, and the caller must also be this
+  machine.
+- With sign-in off, a call needs the write token, as a write does. A loopback address alone proves
+  nothing: a proxy on the same host, or a container's published port, makes a stranger look local.
+  The rows then belong to one owner, `local`.
+- With no write token to check against, every call is refused. A caller that is not this machine is
+  refused with `not_this_machine`, also with `protocol.allow_remote` on and the right token.
+
+### The container rule and its method
+
+In a container every request arrives from the bridge, not from loopback. `history.container_peer`
+names the one address the published port arrives from. A request counts as this machine when its
+socket peer is that address, its `Host` and `Origin` are this machine's, no proxy marked it and it
+is not gRPC. A range is refused, because it would admit every container in it. So the rule covers
+the REST paths only.
+
+The written method is `scripts/history-container-rule.sh`: it runs a gateway in a container with the
+port published on loopback, calls it from the host (served), from another container and with a
+foreign `Host` (refused). ahto cannot see from inside how the port was published, so publishing it
+on `127.0.0.1` only is the operator's part, and the write token is still asked for.
+
+### A clock that is ahead
+
+A container's clock drifts from its host's. A time up to a minute after the store's clock is taken
+as the store's time; a later one counts as none, as above. An event without a time is refused when
+everything or its own session was forgotten, not because another session was.
+
+### Not yet: agent credentials
+
+With sign-in on, every history call needs `session`. An agent credential of the same person is a
+session like any other, so it reaches that person's history over REST and gRPC. "The agents never
+hold the credential" is therefore not enforced by this slice; it needs a way for the node to tell
+the two apart.
+
+### Forgetting in this slice
+
+A forget writes `history_forgotten` first, deletes, rewrites the file and only then records that it
+is done; it answers after that. At start every forget without that record runs again.
 
 Not in this slice: forgetting one row, sealing finished days into Parquet, search and the MCP
 tool.

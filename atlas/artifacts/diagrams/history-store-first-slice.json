@@ -15,8 +15,16 @@
       "to": "svc"
     },
     {
+      "from": "cli",
+      "label": "starts",
+      "state": "new",
+      "style": "flow",
+      "to": "svc"
+    },
+    {
       "from": "svc",
       "label": "new part",
+      "state": "new",
       "style": "call",
       "to": "scan"
     },
@@ -41,7 +49,7 @@
       "to": "mcp"
     }
   ],
-  "height": 332,
+  "height": 340,
   "kind": "diagram",
   "nodes": [
     {
@@ -55,33 +63,45 @@
       "y": 140
     },
     {
-      "detail": "sign-in, need session; REST and gRPC only",
+      "detail": "sign-in, need session; this machine only",
       "h": 64,
       "id": "gw",
       "kind": "gateway",
       "name": "Gateway",
+      "state": "changed",
       "w": 220,
       "x": 260,
       "y": 140
     },
     {
-      "detail": "loopback check, owner from sign-in",
+      "detail": "owner from sign-in; REST and gRPC",
       "h": 64,
       "id": "svc",
       "kind": "app",
       "name": "HistoryService",
-      "note": "proto first, store next",
       "state": "new",
       "w": 220,
       "x": 540,
       "y": 140
     },
     {
-      "detail": "scan each new part once",
+      "detail": "history.* settings, off until on",
+      "h": 56,
+      "id": "cli",
+      "kind": "app",
+      "name": "cli wiring, settings",
+      "state": "new",
+      "w": 220,
+      "x": 540,
+      "y": 260
+    },
+    {
+      "detail": "HasSecret: scan each new part once",
       "h": 56,
       "id": "scan",
       "kind": "app",
       "name": "secscan",
+      "state": "changed",
       "w": 220,
       "x": 540,
       "y": 30
@@ -106,7 +126,7 @@
       "state": "new",
       "w": 240,
       "x": 820,
-      "y": 250
+      "y": 260
     },
     {
       "detail": "service is kept out by code",
@@ -119,7 +139,7 @@
       "y": 260
     }
   ],
-  "text": "Client Inspector (masks, splits into parts)\nGateway (sign-in, need session; REST and gRPC only)\nHistoryService (loopback check, owner from sign-in) (new): proto first, store next\nsecscan (scan each new part once)\nhistory.duckdb (events, parts, sessions, forgotten) (new)\nEnd of history (keep_days 30, max_bytes 2 GB, oldest first) (new)\nMCP, GraphQL, Call (service is kept out by code)\nClient Inspector → Gateway: parts and events\nGateway → HistoryService: /v1/history (new)\nHistoryService → secscan: new part\nHistoryService → history.duckdb: one transaction (new)\nEnd of history → history.duckdb: removes oldest, counts (new)\nGateway → MCP, GraphQL, Call: never offered",
+  "text": "Client Inspector (masks, splits into parts)\nGateway (sign-in, need session; this machine only) (changed)\nHistoryService (owner from sign-in; REST and gRPC) (new)\ncli wiring, settings (history.* settings, off until on) (new)\nsecscan (HasSecret: scan each new part once) (changed)\nhistory.duckdb (events, parts, sessions, forgotten) (new)\nEnd of history (keep_days 30, max_bytes 2 GB, oldest first) (new)\nMCP, GraphQL, Call (service is kept out by code)\nClient Inspector → Gateway: parts and events\nGateway → HistoryService: /v1/history (new)\ncli wiring, settings → HistoryService: starts (new)\nHistoryService → secscan: new part (new)\nHistoryService → history.duckdb: one transaction (new)\nEnd of history → history.duckdb: removes oldest, counts (new)\nGateway → MCP, GraphQL, Call: never offered",
   "title": "ahto history store, first slice",
   "width": 1076
 }

@@ -191,6 +191,10 @@ type Local struct {
 	Files *protoregistry.Files
 	// Timeout bounds one unary call. Zero means DefaultTimeout.
 	Timeout time.Duration
+	// ThisMachineOnly keeps the service for callers on this machine (Caller.ThisMachine; with
+	// sign-in off they send the write token on every call, reads too) and out of MCP and
+	// GraphQL: data that no one else may read and no tool may carry (history).
+	ThisMachineOnly bool
 }
 
 // Gateway holds the backends and the table of what they offer.
@@ -233,6 +237,7 @@ type backend struct {
 	conn                       *grpc.ClientConn
 	unary                      grpc.ClientConnInterface         // a Local's unary calls: inproc.Direct, in the caller's goroutine
 	local                      []protoreflect.ServiceDescriptor // set for a Local
+	here                       bool                             // Local.ThisMachineOnly
 
 	services []protoreflect.ServiceDescriptor
 	err      error
@@ -592,7 +597,7 @@ func (l Local) backend(pipe *inproc.Pipe) (*backend, error) {
 	if !ok {
 		return nil, errors.New(l.Desc.ServiceName + " is not a service")
 	}
-	b := &backend{name: l.Name, address: "in-process", descriptors: descriptorsLocal, timeout: l.Timeout, conn: pipe.Conn, unary: pipe.Direct, local: []protoreflect.ServiceDescriptor{sd}}
+	b := &backend{name: l.Name, address: "in-process", descriptors: descriptorsLocal, timeout: l.Timeout, conn: pipe.Conn, unary: pipe.Direct, local: []protoreflect.ServiceDescriptor{sd}, here: l.ThisMachineOnly}
 	if b.timeout <= 0 {
 		b.timeout = DefaultTimeout
 	}
@@ -742,4 +747,14 @@ func reflectServices(ctx context.Context, conn *grpc.ClientConn) ([]protoreflect
 		out = append(out, sd)
 	}
 	return out, nil
+}
+
+// thisMachineOnly reports whether rpc belongs to a Local.ThisMachineOnly service.
+func (g *Gateway) thisMachineOnly(rpc *transcode.Rpc) bool {
+	for _, b := range g.backends {
+		if b.name == rpc.Backend {
+			return b.here
+		}
+	}
+	return false
 }
