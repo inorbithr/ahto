@@ -287,7 +287,7 @@ func (t *tsx) dartImport(n *tsn) {
 
 // dartQual is what stands before a called name, as one plain path: "a?.b!." is a.b.
 func dartQual(s string) string {
-	s = strings.Join(strings.Fields(s), "")
+	s = strings.Join(strings.Fields(receiver(s)), "")
 	s = strings.ReplaceAll(strings.ReplaceAll(s, "?.", "."), "!.", ".")
 	return strings.TrimRight(s, "?!.")
 }
