@@ -771,11 +771,15 @@ At start, every forget without `done_at` runs again from step 2. The answer to `
 
 - A row: its id, for good.
 - A session, a project, everything: only rows whose `happened` is not after `at_time`. New work in
-  the same project is accepted. `at_time` is set by the store in step 1: the time then, or the
-  newest `happened` among the rows being forgotten if a wrong clock put that later.
+  the same project is accepted. `at_time` is the store's own time in step 1.
 - A row without a time of its own takes the time of the line before it in the file. If there is
   none, it is refused once something from its file was forgotten, because nothing tells an old line
   from a new one.
+- A time later than the store's clock when the row arrives comes from a wrong clock. It counts as no
+  time of its own, so the rule above decides. No stored `happened` is therefore later than the
+  store's clock, so neither `at_time` nor `newest` can lie in the future and refuse new work. The row
+  does not get its arrival time instead: a later import would give it a newer one and bring a
+  forgotten row back.
 
 **Files without record ids**
 
@@ -871,7 +875,8 @@ year, not after somebody finds the search slow.
 6. `ForgetHistory` over DuckDB, files and lessons, then a complete import: nothing comes back. Also:
    a file without record ids that was shortened, reordered and written again brings nothing back,
    and its new lines are taken; new work after forgetting a session, a project and everything is
-   accepted; ahto killed at every step finishes the forget at its next start; and a search for the
+   accepted; a row dated years ahead is forgotten with its project, new work there is accepted at
+   once, and a complete import does not bring the row back; ahto killed at every step finishes the forget at its next start; and a search for the
    forgotten words in the raw bytes of every file in the folder finds nothing after `done_at`, for an
    open and for a sealed day.
 7. Lessons: refused without a proof that exists and an `applies_when`.
