@@ -435,8 +435,9 @@ export type GetHistoryStatusResponse = Message<"ahto.history.v1.GetHistoryStatus
   maxBytes: bigint;
 
   /**
-   * What counts against max_bytes: the kept rows and the parts as compressed. The file on
-   * disk can be larger until it is rewritten.
+   * What counts against max_bytes: the kept rows and their parts as compressed. Parts that
+   * wait for their event have a limit of their own. The file on disk can be larger until it
+   * is rewritten.
    *
    * @generated from field: uint64 used_bytes = 4;
    */

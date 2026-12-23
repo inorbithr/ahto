@@ -168,8 +168,9 @@ pub struct GetHistoryStatusResponse {
     /// history.max_bytes, for each owner; 0 keeps with no end by size.
     #[prost(uint64, tag="3")]
     pub max_bytes: u64,
-    /// What counts against max_bytes: the kept rows and the parts as compressed. The file on
-    /// disk can be larger until it is rewritten.
+    /// What counts against max_bytes: the kept rows and their parts as compressed. Parts that
+    /// wait for their event have a limit of their own. The file on disk can be larger until it
+    /// is rewritten.
     #[prost(uint64, tag="4")]
     pub used_bytes: u64,
     /// used_bytes in percent of max_bytes, so a client can warn at 80. 0 without a limit.

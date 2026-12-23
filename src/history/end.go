@@ -13,6 +13,14 @@ import (
 // orphanAge is how long a part that no event names waits for its event.
 const orphanAge = 15 * time.Minute
 
+// MaxWaitingBytes is the most one owner's parts hold, compressed, that no event has named
+// yet; past it the ones put first go. They are counted apart from max_bytes, so parts whose
+// event never comes push no kept history out.
+const MaxWaitingBytes = 64 << 20
+
+// rewriteEvery is how often the end of old rows may write the file anew.
+const rewriteEvery = 24 * time.Hour
+
 // removed counts what left.
 type removed struct{ events, parts, bytes int64 }
 
@@ -47,6 +55,9 @@ func remove(ctx context.Context, tx *sql.Tx, owner, where string, args ...any) (
 	if _, err := tx.ExecContext(ctx, "DELETE FROM history_events WHERE owner = ? AND ("+where+")", match...); err != nil { //nolint:gosec // this package's SQL
 		return out, err
 	}
+	if err := left(ctx, tx); err != nil {
+		return out, err
+	}
 	_, err := tx.ExecContext(ctx, "DELETE FROM history_sessions WHERE owner = ? AND id NOT IN (SELECT session_id FROM history_events WHERE owner = ?)", owner, owner)
 	return out, err
 }
@@ -62,19 +73,59 @@ func unnamed(ctx context.Context, tx *sql.Tx, owner string, before time.Time) (r
 	if out.parts == 0 {
 		return out, nil
 	}
+	if err := left(ctx, tx); err != nil {
+		return out, err
+	}
 	_, err := tx.ExecContext(ctx, "DELETE"+q, owner, before, owner)
 	return out, err
 }
 
-// used is what counts against max_bytes.
+// left notes that the file holds bytes of rows that are gone, until compact.
+func left(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, "UPDATE history_file SET removed = true WHERE NOT removed")
+	return err
+}
+
+// trimWaiting removes the owner's waiting parts past most bytes, the ones put first.
+func trimWaiting(ctx context.Context, tx *sql.Tx, owner string, most int64) error {
+	var n int64
+	if err := tx.QueryRowContext(ctx, "SELECT coalesce(sum(stored_bytes), 0)::BIGINT FROM history_parts WHERE owner = ? AND waiting", owner).Scan(&n); err != nil || n <= most {
+		return err
+	}
+	if err := left(ctx, tx); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM history_parts WHERE owner = ? AND waiting AND part_no IN (SELECT part_no FROM (
+		SELECT part_no, sum(stored_bytes) OVER (ORDER BY put_at DESC, part_no DESC) AS kept FROM history_parts WHERE owner = ? AND waiting) WHERE kept > ?)`, owner, owner, most)
+	return err
+}
+
+// used is what counts against max_bytes: not the parts that wait for their event.
 func used(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, owner string,
 ) (int64, error) {
 	var n int64
 	err := q.QueryRowContext(ctx, `SELECT ((SELECT coalesce(sum(size), 0) FROM history_events WHERE owner = ?) +
-		(SELECT coalesce(sum(stored_bytes), 0) FROM history_parts WHERE owner = ?))::BIGINT`, owner, owner).Scan(&n)
+		(SELECT coalesce(sum(stored_bytes), 0) FROM history_parts WHERE owner = ? AND NOT waiting))::BIGINT`, owner, owner).Scan(&n)
 	return n, err
+}
+
+// tidy writes the file anew when rows left since the last time, at most once in
+// rewriteEvery, so what is past its end does not stay readable in the file. A try that failed
+// counts too: it copies the whole file.
+func (st *Store) tidy(ctx context.Context) error {
+	now := st.now()
+	var removed bool
+	var at sql.NullTime
+	if err := st.db.QueryRowContext(ctx, "SELECT removed, rewritten_at FROM history_file").Scan(&removed, &at); err != nil {
+		return err
+	}
+	if !removed || now.Sub(st.tidied) < rewriteEvery || at.Valid && now.Sub(at.Time) < rewriteEvery {
+		return nil
+	}
+	st.tidied = now
+	return st.compact(context.WithoutCancel(ctx))
 }
 
 // sweepAll ends old history of every owner and the parts that never got an event.

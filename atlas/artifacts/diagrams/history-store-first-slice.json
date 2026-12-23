@@ -36,6 +36,13 @@
       "to": "db"
     },
     {
+      "from": "wait",
+      "label": "count once named",
+      "state": "new",
+      "style": "data",
+      "to": "db"
+    },
+    {
       "from": "end",
       "label": "removes oldest, counts",
       "state": "new",
@@ -96,7 +103,7 @@
       "y": 270
     },
     {
-      "detail": "HasSecret: scan each new part once",
+      "detail": "each new part, and texts before a cut",
       "h": 56,
       "id": "scan",
       "kind": "app",
@@ -118,7 +125,18 @@
       "y": 140
     },
     {
-      "detail": "keep_days 30, max_bytes 2 GB, oldest first",
+      "detail": "no event yet: own limit, 64 MiB",
+      "h": 56,
+      "id": "wait",
+      "kind": "queue",
+      "name": "Waiting parts",
+      "state": "new",
+      "w": 240,
+      "x": 870,
+      "y": 20
+    },
+    {
+      "detail": "30 days, 2 GB; file anew once a day",
       "h": 64,
       "id": "end",
       "kind": "app",
@@ -139,7 +157,7 @@
       "y": 270
     }
   ],
-  "text": "Client Inspector (masks, splits into parts)\nGateway (sign-in, need session; this machine only) (changed)\nHistoryService (owner from sign-in; REST and gRPC) (new)\ncli wiring, settings (history.* settings, off until on) (new)\nsecscan (HasSecret: scan each new part once) (changed)\nhistory.duckdb (events, parts, sessions, forgotten) (new)\nEnd of history (keep_days 30, max_bytes 2 GB, oldest first) (new)\nMCP, GraphQL, Call (service is kept out by code)\nClient Inspector → Gateway: parts and events\nGateway → HistoryService: /v1/history, many parts in one call (new)\ncli wiring, settings → HistoryService: starts (new)\nHistoryService → secscan: new part (new)\nHistoryService → history.duckdb: one transaction a batch, two reads an answer (new)\nEnd of history → history.duckdb: removes oldest, counts (new)\nGateway → MCP, GraphQL, Call: never offered",
+  "text": "Client Inspector (masks, splits into parts)\nGateway (sign-in, need session; this machine only) (changed)\nHistoryService (owner from sign-in; REST and gRPC) (new)\ncli wiring, settings (history.* settings, off until on) (new)\nsecscan (each new part, and texts before a cut) (changed)\nhistory.duckdb (events, parts, sessions, forgotten) (new)\nWaiting parts (no event yet: own limit, 64 MiB) (new)\nEnd of history (30 days, 2 GB; file anew once a day) (new)\nMCP, GraphQL, Call (service is kept out by code)\nClient Inspector → Gateway: parts and events\nGateway → HistoryService: /v1/history, many parts in one call (new)\ncli wiring, settings → HistoryService: starts (new)\nHistoryService → secscan: new part (new)\nHistoryService → history.duckdb: one transaction a batch, two reads an answer (new)\nWaiting parts → history.duckdb: count once named (new)\nEnd of history → history.duckdb: removes oldest, counts (new)\nGateway → MCP, GraphQL, Call: never offered",
   "title": "ahto history store, first slice",
   "width": 1126
 }

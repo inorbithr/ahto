@@ -36,7 +36,7 @@ func (st *Store) Status(ctx context.Context, owner string) (*pb.GetHistoryStatus
 	if err != nil {
 		return nil, err
 	}
-	if err := st.db.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(stored_bytes), 0)::BIGINT FROM history_parts WHERE owner = ?`, owner).Scan(&out.Parts, &partBytes); err != nil {
+	if err := st.db.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(stored_bytes) FILTER (NOT waiting), 0)::BIGINT FROM history_parts WHERE owner = ?`, owner).Scan(&out.Parts, &partBytes); err != nil {
 		return nil, err
 	}
 	err = st.db.QueryRowContext(ctx, `SELECT size_removed_events, size_removed_bytes, size_removed_at, age_removed_events, age_removed_bytes, held_back FROM history_owners WHERE owner = ?`, owner).

@@ -923,6 +923,15 @@ Diagram: art-251c8fb90e5ced10204f (artifacts/diagrams/history-store-first-slice.
 - A part goes when no kept event names it (a part that waits for its event: see below).
 - The limit counts the bytes of kept rows and compressed parts, not the size of the file: a
   DuckDB file does not shrink until it is rewritten.
+- Parts that wait for their event are counted apart (2026-12-24): at most 64 MiB for each owner,
+  compressed, and past that the ones put first go. So parts whose event never comes push no kept
+  history out. Once an event names a part it counts as any other.
+- What left stays readable in the file until the file is written anew. When rows left, by age, by
+  size or as parts nobody named, the store writes the file anew, at most once a day, at its next
+  turn (at start, then every 15 minutes). So a text past its end can be in the file for up to a day
+  more, or longer while ahto does not run. The rewrite needs free disk space for a second file and
+  holds other calls back while it runs. A failed one is tried again a day later or at the next
+  start.
 
 ### Bodies come first, as parts
 
@@ -959,6 +968,10 @@ Every method needs a sign-in, answers only its caller's own rows (another owner'
 `PutBatch` with 100 events and their new parts takes about 121 ms; 60% of it is the secret scan. 300
 parts take 19 to 25 ms with `GetHistoryParts` and took 316 to 389 ms with one `GetHistoryPart` each.
 
+Measured 2026-12-24 on the same Mac: the separate count of waiting parts leaves `PutBatch` where it was (median of three
+runs in turns 48 ms before and after, 32 allocations more of 32,000). Writing a file of 256 MB anew took 1.4 s, so one of
+2 GB takes about 12 s if it grows in line; other calls wait that long, once a day.
+
 ### A large row, and a row that grows
 
 - A row larger than one batch comes as several batches, its parts before its event. A part that no
@@ -979,7 +992,8 @@ parts take 19 to 25 ms with `GetHistoryParts` and took 316 to 389 ms with one `G
 
 `tool`, `model` and `source` are at most 256 bytes; `file` and `error` at most 4096, like `text`;
 ids 128, `kind` 32, `program` 64, a session's title 256. A row over a limit is refused and the
-reason says so.
+reason says so. A longer title, project or program of a session record is cut; it is scanned for
+secrets whole, before the cut.
 
 ### Which callers are this machine
 
@@ -1006,6 +1020,10 @@ port published on loopback, calls it from the host (served), from another contai
 foreign `Host` (refused). ahto cannot see from inside how the port was published, so publishing it
 on `127.0.0.1` only is the operator's part, and the write token is still asked for.
 
+The address does not tell this machine from a container that calls the machine's own published port
+(`host.docker.internal` on Docker Desktop): both arrive from the bridge. The write token does, so it
+must not be given to a container. The script does not cover this way in.
+
 Result, 2026-12-23: the script ran at commit 98d69e240 on Docker Desktop (bridge gateway
 172.17.0.1) and its six checks passed. This machine with the write token was served; without the
 token, with another `Host`, through a proxy and from another container it was refused. Not covered:
@@ -1022,7 +1040,7 @@ everything or its own session was forgotten, not because another session was.
 With sign-in on, every history call needs `session`. An agent credential of the same person is a
 session like any other, so it reaches that person's history over REST and gRPC. "The agents never
 hold the credential" is therefore not enforced by this slice; it needs a way for the node to tell
-the two apart.
+the two apart. A client must not switch the store on for its user before that is there.
 
 ### Forgetting in this slice
 

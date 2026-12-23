@@ -757,8 +757,9 @@ type GetHistoryStatusResponse struct {
 	KeepDays uint32 `protobuf:"varint,2,opt,name=keep_days,json=keepDays,proto3" json:"keep_days,omitempty"`
 	// history.max_bytes, for each owner; 0 keeps with no end by size.
 	MaxBytes uint64 `protobuf:"varint,3,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
-	// What counts against max_bytes: the kept rows and the parts as compressed. The file on
-	// disk can be larger until it is rewritten.
+	// What counts against max_bytes: the kept rows and their parts as compressed. Parts that
+	// wait for their event have a limit of their own. The file on disk can be larger until it
+	// is rewritten.
 	UsedBytes uint64 `protobuf:"varint,4,opt,name=used_bytes,json=usedBytes,proto3" json:"used_bytes,omitempty"`
 	// used_bytes in percent of max_bytes, so a client can warn at 80. 0 without a limit.
 	PercentFull uint32 `protobuf:"varint,5,opt,name=percent_full,json=percentFull,proto3" json:"percent_full,omitempty"`

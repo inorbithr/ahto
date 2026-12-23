@@ -256,16 +256,16 @@ func (st *Store) put(ctx context.Context, conn *sql.Conn, tx *sql.Tx, owner stri
 	if err != nil {
 		return err
 	}
-	kept := make(map[string]int64, len(digests))
+	kept := make(map[string]keptPart, len(digests))
 	if len(digests) > 0 {
-		q := "SELECT digest, part_no FROM history_parts WHERE owner = ? AND digest IN (" + marks(len(digests)) + ")" //nolint:gosec // parameters only
+		q := "SELECT digest, part_no, waiting FROM history_parts WHERE owner = ? AND digest IN (" + marks(len(digests)) + ")" //nolint:gosec // parameters only
 		if err := each(ctx, tx, q, append([]any{owner}, digests...), func(r *sql.Rows) error {
 			var d []byte
-			var no int64
-			if err := r.Scan(&d, &no); err != nil {
+			var k keptPart
+			if err := r.Scan(&d, &k.no, &k.waiting); err != nil {
 				return err
 			}
-			kept[string(d)] = no
+			kept[string(d)] = k
 			return nil
 		}); err != nil {
 			return err
@@ -307,7 +307,7 @@ func (st *Store) put(ctx context.Context, conn *sql.Conn, tx *sql.Tx, owner stri
 		res.Rejected = append(res.Rejected, &pb.HistoryRejection{EventId: id, Digest: digest, Reason: why})
 	}
 	var held int
-	var replaced []any
+	var replaced, named []any // named: the parts whose wait ends
 	var accepted [][]driver.Value
 	newSessions := map[string]string{} // id -> the program of its first event
 	for _, ev := range events {
@@ -359,8 +359,8 @@ func (st *Store) put(ctx context.Context, conn *sql.Conn, tx *sql.Tx, owner stri
 				if empty = given[uint32(i)]; empty == 0 { //nolint:gosec // i < maxEventParts
 					empty = pb.HistoryReason_HISTORY_REASON_WITHHELD
 				}
-			case kept[string(d)] != 0:
-				nos[i] = kept[string(d)]
+			case kept[string(d)].no != 0:
+				nos[i] = kept[string(d)].no
 			case p != nil && p.refuse == pb.HistoryReason_HISTORY_REASON_SECRET_FOUND:
 				empty = p.refuse
 				secretSlots++
@@ -384,6 +384,12 @@ func (st *Store) put(ctx context.Context, conn *sql.Conn, tx *sql.Tx, owner stri
 			continue
 		}
 		markUsed(parts, e)
+		for _, d := range slots {
+			if k := kept[string(d)]; k.waiting {
+				named = append(named, k.no)
+				kept[string(d)] = keptPart{no: k.no}
+			}
+		}
 		if found {
 			replaced = append(replaced, e.GetId())
 			held -= old.held
@@ -418,11 +424,12 @@ func (st *Store) put(ctx context.Context, conn *sql.Conn, tx *sql.Tx, owner stri
 	}
 
 	var partRows [][]driver.Value
+	waits := false
 	for key, p := range parts {
 		switch {
 		case p.refuse != 0:
 			reject("", p.digest, p.refuse)
-		case kept[key] != 0:
+		case kept[key].no != 0:
 			res.KnownParts++
 		case p.used || !p.only:
 			// A part no event of this batch names waits for its event, in a later batch.
@@ -430,7 +437,8 @@ func (st *Store) put(ctx context.Context, conn *sql.Conn, tx *sql.Tx, owner stri
 				p.no = *next
 				*next++
 			}
-			partRows = append(partRows, []driver.Value{owner, p.no, p.digest, int64(p.raw), int64(len(p.frame)), p.frame, now})
+			partRows = append(partRows, []driver.Value{owner, p.no, p.digest, int64(p.raw), int64(len(p.frame)), p.frame, now, !p.used})
+			waits = waits || !p.used
 			res.KeptParts++
 		}
 	}
@@ -440,10 +448,12 @@ func (st *Store) put(ctx context.Context, conn *sql.Conn, tx *sql.Tx, owner stri
 		if !validID(id) {
 			continue
 		}
-		title, project, program := clip(s.GetTitle(), maxTitle), clip(s.GetProject(), maxTitle), clip(s.GetProgram(), maxProgram)
+		// Scanned whole, then cut: the head of a secret is not one the scan knows.
+		title, project, program := s.GetTitle(), s.GetProject(), s.GetProgram()
 		if secscan.HasSecret([]byte(title + "\n" + project + "\n" + program)) {
 			title, project, program = "", "", ""
 		}
+		title, project, program = clip(title, maxTitle), clip(project, maxTitle), clip(program, maxProgram)
 		if rows[id] {
 			if _, err := tx.ExecContext(ctx, "UPDATE history_sessions SET program = ?, title = ?, project = ? WHERE owner = ? AND id = ?", program, title, project, owner, id); err != nil {
 				return err
@@ -476,10 +486,16 @@ func (st *Store) put(ctx context.Context, conn *sql.Conn, tx *sql.Tx, owner stri
 	}
 	// A part sent again that nothing names yet waits from now.
 	for key, p := range parts {
-		if no := kept[key]; no != 0 && p.refuse == 0 && !p.used {
+		if no := kept[key].no; no != 0 && p.refuse == 0 && !p.used {
 			if _, err := tx.ExecContext(ctx, "UPDATE history_parts SET put_at = ? WHERE owner = ? AND part_no = ?", now, owner, no); err != nil {
 				return err
 			}
+		}
+	}
+	if len(named) > 0 {
+		q := "UPDATE history_parts SET waiting = false WHERE owner = ? AND part_no IN (" + marks(len(named)) + ")" //nolint:gosec // parameters only
+		if _, err := tx.ExecContext(ctx, q, append([]any{owner}, named...)...); err != nil {
+			return err
 		}
 	}
 	err = errors.Join(
@@ -487,6 +503,9 @@ func (st *Store) put(ctx context.Context, conn *sql.Conn, tx *sql.Tx, owner stri
 		appendRows(conn, "history_events", accepted),
 		appendRows(conn, "history_parts", partRows),
 	)
+	if err == nil && waits {
+		err = trimWaiting(ctx, tx, owner, st.waiting)
+	}
 	if err != nil || len(replaced) == 0 {
 		return err
 	}
@@ -517,6 +536,12 @@ func newest(events []newEvent, res *pb.PutHistoryBatchResponse) []newEvent {
 		}
 	}
 	return out
+}
+
+// keptPart is a part the store holds: its number, and whether no event has named it.
+type keptPart struct {
+	no      int64
+	waiting bool
 }
 
 // keptRow is what a new version of a kept event needs to know of it.

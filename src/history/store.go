@@ -21,6 +21,8 @@ import (
 type Options struct {
 	// Now is the wall clock; nil is time.Now. Tests set it.
 	Now func() time.Time
+	// MaxWaiting replaces MaxWaitingBytes when above 0. Tests set it.
+	MaxWaiting int64
 }
 
 // SweepEvery is how often Run ends old history and the parts that got no event.
@@ -43,7 +45,9 @@ type Store struct {
 	openFile func(context.Context) (*duckdb.DB, error)
 	keepDays int
 	maxBytes int64
+	waiting  int64 // MaxWaitingBytes
 	nowFunc  func() time.Time
+	tidied   time.Time // guarded by mu; when tidy last tried
 	// One coder of each kind for the store: EncodeAll and DecodeAll are safe for
 	// concurrent use and take a new buffer per call.
 	enc      *zstd.Encoder
@@ -59,6 +63,9 @@ func Open(ctx context.Context, s Settings, o Options) (*Store, error) {
 	st := &Store{
 		file:     duckdb.StoreFile{Name: "history", Migrations: "history", Key: "history.path", Path: s.Path, Private: true, Limits: s.Limits},
 		keepDays: s.KeepDays, maxBytes: s.MaxBytes, nowFunc: o.Now,
+	}
+	if st.waiting = o.MaxWaiting; st.waiting <= 0 {
+		st.waiting = MaxWaitingBytes
 	}
 	var err error
 	if st.enc, err = zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1), zstd.WithEncoderCRC(true)); err != nil {
@@ -153,25 +160,29 @@ func (st *Store) rlock(ctx context.Context) (unlock func(), err error) {
 	}
 }
 
-// Run ends old history every SweepEvery until ctx ends.
+// Run ends old history and tidies the file, now and every SweepEvery, until ctx ends.
 func (st *Store) Run(ctx context.Context) {
 	t := time.NewTicker(SweepEvery)
 	defer t.Stop()
 	for {
+		if err := st.turn(ctx); err != nil && ctx.Err() == nil {
+			log.Warn().Err(err).Msg("history: ending old rows failed; it runs again")
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			unlock, err := st.lock(ctx)
-			if err == nil {
-				err = st.sweepAll(ctx)
-				unlock()
-			}
-			if err != nil && ctx.Err() == nil {
-				log.Warn().Err(err).Msg("history: ending old rows failed; it runs again")
-			}
 		}
 	}
+}
+
+func (st *Store) turn(ctx context.Context) error {
+	unlock, err := st.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return errors.Join(st.sweepAll(ctx), st.tidy(ctx))
 }
 
 // now is the clock in UTC, cut to the microseconds DuckDB keeps.
@@ -221,6 +232,10 @@ func (st *Store) compact(ctx context.Context) error {
 		st.db = nil
 		err = errors.Join(err, st.reopen(ctx))
 	}
+	if err != nil {
+		return err
+	}
+	_, err = st.db.ExecContext(ctx, "UPDATE history_file SET removed = false, rewritten_at = ?", st.now())
 	return err
 }
 

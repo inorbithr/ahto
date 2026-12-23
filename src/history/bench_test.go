@@ -164,3 +164,32 @@ func BenchmarkOpenEvent(b *testing.B) {
 		b.ReportMetric(float64(len(events[0].Parts)), "parts")
 	})
 }
+
+// Forgetting one small session is a rewrite of the whole file, as the daily one after an end:
+// here 64 MB of parts that do not compress.
+func BenchmarkRewrite(b *testing.B) {
+	s := benchSettings(b)
+	st := open(b, s, &clock{start.Add(time.Hour)})
+	defer func() { _ = st.Close() }()
+	r := rand.NewChaCha8([32]byte{1})
+	for i := range 16 {
+		var parts []*pb.HistoryPart
+		for range 4 {
+			raw := make([]byte, 1<<20)
+			_, _ = r.Read(raw)
+			parts = append(parts, part(string(raw)))
+		}
+		put(b, st, "local", parts, event(fmt.Sprint("e", i), "kept", start, "x", parts...))
+	}
+	n := 0
+	for b.Loop() {
+		b.StopTimer()
+		id := fmt.Sprint("gone", n)
+		n++
+		put(b, st, "local", nil, event(id, id, start, "x"))
+		b.StartTimer()
+		if f, err := st.Forget(context.Background(), "local", id); err != nil || !f.Rewritten {
+			b.Fatal(f, err)
+		}
+	}
+}

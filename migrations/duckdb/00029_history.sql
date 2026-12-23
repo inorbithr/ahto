@@ -68,7 +68,9 @@ CREATE TABLE history_parts (
     raw_bytes BIGINT NOT NULL,
     stored_bytes BIGINT NOT NULL,
     data BLOB NOT NULL, -- one zstd frame
-    put_at TIMESTAMPTZ NOT NULL
+    put_at TIMESTAMPTZ NOT NULL,
+    -- No event has named it yet: it counts against its own limit, not history.max_bytes.
+    waiting BOOLEAN NOT NULL
 );
 
 CREATE TABLE history_forgotten (
@@ -79,7 +81,15 @@ CREATE TABLE history_forgotten (
     done_at TIMESTAMPTZ -- set when the file holds no byte of what was forgotten
 );
 
+-- One row: what the file still holds of rows that left.
+CREATE TABLE history_file (
+    removed BOOLEAN NOT NULL, -- rows left since the file was last written anew
+    rewritten_at TIMESTAMPTZ
+);
+INSERT INTO history_file VALUES (false, NULL);
+
 -- +goose Down
+DROP TABLE history_file;
 DROP TABLE history_forgotten;
 DROP TABLE history_parts;
 DROP TABLE history_events;

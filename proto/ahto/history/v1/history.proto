@@ -253,8 +253,9 @@ message GetHistoryStatusResponse {
   uint32 keep_days = 2;
   // history.max_bytes, for each owner; 0 keeps with no end by size.
   uint64 max_bytes = 3;
-  // What counts against max_bytes: the kept rows and the parts as compressed. The file on
-  // disk can be larger until it is rewritten.
+  // What counts against max_bytes: the kept rows and their parts as compressed. Parts that
+  // wait for their event have a limit of their own. The file on disk can be larger until it
+  // is rewritten.
   uint64 used_bytes = 4;
   // used_bytes in percent of max_bytes, so a client can warn at 80. 0 without a limit.
   uint32 percent_full = 5;
