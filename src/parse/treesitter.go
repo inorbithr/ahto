@@ -268,11 +268,25 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 	if g == nil {
 		return nil
 	}
+	in := src // what the grammar reads; every position stays one of src
+	if lang == "Swift" {
+		var ok bool
+		if in, ok = swiftInput(src); !ok {
+			res.Status, res.Errors, res.Error = lake.ParseSyntaxError, 1, "a zero byte in the source"
+			res.Duration = time.Since(t0)
+			return res
+		}
+	}
 	p := g.get()
 	if p == nil {
 		return nil
 	}
-	tree := parseSource(p, src)
+	var tree *ts.Tree
+	if lang == "Swift" {
+		tree = parseBounded(p, in, swiftChecks(len(in)))
+	} else {
+		tree = parseSource(p, in)
+	}
 	g.put(p)
 	if tree == nil {
 		res.Status, res.Errors, res.Error = lake.ParseSyntaxError, 1, "the parser gave no tree"
@@ -655,6 +669,18 @@ func firstSegment(q string) string {
 // self are the names a method uses for its own object or type.
 var self = map[string]bool{"this": true, "self": true, "Self": true, "static": true, "$this": true, "cls": true, "parent": true, "super": true}
 
+// ownNames narrows self for a language where some of those names are plain variables, such
+// as parent.
+var ownNames = map[string]map[string]bool{"Swift": set("self", "Self")}
+
+// ownName is whether q is how a method of lang names its own object or type.
+func ownName(lang, q string) bool {
+	if m := ownNames[lang]; m != nil {
+		return m[q]
+	}
+	return self[q]
+}
+
 // finish resolves the calls and references now every symbol is known and attaches doc
 // comments.
 func (t *tsx) finish() {
@@ -678,7 +704,9 @@ func (t *tsx) finish() {
 			continue
 		}
 		switch {
-		case self[rc.qual]:
+		case rc.qual == "super" && t.lang == "Swift":
+			// The method of the parent class, not the one of the same name declared here.
+		case ownName(t.lang, rc.qual):
 			if idx, ok := t.methods[memberKey{rc.container, rc.callee}]; ok && rc.container != "" {
 				row.Resolution, row.TargetSymbolIdx = "same_file", x.i32p(idx)
 			}
@@ -923,7 +951,13 @@ var builtins = map[string]map[string]bool{
 		"is_string", "is_int", "is_null", "intval", "strval", "trim", "str_replace", "substr",
 		"strpos", "preg_match", "preg_replace", "array_key_exists", "die", "exit", "define",
 		"defined", "function_exists", "class_exists", "sort", "usort", "compact", "extract"),
-	"Java":       set(),
+	"Java": set(),
+	"Swift": set("print", "debugPrint", "dump", "fatalError", "precondition", "preconditionFailure", "assert",
+		"assertionFailure", "min", "max", "abs", "zip", "stride", "swap", "type", "repeatElement", "numericCast",
+		"String", "Int", "UInt", "Double", "Float", "Bool", "Array", "Dictionary", "Set", "Optional",
+		"expect", "require", "selector", "keyPath", "available", "warning", "error", "Preview", "withAnimation",
+		"XCTAssert", "XCTAssertEqual", "XCTAssertNotEqual", "XCTAssertTrue", "XCTAssertFalse", "XCTAssertNil",
+		"XCTAssertNotNil", "XCTAssertThrowsError", "XCTAssertNoThrow", "XCTUnwrap", "XCTFail"),
 	"JavaScript": jsBuiltins,
 	"TypeScript": jsBuiltins,
 	"TSX":        jsBuiltins,

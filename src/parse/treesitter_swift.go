@@ -1,0 +1,426 @@
+//go:build cgo
+
+package parse
+
+import (
+	"bytes"
+	"strings"
+
+	"github.com/inorbithr/ahto/src/lake"
+)
+
+// swiftInput is src as the Swift grammar takes it: ending in a newline, and with no zero
+// byte (ok is false then, and the file is not parsed; RFC 0069). Every Swift parse goes
+// through treeSitter, which asks this first. A source that already ends in a newline is not
+// copied; one that does not is copied once, and every byte and line position of src stays
+// what it was.
+func swiftInput(src []byte) (in []byte, ok bool) {
+	if bytes.IndexByte(src, 0) >= 0 {
+		return nil, false
+	}
+	if len(src) > 0 && src[len(src)-1] == '\n' {
+		return src, true
+	}
+	return append(src[:len(src):len(src)], '\n'), true
+}
+
+// swiftChecks is how many progress checks the parse of n bytes of Swift may take (see
+// parseBounded). Real code takes about 11 checks a KB and never more than 15 (327 files,
+// 8.9 MB, 2026-12-23); this is 2,000 and 125 a KB, under a second for a small file. Over it
+// the file is a syntax error with no rows (RFC 0069).
+func swiftChecks(n int) uint64 { return 2000 + uint64(n)/8 } //nolint:gosec // G115: a length
+
+// swiftVisit holds the rules of Swift. A call is resolved by name only: ahto has no types,
+// so overloads and protocol dispatch resolve to the first declaration of the name, as in
+// the other languages. tctx.traitImpl says here that a member with no visibility modifier
+// is public: in a public protocol, a public enum (its cases) or a public extension.
+func swiftVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
+	switch n.kind {
+	case "class_declaration":
+		return t.swiftType(n, c)
+	case "protocol_declaration":
+		if c.fn >= 0 {
+			return c, true
+		}
+		name := n.f("name")
+		exported := t.swiftPublic(n, false)
+		idx := t.sym("interface", name, n, memberContainer(c), exported, nil, nil, n.f("body"))
+		c = member(c, idx, t.text(name), true)
+		c.traitImpl = exported
+		return c, true
+	case "function_declaration", "protocol_function_declaration", "init_declaration", "deinit_declaration", "subscript_declaration":
+		return t.swiftFunc(n, c), true
+	case "property_declaration", "protocol_property_declaration":
+		return t.swiftProperty(n, c)
+	case "enum_entry":
+		if c.fn < 0 {
+			for _, name := range n.fs("name") {
+				t.sym("constant", name, n, memberContainer(c), c.traitImpl, nil, nil, nil)
+			}
+		}
+		return c, true
+	case "typealias_declaration", "associatedtype_declaration":
+		if swiftLocal(n, c) {
+			return c, true
+		}
+		name := n.f("name")
+		idx := t.sym("type", name, n, memberContainer(c), t.swiftPublic(n, c.traitImpl), nil, nil, nil)
+		return enter(c, idx, false), true
+	case "import_declaration":
+		if id := n.kid("identifier"); id != nil {
+			p := t.text(id)
+			t.imp(n, p, "", lastSegment(p, "."))
+		}
+		return c, false
+	case "call_expression":
+		t.swiftCall(n, c)
+		return c, true
+	case "constructor_expression":
+		ty := n.f("constructed_type")
+		if ty != nil && ty.kind == "user_type" {
+			name, qual := t.swiftTypeName(ty)
+			var args int32
+			if s := n.kid("constructor_suffix"); s != nil {
+				args = swiftArgs(s)
+			}
+			t.call(n, name, qual, args, c)
+		}
+		return c, true
+	case "macro_invocation":
+		if id := n.kid("simple_identifier"); id != nil {
+			var args int32
+			if s := n.kid("call_suffix"); s != nil {
+				args = swiftArgs(s)
+			}
+			t.call(n, t.text(id), "", args, c)
+		}
+		return c, true
+	case "type_identifier":
+		// The name a declaration gives is not a use of it.
+		if n.field != "name" {
+			var qual string
+			if p := n.parent; p != nil && p.kind == "user_type" {
+				if a := int(p.start); a < int(n.start) {
+					qual = strings.TrimSuffix(strings.TrimSpace(t.str[a:n.start]), ".")
+				}
+			}
+			t.ref(n, t.text(n), qual, c)
+		}
+		return c, false
+	case "type_parameter":
+		// The parameter's own name is no use of a type; its constraints are.
+		for i, k := range n.kids {
+			if i > 0 {
+				t.walk(k, c)
+			}
+		}
+		return c, false
+	}
+	return c, true
+}
+
+// swiftLocal is whether the declaration n is inside a function or a closure, such as the one
+// that makes a property's value: a local, which is no symbol.
+func swiftLocal(n *tsn, c tctx) bool {
+	return c.fn >= 0 || n.parent != nil && n.parent.kind == "statements"
+}
+
+// swiftType is a class, struct, enum, actor or extension. An extension declares no symbol:
+// its members belong to the extended type.
+func (t *tsx) swiftType(n *tsn, c tctx) (tctx, bool) {
+	if swiftLocal(n, c) {
+		return c, true
+	}
+	name := n.f("name")
+	if name == nil {
+		return c, true
+	}
+	what := ""
+	if k := n.f("declaration_kind"); k != nil {
+		what = t.text(k)
+	}
+	if what == "extension" {
+		var over string
+		if name.kind == "user_type" {
+			t.walk(name, c)
+			over, _ = t.swiftTypeName(name)
+		} else {
+			over = t.text(name)
+		}
+		c.container, c.class, c.iface, c.traitImpl = over, true, false, t.swiftPublic(n, false)
+		for _, k := range n.kids {
+			if k != name {
+				t.walk(k, c)
+			}
+		}
+		return c, false
+	}
+	kind := "type"
+	if what == "struct" {
+		kind = "struct"
+	}
+	exported := t.swiftPublic(n, c.traitImpl && c.container != "")
+	idx := t.sym(kind, name, n, memberContainer(c), exported, nil, nil, n.f("body"))
+	c = member(c, idx, t.text(name), false)
+	c.traitImpl = what == "enum" && exported
+	return c, true
+}
+
+// swiftFunc is a function, method, initialiser, deinitialiser or subscript. A nested one is
+// no symbol, and its calls are the outer function's.
+func (t *tsx) swiftFunc(n *tsn, c tctx) tctx {
+	if swiftLocal(n, c) {
+		return c
+	}
+	var name *tsn
+	switch n.kind {
+	case "deinit_declaration":
+		name = n.tok("deinit")
+	case "subscript_declaration":
+		name = n.tok("subscript")
+	case "init_declaration":
+		name = n.tok("init")
+	default:
+		name = n.f("name")
+	}
+	kind, container := "function", ""
+	switch {
+	case c.iface:
+		kind, container = "interface_method", c.container
+	case c.class:
+		kind, container = "method", c.container
+	}
+	body := n.f("body")
+	if n.kind == "subscript_declaration" {
+		body = n.kid("computed_property")
+	}
+	// The signature runs from the parameter list to what comes before the body.
+	sig := n.tok("(")
+	var sigEnd *tsn
+	if sig != nil {
+		for _, k := range n.kids {
+			if k != body && !isComment(k) {
+				sigEnd = k
+			}
+		}
+	}
+	idx := t.sym(kind, name, n, container, t.swiftPublic(n, c.traitImpl), sig, sigEnd, body)
+	if idx >= 0 && name != nil && !c.iface && t.swiftTest(n, t.text(name), c) {
+		a := n.start
+		t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Name: t.text(name),
+			StartByte: a, EndByte: n.end, StartLine: t.x.line(a), Kind: t.x.strp("test_fn")})
+	}
+	c2 := inFn(c, idx)
+	c2.container = c.container
+	return c2
+}
+
+// swiftTest is whether the function n is a test: it has the @Test attribute of Swift
+// Testing, or it is an XCTest method (a method named test..., with no parameter, in a file
+// that imports XCTest).
+func (t *tsx) swiftTest(n *tsn, name string, c tctx) bool {
+	if m := n.kid("modifiers"); m != nil {
+		for _, k := range m.kids {
+			if k.kind != "attribute" {
+				continue
+			}
+			if ty := k.kid("user_type"); ty != nil && t.text(ty) == "Test" {
+				return true
+			}
+		}
+	}
+	return c.class && strings.HasPrefix(name, "test") && n.kid("parameter") == nil && t.imports["XCTest"] != ""
+}
+
+// swiftProperty is a stored or computed property, or a variable or constant of the file. The
+// ones inside a function are no symbols. The calls of a computed property are its own.
+func (t *tsx) swiftProperty(n *tsn, c tctx) (tctx, bool) {
+	if swiftLocal(n, c) {
+		return c, true
+	}
+	let := false
+	if b := n.kid("value_binding_pattern"); b != nil {
+		let = strings.HasPrefix(t.text(b), "let")
+	}
+	static := false
+	if m := n.kid("modifiers"); m != nil {
+		for _, k := range m.kids {
+			if k.kind == "property_modifier" {
+				static = true
+			}
+		}
+	}
+	kind := "variable"
+	switch {
+	case c.class || c.iface:
+		kind = "field"
+		if static && let {
+			kind = "constant"
+		}
+	case let:
+		kind = "constant"
+	}
+	computed := n.f("computed_value")
+	exported := t.swiftPublic(n, c.traitImpl)
+	first := int32(-1)
+	var names func(p *tsn)
+	names = func(p *tsn) {
+		if p.kind == "simple_identifier" {
+			body := computed
+			if body == nil {
+				body = n.f("value")
+			}
+			idx := t.sym(kind, p, n, memberContainer(c), exported, nil, nil, body)
+			if first < 0 {
+				first = idx
+			}
+			return
+		}
+		for _, k := range p.kids {
+			if k.kind != "user_type" && k.kind != "type_annotation" {
+				names(k)
+			}
+		}
+	}
+	for _, p := range n.fs("name") {
+		names(p)
+	}
+	if first < 0 {
+		return c, true
+	}
+	if computed != nil {
+		c2 := inFn(c, first)
+		c2.container = c.container
+		return c2, true
+	}
+	c2 := enter(c, first, false)
+	return c2, true
+}
+
+// swiftPublic is whether the declaration n is visible outside its module: its modifier is
+// public or open. With no modifier it is def. package, internal (the default), fileprivate
+// and private are not; a modifier of the setter alone, such as private(set), says nothing.
+func (t *tsx) swiftPublic(n *tsn, def bool) bool {
+	m := n.kid("modifiers")
+	if m == nil {
+		return def
+	}
+	for _, k := range m.kids {
+		if k.kind != "visibility_modifier" {
+			continue
+		}
+		switch v := t.text(k); {
+		case strings.HasSuffix(v, ")"):
+		case v == "public" || v == "open":
+			return true
+		default:
+			return false
+		}
+	}
+	return def
+}
+
+// swiftTypeName is the last name of the user_type n, and the path written before it.
+func (t *tsx) swiftTypeName(n *tsn) (name, qual string) {
+	var last *tsn
+	for _, k := range n.kids {
+		if k.kind == "type_identifier" {
+			last = k
+		}
+	}
+	if last == nil {
+		return "", ""
+	}
+	return t.text(last), strings.TrimSuffix(strings.TrimSpace(t.str[n.start:last.start]), ".")
+}
+
+// swiftCallee is what a call really calls. The pinned grammar reads a + T.f() as a call of
+// a + T.f and !T.f() as a call of !T.f, so the last operand is the callee. A leading dot is an
+// implicit member, .leaf(), and stays.
+func swiftCallee(t *tsx, f *tsn) *tsn {
+	for f != nil {
+		var next *tsn
+		switch f.kind {
+		case "additive_expression", "multiplicative_expression", "comparison_expression",
+			"equality_expression", "conjunction_expression", "disjunction_expression",
+			"infix_expression", "bitwise_operation":
+			next = f.f("rhs")
+		case "nil_coalescing_expression":
+			next = f.f("if_nil")
+		case "range_expression":
+			next = f.f("end")
+		case "prefix_expression":
+			if t.src[f.start] != '.' {
+				next = f.f("target")
+			}
+		}
+		if next == nil {
+			break
+		}
+		f = next
+	}
+	return f
+}
+
+// swiftCall records f(x), a.b(x), A.B(x) and a trailing closure call. The grammar reads a
+// subscript, a[i], as a call with its arguments in brackets: that is none.
+func (t *tsx) swiftCall(n *tsn, c tctx) {
+	s := n.kid("call_suffix")
+	if s == nil {
+		return
+	}
+	if a := s.kid("value_arguments"); a != nil && int(a.start) < len(t.src) && t.src[a.start] == '[' {
+		return
+	}
+	f := swiftCallee(t, firstNamed(n))
+	if f == nil || f == s {
+		return
+	}
+	switch f.kind {
+	case "simple_identifier":
+		t.call(n, t.text(f), "", swiftArgs(s), c)
+	case "navigation_expression":
+		suf := f.f("suffix")
+		if suf == nil {
+			return
+		}
+		id := suf.kid("simple_identifier")
+		if id == nil {
+			return
+		}
+		t.call(n, t.text(id), t.swiftReceiver(f.f("target")), swiftArgs(s), c)
+	case "prefix_expression":
+		// An implicit member, .leaf(value: 1): the type is not written.
+		if id := f.kid("simple_identifier"); id != nil && t.src[f.start] == '.' {
+			t.call(n, t.text(id), "().", swiftArgs(s), c) // a member of a type that is not written
+		}
+	}
+}
+
+// swiftReceiver is the text before the dot of a method call. It is never empty, so that a
+// call with a receiver is never taken for a call of a name. a?.b and a!.b read as a.b.
+func (t *tsx) swiftReceiver(target *tsn) string {
+	if target == nil {
+		return "()."
+	}
+	s := strings.TrimRight(t.text(target), "?!")
+	return strings.ReplaceAll(strings.ReplaceAll(s, "?.", "."), "!.", ".")
+}
+
+// swiftArgs counts the arguments of a call suffix, trailing closures among them.
+func swiftArgs(s *tsn) int32 {
+	var out int32
+	for _, k := range s.kids {
+		switch k.kind {
+		case "value_arguments":
+			for _, a := range k.kids {
+				if a.kind == "value_argument" {
+					out++
+				}
+			}
+		case "lambda_literal":
+			out++
+		}
+	}
+	return out
+}

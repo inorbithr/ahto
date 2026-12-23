@@ -41,6 +41,44 @@ static TSTree *ahto_ts_parse(TSParser *p, const char *s, uint32_t n) {
 	return ts_parser_parse_string(p, NULL, n ? s : "", n);
 }
 
+// api.h's TSPoint, TSInput, TSParseState and TSParseOptions.
+typedef struct { uint32_t row, column; } TSPoint;
+typedef struct {
+	void *payload;
+	const char *(*read)(void *, uint32_t, TSPoint, uint32_t *);
+	int encoding; // 0 is UTF-8
+	void *decode;
+} TSInput;
+typedef struct { void *payload; uint32_t current_byte_offset; bool has_error; } TSParseState;
+typedef struct { void *payload; bool (*progress_callback)(TSParseState *); } TSParseOptions;
+TSTree *ts_parser_parse_with_options(TSParser *, const TSTree *, TSInput, TSParseOptions);
+
+typedef struct { const char *s; uint32_t n; uint64_t checks; } ahto_job;
+
+static const char *ahto_ts_read(void *payload, uint32_t i, TSPoint at, uint32_t *len) {
+	ahto_job *j = payload;
+	(void)at;
+	*len = i < j->n ? j->n - i : 0;
+	return i < j->n ? j->s + i : "";
+}
+
+// ahto_ts_spent stops a parse once tree-sitter has asked more often than its job allows.
+static bool ahto_ts_spent(TSParseState *st) {
+	ahto_job *j = st->payload;
+	if (j->checks == 0) return true;
+	j->checks--;
+	return false;
+}
+
+// ahto_ts_parse_bounded is ahto_ts_parse that gives up, with NULL, after checks progress
+// checks: tree-sitter makes one per 100 parse operations.
+static TSTree *ahto_ts_parse_bounded(TSParser *p, const char *s, uint32_t n, uint64_t checks) {
+	ahto_job j = {s, n, checks};
+	TSInput in = {&j, ahto_ts_read, 0, NULL};
+	TSParseOptions o = {&j, ahto_ts_spent};
+	return ts_parser_parse_with_options(p, NULL, in, o);
+}
+
 static void ahto_ts_libc_alloc(void) { ts_set_allocator(NULL, NULL, NULL, NULL); }
 static int ahto_ts_go_alloc(void) { return ts_current_malloc == c_malloc_fn; }
 
@@ -135,6 +173,25 @@ func init() {
 func parseSource(p *ts.Parser, src []byte) *ts.Tree {
 	cp := *(**C.TSParser)(unsafe.Pointer(p))
 	t := C.ahto_ts_parse(cp, (*C.char)(unsafe.Pointer(unsafe.SliceData(src))), C.uint32_t(len(src))) //nolint:gosec // G115: len(src) <= MaxSource
+	return treeOf(t)
+}
+
+// parseBounded is parseSource with a limit of parser work: it gives no tree once
+// tree-sitter has made checks progress checks, and p is ready for the next source. A count, not a clock, so that one blob parses to the same
+// rows on every machine.
+func parseBounded(p *ts.Parser, src []byte, checks uint64) *ts.Tree {
+	if len(src) == 0 {
+		return parseSource(p, src)
+	}
+	cp := *(**C.TSParser)(unsafe.Pointer(p))
+	t := C.ahto_ts_parse_bounded(cp, (*C.char)(unsafe.Pointer(unsafe.SliceData(src))), C.uint32_t(len(src)), C.uint64_t(checks)) //nolint:gosec // G115: len(src) <= MaxSource
+	if t == nil {
+		p.Reset()
+	}
+	return treeOf(t)
+}
+
+func treeOf(t *C.TSTree) *ts.Tree {
 	if t == nil {
 		return nil
 	}
