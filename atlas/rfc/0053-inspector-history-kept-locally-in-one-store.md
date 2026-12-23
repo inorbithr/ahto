@@ -5,7 +5,7 @@ title: An Inspector history kept locally, private to its owner, off by default, 
 status: proposed
 date: 2026-12-12
 public: false
-summary: "A local ahto can keep the session history of a desktop agent Inspector, private to the member who wrote it: rows (kind, source, times, sizes, tokens, ids, links, a short masked line) and masked body parts, each part stored once per owner by sha256 and compressed with zstd. Off by default; loopback only; 30 days or 2 GB per owner, the oldest conversation dropped first; forget one and forget all (the owner's); never in ahto's own logs, backups, bundles or peer sync. Every session has an owner taken from the sign-in and a visibility (private by default); only the owner reads a private session, on every path, admins and MCP tools included; sharing is the owner's explicit per-session call and can be undone; no admin override in v1. One new service (InspectService, package ahto.inspect.v1), one new DuckDB file (inspect.duckdb) that reuses the store opener, the migration set, tick.Every, the loopback check, redact and zstd, with no second request record and no parallel run table. Ingest is zero-copy up to the one hash and the one compress. Numbers are targets with named benches; none was run. Docs only; no code in this PR."
+summary: "Amended 2026-12-23 (last section): the whole history, sealed to Parquet by day and searchable, also by the owner's own agents through one read-only tool; design only. A local ahto can keep the session history of a desktop agent Inspector, private to the member who wrote it: rows (kind, source, times, sizes, tokens, ids, links, a short masked line) and masked body parts, each part stored once per owner by sha256 and compressed with zstd. Off by default; loopback only; 30 days or 2 GB per owner, the oldest conversation dropped first; forget one and forget all (the owner's); never in ahto's own logs, backups, bundles or peer sync. Every session has an owner taken from the sign-in and a visibility (private by default); only the owner reads a private session, on every path, admins and MCP tools included; sharing is the owner's explicit per-session call and can be undone; no admin override in v1. One new service (InspectService, package ahto.inspect.v1), one new DuckDB file (inspect.duckdb) that reuses the store opener, the migration set, tick.Every, the loopback check, redact and zstd, with no second request record and no parallel run table. Ingest is zero-copy up to the one hash and the one compress. Numbers are targets with named benches; none was run. Docs only; no code in this PR."
 ---
 
 # An Inspector history kept locally, private to its owner, off by default, in one store
@@ -651,3 +651,241 @@ into the request buffer where the AEAD allows it, one copy named if not.
 Design only. No key, wrap, seal or bench exists. Unproven: that the passkey PRF output is
 available on the browsers in use; that Secure Enclave key agreement wraps to a second device as
 sketched; the size of the metadata leak; the cost numbers above.
+
+## Amendment 2026-12-23: the whole history, searchable, also by the owner's agents
+
+Status of this amendment: proposed. Design only; nothing here is built in ahto. It changes the
+decisions named below and leaves the rest of this RFC as it is. The client builds a search over
+the files that agent programs already keep, first and without this store (the owner's yes,
+2026-12-23); the store follows after release 0.2.11.
+
+Diagram: art-d92adccd02a2779757b2 (artifacts/diagrams/agent-history-store-and-search.json)
+
+### Asked
+
+The owner, 2026-12-23: "this should all be stored and whole history all the handoffs everything
+agents do should be accessible through parquet and searchable", "so yeah duckdb and parquet", and
+"Agents should be able to search whole history and learn from it and be smarter".
+
+### What stays
+
+- An owner on every row, taken from the sign-in, never sent by the client. Private by default, no
+  admin override (ADR 0079, except the "never on MCP" part of its decision 6, amended with this
+  text for the one tool below).
+- Masked by the client and scanned again here; a text with a secret is refused.
+- Loopback only. No content in ahto's logs, request record, backups, bundles or peer sync.
+- No answer to a stranger that differs from "not found". Forget one, forget all.
+- Repeatable by id, with no request record (ADR 0078).
+- Not in the lake: every member can query the lake, anyone can on a public gateway, and gc works on
+  it. Not in `runs.duckdb`: another lifecycle, and for admins only. Not in the task or role log:
+  those are shared between nodes, so they get ids and links only.
+
+### What changes
+
+| Before | Now | Why |
+|---|---|---|
+| 30 days or 2 GB for each owner | No end by default for the owner of this machine, chosen once. For everyone else off until asked, with 30 days offered | "whole history"; the measured size below. **Needs the owner's yes before it is switched on** |
+| Never offered to MCP | One MCP tool, `history_search`, read only | the owner's words |
+| No content search | Search is a call of the store | the owner's words |
+| An Inspector's rows | Events of every agent program, messages between agents, handoffs, asks | the owner's words |
+| One DuckDB file | DuckDB for open days, one Parquet file for each owner and finished day, one view | the owner's words |
+| `<session>:<seq>` as the event id | A stable id from the program, the session, the record's own id and the part of it. Where a program gives no record id, the generation of its file and the line's place in it stand in ("Files without record ids") | a live reading and a later import must be the same row |
+| `inspect` in every name (question 11) | One name everywhere: `history_` for the tables, `History` in the calls, `history.` for settings and the right | nothing on main uses these names for this; two names for one store would confuse |
+| Bodies from the start | Not in the first part | size is no obstacle, unmeasured masking is |
+| Encryption: none, or by the client | A third form between them, see below | measured |
+
+Withdrawn from version 1: `HasInspectParts`, `GetInspectPart`, the part delta and keyframes, and
+sharing. They come back with bodies, or when somebody asks for sharing.
+
+**An id is never built from the text.** Not from its words, and not from a hash of them: an id
+stays in `forgotten` after the text is gone, and a hash of a short text can be guessed back.
+
+### The first part
+
+**Tables**
+
+    history_events(owner_no, id, happened TIMESTAMPTZ, day DATE, program, model, session, thread, parent,
+      project, kind, who, whom, tool, file, command, text, bytes, error, call,
+      tokens_in, tokens_out, tokens_cached, cost, ref, body, source, held_back, PRIMARY KEY (owner_no, id))
+    history_lessons(owner_no, id, scope, applies_when, rule, said, by, proof VARCHAR[], since, replaced_by, state)
+    history_sealed_files(owner_no, day, name, rows, ids_sha256, sealed_at)
+    history_sources(owner_no, source, generation, bytes, newest, forgot)   -- how far each file was taken
+    history_forgotten(owner_no, what, id, at_time, done_at)     -- ids only, no words
+
+`at` is a reserved word in DuckDB 2 and is not used as a column name.
+
+**Calls**
+
+- `PutHistoryBatch`: rows, and for each source file the bytes the batch covers, without a gap. It
+  answers after the batch is on disk. A refused row is kept without its words, with the reason in
+  `held_back`, so the client's bookmark can move on. From then on its id is known, so sending it
+  again with words is refused. That is intended: a retry is no way around the scan. Filling such
+  rows in after the masking got better is a later step with its own rule; `held_back` says which
+  rows they are. **It is the only way in.** An import of old
+  files uses the same call, so it is masked, scanned, checked against `history_forgotten` and
+  counted like a live row; nothing copies Parquet files into the folder.
+- `SearchHistory`: words, time range, projects, person or agent, kinds, limit. Order: the owner's
+  words and lessons first, then ranked by rare words, then newest. At most 12 lines of 160
+  characters with ids, the total, and how far it has looked.
+- `OpenHistory`: one id with what stands around it, cut at a size.
+- `ForgetHistory`: a row, a session, a project, everything (order below).
+- `GetHistoryStatus`: capability and counts, no content.
+
+**One lock for each owner.** Sealing, joining and steps 2 to 5 of forgetting hold it from start to
+end, so no two of them ever work on the same day. Two short things do not wait for it: a batch, and
+step 1 of forgetting. These two take the store's write lock, and a batch checks
+`history_forgotten` and writes its rows under that one lock, so no row slips in between.
+
+**Sealing a day**
+
+1. In DuckDB, take the exact ids of a finished day.
+2. Write the Parquet file with `src/adapters/parquet` (zstd, sorted by kind and time) under a
+   temporary name in the private folder, flush file and folder, read it back, and compare the set
+   of ids by hash.
+3. Rename. Then in one transaction: a row in `history_sealed_files`, and delete exactly those ids.
+4. The view reads the open rows and only the files named in `history_sealed_files`. A file without
+   a row there is removed at start.
+5. Late rows of a sealed day stay in DuckDB and go into a second file. Days with several files are
+   joined when idle, by the same steps.
+
+**Forgetting**
+
+1. Write `history_forgotten` first, in its own transaction, with `done_at` empty. From that moment
+   the view, search and `PutHistoryBatch` leave the rows out, whatever happens next.
+2. Take the owner's lock. Only now look up which days are concerned. A day that was being sealed
+   during step 1 is finished by then, so its new file is on the list and is rewritten like any
+   other. Then delete the open rows, and the lessons whose proof is gone.
+3. Write a new file for each day concerned, by the sealing steps.
+4. In one transaction, name the new file in `history_sealed_files` and take the old name out. Only
+   then remove the old file and flush the folder. A stop at any point leaves either the old file,
+   with the rows left out by step 1, or the new one; never neither.
+5. `CHECKPOINT`, then the compaction from "Compaction and forget": within 60 seconds, several
+   forgets together, at once with `purge` or when everything is forgotten. **Every forget ends with
+   it, also one that concerns sealed days only:** the rows of a sealed day were once in DuckDB, and
+   deleting them there left their bytes in free blocks. Only then set `done_at`.
+
+At start, every forget without `done_at` runs again from step 2. The answer to `ForgetHistory` says
+"left out now" and, once `done_at` is set, "removed from the files".
+
+**What a forget refuses later**
+
+- A row: its id, for good.
+- A session, a project, everything: only rows whose `happened` is not after `at_time`. New work in
+  the same project is accepted. `at_time` is the store's own time in step 1.
+- A row without a time of its own takes the time of the line before it in the file. If there is
+  none, it is refused once something from its file was forgotten, because nothing tells an old line
+  from a new one.
+- A time later than the store's clock when the row arrives comes from a wrong clock. It counts as no
+  time of its own, so the rule above decides. No stored `happened` is therefore later than the
+  store's clock, so neither `at_time` nor `newest` can lie in the future and refuse new work. The row
+  does not get its arrival time instead: a later import would give it a newer one and bring a
+  forgotten row back.
+
+**Files without record ids**
+
+Some programs give their records no id, and some of those rewrite or shorten their file. The place
+of a line alone would then bring a forgotten row back under a new id, or put a new row on a
+forgotten one. So:
+
+- The client gives each file a generation, a random number. It starts a new one when the file is
+  shorter than its bookmark, or when the last bytes before the bookmark are no longer the same. The
+  client compares those bytes itself; neither they nor a hash of them is sent.
+- The id is the program, the file, the generation, the place and the part. A new row can never land
+  on an id of an earlier generation.
+- `history_sources` keeps, for each file, how far it was taken and the newest `happened` taken from
+  it. In a new generation, rows not after that time are refused as known: the earlier generation
+  gave them, or they were forgotten. This is forgetting by file and range, and it holds without
+  knowing where a line moved to.
+- The cost: a line that a program adds later with an older time is not taken. It is counted in
+  `GetHistoryStatus`, not dropped silently.
+
+**Known ids.** A row whose id is in a sealed file already is refused as known. Asking the files of
+that day for each batch is the cheap design, but its cost is not known. It is measured before the
+file format is fixed: one batch of 1,000 rows against a day of 33,000 rows and against 365 sealed
+days, first with the ids sorted in their own column, then with a small id file beside each day if
+that is too slow. Sealing is measured with the store's real memory limit and the largest day,
+because a sort of large texts ran out of memory at 1 GB.
+
+**Access**
+
+- The view is bound with the owner's context, as RFC 0033 does for runs. No SQL over these tables
+  for anybody else, and none for agents.
+- The client asks as the owner with one read-only right, `history.read`, that the owner gives once.
+  It stands before its own agents: it knows which agent asks, keeps projects marked "only here"
+  apart, and records the search. The agents never hold the credential.
+- An agent outside the client needs a credential made for it, with `history.read`, a list of
+  projects or all, and an end. This replaces question 14 for this one right; writing and forgetting
+  still need the person's own session.
+- Every search is recorded: credential, time, number of results, projects. Never the words.
+- The code rule that keeps this service out of MCP, GraphQL and `Call` (finding S3) stays for all
+  its calls. `history_search` is one tool added by name, and the catalog test expects exactly it.
+- The tool's answer is data in fixed fields: who, when, project, quote. Old text comes from many
+  sources, so it is never handed over as instructions. `who` is `owner` only when the client could
+  verify it, else `unknown`.
+
+**Where the files lie**
+
+The store refuses a folder on a volume that it cannot confirm as encrypted, and says so. Inside a
+container it cannot see that; the setting that turns history on then has to say who confirmed it.
+A gateway in a container also sees every caller at the container network's address, so the
+"container peer" rule of this RFC (loopback, layer 3) is the first thing to prove. Without it the
+store cannot be switched on in a container at all, and nothing after it is worth building.
+
+### Encryption: three forms, not two
+
+| Form | ahto can search | For |
+|---|---|---|
+| Plain, on an encrypted disk | yes | now, the owner's own machine |
+| Files encrypted with a key ahto holds outside the folder | yes: 174 ms instead of 170 in the test | before the store lies on another disk or in a backup |
+| Sealed by the client (C9 above) | no | before anything is kept on a host somebody else runs |
+
+So "encrypted" and "searchable" exclude each other only in the third form. parquet-go v0.33.1
+contains encryption code. Whether ahto's adapter can use it, and whether DuckDB reads what it
+writes, was not tried; the test used DuckDB for both.
+
+### Measured by the client's lane (2026-12-23, Python with DuckDB 2.0.1, a Mac with M4 Pro under load; not ahto's code)
+
+| | |
+|---|---|
+| One real median day | 571 MB of transcripts, 185 threads, 33,250 rows |
+| That day in Parquet | 3.6 MB; tool outputs 11.7 MB more |
+| The same rows in DuckDB | 13.1 MB |
+| All transcripts, projected | 1.25 million rows, about 145 MB, or 550 MB with tool outputs |
+| A year at this pace | about 12 million rows, 1.4 to 1.5 GB, or 5.6 GB with tool outputs |
+| A word, a file, a command, who told whom, cost per day: all of today | 265, 84, 124, 90, 77 ms |
+| The same over a full year | 1,908, 51, 430, 82, 123 ms |
+| Three words ranked over everything said in a year | 7.7 to 9.9 s |
+| Memory | search at most 330 MB; making the files at most 620 MB |
+
+This replaces the estimates under "Bytes per row". The 256 MB limit named there is not enough for
+ranking a year. The word index is therefore not optional: it is built before the store holds a full
+year, not after somebody finds the search slow.
+
+### Steps in ahto (one PR each, off by default)
+
+1. The container rule, proven with a gateway in a container: a caller on the same machine is
+   served, one from outside is refused.
+2. The bench for known ids and for sealing, with `src/adapters/parquet`. Its result fixes the file
+   format.
+3. Tables, `PutHistoryBatch`, `history_forgotten`, an owner on every row.
+4. `SearchHistory`, `OpenHistory`, the view, `history.read`, the one MCP tool, the record of
+   searches.
+5. Sealing and joining, with ahto killed at every step while rows arrive, and with a forget between
+   sealing steps 1 and 3: the text is in no file afterwards.
+6. `ForgetHistory` over DuckDB, files and lessons, then a complete import: nothing comes back. Also:
+   a file without record ids that was shortened, reordered and written again brings nothing back,
+   and its new lines are taken; new work after forgetting a session, a project and everything is
+   accepted; a row dated years ahead is forgotten with its project, new work there is accepted at
+   once, and a complete import does not bring the row back; ahto killed at every step finishes the
+   forget at its next start; and a search for the
+   forgotten words in the raw bytes of every file in the folder finds nothing after `done_at`, for an
+   open and for a sealed day.
+7. Lessons: refused without a proof that exists and an `applies_when`.
+8. The word index, before the first full year.
+9. Later: bodies, encrypted files.
+
+### Not proven (this amendment)
+
+None of ahto's own code was run. Not measured: Parquet written by `src/adapters/parquet`, the
+alias-buffer path, sealing under load, the refusal of a known id against sealed files, and a
+volume's encryption seen from inside a container.

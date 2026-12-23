@@ -8,10 +8,13 @@ Settings come from five places; a later one wins:
 
 1. the defaults of the environment (`development`, `test`, `staging`, `production`; `--env`);
 2. YAML files (`--config`, repeatable; a directory is read as `base.yaml`,
-   `<environment>.yaml`, `local.yaml`);
+   `<environment>.yaml`, `local.yaml`). A path that does not exist, or a directory with none of
+   these files, stops the start with an error that names it;
 3. the saved settings file (`AHTO_SETTINGS_FILE`, else `~/.config/ahto/settings.yaml`), which
    the settings page writes;
-4. `AHTO_*` variables (`log.level` is `AHTO_LOG_LEVEL`);
+4. `AHTO_*` variables (`log.level` is `AHTO_LOG_LEVEL`). A list is YAML text or plain values with
+   commas (`AHTO_NEVER_SHARE='github.com/acme/closed-app, git.example.com/private/*'`), a map is
+   YAML text (`{key: value}`); a list replaces the one from the files;
 5. flags.
 
 `ahto config` prints the result as YAML.
@@ -83,7 +86,7 @@ lake:
     slow_call: 250ms             # a source call slower than this logs one "slow source call" line; negative is off
   parquet:
     compression: zstd            # none, snappy, gzip, zstd or lz4
-    row_group_rows: 122880       # the most rows in one row group
+    row_group_rows: 122880       # the most rows in one row group; tables read by key use smaller ones (symbols and calls 32768, read models 16384)
     max_file_rows: 10000000      # a run starts a new file of a table after this many rows
   content:
     scope: baseline        # which files fill blob_contents: those in the baseline commit's tree, all or none

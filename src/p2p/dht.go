@@ -133,6 +133,7 @@ func (nd *Node) goDialMembers() {
 			nd.dialBootstrap(nd.ctx, time.Now())
 			nd.dialMembers(nd.ctx)
 			nd.saveAddrs()
+			nd.saveSeen()
 			nd.dialing.Store(false)
 			if !nd.redial.Load() || !nd.dialing.CompareAndSwap(false, true) {
 				return

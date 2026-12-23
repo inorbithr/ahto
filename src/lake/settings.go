@@ -103,11 +103,41 @@ const (
 type Parquet struct {
 	// Compression is none, snappy, gzip, zstd or lz4. Default zstd.
 	Compression string `yaml:"compression"`
-	// RowGroupRows is the most rows in one row group. Default 122,880, DuckDB's own.
+	// RowGroupRows is the most rows in one row group. Default 122,880, DuckDB's own. The
+	// tables read a few rows at a time by key use smaller groups (RowGroup).
 	RowGroupRows int64 `yaml:"row_group_rows"`
 	// MaxFileRows rolls a run to a new file of a table after this many rows. Default
 	// 10,000,000.
 	MaxFileRows int64 `yaml:"max_file_rows"`
+}
+
+// Row groups of the tables whose queries read a short run of rows by key. A Parquet reader
+// decodes whole row groups, so the group is the least such a query reads, and every query
+// also weighs every group, so a group must not be too small either.
+const (
+	// readModelRowGroup is for the read models: at DuckDB's default of 122,880 rows, the run
+	// of path_changes under src/runtime of golang/go (38,607 of 400,876 rows) took 17 ms to
+	// read, and 8 ms at 16,384 (atlas/rfc/0005, Built in chunk 2).
+	readModelRowGroup = 16_384
+	// blobRowGroup is for symbols and calls, which a page reads for a few hundred files at
+	// once, each in a group of its own as blob ids are hashes. On 23 M calls, 40 files took
+	// 17 ms at 122,880, 8 ms at 32,768 and 9 ms at 16,384 (atlas/studies/0026).
+	blobRowGroup = 32_768
+)
+
+// RowGroup is the most rows in one row group of a file of table: RowGroupRows, or less for
+// a table read a few rows at a time by key. The large base tables keep RowGroupRows:
+// tree_entries of golang/go in groups of 16,384 (1,299 groups) made a lookup of one tree
+// slower, 11 ms against 4 ms, as each query weighs every group.
+func (p Parquet) RowGroup(table string) int64 {
+	n := p.RowGroupRows
+	switch table {
+	case TablePathChanges, TableTreeFiles:
+		n = readModelRowGroup
+	case TableSymbols, TableCalls:
+		n = blobRowGroup
+	}
+	return min(n, p.RowGroupRows)
 }
 
 // Content scopes, for lake.content.scope.

@@ -1,0 +1,117 @@
+{
+  "artifact": "art-dc86f4bd05ee342ad37d",
+  "edges": [
+    {
+      "from": "file",
+      "label": "read",
+      "style": "data",
+      "to": "adapt"
+    },
+    {
+      "from": "adapt",
+      "label": "JSON",
+      "style": "data",
+      "to": "check"
+    },
+    {
+      "from": "check",
+      "label": "all good",
+      "style": "flow",
+      "to": "ok"
+    },
+    {
+      "from": "check",
+      "label": "one is not strict",
+      "state": "changed",
+      "style": "fail",
+      "to": "restore"
+    },
+    {
+      "from": "test",
+      "label": "proves",
+      "state": "changed",
+      "style": "call",
+      "to": "check"
+    }
+  ],
+  "height": 360,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "installed by the identity run",
+      "h": 64,
+      "id": "file",
+      "kind": "file",
+      "name": "Caddyfile",
+      "w": 180,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "prints the config as JSON",
+      "h": 64,
+      "id": "adapt",
+      "kind": "app",
+      "name": "caddy adapt",
+      "w": 180,
+      "x": 260,
+      "y": 120
+    },
+    {
+      "detail": "tasks/identity.yml",
+      "h": 64,
+      "id": "check",
+      "kind": "app",
+      "name": "python3 -I check",
+      "note": "each server with a proxy to ahto needs trusted_proxies and strict",
+      "state": "changed",
+      "w": 200,
+      "x": 500,
+      "y": 120
+    },
+    {
+      "h": 64,
+      "id": "ok",
+      "kind": "gateway",
+      "name": "Run goes on",
+      "w": 180,
+      "x": 780,
+      "y": 40
+    },
+    {
+      "detail": "run fails",
+      "h": 64,
+      "id": "restore",
+      "kind": "file",
+      "name": "Both files put back",
+      "w": 180,
+      "x": 780,
+      "y": 200
+    },
+    {
+      "detail": "second server, stray module",
+      "h": 64,
+      "id": "test",
+      "kind": "test",
+      "name": "tests/identity-only.yml",
+      "state": "changed",
+      "w": 200,
+      "x": 500,
+      "y": 280
+    },
+    {
+      "detail": "its three reads use python3 -I",
+      "h": 64,
+      "id": "invite",
+      "kind": "app",
+      "name": "First admin invite",
+      "state": "changed",
+      "w": 220,
+      "x": 20,
+      "y": 280
+    }
+  ],
+  "text": "Caddyfile (installed by the identity run)\ncaddy adapt (prints the config as JSON)\npython3 -I check (tasks/identity.yml) (changed): each server with a proxy to ahto needs trusted_proxies and strict\nRun goes on\nBoth files put back (run fails)\ntests/identity-only.yml (second server, stray module) (changed)\nFirst admin invite (its three reads use python3 -I) (changed)\nCaddyfile → caddy adapt: read\ncaddy adapt → python3 -I check: JSON\npython3 -I check → Run goes on: all good\npython3 -I check → Both files put back: one is not strict (changed)\ntests/identity-only.yml → python3 -I check: proves (changed)",
+  "title": "Every server that proxies to ahto must be strict (#1829)",
+  "width": 976
+}

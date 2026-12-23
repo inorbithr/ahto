@@ -1,10 +1,14 @@
 package identity
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"net/http"
 	"strconv"
 	"testing"
 
+	artifactv1 "github.com/inorbithr/ahto/sdk/go/ahto/artifact/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/p2p"
@@ -72,4 +76,90 @@ func BenchmarkRedact(b *testing.B) {
 	run("repositories_100_drop_10", never, rpc("source", src, "ListRepositories"), fill(some))
 	run("tasks_100", never, rpc("task", task, "ListTasks"), func() proto.Message { return tl })
 	run("task", never, rpc("task", task, "GetTask"), func() proto.Message { return one })
+}
+
+// BenchmarkRedactTaskList is the filter of one ListTasks answer from a real store: a project of
+// tasks spread over parents, each parent looked up once. "store" is the list call itself.
+func BenchmarkRedactTaskList(b *testing.B) {
+	f, _, admin, _, _ := neverFixture(b)
+	st, _ := neverStore(b, f)
+	add := func(parent string) string {
+		r, err := st.AddTask(b.Context(), &taskv1.AddTaskRequest{ParentId: parent, Title: "t", RepositoryId: "1"})
+		if err != nil {
+			b.Fatal(err)
+		}
+		return r.GetTask().GetId()
+	}
+	list := taskRPC(b, "ListTasks", http.MethodGet)
+	for _, size := range [][2]int{{10, 10}, {50, 10}} {
+		root := add("")
+		for range size[0] {
+			parent := add(root)
+			for range size[1] - 1 {
+				add(parent)
+			}
+		}
+		req := &taskv1.ListTasksRequest{ParentId: root}
+		m, err := st.ListTasks(b.Context(), req)
+		if err != nil {
+			b.Fatal(err)
+		}
+		name := fmt.Sprintf("tasks=%d/parents=%d", len(m.GetTasks()), size[0]+1)
+		b.Run(name+"/store", func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := st.ListTasks(b.Context(), req); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+		b.Run(name+"/filter", func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := f.svc.Redact(admin, list)(m); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkAuthorizeBlobRead is the check of one picture read by an admin: with a repository on the
+// list the store answers which projects hold the blob, with no list it is not asked.
+func BenchmarkAuthorizeBlobRead(b *testing.B) {
+	f, _, admin, _, _ := neverFixture(b)
+	st, ts := neverStore(b, f)
+	p, err := st.AddTask(b.Context(), &taskv1.AddTaskRequest{Title: "p", RepositoryId: "1"})
+	if err != nil {
+		b.Fatal(err)
+	}
+	data := []byte("\x89PNG\r\n\x1a\nbench")
+	sum := sha256.Sum256(data)
+	sha := hex.EncodeToString(sum[:])
+	if _, err := st.PutBlob(b.Context(), p.GetTask().GetId(), sha, "image/png", int64(len(data)), 0, data); err != nil {
+		b.Fatal(err)
+	}
+	a, err := ts.Artifacts().CreateArtifact(b.Context(), &artifactv1.CreateArtifactRequest{Project: p.GetTask().GetId(), Title: "a", Kind: "image"})
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, err := ts.Artifacts().AddVersion(b.Context(), &artifactv1.AddVersionRequest{Id: a.GetArtifact().GetId(),
+		Body: &artifactv1.AddVersionRequest_Blob{Blob: &artifactv1.BlobRef{Sha256: sha, Bytes: int64(len(data)), MediaType: "image/png"}}}); err != nil {
+		b.Fatal(err)
+	}
+	rpc := readRPC(b, "artifact", artifactv1.File_ahto_artifact_v1_artifact_proto.Services().ByName("ArtifactService").Methods().ByName("GetBlob"))
+	req := &artifactv1.GetBlobRequest{Sha256: sha}
+	for _, never := range [][]string{{"github.com/other/*"}, nil} {
+		b.Run(fmt.Sprintf("never=%d", len(never)), func(b *testing.B) {
+			if err := f.svc.Shares.SetNever(never); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := f.svc.Authorize(admin, rpc, req); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }

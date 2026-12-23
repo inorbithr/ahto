@@ -9,8 +9,7 @@
     },
     {
       "from": "canvas",
-      "label": "when files outside Go",
-      "state": "new",
+      "label": "files outside Go",
       "style": "call",
       "to": "named"
     },
@@ -32,7 +31,6 @@
     },
     {
       "from": "named",
-      "state": "new",
       "style": "call",
       "to": "gw"
     },
@@ -48,17 +46,41 @@
     },
     {
       "from": "gw",
-      "label": "read once",
+      "label": "reads less per file",
       "state": "changed",
       "style": "data",
       "to": "sym"
     },
     {
       "from": "gw",
-      "label": "read once",
+      "label": "reads less per file",
       "state": "changed",
       "style": "data",
       "to": "calls"
+    },
+    {
+      "from": "writer",
+      "style": "data",
+      "to": "sym"
+    },
+    {
+      "from": "compact",
+      "style": "data",
+      "to": "calls"
+    },
+    {
+      "from": "writer",
+      "label": "asks the size",
+      "state": "new",
+      "style": "call",
+      "to": "rowgroup"
+    },
+    {
+      "from": "compact",
+      "label": "asks the size",
+      "state": "new",
+      "style": "call",
+      "to": "rowgroup"
     },
     {
       "from": "canvas",
@@ -76,7 +98,6 @@
       "id": "canvas",
       "kind": "app",
       "name": "Canvas",
-      "state": "changed",
       "w": 180,
       "x": 20,
       "y": 160
@@ -87,7 +108,6 @@
       "id": "edges",
       "kind": "file",
       "name": "edgesSql",
-      "state": "changed",
       "w": 190,
       "x": 290,
       "y": 60
@@ -98,7 +118,6 @@
       "id": "named",
       "kind": "file",
       "name": "namedEdgesSql",
-      "state": "new",
       "w": 190,
       "x": 290,
       "y": 160
@@ -119,7 +138,6 @@
       "id": "one",
       "kind": "file",
       "name": "callersSql",
-      "state": "changed",
       "w": 210,
       "x": 290,
       "y": 360
@@ -135,24 +153,59 @@
       "y": 160
     },
     {
-      "detail": "474 million rows on the demo",
+      "detail": "32,768 rows a group, was 122,880",
       "h": 64,
       "id": "sym",
       "kind": "db",
       "name": "symbols",
-      "w": 200,
+      "state": "changed",
+      "w": 220,
       "x": 850,
       "y": 90
     },
     {
-      "detail": "1.4 billion rows on the demo",
+      "detail": "32,768 rows a group, was 122,880",
       "h": 64,
       "id": "calls",
       "kind": "db",
       "name": "calls",
-      "w": 200,
+      "state": "changed",
+      "w": 220,
       "x": 850,
       "y": 230
+    },
+    {
+      "detail": "src/lake/settings.go: size per table",
+      "h": 64,
+      "id": "rowgroup",
+      "kind": "file",
+      "name": "Parquet.RowGroup",
+      "state": "new",
+      "w": 220,
+      "x": 1190,
+      "y": 160
+    },
+    {
+      "detail": "src/lake/writer.go roll",
+      "h": 64,
+      "id": "writer",
+      "kind": "file",
+      "name": "Crawl writer",
+      "state": "changed",
+      "w": 220,
+      "x": 1190,
+      "y": 40
+    },
+    {
+      "detail": "src/query/storage.go: sorts and rewrites",
+      "h": 64,
+      "id": "compact",
+      "kind": "file",
+      "name": "Compaction",
+      "state": "changed",
+      "w": 220,
+      "x": 1190,
+      "y": 290
     },
     {
       "detail": "its own row, readable at 390 px",
@@ -160,13 +213,12 @@
       "id": "box",
       "kind": "app",
       "name": "Message box",
-      "state": "changed",
       "w": 180,
       "x": 20,
       "y": 290
     }
   ],
-  "text": "Canvas (views/canvas.tsx loadEdges) (changed)\nedgesSql (same-file and Go calls) (changed)\nnamedEdgesSql (calls outside Go, by name) (new)\nimportsSql (unchanged)\ncallersSql (and calleesSql: one function) (changed)\nGateway (source/query, 10 s limit)\nsymbols (474 million rows on the demo)\ncalls (1.4 billion rows on the demo)\nMessage box (its own row, readable at 390 px) (changed)\nCanvas → edgesSql: new folders\nCanvas → namedEdgesSql: when files outside Go (new)\nCanvas → importsSql\nCanvas → callersSql: a function opened\nedgesSql → Gateway\nnamedEdgesSql → Gateway (new)\nimportsSql → Gateway\ncallersSql → Gateway\nGateway → symbols: read once (changed)\nGateway → calls: read once (changed)\nCanvas → Message box: a failed read",
+  "text": "Canvas (views/canvas.tsx loadEdges)\nedgesSql (same-file and Go calls)\nnamedEdgesSql (calls outside Go, by name)\nimportsSql (unchanged)\ncallersSql (and calleesSql: one function)\nGateway (source/query, 10 s limit)\nsymbols (32,768 rows a group, was 122,880) (changed)\ncalls (32,768 rows a group, was 122,880) (changed)\nParquet.RowGroup (src/lake/settings.go: size per table) (new)\nCrawl writer (src/lake/writer.go roll) (changed)\nCompaction (src/query/storage.go: sorts and rewrites) (changed)\nMessage box (its own row, readable at 390 px)\nCanvas → edgesSql: new folders\nCanvas → namedEdgesSql: files outside Go\nCanvas → importsSql\nCanvas → callersSql: a function opened\nedgesSql → Gateway\nnamedEdgesSql → Gateway\nimportsSql → Gateway\ncallersSql → Gateway\nGateway → symbols: reads less per file (changed)\nGateway → calls: reads less per file (changed)\nCrawl writer → symbols\nCompaction → calls\nCrawl writer → Parquet.RowGroup: asks the size (new)\nCompaction → Parquet.RowGroup: asks the size (new)\nCanvas → Message box: a failed read",
   "title": "Canvas edges: one read of the lake per table",
-  "width": 1066
+  "width": 1426
 }

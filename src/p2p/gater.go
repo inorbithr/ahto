@@ -77,8 +77,9 @@ func (l *Log) admits(id peer.ID, now time.Time) (string, bool, bool) {
 }
 
 // admits is the v2 log's answer. The snapshot reads its own clock, so now is not used; it
-// names nobody, so the name is empty. A log with no snapshot, or one this build cannot
-// read, names no one.
+// names nobody, so the name is empty. A log with no snapshot names no one. One that
+// needs a newer reader names only the peers whose grant was removed or has run out in the
+// part read here, and refuses them.
 func (l *LogV2) admits(id peer.ID, _ time.Time) (string, bool, bool) {
 	live, named := l.Snapshot().Admits(id)
 	return "", live, named
@@ -137,8 +138,9 @@ func (p *Policy) member(id peer.ID) bool {
 // log decides (a peers entry only says where to dial): a live member, yes; a revoked or
 // expired one, no; a name the log does not hold, yes only for a pinned bootstrap peer.
 // Without a log the peer list is the allow list: enabled, yes; a pinned bootstrap peer,
-// yes; anyone else, no. A v2 log this build cannot read decides nothing here, so the node
-// stays reachable for its upgrade; its Authorize still refuses every call.
+// yes; anyone else, no. A v2 log that needs a newer reader only refuses here: a peer whose
+// grant was removed or has run out in the part read. It leaves every other peer to these
+// rules, so the node stays reachable for its upgrade; its Authorize still refuses every call.
 func (p *Policy) Allowed(id peer.ID) bool {
 	if id == p.self {
 		return true

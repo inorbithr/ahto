@@ -90,7 +90,7 @@ from `ui/app/src/views/workbench.tsx` and `views/settings.tsx`, not drawn from m
 | Port mapping, relay, hole punching, peer limits | Cut | Tuning for the config file |
 | Roles, expiry, relay and bootstrap members | Cut | Membership internals |
 | Build cache, lake calls | Cut | Only proposed (RFC 0013), or later and out of plan (RFC 0008:310-318, :646) |
-| Last seen on an offline peer | Cut | `PeerInfo` has no time field |
+| Last seen on an offline peer | Cut | `PeerInfo` has no time field. Since 2026-12-22 `Member.last_seen` holds it (RFC 0051); the page does not show it yet |
 | Admit and revoke commands to copy | Cut | Invite and join replace them |
 | A name for this server | Cut | `Status` has none; the panel says "This Mac" as the footer does |
 | Network switcher | Cut | One network per server |

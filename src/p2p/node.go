@@ -106,6 +106,10 @@ type Node struct {
 	known   map[peer.ID][]string // members' last-known addresses, as in the addrs file; under addrsMu
 	wrote   []byte               // the addrs file as last read or written; under addrsMu
 
+	seenMu    sync.Mutex
+	seen      map[peer.ID]time.Time // when each member's last connection ended; under seenMu
+	seenWrote []byte                // the seen file as last read or written; under seenMu
+
 	admin   bool // this node keeps the CA key file: it serves the join protocol (RFC 0051 section 7)
 	pair    *pairing
 	open    InviteOpener // set by Server.Attach, with revoked
@@ -348,6 +352,7 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 	nd.h, nd.sub, nd.ctx, nd.cancel = h, sub, ctx, cancel
 	if l != nil {
 		nd.saved = l.Len()
+		nd.loadSeen()
 		ServeStream(h, n.ID, "members", nd.handleSync)
 		nd.goExpire()
 	}
@@ -383,6 +388,9 @@ func (nd *Node) watch() {
 			nd.mu.Unlock()
 			nd.lg.Info().Str("network", nd.n.ID).Str("reachability", e.Reachability.String()).Msg("p2p: reachability")
 		case event.EvtPeerConnectednessChanged:
+			if e.Connectedness == network.NotConnected {
+				nd.sawLeave(e.Peer, time.Now())
+			}
 			// A connection the gater let in before a revoke can register after enforce
 			// took its snapshot; close it here, with the check enforce uses.
 			if e.Connectedness == network.Connected && nd.cutIfDenied(nd.g.policy.Load(), e.Peer) {
@@ -1111,6 +1119,7 @@ func (nd *Node) Close() error {
 	nd.cancel()
 	nd.pair.close()
 	nd.saveAddrs() // before the host closes its peerstore
+	nd.closeSeen()
 	err := nd.sub.Close()
 	if nd.dht != nil {
 		err = errors.Join(err, nd.dht.Close())

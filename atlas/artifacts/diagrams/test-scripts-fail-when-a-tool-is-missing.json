@@ -1,0 +1,110 @@
+{
+  "artifact": "art-2a921d0057923f6e341b",
+  "edges": [
+    {
+      "from": "list",
+      "label": "runs",
+      "style": "flow",
+      "to": "runner"
+    },
+    {
+      "from": "runner",
+      "label": "starts",
+      "style": "call",
+      "to": "scripts"
+    },
+    {
+      "from": "task",
+      "label": "brings jq",
+      "state": "new",
+      "style": "data",
+      "to": "scripts"
+    },
+    {
+      "from": "scripts",
+      "label": "missing tool",
+      "state": "new",
+      "style": "fail",
+      "to": "red"
+    },
+    {
+      "from": "scripts",
+      "label": "missing tool",
+      "state": "removed",
+      "style": "flow",
+      "to": "skip"
+    }
+  ],
+  "height": 256,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "health:probe:test may use its own tools",
+      "h": 70,
+      "id": "list",
+      "kind": "file",
+      "name": "ci/checks.json",
+      "state": "changed",
+      "w": 240,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "cleaned environment: no CI variable",
+      "h": 70,
+      "id": "runner",
+      "kind": "app",
+      "name": "ahto check",
+      "w": 240,
+      "x": 330,
+      "y": 120
+    },
+    {
+      "detail": "pins jq 1.8.2",
+      "h": 70,
+      "id": "task",
+      "kind": "file",
+      "name": "mise task",
+      "state": "changed",
+      "w": 220,
+      "x": 640,
+      "y": 20
+    },
+    {
+      "detail": "health probe, apt probe, demo header",
+      "h": 70,
+      "id": "scripts",
+      "kind": "test",
+      "name": "three test scripts",
+      "state": "changed",
+      "w": 240,
+      "x": 640,
+      "y": 120
+    },
+    {
+      "detail": "a tool is missing",
+      "h": 60,
+      "id": "red",
+      "kind": "test",
+      "name": "red",
+      "state": "new",
+      "w": 180,
+      "x": 960,
+      "y": 60
+    },
+    {
+      "detail": "nothing was tested",
+      "h": 60,
+      "id": "skip",
+      "kind": "test",
+      "name": "skipped, but green",
+      "state": "removed",
+      "w": 180,
+      "x": 960,
+      "y": 180
+    }
+  ],
+  "text": "ci/checks.json (health:probe:test may use its own tools) (changed)\nahto check (cleaned environment: no CI variable)\nmise task (pins jq 1.8.2) (changed)\nthree test scripts (health probe, apt probe, demo header) (changed)\nred (a tool is missing) (new)\nskipped, but green (nothing was tested) (removed)\nci/checks.json → ahto check: runs\nahto check → three test scripts: starts\nmise task → three test scripts: brings jq (new)\nthree test scripts → red: missing tool (new)\nthree test scripts → skipped, but green: missing tool (removed)",
+  "title": "Test scripts fail when a tool is missing",
+  "width": 1156
+}

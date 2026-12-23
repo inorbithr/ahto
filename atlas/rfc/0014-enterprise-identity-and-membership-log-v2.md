@@ -2521,7 +2521,8 @@ v2 log. One commit on `gater-v2`, with its tests.
   first, through `Snapshot.Admits(id) (live, named bool)`. A peer the log names is decided by
   the log alone, even against a v1 admit or a bootstrap pin. A peer it does not name, and a
   log blocked on a newer reader version, fall back to the v1 log, the enabled `peers:` entries
-  and the bootstrap pins, in that order. Self is always allowed and a disabled entry never.
+  and the bootstrap pins, in that order. (Since 2026-12-23 a removal or an end already read
+  stays when the log is blocked; see the section of that date.) Self is always allowed and a disabled entry never.
 - **A revoke closes open connections at once.** `LogV2.OnChange` registers one hook, and
   every snapshot publish (append, load, restore) calls it. `Node.Follow(log)` puts the log in
   the node's policy and hooks a non-blocking kick into the enforce loop, so a revoke closes
@@ -4725,3 +4726,36 @@ stays the first. The command line is `ahto identity admit-workload` (`--role` re
 Built: src/identity/workloads.go, proto/ahto/identity/v1/identity.proto, cli/identity_workload.go,
 docs/identity.md, docs/p2p.md, docs/commands.md. Not proven live: a real relay node reserving on a
 node admitted this way.
+
+## 2026-12-23: a removal already read stays when the log needs a newer reader
+
+Diagram: art-56d061d6185d73b3e7bf (artifacts/diagrams/removed-node-stays-out-newer-log.json)
+
+Asked: what a node on an older version does with a peer whose removal it has read, once an entry
+raises the log's reader version above its own. Found: `Snapshot.Admits` and `transportRoles`
+answered "not named" for every peer while the log was blocked, so the older rules (the v1 log,
+the enabled `peers:` entries, the bootstrap pins) decided also about a peer the log had removed.
+
+Decided: the part of the log read before it was blocked still counts for a removal. While the
+log is blocked, a peer whose grant was removed or has run out is refused by name; every other
+peer goes to the older rules as before, so a network with nodes on two versions stays connected.
+"Neither removed nor run out" is one function, `Grant.countsAt`, used by the readable log and the
+blocked one. A peer the log never names is unchanged.
+
+The end of an admission is judged by the clock now, so an admission that ends after the log was
+blocked is refused from that moment too.
+
+Not covered, both ended by upgrading the older node:
+
+- A removal written after the reader version was raised cannot be read by the older node.
+- Neither can a new admission or a longer time. A node that was removed and admitted again, or
+  whose time was extended, in an entry the older node cannot take is refused there, although it is
+  a member. Before this change the older rules could let it in. Refusing is the safe side: the
+  removal or the end was signed and read, and the later entry cannot be known.
+
+Built: src/p2p/snapshot.go (`countsAt`, `AdmitsAt`, `Admits`, `transportRoles`). The gater, the
+relay, the join service and `GetMember` read the answer through these. Proof:
+src/p2p/rtfallback_test.go (`TestRemovedNodeStaysOutWhenLogIsBlocked`,
+`TestRemovedNodeRedialWhenLogIsBlocked`, `TestRemovedNodeRolesWhenLogIsBlocked`,
+`TestExpiredNodeStaysOutWhenLogIsBlocked`) and `BenchmarkPolicyAllowedV2`. Not proven live on two
+nodes with different versions.

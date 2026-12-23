@@ -149,13 +149,25 @@ func (st *Store) PutBlob(ctx context.Context, project, sha, mediaType string, to
 	if offset == 0 && int64(len(data)) == total { // hashed before anything is kept, held already or not
 		return st.finishBlob(ctx, out, project, mediaType, total, bytes.NewReader(data))
 	}
-	if missing, err := st.blobs.cas.Has(ctx, []string{sha}); err != nil {
+	if sent, err := st.uploaded(ctx, project, sha); err != nil {
 		return out, err
-	} else if len(missing) == 0 { // held: a chunked upload of the same bytes keeps the one file
+	} else if sent {
 		out.Received, out.Complete = total, true
 		return out, st.recordBlob(ctx, project, sha, mediaType, total)
 	}
 	return st.stageBlob(ctx, out, project, mediaType, total, offset, data)
+}
+
+// uploaded says whether project was sent the bytes of blob sha before and the store still has
+// them. A blob only another project holds is not: its hash alone is no proof of the bytes, so
+// they are staged and hashed again (and the store keeps the one file).
+func (st *Store) uploaded(ctx context.Context, project, sha string) (bool, error) {
+	var n int
+	if err := st.db.QueryRowContext(ctx, `SELECT count(*) FROM artifact_blob_files WHERE project = ? AND sha256 = ?`, project, sha).Scan(&n); err != nil || n == 0 {
+		return false, err
+	}
+	missing, err := st.blobs.cas.Has(ctx, []string{sha})
+	return err == nil && len(missing) == 0, err
 }
 
 // stageBlob appends a chunk of a blob of several to its staging file and, when it is whole,

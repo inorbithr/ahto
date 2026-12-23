@@ -417,3 +417,87 @@ and a pull request run logs a cache restore from a `go-delta-` key saved on main
   writer in the checkout. Loops with no new commit per run did not reproduce it (the cache
   already held both variants), nor did four loops with a parallel `go build ./...` on another
   GOCACHE.
+
+## Update 2026-12-23: gate files need the owner's yes
+
+Diagram: art-1a378fef76c28609b96d (artifacts/diagrams/gate-files-need-the-owners-yes.json)
+
+- Asked: a change to the files that decide what CI checks should be seen by an owner before it
+  merges. The owner chose "a check from main's copy that turns red" (2026-12-22).
+- Found (2026-12-22): of the last 150 merged pull requests, 30 changed a gate file (24 `scripts/`,
+  10 `.github/`, 10 a mise file, 8 `ci/`, 2 the lint rules; one can count twice). Without
+  `scripts/` it is 18.
+- Decided: a second workflow, `gate-files.yml`, on `pull_request_target`, which GitHub reads from
+  `main`. It checks out only `scripts` and `.github` of `main`, holds a token that can only read,
+  and never fetches or runs the pull request's code. `scripts/gate-files.sh` reads the list of
+  changed paths, old names of moved files included.
+  - No gate file changed: it passes.
+  - A gate file changed: it is red until a login that `CODEOWNERS` names for `/.github/` writes a
+    comment with the line `gate: yes <full head commit>`. A new commit needs a new yes, and an
+    edited comment does not count. Then the failed job is run again
+    (`gh run rerun <run> --failed`).
+  - It cannot tell (the list is cut, the head moved, the base is not `main`, a tool fails, GitHub
+    does not answer): it is red. The list is made against the pull request's base, so the check
+    also runs again when the base is changed.
+- Gate files: `.github/`, `ci/`, `scripts/`, `entrypoint/check/`, `src/check/`, every mise file,
+  `.tool-versions`, and the linters' rules: `.golangci.*`, `.gitleaks*`, `buf*.yaml`,
+  `.ansible-lint`, `.yamllint`, `.tflint.hcl`. `scripts/` stays in although it is the largest group, because
+  the checks run those scripts.
+- Limit: `ui/app/package.json` and `ui/app/tsconfig*.json` stay outside for now, although the
+  UI's own checks read them (4 of the last 200 commits under `ui/app` changed one).
+- Not chosen: "Require review from Code Owners". The owner's own pull requests would wait for a
+  second person, and there is none.
+- Next: signed answers (ADR 0091) can replace the comment once a merge uses them. Making
+  `gate-files` a required check is a setting the owner decides on after the check has been seen to
+  hold one pull request and pass another.
+- zizmor refuses every `pull_request_target` (dangerous-triggers), because such a workflow often runs
+  the pull request's code with a token that can write. This one has a read-only token, checks out
+  only `main` and passes the pull request's number and commit through the environment, so that one
+  line carries `# zizmor: ignore[dangerous-triggers]` with the reason. The rule stays on for every
+  other workflow.
+- Proof (2026-12-23): `scripts/gate-files-test.sh` runs the script against a fake `gh`: held and
+  opened, an old commit, an edited comment, a moved file, a cut list, a base other than `main`, a
+  failing `jq` or `grep` (red, never a pass), and the lint rule files. Against
+  GitHub, read only: #1994 and #1975 are held (they change `mise.toml` and scripts, `mise.toml`
+  and `ci/Dockerfile`), #1993 and #1992 pass. The workflow itself first runs after it is on `main`.
+
+## Update 2026-12-23: a test script without its tools is red (issue 2001)
+
+Diagram: art-2a921d0057923f6e341b (artifacts/diagrams/test-scripts-fail-when-a-tool-is-missing.json)
+
+- Found (2026-12-22, in a `check-full` log): `health:probe:test` was green in CI after 93 ms and had
+  tested nothing. The CI image has no `jq`, and the script then said "skipped" and ended with 0.
+- Why it was not seen: three scripts (`health-probe-test.sh`, `apt-probe-test.sh`,
+  `demo-header-check-test.sh`) meant to fail in CI and to skip on a developer's machine, and told the
+  two apart by the variable `CI`. `ahto check` gives every check a cleaned environment, so `CI` is
+  never set there. That is on purpose: a check must not depend on who started it.
+- Decided: a missing tool is a failure everywhere, with the tool's name in the message. The task
+  `health:probe:test` brings its own `jq` 1.8.2, as `gate-files:test` does.
+- Not chosen: passing `CI` to the checks. It would make a verdict depend on the machine, and one Go
+  test (`src/protocol/writeprobe_test.go`) fails on purpose when `CI` is set and no binary is given.
+- Looked at and left as they are: `tap-test.sh` (`brew style` runs only where Homebrew is) and
+  `scratch-run-test.sh` (one case needs an environment scan the system may not offer). Both say so in the log
+  and still run the rest of their cases.
+  `deploy-check.sh` goes on without `tflint`, but its task pins it, so CI always has it.
+- `gate-files-test.sh` now looks for `edited` inside the brackets of the trigger list. Before, the
+  comment on the same line was enough to pass.
+
+## Update 2026-12-23: the gate-files check runs, and was seen to pass, hold and release
+
+Diagram: art-1a378fef76c28609b96d (artifacts/diagrams/gate-files-need-the-owners-yes.json)
+
+- Found: every run of `gate-files.yml` on `main` ended as `startup_failure`, with no job and no log.
+  GitHub blocks `pull_request_target` in a public repository until an Actions policy allows it.
+- Decided by the owner (2026-12-23): one policy that allows this event for this one workflow file.
+  Nothing else changed: the repository's token can still only read by default.
+- Proof, on GitHub:
+  - passes: #2009 changes no gate file (run 51219972891);
+  - holds: #2005 changes six gate files; run 51220556956 failed and named them and the commit;
+  - releases: after the owner's yes to that commit the same run passed on its second attempt.
+- Known limit: the check sees a GitHub account, not a person. It stops outsiders and mistakes. It
+  does not stop a program that writes with a code owner's account. Signed answers (ADR 0091) are
+  what can prove a person.
+- Required since 2026-12-23, by the owner's decision: `gate-files` stands next to `check` in the
+  rules of `main`. Proof: #2011 changed one comment line in `.github/ISSUE_TEMPLATE/config.yml`. With
+  every other check green, GitHub reported `BLOCKED` before the owner's yes and `CLEAN` after it
+  (run 51227647620, attempts 1 and 2). It was closed without merging.
