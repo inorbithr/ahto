@@ -3,6 +3,7 @@ package sandbox
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,6 +32,11 @@ type Policy struct {
 	Procs    int      `json:"procs,omitempty"`     // most processes and threads; 0 is the provider's default
 	MemoryMB int      `json:"memory_mb,omitempty"` // 0 is no limit where the provider cannot enforce one
 	WallSec  int      `json:"wall_sec,omitempty"`  // run time bound; 0 is the run's own
+
+	// Sealed are names inside Write that may not be made, written, moved or removed,
+	// whether or not anything is there yet: a git folder's hooks before there are any, or
+	// the name of a link. A Read path does the same for what a name leads to.
+	Sealed []string `json:"sealed,omitempty"`
 }
 
 // Resolve is p with the symbolic links of every path followed, once, when the policy is
@@ -53,6 +59,17 @@ func (p Policy) Resolve() (Policy, error) {
 		return slices.Compact(out)
 	}
 	p.Read, p.Write, p.Hide = paths("read", p.Read), paths("write", p.Write), paths("hide", p.Hide)
+	var sealed []string
+	for _, path := range p.Sealed {
+		r, err := resolveName(path)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("sealed: %w", err))
+			continue
+		}
+		sealed = append(sealed, r)
+	}
+	slices.Sort(sealed)
+	p.Sealed = slices.Compact(sealed)
 	return p, errors.Join(errs...)
 }
 
@@ -69,6 +86,33 @@ func resolvePath(path string) (string, error) {
 		return "", fmt.Errorf("path %q: %w", path, err)
 	}
 	return r, nil
+}
+
+// resolveName is path with the links of its folder followed, as far as that exists. The
+// last name is kept as it is, there or not, a link or not: it is the name that is held.
+func resolveName(path string) (string, error) {
+	clean, err := CleanPath(path)
+	if err != nil {
+		return "", err
+	}
+	if clean != path {
+		return "", fmt.Errorf("path %q is not clean; write %q", path, clean)
+	}
+	rest := filepath.Base(path)
+	for q := filepath.Dir(path); ; q = filepath.Dir(q) {
+		r, err := filepath.EvalSymlinks(q)
+		if err == nil {
+			if fi, err := os.Stat(r); err != nil || !fi.IsDir() {
+				return "", fmt.Errorf("path %q: %q is not a folder", path, q)
+			}
+			return filepath.Join(r, rest), nil
+		}
+		// A file in the middle of the path (ENOTDIR) is an error too.
+		if !errors.Is(err, fs.ErrNotExist) || filepath.Dir(q) == q {
+			return "", fmt.Errorf("path %q: %w", path, err)
+		}
+		rest = filepath.Join(filepath.Base(q), rest)
+	}
 }
 
 // temporary are the shared temporary folders no program may write as a whole.
@@ -154,6 +198,13 @@ func (p Policy) Validate(protected ...string) error {
 	}
 	if slices.Contains(p.Ports, 0) {
 		bad("ports: 0 is not a port")
+	}
+	for _, path := range p.Sealed {
+		if r, err := resolveName(path); err != nil {
+			bad("sealed: %w", err)
+		} else if r != path {
+			bad("sealed: path %q is a link to %q", path, r)
+		}
 	}
 	if p.Procs < 0 || p.MemoryMB < 0 || p.WallSec < 0 {
 		bad("procs, memory_mb and wall_sec are 0 or more")

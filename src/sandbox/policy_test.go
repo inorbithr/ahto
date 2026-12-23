@@ -3,8 +3,10 @@
 package sandbox
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -99,6 +101,38 @@ func TestPolicy(t *testing.T) {
 		p := Policy{Version: PolicyVersion, Write: []string{whole}}
 		if err := p.Validate(); err == nil || !strings.Contains(err.Error(), "whole") {
 			t.Errorf("%s: %v", whole, err)
+		}
+	}
+}
+
+// TestPolicySealed proves a sealed name need not exist, keeps its own name when it is a
+// link, and has the links of its folder followed.
+func TestPolicySealed(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_DATA_HOME", filepath.Join(base, "data"))
+	work, file := filepath.Join(base, "work"), filepath.Join(base, "file")
+	if err := errors.Join(os.Mkdir(work, 0o700), os.WriteFile(file, nil, 0o600),
+		os.Symlink(work, filepath.Join(base, "link")), os.Symlink("none", filepath.Join(work, "dangling"))); err != nil {
+		t.Skip(err)
+	}
+	p, err := Policy{Version: PolicyVersion, Write: []string{work},
+		Sealed: []string{filepath.Join(base, "link", "a", "b"), filepath.Join(work, "dangling")}}.Resolve()
+	want := []string{filepath.Join(work, "a", "b"), filepath.Join(work, "dangling")}
+	if err != nil || !slices.Equal(p.Sealed, want) {
+		t.Fatalf("sealed = %v, %v; want %v", p.Sealed, err, want)
+	}
+	if err := p.Validate(); err != nil {
+		t.Error(err)
+	}
+	if _, err := (Policy{Sealed: []string{file + "/under"}}).Resolve(); err == nil {
+		t.Error("a name below a file was taken")
+	}
+	for name, path := range map[string]string{"under a link": filepath.Join(base, "link", "x"), "relative": "x"} {
+		if err := (Policy{Version: PolicyVersion, Sealed: []string{path}}).Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
 		}
 	}
 }
