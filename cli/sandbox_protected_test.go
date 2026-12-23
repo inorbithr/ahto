@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -9,7 +10,9 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/sandbox"
 )
 
 // fill gives every setting under v a value: every string names its own key, every
@@ -89,10 +92,16 @@ func TestSandboxProtectedSettings(t *testing.T) {
 	t.Setenv("AHTO_PUBLISH_KEY_FILE", "/env/key")
 	t.Setenv("AHTO_SETTINGS_FILE", "/env/settings.yaml")
 	cfg.P2P.Dir, cfg.P2P.Networks[0].KeyFile = "/node", "keys/n.key"
-	got := protectedPaths(cfg, config.Test)
+	t.Setenv("AHTO_PROTOCOL_TLS_CERT_FILE", "/env/node.crt")
+	got, public := protectedPaths(cfg, config.Test)
 	for _, p := range []string{"/env/cas", "/env/key", "/env/settings.yaml", "/node", "/node/keys/n.key", "/filled.Lake.Dir", "/filled.Tasks.Path", "/filled.Runs.Path"} {
 		if !slices.Contains(got, filepath.FromSlash(p)) {
 			t.Errorf("not protected: %s in %v", p, got)
+		}
+	}
+	for _, p := range []string{"/env/node.crt", "/filled.Protocol.TLS.CertFile"} {
+		if !slices.Contains(public, filepath.FromSlash(p)) || slices.Contains(got, filepath.FromSlash(p)) {
+			t.Errorf("not a certificate to read only: %s in %v", p, public)
 		}
 	}
 }
@@ -129,4 +138,47 @@ var protectedSettings = []string{
 	"runs.path",
 	"tasks.issues.token.file",
 	"tasks.path",
+}
+
+// A certificate may lie in a folder a program reads, and not in one it writes. A key file
+// beside it, or the same file named as the key, may be in neither.
+func TestSandboxCertificates(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", filepath.Join(base, "home"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(base, "data"))
+	work, certs := filepath.Join(base, "work"), filepath.Join(base, "certs")
+	for _, dir := range []string{work, certs} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := sandboxConfiner
+	t.Cleanup(func() { sandboxConfiner = old })
+	sandboxConfiner = func(agent.OSSandbox) (sandbox.Confiner, error) { return standIn{}, nil }
+	readable, writable := filepath.Join(certs, "a.pem"), filepath.Join(work, "a.pem")
+	for name, c := range map[string]struct {
+		change  func(*Settings)
+		refused bool
+	}{
+		"control":             {func(*Settings) {}, false},
+		"node, read":          {func(c *Settings) { c.Protocol.TLS.CertFile = readable }, false},
+		"node, written":       {func(c *Settings) { c.Protocol.TLS.CertFile = writable }, true},
+		"peer, read":          {func(c *Settings) { c.Agents.Dispatch.Peers = map[string]agent.DispatchPeer{"p": {CAFile: readable}} }, false},
+		"peer, written":       {func(c *Settings) { c.Agents.Dispatch.Peers = map[string]agent.DispatchPeer{"p": {CAFile: writable}} }, true},
+		"key":                 {func(c *Settings) { c.Protocol.TLS.KeyFile = readable }, true},
+		"certificate and key": {func(c *Settings) { c.Protocol.TLS.CertFile, c.Protocol.TLS.KeyFile = readable, readable }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var cfg Settings
+			cfg.SetDefaults(config.Test)
+			cfg.Agents.OSSandbox.Read = []string{certs}
+			c.change(&cfg)
+			if _, err := sandboxStart(cfg, work, "", []string{"x"}); (err != nil) != c.refused {
+				t.Errorf("refused %v, want %v: %v", err != nil, c.refused, err)
+			}
+		})
+	}
 }

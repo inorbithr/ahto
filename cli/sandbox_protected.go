@@ -28,6 +28,13 @@ var openPaths = []string{
 	"protocol.surfaces.*.path",
 }
 
+// publicPaths are the path settings that name a certificate: a program may read it, as it
+// does those of the system in the same folder, and may not change it.
+var publicPaths = []string{
+	"agents.dispatch.peers.*.ca_file",
+	"protocol.tls.cert_file",
+}
+
 // pathSettings calls found for every path setting under v that has a value. key is
 // dotted, with "*" for the name of a map entry or the place in a list.
 func pathSettings(v reflect.Value, key, name string, found func(key, value string)) {
@@ -73,16 +80,17 @@ func pathSettings(v reflect.Value, key, name string, found func(key, value strin
 }
 
 // protectedPaths are what no sandboxed program reads or writes, besides the data folder:
-// what the settings name, the files variables name, and ahto's saved settings.
-func protectedPaths(cfg Settings, env config.Environment) []string {
-	var out []string
-	add := func(p string) {
+// what the settings name, the files variables name, and ahto's saved settings. public are
+// the certificates among them (publicPaths), which it may read. A file that is both, such as
+// one with a certificate and its key, is in both and so is not read.
+func protectedPaths(cfg Settings, env config.Environment) (none, public []string) {
+	add := func(out *[]string, p string) {
 		// A database that is only in memory and an address are no file.
 		if p == "" || strings.HasPrefix(p, ":") || strings.Contains(p, "://") {
 			return
 		}
 		if abs, err := filepath.Abs(p); err == nil {
-			out = append(out, abs)
+			*out = append(*out, abs)
 		}
 	}
 	pathSettings(reflect.ValueOf(&cfg), "", "", func(key, value string) {
@@ -93,21 +101,29 @@ func protectedPaths(cfg Settings, env config.Environment) []string {
 		if strings.HasPrefix(key, "p2p.") && !filepath.IsAbs(value) && cfg.P2P.Dir != "" {
 			value = filepath.Join(cfg.P2P.Dir, value)
 		}
-		add(value)
+		if slices.Contains(publicPaths, key) {
+			add(&public, value)
+			return
+		}
+		add(&none, value)
 	})
 	for _, n := range cfg.P2P.Networks {
-		add(filepath.Dir(cfg.P2P.KeyPath(n)))
+		add(&none, filepath.Dir(cfg.P2P.KeyPath(n)))
 		for _, f := range cfg.P2P.Files(n) {
-			add(f.Path)
+			add(&none, f.Path)
 		}
 	}
 	for _, kv := range os.Environ() {
 		k, v, _ := strings.Cut(kv, "=")
-		if k == envCASDir || strings.HasPrefix(k, EnvPrefix) && strings.HasSuffix(k, "_FILE") {
-			add(v)
+		switch {
+		case strings.HasPrefix(k, EnvPrefix) && (strings.HasSuffix(k, "_CERT_FILE") || strings.HasSuffix(k, "_CA_FILE")):
+			add(&public, v)
+		case k == envCASDir || strings.HasPrefix(k, EnvPrefix) && strings.HasSuffix(k, "_FILE"):
+			add(&none, v)
 		}
 	}
-	add(SavedFile(EnvPrefix, env))
-	slices.Sort(out)
-	return slices.Compact(out)
+	add(&none, SavedFile(EnvPrefix, env))
+	slices.Sort(none)
+	slices.Sort(public)
+	return slices.Compact(none), slices.Compact(public)
 }

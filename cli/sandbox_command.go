@@ -97,7 +97,8 @@ func sandboxStart(cfg Settings, dir, file string, argv []string) (sandbox.Start,
 	if p, err = p.Resolve(); err != nil {
 		return none, err
 	}
-	if err := p.Validate(protectedPaths(cfg, cfg.Env)...); err != nil {
+	keep, public := protectedPaths(cfg, cfg.Env)
+	if err := errors.Join(p.Validate(keep...), p.WritesNone(public...)); err != nil {
 		return none, err
 	}
 	start, env, err := active.Command(p, argv)

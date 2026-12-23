@@ -214,6 +214,20 @@ func (p Policy) Validate(protected ...string) error {
 	return errors.Join(errs...)
 }
 
+// WritesNone refuses a policy that may write one of paths, which a program may read, such as
+// the certificate of the node.
+func (p Policy) WritesNone(paths ...string) error {
+	var errs []error
+	for _, w := range p.Write {
+		for _, path := range paths {
+			if inside(w, path) || inside(path, w) {
+				errs = append(errs, fmt.Errorf("write: %q reaches %q, which a program may only read", w, path))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func exists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
