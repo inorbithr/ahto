@@ -2251,8 +2251,8 @@ func TestAnswerVersionStaysWhenAnotherRepositoryIsCrawled(t *testing.T) {
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	crawlParsed(t, s, w)
-	f := serveSettings(t, w, s)
-	mine := benchRepoOf(t, f.srv, "")
+	srv, _ := startWith(t, s, (*Server).StartReader) // no sync of its own between the steps
+	mine := benchRepoOf(t, srv, "")
 
 	args := map[string]map[string]string{}
 	for _, name := range []string{"explain_symbol", "symbol_history", "similar_code"} {
@@ -2271,16 +2271,16 @@ func TestAnswerVersionStaysWhenAnotherRepositoryIsCrawled(t *testing.T) {
 	}
 	look := func() map[string]seen {
 		t.Helper()
-		if err := f.srv.refresh(t.Context()); err != nil {
+		if err := srv.refresh(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		out := map[string]seen{}
-		for _, b := range f.srv.Builtins() {
+		for _, b := range srv.Builtins() {
 			if !b.Pure || b.NoRepository {
 				continue
 			}
 			v := seen{version: b.Version(mine)}
-			rows, err := callBuiltin(t, f.srv.Builtins(), mine, b.Name, args[b.Name])
+			rows, err := callBuiltin(t, srv.Builtins(), mine, b.Name, args[b.Name])
 			if v.rows = rows; err != nil {
 				v.err = err.Error()
 			}
