@@ -40,16 +40,6 @@ func sandboxCapabilities(cfg Settings) []string {
 	return sandbox.CapabilityNames(active, set.Mode == agent.OSSandboxRequire, cfg.Agents.RunAs != "")
 }
 
-// protectedPaths are what no sandboxed program reads or writes, besides the data folder:
-// the node's keys and the owner's key file.
-func protectedPaths(cfg Settings) []string {
-	out := []string{cfg.P2P.Dir, cfg.Identity.OwnerKeyFile}
-	for _, n := range cfg.P2P.Networks {
-		out = append(out, filepath.Dir(cfg.P2P.KeyPath(n)))
-	}
-	return slices.DeleteFunc(out, func(p string) bool { return p == "" })
-}
-
 // policyFile is what --policy may add to the default policy.
 type policyFile struct {
 	Read  []string `json:"read"`
@@ -107,7 +97,7 @@ func sandboxStart(cfg Settings, dir, file string, argv []string) (sandbox.Start,
 	if p, err = p.Resolve(); err != nil {
 		return none, err
 	}
-	if err := p.Validate(protectedPaths(cfg)...); err != nil {
+	if err := p.Validate(protectedPaths(cfg, cfg.Env)...); err != nil {
 		return none, err
 	}
 	start, env, err := active.Command(p, argv)

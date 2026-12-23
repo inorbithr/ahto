@@ -4,63 +4,68 @@
     {
       "from": "set",
       "label": "read, write, hosts",
-      "state": "new",
       "style": "data",
       "to": "def"
     },
     {
       "from": "def",
       "label": "builds",
-      "state": "new",
       "style": "call",
       "to": "pol"
     },
     {
       "from": "def",
       "label": "worktree",
-      "state": "new",
       "style": "call",
       "to": "git"
     },
     {
       "from": "sync",
       "label": "common dir",
-      "state": "changed",
       "style": "call",
       "to": "git"
     },
     {
       "from": "pol",
       "label": "checks hosts",
-      "state": "new",
       "style": "call",
       "to": "host"
     },
     {
       "from": "cmd",
       "label": "asks for policy",
-      "state": "new",
       "style": "call",
       "to": "def"
     },
     {
       "from": "cmd",
       "label": "start line",
-      "state": "new",
       "style": "call",
       "to": "prov"
     },
     {
+      "from": "cmd",
+      "label": "asks for paths",
+      "state": "new",
+      "style": "call",
+      "to": "prot"
+    },
+    {
+      "from": "prot",
+      "label": "never reached",
+      "state": "new",
+      "style": "data",
+      "to": "pol"
+    },
+    {
       "from": "prov",
       "label": "names",
-      "state": "new",
       "style": "data",
       "to": "cap"
     },
     {
       "from": "cap",
       "label": "features",
-      "state": "new",
       "style": "data",
       "to": "info"
     }
@@ -74,65 +79,31 @@
       "id": "set",
       "kind": "file",
       "name": "agents.os_sandbox",
-      "state": "new",
       "w": 230,
       "x": 20,
       "y": 20
     },
     {
-      "detail": "folder, run, git read only",
+      "detail": "git names of every write folder",
       "h": 64,
       "id": "def",
       "kind": "app",
       "name": "agent.DefaultPolicy",
-      "state": "new",
+      "state": "changed",
       "w": 220,
       "x": 300,
       "y": 20
     },
     {
-      "detail": "Resolve, Validate",
+      "detail": "Validate, Sealed, TMPDIR",
       "h": 64,
       "id": "pol",
       "kind": "app",
       "name": "sandbox.Policy",
-      "state": "new",
+      "state": "changed",
       "w": 230,
       "x": 580,
       "y": 20
-    },
-    {
-      "detail": "git folders from files",
-      "h": 64,
-      "id": "git",
-      "kind": "file",
-      "name": "internal/gitdir",
-      "state": "new",
-      "w": 220,
-      "x": 300,
-      "y": 410
-    },
-    {
-      "detail": "uses gitdir",
-      "h": 64,
-      "id": "sync",
-      "kind": "app",
-      "name": "syncer watch",
-      "state": "changed",
-      "w": 230,
-      "x": 20,
-      "y": 410
-    },
-    {
-      "detail": "was agent.egressName",
-      "h": 64,
-      "id": "host",
-      "kind": "app",
-      "name": "egress.CheckName",
-      "state": "changed",
-      "w": 230,
-      "x": 580,
-      "y": 150
     },
     {
       "detail": "starts nothing",
@@ -140,7 +111,7 @@
       "id": "cmd",
       "kind": "person",
       "name": "ahto sandbox command",
-      "state": "new",
+      "state": "changed",
       "w": 230,
       "x": 20,
       "y": 150
@@ -151,10 +122,30 @@
       "id": "prov",
       "kind": "app",
       "name": "Active Confiner",
-      "state": "new",
       "w": 220,
       "x": 300,
       "y": 150
+    },
+    {
+      "detail": "was agent.egressName",
+      "h": 64,
+      "id": "host",
+      "kind": "app",
+      "name": "egress.CheckName",
+      "w": 230,
+      "x": 580,
+      "y": 150
+    },
+    {
+      "detail": "every path the settings name",
+      "h": 64,
+      "id": "prot",
+      "kind": "key",
+      "name": "cli.protectedPaths",
+      "state": "new",
+      "w": 230,
+      "x": 20,
+      "y": 280
     },
     {
       "detail": "only from the active provider",
@@ -162,7 +153,6 @@
       "id": "cap",
       "kind": "app",
       "name": "CapabilityNames",
-      "state": "new",
       "w": 220,
       "x": 300,
       "y": 280
@@ -176,9 +166,29 @@
       "w": 230,
       "x": 580,
       "y": 280
+    },
+    {
+      "detail": "uses gitdir",
+      "h": 64,
+      "id": "sync",
+      "kind": "app",
+      "name": "syncer watch",
+      "w": 230,
+      "x": 20,
+      "y": 410
+    },
+    {
+      "detail": "git folders from files",
+      "h": 64,
+      "id": "git",
+      "kind": "file",
+      "name": "internal/gitdir",
+      "w": 220,
+      "x": 300,
+      "y": 410
     }
   ],
-  "text": "agents.os_sandbox (settings, default off) (new)\nagent.DefaultPolicy (folder, run, git read only) (new)\nsandbox.Policy (Resolve, Validate) (new)\ninternal/gitdir (git folders from files) (new)\nsyncer watch (uses gitdir) (changed)\negress.CheckName (was agent.egressName) (changed)\nahto sandbox command (starts nothing) (new)\nActive Confiner (none built yet) (new)\nCapabilityNames (only from the active provider) (new)\nGetInfo (unchanged today)\nagents.os_sandbox → agent.DefaultPolicy: read, write, hosts (new)\nagent.DefaultPolicy → sandbox.Policy: builds (new)\nagent.DefaultPolicy → internal/gitdir: worktree (new)\nsyncer watch → internal/gitdir: common dir (changed)\nsandbox.Policy → egress.CheckName: checks hosts (new)\nahto sandbox command → agent.DefaultPolicy: asks for policy (new)\nahto sandbox command → Active Confiner: start line (new)\nActive Confiner → CapabilityNames: names (new)\nCapabilityNames → GetInfo: features (new)",
+  "text": "agents.os_sandbox (settings, default off)\nagent.DefaultPolicy (git names of every write folder) (changed)\nsandbox.Policy (Validate, Sealed, TMPDIR) (changed)\nahto sandbox command (starts nothing) (changed)\nActive Confiner (none built yet)\negress.CheckName (was agent.egressName)\ncli.protectedPaths (every path the settings name) (new)\nCapabilityNames (only from the active provider)\nGetInfo (unchanged today)\nsyncer watch (uses gitdir)\ninternal/gitdir (git folders from files)\nagents.os_sandbox → agent.DefaultPolicy: read, write, hosts\nagent.DefaultPolicy → sandbox.Policy: builds\nagent.DefaultPolicy → internal/gitdir: worktree\nsyncer watch → internal/gitdir: common dir\nsandbox.Policy → egress.CheckName: checks hosts\nahto sandbox command → agent.DefaultPolicy: asks for policy\nahto sandbox command → Active Confiner: start line\nahto sandbox command → cli.protectedPaths: asks for paths (new)\ncli.protectedPaths → sandbox.Policy: never reached (new)\nActive Confiner → CapabilityNames: names\nCapabilityNames → GetInfo: features",
   "title": "Agent sandbox phase 1: policy, settings, sandbox command",
   "width": 826
 }

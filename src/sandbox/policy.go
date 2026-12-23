@@ -151,7 +151,7 @@ func (p Policy) Validate(protected ...string) error {
 			}
 			for _, d := range protected {
 				// Both ways: a path below the folder, and one that holds it.
-				if d != "" && (inside(path, d) || exists(d) && inside(d, path)) {
+				if d != "" && (inside(path, d) || inside(d, path)) {
 					bad("%s: %q reaches %q, where ahto keeps its keys and data", field, path, d)
 				}
 			}
