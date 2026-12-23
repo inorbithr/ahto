@@ -348,6 +348,10 @@ million. A join then kept `calls` in memory and not the few thousand blobs it wa
 that fills the index had this fault before the files were added to it; the added one made it three times
 worse.
 
+It starts with a compaction. On a second lake (2.76 million rows of `tree_files`, 1,428 branches) the join
+kept the right side in memory while `tree_files` was ten small files, and the wrong one after
+`ahto storage compact` had made one file of them. Told the rows, DuckDB keeps the right side on both.
+
 Rows DuckDB expected, on that lake (the other tables were within 16 percent, `advisory_versions` at 1.9
 times):
 

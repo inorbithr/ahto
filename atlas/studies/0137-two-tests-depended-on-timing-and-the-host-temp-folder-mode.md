@@ -45,3 +45,16 @@ dead address answers. `cli/identity_test.go`, `src/agenttap/tap_test.go` and
 `src/objstore/multipart_test.go` had the same pattern.
 
 All four now use `127.0.0.1:1`, which nobody serves, as many other tests do.
+
+# Addendum 2026-12-23: a frame the phone already has still counted as queued
+
+Diagram: none (one test, no part changed)
+
+`TestPhoneStreamTerminals` failed once in CI: the second of two frames was refused with `TERMINAL_END_SLOW`.
+Two terminal frames may be in flight for a phone, and the writer counts a frame out after it has written it.
+On a busy machine the phone had the refusal from the step before while it still counted, so the first frame
+was the second in flight and the next one was refused. With the writer held up by 50 ms before it counts,
+the old test fails with that text in the first run and the new one passes ten of ten.
+
+The test now waits for the first frame before it pushes the second. That a refusal counts against the
+frames of another view of the same phone is a fault of its own and is fixed apart from this.
