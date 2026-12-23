@@ -57,6 +57,9 @@ type Gate struct {
 	// Route checks its own token, so the proxy credentials are not asked for. Nil means
 	// such a request is refused with 405.
 	Route http.Handler
+	// Ask, when set, lets the gate ask the owner about a host or port the lists above do
+	// not allow, instead of refusing it (RFC 0061). Nil, the default, asks nobody.
+	Ask *Asking
 
 	// refuse replaces refusal in tests, which may not name a real public address. The
 	// check against the host's own addresses always runs after it.
@@ -82,11 +85,27 @@ type gate struct {
 	mu      sync.Mutex
 	closed  bool
 	conns   map[net.Conn]struct{} // both ends of every tunnel
-	running sync.WaitGroup        // one per request being handled
+	running sync.WaitGroup        // one per tunnel and per question in flight
+
+	log     zerolog.Logger
+	asked   map[target]*question // by host and port; only with Ask
+	pending int                  // questions not ended
+	waiting int                  // requests waiting for an answer
 }
 
 // StartGate checks g and serves it until ctx ends or Close.
 func StartGate(ctx context.Context, g Gate) (*Server, error) {
+	gt, err := newGate(ctx, g)
+	if err != nil {
+		return nil, err
+	}
+	return serve(ctx, gt.Listen, gt.token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gt.serveHTTP(gt.log, w, r)
+	}), gt.stop)
+}
+
+// newGate checks g and fills in its defaults.
+func newGate(ctx context.Context, g Gate) (*gate, error) {
 	gt := &gate{Gate: g, token: newToken(), names: map[string]bool{}, ips: map[netip.Addr]bool{}, conns: map[net.Conn]struct{}{}}
 	for _, raw := range g.Hosts {
 		h := strings.TrimSuffix(strings.ToLower(raw), ".")
@@ -104,7 +123,14 @@ func StartGate(ctx context.Context, g Gate) (*Server, error) {
 			gt.names[name] = true
 		}
 	}
-	if len(g.Hosts) == 0 && g.Route == nil {
+	if g.Ask != nil {
+		a, err := g.Ask.withDefaults()
+		if err != nil {
+			return nil, err
+		}
+		gt.Ask, gt.asked = a, map[target]*question{}
+	}
+	if len(g.Hosts) == 0 && g.Route == nil && g.Ask == nil {
 		return nil, errors.New("egress: a gate needs at least one host or a route")
 	}
 	if len(gt.Ports) == 0 {
@@ -133,10 +159,8 @@ func StartGate(ctx context.Context, g Gate) (*Server, error) {
 	}
 	gt.slots = make(chan struct{}, gt.MaxTunnels)
 	gt.ctx, gt.cancel = context.WithCancel(context.WithoutCancel(ctx))
-	log := zerolog.Ctx(ctx).With().Str("egress", "gate").Logger()
-	return serve(ctx, gt.Listen, gt.token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gt.serveHTTP(log, w, r)
-	}), gt.stop)
+	gt.log = zerolog.Ctx(ctx).With().Str("egress", "gate").Logger()
+	return gt, nil
 }
 
 // CheckName checks one host of an allow list: a host name, not a wildcard or an address.
@@ -174,6 +198,7 @@ func ValidName(h string) bool {
 type refused struct {
 	status int
 	reason string
+	say    string // when set, what the client is told, in the status line and the body
 }
 
 func (e *refused) Error() string { return e.reason }
@@ -211,6 +236,10 @@ func (gt *gate) serveHTTP(log zerolog.Logger, w http.ResponseWriter, r *http.Req
 		}
 		ev.Warn().Str("decision", "refuse").Str("reason", no.reason).Msg("egress: gate refused")
 		gt.decided(host, port, false)
+		if no.say != "" {
+			tell(w, no.status, no.say)
+			return
+		}
 		http.Error(w, "egress: "+http.StatusText(no.status), no.status)
 		return
 	}
@@ -275,18 +304,30 @@ func splitTarget(target string) (string, uint16, error) {
 	return h, uint16(n), nil
 }
 
-// open checks host and port, takes a tunnel slot, resolves host and dials the first
-// public address that answers. On success the caller owns the slot and must leave.
+// open checks host and port, asking the owner about one that is not listed when Ask is
+// set, takes a tunnel slot, resolves host and dials the first public address that
+// answers. On success the caller owns the slot and must leave.
 func (gt *gate) open(ctx context.Context, host string, port uint16) (net.Conn, netip.AddrPort, error) {
-	if !slices.Contains(gt.Ports, port) {
-		return nil, netip.AddrPort{}, &refused{http.StatusForbidden, "port not allowed"}
-	}
 	ip, literal := parseHost(host)
-	if !gt.listed(host, ip, literal) {
-		return nil, netip.AddrPort{}, &refused{http.StatusForbidden, "host not allowed"}
+	why := ""
+	if !slices.Contains(gt.Ports, port) {
+		why = "port not allowed"
+	} else if !gt.listed(host, ip, literal) {
+		why = "host not allowed"
+	}
+	// The addresses the owner allowed, when the owner was asked; never looked up again.
+	var public []netip.AddrPort
+	if why != "" {
+		if gt.Ask == nil {
+			return nil, netip.AddrPort{}, &refused{status: http.StatusForbidden, reason: why}
+		}
+		var err error
+		if public, err = gt.ask(ctx, host, port, ip, literal, why); err != nil {
+			return nil, netip.AddrPort{}, err
+		}
 	}
 	if why := gt.enter(); why != "" {
-		return nil, netip.AddrPort{}, &refused{http.StatusServiceUnavailable, why}
+		return nil, netip.AddrPort{}, &refused{status: http.StatusServiceUnavailable, reason: why}
 	}
 	ok := false
 	defer func() {
@@ -298,24 +339,11 @@ func (gt *gate) open(ctx context.Context, host string, port uint16) (net.Conn, n
 	defer cancel()
 	defer context.AfterFunc(gt.ctx, cancel)()
 
-	addrs := []netip.Addr{ip}
-	if !literal {
+	if public == nil {
 		var err error
-		if addrs, err = gt.Resolver.LookupNetIP(ctx, "ip", host); err != nil {
-			return nil, netip.AddrPort{}, &refused{http.StatusBadGateway, "lookup failed"}
+		if public, err = gt.resolve(ctx, host, port, ip, literal); err != nil {
+			return nil, netip.AddrPort{}, err
 		}
-	}
-	var public []netip.AddrPort
-	reason := "no address"
-	for _, a := range addrs {
-		if r := gt.addrRefusal(a); r != "" {
-			reason = "address refused: " + r
-			continue
-		}
-		public = append(public, netip.AddrPortFrom(a.Unmap(), port))
-	}
-	if len(public) == 0 {
-		return nil, netip.AddrPort{}, &refused{http.StatusForbidden, reason}
 	}
 	var last error
 	for _, ap := range public {
@@ -330,7 +358,31 @@ func (gt *gate) open(ctx context.Context, host string, port uint16) (net.Conn, n
 	if errors.As(last, &no) {
 		return nil, netip.AddrPort{}, no
 	}
-	return nil, netip.AddrPort{}, &refused{http.StatusBadGateway, "dial failed"}
+	return nil, netip.AddrPort{}, &refused{status: http.StatusBadGateway, reason: "dial failed"}
+}
+
+// resolve looks host up and keeps the addresses the gate may dial.
+func (gt *gate) resolve(ctx context.Context, host string, port uint16, ip netip.Addr, literal bool) ([]netip.AddrPort, error) {
+	addrs := []netip.Addr{ip}
+	if !literal {
+		var err error
+		if addrs, err = gt.Resolver.LookupNetIP(ctx, "ip", host); err != nil {
+			return nil, &refused{status: http.StatusBadGateway, reason: "lookup failed"}
+		}
+	}
+	var public []netip.AddrPort
+	reason := "no address"
+	for _, a := range addrs {
+		if r := gt.addrRefusal(a); r != "" {
+			reason = "address refused: " + r
+			continue
+		}
+		public = append(public, netip.AddrPortFrom(a.Unmap(), port))
+	}
+	if len(public) == 0 {
+		return nil, &refused{status: http.StatusForbidden, reason: reason}
+	}
+	return public, nil
 }
 
 // parseHost reports whether host is an IP address, and which.
@@ -370,10 +422,10 @@ func (gt *gate) addrRefusal(a netip.Addr) string {
 func (gt *gate) control(_, address string, _ syscall.RawConn) error {
 	ap, err := netip.ParseAddrPort(address)
 	if err != nil {
-		return &refused{http.StatusForbidden, "address refused: unparsed"}
+		return &refused{status: http.StatusForbidden, reason: "address refused: unparsed"}
 	}
 	if r := gt.addrRefusal(ap.Addr()); r != "" {
-		return &refused{http.StatusForbidden, "address refused: " + r}
+		return &refused{status: http.StatusForbidden, reason: "address refused: " + r}
 	}
 	return nil
 }

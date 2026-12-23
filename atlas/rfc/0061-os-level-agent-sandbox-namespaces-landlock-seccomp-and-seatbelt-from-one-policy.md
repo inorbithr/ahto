@@ -976,6 +976,73 @@ provider must not start such a run before it is.
 run's first event; `Spec.Policy`; the owner override per run (`--allow-write`, `--allow-read`);
 refusing `require` with an empty `agents.run_as` at start-up; every provider.
 
+## Asking the owner before a new address (2026-12-23)
+
+Built in the gate (`src/egress/gate.go`, `ask.go`); no second proxy. Off by default: `Gate.Ask` is
+nil and nothing changes. No sandbox turns it on yet, and the only `Asker` is a test double.
+
+Diagram: art-d33a92512324ff0a3c4b (artifacts/diagrams/sandbox-gate-asks-the-owner-before-a-new-address.json)
+
+With asking on, a host or a port the lists do not allow raises a question instead of a 403. An
+address the gate never dials (private, loopback, link-local, metadata, the host's own) is refused
+as before, without a question, and so is a target that is not a name or an address.
+
+**Interface.** `Asker.Ask(ctx, Question) (yes bool, err error)` blocks until the owner answers or
+`ctx` ends, at `Until` or when the gate closes; an error means nobody answered. `Question` holds the
+ask id, run id, program, pane id (optional, passed by whoever starts the run; never a pane's secret
+token), the project folder's name, host, port, the resolved addresses, the reason, first asked, the
+tries so far and valid until. Never a path, query, header or body.
+
+**Rule: the sandboxed program cannot ask in the gate's name, give an answer or read one.** The
+asker lives in the gate's process, outside the sandbox. Its channel and key never appear in the
+program's environment, files or open descriptors, and the proxy port carries no way to answer.
+`TestAskProxyPortCannotAnswer` covers the port (other methods get 405, the question stays open) and
+the proxy URL, the one thing the environment gets. Files and descriptors depend on the real asker
+and the provider; their test comes with them.
+
+**What is dialled.** The host is looked up once, before the question, and a yes allows exactly
+those addresses. A later try does not look it up again; the gate still rechecks each address when
+it dials. A long run keeps the old addresses of a name that moves.
+
+**Limits.** One question per host and port, however many tries. At most 3 open in a run, 10 open in
+the gate's process, 20 different host and port pairs a run may raise, and `MaxTunnels` requests
+waiting. A waiting request holds no tunnel slot. Past a limit the request is refused and nobody is
+asked. An owner's no holds for the run; a question nobody answered may be raised again by a later
+try.
+
+**What the program sees.** `503 ahto asked a person; try again before <time, UTC>`, in the status
+line and the body, with `Retry-After: 30`; after a no, `403 ahto asked a person, who said no`.
+
+**Wait.** `Asking.Wait`, 12 s by default; the question stays open 10 minutes, and a yes in that time
+lets the next try through. Measured 2026-12-23 on macOS 27 (arm64) against a local proxy that never
+answers the `CONNECT`, one run each:
+
+| Client | Gives up on the `CONNECT` answer after | Shows the refusal text |
+| --- | --- | --- |
+| pip 26.3.1 | 15 s an attempt, 6 attempts, 98 s in all | yes |
+| Go 1.27.5 `net/http`, default client | 60 s | yes |
+| curl 8.7.1 | 300 s | only with `-v` |
+| git 2.56.1 (`ls-remote`, https) | 300 s | no, only 503 |
+| Node 26.15.1 `fetch`, `NODE_USE_ENV_PROXY=1` | 301 s | no, only 503 |
+| Python 3.14.11 `urllib` | not within 330 s | yes |
+| `requests` (the copy inside pip) | not within 330 s | yes |
+
+Not measured: `httpx`, a separately installed `requests`, any client on Linux. A client with its own
+total timeout may give up sooner. The number proposed for the setting is **45 s**: under Go's 60 s
+with room to spare, far under curl, git, Node and Python. pip gives up each attempt at 15 s, but its
+tries share one question, so a yes should reach a later one (inferred, not measured against the
+gate). 12 s is under every measured limit and stays the default until Term's asker shows how fast
+an answer comes back.
+
+curl, git and Node do not show an agent the text, so whoever turns asking on also tells the agent,
+in its instructions, that a 503 from the proxy may mean a person was asked and to try again.
+
+**How long a yes lasts.** For the run. "Always" would add the host and port to the settings' list; it
+is only described here, not built.
+
+**Residual.** With asking on, a name that is not listed is looked up before anybody says yes, so up
+to 20 names a run chooses reach the DNS. With asking off no unlisted name is looked up.
+
 ## Test plan
 
 Grouped, targeted, as the repository's rules ask; heavy ones on a Linux host.

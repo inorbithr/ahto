@@ -1,0 +1,153 @@
+{
+  "artifact": "art-d33a92512324ff0a3c4b",
+  "edges": [
+    {
+      "from": "agent",
+      "label": "CONNECT",
+      "style": "call",
+      "to": "gate"
+    },
+    {
+      "from": "gate",
+      "label": "not listed",
+      "style": "call",
+      "to": "book"
+    },
+    {
+      "from": "book",
+      "label": "Question, 10 min",
+      "style": "event",
+      "to": "asker"
+    },
+    {
+      "from": "asker",
+      "label": "yes or no",
+      "style": "call",
+      "to": "owner"
+    },
+    {
+      "from": "gate",
+      "label": "lookup",
+      "style": "call",
+      "to": "dns"
+    },
+    {
+      "from": "gate",
+      "label": "listed or yes",
+      "style": "flow",
+      "to": "host"
+    },
+    {
+      "from": "tests",
+      "label": "proves",
+      "state": "new",
+      "style": "call",
+      "to": "book"
+    },
+    {
+      "from": "rfc",
+      "label": "states the rule",
+      "state": "new",
+      "style": "data",
+      "to": "asker"
+    }
+  ],
+  "height": 436,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "inside the sandbox",
+      "h": 60,
+      "id": "agent",
+      "kind": "agent",
+      "name": "Agent program",
+      "w": 170,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "src/egress/gate.go: listed path unchanged",
+      "h": 60,
+      "id": "gate",
+      "kind": "gateway",
+      "name": "Gate (CONNECT)",
+      "w": 200,
+      "x": 260,
+      "y": 120
+    },
+    {
+      "detail": "src/egress/ask.go: one per host:port, limits",
+      "h": 60,
+      "id": "book",
+      "kind": "app",
+      "name": "Question book",
+      "w": 200,
+      "x": 260,
+      "y": 240
+    },
+    {
+      "detail": "outside the sandbox; only a test double so far",
+      "h": 60,
+      "id": "asker",
+      "kind": "app",
+      "name": "Asker interface",
+      "w": 220,
+      "x": 520,
+      "y": 240
+    },
+    {
+      "detail": "Term builds the real asker later",
+      "h": 60,
+      "id": "owner",
+      "kind": "person",
+      "name": "Owner",
+      "w": 180,
+      "x": 800,
+      "y": 240
+    },
+    {
+      "detail": "once, then pinned",
+      "h": 60,
+      "id": "dns",
+      "kind": "web",
+      "name": "Resolver",
+      "w": 160,
+      "x": 520,
+      "y": 120
+    },
+    {
+      "h": 60,
+      "id": "host",
+      "kind": "cloud",
+      "name": "Public host",
+      "w": 160,
+      "x": 800,
+      "y": 120
+    },
+    {
+      "detail": "ask_test.go (synctest), gate_bench_test.go",
+      "h": 60,
+      "id": "tests",
+      "kind": "test",
+      "name": "Tests and benchmark",
+      "state": "new",
+      "w": 200,
+      "x": 260,
+      "y": 360
+    },
+    {
+      "detail": "rules, limits, measured client waits",
+      "h": 60,
+      "id": "rfc",
+      "kind": "file",
+      "name": "RFC 0061 section",
+      "state": "new",
+      "w": 220,
+      "x": 520,
+      "y": 360
+    }
+  ],
+  "text": "Agent program (inside the sandbox)\nGate (CONNECT) (src/egress/gate.go: listed path unchanged)\nQuestion book (src/egress/ask.go: one per host:port, limits)\nAsker interface (outside the sandbox; only a test double so far)\nOwner (Term builds the real asker later)\nResolver (once, then pinned)\nPublic host\nTests and benchmark (ask_test.go (synctest), gate_bench_test.go) (new)\nRFC 0061 section (rules, limits, measured client waits) (new)\nAgent program → Gate (CONNECT): CONNECT\nGate (CONNECT) → Question book: not listed\nQuestion book → Asker interface: Question, 10 min\nAsker interface → Owner: yes or no\nGate (CONNECT) → Resolver: lookup\nGate (CONNECT) → Public host: listed or yes\nTests and benchmark → Question book: proves (new)\nRFC 0061 section → Asker interface: states the rule (new)",
+  "title": "Sandbox gate asks the owner before a new address",
+  "width": 996
+}
