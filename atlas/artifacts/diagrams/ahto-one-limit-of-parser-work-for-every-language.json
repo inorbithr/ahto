@@ -1,0 +1,133 @@
+{
+  "artifact": "art-599e5300fe50a610bf0a",
+  "edges": [
+    {
+      "from": "src",
+      "label": "bytes",
+      "style": "data",
+      "to": "read"
+    },
+    {
+      "from": "read",
+      "label": "pieces",
+      "state": "new",
+      "style": "data",
+      "to": "ts"
+    },
+    {
+      "from": "ts",
+      "label": "asks",
+      "state": "new",
+      "style": "call",
+      "to": "prog"
+    },
+    {
+      "from": "read",
+      "label": "counts",
+      "state": "new",
+      "style": "call",
+      "to": "limit"
+    },
+    {
+      "from": "prog",
+      "label": "counts",
+      "state": "new",
+      "style": "call",
+      "to": "limit"
+    },
+    {
+      "from": "limit",
+      "label": "within",
+      "style": "flow",
+      "to": "rows"
+    },
+    {
+      "from": "limit",
+      "label": "over",
+      "state": "new",
+      "style": "fail",
+      "to": "over"
+    }
+  ],
+  "height": 296,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "up to lake.parse.max_bytes",
+      "h": 60,
+      "id": "src",
+      "kind": "file",
+      "name": "source file",
+      "w": 180,
+      "x": 20,
+      "y": 100
+    },
+    {
+      "detail": "512 bytes a piece, one check each",
+      "h": 60,
+      "id": "read",
+      "kind": "app",
+      "name": "ahto_ts_read",
+      "state": "new",
+      "w": 230,
+      "x": 270,
+      "y": 20
+    },
+    {
+      "detail": "16 languages, one parser pool each",
+      "h": 60,
+      "id": "ts",
+      "kind": "app",
+      "name": "tree-sitter grammar",
+      "w": 230,
+      "x": 270,
+      "y": 120
+    },
+    {
+      "detail": "100 parse operations, one check",
+      "h": 60,
+      "id": "prog",
+      "kind": "app",
+      "name": "ahto_ts_progress",
+      "state": "new",
+      "w": 230,
+      "x": 270,
+      "y": 220
+    },
+    {
+      "detail": "2000 + 1 per 8 bytes; 20 s",
+      "h": 60,
+      "id": "limit",
+      "kind": "key",
+      "name": "parseChecks, parseTime",
+      "state": "new",
+      "w": 220,
+      "x": 570,
+      "y": 120
+    },
+    {
+      "detail": "symbols, calls, nodes",
+      "h": 60,
+      "id": "rows",
+      "kind": "db",
+      "name": "rows of the file",
+      "w": 200,
+      "x": 860,
+      "y": 60
+    },
+    {
+      "detail": "the next file goes on",
+      "h": 60,
+      "id": "over",
+      "kind": "app",
+      "name": "syntax error, no rows",
+      "state": "changed",
+      "w": 200,
+      "x": 860,
+      "y": 180
+    }
+  ],
+  "text": "source file (up to lake.parse.max_bytes)\nahto_ts_read (512 bytes a piece, one check each) (new)\ntree-sitter grammar (16 languages, one parser pool each)\nahto_ts_progress (100 parse operations, one check) (new)\nparseChecks, parseTime (2000 + 1 per 8 bytes; 20 s) (new)\nrows of the file (symbols, calls, nodes)\nsyntax error, no rows (the next file goes on) (changed)\nsource file → ahto_ts_read: bytes\nahto_ts_read → tree-sitter grammar: pieces (new)\ntree-sitter grammar → ahto_ts_progress: asks (new)\nahto_ts_read → parseChecks, parseTime: counts (new)\nahto_ts_progress → parseChecks, parseTime: counts (new)\nparseChecks, parseTime → rows of the file: within\nparseChecks, parseTime → syntax error, no rows: over (new)",
+  "title": "ahto: one limit of parser work for every language",
+  "width": 1076
+}

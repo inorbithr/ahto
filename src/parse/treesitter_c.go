@@ -33,12 +33,61 @@ uint16_t ts_tree_cursor_current_field_id(const TSTreeCursor *);
 bool ts_tree_cursor_goto_first_child(TSTreeCursor *);
 bool ts_tree_cursor_goto_next_sibling(TSTreeCursor *);
 bool ts_tree_cursor_goto_parent(TSTreeCursor *);
-TSTree *ts_parser_parse_string(TSParser *, const TSTree *, const char *, uint32_t);
+void ts_tree_delete(TSTree *);
 
-// ahto_ts_parse parses the n bytes at s. tree-sitter reads them only during the call and
-// the tree keeps no pointer to them.
-static TSTree *ahto_ts_parse(TSParser *p, const char *s, uint32_t n) {
-	return ts_parser_parse_string(p, NULL, n ? s : "", n);
+// api.h's TSPoint, TSInput, TSParseState and TSParseOptions.
+typedef struct { uint32_t row, column; } TSPoint;
+typedef struct {
+	void *payload;
+	const char *(*read)(void *, uint32_t, TSPoint, uint32_t *);
+	int encoding; // 0 is UTF-8
+	void *decode;
+} TSInput;
+typedef struct { void *payload; uint32_t current_byte_offset; bool has_error; } TSParseState;
+typedef struct { void *payload; bool (*progress_callback)(TSParseState *); } TSParseOptions;
+TSTree *ts_parser_parse_with_options(TSParser *, const TSTree *, TSInput, TSParseOptions);
+
+// ahto_job is one parse: the source, the checks it may still make, and a flag (or NULL) that
+// Go sets when the parse has run for too long.
+typedef struct { const char *s; uint32_t n; uint64_t checks; const int32_t *stop; } ahto_job;
+
+static bool ahto_job_over(const ahto_job *j) {
+	return j->checks == 0 || (j->stop != NULL && __atomic_load_n(j->stop, __ATOMIC_RELAXED) != 0);
+}
+
+// ahto_ts_read hands out the source in pieces, and each one is a check: a scanner that reads
+// to the end of the file again for every token makes no progress check while it does. For a
+// parse that is over the source ends here.
+static const char *ahto_ts_read(void *payload, uint32_t i, TSPoint at, uint32_t *len) {
+	enum { piece = 512 };
+	ahto_job *j = payload;
+	(void)at;
+	*len = 0;
+	if (i >= j->n || ahto_job_over(j)) return "";
+	j->checks--;
+	*len = j->n - i < piece ? j->n - i : piece;
+	return j->s + i;
+}
+
+static bool ahto_ts_progress(TSParseState *st) {
+	ahto_job *j = st->payload;
+	if (j->checks > 0) j->checks--;
+	return ahto_job_over(j);
+}
+
+// ahto_ts_parse parses the n bytes at s, or gives up with NULL after checks checks (one for
+// each 100 parse operations and one for each piece read) or once *stop is set. tree-sitter
+// reads the source only during the call and the tree keeps no pointer to it.
+static TSTree *ahto_ts_parse(TSParser *p, const char *s, uint32_t n, uint64_t checks, const int32_t *stop) {
+	ahto_job j = {s, n, checks, stop};
+	TSInput in = {&j, ahto_ts_read, 0, NULL};
+	TSParseOptions o = {&j, ahto_ts_progress};
+	TSTree *t = ts_parser_parse_with_options(p, NULL, in, o);
+	if (t != NULL && ahto_job_over(&j)) { // the source may have ended early
+		ts_tree_delete(t);
+		t = NULL;
+	}
+	return t;
 }
 
 static void ahto_ts_libc_alloc(void) { ts_set_allocator(NULL, NULL, NULL, NULL); }
@@ -100,6 +149,8 @@ import "C"
 
 import (
 	"sync"
+	"sync/atomic"
+	"time"
 	"unsafe"
 
 	ts "github.com/tree-sitter/go-tree-sitter"
@@ -126,16 +177,36 @@ func init() {
 	}
 }
 
-// parseSource parses src with p in one cgo call, or returns nil when tree-sitter gives no
-// tree. go-tree-sitter v0.25.0's Parser.Parse hands tree-sitter a read callback from C
+// parseChecks is how many checks (ahto_ts_parse) the parse of n bytes may make. Of 28,500 files
+// in 12 languages, 480 MB, one in a hundred took more than 48 checks a kB, those all small, and
+// the most any file took was 9,946 for 712 kB (2026-12-23); this is 2,000 and 125 a kB. It is a
+// count and not a time, so that one blob gives the same rows on every machine.
+func parseChecks(n int) uint64 { return 2000 + uint64(n)/8 } //nolint:gosec // G115: a length
+
+// parseTime ends the parse of a source over parseTimed bytes that is slow within its checks:
+// error recovery can cost more with every token. The largest real files take a fraction of a
+// second, so the time decides for no file that is only large.
+var parseTime = 20 * time.Second
+
+const parseTimed = 64 << 10
+
+// parseSource parses src with p in one cgo call, or returns nil when it takes more than
+// parseChecks or parseTime allow; p is ready for the next source either way. go-tree-sitter v0.25.0's Parser.Parse hands tree-sitter a read callback from C
 // into Go that copies the rest of the source into a Go string and again into C memory on
 // each call, kept until the parse ends: 177 MB of Go allocations for tokio's parse, and as
 // much C memory (2026-11-30). tree-sitter only reads the source during the call, so the
 // Go bytes are passed as they are: they hold no Go pointers.
 func parseSource(p *ts.Parser, src []byte) *ts.Tree {
 	cp := *(**C.TSParser)(unsafe.Pointer(p))
-	t := C.ahto_ts_parse(cp, (*C.char)(unsafe.Pointer(unsafe.SliceData(src))), C.uint32_t(len(src))) //nolint:gosec // G115: len(src) <= MaxSource
+	var stop *int32
+	if len(src) > parseTimed {
+		stop = new(int32)
+		defer time.AfterFunc(parseTime, func() { atomic.StoreInt32(stop, 1) }).Stop()
+	}
+	t := C.ahto_ts_parse(cp, (*C.char)(unsafe.Pointer(unsafe.SliceData(src))), C.uint32_t(len(src)), //nolint:gosec // G115: len(src) <= MaxSource
+		C.uint64_t(parseChecks(len(src))), (*C.int32_t)(unsafe.Pointer(stop)))
 	if t == nil {
+		p.Reset()
 		return nil
 	}
 	tree := new(ts.Tree)
