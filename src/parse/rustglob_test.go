@@ -89,12 +89,20 @@ func TestRustGlobsOverTheLimit(t *testing.T) {
 	for i := range 257 {
 		fmt.Fprintf(&many, "use a%d::*;\n", i)
 	}
-	long := "use " + strings.Repeat("p", 5000)
+	long := "use " + strings.Repeat("p", 4000)
+	deep := func(names int, in string) string { // in, below modules whose path is that many names long
+		return strings.Repeat("mod "+strings.Repeat("m", 40)+" {\n", names) + in + strings.Repeat("}", names) + "\n"
+	}
 	for name, src := range map[string]string{
-		"a function":         many.String() + "fn f() { use b::*; g(); }\n",
-		"an inner module":    many.String() + "mod m { use super::*; use b::*; fn f() { g(); } }\n",
-		"a module two below": many.String() + "mod m { use super::*; mod n { use super::*; fn f() { g(); } } }\n",
-		"by the bytes":       long + "0::*;\n" + long + "1::*;\nfn f() { use b::*; g(); }\n",
+		"a function":                         many.String() + "fn f() { use b::*; g(); }\n",
+		"an inner module":                    many.String() + "mod m { use super::*; use b::*; fn f() { g(); } }\n",
+		"a module two below":                 many.String() + "mod m { use super::*; mod n { use super::*; fn f() { g(); } } }\n",
+		"by the bytes":                       long + "0::*;\n" + long + "1::*;\n" + long + "2::*;\nfn f() { use b::*; g(); }\n",
+		"a glob of a path that is not kept":  "use " + strings.Repeat("p", 4097) + "::*;\nfn f() { use b::*; g(); }\n",
+		"a glob in a list under such a path": "use " + strings.Repeat("p", 4097) + "::{a, b::*};\nfn f() { use b::*; g(); }\n",
+		"a named use of such a path":         "use " + strings.Repeat("p", 4097) + "::g;\nuse b::*;\nfn f() { g(); }\n",
+		"a module whose path is not kept":    deep(100, "use b::*; fn f() { g(); }"),
+		"another module of such a path":      deep(100, "use b::*;") + deep(101, "fn f() { g(); }"),
 	} {
 		r := parse.Parse("Rust", []byte(src), parse.Options{Tables: true})
 		if len(r.Calls) != 1 || r.Calls[0].ImportPath != nil {
@@ -141,23 +149,11 @@ func TestRustGlobsOfManyScopes(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			// The shortest of three: another process on the machine only ever adds time.
-			took := func(n int) time.Duration {
-				b, best := []byte(src(n)), time.Duration(0)
-				for range 3 {
-					t0 := time.Now()
-					parse.Parse("Rust", b, parse.Options{Tables: true})
-					if d := time.Since(t0); best == 0 || d < best {
-						best = d
-					}
-				}
-				return best
-			}
-			small, large := took(20000), took(80000)
-			t.Logf("%s: %s, and %s for four times the source", name, small, large)
-			if large > 9*small {
-				t.Errorf("four times the source took %.1f times as long (%s, %s)", float64(large)/float64(small), small, large)
-			}
+			parse.TimeFitsSize(t, 20000, func(n int) time.Duration {
+				b, t0 := []byte(src(n)), time.Now()
+				parse.Parse("Rust", b, parse.Options{Tables: true})
+				return time.Since(t0)
+			})
 		})
 	}
 }

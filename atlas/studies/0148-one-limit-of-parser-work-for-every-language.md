@@ -83,6 +83,21 @@ was 9,946 checks, for 712 kB.
   process on the code without the fix), `TestTablesOfManyItems`, `TestParseChecks`, `TestParseTime`, `TestCopyTreeStops`, `TestParsePieces` (names of several bytes across the border of two pieces),
   `TestBodyHashOfDeepNesting`.
 
+# Module paths (added 2026-12-23)
+
+**Found.** A module path is written out for each name below it, and nothing said how long one may be. The limits
+above count the work of the parser, not what the walk writes.
+
+**Decided.** A module path of more than 4,096 bytes is not kept, and neither are further ones once a file's
+paths take more than 1 MiB and 16 times its size (`tsx.join`). The names below such a path have no import row;
+the rest of the file is read as before. One function joins paths for all languages; four had their own.
+A Rust glob use of such a path puts its scope over the limit of ADR 0051, and a call in a module of such a path gets no list of globs.
+
+**Proof.** `TestLongPaths`: 16 shapes in nine languages, what is kept grows with the size of the file.
+`TestPathAtTheLimit`: a path at the limit is kept, one byte more is not. In 181,130 Rust files of published crates
+every import, symbol and call is the same as before. `BenchmarkTreeSitter` for Rust, Python, PHP, Java and Cairo, medians
+of five rounds in turn against main: from 1.3 % faster to 1.2 % slower, allocations the same.
+
 # Not covered
 
 - Go files, which ahto reads with Go's own parser, do not pass this limit.

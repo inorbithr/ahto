@@ -10,28 +10,24 @@
     {
       "from": "read",
       "label": "pieces",
-      "state": "new",
       "style": "data",
       "to": "ts"
     },
     {
       "from": "ts",
       "label": "asks",
-      "state": "new",
       "style": "call",
       "to": "prog"
     },
     {
       "from": "read",
       "label": "counts",
-      "state": "new",
       "style": "call",
       "to": "limit"
     },
     {
       "from": "prog",
       "label": "counts",
-      "state": "new",
       "style": "call",
       "to": "limit"
     },
@@ -50,12 +46,18 @@
     {
       "from": "limit",
       "label": "over",
-      "state": "new",
       "style": "fail",
       "to": "over"
+    },
+    {
+      "from": "join",
+      "label": "module paths within",
+      "state": "new",
+      "style": "data",
+      "to": "rows"
     }
   ],
-  "height": 296,
+  "height": 386,
   "kind": "diagram",
   "nodes": [
     {
@@ -74,7 +76,6 @@
       "id": "read",
       "kind": "app",
       "name": "ahto_ts_read",
-      "state": "new",
       "w": 260,
       "x": 310,
       "y": 20
@@ -95,7 +96,6 @@
       "id": "prog",
       "kind": "app",
       "name": "ahto_ts_progress",
-      "state": "new",
       "w": 260,
       "x": 310,
       "y": 220
@@ -106,7 +106,6 @@
       "id": "limit",
       "kind": "key",
       "name": "parseChecks, parseTime",
-      "state": "new",
       "w": 240,
       "x": 660,
       "y": 120
@@ -117,19 +116,29 @@
       "id": "walk",
       "kind": "app",
       "name": "walk of the tree",
-      "state": "changed",
       "w": 260,
       "x": 990,
       "y": 60
     },
     {
-      "detail": "symbols, calls, nodes",
+      "detail": "a path 4,096 bytes; all 1 MiB + 16 x file",
+      "h": 60,
+      "id": "join",
+      "kind": "key",
+      "name": "tsx.join",
+      "state": "new",
+      "w": 300,
+      "x": 990,
+      "y": 310
+    },
+    {
+      "detail": "symbols, calls, nodes, imports",
       "h": 60,
       "id": "rows",
       "kind": "db",
       "name": "rows of the file",
-      "w": 220,
-      "x": 1340,
+      "w": 240,
+      "x": 1380,
       "y": 60
     },
     {
@@ -138,13 +147,12 @@
       "id": "over",
       "kind": "app",
       "name": "syntax error, no rows",
-      "state": "changed",
       "w": 280,
       "x": 990,
       "y": 190
     }
   ],
-  "text": "source file (up to lake.parse.max_bytes)\nahto_ts_read (512 bytes a piece, one check each) (new)\ntree-sitter grammar (16 languages, one parser pool each)\nahto_ts_progress (100 parse operations, one check) (new)\nparseChecks, parseTime (2000 + 1 per 8 bytes; 20 s) (new)\nwalk of the tree (no look through all items for one) (changed)\nrows of the file (symbols, calls, nodes)\nsyntax error, no rows (the parser is closed, not used again) (changed)\nsource file → ahto_ts_read: bytes\nahto_ts_read → tree-sitter grammar: pieces (new)\ntree-sitter grammar → ahto_ts_progress: asks (new)\nahto_ts_read → parseChecks, parseTime: counts (new)\nahto_ts_progress → parseChecks, parseTime: counts (new)\nparseChecks, parseTime → walk of the tree: within\nwalk of the tree → rows of the file: writes\nparseChecks, parseTime → syntax error, no rows: over (new)",
+  "text": "source file (up to lake.parse.max_bytes)\nahto_ts_read (512 bytes a piece, one check each)\ntree-sitter grammar (16 languages, one parser pool each)\nahto_ts_progress (100 parse operations, one check)\nparseChecks, parseTime (2000 + 1 per 8 bytes; 20 s)\nwalk of the tree (no look through all items for one)\ntsx.join (a path 4,096 bytes; all 1 MiB + 16 x file) (new)\nrows of the file (symbols, calls, nodes, imports)\nsyntax error, no rows (the parser is closed, not used again)\nsource file → ahto_ts_read: bytes\nahto_ts_read → tree-sitter grammar: pieces\ntree-sitter grammar → ahto_ts_progress: asks\nahto_ts_read → parseChecks, parseTime: counts\nahto_ts_progress → parseChecks, parseTime: counts\nparseChecks, parseTime → walk of the tree: within\nwalk of the tree → rows of the file: writes\nparseChecks, parseTime → syntax error, no rows: over\ntsx.join → rows of the file: module paths within (new)",
   "title": "ahto: one limit of parser work for every language",
-  "width": 1576
+  "width": 1636
 }
