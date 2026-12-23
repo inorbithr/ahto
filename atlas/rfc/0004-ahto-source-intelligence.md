@@ -548,6 +548,13 @@ crawls were never fetched, so ahto cannot see them; the docs say so.
 4. If the snapshot id equals the last one for this repository and every selected tip is in
    the manifest's complete tips: write only a `crawl_runs` row with status `unchanged`,
    publish and stop.
+   A shallow crawl cannot stop here: its tips are never complete, and another depth brings
+   commits with the same refs. It runs steps 5 to 8, and when they give no row, no new id
+   and the same repository state it is `unchanged` too (2026-12-23). A scheduled crawl that
+   is unchanged publishes nothing, not even the row. Until then a scheduled sync of a
+   repository crawled with `--depth` published an empty manifest every time, and a gateway
+   builds its indexes anew for each manifest: on one gateway 421 of the 921 manifests of two
+   days were such ones, all of golang/go at depth 1.
 5. Fetch the selected refs; create keep refs.
 6. List new objects (initial crawl: `cat-file --batch-all-objects --unordered`; later crawls:
    `rev-list --objects --no-object-names <new tips> --not <complete tips>`), then drop ids the

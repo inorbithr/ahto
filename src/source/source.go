@@ -943,6 +943,39 @@ func (st *state) repoAt(ctx context.Context, name, commit string) (*query.Repo, 
 	return nil, err
 }
 
+// CommitHolders is the ids of all repositories with each of the commits, sorted, by the commit as it
+// was asked for (12 hex digits or more of it). One that no repository has has no ids. An answer is
+// kept as holdersOfPath's is, and what is not kept is asked in one query.
+func (s *Server) CommitHolders(ctx context.Context, commits []string) (map[string][]string, error) {
+	st, release, err := s.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	key := func(c string) string { return "commit\x00" + st.snaps + "\x00" + c }
+	out := make(map[string][]string, len(commits))
+	var ask []string
+	for _, c := range commits {
+		if ids, ok := s.kept.get(key(c)); ok {
+			out[c] = ids.([]string)
+		} else {
+			ask = append(ask, c)
+		}
+	}
+	if len(ask) == 0 {
+		return out, nil
+	}
+	held, err := st.engine.HoldersOfCommits(ctx, ask)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range ask {
+		out[c] = held[c]
+		s.kept.add(key(c), held[c])
+	}
+	return out, nil
+}
+
 // holdersOfPath is the ids of the repositories whose default branch head has path, sorted.
 // The answer is kept in s.kept by every repository's snapshot (st.snaps): a write to the
 // lake that moves a head asks again, a manifest that moves none does not.

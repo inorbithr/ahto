@@ -14,6 +14,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
+	"strings"
 
 	"github.com/inorbithr/ahto/src/debug/rewrite/toolexec"
 )
@@ -30,6 +32,7 @@ func publish(args []string) int {
 	receiver := fs.String("receiver", "127.0.0.1:4318", "the gateway's --otlp-listen address")
 	service := fs.String("service", "", "service.name of the build")
 	version := fs.String("version", "", "service.version of the build")
+	revision := fs.String("revision", "", "vcs.revision of the build; HEAD of the module directory when empty")
 	trim := fs.Bool("trimpath", false, "the build uses -trimpath")
 	dir := fs.String("C", ".", "the module directory")
 	if err := fs.Parse(args); err != nil {
@@ -42,7 +45,12 @@ func publish(args []string) int {
 	ctx := context.Background()
 	sites, err := toolexec.BuildSites(ctx, toolexec.FromEnv(), *dir, fs.Args(), *trim)
 	if err == nil {
-		err = toolexec.Publish(ctx, *receiver, *service, *version, sites)
+		if *revision == "" {
+			// Without git, or a commit, the table says none, and the gateway takes it all the same.
+			out, _ := exec.CommandContext(ctx, "git", "-C", *dir, "rev-parse", "HEAD").Output() //nolint:gosec // the directory the caller builds
+			*revision = strings.TrimSpace(string(out))
+		}
+		err = toolexec.Publish(ctx, *receiver, *service, *version, *revision, sites)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "probebuild publish:", err)

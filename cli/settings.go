@@ -424,7 +424,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 				out = append(out, "identity")
 				out = append(out, m.svc.SignInCapabilities()...) // live: the rules and the secret decide, RFC 0059
 			}
-			return out
+			return append(out, sandboxCapabilities(cfg)...)
 		},
 		Sandbox:     func() *sandbox.Report { return sandbox.Probe(sandboxProbeOptions(cfg)) },
 		Builtin:     fns.IsBuiltin,
@@ -458,6 +458,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		opts.Authorize, opts.Hide, opts.Holds, opts.Recheck, opts.Authority, opts.Grants = m.svc.Authorize, m.svc.Hide, m.svc.Holds, m.svc.Reauthorize, m.svc.AuthorityStatus, m.svc.Grants
 		opts.NamesVisible, opts.Redact, opts.SessionError = m.svc.MayListRepositories, m.svc.Redact, m.svc.SessionError
 		opts.Tester = m.svc.Tester
+		dbg.SetOpenRepository(m.svc.OpenRepository)
 	}
 	if m == nil { // no identity service: an identity call says why, and whether a restart brings it (RFC 0059)
 		opts.IdentityOff = identityOffReason(ctx)

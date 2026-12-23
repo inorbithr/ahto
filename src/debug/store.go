@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,9 @@ import (
 	"github.com/inorbithr/ahto/src/internal/tick"
 )
 
+// touchEvery is how often a build that keeps sending has its time written.
+const touchEvery = time.Minute
+
 // Store is the debug store of one node. It is safe for concurrent use.
 type Store struct {
 	db   *duckdb.DB
@@ -27,7 +31,7 @@ type Store struct {
 	now  func() time.Time
 
 	mu      sync.Mutex
-	touched map[[2]string]int64 // the last time a build's last_us was written
+	touched map[[3]string]int64 // the last time a build's last_us was written, by its commit too
 
 	// probeMu orders the writes to debug_probes, so a limit checked is a limit kept.
 	probeMu sync.Mutex
@@ -46,7 +50,7 @@ func Open(ctx context.Context, s Settings) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	st := &Store{db: db, days: s.RetentionDays, now: time.Now, touched: map[[2]string]int64{}}
+	st := &Store{db: db, days: s.RetentionDays, now: time.Now, touched: map[[3]string]int64{}}
 	if _, err := st.Prune(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("debug store %s: %w", s.Path, err)
@@ -72,6 +76,8 @@ func (st *Store) Prune(ctx context.Context) (int64, error) {
 		`DELETE FROM debug_crashes WHERE last_us < ?`,
 		`DELETE FROM debug_builds WHERE last_us < ?`,
 		`DELETE FROM debug_sites WHERE received_us < ?`,
+		// A commit's time is up to touchEvery behind the last record it sent.
+		fmt.Sprintf(`DELETE FROM debug_build_commits WHERE last_us + %d < ?`, 2*touchEvery.Microseconds()),
 		`DELETE FROM debug_probes WHERE state NOT IN ('pending', 'live') AND ended_us < ?`,
 	} {
 		res, err := st.db.ExecContext(ctx, q, cut)
@@ -95,29 +101,59 @@ type build struct {
 	Service, Version string
 	// Revisions are what to try against the lake, in order (see revisions).
 	Revisions []string
-	Modified  bool
+	// Commit is the commit it says it was built from, or "" (see commitOf).
+	Commit   string
+	Modified bool
 }
 
-// touchBuild records that the build sent something now. It writes at most once a minute
-// per build.
+// touchBuild records that the build sent something now, before what it sent is stored: which
+// commits sent under a service and version decides who may read it. It writes at most once a
+// minute per build and commit.
 func (st *Store) touchBuild(ctx context.Context, b build) error {
 	now := st.nowUS()
-	k := [2]string{b.Service, b.Version}
+	k := [3]string{b.Service, b.Version, b.Commit}
 	st.mu.Lock()
 	last, ok := st.touched[k]
-	if ok && now-last < int64(time.Minute/time.Microsecond) {
-		st.mu.Unlock()
+	st.mu.Unlock()
+	if ok && now-last < touchEvery.Microseconds() {
 		return nil
 	}
-	st.touched[k] = now
-	st.mu.Unlock()
+	if _, err := st.db.ExecContext(ctx, `INSERT INTO debug_build_commits (service, version, commit_id, last_us) VALUES (?, ?, ?, ?)
+ON CONFLICT (service, version, commit_id) DO UPDATE SET last_us = greatest(last_us, excluded.last_us)`, b.Service, b.Version, b.Commit, now); err != nil {
+		return err
+	}
 	revs, _ := json.Marshal(b.Revisions)
 	_, err := st.db.ExecContext(ctx, `
 INSERT INTO debug_builds (service, version, revisions, modified, repository, commit_id, tried_us, first_us, last_us)
 VALUES (?, ?, ?, ?, '', '', 0, ?, ?)
 ON CONFLICT (service, version) DO UPDATE SET last_us = excluded.last_us, modified = excluded.modified,
   revisions = excluded.revisions`, b.Service, b.Version, string(revs), b.Modified, now, now)
+	if err == nil {
+		st.mu.Lock()
+		st.touched[k] = now
+		st.mu.Unlock()
+	}
 	return err
+}
+
+// commits is every commit the builds named, "" for a sender that named none, by service and
+// version, sorted.
+func (st *Store) commits(ctx context.Context) (map[buildKey][]string, error) {
+	rows, err := st.db.QueryContext(ctx, `SELECT service, version, commit_id FROM debug_build_commits ORDER BY ALL`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[buildKey][]string{}
+	for rows.Next() {
+		var k buildKey
+		var c string
+		if err := rows.Scan(&k.Service, &k.Version, &c); err != nil {
+			return nil, err
+		}
+		out[k] = append(out[k], c)
+	}
+	return out, rows.Err()
 }
 
 // spanRow is one row of debug_spans.
@@ -254,11 +290,12 @@ func (st *Store) crash(ctx context.Context, id string) (crashRow, error) {
 }
 
 // crashes lists crash groups, newest first, and how many match in all.
-func (st *Store) crashes(ctx context.Context, service string, sinceUS int64, offset, size int) ([]crashRow, int, error) {
+func (st *Store) crashes(ctx context.Context, only *buildSet, service string, sinceUS int64, offset, size int) ([]crashRow, int, error) {
+	where, args := only.and(`(? = '' OR service = ?) AND last_us >= ?`, []any{service, service, sinceUS}, "service", "version")
 	rows, err := st.db.QueryContext(ctx, `
 SELECT `+crashCols+`, count(*) OVER () FROM debug_crashes
-WHERE (? = '' OR service = ?) AND last_us >= ?
-ORDER BY last_us DESC, id LIMIT ? OFFSET ?`, service, service, sinceUS, size, offset)
+WHERE `+where+`
+ORDER BY last_us DESC, id LIMIT ? OFFSET ?`, append(slices.Clone(args), size, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -276,7 +313,7 @@ ORDER BY last_us DESC, id LIMIT ? OFFSET ?`, service, service, sinceUS, size, of
 		return nil, 0, err
 	}
 	if len(out) == 0 && offset > 0 {
-		total, err = st.count(ctx, `SELECT count(*) FROM debug_crashes WHERE (? = '' OR service = ?) AND last_us >= ?`, service, service, sinceUS)
+		total, err = st.count(ctx, `SELECT count(*) FROM debug_crashes WHERE `+where, args...)
 	}
 	return out, total, err
 }
@@ -406,10 +443,37 @@ type traceRow struct {
 	Spans                           int32
 	Error                           bool
 	ErrorMessage                    string
+	// The build of the span ErrorMessage came from; empty when there is none.
+	ErrorService, ErrorVersion string
+}
+
+// buildSet is the builds a caller may read, Services[i] with Versions[i]; a nil one is all.
+type buildSet struct {
+	Services, Versions []string
+	in                 map[buildKey]bool // the same
+}
+
+func (b *buildSet) has(service, version string) bool {
+	return b == nil || b.in[buildKey{service, version}]
+}
+
+// and narrows the condition where, with its args, to the rows whose build, in the two columns, is
+// in the set. The condition stays as it is for all builds.
+func (b *buildSet) and(where string, args []any, service, version string) (string, []any) {
+	if b == nil {
+		return where, args
+	}
+	return where + ` AND ` + inBuilds(service, version), append(slices.Clone(args), b.Services, b.Versions)
+}
+
+func inBuilds(service, version string) string {
+	return `(` + service + `, ` + version + `) IN (SELECT unnest(?::VARCHAR[]), unnest(?::VARCHAR[]))`
 }
 
 // traceFilter narrows findTraces.
 type traceFilter struct {
+	// Only keeps the traces whose root, and whose first failed span, are from these builds.
+	Only          *buildSet
 	Service       string
 	ErrorsOnly    bool
 	MinDurationUS int64
@@ -422,7 +486,10 @@ type traceFilter struct {
 // names the trace, and a trace whose root has not arrived is named by its first span.
 const rootKey = `(CASE WHEN parent_span_id = '' THEN 0 ELSE 4611686018427387904 END + start_us)`
 
-const tracesCTE = `
+// tracesCTE is the traces, each with the service and version of its error message as errorBuild says:
+// a filter on builds needs them, and they take a tenth more time.
+func tracesCTE(errorBuild string) string {
+	return `
 WITH t AS (
   SELECT trace_id,
     arg_min(service, ` + rootKey + `) AS service,
@@ -432,23 +499,40 @@ WITH t AS (
     max(end_us) - min(start_us) AS duration_us,
     count(*) AS spans,
     bool_or(error) AS error,
-    coalesce(arg_min(error_text, start_us) FILTER (WHERE error), '') AS error_message
+    coalesce(arg_min(error_text, start_us) FILTER (WHERE error), '') AS error_message,
+    ` + errorBuild + `
   FROM debug_spans
   WHERE (? = '' OR trace_id = ?)
   GROUP BY trace_id
 )
-SELECT trace_id, service, version, root, start_us, duration_us, spans, error, error_message, count(*) OVER ()
+SELECT trace_id, service, version, root, start_us, duration_us, spans, error, error_message, error_service, error_version, count(*) OVER ()
 FROM t
 WHERE (? = '' OR service = ?) AND (NOT ? OR error) AND duration_us >= ? AND start_us >= ?
-  AND (? = '' OR root ILIKE '%' || ? || '%' ESCAPE '\')
-ORDER BY start_us DESC, trace_id
-LIMIT ? OFFSET ?`
+  AND (? = '' OR root ILIKE '%' || ? || '%' ESCAPE '\')`
+}
+
+const (
+	errorBuildOf = `coalesce(arg_min(service, start_us) FILTER (WHERE error), '') AS error_service,
+    coalesce(arg_min(version, start_us) FILTER (WHERE error), '') AS error_version`
+	noErrorBuild = `'' AS error_service, '' AS error_version`
+)
 
 // findTraces lists traces, newest first, and how many match in all.
 func (st *Store) findTraces(ctx context.Context, f traceFilter, offset, size int) ([]traceRow, int, error) {
 	q := escapeLike(f.Query)
-	rows, err := st.db.QueryContext(ctx, tracesCTE, f.TraceID, f.TraceID, f.Service, f.Service, f.ErrorsOnly,
-		f.MinDurationUS, f.SinceUS, q, q, size, offset)
+	build := noErrorBuild
+	if f.Only != nil || f.TraceID != "" { // one trace: a caller may ask what its builds are from
+		build = errorBuildOf
+	}
+	where, args := f.Only.and(tracesCTE(build), []any{f.TraceID, f.TraceID, f.Service, f.Service, f.ErrorsOnly, f.MinDurationUS, f.SinceUS, q, q},
+		"service", "version")
+	if f.Only != nil {
+		where += ` AND (NOT error OR ` + inBuilds("error_service", "error_version") + `)`
+		args = append(args, f.Only.Services, f.Only.Versions)
+	}
+	rows, err := st.db.QueryContext(ctx, where+`
+ORDER BY start_us DESC, trace_id
+LIMIT ? OFFSET ?`, append(args, size, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -457,7 +541,8 @@ func (st *Store) findTraces(ctx context.Context, f traceFilter, offset, size int
 	total := 0
 	for rows.Next() {
 		var r traceRow
-		if err := rows.Scan(&r.TraceID, &r.Service, &r.Version, &r.Root, &r.StartUS, &r.DurationUS, &r.Spans, &r.Error, &r.ErrorMessage, &total); err != nil {
+		if err := rows.Scan(&r.TraceID, &r.Service, &r.Version, &r.Root, &r.StartUS, &r.DurationUS, &r.Spans, &r.Error, &r.ErrorMessage,
+			&r.ErrorService, &r.ErrorVersion, &total); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, r)
@@ -506,6 +591,7 @@ func (st *Store) spans(ctx context.Context, traceID string) ([]spanRow, error) {
 
 // logFilter narrows logs.
 type logFilter struct {
+	Only        *buildSet // keeps the records of these builds
 	Service     string
 	MinSeverity int32
 	TraceID     string
@@ -529,6 +615,7 @@ func (st *Store) logs(ctx context.Context, f logFilter, offset, size int) ([]log
   AND (? = '' OR body ILIKE '%' || ? || '%' ESCAPE '\') AND (? = '' OR probe_id = ?)`
 	q := escapeLike(f.Query)
 	args := []any{f.Service, f.Service, f.MinSeverity, f.TraceID, f.TraceID, f.SinceUS, q, q, f.ProbeID, f.ProbeID}
+	where, args = f.Only.and(where, args, "service", "version")
 	rows, err := st.db.QueryContext(ctx, `SELECT `+logCols+`, count(*) OVER () FROM debug_logs WHERE `+where+
 		` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, size, offset)...)
 	if err != nil {

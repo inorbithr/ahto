@@ -51,9 +51,11 @@ const (
 	MQTTTopic = "rpc/"
 	// MaxBrokerCalls is how many calls the broker runs at once, for all clients.
 	MaxBrokerCalls = 256
-	// mqttWriteTime ends a connection whose client does not take what is written to it, so it
-	// does not keep one of the MaxBrokerCalls.
+	// mqttWriteTime ends a connection whose client does not take mqttWritePart bytes in it, so it
+	// does not keep one of the MaxBrokerCalls. A client on a slow line gets the longest answer
+	// (MaxBodyBytes): each part has the time again.
 	mqttWriteTime = 10 * time.Second
+	mqttWritePart = 256 << 10
 )
 
 // broker is the MQTT broker of a gateway. It starts with the first connection.
@@ -142,9 +144,18 @@ type visitConn struct {
 	caller *Caller
 }
 
+// Write writes p in parts. The broker writes to a connection under its client's lock, so the parts of
+// two answers do not mix, and MQTT over WebSocket lets a packet span messages (MQTT-6.0.0-1).
 func (c visitConn) Write(p []byte) (int, error) {
-	_ = c.SetWriteDeadline(time.Now().Add(mqttWriteTime))
-	return c.Conn.Write(p)
+	n := 0
+	for {
+		part := p[n:min(n+mqttWritePart, len(p))]
+		_ = c.SetWriteDeadline(time.Now().Add(mqttWriteTime))
+		m, err := c.Conn.Write(part)
+		if n += m; err != nil || n >= len(p) {
+			return n, err
+		}
+	}
 }
 
 // upgradeCaller is the Caller of the upgrade request, kept for the life of the connection.

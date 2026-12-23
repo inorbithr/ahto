@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1315,5 +1316,115 @@ func TestNeverShareTaskReads(t *testing.T) {
 	}
 	if len(hist.Ops) != 1 || hist.Ops[0].TaskId != "t1" {
 		t.Errorf("history kept %v", hist.Ops)
+	}
+}
+
+// What a running service said is judged by the repository of its build. While there is a list, a
+// record that names none, or one the lake no longer holds, is held back from a caller off this
+// machine (atlas/rfc/0062).
+func TestNeverShareDebugRecords(t *testing.T) {
+	f, _, admin, owner, _ := neverFixture(t)
+	methods := debugv1.File_ahto_debug_v1_debug_proto.Services().ByName("DebugService").Methods()
+	edit := func(c *protocol.Caller, method string) func(proto.Message) error {
+		return f.svc.Redact(c, readRPC(t, "debug", methods.ByName(protoreflect.Name(method))))
+	}
+	// "1" is held and open, "3" is on the list, "99" is gone from the lake. A build can be from none,
+	// and its commit can be in more than one.
+	for _, from := range [][]string{{"1"}, {"3"}, {"99"}, nil, {"1", "3"}, {"3", "1"}, {"1", "99"}, {"1", "1"}} {
+		open := len(from) > 0 && !slices.ContainsFunc(from, func(r string) bool { return r != "1" })
+		crashes := &debugv1.ListCrashesResponse{Crashes: []*debugv1.CrashSummary{{Id: "a", Panic: "boom", BuiltFrom: from}}}
+		if err := edit(admin, "ListCrashes")(crashes); err != nil || (len(crashes.Crashes) == 1) != open {
+			t.Errorf("built from %q: crashes %v, %v", from, crashes.Crashes, err)
+		}
+		crash := &debugv1.GetCrashResponse{Summary: &debugv1.CrashSummary{BuiltFrom: from}, Raw: "panic: boom"}
+		if err := edit(admin, "GetCrash")(crash); (err == nil) != open {
+			t.Errorf("built from %q: one crash: %v", from, err)
+		}
+		logs := &debugv1.ListLogsResponse{Logs: []*debugv1.LogRecord{{Body: "boom", BuiltFrom: from}}}
+		if err := edit(admin, "ListLogs")(logs); err != nil || (len(logs.Logs) == 1) != open {
+			t.Errorf("built from %q: logs %v, %v", from, logs.Logs, err)
+		}
+		probes := &debugv1.ListProbesResponse{Probes: []*debugv1.Probe{{Id: "p", BuiltFrom: from}}}
+		if err := edit(admin, "ListProbes")(probes); err != nil || (len(probes.Probes) == 1) != open {
+			t.Errorf("built from %q: probes %v, %v", from, probes.Probes, err)
+		}
+		sites := &debugv1.GetProbeSitesResponse{File: "a.go", BuiltFrom: from}
+		if err := edit(admin, "GetProbeSites")(sites); (err == nil) != open {
+			t.Errorf("built from %q: probe sites: %v", from, err)
+		}
+		targets := &debugv1.ListTargetsResponse{Targets: []*debugv1.Target{{Builds: []*debugv1.Build{{Version: "v", BuiltFrom: from}}}}}
+		if err := edit(admin, "ListTargets")(targets); err != nil || (len(targets.Targets) == 1) != open {
+			t.Errorf("built from %q: a service of one build %v, %v", from, targets.Targets, err)
+		}
+		// A service with an open build too stays, with that build.
+		two := &debugv1.ListTargetsResponse{Targets: []*debugv1.Target{{Builds: []*debugv1.Build{{BuiltFrom: from}, {BuiltFrom: []string{"1"}}}}}}
+		if err := edit(admin, "ListTargets")(two); err != nil || len(two.Targets) != 1 || (len(two.Targets[0].Builds) == 2) != open {
+			t.Errorf("built from %q: a service of two builds %v, %v", from, two.Targets, err)
+		}
+		// One span or one log of another build holds back the whole trace.
+		for name, tr := range map[string]*debugv1.GetTraceResponse{
+			"span": {Summary: &debugv1.TraceSummary{BuiltFrom: []string{"1"}}, Spans: []*debugv1.Span{{BuiltFrom: []string{"1"}}, {BuiltFrom: from}}},
+			"log":  {Summary: &debugv1.TraceSummary{BuiltFrom: []string{"1"}}, Spans: []*debugv1.Span{{BuiltFrom: []string{"1"}}}, Logs: []*debugv1.LogRecord{{BuiltFrom: from}}},
+		} {
+			err := edit(admin, "GetTrace")(tr)
+			if (err == nil) != open || open && (len(tr.Spans) == 0 || name == "log" && len(tr.Logs) != 1 || name == "span" && len(tr.Spans) != 2) {
+				t.Errorf("built from %q: trace by %s: %v %v", from, name, tr, err)
+			}
+		}
+		// The error message of a summary is judged by the build it came from.
+		found := &debugv1.FindTracesResponse{Traces: []*debugv1.TraceSummary{{BuiltFrom: []string{"1"}, ErrorMessage: "boom", ErrorBuiltFrom: from}}}
+		if err := edit(admin, "FindTraces")(found); err != nil || (len(found.Traces) == 1) != open {
+			t.Errorf("error built from %q: traces %v, %v", from, found.Traces, err)
+		}
+	}
+	ok := &debugv1.FindTracesResponse{Traces: []*debugv1.TraceSummary{{BuiltFrom: []string{"1"}}}}
+	if err := edit(admin, "FindTraces")(ok); err != nil || len(ok.Traces) != 1 {
+		t.Errorf("a summary with no error: %v, %v", ok.Traces, err)
+	}
+	if edit(owner, "ListCrashes") != nil {
+		t.Error("the owner on loopback is redacted")
+	}
+	if err := f.svc.Shares.SetNever(nil); err != nil {
+		t.Fatal(err)
+	}
+	if edit(admin, "ListCrashes") != nil {
+		t.Error("redaction with no list")
+	}
+}
+
+// A list set while a stream is open holds for what the stream sends next, whether or not there
+// was one when it opened (atlas/rfc/0062).
+func TestNeverShareOpenStream(t *testing.T) {
+	for name, before := range map[string][]string{"no list": nil, "another entry": {"github.com/nobody/*"}} {
+		f, rpc, admin, _, _ := neverFixture(t)
+		if err := f.svc.Shares.SetNever(before); err != nil {
+			t.Fatal(err)
+		}
+		edit := f.svc.Redact(admin, rpc("WatchSnapshots"))
+		if edit == nil {
+			t.Fatalf("%s: a stream opened with no function", name)
+		}
+		send := func() []*sourcev1.RepositorySnapshot {
+			m := &sourcev1.WatchSnapshotsResponse{Repositories: []*sourcev1.RepositorySnapshot{{Repo: "3"}, {Repo: "1"}}}
+			if err := edit(m); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return m.Repositories
+		}
+		if got := send(); len(got) != 2 {
+			t.Errorf("%s: before the list: %v", name, got)
+		}
+		if err := f.svc.Shares.SetNever([]string{"github.com/other/*"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := send(); len(got) != 1 || got[0].Repo != "1" {
+			t.Errorf("%s: after the list was set: %v", name, got)
+		}
+		if err := f.svc.Shares.SetNever(nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := send(); len(got) != 2 {
+			t.Errorf("%s: after the list was emptied: %v", name, got)
+		}
 	}
 }

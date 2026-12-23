@@ -718,3 +718,79 @@ sessions: load average 125 to 160 during the runs. Both runs below used a fresh 
 
 - Re-measure `explain_symbol` and `relevant_tests` on an idle machine with v0.2.2 and put the
   numbers back in the README (and ADR 0040).
+
+## Eleventh pass (2026-12-23): a header that shows one real question, and the starter kit
+
+Diagram: art-b0f7b959b402671aa667 (artifacts/diagrams/ahto-readme-how-its-top-is-made.json)
+
+### Asked
+
+The owner, 2026-12-23, about the top of the starter kit's README (the mark, a small tree, four steps): "this is
+lovely. Can we do something like this for ahto main redme repo too?" And: "in ahto, add in readme mention about this at
+the top somewhere so people can see it", which is the starter kit.
+
+### Found (main 14ddada5, 2026-12-23)
+
+- The top was the mark at 88 px, the heading, three sentences, a link line and the picture of the Linux kernel. The
+  worked call ("One call, not ten") comes after the developer's note, so a reader scrolls to see what an agent gets.
+- The web app cuts its docs from this file (`ui/app/src/docs-data.ts`), and `llms.txt` takes its title from the `# ahto`
+  heading. Pictures belong in private blocks, which it drops.
+- On github.com an image inside `<picture>` arrives wrapped in a link, and a script of the page puts it back. A headless
+  Chrome on this repository's page showed the dark screenshots in dark, wide (1200) and narrow (390).
+- `docs/design-tokens.md`: the mark has one drawing, and every copy reads it.
+
+### The question, and where each word is from
+
+ahto v0.2.11, the released darwin-arm64 binary, its sum checked; `ahto crawl https://github.com/golang/example` into a
+fresh lake (76 commits, head 7f05d217867b, snapshot 480ac9e41e15); then MCP `tools/call` over `ahto serve --stdio`.
+
+| Step in the picture | Call | From the answer |
+|---|---|---|
+| 1 The agent asks once | `explain_symbol`, `name: String` | 16 rows: 1 definition, 1 doc, 2 caller, 2 callee, 2 test, 1 history, 1 owner, 6 co_change |
+| 2 Who needs it | the same answer | `caller hello/hello.go 68 main`; `test` `ExampleString` and `TestString` |
+| 3 Why it is there | the same answer | `history`: Russ Cox, 1bcfdd08c558, 2023-07-28, "We want to revive golang.org/x/example as a test case for an experiment with a 'gonew' command." |
+| 4 What to test | `relevant_tests`, `name: String` | `go test ./hello/reverse -run '^TestString$'`, and one command for `ExampleString` |
+
+Checked against git in a clone: `git grep` finds the call in `hello/hello.go:68` (twice in one line, so two caller rows)
+and the two tests; `git log` of `hello/reverse/reverse.go` has that one commit with that text. `commits`, `symbols` and
+`calls` in the banner are tables of `ahto query tables`. "Code and history, one call away" is from the repository's
+description on GitHub.
+
+The older example still holds: `explain_symbol` for `cleanListing` answers the same 22 rows in 7 sections on v0.2.11.
+
+### Decided
+
+- `String` and not `cleanListing`: it is small, it has tests, and its commit says why it was written, so one symbol
+  carries all four steps.
+- No time in the pictures. None was measured for this pass.
+- The heading `# ahto` stays, for `llms.txt` and the web docs. So the banner does not say the name a second time.
+- The starter kit gets one sentence after the link line, outside the private blocks: people who read the web docs see it
+  too. `llms.txt` lists only pages, so the kit is in `/docs/index.md` and `llms-full.txt`, not there.
+- Drawn by a script, not by hand. `docs/images/picture.mjs` holds what every such picture shares (colours, cards, the
+  list, the mark, which it reads from `logo.svg`), `docs/images/draw.mjs` holds what these say. The shared file is the
+  starter kit's script, cut in two. It should live here, with the mark; the starter kit still has its own copy inside
+  its `docs/img/draw.mjs` and should take this file next.
+
+### Built
+
+- `README.md`: the banner in place of the small centred mark, the four steps with a line that names the version and the
+  repository, and the sentence about the starter kit. Nothing else moved; no sentence went. The developer's note is
+  unchanged.
+- `docs/images/`: `picture.mjs`, `draw.mjs`, and 8 SVG files (41 KB together): light and dark, wide and narrow.
+- ADR 0040 and `docs/design-tokens.md`: one entry each.
+
+### Proof
+
+- `node docs/images/draw.mjs --check`: the files are what the script draws.
+- Rendered with GitHub's Markdown service and its CSS at 1012 and 390 px, light and dark: looked at, nothing wider than
+  the page.
+- `scripts/docs-public.sh` passes. `splitDocs` over the real files: 30 pages, the overview is titled "ahto" and has the
+  starter kit's sentence, and none of the pictures.
+- `pnpm build` of `ui/app` with these files: `dist/llms.txt` opens with "# ahto", `dist/docs/index.md` and
+  `dist/llms-full.txt` hold the sentence, and no picture or private marker is in `dist`. `pnpm test`: 921 of 921.
+
+### Not shown
+
+- The new pictures on github.com itself, above all the narrow ones: their rule joins the width and the colour scheme.
+- A reader whose GitHub theme differs from the system's.
+- Nothing in CI runs `draw.mjs --check` yet; adding it changes `ci/`, which needs a code owner.
