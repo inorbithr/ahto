@@ -1,7 +1,9 @@
 package sandbox
 
+import "fmt"
+
 // Confiner is a Provider that can confine a program on this machine by a Policy (RFC 0061):
-// it answers the start line and starts nothing. None is built yet.
+// it answers the start line and starts nothing. Seatbelt, on macOS, is the one built.
 type Confiner interface {
 	Provider
 	// Confinement says what the confined program is held by.
@@ -27,6 +29,34 @@ type Start struct {
 	Net           string   `json:"net"`
 	Proc          string   `json:"proc"`
 	PolicyVersion int      `json:"policy_version"`
+	// Hosts are the hosts the caller's proxy on the gate port is to let through, and no
+	// others: the confinement lets the program reach that port and cannot name hosts.
+	Hosts []string `json:"hosts,omitempty"`
+}
+
+// Why a start line was refused.
+const (
+	ReasonNoProvider      = "no_provider"       // nothing here can confine a program
+	ReasonBroken          = "broken"            // the provider failed its self-test
+	ReasonBadPolicy       = "bad_policy"        // the policy asks for what is not given
+	ReasonProgramNotFound = "program_not_found" // the program is not on PATH
+	ReasonNested          = "nested"            // already inside a sandbox; they do not nest
+)
+
+// Refusal is an error that says why no program may be started.
+type Refusal struct {
+	Reason string
+	Err    error
+}
+
+func (r *Refusal) Error() string { return r.Err.Error() }
+
+// Unwrap returns the cause.
+func (r *Refusal) Unwrap() error { return r.Err }
+
+// Refuse is a Refusal for reason.
+func Refuse(reason, format string, a ...any) error {
+	return &Refusal{Reason: reason, Err: fmt.Errorf(format, a...)}
 }
 
 // CapabilityNames are the GetInfo capabilities of the sandbox (RFC 0061 section 7).

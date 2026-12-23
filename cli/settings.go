@@ -409,7 +409,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 				out = append(out, "identity")
 				out = append(out, m.svc.SignInCapabilities()...) // live: the rules and the secret decide, RFC 0059
 			}
-			return append(out, sandboxCapabilities(cfg)...)
+			return append(out, sandboxCapabilities(cfg, cmd.Root().Version)...)
 		},
 		Sandbox:     func() *sandbox.Report { return sandbox.Probe(sandboxProbeOptions(cfg)) },
 		Builtin:     fns.IsBuiltin,

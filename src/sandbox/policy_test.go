@@ -3,8 +3,10 @@
 package sandbox
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -99,6 +101,44 @@ func TestPolicy(t *testing.T) {
 		p := Policy{Version: PolicyVersion, Write: []string{whole}}
 		if err := p.Validate(); err == nil || !strings.Contains(err.Error(), "whole") {
 			t.Errorf("%s: %v", whole, err)
+		}
+	}
+}
+
+// TestPolicyNamedWays proves the fields that open something: a sealed name need not
+// exist but its links are followed, and a socket is a socket outside ahto's folders.
+func TestPolicyNamedWays(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_DATA_HOME", filepath.Join(base, "data"))
+	work, file := filepath.Join(base, "work"), filepath.Join(base, "file")
+	if err := errors.Join(os.Mkdir(work, 0o700), os.WriteFile(file, nil, 0o600),
+		os.Symlink(work, filepath.Join(base, "link"))); err != nil {
+		t.Skip(err)
+	}
+	p, err := Policy{Version: PolicyVersion, Write: []string{work},
+		Sealed: []string{filepath.Join(base, "link", "a", "b")}}.Resolve()
+	if want := filepath.Join(work, "a", "b"); err != nil || !slices.Equal(p.Sealed, []string{want}) {
+		t.Fatalf("sealed = %v, %v; want %s", p.Sealed, err, want)
+	}
+	if err := p.Validate(); err != nil {
+		t.Error(err)
+	}
+	if _, err := (Policy{Sealed: []string{file + "/under"}}).Resolve(); err == nil {
+		t.Error("a name below a file was taken")
+	}
+	for name, bad := range map[string]Policy{
+		"local port 0":       {LocalPorts: []uint16{0}},
+		"socket is a file":   {Sockets: []string{file}},
+		"socket is missing":  {Sockets: []string{filepath.Join(base, "none")}},
+		"sealed is a link":   {Sealed: []string{filepath.Join(base, "link", "x")}},
+		"sealed is relative": {Sealed: []string{"x"}},
+	} {
+		bad.Version = PolicyVersion
+		if err := bad.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
 		}
 	}
 }

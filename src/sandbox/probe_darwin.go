@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"time"
 )
@@ -23,8 +24,7 @@ func seatbeltProbe(tool, prog string) Item {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd, _ := probeCommand(ctx, []string{tool}, "-p", selfTestProfile, prog) // tool exists: Stat above
-	out, err := cmd.CombinedOutput()
+	out, err := runSandboxExec(ctx, tool, prog)
 	if err != nil {
 		msg := err.Error()
 		if len(out) > 0 {
@@ -33,4 +33,14 @@ func seatbeltProbe(tool, prog string) Item {
 		return missing(ItemSeatbelt, "sandbox-exec exists but the self-test profile failed to run "+prog+": "+msg)
 	}
 	return ok(ItemSeatbelt, "sandbox-exec", "sandbox-exec ran "+prog+" under a minimal profile")
+}
+
+// runSandboxExec runs prog under the minimal profile, which also fails inside another
+// sandbox.
+func runSandboxExec(ctx context.Context, tool, prog string) ([]byte, error) {
+	cmd, found := probeCommand(ctx, []string{tool}, "-p", selfTestProfile, prog)
+	if !found {
+		return nil, fmt.Errorf("%s: %w", tool, os.ErrNotExist)
+	}
+	return cmd.CombinedOutput()
 }

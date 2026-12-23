@@ -109,6 +109,10 @@ func TestDefaultPolicy(t *testing.T) {
 				t.Errorf("%s: read lacks %s: %v", name, r, p.Read)
 			}
 		}
+		// A name git reads and nobody has made yet is sealed, so the program cannot make it.
+		if c.read != nil && !slices.Contains(p.Sealed, git+"/config.worktree") {
+			t.Errorf("%s: config.worktree can be made: %v", name, p.Sealed)
+		}
 		if p.Gateway != (c.run != "") || !slices.Contains(p.Egress, "proxy.golang.org") {
 			t.Errorf("%s: gateway %v, egress %v", name, p.Gateway, p.Egress)
 		}

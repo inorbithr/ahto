@@ -1,0 +1,96 @@
+(version 1)
+(deny default)
+
+; processes: signals and information only within this sandbox. Another process's arguments
+; and environment are a sysctl, so process-info does not cover them: kern.procargs is
+; refused by name below, for every process.
+(allow process-fork)
+(allow signal (target same-sandbox))
+(deny process-info*)
+(allow process-info* (target same-sandbox))
+(allow sysctl-read)
+(deny sysctl-read (sysctl-name-prefix "kern.procargs"))
+
+; files: the names, sizes and times of any path can be asked, contents only as listed
+(allow file-read-metadata)
+(allow file-read* (literal "/"))
+
+; devices, and terminals of the program's own. The caller's terminal is already open;
+; another one cannot be opened. Typing into a terminal (TIOCSTI) is refused.
+(allow file-read* file-write-data (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper"))
+(allow file-read* (literal "/dev/random") (literal "/dev/urandom"))
+(allow file-read* file-write* (literal "/dev/tty"))
+(allow pseudo-tty)
+(allow file-read* (literal "/dev"))
+(allow file-read* file-write* file-ioctl (literal "/dev/ptmx"))
+(allow file-read* file-write* (require-all (regex #"^/dev/ttys[0-9]+") (extension "com.apple.sandbox.pty")))
+(allow file-ioctl (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+") (literal "/dev/dtracehelper"))
+(deny file-ioctl (ioctl-command #x80017472))
+
+; services: user and group names, and checking a certificate. Nothing that starts a
+; program outside the sandbox, reads the clipboard or gives out a stored login.
+(allow mach-lookup
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.trustd.agent"))
+
+; read
+(allow file-read* process-exec* file-map-executable
+  (subpath (param "READ0"))
+  (subpath (param "READ1"))
+  (subpath (param "READ2")))
+
+; read and write
+(allow file-read* process-exec* file-map-executable file-write*
+  (subpath (param "WRITE0"))
+  (subpath (param "WRITE1")))
+
+; the program
+(allow file-read* process-exec* file-map-executable
+  (literal (param "PROGRAM0")))
+
+; stored keys of the whole machine, inside /Library
+(deny file-read* (subpath "/Library/Keychains"))
+
+; read only, existing or not
+(deny file-write*
+  (literal (param "KEEP0"))
+  (subpath (param "KEEP0"))
+  (literal (param "KEEP1"))
+  (subpath (param "KEEP1")))
+
+; hidden
+(deny file-read* file-write* file-map-executable process-exec*
+  (literal (param "HIDE0"))
+  (subpath (param "HIDE0")))
+
+; the folders above them stay where they are
+(deny file-write-unlink
+  (literal (param "ABOVE0"))
+  (literal (param "ABOVE1"))
+  (literal (param "ABOVE2")))
+
+; unix sockets the caller named
+(allow network-outbound
+  (remote unix-socket (path-literal (param "SOCKET0"))))
+
+; the caller's proxy
+(allow network-outbound (remote ip "localhost:3128"))
+
+; a port of the program's own
+(allow network-outbound (remote ip "localhost:5173"))
+(allow network-bind network-inbound (local ip "localhost:5173"))
+
+;; parameters
+;; READ0=/nowhere/sys
+;; READ1=/nowhere/w/repo/.git/config
+;; READ2=/nowhere/odd "q" (x) [y]\n(allow default)
+;; WRITE0=/nowhere/w
+;; WRITE1=/nowhere/tmp
+;; PROGRAM0=/nowhere/bin/tool
+;; KEEP0=/nowhere/w/repo/.git/config
+;; KEEP1=/nowhere/w/repo/.git/config.worktree
+;; HIDE0=/nowhere/w/repo/secret
+;; ABOVE0=/nowhere/w
+;; ABOVE1=/nowhere/w/repo
+;; ABOVE2=/nowhere/w/repo/.git
+;; SOCKET0=/nowhere/agent.sock

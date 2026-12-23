@@ -1,0 +1,147 @@
+{
+  "artifact": "art-30caa488d0985bd05935",
+  "edges": [
+    {
+      "from": "caller",
+      "label": "worktree, policy",
+      "style": "call",
+      "to": "cli"
+    },
+    {
+      "from": "cli",
+      "label": "default policy",
+      "style": "call",
+      "to": "agent"
+    },
+    {
+      "from": "agent",
+      "label": "builds",
+      "style": "data",
+      "to": "policy"
+    },
+    {
+      "from": "cli",
+      "label": "Command(policy, argv)",
+      "state": "new",
+      "style": "call",
+      "to": "seatbelt"
+    },
+    {
+      "from": "policy",
+      "label": "reads",
+      "style": "data",
+      "to": "seatbelt"
+    },
+    {
+      "from": "seatbelt",
+      "label": "before first answer",
+      "state": "new",
+      "style": "call",
+      "to": "self"
+    },
+    {
+      "from": "caller",
+      "label": "runs argv, env",
+      "style": "flow",
+      "to": "program"
+    },
+    {
+      "from": "program",
+      "label": "only way out",
+      "style": "flow",
+      "to": "gate"
+    }
+  ],
+  "height": 316,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "runs the start line",
+      "h": 60,
+      "id": "caller",
+      "kind": "mac",
+      "name": "Caller (Term tab)",
+      "w": 190,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "cli: policy file, reasons",
+      "h": 60,
+      "id": "cli",
+      "kind": "app",
+      "name": "sandbox command",
+      "state": "changed",
+      "w": 190,
+      "x": 280,
+      "y": 20
+    },
+    {
+      "detail": "git paths, sealed names",
+      "h": 60,
+      "id": "agent",
+      "kind": "app",
+      "name": "agent.DefaultPolicy",
+      "state": "changed",
+      "w": 190,
+      "x": 540,
+      "y": 20
+    },
+    {
+      "detail": "gate_port, sockets, sealed",
+      "h": 60,
+      "id": "policy",
+      "kind": "file",
+      "name": "sandbox.Policy",
+      "state": "changed",
+      "w": 190,
+      "x": 540,
+      "y": 130
+    },
+    {
+      "detail": "profile text + -D paths",
+      "h": 60,
+      "id": "seatbelt",
+      "kind": "app",
+      "name": "Seatbelt confiner",
+      "state": "new",
+      "w": 190,
+      "x": 280,
+      "y": 130
+    },
+    {
+      "detail": "kept per macOS build",
+      "h": 60,
+      "id": "self",
+      "kind": "test",
+      "name": "Self-test",
+      "state": "new",
+      "w": 190,
+      "x": 280,
+      "y": 240
+    },
+    {
+      "detail": "sandbox-exec",
+      "h": 60,
+      "id": "program",
+      "kind": "agent",
+      "name": "Confined program",
+      "w": 190,
+      "x": 20,
+      "y": 130
+    },
+    {
+      "detail": "loopback gate_port",
+      "h": 60,
+      "id": "gate",
+      "kind": "gateway",
+      "name": "Caller's proxy",
+      "w": 190,
+      "x": 20,
+      "y": 240
+    }
+  ],
+  "text": "Caller (Term tab) (runs the start line)\nsandbox command (cli: policy file, reasons) (changed)\nagent.DefaultPolicy (git paths, sealed names) (changed)\nsandbox.Policy (gate_port, sockets, sealed) (changed)\nSeatbelt confiner (profile text + -D paths) (new)\nSelf-test (kept per macOS build) (new)\nConfined program (sandbox-exec)\nCaller's proxy (loopback gate_port)\nCaller (Term tab) → sandbox command: worktree, policy\nsandbox command → agent.DefaultPolicy: default policy\nagent.DefaultPolicy → sandbox.Policy: builds\nsandbox command → Seatbelt confiner: Command(policy, argv) (new)\nsandbox.Policy → Seatbelt confiner: reads\nSeatbelt confiner → Self-test: before first answer (new)\nCaller (Term tab) → Confined program: runs argv, env\nConfined program → Caller's proxy: only way out",
+  "title": "ahto sandbox command: the macOS provider",
+  "width": 746
+}

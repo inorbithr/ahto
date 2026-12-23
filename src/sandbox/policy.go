@@ -3,6 +3,7 @@ package sandbox
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,6 +32,18 @@ type Policy struct {
 	Procs    int      `json:"procs,omitempty"`     // most processes and threads; 0 is the provider's default
 	MemoryMB int      `json:"memory_mb,omitempty"` // 0 is no limit where the provider cannot enforce one
 	WallSec  int      `json:"wall_sec,omitempty"`  // run time bound; 0 is the run's own
+
+	// Sealed are paths inside Write that may not be made, written, moved or removed,
+	// whether or not they exist yet: a git folder's hooks, before there are any. A Read
+	// path does the same for one that exists.
+	Sealed []string `json:"sealed,omitempty"`
+	// GatePort is the loopback port of the caller's proxy, the one way out to other
+	// hosts; 0 is none. The proxy, not the provider, holds the program to Egress.
+	GatePort uint16 `json:"gate_port,omitempty"`
+	// LocalPorts are loopback ports the program may connect to and listen on.
+	LocalPorts []uint16 `json:"local_ports,omitempty"`
+	// Sockets are unix sockets the program may connect to.
+	Sockets []string `json:"sockets,omitempty"`
 }
 
 // Resolve is p with the symbolic links of every path followed, once, when the policy is
@@ -53,6 +66,18 @@ func (p Policy) Resolve() (Policy, error) {
 		return slices.Compact(out)
 	}
 	p.Read, p.Write, p.Hide = paths("read", p.Read), paths("write", p.Write), paths("hide", p.Hide)
+	p.Sockets = paths("sockets", p.Sockets)
+	var sealed []string
+	for _, path := range p.Sealed {
+		r, err := resolveMissing(path)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("sealed: %w", err))
+			continue
+		}
+		sealed = append(sealed, r)
+	}
+	slices.Sort(sealed)
+	p.Sealed = slices.Compact(sealed)
 	return p, errors.Join(errs...)
 }
 
@@ -69,6 +94,30 @@ func resolvePath(path string) (string, error) {
 		return "", fmt.Errorf("path %q: %w", path, err)
 	}
 	return r, nil
+}
+
+// resolveMissing is resolvePath for a path that need not exist: the links of the part
+// that does are followed.
+func resolveMissing(path string) (string, error) {
+	clean, err := CleanPath(path)
+	if err != nil {
+		return "", err
+	}
+	if clean != path {
+		return "", fmt.Errorf("path %q is not clean; write %q", path, clean)
+	}
+	rest := ""
+	for q := path; ; q = filepath.Dir(q) {
+		r, err := filepath.EvalSymlinks(q)
+		if err == nil {
+			return filepath.Join(r, rest), nil
+		}
+		// A file in the middle of the path (ENOTDIR) is an error too.
+		if !errors.Is(err, fs.ErrNotExist) || filepath.Dir(q) == q {
+			return "", fmt.Errorf("path %q: %w", path, err)
+		}
+		rest = filepath.Join(filepath.Base(q), rest)
+	}
 }
 
 // temporary are the shared temporary folders no program may write as a whole.
@@ -154,6 +203,29 @@ func (p Policy) Validate(protected ...string) error {
 	}
 	if slices.Contains(p.Ports, 0) {
 		bad("ports: 0 is not a port")
+	}
+	if slices.Contains(p.LocalPorts, 0) {
+		bad("local_ports: 0 is not a port")
+	}
+	for _, path := range p.Sockets {
+		if !check("sockets", path) {
+			continue
+		}
+		if fi, err := os.Stat(path); err != nil || fi.Mode()&fs.ModeSocket == 0 {
+			bad("sockets: %q is not a unix socket", path)
+		}
+		for _, d := range protected {
+			if d != "" && inside(path, d) {
+				bad("sockets: %q is in %q, where ahto keeps its keys and data", path, d)
+			}
+		}
+	}
+	for _, path := range p.Sealed {
+		if r, err := resolveMissing(path); err != nil {
+			bad("sealed: %w", err)
+		} else if r != path {
+			bad("sealed: path %q is a link to %q", path, r)
+		}
 	}
 	if p.Procs < 0 || p.MemoryMB < 0 || p.WallSec < 0 {
 		bad("procs, memory_mb and wall_sec are 0 or more")

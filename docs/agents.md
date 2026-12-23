@@ -483,11 +483,53 @@ The settings `agents.os_sandbox` say what a sandboxed program may do: `mode` (`o
 `toolchain_hosts` (`[default]` is the built-in package and source hosts) and `net` (`gate` or
 `none`). `ahto sandbox command --worktree <dir> --output json -- <program> [args...]` answers the
 start line of a program sandboxed in that folder (`argv`, `env`, `provider`, `fs`, `net`, `proc`,
-`policy_version`) and starts nothing. `--policy <file.json>` adds
-`{"read": [], "write": [], "hosts": []}`; every entry is checked. In a linked git worktree the
-repository's common git folder is writable too, so a commit works, while its hooks, `info` and
-config stay read only (an isolated run in a linked worktree may write the config). No sandbox provider is built yet: the command fails and prints no start
-line, no run is sandboxed, and `GetInfo` names no `agent-sandbox` capability (RFC 0061).
+`policy_version`, `hosts`) and starts nothing. The caller starts `argv`, a list, with `env` as the
+whole environment. The provider is Seatbelt, on macOS; no other system has one yet, and `GetInfo`
+names the `agent-sandbox` capability only with `mode` `auto` or `require` and a provider that runs
+(RFC 0061).
+
+`--policy <file.json>` adds to the default policy; every entry is checked and an unknown one is
+refused:
+
+```json
+{
+  "read": ["/Users/me/.volta"],
+  "write": [],
+  "hosts": ["registry.example.org"],
+  "gate_port": 3128,
+  "local_ports": [5173],
+  "sockets": []
+}
+```
+
+- `read` and `write` are further folders. A program installed under the home folder, such as a
+  node from a version manager, needs its folder in `read`.
+- `gate_port` is the port of the caller's own proxy on this machine. It sets `HTTPS_PROXY`,
+  `HTTP_PROXY` and `NO_PROXY`. `local_ports` are loopback ports the program may listen on and
+  connect to. `sockets` are unix sockets it may connect to, by absolute path.
+- `hosts` are what that proxy is to let through. The sandbox cannot name a host, so the answer
+  lists them in `hosts` for the proxy to enforce, and `hosts` without `gate_port` is refused.
+- Everything else on the network is refused, DNS too.
+
+In a linked git worktree the repository's common git folder is writable too, so a commit works,
+while its hooks, `info` and config stay read only, also the ones that do not exist yet (an isolated
+run in a linked worktree may write the config). So `git remote add`, `git push -u` and
+`git branch -u` fail inside, and `git gc` cannot write `info/refs`.
+
+Inside the sandbox a program reads the system, the tools and what the policy names, writes the
+folder, the policy's `write` folders and a `TMPDIR` of its own, and signals and inspects only its
+own processes. It cannot start a program outside the sandbox, use the clipboard or read a stored
+login: a login is added outside, on the model route. `ps` does not run inside. The names, sizes
+and times of any file can still be asked. Node's `fetch` follows the proxy variables only with
+`NODE_USE_ENV_PROXY=1`. A listener on a named port may bind every interface, and a connection to a
+named port on this machine's own network address is not refused.
+
+On failure the command answers no `argv`, exits non-zero and, with `--output json`, prints
+`{"reason": ..., "error": ...}`. `reason` is `no_provider`, `broken` (the self-test failed),
+`bad_policy`, `program_not_found` or `nested` (already inside a sandbox; sandboxes do not nest).
+Before its first answer the provider shows that it confines: a write that must fail, a write that
+must work and a connection that must fail. A pass is kept in the data folder for that macOS build
+and ahto version.
 
 ### Host requirements
 

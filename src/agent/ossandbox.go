@@ -38,8 +38,8 @@ var ToolchainHosts = []string{
 	"objects.githubusercontent.com", "raw.githubusercontent.com",
 }
 
-// OSSandbox is the OS-level sandbox of agent programs (RFC 0061). No provider exists yet:
-// the settings shape the policy "ahto sandbox command" is asked for, and no run reads them.
+// OSSandbox is the OS-level sandbox of agent programs (RFC 0061). The settings shape the
+// policy "ahto sandbox command" is asked for; no run of ahto's own reads them yet.
 type OSSandbox struct {
 	// Mode is off (default), auto or require. AHTO_AGENTS_OS_SANDBOX_MODE.
 	Mode string `yaml:"mode"`
@@ -105,7 +105,8 @@ func (o OSSandbox) validate(bad func(format string, a ...any)) {
 var systemRead = map[string][]string{
 	"linux": {"/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc/ssl/certs",
 		"/etc/passwd", "/etc/group", "/etc/hosts", "/etc/nsswitch.conf", "/etc/gitconfig"},
-	"darwin": {"/System", "/Library", "/usr", "/bin", "/etc", "/private/etc/ssl", "/opt/homebrew"},
+	"darwin": {"/System", "/Library", "/usr", "/bin", "/etc", "/private/etc/ssl", "/opt/homebrew",
+		"/private/var/select", "/private/var/db/timezone"},
 }
 
 // DefaultPolicy is what a program working in task.Dir may do, with what set adds, its
@@ -120,6 +121,16 @@ func DefaultPolicy(set OSSandbox, task Task, run, goos string) (sandbox.Policy, 
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		system = append(slices.Clone(system), filepath.Join(home, ".gitconfig"))
+	}
+	if goos == "darwin" {
+		// /usr/bin/git and the compilers are fronts for what the developer tools hold.
+		if dev, err := os.Readlink("/var/db/xcode_select_link"); err == nil && filepath.IsAbs(dev) {
+			// Xcode's own tools also load frameworks beside its developer folder.
+			if filepath.Base(filepath.Dir(dev)) == "Contents" {
+				dev = filepath.Dir(dev)
+			}
+			system = append(slices.Clone(system), dev)
+		}
 	}
 	for _, path := range system {
 		if _, err := os.Stat(path); err == nil {
@@ -147,56 +158,70 @@ func DefaultPolicy(set OSSandbox, task Task, run, goos string) (sandbox.Policy, 
 	if err != nil {
 		return p, err
 	}
-	write, read, err := gitPaths(task.Dir, task.Isolated)
+	write, read, sealed, err := gitPaths(task.Dir, task.Isolated)
 	if err != nil {
 		return p, err
 	}
 	p.Write = append(p.Write, write...)
 	p.Read = append(p.Read, read...)
+	p.Sealed = sealed
 	return p.Resolve()
 }
 
 // gitPaths are what the repository at dir adds to a policy: write is the common git
 // folder of a linked worktree, which a commit writes to, and read are the files and
 // folders inside a writable one that stay read only, because git runs what they say
-// outside any sandbox (RFC 0061 section 11 item 3). The repository's files are read; git
-// is never run. A dir that is no repository adds nothing. The agent can write dir, so a
-// .git that points elsewhere is followed only when the other side points back.
-func gitPaths(dir string, isolated bool) (write, read []string, err error) {
+// outside any sandbox (RFC 0061 section 11 item 3). sealed are those of them that do not
+// exist yet, which nothing may make. The repository's files are read; git is never run.
+// A dir that is no repository adds nothing. The agent can write dir, so a .git that
+// points elsewhere is followed only when the other side points back.
+func gitPaths(dir string, isolated bool) (write, read, sealed []string, err error) {
 	dot := filepath.Join(dir, ".git")
 	fi, err := os.Lstat(dot)
 	if err == nil && fi.Mode()&fs.ModeSymlink != 0 {
-		return nil, nil, fmt.Errorf("%s is a symbolic link", dot)
+		return nil, nil, nil, fmt.Errorf("%s is a symbolic link", dot)
 	}
 	git, common, err := gitdir.Dirs(dir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	case err != nil:
-		return nil, nil, err
+		return nil, nil, nil, err
 	case !isGitDir(git, common):
-		return nil, nil, fmt.Errorf("%s: %s is not a git folder", dot, git)
+		return nil, nil, nil, fmt.Errorf("%s: %s is not a git folder", dot, git)
 	}
 	if fi != nil && !fi.IsDir() { // a .git file: only a linked worktree of common
 		if !sameFile(filepath.Dir(git), filepath.Join(common, "worktrees")) || !pointsBack(git, dot) {
-			return nil, nil, fmt.Errorf("%s: %s is not the git folder of a linked worktree here", dot, git)
+			return nil, nil, nil, fmt.Errorf("%s: %s is not the git folder of a linked worktree here", dot, git)
 		}
 		write = []string{common}
 		read = []string{dot}
 	} else if !sameFile(git, common) {
-		return nil, nil, fmt.Errorf("%s: commondir points at %s", git, common)
+		return nil, nil, nil, fmt.Errorf("%s: commondir points at %s", git, common)
 	}
 	config := []string{"config", "config.worktree"}
-	read = append(read, under(common, "hooks", "info", "config.worktree")...)
+	// keep holds names in a git folder read only: those that exist in read, the others
+	// in sealed.
+	keep := func(dir string, names ...string) {
+		have := under(dir, names...)
+		read = append(read, have...)
+		for _, n := range names {
+			if p := filepath.Join(dir, n); !slices.Contains(have, p) {
+				sealed = append(sealed, p)
+			}
+		}
+	}
+	keep(common, "hooks", "info", "config.worktree")
 	// An isolated linked worktree may write the repository's config, as git push -u
 	// does. A provider must then rebuild it from the allow-list at the run's end.
 	if !isolated || write == nil {
-		read = append(read, under(common, "config")...)
+		keep(common, "config")
 	}
-	read = append(read, under(git, append(config, "hooks")...)...)
+	keep(git, append(config, "hooks")...)
 	others, _ := filepath.Glob(filepath.Join(common, "worktrees", "*"))
 	for _, w := range others {
-		read = append(read, under(w, "config.worktree", "commondir", "gitdir")...)
+		keep(w, "config.worktree")
+		read = append(read, under(w, "commondir", "gitdir")...)
 	}
 	for _, g := range []string{common, git} {
 		err := filepath.WalkDir(filepath.Join(g, "modules"), func(path string, d fs.DirEntry, err error) error {
@@ -209,16 +234,16 @@ func gitPaths(dir string, isolated bool) (write, read []string, err error) {
 				return fs.SkipDir
 			case d.IsDir():
 				if _, err := os.Stat(filepath.Join(path, "HEAD")); err == nil {
-					read = append(read, under(path, append(config, "hooks")...)...)
+					keep(path, append(config, "hooks")...)
 				}
 			}
 			return nil
 		})
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
-	return write, read, nil
+	return write, read, sealed, nil
 }
 
 // under are the names that exist in dir.

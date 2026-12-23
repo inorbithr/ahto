@@ -36,6 +36,11 @@ func runSandboxCommand(t *testing.T, args ...string) (string, error) {
 	return out.String(), err
 }
 
+// noProvider is a machine where nothing can confine a program.
+func noProvider(agent.OSSandbox, string) (sandbox.Confiner, error) {
+	return nil, sandbox.Refuse(sandbox.ReasonNoProvider, "no sandbox provider here")
+}
+
 // Without a provider "sandbox command" fails and prints no argv; with one it answers the
 // start line as a list, and an unknown field of the policy file is an error.
 func TestSandboxCommand(t *testing.T) {
@@ -58,16 +63,16 @@ func TestSandboxCommand(t *testing.T) {
 		}
 	}
 	args := []string{"--worktree", dir, "--policy", file, "--output", "json", "--", "agent", "--flag", "a b"}
-	policy(`{"write":["` + more + `"],"hosts":["extra.example.org"]}`)
-
-	out, err := runSandboxCommand(t, args...)
-	if err == nil || !strings.Contains(err.Error(), "no sandbox provider") || strings.Contains(out, "argv") {
-		t.Fatalf("without a provider: %q, %v", out, err)
-	}
+	policy(`{"write":["` + more + `"],"hosts":["extra.example.org"],"gate_port":3128}`)
 
 	old := sandboxConfiner
 	t.Cleanup(func() { sandboxConfiner = old })
-	sandboxConfiner = func(agent.OSSandbox) (sandbox.Confiner, error) { return standIn{}, nil }
+	sandboxConfiner = noProvider
+	out, err := runSandboxCommand(t, args...)
+	if err == nil || !strings.Contains(out, `"reason":"no_provider"`) || strings.Contains(out, "argv") {
+		t.Fatalf("without a provider: %q, %v", out, err)
+	}
+	sandboxConfiner = func(agent.OSSandbox, string) (sandbox.Confiner, error) { return standIn{}, nil }
 	out, err = runSandboxCommand(t, args...)
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +83,8 @@ func TestSandboxCommand(t *testing.T) {
 	}
 	if !slices.Equal(s.Argv, []string{"confine", "agent", "--flag", "a b"}) || s.Provider != "seatbelt" ||
 		s.Net != "gate" || s.PolicyVersion != sandbox.PolicyVersion ||
-		s.Env[0] != "WRITE="+more+":"+dir || !strings.Contains(s.Env[1], "extra.example.org") {
+		s.Env[0] != "WRITE="+more+":"+dir || !strings.Contains(s.Env[1], "extra.example.org") ||
+		!slices.Contains(s.Hosts, "extra.example.org") {
 		t.Errorf("start = %+v", s)
 	}
 	for name, content := range map[string]string{
@@ -86,7 +92,10 @@ func TestSandboxCommand(t *testing.T) {
 		"two values":    `{} {}`,
 		"root":          `{"write":["/"]}`,
 		"data folder":   `{"read":["` + filepath.Join(base, "data") + `"]}`,
-		"bad host":      `{"hosts":["*.example.org"]}`,
+		"bad host":      `{"hosts":["*.example.org"],"gate_port":3128}`,
+		"no gate port":  `{"hosts":["extra.example.org"]}`,
+		"port 0":        `{"local_ports":[0]}`,
+		"not a socket":  `{"sockets":["` + file + `"]}`,
 	} {
 		policy(content)
 		if name == "data folder" {
@@ -94,7 +103,8 @@ func TestSandboxCommand(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if out, err := runSandboxCommand(t, args...); err == nil || strings.Contains(out, "confine") {
+		out, err := runSandboxCommand(t, args...)
+		if err == nil || strings.Contains(out, "confine") || !strings.Contains(out, `"reason":"bad_policy"`) {
 			t.Errorf("%s: %q, %v", name, out, err)
 		}
 	}
@@ -104,19 +114,20 @@ func TestSandboxCommand(t *testing.T) {
 func TestSandboxCapabilities(t *testing.T) {
 	var cfg Settings
 	cfg.Agents.OSSandbox.Mode = agent.OSSandboxRequire
-	if got := sandboxCapabilities(cfg); got != nil {
-		t.Errorf("without a provider: %v", got)
-	}
 	old := sandboxConfiner
 	t.Cleanup(func() { sandboxConfiner = old })
-	sandboxConfiner = func(agent.OSSandbox) (sandbox.Confiner, error) { return standIn{}, nil }
+	sandboxConfiner = noProvider
+	if got := sandboxCapabilities(cfg, "test"); got != nil {
+		t.Errorf("without a provider: %v", got)
+	}
+	sandboxConfiner = func(agent.OSSandbox, string) (sandbox.Confiner, error) { return standIn{}, nil }
 	want := []string{"agent-sandbox", "agent-sandbox.seatbelt", "agent-sandbox.fs.seatbelt",
 		"agent-sandbox.net.gate", "agent-sandbox.require"}
-	if got := sandboxCapabilities(cfg); !slices.Equal(got, want) {
+	if got := sandboxCapabilities(cfg, "test"); !slices.Equal(got, want) {
 		t.Errorf("capabilities = %v, want %v", got, want)
 	}
 	cfg.Agents.OSSandbox.Mode = agent.OSSandboxOff
-	if got := sandboxCapabilities(cfg); got != nil {
+	if got := sandboxCapabilities(cfg, "test"); got != nil {
 		t.Errorf("mode off: %v", got)
 	}
 }

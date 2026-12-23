@@ -939,6 +939,65 @@ provider must not start such a run before it is.
 run's first event; `Spec.Policy`; the owner override per run (`--allow-write`, `--allow-read`);
 refusing `require` with an empty `agents.run_as` at start-up; every provider.
 
+## Phase 4 built (2026-12-23)
+
+The macOS provider `seatbelt`, built before the Linux providers. It answers a start line; the
+caller starts it. `agents.os_sandbox.mode` stays `off` by default.
+
+Diagram: art-30caa488d0985bd05935 (artifacts/diagrams/agent-sandbox-phase-4-the-macos-seatbelt-provider.json)
+
+**Built.**
+
+- `src/sandbox`: `seatbelt.go` makes the profile on every system, `seatbelt_darwin.go` runs it.
+  `Policy` gains `Sealed` (names in a git folder that do not exist yet), `GatePort`, `LocalPorts`
+  and `Sockets`; `Start` gains `Hosts`; a `Refusal` carries the reason a caller reads.
+- `ahto sandbox command` takes `gate_port`, `local_ports` and `sockets` in the policy file, answers
+  `hosts`, and on failure prints `{reason, error}`.
+- The profile is written from nothing, with no `(import "system.sb")`, and names two Mach services:
+  the user and group lookup and the certificate check. Every path is a `-D` parameter.
+- Read only holds by three kinds of rule: the paths that exist, the names that do not exist yet, and
+  no rename, removal or replacement of any folder between a `Write` path and one of those.
+- The self-test is kept in the data folder for one macOS build, ahto version and profile.
+
+**Corrections to section 5.**
+
+- `proc` is `seatbelt`, not `none`: signals and process information are limited to the same
+  sandbox. Another process's arguments and environment are read with the `kern.procargs`
+  sysctls, which the process information rule does not cover: with `(allow sysctl-read)` alone a
+  sandboxed program read them (macOS 27.0.1, 2026-12-23). The profile refuses those names, so a
+  program cannot read them for its own processes either.
+- The proxy is a port only; no unix socket gate is assumed. The caller names further sockets.
+- The git config is read only as in phase 1, so the line in the test plan about `git branch -u`,
+  `git push -u` and `git remote add` does not hold on macOS for a run that is not isolated.
+
+**Proven** on macOS 27.0.1 (arm64), in temporary folders, by `seatbelt_darwin_test.go` and
+`src/agent/ossandbox_darwin_test.go`.
+
+- Refused, with the allowed twin working: a write outside `Write`, directly, through a link and by
+  hard link; a write to, a new name in and a rename of a read only folder; the git config, also in
+  another case; making `hooks` or `config.worktree`, also as a link, by move or by swap; moving or
+  swapping `.git` or the folder above it; a hidden path; the data folder; reading outside.
+- Refused: an unnamed loopback port, a connection or datagram to another address, name lookup,
+  listening on an unnamed port, an unnamed unix socket, a signal to and the arguments and
+  environment of a process outside, a second sandbox inside.
+- A session of git, zsh and node works in a plain clone and in a linked worktree.
+- Start time of `/usr/bin/true`: about 2 ms bare, about 9 ms confined. `BenchmarkSeatbeltStart`
+  (M4 Pro): 227-245 us/op, about 74 kB/op, 1115 allocs/op. `ahto sandbox command` answered in
+  1.3 s with no kept self-test and in 0.05 s with one.
+
+**Not proven, or not held.**
+
+- A git folder made later under `worktrees/` or `modules/` by the program itself is not covered by
+  the read-only rules. Other linked worktrees' git folders cannot be pruned from inside.
+- A folder that is no repository can become one inside, with hooks, as in phase 1.
+- `localhost` in a profile is this machine: a named port is also reachable on the machine's own
+  network addresses, and a named local port can be bound on every interface.
+- File metadata of any path is readable.
+- The pty the caller gives the program should not be reused for a shell afterwards (section 11
+  item 2); typing into a terminal was refused here with and without the explicit rule.
+- No Claude or Codex run was made inside. No other macOS release was run.
+- The temporary folder of a started program is left for macOS to clean.
+
 ## Test plan
 
 Grouped, targeted, as the repository's rules ask; heavy ones on a Linux host.
