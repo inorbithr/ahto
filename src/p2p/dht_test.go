@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -419,5 +422,48 @@ func TestWithClientRole(t *testing.T) {
 	in.Roles = []string{RoleClient}
 	if withClientRole(in) != in {
 		t.Error("a request with the client role was copied")
+	}
+}
+
+// Two connects to one member never run at once: the second waits for the first, no longer than its
+// own context, and a connect to another member does not wait.
+func TestOneConnectPerMember(t *testing.T) {
+	nd, a, b := &Node{}, randomID(t), randomID(t)
+	release, err := nd.holdDial(t.Context(), a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := nd.holdDial(t.Context(), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other()
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := nd.holdDial(ended, a); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a second connect to a member that is being dialed: %v", err)
+	}
+	var running, ran atomic.Int32
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			release, err := nd.holdDial(t.Context(), a)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if running.Add(1) != 1 {
+				t.Error("two connects to one member at once")
+			}
+			runtime.Gosched()
+			running.Add(-1)
+			ran.Add(1)
+			release()
+		})
+	}
+	release()
+	wg.Wait()
+	if ran.Load() != 8 || len(nd.dials) != 0 {
+		t.Errorf("%d of 8 ran, %d are left", ran.Load(), len(nd.dials))
 	}
 }
