@@ -713,7 +713,7 @@ stays in `forgotten` after the text is gone, and a hash of a short text can be g
 
 `at` is a reserved word in DuckDB 2 and is not used as a column name.
 
-Lessons have no table here (changed 2026-12-23, RFC 0067): they are entries of the role record, which can be
+Lessons have no table here (changed 2026-12-23, RFC 0068): they are entries of the role record, which can be
 shared, and their proof points to a row of this store. `ForgetHistory` asks the role record to forget the
 lessons whose proof it removed.
 
@@ -883,7 +883,7 @@ year, not after somebody finds the search slow.
    forget at its next start; and a search for the
    forgotten words in the raw bytes of every file in the folder finds nothing after `done_at`, for an
    open and for a sealed day.
-7. Lessons: built in the role record (RFC 0067). Here only: a proof that names a row is checked, and a
+7. Lessons: built in the role record (RFC 0068). Here only: a proof that names a row is checked, and a
    forgotten proof takes its lesson along.
 8. The word index, before the first full year.
 9. Later: bodies, encrypted files.

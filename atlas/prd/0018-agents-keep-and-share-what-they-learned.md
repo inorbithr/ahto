@@ -5,12 +5,12 @@ title: Agents keep and share what they learned
 status: proposed
 date: 2026-12-23
 public: false
-summary: "An agent that learned something keeps it as a lesson of its role, private by default, and gets it back at the moment it applies, not at the start of every session. A lesson can be shared one at a time, by tag or all at once: with a project, a person or a network. One store, the role record that exists; no second one. Owner-approved 2026-12-22; the design is RFC 0067. Docs only."
+summary: "An agent that learned something keeps it as a lesson of its role, private by default, and gets it back at the moment it applies, not at the start of every session. A lesson can be shared one at a time, by tag or all at once: with a project, a person or a network. One store, the role record that exists; no second one. Owner-approved 2026-12-22; the design is RFC 0068. Docs only."
 ---
 
 # Agents keep and share what they learned
 
-Implemented by RFC 0067. Builds on PRD 0015 (tasks and runs) and PRD 0014 (history).
+Implemented by RFC 0068. Builds on PRD 0015 (tasks and runs) and PRD 0014 (history).
 
 Diagram: art-9902a0a5de8bd2f98fc5 (artifacts/diagrams/lessons-in-the-role-record.json)
 
@@ -41,7 +41,7 @@ Found 2026-12-18 to 2026-12-23:
 - **Two places can contradict each other**, and nothing says which one counts.
 - **Nobody knows whether a lesson helped.** It is written and never counted.
 - **The same idea was designed twice in one week:** as memory here, and as lessons in the history
-  work (RFC 0053, amendment 2026-12-23, table `history_lessons`). RFC 0067 makes them one.
+  work (RFC 0053, amendment 2026-12-23, table `history_lessons`). RFC 0068 makes them one.
 
 ## Users
 
@@ -61,7 +61,8 @@ Found 2026-12-18 to 2026-12-23:
    "when" is refused.
 5. **It arrives late and small:** just before the matching step, at most three at a time, each once in
    a session, and again after the program shortened its conversation.
-6. **It has a proof:** the owner's own sentence, or something that failed and then passed.
+6. **It has a proof:** the owner's own sentence with the message it stands in, or something that failed and
+   then passed. Without the owner's sentence it is a proposal until the owner says yes.
 7. **It is counted:** how often its moment came, and how often the same correction came again.
 8. **It can be forgotten,** the words too, not only hidden.
 9. **It works while the gateway is down.**
@@ -80,7 +81,7 @@ Found 2026-12-18 to 2026-12-23:
 |---|---|
 | A role moves to another folder or agent program | it has all its lessons at the first start |
 | A lesson for a command | it stands right before that command, not only at the start |
-| Added to one step of an agent | at most 3 lessons, about 360 tokens |
+| Added to one step of an agent | at most 3 lessons, about 120 tokens together |
 | Another role asks for a private lesson | it gets a count, no words |
 | The gateway is stopped | lessons are still given and written |
 | A forgotten lesson | its words are in no file of ahto or Ahto Term on that machine |

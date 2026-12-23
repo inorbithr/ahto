@@ -1,6 +1,6 @@
 ---
 kind: rfc
-number: 67
+number: 68
 title: Lessons in the role record, private by default, given when they apply
 status: proposed
 date: 2026-12-23
@@ -57,8 +57,9 @@ exists, and Ahto Term already writes to it. The history store keeps what happene
 2. **One home, two copies of one log.** Ahto Term's journal is the first place written and the one lessons are given
    from. The role record is the copy that outlives the Mac. That is how the other kinds work today.
 3. **Private means: given to its role only.** `GetRole` answers a lesson's fields to a call that carries the role's lease
-   token, or has the admin grant. Everyone else gets their number (`lessons_withheld`). `ListHistory` and `WatchTasks` leave
-   lesson events out for callers without the admin grant. `Export` stays complete, for whoever may read the full log today.
+   token, or has the admin grant. Everyone else gets their number (`lessons_withheld`). `ListHistory`, `WatchTasks` and
+   `Export` leave lesson events out for callers without the admin grant. `GetTask`, `GetChain`, search and SQL must not
+   show them either; each gets a test.
 4. **The lesson says when, and only an exact fit counts.** No similarity.
 5. **Term gives, ahto keeps.** ahto never pushes a lesson into a model's request.
 6. **A lesson never holds a call by itself.** It is text. See "Checks".
@@ -76,12 +77,16 @@ New fields of `RoleEntry` and `NoteRoleRequest`, refused on any other kind:
 | Field | Meaning | Rule |
 |---|---|---|
 | `text` | what to do | at most 160 characters for a lesson |
+| `standing` | `proposed` or `active` | set by the rule "When it counts" |
 | `when` | the load rule, below | required, with at least one condition |
 | `said` | the owner's sentence, word for word | at most 400 characters, masked |
-| `refs` | the proof | required unless `said` is set; the kinds that exist (`ask`, `test`, `commit`, `pr`, ...) |
+| `refs` | the proof | always at least one. With `said`: the message it stands in, as `history` (new kind: a row id of RFC 0053) or `ask`. Without: what failed and then passed (`test`, `commit`, `pr`) |
 | `scope` | `role` (default) or `project` | `project` is refused until step 4 |
 | `expires_at` | no longer given after this | optional |
 | `check` | the id of a check that does this in code | optional |
+
+The body of every lesson also holds 16 random bytes, from the first version on. The id of a log entry is a hash over
+fields that are known plus the body, so without them a short forgotten sentence could be guessed and confirmed.
 
 An entry with the same key replaces the older one, and `drop` takes it out of the record: the rules that exist.
 
@@ -96,13 +101,14 @@ An entry with the same key replaces the older one, and `drop` takes it out of th
 | `repeat_error` | the same error a second time | true |
 
 ahto checks the shape: known conditions, at most 8 values each, 200 characters a value. It cannot check that a lesson is
-right, or that a proof has to do with it. It also cannot look up an ask, which lives in Ahto Term; Term checks that one.
+right, or that a proof has to do with it. Asks and messages live in Ahto Term, so Term checks that the message exists
+and holds the sentence. An agent can therefore not write a sentence as the owner's with nothing behind it.
 
-**When it counts.** In its own role at once, with a proof. In step 4: for a project at once only with the owner's own
-sentence, otherwise as a proposal. For all projects or a network, always after the owner's yes. This is study 0022's rule
-with one addition, the first sentence: a lesson that only its own writer's role gets needs no yes.
+**When it counts.** Study 0022's rule, unchanged: at once only with the owner's own sentence, within its role or project.
+Every other lesson is a proposal until the owner says yes, and a proposal is not given. For all projects or a network it always
+takes the owner's yes.
 
-**When two disagree,** the newer one with the owner's sentence wins. If neither has one, neither is given, and he is asked.
+**When two disagree,** the newer one with the owner's sentence wins. If neither has one, neither is given, and the owner is asked.
 
 ## Giving a lesson
 
@@ -124,7 +130,7 @@ sequenceDiagram
 
 - **Moments:** the start, before a tool call, at the second same error, at a subagent's start (the lessons of the role
   above it that fit).
-- **Budget:** at most three, about 120 tokens each. The owner's sentence goes along when there is one. Order: with the
+- **Budget:** at most three, about 120 tokens together. The owner's sentence goes along when there is one. Order: with the
   owner's sentence first, then the narrower "when", then the newer.
 - **Once in a session** for each lesson. After the program shortened its conversation, those that fit are given again.
 - **As data:** each line names the role, the key and the date. It gives no right to anything.
@@ -148,15 +154,27 @@ call** (the owner, 2026-12-22).
 ## Forgetting
 
 `drop` hides an entry; its words stay in the append-only log. For a lesson with the owner's sentence that is not enough,
-and RFC 0053 already promises that a lesson goes when its proof is forgotten. So, for every kind of role entry:
+and RFC 0053 already promises that a lesson goes when its proof is forgotten. So:
 
-1. A new event `forget` names the ids of the entries.
-2. In the same transaction the body of each named event becomes `{"forgotten":"<id of the forget event>"}`. Its id,
+1. A new event `forget` names the ids of the entries. The writer needs the role's lease token or the admin grant, and each
+   id must be a **note** of the same role's record. A claim, takeover, release or parent is refused: the seat is worked out
+   from them.
+2. In the same transaction the body of each named event becomes exactly `{"forgotten":"<id of the forget event>"}`. Its id,
    author, number, time and signature stay, so the log has no gap and the signature over the id still holds.
-3. The hash of such an event no longer fits its body. `checkOp` accepts that only for this exact body, and only when the
-   same author's `forget` event naming it is in the same log. Otherwise a stranger could blank out somebody's entry.
-4. Then `CHECKPOINT` and compaction, so the words leave the file as well (as in RFC 0053, "Forgetting").
-5. Ahto Term does the same in its journal.
+3. **Import.** `checkOp` sees one event and no log, so it only recognises this exact body. After reading the whole batch,
+   `Import` checks that the `forget` event is in the batch or already in the store, and comes from the same node. Otherwise
+   the import is refused; else a stranger could blank out somebody's entry.
+4. **Both orders.** `Import` skips an id it already has. So a `forget` event that arrives blanks the bodies it names, and an
+   older export that brings the full entry after the `forget` event is stored as the marker. Otherwise the words stay, or
+   come back.
+5. Then `CHECKPOINT` and compaction, so the words leave the file as well (as in RFC 0053, "Forgetting").
+6. **Ahto Term** does the same. The words are in `state.jsonl`, in its fold `state.json`, and in a second session folder
+   when a role moved. Its reader needs the same exception, because it silently leaves out a line whose hash does not fit.
+   Its lock holds inside one process only, and two copies can live for a moment at a restart, so rewriting needs a lock on
+   the file.
+
+Two limits. A marker does not say what the entry was, so an importer cannot check afterwards that it was a note; rule 1
+holds at the writer only. And "the same node" is not "the same agent": all roles on one gateway write as one node.
 
 Not reached: backups, an export made earlier, what a model already read, and other machines once syncing exists.
 
@@ -187,16 +205,19 @@ alone, but needs a table, a second write for every lesson, and an export format 
 
 | # | Where | What | Proof |
 |---|---|---|---|
-| 1a | ahto | kind `lesson`, the fields, the checks, `lessons_withheld`, CLI and MCP by the proto | refused: no `when`, no proof, 161 characters, the fields on another kind. Without the token: a number and no words, in `GetRole`, `ListHistory` and `WatchTasks`. An older log still folds the same |
-| 1b | Ahto Term | kind `lesson` in the journal and `ahto_state`; the hook gives them | fits by file and command; never more than three; once in a session; again after compaction; all of it with the gateway stopped; the 2 ms |
-| 2 | both | `forget` | the words are in no byte of the store's files or the journal; a foreign `forget` is refused; an export with a forgotten entry imports |
+| 1a | ahto | kind `lesson`, reference kind `history`, the fields with the random bytes, the checks, `entry_kinds`, `lessons_withheld`, CLI and MCP by the proto | refused: no `when`, no proof, `said` without its message, 161 characters, the fields on another kind. Without the token: a number and no words, one test for each way out named above. Two equal lessons have different ids. An older log still folds the same |
+| 1b | Ahto Term | kind `lesson` in the journal and `ahto_state`; the copy to ahto with its new fields; the hook gives them | fits by file and command; never more than three; once in a session; again after compaction; all of it with the gateway stopped; the 2 ms |
+| 2 | both | `forget` | the words are in no byte of the store's files, the journal or its fold; refused: a `forget` without the token, for another role's entry, for a claim; both orders of import end without the words; a marker with no `forget` event is refused |
 | 3a | Improver | goes through the old notes and proposes lessons, duplicates and contradictions listed. No bulk import | each role's holder or the owner says yes; the old files stay until then |
 | 3b | Ahto Term, SRE | the one-clone trial | as above |
 | 4 | both | tags, `share` with a project and a role; the count | another role gets a shared lesson, and none after `unshare` |
 | 5 | ahto | sharing with a network | waits for RFC 0056's sync |
 
-**Order of 1a and 1b.** An older ahto refuses the unknown kind, both in `NoteRole` and when importing a log. Ahto Term
-therefore keeps lessons local until its gateway knows the kind, and one refused lesson must not stop the entries behind it.
+**Order of 1a and 1b.** An older ahto refuses the unknown kind, in `NoteRole` and when importing a log. Ahto Term's copy
+goes on after a refused entry but never sends it again, so a lesson written too early would stay on that Mac for good.
+Therefore `ClaimRole` answers `entry_kinds`, the kinds this ahto takes (empty from an older one). Ahto Term holds lessons
+back until `lesson` is among them, then sends them. 1a starts after the open change to `src/task` and the task proto has
+merged; 1b starts when the field names of 1a are final.
 
 ## Hot paths
 
@@ -226,3 +247,6 @@ None blocks step 1. Before step 4: may a lesson with the owner's own sentence co
 ## Status log
 
 - 2026-12-23: written from the owner's answers of 2026-12-22, the role record, and Ahto Term's study 0022. Docs only.
+- 2026-12-23: read by the leads of ahto and Ahto Term against both mains. Changed: who can forget what and both orders of
+  import, the random bytes, every way out, `entry_kinds`, the proof behind a sentence, the budget, and a lesson without the
+  owner's sentence stays a proposal.
