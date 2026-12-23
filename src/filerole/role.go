@@ -61,7 +61,10 @@ var (
 		".mp4": true, ".webm": true, ".mov": true, ".pdf": true}
 	dataExt = map[string]bool{".csv": true, ".tsv": true, ".jsonl": true, ".ndjson": true, ".parquet": true,
 		".arrow": true, ".avro": true, ".sqlite": true, ".db": true, ".geojson": true, ".xlsx": true}
-	sqlLanguage = map[string]bool{"SQL": true, "PLpgSQL": true, "PLSQL": true, "TSQL": true, "SQLPL": true}
+	// dartGenerated names the files Dart's usual code generators write (RFC 0070), whether or
+	// not they keep the header go-enry knows.
+	dartGenerated = regexp.MustCompile(`\.(g|freezed|mocks|pb)\.dart$`)
+	sqlLanguage   = map[string]bool{"SQL": true, "PLpgSQL": true, "PLSQL": true, "TSQL": true, "SQLPL": true}
 )
 
 // Test runners: the language family a test file name belongs to, which is what picks the
@@ -77,6 +80,7 @@ const (
 	RunnerC      = "c"
 	RunnerCPP    = "cpp"
 	RunnerSwift  = "swift"
+	RunnerDart   = "dart"
 )
 
 // bareTestJS is a JS or TS test file named only test or tests (test.js, src/tests.ts): the
@@ -100,6 +104,7 @@ var testNames = []struct {
 	{runner: RunnerC, pattern: `_test\.c`},
 	{runner: RunnerCPP, pattern: `_test\.(cc|cpp)`},
 	{runner: RunnerSwift, pattern: `Tests?` + ExtRegexp(SwiftExts)},
+	{runner: RunnerDart, pattern: `_test` + ExtRegexp(DartExts)},
 }
 
 // RustIntegrationTest is the name of a Rust integration test, tests/<file>.rs. It is a test by
@@ -264,7 +269,7 @@ func Of(p, language string, generated bool) string {
 	switch {
 	case VendorDir(p):
 		return Vendor
-	case generated:
+	case generated || dartGenerated.MatchString(p):
 		return Generated
 	case ciPath.MatchString(p):
 		return CI
@@ -312,6 +317,7 @@ var (
 	PythonExts = []string{".py"}
 	RustExts   = []string{".rs"}
 	SwiftExts  = []string{".swift"}
+	DartExts   = []string{".dart"}
 )
 
 // ExtsSQL is a language's extensions as the body of an SQL IN list: '.js', '.jsx', ...

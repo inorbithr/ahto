@@ -358,10 +358,7 @@ func rustOf(x, col string) string {
 func relImportOf(x, col string) string {
 	// The parser writes the import path of a name as <module>#<name>; the module is what resolves.
 	ip := `regexp_replace(` + x + `.import_path, '#.*$', '')`
-	dir := `(CASE WHEN ` + dirOf(col) + ` = '' THEN []::VARCHAR[] ELSE string_split(` + dirOf(col) + `, '/') END)`
-	ups := `((length(` + ip + `) - length(replace(` + ip + `, '../', ''))) // 3)`
-	rest := `regexp_replace(regexp_replace(` + ip + `, '^(\./|\.\./)+', ''), '` + filerole.JSExtRegexp + `$', '')`
-	target := `array_to_string(list_concat(list_slice(` + dir + `, 1, greatest(0, len(` + dir + `) - ` + ups + `)), [` + rest + `]), '/')`
+	target := relPath(`regexp_replace(`+ip+`, '`+filerole.JSExtRegexp+`$', '')`, col)
 	return `(d.container IS NULL AND ` + x + `.resolution = 'import' AND starts_with(` + ip + `, '.')
     AND ` + extOf("d.path") + ` IN (` + filerole.JSExtsSQL + `) AND ` + extOf(col) + ` IN (` + filerole.JSExtsSQL + `)
     AND (` + target + ` = regexp_replace(d.path, '\.[^./]+$', '') OR ` + target + ` = d.dir))`
@@ -382,11 +379,76 @@ func swiftOf(x, col string) string {
     AND ` + def + ` <> '' AND ` + use + ` = ` + def + `)`
 }
 
+// dartReachSQL is dx: which Dart files see which definitions of d (target, a file of d),
+// and how: u is the file that uses, name the one name shown ('*' for all) and alias the
+// import prefix, empty for none. A file sees what its library imports, what those files
+// export (through any chain) and their parts, and the other files of its own library
+// (part, part of). A uri is relative to the file, or package:<name>/ and then a path under
+// lib of the pubspec.yaml of that name (the folder's name when the lake does not hold the
+// file's text). hide is not read, so a hidden name can still match.
+var dartReachSQL = `WITH RECURSIVE df AS (
+  SELECT path, oid FROM f WHERE ` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.DartExts) + `)
+), dp AS (
+  SELECT regexp_replace(f.path, '[^/]*$', '') AS dir,
+    coalesce(nullif(regexp_extract(c.text, '(?m)^name:[ \t]*["'']?([A-Za-z0-9_]+)', 1), ''), regexp_extract(f.path, '([^/]+)/[^/]+$', 1)) AS name
+  FROM f LEFT JOIN blob_contents c ON c.blob_oid = f.oid WHERE f.path = 'pubspec.yaml' OR ends_with(f.path, '/pubspec.yaml')
+), di AS (
+  SELECT df.path AS src, i.kind, i.name, coalesce(i.alias, '') AS alias, i.path AS uri
+  FROM df JOIN imports i ON i.blob_oid = df.oid
+), ed AS (
+  SELECT di.src, t.path AS dst, di.kind, di.name, di.alias
+  FROM di JOIN df t ON t.path = ` + relPath("di.uri", "di.src") + ` WHERE NOT contains(di.uri, ':')
+  UNION ALL
+  SELECT di.src, t.path, di.kind, di.name, di.alias
+  FROM di JOIN dp ON dp.name = regexp_extract(di.uri, '^package:([^/]+)/', 1)
+    JOIN df t ON t.path = dp.dir || 'lib/' || regexp_extract(di.uri, '^package:[^/]+/(.*)$', 1)
+), lp AS (
+  SELECT src AS lib, dst AS part FROM ed WHERE kind = 'part'
+  UNION SELECT dst, src FROM ed WHERE kind = 'part_of'
+), nx AS (
+  SELECT src, dst FROM ed WHERE kind = 'export' UNION SELECT lib, part FROM lp
+), r(entry, target) AS (
+  SELECT dst, dst FROM ed WHERE kind IS NULL
+  UNION
+  SELECT r.entry, nx.dst FROM r JOIN nx ON nx.src = r.target
+), iu AS (
+  SELECT src AS u, dst AS entry, name, alias FROM ed WHERE kind IS NULL
+  UNION ALL
+  SELECT lp.part, ed.dst, ed.name, ed.alias FROM lp JOIN ed ON ed.src = lp.lib AND ed.kind IS NULL
+), lm AS (
+  SELECT lib, part AS file FROM lp UNION SELECT lib, lib FROM lp
+), dx AS (
+  SELECT iu.u, r.target, iu.name, iu.alias FROM iu JOIN r ON r.entry = iu.entry
+  UNION
+  SELECT a.file, b.file, '*', '' FROM lm a JOIN lm b ON b.lib = a.lib AND b.file <> a.file
+) SELECT * FROM dx WHERE target IN (SELECT path FROM d)`
+
+// dartOf is the SQL that says the call or reference row x, in the file at path col, names
+// the Dart definition d through an import, export or part (dx), or is a call of a member
+// through the type's name where that name was imported (show, or behind a prefix).
+func dartOf(x, col string) string {
+	exts := filerole.ExtsSQL(filerole.DartExts)
+	return `(` + extOf("d.path") + ` IN (` + exts + `) AND ` + extOf(col) + ` IN (` + exts + `) AND (
+    d.container IS NULL AND ` + x + `.resolution IN ('none', 'import')
+      AND EXISTS (SELECT 1 FROM dx WHERE dx.u = ` + col + ` AND dx.target = d.path AND (dx.name = '*' OR dx.name = d.name) AND dx.alias = coalesce(` + x + `.qualifier, ''))
+    OR d.container IS NOT NULL AND ` + x + `.resolution = 'import'
+      AND (` + x + `.qualifier = d.container OR ends_with(` + x + `.qualifier, '.' || d.container))))`
+}
+
+// relPath is the SQL of the path that the relative path p names from the file at path col,
+// one folder up for each ../.
+func relPath(p, col string) string {
+	dir := `(CASE WHEN ` + dirOf(col) + ` = '' THEN []::VARCHAR[] ELSE string_split(` + dirOf(col) + `, '/') END)`
+	ups := `((length(` + p + `) - length(replace(` + p + `, '../', ''))) // 3)`
+	rest := `regexp_replace(` + p + `, '^(\./|\.\./)+', '')`
+	return `array_to_string(list_concat(list_slice(` + dir + `, 1, greatest(0, len(` + dir + `) - ` + ups + `)), [` + rest + `]), '/')`
+}
+
 // useOf is the SQL that says the call or reference row x, in the file at path col, names
 // the definition d outside a method's own rule, by the rules callers and references share:
 // in the same file (the parser resolved it), through an import of d's directory, or by
-// a bare name in d's own directory and language (one package). The JS, Rust and Swift
-// rules (relImportOf, rustOf, swiftOf) are added as branches of the site queries (langBranches).
+// a bare name in d's own directory and language (one package). The JS, Rust, Swift and Dart
+// rules (relImportOf, rustOf, swiftOf, dartOf) are added as branches of the site queries (langBranches).
 func useOf(x, col string) string {
 	return `((` + x + `.resolution = 'same_file' AND ` + x + `.blob_oid = d.blob_oid AND ` + x + `.target_symbol_idx = d.idx)
   OR (d.container IS NULL AND ` + x + `.resolution = 'import' AND d.dir <> '' AND ` + importOf(x+".import_path", "d.dir") + `)
@@ -632,7 +694,7 @@ WHERE d.kind <> 'field'` + nameIs("c.callee", name) + h.in("c.blob_oid") + ` AND
 // langBranches is the extra rows the language rules add to the base rule of a site query:
 // one branch per language of the tree (l), each read only over the files of that language,
 // so the module-path joins never run over the pairs of other files, and each leaving out a
-// row the base rule already has. A tree without Rust, JS or Swift adds nothing, so it reads the
+// row the base rule already has. A tree without Rust, JS, Swift or Dart adds nothing, so it reads the
 // SQL it read before they existed. sel is the query of the site with its rule as the
 // argument.
 func langBranches(sel func(string) string, x, col, base string, l langs) string {
@@ -645,6 +707,9 @@ func langBranches(sel func(string) string, x, col, base string, l langs) string 
 	}
 	if l.sw {
 		s += "\nUNION ALL\n" + sel(`coalesce(`+base+`, false) = false AND `+swiftOf(x, col))
+	}
+	if l.dt {
+		s += "\nUNION ALL\n" + sel(`coalesce(`+base+`, false) = false AND `+dartOf(x, col))
 	}
 	return s
 }
@@ -736,6 +801,9 @@ func addUses(p *parts, r *query.Repo, c git.OID, l langs, callers, refs bool, na
 	if l.rs {
 		p.sql("rx", rustExportsSQL)
 		p.sql("crates", cratesSQL)
+	}
+	if l.dt {
+		p.sql("dx", dartReachSQL)
 	}
 	var files []string
 	if callers {
@@ -1455,10 +1523,10 @@ const nearJoin = `rt LEFT JOIN near_manifests nm ON nm.path = rt.path`
 // rule); manifest, a file whose tests need more than its name (a .rs or .swift file, where a
 // test may be in any file, or a test file of JS, TS, Java, Kotlin, C#, C or C++, whose command
 // reads a manifest), so a Go or Python tree skips those stages;
-// cs, a .cs file, and sw, a .swift file (the module rule);
+// cs, a .cs file; sw, a .swift file (the module rule); dt, a .dart file (the import rule);
 // jvm, a .java or .kt file (relevant_tests names C#, Java and Kotlin tests by
 // namespace or package and type, see typeNames).
-type langs struct{ rs, js, manifest, cs, jvm, uses, sw bool }
+type langs struct{ rs, js, manifest, cs, jvm, uses, sw, dt bool }
 
 // commitLangs probes the tree at c. A commit's tree never changes, so the answer is kept per
 // lake position and commit (bounded), and only the first query at a commit pays the probe.
@@ -1587,7 +1655,7 @@ func langsAndDefs(ctx context.Context, r *query.Repo, c git.OID, p *parts) (lang
 			continue
 		}
 		l = langsOf(b)
-		if err := d.read(b, 6); err != nil {
+		if err := d.read(b, 7); err != nil {
 			return langs{}, defFacts{}, err
 		}
 	}
@@ -1630,17 +1698,18 @@ func defFactsSize(d defFacts) int64 {
 	return n
 }
 
-// langsSelect is the languages of a table f of paths: one row, the six columns of langs.
+// langsSelect is the languages of a table f of paths: one row, the seven columns of langs.
 var langsSelect = `SELECT coalesce(bool_or(` + filerole.EndsWith("path", filerole.RustExts) + `), false),
   coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.JSExtsSQL + `)), false),
   coalesce(bool_or(` + manifestTestRow("path") + `), false), coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.CSharpExts) + `)), false),
   coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.JVMExts) + `)), false),
-  coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.SwiftExts) + `)), false)`
+  coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.SwiftExts) + `)), false),
+  coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.DartExts) + `)), false)`
 
 // langsOf is the langs of the first row of b, the columns of langsSelect.
 func langsOf(b arrow.RecordBatch) langs {
 	v := func(i int) bool { col, ok := b.Column(i).(*array.Boolean); return ok && col.Len() > 0 && col.Value(0) }
-	return langs{rs: v(0), js: v(1), manifest: v(2), cs: v(3), jvm: v(4), sw: v(5)}
+	return langs{rs: v(0), js: v(1), manifest: v(2), cs: v(3), jvm: v(4), sw: v(5), dt: v(6)}
 }
 
 func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
