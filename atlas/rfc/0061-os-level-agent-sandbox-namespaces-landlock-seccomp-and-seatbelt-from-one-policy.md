@@ -920,8 +920,16 @@ Diagram: art-53f08b00ed34e84e0bbd (artifacts/diagrams/agent-sandbox-phase-1-poli
   built, so outside tests it fails and prints no start line. `GetInfo` answers as before.
 
 Read only inside a writable folder can only cover what exists when the policy is built: a `hooks`
-folder, a `config.worktree` or a submodule's git folder made later is not covered. The Seatbelt
-and namespace providers must close this.
+folder, a `config.worktree` or a submodule's git folder made later is not covered. A provider must
+close two things before it starts a program, each with a test in its own probe:
+
+- *Names that do not exist yet.* Making `hooks`, `info` or `config.worktree` in a git folder is
+  refused as writing them is.
+- *The folders above.* A read-only path keeps nothing when a folder between it and the `Write` path can
+  be renamed or replaced: with `.git` moved away, a new `.git` holds other hooks. So `.git` itself, and
+  every folder from the `Write` path down to a read-only one, cannot be renamed, removed or replaced.
+  A mount namespace refuses the rename of a folder that holds a mount; a Seatbelt profile needs its own
+  `deny` for each of these folders.
 
 `DefaultPolicy` leaves the common `config` writable for an isolated linked worktree only, as
 section 11 item 3 says. The allow-list rebuild at run end that guards it is not built: a
