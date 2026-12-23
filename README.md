@@ -187,6 +187,7 @@ other language uses a tree-sitter grammar compiled into the binary.
 |---|---|
 | Go | `.go` |
 | Rust | `.rs` |
+| Swift | `.swift` |
 | C, C++ | `.c` `.h`, `.cc` `.cpp` `.cxx` `.hh` `.hpp` and more |
 | JavaScript, TypeScript, TSX | `.js` `.mjs` `.cjs` `.jsx`, `.ts` `.mts` `.cts`, `.tsx` |
 | Python, Java, PHP | `.py` `.pyi`, `.java`, `.php` |
