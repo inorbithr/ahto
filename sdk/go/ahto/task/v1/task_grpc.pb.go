@@ -148,7 +148,8 @@ type TaskServiceClient interface {
 	// an earlier try filed by its marker and links it: one issue per task.
 	CreateTaskIssue(ctx context.Context, in *CreateTaskIssueRequest, opts ...grpc.CallOption) (*CreateTaskIssueResponse, error)
 	// Exports the node's op log: every op, oldest first. Import reads it back, here or on
-	// another node, and the tree, the links and the history come back the same.
+	// another node, and the tree, the links and the history come back the same. The lessons of
+	// the roles are private and left out; lessons_withheld says how many.
 	Export(ctx context.Context, in *ExportRequest, opts ...grpc.CallOption) (*ExportResponse, error)
 	// Imports an Export of ahto's: the ops not already here are added and the tasks are
 	// worked out again from the whole log. Any other format is refused. Importing the
@@ -170,11 +171,13 @@ type TaskServiceClient interface {
 	TakeOverRole(ctx context.Context, in *TakeOverRoleRequest, opts ...grpc.CallOption) (*TakeOverRoleResponse, error)
 	// Appends one short line to the role's handoff log. Only the holder may, with its lease
 	// token, and only at its own epoch; a second session, or a holder that lost the role, is
-	// refused with who holds it. Text is masked for secrets, and cut at 400 characters.
+	// refused with who holds it. Text is masked for secrets, and cut at 400 characters. The
+	// kind lesson is a rule for the role's later sessions: what to do, when, and its proof.
 	NoteRole(ctx context.Context, in *NoteRoleRequest, opts ...grpc.CallOption) (*NoteRoleResponse, error)
 	// Reads a role: the holder, the lease, the hop and the log folded to its latest entry
 	// for each kind and key. The next holder reads it on start. Reading renews nothing. A
-	// caller with only the read grant gets the restricted view (see Role.restricted).
+	// caller with only the read grant gets the restricted view (see Role.restricted). The role's
+	// lessons are answered only with the holder's lease token; without it their number is.
 	GetRole(ctx context.Context, in *GetRoleRequest, opts ...grpc.CallOption) (*GetRoleResponse, error)
 }
 
@@ -545,7 +548,8 @@ type TaskServiceServer interface {
 	// an earlier try filed by its marker and links it: one issue per task.
 	CreateTaskIssue(context.Context, *CreateTaskIssueRequest) (*CreateTaskIssueResponse, error)
 	// Exports the node's op log: every op, oldest first. Import reads it back, here or on
-	// another node, and the tree, the links and the history come back the same.
+	// another node, and the tree, the links and the history come back the same. The lessons of
+	// the roles are private and left out; lessons_withheld says how many.
 	Export(context.Context, *ExportRequest) (*ExportResponse, error)
 	// Imports an Export of ahto's: the ops not already here are added and the tasks are
 	// worked out again from the whole log. Any other format is refused. Importing the
@@ -567,11 +571,13 @@ type TaskServiceServer interface {
 	TakeOverRole(context.Context, *TakeOverRoleRequest) (*TakeOverRoleResponse, error)
 	// Appends one short line to the role's handoff log. Only the holder may, with its lease
 	// token, and only at its own epoch; a second session, or a holder that lost the role, is
-	// refused with who holds it. Text is masked for secrets, and cut at 400 characters.
+	// refused with who holds it. Text is masked for secrets, and cut at 400 characters. The
+	// kind lesson is a rule for the role's later sessions: what to do, when, and its proof.
 	NoteRole(context.Context, *NoteRoleRequest) (*NoteRoleResponse, error)
 	// Reads a role: the holder, the lease, the hop and the log folded to its latest entry
 	// for each kind and key. The next holder reads it on start. Reading renews nothing. A
-	// caller with only the read grant gets the restricted view (see Role.restricted).
+	// caller with only the read grant gets the restricted view (see Role.restricted). The role's
+	// lessons are answered only with the holder's lease token; without it their number is.
 	GetRole(context.Context, *GetRoleRequest) (*GetRoleResponse, error)
 	mustEmbedUnimplementedTaskServiceServer()
 }

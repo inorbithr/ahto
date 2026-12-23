@@ -46,7 +46,7 @@ func TestWatchTasksResumeSendsLateOps(t *testing.T) {
 		defer stop()
 		seen, done := make(chan string, 64), make(chan error, 1)
 		go func() {
-			done <- here.Watch(ctx, &taskv1.WatchTasksRequest{AfterHlc: from}, func(o *taskv1.Op) error { seen <- o.GetTaskId(); return nil })
+			done <- here.Watch(ctx, &taskv1.WatchTasksRequest{AfterHlc: from}, func(m *taskv1.WatchTasksResponse) error { seen <- m.GetOp().GetTaskId(); return nil })
 		}()
 		var got []string
 		for len(got) < n {

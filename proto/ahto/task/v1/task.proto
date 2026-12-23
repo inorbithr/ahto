@@ -215,7 +215,8 @@ service TaskService {
     };
   }
   // Exports the node's op log: every op, oldest first. Import reads it back, here or on
-  // another node, and the tree, the links and the history come back the same.
+  // another node, and the tree, the links and the history come back the same. The lessons of
+  // the roles are private and left out; lessons_withheld says how many.
   rpc Export(ExportRequest) returns (ExportResponse) {
     option (ahto.options.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -273,7 +274,8 @@ service TaskService {
   }
   // Appends one short line to the role's handoff log. Only the holder may, with its lease
   // token, and only at its own epoch; a second session, or a holder that lost the role, is
-  // refused with who holds it. Text is masked for secrets, and cut at 400 characters.
+  // refused with who holds it. Text is masked for secrets, and cut at 400 characters. The
+  // kind lesson is a rule for the role's later sessions: what to do, when, and its proof.
   rpc NoteRole(NoteRoleRequest) returns (NoteRoleResponse) {
     option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
     option (google.api.http) = {
@@ -283,11 +285,18 @@ service TaskService {
   }
   // Reads a role: the holder, the lease, the hop and the log folded to its latest entry
   // for each kind and key. The next holder reads it on start. Reading renews nothing. A
-  // caller with only the read grant gets the restricted view (see Role.restricted).
+  // caller with only the read grant gets the restricted view (see Role.restricted). The role's
+  // lessons are answered only with the holder's lease token; without it their number is.
   rpc GetRole(GetRoleRequest) returns (GetRoleResponse) {
     option (ahto.options.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
-    option (google.api.http) = {get: "/v1/roles"};
+    option (google.api.http) = {
+      get: "/v1/roles"
+      additional_bindings {
+        post: "/v1/roles/read"
+        body: "*"
+      }
+    };
   }
 }
 
@@ -868,6 +877,8 @@ message ListHistoryRequest {
   int32 page_size = 4;
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 5;
+  // Answer the lessons of the roles too (atlas/rfc/0068). Needs the admin grant.
+  bool include_private = 6;
 }
 
 // ListHistoryResponse is the output of ListHistory.
@@ -876,6 +887,8 @@ message ListHistoryResponse {
   repeated Op ops = 1;
   // Pass it as page_token for the next page. Empty on the last page.
   string next_page_token = 2;
+  // How many ops of this page were left out because they are a role's lessons.
+  int32 lessons_withheld = 3;
 }
 
 // ListNextRequest is the input of ListNext.
@@ -1039,21 +1052,33 @@ message WatchTasksRequest {
   string task_id = 1;
   // Send the ops after this hlc first, then the new ones. Empty is only new ones.
   string after_hlc = 2;
+  // Send the lessons of the roles too (atlas/rfc/0068). Needs the admin grant.
+  bool include_private = 3;
 }
 
 // WatchTasksResponse is the output of WatchTasks.
 message WatchTasksResponse {
   // The op that was written.
   Op op = 1;
+  // How many ops were left out since the message before this one because they are a role's
+  // lessons.
+  int32 lessons_withheld = 2;
 }
 
-// ExportRequest is the input of Export. It takes no fields.
-message ExportRequest {}
+// ExportRequest is the input of Export.
+message ExportRequest {
+  // Export the lessons of the roles too (atlas/rfc/0068). Needs the admin grant. A backup
+  // sets it: without it the lessons are not in the export, and an import of it loses them.
+  bool include_private = 1;
+}
 
 // ExportResponse is the output of Export.
 message ExportResponse {
   // The node's op log.
   TaskExport export = 1;
+  // How many ops are not in the export because they are a role's lessons. Not 0 means that
+  // the export is no full backup.
+  int32 lessons_withheld = 2;
 }
 
 // TaskExport is the op log of a node, as Export writes it and Import reads it.
@@ -1117,6 +1142,9 @@ message Role {
   // The roles that name this one as their parent, oldest id first. GetRole fills it (the
   // direct children, or every descendant in tree order with GetRoleRequest.subtree).
   repeated RoleChild children = 13;
+  // How many lessons the log has that entries leaves out: a lesson is answered only to the
+  // role's holder (atlas/rfc/0068).
+  int32 lessons_withheld = 14;
 }
 
 // RoleChild is one child (or descendant) role in a parent's answer: who holds it, whether
@@ -1173,7 +1201,7 @@ message RoleLease {
 
 // RoleRef points at what an entry is about.
 message RoleRef {
-  // commit, pr, task, ask, artifact, rfc, adr, test or worktree.
+  // commit, pr, task, ask, artifact, rfc, adr, test, worktree or history (a message).
   string kind = 1;
   // What it points to: a commit id, PR number, task id, ask id or path.
   string ref = 2;
@@ -1181,13 +1209,28 @@ message RoleRef {
   string title = 3;
 }
 
+// RoleWhen says when a lesson is given. Every condition that is set must fit; within one, any
+// value is enough. At least one is set. A list holds at most 8 values of at most 200 characters.
+message RoleWhen {
+  // At the start of a session of the role.
+  bool start = 1;
+  // A path in the repository, as a glob, for example src/rounding/**.
+  repeated string files = 2;
+  // A program, and the words after it if given, for example git push.
+  repeated string commands = 3;
+  // The name of an agent's tool, for example Edit.
+  repeated string tools = 4;
+  // At the second time of the same error.
+  bool repeat_error = 5;
+}
+
 // RoleEntry is one line of the handoff log.
 message RoleEntry {
-  // objective, decision, done, pending, constraint, note, link, monitor or worker.
+  // objective, decision, done, pending, constraint, note, link, monitor, worker or lesson.
   string kind = 1;
   // The stable id of the item; an entry with the same kind and key replaces the older.
   string key = 2;
-  // At most 400 characters, masked.
+  // At most 400 characters, 160 for a lesson, masked.
   string text = 3;
   // Why, for a decision or a constraint.
   string why = 4;
@@ -1206,6 +1249,18 @@ message RoleEntry {
   int64 epoch = 11;
   google.protobuf.Timestamp at = 12;
   string op_id = 13;
+  // For a lesson: active, or proposed, which is not given until the owner says yes.
+  string standing = 14;
+  // For a lesson: when it is given.
+  RoleWhen when = 15;
+  // For a lesson: the owner's sentence behind it, word for word, masked.
+  string said = 16;
+  // For a lesson: who it is given to. Always role, its own role, for now.
+  string scope = 17;
+  // For a lesson: it is not given after this. Unset is no end.
+  google.protobuf.Timestamp expires_at = 18;
+  // For a lesson: the id of the check that does this in code; the text is then not given.
+  string check = 19;
 }
 
 // ClaimRoleRequest is the input of ClaimRole and TakeOverRole.
@@ -1250,6 +1305,9 @@ message ClaimRoleResponse {
   // as a secret; a lost token means waiting for the lease to lapse or an admin takeover.
   // The epoch to send with it is in role.lease.epoch.
   string token = 4;
+  // The entry kinds NoteRole and Import take here. A client that keeps its own copy of the log
+  // holds back an entry whose kind is not in it. Empty from an ahto older than the field.
+  repeated string entry_kinds = 5;
 }
 
 // ReleaseRoleRequest is the input of ReleaseRole.
@@ -1302,11 +1360,13 @@ message NoteRoleRequest {
   string kind = 5 [(google.api.field_behavior) = REQUIRED];
   // Empty makes a new key, such as d-7.
   string key = 6;
-  // The entry's text, at most 400 characters; secret-looking values are masked.
+  // The entry's text, at most 400 characters; secret-looking values are masked. A lesson's is
+  // at most 160, and a longer one is refused, not cut.
   string text = 7;
   // Why, at most 400 characters; secret-looking values are masked.
   string why = 8;
-  // What the entry points to, at most 8.
+  // What the entry points to, at most 8. A lesson needs its proof: with said, the message the
+  // sentence stands in (history or ask), else what failed and then passed (test, commit or pr).
   repeated RoleRef refs = 9;
   // The entry's state, one of the RoleEntry states.
   string state = 10;
@@ -1316,6 +1376,20 @@ message NoteRoleRequest {
   string task_id = 12;
   // The holder's lease token.
   string token = 13 [(google.api.field_behavior) = REQUIRED];
+  // Only for the kind lesson, as are the fields after it: active or proposed. Active needs
+  // said. Empty is active with said, else proposed.
+  string standing = 14;
+  // When the lesson is given. Required for a lesson, with at least one condition.
+  RoleWhen when = 15;
+  // The owner's sentence, word for word on one line, at most 400 characters; a longer one is
+  // refused. Secret-looking values are masked.
+  string said = 16;
+  // role, which is also what empty means. project is refused: sharing is not built.
+  string scope = 17;
+  // The lesson is not given after this. Unset is no end.
+  google.protobuf.Timestamp expires_at = 18;
+  // The id of the check that does this in code, at most 120 characters.
+  string check = 19;
 }
 
 // NoteRoleResponse is the output of NoteRole.
@@ -1333,6 +1407,11 @@ message GetRoleRequest {
   string name = 2 [(google.api.field_behavior) = REQUIRED];
   // Answer every descendant (in tree order, with depth) and not only the direct children.
   bool subtree = 3;
+  // The holder's lease token: with it the answer has the role's lessons. Over REST send it
+  // with POST /v1/roles/read, so that it stands in no URL.
+  string token = 4;
+  // Answer the lessons without the token. Needs the admin grant.
+  bool include_private = 5;
 }
 
 // GetRoleResponse is the output of GetRole.

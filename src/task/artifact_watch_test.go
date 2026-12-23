@@ -236,7 +236,7 @@ func TestWatchTasksSkipsArtifactOps(t *testing.T) {
 	f := newArtFix(t, Options{})
 	seen := make(chan *taskv1.Op, 16)
 	go func() {
-		err := f.st.Watch(f.t.Context(), &taskv1.WatchTasksRequest{}, func(o *taskv1.Op) error { seen <- o; return nil })
+		err := f.st.Watch(f.t.Context(), &taskv1.WatchTasksRequest{}, func(m *taskv1.WatchTasksResponse) error { seen <- m.GetOp(); return nil })
 		if err != nil && !errors.Is(err, context.Canceled) {
 			t.Error(err)
 		}
