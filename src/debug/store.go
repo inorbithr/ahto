@@ -406,6 +406,8 @@ type traceRow struct {
 	Spans                           int32
 	Error                           bool
 	ErrorMessage                    string
+	// The build of the span ErrorMessage came from; empty when there is none.
+	ErrorService, ErrorVersion string
 }
 
 // traceFilter narrows findTraces.
@@ -432,12 +434,14 @@ WITH t AS (
     max(end_us) - min(start_us) AS duration_us,
     count(*) AS spans,
     bool_or(error) AS error,
-    coalesce(arg_min(error_text, start_us) FILTER (WHERE error), '') AS error_message
+    coalesce(arg_min(error_text, start_us) FILTER (WHERE error), '') AS error_message,
+    coalesce(arg_min(service, start_us) FILTER (WHERE error), '') AS error_service,
+    coalesce(arg_min(version, start_us) FILTER (WHERE error), '') AS error_version
   FROM debug_spans
   WHERE (? = '' OR trace_id = ?)
   GROUP BY trace_id
 )
-SELECT trace_id, service, version, root, start_us, duration_us, spans, error, error_message, count(*) OVER ()
+SELECT trace_id, service, version, root, start_us, duration_us, spans, error, error_message, error_service, error_version, count(*) OVER ()
 FROM t
 WHERE (? = '' OR service = ?) AND (NOT ? OR error) AND duration_us >= ? AND start_us >= ?
   AND (? = '' OR root ILIKE '%' || ? || '%' ESCAPE '\')
@@ -457,7 +461,8 @@ func (st *Store) findTraces(ctx context.Context, f traceFilter, offset, size int
 	total := 0
 	for rows.Next() {
 		var r traceRow
-		if err := rows.Scan(&r.TraceID, &r.Service, &r.Version, &r.Root, &r.StartUS, &r.DurationUS, &r.Spans, &r.Error, &r.ErrorMessage, &total); err != nil {
+		if err := rows.Scan(&r.TraceID, &r.Service, &r.Version, &r.Root, &r.StartUS, &r.DurationUS, &r.Spans, &r.Error, &r.ErrorMessage,
+			&r.ErrorService, &r.ErrorVersion, &total); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, r)

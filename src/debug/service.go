@@ -256,9 +256,16 @@ func (s *Server) ListTargets(ctx context.Context, _ *debugv1.ListTargetsRequest)
 	return resp, nil
 }
 
-func summary(r traceRow) *debugv1.TraceSummary {
-	return &debugv1.TraceSummary{TraceId: r.TraceID, Service: r.Service, Root: r.Root, Start: ts(r.StartUS),
-		DurationUs: r.DurationUS, Spans: r.Spans, Error: r.Error, ErrorMessage: r.ErrorMessage, Version: r.Version}
+// summary names the repository of the root span's build, and of the build the error message
+// came from, which can be another service of the trace.
+func summary(ctx context.Context, c *coder, r traceRow) *debugv1.TraceSummary {
+	sum := &debugv1.TraceSummary{TraceId: r.TraceID, Service: r.Service, Root: r.Root, Start: ts(r.StartUS),
+		DurationUs: r.DurationUS, Spans: r.Spans, Error: r.Error, ErrorMessage: r.ErrorMessage, Version: r.Version,
+		Repository: c.build(ctx, r.Service, r.Version).repo}
+	if r.ErrorMessage != "" {
+		sum.ErrorRepository = c.build(ctx, r.ErrorService, r.ErrorVersion).repo
+	}
+	return sum
 }
 
 func (s *Server) FindTraces(ctx context.Context, req *debugv1.FindTracesRequest) (*debugv1.FindTracesResponse, error) {
@@ -279,8 +286,9 @@ func (s *Server) FindTraces(ctx context.Context, req *debugv1.FindTracesRequest)
 		return nil, internal(err)
 	}
 	resp := &debugv1.FindTracesResponse{NextPageToken: paging.Next(req, offset, n, total)}
+	c := s.coder(st)
 	for _, r := range rows {
-		resp.Traces = append(resp.Traces, summary(r))
+		resp.Traces = append(resp.Traces, summary(ctx, c, r))
 	}
 	return resp, nil
 }
@@ -315,10 +323,11 @@ func (s *Server) GetTrace(ctx context.Context, req *debugv1.GetTraceRequest) (*d
 		return nil, internal(err)
 	}
 	c := s.coder(st)
-	resp := &debugv1.GetTraceResponse{Summary: summary(rows[0])}
+	resp := &debugv1.GetTraceResponse{Summary: summary(ctx, c, rows[0])}
 	for _, r := range spans {
 		sp := &debugv1.Span{SpanId: r.SpanID, ParentSpanId: r.Parent, Name: r.Name, Service: r.Service, Kind: r.Kind,
 			Start: ts(r.StartUS), DurationUs: r.EndUS - r.StartUS, Error: r.Error, StatusMessage: r.StatusMessage,
+			Repository: c.build(ctx, r.Service, r.Version).repo,
 			Attributes: attributes(r.Attributes), Code: c.ref(ctx, r.Service, r.Version, r.CodeFile, r.CodeLine, r.CodeFunction)}
 		for _, e := range r.Events {
 			sp.Events = append(sp.Events, &debugv1.SpanEvent{Name: e.Name, Time: ts(e.TimeUS), Attributes: attributes(e.Attributes)})
@@ -334,7 +343,7 @@ func (s *Server) GetTrace(ctx context.Context, req *debugv1.GetTraceRequest) (*d
 func (c *coder) log(ctx context.Context, r logRow) *debugv1.LogRecord {
 	return &debugv1.LogRecord{Time: ts(r.TimeUS), Service: r.Service, Severity: r.Severity, Body: r.Body, TraceId: r.TraceID,
 		SpanId: r.SpanID, Attributes: attributes(r.Attributes), Code: c.ref(ctx, r.Service, r.Version, r.CodeFile, r.CodeLine, r.CodeFunction),
-		ProbeId: r.ProbeID}
+		ProbeId: r.ProbeID, Repository: c.build(ctx, r.Service, r.Version).repo}
 }
 
 func (s *Server) ListLogs(ctx context.Context, req *debugv1.ListLogsRequest) (*debugv1.ListLogsResponse, error) {
@@ -394,7 +403,8 @@ func (s *Server) ReportCrash(ctx context.Context, req *debugv1.ReportCrashReques
 
 func (s *Server) crashSummary(ctx context.Context, cd *coder, r crashRow, c crash) *debugv1.CrashSummary {
 	sum := &debugv1.CrashSummary{Id: r.ID, Service: r.Service, Version: r.Version, Panic: r.Panic, Count: r.Count,
-		FirstSeen: ts(r.FirstUS), LastSeen: ts(r.LastUS), Source: r.Source}
+		FirstSeen: ts(r.FirstUS), LastSeen: ts(r.LastUS), Source: r.Source,
+		Repository: cd.build(ctx, r.Service, r.Version).repo}
 	if f, ok := c.top(); ok {
 		sum.Top = cd.frames(ctx, r.Service, r.Version, []frame{f})[0]
 	}

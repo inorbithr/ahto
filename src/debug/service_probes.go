@@ -47,7 +47,7 @@ func who(ctx context.Context) string {
 }
 
 func (s *Server) probe(ctx context.Context, c *coder, p probeRow) *debugv1.Probe {
-	return &debugv1.Probe{Id: p.ID, Service: p.Service, Version: p.Version, File: p.File, Line: p.Line, Kind: p.Kind,
+	return &debugv1.Probe{Repository: c.build(ctx, p.Service, p.Version).repo, Id: p.ID, Service: p.Service, Version: p.Version, File: p.File, Line: p.Line, Kind: p.Kind,
 		Message: p.Message, State: p.State, RequestedBy: p.RequestedBy, ApprovedBy: p.ApprovedBy, CreateTime: ts(p.CreatedUS),
 		ApproveTime: ts(p.ApprovedUS), EndTime: ts(p.EndedUS), ExpireTime: ts(p.ExpiresUS), Hits: p.Hits, MaxHits: p.MaxHits,
 		Code: c.ref(ctx, p.Service, p.Version, p.File, p.Line, "")}
@@ -210,7 +210,8 @@ func (s *Server) GetProbeSites(ctx context.Context, req *debugv1.GetProbeSitesRe
 	if known && name == "" {
 		return nil, status.Errorf(codes.NotFound, "build %s of %s has no probe site in %s", version, service, file)
 	}
-	resp := &debugv1.GetProbeSitesResponse{Known: known, File: name}
+	resp := &debugv1.GetProbeSitesResponse{Known: known, File: name,
+		Repository: s.coder(st).build(ctx, service, version).repo}
 	for _, l := range lines {
 		resp.Sites = append(resp.Sites, &debugv1.ProbeSite{Line: int32(l.Line), Function: l.Func, Variables: l.Vars}) //nolint:gosec // a line number
 	}

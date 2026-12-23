@@ -421,6 +421,10 @@ func TestIngest(t *testing.T) {
 		t.Fatalf("trace: %v %v", tr, err)
 	}
 	child := tr.GetSpans()[1]
+	// Every record names its build's repository, with or without a mapped frame.
+	if got := []string{sum.GetRepository(), sum.GetErrorRepository(), tr.GetSpans()[0].GetRepository(), child.GetRepository(), tr.GetLogs()[0].GetRepository()}; !slices.Equal(got, []string{"r1", "r1", "r1", "r1", "r1"}) {
+		t.Fatalf("repositories %q", got)
+	}
 	if c := child.GetCode(); c.GetRepository() != "r1" || c.GetCommit() != rev || c.GetPath() != "internal/cart/total.go" || c.GetLine() != 17 {
 		t.Fatalf("code %v", c)
 	}
@@ -466,6 +470,9 @@ func TestIngest(t *testing.T) {
 	if got.GetSummary().GetCount() != 3 || got.GetSummary().GetSource() != "report" || got.GetCrashing().GetId() != 21 || len(got.GetGroups()) != 3 {
 		t.Fatalf("crash %v", got)
 	}
+	if got.GetSummary().GetRepository() != "r1" {
+		t.Fatalf("crash repository %q", got.GetSummary().GetRepository())
+	}
 	if top := got.GetSummary().GetTop().GetCode(); top.GetPath() != "internal/cart/cart.go" || top.GetCommit() != rev {
 		t.Fatalf("top code %v", top)
 	}
@@ -492,6 +499,28 @@ func TestIngest(t *testing.T) {
 	}
 	if found, _ := s.FindTraces(ctx, &debugv1.FindTracesRequest{}); len(found.GetTraces()) != 0 {
 		t.Fatalf("kept %v", found)
+	}
+}
+
+// The error message of a trace can come from another service than its root, and the summary
+// names that build's repository apart.
+func TestSummaryNamesTheErrorBuild(t *testing.T) {
+	st := openStore(t)
+	hs := httptest.NewServer(st.Handler())
+	t.Cleanup(hs.Close)
+	span := `{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":%q}},{"key":"service.version","value":{"stringValue":%q}}]},` +
+		`"scopeSpans":[{"spans":[{"traceId":"5b8efff798038103d269b633813fc60c","spanId":%q,"parentSpanId":%q,"name":"s","startTimeUnixNano":"1764493200000000000","endTimeUnixNano":"1764493200100000000"%s}]}]}`
+	body := `{"resourceSpans":[` + fmt.Sprintf(span, "shop", "v1.2.0", "eee19b7ec3c1b173", "", "") + `,` +
+		fmt.Sprintf(span, "billing", "v9", "eee19b7ec3c1b174", "eee19b7ec3c1b173", `,"status":{"code":2,"message":"boom"}`) + `]}`
+	if code, got := post(t, hs.URL+"/v1/traces", "application/json", []byte(body), false); code != http.StatusOK {
+		t.Fatalf("traces: %d %s", code, got)
+	}
+	found, err := NewServer(st, nil, lake{}).FindTraces(t.Context(), &debugv1.FindTracesRequest{})
+	if err != nil || len(found.GetTraces()) != 1 {
+		t.Fatalf("find: %v %v", found, err)
+	}
+	if sum := found.GetTraces()[0]; sum.GetRepository() != "r1" || sum.GetErrorMessage() != "boom" || sum.GetErrorRepository() != "" {
+		t.Fatalf("summary %v", sum)
 	}
 }
 
