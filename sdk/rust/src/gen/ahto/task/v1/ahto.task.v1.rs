@@ -704,6 +704,9 @@ pub struct ListHistoryRequest {
     /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="5")]
     pub page_token: ::prost::alloc::string::String,
+    /// Answer the lessons of the roles too (atlas/rfc/0068). Needs the admin grant.
+    #[prost(bool, tag="6")]
+    pub include_private: bool,
 }
 /// ListHistoryResponse is the output of ListHistory.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -714,6 +717,9 @@ pub struct ListHistoryResponse {
     /// Pass it as page_token for the next page. Empty on the last page.
     #[prost(string, tag="2")]
     pub next_page_token: ::prost::alloc::string::String,
+    /// How many ops of this page were left out because they are a role's lessons.
+    #[prost(int32, tag="3")]
+    pub lessons_withheld: i32,
 }
 /// ListNextRequest is the input of ListNext.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -930,6 +936,9 @@ pub struct WatchTasksRequest {
     /// Send the ops after this hlc first, then the new ones. Empty is only new ones.
     #[prost(string, tag="2")]
     pub after_hlc: ::prost::alloc::string::String,
+    /// Send the lessons of the roles too (atlas/rfc/0068). Needs the admin grant.
+    #[prost(bool, tag="3")]
+    pub include_private: bool,
 }
 /// WatchTasksResponse is the output of WatchTasks.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -937,10 +946,18 @@ pub struct WatchTasksResponse {
     /// The op that was written.
     #[prost(message, optional, tag="1")]
     pub op: ::core::option::Option<Op>,
+    /// How many ops were left out since the message before this one because they are a role's
+    /// lessons.
+    #[prost(int32, tag="2")]
+    pub lessons_withheld: i32,
 }
-/// ExportRequest is the input of Export. It takes no fields.
+/// ExportRequest is the input of Export.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ExportRequest {
+    /// Export the lessons of the roles too (atlas/rfc/0068). Needs the admin grant. A backup
+    /// sets it: without it the lessons are not in the export, and an import of it loses them.
+    #[prost(bool, tag="1")]
+    pub include_private: bool,
 }
 /// ExportResponse is the output of Export.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -948,6 +965,10 @@ pub struct ExportResponse {
     /// The node's op log.
     #[prost(message, optional, tag="1")]
     pub export: ::core::option::Option<TaskExport>,
+    /// How many ops are not in the export because they are a role's lessons. Not 0 means that
+    /// the export is no full backup.
+    #[prost(int32, tag="2")]
+    pub lessons_withheld: i32,
 }
 /// TaskExport is the op log of a node, as Export writes it and Import reads it.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1032,6 +1053,10 @@ pub struct Role {
     /// direct children, or every descendant in tree order with GetRoleRequest.subtree).
     #[prost(message, repeated, tag="13")]
     pub children: ::prost::alloc::vec::Vec<RoleChild>,
+    /// How many lessons the log has that entries leaves out: a lesson is answered only to the
+    /// role's holder (atlas/rfc/0068).
+    #[prost(int32, tag="14")]
+    pub lessons_withheld: i32,
 }
 /// RoleChild is one child (or descendant) role in a parent's answer: who holds it, whether
 /// its lease is live, and when its holder last wrote a note.
@@ -1107,7 +1132,7 @@ pub struct RoleLease {
 /// RoleRef points at what an entry is about.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RoleRef {
-    /// commit, pr, task, ask, artifact, rfc, adr, test or worktree.
+    /// commit, pr, task, ask, artifact, rfc, adr, test, worktree or history (a message).
     #[prost(string, tag="1")]
     pub kind: ::prost::alloc::string::String,
     /// What it points to: a commit id, PR number, task id, ask id or path.
@@ -1117,16 +1142,36 @@ pub struct RoleRef {
     #[prost(string, tag="3")]
     pub title: ::prost::alloc::string::String,
 }
+/// RoleWhen says when a lesson is given. Every condition that is set must fit; within one, any
+/// value is enough. At least one is set. A list holds at most 8 values of at most 200 characters.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RoleWhen {
+    /// At the start of a session of the role.
+    #[prost(bool, tag="1")]
+    pub start: bool,
+    /// A path in the repository, as a glob, for example src/rounding/**.
+    #[prost(string, repeated, tag="2")]
+    pub files: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// A program, and the words after it if given, for example git push.
+    #[prost(string, repeated, tag="3")]
+    pub commands: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The name of an agent's tool, for example Edit.
+    #[prost(string, repeated, tag="4")]
+    pub tools: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// At the second time of the same error.
+    #[prost(bool, tag="5")]
+    pub repeat_error: bool,
+}
 /// RoleEntry is one line of the handoff log.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RoleEntry {
-    /// objective, decision, done, pending, constraint, note, link, monitor or worker.
+    /// objective, decision, done, pending, constraint, note, link, monitor, worker or lesson.
     #[prost(string, tag="1")]
     pub kind: ::prost::alloc::string::String,
     /// The stable id of the item; an entry with the same kind and key replaces the older.
     #[prost(string, tag="2")]
     pub key: ::prost::alloc::string::String,
-    /// At most 400 characters, masked.
+    /// At most 400 characters, 160 for a lesson, masked.
     #[prost(string, tag="3")]
     pub text: ::prost::alloc::string::String,
     /// Why, for a decision or a constraint.
@@ -1156,6 +1201,24 @@ pub struct RoleEntry {
     pub at: ::core::option::Option<::pbjson_types::Timestamp>,
     #[prost(string, tag="13")]
     pub op_id: ::prost::alloc::string::String,
+    /// For a lesson: active, or proposed, which is not given until the owner says yes.
+    #[prost(string, tag="14")]
+    pub standing: ::prost::alloc::string::String,
+    /// For a lesson: when it is given.
+    #[prost(message, optional, tag="15")]
+    pub when: ::core::option::Option<RoleWhen>,
+    /// For a lesson: the owner's sentence behind it, word for word, masked.
+    #[prost(string, tag="16")]
+    pub said: ::prost::alloc::string::String,
+    /// For a lesson: who it is given to. Always role, its own role, for now.
+    #[prost(string, tag="17")]
+    pub scope: ::prost::alloc::string::String,
+    /// For a lesson: it is not given after this. Unset is no end.
+    #[prost(message, optional, tag="18")]
+    pub expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    /// For a lesson: the id of the check that does this in code; the text is then not given.
+    #[prost(string, tag="19")]
+    pub check: ::prost::alloc::string::String,
 }
 /// ClaimRoleRequest is the input of ClaimRole and TakeOverRole.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1213,6 +1276,10 @@ pub struct ClaimRoleResponse {
     /// The epoch to send with it is in role.lease.epoch.
     #[prost(string, tag="4")]
     pub token: ::prost::alloc::string::String,
+    /// The entry kinds NoteRole and Import take here. A client that keeps its own copy of the log
+    /// holds back an entry whose kind is not in it. Empty from an ahto older than the field.
+    #[prost(string, repeated, tag="5")]
+    pub entry_kinds: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// ReleaseRoleRequest is the input of ReleaseRole.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1282,13 +1349,15 @@ pub struct NoteRoleRequest {
     /// Empty makes a new key, such as d-7.
     #[prost(string, tag="6")]
     pub key: ::prost::alloc::string::String,
-    /// The entry's text, at most 400 characters; secret-looking values are masked.
+    /// The entry's text, at most 400 characters; secret-looking values are masked. A lesson's is
+    /// at most 160, and a longer one is refused, not cut.
     #[prost(string, tag="7")]
     pub text: ::prost::alloc::string::String,
     /// Why, at most 400 characters; secret-looking values are masked.
     #[prost(string, tag="8")]
     pub why: ::prost::alloc::string::String,
-    /// What the entry points to, at most 8.
+    /// What the entry points to, at most 8. A lesson needs its proof: with said, the message the
+    /// sentence stands in (history or ask), else what failed and then passed (test, commit or pr).
     #[prost(message, repeated, tag="9")]
     pub refs: ::prost::alloc::vec::Vec<RoleRef>,
     /// The entry's state, one of the RoleEntry states.
@@ -1303,6 +1372,26 @@ pub struct NoteRoleRequest {
     /// The holder's lease token.
     #[prost(string, tag="13")]
     pub token: ::prost::alloc::string::String,
+    /// Only for the kind lesson, as are the fields after it: active or proposed. Active needs
+    /// said. Empty is active with said, else proposed.
+    #[prost(string, tag="14")]
+    pub standing: ::prost::alloc::string::String,
+    /// When the lesson is given. Required for a lesson, with at least one condition.
+    #[prost(message, optional, tag="15")]
+    pub when: ::core::option::Option<RoleWhen>,
+    /// The owner's sentence, word for word on one line, at most 400 characters; a longer one is
+    /// refused. Secret-looking values are masked.
+    #[prost(string, tag="16")]
+    pub said: ::prost::alloc::string::String,
+    /// role, which is also what empty means. project is refused: sharing is not built.
+    #[prost(string, tag="17")]
+    pub scope: ::prost::alloc::string::String,
+    /// The lesson is not given after this. Unset is no end.
+    #[prost(message, optional, tag="18")]
+    pub expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    /// The id of the check that does this in code, at most 120 characters.
+    #[prost(string, tag="19")]
+    pub check: ::prost::alloc::string::String,
 }
 /// NoteRoleResponse is the output of NoteRole.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1325,6 +1414,13 @@ pub struct GetRoleRequest {
     /// Answer every descendant (in tree order, with depth) and not only the direct children.
     #[prost(bool, tag="3")]
     pub subtree: bool,
+    /// The holder's lease token: with it the answer has the role's lessons. Over REST send it
+    /// with POST /v1/roles/read, so that it stands in no URL.
+    #[prost(string, tag="4")]
+    pub token: ::prost::alloc::string::String,
+    /// Answer the lessons without the token. Needs the admin grant.
+    #[prost(bool, tag="5")]
+    pub include_private: bool,
 }
 /// GetRoleResponse is the output of GetRole.
 #[derive(Clone, PartialEq, ::prost::Message)]

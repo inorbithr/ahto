@@ -128,3 +128,40 @@ func TestTaskRoleParentAndChildren(t *testing.T) {
 		t.Errorf("show --subtree:\n%s", out)
 	}
 }
+
+// A lesson is shown to the holder's session only, and an export says when it left lessons out.
+func TestTaskRoleLesson(t *testing.T) {
+	conf := "tasks:\n  path: " + filepath.Join(t.TempDir(), "a.duckdb") + "\n"
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	ahto := taskCLI(t, conf)
+	ahto("role", "claim", "term", "lead", "--session", "s-lead")
+	ahto("role", "note", "term", "lead", "--session", "s-lead", "--kind", "lesson", "--key", "l-1", "--on", "start", "--on", "command:git push", "--on", "file:src/**",
+		"--said", "never push on a Friday", "--ref", "ask:ask-1", "--expires", "2027-01-31T00:00:00Z", "do not push on a Friday")
+	if _, err := runCLI(t, conf, "task", "role", "note", "term", "lead", "--session", "s-lead", "--kind", "lesson", "--on", "sometimes", "x"); err == nil || !strings.Contains(err.Error(), "--on") {
+		t.Errorf("a wrong --on: %v", err)
+	}
+	const words = "do not push on a Friday"
+	if out := ahto("role", "show", "term", "lead"); strings.Contains(out, words) || !strings.Contains(out, "lessons not shown: 1;") {
+		t.Errorf("show without the session:\n%s", out)
+	}
+	if out := ahto("role", "show", "term", "lead", "--session", "s-lead"); !strings.Contains(out, words) || strings.Contains(out, "not shown") {
+		t.Errorf("show for the holder:\n%s", out)
+	}
+	if out := ahto("role", "show", "term", "lead", "--include-private", "-o", "json"); !strings.Contains(out, words) || !strings.Contains(out, `"git push"`) || !strings.Contains(out, "2027-01-31") {
+		t.Errorf("show --include-private:\n%s", out)
+	}
+	file := filepath.Join(t.TempDir(), "all.json")
+	for _, c := range []struct {
+		args []string
+		want bool
+	}{{[]string{"export", file}, false}, {[]string{"export", "--include-private", file}, true}} {
+		_, said, err := runCLI2(t, conf, append([]string{"task"}, c.args...)...)
+		if err != nil || strings.Contains(said, "private lessons left out: 1;") == c.want {
+			t.Errorf("%v: %v, stderr %q", c.args, err, said)
+		}
+		raw, err := os.ReadFile(file)
+		if err != nil || strings.Contains(string(raw), words) != c.want {
+			t.Errorf("%v: %v, the lesson is in it: %v", c.args, err, !c.want)
+		}
+	}
+}

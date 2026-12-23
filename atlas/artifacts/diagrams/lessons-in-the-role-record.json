@@ -9,8 +9,7 @@
     },
     {
       "from": "hook",
-      "label": "which fit?",
-      "state": "new",
+      "label": "fits?",
       "style": "data",
       "to": "journal"
     },
@@ -23,7 +22,6 @@
     {
       "from": "hook",
       "label": "given",
-      "state": "new",
       "style": "event",
       "to": "count"
     },
@@ -35,7 +33,8 @@
     },
     {
       "from": "other",
-      "label": "asks",
+      "label": "number",
+      "state": "changed",
       "style": "call",
       "to": "role"
     },
@@ -44,13 +43,6 @@
       "label": "proof",
       "style": "data",
       "to": "history"
-    },
-    {
-      "from": "lessons",
-      "label": "folded in",
-      "state": "removed",
-      "style": "learn",
-      "to": "role"
     },
     {
       "from": "forget",
@@ -66,6 +58,27 @@
       "from": "share",
       "style": "flow",
       "to": "net"
+    },
+    {
+      "from": "holder",
+      "label": "words",
+      "state": "new",
+      "style": "lease",
+      "to": "role"
+    },
+    {
+      "from": "backup",
+      "label": "asks for all",
+      "state": "new",
+      "style": "call",
+      "to": "role"
+    },
+    {
+      "from": "role",
+      "label": "words no longer kept",
+      "state": "removed",
+      "style": "event",
+      "to": "calllog"
     }
   ],
   "groups": [
@@ -78,7 +91,7 @@
       "y": 0
     },
     {
-      "h": 330,
+      "h": 380,
       "id": "ahto",
       "label": "ahto",
       "w": 900,
@@ -86,7 +99,7 @@
       "y": 460
     },
     {
-      "h": 790,
+      "h": 840,
       "id": "later",
       "label": "Later steps",
       "w": 420,
@@ -94,7 +107,7 @@
       "y": 0
     }
   ],
-  "height": 806,
+  "height": 856,
   "kind": "diagram",
   "nodes": [
     {
@@ -114,8 +127,7 @@
       "h": 140,
       "id": "hook",
       "kind": "app",
-      "name": "Term hook",
-      "state": "changed",
+      "name": "1b. Term hook",
       "w": 270,
       "x": 320,
       "y": 50
@@ -126,8 +138,7 @@
       "h": 140,
       "id": "journal",
       "kind": "file",
-      "name": "Journal of the role",
-      "state": "changed",
+      "name": "1b. Journal of the role",
       "w": 250,
       "x": 630,
       "y": 50
@@ -149,58 +160,44 @@
       "h": 130,
       "id": "count",
       "kind": "test",
-      "name": "Did it help",
-      "state": "new",
+      "name": "4. Did it help",
       "w": 260,
       "x": 20,
       "y": 260
     },
     {
-      "detail": "The signed log that exists. Same entry. The next holder reads it, in any folder.",
+      "detail": "Kind lesson, built. What to do, when, proof, the owner's sentence, 16 random bytes. A wrong shape is refused, also on import.",
       "group": "ahto",
-      "h": 130,
+      "h": 140,
       "id": "role",
       "kind": "db",
-      "name": "Role record",
+      "name": "1a. Role record",
       "state": "changed",
       "w": 270,
       "x": 320,
       "y": 510
     },
     {
-      "detail": "Without the lease token it gets a number, no words.",
+      "detail": "A number and no words: role, history, watch, export, release.",
       "group": "ahto",
-      "h": 110,
+      "h": 100,
       "id": "other",
       "kind": "agent",
-      "name": "Another role",
+      "name": "Everybody else, admin too",
       "w": 260,
       "x": 20,
-      "y": 510
+      "y": 500
     },
     {
-      "detail": "What happened. A lesson points into it. Its own lessons table is dropped.",
+      "detail": "What happened. A lesson points into it.",
       "group": "ahto",
-      "h": 130,
+      "h": 110,
       "id": "history",
       "kind": "db",
       "name": "History store (RFC 0053)",
-      "state": "changed",
       "w": 250,
       "x": 630,
       "y": 510
-    },
-    {
-      "detail": "Planned on 23 December, never built. Folded into the role record.",
-      "group": "ahto",
-      "h": 100,
-      "id": "lessons",
-      "kind": "db",
-      "name": "Table history_lessons",
-      "state": "removed",
-      "w": 250,
-      "x": 630,
-      "y": 670
     },
     {
       "detail": "The words leave the log and the files; the id and signature stay.",
@@ -245,9 +242,45 @@
       "w": 380,
       "x": 960,
       "y": 510
+    },
+    {
+      "detail": "With its lease token, or as the new holder at the claim: the words.",
+      "group": "ahto",
+      "h": 110,
+      "id": "holder",
+      "kind": "key",
+      "name": "Holder of the role",
+      "state": "new",
+      "w": 260,
+      "x": 20,
+      "y": 620
+    },
+    {
+      "detail": "include_private needs the admin grant; with sign-in off on an open gateway, the write token.",
+      "group": "ahto",
+      "h": 120,
+      "id": "backup",
+      "kind": "person",
+      "name": "Owner's console, a backup",
+      "state": "new",
+      "w": 270,
+      "x": 320,
+      "y": 690
+    },
+    {
+      "detail": "For the Debugger, in memory. Keeps no words of a role's calls, and of an error only its code.",
+      "group": "ahto",
+      "h": 120,
+      "id": "calllog",
+      "kind": "db",
+      "name": "Log of tool calls",
+      "state": "changed",
+      "w": 250,
+      "x": 630,
+      "y": 690
     }
   ],
-  "text": "Agent with a role (Any agent program. It gets lessons, and writes one when it was corrected.)\nTerm hook (At the start, before a tool, at the second same error. At most three, each once in a session, again after compaction.) (changed)\nJournal of the role (One file. New kind: lesson, with when, proof, the owner's sentence and a scope.) (changed)\nChecks that exist (Rules, workflows, reactors. They warn; they hold a call only in a version the owner approved.)\nDid it help (How often its moment came, how often the same correction came again.) (new)\nRole record (The signed log that exists. Same entry. The next holder reads it, in any folder.) (changed)\nAnother role (Without the lease token it gets a number, no words.)\nHistory store (RFC 0053) (What happened. A lesson points into it. Its own lessons table is dropped.) (changed)\nTable history_lessons (Planned on 23 December, never built. Folded into the role record.) (removed)\n2. Forget (The words leave the log and the files; the id and signature stay.)\n3. Old notes, and the one-clone trial (Old notes become proposals, no bulk import. One clone, a worktree for each role, the SRE first.)\n4. Share with a project or a role (One lesson, a tag or everything. A signed event; it can be ended.)\n5. Share with a network (Waits for shared trees to sync (RFC 0056). What a peer received stays there.)\nAgent with a role → Term hook: about to act\nTerm hook → Journal of the role: which fit? (new)\nJournal of the role → Role record: copied in the background\nTerm hook → Did it help: given (new)\nTerm hook → Checks that exist: always true: becomes a check\nAnother role → Role record: asks\nRole record → History store (RFC 0053): proof\nTable history_lessons → Role record: folded in (removed)\n2. Forget → 3. Old notes, and the one-clone trial\n3. Old notes, and the one-clone trial → 4. Share with a project or a role\n4. Share with a project or a role → 5. Share with a network",
+  "text": "Agent with a role (Any agent program. It gets lessons, and writes one when it was corrected.)\n1b. Term hook (At the start, before a tool, at the second same error. At most three, each once in a session, again after compaction.)\n1b. Journal of the role (One file. New kind: lesson, with when, proof, the owner's sentence and a scope.)\nChecks that exist (Rules, workflows, reactors. They warn; they hold a call only in a version the owner approved.)\n4. Did it help (How often its moment came, how often the same correction came again.)\n1a. Role record (Kind lesson, built. What to do, when, proof, the owner's sentence, 16 random bytes. A wrong shape is refused, also on import.) (changed)\nEverybody else, admin too (A number and no words: role, history, watch, export, release.)\nHistory store (RFC 0053) (What happened. A lesson points into it.)\n2. Forget (The words leave the log and the files; the id and signature stay.)\n3. Old notes, and the one-clone trial (Old notes become proposals, no bulk import. One clone, a worktree for each role, the SRE first.)\n4. Share with a project or a role (One lesson, a tag or everything. A signed event; it can be ended.)\n5. Share with a network (Waits for shared trees to sync (RFC 0056). What a peer received stays there.)\nHolder of the role (With its lease token, or as the new holder at the claim: the words.) (new)\nOwner's console, a backup (include_private needs the admin grant; with sign-in off on an open gateway, the write token.) (new)\nLog of tool calls (For the Debugger, in memory. Keeps no words of a role's calls, and of an error only its code.) (changed)\nAgent with a role → 1b. Term hook: about to act\n1b. Term hook → 1b. Journal of the role: fits?\n1b. Journal of the role → 1a. Role record: copied in the background\n1b. Term hook → 4. Did it help: given\n1b. Term hook → Checks that exist: always true: becomes a check\nEverybody else, admin too → 1a. Role record: number (changed)\n1a. Role record → History store (RFC 0053): proof\n2. Forget → 3. Old notes, and the one-clone trial\n3. Old notes, and the one-clone trial → 4. Share with a project or a role\n4. Share with a project or a role → 5. Share with a network\nHolder of the role → 1a. Role record: words (new)\nOwner's console, a backup → 1a. Role record: asks for all (new)\n1a. Role record → Log of tool calls: words no longer kept (removed)",
   "title": "Lessons in the role record",
   "width": 1376
 }

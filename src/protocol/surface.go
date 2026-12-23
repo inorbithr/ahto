@@ -110,7 +110,7 @@ func (g *Gateway) Authorizing() bool { return g.opts.Authorize != nil }
 
 // AuthorizeHTTP admits an HTTP request as the rpc it reads, as Invoke admits a call on any
 // other surface: the rpc must be one the gateway serves (protocol.rpcs), a call that changes
-// state or runs the caller's code passes the write gate, and with Options.Authorize set that
+// state, runs the caller's code or asks for what is private passes the write gate, and with Options.Authorize set that
 // runs with the Caller the guard built for the request (the one REST hands Invoke). It
 // answers whom the request runs as. The error is a gRPC status for FromError: NotFound for an
 // rpc the policy leaves out, Unauthenticated without a session, PermissionDenied when a
@@ -122,10 +122,8 @@ func (g *Gateway) AuthorizeHTTP(r *http.Request, rpc string, req proto.Message) 
 		return "", status.Errorf(codes.NotFound, "the rpc %s is not served", rpc)
 	}
 	c := CallerOf(r.Context())
-	if !ChangesNothing(rp, req, g.opts.Builtin) || (g.settings.AllowRemote && RunsCallerCode(rp)) {
-		if err := g.allowWrite(r.Context(), "http", c); err != nil {
-			return "", err
-		}
+	if err := g.gate(r.Context(), "http", c, rp, req); err != nil {
+		return "", err
 	}
 	if g.opts.Authorize == nil {
 		return "", nil
