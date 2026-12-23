@@ -1,7 +1,6 @@
 package protocol
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -138,8 +137,10 @@ func (l *CallLog) middleware(next mcp.MethodHandler) mcp.MethodHandler {
 func (l *CallLog) record(ctx context.Context, req *mcp.CallToolRequest, start time.Time, took time.Duration, res mcp.Result, err error) {
 	transport, key, client := sessionOf(ctx, req)
 	c := &logCall{LoggedCall: LoggedCall{Time: start, Tool: req.Params.Name, Duration: took}}
+	nothing := keepsNothing(c.Tool)
 	if n, _ := ctx.Value(noteKey{}).(*CallNote); n != nil {
 		c.Person, c.Grant = n.Person, n.Grant
+		nothing = nothing || n.Private
 	}
 	text := ""
 	if err != nil {
@@ -156,7 +157,10 @@ func (l *CallLog) record(ctx context.Context, req *mcp.CallToolRequest, start ti
 		}
 	}
 	c.ResultBytes = len(text)
-	if !keepsNothing(c.Tool) && !asksPrivate(req.Params.Arguments) {
+	if nothing && c.Error != "" {
+		c.Error = errorCode(text) // the message can quote what the caller sent
+	}
+	if !nothing {
 		c.Arguments, c.ArgumentsCut = keep(req.Params.Arguments, maxLogArguments)
 		if err == nil {
 			c.Result, c.ResultCut = keep([]byte(text), maxLogResult)
@@ -295,6 +299,17 @@ func errorText(text string) string {
 	return text
 }
 
+// errorCode is the code of a tool error's JSON, else "error".
+func errorCode(text string) string {
+	var e struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal([]byte(text), &e) == nil && e.Code != "" {
+		return words.Cut(e.Code, 60)
+	}
+	return "error"
+}
+
 func newLogID() string {
 	var b [6]byte
 	_, _ = rand.Read(b[:])
@@ -325,15 +340,7 @@ var lessonMethods = []string{
 	"/ahto.task.v1.TaskService/NoteRole", "/ahto.task.v1.TaskService/GetRole", "/ahto.task.v1.TaskService/ClaimRole", "/ahto.task.v1.TaskService/TakeOverRole",
 }
 
-// argPrivate is the request field that asks for what is private to somebody else, in both
-// spellings protobuf JSON reads. A call that sets it is kept by the call log in no form, and
-// no tool's input schema names it: it is for the owner's console, not for agents.
-const argPrivate, argPrivateJSON = "include_private", "includePrivate"
-
-func asksPrivate(args []byte) bool {
-	return bytes.Contains(args, []byte(argPrivate)) || bytes.Contains(args, []byte(argPrivateJSON))
-}
-
-// keepsNothing reports whether a tool's arguments and result are kept in no form: a tool
-// whose rpc is Secret (the identity tools, an invite, a one-time code).
+// keepsNothing reports whether a tool's arguments and result are kept in no form, and of an
+// error only its code: a tool whose rpc is Secret (the identity tools, an invite, a one-time
+// code, a role's record).
 func keepsNothing(tool string) bool { return secretTools()[tool] }

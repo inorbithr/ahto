@@ -3,7 +3,8 @@ package task
 // A lesson is an entry of a role's log that says what to do, when, and on what proof
 // (atlas/rfc/0068). It is private to the role: its words are answered to the holder's lease
 // token, or to a call that asks with include_private, which the gateway keeps for the admin
-// grant. Every other answer says how many it left out.
+// grant (and with sign-in off, on a gateway open to other machines, for the write token). Every
+// other answer says how many it left out. No refusal quotes a lesson's words.
 
 import (
 	"crypto/rand"
@@ -135,11 +136,11 @@ func checkLesson(ev *roleEvent) error {
 	case ev.Text == "":
 		return errors.New("a lesson needs text: what to do")
 	case ev.Standing != lessonActive && ev.Standing != lessonProposed:
-		return fmt.Errorf("standing %q is not one of %s, %s", ev.Standing, lessonActive, lessonProposed)
+		return fmt.Errorf("standing is not one of %s, %s", lessonActive, lessonProposed)
 	case ev.Standing == lessonActive && ev.Said == "":
 		return errors.New("a lesson is active only with the owner's own sentence in said; without it, it is proposed")
 	case ev.Scope != lessonScope:
-		return fmt.Errorf("scope %q is not %s: a lesson cannot be shared yet", ev.Scope, lessonScope)
+		return fmt.Errorf("scope is not %s: a lesson cannot be shared yet", lessonScope)
 	case !slices.ContainsFunc(ev.Refs, func(r roleRef) bool { return slices.Contains(proof, r.Kind) && r.Ref != "" }):
 		return errors.New("a lesson needs its proof in refs: " + need)
 	case ev.ExpiresAt != nil && timestamppb.New(*ev.ExpiresAt).CheckValid() != nil:

@@ -175,7 +175,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	}
 	// A read that asks for what is private to somebody else (the lessons of a role) needs
 	// admin, whatever the rpc itself needs (atlas/rfc/0068).
-	if roles&RoleAdmin == 0 && flag(req, "include_private") {
+	if roles&RoleAdmin == 0 && protocol.AsksPrivate(req) {
 		return "", deny(m, g.Person, cur.cred, errNeeds(optionsv1.Need_NEED_ADMIN, roles))
 	}
 	// One rule for every rpc: admin may call everything; a write grant is met by its bit and

@@ -511,7 +511,7 @@ error) and its proof (`refs`). With the owner's sentence in `said` and the messa
 stays `proposed`. A lesson is private to its role: only the holder's lease token opens it in `GetRole`,
 and a new holder gets it with the claim. Every other answer (`GetRole`, `ListHistory`, `WatchTasks`,
 `Export`) leaves lessons out and counts them in `lessons_withheld`; `include_private` answers them to
-the admin grant. ahto keeps lessons and gives none by itself: the agent's client does
+the admin grant, or with sign-in off on a gateway with `protocol.allow_remote`, to the write token. ahto keeps lessons and gives none by itself: the agent's client does
 ([RFC 0068](../atlas/rfc/0068-lessons-in-the-role-record.md)). `ClaimRole` answers `entry_kinds`, the
 kinds this ahto takes, for a client that keeps its own copy of the log.
 
@@ -656,7 +656,8 @@ listen address behind a proxy on the same machine, a caller on this machine, and
 proxy that forwards every visitor, and the gateway cannot see whether a proxy checked who its
 callers are. A write without the token fails with `PermissionDenied`, reason `remote_write`, and
 says how to fix it: turn sign-in on, or set `protocol.write_token` and send it. It holds on REST,
-gRPC, MCP, WebSocket and MQTT. Reads, a signed-in gateway and a gateway without `allow_remote` are
+gRPC, MCP, WebSocket and MQTT. A read with `include_private` (a role's lessons) needs the token too,
+with the same reason. Other reads, a signed-in gateway and a gateway without `allow_remote` are
 as before. With no `protocol.write_token` set, `ahto serve` mints one at the first start and keeps
 it at 0600 under the data dir, as for a loopback gateway; `ahto write-token` prints it (in a
 container, `docker exec <name> ahto write-token`). The web app the gateway serves is not handed

@@ -224,7 +224,23 @@ func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 	return tool
 }
 
-// withoutPrivate is an input schema less include_private (argPrivate).
+// argPrivate is the request field that asks for what is private to somebody else: a role's
+// lessons (atlas/rfc/0068). It needs the admin grant, or with sign-in off on a gateway open to
+// other machines the write token (gate).
+const argPrivate = "include_private"
+
+// AsksPrivate says whether the decoded request sets include_private.
+func AsksPrivate(req proto.Message) bool {
+	if req == nil {
+		return false
+	}
+	m := req.ProtoReflect()
+	fd := m.Descriptor().Fields().ByName(argPrivate)
+	return fd != nil && fd.Kind() == protoreflect.BoolKind && !fd.IsList() && m.Get(fd).Bool()
+}
+
+// withoutPrivate is an input schema less include_private: it is for the owner's console, and
+// no tool names it to an agent.
 func withoutPrivate(schema map[string]any) map[string]any {
 	if props, ok := schema["properties"].(map[string]any); ok {
 		delete(props, argPrivate)
@@ -293,6 +309,9 @@ func (g *Gateway) call(rpc *transcode.Rpc, structured bool) mcp.ToolHandler {
 			return toolError(err), nil
 		}
 		mcpDefaults(msg)
+		if n, _ := ctx.Value(noteKey{}).(*CallNote); n != nil {
+			n.Private = AsksPrivate(msg)
+		}
 		raw, err := g.Call(ctx, SurfaceMCP, rpc, msg)
 		if err == nil && paged {
 			raw, err = g.pageLines(ctx, rpc, msg, raw, maxBytes)

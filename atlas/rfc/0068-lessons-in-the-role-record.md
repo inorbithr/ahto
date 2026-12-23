@@ -162,7 +162,9 @@ service or migration. What the code decides where this text left it open:
   holder reads its lessons from `GetRole` or from the claim, so a second way with a token has no use. Narrower than
   "Decided", point 3. A new holder gets them in the answer of `ClaimRole` or `TakeOverRole`; a release answers none.
 - **The admin check is the gateway's**, one rule for every request with `include_private` (`src/identity/authorize.go`), next
-  to the one for a task's form. With sign-in off every caller is the owner's machine, as for the rest of the record.
+  to the one for a task's form. With sign-in off there is no grant to ask for. A gateway open to other machines
+  (`protocol.allow_remote`) then asks for its write token, by the rule a write meets (ADR 0071): where a caller sits proves
+  nothing behind a proxy. A gateway that only this machine reaches answers its callers.
 - **No tool's description names `include_private`** (MCP). It works when sent; see "Limits".
 - **The token stays out of URLs:** `GetRole` has a second route, `POST /v1/roles/read`.
 - **`WatchTasks` tells its number with the next event it sends**, so a client that expects an event in each message still
@@ -175,7 +177,8 @@ service or migration. What the code decides where this text left it open:
 
 **One way out this text had missed.** The gateway keeps the last 1,000 tool calls in memory for the Debugger, with the first
 kilobytes of arguments and answers. That is where a lesson written or read over MCP would have stood, for any admin. It now keeps
-neither for `NoteRole`, `GetRole`, `ClaimRole` and `TakeOverRole`, nor for a call with `include_private`.
+neither for `NoteRole`, `GetRole`, `ClaimRole` and `TakeOverRole`, nor for a call with `include_private`, and of their errors
+only the code, because a message can quote what was sent. It judges the decoded request, not its text.
 
 **For step 2.** A call with an `Idempotency-Key` leaves its answer in the gateway's request record on disk until the key
 expires. Only the same caller gets it again, so it is no way out, but `forget` must clear it as well.

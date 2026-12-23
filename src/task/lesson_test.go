@@ -480,9 +480,12 @@ func TestLessonOverTheGateway(t *testing.T) {
 		}
 	}
 	session := testmcp.Session(t, hs.URL+"/mcp", nil)
-	for tool, args := range map[string]map[string]any{
-		"task_get_role":     {"project": "term", "name": "lead", "token": tokenOfSession("l-gate")},
-		"task_list_history": {"include_private": true},
+	for tool, args := range map[string]any{
+		"task_get_role":     map[string]any{"project": "term", "name": "lead", "token": tokenOfSession("l-gate")},
+		"task_list_history": map[string]any{"include_private": true},
+		"task_export":       json.RawMessage(`{"include\u005fprivate": true}`), // the same name to a JSON reader
+		"task_note_role":    map[string]any{"project": "term", "name": "lead", "session": "l-gate", "epoch": 1, "token": tokenOfSession("l-gate"), "kind": "lesson", "text": "x", "when": lessonDo},
+		"task_claim_role":   map[string]any{"project": "term", "name": "lead", "session": "l-gate", "epoch": lessonDo},
 	} {
 		if _, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args}); err != nil {
 			t.Fatal(err)
@@ -493,13 +496,82 @@ func TestLessonOverTheGateway(t *testing.T) {
 		_, cs, _ := calls.Session(s.ID)
 		for _, c := range cs {
 			n++
-			if strings.Contains(c.Arguments+c.Result, lessonDo) {
-				t.Errorf("the call log keeps the lesson: %s %s", c.Arguments, c.Result)
+			if strings.Contains(c.Arguments+c.Result+c.Error, lessonDo) || c.Arguments+c.Result != "" {
+				t.Errorf("the call log keeps words of %s: %q %q %q", c.Tool, c.Arguments, c.Result, c.Error)
+			}
+			if bad := c.Tool == "task_note_role" || c.Tool == "task_claim_role"; bad != (c.Error == "invalid_argument") {
+				t.Errorf("%s: error %q", c.Tool, c.Error)
 			}
 		}
 	}
-	if n != 2 {
+	if n != 5 {
 		t.Fatalf("the call log has %d calls", n)
+	}
+}
+
+// With sign-in off, a gateway open to other machines answers no lesson to a caller without the
+// write token, wherever the caller sits: a loopback socket proves nothing behind a proxy (ADR
+// 0071). A read that does not ask for them is served as before.
+func TestLessonOnAGatewayOpenToTheNetwork(t *testing.T) {
+	const writeToken = "0123456789abcdef0123456789abcdef"
+	for _, remote := range []bool{true, false} {
+		st := lessonStore(t, "l-open")
+		local, err := NewServer(st, nil).Local()
+		if err != nil {
+			t.Fatal(err)
+		}
+		set := protocol.Settings{WriteToken: writeToken}
+		if remote {
+			set.AllowRemote, set.Listen = true, "0.0.0.0:8080"
+		}
+		g, err := protocol.New(t.Context(), set, protocol.Options{Version: "test", Logger: zerolog.Nop(), Local: []protocol.Local{local}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(g.Close)
+		from := []string{"127.0.0.1:4000"}
+		if remote {
+			from = append(from, "203.0.113.9:4000")
+		}
+		for _, addr := range from {
+			for _, c := range []struct{ method, path, body, private string }{
+				{"GET", "/v1/roles?project=term&name=lead", "", "&include_private=true"},
+				{"POST", "/v1/roles/read", `{"project":"term","name":"lead"}`, `{"project":"term","name":"lead","include_private":true}`},
+				{"GET", "/v1/tasks/history?page_size=10", "", "&include_private=true"},
+				{"GET", "/v1/tasks/export?", "", "include_private=true"},
+				{"GET", "/v1/tasks/watch?after_hlc=0", "", "&include_private=true"},
+			} {
+				call := func(private bool, token string) (int, string) {
+					path, body := c.path, c.body
+					if private && c.method == "GET" {
+						path += c.private
+					} else if private {
+						body = c.private
+					}
+					ctx, stop := context.WithTimeout(t.Context(), 300*time.Millisecond) // ends the watch
+					defer stop()
+					r := httptest.NewRequestWithContext(ctx, c.method, "http://localhost:8080"+path, strings.NewReader(body))
+					r.RemoteAddr = addr
+					r.Header.Set("Content-Type", "application/json")
+					if token != "" {
+						r.Header.Set(protocol.WriteHeader, token)
+					}
+					w := httptest.NewRecorder()
+					g.Router().ServeHTTP(w, r)
+					return w.Code, w.Body.String()
+				}
+				if code, body := call(false, ""); code != http.StatusOK || strings.Contains(body, lessonDo) {
+					t.Errorf("remote %v, %s %s %s: %d %s", remote, addr, c.method, c.path, code, body)
+				}
+				code, body := call(true, "")
+				if served := code == http.StatusOK && strings.Contains(body, lessonDo); served == remote || remote && (code != http.StatusForbidden || !strings.Contains(body, protocol.ReasonRemoteWrite)) {
+					t.Errorf("remote %v, %s %s %s, private without the token: %d %s", remote, addr, c.method, c.path, code, body)
+				}
+				if code, body := call(true, writeToken); code != http.StatusOK || !strings.Contains(body, lessonDo) {
+					t.Errorf("remote %v, %s %s %s, private with the token: %d %s", remote, addr, c.method, c.path, code, body)
+				}
+			}
+		}
 	}
 }
 

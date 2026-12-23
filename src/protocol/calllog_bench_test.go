@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 )
 
 // BenchmarkCallLogRecord is what the call log costs one MCP tool call: a small question with
@@ -24,4 +26,27 @@ func BenchmarkCallLogRecord(b *testing.B) {
 			}
 		})
 	}
+}
+
+// BenchmarkAsksPrivate is what the check for include_private costs a call: a request that has
+// the field, and one that does not.
+func BenchmarkAsksPrivate(b *testing.B) {
+	b.Run("has it", func(b *testing.B) {
+		m := &taskv1.GetRoleRequest{Project: "acme", Name: "lead", IncludePrivate: true}
+		b.ReportAllocs()
+		for b.Loop() {
+			if !AsksPrivate(m) {
+				b.Fatal("not seen")
+			}
+		}
+	})
+	b.Run("has it not", func(b *testing.B) {
+		m := &taskv1.NoteRoleRequest{Project: "acme", Name: "lead"}
+		b.ReportAllocs()
+		for b.Loop() {
+			if AsksPrivate(m) {
+				b.Fatal("seen")
+			}
+		}
+	})
 }
