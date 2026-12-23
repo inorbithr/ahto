@@ -472,7 +472,7 @@ func inBuilds(service, version string) string {
 
 // traceFilter narrows findTraces.
 type traceFilter struct {
-	// Only keeps the traces whose root, and whose error message, are from these builds.
+	// Only keeps the traces whose root, and whose first failed span, are from these builds.
 	Only          *buildSet
 	Service       string
 	ErrorsOnly    bool
@@ -527,7 +527,7 @@ func (st *Store) findTraces(ctx context.Context, f traceFilter, offset, size int
 	where, args := f.Only.and(tracesCTE(build), []any{f.TraceID, f.TraceID, f.Service, f.Service, f.ErrorsOnly, f.MinDurationUS, f.SinceUS, q, q},
 		"service", "version")
 	if f.Only != nil {
-		where += ` AND (error_message = '' OR ` + inBuilds("error_service", "error_version") + `)`
+		where += ` AND (NOT error OR ` + inBuilds("error_service", "error_version") + `)`
 		args = append(args, f.Only.Services, f.Only.Versions)
 	}
 	rows, err := st.db.QueryContext(ctx, where+`

@@ -170,3 +170,96 @@ func TestSitesAndProbesByCommit(t *testing.T) {
 		t.Errorf("RemoveProbe of an open build's probe: %v", err)
 	}
 }
+
+// A crash's id is a hash of the build and the text, so who guesses those can ask for it: a
+// withheld record is answered as one that is not there, by id and in a list.
+func TestSingleRecordsOfAWithheldBuild(t *testing.T) {
+	st := openStore(t)
+	hs := httptest.NewServer(st.Handler())
+	t.Cleanup(hs.Close)
+	s := NewServer(st, nil, twoRepos{})
+	s.SetOpenRepository(func(id string) bool { return id == "open" })
+	attrs := func(service, rev string) string {
+		return fmt.Sprintf(`"resource":{"attributes":[{"key":"service.name","value":{"stringValue":%q}},{"key":"service.version","value":{"stringValue":"v1"}},{"key":"vcs.revision","value":{"stringValue":%q}}]}`, service, rev)
+	}
+	// span is one span of a trace; status 2 is a failure, here without a message.
+	span := func(service, rev, trace, id, parent string, status int) string {
+		return fmt.Sprintf(`{%s,"scopeSpans":[{"spans":[{"traceId":%q,"spanId":%q,"parentSpanId":%q,"name":"op","startTimeUnixNano":"1764493200000000000","endTimeUnixNano":"1764493200100000000","status":{"code":%d}}]}]}`,
+			attrs(service, rev), trace, id, parent, status)
+	}
+	send := func(spans ...string) {
+		t.Helper()
+		if code, b := post(t, hs.URL+"/v1/traces", "application/json", []byte(`{"resourceSpans":[`+strings.Join(spans, ",")+`]}`), false); code != 200 {
+			t.Fatalf("traces: %d %s", code, b)
+		}
+	}
+	traces := map[string]string{ // what each one has of the listed build
+		"root":   strings.Repeat("1a", 16),
+		"inner":  strings.Repeat("2b", 16),
+		"failed": strings.Repeat("3c", 16),
+		"log":    strings.Repeat("4d", 16),
+	}
+	openTrace := strings.Repeat("5e", 16)
+	const text = "panic: secret plan\n\ngoroutine 1 [running]:\nmain.main()\n\t/build/main.go:17 +0x1d\n"
+	sendLog(t, hs.URL, "listed", "v1", listedRev, "hello")
+	sendLog(t, hs.URL, "api", "v1", openRev, "hello")
+	other := openStore(t) // names the crash as anyone can who knows the text
+	r, err := NewServer(other, nil, twoRepos{}).ReportCrash(t.Context(), &debugv1.ReportCrashRequest{Service: "listed", Version: "v1", Text: text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	crash := r.GetCrash().GetId()
+	ask := func(ctx context.Context) map[string]string {
+		out := map[string]string{}
+		_, err := s.GetCrash(ctx, &debugv1.GetCrashRequest{Id: crash})
+		out["crash"] = fmt.Sprint(err)
+		for name, id := range traces {
+			_, err := s.GetTrace(ctx, &debugv1.GetTraceRequest{TraceId: id})
+			out[name] = fmt.Sprint(err)
+		}
+		return out
+	}
+	before := ask(filtered(t))
+
+	if r, err = s.ReportCrash(t.Context(), &debugv1.ReportCrashRequest{Service: "listed", Version: "v1", Text: text}); err != nil || r.GetCrash().GetId() != crash {
+		t.Fatalf("the crash is not the guessed one: %v, %v", r, err)
+	}
+	send(span("listed", listedRev, traces["root"], "aaaaaaaaaaaaaaaa", "", 0),
+		span("api", openRev, traces["inner"], "bbbbbbbbbbbbbbbb", "", 0), span("listed", listedRev, traces["inner"], "cccccccccccccccc", "bbbbbbbbbbbbbbbb", 0),
+		span("api", openRev, traces["failed"], "dddddddddddddddd", "", 0), span("listed", listedRev, traces["failed"], "eeeeeeeeeeeeeeee", "dddddddddddddddd", 2),
+		span("api", openRev, traces["log"], "ffffffffffffffff", "", 0),
+		span("api", openRev, openTrace, "abababababababab", "", 2))
+	log := fmt.Sprintf(`{"resourceLogs":[{%s,"scopeLogs":[{"logRecords":[{"timeUnixNano":"1764493200000000000","traceId":%q,"body":{"stringValue":"secret"}}]}]}]}`, attrs("listed", listedRev), traces["log"])
+	if code, b := post(t, hs.URL+"/v1/logs", "application/json", []byte(log), false); code != 200 {
+		t.Fatalf("logs: %d %s", code, b)
+	}
+	after := ask(filtered(t))
+	for what, err := range before {
+		if after[what] != err || !strings.Contains(err, "is not in the debug store") {
+			t.Errorf("%s: a filtered caller tells a withheld record from none:\n %s\n %s", what, err, after[what])
+		}
+	}
+	for what, err := range ask(t.Context()) {
+		if err != "<nil>" {
+			t.Errorf("%s for any other caller: %s", what, err)
+		}
+	}
+	if _, err := s.GetTrace(filtered(t), &debugv1.GetTraceRequest{TraceId: openTrace}); err != nil {
+		t.Errorf("an open trace for a filtered caller: %v", err)
+	}
+
+	// In a list, that a withheld span failed is not told either, also when it gave no message.
+	for _, only := range []bool{false, true} {
+		found, err := s.FindTraces(filtered(t), &debugv1.FindTracesRequest{ErrorsOnly: only})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := map[string]bool{}
+		for _, tr := range found.GetTraces() {
+			ids[tr.GetTraceId()] = true
+		}
+		if ids[traces["failed"]] || ids[traces["root"]] || !ids[openTrace] || ids[traces["inner"]] == only {
+			t.Errorf("traces for a filtered caller, errors only %v: %v", only, found)
+		}
+	}
+}

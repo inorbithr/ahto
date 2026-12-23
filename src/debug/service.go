@@ -441,22 +441,32 @@ func (s *Server) GetTrace(ctx context.Context, req *debugv1.GetTraceRequest) (*d
 	if !traceIDRe.MatchString(id) {
 		return nil, status.Error(codes.InvalidArgument, "trace_id must be 32 hex digits")
 	}
-	rows, _, err := st.findTraces(ctx, traceFilter{TraceID: id}, 0, 1)
-	if err != nil {
-		return nil, internal(err)
+	c := s.coder(st)
+	var rows []traceRow
+	var spans []spanRow
+	var logs []logRow
+	found := false
+	if err := c.judged(ctx, func(only *buildSet) (err error) {
+		if rows, _, err = st.findTraces(ctx, traceFilter{TraceID: id, Only: only}, 0, 1); err != nil {
+			return err
+		}
+		if spans, err = st.spans(ctx, id); err != nil {
+			return err
+		}
+		if logs, _, err = st.logs(ctx, logFilter{TraceID: id, Oldest: true}, 0, maxTraceLogs); err != nil {
+			return err
+		}
+		// One span or log of a withheld build withholds the trace, as the gateway does.
+		found = len(rows) > 0 &&
+			!slices.ContainsFunc(spans, func(r spanRow) bool { return !only.has(r.Service, r.Version) }) &&
+			!slices.ContainsFunc(logs, func(r logRow) bool { return !only.has(r.Service, r.Version) })
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	if len(rows) == 0 {
+	if !found {
 		return nil, status.Errorf(codes.NotFound, "trace %s is not in the debug store (it keeps %d days)", id, st.RetentionDays())
 	}
-	spans, err := st.spans(ctx, id)
-	if err != nil {
-		return nil, internal(err)
-	}
-	logs, _, err := st.logs(ctx, logFilter{TraceID: id, Oldest: true}, 0, maxTraceLogs)
-	if err != nil {
-		return nil, internal(err)
-	}
-	c := s.coder(st)
 	resp := &debugv1.GetTraceResponse{Summary: summary(ctx, c, rows[0])}
 	for _, r := range spans {
 		sp := &debugv1.Span{SpanId: r.SpanID, ParentSpanId: r.Parent, Name: r.Name, Service: r.Service, Kind: r.Kind,
@@ -580,15 +590,25 @@ func (s *Server) GetCrash(ctx context.Context, req *debugv1.GetCrashRequest) (*d
 	if err != nil {
 		return nil, err
 	}
-	r, err := st.crash(ctx, req.GetId())
-	if errors.Is(err, errNotFound) {
+	cd := s.coder(st)
+	var r crashRow
+	found := false
+	if err := cd.judged(ctx, func(only *buildSet) (err error) {
+		r, err = st.crash(ctx, req.GetId())
+		if errors.Is(err, errNotFound) {
+			found = false
+			return nil
+		}
+		// The id says which crash it is, so a withheld one has the answer of one that is not there.
+		found = err == nil && only.has(r.Service, r.Version)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	if !found {
 		return nil, status.Errorf(codes.NotFound, "crash %q is not in the debug store (it keeps %d days)", req.GetId(), st.RetentionDays())
 	}
-	if err != nil {
-		return nil, internal(err)
-	}
 	c := parseCrash(r.Raw)
-	cd := s.coder(st)
 	resp := &debugv1.GetCrashResponse{Summary: s.crashSummary(ctx, cd, r, c), TraceId: r.TraceID, Raw: r.Raw}
 	if len(c.Goroutines) > 0 {
 		g := c.Goroutines[0]

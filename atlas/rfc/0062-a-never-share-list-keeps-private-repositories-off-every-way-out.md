@@ -541,6 +541,10 @@ answered as one that names none that exists, before anything else is looked up. 
 of its build, so each file of it is judged by the commit its sender named (`revision` of `POST /v1/sites`, which
 `probebuild publish` fills in from git), and one that names none is as if it had not been sent.
 
+A crash and a trace asked for by id are judged in the same place, so a withheld one has the answer of one
+that is not there: a crash's id is a hash of the build and the text, which a caller can guess. That a
+withheld span failed is not told either, also when it gave no message: the trace is left out of the list.
+
 **Open streams.** A stream asks for the list on each message, so a list set or changed while the stream
 is open holds for what it sends next. A unary answer with no list is not touched.
 

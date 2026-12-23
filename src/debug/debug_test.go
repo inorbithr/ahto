@@ -475,15 +475,15 @@ func TestIngest(t *testing.T) {
 		}
 		id = r.GetCrash().GetId()
 	}
-	got, err := s.GetCrash(ctx, &debugv1.GetCrashRequest{Id: id})
+	if _, err := s.GetCrash(ctx, &debugv1.GetCrashRequest{Id: id}); status.Code(err) != codes.NotFound {
+		t.Fatalf("a crash reported with a tag only, for a filtered caller: %v", err)
+	}
+	got, err := s.GetCrash(t.Context(), &debugv1.GetCrashRequest{Id: id})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.GetSummary().GetCount() != 3 || got.GetSummary().GetSource() != "report" || got.GetCrashing().GetId() != 21 || len(got.GetGroups()) != 3 {
 		t.Fatalf("crash %v", got)
-	}
-	if from := got.GetSummary().GetBuiltFrom(); len(from) != 0 {
-		t.Fatalf("a crash reported with a tag only is built from %q", from)
 	}
 	if top := got.GetSummary().GetTop().GetCode(); top.GetPath() != "internal/cart/cart.go" || top.GetCommit() != rev {
 		t.Fatalf("top code %v", top)
@@ -527,16 +527,18 @@ func TestSummaryNamesTheErrorBuild(t *testing.T) {
 	t.Cleanup(hs.Close)
 	span := `{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":%q}},{"key":"service.version","value":{"stringValue":%q}}]},` +
 		`"scopeSpans":[{"spans":[{"traceId":"5b8efff798038103d269b633813fc60c","spanId":%q,"parentSpanId":%q,"name":"s","startTimeUnixNano":"1764493200000000000","endTimeUnixNano":"1764493200100000000"%s}]}]}`
-	body := `{"resourceSpans":[` + fmt.Sprintf(span, "shop", rev, "eee19b7ec3c1b173", "", "") + `,` +
-		fmt.Sprintf(span, "billing", "v9", "eee19b7ec3c1b174", "eee19b7ec3c1b173", `,"status":{"code":2,"message":"boom"}`) + `]}`
+	body := `{"resourceSpans":[` + fmt.Sprintf(span, "shop", openRev, "eee19b7ec3c1b173", "", "") + `,` +
+		fmt.Sprintf(span, "billing", listedRev, "eee19b7ec3c1b174", "eee19b7ec3c1b173", `,"status":{"code":2,"message":"boom"}`) + `]}`
 	if code, got := post(t, hs.URL+"/v1/traces", "application/json", []byte(body), false); code != http.StatusOK {
 		t.Fatalf("traces: %d %s", code, got)
 	}
-	tr, err := NewServer(st, nil, lake{}).GetTrace(filtered(t), &debugv1.GetTraceRequest{TraceId: "5b8efff798038103d269b633813fc60c"})
+	srv := NewServer(st, nil, twoRepos{})
+	srv.SetOpenRepository(func(string) bool { return true })
+	tr, err := srv.GetTrace(filtered(t), &debugv1.GetTraceRequest{TraceId: "5b8efff798038103d269b633813fc60c"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum := tr.GetSummary(); !slices.Equal(sum.GetBuiltFrom(), []string{"r1"}) || sum.GetErrorMessage() != "boom" || len(sum.GetErrorBuiltFrom()) != 0 {
+	if sum := tr.GetSummary(); !slices.Equal(sum.GetBuiltFrom(), []string{"open"}) || sum.GetErrorMessage() != "boom" || !slices.Equal(sum.GetErrorBuiltFrom(), []string{"listed"}) {
 		t.Fatalf("summary %v", sum)
 	}
 }
