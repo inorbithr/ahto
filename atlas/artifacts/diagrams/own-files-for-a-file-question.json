@@ -1,0 +1,110 @@
+{
+  "artifact": "art-a223f875a2c8b67f96f3",
+  "edges": [
+    {
+      "from": "agent",
+      "label": "asks",
+      "style": "call",
+      "to": "tool"
+    },
+    {
+      "from": "tool",
+      "label": "HeadRows, HeadUsesOf",
+      "state": "new",
+      "style": "call",
+      "to": "idx"
+    },
+    {
+      "from": "warm",
+      "label": "fills",
+      "state": "changed",
+      "style": "data",
+      "to": "idx"
+    },
+    {
+      "from": "tool",
+      "label": "reads",
+      "state": "new",
+      "style": "data",
+      "to": "own"
+    },
+    {
+      "from": "tool",
+      "label": "only when the index cannot say",
+      "state": "changed",
+      "style": "data",
+      "to": "all"
+    }
+  ],
+  "height": 320,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "impact, relevant_tests, explain_change",
+      "h": 64,
+      "id": "agent",
+      "kind": "agent",
+      "name": "Agent",
+      "w": 190,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "src/source/agenttools.go",
+      "h": 64,
+      "id": "tool",
+      "kind": "app",
+      "name": "addUses",
+      "state": "changed",
+      "w": 190,
+      "x": 270,
+      "y": 120
+    },
+    {
+      "detail": "names to files of the tree, and the lake files that hold them",
+      "h": 72,
+      "id": "idx",
+      "kind": "app",
+      "name": "Head uses index",
+      "state": "changed",
+      "w": 250,
+      "x": 520,
+      "y": 20
+    },
+    {
+      "detail": "calls, symbol_refs, symbols of this repository",
+      "h": 64,
+      "id": "own",
+      "kind": "file",
+      "name": "Own lake files",
+      "state": "new",
+      "w": 240,
+      "x": 840,
+      "y": 120
+    },
+    {
+      "detail": "every repository in the lake",
+      "h": 64,
+      "id": "all",
+      "kind": "db",
+      "name": "Whole tables",
+      "w": 240,
+      "x": 840,
+      "y": 240
+    },
+    {
+      "detail": "IndexHeadUses, once per manifest",
+      "h": 64,
+      "id": "warm",
+      "kind": "queue",
+      "name": "Warm-up",
+      "state": "changed",
+      "w": 240,
+      "x": 840,
+      "y": 20
+    }
+  ],
+  "text": "Agent (impact, relevant_tests, explain_change)\naddUses (src/source/agenttools.go) (changed)\nHead uses index (names to files of the tree, and the lake files that hold them) (changed)\nOwn lake files (calls, symbol_refs, symbols of this repository) (new)\nWhole tables (every repository in the lake)\nWarm-up (IndexHeadUses, once per manifest) (changed)\nAgent → addUses: asks\naddUses → Head uses index: HeadRows, HeadUsesOf (new)\nWarm-up → Head uses index: fills (changed)\naddUses → Own lake files: reads (new)\naddUses → Whole tables: only when the index cannot say (changed)",
+  "title": "A question about a file reads its own repository's rows",
+  "width": 1096
+}

@@ -2051,6 +2051,80 @@ func TestExplainSymbolScansTheNameOnce(t *testing.T) {
 	}
 }
 
+// TestAgentAnswersDoNotDependOnTheHeadIndex checks that the questions about a file, a diff or a
+// name answer the same rows with the head uses index (which names the files to read) as without
+// it (which reads the tables whole), and that with it no question reads calls or symbol_refs whole.
+func TestAgentAnswersDoNotDependOnTheHeadIndex(t *testing.T) {
+	t.Parallel()
+	srv, id := benchServer(t, agentFixture(t))
+	st, release, err := srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	with, err := st.repo(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-st.indexed
+	if err := st.engine.IndexHeadUses(t.Context(), []*query.Repo{with}); err != nil {
+		t.Fatal(err)
+	}
+	e, err := query.OpenLakes(t.Context(), st.lakes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	without, err := e.Repo(with.Row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := commitArg(t.Context(), with, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	if err := e.Each(t.Context(), `SELECT DISTINCT path FROM tree_files WHERE path IS NOT NULL ORDER BY path`, nil, func(row []any) error {
+		paths = append(paths, row[0].(string))
+		return nil
+	}); err != nil || len(paths) == 0 {
+		t.Fatal(len(paths), err)
+	}
+	asks := []map[string]string{{"name": "Open"}, {"paths": strings.Join(paths, ",")}}
+	for _, p := range paths {
+		asks = append(asks, map[string]string{"path": p})
+	}
+	rows := 0
+	for name, tool := range map[string]agentTool{"impact": impact, "relevant_tests": relevantTests} {
+		for _, args := range asks {
+			args["limit"] = "50"
+			var got [2][][]any
+			for i, r := range []*query.Repo{without, with} {
+				n, err := agentQuery(tool)(t.Context(), r, c, function.BuiltinCall{Args: args})
+				if err != nil {
+					t.Fatal(name, args, err)
+				}
+				if whole := regexp.MustCompile(`JOIN (calls|symbol_refs) `).MatchString(n.SQL); whole == (r == with) {
+					t.Errorf("%s %v: reads a table whole: %v, with the index: %v", name, args, whole, r == with)
+				}
+				res, err := map[bool]*query.Engine{true: st.engine, false: e}[r == with].SQL(t.Context(), n.SQL, n.Args...)
+				n.Release()
+				if err != nil {
+					t.Fatal(name, args, err)
+				}
+				got[i] = res.Rows
+			}
+			rows += len(got[0])
+			if !reflect.DeepEqual(got[0], got[1]) {
+				t.Errorf("%s %v: without the index %v\nwith it %v", name, args, got[0], got[1])
+			}
+		}
+	}
+	if rows < 10 {
+		t.Errorf("only %d rows compared", rows)
+	}
+}
+
 // TestImpactSymbolSignature checks the signature and exported that an impact
 // symbol row carries: a Go method with a pointer receiver, a generic function, an
 // unexported function, and TypeScript functions with and without export.
