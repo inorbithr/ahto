@@ -399,9 +399,9 @@ identity key and the display name of each repository to `forgotten.json` in the 
 | put on or taken off the list after the gc | judged by the list as it is now |
 | never in this lake | served; nothing says what the id means |
 
-Free SQL and the reads that cannot be filtered ask another question, whether the lake holds the rows
-of a listed repository. After a gc it does not, so remembered names do not count there and those reads
-are served again.
+Free SQL and the reads that cannot be filtered ask another question: whether a repository the lake
+holds now is on the list. A collected one has no row in `repositories`, so remembered names do not
+count there.
 
 **Why a file of its own.** The manifest refuses fields it does not know, so an older ahto could not
 open the lake any more. A kept row would show in `ahto repo list --all`, in SQL and in bundles. The
