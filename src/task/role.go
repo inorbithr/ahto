@@ -55,8 +55,8 @@ const (
 
 // Entry kinds, reference kinds and pending states: Term's lists, so a record moves as it is.
 var (
-	roleKinds    = []string{"objective", "decision", "done", "pending", "constraint", "note", "link", "monitor", "worker", "drop"}
-	roleRefKinds = []string{"commit", "pr", "task", "ask", "artifact", "rfc", "adr", "test", "worktree"}
+	roleKinds    = []string{"objective", "decision", "done", "pending", "constraint", "note", "link", "monitor", "worker", entryLesson, "drop"}
+	roleRefKinds = []string{"commit", "pr", "task", "ask", "artifact", "rfc", "adr", "test", "worktree", "history"}
 	roleStates   = []string{"ready", "doing", "blocked", "done"}
 	roleEvents   = []string{"claim", "takeover", "release", "note", "parent"}
 )
@@ -76,6 +76,9 @@ type roleState struct {
 	Epoch  int64       `json:"epoch"`            // +1 at every change of holder
 	Seen   time.Time   `json:"seen"`             // the holder's last claim, renewal or note
 	Notes  int         `json:"notes"`            // handoff-log lines so far, for new keys
+	// Lessons are the log's lessons so far, not in Notes: a log that came back without them
+	// still counts Notes the same, so a new key never meets an old one.
+	Lessons int `json:"lessons,omitempty"`
 	// Parent is the id of the role this one hangs under: set by the first claim that names
 	// one, never moved. NoteAt is when the holder last wrote a note.
 	Parent string    `json:"parent,omitempty"`
@@ -112,6 +115,15 @@ func (rs *roleState) until() time.Time { return rs.Seen.Add(RoleLease) }
 
 func (rs *roleState) live(now time.Time) bool { return rs.Holder != nil && now.Before(rs.until()) }
 
+// count adds a written note to the log's lines.
+func (rs *roleState) count(ev *roleEvent) {
+	if ev.Kind == entryLesson {
+		rs.Lessons++
+	} else {
+		rs.Notes++
+	}
+}
+
 // hop is the number of handoffs so far: the changes of holder after the first.
 func (rs *roleState) hop() int32 { return int32(max(rs.Epoch-1, 0)) }
 
@@ -140,6 +152,15 @@ type roleEvent struct {
 	State     string    `json:"state,omitempty"`
 	BlockedOn string    `json:"blocked_on,omitempty"`
 	TaskID    string    `json:"task_id,omitempty"`
+
+	// The fields of a lesson (lesson.go), empty on every other kind.
+	Standing  string     `json:"standing,omitempty"`
+	When      *roleWhen  `json:"when,omitempty"`
+	Said      string     `json:"said,omitempty"`
+	Scope     string     `json:"scope,omitempty"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Check     string     `json:"check,omitempty"`
+	Salt      string     `json:"salt,omitempty"`
 }
 
 type roleRef struct {
@@ -262,7 +283,7 @@ func foldRole(ops []*op, now time.Time) *roleFold {
 			if st.Holder == nil || ev.By != st.Holder.Session || ev.Epoch != st.Epoch {
 				continue
 			}
-			st.Notes++
+			st.count(ev)
 			if at.After(st.Seen) {
 				st.Seen = at
 			}
@@ -289,7 +310,8 @@ func foldRole(ops []*op, now time.Time) *roleFold {
 
 func (ev *roleEvent) entry(o *op, at time.Time) *taskv1.RoleEntry {
 	e := &taskv1.RoleEntry{Kind: ev.Kind, Key: ev.Key, Text: ev.Text, Why: ev.Why, State: ev.State, BlockedOn: ev.BlockedOn,
-		TaskId: ev.TaskID, By: ev.By, Name: ev.Name, Epoch: ev.Epoch, At: timestamppb.New(at), OpId: o.ID}
+		TaskId: ev.TaskID, By: ev.By, Name: ev.Name, Epoch: ev.Epoch, At: timestamppb.New(at), OpId: o.ID,
+		Standing: ev.Standing, When: ev.When.proto(), Said: ev.Said, Scope: ev.Scope, ExpiresAt: expires(ev.ExpiresAt), Check: ev.Check}
 	for _, r := range ev.Refs {
 		e.Refs = append(e.Refs, &taskv1.RoleRef{Kind: r.Kind, Ref: r.Ref, Title: r.Title})
 	}
@@ -463,7 +485,7 @@ func (st *Store) ClaimRole(ctx context.Context, req *taskv1.ClaimRoleRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	resp := &taskv1.ClaimRoleResponse{}
+	resp := &taskv1.ClaimRoleResponse{EntryKinds: slices.Clone(roleKinds)}
 	var renewed *taskv1.Role
 	err = st.write(ctx, func(w *writer) error {
 		now := st.wall()
@@ -516,7 +538,7 @@ func (st *Store) ClaimRole(ctx context.Context, req *taskv1.ClaimRoleRequest) (*
 	}
 	if resp.Role = renewed; renewed == nil {
 		// A renewal answers the holder and the lease; a new holder reads the log too.
-		if resp.Role, err = st.role(ctx, id, nil, true); err != nil {
+		if resp.Role, err = st.role(ctx, id, nil, roleRead{full: true, token: resp.GetToken()}); err != nil {
 			return nil, err
 		}
 	}
@@ -562,7 +584,7 @@ func (st *Store) TakeOverRole(ctx context.Context, req *taskv1.TakeOverRoleReque
 	if err != nil {
 		return nil, err
 	}
-	if resp.Role, err = st.role(ctx, id, nil, true); err != nil {
+	if resp.Role, err = st.role(ctx, id, nil, roleRead{full: true, token: resp.GetToken()}); err != nil {
 		return nil, err
 	}
 	return resp, nil
@@ -603,7 +625,7 @@ func (st *Store) ReleaseRole(ctx context.Context, req *taskv1.ReleaseRoleRequest
 	if err != nil {
 		return nil, err
 	}
-	r, err := st.role(ctx, id, nil, true)
+	r, err := st.role(ctx, id, nil, roleRead{full: true}) // no lessons: the caller holds nothing now
 	return &taskv1.ReleaseRoleResponse{Role: r}, err
 }
 
@@ -632,23 +654,29 @@ func (st *Store) NoteRole(ctx context.Context, req *taskv1.NoteRoleRequest) (*ta
 			return refusal(ruleRoleNotHolder, "the lease token is missing or wrong: "+rs.heldBy(now))
 		case req.GetEpoch() != rs.Epoch:
 			return staleEpoch(req.GetEpoch(), rs, now)
-		case rs.Notes >= roleEntriesMax:
-			return invalid("the log of %s holds %d lines: hand the role over", id, rs.Notes)
+		case rs.Notes+rs.Lessons >= roleEntriesMax:
+			return invalid("the log of %s holds %d lines: hand the role over", id, rs.Notes+rs.Lessons)
 		}
 		// The log names the holder as the role has it, whatever label the call carried.
 		ev.By, ev.Name, ev.Epoch = rs.Holder.Session, rs.Holder.Name, rs.Epoch
-		if ev.Key == "" && ev.Kind != "drop" {
+		switch {
+		case ev.Key != "" || ev.Kind == "drop":
+		case ev.Kind == entryLesson:
+			if ev.Key, err = lessonKey(); err != nil {
+				return err
+			}
+		default:
 			ev.Key = fmt.Sprintf("%s-%d", ev.Kind, rs.Notes+1)
 		}
 		ev.Person = who(ctx)
 		line := ev.Kind + " " + ev.Key
-		if ev.Text != "" {
+		if ev.Text != "" && ev.Kind != entryLesson { // a lesson's words stand in one place
 			line += ": " + ev.Text
 		}
 		if written, err = w.append(id, "comment", &body{Text: line, Role: ev}); err != nil {
 			return err
 		}
-		rs.Notes++
+		rs.count(ev)
 		rs.Seen, rs.NoteAt = now, now
 		return w.saveRole(id, rs)
 	})
@@ -664,8 +692,13 @@ func (st *Store) NoteRole(ctx context.Context, req *taskv1.NoteRoleRequest) (*ta
 func noteOf(req *taskv1.NoteRoleRequest) (*roleEvent, bool, error) {
 	ev := &roleEvent{Event: "note", By: strings.TrimSpace(req.GetSession()), Kind: req.GetKind(), State: req.GetState()}
 	for field, v := range map[string]string{"session": ev.By, "kind": ev.Kind, "state": ev.State, "key": req.GetKey(), "text": req.GetText(), "why": req.GetWhy(),
-		"blocked_on": req.GetBlockedOn(), "task_id": req.GetTaskId()} {
+		"blocked_on": req.GetBlockedOn(), "task_id": req.GetTaskId(), "standing": req.GetStanding(), "said": req.GetSaid(), "scope": req.GetScope(), "check": req.GetCheck()} {
 		if err := noControl(field, v); err != nil {
+			return nil, false, err
+		}
+	}
+	for _, v := range slices.Concat(req.GetWhen().GetFiles(), req.GetWhen().GetCommands(), req.GetWhen().GetTools()) {
+		if err := noControl("when", v); err != nil {
 			return nil, false, err
 		}
 	}
@@ -697,7 +730,14 @@ func noteOf(req *taskv1.NoteRoleRequest) (*roleEvent, bool, error) {
 		return nil, false, invalid("key %q is not a short word", key)
 	}
 	ev.Key = key
-	field(&ev.Text, req.GetText(), roleTextMax)
+	if n := utf8.RuneCountInString(strings.TrimSpace(req.GetText())); ev.Kind == entryLesson && n > lessonTextMax {
+		return nil, false, invalid("a lesson's text is at most %d characters, this is %d", lessonTextMax, n)
+	}
+	textMax := roleTextMax
+	if ev.Kind == entryLesson {
+		textMax = lessonTextMax
+	}
+	field(&ev.Text, req.GetText(), textMax)
 	field(&ev.Why, req.GetWhy(), roleTextMax)
 	field(&ev.BlockedOn, req.GetBlockedOn(), 120)
 	field(&ev.TaskID, req.GetTaskId(), 120)
@@ -716,10 +756,12 @@ func noteOf(req *taskv1.NoteRoleRequest) (*roleEvent, bool, error) {
 		field(&out.Title, r.GetTitle(), 200)
 		ev.Refs = append(ev.Refs, out)
 	}
-	return ev, hit, nil
+	m, err := lessonFields(ev, req)
+	return ev, hit || m, err
 }
 
-// GetRole reads the role in full: who holds it and the log folded.
+// GetRole reads the role in full: who holds it and the log folded, with the lessons only for
+// the holder's token or include_private.
 func (st *Store) GetRole(ctx context.Context, req *taskv1.GetRoleRequest) (*taskv1.GetRoleResponse, error) {
 	return st.getRole(ctx, req, true)
 }
@@ -732,7 +774,7 @@ func (st *Store) getRole(ctx context.Context, req *taskv1.GetRoleRequest, full b
 		return nil, err
 	}
 	var sum string
-	r, err := st.role(ctx, id, &sum, full)
+	r, err := st.role(ctx, id, &sum, roleRead{full: full, token: req.GetToken(), private: req.GetIncludePrivate()})
 	if err != nil {
 		return nil, err
 	}
@@ -793,7 +835,7 @@ func childView(id string, rs *roleState, depth int32, now time.Time) *taskv1.Rol
 }
 
 // role reads a role outside a write; summary, when not nil, gets a sentence for a person.
-func (st *Store) role(ctx context.Context, id string, summary *string, full bool) (*taskv1.Role, error) {
+func (st *Store) role(ctx context.Context, id string, summary *string, read roleRead) (*taskv1.Role, error) {
 	ops, err := st.ops(ctx, roleOpsQuery, id)
 	if err != nil {
 		return nil, err
@@ -811,11 +853,16 @@ func (st *Store) role(ctx context.Context, id string, summary *string, full bool
 	}
 	out := roleView(id, rs, now)
 	out.Ops, out.Conflict = int32(f.ops), f.conflict
-	if full {
-		for _, k := range slices.SortedFunc(maps.Keys(f.entries), func(a, b string) int { return f.order[a] - f.order[b] }) {
-			out.Entries = append(out.Entries, f.entries[k])
+	lessons := read.full && (read.private || rs.tokenOK(read.token))
+	for _, k := range slices.SortedFunc(maps.Keys(f.entries), func(a, b string) int { return f.order[a] - f.order[b] }) {
+		switch e := f.entries[k]; {
+		case e.GetKind() == entryLesson && !lessons:
+			out.LessonsWithheld++
+		case read.full:
+			out.Entries = append(out.Entries, e)
 		}
-	} else {
+	}
+	if !read.full {
 		out.Restricted = true
 		if h := out.Holder; h != nil {
 			out.Holder = &taskv1.RoleHolder{Name: h.GetName(), Since: h.GetSince()}
@@ -831,9 +878,9 @@ func (st *Store) role(ctx context.Context, id string, summary *string, full bool
 		case rs.Holder == nil:
 			*summary = id + " is free (released), epoch " + fmt.Sprint(rs.Epoch)
 		case rs.live(now):
-			*summary = id + " is " + rs.heldByView(now, full) + fmt.Sprintf(", epoch %d, hop %d", rs.Epoch, rs.hop())
+			*summary = id + " is " + rs.heldByView(now, read.full) + fmt.Sprintf(", epoch %d, hop %d", rs.Epoch, rs.hop())
 		default:
-			*summary = id + " has a lapsed lease: " + rs.heldByView(now, full) + "; a claim takes it"
+			*summary = id + " has a lapsed lease: " + rs.heldByView(now, read.full) + "; a claim takes it"
 		}
 		if out.Conflict != nil {
 			*summary += fmt.Sprintf("; CONFLICT: two holders at epoch %d", out.Conflict.GetEpoch())
@@ -863,7 +910,11 @@ func checkRoleEvent(ev *roleEvent) error {
 	case ev.Event == "note" && !slices.Contains(roleKinds, ev.Kind):
 		return fmt.Errorf("role note kind %q is not one of %s", ev.Kind, strings.Join(roleKinds, ", "))
 	}
-	fields := []string{ev.By, ev.Name, ev.Node, ev.Pane, ev.From, ev.Reason, ev.Person, ev.Kind, ev.Key, ev.Text, ev.Why, ev.State, ev.BlockedOn, ev.TaskID}
+	fields := []string{ev.By, ev.Name, ev.Node, ev.Pane, ev.From, ev.Reason, ev.Person, ev.Kind, ev.Key, ev.Text, ev.Why, ev.State, ev.BlockedOn, ev.TaskID,
+		ev.Standing, ev.Said, ev.Scope, ev.Check, ev.Salt}
+	for _, l := range ev.When.lists() {
+		fields = append(fields, l...)
+	}
 	for _, r := range ev.Refs {
 		fields = append(fields, r.Kind, r.Ref, r.Title)
 	}
@@ -872,7 +923,7 @@ func checkRoleEvent(ev *roleEvent) error {
 			return errors.New("a role event holds a control character")
 		}
 	}
-	return nil
+	return checkLesson(ev)
 }
 
 // reconcileRoles keeps a lease row whose epoch is the fold's or later, with the token hash
