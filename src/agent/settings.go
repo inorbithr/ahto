@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/inorbithr/ahto/src/egress"
 	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/internal/repoglob"
 	"github.com/inorbithr/ahto/src/sandbox"
@@ -81,6 +82,8 @@ type Settings struct {
 	// Dispatch runs agents on other peers of the network, and takes runs from them, in a
 	// sandbox (RFC 0030).
 	Dispatch Dispatch `yaml:"dispatch"`
+	// OSSandbox is the OS-level sandbox of agent programs (RFC 0061).
+	OSSandbox OSSandbox `yaml:"os_sandbox"`
 	// MaxDetachedPerPerson is how many runs one person may have running after their call
 	// ended (RunRequest.keep_running); one more is refused with RESOURCE_EXHAUSTED. 0
 	// turns detaching off. Default DefaultMaxDetachedPerPerson.
@@ -322,6 +325,7 @@ var defaults = map[string]Config{
 // read, so a file or the environment overrides any of it.
 func (s *Settings) SetDefaults() {
 	s.MaxDetachedPerPerson, s.MaxDetached = DefaultMaxDetachedPerPerson, DefaultMaxDetached
+	s.OSSandbox.setDefaults()
 	if s.Default == "" {
 		s.Default = Claude
 	}
@@ -496,6 +500,7 @@ func (s *Settings) Validate() error {
 		errs = append(errs, apiAgent(key, c)...)
 	}
 	errs = append(errs, s.Dispatch.validate()...)
+	s.OSSandbox.validate(bad)
 	if s.MaxDetachedPerPerson < 0 || s.MaxDetached < 0 {
 		errs = append(errs, errors.New("agents.max_detached_per_person and agents.max_detached: 0 or more"))
 	}
@@ -662,7 +667,7 @@ func (d *Dispatch) validate() []error {
 		}
 	}
 	for i, h := range d.EgressHosts {
-		if err := egressName(h); err != nil {
+		if err := egress.CheckName(h); err != nil {
 			errs = append(errs, fmt.Errorf("agents.dispatch.egress_hosts[%d]: %w", i, err))
 		}
 	}

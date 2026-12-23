@@ -93,7 +93,39 @@ per package, in the module that holds it, with `-run` naming the tests, and one 
 the test ids. A package with a whole-package answer runs whole, and so does a changed test
 file, since the lake read the merge base and does not know its new tests. A test file the
 change deleted is reported and skipped. `-j N` sets how many commands run at once (same default
-and sharing as `ahto check run`); `-n` prints them. `relevant_tests` also gives `cargo test` and `npx` commands for Rust and JS or TS tests. The command names its crate (`--manifest-path`) or package (`cd <package> &&`); `check affected` runs each in that folder: one `cargo test` per crate and test target, with the test names after `--`, and one `npx --no-install` job per package and runner with its test files (it never downloads a package). `relevant_tests` also gives `gradle`, `mvn`, `dotnet test` and `ctest` commands for Java or Kotlin, C# and C or C++ tests; `check affected` does not run those: it lists each as a note with its command. It exits 1 when any command fails.
+and sharing as `ahto check run`); `-n` prints them. `relevant_tests` also gives `cargo test` and `npx` commands for Rust and JS or TS tests. The command names its crate (`--manifest-path`) or package (`cd <package> &&`); `check affected` runs each in that folder: one `cargo test` per crate and test target, with the test names after `--`, and one `npx --no-install` job per package and runner with its test files (it never downloads a package). `relevant_tests` also gives `gradle`, `mvn`, `dotnet test` and `ctest` commands for Java or Kotlin, C# and C or C++ tests; `check affected` does not run those: it lists each as a note with its command.
+
+### Exit codes, and what a CI does with them
+
+It is a success only when it knows the change is tested.
+
+| Exit | Meaning | What a CI does |
+|---|---|---|
+| 0 | the change is docs only, or every changed file is covered by a test that ran and passed | nothing more |
+| 1 | a test failed, or the command could not work (no lake, the merge base not in it) | fail |
+| 3 | not sure: it prints `not sure: <reason>; run the whole suite`, after it has run the tests it could | run the whole suite |
+
+```sh
+ahto check affected; code=$?
+if [ "$code" -eq 3 ]; then go test ./...   # your whole suite
+else exit "$code"
+fi
+```
+
+It answers 3 when a changed file that is not docs has no test known to reach it (one that was
+removed or has no parsed language counts too), when `relevant_tests` named a test it cannot run
+(a gradle, mvn, dotnet or ctest line, a test with no command, a test file that is gone), or when
+the change is too big or has a path it cannot send. A file is covered when a test it runs calls
+or uses something in it, or is that test file; the other tests of a changed directory run too but
+cover nothing, and neither does a Go benchmark, which `go test` does not run. It also answers 3
+when a job passes without running a test: `go test` printed `[no test files]` or
+`[no tests to run]` for a package, or `cargo test` printed `running 0 tests` for every target.
+`--dry-run` says the same and exits the same, except for what only a run can know: a failed test,
+or a command that runs no test.
+
+Exit 0 is not a proof. Coverage is per file, not per function, and the lake reads calls and
+references only: a test that reaches the code through a fixture, a framework or a value's method
+may be left out while another test covers the file. Run the whole suite before a release.
 
 Limits:
 
@@ -101,7 +133,7 @@ Limits:
   repositories needs `--repo`.
 - A diff with more ranges than `impact` reads is sent as its changed paths instead. A change
   of more files than that, or one that reaches as many tests as a built-in answers at most,
-  is refused: run the whole suite.
+  is refused with exit 3: run the whole suite.
 - Nothing is cached: `ahto check run` is the command that skips what already passed.
 
 ## Pull request follow-ups (designed, not built)
