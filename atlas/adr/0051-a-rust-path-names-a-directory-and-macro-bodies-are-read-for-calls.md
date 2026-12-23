@@ -109,4 +109,4 @@ trees without Rust stay within noise on ns/op, B/op and allocs/op. The one Rust 
 821 to 890 allocs/op, the price of the longer SQL. On the 551-file repository, explaining
 the 2,042 functions took 189 s against 192 s.
 
-Diagram: art-80560e40666d221c08d7
+Diagram: art-80560e40666d221c08d7 (artifacts/diagrams/rust-glob-use-ties-bare-calls.json)
