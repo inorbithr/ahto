@@ -70,6 +70,9 @@ Decided: the parser, which has the tree, writes on each unresolved Rust call the
 paths of the glob uses its own scope sees, comma-joined, in `calls.import_path`
 (`src/parse/rustglob.go`); the resolution stays `none`. `rustOf` looks the callee up in
 `rx` under each of them, so a name the module imports with `use` is found one step away.
+A module a file imports counts too: `use crate::index;` in the parent makes `index::start()`
+tie for a caller that sees the parent through `use super::*`. `rx` carries these rows for
+one step, joined to its own re-export chain, never to another module import.
 `super` in an inline module is the module that holds it, and `super` at the top of a file
 is the folder's module. No scope is written for a method call, a macro invocation, a name
 bound in the function (parameter, `let`, pattern, closure, nested `fn`), a path that starts
@@ -80,11 +83,24 @@ resolution.
 
 Not handled: a chain of two or more `super` that leaves the file, `#[path]`, modules made
 by a build script, visibility, type references through a glob (calls only), and an inline
-module's own `use` still counts as a re-export of the whole file (`rx` is by file).
+module's own `use` still counts as a re-export of the whole file (`rx` is by file). A module reached
+by that one step is matched on its exact path, not on modules below it.
 
 Not built: leaving out a Rust method call by its parameter's type, as is done for a Go
 parameter. A Rust method's container is the impl type or the trait, and generics, trait
 objects, aliases and `Deref` mean a different written type does not prove a different
 receiver, so it is not a small change.
+
+Measured (2026-12-23, a 551-file Rust repository, base against this change, limit 500):
+of 179,915 untied bare calls 28,194 now carry a glob scope. Of 2,042 top-level functions
+that some such call names, 1,822 had a caller before and 1,949 have one now. Caller rows
+went from 15,504 to 18,952: 3,565 added (2,948 bare, 617 on a `module::name` path) and 117
+dropped, all in two functions that reach the 500-row cap. `relevant_tests` on 20 sampled
+files went from 324 rows to 325 with none dropped. Every added line holds a call of the
+name. A random sample of 60 added bare callers, read by eye with each file's `use` lines,
+had no wrong one. Targeted checks found 2 wrong ones, both in a test module included by
+`#[path]` whose includer defines its own function of that name. 52 files there are included
+that way. Seen on the base and unchanged: a `module::name` call can be tied to more than
+one module of that name.
 
 Diagram: art-80560e40666d221c08d7
