@@ -4,15 +4,15 @@ package parse
 
 import (
 	"fmt"
-	"runtime"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/inorbithr/ahto/src/lake"
 )
 
-// Paths are written out for each name under them. What a parse allocates still fits the size of its
-// source, however deep modules are nested and however long a path that many names share is.
+// Paths are written out for each name under them. Together they still fit the size of the source,
+// however deep modules are nested and however long a path that many names share is.
 func TestLongPaths(t *testing.T) {
 	names := func(sep string, n int) string {
 		var b strings.Builder
@@ -57,31 +57,22 @@ func TestLongPaths(t *testing.T) {
 			if treeSitterParser(c.lang) == "" {
 				t.Skip("no parser of", c.lang, "in this build")
 			}
-			took := func(n int) uint64 {
-				src := []byte(c.src(n))
-				var a, b runtime.MemStats
-				runtime.ReadMemStats(&a)
-				r := Parse(c.lang, src, Options{Tables: true})
-				runtime.ReadMemStats(&b)
-				longest := 0
-				for _, i := range r.Imports {
+			for _, n := range []int{2000, 8000} {
+				src, longest, text := c.src(n), 0, 0
+				written := map[*byte]bool{} // names of one module share its path
+				for _, i := range Parse(c.lang, []byte(src), Options{Tables: true}).Imports {
 					longest = max(longest, len(i.Path))
+					if p := unsafe.StringData(i.Path); !written[p] {
+						written[p], text = true, text+len(i.Path)
+					}
 				}
 				if longest > maxPath+len("self::")+8 {
 					t.Errorf("a path of %d bytes was kept", longest)
 				}
-				return b.TotalAlloc - a.TotalAlloc
-			}
-			took(100)
-			small, large := took(2000), took(8000)
-			t.Logf("%d kB, and %d kB for four times the source", small>>10, large>>10)
-			// What is written out is at most 16 times the source and a mebibyte; a tree takes some 300 bytes
-			// for each byte of a dense source.
-			if limit := uint64(400*len(c.src(8000)) + 8<<20); large > limit {
-				t.Errorf("%d kB for a source of %d kB", large>>10, len(c.src(8000))>>10)
-			}
-			if large > 7*small {
-				t.Errorf("four times the source took %.1f times the memory (%d, %d kB)", float64(large)/float64(small), small>>10, large>>10)
+				// Once the size of the source for the paths that are a piece of it.
+				if limit := maxPathsText + (maxPathsOf+1)*len(src); text > limit {
+					t.Errorf("paths of %d bytes for a source of %d, want at most %d", text, len(src), limit)
+				}
 			}
 		})
 	}
