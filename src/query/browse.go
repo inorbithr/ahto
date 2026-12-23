@@ -388,6 +388,24 @@ func (e *Engine) HoldersOf(ctx context.Context, id string) ([]string, error) {
 	return out, nil
 }
 
+// HoldersOfCommits is the ids of all repositories with each of the commits, sorted, by the commit as
+// it was asked for: whole, or its first 12 hex digits or more. One that no repository has is left
+// out. It is one read of the commits however many are asked for.
+func (e *Engine) HoldersOfCommits(ctx context.Context, commits []string) (map[string][]string, error) {
+	out := make(map[string][]string, len(commits))
+	res, err := e.SQL(ctx, `SELECT DISTINCT q.id, c.repo_id FROM repo_commits c
+JOIN (SELECT unnest(?::VARCHAR[]) AS id) q ON left(c.commit_oid, 12) = left(q.id, 12) AND starts_with(c.commit_oid, q.id)
+WHERE length(q.id) >= 12 ORDER BY ALL`, commits)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range res.Rows {
+		id := row[0].(string)
+		out[id] = append(out[id], row[1].(string))
+	}
+	return out, nil
+}
+
 // HoldersOfPath is the ids of the repositories whose default branch head has a file or a
 // directory at path, sorted: a read that names a path but no repository reads the one
 // repository that has it. It walks every head's tree at once, one query per part of the

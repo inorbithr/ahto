@@ -193,6 +193,28 @@ func setPath(m protoreflect.Message, p []protoreflect.FieldDescriptor, name stri
 	}
 }
 
+// nameBuilds gives each record of a service's text that names no repository this one, since a
+// record with none is held back whole.
+func nameBuilds(m protoreflect.Message, repo string) {
+	for _, f := range buildRecords[m.Descriptor().FullName()] {
+		if fd := m.Descriptor().Fields().ByName(f[0]); f[1] == "" && !m.Has(fd) {
+			m.Mutable(fd).List().Append(protoreflect.ValueOfString(repo))
+		}
+	}
+	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		switch {
+		case fd.IsMap() || fd.Message() == nil:
+		case fd.IsList():
+			for i := range v.List().Len() {
+				nameBuilds(v.List().Get(i).Message(), repo)
+			}
+		default:
+			nameBuilds(v.Message(), repo)
+		}
+		return true
+	})
+}
+
 // Every method of every service: wherever an answer can name a repository, the filter takes a
 // barred one out or refuses the answer, and leaves another one alone.
 func TestNeverShareFiltersEveryAnswer(t *testing.T) {
@@ -231,6 +253,7 @@ func TestNeverShareFiltersEveryAnswer(t *testing.T) {
 							answer := func(name string) (string, error) {
 								out := dynamicpb.NewMessage(md.Output())
 								setPath(out, p, name)
+								nameBuilds(out, open)
 								err := filterAnswer(t, f, c, rpc, out)
 								return answerText(t, out), err
 							}
@@ -301,7 +324,7 @@ func TestNeverShareReadsEveryFrameOfACrash(t *testing.T) {
 	}
 	crash := func(top string, crashing, group []string) *debugv1.GetCrashResponse {
 		return &debugv1.GetCrashResponse{
-			Summary:  &debugv1.CrashSummary{Id: "x", Panic: "text", Top: frames(top)[0]},
+			Summary:  &debugv1.CrashSummary{Id: "x", Panic: "text", Top: frames(top)[0], BuiltFrom: []string{"1"}},
 			Crashing: &debugv1.Goroutine{Frames: frames(crashing...)},
 			Groups:   []*debugv1.GoroutineGroup{{Frames: frames("1")}, {Frames: frames(group...)}},
 			Raw:      "text",
@@ -480,6 +503,9 @@ func TestEveryNamingFieldIsJudged(t *testing.T) {
 		}
 		for _, l := range nameLists(d) {
 			judged[l.fd.Name()] = true
+		}
+		for _, f := range buildRecords[d.FullName()] {
+			judged[f[0]] = true
 		}
 		for i := range d.Fields().Len() {
 			fd := d.Fields().Get(i)

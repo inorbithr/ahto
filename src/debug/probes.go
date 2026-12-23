@@ -172,12 +172,13 @@ WHERE id = ? AND state IN ('pending', 'live')`, st.nowUS(), id); err != nil {
 }
 
 // probes lists probes, newest first, and how many match in all.
-func (st *Store) probes(ctx context.Context, service, state string, offset, size int) ([]probeRow, int, error) {
+func (st *Store) probes(ctx context.Context, only *buildSet, service, state string, offset, size int) ([]probeRow, int, error) {
 	if _, err := st.expireProbes(ctx); err != nil {
 		return nil, 0, err
 	}
 	where := `(? = '' OR service = ?) AND (? = '' OR state = ?)`
 	args := []any{service, service, state, state}
+	where, args = only.and(where, args, "service", "version")
 	rows, err := st.db.QueryContext(ctx, `SELECT `+probeCols+`, count(*) OVER () FROM debug_probes WHERE `+where+
 		` ORDER BY created_us DESC, id DESC LIMIT ? OFFSET ?`, append(args, size, offset)...)
 	if err != nil {
