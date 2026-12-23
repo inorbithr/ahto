@@ -17,7 +17,7 @@
 // A body (a request to a model, an answer) is a list of parts. A part is kept once for its
 // owner and is named by the sha256 of its bytes, so a conversation that repeats in every
 // request is stored once. A client asks HasHistoryParts, sends the missing parts and the
-// events that list them in one PutHistoryBatch, and sending a batch again changes nothing.
+// events that list them in PutHistoryBatch, and sending a batch again changes nothing.
 
 package historyv1
 
@@ -58,8 +58,11 @@ type HistoryServiceClient interface {
 	// Says which of these parts the caller's history does not hold, so only those are sent.
 	HasHistoryParts(ctx context.Context, in *HasHistoryPartsRequest, opts ...grpc.CallOption) (*HasHistoryPartsResponse, error)
 	// Keeps sessions, parts and events. It answers after they are on disk, all of the batch
-	// or none. An id that is kept already changes nothing. A part or an event that is
-	// refused is named in rejected; the rest is kept. Errors: INVALID_ARGUMENT for a batch
+	// or none. An id that is kept already changes nothing unless the event's version is higher,
+	// which replaces the row. A large row may come as several batches, its parts before its
+	// event: a part that no kept event names stays at least 15 minutes, then it may be
+	// removed (only ForgetHistory removes it sooner). A part or an event that is refused is
+	// named in rejected; the rest is kept. Errors: INVALID_ARGUMENT for a batch
 	// over a limit of GetHistoryStatus; RESOURCE_EXHAUSTED with reason store_full only when
 	// the disk is full. The limit history.max_bytes refuses nothing: the oldest history
 	// goes first.
@@ -171,8 +174,11 @@ type HistoryServiceServer interface {
 	// Says which of these parts the caller's history does not hold, so only those are sent.
 	HasHistoryParts(context.Context, *HasHistoryPartsRequest) (*HasHistoryPartsResponse, error)
 	// Keeps sessions, parts and events. It answers after they are on disk, all of the batch
-	// or none. An id that is kept already changes nothing. A part or an event that is
-	// refused is named in rejected; the rest is kept. Errors: INVALID_ARGUMENT for a batch
+	// or none. An id that is kept already changes nothing unless the event's version is higher,
+	// which replaces the row. A large row may come as several batches, its parts before its
+	// event: a part that no kept event names stays at least 15 minutes, then it may be
+	// removed (only ForgetHistory removes it sooner). A part or an event that is refused is
+	// named in rejected; the rest is kept. Errors: INVALID_ARGUMENT for a batch
 	// over a limit of GetHistoryStatus; RESOURCE_EXHAUSTED with reason store_full only when
 	// the disk is full. The limit history.max_bytes refuses nothing: the oldest history
 	// goes first.

@@ -15,7 +15,7 @@
 // A body (a request to a model, an answer) is a list of parts. A part is kept once for its
 // owner and is named by the sha256 of its bytes, so a conversation that repeats in every
 // request is stored once. A client asks HasHistoryParts, sends the missing parts and the
-// events that list them in one PutHistoryBatch, and sending a batch again changes nothing.
+// events that list them in PutHistoryBatch, and sending a batch again changes nothing.
 
 import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
@@ -30,7 +30,7 @@ import type { Message, UnknownEnum } from "@bufbuild/protobuf";
  * Describes the file ahto/history/v1/history.proto.
  */
 export const file_ahto_history_v1_history: GenFile = /*@__PURE__*/
-  fileDesc("Ch1haHRvL2hpc3RvcnkvdjEvaGlzdG9yeS5wcm90bxIPYWh0by5oaXN0b3J5LnYxIsQBCg5IaXN0b3J5U2Vzc2lvbhIKCgJpZBgBIAEoCRIPCgdwcm9ncmFtGAIgASgJEg0KBXRpdGxlGAMgASgJEg8KB3Byb2plY3QYBCABKAkSMgoOZmlyc3RfZXZlbnRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjEKDWxhc3RfZXZlbnRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBmV2ZW50cxgHIAEoBCLoBAoMSGlzdG9yeUV2ZW50EgoKAmlkGAEgASgJEhIKCnNlc3Npb25faWQYAiABKAkSLAoIaGFwcGVuZWQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhAKCHBvc2l0aW9uGAQgASgEEg8KB3Byb2dyYW0YBSABKAkSDQoFbW9kZWwYBiABKAkSDgoGdGhyZWFkGAcgASgJEg4KBnBhcmVudBgIIAEoCRIPCgdwcm9qZWN0GAkgASgJEgwKBGtpbmQYCiABKAkSCwoDd2hvGAsgASgJEgwKBHdob20YDCABKAkSDAoEdG9vbBgNIAEoCRIMCgRmaWxlGA4gASgJEg8KB2NvbW1hbmQYDyABKAkSDAoEdGV4dBgQIAEoCRINCgVlcnJvchgRIAEoCRIMCgRjYWxsGBIgASgJEgsKA3JlZhgTIAEoCRIOCgZzb3VyY2UYFCABKAkSDQoFYnl0ZXMYFSABKAQSEQoJdG9rZW5zX2luGBYgASgEEhIKCnRva2Vuc19vdXQYFyABKAQSFQoNdG9rZW5zX2NhY2hlZBgYIAEoBBITCgtjb3N0X21pY3JvcxgZIAEoBBITCgtkdXJhdGlvbl9tcxgaIAEoBBINCgVwYXJ0cxgbIAMoDBIWCg53aXRoaGVsZF9zbG90cxgcIAMoDRI4ChB3aXRoaGVsZF9yZWFzb25zGB0gAygOMh4uYWh0by5oaXN0b3J5LnYxLkhpc3RvcnlSZWFzb24SMQoJaGVsZF9iYWNrGB4gASgOMh4uYWh0by5oaXN0b3J5LnYxLkhpc3RvcnlSZWFzb24iKwoLSGlzdG9yeVBhcnQSDgoGZGlnZXN0GAEgASgMEgwKBGRhdGEYAiABKAwiZAoQSGlzdG9yeVJlamVjdGlvbhIQCghldmVudF9pZBgBIAEoCRIOCgZkaWdlc3QYAiABKAwSLgoGcmVhc29uGAMgASgOMh4uYWh0by5oaXN0b3J5LnYxLkhpc3RvcnlSZWFzb24iGQoXR2V0SGlzdG9yeVN0YXR1c1JlcXVlc3QipAQKGEdldEhpc3RvcnlTdGF0dXNSZXNwb25zZRIPCgdlbmFibGVkGAEgASgIEhEKCWtlZXBfZGF5cxgCIAEoDRIRCgltYXhfYnl0ZXMYAyABKAQSEgoKdXNlZF9ieXRlcxgEIAEoBBIUCgxwZXJjZW50X2Z1bGwYBSABKA0SLQoJa2VwdF9mcm9tGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIQCghzZXNzaW9ucxgHIAEoBBIOCgZldmVudHMYCCABKAQSDQoFcGFydHMYCSABKAQSGwoTc2l6ZV9yZW1vdmVkX2V2ZW50cxgKIAEoBBIaChJzaXplX3JlbW92ZWRfYnl0ZXMYCyABKAQSMwoPc2l6ZV9yZW1vdmVkX2F0GAwgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIaChJhZ2VfcmVtb3ZlZF9ldmVudHMYDSABKAQSGQoRYWdlX3JlbW92ZWRfYnl0ZXMYDiABKAQSEQoJaGVsZF9iYWNrGA8gASgEEhIKCnN0b3JlX2Z1bGwYECABKAgSFwoPbWF4X2JhdGNoX2J5dGVzGBEgASgNEhgKEG1heF9iYXRjaF9ldmVudHMYEiABKA0SFwoPbWF4X2JhdGNoX3BhcnRzGBMgASgNEhYKDm1heF9wYXJ0X2J5dGVzGBQgASgNEhcKD21heF9oYXNfZGlnZXN0cxgVIAEoDSIpChZIYXNIaXN0b3J5UGFydHNSZXF1ZXN0Eg8KB2RpZ2VzdHMYASADKAwiKgoXSGFzSGlzdG9yeVBhcnRzUmVzcG9uc2USDwoHbWlzc2luZxgBIAMoDCKnAQoWUHV0SGlzdG9yeUJhdGNoUmVxdWVzdBIxCghzZXNzaW9ucxgBIAMoCzIfLmFodG8uaGlzdG9yeS52MS5IaXN0b3J5U2Vzc2lvbhIrCgVwYXJ0cxgCIAMoCzIcLmFodG8uaGlzdG9yeS52MS5IaXN0b3J5UGFydBItCgZldmVudHMYAyADKAsyHS5haHRvLmhpc3RvcnkudjEuSGlzdG9yeUV2ZW50IqIBChdQdXRIaXN0b3J5QmF0Y2hSZXNwb25zZRITCgtrZXB0X2V2ZW50cxgBIAEoDRIUCgxrbm93bl9ldmVudHMYAiABKA0SEgoKa2VwdF9wYXJ0cxgDIAEoDRITCgtrbm93bl9wYXJ0cxgEIAEoDRIzCghyZWplY3RlZBgFIAMoCzIhLmFodG8uaGlzdG9yeS52MS5IaXN0b3J5UmVqZWN0aW9uIlQKGkxpc3RIaXN0b3J5U2Vzc2lvbnNSZXF1ZXN0EhEKCXBhZ2Vfc2l6ZRgBIAEoDRISCgpwYWdlX3Rva2VuGAIgASgJEg8KB3Byb2dyYW0YAyABKAkifQobTGlzdEhpc3RvcnlTZXNzaW9uc1Jlc3BvbnNlEjEKCHNlc3Npb25zGAEgAygLMh8uYWh0by5oaXN0b3J5LnYxLkhpc3RvcnlTZXNzaW9uEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCRISCgp0b3RhbF9zaXplGAMgASgEInoKGExpc3RIaXN0b3J5RXZlbnRzUmVxdWVzdBISCgpzZXNzaW9uX2lkGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoDRISCgpwYWdlX3Rva2VuGAMgASgJEg0KBWtpbmRzGAQgAygJEhQKDG5ld2VzdF9maXJzdBgFIAEoCCJjChlMaXN0SGlzdG9yeUV2ZW50c1Jlc3BvbnNlEi0KBmV2ZW50cxgBIAMoCzIdLmFodG8uaGlzdG9yeS52MS5IaXN0b3J5RXZlbnQSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIl8KFUdldEhpc3RvcnlQYXJ0UmVxdWVzdBISCgpkaWdlc3RfaGV4GAEgASgJEjIKCGVuY29kaW5nGAIgASgOMiAuYWh0by5oaXN0b3J5LnYxLkhpc3RvcnlFbmNvZGluZyJtChZHZXRIaXN0b3J5UGFydFJlc3BvbnNlEgwKBGRhdGEYASABKAwSMgoIZW5jb2RpbmcYAiABKA4yIC5haHRvLmhpc3RvcnkudjEuSGlzdG9yeUVuY29kaW5nEhEKCXJhd19ieXRlcxgDIAEoBCJbChRGb3JnZXRIaXN0b3J5UmVxdWVzdBIUCgpzZXNzaW9uX2lkGAEgASgJSAASFAoKZXZlcnl0aGluZxgCIAEoCEgAEg8KB2NvbmZpcm0YAyABKAlCBgoEd2hhdCJwChVGb3JnZXRIaXN0b3J5UmVzcG9uc2USFgoOcmVtb3ZlZF9ldmVudHMYASABKAQSFQoNcmVtb3ZlZF9wYXJ0cxgCIAEoBBIVCg1yZW1vdmVkX2J5dGVzGAMgASgEEhEKCXJld3JpdHRlbhgEIAEoCCrQAgoNSGlzdG9yeVJlYXNvbhIeChpISVNUT1JZX1JFQVNPTl9VTlNQRUNJRklFRBAAEh8KG0hJU1RPUllfUkVBU09OX1NFQ1JFVF9GT1VORBABEhsKF0hJU1RPUllfUkVBU09OX1dJVEhIRUxEEAISIgoeSElTVE9SWV9SRUFTT05fRElHRVNUX01JU01BVENIEAMSIQodSElTVE9SWV9SRUFTT05fUEFSVF9UT09fTEFSR0UQBBIgChxISVNUT1JZX1JFQVNPTl9CQURfUkVGRVJFTkNFEAUSHAoYSElTVE9SWV9SRUFTT05fRk9SR09UVEVOEAYSGwoXSElTVE9SWV9SRUFTT05fUEFTVF9FTkQQBxIZChVISVNUT1JZX1JFQVNPTl9CQURfSUQQCBIiCh5ISVNUT1JZX1JFQVNPTl9GSUVMRF9UT09fTEFSR0UQCSpOCg9IaXN0b3J5RW5jb2RpbmcSIAocSElTVE9SWV9FTkNPRElOR19VTlNQRUNJRklFRBAAEhkKFUhJU1RPUllfRU5DT0RJTkdfWlNURBABMr0ICg5IaXN0b3J5U2VydmljZRKQAQoQR2V0SGlzdG9yeVN0YXR1cxIoLmFodG8uaGlzdG9yeS52MS5HZXRIaXN0b3J5U3RhdHVzUmVxdWVzdBopLmFodG8uaGlzdG9yeS52MS5HZXRIaXN0b3J5U3RhdHVzUmVzcG9uc2UiJ5ACAcLzGAIgAcjzGAKC0+STAhQSEi92MS9oaXN0b3J5L3N0YXR1cxKTAQoPSGFzSGlzdG9yeVBhcnRzEicuYWh0by5oaXN0b3J5LnYxLkhhc0hpc3RvcnlQYXJ0c1JlcXVlc3QaKC5haHRvLmhpc3RvcnkudjEuSGFzSGlzdG9yeVBhcnRzUmVzcG9uc2UiLZACAcLzGAIgAcjzGAKC0+STAho6ASoiFS92MS9oaXN0b3J5L3BhcnRzOmhhcxKQAQoPUHV0SGlzdG9yeUJhdGNoEicuYWh0by5oaXN0b3J5LnYxLlB1dEhpc3RvcnlCYXRjaFJlcXVlc3QaKC5haHRvLmhpc3RvcnkudjEuUHV0SGlzdG9yeUJhdGNoUmVzcG9uc2UiKsLzGAYQABgBIAHI8xgCgtPkkwIWOgEqIhEvdjEvaGlzdG9yeS9iYXRjaBKbAQoTTGlzdEhpc3RvcnlTZXNzaW9ucxIrLmFodG8uaGlzdG9yeS52MS5MaXN0SGlzdG9yeVNlc3Npb25zUmVxdWVzdBosLmFodG8uaGlzdG9yeS52MS5MaXN0SGlzdG9yeVNlc3Npb25zUmVzcG9uc2UiKZACAcLzGAIgAcjzGAKC0+STAhYSFC92MS9oaXN0b3J5L3Nlc3Npb25zEqkBChFMaXN0SGlzdG9yeUV2ZW50cxIpLmFodG8uaGlzdG9yeS52MS5MaXN0SGlzdG9yeUV2ZW50c1JlcXVlc3QaKi5haHRvLmhpc3RvcnkudjEuTGlzdEhpc3RvcnlFdmVudHNSZXNwb25zZSI9kAIBwvMYAiAByPMYAoLT5JMCKhIoL3YxL2hpc3Rvcnkvc2Vzc2lvbnMve3Nlc3Npb25faWR9L2V2ZW50cxKWAQoOR2V0SGlzdG9yeVBhcnQSJi5haHRvLmhpc3RvcnkudjEuR2V0SGlzdG9yeVBhcnRSZXF1ZXN0GicuYWh0by5oaXN0b3J5LnYxLkdldEhpc3RvcnlQYXJ0UmVzcG9uc2UiM5ACAcLzGAIgAcjzGAKC0+STAiASHi92MS9oaXN0b3J5L3BhcnRzL3tkaWdlc3RfaGV4fRKLAQoNRm9yZ2V0SGlzdG9yeRIlLmFodG8uaGlzdG9yeS52MS5Gb3JnZXRIaXN0b3J5UmVxdWVzdBomLmFodG8uaGlzdG9yeS52MS5Gb3JnZXRIaXN0b3J5UmVzcG9uc2UiK8LzGAYQARgBIAHI8xgCgtPkkwIXOgEqIhIvdjEvaGlzdG9yeTpmb3JnZXRCPFo6Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9oaXN0b3J5L3YxO2hpc3Rvcnl2MWIGcHJvdG8z", [file_ahto_base_v1_options, file_ahto_options_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("Ch1haHRvL2hpc3RvcnkvdjEvaGlzdG9yeS5wcm90bxIPYWh0by5oaXN0b3J5LnYxIsQBCg5IaXN0b3J5U2Vzc2lvbhIKCgJpZBgBIAEoCRIPCgdwcm9ncmFtGAIgASgJEg0KBXRpdGxlGAMgASgJEg8KB3Byb2plY3QYBCABKAkSMgoOZmlyc3RfZXZlbnRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjEKDWxhc3RfZXZlbnRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBmV2ZW50cxgHIAEoBCL5BAoMSGlzdG9yeUV2ZW50EgoKAmlkGAEgASgJEhIKCnNlc3Npb25faWQYAiABKAkSLAoIaGFwcGVuZWQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhAKCHBvc2l0aW9uGAQgASgEEg8KB3Byb2dyYW0YBSABKAkSDQoFbW9kZWwYBiABKAkSDgoGdGhyZWFkGAcgASgJEg4KBnBhcmVudBgIIAEoCRIPCgdwcm9qZWN0GAkgASgJEgwKBGtpbmQYCiABKAkSCwoDd2hvGAsgASgJEgwKBHdob20YDCABKAkSDAoEdG9vbBgNIAEoCRIMCgRmaWxlGA4gASgJEg8KB2NvbW1hbmQYDyABKAkSDAoEdGV4dBgQIAEoCRINCgVlcnJvchgRIAEoCRIMCgRjYWxsGBIgASgJEgsKA3JlZhgTIAEoCRIOCgZzb3VyY2UYFCABKAkSDQoFYnl0ZXMYFSABKAQSEQoJdG9rZW5zX2luGBYgASgEEhIKCnRva2Vuc19vdXQYFyABKAQSFQoNdG9rZW5zX2NhY2hlZBgYIAEoBBITCgtjb3N0X21pY3JvcxgZIAEoBBITCgtkdXJhdGlvbl9tcxgaIAEoBBINCgVwYXJ0cxgbIAMoDBIWCg53aXRoaGVsZF9zbG90cxgcIAMoDRI4ChB3aXRoaGVsZF9yZWFzb25zGB0gAygOMh4uYWh0by5oaXN0b3J5LnYxLkhpc3RvcnlSZWFzb24SMQoJaGVsZF9iYWNrGB4gASgOMh4uYWh0by5oaXN0b3J5LnYxLkhpc3RvcnlSZWFzb24SDwoHdmVyc2lvbhgfIAEoDSIrCgtIaXN0b3J5UGFydBIOCgZkaWdlc3QYASABKAwSDAoEZGF0YRgCIAEoDCJkChBIaXN0b3J5UmVqZWN0aW9uEhAKCGV2ZW50X2lkGAEgASgJEg4KBmRpZ2VzdBgCIAEoDBIuCgZyZWFzb24YAyABKA4yHi5haHRvLmhpc3RvcnkudjEuSGlzdG9yeVJlYXNvbiIZChdHZXRIaXN0b3J5U3RhdHVzUmVxdWVzdCKkBAoYR2V0SGlzdG9yeVN0YXR1c1Jlc3BvbnNlEg8KB2VuYWJsZWQYASABKAgSEQoJa2VlcF9kYXlzGAIgASgNEhEKCW1heF9ieXRlcxgDIAEoBBISCgp1c2VkX2J5dGVzGAQgASgEEhQKDHBlcmNlbnRfZnVsbBgFIAEoDRItCglrZXB0X2Zyb20YBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhAKCHNlc3Npb25zGAcgASgEEg4KBmV2ZW50cxgIIAEoBBINCgVwYXJ0cxgJIAEoBBIbChNzaXplX3JlbW92ZWRfZXZlbnRzGAogASgEEhoKEnNpemVfcmVtb3ZlZF9ieXRlcxgLIAEoBBIzCg9zaXplX3JlbW92ZWRfYXQYDCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhoKEmFnZV9yZW1vdmVkX2V2ZW50cxgNIAEoBBIZChFhZ2VfcmVtb3ZlZF9ieXRlcxgOIAEoBBIRCgloZWxkX2JhY2sYDyABKAQSEgoKc3RvcmVfZnVsbBgQIAEoCBIXCg9tYXhfYmF0Y2hfYnl0ZXMYESABKA0SGAoQbWF4X2JhdGNoX2V2ZW50cxgSIAEoDRIXCg9tYXhfYmF0Y2hfcGFydHMYEyABKA0SFgoObWF4X3BhcnRfYnl0ZXMYFCABKA0SFwoPbWF4X2hhc19kaWdlc3RzGBUgASgNIikKFkhhc0hpc3RvcnlQYXJ0c1JlcXVlc3QSDwoHZGlnZXN0cxgBIAMoDCIqChdIYXNIaXN0b3J5UGFydHNSZXNwb25zZRIPCgdtaXNzaW5nGAEgAygMIqcBChZQdXRIaXN0b3J5QmF0Y2hSZXF1ZXN0EjEKCHNlc3Npb25zGAEgAygLMh8uYWh0by5oaXN0b3J5LnYxLkhpc3RvcnlTZXNzaW9uEisKBXBhcnRzGAIgAygLMhwuYWh0by5oaXN0b3J5LnYxLkhpc3RvcnlQYXJ0Ei0KBmV2ZW50cxgDIAMoCzIdLmFodG8uaGlzdG9yeS52MS5IaXN0b3J5RXZlbnQiogEKF1B1dEhpc3RvcnlCYXRjaFJlc3BvbnNlEhMKC2tlcHRfZXZlbnRzGAEgASgNEhQKDGtub3duX2V2ZW50cxgCIAEoDRISCgprZXB0X3BhcnRzGAMgASgNEhMKC2tub3duX3BhcnRzGAQgASgNEjMKCHJlamVjdGVkGAUgAygLMiEuYWh0by5oaXN0b3J5LnYxLkhpc3RvcnlSZWplY3Rpb24iVAoaTGlzdEhpc3RvcnlTZXNzaW9uc1JlcXVlc3QSEQoJcGFnZV9zaXplGAEgASgFEhIKCnBhZ2VfdG9rZW4YAiABKAkSDwoHcHJvZ3JhbRgDIAEoCSJ9ChtMaXN0SGlzdG9yeVNlc3Npb25zUmVzcG9uc2USMQoIc2Vzc2lvbnMYASADKAsyHy5haHRvLmhpc3RvcnkudjEuSGlzdG9yeVNlc3Npb24SFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEhIKCnRvdGFsX3NpemUYAyABKAQiegoYTGlzdEhpc3RvcnlFdmVudHNSZXF1ZXN0EhIKCnNlc3Npb25faWQYASABKAkSEQoJcGFnZV9zaXplGAIgASgFEhIKCnBhZ2VfdG9rZW4YAyABKAkSDQoFa2luZHMYBCADKAkSFAoMbmV3ZXN0X2ZpcnN0GAUgASgIImMKGUxpc3RIaXN0b3J5RXZlbnRzUmVzcG9uc2USLQoGZXZlbnRzGAEgAygLMh0uYWh0by5oaXN0b3J5LnYxLkhpc3RvcnlFdmVudBIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkiXwoVR2V0SGlzdG9yeVBhcnRSZXF1ZXN0EhIKCmRpZ2VzdF9oZXgYASABKAkSMgoIZW5jb2RpbmcYAiABKA4yIC5haHRvLmhpc3RvcnkudjEuSGlzdG9yeUVuY29kaW5nIm0KFkdldEhpc3RvcnlQYXJ0UmVzcG9uc2USDAoEZGF0YRgBIAEoDBIyCghlbmNvZGluZxgCIAEoDjIgLmFodG8uaGlzdG9yeS52MS5IaXN0b3J5RW5jb2RpbmcSEQoJcmF3X2J5dGVzGAMgASgEIlsKFEZvcmdldEhpc3RvcnlSZXF1ZXN0EhQKCnNlc3Npb25faWQYASABKAlIABIUCgpldmVyeXRoaW5nGAIgASgISAASDwoHY29uZmlybRgDIAEoCUIGCgR3aGF0InAKFUZvcmdldEhpc3RvcnlSZXNwb25zZRIWCg5yZW1vdmVkX2V2ZW50cxgBIAEoBBIVCg1yZW1vdmVkX3BhcnRzGAIgASgEEhUKDXJlbW92ZWRfYnl0ZXMYAyABKAQSEQoJcmV3cml0dGVuGAQgASgIKtACCg1IaXN0b3J5UmVhc29uEh4KGkhJU1RPUllfUkVBU09OX1VOU1BFQ0lGSUVEEAASHwobSElTVE9SWV9SRUFTT05fU0VDUkVUX0ZPVU5EEAESGwoXSElTVE9SWV9SRUFTT05fV0lUSEhFTEQQAhIiCh5ISVNUT1JZX1JFQVNPTl9ESUdFU1RfTUlTTUFUQ0gQAxIhCh1ISVNUT1JZX1JFQVNPTl9QQVJUX1RPT19MQVJHRRAEEiAKHEhJU1RPUllfUkVBU09OX0JBRF9SRUZFUkVOQ0UQBRIcChhISVNUT1JZX1JFQVNPTl9GT1JHT1RURU4QBhIbChdISVNUT1JZX1JFQVNPTl9QQVNUX0VORBAHEhkKFUhJU1RPUllfUkVBU09OX0JBRF9JRBAIEiIKHkhJU1RPUllfUkVBU09OX0ZJRUxEX1RPT19MQVJHRRAJKk4KD0hpc3RvcnlFbmNvZGluZxIgChxISVNUT1JZX0VOQ09ESU5HX1VOU1BFQ0lGSUVEEAASGQoVSElTVE9SWV9FTkNPRElOR19aU1REEAEyvQgKDkhpc3RvcnlTZXJ2aWNlEpABChBHZXRIaXN0b3J5U3RhdHVzEiguYWh0by5oaXN0b3J5LnYxLkdldEhpc3RvcnlTdGF0dXNSZXF1ZXN0GikuYWh0by5oaXN0b3J5LnYxLkdldEhpc3RvcnlTdGF0dXNSZXNwb25zZSInkAIBwvMYAiAByPMYAoLT5JMCFBISL3YxL2hpc3Rvcnkvc3RhdHVzEpMBCg9IYXNIaXN0b3J5UGFydHMSJy5haHRvLmhpc3RvcnkudjEuSGFzSGlzdG9yeVBhcnRzUmVxdWVzdBooLmFodG8uaGlzdG9yeS52MS5IYXNIaXN0b3J5UGFydHNSZXNwb25zZSItkAIBwvMYAiAByPMYAoLT5JMCGjoBKiIVL3YxL2hpc3RvcnkvcGFydHM6aGFzEpABCg9QdXRIaXN0b3J5QmF0Y2gSJy5haHRvLmhpc3RvcnkudjEuUHV0SGlzdG9yeUJhdGNoUmVxdWVzdBooLmFodG8uaGlzdG9yeS52MS5QdXRIaXN0b3J5QmF0Y2hSZXNwb25zZSIqwvMYBhAAGAEgAcjzGAKC0+STAhY6ASoiES92MS9oaXN0b3J5L2JhdGNoEpsBChNMaXN0SGlzdG9yeVNlc3Npb25zEisuYWh0by5oaXN0b3J5LnYxLkxpc3RIaXN0b3J5U2Vzc2lvbnNSZXF1ZXN0GiwuYWh0by5oaXN0b3J5LnYxLkxpc3RIaXN0b3J5U2Vzc2lvbnNSZXNwb25zZSIpkAIBwvMYAiAByPMYAoLT5JMCFhIUL3YxL2hpc3Rvcnkvc2Vzc2lvbnMSqQEKEUxpc3RIaXN0b3J5RXZlbnRzEikuYWh0by5oaXN0b3J5LnYxLkxpc3RIaXN0b3J5RXZlbnRzUmVxdWVzdBoqLmFodG8uaGlzdG9yeS52MS5MaXN0SGlzdG9yeUV2ZW50c1Jlc3BvbnNlIj2QAgHC8xgCIAHI8xgCgtPkkwIqEigvdjEvaGlzdG9yeS9zZXNzaW9ucy97c2Vzc2lvbl9pZH0vZXZlbnRzEpYBCg5HZXRIaXN0b3J5UGFydBImLmFodG8uaGlzdG9yeS52MS5HZXRIaXN0b3J5UGFydFJlcXVlc3QaJy5haHRvLmhpc3RvcnkudjEuR2V0SGlzdG9yeVBhcnRSZXNwb25zZSIzkAIBwvMYAiAByPMYAoLT5JMCIBIeL3YxL2hpc3RvcnkvcGFydHMve2RpZ2VzdF9oZXh9EosBCg1Gb3JnZXRIaXN0b3J5EiUuYWh0by5oaXN0b3J5LnYxLkZvcmdldEhpc3RvcnlSZXF1ZXN0GiYuYWh0by5oaXN0b3J5LnYxLkZvcmdldEhpc3RvcnlSZXNwb25zZSIrwvMYBhABGAEgAcjzGAKC0+STAhc6ASoiEi92MS9oaXN0b3J5OmZvcmdldEI8WjpnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL2hpc3RvcnkvdjE7aGlzdG9yeXYxYgZwcm90bzM", [file_ahto_base_v1_options, file_ahto_options_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * HistorySession is what the client says about a session. The times and counts are set
@@ -96,7 +96,8 @@ export const HistorySessionSchema: GenMessage<HistorySession> = /*@__PURE__*/
 
 /**
  * HistoryEvent is one thing that happened. Every text field is scanned; an event with a
- * secret in one of them is kept without any of them, with held_back set.
+ * secret in one of them is kept without any of them, with held_back set. A text field is
+ * at most 4096 bytes unless it says less.
  *
  * @generated from message ahto.history.v1.HistoryEvent
  */
@@ -115,7 +116,8 @@ export type HistoryEvent = Message<"ahto.history.v1.HistoryEvent"> & {
   sessionId: string;
 
   /**
-   * When it happened. A time after the gateway's clock counts as none.
+   * When it happened. A time up to a minute after the gateway's clock counts as the
+   * gateway's time; a later one counts as none.
    *
    * @generated from field: google.protobuf.Timestamp happened = 3;
    */
@@ -134,6 +136,8 @@ export type HistoryEvent = Message<"ahto.history.v1.HistoryEvent"> & {
   program: string;
 
   /**
+   * At most 256 bytes.
+   *
    * @generated from field: string model = 6;
    */
   model: string;
@@ -171,11 +175,15 @@ export type HistoryEvent = Message<"ahto.history.v1.HistoryEvent"> & {
   whom: string;
 
   /**
+   * At most 256 bytes.
+   *
    * @generated from field: string tool = 13;
    */
   tool: string;
 
   /**
+   * At most 4096 bytes.
+   *
    * @generated from field: string file = 14;
    */
   file: string;
@@ -193,6 +201,8 @@ export type HistoryEvent = Message<"ahto.history.v1.HistoryEvent"> & {
   text: string;
 
   /**
+   * At most 4096 bytes, like text.
+   *
    * @generated from field: string error = 17;
    */
   error: string;
@@ -210,6 +220,8 @@ export type HistoryEvent = Message<"ahto.history.v1.HistoryEvent"> & {
   ref: string;
 
   /**
+   * At most 256 bytes.
+   *
    * @generated from field: string source = 20;
    */
   source: string;
@@ -275,6 +287,16 @@ export type HistoryEvent = Message<"ahto.history.v1.HistoryEvent"> & {
    * @generated from field: ahto.history.v1.HistoryReason held_back = 30;
    */
   heldBack: HistoryReason;
+
+  /**
+   * Which state of this id the row is: a request is sent at its start and again, with a
+   * higher version, at its end. A higher version replaces the kept row whole; the same or a
+   * lower one counts as known. Lists and counts show rows, never versions. A forgotten id
+   * stays refused whatever its version.
+   *
+   * @generated from field: uint32 version = 31;
+   */
+  version: number;
 };
 
 /**
@@ -569,12 +591,14 @@ export const PutHistoryBatchRequestSchema: GenMessage<PutHistoryBatchRequest> = 
  */
 export type PutHistoryBatchResponse = Message<"ahto.history.v1.PutHistoryBatchResponse"> & {
   /**
+   * Events written, new or replacing a lower version.
+   *
    * @generated from field: uint32 kept_events = 1;
    */
   keptEvents: number;
 
   /**
-   * Events that were kept already.
+   * Events that were kept already, at this version or a higher one.
    *
    * @generated from field: uint32 known_events = 2;
    */
@@ -610,7 +634,7 @@ export type ListHistorySessionsRequest = Message<"ahto.history.v1.ListHistorySes
   /**
    * At most 200; 0 means 50.
    *
-   * @generated from field: uint32 page_size = 1;
+   * @generated from field: int32 page_size = 1;
    */
   pageSize: number;
 
@@ -673,7 +697,7 @@ export type ListHistoryEventsRequest = Message<"ahto.history.v1.ListHistoryEvent
   /**
    * At most 500; 0 means 100.
    *
-   * @generated from field: uint32 page_size = 2;
+   * @generated from field: int32 page_size = 2;
    */
   pageSize: number;
 
@@ -1008,8 +1032,11 @@ export const HistoryService: GenService<{
   },
   /**
    * Keeps sessions, parts and events. It answers after they are on disk, all of the batch
-   * or none. An id that is kept already changes nothing. A part or an event that is
-   * refused is named in rejected; the rest is kept. Errors: INVALID_ARGUMENT for a batch
+   * or none. An id that is kept already changes nothing unless the event's version is higher,
+   * which replaces the row. A large row may come as several batches, its parts before its
+   * event: a part that no kept event names stays at least 15 minutes, then it may be
+   * removed (only ForgetHistory removes it sooner). A part or an event that is refused is
+   * named in rejected; the rest is kept. Errors: INVALID_ARGUMENT for a batch
    * over a limit of GetHistoryStatus; RESOURCE_EXHAUSTED with reason store_full only when
    * the disk is full. The limit history.max_bytes refuses nothing: the oldest history
    * goes first.

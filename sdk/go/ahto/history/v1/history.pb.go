@@ -17,7 +17,7 @@
 // A body (a request to a model, an answer) is a list of parts. A part is kept once for its
 // owner and is named by the sha256 of its bytes, so a conversation that repeats in every
 // request is stored once. A client asks HasHistoryParts, sends the missing parts and the
-// events that list them in one PutHistoryBatch, and sending a batch again changes nothing.
+// events that list them in PutHistoryBatch, and sending a batch again changes nothing.
 
 package historyv1
 
@@ -270,35 +270,42 @@ func (x *HistorySession) GetEvents() uint64 {
 }
 
 // HistoryEvent is one thing that happened. Every text field is scanned; an event with a
-// secret in one of them is kept without any of them, with held_back set.
+// secret in one of them is kept without any of them, with held_back set. A text field is
+// at most 4096 bytes unless it says less.
 type HistoryEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The client's stable id, unique for its owner: 1 to 128 of A-Z a-z 0-9 . _ : -
 	// Never built from the text or a hash of it.
 	Id        string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	SessionId string `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// When it happened. A time after the gateway's clock counts as none.
+	// When it happened. A time up to a minute after the gateway's clock counts as the
+	// gateway's time; a later one counts as none.
 	Happened *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=happened,proto3" json:"happened,omitempty"`
 	// The client's order within a session, for events of the same time.
 	Position uint64 `protobuf:"varint,4,opt,name=position,proto3" json:"position,omitempty"`
 	Program  string `protobuf:"bytes,5,opt,name=program,proto3" json:"program,omitempty"`
-	Model    string `protobuf:"bytes,6,opt,name=model,proto3" json:"model,omitempty"`
-	Thread   string `protobuf:"bytes,7,opt,name=thread,proto3" json:"thread,omitempty"`
-	Parent   string `protobuf:"bytes,8,opt,name=parent,proto3" json:"parent,omitempty"`
-	Project  string `protobuf:"bytes,9,opt,name=project,proto3" json:"project,omitempty"`
+	// At most 256 bytes.
+	Model   string `protobuf:"bytes,6,opt,name=model,proto3" json:"model,omitempty"`
+	Thread  string `protobuf:"bytes,7,opt,name=thread,proto3" json:"thread,omitempty"`
+	Parent  string `protobuf:"bytes,8,opt,name=parent,proto3" json:"parent,omitempty"`
+	Project string `protobuf:"bytes,9,opt,name=project,proto3" json:"project,omitempty"`
 	// The client's kind, for example request or answer. At most 32 bytes.
-	Kind    string `protobuf:"bytes,10,opt,name=kind,proto3" json:"kind,omitempty"`
-	Who     string `protobuf:"bytes,11,opt,name=who,proto3" json:"who,omitempty"`
-	Whom    string `protobuf:"bytes,12,opt,name=whom,proto3" json:"whom,omitempty"`
-	Tool    string `protobuf:"bytes,13,opt,name=tool,proto3" json:"tool,omitempty"`
+	Kind string `protobuf:"bytes,10,opt,name=kind,proto3" json:"kind,omitempty"`
+	Who  string `protobuf:"bytes,11,opt,name=who,proto3" json:"who,omitempty"`
+	Whom string `protobuf:"bytes,12,opt,name=whom,proto3" json:"whom,omitempty"`
+	// At most 256 bytes.
+	Tool string `protobuf:"bytes,13,opt,name=tool,proto3" json:"tool,omitempty"`
+	// At most 4096 bytes.
 	File    string `protobuf:"bytes,14,opt,name=file,proto3" json:"file,omitempty"`
 	Command string `protobuf:"bytes,15,opt,name=command,proto3" json:"command,omitempty"`
 	// A short line that says what it was, at most 4096 bytes.
-	Text  string `protobuf:"bytes,16,opt,name=text,proto3" json:"text,omitempty"`
+	Text string `protobuf:"bytes,16,opt,name=text,proto3" json:"text,omitempty"`
+	// At most 4096 bytes, like text.
 	Error string `protobuf:"bytes,17,opt,name=error,proto3" json:"error,omitempty"`
 	// The id that ties a tool call to its result.
-	Call   string `protobuf:"bytes,18,opt,name=call,proto3" json:"call,omitempty"`
-	Ref    string `protobuf:"bytes,19,opt,name=ref,proto3" json:"ref,omitempty"`
+	Call string `protobuf:"bytes,18,opt,name=call,proto3" json:"call,omitempty"`
+	Ref  string `protobuf:"bytes,19,opt,name=ref,proto3" json:"ref,omitempty"`
+	// At most 256 bytes.
 	Source string `protobuf:"bytes,20,opt,name=source,proto3" json:"source,omitempty"`
 	// The size of what happened, as the client counts it.
 	Bytes        uint64 `protobuf:"varint,21,opt,name=bytes,proto3" json:"bytes,omitempty"`
@@ -316,7 +323,12 @@ type HistoryEvent struct {
 	WithheldSlots   []uint32        `protobuf:"varint,28,rep,packed,name=withheld_slots,json=withheldSlots,proto3" json:"withheld_slots,omitempty"`
 	WithheldReasons []HistoryReason `protobuf:"varint,29,rep,packed,name=withheld_reasons,json=withheldReasons,proto3,enum=ahto.history.v1.HistoryReason" json:"withheld_reasons,omitempty"`
 	// Set by the gateway: why the text fields are empty.
-	HeldBack      HistoryReason `protobuf:"varint,30,opt,name=held_back,json=heldBack,proto3,enum=ahto.history.v1.HistoryReason" json:"held_back,omitempty"`
+	HeldBack HistoryReason `protobuf:"varint,30,opt,name=held_back,json=heldBack,proto3,enum=ahto.history.v1.HistoryReason" json:"held_back,omitempty"`
+	// Which state of this id the row is: a request is sent at its start and again, with a
+	// higher version, at its end. A higher version replaces the kept row whole; the same or a
+	// lower one counts as known. Lists and counts show rows, never versions. A forgotten id
+	// stays refused whatever its version.
+	Version       uint32 `protobuf:"varint,31,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -559,6 +571,13 @@ func (x *HistoryEvent) GetHeldBack() HistoryReason {
 		return x.HeldBack
 	}
 	return HistoryReason_HISTORY_REASON_UNSPECIFIED
+}
+
+func (x *HistoryEvent) GetVersion() uint32 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
 }
 
 // HistoryPart is a piece of a body.
@@ -1083,9 +1102,10 @@ func (x *PutHistoryBatchRequest) GetEvents() []*HistoryEvent {
 }
 
 type PutHistoryBatchResponse struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	KeptEvents uint32                 `protobuf:"varint,1,opt,name=kept_events,json=keptEvents,proto3" json:"kept_events,omitempty"`
-	// Events that were kept already.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Events written, new or replacing a lower version.
+	KeptEvents uint32 `protobuf:"varint,1,opt,name=kept_events,json=keptEvents,proto3" json:"kept_events,omitempty"`
+	// Events that were kept already, at this version or a higher one.
 	KnownEvents   uint32              `protobuf:"varint,2,opt,name=known_events,json=knownEvents,proto3" json:"known_events,omitempty"`
 	KeptParts     uint32              `protobuf:"varint,3,opt,name=kept_parts,json=keptParts,proto3" json:"kept_parts,omitempty"`
 	KnownParts    uint32              `protobuf:"varint,4,opt,name=known_parts,json=knownParts,proto3" json:"known_parts,omitempty"`
@@ -1162,7 +1182,7 @@ func (x *PutHistoryBatchResponse) GetRejected() []*HistoryRejection {
 type ListHistorySessionsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// At most 200; 0 means 50.
-	PageSize  uint32 `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageSize  int32  `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	PageToken string `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	// Only this program.
 	Program       string `protobuf:"bytes,3,opt,name=program,proto3" json:"program,omitempty"`
@@ -1200,7 +1220,7 @@ func (*ListHistorySessionsRequest) Descriptor() ([]byte, []int) {
 	return file_ahto_history_v1_history_proto_rawDescGZIP(), []int{10}
 }
 
-func (x *ListHistorySessionsRequest) GetPageSize() uint32 {
+func (x *ListHistorySessionsRequest) GetPageSize() int32 {
 	if x != nil {
 		return x.PageSize
 	}
@@ -1285,7 +1305,7 @@ type ListHistoryEventsRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// At most 500; 0 means 100.
-	PageSize  uint32 `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageSize  int32  `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	PageToken string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	// Only these kinds.
 	Kinds []string `protobuf:"bytes,4,rep,name=kinds,proto3" json:"kinds,omitempty"`
@@ -1332,7 +1352,7 @@ func (x *ListHistoryEventsRequest) GetSessionId() string {
 	return ""
 }
 
-func (x *ListHistoryEventsRequest) GetPageSize() uint32 {
+func (x *ListHistoryEventsRequest) GetPageSize() int32 {
 	if x != nil {
 		return x.PageSize
 	}
@@ -1701,7 +1721,7 @@ const file_ahto_history_v1_history_proto_rawDesc = "" +
 	"\aproject\x18\x04 \x01(\tR\aproject\x12@\n" +
 	"\x0efirst_event_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\ffirstEventAt\x12>\n" +
 	"\rlast_event_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\vlastEventAt\x12\x16\n" +
-	"\x06events\x18\a \x01(\x04R\x06events\"\xed\x06\n" +
+	"\x06events\x18\a \x01(\x04R\x06events\"\x87\a\n" +
 	"\fHistoryEvent\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -1737,7 +1757,8 @@ const file_ahto_history_v1_history_proto_rawDesc = "" +
 	"\x05parts\x18\x1b \x03(\fR\x05parts\x12%\n" +
 	"\x0ewithheld_slots\x18\x1c \x03(\rR\rwithheldSlots\x12I\n" +
 	"\x10withheld_reasons\x18\x1d \x03(\x0e2\x1e.ahto.history.v1.HistoryReasonR\x0fwithheldReasons\x12;\n" +
-	"\theld_back\x18\x1e \x01(\x0e2\x1e.ahto.history.v1.HistoryReasonR\bheldBack\"9\n" +
+	"\theld_back\x18\x1e \x01(\x0e2\x1e.ahto.history.v1.HistoryReasonR\bheldBack\x12\x18\n" +
+	"\aversion\x18\x1f \x01(\rR\aversion\"9\n" +
 	"\vHistoryPart\x12\x16\n" +
 	"\x06digest\x18\x01 \x01(\fR\x06digest\x12\x12\n" +
 	"\x04data\x18\x02 \x01(\fR\x04data\"}\n" +
@@ -1789,7 +1810,7 @@ const file_ahto_history_v1_history_proto_rawDesc = "" +
 	"knownParts\x12=\n" +
 	"\brejected\x18\x05 \x03(\v2!.ahto.history.v1.HistoryRejectionR\brejected\"r\n" +
 	"\x1aListHistorySessionsRequest\x12\x1b\n" +
-	"\tpage_size\x18\x01 \x01(\rR\bpageSize\x12\x1d\n" +
+	"\tpage_size\x18\x01 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
 	"page_token\x18\x02 \x01(\tR\tpageToken\x12\x18\n" +
 	"\aprogram\x18\x03 \x01(\tR\aprogram\"\xa1\x01\n" +
@@ -1801,7 +1822,7 @@ const file_ahto_history_v1_history_proto_rawDesc = "" +
 	"\x18ListHistoryEventsRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1b\n" +
-	"\tpage_size\x18\x02 \x01(\rR\bpageSize\x12\x1d\n" +
+	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
 	"page_token\x18\x03 \x01(\tR\tpageToken\x12\x14\n" +
 	"\x05kinds\x18\x04 \x03(\tR\x05kinds\x12!\n" +

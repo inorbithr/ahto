@@ -62,7 +62,7 @@ class HistorySession(_message.Message):
     def __init__(self, id: _Optional[str] = ..., program: _Optional[str] = ..., title: _Optional[str] = ..., project: _Optional[str] = ..., first_event_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_event_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., events: _Optional[int] = ...) -> None: ...
 
 class HistoryEvent(_message.Message):
-    __slots__ = ("id", "session_id", "happened", "position", "program", "model", "thread", "parent", "project", "kind", "who", "whom", "tool", "file", "command", "text", "error", "call", "ref", "source", "bytes", "tokens_in", "tokens_out", "tokens_cached", "cost_micros", "duration_ms", "parts", "withheld_slots", "withheld_reasons", "held_back")
+    __slots__ = ("id", "session_id", "happened", "position", "program", "model", "thread", "parent", "project", "kind", "who", "whom", "tool", "file", "command", "text", "error", "call", "ref", "source", "bytes", "tokens_in", "tokens_out", "tokens_cached", "cost_micros", "duration_ms", "parts", "withheld_slots", "withheld_reasons", "held_back", "version")
     ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     HAPPENED_FIELD_NUMBER: _ClassVar[int]
@@ -93,6 +93,7 @@ class HistoryEvent(_message.Message):
     WITHHELD_SLOTS_FIELD_NUMBER: _ClassVar[int]
     WITHHELD_REASONS_FIELD_NUMBER: _ClassVar[int]
     HELD_BACK_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
     id: str
     session_id: str
     happened: _timestamp_pb2.Timestamp
@@ -123,7 +124,8 @@ class HistoryEvent(_message.Message):
     withheld_slots: _containers.RepeatedScalarFieldContainer[int]
     withheld_reasons: _containers.RepeatedScalarFieldContainer[HistoryReason]
     held_back: HistoryReason
-    def __init__(self, id: _Optional[str] = ..., session_id: _Optional[str] = ..., happened: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., position: _Optional[int] = ..., program: _Optional[str] = ..., model: _Optional[str] = ..., thread: _Optional[str] = ..., parent: _Optional[str] = ..., project: _Optional[str] = ..., kind: _Optional[str] = ..., who: _Optional[str] = ..., whom: _Optional[str] = ..., tool: _Optional[str] = ..., file: _Optional[str] = ..., command: _Optional[str] = ..., text: _Optional[str] = ..., error: _Optional[str] = ..., call: _Optional[str] = ..., ref: _Optional[str] = ..., source: _Optional[str] = ..., bytes: _Optional[int] = ..., tokens_in: _Optional[int] = ..., tokens_out: _Optional[int] = ..., tokens_cached: _Optional[int] = ..., cost_micros: _Optional[int] = ..., duration_ms: _Optional[int] = ..., parts: _Optional[_Iterable[bytes]] = ..., withheld_slots: _Optional[_Iterable[int]] = ..., withheld_reasons: _Optional[_Iterable[_Union[HistoryReason, str]]] = ..., held_back: _Optional[_Union[HistoryReason, str]] = ...) -> None: ...
+    version: int
+    def __init__(self, id: _Optional[str] = ..., session_id: _Optional[str] = ..., happened: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., position: _Optional[int] = ..., program: _Optional[str] = ..., model: _Optional[str] = ..., thread: _Optional[str] = ..., parent: _Optional[str] = ..., project: _Optional[str] = ..., kind: _Optional[str] = ..., who: _Optional[str] = ..., whom: _Optional[str] = ..., tool: _Optional[str] = ..., file: _Optional[str] = ..., command: _Optional[str] = ..., text: _Optional[str] = ..., error: _Optional[str] = ..., call: _Optional[str] = ..., ref: _Optional[str] = ..., source: _Optional[str] = ..., bytes: _Optional[int] = ..., tokens_in: _Optional[int] = ..., tokens_out: _Optional[int] = ..., tokens_cached: _Optional[int] = ..., cost_micros: _Optional[int] = ..., duration_ms: _Optional[int] = ..., parts: _Optional[_Iterable[bytes]] = ..., withheld_slots: _Optional[_Iterable[int]] = ..., withheld_reasons: _Optional[_Iterable[_Union[HistoryReason, str]]] = ..., held_back: _Optional[_Union[HistoryReason, str]] = ..., version: _Optional[int] = ...) -> None: ...
 
 class HistoryPart(_message.Message):
     __slots__ = ("digest", "data")

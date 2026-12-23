@@ -545,7 +545,7 @@
     "name": "PutHistoryBatch",
     "method": "POST",
     "path": "/v1/history/batch",
-    "description": "Keeps sessions, parts and events. It answers after they are on disk, all of the batch\nor none. An id that is kept already changes nothing. A part or an event that is\nrefused is named in rejected; the rest is kept. Errors: INVALID_ARGUMENT for a batch\nover a limit of GetHistoryStatus; RESOURCE_EXHAUSTED with reason store_full only when\nthe disk is full. The limit history.max_bytes refuses nothing: the oldest history\ngoes first.",
+    "description": "Keeps sessions, parts and events. It answers after they are on disk, all of the batch\nor none. An id that is kept already changes nothing unless the event's version is higher,\nwhich replaces the row. A large row may come as several batches, its parts before its\nevent: a part that no kept event names stays at least 15 minutes, then it may be\nremoved (only ForgetHistory removes it sooner). A part or an event that is refused is\nnamed in rejected; the rest is kept. Errors: INVALID_ARGUMENT for a batch\nover a limit of GetHistoryStatus; RESOURCE_EXHAUSTED with reason store_full only when\nthe disk is full. The limit history.max_bytes refuses nothing: the oldest history\ngoes first.",
     "secret": true
   },
   {

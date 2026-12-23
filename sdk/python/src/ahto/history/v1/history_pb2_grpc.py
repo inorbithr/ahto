@@ -78,8 +78,11 @@ class HistoryServiceServicer:
 
     def PutHistoryBatch(self, request, context):
         """Keeps sessions, parts and events. It answers after they are on disk, all of the batch
-        or none. An id that is kept already changes nothing. A part or an event that is
-        refused is named in rejected; the rest is kept. Errors: INVALID_ARGUMENT for a batch
+        or none. An id that is kept already changes nothing unless the event's version is higher,
+        which replaces the row. A large row may come as several batches, its parts before its
+        event: a part that no kept event names stays at least 15 minutes, then it may be
+        removed (only ForgetHistory removes it sooner). A part or an event that is refused is
+        named in rejected; the rest is kept. Errors: INVALID_ARGUMENT for a batch
         over a limit of GetHistoryStatus; RESOURCE_EXHAUSTED with reason store_full only when
         the disk is full. The limit history.max_bytes refuses nothing: the oldest history
         goes first.

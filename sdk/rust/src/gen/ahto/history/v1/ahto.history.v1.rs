@@ -26,7 +26,8 @@ pub struct HistorySession {
     pub events: u64,
 }
 /// HistoryEvent is one thing that happened. Every text field is scanned; an event with a
-/// secret in one of them is kept without any of them, with held_back set.
+/// secret in one of them is kept without any of them, with held_back set. A text field is
+/// at most 4096 bytes unless it says less.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct HistoryEvent {
     /// The client's stable id, unique for its owner: 1 to 128 of A-Z a-z 0-9 . _ : -
@@ -35,7 +36,8 @@ pub struct HistoryEvent {
     pub id: ::prost::alloc::string::String,
     #[prost(string, tag="2")]
     pub session_id: ::prost::alloc::string::String,
-    /// When it happened. A time after the gateway's clock counts as none.
+    /// When it happened. A time up to a minute after the gateway's clock counts as the
+    /// gateway's time; a later one counts as none.
     #[prost(message, optional, tag="3")]
     pub happened: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The client's order within a session, for events of the same time.
@@ -43,6 +45,7 @@ pub struct HistoryEvent {
     pub position: u64,
     #[prost(string, tag="5")]
     pub program: ::prost::alloc::string::String,
+    /// At most 256 bytes.
     #[prost(string, tag="6")]
     pub model: ::prost::alloc::string::String,
     #[prost(string, tag="7")]
@@ -58,8 +61,10 @@ pub struct HistoryEvent {
     pub who: ::prost::alloc::string::String,
     #[prost(string, tag="12")]
     pub whom: ::prost::alloc::string::String,
+    /// At most 256 bytes.
     #[prost(string, tag="13")]
     pub tool: ::prost::alloc::string::String,
+    /// At most 4096 bytes.
     #[prost(string, tag="14")]
     pub file: ::prost::alloc::string::String,
     #[prost(string, tag="15")]
@@ -67,6 +72,7 @@ pub struct HistoryEvent {
     /// A short line that says what it was, at most 4096 bytes.
     #[prost(string, tag="16")]
     pub text: ::prost::alloc::string::String,
+    /// At most 4096 bytes, like text.
     #[prost(string, tag="17")]
     pub error: ::prost::alloc::string::String,
     /// The id that ties a tool call to its result.
@@ -74,6 +80,7 @@ pub struct HistoryEvent {
     pub call: ::prost::alloc::string::String,
     #[prost(string, tag="19")]
     pub r#ref: ::prost::alloc::string::String,
+    /// At most 256 bytes.
     #[prost(string, tag="20")]
     pub source: ::prost::alloc::string::String,
     /// The size of what happened, as the client counts it.
@@ -103,6 +110,12 @@ pub struct HistoryEvent {
     /// Set by the gateway: why the text fields are empty.
     #[prost(enumeration="HistoryReason", tag="30")]
     pub held_back: i32,
+    /// Which state of this id the row is: a request is sent at its start and again, with a
+    /// higher version, at its end. A higher version replaces the kept row whole; the same or a
+    /// lower one counts as known. Lists and counts show rows, never versions. A forgotten id
+    /// stays refused whatever its version.
+    #[prost(uint32, tag="31")]
+    pub version: u32,
 }
 /// HistoryPart is a piece of a body.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -210,9 +223,10 @@ pub struct PutHistoryBatchRequest {
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PutHistoryBatchResponse {
+    /// Events written, new or replacing a lower version.
     #[prost(uint32, tag="1")]
     pub kept_events: u32,
-    /// Events that were kept already.
+    /// Events that were kept already, at this version or a higher one.
     #[prost(uint32, tag="2")]
     pub known_events: u32,
     #[prost(uint32, tag="3")]
@@ -225,8 +239,8 @@ pub struct PutHistoryBatchResponse {
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListHistorySessionsRequest {
     /// At most 200; 0 means 50.
-    #[prost(uint32, tag="1")]
-    pub page_size: u32,
+    #[prost(int32, tag="1")]
+    pub page_size: i32,
     #[prost(string, tag="2")]
     pub page_token: ::prost::alloc::string::String,
     /// Only this program.
@@ -247,8 +261,8 @@ pub struct ListHistoryEventsRequest {
     #[prost(string, tag="1")]
     pub session_id: ::prost::alloc::string::String,
     /// At most 500; 0 means 100.
-    #[prost(uint32, tag="2")]
-    pub page_size: u32,
+    #[prost(int32, tag="2")]
+    pub page_size: i32,
     #[prost(string, tag="3")]
     pub page_token: ::prost::alloc::string::String,
     /// Only these kinds.
