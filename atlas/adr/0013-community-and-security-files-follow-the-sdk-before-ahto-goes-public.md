@@ -39,6 +39,10 @@ What was found on 2026-11-27:
    request, majors in another), a 7-day cooldown, for the actions, the Go modules, the web
    app (the npm ecosystem reads `pnpm-lock.yaml`) and the CI image's base (`ci/Dockerfile`).
    The tools in `mise.toml` keep moving by hand with `mise lock`. Nothing merges itself.
+   One version is ignored by name (added 2026-12-23): go-libp2p's tag v6.0.23 of 2018, the only tag
+   above its real v0 releases. It does not resolve, Dependabot took it for the newest, and the weekly
+   Go run failed on 2026-12-14 and 2026-12-21 without offering v0.53.0 or later. An ignore rule also
+   holds back security updates, so the range is v6 only.
 3. **Templates.** A bug form that asks for `ahto version`, a feature form, no blank issues, a
    link that sends vulnerabilities to private reporting, and a pull request checklist that
    names `mise run check` and the generated directories.

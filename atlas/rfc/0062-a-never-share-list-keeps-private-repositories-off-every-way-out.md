@@ -378,3 +378,44 @@ Bench (Apple M4 Pro, a list of one barred repository):
 With a real store behind it, filtering a `ListTasks` answer takes 0.63 ms for 100 tasks under 11
 parents and 0.67 ms for 200 tasks under 51; the list itself takes 3.3 ms and 3.9 ms. Judging each
 row anew, without the reuse, took 7.72 ms and 15.36 ms (`BenchmarkRedactTaskList`).
+
+## What gc takes out keeps its name (2026-12-22)
+
+Diagram: art-c5a6d229eba6d39c6a37 (artifacts/diagrams/storage-gc-keeps-the-names-of-what-it-removed.json)
+
+A task, an artifact and a picture name their repository by its id, and the never_share list names it
+by its identity key. The `repositories` table ties the two together. `ahto repo rm` keeps the row,
+marked removed. `ahto storage gc` deletes it, and from then on nothing could say which repository an
+id had meant.
+
+**Decided.** gc remembers what it takes out. Before it deletes anything it writes the id, the
+identity key and the display name of each repository to `forgotten.json` in the lake's folder.
+`Catalog.AnyKey` reads that list next to the live rows when it is asked about a name:
+
+| The repository | Its tasks, artifacts and pictures |
+| --- | --- |
+| on the list, collected | refused to a remote caller, as before the gc |
+| not on the list, collected | served, as before the gc |
+| put on or taken off the list after the gc | judged by the list as it is now |
+| never in this lake | served; nothing says what the id means |
+
+Free SQL and the reads that cannot be filtered ask another question: whether a repository the lake
+holds now is on the list. A collected one has no row in `repositories`, so remembered names do not
+count there.
+
+**Why a file of its own.** The manifest refuses fields it does not know, so an older ahto could not
+open the lake any more. A kept row would show in `ahto repo list --all`, in SQL and in bundles. The
+file holds names of private repositories, so it stays on the machine: a bundle ships only the files
+the manifest names. A missing file means nothing was collected; one that does not parse is an error,
+because reading it as empty would open what it keeps closed. It is written before the rows go, so a gc
+that stops halfway leaves a name too many and never one too few.
+
+**Limits.** Repositories collected before this version are not in the file, and their names cannot be
+recovered. Crawling a collected repository again makes a new row with a new id; the old id keeps its
+entry in the file, so what was written under it is still judged by the same identity key.
+
+Hot path: `Catalog.AnyKey`, which every judged name goes through. `BenchmarkAnyKey` with 100
+repositories, two rounds of three runs by turns on a busy laptop: 5.1 to 6.2 µs a call, against 5.3 to
+7.4 µs before, and no allocations in either. The runs spread more than the two versions differ, so
+this shows no cost, not a gain. A collected repository adds one more comparison to a call that names
+one.

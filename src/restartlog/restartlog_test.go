@@ -169,8 +169,8 @@ func TestRecordedListen(t *testing.T) {
 	}
 }
 
-// An unclean end with no OOM and no memory pressure still gets a cause line that says the
-// cgroup did not do it (issue 1334), instead of an empty one.
+// An unclean end with no OOM and no memory pressure still gets a cause line, and without the
+// machine's count that line rules nothing out (issue 1334).
 func TestCauseWithoutOOM(t *testing.T) {
 	path := filepath.Join(t.TempDir(), File)
 	c := &clock{time.Date(2026, 12, 9, 1, 35, 0, 0, time.UTC)}
@@ -178,8 +178,43 @@ func TestCauseWithoutOOM(t *testing.T) {
 	r, _ := start(t, path, c, cg)
 	r.Abandon()
 	_, rep := start(t, path, c, cg)
-	if !rep.Unclean() || !strings.Contains(rep.Cause(), "the cgroup did not kill it") {
+	if !rep.Unclean() || !strings.Contains(rep.Cause(), "does not rule memory out") {
 		t.Errorf("cause = %q", rep.Cause())
+	}
+}
+
+// The kernel's count for the whole machine names a memory kill the new container's own count
+// cannot show, and rules one out when it did not rise; it compares only within one boot.
+func TestCauseFromTheMachine(t *testing.T) {
+	const quiet, full = 1000 << 20, 3900 << 20
+	for _, tc := range []struct {
+		name     string
+		held     uint64
+		was, now uint64
+		wasBoot  string
+		nowBoot  string
+		want     string
+	}{
+		{"killed with the machine", quiet, 4, 5, "a", "a", "killed programs for memory (1 of them) on this machine"},
+		{"no kill anywhere", quiet, 4, 4, "a", "a", "killed no program for memory on this machine"},
+		{"at its limit and a kill", full, 4, 5, "a", "a", "most likely killed it for memory"},
+		{"at its limit and no kill anywhere", full, 4, 4, "a", "a", "killed no program for memory on this machine"},
+		{"the machine was started again", quiet, 4, 9, "a", "b", "the machine was started again"},
+		{"a record from before the count", quiet, 0, 9, "", "b", "does not rule memory out"},
+		{"the count cannot be read now", quiet, 4, 0, "a", "", "does not rule memory out"},
+		{"the count went back", quiet, 4, 3, "a", "a", "does not rule memory out"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), File)
+			c := &clock{time.Date(2026, 12, 23, 2, 15, 0, 0, time.UTC)}
+			r, _ := start(t, path, c, sysmem.Cgroup{Limit: 4000 << 20, Current: tc.held, MachineOOMKill: tc.was, Boot: tc.wasBoot})
+			r.Abandon()
+			r, rep := start(t, path, c, sysmem.Cgroup{Limit: 4000 << 20, Current: 1 << 20, MachineOOMKill: tc.now, Boot: tc.nowBoot})
+			r.Abandon()
+			if got := rep.Cause(); !strings.Contains(got, tc.want) {
+				t.Errorf("cause = %q, want %q in it", got, tc.want)
+			}
+		})
 	}
 }
 
