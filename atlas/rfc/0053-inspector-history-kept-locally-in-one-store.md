@@ -995,6 +995,11 @@ port published on loopback, calls it from the host (served), from another contai
 foreign `Host` (refused). ahto cannot see from inside how the port was published, so publishing it
 on `127.0.0.1` only is the operator's part, and the write token is still asked for.
 
+Result, 2026-12-23: the script ran on Docker Desktop (bridge gateway 172.17.0.1) and its six checks
+passed. This machine with the write token was served; without the token, with another `Host`,
+through a proxy and from another container it was refused. Not covered: Docker Engine on Linux,
+Podman and rootless setups.
+
 ### A clock that is ahead
 
 A container's clock drifts from its host's. A time up to a minute after the store's clock is taken
