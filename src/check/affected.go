@@ -3,12 +3,14 @@ package check
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/go-enry/go-enry/v2"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/inorbithr/ahto/src/filerole"
@@ -45,9 +47,10 @@ type Change struct {
 	// Diff is the change as a zero-context unified diff from the merge base, renames
 	// read as a delete and an add so a moved file counts on both sides.
 	Diff string
-	// Paths are the changed paths that still exist, and Untracked the new files git
-	// does not track yet (the diff does not show them).
+	// Paths are the changed paths that still exist, Deleted the ones the change removed,
+	// and Untracked the new files git does not track yet (the diff does not show them).
 	Paths     []string
+	Deleted   []string
 	Untracked []string
 }
 
@@ -68,7 +71,7 @@ func (r *Repo) Change(ctx context.Context, base string) (Change, error) {
 		return err
 	})
 	g.Go(func() (err error) {
-		names, err = r.git(gctx, "diff", "--no-renames", "--name-only", "--diff-filter=d", "-z", c.MergeBase)
+		names, err = r.git(gctx, "diff", "--no-renames", "--name-status", "-z", c.MergeBase)
 		return err
 	})
 	g.Go(func() (err error) {
@@ -79,7 +82,14 @@ func (r *Repo) Change(ctx context.Context, base string) (Change, error) {
 		return c, err
 	}
 	c.Diff = string(diff)
-	c.Paths = splitZ(names)
+	// --name-status -z is a status and a path, each ended by NUL.
+	for f := splitZ(names); len(f) >= 2; f = f[2:] {
+		if f[0] == "D" {
+			c.Deleted = append(c.Deleted, f[1])
+		} else {
+			c.Paths = append(c.Paths, f[1])
+		}
+	}
 	c.Untracked = splitZ(untracked)
 	return c, nil
 }
@@ -93,9 +103,11 @@ func splitZ(b []byte) []string {
 }
 
 // Hit is one row of relevant_tests: the test file, the test (empty for a whole file),
-// why it answers, and the command it gives (empty when it has no runner).
+// why it answers, the command it gives (empty when it has no runner) and the changed
+// files the test reaches (none for a test taken from the directory of the change).
 type Hit struct {
 	Path, Test, Why, Command string
+	Reaches                  []string
 }
 
 const notFound = "not_found: "
@@ -106,12 +118,18 @@ const notFound = "not_found: "
 // changed test file, runs whole. Python tests run as one pytest with their node ids; a
 // whole file wins over its tests. A changed test file runs whole, since the lake read
 // the merge base and does not know its new tests.
-func PlanTests(root string, hits []Hit, changed []string) (jobs []Job, notes []string) {
+//
+// unsure says why the jobs may not be enough: a test relevant_tests names that no job
+// runs, or a changed file (changed, deleted), other than docs, that no job covers. A file
+// is covered when a job runs a test that reaches it, or runs it whole as a test file. A
+// test run only because it is in the directory of the change covers no file.
+func PlanTests(root string, hits []Hit, changed, deleted []string) (jobs []Job, notes, unsure []string) {
 	pkgs := map[string][]string{} // a package dir to its test names; nil runs it whole
 	var order []string
 	py := map[string][]string{} // a file to its node ids; nil runs it whole
 	var pyOrder []string
-	var noRunner []string
+	var noRunner, cannot []string
+	covered := map[string]bool{}
 	cargo := newTestGroups()
 	npx := newTestGroups()
 	gone := map[string]bool{}
@@ -160,6 +178,11 @@ func PlanTests(root string, hits []Hit, changed []string) (jobs []Job, notes []s
 		case h.Path == "":
 		case !exists(h.Path):
 			notes = append(notes, h.Path+": gone from the working tree")
+			// The change removed it: nothing to run, and the file itself is judged below.
+			if !slices.Contains(deleted, h.Path) {
+				cannot = append(cannot, h.Path)
+			}
+			continue
 		case testcmd.Runner(h.Command) == filerole.RunnerGo:
 			test := ""
 			if strings.Contains(h.Command, testcmd.GoRun) {
@@ -174,20 +197,34 @@ func PlanTests(root string, hits []Hit, changed []string) (jobs []Job, notes []s
 			addPy(h.Path, id)
 		case h.Command == "":
 			noRunner = append(noRunner, h.Path)
+			continue
 		case cargo.addCargo(h):
 		case npx.addNpx(h):
 		default:
 			// A command ahto gives but does not run (gradle, mvn, dotnet test, ctest or a runner this planner does not know):
 			// the row is a note.
 			noRunner = append(noRunner, h.Path+" (run: "+h.Command+")")
+			continue
+		}
+		// The row is in a job.
+		if h.Path == "" || strings.HasPrefix(h.Why, notFound) {
+			continue
+		}
+		for _, p := range h.Reaches {
+			covered[p] = true
+		}
+		if h.Test == "" && filerole.IsTest(h.Path, true) {
+			covered[h.Path] = true
 		}
 	}
 	for _, p := range changed {
 		switch filerole.TestRunner(p) {
 		case filerole.RunnerGo:
 			addPkg(path.Dir(p), "")
+			covered[p] = true
 		case filerole.RunnerPython:
 			addPy(p, "")
+			covered[p] = true
 		}
 	}
 	mods := map[string]string{}
@@ -236,10 +273,43 @@ func PlanTests(root string, hits []Hit, changed []string) (jobs []Job, notes []s
 	jobs = append(jobs, npx.jobs()...)
 	slices.SortFunc(jobs, func(a, b Job) int { return strings.Compare(a.Name, b.Name) })
 	slices.Sort(noRunner)
-	for _, p := range slices.Compact(noRunner) {
+	noRunner = slices.Compact(noRunner)
+	for _, p := range noRunner {
 		notes = append(notes, "no runner for "+p)
 	}
-	return jobs, notes
+	var uncovered []string
+	for _, p := range slices.Concat(changed, deleted) {
+		if !covered[p] && !isDocs(root, p) {
+			uncovered = append(uncovered, p)
+		}
+	}
+	if len(uncovered) > 0 {
+		unsure = append(unsure, "no test is known to cover "+someOf(uncovered))
+	}
+	slices.Sort(cannot)
+	if cannot = append(noRunner, slices.Compact(cannot)...); len(cannot) > 0 {
+		unsure = append(unsure, "cannot run "+someOf(cannot))
+	}
+	return jobs, notes, unsure
+}
+
+// isDocs says whether the file at p under root is prose. filerole calls code under
+// examples/ or docs/, or named as a document (security.go, history.py), docs as well, so a
+// file in a programming language is not.
+func isDocs(root, p string) bool {
+	// A removed file has no content; its name then gives the language.
+	b, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(p)))
+	lang := enry.GetLanguage(p, b)
+	return filerole.Of(p, lang, false) == filerole.Docs && enry.GetLanguageType(lang) != enry.Programming
+}
+
+// someOf names the first files of a list, and how many more there are.
+func someOf(ps []string) string {
+	const most = 5
+	if len(ps) <= most {
+		return strings.Join(ps, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(ps[:most], ", "), len(ps)-most)
 }
 
 // testGroup is the files or test names one cargo or npx job runs, in the folder it runs in.
