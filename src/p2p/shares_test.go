@@ -564,7 +564,7 @@ func TestBarredGitDirectory(t *testing.T) {
 		if err := s.SetNever([]string{entry}); err != nil {
 			t.Fatal(err)
 		}
-		for _, key := range []string{dir, dir + "/.git", dir + ".git"} {
+		for _, key := range []string{dir, dir + "/.git", dir + "/.GIT", dir + ".git"} {
 			if !s.Barred(key) {
 				t.Errorf("entry %q does not bar %q", entry, key)
 			}

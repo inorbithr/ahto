@@ -451,7 +451,18 @@ names, and a repository id given as free text is compared without `.git`.
 
 **Rows of names and blobs the lake no longer lists.** A gc that takes a repository out also drops
 `deps_shadow` rows whose name is no longer a repository's, and `fn_*` rows, with their seen index,
-whose blob is no longer in `blobs`. A gc with no repository to take out does nothing, as before.
+whose blob is no longer in `blobs`. A gc with no repository to take out looks for such rows too, since
+an older ahto may have left them: it reads `deps_shadow` and the `fn_*` tables, and publishes nothing
+when there are none (`leftovers`, src/query/storage.go; `TestGCDropsRowsAnEarlierGCLeft`,
+`TestGCDropsShadowRows`).
+
+**Installing a bundle.** A bundle replaces the whole lake, but tasks and artifacts that name one of its
+repositories stay. The new lake therefore gets the names the old one had forgotten and those of the
+repositories it held and the new one does not (`lake.CarryForgotten`, `TestCarryForgotten`). An old lake
+that cannot be read stops the install and says to move the folder aside.
+
+**A folder added as `/x/.GIT`.** On a disk that ignores case it is the folder `/x`, and the entry
+`file:/x` matches it (`repoglob.TrimGit`).
 
 **Limits.** A `deps_shadow` row names its repository by display name only, so rows stay when a kept
 repository has the same name. Rows of a blob that a kept repository also holds stay, including a

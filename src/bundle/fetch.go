@@ -267,7 +267,7 @@ func (f *Fetcher) Fetch(ctx context.Context) (res FetchResult, err error) {
 	if err = verifyStaged(ctx, stage); err != nil {
 		return res, err
 	}
-	if err = install(stage, dest); err != nil {
+	if err = install(ctx, stage, dest); err != nil {
 		return res, err
 	}
 	res.Files, res.Bytes = len(m.Files), m.BytesTotal
@@ -521,8 +521,8 @@ func renameInUse(from, to string) error { return retry.Rename(context.Background
 // step where the system can (so a reader never finds dest missing), else dest is moved
 // aside and put back if the rename fails. The caller holds the destination's lock, so no
 // other fetch changes dest meanwhile.
-func install(stage, dest string) error {
-	if err := lake.CarryForgotten(dest, stage); err != nil {
+func install(ctx context.Context, stage, dest string) error {
+	if err := lake.CarryForgotten(ctx, dest, stage); err != nil {
 		return err
 	}
 	if _, err := os.Lstat(dest); err == nil {

@@ -66,8 +66,9 @@ func Deny(g, key string) bool {
 // clone URL ends in, or the "/.git" folder of a local one. It allocates nothing.
 func TrimGit(repo string) string {
 	repo = strings.TrimSuffix(repo, "/")
-	if dir, ok := strings.CutSuffix(repo, "/.git"); ok {
-		return dir
+	// A disk that ignores case opens /x/.GIT as /x/.git: it is the same folder.
+	if i := len(repo) - len("/.git"); i >= 0 && strings.EqualFold(repo[i:], "/.git") {
+		return repo[:i]
 	}
 	return strings.TrimSuffix(repo, ".git")
 }

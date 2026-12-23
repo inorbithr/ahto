@@ -180,6 +180,18 @@ func TestGCDropsRowsAnEarlierGCLeft(t *testing.T) {
 		t.Fatalf("function rows put back: %d, want %d", got, before)
 	}
 
+	// No repository is marked removed now, as after the older gc: a plain gc takes them out.
+	c, err := query.GC(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := count(); got != after || len(c.Repos) != 0 || len(c.Tables) == 0 {
+		t.Fatalf("a gc with nothing removed: %d function rows, want %d; %+v", got, after, c)
+	}
+	seq := l.Current().Seq
+	if c, err = query.GC(t.Context(), l); err != nil || len(c.Tables) != 0 || l.Current().Seq != seq {
+		t.Fatalf("the next gc: %+v, %v, manifest %d after %d", c, err, l.Current().Seq, seq)
+	}
 	remove("other")
 	if got := count(); got != after {
 		t.Fatalf("function rows after the next gc: %d, want %d", got, after)
