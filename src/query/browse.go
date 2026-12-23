@@ -753,6 +753,14 @@ func (r *Repo) HeadUsesOf(commit git.OID, use Use, in func(path string) bool) (o
 	return oids, true
 }
 
+// KeepUses takes old's head uses index, for a repository whose rows did not change since old
+// (Engine.SameSince): the index names blobs and lake files, and both are still there.
+func (r *Repo) KeepUses(old *Repo) {
+	if old != nil && old != r && old.Row.RepoID == r.Row.RepoID && old.Snapshot == r.Snapshot {
+		r.hu.Store(old.hu.Load())
+	}
+}
+
 // KeepFrom takes old's default branch, heads, commit trees, head files and .mailmap when
 // old is the same repository at the same snapshot, as on a new manifest of a sync that
 // found nothing new: all are fixed by the snapshot, and reading them again on a fresh engine costs

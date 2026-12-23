@@ -1132,7 +1132,7 @@ func TestAnswerVersionMovesWithTheLake(t *testing.T) {
 		out := map[string]string{}
 		for _, b := range f.srv.Builtins() {
 			if b.Pure && b.Version != nil {
-				out[b.Name] = b.Version()
+				out[b.Name] = b.Version(benchRepoOf(t, f.srv, ""))
 			}
 		}
 		return out
@@ -2212,4 +2212,155 @@ func TestDeclSignature(t *testing.T) {
 			t.Errorf("DeclSignature(%q, %q, %q) = %q, want %q", c.line, c.name, c.sig, got, c.want)
 		}
 	}
+}
+
+// benchRepoOf is the id of the repository of srv whose name holds part (any one when empty).
+func benchRepoOf(t testing.TB, srv *Server, part string) string {
+	t.Helper()
+	repos, err := srv.ListRepositories(t.Context(), &sourcev1.ListRepositoriesRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range repos.GetRepositories() {
+		if strings.Contains(r.GetName(), part) || strings.HasSuffix(r.GetIdentityKey(), part) {
+			return r.GetId()
+		}
+	}
+	t.Fatalf("no repository %q in %v", part, repos)
+	return ""
+}
+
+// TestAnswerVersionStaysWhenAnotherRepositoryIsCrawled follows two repositories that share files,
+// names and a commit's tree through every manifest a crawl writes. While the other one is crawled,
+// derived and parsed, the first keeps its version, and every built-in that is cached under it
+// answers, computed afresh, what it answered before. A commit of its own, and a parse that comes
+// after its crawl, make a new version.
+func TestAnswerVersionStaysWhenAnotherRepositoryIsCrawled(t *testing.T) {
+	t.Parallel()
+	duckdbtest.NeedArrow(t)
+	w, other := gittest.Init(t), gittest.Init(t)
+	shared := "package a\n\n// Open opens.\nfunc Open(name string) error { helper(); return nil }\n\nfunc helper() {}\n"
+	for _, dir := range []string{w, other} {
+		gittest.Commit(t, dir, "a.go", shared, "add Open")
+		gittest.Commit(t, dir, "a_test.go", "package a\n\nimport \"testing\"\n\nfunc TestOpen(t *testing.T) { _ = Open(\"x\") }\n", "test Open")
+	}
+	gittest.Commit(t, w, "b.go", "package a\n\n// TODO: more.\nfunc Use() { _ = Open(\"y\") }\n", "use Open")
+	gittest.Git(t, other, "tag", "v1")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	mine := benchRepoOf(t, f.srv, "")
+
+	args := map[string]map[string]string{}
+	for _, name := range []string{"explain_symbol", "symbol_history", "similar_code"} {
+		args[name] = map[string]string{"name": "Open"}
+	}
+	for _, name := range []string{"impact", "explain_change", "relevant_tests", "co_changes"} {
+		args[name] = map[string]string{"path": "a.go"}
+	}
+	args["introduced_by"] = map[string]string{"text": "Open"}
+	args["changes_since"] = map[string]string{"rev": "v1"}
+	args["import_users"] = map[string]string{"import": "testing"}
+	type seen struct {
+		version string
+		rows    []map[string]string
+		err     string
+	}
+	look := func() map[string]seen {
+		t.Helper()
+		if err := f.srv.refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]seen{}
+		for _, b := range f.srv.Builtins() {
+			if !b.Pure || b.NoRepository {
+				continue
+			}
+			v := seen{version: b.Version(mine)}
+			rows, err := callBuiltin(t, f.srv.Builtins(), mine, b.Name, args[b.Name])
+			if v.rows = rows; err != nil {
+				v.err = err.Error()
+			}
+			out[b.Name] = v
+		}
+		return out
+	}
+	stays := func(step string, before map[string]seen) {
+		t.Helper()
+		for name, now := range look() {
+			if now.version != before[name].version {
+				t.Errorf("%s: %s has a new version", step, name)
+			}
+			if !reflect.DeepEqual(now, before[name]) {
+				t.Errorf("%s: %s answers %v, before %v", step, name, now, before[name])
+			}
+		}
+	}
+	moves := func(step string, before map[string]seen) map[string]seen {
+		t.Helper()
+		after := look()
+		for name, now := range after {
+			if now.version == before[name].version {
+				t.Errorf("%s: %s keeps its version", step, name)
+			}
+		}
+		return after
+	}
+	write := func(do func(l *lake.Lake) error) {
+		t.Helper()
+		l := laketest.OpenWrite(t, s)
+		defer func() { _ = l.Close() }()
+		if err := do(l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	derive := func(l *lake.Lake) error { _, err := query.Derive(t.Context(), l); return err }
+	parsed := func(l *lake.Lake) error {
+		_, err := parse.Run(t.Context(), l, parse.RunOptions{NoSyntaxNodes: true})
+		return err
+	}
+	first := look()
+	answered := 0
+	for name, v := range first {
+		if v.err != "" {
+			t.Errorf("%s: %s", name, v.err)
+		}
+		if len(v.rows) > 0 {
+			answered++
+		}
+	}
+	if answered < 16 {
+		t.Errorf("only %d built-ins answer rows", answered)
+	}
+	crawlInto(t, s, other, false) // the first crawl of a repository adds it to the lake's list
+	write(derive)
+	write(parsed)
+	base := look()
+	for name := range base {
+		if !reflect.DeepEqual(base[name].rows, first[name].rows) {
+			t.Errorf("a second repository changes %s: %v, before %v", name, base[name].rows, first[name].rows)
+		}
+	}
+	for i := range 2 {
+		gittest.Commit(t, other, "c.go", fmt.Sprintf("package a\n\nfunc Six%d() { _ = Open(\"z\"); helper() }\n", i), "more")
+		crawlInto(t, s, other, false)
+		stays("the crawl", base)
+		write(derive)
+		stays("the read models", base)
+		write(parsed)
+		stays("the parse", base)
+	}
+	crawlInto(t, s, other, false) // nothing new
+	stays("a crawl that finds nothing", base)
+
+	gittest.Commit(t, w, "d.go", "package a\n\nfunc Seven() { _ = Open(\"q\") }\n", "its own commit")
+	crawlInto(t, s, w, true)
+	own := moves("its own crawl", base)
+	crawlInto(t, s, other, false)
+	stays("another crawl before its parse", own)
+	write(parsed)
+	moves("its own parse", own)
 }
