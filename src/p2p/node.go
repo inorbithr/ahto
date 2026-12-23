@@ -1023,6 +1023,9 @@ func (nd *Node) answers(ctx context.Context, id peer.ID) bool {
 func (nd *Node) dial(ctx context.Context, ai peer.AddrInfo) error {
 	tried := append(nd.h.Peerstore().Addrs(ai.ID), ai.Addrs...)
 	err := nd.h.Connect(ctx, ai)
+	if err != nil && nd.h.Network().Connectedness(ai.ID) == network.Connected {
+		return nil // the peer dialed this node meanwhile: connectOnce looks at that connection
+	}
 	if err == nil || nd.dht == nil {
 		return err
 	}
