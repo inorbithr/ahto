@@ -1318,8 +1318,13 @@ func TestNeverShareDebugRecords(t *testing.T) {
 			t.Errorf("repository %q: probe sites: %v", repo, err)
 		}
 		targets := &debugv1.ListTargetsResponse{Targets: []*debugv1.Target{{Builds: []*debugv1.Build{{Version: "v", Repository: repo}}}}}
-		if err := edit(admin, "ListTargets")(targets); err != nil || (len(targets.Targets[0].Builds) == 1) != open {
-			t.Errorf("repository %q: builds %v, %v", repo, targets.Targets, err)
+		if err := edit(admin, "ListTargets")(targets); err != nil || (len(targets.Targets) == 1) != open {
+			t.Errorf("repository %q: a service of one build %v, %v", repo, targets.Targets, err)
+		}
+		// A service with an open build too stays, with that build.
+		two := &debugv1.ListTargetsResponse{Targets: []*debugv1.Target{{Builds: []*debugv1.Build{{Repository: repo}, {Repository: "1"}}}}}
+		if err := edit(admin, "ListTargets")(two); err != nil || len(two.Targets) != 1 || (len(two.Targets[0].Builds) == 2) != open {
+			t.Errorf("repository %q: a service of two builds %v, %v", repo, two.Targets, err)
 		}
 		// One span or one log of another build holds back the whole trace.
 		for name, tr := range map[string]*debugv1.GetTraceResponse{

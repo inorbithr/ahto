@@ -545,6 +545,9 @@ func (s *Service) scrubPlanned(m protoreflect.Message, p *scrubPlan, seen map[na
 			for _, e := range kept {
 				out.Append(e)
 			}
+			if f.whole && len(kept) == 0 {
+				return true
+			}
 		}
 	}
 	for _, f := range p.names {
@@ -669,6 +672,8 @@ var buildRecords = map[protoreflect.FullName][][2]protoreflect.Name{
 type scrubList struct {
 	fd   protoreflect.FieldDescriptor
 	part bool // recordParts: a barred element bars the message that holds the list
+	// whole is recordWholes: the message is barred when every element was.
+	whole bool
 }
 
 // recordParts are the lists whose elements are parts of one record and not records of their own.
@@ -679,6 +684,12 @@ var recordParts = map[protoreflect.FullName]bool{
 	"ahto.debug.v1.GetCrashResponse.groups": true,
 	"ahto.debug.v1.GetTraceResponse.spans":  true,
 	"ahto.debug.v1.GetTraceResponse.logs":   true,
+}
+
+// recordWholes are the lists that are all their record is about: a service with no build left to
+// show would still show its name.
+var recordWholes = map[protoreflect.FullName]bool{
+	"ahto.debug.v1.Target.builds": true,
 }
 
 // scrubPlans is keyed by descriptor and not by name: a message only takes the field descriptors
@@ -715,7 +726,7 @@ func planOf(d protoreflect.MessageDescriptor) *scrubPlan {
 		if fd.FullName() == agentSpan {
 			p.unbuilt = append(p.unbuilt, fd)
 		} else if fd.IsList() {
-			p.lists = append(p.lists, scrubList{fd: fd, part: recordParts[fd.FullName()]})
+			p.lists = append(p.lists, scrubList{fd: fd, part: recordParts[fd.FullName()], whole: recordWholes[fd.FullName()]})
 		} else {
 			p.one = append(p.one, fd)
 		}

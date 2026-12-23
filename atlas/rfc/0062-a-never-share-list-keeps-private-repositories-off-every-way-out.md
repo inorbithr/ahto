@@ -523,7 +523,8 @@ withheld span or log withholds the whole trace, as one frame does a crash.
 is open holds for what it sends next. A unary answer with no list is not touched.
 
 **Limits.** A build with no version that resolves to a commit maps to nothing, so its records stay on
-this machine while there is a list. Service names and record counts of a target are not judged. Agent
+this machine while there is a list. A service is left out when no build of it is left to show; one with
+an open build too stays, with its counts of all of them. Agent
 traffic records carry no commit and no file contents and are not changed here.
 
 **Speed.** Redaction is on the answer path of every remote call. See the table below (Apple Silicon Mac,
