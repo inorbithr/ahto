@@ -74,3 +74,11 @@ Before this change, Go and the tree-sitter languages shared one number, `parse.V
 - Built: the check, the version, `TestTypeScriptExportTypeStar` (both forms, both
   languages, a real error on a later line still reported). Drop the skip when the grammar
   adds the rule.
+
+## Amendment, 2026-12-23: Rust 16, TypeScript and JavaScript 9
+
+Diagram: art-83e549f5e873ccff3516 (artifacts/diagrams/call-on-a-value.json)
+
+A method call on a value with no plain name gets the resolution `value` (study 0146). Only these three
+versions go up. Go and the other languages write it for blobs parsed from now on, and keep their
+version, so a large lake is not parsed whole for it.

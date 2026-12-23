@@ -577,8 +577,13 @@ func (t *tsx) imp(n *tsn, path, alias, name string) {
 	}
 }
 
+// onValue is the resolution of a method call on a value that has no plain name.
+const onValue = "value"
+
 // call adds a call of n. callee is the called name, qual the name or path written before
-// it, kept only when it is a plain name or path.
+// it, kept only when it is a plain name or path. Anything else before it (f().x(), a[0].x(),
+// "s".x()) makes the call one on a value: the name alone says nothing about what is called, so
+// finish leaves it unresolved.
 func (t *tsx) call(n *tsn, callee, qual string, args int32, c tctx) {
 	a := n.start
 	row := lake.CallRow{
@@ -592,6 +597,8 @@ func (t *tsx) call(n *tsn, callee, qual string, args int32, c tctx) {
 	if simpleName(qual) {
 		row.Qualifier = t.x.strp(qual)
 		rc.qual, rc.hasQual = qual, true
+	} else if qual != "" {
+		row.Resolution = onValue
 	}
 	t.res.Calls = append(t.res.Calls, row)
 	t.calls = append(t.calls, rc)
@@ -655,6 +662,9 @@ func (t *tsx) finish() {
 	t.rustReexport()
 	for _, rc := range t.calls {
 		row := &t.res.Calls[rc.row]
+		if row.Resolution == onValue {
+			continue
+		}
 		if !rc.hasQual {
 			if idx, ok := t.methods[memberKey{rc.container, rc.callee}]; ok && rc.container != "" {
 				row.Resolution, row.TargetSymbolIdx = "same_file", x.i32p(idx)
