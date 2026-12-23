@@ -44,7 +44,7 @@ func testMeshCA(t testing.TB) (crypto.PrivKey, string, *Log) {
 	return key, ca, l
 }
 
-func admit(t *testing.T, l *Log, key crypto.PrivKey, id peer.ID, name string) Entry {
+func admit(t testing.TB, l *Log, key crypto.PrivKey, id peer.ID, name string) Entry {
 	t.Helper()
 	e, err := l.Add(key, Entry{Action: ActAdmit, Peer: id.String(), Name: name})
 	if err != nil {
