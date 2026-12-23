@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"testing"
 
+	pq "github.com/parquet-go/parquet-go"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
@@ -359,6 +360,50 @@ func symbolFixture(t testing.TB, s lake.Settings, rows, fileRows int) *lake.Lake
 		t.Fatal(err)
 	}
 	return l
+}
+
+// biggestRowGroup returns the most rows in one row group of the files of table.
+func biggestRowGroup(t *testing.T, l *lake.Lake, table string) int64 {
+	t.Helper()
+	var most int64
+	for _, name := range l.Current().Files(table) {
+		f, err := l.Store().Root().Open(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		st, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pf, err := pq.OpenFile(f, st.Size())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, g := range pf.RowGroups() {
+			most = max(most, g.NumRows())
+		}
+	}
+	return most
+}
+
+// TestSymbolsRowGroups checks that the files of symbols have the small row groups of
+// lake.Parquet.RowGroup both as a crawl writes them and after a compaction, as a read of a
+// few files' symbols decodes a whole group for each.
+func TestSymbolsRowGroups(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	l := symbolFixture(t, s, 100_000, 50_000)
+	if got := biggestRowGroup(t, l, lake.TableSymbols); got != 32_768 {
+		t.Errorf("biggest row group as written = %d, want 32768", got)
+	}
+	if _, err := Compact(t.Context(), l, []string{lake.TableSymbols}, CompactMinFiles, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := biggestRowGroup(t, l, lake.TableSymbols); got > 32_768 || got < 16_384 {
+		t.Errorf("biggest row group after a compaction = %d, want about 32768", got)
+	}
 }
 
 // TestCompactSymbolsBiggerThanShare compacts a symbols table whose sort does not fit the

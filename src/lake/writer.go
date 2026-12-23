@@ -92,6 +92,7 @@ func (t *TableWriter[T]) roll(limit int64) error {
 		return err
 	}
 	t.w, err = parquet.Create[T](t.lake.Store(), name, append([]parquet.Option{
+		parquet.RowsPerGroup(t.lake.Settings().Parquet.RowGroup(t.table)),
 		parquet.KeyValue("ahto.table", t.table),
 		parquet.KeyValue("ahto.schema_version", strconv.Itoa(SchemaVersion)),
 		parquet.KeyValue("ahto.run_id", t.run.ID())}, t.opts...)...)

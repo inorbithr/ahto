@@ -1,0 +1,112 @@
+{
+  "artifact": "art-4dd3a00a2337a17db01c",
+  "edges": [
+    {
+      "from": "files",
+      "label": "path",
+      "style": "call",
+      "to": "dir"
+    },
+    {
+      "from": "vars",
+      "label": "text",
+      "style": "call",
+      "to": "env"
+    },
+    {
+      "from": "dir",
+      "label": "layers",
+      "style": "data",
+      "to": "load"
+    },
+    {
+      "from": "env",
+      "label": "typed values",
+      "state": "changed",
+      "style": "data",
+      "to": "load"
+    },
+    {
+      "from": "dir",
+      "label": "error with the path",
+      "state": "new",
+      "style": "fail",
+      "to": "gw"
+    },
+    {
+      "from": "load",
+      "label": "settings",
+      "style": "data",
+      "to": "gw"
+    }
+  ],
+  "height": 276,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "a file, or a folder",
+      "h": 60,
+      "id": "files",
+      "kind": "file",
+      "name": "--config, AHTO_CONFIG",
+      "w": 220,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "AHTO_NEVER_SHARE=a, b",
+      "h": 60,
+      "id": "vars",
+      "kind": "key",
+      "name": "AHTO_ variables",
+      "w": 220,
+      "x": 20,
+      "y": 200
+    },
+    {
+      "detail": "no file read: refuse, name the folder",
+      "h": 60,
+      "id": "dir",
+      "kind": "app",
+      "name": "config.Dir",
+      "state": "changed",
+      "w": 260,
+      "x": 320,
+      "y": 20
+    },
+    {
+      "detail": "list and map by the setting's type",
+      "h": 60,
+      "id": "env",
+      "kind": "app",
+      "name": "config.Env",
+      "state": "changed",
+      "w": 260,
+      "x": 320,
+      "y": 200
+    },
+    {
+      "detail": "layers, later wins",
+      "h": 60,
+      "id": "load",
+      "kind": "app",
+      "name": "config.Load",
+      "w": 200,
+      "x": 660,
+      "y": 110
+    },
+    {
+      "detail": "runs with the list, or stops",
+      "h": 60,
+      "id": "gw",
+      "kind": "gateway",
+      "name": "gateway start",
+      "w": 220,
+      "x": 940,
+      "y": 110
+    }
+  ],
+  "text": "--config, AHTO_CONFIG (a file, or a folder)\nAHTO_ variables (AHTO_NEVER_SHARE=a, b)\nconfig.Dir (no file read: refuse, name the folder) (changed)\nconfig.Env (list and map by the setting's type) (changed)\nconfig.Load (layers, later wins)\ngateway start (runs with the list, or stops)\n--config, AHTO_CONFIG → config.Dir: path\nAHTO_ variables → config.Env: text\nconfig.Dir → config.Load: layers\nconfig.Env → config.Load: typed values (changed)\nconfig.Dir → gateway start: error with the path (new)\nconfig.Load → gateway start: settings",
+  "title": "Settings: lists from variables, and a settings folder that gives nothing",
+  "width": 1176
+}
