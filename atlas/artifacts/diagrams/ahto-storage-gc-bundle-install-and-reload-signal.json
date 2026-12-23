@@ -16,6 +16,7 @@
     {
       "from": "bundle",
       "label": "carries over",
+      "state": "changed",
       "style": "data",
       "to": "names"
     },
@@ -44,7 +45,7 @@
   "kind": "diagram",
   "nodes": [
     {
-      "detail": "src/query GC",
+      "detail": "also with nothing removed",
       "h": 60,
       "id": "gc",
       "kind": "app",
@@ -77,21 +78,23 @@
       "y": 100
     },
     {
-      "detail": "src/bundle",
+      "detail": "unreadable old lake: stops",
       "h": 60,
       "id": "bundle",
       "kind": "app",
       "name": "bundle install",
+      "state": "changed",
       "w": 180,
       "x": 20,
       "y": 200
     },
     {
-      "detail": "forgotten.json, the node keeps its own",
+      "detail": "its own, and the old lake's names",
       "h": 60,
       "id": "names",
       "kind": "db",
       "name": "removed names list",
+      "state": "changed",
       "w": 220,
       "x": 280,
       "y": 200
@@ -107,7 +110,7 @@
       "y": 300
     },
     {
-      "detail": "git directory trimmed on both sides",
+      "detail": "git directory trimmed, any case",
       "h": 60,
       "id": "barred",
       "kind": "key",
@@ -162,7 +165,7 @@
       "y": 500
     }
   ],
-  "text": "storage gc (src/query GC) (changed)\ndeps_shadow (removed and unlisted names dropped) (changed)\nfunction tables (rows of dropped and unlisted blobs) (changed)\nbundle install (src/bundle)\nremoved names list (forgotten.json, the node keeps its own)\nnever_share callers (identity, agents, bundle, forge sync)\nneverShared (git directory trimmed on both sides) (changed)\ngateway start (logs entries that match no repository) (new)\nrepository address (file:/dir refused, give the path) (changed)\nserve (SIGHUP, p2p off) (changed)\nlog line or end (no terminal: log; terminal: end) (changed)\nstorage gc → deps_shadow: rewrites\nstorage gc → function tables: rewrites\nbundle install → removed names list: carries over\nnever_share callers → neverShared: ask\ngateway start → neverShared: ask (new)\nserve → log line or end: signal (changed)",
+  "text": "storage gc (also with nothing removed) (changed)\ndeps_shadow (removed and unlisted names dropped) (changed)\nfunction tables (rows of dropped and unlisted blobs) (changed)\nbundle install (unreadable old lake: stops) (changed)\nremoved names list (its own, and the old lake's names) (changed)\nnever_share callers (identity, agents, bundle, forge sync)\nneverShared (git directory trimmed, any case) (changed)\ngateway start (logs entries that match no repository) (new)\nrepository address (file:/dir refused, give the path) (changed)\nserve (SIGHUP, p2p off) (changed)\nlog line or end (no terminal: log; terminal: end) (changed)\nstorage gc → deps_shadow: rewrites\nstorage gc → function tables: rewrites\nbundle install → removed names list: carries over (changed)\nnever_share callers → neverShared: ask\ngateway start → neverShared: ask (new)\nserve → log line or end: signal (changed)",
   "title": "ahto storage gc, bundle install and reload signal",
   "width": 516
 }
