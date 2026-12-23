@@ -95,6 +95,7 @@ never_share:
 - **A removed repository stays on the list.** `ahto repo rm` and `ahto storage gc` take the rows of
   a repository out of the lake. Tasks, artifacts and pictures that name it stay, and they are judged
   as before: gc keeps the id, the identity key and the name in `forgotten.json` in the lake's folder.
+  Installing a bundle keeps that file as it is on your machine.
 - `never_share` needs sign-in on a gateway others reach: with `public` or `protocol.allow_remote`
   and no authority member the node refuses to start, because it could not tell a caller from you.
 - You, on this machine, read them as before.

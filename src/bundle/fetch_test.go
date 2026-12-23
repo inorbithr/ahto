@@ -147,9 +147,16 @@ func (lr *lakeRig) untouched(t *testing.T) {
 func TestFetchInstallsAVerifiedLake(t *testing.T) {
 	lr := newLakeRig(t)
 	lr.sentinel(t) // an older lake at the place is replaced as a whole
+	removed := []byte(`[{"repo_id":"r","identity_key":"example.com/o/r","display_name":"example.com/o/r"}]`)
+	if err := os.WriteFile(filepath.Join(lr.dest, "forgotten.json"), removed, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	res, err := lr.fetcher().Fetch(t.Context())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(lr.dest, "forgotten.json")); err != nil || !bytes.Equal(got, removed) {
+		t.Fatalf("the list of removed names after an install: %v %q", err, got)
 	}
 	if res.Files != len(lr.m.Files) || res.Bytes != lr.m.BytesTotal {
 		t.Fatalf("result = %+v", res)

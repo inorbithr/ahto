@@ -537,3 +537,19 @@ func BenchmarkSharesAllowsNode(b *testing.B) {
 		})
 	}
 }
+
+// TestBarredTrimsGit: an id given as free text is compared without .git too.
+func TestBarredTrimsGit(t *testing.T) {
+	s := NewShares(nil)
+	if err := s.SetNever([]string{"github.com/acme/secret"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"github.com/acme/secret", "github.com/acme/secret.git", "github.com/acme/secret.git/"} {
+		if !s.Barred(id) {
+			t.Errorf("Barred(%q) = false", id)
+		}
+	}
+	if s.Barred("github.com/acme/other.git") {
+		t.Error("another repository is barred")
+	}
+}

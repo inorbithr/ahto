@@ -522,6 +522,9 @@ func renameInUse(from, to string) error { return retry.Rename(context.Background
 // aside and put back if the rename fails. The caller holds the destination's lock, so no
 // other fetch changes dest meanwhile.
 func install(stage, dest string) error {
+	if err := lake.CarryForgotten(dest, stage); err != nil {
+		return err
+	}
 	if _, err := os.Lstat(dest); err == nil {
 		if swapDirs(stage, dest) == nil {
 			_ = os.RemoveAll(stage) // it now holds the old lake

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -77,6 +79,31 @@ func (l *Lake) Remember(ids []string) error {
 		return fmt.Errorf("lake: %w", err)
 	}
 	if err := atomicfile.WriteInShared(l.root, forgottenFile, append(b, '\n')); err != nil {
+		return fmt.Errorf("lake: %w", err)
+	}
+	return nil
+}
+
+// CarryForgotten gives the lake directory to, which is about to replace the one at from,
+// the forgotten repositories from has, and none that to brought itself: the list is this
+// node's own. A from that does not exist, or has none, leaves to without one.
+func CarryForgotten(from, to string) error {
+	dst, err := os.OpenRoot(to)
+	if err != nil {
+		return fmt.Errorf("lake: %w", err)
+	}
+	defer func() { _ = dst.Close() }()
+	if err := dst.RemoveAll(forgottenFile); err != nil {
+		return fmt.Errorf("lake: %w", err)
+	}
+	b, err := os.ReadFile(filepath.Join(from, forgottenFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("lake: %w", err)
+	}
+	if err := atomicfile.WriteInShared(dst, forgottenFile, b); err != nil {
 		return fmt.Errorf("lake: %w", err)
 	}
 	return nil

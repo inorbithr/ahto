@@ -130,14 +130,25 @@ func (s *Shares) Barring() bool {
 	return n != nil && len(*n) > 0
 }
 
-// Barred reports whether repo, an identity key, is on the never_share list. A nil Shares and an
-// empty list bar nothing. It takes no lock and allocates nothing.
+// Barred reports whether repo, an identity key or a repository id as somebody typed it, is
+// on the never_share list. A nil Shares and an empty list bar nothing. It takes no lock and
+// allocates nothing.
 func (s *Shares) Barred(repo string) bool {
 	if s == nil {
 		return false
 	}
 	n := s.never.Load()
-	return n != nil && repoglob.DenyAny(*n, repo)
+	return n != nil && neverShared(*n, repo)
+}
+
+// neverShared is the one comparison with the never_share list: of repo as it is written, and
+// without the ".git" a clone URL ends in.
+func neverShared(never []string, repo string) bool {
+	if repoglob.DenyAny(never, repo) {
+		return true
+	}
+	bare := repoglob.TrimGit(repo)
+	return len(bare) != len(repo) && repoglob.DenyAny(never, bare)
 }
 
 // CheckNeverShare is the startup refusal of RFC 0062: a never_share entry must be a repository
@@ -150,7 +161,7 @@ func CheckNeverShare(never []string, networks []Network, dispatchRepos []string)
 	}
 	errs := badNeverGlobs(never)
 	named := func(where, entry string) {
-		if !strings.ContainsAny(entry, `*?[\`) && repoglob.DenyAny(never, entry) {
+		if !strings.ContainsAny(entry, `*?[\`) && neverShared(never, entry) {
 			errs = append(errs, fmt.Errorf("%s: %q is on never_share; take it off one of the two lists", where, entry))
 		}
 	}

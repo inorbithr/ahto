@@ -419,3 +419,40 @@ repositories, two rounds of three runs by turns on a busy laptop: 5.1 to 6.2 µs
 7.4 µs before, and no allocations in either. The runs spread more than the two versions differ, so
 this shows no cost, not a gain. A collected repository adds one more comparison to a call that names
 one.
+
+## What gc takes out, continued (2026-12-23)
+
+Diagram: art-2172cfb9fd24d8c6c3df (artifacts/diagrams/ahto-storage-gc-bundle-install-and-reload-signal.json)
+
+**Asked.** gc also drops the `deps_shadow` rows of the repositories it removes and the
+function-table rows of the files it drops, a bundle install keeps the node's own list of removed
+names, and a repository id given as free text is compared without `.git`.
+
+**Built.**
+
+- `query.GC` drops `deps_shadow` rows by the display name of each removed repository (a name a
+  kept repository also has stays). It drops `fn_*` rows of dropped blobs and commits, and their
+  seen index, so a later crawl of the same repository fills them again.
+- A bundle install carries the node's `forgotten.json` into the installed lake
+  (`lake.CarryForgotten`). Nothing from the bundle's folder is merged into it.
+- `Shares.Barred` and `CheckNeverShare` compare an id both as written and with `.git` trimmed
+  (`repoglob.TrimGit`).
+
+**Every table with rows of a removed repository.**
+
+| Table | gc drops its rows |
+| --- | --- |
+| `repositories`, `remotes`, `crawl_runs`, `ref_updates`, `repo_commits`, `author_logins` | yes, by repository id |
+| `snapshots`, `refs`, `commits`, `commit_parents`, `changes`, `tags`, `trees`, `tree_entries`, `tree_files`, `path_changes`, `blobs`, `blob_contents`, `submodules`, `file_versions` | yes, when no kept repository reaches them |
+| `parse_status`, `symbols`, `imports`, `symbol_refs`, `calls`, `comments`, `syntax_nodes` | yes, with their blob |
+| `deps_shadow` | yes, by display name (added here) |
+| `fn_*` function tables and their seen index | yes, with their blob or commit (added here) |
+| `languages`, `package_versions`, `advisories`, `advisory_events`, `advisory_versions`, `advisory_refs`, `advisory_sources`, `kev`, `epss` | no: they hold no rows of a repository (language data, registry versions, public feeds) |
+
+**Limits.** Rows an earlier gc left behind are not cleaned. A `deps_shadow` row names its repository by display name
+only, so rows stay when a kept repository has the same name. Rows of a blob that a kept repository
+also holds stay, including a column such a row took from a path. A `never_share` pattern that
+itself ends in `.git` is compared as before.
+
+**Speed.** gc is not a hot path. On a scratch lake of 3 repositories with 20 commits each, removing
+one, `query.GC` took a median of 172 ms before and 174 ms after (5 runs each, one Mac).

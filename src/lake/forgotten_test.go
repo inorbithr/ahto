@@ -79,3 +79,27 @@ func TestForgotten(t *testing.T) {
 		t.Errorf("the cut file is now %q, %v", b, err)
 	}
 }
+
+// The list is this node's own: the new directory gets the old one's, and keeps none of
+// its own.
+func TestCarryForgotten(t *testing.T) {
+	from, to := t.TempDir(), t.TempDir()
+	read := func() string {
+		b, _ := os.ReadFile(filepath.Join(to, "forgotten.json"))
+		return string(b)
+	}
+	write := func(dir, s string) {
+		if err := os.WriteFile(filepath.Join(dir, "forgotten.json"), []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(to, "brought")
+	if err := CarryForgotten(from, to); err != nil || read() != "" {
+		t.Fatalf("no list here: %v %q", err, read())
+	}
+	write(from, "ours")
+	write(to, "brought")
+	if err := CarryForgotten(from, to); err != nil || read() != "ours" {
+		t.Fatalf("with a list: %v %q", err, read())
+	}
+}

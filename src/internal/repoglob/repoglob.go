@@ -62,6 +62,12 @@ func Deny(g, key string) bool {
 	return matchFolded(g, key)
 }
 
+// TrimGit is a repository id or name as somebody typed it, without the slash or ".git" a
+// clone URL ends in. It allocates nothing.
+func TrimGit(repo string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(repo, "/"), ".git")
+}
+
 // DenyAny reports whether key matches one of the deny globs, as Deny does.
 func DenyAny(globs []string, key string) bool {
 	if key == "" {

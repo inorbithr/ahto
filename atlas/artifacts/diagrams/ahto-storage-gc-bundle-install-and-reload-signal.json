@@ -1,0 +1,144 @@
+{
+  "artifact": "art-2172cfb9fd24d8c6c3df",
+  "edges": [
+    {
+      "from": "gc",
+      "label": "rewrites",
+      "state": "new",
+      "style": "data",
+      "to": "shadow"
+    },
+    {
+      "from": "gc",
+      "label": "rewrites",
+      "state": "new",
+      "style": "data",
+      "to": "fn"
+    },
+    {
+      "from": "bundle",
+      "label": "carries over",
+      "state": "new",
+      "style": "data",
+      "to": "names"
+    },
+    {
+      "from": "callers",
+      "label": "ask",
+      "style": "call",
+      "to": "barred"
+    },
+    {
+      "from": "serve",
+      "label": "signal",
+      "state": "new",
+      "style": "event",
+      "to": "reload"
+    }
+  ],
+  "height": 476,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "src/query GC",
+      "h": 60,
+      "id": "gc",
+      "kind": "app",
+      "name": "storage gc",
+      "state": "changed",
+      "w": 180,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "rows of removed repositories dropped",
+      "h": 60,
+      "id": "shadow",
+      "kind": "db",
+      "name": "deps_shadow",
+      "state": "changed",
+      "w": 220,
+      "x": 280,
+      "y": 20
+    },
+    {
+      "detail": "rows of dropped files and seen index dropped",
+      "h": 60,
+      "id": "fn",
+      "kind": "db",
+      "name": "function tables",
+      "state": "changed",
+      "w": 220,
+      "x": 280,
+      "y": 100
+    },
+    {
+      "detail": "src/bundle",
+      "h": 60,
+      "id": "bundle",
+      "kind": "app",
+      "name": "bundle install",
+      "state": "changed",
+      "w": 180,
+      "x": 20,
+      "y": 200
+    },
+    {
+      "detail": "forgotten.json, the node keeps its own",
+      "h": 60,
+      "id": "names",
+      "kind": "db",
+      "name": "removed names list",
+      "state": "changed",
+      "w": 220,
+      "x": 280,
+      "y": 200
+    },
+    {
+      "detail": "identity, agents, bundle, forge sync",
+      "h": 60,
+      "id": "callers",
+      "kind": "app",
+      "name": "never_share callers",
+      "w": 180,
+      "x": 20,
+      "y": 300
+    },
+    {
+      "detail": "compares with .git trimmed too",
+      "h": 60,
+      "id": "barred",
+      "kind": "key",
+      "name": "Barred",
+      "state": "changed",
+      "w": 220,
+      "x": 280,
+      "y": 300
+    },
+    {
+      "detail": "SIGHUP",
+      "h": 60,
+      "id": "serve",
+      "kind": "gateway",
+      "name": "serve",
+      "state": "changed",
+      "w": 180,
+      "x": 20,
+      "y": 400
+    },
+    {
+      "detail": "p2p off: one log line",
+      "h": 60,
+      "id": "reload",
+      "kind": "app",
+      "name": "reload or log line",
+      "state": "new",
+      "w": 220,
+      "x": 280,
+      "y": 400
+    }
+  ],
+  "text": "storage gc (src/query GC) (changed)\ndeps_shadow (rows of removed repositories dropped) (changed)\nfunction tables (rows of dropped files and seen index dropped) (changed)\nbundle install (src/bundle) (changed)\nremoved names list (forgotten.json, the node keeps its own) (changed)\nnever_share callers (identity, agents, bundle, forge sync)\nBarred (compares with .git trimmed too) (changed)\nserve (SIGHUP) (changed)\nreload or log line (p2p off: one log line) (new)\nstorage gc → deps_shadow: rewrites (new)\nstorage gc → function tables: rewrites (new)\nbundle install → removed names list: carries over (new)\nnever_share callers → Barred: ask\nserve → reload or log line: signal (new)",
+  "title": "ahto storage gc, bundle install and reload signal",
+  "width": 516
+}
