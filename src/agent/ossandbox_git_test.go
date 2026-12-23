@@ -133,3 +133,12 @@ func TestGitModuleNamedObjects(t *testing.T) {
 		held(t, p, m+"/hooks", m+"/config")
 	}
 }
+
+// TestPlainFolderWithHead proves a folder that only has a file HEAD is no repository.
+func TestPlainFolderWithHead(t *testing.T) {
+	base := gitBase(t)
+	put(t, base+"/h/HEAD")
+	if p := gitPolicy(t, OSSandbox{}, base+"/h"); len(p.Sealed) != 0 {
+		t.Errorf("sealed = %v", p.Sealed)
+	}
+}

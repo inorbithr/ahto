@@ -184,6 +184,8 @@ func gitPaths(dir string, isolated bool) (write, read, sealed []string, err erro
 		return nil, nil, nil, nil
 	case err != nil:
 		return nil, nil, nil, err
+	case fi == nil && !isGitDir(git, common): // a folder that only has a file HEAD
+		return nil, nil, nil, nil
 	case !isGitDir(git, common):
 		return nil, nil, nil, fmt.Errorf("%s: %s is not a git folder", dot, git)
 	}
