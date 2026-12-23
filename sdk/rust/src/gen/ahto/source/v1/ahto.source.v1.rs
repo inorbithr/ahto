@@ -2165,6 +2165,122 @@ pub struct BlameCommit {
     #[prost(message, optional, tag="9")]
     pub profile: ::core::option::Option<Profile>,
 }
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetPullsRequest {
+    /// github.com/<owner>/<repo>.
+    #[prost(string, tag="1")]
+    pub repo: ::prost::alloc::string::String,
+    /// These pull requests, however old, at most 50; empty: the open ones and those closed in
+    /// the last day.
+    #[prost(int32, repeated, tag="2")]
+    pub numbers: ::prost::alloc::vec::Vec<i32>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GetPullsResponse {
+    #[prost(string, tag="1")]
+    pub repo: ::prost::alloc::string::String,
+    /// The last read of GitHub that succeeded; unset when none did.
+    #[prost(message, optional, tag="2")]
+    pub read_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    #[prost(message, repeated, tag="3")]
+    pub pulls: ::prost::alloc::vec::Vec<Pull>,
+    /// Why the read after read_at failed; empty when it did not.
+    #[prost(string, tag="4")]
+    pub problem: ::prost::alloc::string::String,
+    /// Named numbers that GitHub does not answer.
+    #[prost(int32, repeated, tag="5")]
+    pub missing: ::prost::alloc::vec::Vec<i32>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchPullsRequest {
+    /// github.com/<owner>/<repo>.
+    #[prost(string, tag="1")]
+    pub repo: ::prost::alloc::string::String,
+    /// These pull requests, however old, at most 50; empty: the open ones and those closed in
+    /// the last day.
+    #[prost(int32, repeated, tag="2")]
+    pub numbers: ::prost::alloc::vec::Vec<i32>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct WatchPullsResponse {
+    #[prost(string, tag="1")]
+    pub repo: ::prost::alloc::string::String,
+    /// The last read of GitHub that succeeded; unset when none did.
+    #[prost(message, optional, tag="2")]
+    pub read_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    /// With all set, every pull request asked for; otherwise those that differ from the last
+    /// message, often none.
+    #[prost(message, repeated, tag="3")]
+    pub pulls: ::prost::alloc::vec::Vec<Pull>,
+    /// Why the read after read_at failed; empty when it did not.
+    #[prost(string, tag="4")]
+    pub problem: ::prost::alloc::string::String,
+    /// pulls is all of them: the first message of the stream that carries a read.
+    #[prost(bool, tag="5")]
+    pub all: bool,
+    /// Named numbers that GitHub does not answer, in every message.
+    #[prost(int32, repeated, tag="6")]
+    pub missing: ::prost::alloc::vec::Vec<i32>,
+}
+/// Pull is where one pull request stands. It carries no title, description, review text or
+/// commit message.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Pull {
+    #[prost(int32, tag="1")]
+    pub number: i32,
+    #[prost(string, tag="2")]
+    pub url: ::prost::alloc::string::String,
+    #[prost(enumeration="PullState", tag="3")]
+    pub state: i32,
+    /// The commit on the base branch, when merged.
+    #[prost(string, tag="4")]
+    pub merge_commit: ::prost::alloc::string::String,
+    /// When it was merged or closed.
+    #[prost(message, optional, tag="5")]
+    pub ended_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    #[prost(string, tag="6")]
+    pub branch: ::prost::alloc::string::String,
+    #[prost(string, tag="7")]
+    pub base: ::prost::alloc::string::String,
+    /// The full commit id of the head.
+    #[prost(string, tag="8")]
+    pub head: ::prost::alloc::string::String,
+    #[prost(bool, tag="9")]
+    pub draft: bool,
+    /// Unset while GitHub works it out.
+    #[prost(bool, optional, tag="10")]
+    pub conflict: ::core::option::Option<bool>,
+    #[prost(message, optional, tag="11")]
+    pub checks: ::core::option::Option<PullChecks>,
+    /// The last verdict of each person.
+    #[prost(message, repeated, tag="12")]
+    pub reviews: ::prost::alloc::vec::Vec<PullReview>,
+}
+/// PullChecks sums the check runs and commit statuses of the head.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PullChecks {
+    #[prost(enumeration="ChecksState", tag="1")]
+    pub state: i32,
+    #[prost(int32, tag="2")]
+    pub total: i32,
+    /// Names of the failed ones, at most 20.
+    #[prost(string, repeated, tag="3")]
+    pub failed: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PullReview {
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub person: ::prost::alloc::string::String,
+    #[prost(enumeration="ReviewVerdict", tag="3")]
+    pub verdict: i32,
+    /// The commit that was reviewed.
+    #[prost(string, tag="4")]
+    pub commit: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="5")]
+    pub at: ::core::option::Option<::pbjson_types::Timestamp>,
+}
 /// NameSource is where an Owner's name came from. Name is never empty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -2256,6 +2372,112 @@ impl SearchKind {
             "SEARCH_KIND_COMMIT" => Some(Self::Commit),
             "SEARCH_KIND_PERSON" => Some(Self::Person),
             "SEARCH_KIND_CODE" => Some(Self::Code),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum PullState {
+    Unspecified = 0,
+    Open = 1,
+    Merged = 2,
+    Closed = 3,
+}
+impl PullState {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "PULL_STATE_UNSPECIFIED",
+            Self::Open => "PULL_STATE_OPEN",
+            Self::Merged => "PULL_STATE_MERGED",
+            Self::Closed => "PULL_STATE_CLOSED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PULL_STATE_UNSPECIFIED" => Some(Self::Unspecified),
+            "PULL_STATE_OPEN" => Some(Self::Open),
+            "PULL_STATE_MERGED" => Some(Self::Merged),
+            "PULL_STATE_CLOSED" => Some(Self::Closed),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum ChecksState {
+    Unspecified = 0,
+    None = 1,
+    Pending = 2,
+    Passed = 3,
+    Failed = 4,
+    /// The token may not read the checks.
+    Unknown = 5,
+}
+impl ChecksState {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "CHECKS_STATE_UNSPECIFIED",
+            Self::None => "CHECKS_STATE_NONE",
+            Self::Pending => "CHECKS_STATE_PENDING",
+            Self::Passed => "CHECKS_STATE_PASSED",
+            Self::Failed => "CHECKS_STATE_FAILED",
+            Self::Unknown => "CHECKS_STATE_UNKNOWN",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "CHECKS_STATE_UNSPECIFIED" => Some(Self::Unspecified),
+            "CHECKS_STATE_NONE" => Some(Self::None),
+            "CHECKS_STATE_PENDING" => Some(Self::Pending),
+            "CHECKS_STATE_PASSED" => Some(Self::Passed),
+            "CHECKS_STATE_FAILED" => Some(Self::Failed),
+            "CHECKS_STATE_UNKNOWN" => Some(Self::Unknown),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum ReviewVerdict {
+    Unspecified = 0,
+    Approved = 1,
+    ChangesRequested = 2,
+    Commented = 3,
+    Dismissed = 4,
+}
+impl ReviewVerdict {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "REVIEW_VERDICT_UNSPECIFIED",
+            Self::Approved => "REVIEW_VERDICT_APPROVED",
+            Self::ChangesRequested => "REVIEW_VERDICT_CHANGES_REQUESTED",
+            Self::Commented => "REVIEW_VERDICT_COMMENTED",
+            Self::Dismissed => "REVIEW_VERDICT_DISMISSED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "REVIEW_VERDICT_UNSPECIFIED" => Some(Self::Unspecified),
+            "REVIEW_VERDICT_APPROVED" => Some(Self::Approved),
+            "REVIEW_VERDICT_CHANGES_REQUESTED" => Some(Self::ChangesRequested),
+            "REVIEW_VERDICT_COMMENTED" => Some(Self::Commented),
+            "REVIEW_VERDICT_DISMISSED" => Some(Self::Dismissed),
             _ => None,
         }
     }

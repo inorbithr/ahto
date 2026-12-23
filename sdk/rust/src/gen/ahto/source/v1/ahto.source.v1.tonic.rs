@@ -575,6 +575,54 @@ pub mod source_service_client {
                 );
             self.inner.server_streaming(req, path, codec).await
         }
+        pub async fn get_pulls(
+            &mut self,
+            request: impl tonic::IntoRequest<super::GetPullsRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetPullsResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.source.v1.SourceService/GetPulls",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("ahto.source.v1.SourceService", "GetPulls"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn watch_pulls(
+            &mut self,
+            request: impl tonic::IntoRequest<super::WatchPullsRequest>,
+        ) -> std::result::Result<
+            tonic::Response<tonic::codec::Streaming<super::WatchPullsResponse>>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.source.v1.SourceService/WatchPulls",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("ahto.source.v1.SourceService", "WatchPulls"));
+            self.inner.server_streaming(req, path, codec).await
+        }
         pub async fn stream_file_stats(
             &mut self,
             request: impl tonic::IntoRequest<super::StreamFileStatsRequest>,
@@ -1078,6 +1126,23 @@ pub mod source_service_server {
             tonic::Response<Self::WatchSnapshotsStream>,
             tonic::Status,
         >;
+        async fn get_pulls(
+            &self,
+            request: tonic::Request<super::GetPullsRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetPullsResponse>,
+            tonic::Status,
+        >;
+        /// Server streaming response type for the WatchPulls method.
+        type WatchPullsStream: tonic::codegen::tokio_stream::Stream<
+                Item = std::result::Result<super::WatchPullsResponse, tonic::Status>,
+            >
+            + std::marker::Send
+            + 'static;
+        async fn watch_pulls(
+            &self,
+            request: tonic::Request<super::WatchPullsRequest>,
+        ) -> std::result::Result<tonic::Response<Self::WatchPullsStream>, tonic::Status>;
         /// Server streaming response type for the StreamFileStats method.
         type StreamFileStatsStream: tonic::codegen::tokio_stream::Stream<
                 Item = std::result::Result<super::StreamFileStatsResponse, tonic::Status>,
@@ -2183,6 +2248,97 @@ pub mod source_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = WatchSnapshotsSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.server_streaming(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.source.v1.SourceService/GetPulls" => {
+                    #[allow(non_camel_case_types)]
+                    struct GetPullsSvc<T: SourceService>(pub Arc<T>);
+                    impl<
+                        T: SourceService,
+                    > tonic::server::UnaryService<super::GetPullsRequest>
+                    for GetPullsSvc<T> {
+                        type Response = super::GetPullsResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::GetPullsRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as SourceService>::get_pulls(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = GetPullsSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.source.v1.SourceService/WatchPulls" => {
+                    #[allow(non_camel_case_types)]
+                    struct WatchPullsSvc<T: SourceService>(pub Arc<T>);
+                    impl<
+                        T: SourceService,
+                    > tonic::server::ServerStreamingService<super::WatchPullsRequest>
+                    for WatchPullsSvc<T> {
+                        type Response = super::WatchPullsResponse;
+                        type ResponseStream = T::WatchPullsStream;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::ResponseStream>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::WatchPullsRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as SourceService>::watch_pulls(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = WatchPullsSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(
