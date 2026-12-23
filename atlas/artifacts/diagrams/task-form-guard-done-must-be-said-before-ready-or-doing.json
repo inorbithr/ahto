@@ -74,7 +74,7 @@
       "y": 20
     },
     {
-      "detail": "actor forge-sync: not held at review, done",
+      "detail": "same writes, never held",
       "h": 64,
       "id": "sync",
       "kind": "cloud",
@@ -95,7 +95,7 @@
       "y": 140
     },
     {
-      "detail": "startPoints editPoints endPoints",
+      "detail": "startPoints editPoints; review, done free",
       "h": 64,
       "id": "guards",
       "kind": "app",
@@ -138,7 +138,7 @@
       "y": 270
     }
   ],
-  "text": "CLI and MCP (--form; state --body --accept) (changed)\nauthorize.go (mask path form: admin) (changed)\nIssue sync (actor forge-sync: not held at review, done)\nwrite.go (AddTask UpdateTask SetState) (changed)\nguards.go (startPoints editPoints endPoints) (changed)\nform.go (title body acceptance to points) (new)\ntasks + task_ops (column form, migration 00027) (changed)\nImport (ops from another node, no rules)\nCLI and MCP → authorize.go: UpdateTask, SetState (changed)\nauthorize.go → write.go: allowed\nIssue sync → write.go: state, pr\nwrite.go → guards.go: rules (changed)\nguards.go → form.go: checkForm (new)\nwrite.go → tasks + task_ops: set and state ops (changed)\nImport → tasks + task_ops: append and rebuild",
+  "text": "CLI and MCP (--form; state --body --accept) (changed)\nauthorize.go (mask path form: admin) (changed)\nIssue sync (same writes, never held)\nwrite.go (AddTask UpdateTask SetState) (changed)\nguards.go (startPoints editPoints; review, done free) (changed)\nform.go (title body acceptance to points) (new)\ntasks + task_ops (column form, migration 00027) (changed)\nImport (ops from another node, no rules)\nCLI and MCP → authorize.go: UpdateTask, SetState (changed)\nauthorize.go → write.go: allowed\nIssue sync → write.go: state, pr\nwrite.go → guards.go: rules (changed)\nguards.go → form.go: checkForm (new)\nwrite.go → tasks + task_ops: set and state ops (changed)\nImport → tasks + task_ops: append and rebuild",
   "title": "Task form guard: what done means must be said",
   "width": 1086
 }

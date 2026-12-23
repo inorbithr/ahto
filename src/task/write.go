@@ -309,11 +309,6 @@ func (st *Store) SetState(ctx context.Context, req *taskv1.SetStateRequest) (*ta
 			return err
 		}
 		points = append(points, start...)
-		end, err := w.endPoints(ctx, &after, next)
-		if err != nil {
-			return err
-		}
-		points = append(points, end...)
 		if next == "doing" {
 			deps, err := w.ids(`SELECT l.to_id FROM task_links l JOIN tasks d ON d.id = l.to_id
 				WHERE l.from_id = ? AND l.kind = 'depends_on' AND NOT d.deleted AND d.state NOT IN `+closed+`

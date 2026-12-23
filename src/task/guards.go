@@ -1,9 +1,7 @@
 package task
 
 import (
-	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -28,7 +26,7 @@ const (
 	ruleRoleHeld        = "role_held"         // a claim while another session's lease is live
 	ruleRoleNotHolder   = "role_not_holder"   // a write to a role by a session that does not hold it
 	ruleRoleStale       = "role_stale"        // a write at an epoch the role has left behind
-	ruleTaskComplete    = "task_is_complete"  // work started or finished before the text says what done means
+	ruleTaskComplete    = "task_is_complete"  // work started before the text says what done means
 )
 
 var forceable = map[string]bool{ruleOpenChildren: true, ruleDependencies: true, ruleEvidence: true, ruleReason: true}
@@ -122,29 +120,6 @@ func (w *writer) startPoints(r *row, next string) ([]*taskv1.FormPoint, error) {
 	points := checkForm(r.Title, r.Body, r.Acceptance)
 	if bad := refusing(points); mode == formRefuse && len(bad) > 0 {
 		return nil, incomplete(bad, "")
-	}
-	return points, nil
-}
-
-// endPoints are the points that hold a task back from review and done: it has no Must line,
-// or no acceptance line. The rest of the form is a matter of starting. The issue sync is not
-// held: it records what happened on the forge.
-func (w *writer) endPoints(ctx context.Context, r *row, next string) ([]*taskv1.FormPoint, error) {
-	if next != "review" && next != "done" || r.State == next || actorOf(ctx) == ActorForgeSync {
-		return nil, nil
-	}
-	mode, err := w.formMode(r.ID)
-	if err != nil || mode == "" {
-		return nil, err
-	}
-	if group, err := w.group(r.ID); err != nil || group {
-		return nil, err
-	}
-	points := slices.DeleteFunc(checkForm(r.Title, r.Body, r.Acceptance), func(p *taskv1.FormPoint) bool {
-		return p.GetRule() != "must" && p.GetRule() != "acceptance"
-	})
-	if mode == formRefuse && len(points) > 0 {
-		return nil, incomplete(points, "")
 	}
 	return points, nil
 }

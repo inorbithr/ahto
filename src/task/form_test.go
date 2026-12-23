@@ -101,8 +101,8 @@ func pointsOf(t testing.TB, err error) []*taskv1.FormPoint {
 
 func TestFormRulesOfTheTestData(t *testing.T) {
 	files := formFiles(t, "")
-	if len(files) != 20 {
-		t.Fatalf("%d files, want 20", len(files))
+	if len(files) != 22 {
+		t.Fatalf("%d files, want 22", len(files))
 	}
 	for _, f := range files {
 		var want, got []string
@@ -186,6 +186,10 @@ func TestFormBacklogIsSavedAndAnEditMeetsTheRule(t *testing.T) {
 			k.Acceptance = []string{"M1: a cart of 3 items at 4.00 shows 12.00", "M2: at 360 px no line scrolls sideways"}
 			return []string{"acceptance"}
 		},
+		"bad-11-no-must-heading": func(k *taskv1.Task) []string {
+			k.Body = strings.Replace(k.Body, "\nM1 ", "\n**Must**\nM1 ", 1)
+			return []string{"body"}
+		},
 	}
 	refused := 0
 	for _, f := range formFiles(t, "") {
@@ -247,48 +251,24 @@ func TestFormNeverStopsWorkUnderWay(t *testing.T) {
 	}
 }
 
-// Review and done: no Must line or no acceptance line holds a task back, and the same call
-// may bring them with their proofs.
-func TestFormGuardAtReviewAndDone(t *testing.T) {
+// M3 at the end of the work: a thin task under way goes to review and done under every setting,
+// and the same call may bring the missing text with its proofs.
+func TestFormFinishesAThinTask(t *testing.T) {
 	for _, mode := range []string{"off", formTell, formRefuse} {
 		for _, next := range []taskv1.State{taskv1.State_STATE_REVIEW, taskv1.State_STATE_DONE} {
 			st := openStore(t)
 			ctx := t.Context()
 			p := formProject(t, st, "off")
-			k := add(t, st, p.GetId(), "old", func(r *taskv1.AddTaskRequest) { r.State = taskv1.State_STATE_DOING })
+			thin := func(r *taskv1.AddTaskRequest) { r.State = taskv1.State_STATE_DOING }
+			k, old := add(t, st, p.GetId(), "thin", thin), add(t, st, p.GetId(), "old", thin)
 			setForm(t, st, p.GetId(), mode)
 			proof := func(r *taskv1.SetStateRequest) { r.Evidence = []string{"A1: go test, exit 0"} }
-			resp, err := st.SetState(ctx, &taskv1.SetStateRequest{Id: k.GetId(), State: next, Evidence: []string{"A1: go test, exit 0"}})
-			switch mode {
-			case "off":
-				if err != nil || len(resp.GetPoints()) != 0 {
-					t.Errorf("off, %v: %v %v", next, resp.GetPoints(), err)
-				}
-				continue
-			case formTell:
-				if err != nil || len(resp.GetPoints()) != 2 {
-					t.Errorf("tell, %v: %v %v", next, resp.GetPoints(), err)
-				}
-				continue
+			if got, err := setState(st, ctx, k.GetId(), next, proof); err != nil || got.GetState() != next {
+				t.Errorf("%s, %v: %v %v", mode, next, got.GetState(), err)
 			}
-			var rules []string
-			for _, pt := range pointsOf(t, err) {
-				rules = append(rules, pt.GetRule())
-			}
-			if !slices.Equal(rules, []string{"must", "acceptance"}) || !strings.Contains(err.Error(), "this task does not say what done means") {
-				t.Errorf("%v: %v: %v", next, rules, err)
-			}
-			// Half of it is not enough, and nothing of a refused call is kept.
-			_, err = setState(st, ctx, k.GetId(), next, proof, func(r *taskv1.SetStateRequest) { r.Body = completeBody })
-			if got := pointsOf(t, err); len(got) != 1 || got[0].GetRule() != "acceptance" {
-				t.Errorf("%v, body only: %v", next, got)
-			}
-			if got := get(t, st, k.GetId()); got.GetBody() != "" || len(got.GetEvidence()) != 0 {
-				t.Errorf("%v: a refused call wrote: %v", next, got)
-			}
-			got, err := setState(st, ctx, k.GetId(), next, proof, func(r *taskv1.SetStateRequest) { r.Body, r.Acceptance = completeBody, completeAcc })
+			got, err := setState(st, ctx, old.GetId(), next, proof, func(r *taskv1.SetStateRequest) { r.Body, r.Acceptance = completeBody, completeAcc })
 			if err != nil || got.GetState() != next || got.GetBody() != completeBody || !slices.Equal(got.GetAcceptance(), completeAcc) || len(got.GetEvidence()) != 1 {
-				t.Errorf("%v in one call: %v %v", next, got, err)
+				t.Errorf("%s, %v in one call: %v %v", mode, next, got, err)
 			}
 		}
 	}
@@ -518,8 +498,27 @@ func TestFormGuardLeavesIssueSyncAlone(t *testing.T) {
 }
 
 // A body may open with plain paragraphs for a reader, then a divider and the worker's part.
-// The Must lines are found there as anywhere else.
+// The Must lines are found there as anywhere else, and Must is first when it opens the worker's part.
 func TestFormLayoutForReaders(t *testing.T) {
+	for _, c := range []struct {
+		name, body string
+		first      bool
+	}{
+		{"Must opens the body", completeBody, true},
+		{"Must opens the part below the line", "For people.\n\n---\n\n" + completeBody, true},
+		{"a heading for the worker stands between", "For people.\n\n-----\n\n**For the worker**\n\n" + completeBody, true},
+		{"text above and no line", "For people.\n\n" + completeBody, false},
+		{"text between the line and Must", "For people.\n\n---\n\nMore text.\n\n" + completeBody, false},
+		{"a second line does not move the start", "For people.\n\n---\n\nMore text.\n\n---\n\n" + completeBody, false},
+		{"a line after Must divides nothing", "For people.\n\n" + completeBody + "\n\n---\n\nMore.", false},
+		{"a line after a first Must changes nothing", completeBody + "\n\n---\n\nMore.", true},
+	} {
+		told := slices.ContainsFunc(checkForm("An import keeps every row", c.body, completeAcc), func(p *taskv1.FormPoint) bool { return p.GetRule() == "must_first" })
+		if told == c.first {
+			t.Errorf("%s: must_first told = %v", c.name, told)
+		}
+	}
+
 	const top = "An import can lose rows today, and nobody is told.\n\nThis makes it keep every one.\n\n---\n\n**For the worker**\n\n"
 	st := openStore(t)
 	p := formProject(t, st, formRefuse)

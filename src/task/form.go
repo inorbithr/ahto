@@ -40,6 +40,7 @@ const vagueWords = 8
 type formLine struct {
 	no            int
 	section, text string
+	divider       bool // a line of three or more "-" and nothing else
 }
 
 type must struct {
@@ -58,7 +59,7 @@ func formHeading(l string) (name, rest string, ok bool) {
 		}
 		name = strings.ToLower(strings.TrimRight(strings.TrimSpace(name), ":"))
 		switch name {
-		case "must", "why", "today", "do", "reuse", "not here", "edge cases", "test", "record", "open":
+		case "must", "why", "today", "do", "reuse", "not here", "edge cases", "test", "record", "open", "for the worker":
 			return name, strings.TrimSpace(strings.TrimLeft(rest, ":")), true
 		}
 		return "", "", false
@@ -89,7 +90,8 @@ func formLines(body string) []formLine {
 		if name, rest, ok := formHeading(l); ok {
 			section, text = name, rest
 		}
-		out = append(out, formLine{no, section, strings.TrimSpace(strings.TrimLeft(text, "-*"))})
+		divider := len(text) >= 3 && strings.Trim(text, "-") == ""
+		out = append(out, formLine{no, section, strings.TrimSpace(strings.TrimLeft(text, "-*")), divider})
 	}
 	return out
 }
@@ -228,12 +230,18 @@ func checkForm(title, body string, acceptance []string) []*taskv1.FormPoint {
 			musts = append(musts, must{n, l})
 		}
 	}
-	first := slices.IndexFunc(ls, func(l formLine) bool { return l.text != "" || l.section == "must" })
+	// The part above the first divider is for people; one after Must divides nothing.
+	from := slices.IndexFunc(ls, func(l formLine) bool { return l.divider || l.section == "must" })
+	if from < 0 || !ls[from].divider {
+		from = 0
+	}
+	worker := ls[from:]
+	first := slices.IndexFunc(worker, func(l formLine) bool { return l.text != "" || l.section == "must" })
 	switch {
 	case len(musts) == 0:
-		refuse("must", "body", 1, "The body has no Must lines. Start it with **Must** and lines M1, M2: the rules whose breaking makes the work wrong.")
-	case first < 0 || ls[first].section != "must":
-		tell("must_first", "body", 1, "Must is not at the start of the body. Move it above everything else.")
+		refuse("must", "body", 1, "The body has no Must lines. Below the line --- write **Must** and lines M1, M2: the rules whose breaking makes the work wrong.")
+	case first < 0 || worker[first].section != "must":
+		tell("must_first", "body", 1, "Must does not come first for the worker. Move it right below the line ---, or to the start when there is no such line.")
 	}
 	for _, m := range musts {
 		rest := strings.TrimPrefix(strings.TrimLeft(m.line.text, "*"), "M"+strconv.Itoa(m.n))

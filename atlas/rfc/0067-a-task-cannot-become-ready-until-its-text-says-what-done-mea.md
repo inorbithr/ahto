@@ -5,7 +5,7 @@ title: A task cannot become ready or doing until its text says what done means
 status: accepted
 date: 2026-12-22
 public: true
-summary: "A project can ask that its tasks say what done means before work starts. The setting is `form` on the root task: off (the default), tell or refuse. ahto reads only the title, the body and the acceptance lines. With refuse, AddTask, SetState and UpdateTask answer one FAILED_PRECONDITION, rule task_is_complete, that names every gap with its field and line and cannot be forced; an idea is always saved as backlog, and work under way is not stopped. Review and done are held for two gaps only, no Must line and no acceptance line, and the same SetState call may bring the missing text. With tell the write goes through and the answer carries the points. A merge from a peer is never refused."
+summary: "A project can ask that its tasks say what done means before work starts. The setting is `form` on the root task: off (the default), tell or refuse. ahto reads only the title, the body and the acceptance lines. With refuse, AddTask, SetState and UpdateTask answer one FAILED_PRECONDITION, rule task_is_complete, that names every gap with its field and line and cannot be forced; an idea is always saved as backlog, and work under way is not stopped. Review and done are never held, and the same SetState call may bring the missing text. With tell the write goes through and the answer carries the points. A merge from a peer is never refused."
 ---
 
 # A task cannot become ready or doing until its text says what done means
@@ -28,13 +28,11 @@ An agent sets thin tasks to ready and the next one has to guess: of 63 drafts wr
 
 Added the same day, after an audit of 309 real tasks:
 
-- Review and done: a task with no Must line, or with no acceptance line, is refused with the same words as at the
-  start ("this task does not say what done means"). A proof rule that only reads the lines that exist would pass it.
 - Finishing an old, thin task takes one call, not two.
 
-The second addition narrows "a task already doing or in review is never stopped": on a project set to refuse, a thin
-task in doing now needs its Must and acceptance lines to go to review or done. It may bring them in that call, its
-text can still be edited in any state, and nothing changes without the setting.
+Taken out again on 23 December 2026: a first version also refused review and done for a task with no Must or no
+acceptance line. That stopped work already under way, which the owner's rule above forbids. What done needs is the
+next step, with the proof of each acceptance line.
 
 Not here: a proof for each acceptance line (the next step, not started), and checking paths and lines against a
 folder. No model and no WASM in ahto.
@@ -63,8 +61,8 @@ acceptance line; the title and a missing list are line 1. Text inside code fence
 
 A body may open with plain paragraphs for a reader, then a line `---` and the worker's part under
 `**For the worker**`. Neither line is needed or hides anything: the Must lines are found under `**Must**` or
-`## Must` wherever it stands. `must_first` still tells about a body laid out this way, because Must is not at its
-start; whether it should is left to the written standard for that layout.
+`## Must` wherever it stands. `must_first` looks only at the text below the first `---` that stands before Must;
+without one it looks at the whole body. A `---` after Must divides nothing.
 
 | Rule | Says | Refuses or tells, and why |
 |---|---|---|
@@ -76,7 +74,7 @@ start; whether it should is left to the written standard for that layout.
 | `acceptance_copies` | a line only repeats its Must and holds nothing to look at | refuses: it adds no way to see it |
 | `acceptance_vague` | a short line that says only that it is good ("works") | refuses: whole phrases only, at most 8 words, nothing to look at |
 | `points_outside` | Must, Do or acceptance point at a chat ("as discussed") and name no source | refuses: the worker cannot have it |
-| `must_first` | Must is not first | tells: the text still says what done means |
+| `must_first` | Must is not first below the line `---`, or first of all when there is none | tells: the text still says what done means |
 | `must_unknown` | acceptance names a Must the body lacks | tells: a slip that decides nothing |
 | `title_long`, `title_two` | over 100 characters, or two results | tells: whether it is two tasks is a guess |
 | `body_long`, `must_many`, `acceptance_many` | over 3,000 characters, 7 Musts, 9 lines | tells: a habit, not a proven number |
@@ -90,19 +88,14 @@ start; whether it should is left to the written standard for that layout.
 | `AddTask` as backlog | never refused | points in the answer |
 | `AddTask` as ready, doing or review | refused when a point refuses | points in the answer |
 | `SetState` to ready from backlog, done or dropped; to doing from backlog or ready | refused | points in the answer |
-| `SetState` to review or done from another state | refused with no Must line or no acceptance line; no other rule | those two points in the answer |
 | `SetState` with `body` or `acceptance` that keeps a task ready or doing | refused as the same `UpdateTask` would be | points in the answer |
-| `SetState` to doing from review, done or dropped; to dropped, backlog | not looked at | not looked at |
+| `SetState` to review, done, dropped or backlog; to doing from review, done or dropped | not looked at | not looked at |
 | `UpdateTask` of title, body or acceptance on a ready or doing task | refused only when the text was complete before and would not be after | points in the answer |
 | `UpdateTask` on any other task | not refused | points in the answer |
 
 A task with a child is a group and is not held. A group added as ready has no child yet, so it is held, and the
 message says to add it as backlog first. Old thin tasks are held at their next change to ready, not before.
 `force_reason` does not skip the rule: the way past it is to edit the text or to turn the setting off.
-
-Issue sync is not held at review or done: it records what the forge did (a pull request opened or merged), which no
-edit of the task can take back. It is told apart by the actor `forge-sync`, which only the sync sets and no request
-can carry.
 
 ### One call to finish an old task
 
@@ -125,7 +118,7 @@ message lists the refusing points too, for a caller that shows only the message.
 |---|---|
 | `AddTask`, `SetState`, `UpdateTask` over gRPC, REST, MCP and `ahto task` | yes |
 | Self-review filing (`src/selfreview/file.go`): `AddTask` as ready, then `SetState` done | yes: on a project set to refuse its thin findings are refused at `AddTask` |
-| Issue sync (`src/task/forge_sync.go`): review, done, dropped, reopen to doing, `pr` | it uses the same writes, and the actor `forge-sync` is not held at review or done |
+| Issue sync (`src/task/forge_sync.go`): review, done, dropped, reopen to doing, `pr` | it uses the same writes; none of them goes to ready, and its reopen comes from done or dropped, so none is held |
 | `AddTask` with `issue_create`, `CreateTaskIssue` | the add is held as above; writing the issue link changes no text |
 | `Import` (a peer's log) | no: a merge applies no rule, so nodes never diverge; admin only |
 | `MoveTask`, `RemoveTask`, links, comments, roles, artifacts | no: they change neither text nor state |
