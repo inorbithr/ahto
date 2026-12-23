@@ -486,7 +486,10 @@ type traceFilter struct {
 // names the trace, and a trace whose root has not arrived is named by its first span.
 const rootKey = `(CASE WHEN parent_span_id = '' THEN 0 ELSE 4611686018427387904 END + start_us)`
 
-const tracesCTE = `
+// tracesCTE is the traces, each with the service and version of its error message as errorBuild says:
+// a filter on builds needs them, and they take a tenth more time.
+func tracesCTE(errorBuild string) string {
+	return `
 WITH t AS (
   SELECT trace_id,
     arg_min(service, ` + rootKey + `) AS service,
@@ -497,8 +500,7 @@ WITH t AS (
     count(*) AS spans,
     bool_or(error) AS error,
     coalesce(arg_min(error_text, start_us) FILTER (WHERE error), '') AS error_message,
-    coalesce(arg_min(service, start_us) FILTER (WHERE error), '') AS error_service,
-    coalesce(arg_min(version, start_us) FILTER (WHERE error), '') AS error_version
+    ` + errorBuild + `
   FROM debug_spans
   WHERE (? = '' OR trace_id = ?)
   GROUP BY trace_id
@@ -507,11 +509,22 @@ SELECT trace_id, service, version, root, start_us, duration_us, spans, error, er
 FROM t
 WHERE (? = '' OR service = ?) AND (NOT ? OR error) AND duration_us >= ? AND start_us >= ?
   AND (? = '' OR root ILIKE '%' || ? || '%' ESCAPE '\')`
+}
+
+const (
+	errorBuildOf = `coalesce(arg_min(service, start_us) FILTER (WHERE error), '') AS error_service,
+    coalesce(arg_min(version, start_us) FILTER (WHERE error), '') AS error_version`
+	noErrorBuild = `'' AS error_service, '' AS error_version`
+)
 
 // findTraces lists traces, newest first, and how many match in all.
 func (st *Store) findTraces(ctx context.Context, f traceFilter, offset, size int) ([]traceRow, int, error) {
 	q := escapeLike(f.Query)
-	where, args := f.Only.and(tracesCTE, []any{f.TraceID, f.TraceID, f.Service, f.Service, f.ErrorsOnly, f.MinDurationUS, f.SinceUS, q, q},
+	build := noErrorBuild
+	if f.Only != nil || f.TraceID != "" { // one trace: a caller may ask what its builds are from
+		build = errorBuildOf
+	}
+	where, args := f.Only.and(tracesCTE(build), []any{f.TraceID, f.TraceID, f.Service, f.Service, f.ErrorsOnly, f.MinDurationUS, f.SinceUS, q, q},
 		"service", "version")
 	if f.Only != nil {
 		where += ` AND (error_message = '' OR ` + inBuilds("error_service", "error_version") + `)`

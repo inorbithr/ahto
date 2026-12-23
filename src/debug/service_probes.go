@@ -71,13 +71,23 @@ func (c *coder) ownProbe(ctx context.Context, id string) (probeRow, error) {
 
 // sites is what sitesOf keeps for this call: for a filtered one, the files whose table came from a
 // commit the caller may read. A table is not a record of its build, so it is judged by itself, and
-// one that names no commit is as if it had not been sent. known has loaded the commits' holders, and
-// a commit that only a table names is not among them.
-func (c *coder) sites(ctx context.Context) func(commit string) bool {
+// one that names no commit is as if it had not been sent. The lake is asked for the tables' commits
+// too: a build may name its commit in 12 digits, and its table the whole of it.
+func (c *coder) sites(ctx context.Context, service, version string) (func(commit string) bool, error) {
 	if !protocol.Filtered(ctx) {
-		return nil
+		return nil, nil
 	}
-	return func(commit string) bool { return c.opens([]string{commit}) }
+	commits, err := c.st.siteCommits(ctx, service, version)
+	if err != nil {
+		return nil, err
+	}
+	holders := map[string][]string{}
+	if len(commits) > 0 && c.s.code != nil && c.s.code.src != nil {
+		if holders, err = c.s.code.src.CommitHolders(ctx, commits); err != nil {
+			return nil, err
+		}
+	}
+	return func(commit string) bool { return c.opens([]string{commit}, holders) }, nil
 }
 
 // probeErr is a store error of a probe call as a status.
@@ -121,7 +131,11 @@ func (s *Server) CreateProbe(ctx context.Context, req *debugv1.CreateProbeReques
 	if err := c.known(ctx, p.Service, p.Version); err != nil {
 		return nil, err
 	}
-	if err := st.checkSite(ctx, p, c.sites(ctx)); err != nil {
+	keep, err := c.sites(ctx, p.Service, p.Version)
+	if err != nil {
+		return nil, internal(err)
+	}
+	if err := st.checkSite(ctx, p, keep); err != nil {
 		var ns errNoSite
 		if errors.As(err, &ns) {
 			s.note("debug.probe.create", protocol.FromGateway(ctx, protocol.MDPerson), "", err)
@@ -250,7 +264,11 @@ func (s *Server) GetProbeSites(ctx context.Context, req *debugv1.GetProbeSitesRe
 	if err := c.known(ctx, service, version); err != nil {
 		return nil, err
 	}
-	known, name, lines, _, err := st.sitesOf(ctx, service, version, file, c.sites(ctx))
+	keep, err := c.sites(ctx, service, version)
+	if err != nil {
+		return nil, internal(err)
+	}
+	known, name, lines, _, err := st.sitesOf(ctx, service, version, file, keep)
 	if err != nil {
 		return nil, internal(err)
 	}

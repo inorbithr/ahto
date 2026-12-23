@@ -60,6 +60,25 @@ func (st *Store) putSites(ctx context.Context, service, version, commit string, 
 	return tx.Commit()
 }
 
+// siteCommits is the commits the site tables of a build name.
+func (st *Store) siteCommits(ctx context.Context, service, version string) ([]string, error) {
+	rows, err := st.db.QueryContext(ctx, `SELECT DISTINCT commit_id FROM debug_sites WHERE service = ? AND version = ? AND commit_id <> ''`,
+		service, version)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 // sitesOf answers the sites of the files of a build that match file by path suffix, and
 // whether the build has a table at all. Files of a commit that keep refuses are left out; a nil keep
 // takes all.

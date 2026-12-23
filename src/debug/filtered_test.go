@@ -139,6 +139,15 @@ func TestSitesAndProbesByCommit(t *testing.T) {
 			t.Errorf("sites of %s for any other caller: %v, %v", file, r, err)
 		}
 	}
+	// This build names its commit in 12 digits, as a Go pseudo-version does, and its table the whole of it.
+	short := "v0.0.0-20261130093000-" + openRev[:12]
+	sendLog(t, hs.URL, "api", short, "", "hello")
+	if code, b := post(t, hs.URL+"/v1/sites", "application/json", fmt.Appendf(nil, `{"service":"api","version":%q,"revision":%q,"sites":[{"file":"acme/open.go","line":17,"func":"charge"}]}`, short, openRev), false); code >= 300 {
+		t.Fatalf("sites: %d %s", code, b)
+	}
+	if r, err := s.GetProbeSites(filtered(t), &debugv1.GetProbeSitesRequest{Service: "api", Version: short, File: "open.go"}); err != nil || len(r.GetSites()) != 1 {
+		t.Errorf("sites of a build of 12 digits for a filtered caller: %v, %v", r, err)
+	}
 	p, err := s.CreateProbe(t.Context(), &debugv1.CreateProbeRequest{Service: "listed", Version: "v1", File: "main.go", Line: 20, Kind: "snapshot"})
 	if err != nil {
 		t.Fatal(err)

@@ -281,7 +281,7 @@ func (c *coder) visible(ctx context.Context) (*buildSet, error) {
 	}
 	set := &buildSet{Services: []string{}, Versions: []string{}, in: map[buildKey]bool{}}
 	for k, commits := range c.commits {
-		if c.opens(commits) {
+		if c.opens(commits, c.holders) {
 			set.in[k] = true
 			set.Services, set.Versions = append(set.Services, k.Service), append(set.Versions, k.Version)
 		}
@@ -289,9 +289,10 @@ func (c *coder) visible(ctx context.Context) (*buildSet, error) {
 	return set, nil
 }
 
-// opens says whether a caller the gateway filters may read what builds of these commits sent.
-func (c *coder) opens(commits []string) bool {
-	open, from := c.s.open.Load(), builtFrom(commits, c.holders)
+// opens says whether a caller the gateway filters may read what builds of these commits sent, by the
+// repositories that hold them.
+func (c *coder) opens(commits []string, holders map[string][]string) bool {
+	open, from := c.s.open.Load(), builtFrom(commits, holders)
 	return open != nil && len(from) > 0 && !slices.ContainsFunc(from, func(id string) bool { return !(*open)(id) })
 }
 

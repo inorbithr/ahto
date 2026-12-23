@@ -544,7 +544,9 @@ of its build, so each file of it is judged by the commit its sender named (`revi
 **Open streams.** A stream asks for the list on each message, so a list set or changed while the stream
 is open holds for what it sends next. A unary answer with no list is not touched.
 
-**Limits.** A service that sends only a tag is not shown to a caller the list applies to; sending
+**Limits.** A trace whose root and error may be read is listed with its whole count of spans and its
+whole duration, also when spans of a withheld build are in it; those spans are not answered.
+A service that sends only a tag is not shown to a caller the list applies to; sending
 `vcs.revision` (the OpenTelemetry resource attribute, or what `go build` stamps) is the way out. So is a
 build of a commit that is not crawled yet. A crash reported by hand with a tag makes the whole build one of
 unknown commit. A service is left out when no build of it is left to show, and its counts are of the builds
@@ -565,11 +567,11 @@ traffic records carry no commit and no file contents and are not changed here.
 
 B/op and allocs/op are the same before and after.
 
-`BenchmarkList`: a page of 100 of 1,000 records of 20 builds, medians of 5 rounds in turn against main.
+`BenchmarkList`: a page of 100 of 1,000 records of 20 builds, medians of 5 rounds in turn against main, on a busy Linux server.
 
 | case | main ms/op | here ms/op | main allocs | here allocs |
 |---|---|---|---|---|
-| `ListLogs`, not filtered | 2.07 | 1.87 | 2,021 | 2,023 |
-| `ListLogs`, filtered | | 2.51 | | 2,893 |
-| `FindTraces`, not filtered | 1.93 | 2.02 | 1,556 | 1,569 |
-| `FindTraces`, filtered | | 2.98 | | 2,673 |
+| `ListLogs`, not filtered | 5.58 | 5.42 | 2,012 | 2,013 |
+| `ListLogs`, filtered | | 8.39 | | 3,160 |
+| `FindTraces`, not filtered | 5.68 | 5.83 | 1,555 | 1,568 |
+| `FindTraces`, filtered | | 10.1 | | 2,941 |
