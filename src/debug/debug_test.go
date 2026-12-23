@@ -291,6 +291,13 @@ func (lake) Resolve(_ context.Context, req *sourcev1.ResolveRequest) (*sourcev1.
 	return nil, status.Error(codes.NotFound, "no such revision")
 }
 
+func (lake) CommitHolders(_ context.Context, commit string) ([]string, error) {
+	if strings.HasPrefix(rev, commit) {
+		return []string{"r1"}, nil
+	}
+	return nil, nil
+}
+
 func (l lake) FindFiles(_ context.Context, req *sourcev1.FindFilesRequest) (*sourcev1.FindFilesResponse, error) {
 	resp := &sourcev1.FindFilesResponse{}
 	for _, f := range l.files {
@@ -316,6 +323,7 @@ func openStore(t testing.TB) *Store {
 var traceJSON = `{"resourceSpans":[{"resource":{"attributes":[
   {"key":"service.name","value":{"stringValue":"shop"}},
   {"key":"service.version","value":{"stringValue":"v1.2.0"}},
+  {"key":"vcs.revision","value":{"stringValue":"0123456789abcdef0123456789abcdef01234567"}},
   {"key":"vcs.revision","value":{"stringValue":"` + rev + `"}}]},
  "scopeSpans":[{"scope":{"name":"shop"},"spans":[
   {"traceId":"5b8efff798038103d269b633813fc60c","spanId":"eee19b7ec3c1b174","name":"GET /cart","kind":2,
@@ -388,7 +396,7 @@ func TestIngest(t *testing.T) {
 		t.Fatalf("traces: %d %s", code, body)
 	}
 	logs := &logspb.LogsData{ResourceLogs: []*logspb.ResourceLogs{{
-		Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{{Key: "service.name", Value: str("shop")}, {Key: "service.version", Value: str("v1.2.0")}}},
+		Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{{Key: "service.name", Value: str("shop")}, {Key: "service.version", Value: str("v1.2.0")}, {Key: "vcs.revision", Value: str(rev)}}},
 		ScopeLogs: []*logspb.ScopeLogs{{LogRecords: []*logspb.LogRecord{
 			{TimeUnixNano: 1764493200100000000, SeverityText: "warning", Body: str("cart is slow"),
 				TraceId: []byte{0x5b, 0x8e, 0xff, 0xf7, 0x98, 0x03, 0x81, 0x03, 0xd2, 0x69, 0xb6, 0x33, 0x81, 0x3f, 0xc6, 0x0c}},
@@ -406,7 +414,8 @@ func TestIngest(t *testing.T) {
 
 	s := NewServer(st, nil, lake{files: []string{"internal/cart/total.go", "internal/cart/cart.go", "cmd/shop/main.go"}})
 	s.SetIngest("loopback:4318")
-	ctx := t.Context()
+	s.SetOpenRepository(func(id string) bool { return id == "r1" })
+	ctx := filtered(t)
 
 	found, err := s.FindTraces(ctx, &debugv1.FindTracesRequest{ErrorsOnly: true})
 	if err != nil || len(found.GetTraces()) != 1 {
@@ -421,8 +430,8 @@ func TestIngest(t *testing.T) {
 		t.Fatalf("trace: %v %v", tr, err)
 	}
 	child := tr.GetSpans()[1]
-	// Every record names its build's repository, with or without a mapped frame.
-	if got := []string{sum.GetRepository(), sum.GetErrorRepository(), tr.GetSpans()[0].GetRepository(), child.GetRepository(), tr.GetLogs()[0].GetRepository()}; !slices.Equal(got, []string{"r1", "r1", "r1", "r1", "r1"}) {
+	// Every record names what its build is from, with or without a mapped frame.
+	if got := slices.Concat(sum.GetBuiltFrom(), sum.GetErrorBuiltFrom(), tr.GetSpans()[0].GetBuiltFrom(), child.GetBuiltFrom(), tr.GetLogs()[0].GetBuiltFrom()); !slices.Equal(got, []string{"r1", "r1", "r1", "r1", "r1"}) {
 		t.Fatalf("repositories %q", got)
 	}
 	if c := child.GetCode(); c.GetRepository() != "r1" || c.GetCommit() != rev || c.GetPath() != "internal/cart/total.go" || c.GetLine() != 17 {
@@ -470,8 +479,8 @@ func TestIngest(t *testing.T) {
 	if got.GetSummary().GetCount() != 3 || got.GetSummary().GetSource() != "report" || got.GetCrashing().GetId() != 21 || len(got.GetGroups()) != 3 {
 		t.Fatalf("crash %v", got)
 	}
-	if got.GetSummary().GetRepository() != "r1" {
-		t.Fatalf("crash repository %q", got.GetSummary().GetRepository())
+	if from := got.GetSummary().GetBuiltFrom(); len(from) != 0 {
+		t.Fatalf("a crash reported with a tag only is built from %q", from)
 	}
 	if top := got.GetSummary().GetTop().GetCode(); top.GetPath() != "internal/cart/cart.go" || top.GetCommit() != rev {
 		t.Fatalf("top code %v", top)
@@ -483,6 +492,11 @@ func TestIngest(t *testing.T) {
 		t.Fatalf("missing crash: %v", err)
 	}
 
+	// That crash can be from anywhere, so the build is no longer shown to a filtered caller.
+	if tg, err := s.ListTargets(ctx, &debugv1.ListTargetsRequest{}); err != nil || len(tg.GetTargets()) != 0 {
+		t.Fatalf("filtered targets: %v %v", tg, err)
+	}
+	ctx = t.Context()
 	tg, err := s.ListTargets(ctx, &debugv1.ListTargetsRequest{})
 	if err != nil || len(tg.GetTargets()) != 1 || !tg.GetIngestOn() || tg.GetRetentionDays() != 7 {
 		t.Fatalf("targets: %v %v", tg, err)
@@ -503,23 +517,23 @@ func TestIngest(t *testing.T) {
 }
 
 // The error message of a trace can come from another service than its root, and the summary
-// names that build's repository apart.
+// names what that build is from apart.
 func TestSummaryNamesTheErrorBuild(t *testing.T) {
 	st := openStore(t)
 	hs := httptest.NewServer(st.Handler())
 	t.Cleanup(hs.Close)
 	span := `{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":%q}},{"key":"service.version","value":{"stringValue":%q}}]},` +
 		`"scopeSpans":[{"spans":[{"traceId":"5b8efff798038103d269b633813fc60c","spanId":%q,"parentSpanId":%q,"name":"s","startTimeUnixNano":"1764493200000000000","endTimeUnixNano":"1764493200100000000"%s}]}]}`
-	body := `{"resourceSpans":[` + fmt.Sprintf(span, "shop", "v1.2.0", "eee19b7ec3c1b173", "", "") + `,` +
+	body := `{"resourceSpans":[` + fmt.Sprintf(span, "shop", rev, "eee19b7ec3c1b173", "", "") + `,` +
 		fmt.Sprintf(span, "billing", "v9", "eee19b7ec3c1b174", "eee19b7ec3c1b173", `,"status":{"code":2,"message":"boom"}`) + `]}`
 	if code, got := post(t, hs.URL+"/v1/traces", "application/json", []byte(body), false); code != http.StatusOK {
 		t.Fatalf("traces: %d %s", code, got)
 	}
-	found, err := NewServer(st, nil, lake{}).FindTraces(t.Context(), &debugv1.FindTracesRequest{})
-	if err != nil || len(found.GetTraces()) != 1 {
-		t.Fatalf("find: %v %v", found, err)
+	tr, err := NewServer(st, nil, lake{}).GetTrace(filtered(t), &debugv1.GetTraceRequest{TraceId: "5b8efff798038103d269b633813fc60c"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if sum := found.GetTraces()[0]; sum.GetRepository() != "r1" || sum.GetErrorMessage() != "boom" || sum.GetErrorRepository() != "" {
+	if sum := tr.GetSummary(); !slices.Equal(sum.GetBuiltFrom(), []string{"r1"}) || sum.GetErrorMessage() != "boom" || len(sum.GetErrorBuiltFrom()) != 0 {
 		t.Fatalf("summary %v", sum)
 	}
 }

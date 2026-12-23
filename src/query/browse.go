@@ -371,13 +371,13 @@ func (r *Repo) Expand(ctx context.Context, id string) (git.OID, error) {
 }
 
 // HoldersOf is the ids of the repositories with a commit whose id is or starts with id (at
-// least MinPrefix hex digits), at most two: a call that names a commit but no repository
-// reads the one repository that holds it. An id that is not hex has none.
-func (e *Engine) HoldersOf(ctx context.Context, id string) ([]string, error) {
+// least MinPrefix hex digits), sorted, at most limit of them: with two, a call that names a
+// commit but no repository reads the one repository that holds it. An id that is not hex has none.
+func (e *Engine) HoldersOf(ctx context.Context, id string, limit int) ([]string, error) {
 	if _, _, err := git.ParseOID(id); err != nil && !isHexPrefix(id) {
 		return nil, nil
 	}
-	res, err := e.SQL(ctx, "SELECT DISTINCT repo_id FROM repo_commits WHERE starts_with(commit_oid, ?) ORDER BY repo_id LIMIT 2", strings.ToLower(id))
+	res, err := e.SQL(ctx, "SELECT DISTINCT repo_id FROM repo_commits WHERE starts_with(commit_oid, ?) ORDER BY repo_id LIMIT ?", strings.ToLower(id), limit)
 	if err != nil {
 		return nil, err
 	}

@@ -590,8 +590,14 @@ func (s *Service) rowBarred(e protoreflect.Message, p *scrubPlan, seen map[nameK
 		if f.text != nil && e.Get(f.text).String() == "" || !s.Shares.Barring() {
 			continue
 		}
-		if !s.openCached(seen, e.Get(f.repo).String()) {
+		from := e.Get(f.from).List()
+		if from.Len() == 0 {
 			return true
+		}
+		for i := range from.Len() {
+			if !s.openCached(seen, from.Get(i).String()) {
+				return true
+			}
 		}
 	}
 	for _, f := range p.refs {
@@ -601,6 +607,11 @@ func (s *Service) rowBarred(e protoreflect.Message, p *scrubPlan, seen map[nameK
 	}
 	return false
 }
+
+// OpenRepository says whether what a record names as its repository, by the lake's id, may reach
+// a caller whose answers Redact edits. It is the judgement Redact makes, for a backend that has to
+// make it before it counts, searches or pages (protocol.Filtered).
+func (s *Service) OpenRepository(id string) bool { return s.openCached(nil, id) }
 
 // openCached says whether ref is a repository the lake holds that is not on the list, asked
 // once for each name of an answer. No name, and one the lake no longer holds, are not.
@@ -656,22 +667,23 @@ type scrubPlan struct {
 }
 
 type buildRef struct {
-	repo protoreflect.FieldDescriptor
+	from protoreflect.FieldDescriptor
 	text protoreflect.FieldDescriptor // nil, or the field the name is only needed with
 }
 
-// buildRecords are the records that carry what a running service said, by the field that names
-// their build's repository. While there is a list, one that does not name a repository the lake
-// holds is barred: what it says cannot be judged (atlas/rfc/0062). A second field is needed only
-// when the text field it goes with is set.
+// buildRecords are the records that carry what a running service said, by the list of the
+// repositories that hold the commit it was built from. While there is a list, one that names none is
+// barred, as what it says cannot be judged, and so is one that names one the lake does not hold or
+// that is barred (atlas/rfc/0062). A second field is needed only when the text field it goes with is
+// set.
 var buildRecords = map[protoreflect.FullName][][2]protoreflect.Name{
-	"ahto.debug.v1.TraceSummary":          {{"repository", ""}, {"error_repository", "error_message"}},
-	"ahto.debug.v1.CrashSummary":          {{"repository", ""}},
-	"ahto.debug.v1.Span":                  {{"repository", ""}},
-	"ahto.debug.v1.LogRecord":             {{"repository", ""}},
-	"ahto.debug.v1.Probe":                 {{"repository", ""}},
-	"ahto.debug.v1.GetProbeSitesResponse": {{"repository", ""}},
-	"ahto.debug.v1.Build":                 {{"repository", ""}},
+	"ahto.debug.v1.TraceSummary":          {{"built_from", ""}, {"error_built_from", "error_message"}},
+	"ahto.debug.v1.CrashSummary":          {{"built_from", ""}},
+	"ahto.debug.v1.Span":                  {{"built_from", ""}},
+	"ahto.debug.v1.LogRecord":             {{"built_from", ""}},
+	"ahto.debug.v1.Probe":                 {{"built_from", ""}},
+	"ahto.debug.v1.GetProbeSitesResponse": {{"built_from", ""}},
+	"ahto.debug.v1.Build":                 {{"built_from", ""}},
 }
 
 type scrubList struct {
@@ -710,7 +722,7 @@ func planOf(d protoreflect.MessageDescriptor) *scrubPlan {
 		p.self = stringField(d, "id")
 	}
 	for _, f := range buildRecords[d.FullName()] {
-		ref := buildRef{repo: stringField(d, f[0])}
+		ref := buildRef{from: d.Fields().ByName(f[0])}
 		if f[1] != "" {
 			ref.text = stringField(d, f[1])
 		}

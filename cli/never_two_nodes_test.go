@@ -92,6 +92,9 @@ func (b *tnBuf) String() string {
 	return b.b.String()
 }
 
+// tnNextPage is an answer that says there is another page.
+var tnNextPage = regexp.MustCompile(`"next_?[pP]age_?[tT]oken": ?"[^"]`)
+
 type tnReq struct {
 	way          string
 	method, path string
@@ -431,6 +434,10 @@ func (r *tnRun) ask(phase, role, session string, q tnReq, p *tnRepo, listed bool
 			}
 		}
 	}
+	// A search that only withheld records match answers as one that nothing matches.
+	if p != nil && p.private && ok && strings.HasSuffix(q.way, ": search") && tnNextPage.Match(raw) {
+		got = append(got, p.name+" matched")
+	}
 	if len(got) == 0 {
 		return
 	}
@@ -525,6 +532,8 @@ func tnNamed(p *tnRepo) []tnReq {
 		tnReq{way: "artifacts: one", method: "GET", path: "/v1/artifacts/" + p.art},
 		tnReq{way: "artifacts: versions", method: "GET", path: "/v1/artifacts/" + p.art + "/versions"},
 		tnReq{way: "artifacts: comments", method: "GET", path: "/v1/artifacts/" + p.art + "/comments"},
+		tnReq{way: "debug logs: search", method: "GET", path: "/v1/debug/logs?page_size=1&query=" + url.QueryEscape("log "+p.marker[:len(p.marker)-3])},
+		tnReq{way: "debug traces: search", method: "GET", path: "/v1/debug/traces?page_size=1&query=" + url.QueryEscape("GET /"+p.marker[:len(p.marker)-3])},
 		tnReq{way: "artifacts: ops", method: "GET", path: "/v1/artifacts/" + p.art + "/ops"},
 		tnReq{way: "artifacts: blob version", method: "GET", path: "/v1/artifacts/" + p.blobArt + "/versions"},
 		tnReq{way: "blobs", method: "GET", path: "/v1/artifacts/blobs/" + p.blobSHA},
@@ -700,6 +709,11 @@ func (r *tnRun) makeRepo(p *tnRepo) {
 		"sec_" + m + ".go": "package demo\n\n// UseNeedle " + m + "\nfunc UseNeedle() string { return SharedNeedle() }\n",
 		"lib.go":           "package demo\n\n// SharedNeedle returns " + m + ".\nfunc SharedNeedle() string {\n\treturn \"" + m + "\"\n}\n",
 	})
+	// Every repository has this tag, so a build that names only the tag can be from any of them.
+	r.git(p.work, "a", "tag", "v1.0.0")
+	if p.work != p.dir {
+		r.git(p.work, "a", "push", "-q", "origin", "v1.0.0")
+	}
 }
 
 // fixtures makes what A's owner holds about each repository: a task with a comment, an
@@ -750,7 +764,7 @@ func (r *tnRun) fixtures(otlp string) {
 		trace := map[string]any{"resourceSpans": []any{map[string]any{
 			"resource": map[string]any{"attributes": []any{attr("service.name", svc), attr("vcs.revision", head)}},
 			"scopeSpans": []any{map[string]any{"spans": []any{map[string]any{
-				"traceId": tnHex(r.t, 16), "spanId": tnHex(r.t, 8), "name": "GET /x", "kind": 2,
+				"traceId": tnHex(r.t, 16), "spanId": tnHex(r.t, 8), "name": "GET /" + m, "kind": 2,
 				"startTimeUnixNano": fmt.Sprint(now - 1e6), "endTimeUnixNano": fmt.Sprint(now),
 				"attributes": []any{attr("code.file.path", "/src/lib.go"), attr("code.line.number", "5")},
 			}}}},
@@ -763,6 +777,19 @@ func (r *tnRun) fixtures(otlp string) {
 			}}}},
 		}}}
 		r.export(otlp+"/v1/logs", logs)
+		// A build that names only a tag that all repositories have, and builds of all of them that
+		// share a service and a version.
+		for _, who := range [][]any{
+			{attr("service.name", "tagged-"+svc), attr("service.version", "v1.0.0")},
+			{attr("service.name", "shared"), attr("service.version", "dev"), attr("vcs.revision", head)},
+		} {
+			logs["resourceLogs"].([]any)[0].(map[string]any)["resource"] = map[string]any{"attributes": who}
+			r.export(otlp+"/v1/logs", logs)
+			trace["resourceSpans"].([]any)[0].(map[string]any)["resource"] = map[string]any{"attributes": who}
+			span := trace["resourceSpans"].([]any)[0].(map[string]any)["scopeSpans"].([]any)[0].(map[string]any)["spans"].([]any)[0].(map[string]any)
+			span["traceId"], span["name"] = tnHex(r.t, 16), "GET /"+m
+			r.export(otlp+"/v1/traces", trace)
+		}
 		r.owner("POST", "/v1/debug/crashes", map[string]any{"service": svc, "version": head,
 			"text": "panic: " + m + "\n\ngoroutine 1 [running]:\nexample.test/demo.SharedNeedle()\n\t/src/lib.go:5 +0x1d\nexit status 2"}, nil)
 		// The same again with a path that maps to a file of the tree.

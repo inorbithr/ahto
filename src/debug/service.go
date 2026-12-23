@@ -43,6 +43,8 @@ type Server struct {
 	public, remote atomic.Bool
 	// signIn is RequireSignIn: approving a probe needs a signed-in person.
 	signIn atomic.Bool
+	// open is SetOpenRepository.
+	open atomic.Pointer[func(id string) bool]
 	// stats is SetNodeStats.
 	stats atomic.Pointer[nodestats.Collector]
 	// calls is SetCalls: the gateway's MCP call log.
@@ -179,6 +181,9 @@ type coder struct {
 	s      *Server
 	st     *Store
 	builds map[[2]string]mapped
+	// commits is what every build sent (Store.commits), nil until from asks; froms is what from
+	// answered.
+	commits, froms map[buildKey][]string
 }
 
 type mapped struct {
@@ -204,6 +209,30 @@ func (c *coder) build(ctx context.Context, service, version string) mapped {
 	return m
 }
 
+// from is mapper.builtFrom of a service and version, for the built_from of a record. Only the
+// gateway's filter reads it, so a call that is not filtered (protocol.Filtered) has none and asks
+// for nothing. A record that names none is withheld, so a store that cannot say loses no secret.
+func (c *coder) from(ctx context.Context, service, version string) []string {
+	if !protocol.Filtered(ctx) || c.load(ctx) != nil {
+		return nil
+	}
+	k := buildKey{service, version}
+	ids, ok := c.froms[k]
+	if !ok {
+		ids = c.s.code.builtFrom(ctx, c.commits[k])
+		c.froms[k] = ids
+	}
+	return ids
+}
+
+func (c *coder) load(ctx context.Context) (err error) {
+	if c.commits == nil {
+		c.froms = map[buildKey][]string{}
+		c.commits, err = c.st.commits(ctx)
+	}
+	return err
+}
+
 func (c *coder) ref(ctx context.Context, service, version, file string, line int32, function string) *debugv1.CodeRef {
 	m := c.build(ctx, service, version)
 	return c.s.code.ref(ctx, m.b, m.repo, m.commit, file, line, function)
@@ -218,6 +247,33 @@ func (c *coder) frames(ctx context.Context, service, version string, fs []frame)
 	return out
 }
 
+// SetOpenRepository sets what says whether a repository, by the lake's id, may be named to a
+// caller whose answers the gateway filters (protocol.Filtered).
+func (s *Server) SetOpenRepository(open func(id string) bool) { s.open.Store(&open) }
+
+// visible is the builds whose records this caller may read: nil, for all of them, unless the
+// gateway filters the call. It is the judgement the gateway makes of each record's built_from, made
+// first, so that a page, its token and a query are over the records the caller gets.
+func (c *coder) visible(ctx context.Context) (*buildSet, error) {
+	if !protocol.Filtered(ctx) {
+		return nil, nil
+	}
+	set, open := &buildSet{Services: []string{}, Versions: []string{}}, c.s.open.Load()
+	if open == nil {
+		return set, nil
+	}
+	if err := c.load(ctx); err != nil {
+		return nil, internal(err)
+	}
+	for k := range c.commits {
+		from := c.from(ctx, k.Service, k.Version)
+		if len(from) > 0 && !slices.ContainsFunc(from, func(id string) bool { return !(*open)(id) }) {
+			set.Services, set.Versions = append(set.Services, k.Service), append(set.Versions, k.Version)
+		}
+	}
+	return set, nil
+}
+
 func (s *Server) ListTargets(ctx context.Context, _ *debugv1.ListTargetsRequest) (*debugv1.ListTargetsResponse, error) {
 	st, err := s.store(ctx)
 	if err != nil {
@@ -226,6 +282,11 @@ func (s *Server) ListTargets(ctx context.Context, _ *debugv1.ListTargetsRequest)
 	builds, err := st.builds(ctx)
 	if err != nil {
 		return nil, internal(err)
+	}
+	c := s.coder(st)
+	only, err := c.visible(ctx)
+	if err != nil {
+		return nil, err
 	}
 	cs, bc, err := st.counts(ctx)
 	if err != nil {
@@ -236,10 +297,13 @@ func (s *Server) ListTargets(ctx context.Context, _ *debugv1.ListTargetsRequest)
 	s.mu.Unlock()
 	at := map[string]*debugv1.Target{}
 	for _, b := range builds { // newest first, so each target's first build is its last
+		if !only.has(b.Service, b.Version) {
+			continue
+		}
 		t := at[b.Service]
 		if t == nil {
 			t = &debugv1.Target{Service: b.Service, LastSeen: ts(b.LastUS)}
-			if c := cs[b.Service]; c != nil {
+			if c := cs[b.Service]; c != nil && only == nil {
 				t.Traces, t.Errors, t.Logs, t.Crashes = c.Traces, c.Errors, c.Logs, c.Crashes
 			}
 			at[b.Service] = t
@@ -247,23 +311,27 @@ func (s *Server) ListTargets(ctx context.Context, _ *debugv1.ListTargetsRequest)
 		}
 		repo, commit := s.code.build(ctx, b)
 		nb := &debugv1.Build{Version: b.Version, Commit: commit, Repository: repo, Modified: b.Modified,
+			BuiltFrom: c.from(ctx, b.Service, b.Version),
 			FirstSeen: ts(b.FirstUS), LastSeen: ts(b.LastUS)}
 		if c := bc[buildKey{b.Service, b.Version}]; c != nil {
 			nb.Traces, nb.Errors, nb.Logs, nb.Crashes = c.Traces, c.Errors, c.Logs, c.Crashes
+			if only != nil { // the service's counts are over every build
+				t.Traces, t.Errors, t.Logs, t.Crashes = t.Traces+c.Traces, t.Errors+c.Errors, t.Logs+c.Logs, t.Crashes+c.Crashes
+			}
 		}
 		t.Builds = append(t.Builds, nb)
 	}
 	return resp, nil
 }
 
-// summary names the repository of the root span's build, and of the build the error message
+// summary names what the root span's build is from, and the build the error message
 // came from, which can be another service of the trace.
 func summary(ctx context.Context, c *coder, r traceRow) *debugv1.TraceSummary {
 	sum := &debugv1.TraceSummary{TraceId: r.TraceID, Service: r.Service, Root: r.Root, Start: ts(r.StartUS),
 		DurationUs: r.DurationUS, Spans: r.Spans, Error: r.Error, ErrorMessage: r.ErrorMessage, Version: r.Version,
-		Repository: c.build(ctx, r.Service, r.Version).repo}
+		BuiltFrom: c.from(ctx, r.Service, r.Version)}
 	if r.ErrorMessage != "" {
-		sum.ErrorRepository = c.build(ctx, r.ErrorService, r.ErrorVersion).repo
+		sum.ErrorBuiltFrom = c.from(ctx, r.ErrorService, r.ErrorVersion)
 	}
 	return sum
 }
@@ -280,13 +348,17 @@ func (s *Server) FindTraces(ctx context.Context, req *debugv1.FindTracesRequest)
 	if req.GetMinDurationUs() < 0 {
 		return nil, status.Error(codes.InvalidArgument, "min_duration_us is negative")
 	}
-	rows, total, err := st.findTraces(ctx, traceFilter{Service: req.GetService(), ErrorsOnly: req.GetErrorsOnly(),
+	c := s.coder(st)
+	only, err := c.visible(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, total, err := st.findTraces(ctx, traceFilter{Only: only, Service: req.GetService(), ErrorsOnly: req.GetErrorsOnly(),
 		MinDurationUS: req.GetMinDurationUs(), SinceUS: sinceUS(req.GetSince()), Query: req.GetQuery()}, offset, n)
 	if err != nil {
 		return nil, internal(err)
 	}
 	resp := &debugv1.FindTracesResponse{NextPageToken: paging.Next(req, offset, n, total)}
-	c := s.coder(st)
 	for _, r := range rows {
 		resp.Traces = append(resp.Traces, summary(ctx, c, r))
 	}
@@ -327,7 +399,7 @@ func (s *Server) GetTrace(ctx context.Context, req *debugv1.GetTraceRequest) (*d
 	for _, r := range spans {
 		sp := &debugv1.Span{SpanId: r.SpanID, ParentSpanId: r.Parent, Name: r.Name, Service: r.Service, Kind: r.Kind,
 			Start: ts(r.StartUS), DurationUs: r.EndUS - r.StartUS, Error: r.Error, StatusMessage: r.StatusMessage,
-			Repository: c.build(ctx, r.Service, r.Version).repo,
+			BuiltFrom:  c.from(ctx, r.Service, r.Version),
 			Attributes: attributes(r.Attributes), Code: c.ref(ctx, r.Service, r.Version, r.CodeFile, r.CodeLine, r.CodeFunction)}
 		for _, e := range r.Events {
 			sp.Events = append(sp.Events, &debugv1.SpanEvent{Name: e.Name, Time: ts(e.TimeUS), Attributes: attributes(e.Attributes)})
@@ -343,7 +415,7 @@ func (s *Server) GetTrace(ctx context.Context, req *debugv1.GetTraceRequest) (*d
 func (c *coder) log(ctx context.Context, r logRow) *debugv1.LogRecord {
 	return &debugv1.LogRecord{Time: ts(r.TimeUS), Service: r.Service, Severity: r.Severity, Body: r.Body, TraceId: r.TraceID,
 		SpanId: r.SpanID, Attributes: attributes(r.Attributes), Code: c.ref(ctx, r.Service, r.Version, r.CodeFile, r.CodeLine, r.CodeFunction),
-		ProbeId: r.ProbeID, Repository: c.build(ctx, r.Service, r.Version).repo}
+		ProbeId: r.ProbeID, BuiltFrom: c.from(ctx, r.Service, r.Version)}
 }
 
 func (s *Server) ListLogs(ctx context.Context, req *debugv1.ListLogsRequest) (*debugv1.ListLogsResponse, error) {
@@ -364,11 +436,14 @@ func (s *Server) ListLogs(ctx context.Context, req *debugv1.ListLogsRequest) (*d
 	f := logFilter{Service: req.GetService(), MinSeverity: minSev, TraceID: strings.ToLower(req.GetTraceId()),
 		Query: req.GetQuery(), SinceUS: sinceUS(req.GetSince()), Oldest: req.GetTraceId() != "" || req.GetProbeId() != "",
 		ProbeID: req.GetProbeId()}
+	c := s.coder(st)
+	if f.Only, err = c.visible(ctx); err != nil {
+		return nil, err
+	}
 	rows, total, err := st.logs(ctx, f, offset, n)
 	if err != nil {
 		return nil, internal(err)
 	}
-	c := s.coder(st)
 	resp := &debugv1.ListLogsResponse{NextPageToken: paging.Next(req, offset, n, total)}
 	for _, r := range rows {
 		resp.Logs = append(resp.Logs, c.log(ctx, r))
@@ -392,7 +467,7 @@ func (s *Server) ReportCrash(ctx context.Context, req *debugv1.ReportCrashReques
 	if b.Service == "" {
 		b.Service = "unknown_service"
 	}
-	b.Revisions = revisions(b.Version, "")
+	b.Revisions, b.Commit = revisions(b.Version, ""), commitOf(b.Version, "")
 	b.Modified = strings.HasSuffix(b.Version, "+dirty")
 	r, err := st.addCrash(ctx, b, "report", "", req.GetText(), c)
 	if err != nil {
@@ -404,7 +479,7 @@ func (s *Server) ReportCrash(ctx context.Context, req *debugv1.ReportCrashReques
 func (s *Server) crashSummary(ctx context.Context, cd *coder, r crashRow, c crash) *debugv1.CrashSummary {
 	sum := &debugv1.CrashSummary{Id: r.ID, Service: r.Service, Version: r.Version, Panic: r.Panic, Count: r.Count,
 		FirstSeen: ts(r.FirstUS), LastSeen: ts(r.LastUS), Source: r.Source,
-		Repository: cd.build(ctx, r.Service, r.Version).repo}
+		BuiltFrom: cd.from(ctx, r.Service, r.Version)}
 	if f, ok := c.top(); ok {
 		sum.Top = cd.frames(ctx, r.Service, r.Version, []frame{f})[0]
 	}
@@ -420,11 +495,15 @@ func (s *Server) ListCrashes(ctx context.Context, req *debugv1.ListCrashesReques
 	if err != nil {
 		return nil, err
 	}
-	rows, total, err := st.crashes(ctx, req.GetService(), sinceUS(req.GetSince()), offset, n)
+	cd := s.coder(st)
+	only, err := cd.visible(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, total, err := st.crashes(ctx, only, req.GetService(), sinceUS(req.GetSince()), offset, n)
 	if err != nil {
 		return nil, internal(err)
 	}
-	cd := s.coder(st)
 	resp := &debugv1.ListCrashesResponse{NextPageToken: paging.Next(req, offset, n, total)}
 	for _, r := range rows {
 		resp.Crashes = append(resp.Crashes, s.crashSummary(ctx, cd, r, parseCrash(r.Raw)))

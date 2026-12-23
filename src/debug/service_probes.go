@@ -47,7 +47,7 @@ func who(ctx context.Context) string {
 }
 
 func (s *Server) probe(ctx context.Context, c *coder, p probeRow) *debugv1.Probe {
-	return &debugv1.Probe{Repository: c.build(ctx, p.Service, p.Version).repo, Id: p.ID, Service: p.Service, Version: p.Version, File: p.File, Line: p.Line, Kind: p.Kind,
+	return &debugv1.Probe{BuiltFrom: c.from(ctx, p.Service, p.Version), Id: p.ID, Service: p.Service, Version: p.Version, File: p.File, Line: p.Line, Kind: p.Kind,
 		Message: p.Message, State: p.State, RequestedBy: p.RequestedBy, ApprovedBy: p.ApprovedBy, CreateTime: ts(p.CreatedUS),
 		ApproveTime: ts(p.ApprovedUS), EndTime: ts(p.EndedUS), ExpireTime: ts(p.ExpiresUS), Hits: p.Hits, MaxHits: p.MaxHits,
 		Code: c.ref(ctx, p.Service, p.Version, p.File, p.Line, "")}
@@ -157,11 +157,15 @@ func (s *Server) ListProbes(ctx context.Context, req *debugv1.ListProbesRequest)
 	default:
 		return nil, status.Errorf(codes.InvalidArgument, "state %q is not one of pending, live, done, expired, removed", req.GetState())
 	}
-	rows, total, err := st.probes(ctx, req.GetService(), req.GetState(), offset, n)
+	c := s.coder(st)
+	only, err := c.visible(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, total, err := st.probes(ctx, only, req.GetService(), req.GetState(), offset, n)
 	if err != nil {
 		return nil, internal(err)
 	}
-	c := s.coder(st)
 	resp := &debugv1.ListProbesResponse{NextPageToken: paging.Next(req, offset, n, total)}
 	for _, r := range rows {
 		resp.Probes = append(resp.Probes, s.probe(ctx, c, r))
@@ -211,7 +215,7 @@ func (s *Server) GetProbeSites(ctx context.Context, req *debugv1.GetProbeSitesRe
 		return nil, status.Errorf(codes.NotFound, "build %s of %s has no probe site in %s", version, service, file)
 	}
 	resp := &debugv1.GetProbeSitesResponse{Known: known, File: name,
-		Repository: s.coder(st).build(ctx, service, version).repo}
+		BuiltFrom: s.coder(st).from(ctx, service, version)}
 	for _, l := range lines {
 		resp.Sites = append(resp.Sites, &debugv1.ProbeSite{Line: int32(l.Line), Function: l.Func, Variables: l.Vars}) //nolint:gosec // a line number
 	}

@@ -197,8 +197,8 @@ func setPath(m protoreflect.Message, p []protoreflect.FieldDescriptor, name stri
 // record with none is held back whole.
 func nameBuilds(m protoreflect.Message, repo string) {
 	for _, f := range buildRecords[m.Descriptor().FullName()] {
-		if fd := stringField(m.Descriptor(), f[0]); f[1] == "" && m.Get(fd).String() == "" {
-			m.Set(fd, protoreflect.ValueOfString(repo))
+		if fd := m.Descriptor().Fields().ByName(f[0]); f[1] == "" && !m.Has(fd) {
+			m.Mutable(fd).List().Append(protoreflect.ValueOfString(repo))
 		}
 	}
 	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
@@ -324,7 +324,7 @@ func TestNeverShareReadsEveryFrameOfACrash(t *testing.T) {
 	}
 	crash := func(top string, crashing, group []string) *debugv1.GetCrashResponse {
 		return &debugv1.GetCrashResponse{
-			Summary:  &debugv1.CrashSummary{Id: "x", Panic: "text", Top: frames(top)[0], Repository: "1"},
+			Summary:  &debugv1.CrashSummary{Id: "x", Panic: "text", Top: frames(top)[0], BuiltFrom: []string{"1"}},
 			Crashing: &debugv1.Goroutine{Frames: frames(crashing...)},
 			Groups:   []*debugv1.GoroutineGroup{{Frames: frames("1")}, {Frames: frames(group...)}},
 			Raw:      "text",

@@ -510,21 +510,37 @@ after a reload that adds the list entry, and after the repository is removed, th
 node's folder. `TWO_NODE_BREAK=1` runs it with no list, and it fails.
 
 **What is judged.** A trace, a span, a log record, a crash, a probe, a probe site list and a build carry
-text a running service sent. Each names the repository its build maps to (`repository`, empty when the
-build maps to none), whether or not a path in it maps. A trace summary also names the repository of the
-build its error message came from (`error_repository`), which can differ from the root's.
+text a running service sent. Each names the repositories it can be from (`built_from`); a trace summary
+also those of the build its error message came from (`error_built_from`), which can differ from the root's.
+
+**How a record is tied to a repository.** By the commit its sender named: `vcs.revision`, or with none sent
+the commit in `service.version` (at least 12 hex digits). Every repository of the lake that holds the commit
+counts. A tag or a branch does not count, as any repository can have one of that name, and neither does a
+commit the lake does not have. This is apart from the mapping that opens a frame in the code (`repository`
+of a `Build` and a `CodeRef`), which may try a tag. Two builds can send the same service and version, so the
+store keeps every commit it got for them (`debug_build_commits`), and a record is judged by all of them; one
+sender that named no commit makes the answer empty. What was stored before this table existed is from an
+unknown build until the retention drops it.
 
 **What is withheld, and why.** While the list has an entry, a caller it applies to is not given such a
-record when it names no repository, names one the lake no longer holds, or names a listed one. The list
-is a list of repositories, so text whose repository cannot be told cannot be shown to be open. One
+record when `built_from` is empty, names a repository the lake no longer holds, or names a listed one. The
+list is a list of repositories, so text whose repository cannot be told cannot be shown to be open. One
 withheld span or log withholds the whole trace, as one frame does a crash.
+
+**Lists, pages and queries.** The gateway marks a call it filters (`ahto-filtered`), and the debug service
+then leaves the withheld builds out in the query of `FindTraces`, `ListLogs`, `ListCrashes`, `ListProbes` and
+`ListTargets`. Rows, totals, page tokens and what `query` matches are over the records the caller gets. It
+asks the same judgement as `Redact` (`OpenRepository`), which stays as the second layer. A call that is not
+filtered runs the query it always did and gets no `built_from`.
 
 **Open streams.** A stream asks for the list on each message, so a list set or changed while the stream
 is open holds for what it sends next. A unary answer with no list is not touched.
 
-**Limits.** A build with no version that resolves to a commit maps to nothing, so its records stay on
-this machine while there is a list. A service is left out when no build of it is left to show; one with
-an open build too stays, with its counts of all of them. Agent
+**Limits.** A service that sends only a tag is not shown to a caller the list applies to; sending
+`vcs.revision` (the OpenTelemetry resource attribute, or what `go build` stamps) is the way out. So is a
+build of a commit that is not crawled yet. A crash reported by hand with a tag makes the whole build one of
+unknown commit. A service is left out when no build of it is left to show, and its counts are of the builds
+that are. Agent
 traffic records carry no commit and no file contents and are not changed here.
 
 **Speed.** Redaction is on the answer path of every remote call. See the table below (Apple Silicon Mac,
@@ -540,3 +556,12 @@ traffic records carry no commit and no file contents and are not changed here.
 | 100 tasks | 12592 | 13003 | 9104 | 11 |
 
 B/op and allocs/op are the same before and after.
+
+`BenchmarkList`: a page of 100 of 1,000 records of 20 builds, medians of 5 rounds in turn against main.
+
+| case | main ms/op | here ms/op | main allocs | here allocs |
+|---|---|---|---|---|
+| `ListLogs`, not filtered | 2.07 | 1.87 | 2,021 | 2,023 |
+| `ListLogs`, filtered | | 2.51 | | 2,893 |
+| `FindTraces`, not filtered | 1.93 | 2.02 | 1,556 | 1,569 |
+| `FindTraces`, filtered | | 2.98 | | 2,673 |

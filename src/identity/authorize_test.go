@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1293,56 +1294,56 @@ func TestNeverShareDebugRecords(t *testing.T) {
 	edit := func(c *protocol.Caller, method string) func(proto.Message) error {
 		return f.svc.Redact(c, readRPC(t, "debug", methods.ByName(protoreflect.Name(method))))
 	}
-	// "1" is held and open, "3" is on the list, "99" is gone from the lake, "" is a build
-	// that maps to nothing.
-	for _, repo := range []string{"1", "3", "99", ""} {
-		open := repo == "1"
-		crashes := &debugv1.ListCrashesResponse{Crashes: []*debugv1.CrashSummary{{Id: "a", Panic: "boom", Repository: repo}}}
+	// "1" is held and open, "3" is on the list, "99" is gone from the lake. A build can be from none,
+	// and its commit can be in more than one.
+	for _, from := range [][]string{{"1"}, {"3"}, {"99"}, nil, {"1", "3"}, {"3", "1"}, {"1", "99"}, {"1", "1"}} {
+		open := len(from) > 0 && !slices.ContainsFunc(from, func(r string) bool { return r != "1" })
+		crashes := &debugv1.ListCrashesResponse{Crashes: []*debugv1.CrashSummary{{Id: "a", Panic: "boom", BuiltFrom: from}}}
 		if err := edit(admin, "ListCrashes")(crashes); err != nil || (len(crashes.Crashes) == 1) != open {
-			t.Errorf("repository %q: crashes %v, %v", repo, crashes.Crashes, err)
+			t.Errorf("built from %q: crashes %v, %v", from, crashes.Crashes, err)
 		}
-		crash := &debugv1.GetCrashResponse{Summary: &debugv1.CrashSummary{Repository: repo}, Raw: "panic: boom"}
+		crash := &debugv1.GetCrashResponse{Summary: &debugv1.CrashSummary{BuiltFrom: from}, Raw: "panic: boom"}
 		if err := edit(admin, "GetCrash")(crash); (err == nil) != open {
-			t.Errorf("repository %q: one crash: %v", repo, err)
+			t.Errorf("built from %q: one crash: %v", from, err)
 		}
-		logs := &debugv1.ListLogsResponse{Logs: []*debugv1.LogRecord{{Body: "boom", Repository: repo}}}
+		logs := &debugv1.ListLogsResponse{Logs: []*debugv1.LogRecord{{Body: "boom", BuiltFrom: from}}}
 		if err := edit(admin, "ListLogs")(logs); err != nil || (len(logs.Logs) == 1) != open {
-			t.Errorf("repository %q: logs %v, %v", repo, logs.Logs, err)
+			t.Errorf("built from %q: logs %v, %v", from, logs.Logs, err)
 		}
-		probes := &debugv1.ListProbesResponse{Probes: []*debugv1.Probe{{Id: "p", Repository: repo}}}
+		probes := &debugv1.ListProbesResponse{Probes: []*debugv1.Probe{{Id: "p", BuiltFrom: from}}}
 		if err := edit(admin, "ListProbes")(probes); err != nil || (len(probes.Probes) == 1) != open {
-			t.Errorf("repository %q: probes %v, %v", repo, probes.Probes, err)
+			t.Errorf("built from %q: probes %v, %v", from, probes.Probes, err)
 		}
-		sites := &debugv1.GetProbeSitesResponse{File: "a.go", Repository: repo}
+		sites := &debugv1.GetProbeSitesResponse{File: "a.go", BuiltFrom: from}
 		if err := edit(admin, "GetProbeSites")(sites); (err == nil) != open {
-			t.Errorf("repository %q: probe sites: %v", repo, err)
+			t.Errorf("built from %q: probe sites: %v", from, err)
 		}
-		targets := &debugv1.ListTargetsResponse{Targets: []*debugv1.Target{{Builds: []*debugv1.Build{{Version: "v", Repository: repo}}}}}
+		targets := &debugv1.ListTargetsResponse{Targets: []*debugv1.Target{{Builds: []*debugv1.Build{{Version: "v", BuiltFrom: from}}}}}
 		if err := edit(admin, "ListTargets")(targets); err != nil || (len(targets.Targets) == 1) != open {
-			t.Errorf("repository %q: a service of one build %v, %v", repo, targets.Targets, err)
+			t.Errorf("built from %q: a service of one build %v, %v", from, targets.Targets, err)
 		}
 		// A service with an open build too stays, with that build.
-		two := &debugv1.ListTargetsResponse{Targets: []*debugv1.Target{{Builds: []*debugv1.Build{{Repository: repo}, {Repository: "1"}}}}}
+		two := &debugv1.ListTargetsResponse{Targets: []*debugv1.Target{{Builds: []*debugv1.Build{{BuiltFrom: from}, {BuiltFrom: []string{"1"}}}}}}
 		if err := edit(admin, "ListTargets")(two); err != nil || len(two.Targets) != 1 || (len(two.Targets[0].Builds) == 2) != open {
-			t.Errorf("repository %q: a service of two builds %v, %v", repo, two.Targets, err)
+			t.Errorf("built from %q: a service of two builds %v, %v", from, two.Targets, err)
 		}
 		// One span or one log of another build holds back the whole trace.
 		for name, tr := range map[string]*debugv1.GetTraceResponse{
-			"span": {Summary: &debugv1.TraceSummary{Repository: "1"}, Spans: []*debugv1.Span{{Repository: "1"}, {Repository: repo}}},
-			"log":  {Summary: &debugv1.TraceSummary{Repository: "1"}, Spans: []*debugv1.Span{{Repository: "1"}}, Logs: []*debugv1.LogRecord{{Repository: repo}}},
+			"span": {Summary: &debugv1.TraceSummary{BuiltFrom: []string{"1"}}, Spans: []*debugv1.Span{{BuiltFrom: []string{"1"}}, {BuiltFrom: from}}},
+			"log":  {Summary: &debugv1.TraceSummary{BuiltFrom: []string{"1"}}, Spans: []*debugv1.Span{{BuiltFrom: []string{"1"}}}, Logs: []*debugv1.LogRecord{{BuiltFrom: from}}},
 		} {
 			err := edit(admin, "GetTrace")(tr)
 			if (err == nil) != open || open && (len(tr.Spans) == 0 || name == "log" && len(tr.Logs) != 1 || name == "span" && len(tr.Spans) != 2) {
-				t.Errorf("repository %q: trace by %s: %v %v", repo, name, tr, err)
+				t.Errorf("built from %q: trace by %s: %v %v", from, name, tr, err)
 			}
 		}
 		// The error message of a summary is judged by the build it came from.
-		found := &debugv1.FindTracesResponse{Traces: []*debugv1.TraceSummary{{Repository: "1", ErrorMessage: "boom", ErrorRepository: repo}}}
+		found := &debugv1.FindTracesResponse{Traces: []*debugv1.TraceSummary{{BuiltFrom: []string{"1"}, ErrorMessage: "boom", ErrorBuiltFrom: from}}}
 		if err := edit(admin, "FindTraces")(found); err != nil || (len(found.Traces) == 1) != open {
-			t.Errorf("error repository %q: traces %v, %v", repo, found.Traces, err)
+			t.Errorf("error built from %q: traces %v, %v", from, found.Traces, err)
 		}
 	}
-	ok := &debugv1.FindTracesResponse{Traces: []*debugv1.TraceSummary{{Repository: "1"}}}
+	ok := &debugv1.FindTracesResponse{Traces: []*debugv1.TraceSummary{{BuiltFrom: []string{"1"}}}}
 	if err := edit(admin, "FindTraces")(ok); err != nil || len(ok.Traces) != 1 {
 		t.Errorf("a summary with no error: %v, %v", ok.Traces, err)
 	}

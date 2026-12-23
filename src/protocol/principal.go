@@ -26,6 +26,7 @@ const (
 	MDAddr       = "ahto-addr"        // the caller's address as the limiter keys it, empty on this machine
 	MDLoopback   = "ahto-loopback"    // "1" when the caller is on this machine, empty otherwise
 	MDSurface    = "ahto-surface"     // the surface the call came in on (SurfaceREST, SurfaceGRPC, SurfaceMCP, ...)
+	MDFiltered   = "ahto-filtered"    // "1" when Options.Redact edits the answer (Filtered), absent otherwise
 	MDSetSession = "ahto-set-session" // a new session secret in hex; empty clears it
 )
 
@@ -190,13 +191,13 @@ func FromGateway(ctx context.Context, key string) string {
 // The gateway owns these keys: each one replaces any value already in the outgoing
 // metadata (Set), and a key the gateway sends nothing for (address, session, loopback) is
 // dropped, so FromGateway reads only the gateway's value. Other keys (a trace id) stay.
-func (c *Caller) outgoing(ctx context.Context, person, surface string) context.Context {
+func (c *Caller) outgoing(ctx context.Context, person, surface string, filtered bool) context.Context {
 	md, _ := metadata.FromOutgoingContext(ctx) // already a copy: ctx's own MD is not touched
 	if md == nil {
-		md = make(metadata.MD, 7)
+		md = make(metadata.MD, 8)
 	}
 	// One backing array for every single-value key: one allocation, not one per key.
-	vals := new([7]string)
+	vals := new([8]string)
 	set := func(i int, key, v string) { vals[i] = v; md[key] = vals[i : i+1 : i+1] }
 	set(0, MDOrigin, c.Origin)
 	set(1, MDClient, c.Client)
@@ -217,7 +218,21 @@ func (c *Caller) outgoing(ctx context.Context, person, surface string) context.C
 	} else {
 		delete(md, MDLoopback)
 	}
+	if filtered {
+		set(7, MDFiltered, "1")
+	} else {
+		delete(md, MDFiltered)
+	}
 	return metadata.NewOutgoingContext(ctx, md)
+}
+
+// Filtered says, in a backend, whether the gateway takes the records of some repositories out of
+// this call's answer (Options.Redact). A backend that counts, searches or pages its records leaves
+// those out itself, so that a total, a page token or a query says nothing about them.
+func Filtered(ctx context.Context) bool {
+	md, _ := metadata.FromIncomingContext(ctx)
+	v := md.Get(MDFiltered)
+	return len(v) > 0 && v[0] == "1"
 }
 
 // setSession hands the caller the session secret a sign-in answered with, or clears it

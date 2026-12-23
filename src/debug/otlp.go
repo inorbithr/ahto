@@ -292,7 +292,7 @@ func resourceBuild(r *resourcepb.Resource) build {
 		b.Version = rev
 	}
 	b.Modified = a["vcs.modified"] == "true" || strings.HasSuffix(b.Version, "+dirty")
-	b.Revisions = revisions(b.Version, rev)
+	b.Revisions, b.Commit = revisions(b.Version, rev), commitOf(b.Version, rev)
 	return b
 }
 

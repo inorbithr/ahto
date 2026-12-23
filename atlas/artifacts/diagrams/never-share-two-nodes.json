@@ -34,11 +34,25 @@
       "to": "filter"
     },
     {
+      "from": "filter",
+      "label": "marks a filtered call",
+      "state": "new",
+      "style": "call",
+      "to": "debug"
+    },
+    {
       "from": "debug",
-      "label": "repository",
-      "state": "changed",
+      "label": "commits of a build",
+      "state": "new",
       "style": "data",
-      "to": "filter"
+      "to": "commits"
+    },
+    {
+      "from": "debug",
+      "label": "who holds them",
+      "state": "new",
+      "style": "call",
+      "to": "lake"
     },
     {
       "from": "b",
@@ -47,7 +61,7 @@
       "to": "proof"
     }
   ],
-  "height": 516,
+  "height": 646,
   "kind": "diagram",
   "nodes": [
     {
@@ -84,15 +98,37 @@
       "y": 300
     },
     {
-      "detail": "now name their build's repository",
+      "detail": "lists, pages and queries leave withheld builds out",
       "h": 60,
       "id": "debug",
-      "kind": "db",
-      "name": "Debug records",
+      "kind": "app",
+      "name": "Debug service",
       "state": "changed",
       "w": 260,
       "x": 40,
       "y": 440
+    },
+    {
+      "detail": "every commit a service and version sent",
+      "h": 60,
+      "id": "commits",
+      "kind": "db",
+      "name": "debug_build_commits",
+      "state": "new",
+      "w": 260,
+      "x": 40,
+      "y": 570
+    },
+    {
+      "detail": "all repositories that hold a commit",
+      "h": 60,
+      "id": "lake",
+      "kind": "db",
+      "name": "Lake",
+      "state": "changed",
+      "w": 260,
+      "x": 360,
+      "y": 570
     },
     {
       "detail": "joined by invite; member, admin, grant *",
@@ -128,7 +164,7 @@
       "y": 300
     }
   ],
-  "text": "Go test in cli/ (starts A and B, asks every way, list on and off) (new)\nNode A: ahto serve (private repositories on never_share, normal ones shared) (ok)\nAnswer filter on A (unnamed text withheld; open streams ask per message) (changed)\nDebug records (now name their build's repository) (changed)\nNode B: ahto serve (joined by invite; member, admin, grant *) (ok)\nWays out (REST, streams, MCP, raw, Arrow, bundle, crawl) (ok)\nB's folder and log (nothing private on disk) (ok)\nGo test in cli/ → Node A: ahto serve: starts\nGo test in cli/ → Node B: ahto serve: starts\nNode B: ahto serve → Ways out: asks\nWays out → Answer filter on A: answers pass (ok)\nNode A: ahto serve → Answer filter on A: every answer (changed)\nDebug records → Answer filter on A: repository (changed)\nNode B: ahto serve → B's folder and log: then searched",
+  "text": "Go test in cli/ (starts A and B, asks every way, list on and off) (new)\nNode A: ahto serve (private repositories on never_share, normal ones shared) (ok)\nAnswer filter on A (unnamed text withheld; open streams ask per message) (changed)\nDebug service (lists, pages and queries leave withheld builds out) (changed)\ndebug_build_commits (every commit a service and version sent) (new)\nLake (all repositories that hold a commit) (changed)\nNode B: ahto serve (joined by invite; member, admin, grant *) (ok)\nWays out (REST, streams, MCP, raw, Arrow, bundle, crawl) (ok)\nB's folder and log (nothing private on disk) (ok)\nGo test in cli/ → Node A: ahto serve: starts\nGo test in cli/ → Node B: ahto serve: starts\nNode B: ahto serve → Ways out: asks\nWays out → Answer filter on A: answers pass (ok)\nNode A: ahto serve → Answer filter on A: every answer (changed)\nAnswer filter on A → Debug service: marks a filtered call (new)\nDebug service → debug_build_commits: commits of a build (new)\nDebug service → Lake: who holds them (new)\nNode B: ahto serve → B's folder and log: then searched",
   "title": "Two nodes: never_share acceptance test",
   "width": 956
 }

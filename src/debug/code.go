@@ -19,6 +19,8 @@ type Source interface {
 	ListRepositories(context.Context, *sourcev1.ListRepositoriesRequest) (*sourcev1.ListRepositoriesResponse, error)
 	Resolve(context.Context, *sourcev1.ResolveRequest) (*sourcev1.ResolveResponse, error)
 	FindFiles(context.Context, *sourcev1.FindFilesRequest) (*sourcev1.FindFilesResponse, error)
+	// CommitHolders is the ids of all repositories with the commit, or one that starts with it.
+	CommitHolders(ctx context.Context, commit string) ([]string, error)
 }
 
 const (
@@ -29,6 +31,8 @@ const (
 	retryMapping = time.Minute
 	// maxMemo is how many file paths the mapper remembers before it starts over.
 	maxMemo = 10000
+	// maxCommits is how many commits of one service and version builtFrom looks up.
+	maxCommits = 256
 )
 
 // mapper maps builds to commits of the lake and the files a service names to paths in
@@ -66,6 +70,48 @@ func revisions(version, vcsRevision string) []string {
 	}
 	add(version)
 	return out
+}
+
+// minCommit is the fewest hex digits that name a commit well enough to say where a build is from:
+// what a Go pseudo-version has.
+const minCommit = 12
+
+// commitOf is the commit a sender says it was built from, or "" when it names none: vcs.revision,
+// or with none sent, the commit in service.version. A tag or a branch is no answer, as any
+// repository can have one of that name; nor is a vcs.revision that is no commit id.
+func commitOf(version, vcsRevision string) string {
+	if vcsRevision == "" {
+		vcsRevision = strings.TrimSuffix(version, "+dirty")
+		if i := strings.LastIndexAny(vcsRevision, "+-"); i >= 0 {
+			vcsRevision = vcsRevision[i+1:]
+		}
+	}
+	if vcsRevision = strings.ToLower(vcsRevision); len(vcsRevision) < minCommit || !isHex(vcsRevision) {
+		return ""
+	}
+	return vcsRevision
+}
+
+// builtFrom is the ids of the lake's repositories that hold the commits, sorted. It is empty when
+// one of them is in none, or is "" (a sender that named none): what such a build sent can be from
+// anywhere. build answers where to look for code, which may be a guess; this may not.
+func (m *mapper) builtFrom(ctx context.Context, commits []string) []string {
+	if m == nil || m.src == nil || len(commits) > maxCommits {
+		return nil
+	}
+	var from []string
+	for _, c := range commits {
+		if c == "" {
+			return nil
+		}
+		ids, err := m.src.CommitHolders(ctx, c)
+		if err != nil || len(ids) == 0 {
+			return nil
+		}
+		from = append(from, ids...)
+	}
+	slices.Sort(from)
+	return slices.Compact(from)
 }
 
 func isHex(s string) bool {
