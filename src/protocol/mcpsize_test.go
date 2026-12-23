@@ -526,7 +526,7 @@ func TestMCPBlameDefault(t *testing.T) {
 		{&sourcev1.GetBlameRequest{AuthorsOnly: true, Limit: 3}, 3},
 		{&sourcev1.GetBlameRequest{}, 0},
 	} {
-		mcpDefaults(c.in)
+		mcpDefaults(c.in, true)
 		if c.in.GetLimit() != c.want {
 			t.Errorf("limit of %v = %d, want %d", c.in, c.in.GetLimit(), c.want)
 		}

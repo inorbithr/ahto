@@ -96,9 +96,9 @@ func call[Q, R any](s *Server, ctx context.Context, req Q, fn func(*Store, conte
 		return zero, err
 	}
 	resp, err := fn(st, ctx, req)
-	if v, ok := any(req).(interface{ GetView() taskv1.TaskView }); ok && err == nil && v.GetView() == taskv1.TaskView_TASK_VIEW_SHORT {
+	if v, ok := any(req).(interface{ GetView() taskv1.TaskView }); ok && err == nil {
 		// R is a pointer to a response message on every method that has a view.
-		err = st.waits(ctx, any(resp).(proto.Message))
+		err = s.waitsFor(ctx, v.GetView(), any(resp).(proto.Message))
 	}
 	return resp, err
 }
@@ -201,6 +201,8 @@ func (s *Server) createIssue(ctx context.Context, id string) (*taskv1.Task, bool
 	if err != nil {
 		return nil, false, err
 	}
+	ctx, cancel := afterWrite(ctx) // the issue is filed and linked
+	defer cancel()
 	r, err := st.GetTask(ctx, &taskv1.GetTaskRequest{Id: id})
 	return r.GetTask(), created, err
 }

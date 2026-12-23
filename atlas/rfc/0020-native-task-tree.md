@@ -690,8 +690,25 @@ Diagram: art-8f409db720f2121f4a15
   - A short task is `id`, `parent_id`, `title`, `state`, `due_on`, `assignee` and `waits_for`
     (new field: the open tasks it depends on, the same guard `ListNext` uses). The answer says
     `short: true` and leaves unset fields out.
+  - A write of one task also keeps its `version`, the `expected_version` of the next write;
+    lists, trees and next go without.
+  - A write that has happened never reads as failed because of its short form: `waits_for` is
+    asked for with a context the caller's leaving does not end (2 s at most), and if that
+    fails the node logs it and answers without the field. Such an answer then looks like that
+    of a task that waits for nothing; `ListNext` and `GetTask` still tell. A read's error
+    stays an error.
   - Unspecified stays whole for the API, so Ahto Term and the web UI do not change. An MCP call
-    that leaves `view` unset asks for short. The rule reads the request's shape, not a list of
+    that leaves `view` unset asks for short when the connection's tool list shows the tool, as
+    an agent's does (`?tools=core+task`, `all`). A call of a tool the list does not show answers
+    whole: Ahto Term reads tasks on `?tools=core` and needs body, version, evidence and pr, and
+    copies already installed send no `view`. The client's name was not used (checked 2026-12-23):
+    stateless HTTP answers a `tools/call` with no `clientInfo` from `initialize` (go-sdk 1.9.1),
+    and `User-Agent` is whatever each harness, or `ahto mcp-proxy --client`, puts there. An
+    agent on a bare `/mcp` (the default list is `core`, without the task tools) gets whole, which
+    costs tokens and breaks nothing. A connection that lists them by `?tools=all` or by the
+    node's `default_tools` gets short, whatever program it is; no program of ours reads tasks
+    that way (searched 2026-12-23: web and CLI use REST and gRPC, Mobile has no MCP client). An
+    explicit `view` always wins (`TestShortOnlyWhereTheToolIsListed`). The rule reads the request's shape, not a list of
     tools: a `view` enum with a `_SHORT` value. Another service joins with the same field and one
     line in `shortKeeps` (`src/protocol/short.go`).
   - The gateway cuts the answer, after the never_share filter has judged the whole task (the
@@ -700,7 +717,7 @@ Diagram: art-8f409db720f2121f4a15
     barred blocker is not named.
   - The store does not read `body`, `acceptance` or `evidence` for a short list, tree, next or
     chain, and does not read a plan's text at all.
-- **Built.** `src/protocol/short.go`, `src/task/short.go`, three lines in `mcpDefaults`, sparse
+- **Built.** `src/protocol/short.go`, `src/task/short.go`, the rule in `mcpDefaults` and `hiddenCall`, sparse
   marshaling of short answers in `transcode.ToJSON`. `TestEveryTaskAnswerHasAShortForm` fails
   when a new task rpc answers tasks without `view` and `short`.
 - **Measured.** 50 tasks with bodies of 1 to 3 kB and 5 criteria, over MCP (tokens = bytes/4):
@@ -710,7 +727,7 @@ Diagram: art-8f409db720f2121f4a15
   | `task_list_tasks` | 131,602 B | 8,815 B (2,203 tokens) |
   | `task_get_tree` | 135,182 B | 9,806 B (2,451 tokens) |
   | `task_list_next` | 51,669 B | 3,494 B |
-  | `task_update_task` | 3,714 B | 250 B |
+  | `task_update_task` | 3,714 B | 284 B |
   | `task_get_chain` | 2,693 B | 188 B |
   | `task_plan_tasks` | 6,788 B | 6,313 B (mostly days and items) |
 

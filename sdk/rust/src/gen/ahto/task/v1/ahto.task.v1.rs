@@ -308,7 +308,7 @@ pub struct ListTasksRequest {
     #[prost(string, tag="11")]
     pub folder: ::prost::alloc::string::String,
     /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-    /// for id, title, state and what it waits for (an MCP call's default).
+    /// for id, title, state and what it waits for (the default of an MCP tool your list shows).
     #[prost(enumeration="TaskView", tag="12")]
     pub view: i32,
 }
@@ -383,7 +383,7 @@ pub struct GetTreeRequest {
     #[prost(string, tag="5")]
     pub page_token: ::prost::alloc::string::String,
     /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-    /// for id, title, state and what it waits for (an MCP call's default).
+    /// for id, title, state and what it waits for (the default of an MCP tool your list shows).
     #[prost(enumeration="TaskView", tag="6")]
     pub view: i32,
 }
@@ -478,7 +478,7 @@ pub struct AddTaskRequest {
     #[prost(bool, tag="16")]
     pub issue_create: bool,
     /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-    /// for id, title, state and what it waits for (an MCP call's default).
+    /// for id, title, state and what it waits for (the default of an MCP tool your list shows).
     #[prost(enumeration="TaskView", tag="18")]
     pub view: i32,
 }
@@ -506,7 +506,7 @@ pub struct CreateTaskIssueRequest {
     #[prost(string, tag="1")]
     pub id: ::prost::alloc::string::String,
     /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-    /// for id, title, state and what it waits for (an MCP call's default).
+    /// for id, title, state and what it waits for (the default of an MCP tool your list shows).
     #[prost(enumeration="TaskView", tag="2")]
     pub view: i32,
 }
@@ -542,7 +542,7 @@ pub struct UpdateTaskRequest {
     #[prost(message, optional, tag="4")]
     pub update_mask: ::core::option::Option<::pbjson_types::FieldMask>,
     /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-    /// for id, title, state and what it waits for (an MCP call's default).
+    /// for id, title, state and what it waits for (the default of an MCP tool your list shows).
     #[prost(enumeration="TaskView", tag="5")]
     pub view: i32,
 }
@@ -605,7 +605,7 @@ pub struct MoveTaskRequest {
     #[prost(string, tag="5")]
     pub after_id: ::prost::alloc::string::String,
     /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-    /// for id, title, state and what it waits for (an MCP call's default).
+    /// for id, title, state and what it waits for (the default of an MCP tool your list shows).
     #[prost(enumeration="TaskView", tag="6")]
     pub view: i32,
 }
@@ -653,7 +653,7 @@ pub struct SetStateRequest {
     #[prost(string, repeated, tag="9")]
     pub acceptance: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-    /// for id, title, state and what it waits for (an MCP call's default).
+    /// for id, title, state and what it waits for (the default of an MCP tool your list shows).
     #[prost(enumeration="TaskView", tag="10")]
     pub view: i32,
 }
@@ -807,7 +807,7 @@ pub struct ListNextRequest {
     #[prost(string, tag="7")]
     pub folder: ::prost::alloc::string::String,
     /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-    /// for id, title, state and what it waits for (an MCP call's default).
+    /// for id, title, state and what it waits for (the default of an MCP tool your list shows).
     #[prost(enumeration="TaskView", tag="8")]
     pub view: i32,
 }
@@ -849,7 +849,7 @@ pub struct PlanTasksRequest {
     #[prost(string, tag="5")]
     pub page_token: ::prost::alloc::string::String,
     /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-    /// for id, title, state and what it waits for (an MCP call's default).
+    /// for id, title, state and what it waits for (the default of an MCP tool your list shows).
     #[prost(enumeration="TaskView", tag="6")]
     pub view: i32,
 }
@@ -950,7 +950,7 @@ pub struct GetChainRequest {
     #[prost(string, tag="3")]
     pub page_token: ::prost::alloc::string::String,
     /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-    /// for id, title, state and what it waits for (an MCP call's default).
+    /// for id, title, state and what it waits for (the default of an MCP tool your list shows).
     #[prost(enumeration="TaskView", tag="4")]
     pub view: i32,
 }
@@ -997,7 +997,7 @@ pub struct ListLateRequest {
     #[prost(string, tag="5")]
     pub page_token: ::prost::alloc::string::String,
     /// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-    /// for id, title, state and what it waits for (an MCP call's default).
+    /// for id, title, state and what it waits for (the default of an MCP tool your list shows).
     #[prost(enumeration="TaskView", tag="6")]
     pub view: i32,
 }
@@ -1666,10 +1666,12 @@ impl OpKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum TaskView {
-    /// What the surface does by default: an MCP call answers short tasks, REST, gRPC and the
-    /// CLI answer whole ones.
+    /// What the surface does by default. An MCP call of a tool that the connection's tool list
+    /// shows (agents: /mcp?tools=core+task) answers short tasks. A call of a tool the list does
+    /// not show (Ahto Term on ?tools=core), REST, gRPC and the CLI answer whole ones.
     Unspecified = 0,
-    /// id, parent_id, title, state, due_on and assignee when set, and waits_for. Nothing else.
+    /// id, parent_id, title, state, due_on and assignee when set, and waits_for. A write of
+    /// one task also gives its version, the expected_version of the next write. Nothing else.
     Short = 1,
     /// Whole tasks.
     Whole = 2,

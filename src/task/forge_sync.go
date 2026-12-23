@@ -461,6 +461,8 @@ func (y *IssueSync) Create(ctx context.Context, id string) (r *row, created bool
 		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"issue"}}}); err != nil {
 		return nil, false, fmt.Errorf("the issue %s#%d is filed but linking it failed (a retry links it): %w", repo, n, err)
 	}
+	ctx, cancel := afterWrite(ctx) // the link is written: a caller that left is still answered
+	defer cancel()
 	if _, err := y.st.db.ExecContext(ctx, `DELETE FROM task_issue_intent WHERE task_id = ?`, id); err != nil {
 		return nil, false, err
 	}

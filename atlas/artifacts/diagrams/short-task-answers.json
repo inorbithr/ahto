@@ -69,7 +69,7 @@
       "y": 40
     },
     {
-      "detail": "view unset becomes SHORT",
+      "detail": "listed tool, view unset: SHORT",
       "h": 60,
       "id": "mcp",
       "kind": "gateway",
@@ -143,7 +143,7 @@
       "y": 360
     }
   ],
-  "text": "Agent\nMCP call (view unset becomes SHORT) (changed)\nREST, gRPC, CLI, web (unset stays whole)\nTask service (short: adds waits_for, reads no body) (changed)\ntasks, task_links\nnever_share filter (judges the whole task and waits_for) (changed)\nShort trim (after the filter, sets short=true) (new)\nKeyed answers (stored short) (changed)\nAgent → MCP call: task tools\nMCP call → Task service: view (new)\nREST, gRPC, CLI, web → Task service: view (optional) (new)\nTask service → tasks, task_links: columns (changed)\nTask service → never_share filter: answer\nnever_share filter → Short trim: filtered answer (new)\nShort trim → Agent: short answer (new)\nShort trim → Keyed answers: keep (changed)",
+  "text": "Agent\nMCP call (listed tool, view unset: SHORT) (changed)\nREST, gRPC, CLI, web (unset stays whole)\nTask service (short: adds waits_for, reads no body) (changed)\ntasks, task_links\nnever_share filter (judges the whole task and waits_for) (changed)\nShort trim (after the filter, sets short=true) (new)\nKeyed answers (stored short) (changed)\nAgent → MCP call: task tools\nMCP call → Task service: view (new)\nREST, gRPC, CLI, web → Task service: view (optional) (new)\nTask service → tasks, task_links: columns (changed)\nTask service → never_share filter: answer\nnever_share filter → Short trim: filtered answer (new)\nShort trim → Agent: short answer (new)\nShort trim → Keyed answers: keep (changed)",
   "title": "Short task answers for agents",
   "width": 1096
 }

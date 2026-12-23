@@ -44,13 +44,29 @@ func asksShort(req proto.Message) bool {
 }
 
 // shorten cuts an answer to its short form and marks it in its field "short". It runs after
-// Options.Redact, which judges a task by fields the short form leaves out.
+// Options.Redact, which judges a task by fields the short form leaves out. An answer about one
+// task (a field "task", as a write gives) keeps its version: the next write passes it as
+// expected_version.
 func shorten(answer proto.Message) {
 	m := answer.ProtoReflect()
 	if fd := transcode.ShortMark(m.Descriptor()); fd != nil {
 		m.Set(fd, protoreflect.ValueOfBool(true))
 	}
+	fields := m.Descriptor().Fields()
+	one := fields.ByName("task")
+	if one == nil || one.Message() == nil || one.IsList() || !m.Has(one) {
+		cut(m)
+		return
+	}
+	task := m.Mutable(one).Message()
+	version := task.Descriptor().Fields().ByName("version")
+	if version == nil || !task.Has(version) {
+		cut(m)
+		return
+	}
+	v := task.Get(version)
 	cut(m)
+	task.Set(version, v)
 }
 
 func cut(m protoreflect.Message) {

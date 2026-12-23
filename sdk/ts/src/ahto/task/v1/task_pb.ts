@@ -755,7 +755,7 @@ export type ListTasksRequest = Message<"ahto.task.v1.ListTasksRequest"> & {
 
   /**
    * How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-   * for id, title, state and what it waits for (an MCP call's default).
+   * for id, title, state and what it waits for (the default of an MCP tool your list shows).
    *
    * @generated from field: ahto.task.v1.TaskView view = 12;
    */
@@ -946,7 +946,7 @@ export type GetTreeRequest = Message<"ahto.task.v1.GetTreeRequest"> & {
 
   /**
    * How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-   * for id, title, state and what it waits for (an MCP call's default).
+   * for id, title, state and what it waits for (the default of an MCP tool your list shows).
    *
    * @generated from field: ahto.task.v1.TaskView view = 6;
    */
@@ -1171,7 +1171,7 @@ export type AddTaskRequest = Message<"ahto.task.v1.AddTaskRequest"> & {
 
   /**
    * How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-   * for id, title, state and what it waits for (an MCP call's default).
+   * for id, title, state and what it waits for (the default of an MCP tool your list shows).
    *
    * @generated from field: ahto.task.v1.TaskView view = 18;
    */
@@ -1243,7 +1243,7 @@ export type CreateTaskIssueRequest = Message<"ahto.task.v1.CreateTaskIssueReques
 
   /**
    * How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-   * for id, title, state and what it waits for (an MCP call's default).
+   * for id, title, state and what it waits for (the default of an MCP tool your list shows).
    *
    * @generated from field: ahto.task.v1.TaskView view = 2;
    */
@@ -1331,7 +1331,7 @@ export type UpdateTaskRequest = Message<"ahto.task.v1.UpdateTaskRequest"> & {
 
   /**
    * How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-   * for id, title, state and what it waits for (an MCP call's default).
+   * for id, title, state and what it waits for (the default of an MCP tool your list shows).
    *
    * @generated from field: ahto.task.v1.TaskView view = 5;
    */
@@ -1494,7 +1494,7 @@ export type MoveTaskRequest = Message<"ahto.task.v1.MoveTaskRequest"> & {
 
   /**
    * How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-   * for id, title, state and what it waits for (an MCP call's default).
+   * for id, title, state and what it waits for (the default of an MCP tool your list shows).
    *
    * @generated from field: ahto.task.v1.TaskView view = 6;
    */
@@ -1610,7 +1610,7 @@ export type SetStateRequest = Message<"ahto.task.v1.SetStateRequest"> & {
 
   /**
    * How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-   * for id, title, state and what it waits for (an MCP call's default).
+   * for id, title, state and what it waits for (the default of an MCP tool your list shows).
    *
    * @generated from field: ahto.task.v1.TaskView view = 10;
    */
@@ -2021,7 +2021,7 @@ export type ListNextRequest = Message<"ahto.task.v1.ListNextRequest"> & {
 
   /**
    * How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-   * for id, title, state and what it waits for (an MCP call's default).
+   * for id, title, state and what it waits for (the default of an MCP tool your list shows).
    *
    * @generated from field: ahto.task.v1.TaskView view = 8;
    */
@@ -2123,7 +2123,7 @@ export type PlanTasksRequest = Message<"ahto.task.v1.PlanTasksRequest"> & {
 
   /**
    * How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-   * for id, title, state and what it waits for (an MCP call's default).
+   * for id, title, state and what it waits for (the default of an MCP tool your list shows).
    *
    * @generated from field: ahto.task.v1.TaskView view = 6;
    */
@@ -2374,7 +2374,7 @@ export type GetChainRequest = Message<"ahto.task.v1.GetChainRequest"> & {
 
   /**
    * How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-   * for id, title, state and what it waits for (an MCP call's default).
+   * for id, title, state and what it waits for (the default of an MCP tool your list shows).
    *
    * @generated from field: ahto.task.v1.TaskView view = 4;
    */
@@ -2489,7 +2489,7 @@ export type ListLateRequest = Message<"ahto.task.v1.ListLateRequest"> & {
 
   /**
    * How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-   * for id, title, state and what it waits for (an MCP call's default).
+   * for id, title, state and what it waits for (the default of an MCP tool your list shows).
    *
    * @generated from field: ahto.task.v1.TaskView view = 6;
    */
@@ -4006,15 +4006,17 @@ export const OpKindSchema: GenEnum<OpKind> = /*@__PURE__*/
  */
 export const TaskView = {
   /**
-   * What the surface does by default: an MCP call answers short tasks, REST, gRPC and the
-   * CLI answer whole ones.
+   * What the surface does by default. An MCP call of a tool that the connection's tool list
+   * shows (agents: /mcp?tools=core+task) answers short tasks. A call of a tool the list does
+   * not show (Ahto Term on ?tools=core), REST, gRPC and the CLI answer whole ones.
    *
    * @generated from enum value: TASK_VIEW_UNSPECIFIED = 0;
    */
   UNSPECIFIED: 0,
 
   /**
-   * id, parent_id, title, state, due_on and assignee when set, and waits_for. Nothing else.
+   * id, parent_id, title, state, due_on and assignee when set, and waits_for. A write of
+   * one task also gives its version, the expected_version of the next write. Nothing else.
    *
    * @generated from enum value: TASK_VIEW_SHORT = 1;
    */

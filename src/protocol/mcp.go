@@ -152,11 +152,19 @@ func (g *Gateway) hiddenCall(v view, name string) mcp.ToolHandler {
 	if !ok {
 		return nil
 	}
+	call := e.fullCall
 	if v.brief && !v.schema {
-		return e.call
+		call = e.call
 	}
-	return e.fullCall
+	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return call(context.WithValue(ctx, unlistedKey{}, true), req)
+	}
 }
+
+// unlistedKey marks the call of a tool the view does not list. Agents' harnesses call what
+// their list shows; Ahto Term and other programs read such tools on /mcp?tools=core. The
+// client's name cannot tell them apart: stateless HTTP forgets initialize.
+type unlistedKey struct{}
 
 // entry is the tool the gateway serves by that name, listed on a view or not.
 func (g *Gateway) entry(name string) (toolEntry, bool) {
@@ -308,7 +316,7 @@ func (g *Gateway) call(rpc *transcode.Rpc, structured bool) mcp.ToolHandler {
 		if err != nil {
 			return toolError(err), nil
 		}
-		mcpDefaults(msg)
+		mcpDefaults(msg, ctx.Value(unlistedKey{}) == nil)
 		if n, _ := ctx.Value(noteKey{}).(*CallNote); n != nil {
 			n.Private = AsksPrivate(msg)
 		}
@@ -342,11 +350,12 @@ func (g *Gateway) call(rpc *transcode.Rpc, structured bool) mcp.ToolHandler {
 // author when 0 (authors_total says how many there are).
 const blameAuthorsLimit = 10
 
-// mcpDefaults sets the defaults only an agent's call has, in the one place every view
-// (brief, full, core) shares.
-func mcpDefaults(msg proto.Message) {
+// mcpDefaults sets the defaults only an MCP call has, in the one place every view
+// (brief, full, core) shares. listed says the view's list shows the tool: only then is the
+// answer short, so that a program that reads more than the short form keeps getting it.
+func mcpDefaults(msg proto.Message, listed bool) {
 	m := msg.ProtoReflect()
-	if fd, short := shortValue(m); fd != nil && m.Get(fd).Enum() == 0 {
+	if fd, short := shortValue(m); listed && fd != nil && m.Get(fd).Enum() == 0 {
 		m.Set(fd, protoreflect.ValueOfEnum(short))
 	}
 	if m.Descriptor().FullName() != "ahto.source.v1.GetBlameRequest" {

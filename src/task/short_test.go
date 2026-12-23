@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/rs/zerolog"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -169,8 +171,12 @@ func TestShortAnswers(t *testing.T) {
 		case map[string]any:
 			_, isItem := v["task_id"] // a plan's item of a day is not a task
 			if _, isTask := v["title"]; isTask && !isItem {
+				write := tool == "task_update_task" // a write of one task gives its version
+				if _, has := v["version"]; write && !has {
+					t.Errorf("%s: a written task has no version", tool)
+				}
 				for k := range v {
-					if !slices.Contains(allowed, k) {
+					if !slices.Contains(allowed, k) && (!write || k != "version") {
 						t.Errorf("%s: a short task has %q", tool, k)
 					}
 				}
@@ -300,4 +306,183 @@ func TestShortAnswers(t *testing.T) {
 	if rest := get("/v1/tasks?page_size=3&view=TASK_VIEW_SHORT"); strings.Contains(rest, `"body"`) || !strings.Contains(rest, `"short":true`) {
 		t.Errorf("REST short list: %.300s", rest)
 	}
+}
+
+// gone runs a write as call does, for a caller that leaves as soon as the write has happened.
+func gone[Q, R any](t *testing.T, s *Server, req Q, write func(context.Context, Q) (R, error)) (R, error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	return call(s, ctx, req, func(_ *Store, ctx context.Context, q Q) (R, error) {
+		resp, err := write(ctx, q)
+		cancel()
+		return resp, err
+	})
+}
+
+// A write that has happened answers, even when the short answer can not be completed: an
+// error would read as "not done", and the agent would do it again.
+func TestShortWriteHasHappened(t *testing.T) {
+	st := openStore(t)
+	s := NewServer(st, nil).WithIssues(syncer(st, &fakeForge{}))
+	short := taskv1.TaskView_TASK_VIEW_SHORT
+	blocker := add(t, st, "", "first")
+	k := add(t, st, "", "ship it")
+	if err := link(t, st, k.GetId(), blocker.GetId()); err != nil {
+		t.Fatal(err)
+	}
+	answered := func(name string, task *taskv1.Task, err error) {
+		t.Helper()
+		if err != nil || task.GetId() == "" {
+			t.Errorf("%s: task %v, err %v: want the answer", name, task, err)
+		}
+	}
+	// The caller being gone, what the task waits for is still asked for.
+	waits := func(name string, task *taskv1.Task) {
+		t.Helper()
+		if !slices.Contains(task.GetWaitsFor(), blocker.GetId()) {
+			t.Errorf("%s: waits_for %v, want %s", name, task.GetWaitsFor(), blocker.GetId())
+		}
+	}
+
+	added, err := gone(t, s, &taskv1.AddTaskRequest{Title: "added", View: short}, st.AddTask)
+	answered("AddTask", added.GetTask(), err)
+	filed, err := gone(t, s, &taskv1.AddTaskRequest{Title: "with an issue", RepositoryId: testRepo, IssueCreate: true, View: short},
+		func(ctx context.Context, q *taskv1.AddTaskRequest) (*taskv1.AddTaskResponse, error) {
+			return s.AddTask(context.WithoutCancel(ctx), q)
+		})
+	answered("AddTask with issue_create", filed.GetTask(), err)
+	later := add(t, st, "", "an issue later", func(r *taskv1.AddTaskRequest) { r.RepositoryId = testRepo })
+	issue, err := gone(t, s, &taskv1.CreateTaskIssueRequest{Id: later.GetId(), View: short},
+		func(ctx context.Context, q *taskv1.CreateTaskIssueRequest) (*taskv1.CreateTaskIssueResponse, error) {
+			return s.CreateTaskIssue(context.WithoutCancel(ctx), q)
+		})
+	answered("CreateTaskIssue", issue.GetTask(), err)
+	updated, err := gone(t, s, &taskv1.UpdateTaskRequest{Id: k.GetId(), Task: &taskv1.Task{Title: "shipped"},
+		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"title"}}, View: short}, st.UpdateTask)
+	answered("UpdateTask", updated.GetTask(), err)
+	waits("UpdateTask", updated.GetTask())
+	moved, err := gone(t, s, &taskv1.MoveTaskRequest{Id: k.GetId(), ParentId: added.GetTask().GetId(), View: short}, st.MoveTask)
+	answered("MoveTask", moved.GetTask(), err)
+	waits("MoveTask", moved.GetTask())
+	set, err := gone(t, s, &taskv1.SetStateRequest{Id: k.GetId(), State: taskv1.State_STATE_READY, View: short}, st.SetState)
+	answered("SetState", set.GetTask(), err)
+	waits("SetState", set.GetTask())
+
+	list, err := st.ListTasks(t.Context(), &taskv1.ListTasksRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	titles := map[string]int{}
+	for _, n := range list.GetTasks() {
+		titles[n.GetTitle()]++
+	}
+	for _, title := range []string{"added", "with an issue", "an issue later", "shipped"} {
+		if titles[title] != 1 {
+			t.Errorf("%q is stored %d times", title, titles[title])
+		}
+	}
+
+	// A read has done nothing: its error stays one.
+	if _, err := gone(t, s, &taskv1.ListTasksRequest{View: short}, st.ListTasks); err == nil {
+		t.Error("a list whose waits_for could not be asked for answered")
+	}
+
+	// The query itself fails: the write still answers, without waits_for.
+	if _, err := st.db.ExecContext(t.Context(), `ALTER TABLE task_links RENAME TO task_links_gone`); err != nil {
+		t.Fatal(err)
+	}
+	broken := &taskv1.UpdateTaskResponse{Task: &taskv1.Task{Id: k.GetId()}}
+	if err := s.waitsFor(t.Context(), short, broken); err != nil || len(broken.GetTask().GetWaitsFor()) != 0 {
+		t.Errorf("a write: waits_for %v, err %v: want the answer without them", broken.GetTask().GetWaitsFor(), err)
+	}
+	if err := s.waitsFor(t.Context(), short, &taskv1.ListNextResponse{Tasks: []*taskv1.Task{{Id: k.GetId()}}}); err == nil {
+		t.Error("a read answered without waits_for")
+	}
+}
+
+// Short is for agents, which call the tools their list shows. A program that reads tasks on a
+// list without them (Ahto Term: ?tools=core, User-Agent ahto-term, no initialize) needs body,
+// version, evidence and pr, and installed copies send no view: it keeps getting whole tasks.
+func TestShortOnlyWhereTheToolIsListed(t *testing.T) {
+	st := openStore(t)
+	local, err := NewServer(st, nil).Local()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: "test", Logger: zerolog.Nop(), Local: []protocol.Local{local}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Close)
+	hs := httptest.NewServer(g.Router())
+	t.Cleanup(hs.Close)
+	add(t, st, "", "ship it")
+
+	// One call with no initialize, as Ahto Term makes it; agent "" sends no User-Agent.
+	bare := func(path, agent, args string) string {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, hs.URL+path,
+			strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_list_tasks","arguments":`+args+`}}`))
+		if err != nil {
+			t.Error(err)
+			return ""
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header["User-Agent"] = []string{agent}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Error(err)
+			return ""
+		}
+		defer func() { _ = res.Body.Close() }()
+		var out struct {
+			Result struct {
+				Content []struct{ Text string }
+				IsError bool
+			}
+		}
+		if err := json.NewDecoder(res.Body).Decode(&out); err != nil || out.Result.IsError || len(out.Result.Content) == 0 {
+			t.Errorf("%s: %v %+v", path, err, out)
+			return ""
+		}
+		return out.Result.Content[0].Text
+	}
+	harness := testmcp.Session(t, hs.URL+"/mcp?tools=core+task", nil)
+	listed := func(args map[string]any) string {
+		res, err := harness.CallTool(t.Context(), &mcp.CallToolParams{Name: "task_list_tasks", Arguments: args})
+		if err != nil || res.IsError {
+			t.Errorf("harness: %v %s", err, resultText(res))
+			return ""
+		}
+		return res.Content[0].(*mcp.TextContent).Text
+	}
+	want := func(name, answer string, short bool) {
+		if got := strings.Contains(answer, `"short":true`); answer != "" && (got != short || strings.Contains(answer, `"version"`) == short) {
+			t.Errorf("%s: short %v, want %v: %.200s", name, got, short, answer)
+		}
+	}
+	var wg sync.WaitGroup // two at once, on one gateway: neither takes the other's form
+	for range 8 {
+		wg.Go(func() { want("a harness that lists the task tools", listed(map[string]any{}), true) })
+		wg.Go(func() { want("Ahto Term's core", bare("/mcp?tools=core", "ahto-term", "{}"), false) })
+	}
+	wg.Wait()
+	want("no name, bare /mcp", bare("/mcp", "", "{}"), false)
+	want("the list decides, not the name", bare("/mcp?tools=core+task", "ahto-term", "{}"), true)
+	want("view wins where listed", listed(map[string]any{"view": "TASK_VIEW_WHOLE"}), false)
+	want("view wins where not listed", bare("/mcp?tools=core", "ahto-term", `{"view":"TASK_VIEW_SHORT"}`), true)
+}
+
+// resultText is what a tool call answered, for a failure message.
+func resultText(res *mcp.CallToolResult) string {
+	var b strings.Builder
+	if res != nil {
+		for _, c := range res.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				b.WriteString(tc.Text)
+			}
+		}
+	}
+	return b.String()
 }

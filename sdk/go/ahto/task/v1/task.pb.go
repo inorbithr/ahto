@@ -241,10 +241,12 @@ func (OpKind) EnumDescriptor() ([]byte, []int) {
 type TaskView int32
 
 const (
-	// What the surface does by default: an MCP call answers short tasks, REST, gRPC and the
-	// CLI answer whole ones.
+	// What the surface does by default. An MCP call of a tool that the connection's tool list
+	// shows (agents: /mcp?tools=core+task) answers short tasks. A call of a tool the list does
+	// not show (Ahto Term on ?tools=core), REST, gRPC and the CLI answer whole ones.
 	TaskView_TASK_VIEW_UNSPECIFIED TaskView = 0
-	// id, parent_id, title, state, due_on and assignee when set, and waits_for. Nothing else.
+	// id, parent_id, title, state, due_on and assignee when set, and waits_for. A write of
+	// one task also gives its version, the expected_version of the next write. Nothing else.
 	TaskView_TASK_VIEW_SHORT TaskView = 1
 	// Whole tasks.
 	TaskView_TASK_VIEW_WHOLE TaskView = 2
@@ -1305,7 +1307,7 @@ type ListTasksRequest struct {
 	// the answer is empty and hint says how to bind one.
 	Folder string `protobuf:"bytes,11,opt,name=folder,proto3" json:"folder,omitempty"`
 	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-	// for id, title, state and what it waits for (an MCP call's default).
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
 	View          TaskView `protobuf:"varint,12,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1668,7 +1670,7 @@ type GetTreeRequest struct {
 	// The next_page_token of the previous page. Empty for the first page.
 	PageToken string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-	// for id, title, state and what it waits for (an MCP call's default).
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
 	View          TaskView `protobuf:"varint,6,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1928,7 +1930,7 @@ type AddTaskRequest struct {
 	// tasks.write alone does not file issues (atlas/rfc/0047).
 	IssueCreate bool `protobuf:"varint,16,opt,name=issue_create,json=issueCreate,proto3" json:"issue_create,omitempty"`
 	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-	// for id, title, state and what it waits for (an MCP call's default).
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
 	View          TaskView `protobuf:"varint,18,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2170,7 +2172,7 @@ type CreateTaskIssueRequest struct {
 	// The task. It must have a repository_id and no issue link.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-	// for id, title, state and what it waits for (an MCP call's default).
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
 	View          TaskView `protobuf:"varint,2,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2299,7 +2301,7 @@ type UpdateTaskRequest struct {
 	// and, on a project, form (admin).
 	UpdateMask *fieldmaskpb.FieldMask `protobuf:"bytes,4,opt,name=update_mask,json=updateMask,proto3" json:"update_mask,omitempty"`
 	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-	// for id, title, state and what it waits for (an MCP call's default).
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
 	View          TaskView `protobuf:"varint,5,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2577,7 +2579,7 @@ type MoveTaskRequest struct {
 	// Place it just after this sibling under the new parent.
 	AfterId string `protobuf:"bytes,5,opt,name=after_id,json=afterId,proto3" json:"after_id,omitempty"`
 	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-	// for id, title, state and what it waits for (an MCP call's default).
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
 	View          TaskView `protobuf:"varint,6,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2735,7 +2737,7 @@ type SetStateRequest struct {
 	// leaves them.
 	Acceptance []string `protobuf:"bytes,9,rep,name=acceptance,proto3" json:"acceptance,omitempty"`
 	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-	// for id, title, state and what it waits for (an MCP call's default).
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
 	View          TaskView `protobuf:"varint,10,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3503,7 +3505,7 @@ type ListNextRequest struct {
 	// it, the answer is empty and hint says how to bind one.
 	Folder string `protobuf:"bytes,7,opt,name=folder,proto3" json:"folder,omitempty"`
 	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-	// for id, title, state and what it waits for (an MCP call's default).
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
 	View          TaskView `protobuf:"varint,8,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3685,7 +3687,7 @@ type PlanTasksRequest struct {
 	// The next_page_token of the previous page. Empty for the first page.
 	PageToken string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-	// for id, title, state and what it waits for (an MCP call's default).
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
 	View          TaskView `protobuf:"varint,6,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4115,7 +4117,7 @@ type GetChainRequest struct {
 	// The next_page_token of the previous page. Empty for the first page.
 	PageToken string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-	// for id, title, state and what it waits for (an MCP call's default).
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
 	View          TaskView `protobuf:"varint,4,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4286,7 +4288,7 @@ type ListLateRequest struct {
 	// The next_page_token of the previous page. Empty for the first page.
 	PageToken string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-	// for id, title, state and what it waits for (an MCP call's default).
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
 	View          TaskView `protobuf:"varint,6,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

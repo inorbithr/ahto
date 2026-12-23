@@ -548,10 +548,12 @@ message Conflict {
 
 // TaskView is how much of each task an answer holds (RFC 0020). GetTask is always whole.
 enum TaskView {
-  // What the surface does by default: an MCP call answers short tasks, REST, gRPC and the
-  // CLI answer whole ones.
+  // What the surface does by default. An MCP call of a tool that the connection's tool list
+  // shows (agents: /mcp?tools=core+task) answers short tasks. A call of a tool the list does
+  // not show (Ahto Term on ?tools=core), REST, gRPC and the CLI answer whole ones.
   TASK_VIEW_UNSPECIFIED = 0;
-  // id, parent_id, title, state, due_on and assignee when set, and waits_for. Nothing else.
+  // id, parent_id, title, state, due_on and assignee when set, and waits_for. A write of
+  // one task also gives its version, the expected_version of the next write. Nothing else.
   TASK_VIEW_SHORT = 1;
   // Whole tasks.
   TASK_VIEW_WHOLE = 2;
@@ -586,7 +588,7 @@ message ListTasksRequest {
   // the answer is empty and hint says how to bind one.
   string folder = 11;
   // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-  // for id, title, state and what it waits for (an MCP call's default).
+  // for id, title, state and what it waits for (the default of an MCP tool your list shows).
   TaskView view = 12;
 }
 
@@ -642,7 +644,7 @@ message GetTreeRequest {
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 5;
   // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-  // for id, title, state and what it waits for (an MCP call's default).
+  // for id, title, state and what it waits for (the default of an MCP tool your list shows).
   TaskView view = 6;
 }
 
@@ -712,7 +714,7 @@ message AddTaskRequest {
   // tasks.write alone does not file issues (atlas/rfc/0047).
   bool issue_create = 16;
   // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-  // for id, title, state and what it waits for (an MCP call's default).
+  // for id, title, state and what it waits for (the default of an MCP tool your list shows).
   TaskView view = 18;
 }
 
@@ -734,7 +736,7 @@ message CreateTaskIssueRequest {
   // The task. It must have a repository_id and no issue link.
   string id = 1 [(google.api.field_behavior) = REQUIRED];
   // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-  // for id, title, state and what it waits for (an MCP call's default).
+  // for id, title, state and what it waits for (the default of an MCP tool your list shows).
   TaskView view = 2;
 }
 
@@ -762,7 +764,7 @@ message UpdateTaskRequest {
   // and, on a project, form (admin).
   google.protobuf.FieldMask update_mask = 4 [(google.api.field_behavior) = REQUIRED];
   // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-  // for id, title, state and what it waits for (an MCP call's default).
+  // for id, title, state and what it waits for (the default of an MCP tool your list shows).
   TaskView view = 5;
 }
 
@@ -810,7 +812,7 @@ message MoveTaskRequest {
   // Place it just after this sibling under the new parent.
   string after_id = 5;
   // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-  // for id, title, state and what it waits for (an MCP call's default).
+  // for id, title, state and what it waits for (the default of an MCP tool your list shows).
   TaskView view = 6;
 }
 
@@ -846,7 +848,7 @@ message SetStateRequest {
   // leaves them.
   repeated string acceptance = 9;
   // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-  // for id, title, state and what it waits for (an MCP call's default).
+  // for id, title, state and what it waits for (the default of an MCP tool your list shows).
   TaskView view = 10;
 }
 
@@ -965,7 +967,7 @@ message ListNextRequest {
   // it, the answer is empty and hint says how to bind one.
   string folder = 7;
   // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-  // for id, title, state and what it waits for (an MCP call's default).
+  // for id, title, state and what it waits for (the default of an MCP tool your list shows).
   TaskView view = 8;
 }
 
@@ -997,7 +999,7 @@ message PlanTasksRequest {
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 5;
   // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-  // for id, title, state and what it waits for (an MCP call's default).
+  // for id, title, state and what it waits for (the default of an MCP tool your list shows).
   TaskView view = 6;
 }
 
@@ -1073,7 +1075,7 @@ message GetChainRequest {
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 3;
   // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-  // for id, title, state and what it waits for (an MCP call's default).
+  // for id, title, state and what it waits for (the default of an MCP tool your list shows).
   TaskView view = 4;
 }
 
@@ -1108,7 +1110,7 @@ message ListLateRequest {
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 5;
   // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
-  // for id, title, state and what it waits for (an MCP call's default).
+  // for id, title, state and what it waits for (the default of an MCP tool your list shows).
   TaskView view = 6;
 }
 
