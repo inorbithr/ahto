@@ -82,6 +82,20 @@
       "to": "lessons"
     },
     {
+      "from": "owner",
+      "label": "asks",
+      "state": "new",
+      "style": "call",
+      "to": "forget"
+    },
+    {
+      "from": "forget",
+      "label": "writes the day anew",
+      "state": "new",
+      "style": "data",
+      "to": "past"
+    },
+    {
       "from": "lessons",
       "label": "fits exactly",
       "state": "new",
@@ -287,12 +301,23 @@
       "id": "owner",
       "kind": "person",
       "name": "Owner",
-      "w": 200,
-      "x": 780,
+      "w": 180,
+      "x": 680,
+      "y": 580
+    },
+    {
+      "detail": "one lock, then compact",
+      "h": 70,
+      "id": "forget",
+      "kind": "app",
+      "name": "Forget",
+      "state": "new",
+      "w": 160,
+      "x": 930,
       "y": 580
     }
   ],
-  "text": "Agents' own files (also the waiting line)\nTerm's records (messages, handoffs, asks)\nReader, bookmark (the decoder that exists) (new)\nMask, then send (built 12 Dec, off) (changed)\nSearch field (Command-F, exists) (changed)\nOne gate (which projects, who) (new)\nAgent\nRight moment (at most three lessons) (new)\nCheck on the way out (names, shown texts) (changed)\nDid it help? (helped.rs, exists) (changed)\nOpen days (DuckDB) (new)\nFinished days (Parquet) (new)\nOne view (owner's words first) (new)\nLessons (when, what, proof) (new)\nOwner (yes for all projects)\nAgents' own files → Reader, bookmark: new lines (new)\nTerm's records → Mask, then send (new)\nReader, bookmark → Mask, then send (new)\nMask, then send → Open days: write (new)\nOpen days → Finished days: seal (new)\nOpen days → One view (new)\nFinished days → One view (new)\nSearch field → One gate: asks (new)\nAgent → One gate: asks (new)\nOne gate → One view: search (new)\nOne view → Lessons: proof (new)\nOwner → Lessons: yes (new)\nLessons → Right moment: fits exactly (new)\nRight moment → Agent: gives (new)\nAgent → Check on the way out: writes (new)\nRight moment → Did it help?: counted (new)",
+  "text": "Agents' own files (also the waiting line)\nTerm's records (messages, handoffs, asks)\nReader, bookmark (the decoder that exists) (new)\nMask, then send (built 12 Dec, off) (changed)\nSearch field (Command-F, exists) (changed)\nOne gate (which projects, who) (new)\nAgent\nRight moment (at most three lessons) (new)\nCheck on the way out (names, shown texts) (changed)\nDid it help? (helped.rs, exists) (changed)\nOpen days (DuckDB) (new)\nFinished days (Parquet) (new)\nOne view (owner's words first) (new)\nLessons (when, what, proof) (new)\nOwner (yes for all projects)\nForget (one lock, then compact) (new)\nAgents' own files → Reader, bookmark: new lines (new)\nTerm's records → Mask, then send (new)\nReader, bookmark → Mask, then send (new)\nMask, then send → Open days: write (new)\nOpen days → Finished days: seal (new)\nOpen days → One view (new)\nFinished days → One view (new)\nSearch field → One gate: asks (new)\nAgent → One gate: asks (new)\nOne gate → One view: search (new)\nOne view → Lessons: proof (new)\nOwner → Lessons: yes (new)\nOwner → Forget: asks (new)\nForget → Finished days: writes the day anew (new)\nLessons → Right moment: fits exactly (new)\nRight moment → Agent: gives (new)\nAgent → Check on the way out: writes (new)\nRight moment → Did it help?: counted (new)",
   "title": "Whole history kept, searched, learned from",
   "width": 1126
 }

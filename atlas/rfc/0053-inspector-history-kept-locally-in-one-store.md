@@ -670,7 +670,8 @@ agents do should be accessible through parquet and searchable", "so yeah duckdb 
 ### What stays
 
 - An owner on every row, taken from the sign-in, never sent by the client. Private by default, no
-  admin override (ADR 0079).
+  admin override (ADR 0079, except the "never on MCP" part of its decision 6, amended with this
+  text for the one tool below).
 - Masked by the client and scanned again here; a text with a secret is refused.
 - Loopback only. No content in ahto's logs, request record, backups, bundles or peer sync.
 - No answer to a stranger that differs from "not found". Forget one, forget all.
@@ -688,7 +689,7 @@ agents do should be accessible through parquet and searchable", "so yeah duckdb 
 | No content search | Search is a call of the store | the owner's words |
 | An Inspector's rows | Events of every agent program, messages between agents, handoffs, asks | the owner's words |
 | One DuckDB file | DuckDB for open days, one Parquet file for each owner and finished day, one view | the owner's words |
-| `<session>:<seq>` as the event id | A stable id from the program, the session, the record's own id and the part of it. Where a program gives no record id, the line's place in the file stands in | a live reading and a later import must be the same row |
+| `<session>:<seq>` as the event id | A stable id from the program, the session, the record's own id and the part of it. Where a program gives no record id, the generation of its file and the line's place in it stand in ("Files without record ids") | a live reading and a later import must be the same row |
 | `inspect` in every name (question 11) | One name everywhere: `history_` for the tables, `History` in the calls, `history.` for settings and the right | nothing on main uses these names for this; two names for one store would confuse |
 | Bodies from the start | Not in the first part | size is no obstacle, unmeasured masking is |
 | Encryption: none, or by the client | A third form between them, see below | measured |
@@ -708,7 +709,8 @@ stays in `forgotten` after the text is gone, and a hash of a short text can be g
       tokens_in, tokens_out, tokens_cached, cost, ref, body, source, held_back, PRIMARY KEY (owner_no, id))
     history_lessons(owner_no, id, scope, applies_when, rule, said, by, proof VARCHAR[], since, replaced_by, state)
     history_sealed_files(owner_no, day, name, rows, ids_sha256, sealed_at)
-    history_forgotten(owner_no, what, id, at_time)     -- ids only, no words
+    history_sources(owner_no, source, generation, bytes, newest, forgot)   -- how far each file was taken
+    history_forgotten(owner_no, what, id, at_time, done_at)     -- ids only, no words
 
 `at` is a reserved word in DuckDB 2 and is not used as a column name.
 
@@ -716,7 +718,10 @@ stays in `forgotten` after the text is gone, and a hash of a short text can be g
 
 - `PutHistoryBatch`: rows, and for each source file the bytes the batch covers, without a gap. It
   answers after the batch is on disk. A refused row is kept without its words, with the reason in
-  `held_back`, so the client's bookmark can move on. **It is the only way in.** An import of old
+  `held_back`, so the client's bookmark can move on. From then on its id is known, so sending it
+  again with words is refused. That is intended: a retry is no way around the scan. Filling such
+  rows in after the masking got better is a later step with its own rule; `held_back` says which
+  rows they are. **It is the only way in.** An import of old
   files uses the same call, so it is masked, scanned, checked against `history_forgotten` and
   counted like a live row; nothing copies Parquet files into the folder.
 - `SearchHistory`: words, time range, projects, person or agent, kinds, limit. Order: the owner's
@@ -725,6 +730,11 @@ stays in `forgotten` after the text is gone, and a hash of a short text can be g
 - `OpenHistory`: one id with what stands around it, cut at a size.
 - `ForgetHistory`: a row, a session, a project, everything (order below).
 - `GetHistoryStatus`: capability and counts, no content.
+
+**One lock for each owner.** Sealing, joining and steps 2 to 5 of forgetting hold it from start to
+end, so no two of them ever work on the same day. Two short things do not wait for it: a batch, and
+step 1 of forgetting. These two take the store's write lock, and a batch checks
+`history_forgotten` and writes its rows under that one lock, so no row slips in between.
 
 **Sealing a day**
 
@@ -740,13 +750,50 @@ stays in `forgotten` after the text is gone, and a hash of a short text can be g
 
 **Forgetting**
 
-1. Write `history_forgotten` first, in its own transaction. From that moment the view, search and
-   `PutHistoryBatch` leave the id out, whatever happens next.
-2. Delete the open rows, and the lessons whose proof is gone.
+1. Write `history_forgotten` first, in its own transaction, with `done_at` empty. From that moment
+   the view, search and `PutHistoryBatch` leave the rows out, whatever happens next.
+2. Take the owner's lock. Only now look up which days are concerned. A day that was being sealed
+   during step 1 is finished by then, so its new file is on the list and is rewritten like any
+   other. Then delete the open rows, and the lessons whose proof is gone.
 3. Write a new file for each day concerned, by the sealing steps.
 4. In one transaction, name the new file in `history_sealed_files` and take the old name out. Only
-   then remove the old file. A stop at any point leaves either the old file, with the id left out
-   by step 1, or the new one; never neither.
+   then remove the old file and flush the folder. A stop at any point leaves either the old file,
+   with the rows left out by step 1, or the new one; never neither.
+5. `CHECKPOINT`, then the compaction from "Compaction and forget": within 60 seconds, several
+   forgets together, at once with `purge` or when everything is forgotten. **Every forget ends with
+   it, also one that concerns sealed days only:** the rows of a sealed day were once in DuckDB, and
+   deleting them there left their bytes in free blocks. Only then set `done_at`.
+
+At start, every forget without `done_at` runs again from step 2. The answer to `ForgetHistory` says
+"left out now" and, once `done_at` is set, "removed from the files".
+
+**What a forget refuses later**
+
+- A row: its id, for good.
+- A session, a project, everything: only rows whose `happened` is not after `at_time`. New work in
+  the same project is accepted. `at_time` is set by the store in step 1: the time then, or the
+  newest `happened` among the rows being forgotten if a wrong clock put that later.
+- A row without a time of its own takes the time of the line before it in the file. If there is
+  none, it is refused once something from its file was forgotten, because nothing tells an old line
+  from a new one.
+
+**Files without record ids**
+
+Some programs give their records no id, and some of those rewrite or shorten their file. The place
+of a line alone would then bring a forgotten row back under a new id, or put a new row on a
+forgotten one. So:
+
+- The client gives each file a generation, a random number. It starts a new one when the file is
+  shorter than its bookmark, or when the last bytes before the bookmark are no longer the same. The
+  client compares those bytes itself; neither they nor a hash of them is sent.
+- The id is the program, the file, the generation, the place and the part. A new row can never land
+  on an id of an earlier generation.
+- `history_sources` keeps, for each file, how far it was taken and the newest `happened` taken from
+  it. In a new generation, rows not after that time are refused as known: the earlier generation
+  gave them, or they were forgotten. This is forgetting by file and range, and it holds without
+  knowing where a line moved to.
+- The cost: a line that a program adds later with an older time is not taken. It is counted in
+  `GetHistoryStatus`, not dropped silently.
 
 **Known ids.** A row whose id is in a sealed file already is refused as known. Asking the files of
 that day for each batch is the cheap design, but its cost is not known. It is measured before the
@@ -819,8 +866,14 @@ year, not after somebody finds the search slow.
 3. Tables, `PutHistoryBatch`, `history_forgotten`, an owner on every row.
 4. `SearchHistory`, `OpenHistory`, the view, `history.read`, the one MCP tool, the record of
    searches.
-5. Sealing and joining, with ahto killed at every step while rows arrive.
-6. `ForgetHistory` over DuckDB, files and lessons, then a complete import: nothing comes back.
+5. Sealing and joining, with ahto killed at every step while rows arrive, and with a forget between
+   sealing steps 1 and 3: the text is in no file afterwards.
+6. `ForgetHistory` over DuckDB, files and lessons, then a complete import: nothing comes back. Also:
+   a file without record ids that was shortened, reordered and written again brings nothing back,
+   and its new lines are taken; new work after forgetting a session, a project and everything is
+   accepted; ahto killed at every step finishes the forget at its next start; and a search for the
+   forgotten words in the raw bytes of every file in the folder finds nothing after `done_at`, for an
+   open and for a sealed day.
 7. Lessons: refused without a proof that exists and an `applies_when`.
 8. The word index, before the first full year.
 9. Later: bodies, encrypted files.
