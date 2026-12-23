@@ -476,6 +476,19 @@ a caller who is not a signed-in person an empty response, and a signed-in person
 statuses without the kernel, values and reasons. The probe's child processes run with an empty
 environment.
 
+### The policy and the start line
+
+The settings `agents.os_sandbox` say what a sandboxed program may do: `mode` (`off`, the default,
+`auto` or `require`), `provider`, `read` and `write` (further folders), `egress_hosts`,
+`toolchain_hosts` (`[default]` is the built-in package and source hosts) and `net` (`gate` or
+`none`). `ahto sandbox command --worktree <dir> --output json -- <program> [args...]` answers the
+start line of a program sandboxed in that folder (`argv`, `env`, `provider`, `fs`, `net`, `proc`,
+`policy_version`) and starts nothing. `--policy <file.json>` adds
+`{"read": [], "write": [], "hosts": []}`; every entry is checked. In a linked git worktree the
+repository's common git folder is writable too, so a commit works, while its hooks, `info` and
+config stay read only (an isolated run in a linked worktree may write the config). No sandbox provider is built yet: the command fails and prints no start
+line, no run is sandboxed, and `GetInfo` names no `agent-sandbox` capability (RFC 0061).
+
 ### Host requirements
 
 Check these on the peer before you build anything. `ahto doctor` checks the first three
