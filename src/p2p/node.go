@@ -86,10 +86,11 @@ type Node struct {
 	redial  atomic.Bool         // the log changed during that run, so it runs once more
 	tried   map[peer.ID]dialTry // members not reached; owned by the dial loop, whose runs never overlap
 
-	bootTried map[peer.ID]dialTry // bootstrap peers not reached, with their backoff; under mu
-	bootSrc   []string            // the Bootstrap list bootInfos was parsed from; under mu
-	bootInfos []peer.AddrInfo     // bootstrapParsedLocked's cache; under mu
-	bootMin   time.Duration       // the first wait after a failed bootstrap dial; EnforceEvery
+	bootTried map[peer.ID]dialTry       // bootstrap peers not reached, with their backoff; under mu
+	dials     map[peer.ID]chan struct{} // the connect in flight to each peer, closed when it ends; under mu
+	bootSrc   []string                  // the Bootstrap list bootInfos was parsed from; under mu
+	bootInfos []peer.AddrInfo           // bootstrapParsedLocked's cache; under mu
+	bootMin   time.Duration             // the first wait after a failed bootstrap dial; EnforceEvery
 
 	skipped map[peer.ID]struct{} // client members the dial loop logged as skipped; same owner as tried
 
@@ -897,9 +898,17 @@ var errRefused = errors.New("the peer closed the connection; this node is not on
 // call, such as the routing table's first dial, had its identify before the subscription,
 // so it counts only once the peer answers a ping on it: a QUIC connection the peer closed
 // can still report itself open after identify failed on it.
+//
+// One connect to a peer runs at a time: Start, Publish and the background dials can name the same
+// member at once, and what one of them closes below would be the connection another just made.
 func (nd *Node) connect(ctx context.Context, ai peer.AddrInfo) error {
+	release, err := nd.holdDial(ctx, ai.ID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	ai = nd.findAddrs(ctx, ai)
-	err := nd.connectOnce(ctx, ai)
+	err = nd.connectOnce(ctx, ai)
 	if !errors.Is(err, errRefused) {
 		return err
 	}
@@ -911,6 +920,35 @@ func (nd *Node) connect(ctx context.Context, ai peer.AddrInfo) error {
 		_ = c.Close()
 	}
 	return nd.connectOnce(ctx, ai)
+}
+
+// holdDial waits until no other connect to id runs, and answers what ends this one.
+func (nd *Node) holdDial(ctx context.Context, id peer.ID) (release func(), err error) {
+	mine := make(chan struct{})
+	for {
+		nd.mu.Lock()
+		other, busy := nd.dials[id]
+		if !busy {
+			if nd.dials == nil {
+				nd.dials = make(map[peer.ID]chan struct{})
+			}
+			nd.dials[id] = mine
+		}
+		nd.mu.Unlock()
+		if !busy {
+			return func() {
+				nd.mu.Lock()
+				delete(nd.dials, id)
+				nd.mu.Unlock()
+				close(mine)
+			}, nil
+		}
+		select {
+		case <-other:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 }
 
 // connectOnce is one dial and the wait for identify on every connection to ai.
@@ -985,6 +1023,9 @@ func (nd *Node) answers(ctx context.Context, id peer.ID) bool {
 func (nd *Node) dial(ctx context.Context, ai peer.AddrInfo) error {
 	tried := append(nd.h.Peerstore().Addrs(ai.ID), ai.Addrs...)
 	err := nd.h.Connect(ctx, ai)
+	if err != nil && nd.h.Network().Connectedness(ai.ID) == network.Connected {
+		return nil // the peer dialed this node meanwhile: connectOnce looks at that connection
+	}
 	if err == nil || nd.dht == nil {
 		return err
 	}
