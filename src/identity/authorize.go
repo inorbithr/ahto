@@ -173,6 +173,11 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	if len(g.Scoped) > 0 && need == optionsv1.Need_NEED_TASKS_WRITE {
 		roles |= s.scopedForTask(g.Scoped, req)
 	}
+	// A read that asks for what is private to somebody else (the lessons of a role) needs
+	// admin, whatever the rpc itself needs (atlas/rfc/0068).
+	if roles&RoleAdmin == 0 && protocol.AsksPrivate(req) {
+		return "", deny(m, g.Person, cur.cred, errNeeds(optionsv1.Need_NEED_ADMIN, roles))
+	}
 	// One rule for every rpc: admin may call everything; a write grant is met by its bit and
 	// an allowed call of one is journaled, so the journal says who moved a task (D7); a read
 	// by read; a session need by any grant, for the caller's own person; the rest, and an rpc

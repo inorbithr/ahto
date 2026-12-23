@@ -692,11 +692,12 @@ func taskExport() *ucli.Command {
 	return &ucli.Command{
 		Name:        "export",
 		Usage:       "write the whole op log as an " + task.Format + " export",
-		Description: "To a file, or to stdout. `ahto task import` reads it on any node.",
+		Description: "To a file, or to stdout. `ahto task import` reads it on any node. The lessons of the roles are private and left out, and the command says how many; a backup passes --include-private.",
 		ArgsUsage:   "[file]",
+		Flags:       []ucli.Flag{includePrivateFlag()},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			return withTasks(ctx, cmd, func(tc taskv1.TaskServiceClient) error {
-				out, err := tc.Export(ctx, &taskv1.ExportRequest{})
+				out, err := tc.Export(ctx, &taskv1.ExportRequest{IncludePrivate: cmd.Bool("include-private")})
 				if err != nil {
 					return err
 				}
@@ -707,6 +708,10 @@ func taskExport() *ucli.Command {
 					return err
 				}
 				raw = append(raw, '\n')
+				// On stderr, so it is seen when the export itself goes to stdout.
+				if n := out.GetLessonsWithheld(); n > 0 {
+					_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "private lessons left out: %d; this is no full backup. --include-private exports them too (needs the admin grant)\n", n)
+				}
 				file := cmd.Args().First()
 				if file == "" || file == "-" {
 					_, err = cmd.Root().Writer.Write(raw)
