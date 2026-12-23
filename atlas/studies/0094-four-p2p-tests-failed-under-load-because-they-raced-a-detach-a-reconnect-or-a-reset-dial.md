@@ -95,6 +95,22 @@ Main CI on 5ea1dae1, a deploy-role change that does not touch `src/debug`, faile
 
 Decision: test fix. `probeTimeout` becomes a package var, and the test raises it to 30 s for its own run, then restores it. No test in the package runs in parallel. The test checks what the probes find, not how fast they answer. The production bound stays 2 s.
 
+# Addendum 2026-12-23: saving read the network settings without the lock (issue 2029)
+
+Diagram: art-308801e788618b5dd197 (artifacts/diagrams/network-settings-lock.json)
+
+`TestRelayAddrsExported` failed in CI with a data race: the test cleared the bootstrap list under the
+node's lock while `saveAddrs` copied the whole network settings without it. The product has the same
+pair. `SetPeers` swaps the peer and bootstrap lists under the lock at a config reload, and four readers
+did not take it: `saveAddrs`, `saveSeen`, the save of the membership log and `ReloadLog`. They only use
+the network's name for a file name, so no wrong file was written.
+
+They now read the settings through `Node.network()`, which takes the lock. The savers call it before
+they take a lock of their own, so no new order of locks exists.
+
+`TestSetPeersWhileSaving` fails under the race detector on the old code, in all four readers, and
+passes on the new one, 3 of 3 together with the address, last-seen, reload and bootstrap tests.
+
 # Addendum 2026-12-22: a revoked peer is told of the cut at once (issue 1812)
 
 Diagram: art-647f36e0011af6f51ad3 (artifacts/diagrams/cutting-a-revoked-peer.json)
@@ -127,20 +143,3 @@ not scheduled meanwhile the last answer found no place and was refused as busy, 
 - **Fixed.** The test reads up to each answer's event before it sends the next answer. The hub did not change.
 
 Diagram: none (one test, no part changed)
-
-## 2026-12-23: saving read the network settings without the lock (issue 2029)
-
-Diagram: art-308801e788618b5dd197 (artifacts/diagrams/network-settings-lock.json)
-
-`TestRelayAddrsExported` failed in CI with a data race: the test cleared the bootstrap list under the
-node's lock while `saveAddrs` copied the whole network settings without it. The product has the same
-pair. `SetPeers` swaps the peer and bootstrap lists under the lock at a config reload, and four readers
-did not take it: `saveAddrs`, `saveSeen`, the save of the membership log and `ReloadLog`. They only use
-the network's name for a file name, so no wrong file was written.
-
-They now read the settings through `Node.network()`, which takes the lock. The savers call it before
-they take a lock of their own, so no new order of locks exists.
-
-`TestSetPeersWhileSaving` fails under the race detector on the old code, in all four readers, and
-passes on the new one, 3 of 3 together with the address, last-seen, reload and bootstrap tests.
-||||||| 6017f32ea
