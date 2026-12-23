@@ -42,7 +42,7 @@ func serve(t *testing.T, s Settings) (*Gateway, string) {
 }
 
 // serveWith is serve with the local services and the surfaces of the options.
-func serveWith(t *testing.T, s Settings, o Options) (*Gateway, string) {
+func serveWith(t testing.TB, s Settings, o Options) (*Gateway, string) {
 	t.Helper()
 	o.Version, o.Environment, o.Logger = "test", "development", zerolog.Nop()
 	g, err := New(t.Context(), s, o)

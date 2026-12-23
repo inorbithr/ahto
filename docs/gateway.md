@@ -211,8 +211,10 @@ to `rpc/<name>`, for example `rpc/base.Ping`.
 | Failure, no response topic | `rpc/<name>/error` | `error` |
 
 The correlation data of the request is echoed. A client may subscribe to anything and may
-publish only to `rpc/<name>`. A request is never handed to other subscribers: this is a
-request and reply surface, not a message bus.
+publish only to `rpc/<name>`. An answer goes only to the connection that asked, when it has
+subscribed to the topic of the answer. No client hears the requests or the answers of another, a
+last will is not sent, and a session ends with its connection: subscribe again after a
+reconnect. This is a request and reply surface, not a message bus.
 
 A write may carry the user property `Idempotency-Key`, so a retry has one effect
 ([idempotency keys](#idempotency-keys)). User properties need MQTT 5; MQTT 3 has none, so
