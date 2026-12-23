@@ -419,4 +419,3 @@ repositories, two rounds of three runs by turns on a busy laptop: 5.1 to 6.2 µs
 7.4 µs before, and no allocations in either. The runs spread more than the two versions differ, so
 this shows no cost, not a gain. A collected repository adds one more comparison to a call that names
 one.
-||||||| merged common ancestors
