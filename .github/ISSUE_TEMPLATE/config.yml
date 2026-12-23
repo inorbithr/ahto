@@ -6,3 +6,5 @@ contact_links:
   - name: Documentation
     url: https://github.com/inorbithr/ahto/tree/main/docs
     about: How to install ahto, crawl, query, and run the gateway.
+
+# Test of the required gate-files check. This line is never merged.
