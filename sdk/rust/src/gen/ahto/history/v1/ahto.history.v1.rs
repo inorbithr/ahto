@@ -16,9 +16,10 @@ pub struct HistorySession {
     /// At most 256 bytes.
     #[prost(string, tag="4")]
     pub project: ::prost::alloc::string::String,
-    /// Set by the gateway: the time of the oldest and of the newest event kept.
+    /// Set by the gateway: the time of the oldest event kept.
     #[prost(message, optional, tag="5")]
     pub first_event_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    /// Set by the gateway: the time of the newest event kept.
     #[prost(message, optional, tag="6")]
     pub last_event_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Set by the gateway: events kept.
@@ -34,6 +35,7 @@ pub struct HistoryEvent {
     /// Never built from the text or a hash of it.
     #[prost(string, tag="1")]
     pub id: ::prost::alloc::string::String,
+    /// The session it belongs to, with the characters of id.
     #[prost(string, tag="2")]
     pub session_id: ::prost::alloc::string::String,
     /// When it happened. A time up to a minute after the gateway's clock counts as the
@@ -43,22 +45,28 @@ pub struct HistoryEvent {
     /// The client's order within a session, for events of the same time.
     #[prost(uint64, tag="4")]
     pub position: u64,
+    /// The agent program that sent it, at most 64 bytes.
     #[prost(string, tag="5")]
     pub program: ::prost::alloc::string::String,
     /// At most 256 bytes.
     #[prost(string, tag="6")]
     pub model: ::prost::alloc::string::String,
+    /// The client's id of the thread within the session. At most 4096 bytes.
     #[prost(string, tag="7")]
     pub thread: ::prost::alloc::string::String,
+    /// The client's id of what this came from, an event or an agent. At most 4096 bytes.
     #[prost(string, tag="8")]
     pub parent: ::prost::alloc::string::String,
+    /// The project it was for. At most 4096 bytes.
     #[prost(string, tag="9")]
     pub project: ::prost::alloc::string::String,
     /// The client's kind, for example request or answer. At most 32 bytes.
     #[prost(string, tag="10")]
     pub kind: ::prost::alloc::string::String,
+    /// Who did it: a person, an agent or a program. At most 4096 bytes.
     #[prost(string, tag="11")]
     pub who: ::prost::alloc::string::String,
+    /// Whom it was for. At most 4096 bytes.
     #[prost(string, tag="12")]
     pub whom: ::prost::alloc::string::String,
     /// At most 256 bytes.
@@ -67,6 +75,7 @@ pub struct HistoryEvent {
     /// At most 4096 bytes.
     #[prost(string, tag="14")]
     pub file: ::prost::alloc::string::String,
+    /// The command line that ran. At most 4096 bytes.
     #[prost(string, tag="15")]
     pub command: ::prost::alloc::string::String,
     /// A short line that says what it was, at most 4096 bytes.
@@ -78,6 +87,8 @@ pub struct HistoryEvent {
     /// The id that ties a tool call to its result.
     #[prost(string, tag="18")]
     pub call: ::prost::alloc::string::String,
+    /// What it is about outside the history, for example a commit or a pull request. At most
+    /// 4096 bytes.
     #[prost(string, tag="19")]
     pub r#ref: ::prost::alloc::string::String,
     /// At most 256 bytes.
@@ -86,25 +97,30 @@ pub struct HistoryEvent {
     /// The size of what happened, as the client counts it.
     #[prost(uint64, tag="21")]
     pub bytes: u64,
+    /// The tokens the model read.
     #[prost(uint64, tag="22")]
     pub tokens_in: u64,
+    /// The tokens the model wrote.
     #[prost(uint64, tag="23")]
     pub tokens_out: u64,
+    /// How many of tokens_in came from the provider's cache.
     #[prost(uint64, tag="24")]
     pub tokens_cached: u64,
     /// In millionths of a US dollar.
     #[prost(uint64, tag="25")]
     pub cost_micros: u64,
+    /// How long it took, in milliseconds.
     #[prost(uint64, tag="26")]
     pub duration_ms: u64,
     /// The body: the sha256 of each part, 32 bytes, in order. An empty entry holds no part;
     /// its index is in withheld_slots. At most 4096 entries.
     #[prost(bytes="vec", repeated, tag="27")]
     pub parts: ::prost::alloc::vec::Vec<::prost::alloc::vec::Vec<u8>>,
-    /// The indexes of the empty entries of parts, ascending, and why each is empty. A client
+    /// The indexes of the empty entries of parts, ascending. A client
     /// sends WITHHELD for what it masked out.
     #[prost(uint32, repeated, tag="28")]
     pub withheld_slots: ::prost::alloc::vec::Vec<u32>,
+    /// Why each entry of withheld_slots is empty, in the same order.
     #[prost(enumeration="HistoryReason", repeated, tag="29")]
     pub withheld_reasons: ::prost::alloc::vec::Vec<i32>,
     /// Set by the gateway: why the text fields are empty.
@@ -123,6 +139,7 @@ pub struct HistoryPart {
     /// The sha256 of data, 32 bytes. The gateway checks it.
     #[prost(bytes="vec", tag="1")]
     pub digest: ::prost::alloc::vec::Vec<u8>,
+    /// The part as it is, not compressed, at most max_part_bytes.
     #[prost(bytes="vec", tag="2")]
     pub data: ::prost::alloc::vec::Vec<u8>,
 }
@@ -216,8 +233,11 @@ pub struct PutHistoryBatchRequest {
     /// makes the session, with no title.
     #[prost(message, repeated, tag="1")]
     pub sessions: ::prost::alloc::vec::Vec<HistorySession>,
+    /// The parts the events name that the gateway does not have (HasHistoryParts), at most
+    /// max_batch_parts.
     #[prost(message, repeated, tag="2")]
     pub parts: ::prost::alloc::vec::Vec<HistoryPart>,
+    /// The events to keep, at most max_batch_events.
     #[prost(message, repeated, tag="3")]
     pub events: ::prost::alloc::vec::Vec<HistoryEvent>,
 }
@@ -241,6 +261,7 @@ pub struct ListHistorySessionsRequest {
     /// At most 200; 0 means 50.
     #[prost(int32, tag="1")]
     pub page_size: i32,
+    /// next_page_token of the page before; empty for the first.
     #[prost(string, tag="2")]
     pub page_token: ::prost::alloc::string::String,
     /// Only this program.
@@ -258,11 +279,13 @@ pub struct ListHistorySessionsResponse {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListHistoryEventsRequest {
+    /// The session to read.
     #[prost(string, tag="1")]
     pub session_id: ::prost::alloc::string::String,
     /// At most 500; 0 means 100.
     #[prost(int32, tag="2")]
     pub page_size: i32,
+    /// next_page_token of the page before; empty for the first.
     #[prost(string, tag="3")]
     pub page_token: ::prost::alloc::string::String,
     /// Only these kinds.
@@ -284,6 +307,7 @@ pub struct GetHistoryPartRequest {
     /// The sha256 of the part as 64 hex digits.
     #[prost(string, tag="1")]
     pub digest_hex: ::prost::alloc::string::String,
+    /// How the part is sent: as it is, or as the store holds it.
     #[prost(enumeration="HistoryEncoding", tag="2")]
     pub encoding: i32,
 }
@@ -303,6 +327,7 @@ pub struct GetHistoryPartsRequest {
     /// answered once.
     #[prost(bytes="vec", repeated, tag="1")]
     pub digests: ::prost::alloc::vec::Vec<::prost::alloc::vec::Vec<u8>>,
+    /// How the parts are sent: as they are, or as the store holds them.
     #[prost(enumeration="HistoryEncoding", tag="2")]
     pub encoding: i32,
 }

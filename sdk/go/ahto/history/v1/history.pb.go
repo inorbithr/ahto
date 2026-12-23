@@ -181,9 +181,10 @@ type HistorySession struct {
 	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	// At most 256 bytes.
 	Project string `protobuf:"bytes,4,opt,name=project,proto3" json:"project,omitempty"`
-	// Set by the gateway: the time of the oldest and of the newest event kept.
+	// Set by the gateway: the time of the oldest event kept.
 	FirstEventAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=first_event_at,json=firstEventAt,proto3" json:"first_event_at,omitempty"`
-	LastEventAt  *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=last_event_at,json=lastEventAt,proto3" json:"last_event_at,omitempty"`
+	// Set by the gateway: the time of the newest event kept.
+	LastEventAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=last_event_at,json=lastEventAt,proto3" json:"last_event_at,omitempty"`
 	// Set by the gateway: events kept.
 	Events        uint64 `protobuf:"varint,7,opt,name=events,proto3" json:"events,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -276,27 +277,35 @@ type HistoryEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The client's stable id, unique for its owner: 1 to 128 of A-Z a-z 0-9 . _ : -
 	// Never built from the text or a hash of it.
-	Id        string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The session it belongs to, with the characters of id.
 	SessionId string `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// When it happened. A time up to a minute after the gateway's clock counts as the
 	// gateway's time; a later one counts as none.
 	Happened *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=happened,proto3" json:"happened,omitempty"`
 	// The client's order within a session, for events of the same time.
 	Position uint64 `protobuf:"varint,4,opt,name=position,proto3" json:"position,omitempty"`
-	Program  string `protobuf:"bytes,5,opt,name=program,proto3" json:"program,omitempty"`
+	// The agent program that sent it, at most 64 bytes.
+	Program string `protobuf:"bytes,5,opt,name=program,proto3" json:"program,omitempty"`
 	// At most 256 bytes.
-	Model   string `protobuf:"bytes,6,opt,name=model,proto3" json:"model,omitempty"`
-	Thread  string `protobuf:"bytes,7,opt,name=thread,proto3" json:"thread,omitempty"`
-	Parent  string `protobuf:"bytes,8,opt,name=parent,proto3" json:"parent,omitempty"`
+	Model string `protobuf:"bytes,6,opt,name=model,proto3" json:"model,omitempty"`
+	// The client's id of the thread within the session. At most 4096 bytes.
+	Thread string `protobuf:"bytes,7,opt,name=thread,proto3" json:"thread,omitempty"`
+	// The client's id of what this came from, an event or an agent. At most 4096 bytes.
+	Parent string `protobuf:"bytes,8,opt,name=parent,proto3" json:"parent,omitempty"`
+	// The project it was for. At most 4096 bytes.
 	Project string `protobuf:"bytes,9,opt,name=project,proto3" json:"project,omitempty"`
 	// The client's kind, for example request or answer. At most 32 bytes.
 	Kind string `protobuf:"bytes,10,opt,name=kind,proto3" json:"kind,omitempty"`
-	Who  string `protobuf:"bytes,11,opt,name=who,proto3" json:"who,omitempty"`
+	// Who did it: a person, an agent or a program. At most 4096 bytes.
+	Who string `protobuf:"bytes,11,opt,name=who,proto3" json:"who,omitempty"`
+	// Whom it was for. At most 4096 bytes.
 	Whom string `protobuf:"bytes,12,opt,name=whom,proto3" json:"whom,omitempty"`
 	// At most 256 bytes.
 	Tool string `protobuf:"bytes,13,opt,name=tool,proto3" json:"tool,omitempty"`
 	// At most 4096 bytes.
-	File    string `protobuf:"bytes,14,opt,name=file,proto3" json:"file,omitempty"`
+	File string `protobuf:"bytes,14,opt,name=file,proto3" json:"file,omitempty"`
+	// The command line that ran. At most 4096 bytes.
 	Command string `protobuf:"bytes,15,opt,name=command,proto3" json:"command,omitempty"`
 	// A short line that says what it was, at most 4096 bytes.
 	Text string `protobuf:"bytes,16,opt,name=text,proto3" json:"text,omitempty"`
@@ -304,23 +313,30 @@ type HistoryEvent struct {
 	Error string `protobuf:"bytes,17,opt,name=error,proto3" json:"error,omitempty"`
 	// The id that ties a tool call to its result.
 	Call string `protobuf:"bytes,18,opt,name=call,proto3" json:"call,omitempty"`
-	Ref  string `protobuf:"bytes,19,opt,name=ref,proto3" json:"ref,omitempty"`
+	// What it is about outside the history, for example a commit or a pull request. At most
+	// 4096 bytes.
+	Ref string `protobuf:"bytes,19,opt,name=ref,proto3" json:"ref,omitempty"`
 	// At most 256 bytes.
 	Source string `protobuf:"bytes,20,opt,name=source,proto3" json:"source,omitempty"`
 	// The size of what happened, as the client counts it.
-	Bytes        uint64 `protobuf:"varint,21,opt,name=bytes,proto3" json:"bytes,omitempty"`
-	TokensIn     uint64 `protobuf:"varint,22,opt,name=tokens_in,json=tokensIn,proto3" json:"tokens_in,omitempty"`
-	TokensOut    uint64 `protobuf:"varint,23,opt,name=tokens_out,json=tokensOut,proto3" json:"tokens_out,omitempty"`
+	Bytes uint64 `protobuf:"varint,21,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	// The tokens the model read.
+	TokensIn uint64 `protobuf:"varint,22,opt,name=tokens_in,json=tokensIn,proto3" json:"tokens_in,omitempty"`
+	// The tokens the model wrote.
+	TokensOut uint64 `protobuf:"varint,23,opt,name=tokens_out,json=tokensOut,proto3" json:"tokens_out,omitempty"`
+	// How many of tokens_in came from the provider's cache.
 	TokensCached uint64 `protobuf:"varint,24,opt,name=tokens_cached,json=tokensCached,proto3" json:"tokens_cached,omitempty"`
 	// In millionths of a US dollar.
 	CostMicros uint64 `protobuf:"varint,25,opt,name=cost_micros,json=costMicros,proto3" json:"cost_micros,omitempty"`
+	// How long it took, in milliseconds.
 	DurationMs uint64 `protobuf:"varint,26,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
 	// The body: the sha256 of each part, 32 bytes, in order. An empty entry holds no part;
 	// its index is in withheld_slots. At most 4096 entries.
 	Parts [][]byte `protobuf:"bytes,27,rep,name=parts,proto3" json:"parts,omitempty"`
-	// The indexes of the empty entries of parts, ascending, and why each is empty. A client
+	// The indexes of the empty entries of parts, ascending. A client
 	// sends WITHHELD for what it masked out.
-	WithheldSlots   []uint32        `protobuf:"varint,28,rep,packed,name=withheld_slots,json=withheldSlots,proto3" json:"withheld_slots,omitempty"`
+	WithheldSlots []uint32 `protobuf:"varint,28,rep,packed,name=withheld_slots,json=withheldSlots,proto3" json:"withheld_slots,omitempty"`
+	// Why each entry of withheld_slots is empty, in the same order.
 	WithheldReasons []HistoryReason `protobuf:"varint,29,rep,packed,name=withheld_reasons,json=withheldReasons,proto3,enum=ahto.history.v1.HistoryReason" json:"withheld_reasons,omitempty"`
 	// Set by the gateway: why the text fields are empty.
 	HeldBack HistoryReason `protobuf:"varint,30,opt,name=held_back,json=heldBack,proto3,enum=ahto.history.v1.HistoryReason" json:"held_back,omitempty"`
@@ -584,7 +600,8 @@ func (x *HistoryEvent) GetVersion() uint32 {
 type HistoryPart struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The sha256 of data, 32 bytes. The gateway checks it.
-	Digest        []byte `protobuf:"bytes,1,opt,name=digest,proto3" json:"digest,omitempty"`
+	Digest []byte `protobuf:"bytes,1,opt,name=digest,proto3" json:"digest,omitempty"`
+	// The part as it is, not compressed, at most max_part_bytes.
 	Data          []byte `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1043,9 +1060,12 @@ type PutHistoryBatchRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Sessions to add or to rename. An event of a session that is not named here or kept
 	// makes the session, with no title.
-	Sessions      []*HistorySession `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
-	Parts         []*HistoryPart    `protobuf:"bytes,2,rep,name=parts,proto3" json:"parts,omitempty"`
-	Events        []*HistoryEvent   `protobuf:"bytes,3,rep,name=events,proto3" json:"events,omitempty"`
+	Sessions []*HistorySession `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	// The parts the events name that the gateway does not have (HasHistoryParts), at most
+	// max_batch_parts.
+	Parts []*HistoryPart `protobuf:"bytes,2,rep,name=parts,proto3" json:"parts,omitempty"`
+	// The events to keep, at most max_batch_events.
+	Events        []*HistoryEvent `protobuf:"bytes,3,rep,name=events,proto3" json:"events,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1182,7 +1202,8 @@ func (x *PutHistoryBatchResponse) GetRejected() []*HistoryRejection {
 type ListHistorySessionsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// At most 200; 0 means 50.
-	PageSize  int32  `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageSize int32 `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// next_page_token of the page before; empty for the first.
 	PageToken string `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	// Only this program.
 	Program       string `protobuf:"bytes,3,opt,name=program,proto3" json:"program,omitempty"`
@@ -1302,10 +1323,12 @@ func (x *ListHistorySessionsResponse) GetTotalSize() uint64 {
 }
 
 type ListHistoryEventsRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The session to read.
+	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// At most 500; 0 means 100.
-	PageSize  int32  `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageSize int32 `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// next_page_token of the page before; empty for the first.
 	PageToken string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	// Only these kinds.
 	Kinds []string `protobuf:"bytes,4,rep,name=kinds,proto3" json:"kinds,omitempty"`
@@ -1435,7 +1458,8 @@ func (x *ListHistoryEventsResponse) GetNextPageToken() string {
 type GetHistoryPartRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The sha256 of the part as 64 hex digits.
-	DigestHex     string          `protobuf:"bytes,1,opt,name=digest_hex,json=digestHex,proto3" json:"digest_hex,omitempty"`
+	DigestHex string `protobuf:"bytes,1,opt,name=digest_hex,json=digestHex,proto3" json:"digest_hex,omitempty"`
+	// How the part is sent: as it is, or as the store holds it.
 	Encoding      HistoryEncoding `protobuf:"varint,2,opt,name=encoding,proto3,enum=ahto.history.v1.HistoryEncoding" json:"encoding,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1550,7 +1574,8 @@ type GetHistoryPartsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// sha256 digests, 32 bytes each, at most max_has_digests. The same digest twice is
 	// answered once.
-	Digests       [][]byte        `protobuf:"bytes,1,rep,name=digests,proto3" json:"digests,omitempty"`
+	Digests [][]byte `protobuf:"bytes,1,rep,name=digests,proto3" json:"digests,omitempty"`
+	// How the parts are sent: as they are, or as the store holds them.
 	Encoding      HistoryEncoding `protobuf:"varint,2,opt,name=encoding,proto3,enum=ahto.history.v1.HistoryEncoding" json:"encoding,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -144,8 +144,9 @@ message HistorySession {
   string title = 3;
   // At most 256 bytes.
   string project = 4;
-  // Set by the gateway: the time of the oldest and of the newest event kept.
+  // Set by the gateway: the time of the oldest event kept.
   google.protobuf.Timestamp first_event_at = 5;
+  // Set by the gateway: the time of the newest event kept.
   google.protobuf.Timestamp last_event_at = 6;
   // Set by the gateway: events kept.
   uint64 events = 7;
@@ -158,26 +159,34 @@ message HistoryEvent {
   // The client's stable id, unique for its owner: 1 to 128 of A-Z a-z 0-9 . _ : -
   // Never built from the text or a hash of it.
   string id = 1;
+  // The session it belongs to, with the characters of id.
   string session_id = 2;
   // When it happened. A time up to a minute after the gateway's clock counts as the
   // gateway's time; a later one counts as none.
   google.protobuf.Timestamp happened = 3;
   // The client's order within a session, for events of the same time.
   uint64 position = 4;
+  // The agent program that sent it, at most 64 bytes.
   string program = 5;
   // At most 256 bytes.
   string model = 6;
+  // The client's id of the thread within the session. At most 4096 bytes.
   string thread = 7;
+  // The client's id of what this came from, an event or an agent. At most 4096 bytes.
   string parent = 8;
+  // The project it was for. At most 4096 bytes.
   string project = 9;
   // The client's kind, for example request or answer. At most 32 bytes.
   string kind = 10;
+  // Who did it: a person, an agent or a program. At most 4096 bytes.
   string who = 11;
+  // Whom it was for. At most 4096 bytes.
   string whom = 12;
   // At most 256 bytes.
   string tool = 13;
   // At most 4096 bytes.
   string file = 14;
+  // The command line that ran. At most 4096 bytes.
   string command = 15;
   // A short line that says what it was, at most 4096 bytes.
   string text = 16;
@@ -185,23 +194,30 @@ message HistoryEvent {
   string error = 17;
   // The id that ties a tool call to its result.
   string call = 18;
+  // What it is about outside the history, for example a commit or a pull request. At most
+  // 4096 bytes.
   string ref = 19;
   // At most 256 bytes.
   string source = 20;
   // The size of what happened, as the client counts it.
   uint64 bytes = 21;
+  // The tokens the model read.
   uint64 tokens_in = 22;
+  // The tokens the model wrote.
   uint64 tokens_out = 23;
+  // How many of tokens_in came from the provider's cache.
   uint64 tokens_cached = 24;
   // In millionths of a US dollar.
   uint64 cost_micros = 25;
+  // How long it took, in milliseconds.
   uint64 duration_ms = 26;
   // The body: the sha256 of each part, 32 bytes, in order. An empty entry holds no part;
   // its index is in withheld_slots. At most 4096 entries.
   repeated bytes parts = 27;
-  // The indexes of the empty entries of parts, ascending, and why each is empty. A client
+  // The indexes of the empty entries of parts, ascending. A client
   // sends WITHHELD for what it masked out.
   repeated uint32 withheld_slots = 28;
+  // Why each entry of withheld_slots is empty, in the same order.
   repeated HistoryReason withheld_reasons = 29;
   // Set by the gateway: why the text fields are empty.
   HistoryReason held_back = 30;
@@ -216,6 +232,7 @@ message HistoryEvent {
 message HistoryPart {
   // The sha256 of data, 32 bytes. The gateway checks it.
   bytes digest = 1;
+  // The part as it is, not compressed, at most max_part_bytes.
   bytes data = 2;
 }
 
@@ -280,7 +297,10 @@ message PutHistoryBatchRequest {
   // Sessions to add or to rename. An event of a session that is not named here or kept
   // makes the session, with no title.
   repeated HistorySession sessions = 1;
+  // The parts the events name that the gateway does not have (HasHistoryParts), at most
+  // max_batch_parts.
   repeated HistoryPart parts = 2;
+  // The events to keep, at most max_batch_events.
   repeated HistoryEvent events = 3;
 }
 
@@ -297,6 +317,7 @@ message PutHistoryBatchResponse {
 message ListHistorySessionsRequest {
   // At most 200; 0 means 50.
   int32 page_size = 1;
+  // next_page_token of the page before; empty for the first.
   string page_token = 2;
   // Only this program.
   string program = 3;
@@ -309,9 +330,11 @@ message ListHistorySessionsResponse {
 }
 
 message ListHistoryEventsRequest {
+  // The session to read.
   string session_id = 1;
   // At most 500; 0 means 100.
   int32 page_size = 2;
+  // next_page_token of the page before; empty for the first.
   string page_token = 3;
   // Only these kinds.
   repeated string kinds = 4;
@@ -335,6 +358,7 @@ enum HistoryEncoding {
 message GetHistoryPartRequest {
   // The sha256 of the part as 64 hex digits.
   string digest_hex = 1;
+  // How the part is sent: as it is, or as the store holds it.
   HistoryEncoding encoding = 2;
 }
 
@@ -349,6 +373,7 @@ message GetHistoryPartsRequest {
   // sha256 digests, 32 bytes each, at most max_has_digests. The same digest twice is
   // answered once.
   repeated bytes digests = 1;
+  // How the parts are sent: as they are, or as the store holds them.
   HistoryEncoding encoding = 2;
 }
 

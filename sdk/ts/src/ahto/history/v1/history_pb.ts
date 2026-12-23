@@ -68,13 +68,15 @@ export type HistorySession = Message<"ahto.history.v1.HistorySession"> & {
   project: string;
 
   /**
-   * Set by the gateway: the time of the oldest and of the newest event kept.
+   * Set by the gateway: the time of the oldest event kept.
    *
    * @generated from field: google.protobuf.Timestamp first_event_at = 5;
    */
   firstEventAt?: Timestamp | undefined;
 
   /**
+   * Set by the gateway: the time of the newest event kept.
+   *
    * @generated from field: google.protobuf.Timestamp last_event_at = 6;
    */
   lastEventAt?: Timestamp | undefined;
@@ -111,6 +113,8 @@ export type HistoryEvent = Message<"ahto.history.v1.HistoryEvent"> & {
   id: string;
 
   /**
+   * The session it belongs to, with the characters of id.
+   *
    * @generated from field: string session_id = 2;
    */
   sessionId: string;
@@ -131,6 +135,8 @@ export type HistoryEvent = Message<"ahto.history.v1.HistoryEvent"> & {
   position: bigint;
 
   /**
+   * The agent program that sent it, at most 64 bytes.
+   *
    * @generated from field: string program = 5;
    */
   program: string;
@@ -143,16 +149,22 @@ export type HistoryEvent = Message<"ahto.history.v1.HistoryEvent"> & {
   model: string;
 
   /**
+   * The client's id of the thread within the session. At most 4096 bytes.
+   *
    * @generated from field: string thread = 7;
    */
   thread: string;
 
   /**
+   * The client's id of what this came from, an event or an agent. At most 4096 bytes.
+   *
    * @generated from field: string parent = 8;
    */
   parent: string;
 
   /**
+   * The project it was for. At most 4096 bytes.
+   *
    * @generated from field: string project = 9;
    */
   project: string;
@@ -165,11 +177,15 @@ export type HistoryEvent = Message<"ahto.history.v1.HistoryEvent"> & {
   kind: string;
 
   /**
+   * Who did it: a person, an agent or a program. At most 4096 bytes.
+   *
    * @generated from field: string who = 11;
    */
   who: string;
 
   /**
+   * Whom it was for. At most 4096 bytes.
+   *
    * @generated from field: string whom = 12;
    */
   whom: string;
@@ -189,6 +205,8 @@ export type HistoryEvent = Message<"ahto.history.v1.HistoryEvent"> & {
   file: string;
 
   /**
+   * The command line that ran. At most 4096 bytes.
+   *
    * @generated from field: string command = 15;
    */
   command: string;
@@ -215,6 +233,9 @@ export type HistoryEvent = Message<"ahto.history.v1.HistoryEvent"> & {
   call: string;
 
   /**
+   * What it is about outside the history, for example a commit or a pull request. At most
+   * 4096 bytes.
+   *
    * @generated from field: string ref = 19;
    */
   ref: string;
@@ -234,16 +255,22 @@ export type HistoryEvent = Message<"ahto.history.v1.HistoryEvent"> & {
   bytes: bigint;
 
   /**
+   * The tokens the model read.
+   *
    * @generated from field: uint64 tokens_in = 22;
    */
   tokensIn: bigint;
 
   /**
+   * The tokens the model wrote.
+   *
    * @generated from field: uint64 tokens_out = 23;
    */
   tokensOut: bigint;
 
   /**
+   * How many of tokens_in came from the provider's cache.
+   *
    * @generated from field: uint64 tokens_cached = 24;
    */
   tokensCached: bigint;
@@ -256,6 +283,8 @@ export type HistoryEvent = Message<"ahto.history.v1.HistoryEvent"> & {
   costMicros: bigint;
 
   /**
+   * How long it took, in milliseconds.
+   *
    * @generated from field: uint64 duration_ms = 26;
    */
   durationMs: bigint;
@@ -269,7 +298,7 @@ export type HistoryEvent = Message<"ahto.history.v1.HistoryEvent"> & {
   parts: Uint8Array[];
 
   /**
-   * The indexes of the empty entries of parts, ascending, and why each is empty. A client
+   * The indexes of the empty entries of parts, ascending. A client
    * sends WITHHELD for what it masked out.
    *
    * @generated from field: repeated uint32 withheld_slots = 28;
@@ -277,6 +306,8 @@ export type HistoryEvent = Message<"ahto.history.v1.HistoryEvent"> & {
   withheldSlots: number[];
 
   /**
+   * Why each entry of withheld_slots is empty, in the same order.
+   *
    * @generated from field: repeated ahto.history.v1.HistoryReason withheld_reasons = 29;
    */
   withheldReasons: HistoryReason[];
@@ -320,6 +351,8 @@ export type HistoryPart = Message<"ahto.history.v1.HistoryPart"> & {
   digest: Uint8Array;
 
   /**
+   * The part as it is, not compressed, at most max_part_bytes.
+   *
    * @generated from field: bytes data = 2;
    */
   data: Uint8Array;
@@ -569,11 +602,16 @@ export type PutHistoryBatchRequest = Message<"ahto.history.v1.PutHistoryBatchReq
   sessions: HistorySession[];
 
   /**
+   * The parts the events name that the gateway does not have (HasHistoryParts), at most
+   * max_batch_parts.
+   *
    * @generated from field: repeated ahto.history.v1.HistoryPart parts = 2;
    */
   parts: HistoryPart[];
 
   /**
+   * The events to keep, at most max_batch_events.
+   *
    * @generated from field: repeated ahto.history.v1.HistoryEvent events = 3;
    */
   events: HistoryEvent[];
@@ -639,6 +677,8 @@ export type ListHistorySessionsRequest = Message<"ahto.history.v1.ListHistorySes
   pageSize: number;
 
   /**
+   * next_page_token of the page before; empty for the first.
+   *
    * @generated from field: string page_token = 2;
    */
   pageToken: string;
@@ -690,6 +730,8 @@ export const ListHistorySessionsResponseSchema: GenMessage<ListHistorySessionsRe
  */
 export type ListHistoryEventsRequest = Message<"ahto.history.v1.ListHistoryEventsRequest"> & {
   /**
+   * The session to read.
+   *
    * @generated from field: string session_id = 1;
    */
   sessionId: string;
@@ -702,6 +744,8 @@ export type ListHistoryEventsRequest = Message<"ahto.history.v1.ListHistoryEvent
   pageSize: number;
 
   /**
+   * next_page_token of the page before; empty for the first.
+   *
    * @generated from field: string page_token = 3;
    */
   pageToken: string;
@@ -762,6 +806,8 @@ export type GetHistoryPartRequest = Message<"ahto.history.v1.GetHistoryPartReque
   digestHex: string;
 
   /**
+   * How the part is sent: as it is, or as the store holds it.
+   *
    * @generated from field: ahto.history.v1.HistoryEncoding encoding = 2;
    */
   encoding: HistoryEncoding;
@@ -816,6 +862,8 @@ export type GetHistoryPartsRequest = Message<"ahto.history.v1.GetHistoryPartsReq
   digests: Uint8Array[];
 
   /**
+   * How the parts are sent: as they are, or as the store holds them.
+   *
    * @generated from field: ahto.history.v1.HistoryEncoding encoding = 2;
    */
   encoding: HistoryEncoding;
