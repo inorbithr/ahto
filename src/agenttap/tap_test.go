@@ -299,11 +299,7 @@ func TestTapReplies(t *testing.T) {
 	})
 
 	t.Run("upstream down", func(t *testing.T) {
-		down := httptest.NewTLSServer(http.NotFoundHandler())
-		tr := down.Client().Transport
-		url := down.URL
-		down.Close()
-		tap, err := NewTap(t.Context(), NewRing(8), []Route{{"anthropic", url}}, Options{Transport: tr})
+		tap, err := NewTap(t.Context(), NewRing(8), []Route{{"anthropic", "https://127.0.0.1:1"}}, Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
