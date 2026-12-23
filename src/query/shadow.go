@@ -50,6 +50,9 @@ func (e *Engine) columns(ctx context.Context, view string) ([]column, error) {
 	if c, ok := e.shapes.Load(view); ok {
 		return c.([]column), nil
 	}
+	if view == headWalkName {
+		return headWalkColumns, nil // the table may not be made yet (makeMacros)
+	}
 	var cols []column
 	if i := slices.IndexFunc(runs.Views, func(v runs.View) bool { return v.Name == view }); i >= 0 {
 		for _, c := range runs.Views[i].Columns {
@@ -159,7 +162,9 @@ func (e *Engine) reads(tree any) []string {
 	walk(tree)
 	var out []string
 	for t := range seen {
-		if _, ok := e.views[t]; ok {
+		// head_walk is a table of the engine and no view, but it holds paths as the lake has
+		// them: a client reads it masked, through head_files.
+		if _, ok := e.views[t]; ok || t == headWalkName {
 			out = append(out, t)
 		}
 	}

@@ -181,7 +181,7 @@ type caps struct {
 const (
 	cpuCapMessage    = "the query used more CPU time than its cap allows; its process was stopped"
 	memoryCapMessage = "the query needs more memory than its cap allows (lake.limits.query_memory)"
-	spillCapMessage  = "the query writes more temporary data to disk than one query may (lake.limits.query_spill); name one repository, or select and group by fewer columns"
+	spillCapMessage  = "the query writes more temporary data to disk than one query may (lake.limits.query_spill, or spill_max or a quarter of the free disk where that is less); name one repository, or select and group by fewer columns"
 )
 
 // rssHeadroom is the resident memory a worker may use beyond the memory DuckDB may take:

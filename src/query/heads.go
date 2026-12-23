@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/lake"
 )
@@ -25,6 +26,98 @@ const headReachTable = "CREATE TABLE IF NOT EXISTS head_reach (arg VARCHAR, repo
 // repoArgTable holds the names commits_of(repo) was called with that are not an id, and
 // the id each names, so the one-argument form takes owner/name as the head form does.
 const repoArgTable = "CREATE TABLE IF NOT EXISTS repo_arg (arg VARCHAR, repo_id VARCHAR)"
+
+// headWalkTable holds the files of the heads tree_files does not have: a repository crawled
+// a moment ago, before the derive stage. head_files reads it beside tree_files, so a
+// statement about another repository never walks: files_at reads all of tree_entries even
+// when its walk starts from nothing, which on a large repository wrote gigabytes of
+// temporary files for a question with LIMIT 2 (atlas/studies/0154).
+const headWalkTable = "CREATE TABLE IF NOT EXISTS " + headWalkName + " (tree_oid VARCHAR, path VARCHAR, mode VARCHAR, kind VARCHAR, oid VARCHAR)"
+
+const headWalkName = "head_walk"
+
+// headWalkColumns are the columns of head_walk for the shadow of client SQL, which masks
+// its paths as those of tree_files.
+var headWalkColumns = []column{{"tree_oid", "VARCHAR"}, {"path", "VARCHAR"}, {"mode", "VARCHAR"}, {"kind", "VARCHAR"}, {"oid", "VARCHAR"}}
+
+// filesCall is a call of head_files with a literal repository, filesCallAny one with
+// anything for an argument (commitsCall says why the bracket follows the quote).
+var (
+	filesCall    = regexp.MustCompile(`(?i)\bhead_files\s*\(\s*'([^']*)'\s*\)`)
+	filesCallAny = regexp.MustCompile(`(?i)\bhead_files\s*\(`)
+)
+
+// headsNotListed are the heads of the repositories %s names that tree_files does not have.
+// The empty tree (SHA-1 and SHA-256) has no files to list.
+const headsNotListed = `SELECT DISTINCT h.oid FROM (SELECT head_tree(repo_id) AS oid FROM repositories WHERE repo_id IN (%s)) h
+WHERE h.oid IS NOT NULL
+  AND h.oid NOT IN ('4b825dc642cb6eb9a060e54bf8d69288fbee4904', '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321')
+  AND NOT EXISTS (SELECT 1 FROM tree_files t WHERE t.tree_oid = h.oid)`
+
+// headWalk fills head_walk for the repositories the head_files calls of q name, every
+// repository when a call passes something else than a literal, once per engine and
+// repository. Nothing is walked for a head tree_files has.
+func (e *Engine) headWalk(ctx context.Context, q string) error {
+	m := filesCall.FindAllStringSubmatch(q, -1)
+	every := len(filesCallAny.FindAllString(q, -1)) > len(m)
+	e.headMu.Lock()
+	defer e.headMu.Unlock()
+	var ids, in []string
+	add := func(id string) {
+		if !e.headWalked[id] && !slices.Contains(ids, id) {
+			ids, in = append(ids, id), append(in, duckdb.QuoteText(id))
+		}
+	}
+	if every {
+		for _, id := range slices.Sorted(maps.Keys(e.m.Repos)) {
+			add(id)
+		}
+	}
+	for _, s := range m {
+		if _, ok := e.m.Repos[s[1]]; ok {
+			add(s[1])
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := e.db.QueryContext(ctx, fmt.Sprintf(headsNotListed, strings.Join(in, ", ")))
+	if err != nil {
+		return fmt.Errorf("query: head_walk: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var oids []string
+	for rows.Next() {
+		var oid string
+		if err := rows.Scan(&oid); err != nil {
+			return fmt.Errorf("query: head_walk: %w", err)
+		}
+		oids = append(oids, oid)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("query: head_walk: %w", err)
+	}
+	for _, oid := range oids {
+		if e.treeWalked[oid] {
+			continue // two repositories can have one head tree
+		}
+		o := duckdb.QuoteText(oid)
+		if _, err := e.db.ExecContext(ctx, "INSERT INTO head_walk SELECT "+o+", path, mode, kind, oid FROM files_at("+o+")"); err != nil {
+			return fmt.Errorf("query: head_walk: %w", err)
+		}
+		if e.treeWalked == nil {
+			e.treeWalked = map[string]bool{}
+		}
+		e.treeWalked[oid] = true
+	}
+	if e.headWalked == nil {
+		e.headWalked = map[string]bool{}
+	}
+	for _, id := range ids {
+		e.headWalked[id] = true
+	}
+	return nil
+}
 
 // commitsCall is a call of commits_of with a literal repository, and a literal mode when
 // it has one. The closing quote must be followed by the end of the argument list, so
