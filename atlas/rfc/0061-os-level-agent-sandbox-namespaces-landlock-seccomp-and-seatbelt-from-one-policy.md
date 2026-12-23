@@ -983,15 +983,16 @@ nil and nothing changes. No sandbox turns it on yet, and the only `Asker` is a t
 
 Diagram: art-d33a92512324ff0a3c4b (artifacts/diagrams/sandbox-gate-asks-the-owner-before-a-new-address.json)
 
-With asking on, a host or a port the lists do not allow raises a question instead of a 403. An
-address the gate never dials (private, loopback, link-local, metadata, the host's own) is refused
-as before, without a question, and so is a target that is not a name or an address.
+With asking on, a host or a port the lists do not allow raises a question instead of a 403. Three
+targets are refused without one: an address the gate never dials (private, loopback, link-local,
+metadata, the host's own), a name that can only be local (one label, `.localhost`, `.local`,
+`.internal`, `.lan`, `.home.arpa`), and a target that is neither a name nor an address.
 
 **Interface.** `Asker.Ask(ctx, Question) (yes bool, err error)` blocks until the owner answers or
 `ctx` ends, at `Until` or when the gate closes; an error means nobody answered. `Question` holds the
 ask id, run id, program, pane id (optional, passed by whoever starts the run; never a pane's secret
-token), the project folder's name, host, port, the resolved addresses, the reason, first asked, the
-tries so far and valid until. Never a path, query, header or body.
+token), the project folder's name, host, port, the reason, first asked, the tries so far and valid
+until. No resolved address, and never a path, query, header or body.
 
 **Rule: the sandboxed program cannot ask in the gate's name, give an answer or read one.** The
 asker lives in the gate's process, outside the sandbox. Its channel and key never appear in the
@@ -1000,9 +1001,13 @@ program's environment, files or open descriptors, and the proxy port carries no 
 the proxy URL, the one thing the environment gets. Files and descriptors depend on the real asker
 and the provider; their test comes with them.
 
-**What is dialled.** The host is looked up once, before the question, and a yes allows exactly
-those addresses. A later try does not look it up again; the gate still rechecks each address when
-it dials. A long run keeps the old addresses of a name that moves.
+**What is dialled.** No name that is not listed reaches the DNS before a yes: the program chooses
+the name, so a lookup of `<secret>.attacker.example` would deliver the secret by itself. The
+question is by name. The first request after the yes looks it up, once; the addresses the gate may
+dial are kept for the run, so a later DNS answer changes nothing (a name that moves keeps its old
+addresses). A name with no such address is refused and the program is told so. A lookup that fails
+keeps the yes, and the next request looks again without a second question. The gate rechecks each
+address when it dials. A yes covers that name and port, not a name below it.
 
 **Limits.** One question per host and port, however many tries. At most 3 open in a run, 10 open in
 the gate's process, 20 different host and port pairs a run may raise, and `MaxTunnels` requests
@@ -1040,8 +1045,8 @@ in its instructions, that a 503 from the proxy may mean a person was asked and t
 **How long a yes lasts.** For the run. "Always" would add the host and port to the settings' list; it
 is only described here, not built.
 
-**Residual.** With asking on, a name that is not listed is looked up before anybody says yes, so up
-to 20 names a run chooses reach the DNS. With asking off no unlisted name is looked up.
+**Residual.** The names a program asks for are shown to the owner and written to the log, so a yes
+to an odd long name is itself a way out. The asker shows the full name, its end included.
 
 ## Test plan
 

@@ -66,7 +66,6 @@ func newAskRig(t *testing.T, g Gate) *askRig {
 	t.Helper()
 	r := &askRig{asker: &fakeAsker{say: make(chan bool)}, dns: &fakeDNS{answers: map[string][]netip.Addr{
 		"new.example.org": public, "listed.example.com": public,
-		"inside.example.org": {netip.MustParseAddr("10.1.2.3")},
 	}}}
 	if g.Ask == nil {
 		g.Ask = &Asking{}
@@ -87,6 +86,13 @@ func newAskRig(t *testing.T, g Gate) *askRig {
 	}
 	r.gt = gt
 	return r
+}
+
+// set changes what the fake resolver answers for host.
+func (r *askRig) set(host string, addrs ...netip.Addr) {
+	r.dns.mu.Lock()
+	r.dns.answers[host] = addrs
+	r.dns.mu.Unlock()
 }
 
 // try is one request for host:port: "" when it went through, else the refusal's reason.
@@ -129,7 +135,7 @@ func TestAskYesWithinTheWait(t *testing.T) {
 		}
 		q := asked[0]
 		if q.ID == "" || q.Run != "run-1" || q.Program != "agent" || q.Pane != "tab-2" || q.Project != "shop" ||
-			q.Host != "new.example.org" || q.Port != 443 || !slices.Equal(q.Addrs, public) || q.Reason != "host not allowed" ||
+			q.Host != "new.example.org" || q.Port != 443 || q.Reason != "host not allowed" ||
 			!q.Since.Equal(start) || q.Until.Sub(q.Since) != 10*time.Minute || q.Tries() != 1 {
 			t.Errorf("question %+v", q)
 		}
@@ -206,36 +212,105 @@ func TestAskTwoTriesShareOneQuestion(t *testing.T) {
 	})
 }
 
-func TestAskDialsWhatWasAskedAbout(t *testing.T) {
+// A program chooses the name, so no name may reach the DNS before the owner's yes.
+func TestAskNoLookupBeforeAYes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		r := newAskRig(t, Gate{})
+		r := newAskRig(t, Gate{MaxTunnels: 1})
 		defer r.gt.stop()
-		want(t, r.try(t, "new.example.org", 443), waiting)
-		r.dns.mu.Lock()
-		r.dns.answers["new.example.org"] = []netip.Addr{netip.MustParseAddr("203.0.113.99")}
-		r.dns.mu.Unlock()
-		r.asker.say <- true
+		var wg sync.WaitGroup
+		wg.Go(func() { want(t, r.try(t, "secret.example.org", 443), waiting) })
 		synctest.Wait()
-		want(t, r.try(t, "new.example.org", 443), "")
-		if !slices.Equal(r.dialed, []string{"203.0.113.10:443"}) || r.dns.count() != 1 {
-			t.Errorf("dialed %v, lookups %d", r.dialed, r.dns.count())
+		want(t, r.try(t, "other.example.org", 443), "host not allowed, too many requests waiting")
+		wg.Wait()
+		if r.dns.count() != 0 {
+			t.Errorf("open question: %d lookups", r.dns.count())
+		}
+		time.Sleep(10 * time.Minute) // no answer
+		r.asker.answerAfter(time.Second, false)
+		want(t, r.try(t, "secret.example.org", 443), "the owner said no")
+		for _, host := range []string{"a", "b", "c"} {
+			want(t, r.try(t, host+".example.org", 443), waiting)
+		}
+		want(t, r.try(t, "d.example.org", 443), "host not allowed, too many open questions in this run")
+		if r.dns.count() != 0 || len(r.dialed) != 0 {
+			t.Errorf("lookups %d, dialed %v", r.dns.count(), r.dialed)
 		}
 	})
 }
 
-func TestAskNeverAboutAnAddressTheGateDoesNotDial(t *testing.T) {
+func TestAskOneLookupAfterAYesThenKept(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newAskRig(t, Gate{})
 		defer r.gt.stop()
-		for _, host := range []string{"127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "fd00:ec2::254", "inside.example.org"} {
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() { want(t, r.try(t, "new.example.org", 443), "") })
+		}
+		synctest.Wait()
+		r.asker.say <- true
+		wg.Wait()
+		r.set("new.example.org", netip.MustParseAddr("203.0.113.99"))
+		want(t, r.try(t, "new.example.org", 443), "")
+		if r.dns.count() != 1 || slices.ContainsFunc(r.dialed, func(a string) bool { return a != "203.0.113.10:443" }) {
+			t.Errorf("lookups %d, dialed %v", r.dns.count(), r.dialed)
+		}
+		// A yes for one name is not a yes for a name below it.
+		want(t, r.try(t, "sub.new.example.org", 443), waiting)
+		if asked, _ := r.asker.got(); len(asked) != 2 || r.dns.count() != 1 {
+			t.Errorf("questions %d, lookups %d", len(asked), r.dns.count())
+		}
+	})
+}
+
+func TestAskYesToANameWithNoAddressToDial(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newAskRig(t, Gate{})
+		defer r.gt.stop()
+		for host, addr := range map[string]string{"loop.example.org": "127.0.0.1", "meta.example.org": "169.254.169.254"} {
+			r.set(host, netip.MustParseAddr(addr))
+			r.asker.answerAfter(time.Second, true)
+			_, _, err := r.gt.open(t.Context(), host, 443)
+			var no *refused
+			if !errors.As(err, &no) || !strings.HasPrefix(no.reason, "address refused: ") || no.status != http.StatusForbidden ||
+				no.say != "ahto asked a person, who said yes, but the name has no address the gate may dial" {
+				t.Errorf("%s: %v", host, err)
+			}
+		}
+		if len(r.dialed) != 0 {
+			t.Errorf("dialed %v", r.dialed)
+		}
+	})
+}
+
+func TestAskFailedLookupKeepsTheYes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newAskRig(t, Gate{})
+		defer r.gt.stop()
+		r.asker.answerAfter(time.Second, true)
+		want(t, r.try(t, "later.example.org", 443), "lookup failed")
+		r.set("later.example.org", public...)
+		want(t, r.try(t, "later.example.org", 443), "")
+		if asked, _ := r.asker.got(); len(asked) != 1 || r.dns.count() != 2 {
+			t.Errorf("questions %d, lookups %d", len(asked), r.dns.count())
+		}
+	})
+}
+
+func TestAskNeverAboutWhatTheGateDoesNotDial(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newAskRig(t, Gate{})
+		defer r.gt.stop()
+		for _, host := range []string{"127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "fd00:ec2::254"} {
 			if got := r.try(t, host, 443); !strings.HasPrefix(got, "address refused: ") {
 				t.Errorf("%s: %q", host, got)
 			}
 		}
-		want(t, r.try(t, "none.example.org", 443), "lookup failed")
+		for _, host := range []string{"localhost", "db", "a.localhost", "nas.local", "vault.internal", "box.lan", "home.arpa", "pi.home.arpa"} {
+			want(t, r.try(t, host, 443), "host not allowed, local name")
+		}
 		want(t, r.try(t, "not a name", 443), "host not allowed")
-		if asked, _ := r.asker.got(); len(asked) != 0 || len(r.dialed) != 0 {
-			t.Errorf("questions %+v, dialed %v", asked, r.dialed)
+		if asked, _ := r.asker.got(); len(asked) != 0 || len(r.dialed) != 0 || r.dns.count() != 0 {
+			t.Errorf("questions %+v, dialed %v, lookups %d", asked, r.dialed, r.dns.count())
 		}
 	})
 }
@@ -254,26 +329,28 @@ func TestAskLimits(t *testing.T) {
 				if i*askPerRun+j >= askTotal {
 					wanted = "host not allowed, too many open questions"
 				}
-				r.dns.mu.Lock()
-				r.dns.answers[fmt.Sprintf("h%d.example.org", j)] = public
-				r.dns.mu.Unlock()
 				want(t, r.try(t, fmt.Sprintf("h%d.example.org", j), 443), wanted)
 			}
 		}
 		r := rigs[0]
-		before := r.dns.count()
 		want(t, r.try(t, "new.example.org", 443), "host not allowed, too many open questions in this run")
-		if asked, _ := r.asker.got(); len(asked) != askPerRun || r.dns.count() != before {
-			t.Errorf("questions %d, lookups %d", len(asked), r.dns.count()-before)
+		if asked, _ := r.asker.got(); len(asked) != askPerRun {
+			t.Errorf("questions %d", len(asked))
 		}
 		// New host and port pairs are bounded for the whole run, open or not.
-		time.Sleep(10 * time.Minute)
-		for port := range uint16(askNew - askPerRun) {
-			want(t, r.try(t, "127.0.0.1", 1000+port), "address refused: loopback")
+		for n := askPerRun; n < askNew; n++ {
+			if n%askPerRun == 0 {
+				time.Sleep(10 * time.Minute)
+			}
+			want(t, r.try(t, fmt.Sprintf("h%d.example.org", n), 443), waiting)
 		}
+		time.Sleep(10 * time.Minute)
 		want(t, r.try(t, "new.example.org", 443), "host not allowed, too many new addresses in this run")
 		// One already asked about may be asked again.
 		want(t, r.try(t, "h0.example.org", 443), waiting)
+		if r.dns.count() != 0 {
+			t.Errorf("lookups %d", r.dns.count())
+		}
 	})
 }
 

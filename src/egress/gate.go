@@ -315,7 +315,7 @@ func (gt *gate) open(ctx context.Context, host string, port uint16) (net.Conn, n
 	} else if !gt.listed(host, ip, literal) {
 		why = "host not allowed"
 	}
-	// The addresses the owner allowed, when the owner was asked; never looked up again.
+	// The addresses of a host the owner allowed, when the owner was asked.
 	var public []netip.AddrPort
 	if why != "" {
 		if gt.Ask == nil {
@@ -361,13 +361,16 @@ func (gt *gate) open(ctx context.Context, host string, port uint16) (net.Conn, n
 	return nil, netip.AddrPort{}, &refused{status: http.StatusBadGateway, reason: "dial failed"}
 }
 
+// errLookup is a name that could not be looked up.
+var errLookup = &refused{status: http.StatusBadGateway, reason: "lookup failed"}
+
 // resolve looks host up and keeps the addresses the gate may dial.
 func (gt *gate) resolve(ctx context.Context, host string, port uint16, ip netip.Addr, literal bool) ([]netip.AddrPort, error) {
 	addrs := []netip.Addr{ip}
 	if !literal {
 		var err error
 		if addrs, err = gt.Resolver.LookupNetIP(ctx, "ip", host); err != nil {
-			return nil, &refused{status: http.StatusBadGateway, reason: "lookup failed"}
+			return nil, errLookup
 		}
 	}
 	var public []netip.AddrPort

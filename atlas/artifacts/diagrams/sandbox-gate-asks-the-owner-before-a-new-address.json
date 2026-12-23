@@ -3,19 +3,20 @@
   "edges": [
     {
       "from": "agent",
-      "label": "CONNECT",
+      "label": "1 CONNECT",
       "style": "call",
       "to": "gate"
     },
     {
       "from": "gate",
-      "label": "not listed",
+      "label": "2 not listed",
       "style": "call",
       "to": "book"
     },
     {
       "from": "book",
-      "label": "Question, 10 min",
+      "label": "3 ask by name",
+      "state": "changed",
       "style": "event",
       "to": "asker"
     },
@@ -27,27 +28,26 @@
     },
     {
       "from": "gate",
-      "label": "lookup",
+      "label": "4 lookup after yes",
+      "state": "changed",
       "style": "call",
       "to": "dns"
     },
     {
       "from": "gate",
-      "label": "listed or yes",
+      "label": "5 dial",
       "style": "flow",
       "to": "host"
     },
     {
       "from": "tests",
       "label": "proves",
-      "state": "new",
       "style": "call",
       "to": "book"
     },
     {
       "from": "rfc",
       "label": "states the rule",
-      "state": "new",
       "style": "data",
       "to": "asker"
     }
@@ -76,11 +76,12 @@
       "y": 120
     },
     {
-      "detail": "src/egress/ask.go: one per host:port, limits",
+      "detail": "src/egress/ask.go: by name; no local names; limits",
       "h": 60,
       "id": "book",
       "kind": "app",
       "name": "Question book",
+      "state": "changed",
       "w": 200,
       "x": 260,
       "y": 240
@@ -106,11 +107,12 @@
       "y": 240
     },
     {
-      "detail": "once, then pinned",
+      "detail": "only after a yes, once, then pinned",
       "h": 60,
       "id": "dns",
       "kind": "web",
       "name": "Resolver",
+      "state": "changed",
       "w": 160,
       "x": 520,
       "y": 120
@@ -129,8 +131,8 @@
       "h": 60,
       "id": "tests",
       "kind": "test",
-      "name": "Tests and benchmark",
-      "state": "new",
+      "name": "Tests",
+      "state": "changed",
       "w": 200,
       "x": 260,
       "y": 360
@@ -141,13 +143,13 @@
       "id": "rfc",
       "kind": "file",
       "name": "RFC 0061 section",
-      "state": "new",
+      "state": "changed",
       "w": 220,
       "x": 520,
       "y": 360
     }
   ],
-  "text": "Agent program (inside the sandbox)\nGate (CONNECT) (src/egress/gate.go: listed path unchanged)\nQuestion book (src/egress/ask.go: one per host:port, limits)\nAsker interface (outside the sandbox; only a test double so far)\nOwner (Term builds the real asker later)\nResolver (once, then pinned)\nPublic host\nTests and benchmark (ask_test.go (synctest), gate_bench_test.go) (new)\nRFC 0061 section (rules, limits, measured client waits) (new)\nAgent program → Gate (CONNECT): CONNECT\nGate (CONNECT) → Question book: not listed\nQuestion book → Asker interface: Question, 10 min\nAsker interface → Owner: yes or no\nGate (CONNECT) → Resolver: lookup\nGate (CONNECT) → Public host: listed or yes\nTests and benchmark → Question book: proves (new)\nRFC 0061 section → Asker interface: states the rule (new)",
+  "text": "Agent program (inside the sandbox)\nGate (CONNECT) (src/egress/gate.go: listed path unchanged)\nQuestion book (src/egress/ask.go: by name; no local names; limits) (changed)\nAsker interface (outside the sandbox; only a test double so far)\nOwner (Term builds the real asker later)\nResolver (only after a yes, once, then pinned) (changed)\nPublic host\nTests (ask_test.go (synctest), gate_bench_test.go) (changed)\nRFC 0061 section (rules, limits, measured client waits) (changed)\nAgent program → Gate (CONNECT): 1 CONNECT\nGate (CONNECT) → Question book: 2 not listed\nQuestion book → Asker interface: 3 ask by name (changed)\nAsker interface → Owner: yes or no\nGate (CONNECT) → Resolver: 4 lookup after yes (changed)\nGate (CONNECT) → Public host: 5 dial\nTests → Question book: proves\nRFC 0061 section → Asker interface: states the rule",
   "title": "Sandbox gate asks the owner before a new address",
   "width": 996
 }

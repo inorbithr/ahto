@@ -8,21 +8,25 @@ import (
 	"net/http"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
 
 // The gate asks the owner before a program reaches a host or port that is not listed
-// (RFC 0061, "Asking the owner"). An address the gate never dials is refused without a
-// question.
+// (RFC 0061, "Asking the owner"). No name that is not listed reaches the DNS before a yes:
+// a program chooses the name, so the lookup alone could carry data out. An address the
+// gate never dials, and a name that can only be local, are refused without a question.
 
 const (
 	askWait   = 12 * time.Second // how long a request waits for the answer
 	askFor    = 10 * time.Minute // how long a question stays open
 	askPerRun = 3                // questions open at once for one gate
 	askTotal  = 10               // questions open at once for all gates of the process
-	askNew    = 20               // different host and port pairs one gate looks up and asks about
+	askNew    = 20               // different host and port pairs one gate asks about
 )
 
 // Asker puts a question to the owner. It lives in the gate's own process, outside any
@@ -31,8 +35,9 @@ const (
 type Asker interface {
 	// Ask blocks until the owner answers or ctx ends, which it must honour: ctx ends at
 	// q.Until or when the gate closes, and withdraws the question. true lets the program
-	// reach q.Host and q.Port at q.Addrs for as long as this gate runs. An error means
-	// that nobody answered or nobody could be asked; a later try may ask again.
+	// reach q.Host and q.Port for as long as this gate runs. An error means that nobody
+	// answered or nobody could be asked; a later try may ask again. The owner must be
+	// shown q.Host in full, its end included: the program chose it.
 	Ask(ctx context.Context, q Question) (bool, error)
 }
 
@@ -45,11 +50,10 @@ type Question struct {
 	Project string // the project folder's name, not its path
 	Host    string
 	Port    uint16
-	Addrs   []netip.Addr // looked up once; only these are dialed after a yes
-	Reason  string       // "host not allowed" or "port not allowed"
-	Since   time.Time    // the first try
-	Until   time.Time    // the answer counts until then
-	Tries   func() int   // the tries so far; safe to call at any time
+	Reason  string     // "host not allowed" or "port not allowed"
+	Since   time.Time  // the first try
+	Until   time.Time  // the answer counts until then
+	Tries   func() int // the tries so far; safe to call at any time
 }
 
 // Asking turns asking on for a Gate. Run, Program, Pane and Project go into each Question.
@@ -82,11 +86,15 @@ type target struct {
 	port uint16
 }
 
+// lookup answers the addresses of a host the owner said yes to. It runs once, however
+// many requests call it.
+type lookup func() ([]netip.AddrPort, error)
+
 // question is one asking about one host and port, shared by every try while it is open.
 type question struct {
-	done  chan struct{} // closed when it ended; addrs and err are set before
-	addrs []netip.AddrPort
-	err   error // nil after a yes
+	done  chan struct{} // closed when it ended; err and look are set before
+	err   error         // nil after a yes
+	look  *lookup       // after a yes; under gate.mu once done is closed
 	until time.Time
 	tries atomic.Int32
 }
@@ -104,12 +112,29 @@ func (q *question) spent() bool {
 	}
 }
 
+// localSuffixes end the names that only a local resolver answers.
+var localSuffixes = [...]string{".localhost", ".local", ".internal", ".lan", ".home.arpa"}
+
+// localName reports whether h, a lowercase name without a trailing dot, can only be
+// local: a single label, or under one of localSuffixes.
+func localName(h string) bool {
+	return !strings.Contains(h, ".") ||
+		slices.ContainsFunc(localSuffixes[:], func(s string) bool { return strings.HasSuffix("."+h, s) })
+}
+
 // ask answers the addresses the owner allowed for host and port, or why there are none.
 // The first try raises the question; it and every other wait Asking.Wait for the end.
 func (gt *gate) ask(ctx context.Context, host string, port uint16, ip netip.Addr, literal bool, why string) ([]netip.AddrPort, error) {
 	no := func(more string) error { return &refused{status: http.StatusForbidden, reason: why + more} }
-	if !literal && !ValidName(host) {
+	switch {
+	case literal:
+		if r := gt.addrRefusal(ip); r != "" {
+			return nil, &refused{status: http.StatusForbidden, reason: "address refused: " + r}
+		}
+	case !ValidName(host):
 		return nil, no("") // the owner is only shown a name or an address
+	case localName(host):
+		return nil, no(", local name")
 	}
 	key := target{host, port}
 	gt.mu.Lock()
@@ -153,7 +178,10 @@ func (gt *gate) ask(ctx context.Context, host string, port uint16, ip netip.Addr
 	defer t.Stop()
 	select {
 	case <-q.done:
-		return q.addrs, q.err
+		if q.err != nil {
+			return nil, q.err
+		}
+		return gt.pinned(q, key, ip, literal)
 	case <-ctx.Done():
 	case <-gt.ctx.Done():
 	case <-t.C:
@@ -162,8 +190,7 @@ func (gt *gate) ask(ctx context.Context, host string, port uint16, ip netip.Addr
 		say: "ahto asked a person; try again before " + q.until.UTC().Format(time.RFC3339)}
 }
 
-// raise looks the host up once, asks the owner and ends q with the answer. A host with
-// no address the gate may dial is refused without a question.
+// raise asks the owner about key, by name, and ends q with the answer.
 func (gt *gate) raise(q *question, key target, ip netip.Addr, literal bool, why string) {
 	defer gt.running.Done()
 	defer func() {
@@ -173,22 +200,12 @@ func (gt *gate) raise(q *question, key target, ip netip.Addr, literal bool, why 
 		openQuestions.Add(-1)
 		close(q.done)
 	}()
-	ctx, cancel := context.WithTimeout(gt.ctx, gt.DialTimeout)
-	addrs, err := gt.resolve(ctx, key.host, key.port, ip, literal)
-	cancel()
-	if err != nil {
-		q.err = err
-		return
-	}
 	ask := Question{ID: rand.Text(), Run: gt.Ask.Run, Program: gt.Ask.Program, Pane: gt.Ask.Pane, Project: gt.Ask.Project,
 		Host: key.host, Port: key.port, Reason: why, Since: q.until.Add(-askFor), Until: q.until,
 		Tries: func() int { return int(q.tries.Load()) }}
-	for _, a := range addrs {
-		ask.Addrs = append(ask.Addrs, a.Addr())
-	}
 	ev := gt.log.With().Str("ask", ask.ID).Str("host", key.host).Uint16("port", key.port).Logger()
 	ev.Info().Str("reason", why).Msg("egress: gate asks the owner")
-	ctx, cancel = context.WithDeadline(gt.ctx, q.until)
+	ctx, cancel := context.WithDeadline(gt.ctx, q.until)
 	defer cancel()
 	yes, err := gt.Ask.Asker.Ask(ctx, ask)
 	switch {
@@ -200,8 +217,44 @@ func (gt *gate) raise(q *question, key target, ip netip.Addr, literal bool, why 
 		q.err = errSaidNo
 	default:
 		ev.Info().Str("answer", "yes").Msg("egress: gate question answered")
-		q.addrs = addrs
+		q.look = gt.lookUp(key, ip, literal)
 	}
+}
+
+// lookUp makes the one lookup of a host the owner allowed. It is bounded by the gate, not
+// by the request that happens to run it, since every try shares its answer.
+func (gt *gate) lookUp(key target, ip netip.Addr, literal bool) *lookup {
+	l := lookup(sync.OnceValues(func() ([]netip.AddrPort, error) {
+		ctx, cancel := context.WithTimeout(gt.ctx, gt.DialTimeout)
+		defer cancel()
+		return gt.resolve(ctx, key.host, key.port, ip, literal)
+	}))
+	return &l
+}
+
+// pinned answers the addresses of a host the owner said yes to: looked up by the first
+// request after the yes and kept for the run, so a later DNS answer changes nothing. A
+// failed lookup is not kept: the yes stays and the next request looks again.
+func (gt *gate) pinned(q *question, key target, ip netip.Addr, literal bool) ([]netip.AddrPort, error) {
+	gt.mu.Lock()
+	l := q.look
+	gt.mu.Unlock()
+	addrs, err := (*l)()
+	var no *refused
+	switch {
+	case errors.Is(err, errLookup):
+		gt.mu.Lock()
+		if q.look == l {
+			q.look = gt.lookUp(key, ip, literal)
+		}
+		gt.mu.Unlock()
+		return nil, &refused{status: errLookup.status, reason: errLookup.reason,
+			say: "ahto asked a person, who said yes, but the lookup failed; try again"}
+	case errors.As(err, &no):
+		return nil, &refused{status: no.status, reason: no.reason,
+			say: "ahto asked a person, who said yes, but the name has no address the gate may dial"}
+	}
+	return addrs, err
 }
 
 // tell refuses a CONNECT with say as the status line's reason and as the body: most
