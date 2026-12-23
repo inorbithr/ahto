@@ -70,6 +70,10 @@ is measured once a choice is made.
 A: `github.com/alex-pinkus/tree-sitter-swift v0.0.0-20261004031734-82bb3a533e08`. If upstream moves on
 and still has no tagged module with its parser, the way on is C. Asking upstream (D) is a separate question.
 
+The grammar's own Go test imports `github.com/tree-sitter/tree-sitter-swift/bindings/go`, which no version of that
+module has, and `go mod tidy` looks at such tests. `third_party/tree-sitter-swift` is an empty package under that path,
+in `go.mod` by a `replace`; no build of ahto has it.
+
 Every Swift parse passes one check, `swiftInput` in `src/parse/treesitter_swift.go`, called from
 `treeSitter`: a missing final newline is added in memory (line and byte positions stay those of the
 file; a file that ends in one is not copied), and a file with a zero byte is not parsed and is

@@ -182,6 +182,7 @@ require (
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/shopspring/decimal v1.6.0 // indirect
 	github.com/spaolacci/murmur3 v1.1.0 // indirect
+	github.com/tree-sitter/tree-sitter-swift v0.0.0-00010101000000-000000000000 // indirect
 	github.com/twpayne/go-geom v1.6.1 // indirect
 	github.com/whyrusleeping/go-keyspace v0.0.0-20160322163242-5b898ac5add1 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
@@ -211,3 +212,6 @@ require (
 )
 
 replace github.com/rs/xid => ./third_party/xid
+
+// Only the Swift grammar's own test imports it, and no version of it exists: see the stub.
+replace github.com/tree-sitter/tree-sitter-swift => ./third_party/tree-sitter-swift

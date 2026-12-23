@@ -45,3 +45,12 @@ dead address answers. `cli/identity_test.go`, `src/agenttap/tap_test.go` and
 `src/objstore/multipart_test.go` had the same pattern.
 
 All four now use `127.0.0.1:1`, which nobody serves, as many other tests do.
+
+# Addendum 2026-12-23: a step and its own parts were added up
+
+Diagram: none (one test, no part changed)
+
+`TestHeadLoadStepsLogged` failed once in CI: the whole load took 193 ms, "below the sum of the steps" of 202 ms. The steps
+`rust_lock_wait`, `rust_count` and `rust_derive` are parts of the step `rust` (`src/query/rustmod.go`), so their time was
+added twice. The rest of the load is usually longer than that and hid it. The test now leaves the parts out of the sum. The
+product did not change.
