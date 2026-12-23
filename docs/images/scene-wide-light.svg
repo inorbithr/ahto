@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 174" width="960" height="174" role="img"><title>One question about the function String of github.com/golang/example. The agent calls explain_symbol once. The answer: main calls it in hello/hello.go, line 68, and two tests use it. Russ Cox added it on 2023-07-28, and his commit says why. A second call, relevant_tests, gives the command that tests it.</title>
+<rect x="0.5" y="34.5" width="230" height="135" rx="10" fill="#fafafa" stroke="#dedede"/>
+<text x="2" y="18" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="14" font-weight="600" fill="#9a5600" xml:space="preserve">1</text>
+<text x="20" y="18" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="650" fill="#0a0a0a" xml:space="preserve">The agent asks once</text>
+<text x="18" y="64" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#0a0a0a" xml:space="preserve">explain_symbol</text>
+<text x="18" y="84" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#0a0a0a" xml:space="preserve">  name: String</text>
+<text x="18" y="120" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#6b6b6b" xml:space="preserve">What is it, who needs it</text>
+<text x="18" y="138" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#6b6b6b" xml:space="preserve">and why is it there?</text>
+<text x="18" y="156" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#6b6b6b" xml:space="preserve">One answer, 16 rows.</text>
+<rect x="243.5" y="34.5" width="230" height="135" rx="10" fill="#fafafa" stroke="#dedede"/>
+<text x="245" y="18" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="14" font-weight="600" fill="#9a5600" xml:space="preserve">2</text>
+<text x="263" y="18" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="650" fill="#0a0a0a" xml:space="preserve">Who needs it</text>
+<text x="261" y="64" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#6b6b6b" xml:space="preserve">caller</text>
+<text x="321" y="64" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#0a0a0a" xml:space="preserve">main</text>
+<text x="261" y="84" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#0a0a0a" xml:space="preserve">hello/hello.go:68</text>
+<text x="261" y="120" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#6b6b6b" xml:space="preserve">test</text>
+<text x="321" y="120" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#0a0a0a" xml:space="preserve">ExampleString</text>
+<text x="261" y="140" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#6b6b6b" xml:space="preserve">test</text>
+<text x="321" y="140" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#0a0a0a" xml:space="preserve">TestString</text>
+<rect x="486.5" y="34.5" width="230" height="135" rx="10" fill="#fafafa" stroke="#dedede"/>
+<text x="488" y="18" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="14" font-weight="600" fill="#9a5600" xml:space="preserve">3</text>
+<text x="506" y="18" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="650" fill="#0a0a0a" xml:space="preserve">Why it is there</text>
+<text x="504" y="58" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#6b6b6b" xml:space="preserve">Russ Cox, 2023-07-28</text>
+<rect x="500" y="70" width="3" height="88" rx="1.5" fill="#ff9e1b" stroke="none"/>
+<text x="512" y="81" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#0a0a0a" xml:space="preserve">We want to revive</text>
+<text x="512" y="99" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#0a0a0a" xml:space="preserve">golang.org/x/example as a</text>
+<text x="512" y="117" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#0a0a0a" xml:space="preserve">test case for an</text>
+<text x="512" y="135" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#0a0a0a" xml:space="preserve">experiment with a 'gonew'</text>
+<text x="512" y="153" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#0a0a0a" xml:space="preserve">command.</text>
+<rect x="729.5" y="34.5" width="230" height="135" rx="10" fill="#fafafa" stroke="#dedede"/>
+<text x="731" y="18" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="14" font-weight="600" fill="#9a5600" xml:space="preserve">4</text>
+<text x="749" y="18" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="650" fill="#0a0a0a" xml:space="preserve">What to test</text>
+<text x="747" y="64" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#0a0a0a" xml:space="preserve">go test ./hello/reverse</text>
+<text x="747" y="84" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#0a0a0a" xml:space="preserve">  -run '^TestString$'</text>
+<text x="747" y="120" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#6b6b6b" xml:space="preserve">A second call,</text>
+<text x="747" y="138" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#6b6b6b" xml:space="preserve">relevant_tests, gives the</text>
+<text x="747" y="156" font-family="Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#6b6b6b" xml:space="preserve">command for each test.</text>
+</svg>

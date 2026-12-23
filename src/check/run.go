@@ -23,6 +23,9 @@ type Result struct {
 	// Stored is true when a pass was recorded.
 	Stored bool
 	Err    error
+	// NoTests names what a passing test job says it ran no test of: Go packages, or the
+	// job itself for a cargo run whose targets all ran 0.
+	NoTests []string
 }
 
 // Run runs the checks that have no stored pass, up to jobs at a time, and records the
@@ -87,7 +90,7 @@ func (r *Repo) runOne(ctx context.Context, st State, w *prefixed) Result {
 	}
 	start := r.now()
 	cmd := exec.CommandContext(ctx, "sh", "-c", st.Check.Run) //nolint:gosec // G204: the command a check names in the repository's own checks file
-	res := r.execute(w, name, r.Dir, cmd, start)
+	res := r.execute(w, name, r.Dir, cmd, start, nil)
 	if res.Err != nil {
 		return res
 	}
@@ -188,6 +191,8 @@ type lineWriter struct {
 	name string
 	mu   sync.Mutex
 	buf  []byte
+	// see, when set, is shown each line.
+	see func(string)
 }
 
 func (l *lineWriter) Write(b []byte) (int, error) {
@@ -199,7 +204,7 @@ func (l *lineWriter) Write(b []byte) (int, error) {
 		if i < 0 {
 			break
 		}
-		l.p.line(l.name, string(l.buf[:i]))
+		l.line(string(l.buf[:i]))
 		l.buf = l.buf[i+1:]
 	}
 	return len(b), nil
@@ -209,9 +214,16 @@ func (l *lineWriter) flush() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.buf) > 0 {
-		l.p.line(l.name, string(l.buf))
+		l.line(string(l.buf))
 		l.buf = nil
 	}
+}
+
+func (l *lineWriter) line(s string) {
+	if l.see != nil {
+		l.see(s)
+	}
+	l.p.line(l.name, s)
 }
 
 // Mtime sets the modification time of every tracked regular file to the time of the last

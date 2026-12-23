@@ -62,4 +62,5 @@ a 32 box. One file per repository, and every copy reads it:
   include or read it.
 - ahto: one file, `ui/app/public/favicon.svg`. `ui/app/src/brand.tsx` reads its paths, stroke width and dot
   from it (`?raw` import), and `docs/images/logo.svg` is a copy that the test checks byte for byte.
+  `docs/images/picture.mjs`, which draws the pictures at the top of the README, reads that copy.
 - Term: one drawing (`AhtoMark`); the start page's quarter turn and the panel mark call it with a rotation.

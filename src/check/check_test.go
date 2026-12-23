@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -366,5 +367,29 @@ func TestPlanDocsOnly(t *testing.T) {
 	run(t, r, f)
 	if p := plan(); !p.DocsOnly || len(p.Misses) != 0 {
 		t.Fatalf("nothing missed: %+v", p)
+	}
+}
+
+// go test and cargo pass when no test ran; watchTests names what did not run.
+func TestWatchTests(t *testing.T) {
+	for _, c := range []struct {
+		cmd   string
+		lines []string
+		want  []string
+	}{
+		{"go", []string{"?   \tex/i\t[no test files]", "ok  \tex/a\t0.1s", "ok  \tex/k\t(cached) [no tests to run]"}, []string{"ex/i", "ex/k"}},
+		{"go", []string{"testing: warning: no tests to run", "ok  \tex/a\t0.1s"}, nil},
+		{"cargo", []string{"running 0 tests", "running 0 tests"}, []string{"job"}},
+		{"cargo", []string{"running 0 tests", "running 1 test"}, nil},
+		{"cargo", []string{"error: no lines"}, nil},
+		{"pytest", []string{"running 0 tests"}, nil},
+	} {
+		see, noTests := watchTests(Job{Name: "job", Args: []string{c.cmd}})
+		for _, l := range c.lines {
+			see(l)
+		}
+		if got := noTests(); !slices.Equal(got, c.want) {
+			t.Errorf("%s %q: %q, want %q", c.cmd, c.lines, got, c.want)
+		}
 	}
 }
