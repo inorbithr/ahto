@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -148,15 +149,7 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 		if err != nil {
 			return res, err
 		}
-		if o.SkipUnchanged && len(repair) == 0 {
-			c.w.abort()
-			res.RunID = ""
-			return res, c.run.Abort()
-		}
-		if err := c.writeRun(res, &counts{}); err != nil {
-			return res, err
-		}
-		return res, c.publish(ctx, lake.ManifestChange{Replace: repair})
+		return c.unchanged(ctx, res, repair)
 	}
 
 	// Step 5: fetch the selected refs and keep their tips.
@@ -194,6 +187,18 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 	if _, err := c.w.refUpdates.Write(c.refUpdateRows(updates)...); err != nil {
 		return res, err
 	}
+	st := lake.RepoState{LastSnapshot: snap.id, CompleteTips: c.state.CompleteTips, Diffed: c.state.Diffed}
+	if o.Depth == 0 {
+		// A whole-history run diffed every commit it listed, and ingest lists them all when
+		// the lake was not diffed yet.
+		st.CompleteTips, st.Diffed = union(c.state.CompleteTips, tips), true
+	}
+	// Step 4 cannot know a shallow crawl unchanged: a shallow tip is never complete, and
+	// another depth brings commits with the same refs. Its result can: no row, no seen id
+	// and the same state.
+	if c.w.empty() && len(seen.added) == 0 && !c.id.newRemote && reflect.DeepEqual(st, c.state) {
+		return c.unchanged(ctx, res, nil)
+	}
 	if err := c.writeRun(res, n2); err != nil {
 		return res, err
 	}
@@ -203,14 +208,24 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 	if err := seen.merge(c.run, change.Seen); err != nil {
 		return res, err
 	}
-	st := lake.RepoState{LastSnapshot: snap.id, CompleteTips: c.state.CompleteTips, Diffed: c.state.Diffed}
-	if o.Depth == 0 {
-		// A whole-history run diffed every commit it listed, and ingest lists them all when
-		// the lake was not diffed yet.
-		st.CompleteTips, st.Diffed = union(c.state.CompleteTips, tips), true
-	}
 	change.Repos = map[string]lake.RepoState{c.id.repo.RepoID: st}
 	return res, c.publish(ctx, change)
+}
+
+// unchanged ends a crawl that found nothing new: it publishes the run alone, with the
+// tables a repair replaces, or nothing at all when Options.SkipUnchanged is set and there is
+// no repair.
+func (c *crawler) unchanged(ctx context.Context, res Result, repair []string) (Result, error) {
+	res.Status = StatusUnchanged
+	if c.opt.SkipUnchanged && len(repair) == 0 {
+		c.w.abort()
+		res.RunID = ""
+		return res, c.run.Abort()
+	}
+	if err := c.writeRun(res, &counts{}); err != nil {
+		return res, err
+	}
+	return res, c.publish(ctx, lake.ManifestChange{Replace: repair})
 }
 
 // pointHead sets the mirror's HEAD to the baseline commit (the default branch's tip), which

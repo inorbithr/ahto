@@ -729,6 +729,46 @@ func TestUnchangedSyncWithNothingLeftSkipsTheParse(t *testing.T) {
 	t.Logf("unchanged sync, mean of %d: %s with the check, %s without (%s for the check)", n, with/n, without/n, (with-without)/n)
 }
 
+// TestShallowSyncStillParsesWhatIsLeft: a scheduled sync of a shallow repository with nothing
+// new publishes no crawl, and still parses the blobs an earlier parse left. A sync after that
+// publishes nothing at all.
+func TestShallowSyncStillParsesWhatIsLeft(t *testing.T) {
+	s := settings(t)
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	in, err := crawl.ResolveInputs(s, []string{"file://" + threeBlobs(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := Run(t.Context(), l, in[0], crawl.Options{Depth: 1}, RefreshOptions{NoParse: true}, zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, again, o, err := Again(l, first.RepoID, "test")
+	if err != nil || o.Depth != 1 {
+		t.Fatalf("the next sync has depth %d, %v; want the last run's 1", o.Depth, err)
+	}
+	o.SkipUnchanged = true
+	sync := func() string {
+		var out strings.Builder
+		res, err := Run(t.Context(), l, again, o, RefreshOptions{}, zerolog.New(&out))
+		if err != nil || res.Status != crawl.StatusUnchanged || res.RunID != "" {
+			t.Fatalf("scheduled sync with nothing new: %+v, %v", res, err)
+		}
+		return out.String()
+	}
+	if log := sync(); !strings.Contains(log, "parsed the new source files") {
+		t.Fatalf("the blobs that were left were not parsed, log:\n%s", log)
+	}
+	seq := l.Current().Seq
+	if sync(); l.Current().Seq != seq {
+		t.Fatalf("a sync with nothing left published manifest %d, the last was %d", l.Current().Seq, seq)
+	}
+}
+
 // TestShutdownDoesNotFailTheJob: a gateway that stops cancels the running job. That is not
 // a failure: the job is not failed, and the schedule is not delayed by retryAfter.
 func TestShutdownDoesNotFailTheJob(t *testing.T) {

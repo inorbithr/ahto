@@ -542,6 +542,11 @@ func absPaths(dir string, files []string) []string {
 // on a lake of ten repositories, against 1 to 3 ms grouped (#644). The schemas come from
 // the footers once per file and process (bySchema). If one cannot be read, it is
 // union_by_name over every file, as before.
+//
+// explicit_cardinality tells DuckDB how many rows a group has. On its own it takes the rows of
+// the first file times the number of files: with a small file first it took the 101 million
+// calls of a lake for 0.2 million, and kept them in memory for a join, not the few thousand
+// blobs on its other side (atlas/adr/0061).
 func readParquetOf(abs []string, place bool) string {
 	opts := ""
 	if place {
@@ -561,24 +566,38 @@ func readParquetOf(abs []string, place bool) string {
 	if err != nil {
 		return fmt.Sprintf("read_parquet(%s, union_by_name = true%s)", list(abs), opts)
 	}
+	read := func(g schemaGroup) string {
+		return fmt.Sprintf("read_parquet(%s, explicit_cardinality = %d%s)", list(g.paths), g.rows, opts)
+	}
 	if len(groups) == 1 {
-		return fmt.Sprintf("read_parquet(%s%s)", list(abs), opts)
+		return read(groups[0])
 	}
 	sels := make([]string, len(groups))
 	for i, g := range groups {
-		sels[i] = fmt.Sprintf("SELECT * FROM read_parquet(%s%s)", list(g), opts)
+		sels[i] = "SELECT * FROM " + read(g)
 	}
 	return "(" + strings.Join(sels, " UNION ALL BY NAME ") + ")"
 }
 
-// schemas is the schema of each file bySchema read, by absolute path. A lake file never
+// schemas is the fileSchema of each file bySchema read, by absolute path. A lake file never
 // changes once written (its name holds its manifest's sequence number and its run's id),
 // so one read serves every engine of the process.
 var schemas sync.Map
 
+type fileSchema struct {
+	schema string
+	rows   int64
+}
+
+// schemaGroup is files of one schema, and the rows of all of them.
+type schemaGroup struct {
+	paths []string
+	rows  int64
+}
+
 // bySchema groups paths by their files' schema, in the order each schema first appears,
 // reading the footers not read before side by side.
-func bySchema(paths []string) ([][]string, error) {
+func bySchema(paths []string) ([]schemaGroup, error) {
 	var g errgroup.Group
 	g.SetLimit(16)
 	for _, p := range paths {
@@ -586,29 +605,30 @@ func bySchema(paths []string) ([][]string, error) {
 			continue
 		}
 		g.Go(func() error {
-			s, err := parquet.FileSchema(p)
+			s, n, err := parquet.FileSchema(p)
 			if err != nil {
 				return err
 			}
-			schemas.Store(p, s)
+			schemas.Store(p, fileSchema{s, n})
 			return nil
 		})
 	}
 	if err := g.Wait(); err != nil {
 		return nil, err
 	}
-	var out [][]string
+	var out []schemaGroup
 	at := map[string]int{}
 	for _, p := range paths {
-		s, _ := schemas.Load(p)
-		k := s.(string)
-		i, ok := at[k]
+		v, _ := schemas.Load(p)
+		s := v.(fileSchema)
+		i, ok := at[s.schema]
 		if !ok {
 			i = len(out)
-			at[k] = i
-			out = append(out, nil)
+			at[s.schema] = i
+			out = append(out, schemaGroup{})
 		}
-		out[i] = append(out[i], p)
+		out[i].paths = append(out[i].paths, p)
+		out[i].rows += s.rows
 	}
 	return out, nil
 }

@@ -102,6 +102,9 @@ func (t *TableWriter[T]) roll(limit int64) error {
 	return nil
 }
 
+// Empty is whether no row was written: a file is opened with its first row.
+func (t *TableWriter[T]) Empty() bool { return t.w == nil }
+
 // Close finishes the open file, if any.
 func (t *TableWriter[T]) Close() error {
 	if t.w == nil || t.done {
