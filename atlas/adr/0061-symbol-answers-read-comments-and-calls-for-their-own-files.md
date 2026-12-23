@@ -392,3 +392,48 @@ file lists).
 `TestAgentAnswersDoNotDependOnTheHeadIndex` now compares all six lake-reading agent tools, names,
 paths, diffs and history, with and without the index, row by row.
 
+## Amendment, 2026-12-23: DuckDB is told how many rows a table has
+
+Diagram: none (one option of read_parquet, no part changed)
+
+**Found.** On a lake of ten repositories with golang/go, filling the index above took 20 to 39 s, all of
+DuckDB's 1,800 MB and 6.3 GB of temporary files, after each new manifest. Until it was done, questions
+read whole tables. DuckDB takes a table to have the rows of its first file times the number of files. The
+first of the 762 files of `calls` has a few rows, so it expected 0.6 million rows where there are 101
+million. A join then kept `calls` in memory and not the few thousand blobs it was joined with. The query
+that fills the index had this fault before the files were added to it; the added one made it three times
+worse.
+
+It starts with a compaction. On a second lake (2.76 million rows of `tree_files`, 1,428 branches) the join
+kept the right side in memory while `tree_files` was ten small files, and the wrong one after
+`ahto storage compact` had made one file of them. Told the rows, DuckDB keeps the right side on both.
+
+Rows DuckDB expected, on that lake (the other tables were within 16 percent, `advisory_versions` at 1.9
+times):
+
+| Table | Files | Rows | Expected before | Expected now |
+|---|---|---|---|---|
+| calls | 762 | 101,365,905 | 607,400 | 101,365,905 |
+| comments | 362 | 50,576,316 | 219,356 | 50,576,316 |
+| syntax_nodes | 1,584 | 1,623,046,040 | 18,039,096 | 1,623,046,040 |
+| fn_todo_count | 783 | 273,531 | 196,888,482 | 273,531 |
+
+**Decided.** `readParquetOf` gives each `read_parquet` the rows of its files (`explicit_cardinality`). They
+come from the footers it reads anyway, once per file and process. It holds for every table and every
+question, not only for the index, and the order of the files stays.
+
+**Measured** on a laptop, two threads, 1,800 MB for DuckDB:
+
+| | Before the files were added | With them | Told the rows |
+|---|---|---|---|
+| Filling the index | 6 to 8 s | 20 to 39 s | 2.1 to 2.6 s |
+| Memory of DuckDB | 1,717 MB | 1,717 MB | 110 to 123 MB |
+| Temporary files | 2.9 to 4.0 GB | 6.3 GB | none |
+
+The text of a query over 762 files costs the same as before (0.13 to 0.18 ms, 461 KB, 789 allocations).
+`TestReadParquetTellsTheRows` reads DuckDB's own estimate with a tiny file first, a big one first and two
+schemas. It also fails if a later DuckDB no longer takes the option.
+
+**Not taken.** A file of average size first: with one big file among many tiny ones the guess is still wrong
+by up to the number of files, and rows without an order come back in another one. Rewriting the one query
+helps the index only.

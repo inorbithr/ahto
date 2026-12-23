@@ -2,8 +2,11 @@ package query
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -63,5 +66,71 @@ func TestReadParquetOfGroupsBySchema(t *testing.T) {
 	}
 	if got := readParquetOf([]string{a, bad}, false); !strings.Contains(got, "union_by_name = true") {
 		t.Errorf("unreadable footer: %s", got)
+	}
+}
+
+// DuckDB must know how many rows a table has, whatever its first file: taking a big table for a
+// small one, a join keeps it in memory; taking a small one for big, it keeps the other side.
+func TestReadParquetTellsTheRows(t *testing.T) {
+	dir := t.TempDir()
+	db, err := sql.Open("duckdb", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	write := func(name, column string, rows int) string {
+		p := filepath.Join(dir, name)
+		if _, err := db.ExecContext(t.Context(), fmt.Sprintf("COPY (SELECT range::VARCHAR AS %s FROM range(%d)) TO '%s' (FORMAT parquet)", column, rows, p)); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	tiny, big, mid, other := write("tiny.parquet", "x", 1), write("big.parquet", "x", 90000), write("mid.parquet", "x", 500), write("other.parquet", "y", 70)
+	estimates := regexp.MustCompile(`~([\d,]+) rows`)
+	for _, c := range []struct {
+		name  string
+		files []string
+		want  string
+	}{
+		{"a tiny file first", []string{tiny, big, mid}, "90,501"},
+		{"a big file first", []string{big, tiny, mid}, "90,501"},
+		{"one file", []string{mid}, "500"},
+		{"two schemas", []string{tiny, other, big}, "90,001"},
+	} {
+		for _, place := range []bool{false, true} {
+			var key, plan string
+			if err := db.QueryRowContext(t.Context(), "EXPLAIN SELECT * FROM "+readParquetOf(c.files, place)).Scan(&key, &plan); err != nil {
+				t.Fatal(err)
+			}
+			if got := estimates.FindAllString(plan, -1); !slices.Contains(got, "~"+c.want+" rows") {
+				t.Errorf("%s, place %v: DuckDB expects %v, want %s", c.name, place, got, c.want)
+			}
+		}
+	}
+}
+
+// BenchmarkReadParquetOf is the text of a table of 762 files, their footers read: what every
+// query over it pays.
+func BenchmarkReadParquetOf(b *testing.B) {
+	db, err := sql.Open("duckdb", "")
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	first := filepath.Join(b.TempDir(), "f0.parquet")
+	if _, err := db.ExecContext(b.Context(), "COPY (SELECT 1 AS x) TO '"+first+"' (FORMAT parquet)"); err != nil {
+		b.Fatal(err)
+	}
+	files := []string{first}
+	for i := range 761 {
+		p := filepath.Join(filepath.Dir(first), fmt.Sprintf("f%d.parquet", i+1))
+		if err := os.Link(first, p); err != nil {
+			b.Fatal(err)
+		}
+		files = append(files, p)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		readParquetOf(files, true)
 	}
 }

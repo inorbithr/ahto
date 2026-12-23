@@ -730,9 +730,12 @@ func TestPhoneStreamTerminals(t *testing.T) {
 	if ev == nil || ev.TerminalId != "t1" || ev.FromPeer != r.kid.ID().String() {
 		t.Fatalf("event = %v", ev)
 	}
+	// The writer counts a frame out after the phone has it. The refusal above can still count, so
+	// the second push waits for the first frame: two in flight are the limit (phoneTermInFlight).
 	mustTermPush(t, r.hub, ev.RequestId, "t1", 0, "screen")
+	a := mustRecv(t, s).GetTerminalFrame()
 	mustTermPush(t, r.hub, ev.RequestId, "t1", 1, "more")
-	a, b := mustRecv(t, s).GetTerminalFrame(), mustRecv(t, s).GetTerminalFrame()
+	b := mustRecv(t, s).GetTerminalFrame()
 	if !a.Snapshot || string(a.Data) != "screen" || b.Seq != 1 || string(b.Data) != "more" {
 		t.Fatalf("frames = %v %v", a, b)
 	}
