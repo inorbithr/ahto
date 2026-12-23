@@ -160,18 +160,18 @@ func (s *Store) Stat(name string) (rows, size int64, err error) {
 
 // FileSchema is the schema of the file at path, from its footer: its columns in order, with
 // their types and repetition, as text. Two files with the same schema can be read as one
-// relation without unifying their columns by name.
-func FileSchema(path string) (string, error) {
+// relation without unifying their columns by name. rows is how many rows it has.
+func FileSchema(path string) (schema string, rows int64, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	defer func() { _ = f.Close() }()
 	pf, _, err := footer(f, path)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
-	return pf.Schema().String(), nil
+	return pf.Schema().String(), pf.NumRows(), nil
 }
 
 // footer opens the footer of f, named name in errors, without its page index or bloom

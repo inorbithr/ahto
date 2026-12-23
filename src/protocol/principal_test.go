@@ -181,7 +181,7 @@ func TestCallerOrigin(t *testing.T) {
 // for a loopback caller only.
 func TestCallerLoopbackMetadata(t *testing.T) {
 	for _, loop := range []bool{true, false} {
-		ctx := (&Caller{Loopback: loop}).outgoing(context.Background(), "p1", SurfaceMCP)
+		ctx := (&Caller{Loopback: loop}).outgoing(context.Background(), "p1", SurfaceMCP, false)
 		md, _ := metadata.FromOutgoingContext(ctx)
 		if got := md.Get(MDLoopback); (len(got) == 1 && got[0] == "1") != loop || len(got) > 1 {
 			t.Errorf("loopback %t: %q", loop, got)
@@ -201,7 +201,7 @@ func TestOutgoingCallerKeysReplaceAnyValue(t *testing.T) {
 	base := metadata.NewOutgoingContext(context.Background(), forged)
 	c := &Caller{Origin: "https://o", Client: "ua"}
 	in := func(ctx context.Context) context.Context {
-		md, _ := metadata.FromOutgoingContext(c.outgoing(ctx, "p1", SurfaceREST))
+		md, _ := metadata.FromOutgoingContext(c.outgoing(ctx, "p1", SurfaceREST, false))
 		return metadata.NewIncomingContext(context.Background(), md)
 	}
 	got := in(base)
@@ -236,14 +236,14 @@ func BenchmarkCallerOutgoing(b *testing.B) {
 		ctx := context.Background()
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = c.outgoing(ctx, "p1", SurfaceREST)
+			_ = c.outgoing(ctx, "p1", SurfaceREST, false)
 		}
 	})
 	b.Run("withTrace", func(b *testing.B) {
 		ctx := metadata.AppendToOutgoingContext(context.Background(), "x-trace-id", "t1")
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = c.outgoing(ctx, "p1", SurfaceREST)
+			_ = c.outgoing(ctx, "p1", SurfaceREST, false)
 		}
 	})
 }
@@ -258,7 +258,7 @@ func TestForgedLoopbackHeaderIgnored(t *testing.T) {
 	r.Header.Set(MDPerson, "p1")
 	r.Header.Set(MDAddr, "198.51.100.77")
 	c := callerOf(httptest.NewRecorder(), r, false)
-	md, _ := metadata.FromOutgoingContext(c.outgoing(r.Context(), "", SurfaceREST))
+	md, _ := metadata.FromOutgoingContext(c.outgoing(r.Context(), "", SurfaceREST, false))
 	if got := md.Get(MDLoopback); len(got) != 0 {
 		t.Errorf("forged loopback header reached the backend: %q", got)
 	}

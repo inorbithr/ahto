@@ -167,6 +167,12 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		c2.traitImpl = n.f("trait") != nil
 		return c2, true
 	case "mod_item":
+		if nm := n.f("name"); nm != nil && c.mod == "" {
+			if t.childMods == nil {
+				t.childMods = map[string]bool{}
+			}
+			t.childMods[t.text(nm)] = true
+		}
 		t.rustModDecl(n, c)
 		return t.rustMod(n, c, false), true
 	case "trait_item":
@@ -202,6 +208,7 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 	case "use_declaration":
 		first := len(t.res.Imports)
 		t.rustUse(n.f("argument"), "")
+		t.rustAddGlobs(first, c)
 		if t.rustPub(n) {
 			t.pubUse = append(t.pubUse, t.res.Imports[first:]...)
 			if !c.hidden {
@@ -236,6 +243,9 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 			callee, qual = t.text(fn.f("name")), t.text(fn.f("path"))
 		}
 		t.call(n, callee, qual, argCount(n.f("arguments")), c)
+		if fn != nil && fn.kind == "scoped_identifier" {
+			t.calls[len(t.calls)-1].path = true
+		}
 		return c, true
 	case "macro_definition":
 		t.rustMacroTests(n, c)
@@ -251,7 +261,16 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		} else {
 			t.call(n, t.text(m), "", 0, c)
 		}
+		t.calls[len(t.calls)-1].macro = true
+		from := len(t.calls)
 		t.rustTokens(n.kid("token_tree"), c)
+		// A mod written inside a macro has uses of its own that are not read, so no glob of
+		// the module around the macro answers its calls.
+		if strings.Contains(t.text(n), "mod ") {
+			for i := from; i < len(t.calls); i++ {
+				t.calls[i].macro = true
+			}
+		}
 		return c, false
 	case "type_identifier":
 		if n.field != "name" || n.parent.kind == "scoped_type_identifier" {
@@ -378,10 +397,12 @@ func (t *tsx) rustTokenCall(ks []*tsn, i int, c tctx) int {
 	switch {
 	case nx.kind == "!" && j+2 < len(ks) && ks[j+2].kind == "token_tree":
 		t.call(&tsn{start: ks[i].start, end: ks[j+2].end}, callee, qual, 0, c)
+		t.calls[len(t.calls)-1].macro = true
 		t.rustTokens(ks[j+2], c)
 		return j + 2
 	case nx.kind == "token_tree" && strings.HasPrefix(t.text(nx), "("):
 		t.call(&tsn{start: ks[i].start, end: nx.end}, callee, qual, tokenArgs(nx), c)
+		t.calls[len(t.calls)-1].path = len(segs) > 1 && qual == strings.Join(segs[:len(segs)-1], "::")
 		t.rustTokens(nx, c)
 		return j + 1
 	}
@@ -411,15 +432,7 @@ func tokenArgs(tt *tsn) int32 {
 // rustUseTokens adds the imports of one use tree, written as the tokens ks of a macro's
 // token tree, under prefix; at gives their position. It is rustUse for tokens.
 func (t *tsx) rustUseTokens(at *tsn, ks []*tsn, prefix string) {
-	join := func(a, b string) string {
-		switch {
-		case a == "":
-			return b
-		case b == "":
-			return a
-		}
-		return a + "::" + b
-	}
+	join := func(a, b string) string { return t.join(a, "::", b) }
 	path, alias, star := "", "", false
 	for i := 0; i < len(ks); i++ {
 		k := ks[i]
@@ -476,15 +489,7 @@ func (t *tsx) rustUse(n *tsn, prefix string) {
 	if n == nil {
 		return
 	}
-	join := func(s string) string {
-		switch {
-		case prefix == "":
-			return s
-		case s == "":
-			return prefix
-		}
-		return prefix + "::" + s
-	}
+	join := func(s string) string { return t.join(prefix, "::", s) }
 	switch n.kind {
 	case "use_as_clause":
 		p := join(t.text(n.f("path")))
@@ -968,7 +973,7 @@ func (t *tsx) jsImport(n *tsn) {
 				if alias != "" {
 					bind = alias
 				}
-				t.imp(s, p+"#"+name, alias, bind)
+				t.imp(s, t.member(p, name), alias, bind)
 			}
 		}
 	}
@@ -1053,9 +1058,9 @@ func pyVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		mod := t.text(n.f("module_name"))
 		join := func(s string) string {
 			if strings.HasSuffix(mod, ".") {
-				return mod + s
+				return t.join(mod, "", s)
 			}
-			return mod + "." + s
+			return t.join(mod, ".", s)
 		}
 		if w := n.kid("wildcard_import"); w != nil {
 			t.imp(n, mod, "", "*")
@@ -1193,7 +1198,7 @@ func (t *tsx) rustPub(n *tsn) bool {
 // is plain pub, a member of a trait, or in an impl of a trait (those carry no visibility
 // of their own and are public when the trait and the type are).
 func (t *tsx) rustExported(n *tsn, c tctx) bool {
-	if c.mod != "" && (t.rustPub(n) || c.iface || c.traitImpl) {
+	if c.mod != "" && len(c.mod) <= maxPath && (t.rustPub(n) || c.iface || c.traitImpl) {
 		t.rustModItem(n, c)
 	}
 	if c.hidden {
@@ -1298,10 +1303,10 @@ func (t *tsx) rustModDecl(n *tsn, c tctx) {
 	if t.rustPub(n) && !c.hidden {
 		kind = "pub_mod"
 	}
-	path := "self::" + name
-	if c.mod != "" {
-		path = "self::" + c.mod + "::" + name
+	if len(c.mod) > maxPath {
+		return
 	}
+	path := "self::" + t.join(c.mod, "::", name)
 	if p := t.rustPathAttr(n); p != "" {
 		path = p
 	}
@@ -1818,10 +1823,7 @@ func (t *tsx) rustMod(n *tsn, c tctx, asSym bool) tctx {
 		c = enter(c, idx, false)
 	}
 	c.hidden = c.hidden || !t.rustPub(n)
-	if c.mod != "" {
-		c.mod += "::"
-	}
-	c.mod += t.text(n.f("name"))
+	c.mod = t.join(c.mod, "::", t.text(n.f("name")))
 	return c
 }
 
@@ -1907,7 +1909,7 @@ func phpVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		prefix := ""
 		if g := n.kid("namespace_use_group"); g != nil {
 			if ns := n.kid("namespace_name"); ns != nil {
-				prefix = strings.TrimPrefix(t.text(ns), "\\") + "\\"
+				prefix = strings.TrimPrefix(t.text(ns), "\\")
 			}
 		}
 		var each func(k *tsn)
@@ -1918,7 +1920,7 @@ func phpVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 				if target == nil {
 					return
 				}
-				p := prefix + strings.TrimPrefix(t.text(target), "\\")
+				p := t.join(prefix, "\\", strings.TrimPrefix(t.text(target), "\\"))
 				alias := t.text(k.f("alias"))
 				bind := alias
 				if bind == "" {

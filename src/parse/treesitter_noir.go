@@ -105,12 +105,7 @@ func (t *tsx) noirPath(n *tsn) string {
 
 func (t *tsx) noirImport(n *tsn) {
 	p := t.noirPath(n)
-	join := func(s string) string {
-		if p == "" {
-			return s
-		}
-		return p + "::" + s
-	}
+	join := func(s string) string { return t.join(p, "::", s) }
 	if id := n.kid("identifier"); id != nil {
 		t.imp(n, join(t.text(id)), "", t.text(id))
 		return

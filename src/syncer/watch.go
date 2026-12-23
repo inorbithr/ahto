@@ -3,7 +3,6 @@ package syncer
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/internal/gitdir"
 	"github.com/inorbithr/ahto/src/lake"
 )
 
@@ -141,41 +141,8 @@ func refsPrint(dir string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// commonDir is the git directory that holds the refs of the repository at dir: dir/.git,
-// the directory a .git file points to (and its commondir, for a linked worktree), or dir
-// itself when it is bare.
+// commonDir is the git directory that holds the refs of the repository at dir.
 func commonDir(dir string) (string, error) {
-	gitDir := filepath.Join(dir, ".git")
-	fi, err := os.Stat(gitDir)
-	switch {
-	case err == nil && !fi.IsDir():
-		b, err := os.ReadFile(gitDir)
-		if err != nil {
-			return "", err
-		}
-		p, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir:")
-		if !ok {
-			return "", fmt.Errorf("%s: not a gitdir file", gitDir)
-		}
-		gitDir = filepath.Clean(rel(dir, strings.TrimSpace(p)))
-	case errors.Is(err, fs.ErrNotExist):
-		if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
-			return "", err
-		}
-		gitDir = dir
-	case err != nil:
-		return "", err
-	}
-	if b, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil { //nolint:gosec // G703: a folder the lake holds, read only
-		return filepath.Clean(rel(gitDir, strings.TrimSpace(string(b)))), nil
-	}
-	return gitDir, nil
-}
-
-// rel is p, taken from base when it is relative.
-func rel(base, p string) string {
-	if filepath.IsAbs(p) {
-		return p
-	}
-	return filepath.Join(base, p)
+	_, common, err := gitdir.Dirs(dir)
+	return common, err
 }

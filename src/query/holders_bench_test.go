@@ -1,6 +1,7 @@
 package query
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
@@ -50,6 +51,23 @@ func BenchmarkHoldersOfPath(b *testing.B) {
 	}
 	if _, err := e.HoldersOfPath(b.Context(), fresh(), "README.md"); err != nil { // warm the engine
 		b.Fatal(err)
+	}
+	res, err := e.SQL(b.Context(), "SELECT DISTINCT commit_oid FROM repo_commits ORDER BY 1 LIMIT 200")
+	if err != nil {
+		b.Fatal(err)
+	}
+	var commits []string
+	for _, r := range res.Rows {
+		commits = append(commits, r[0].(string))
+	}
+	for _, n := range []int{1, 200} {
+		b.Run(fmt.Sprintf("%d commits", n), func(b *testing.B) {
+			for b.Loop() {
+				if got, err := e.HoldersOfCommits(b.Context(), commits[:n]); err != nil || len(got) != n {
+					b.Fatal(len(got), err)
+				}
+			}
+		})
 	}
 	for _, path := range []string{"tokio/src/sync/notify.rs", "src/strings/builder.go", "README.md", "no/such/file.txt"} {
 		b.Run(path, func(b *testing.B) {

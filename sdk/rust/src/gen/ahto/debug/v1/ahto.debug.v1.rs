@@ -57,6 +57,11 @@ pub struct Build {
     /// Crash groups of this build.
     #[prost(int64, tag="10")]
     pub crashes: i64,
+    /// The lake's repositories that hold the commits this service and version sent. Empty when one
+    /// of them is in none, when a sender named no commit, and when the gateway shares every
+    /// repository with the caller: it is what the gateway goes by when it does not.
+    #[prost(string, repeated, tag="11")]
+    pub built_from: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// A service that sent anything.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -165,6 +170,11 @@ pub struct Span {
     /// From the code.* attributes, mapped to the lake. Unset when the span has none.
     #[prost(message, optional, tag="12")]
     pub code: ::core::option::Option<CodeRef>,
+    /// The lake's repositories that hold the commits this service and version sent. Empty when one
+    /// of them is in none, when a sender named no commit, and when the gateway shares every
+    /// repository with the caller: it is what the gateway goes by when it does not.
+    #[prost(string, repeated, tag="13")]
+    pub built_from: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// A trace in brief, as FindTraces lists it.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -196,6 +206,14 @@ pub struct TraceSummary {
     /// The build, as service.version.
     #[prost(string, tag="9")]
     pub version: ::prost::alloc::string::String,
+    /// The lake's repositories that hold the commits this service and version sent. Empty when one
+    /// of them is in none, when a sender named no commit, and when the gateway shares every
+    /// repository with the caller: it is what the gateway goes by when it does not.
+    #[prost(string, repeated, tag="10")]
+    pub built_from: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// built_from of the build error_message came from; empty too when there is no error message.
+    #[prost(string, repeated, tag="11")]
+    pub error_built_from: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// FindTracesRequest is the input of FindTraces.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -282,6 +300,11 @@ pub struct LogRecord {
     /// The probe whose hit this is (ahto.probe.id); empty for any other record.
     #[prost(string, tag="9")]
     pub probe_id: ::prost::alloc::string::String,
+    /// The lake's repositories that hold the commits this service and version sent. Empty when one
+    /// of them is in none, when a sender named no commit, and when the gateway shares every
+    /// repository with the caller: it is what the gateway goes by when it does not.
+    #[prost(string, repeated, tag="10")]
+    pub built_from: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// ListLogsRequest is the input of ListLogs.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -402,6 +425,11 @@ pub struct CrashSummary {
     /// report (ReportCrash) or otel (an exception event with exception.stacktrace).
     #[prost(string, tag="9")]
     pub source: ::prost::alloc::string::String,
+    /// The lake's repositories that hold the commits this service and version sent. Empty when one
+    /// of them is in none, when a sender named no commit, and when the gateway shares every
+    /// repository with the caller: it is what the gateway goes by when it does not.
+    #[prost(string, repeated, tag="10")]
+    pub built_from: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// ReportCrashRequest is the input of ReportCrash.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -529,6 +557,11 @@ pub struct Probe {
     /// Where the line is in the lake, when the build maps to a repository.
     #[prost(message, optional, tag="17")]
     pub code: ::core::option::Option<CodeRef>,
+    /// The lake's repositories that hold the commits this service and version sent. Empty when one
+    /// of them is in none, when a sender named no commit, and when the gateway shares every
+    /// repository with the caller: it is what the gateway goes by when it does not.
+    #[prost(string, repeated, tag="18")]
+    pub built_from: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// CreateProbeRequest is the input of CreateProbe.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -637,6 +670,11 @@ pub struct GetProbeSitesResponse {
     /// The lines with a site, in line order.
     #[prost(message, repeated, tag="3")]
     pub sites: ::prost::alloc::vec::Vec<ProbeSite>,
+    /// The lake's repositories that hold the commits this service and version sent. Empty when one
+    /// of them is in none, when a sender named no commit, and when the gateway shares every
+    /// repository with the caller: it is what the gateway goes by when it does not.
+    #[prost(string, repeated, tag="4")]
+    pub built_from: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// RemoveProbeRequest is the input of RemoveProbe.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

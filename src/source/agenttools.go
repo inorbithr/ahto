@@ -120,13 +120,16 @@ func (s *Server) agentTools() []function.Builtin {
 			Name: "relevant_tests", Title: "Relevant tests", Category: function.CategoryQuality, Pure: true,
 			Description: "The tests to run for a change (a diff, paths, a symbol name or a directory, read as impact reads them): the tests that call or use a changed symbol, nearest first, " +
 				"then the other test files in the changed directories. command is the line that runs it: go test, pytest, cargo test (with --manifest-path of the nearest Cargo.toml), or cd <package> && npx vitest run or npx jest on the test file (with -t '<title>' when the test is an it() or test() title that is plain words), gradle test --tests or mvn test -Dtest for Java and Kotlin, dotnet test --filter for C#, ctest -R for C and C++ (each from the nearest build file); only when the package shows its runner, and a name that is not plain words adds no filter; empty for other languages or when unsure. Rust tests inside src (mod tests, #[test]) and calls from tests/*.rs into another crate's src count.",
-			Tags:   []string{"agent", "tests", "change", "diff", "blast-radius", "review"},
-			Params: append(append([]function.Param{}, changeParams...), limitParam(200)),
+			Tags: []string{"agent", "tests", "change", "diff", "blast-radius", "review"},
+			Params: append(append([]function.Param{}, changeParams...), limitParam(200),
+				function.Param{Name: "reaches", Type: function.ParamChoice, Choices: []string{"no", "yes"}, Default: "no",
+					Description: "yes: fill the reaches column"}),
 			Columns: []function.Col{pathCol,
 				{Name: "line", Type: function.Int, Description: "the first line in the file that calls or uses the change; empty for a test file taken from the directory"},
 				{Name: "test", Type: function.Text, Description: "the test function that calls or uses the change; empty when none is known"},
 				{Name: "why", Type: function.Text, Description: "why the test is listed: calls or uses a changed symbol, or in the directory of the change; not_found: and a hint when nothing matched"},
-				{Name: "command", Type: function.Text, Description: "the go test, pytest, cargo test, npx vitest/jest, gradle, mvn, dotnet test or ctest line that runs it; empty for other languages"}},
+				{Name: "command", Type: function.Text, Description: "the go test, pytest, cargo test, npx vitest/jest, gradle, mvn, dotnet test or ctest line that runs it; empty for other languages"},
+				{Name: "reaches", Type: function.Text, Description: "with reaches=yes, the changed files whose symbols this test calls or uses, one per line; empty for a test taken from the directory"}},
 		}, agentQuery(relevantTests)),
 	}, s.runTools()...)
 }
@@ -307,7 +310,9 @@ const importRow = query.ImportRow
 // private use of the name in a module counts too; a call through that module path would
 // not compile, so nothing is lost. A use is a re-export when the path it names, read as
 // Rust reads it (crate::, self::, super:: or relative to the module it is in), is a module
-// that names the definition. A glob use (use a::*) re-exports all of a.
+// that names the definition. A glob use (use a::*) re-exports all of a. A module that uses
+// a module (use crate::index;) also names that module's items under it (a::index), which is
+// how a call reads them through use super::*: one step, outside the recursion.
 var rustExportsSQL = `WITH RECURSIVE ux AS (
   SELECT i.name, i.alias, fi.path, CASE WHEN i.name = '*' THEN i.path ELSE regexp_replace(i.path, '::[^:]*$', '') END AS up
   FROM imports i JOIN f fi ON fi.oid = i.blob_oid
@@ -319,7 +324,13 @@ var rustExportsSQL = `WITH RECURSIVE ux AS (
   SELECT r.blob_oid, r.idx, ` + modKey("u.path") + `
   FROM r JOIN d ON d.blob_oid = r.blob_oid AND d.idx = r.idx JOIN ux u ON u.name = d.name OR u.name = '*'
   WHERE ` + rustUseMod("u.path", "u.up") + ` = r.mk
-) SELECT * FROM r`
+), um AS (
+  SELECT ` + modKey("fi.path") + ` AS src, i.name, ` + rustUseMod("fi.path", "i.path") + ` AS target
+  FROM imports i JOIN f fi ON fi.oid = i.blob_oid
+  WHERE ` + extOf("fi.path") + ` IN (` + filerole.ExtsSQL(filerole.RustExts) + `) AND ` + importRow + ` AND i.name NOT IN ('', '*', '_')
+) SELECT * FROM r
+UNION
+SELECT r.blob_oid, r.idx, um.src || '/' || um.name FROM r JOIN um ON um.target = r.mk`
 
 // cratesSQL is crates: the package name of each Cargo.toml (dir, with a trailing slash and
 // empty at the root, and cn, the name with - for _), so a test that names its crate by the
@@ -332,21 +343,34 @@ FROM f JOIN blob_contents c ON c.blob_oid = f.oid WHERE f.path = 'Cargo.toml' OR
 // rustOf is the SQL that says the call or reference row x, in the file at path col, names
 // the definition d (a Rust item outside a type) through a module path: written whole
 // (tokio::task::coop::consume_budget(), qualifier tokio::task::coop), through a module
-// imported (use tokio::task; task::consume_budget()), or by the name imported (use
-// tokio::task::coop::consume_budget). The path starts at crate or at the name of the
-// crate d is in (tokio, written tokio_util for the directory tokio-util), and its module
-// names d, or re-exports it (rx).
+// imported (use tokio::task; task::consume_budget()), by the name imported (use
+// tokio::task::coop::consume_budget), or through a glob use its scope sees (use super::*,
+// use crate::a::*; the parser lists them in import_path of an unresolved call). The path
+// starts at crate or at the name of the crate d is in (tokio, written tokio_util for the
+// directory tokio-util), and its module names d, or re-exports it (rx).
 func rustOf(x, col string) string {
 	mod := `(CASE WHEN ` + x + `.resolution = 'import' AND ` + x + `.qualifier IS NULL THEN regexp_replace(` + x + `.import_path, '::[^:]*$', '')
       WHEN ` + x + `.resolution = 'import' THEN ` + x + `.import_path || CASE WHEN ` + pathRest(x+".qualifier") + ` = '' THEN '' ELSE '::' || ` + pathRest(x+".qualifier") + ` END
       WHEN ` + x + `.resolution = 'none' THEN ` + x + `.qualifier END)`
 	root := srcRoot("d.path")
+	// crate says the path p starts in the crate d is in.
+	crate := func(p string) string {
+		return `(` + pathHead(p) + ` = 'crate' AND ` + srcRoot(col) + ` = ` + root + `
+      OR replace(` + pathHead(p) + `, '_', '-') = regexp_extract(` + root + `, '([^/]+)/src$', 1)
+      OR replace(` + pathHead(p) + `, '_', '-') IN (SELECT cn FROM crates WHERE crates.dir = regexp_replace(` + root + `, 'src$', '')))`
+	}
+	glob := `(g.g || coalesce('::' || ` + x + `.qualifier, ''))`
+	named := func(mk string) string {
+		return `EXISTS (SELECT 1 FROM rx WHERE rx.blob_oid = d.blob_oid AND rx.idx = d.idx AND rx.mk = ` + mk + `)`
+	}
 	return `(d.container IS NULL AND ` + extOf(col) + ` IN (` + filerole.ExtsSQL(filerole.RustExts) + `) AND ` + extOf("d.path") + ` IN (` + filerole.ExtsSQL(filerole.RustExts) + `) AND ` + root + ` <> ''
-    AND ` + mod + ` IS NOT NULL
-    AND (` + pathHead(mod) + ` = 'crate' AND ` + srcRoot(col) + ` = ` + root + `
-      OR replace(` + pathHead(mod) + `, '_', '-') = regexp_extract(` + root + `, '([^/]+)/src$', 1)
-      OR replace(` + pathHead(mod) + `, '_', '-') IN (SELECT cn FROM crates WHERE crates.dir = regexp_replace(` + root + `, 'src$', '')))
-    AND EXISTS (SELECT 1 FROM rx WHERE rx.blob_oid = d.blob_oid AND rx.idx = d.idx AND rx.mk = ` + modAt(root, mod) + `))`
+    AND (` + mod + ` IS NOT NULL AND ` + crate(mod) + `
+      AND ` + named(modAt(root, mod)) + `
+    OR ` + x + `.resolution = 'none' AND ` + x + `.import_path IS NOT NULL AND EXISTS (
+      SELECT 1 FROM (SELECT unnest(string_split(` + x + `.import_path, ',')) AS g) g
+      JOIN rx ON rx.blob_oid = d.blob_oid AND rx.idx = d.idx
+      WHERE CASE WHEN ` + pathHead("g.g") + ` IN ('self', 'super') THEN rx.mk = ` + rustUseMod(col, glob) + `
+        ELSE ` + crate(glob) + ` AND rx.mk = ` + modAt(root, glob) + ` END)))`
 }
 
 // relImportOf is the SQL that says the call or reference row x, in the file at path col,
@@ -956,7 +980,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
     row_number() OVER (ORDER BY near, ` + callerKeys + `) FROM callers WHERE NOT ` + isTest("path"),
 		"callee": `
   SELECT 4, 'callee', d.path, min(c.start_line)::BIGINT, coalesce(c.qualifier || '.', '') || c.callee,
-    c.resolution || coalesce(' ' || c.import_path, '') || ', ' || count(*) || ' call(s)',
+    c.resolution || coalesce(' ' || CASE WHEN c.resolution <> 'none' THEN c.import_path END, '') || ', ' || count(*) || ' call(s)',
     row_number() OVER (ORDER BY min(c.start_line), coalesce(c.qualifier || '.', '') || c.callee, d.path, c.resolution, c.import_path)
   FROM d JOIN calls c ON c.blob_oid = d.blob_oid AND c.caller_idx = d.idx
   WHERE c.callee <> '' AND c.blob_oid IN (SELECT blob_oid FROM d)
@@ -1869,7 +1893,7 @@ func (x typeScope) query(name string) string {
 		join = `(c.sc <> '' AND ` + join + `) OR (c.sc = '' AND ` + folder("t.path") + ` = ` + folder("c.path") + `
     AND NOT regexp_matches(t.text, '` + x.scope + `'))`
 	}
-	return `SELECT t.path, 'names ' || c.ty || ` + where + ` AS why
+	return `SELECT t.path, 'names ' || c.ty || ` + where + ` AS why, c.path AS d_path
 FROM (SELECT * FROM (SELECT ch.path, regexp_extract(bc.text, '` + x.scope + `', 1) AS sc,
       unnest(list_distinct(list_append(regexp_extract_all(bc.text, '` + x.decl + `', 1), regexp_replace(ch.path, '^.*/|` + x.ext + `', '', 'g')))) AS ty
     FROM (` + changed + `) ch JOIN f ON f.path = ch.path JOIN blob_contents bc ON bc.blob_oid = f.oid
@@ -1885,15 +1909,15 @@ JOIN (SELECT f.path, bc.text FROM f JOIN blob_contents bc ON bc.blob_oid = f.oid
 // in name when the invocation says it, else empty). A call in the macro's body reaches every
 // test the macro makes, and a call in an invocation's arguments the tests of that invocation,
 // each at the invocation's line. A test of no known name is left to the whole-file rule.
-const macroTests = `SELECT cc.path, mc.start_line::BIGINT AS line, mc.name AS test, 'function' AS tk, 'calls ' || cc.d_name AS why, 0 AS near, true AS forced
+const macroTests = `SELECT cc.path, mc.start_line::BIGINT AS line, mc.name AS test, 'function' AS tk, 'calls ' || cc.d_name AS why, 0 AS near, true AS forced, cc.d_path
 FROM cc JOIN imports md ON md.blob_oid = cc.blob_oid AND md.kind = 'test_macro_def' AND cc.start_byte BETWEEN md.start_byte AND md.end_byte
 JOIN imports mc ON mc.blob_oid = cc.blob_oid AND mc.kind = 'test_macro_call' AND mc.path = md.name AND mc.name <> ''
 UNION ALL
-SELECT cc.path, mc.start_line::BIGINT, mc.name, 'function', 'calls ' || cc.d_name, 0, true
+SELECT cc.path, mc.start_line::BIGINT, mc.name, 'function', 'calls ' || cc.d_name, 0, true, cc.d_path
 FROM cc JOIN imports mc ON mc.blob_oid = cc.blob_oid AND mc.kind = 'test_macro_call' AND mc.name <> ''
   AND cc.start_byte BETWEEN mc.start_byte AND mc.end_byte
 UNION ALL
-SELECT x.cpath, x.line, x.cname, 'function', 'calls ' || cc.d_name, 0, true
+SELECT x.cpath, x.line, x.cname, 'function', 'calls ' || cc.d_name, 0, true, cc.d_path
 FROM cc JOIN mx x ON x.d_blob = cc.blob_oid AND cc.start_byte BETWEEN x.ds AND x.de AND x.cname <> ''`
 
 // macroLinks is mx: the invocations of a macro that sit in another Rust file than its
@@ -1993,39 +2017,45 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 			inFile += ` OR EXISTS (SELECT 1 FROM rmu WHERE rmu.path = u.path AND u.start_byte BETWEEN rmu.s AND rmu.e)`
 			p.sql("mt", macroTests)
 			mt = `
-  UNION ALL SELECT path, line, test, tk, why, near, forced, NULL::BIGINT FROM mt`
+  UNION ALL SELECT path, line, test, tk, why, near, forced, NULL::BIGINT, d_path FROM mt`
 		}
 	}
 	cs := ""
 	if names != "" {
 		cs = `
-  UNION ALL SELECT path, NULL::BIGINT, NULL::VARCHAR, 'file', why, 2, false, NULL::BIGINT FROM csn`
+  UNION ALL SELECT path, NULL::BIGINT, NULL::VARCHAR, 'file', why, 2, false, NULL::BIGINT, d_path FROM csn`
+	}
+	// reaches is which changed files a test reaches, asked for by `ahto check affected` so
+	// it knows the files no test covers.
+	reaches := "NULL::VARCHAR"
+	if call.Args["reaches"] == "yes" {
+		reaches = `string_agg(DISTINCT d_path, chr(10) ORDER BY d_path)`
 	}
 	p.sql("linked", `SELECT path, min(line)::BIGINT AS line, nullif(test, '') AS test, string_agg(DISTINCT why, ', ' ORDER BY why) AS why, min(near) AS near,
-  bool_or(tk = 'test') AS title
-FROM (SELECT path, line, caller AS test, ckind AS tk, 'calls ' || d_name AS why, near, false AS forced, start_byte::BIGINT AS start_byte FROM callers
-  UNION ALL SELECT path, line, "user", ukind, 'uses ' || d_name, 0, false, NULL::BIGINT FROM refs`+cs+mt+`) u
+  bool_or(tk = 'test') AS title, `+reaches+` AS reaches
+FROM (SELECT path, line, caller AS test, ckind AS tk, 'calls ' || d_name AS why, near, false AS forced, start_byte::BIGINT AS start_byte, d_path FROM callers
+  UNION ALL SELECT path, line, "user", ukind, 'uses ' || d_name, 0, false, NULL::BIGINT, d_path FROM refs`+cs+mt+`) u
 WHERE (forced OR `+isTestFile("path", need)+inFile+`) GROUP BY path, test`)
-	rows := `SELECT 0 AS o, 0 AS near, path, NULL::BIGINT AS line, name AS test, 'not_found: ' || detail AS why, false AS title FROM nf
+	rows := `SELECT 0 AS o, 0 AS near, path, NULL::BIGINT AS line, name AS test, 'not_found: ' || detail AS why, false AS title, NULL::VARCHAR AS reaches FROM nf
   UNION ALL
-  SELECT 1, near, path, line, test, why, title FROM linked
+  SELECT 1, near, path, line, test, why, title, reaches FROM linked
   UNION ALL
-  SELECT 2, 99, f.path, NULL, NULL, 'in the directory of the change', false
+  SELECT 2, 99, f.path, NULL, NULL, 'in the directory of the change', false, NULL::VARCHAR
   FROM f WHERE ` + isTestFile("f.path", need) + ` AND ` + dirOf("f.path") + ` IN (SELECT ` + dirOf("path") + ` FROM chg)
     AND f.path NOT IN (SELECT path FROM linked)`
 	// cut is the rows, nearest first and cut to the limit; the commands are built after the
 	// cut, so a regex runs on at most limit rows and not on every candidate row.
-	cut := `SELECT o, near, path, line, test, why, title FROM (
+	cut := `SELECT o, near, path, line, test, why, title, reaches FROM (
   ` + rows + `
 ) ORDER BY o, near, path, line NULLS FIRST LIMIT ` + limit(call)
 	if !need {
 		// A Go or Python tree: no manifest stage and no join; a projection keeps the order of the cut.
-		return `SELECT path, line, test, why, CASE WHEN o = 0 THEN NULL ELSE ` + testCommand("path", "test", "false", false) + ` END AS command FROM (` + cut + `)`, nil, nil
+		return `SELECT path, line, test, why, CASE WHEN o = 0 THEN NULL ELSE ` + testCommand("path", "test", "false", false) + ` END AS command, reaches FROM (` + cut + `)`, nil, nil
 	}
 	p.sql("rt", cut)
 	p.sql("manifests", manifests)
 	p.sql("near_manifests", nearManifests)
-	return `SELECT rt.path, rt.line, rt.test, rt.why, CASE WHEN rt.o = 0 THEN NULL ELSE ` + testCommand("rt.path", "rt.test", "rt.title", true) + ` END AS command
+	return `SELECT rt.path, rt.line, rt.test, rt.why, CASE WHEN rt.o = 0 THEN NULL ELSE ` + testCommand("rt.path", "rt.test", "rt.title", true) + ` END AS command, rt.reaches
 FROM ` + nearJoin + ` ORDER BY rt.o, rt.near, rt.path, rt.line NULLS FIRST`, nil, nil
 }
 

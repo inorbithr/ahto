@@ -185,25 +185,13 @@ func TestSwiftDeepTypeUses(t *testing.T) {
 		"nested functions": func(n int) string { return rep("func f() { A.b; ", n) + rep("}", n) + "\n" },
 	} {
 		t.Run(name, func(t *testing.T) {
-			took := func(n int) time.Duration {
-				b, best := []byte(src(n)), time.Duration(0)
-				for range 3 {
-					t0 := time.Now()
-					if r := Parse("Swift", b, Options{Tables: true}); r.Status != lake.ParseOK || len(r.Refs) < n {
-						t.Fatalf("status %s, %d uses of %d", r.Status, len(r.Refs), n)
-					}
-					if d := time.Since(t0); best == 0 || d < best {
-						best = d
-					}
+			TimeFitsSize(t, 2000, func(n int) time.Duration {
+				b, t0 := []byte(src(n)), time.Now()
+				if r := Parse("Swift", b, Options{Tables: true}); r.Status != lake.ParseOK || len(r.Refs) < n {
+					t.Fatalf("status %s, %d uses of %d", r.Status, len(r.Refs), n)
 				}
-				return best
-			}
-			took(500)
-			small, large := took(2000), took(8000)
-			t.Logf("%s and %s", small, large)
-			if large > 9*small {
-				t.Errorf("four times the source took %.1f times as long (%s, %s)", float64(large)/float64(small), small, large)
-			}
+				return time.Since(t0)
+			})
 		})
 	}
 }

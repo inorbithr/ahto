@@ -44,3 +44,12 @@ answer (RFC 0002).
 # Not covered
 
 - The API page of the web app was not opened against this build; its code uses the same topics.
+
+# 2026-12-23: a slow client gets a long answer
+
+Diagram: art-9ab576e9bdf2676a40a8 (artifacts/diagrams/ahto-an-mqtt-answer-goes-to-the-connection-that-asked.json)
+
+The 10 seconds were for a whole answer, and an answer has up to 4 MiB: a client on a line slower than 3.4 Mbit/s lost its
+connection in the middle of the longest ones. Now each 256 KiB of an answer has 10 seconds, so a client that takes 26 kB
+a second gets every answer, and one that takes nothing is still given up after 10 seconds. An answer of up to 256 KiB is
+written as before. `TestMQTTWriteTime` shows both in virtual time; with one limit for the whole answer the slow client fails.

@@ -327,6 +327,36 @@ func TestLessonWaysOut(t *testing.T) {
 	})
 }
 
+// Only a comment carries a role event (roleOpsQuery, op.lesson). An imported op of another kind whose
+// body looks like one is no entry of the role: no answer counts it, and the holder does not get it.
+func TestLessonIsACommentOnly(t *testing.T) {
+	st := lessonStore(t, "l-kind")
+	ctx := t.Context()
+	o := roleOp(t, "far", 1, st.wall(), &roleEvent{Event: "note", By: "l-kind", Epoch: epochOfSession("l-kind"), Kind: entryLesson, Key: "l-1", Text: "not an entry"})
+	o.Kind = "move"
+	o.ID = o.hash()
+	if _, err := st.Import(ctx, &taskv1.ImportRequest{Export: &taskv1.TaskExport{Format: Format, Ops: []*taskv1.Op{o.proto()}}}); err != nil {
+		t.Fatal(err)
+	}
+	for name, req := range map[string]*taskv1.GetRoleRequest{
+		"no token":  {Project: "term", Name: "lead"},
+		"the token": {Project: "term", Name: "lead", Token: tokenOfSession("l-kind")},
+	} {
+		out, err := st.GetRole(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := out.GetRole()
+		if n := len(r.GetEntries()) + int(r.GetLessonsWithheld()); n != 3 || strings.Contains(protojson.Format(r), "not an entry") {
+			t.Errorf("%s: %d entries, want the 3 the holder wrote: %v", name, n, r)
+		}
+	}
+	ex, err := st.Export(ctx, &taskv1.ExportRequest{})
+	if err != nil || ex.GetLessonsWithheld() != 1 || len(ex.GetExport().GetOps()) != 4 {
+		t.Errorf("export: %d ops, %d withheld, %v", len(ex.GetExport().GetOps()), ex.GetLessonsWithheld(), err)
+	}
+}
+
 // A backup: the default export says what it left out, one with include_private brings every
 // lesson into an empty store.
 func TestLessonBackupAndRestore(t *testing.T) {

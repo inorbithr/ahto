@@ -35,6 +35,17 @@ Issue 1837: make `TestInviteCodeTriesRace` catch a missing admit flag in the try
 
 The hook proves the two orderings of one right code against the wrong ones; interleavings inside the metadata file write are not covered. Linux CI is the arbiter.
 
+# Addendum 2026-12-23: a ratio of two times on a starved machine
+
+Diagram: none (tests, no part changed)
+
+`TestTablesOfManyItems` failed once in CI and once on a busy laptop: four times the items took 13.9 times as long. Measured on
+a Linux server, the parse of one line of 25,000 to 400,000 items takes 0.16 to 2.4 s, exactly in step with the size, also with
+eight processes at once. In the CI run all three tries of the larger size were slow and the smaller one was not: the test
+timed three of one size, then three of the other. Now `TimeFitsSize` times both sizes in turn, keeps the shortest of each and
+goes on for up to eight rounds until the ratio fits. The shortest times only get nearer to the true ones, so more rounds do
+not hide a parse that looks through everything for each item. The two tests that compared times use it.
+
 # Addendum 2026-12-23: the port of a closed server was given to the next one
 
 Diagram: art-8830fe0fcd673b0987c0 (artifacts/diagrams/dead-server-port.json)
@@ -54,3 +65,16 @@ Diagram: none (one test, no part changed)
 `rust_lock_wait`, `rust_count` and `rust_derive` are parts of the step `rust` (`src/query/rustmod.go`), so their time was
 added twice. The rest of the load is usually longer than that and hid it. The test now leaves the parts out of the sum. The
 product did not change.
+
+# Addendum 2026-12-23: a frame the phone already has still counted as queued
+
+Diagram: none (one test, no part changed)
+
+`TestPhoneStreamTerminals` failed once in CI: the second of two frames was refused with `TERMINAL_END_SLOW`.
+Two terminal frames may be in flight for a phone, and the writer counts a frame out after it has written it.
+On a busy machine the phone had the refusal from the step before while it still counted, so the first frame
+was the second in flight and the next one was refused. With the writer held up by 50 ms before it counts,
+the old test fails with that text in the first run and the new one passes ten of ten.
+
+The test now waits for the first frame before it pushes the second. That a refusal counts against the
+frames of another view of the same phone is a fault of its own and is fixed apart from this.
