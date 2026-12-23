@@ -86,6 +86,13 @@ never_share:
   that restarts or reloads with a bad entry keeps the list it had. A share or dispatch entry that
   names a listed repository outright stops the node starting; a wildcard entry is allowed and
   leaves the listed repositories out.
+- **A local folder** is listed as `file:` and its path, such as `file:/repos/closed-app`. The
+  entry and the repository match with or without a trailing `/.git` or `.git` on either side.
+  After a `*` a `.git` is part of the pattern.
+- At start the node logs each entry that matches no repository in its lake, so a misspelled one is
+  seen. The line stays in this node's log and refuses nothing.
+- To add a folder give its path (`ahto crawl /repos/closed-app`), not `file:/repos/closed-app`:
+  that form reads as an ssh address and is refused.
 - **Refused, not filtered.** Free SQL (`RunQuery`, `StreamQuery`) cannot be narrowed to some
   repositories, and a read with an empty repository that returns counts or authors (such as
   `ListAuthors`) has no rows to filter. A remote caller is refused these while the lake holds a
@@ -95,6 +102,7 @@ never_share:
 - **A removed repository stays on the list.** `ahto repo rm` and `ahto storage gc` take the rows of
   a repository out of the lake. Tasks, artifacts and pictures that name it stay, and they are judged
   as before: gc keeps the id, the identity key and the name in `forgotten.json` in the lake's folder.
+  Installing a bundle keeps that file as it is on your machine.
 - `never_share` needs sign-in on a gateway others reach: with `public` or `protocol.allow_remote`
   and no authority member the node refuses to start, because it could not tell a caller from you.
 - You, on this machine, read them as before.

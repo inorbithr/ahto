@@ -110,7 +110,7 @@ func TestSecurityRoutes(t *testing.T) {
 				if b.Version == nil {
 					t.Fatal("explain_symbol has no Version: its cached answers outlive an advisory sync")
 				}
-				return b.Version()
+				return b.Version("")
 			}
 		}
 		t.Fatal("no explain_symbol built-in")

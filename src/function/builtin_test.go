@@ -139,7 +139,7 @@ func TestBuiltinCacheVersion(t *testing.T) {
 	ctx := context.Background()
 	version := "feeds-1"
 	b := words()
-	b.Version = func() string { return version }
+	b.Version = func(string) string { return version }
 	s, err := NewServer(ServerOptions{Dir: t.TempDir(), Builtins: []Builtin{b}, CompileDir: compileDir})
 	if err != nil {
 		t.Fatal(err)

@@ -1,6 +1,8 @@
 package query_test
 
 import (
+	"fmt"
+	"regexp"
 	"slices"
 	"testing"
 
@@ -133,5 +135,111 @@ AND x.blob_oid IN (SELECT oid FROM tree_files WHERE tree_oid = $2 AND path IS NO
 	r2.KeepFrom(r)
 	if _, ok := r2.HeadUses(head, query.UseSymbols, "Handle"); ok {
 		t.Fatal("HeadUses answered from the index of the state before")
+	}
+}
+
+// TestHeadRowsReadsItsOwnFiles checks, on a lake of two repositories that call the same name,
+// that HeadRows opens only the files that hold the asked repository's rows and gives the rows of
+// the whole table for its head files, and that HeadUsesOf is the uses of every name a file declares.
+func TestHeadRowsReadsItsOwnFiles(t *testing.T) {
+	w := laketest.TempLake(t)
+	s := w.Settings()
+	var rows []lake.RepositoryRow
+	for i, body := range []string{"package a\n\nfunc One() {}\n\nfunc Two() { One() }\n", "package b\n\nfunc One() {}\n\nfunc Six() { One(); One() }\n"} {
+		src := gittest.Init(t)
+		gittest.Commit(t, src, "a.go", body, "first")
+		gittest.Commit(t, src, "b.go", fmt.Sprintf("package x%d\n\nfunc Far() { One(); Two(); Six(); f := One; _ = f }\n", i), "second")
+		in, err := crawl.ResolveInputs(s, []string{src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := crawl.Crawl(t.Context(), w, in[0], crawl.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := query.Derive(t.Context(), w); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := parse.Run(t.Context(), w, parse.RunOptions{NoSyntaxNodes: true}); err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, lake.RepositoryRow{RepoID: res.RepoID, DisplayName: res.Repository})
+	}
+	e, err := query.Open(t.Context(), laketest.ReopenRead(t, w))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	var repos []*query.Repo
+	for _, row := range rows {
+		r, err := e.Repo(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		repos = append(repos, r)
+	}
+	head, err := repos[0].Head(t.Context(), "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repos[1].Head(t.Context(), "commit"); err != nil { // IndexHeads takes the heads that are known
+		t.Fatal(err)
+	}
+	all := func(string) bool { return true }
+	if _, ok := repos[0].HeadRows(head, query.UseCalls); ok {
+		t.Fatal("HeadRows answered before the index was built")
+	}
+	if _, ok := repos[0].HeadUsesOf(head, query.UseCalls, all); ok {
+		t.Fatal("HeadUsesOf answered before the index was built")
+	}
+	if err := e.IndexHeads(t.Context(), repos); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.IndexHeadUses(t.Context(), repos); err != nil {
+		t.Fatal(err)
+	}
+	read := func(from string, r *query.Repo) (out []string, files map[string]bool) {
+		files = map[string]bool{}
+		err := e.Each(t.Context(), `SELECT x::VARCHAR FROM `+from+` x WHERE x.blob_oid IN (SELECT oid FROM tree_files WHERE tree_oid = $1)`,
+			[]any{query.HeadTreeForTest(r)}, func(row []any) error { out = append(out, row[0].(string)); return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range regexp.MustCompile(`'([^']+\.parquet)'`).FindAllStringSubmatch(from, -1) {
+			files[m[1]] = true
+		}
+		slices.Sort(out)
+		return out, files
+	}
+	for use, table := range map[query.Use]string{query.UseCalls: "calls", query.UseRefs: "symbol_refs", query.UseSymbols: "symbols"} {
+		var seen []map[string]bool
+		for i, r := range repos {
+			c, err := r.Head(t.Context(), "commit")
+			if err != nil {
+				t.Fatal(err)
+			}
+			from, ok := r.HeadRows(c, use)
+			if !ok {
+				t.Fatalf("%s of repository %d: HeadRows cannot say at the head", table, i)
+			}
+			got, files := read(from, r)
+			if want, _ := read(table, r); len(want) == 0 || !slices.Equal(got, want) {
+				t.Fatalf("%s of repository %d: HeadRows gives %d rows, the table %d", table, i, len(got), len(want))
+			}
+			seen = append(seen, files)
+		}
+		for f := range seen[0] {
+			if seen[1][f] {
+				t.Errorf("%s: both repositories read %s", table, f)
+			}
+		}
+	}
+	// a.go of the first repository declares One and Two: a.go and b.go call them, and no file calls
+	// what b.go declares (Far).
+	if got, ok := repos[0].HeadUsesOf(head, query.UseCalls, func(p string) bool { return p == "a.go" }); !ok || len(got) != 2 {
+		t.Errorf("a.go: its symbols are called from %d files (%v), want 2", len(got), ok)
+	}
+	if got, ok := repos[0].HeadUsesOf(head, query.UseCalls, func(p string) bool { return p == "b.go" }); !ok || got == nil || len(got) != 0 {
+		t.Errorf("b.go: its symbols are called from %v (%v), want none", got, ok)
 	}
 }

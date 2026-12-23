@@ -1,0 +1,171 @@
+{
+  "artifact": "art-2172cfb9fd24d8c6c3df",
+  "edges": [
+    {
+      "from": "gc",
+      "label": "rewrites",
+      "style": "data",
+      "to": "shadow"
+    },
+    {
+      "from": "gc",
+      "label": "rewrites",
+      "style": "data",
+      "to": "fn"
+    },
+    {
+      "from": "bundle",
+      "label": "carries over",
+      "state": "changed",
+      "style": "data",
+      "to": "names"
+    },
+    {
+      "from": "callers",
+      "label": "ask",
+      "style": "call",
+      "to": "barred"
+    },
+    {
+      "from": "start",
+      "label": "ask",
+      "state": "new",
+      "style": "call",
+      "to": "barred"
+    },
+    {
+      "from": "serve",
+      "label": "signal",
+      "state": "changed",
+      "style": "event",
+      "to": "reload"
+    }
+  ],
+  "height": 576,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "also with nothing removed",
+      "h": 60,
+      "id": "gc",
+      "kind": "app",
+      "name": "storage gc",
+      "state": "changed",
+      "w": 180,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "removed and unlisted names dropped",
+      "h": 60,
+      "id": "shadow",
+      "kind": "db",
+      "name": "deps_shadow",
+      "state": "changed",
+      "w": 220,
+      "x": 280,
+      "y": 20
+    },
+    {
+      "detail": "rows of dropped and unlisted blobs",
+      "h": 60,
+      "id": "fn",
+      "kind": "db",
+      "name": "function tables",
+      "state": "changed",
+      "w": 220,
+      "x": 280,
+      "y": 100
+    },
+    {
+      "detail": "unreadable old lake: stops",
+      "h": 60,
+      "id": "bundle",
+      "kind": "app",
+      "name": "bundle install",
+      "state": "changed",
+      "w": 180,
+      "x": 20,
+      "y": 200
+    },
+    {
+      "detail": "its own, and the old lake's names",
+      "h": 60,
+      "id": "names",
+      "kind": "db",
+      "name": "removed names list",
+      "state": "changed",
+      "w": 220,
+      "x": 280,
+      "y": 200
+    },
+    {
+      "detail": "identity, agents, bundle, forge sync",
+      "h": 60,
+      "id": "callers",
+      "kind": "app",
+      "name": "never_share callers",
+      "w": 180,
+      "x": 20,
+      "y": 300
+    },
+    {
+      "detail": "git directory trimmed, any case",
+      "h": 60,
+      "id": "barred",
+      "kind": "key",
+      "name": "neverShared",
+      "state": "changed",
+      "w": 220,
+      "x": 280,
+      "y": 300
+    },
+    {
+      "detail": "logs entries that match no repository",
+      "h": 60,
+      "id": "start",
+      "kind": "app",
+      "name": "gateway start",
+      "state": "new",
+      "w": 180,
+      "x": 20,
+      "y": 400
+    },
+    {
+      "detail": "file:/dir refused, give the path",
+      "h": 60,
+      "id": "url",
+      "kind": "app",
+      "name": "repository address",
+      "state": "changed",
+      "w": 220,
+      "x": 280,
+      "y": 400
+    },
+    {
+      "detail": "SIGHUP, p2p off",
+      "h": 60,
+      "id": "serve",
+      "kind": "gateway",
+      "name": "serve",
+      "state": "changed",
+      "w": 180,
+      "x": 20,
+      "y": 500
+    },
+    {
+      "detail": "no terminal: log; terminal: end",
+      "h": 60,
+      "id": "reload",
+      "kind": "app",
+      "name": "log line or end",
+      "state": "changed",
+      "w": 220,
+      "x": 280,
+      "y": 500
+    }
+  ],
+  "text": "storage gc (also with nothing removed) (changed)\ndeps_shadow (removed and unlisted names dropped) (changed)\nfunction tables (rows of dropped and unlisted blobs) (changed)\nbundle install (unreadable old lake: stops) (changed)\nremoved names list (its own, and the old lake's names) (changed)\nnever_share callers (identity, agents, bundle, forge sync)\nneverShared (git directory trimmed, any case) (changed)\ngateway start (logs entries that match no repository) (new)\nrepository address (file:/dir refused, give the path) (changed)\nserve (SIGHUP, p2p off) (changed)\nlog line or end (no terminal: log; terminal: end) (changed)\nstorage gc → deps_shadow: rewrites\nstorage gc → function tables: rewrites\nbundle install → removed names list: carries over (changed)\nnever_share callers → neverShared: ask\ngateway start → neverShared: ask (new)\nserve → log line or end: signal (changed)",
+  "title": "ahto storage gc, bundle install and reload signal",
+  "width": 516
+}
