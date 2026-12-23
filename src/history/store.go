@@ -5,9 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -54,9 +52,6 @@ type Store struct {
 	full     atomic.Bool
 }
 
-// compactSuffix is the file a rewrite is made in, beside the store.
-const compactSuffix = ".compact"
-
 // Open opens (or makes) the store file, finishes a forget a stop left unfinished and ends
 // what is past its end. The file is private: its folder is this user's alone and the file
 // is 0600 (duckdb.StoreFile).
@@ -82,7 +77,7 @@ func Open(ctx context.Context, s Settings, o Options) (*Store, error) {
 	// What a stop left behind holds history: a rewrite that did not finish, and spilled
 	// pages. They go only once the file is ours: before that they may be those of the
 	// process that holds it.
-	if err := removeAll(s.Path+compactSuffix, s.Path+compactSuffix+".wal", s.Path+".tmp"); err != nil {
+	if err := st.file.RemoveLeftovers(); err != nil {
 		_ = st.Close()
 		return nil, fmt.Errorf("history store %s: %w", s.Path, err)
 	}
@@ -103,15 +98,6 @@ func (st *Store) start(ctx context.Context) error {
 	return st.sweepAll(ctx)
 }
 
-func removeAll(paths ...string) error {
-	for _, p := range paths {
-		if err := os.RemoveAll(p); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // Close closes the file and removes what DuckDB spilled beside it.
 func (st *Store) Close() error {
 	st.mu.Lock()
@@ -122,7 +108,7 @@ func (st *Store) Close() error {
 	if st.db != nil {
 		err = errors.Join(err, st.db.Close())
 	}
-	return errors.Join(err, removeAll(st.file.Path+".tmp"))
+	return errors.Join(err, os.RemoveAll(st.file.Path+".tmp"))
 }
 
 // reopen opens the file when a rewrite left it shut; the caller holds mu. A caller that
@@ -228,75 +214,14 @@ func (st *Store) write(ctx context.Context, fn func(conn *sql.Conn, tx *sql.Tx) 
 }
 
 // compact rewrites the file, so it holds no byte of a removed row; the caller holds mu.
-// The new file is made beside the old one, then takes its name.
 func (st *Store) compact(ctx context.Context) error {
-	path := st.file.Path
-	next := path + compactSuffix
-	if err := removeAll(next, next+".wal"); err != nil {
-		return err
+	closed, err := st.file.Rewrite(ctx, st.db)
+	if closed {
+		// A failure to open again leaves no handle, and the next use tries again.
+		st.db = nil
+		err = errors.Join(err, st.reopen(ctx))
 	}
-	if err := st.copyTo(ctx, next); err != nil {
-		return errors.Join(err, removeAll(next, next+".wal"))
-	}
-	if err := errors.Join(os.Chmod(next, 0o600), syncPath(next)); err != nil {
-		return err
-	}
-	// From here the handle is gone: a failure to open again leaves none, and the next use
-	// tries again.
-	err := st.db.Close()
-	st.db = nil
-	// The old write-ahead log holds old rows and must not be read into the new file.
-	if err == nil {
-		err = removeAll(path + ".wal")
-	}
-	if err == nil {
-		err = os.Rename(next, path)
-	}
-	if err == nil {
-		err = syncPath(filepath.Dir(path))
-	}
-	return errors.Join(err, st.reopen(ctx), removeAll(next, next+".wal"))
-}
-
-func (st *Store) copyTo(ctx context.Context, next string) (err error) {
-	conn, err := st.db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.Close() }()
-	var current string
-	if err := conn.QueryRowContext(ctx, "SELECT current_database()").Scan(&current); err != nil {
-		return err
-	}
-	// ATTACH and COPY take no parameters: the path is the operator's setting and the name
-	// is DuckDB's own, both quoted.
-	for _, q := range []string{
-		"CHECKPOINT",
-		"ATTACH '" + strings.ReplaceAll(next, "'", "''") + "' AS history_next",
-	} {
-		if _, err := conn.ExecContext(ctx, q); err != nil {
-			return err
-		}
-	}
-	// Also when the copy fails, on a full disk say: still attached, the name would stop
-	// every later rewrite.
-	defer func() {
-		_, detachErr := conn.ExecContext(context.WithoutCancel(ctx), "DETACH history_next")
-		err = errors.Join(err, detachErr)
-	}()
-	_, err = conn.ExecContext(ctx, `COPY FROM DATABASE "`+strings.ReplaceAll(current, `"`, `""`)+`" TO history_next`) //nolint:gosec // the name is DuckDB's own, quoted
 	return err
-}
-
-func syncPath(path string) error {
-	f, err := os.Open(path) //nolint:gosec // the store's own file or folder
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	return errors.Join(f.Sync(), f.Close())
 }
 
 // marks is "?, ?, ?" for n parameters.
