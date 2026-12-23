@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/inorbithr/ahto/src/egress"
+	"github.com/inorbithr/ahto/src/internal/datadir"
 	"github.com/inorbithr/ahto/src/internal/gitdir"
 	"github.com/inorbithr/ahto/src/sandbox"
 )
@@ -154,7 +156,14 @@ func DefaultPolicy(set OSSandbox, task Task, run, goos string) (sandbox.Policy, 
 	p.Write = append(p.Write, write...)
 	p.Read = append(p.Read, read...)
 	p.Sealed = sealed
-	return p.Resolve()
+	if p, err = p.Resolve(); err != nil {
+		return p, err
+	}
+	// A link outside the writable folders, such as /tmp on macOS, needs no holding.
+	p.Sealed = slices.DeleteFunc(p.Sealed, func(s string) bool {
+		return !slices.ContainsFunc(p.Write, func(w string) bool { return datadir.Within(s, w) })
+	})
+	return p, nil
 }
 
 // gitPaths are what the repository at dir adds to a policy: write is the common git
@@ -188,12 +197,21 @@ func gitPaths(dir string, isolated bool) (write, read, sealed []string, err erro
 		return nil, nil, nil, fmt.Errorf("%s: commondir points at %s", git, common)
 	}
 	// keep holds names in a git folder: what is there is read only, the rest is sealed.
+	var broken []error
 	keep := func(dir string, names ...string) {
 		for _, n := range names {
-			if p := filepath.Join(dir, n); exists(p) {
+			p := filepath.Join(dir, n)
+			// A link is held by its own name, so that it is not swapped, and by what it
+			// leads to, which Resolve answers for one that is there.
+			links, end, err := followLinks(p)
+			sealed = append(sealed, links...)
+			switch {
+			case err != nil:
+				broken = append(broken, err)
+			case exists(p):
 				read = append(read, p)
-			} else {
-				sealed = append(sealed, p)
+			default:
+				sealed = append(sealed, end)
 			}
 		}
 	}
@@ -235,7 +253,41 @@ func gitPaths(dir string, isolated bool) (write, read, sealed []string, err erro
 			return nil, nil, nil, err
 		}
 	}
-	return write, read, sealed, nil
+	return write, read, sealed, errors.Join(broken...)
+}
+
+// followLinks are the links met on the way from path, in order, and where the way ends,
+// which need not exist.
+func followLinks(path string) (links []string, end string, err error) {
+	for range 40 {
+		to, at := "", ""
+		parts := strings.Split(path, string(filepath.Separator))
+		cur := string(filepath.Separator)
+		for i, part := range parts[1:] {
+			cur = filepath.Join(cur, part)
+			fi, err := os.Lstat(cur)
+			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+				return links, path, nil
+			}
+			if err != nil {
+				return links, path, err
+			}
+			if fi.Mode()&fs.ModeSymlink == 0 {
+				continue
+			}
+			dest, err := os.Readlink(cur)
+			if err != nil {
+				return links, path, err
+			}
+			at, to = cur, filepath.Join(append([]string{gitdir.From(filepath.Dir(cur), dest)}, parts[i+2:]...)...)
+			break
+		}
+		if at == "" {
+			return links, path, nil
+		}
+		links, path = append(links, at), to
+	}
+	return links, path, fmt.Errorf("%s: too many links", path)
 }
 
 func exists(p string) bool {

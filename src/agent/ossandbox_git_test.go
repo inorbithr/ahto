@@ -83,3 +83,30 @@ func TestGitNamesHeld(t *testing.T) {
 	}
 	held(t, p, git+"/hooks", git+"/info", git+"/modules/lib/hooks", git+"/modules/lib/info", git+"/worktrees/w/gitdir")
 }
+
+// TestGitLinkHeld proves a name that is a link is held itself, with what it leads to,
+// and that a link to nothing is held too.
+func TestGitLinkHeld(t *testing.T) {
+	base := gitBase(t)
+	a := checkout(t, filepath.Join(base, "a"))
+	git := a + "/.git"
+	put(t, a+"/tools/h")
+	if err := os.RemoveAll(git + "/hooks"); err != nil {
+		t.Fatal(err)
+	}
+	for link, to := range map[string]string{"hooks": "../tools", "info": "../via", "config.worktree": "../none"} {
+		if err := os.Symlink(to, filepath.Join(git, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("tools", a+"/via"); err != nil {
+		t.Fatal(err)
+	}
+	p := gitPolicy(t, OSSandbox{}, a)
+	held(t, p, git+"/hooks", a+"/tools", git+"/info", a+"/via", git+"/config.worktree", a+"/none")
+	for _, name := range []string{git + "/hooks", git + "/info", a + "/via", git + "/config.worktree"} {
+		if !slices.Contains(p.Sealed, name) {
+			t.Errorf("the link's own name is not held: %s", name)
+		}
+	}
+}
