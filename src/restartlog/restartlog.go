@@ -49,6 +49,9 @@ type record struct {
 	MemCurrent uint64 `json:"mem_current,omitempty"`
 	MemLimit   uint64 `json:"mem_limit,omitempty"`
 	OOMKill    uint64 `json:"oom_kill,omitempty"`
+	// MachineOOMKill is the kernel's count for the whole machine in the boot named Boot.
+	MachineOOMKill uint64 `json:"machine_oom_kill,omitempty"`
+	Boot           string `json:"boot,omitempty"`
 	// Listen is the address the running gateway listens on, for a client command run beside
 	// it that was given no --listen. A clean stop clears it.
 	Listen string `json:"listen,omitempty"`
@@ -168,7 +171,7 @@ func report(rec record, now time.Time, o Options, cg sysmem.Cgroup) Report {
 		o.Window = DefaultWindow
 	}
 	rep := Report{Starts: o.Starts, Window: o.Window, Cgroup: cg, Linux: o.Linux,
-		Last: sysmem.Cgroup{Limit: rec.MemLimit, Current: rec.MemCurrent, OOMKill: rec.OOMKill}}
+		Last: sysmem.Cgroup{Limit: rec.MemLimit, Current: rec.MemCurrent, OOMKill: rec.OOMKill, MachineOOMKill: rec.MachineOOMKill, Boot: rec.Boot}}
 	if rec.Clean || len(rec.Starts) == 0 {
 		return rep
 	}
@@ -208,6 +211,7 @@ func Begin(path string, o Options) (*Run, Report, error) {
 
 func (r *Run) note(cg sysmem.Cgroup) {
 	r.rec.MemCurrent, r.rec.MemLimit, r.rec.OOMKill = cg.Current, cg.Limit, cg.OOMKill
+	r.rec.MachineOOMKill, r.rec.Boot = cg.MachineOOMKill, cg.Boot
 }
 
 func (r *Run) write() error {
@@ -258,22 +262,42 @@ func (r *Run) Stop() error {
 	return r.write()
 }
 
+// machineKills is how many programs the kernel killed for memory on the whole machine since
+// the last run's record, and whether that is known: both counts were read, in one boot.
+func (r Report) machineKills() (n uint64, known bool) {
+	if r.Cgroup.Boot == "" || r.Cgroup.Boot != r.Last.Boot || r.Cgroup.MachineOOMKill < r.Last.MachineOOMKill {
+		return 0, false
+	}
+	return r.Cgroup.MachineOOMKill - r.Last.MachineOOMKill, true
+}
+
 // Cause is the likely cause of the unclean end of the last run, from what the record kept
-// of its cgroup: an out-of-memory kill the kernel counted, a run last seen at its memory
-// limit, no container limit at all, or, when none of those shows, the plain fact that
-// nothing in the record explains it (the process was killed from outside or it crashed).
+// of its cgroup and of the machine: an out-of-memory kill the kernel counted, a run last seen
+// at its memory limit, a machine that ran out of memory or was started again, no container
+// limit at all, or, when none of those shows, the plain fact that nothing in the record
+// explains it. Only the machine's count can rule memory out: the cgroup of a container is
+// made anew at every restart, so its own count starts at 0 again (issue 1334).
 func (r Report) Cause() string {
+	kills, known := r.machineKills()
 	switch {
 	case r.OOMRose:
 		return fmt.Sprintf("the cgroup counted %d out-of-memory kills (it was %d), the container's memory limit is %s: raise --memory or lower lake.limits.query_memory (AHTO_LAKE_LIMITS_QUERY_MEMORY), lake.limits.search_memory (AHTO_LAKE_LIMITS_SEARCH_MEMORY) and GOMEMLIMIT",
 			r.Cgroup.OOMKill, r.Last.OOMKill, perf.ByteSize(r.Cgroup.Limit))
-	case r.Cgroup.Limit > 0 && r.Last.Limit > 0 && r.Last.Current*10 >= r.Last.Limit*9:
+	case r.Cgroup.Limit > 0 && r.Last.Limit > 0 && r.Last.Current*10 >= r.Last.Limit*9 && (!known || kills > 0):
 		return fmt.Sprintf("the last run held %s of its %s memory limit when it was last seen, so the kernel most likely killed it for memory: raise --memory or lower lake.limits.query_memory (AHTO_LAKE_LIMITS_QUERY_MEMORY), lake.limits.search_memory (AHTO_LAKE_LIMITS_SEARCH_MEMORY) and GOMEMLIMIT",
 			perf.ByteSize(r.Last.Current), perf.ByteSize(r.Last.Limit))
+	case kills > 0:
+		return fmt.Sprintf("the kernel killed programs for memory (%d of them) on this machine since the last run was last seen, which then held %s: most likely the whole machine ran out of memory and this process was one of them. Give the machine more memory, run less beside it, or lower lake.limits.query_memory (AHTO_LAKE_LIMITS_QUERY_MEMORY) and lake.limits.search_memory (AHTO_LAKE_LIMITS_SEARCH_MEMORY)",
+			kills, perf.ByteSize(r.Last.Current))
+	case known:
+		return fmt.Sprintf("the kernel killed no program for memory on this machine since the last run was last seen, which then held %s: it ended without a signal or a log line the process could write (SIGKILL from outside, a runtime stop, or a fatal runtime error such as a stack overflow, a concurrent map access or an exhausted heap)",
+			perf.ByteSize(r.Last.Current))
+	case r.Cgroup.Boot != "" && r.Last.Boot != "" && r.Cgroup.Boot != r.Last.Boot:
+		return fmt.Sprintf("the machine was started again since the last run was last seen, which then held %s: a restart of the machine ends every program on it", perf.ByteSize(r.Last.Current))
 	case r.Cgroup.Limit == 0 && r.Linux:
 		return "this process has no container memory limit, so a memory kill is the whole machine's: set --memory on the container and lake.limits.query_memory (AHTO_LAKE_LIMITS_QUERY_MEMORY), lake.limits.search_memory (AHTO_LAKE_LIMITS_SEARCH_MEMORY) and GOMEMLIMIT"
 	}
-	return fmt.Sprintf("no out-of-memory kill was counted and the last run held %s of its memory limit, so the cgroup did not kill it: it ended without a signal or a log line the process could write (SIGKILL from outside, a host or runtime stop, or a fatal runtime error; read the container's exit code with docker inspect before the next restart)",
+	return fmt.Sprintf("the cause is not known: the last run held %s when it was last seen, and the count of out-of-memory kills starts again with a new container, so it does not rule memory out. It ended without a signal or a log line the process could write (SIGKILL from outside, a host or runtime stop, or a fatal runtime error; read the container's exit code with docker inspect before the next restart)",
 		perf.ByteSize(r.Last.Current))
 }
 
