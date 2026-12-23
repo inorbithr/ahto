@@ -47,6 +47,7 @@ message GetPullsResponse {
   google.protobuf.Timestamp read_at = 2; // the last read that succeeded
   repeated Pull pulls = 3;
   string problem = 4;                 // why the read after read_at failed; empty when it did not
+  repeated int32 missing = 5;         // named numbers that GitHub does not answer
 }
 message WatchPullsResponse {
   string repo = 1;
@@ -54,6 +55,7 @@ message WatchPullsResponse {
   repeated Pull pulls = 3;            // the first message: all; after it: those that differ, often none
   string problem = 4;
   bool all = 5;                       // pulls is all of them, not only those that differ
+  repeated int32 missing = 6;         // named numbers that GitHub does not answer, in every message
 }
 message Pull {
   int32 number = 1;
@@ -88,8 +90,8 @@ message PullReview {
 - **One reader for each repository**, started by the first listener and ended with the last. It reads every 60 seconds.
   All listeners share it; the numbers they name are read together. Nothing is read while nobody listens, and nothing is
   written to the lake.
-- **A read at once.** A new stream and a `GetPulls` read at once, unless the last read is less than 5 seconds old: then
-  that one is the answer. So a client that wants to know now calls `GetPulls`.
+- **A read at once.** A new stream and a `GetPulls` read at once, unless the last read is less than 5 seconds old and held
+  the numbers asked for: then that one is the answer. So a client that wants to know now calls `GetPulls`.
 - **State, not events.** What differs is found between two reads. After a break the first message has everything, so no
   step that matters is lost; the steps in between are.
 - **Off until listed.** `source.pulls.repos` is a list of globs over `host/path`, as `tasks.issues.repos` is, empty by
