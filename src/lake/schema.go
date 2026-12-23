@@ -194,7 +194,7 @@ func DisplayName(name, key string) string {
 	if !ok || name != key {
 		return name
 	}
-	base := strings.TrimSuffix(path.Base(p), ".git")
+	base := strings.TrimSuffix(path.Base(strings.TrimSuffix(p, "/.git")), ".git")
 	if base == "" || base == "." || base == "/" || strings.HasSuffix(base, ":") {
 		return name
 	}

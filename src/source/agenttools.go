@@ -477,7 +477,7 @@ func inPath(col string, call function.BuiltinCall) (string, []any) {
 // Elsewhere it scans the table for the name.
 func addRule(p *parts, r *query.Repo, c git.OID, call function.BuiltinCall) {
 	name, container, fromName, _ := symbolName(call)
-	if h := headUses(r, c, query.UseSymbols, name); h.ok {
+	if h := usesOfName(r, c, name)(query.UseSymbols); h.ok {
 		p.sql("nsb", `SELECT `+nsymCols+` FROM symbols WHERE true`+h.in("blob_oid"))
 		p.sql("nsym", `SELECT * FROM nsb WHERE name = ?`, name)
 	} else {
@@ -618,7 +618,7 @@ func callSitesSQL(l langs, name string, h headBlobs) string {
     WHEN ` + dirOf("cf.path") + ` = d.dir THEN 1
     WHEN di.blob_oid IS NOT NULL THEN 2
     ELSE 3 END AS near0
-FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
+FROM d JOIN ` + h.from("calls") + ` c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
 LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '' AND container IS NOT NULL) dd
   JOIN imports i ON ` + importRow + ` AND ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
 WHERE d.kind <> 'field'` + nameIs("c.callee", name) + h.in("c.blob_oid") + ` AND ` + where
@@ -667,7 +667,7 @@ func refSitesSQL(l langs, name string, h headBlobs) string {
 	sel := func(where string) string {
 		return `SELECT d.path AS d_path, d.line AS d_line, d.name AS d_name, rf.path, x.start_line::BIGINT AS line,
   x.kind, x.blob_oid, x.symbol_idx
-FROM d JOIN symbol_refs x ON x.name = d.name JOIN f rf ON rf.oid = x.blob_oid
+FROM d JOIN ` + h.from("symbol_refs") + ` x ON x.name = d.name JOIN f rf ON rf.oid = x.blob_oid
 WHERE d.container IS NULL AND d.kind <> 'field'` + nameIs("x.name", name) + h.in("x.blob_oid") + ` AND ` + where
 	}
 	base := useOf("x", "rf.path")
@@ -694,6 +694,15 @@ func nameIs(col, name string) string {
 type headBlobs struct {
 	oids []string
 	ok   bool
+	rows string // the table narrowed to the head's lake files, "" when they are not known
+}
+
+// from is the FROM item of table t: its rows in the head's lake files, else all of it.
+func (h headBlobs) from(t string) string {
+	if h.rows != "" {
+		return h.rows
+	}
+	return t
 }
 
 // in is " AND col IN (...)", " AND false" for a name no head file uses, or nothing when the
@@ -712,22 +721,38 @@ func (h headBlobs) in(col string) string {
 	return " AND " + col + " IN (" + strings.Join(q, ", ") + ")"
 }
 
-// headUses is the head files that call, refer to or declare name at c (use); the zero
-// value when there is no name or the index cannot answer.
-func headUses(r *query.Repo, c git.OID, use query.Use, name string) headBlobs {
-	if name == "" {
-		return headBlobs{}
+// useFiles is the head files that may hold a use (use) of the definitions a question is about:
+// the zero value when the index cannot say.
+type useFiles func(use query.Use) headBlobs
+
+// usesOfName is useFiles of the one name every definition has; the zero value without a name.
+func usesOfName(r *query.Repo, c git.OID, name string) useFiles {
+	return func(use query.Use) headBlobs {
+		rows, _ := r.HeadRows(c, use)
+		if name == "" {
+			return headBlobs{rows: rows}
+		}
+		oids, ok := r.HeadUses(c, use, name)
+		return headBlobs{oids, ok, rows}
 	}
-	oids, ok := r.HeadUses(c, use, name)
-	return headBlobs{oids, ok}
+}
+
+// usesOfFiles is useFiles of every definition in the files in reports true for (a change of
+// whole files, or of lines in them).
+func usesOfFiles(r *query.Repo, c git.OID, in func(path string) bool) useFiles {
+	return func(use query.Use) headBlobs {
+		rows, _ := r.HeadRows(c, use)
+		oids, ok := r.HeadUsesOf(c, use, in)
+		return headBlobs{oids, ok, rows}
+	}
 }
 
 // addUses adds callers and refs, the calls of and references to the definitions d, each
 // only when asked, and, for a tree with Rust, rx, the Rust modules that name them. name is
 // the one name of every row of d (the name param of explain_symbol), or "" when d holds
-// several (the symbols a diff changes). r and c find the head files that use name
-// (headUses), so a read of the head scans only those.
-func addUses(p *parts, r *query.Repo, c git.OID, l langs, callers, refs bool, name string) {
+// several (the symbols a diff changes). of finds the head files that use them, so a read of
+// the head scans only those: without it every call of every repository in the lake is read.
+func addUses(p *parts, l langs, callers, refs bool, name string, of useFiles) {
 	if !callers && !refs {
 		return
 	}
@@ -739,14 +764,14 @@ func addUses(p *parts, r *query.Repo, c git.OID, l langs, callers, refs bool, na
 	}
 	var files []string
 	if callers {
-		p.sql("cc", callSitesSQL(l, name, headUses(r, c, query.UseCalls, name)))
+		p.sql("cc", callSitesSQL(l, name, of(query.UseCalls)))
 		files = append(files, "SELECT blob_oid FROM cc")
 	}
 	if refs {
-		p.sql("rc", refSitesSQL(l, name, headUses(r, c, query.UseRefs, name)))
+		p.sql("rc", refSitesSQL(l, name, of(query.UseRefs)))
 		files = append(files, "SELECT blob_oid FROM rc")
 	}
-	p.sql("us", `SELECT blob_oid, idx, kind, name, container, signature FROM symbols WHERE blob_oid IN (`+strings.Join(files, " UNION ")+`)`)
+	p.sql("us", `SELECT blob_oid, idx, kind, name, container, signature FROM `+of(query.UseSymbols).from("symbols")+` WHERE blob_oid IN (`+strings.Join(files, " UNION ")+`)`)
 	if callers {
 		p.sql("callers", callersSQL)
 	}
@@ -916,7 +941,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 		}
 	}
 	name, _, _, _ := symbolName(call)
-	addUses(p, r, c, l, callers, refs, name)
+	addUses(p, l, callers, refs, name, usesOfName(r, c, name))
 	// Each section in one shape (section, path, line, name, detail), ranked within it.
 	branches := map[string]string{
 		"definition": `
@@ -1226,6 +1251,7 @@ func addChange(ctx context.Context, r *query.Repo, c git.OID, call function.Buil
 	if err := files(ctx, r, c, p, true, ""); err != nil {
 		return 0, err
 	}
+	var changed func(path string) bool // whether a file is one of chg
 	switch target {
 	case targetSymbol:
 		addRule(p, r, c, call)
@@ -1234,8 +1260,10 @@ func addChange(ctx context.Context, r *query.Repo, c git.OID, call function.Buil
 	default:
 		if target == targetPath {
 			path := strings.Trim(call.Args["path"], "/")
+			changed = func(f string) bool { return f == path || strings.HasPrefix(f, path+"/") }
 			p.sql("chg", `SELECT path, 0::BIGINT AS lo, ?::BIGINT AS hi FROM f WHERE path = ? OR starts_with(path, ? || '/')`, int64(maxLine), path, path)
 		} else {
+			changed = func(f string) bool { return slices.ContainsFunc(ranges, func(g lineRange) bool { return g.path == f }) }
 			values := make([]string, len(ranges))
 			var args []any
 			for i, g := range ranges {
@@ -1245,7 +1273,8 @@ func addChange(ctx context.Context, r *query.Repo, c git.OID, call function.Buil
 			p.sql("chg", `SELECT * FROM (VALUES `+strings.Join(values, ", ")+`) v(path, lo, hi)`, args...)
 		}
 		// d is the changed symbols: each declaration a range overlaps, fields left to their type.
-		addSymbols(p, "d", `FROM chg JOIN f ON f.path = chg.path JOIN symbols s ON s.blob_oid = f.oid
+		syms, _ := r.HeadRows(c, query.UseSymbols)
+		addSymbols(p, "d", `FROM chg JOIN f ON f.path = chg.path JOIN `+headBlobs{rows: syms}.from("symbols")+` s ON s.blob_oid = f.oid
 WHERE s.kind <> 'field' AND s.start_line <= chg.hi AND s.end_line >= chg.lo
 QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.lo) = 1`)
 	}
@@ -1256,11 +1285,12 @@ QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.l
 	if l, err = defLangs(ctx, r, c, call, p, l); err != nil {
 		return 0, err
 	}
-	name := ""
+	name, of := "", usesOfFiles(r, c, changed)
 	if target == targetSymbol {
 		name, _, _, _ = symbolName(call)
+		of = usesOfName(r, c, name)
 	}
-	addUses(p, r, c, l, true, true, name)
+	addUses(p, l, true, true, name, of)
 	p.sql("touched", `SELECT DISTINCT h.commit_oid FROM h WHERE h.path IN (SELECT path FROM chg)`)
 	return target, nil
 }

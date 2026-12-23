@@ -26,7 +26,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/multiformats/go-multiaddr v0.16.1
 	github.com/multiformats/go-multistream v0.6.1
-	github.com/parquet-go/parquet-go v0.33.1
+	github.com/parquet-go/parquet-go v0.34.0
 	github.com/pb33f/libopenapi v0.45.5
 	github.com/pb33f/libopenapi-validator v0.17.1
 	github.com/pelletier/go-toml/v2 v2.4.3

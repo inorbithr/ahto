@@ -92,7 +92,8 @@ hash. Two projects holding one hash share one file.
 per op (`{op}`, the same `ArtifactOp` the writes answer; never blob bytes). It is the fan-out of `WatchTasks`, not a
 second one: both follow the op log by row, woken by the one change signal a write already sends, so a writer pays
 nothing per watcher and nothing at all with no watcher. With no `after_hlc` it streams from now on; with one, the
-ops after it first (log order), then the live ones, with no gap and no duplicate. `project` (a root task) or
+ops after it first (in clock order, with those that reached the node later but carry an older clock), then the live
+ones, with no gap and no duplicate in one stream. A client that reconnects may be sent an op again: `op_id` names it. `project` (a root task) or
 `artifact` narrow it; `kinds` filters by kind. It needs `read`, and a public gateway refuses it like every artifact
 rpc. `WatchTasks` no longer carries artifact ops.
 
