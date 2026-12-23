@@ -32,7 +32,16 @@ func (t *tsx) rustAddGlobs(first int, c tctx) {
 const (
 	maxGlobs    = 256  // globs one scope sees
 	maxGlobText = 8192 // bytes of the list, and of the path of the module it is for
+	// maxFileGlobText is the bytes of all lists of a file, each scope's counted once. Over it, no
+	// further call of the file gets a list.
+	maxFileGlobText = 1 << 20
 )
+
+// rustSees is what a scope sees: the globs, sorted, each once, or that it is over a limit.
+type rustSees struct {
+	paths []string
+	over  bool
+}
 
 // rustScopeKey is a function of an inline module of the file, or the module itself (fn -1).
 type rustScopeKey struct {
@@ -44,8 +53,9 @@ type rustScopeKey struct {
 type rustGlobs struct {
 	t     *tsx
 	own   map[rustScopeKey][]string // the glob paths written in each scope, as written
-	seen  map[rustScopeKey][]string // scope's results: sorted, each path once
+	seen  map[rustScopeKey]rustSees // scope's results
 	lists map[rustScopeKey]*string  // the results as calls.import_path holds them
+	text  int                       // the bytes of lists
 }
 
 // rustGlobScope writes the globs on the calls they could answer: unresolved calls of a bare
@@ -56,11 +66,15 @@ func (t *tsx) rustGlobScope() {
 		return
 	}
 	gs := rustGlobs{
-		t: t, own: map[rustScopeKey][]string{}, seen: map[rustScopeKey][]string{}, lists: map[rustScopeKey]*string{},
+		t: t, own: map[rustScopeKey][]string{}, seen: map[rustScopeKey]rustSees{}, lists: map[rustScopeKey]*string{},
 	}
+	written := map[rustGlob]bool{}
 	for _, g := range t.globs {
-		k := rustScopeKey{g.mod, g.fn}
-		gs.own[k] = append(gs.own[k], g.path)
+		if !written[g] {
+			written[g] = true
+			k := rustScopeKey{g.mod, g.fn}
+			gs.own[k] = append(gs.own[k], g.path)
+		}
 	}
 	bound := map[int32]map[string]bool{}
 	steps := 8 * len(t.src) // of rustBound: functions nested in each other are read once for each
@@ -70,6 +84,9 @@ func (t *tsx) rustGlobScope() {
 			continue
 		}
 		list := gs.list(rc.mod, rc.fn)
+		if gs.text > maxFileGlobText {
+			return
+		}
 		if list == nil {
 			continue
 		}
@@ -105,8 +122,9 @@ func (gs *rustGlobs) list(mod string, fn int32) *string {
 	}
 	l, ok := gs.lists[k]
 	if !ok {
-		if s := strings.Join(gs.scope(k), ","); s != "" && len(s) <= maxGlobText {
+		if s := strings.Join(gs.scope(k).paths, ","); s != "" {
 			l = gs.t.x.strp(s)
+			gs.text += len(s)
 		}
 		gs.lists[k] = l
 	}
@@ -115,9 +133,9 @@ func (gs *rustGlobs) list(mod string, fn int32) *string {
 
 // scope is the globs that k sees, each written as read from the file's own module: self,
 // super::x, crate::x or a crate's name. A super that stays inside the file adds the globs of
-// that outer module too, which is always a shorter mod, so this ends. More than maxGlobs of
-// them are none.
-func (gs *rustGlobs) scope(k rustScopeKey) []string {
+// that outer module too, which is always a shorter mod, so this ends. A scope that takes one
+// over a limit in is over it too.
+func (gs *rustGlobs) scope(k rustScopeKey) rustSees {
 	if out, ok := gs.seen[k]; ok {
 		return out
 	}
@@ -126,18 +144,28 @@ func (gs *rustGlobs) scope(k rustScopeKey) []string {
 		mod = strings.Split(k.mod, "::")
 	}
 	depth := len(mod)
-	var out []string
-	add := func(paths ...string) {
-		for _, p := range paths {
-			if at, ok := slices.BinarySearch(out, p); !ok && len(out) <= maxGlobs {
-				out = slices.Insert(out, at, p)
-			}
+	var out rustSees
+	text := 0
+	add := func(p string) {
+		if at, ok := slices.BinarySearch(out.paths, p); !ok {
+			out.paths = slices.Insert(out.paths, at, p)
+			text += len(p) + 1
+			out.over = out.over || len(out.paths) > maxGlobs || text > maxGlobText
+		}
+	}
+	take := func(from rustSees) {
+		out.over = out.over || from.over
+		for _, p := range from.paths {
+			add(p)
 		}
 	}
 	if k.fn >= 0 {
-		add(gs.scope(rustScopeKey{k.mod, -1})...)
+		take(gs.scope(rustScopeKey{k.mod, -1}))
 	}
 	for _, path := range gs.own[k] {
+		if out.over {
+			break
+		}
 		segs := strings.Split(strings.TrimPrefix(path, "::"), "::")
 		switch segs[0] {
 		case "super":
@@ -149,7 +177,7 @@ func (gs *rustGlobs) scope(k rustScopeKey) []string {
 			switch {
 			case n <= depth && len(rest) == 0:
 				add("self")
-				add(gs.scope(rustScopeKey{strings.Join(mod[:depth-n], "::"), -1})...)
+				take(gs.scope(rustScopeKey{strings.Join(mod[:depth-n], "::"), -1}))
 			case n == depth:
 				add("self::" + strings.Join(rest, "::"))
 			case n == depth+1:
@@ -167,8 +195,8 @@ func (gs *rustGlobs) scope(k rustScopeKey) []string {
 			}
 		}
 	}
-	if len(out) > maxGlobs {
-		out = nil
+	if out.over {
+		out.paths = nil
 	}
 	gs.seen[k] = out
 	return out

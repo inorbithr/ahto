@@ -81,6 +81,38 @@ func TestRustGlobScopeLimit(t *testing.T) {
 	}
 }
 
+// A scope that takes in one over the limit has no list either: its own globs alone would be half
+// of what it sees. The lists of a file have a limit together too.
+func TestRustGlobsOverTheLimit(t *testing.T) {
+	t.Parallel()
+	var many strings.Builder
+	for i := range 257 {
+		fmt.Fprintf(&many, "use a%d::*;\n", i)
+	}
+	long := "use " + strings.Repeat("p", 5000)
+	for name, src := range map[string]string{
+		"a function":         many.String() + "fn f() { use b::*; g(); }\n",
+		"an inner module":    many.String() + "mod m { use super::*; use b::*; fn f() { g(); } }\n",
+		"a module two below": many.String() + "mod m { use super::*; mod n { use super::*; fn f() { g(); } } }\n",
+		"by the bytes":       long + "0::*;\n" + long + "1::*;\nfn f() { use b::*; g(); }\n",
+	} {
+		r := parse.Parse("Rust", []byte(src), parse.Options{Tables: true})
+		if len(r.Calls) != 1 || r.Calls[0].ImportPath != nil {
+			t.Errorf("%s below a scope over the limit: %+v, want one call with no list", name, r.Calls)
+		}
+	}
+	src := long + "::*;\n" + strings.Repeat("fn f() { use b::*; g(); }\n", 10000)
+	text := 0
+	for _, c := range parse.Parse("Rust", []byte(src), parse.Options{Tables: true}).Calls {
+		if c.ImportPath != nil {
+			text += len(*c.ImportPath)
+		}
+	}
+	if text == 0 || text > 1<<20 {
+		t.Errorf("%d bytes of lists for a source of %d, want some and at most 1 MiB", text, len(src))
+	}
+}
+
 // TestRustGlobsOfManyScopes: the globs of a scope are worked out once, not again for each call or
 // each way that leads to it, so four times the source takes about four times as long.
 func TestRustGlobsOfManyScopes(t *testing.T) {

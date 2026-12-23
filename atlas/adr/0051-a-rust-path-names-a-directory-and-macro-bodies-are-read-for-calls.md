@@ -86,7 +86,8 @@ them shares, and a `super::*` takes the result of the outer module (2026-12-23, 
 six nested modules of 16 `use super::*` each took 2.7 s before, as every way that led to a
 module was walked again for every call). A scope that sees more than 256 globs, or whose list is
 over 8,192 bytes, writes none: its calls stay unresolved, as before this change, because half a
-list could name the wrong function. The largest scope in 181,130 files of published crates sees 58
+list could name the wrong function; a scope that takes in such a scope writes none either. Once the
+lists of a file, each scope's counted once, hold more than 1 MiB, its further calls write none. The largest scope in 181,130 files of published crates sees 58
 globs, in 953 bytes. The names that functions bind are read up to 8 times the size of the file, for
 functions nested in functions. Proof: `TestRustGlobsOfManyScopes`, five shapes, four times the source
 takes about four times as long, where three of them did not end in 20 s before; and in those
