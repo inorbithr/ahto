@@ -950,7 +950,10 @@ file or folder a setting names (the lake, the task, run and debug databases, sec
 adapter files), a file named by an `AHTO_*_FILE` variable or `AHTO_CAS_DIR`, or ahto's saved
 settings file, there yet or not. They come from one walk over the settings
 (`cli/sandbox_protected.go`): a setting named `file`, `path` or `dir`, or ending so, is protected
-unless listed as naming no file (a URL path), and a test fails on a setting in neither list. A
+unless listed as naming no file (a URL path), and a test fails on a setting in neither list. The
+certificates a setting names (`protocol.tls.cert_file`, a peer's `ca_file`) are public and often lie
+in a folder every program reads, such as `/etc/ssl`: a policy may read them and may not write them. A
+file that is also named as a key is not read. A
 `--config` file and a folder given only as a command flag are not covered.
 
 **Temporary folders.** No policy writes the whole of `/tmp`, `/var/tmp`, `/dev/shm` or the
