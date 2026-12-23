@@ -704,6 +704,14 @@ func TestSyncChecksAccessPerStream(t *testing.T) {
 	}
 }
 
+// cutOff says whether err is how a stream ends when the other node no longer allows us: it
+// reset the stream, or closed the connection as gated (cutConns). network.ErrReset alone also
+// matches a host that was closed, on either side.
+func cutOff(err error) bool {
+	return errors.Is(err, &network.StreamError{Remote: true}) ||
+		errors.Is(err, &network.ConnError{Remote: true, ErrorCode: network.ConnGated})
+}
+
 // A revoke that lands while a sync is running ends it: the entries b has not yet received
 // are not sent, though the stream was opened and the first bytes written while b was allowed.
 func TestSyncStopsWhenRevokedMidExchange(t *testing.T) {
@@ -745,8 +753,11 @@ func TestSyncStopsWhenRevokedMidExchange(t *testing.T) {
 	if _, err := na.log.Merge(l.Since(0)); err != nil {
 		t.Fatal(err)
 	}
-	// b says it holds nothing, so a would send its whole log.
-	if err := json.NewEncoder(st).Encode(syncHead{}); err != nil {
+	// b says it holds nothing, so a would send its whole log. a asks its policy before it waits
+	// for these bytes too: a revoke that lands before that ends the stream before b writes.
+	if err := json.NewEncoder(st).Encode(syncHead{}); cutOff(err) {
+		return
+	} else if err != nil {
 		t.Fatal(err)
 	}
 	var m syncMsg
