@@ -2,8 +2,12 @@ package query
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -63,5 +67,42 @@ func TestReadParquetOfGroupsBySchema(t *testing.T) {
 	}
 	if got := readParquetOf([]string{a, bad}, false); !strings.Contains(got, "union_by_name = true") {
 		t.Errorf("unreadable footer: %s", got)
+	}
+}
+
+// DuckDB judges a table's size by its first file. A small one first must not make a big table look
+// small, or a join keeps the big table in memory.
+func TestReadParquetJudgesATableBySize(t *testing.T) {
+	dir := t.TempDir()
+	db, err := sql.Open("duckdb", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var paths []string
+	for i, rows := range []int{1, 90000, 2, 110000, 100000, 1} {
+		p := filepath.Join(dir, fmt.Sprintf("f%d.parquet", i))
+		if _, err := db.ExecContext(t.Context(), fmt.Sprintf("COPY (SELECT range::VARCHAR AS x FROM range(%d)) TO '%s' (FORMAT parquet)", rows, p)); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, p)
+	}
+	var key, plan string
+	if err := db.QueryRowContext(t.Context(), "EXPLAIN SELECT x FROM "+readParquetOf(paths, false)).Scan(&key, &plan); err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`~([\d,]+) rows`).FindStringSubmatch(plan)
+	if m == nil {
+		t.Fatalf("no estimate in %s", plan)
+	}
+	if n, err := strconv.Atoi(strings.ReplaceAll(m[1], ",", "")); err != nil || n < 150000 || n > 900000 {
+		t.Errorf("DuckDB takes 300,004 rows for %s", m[1])
+	}
+	groups, err := bySchema(paths)
+	if err != nil || len(groups) != 1 {
+		t.Fatal(groups, err)
+	}
+	if want := append([]string{paths[1]}, paths[0], paths[2], paths[3], paths[4], paths[5]); !slices.Equal(groups[0], want) {
+		t.Errorf("order %q, want %q", groups[0], want)
 	}
 }

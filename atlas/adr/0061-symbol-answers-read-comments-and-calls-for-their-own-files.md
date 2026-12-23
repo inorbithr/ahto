@@ -330,14 +330,38 @@ three calls each, medians. All 63 answers were identical, row by row.
 The bytes read for one question fell from 950 MB to 132 MB. Filling the index takes about 0.1 s
 longer (0.88 and 0.96 s before, 1.01 and 1.04 s after).
 
-That number was from a small lake. On one with ten repositories and golang/go (two threads, 1,800 MB
-for DuckDB) the step took 20 to 26 s, about twice what it took before, because each file's rows were
-joined with the tree one by one to learn which files matter. Reading the distinct blobs of each file
-first gives the same 851 files and the step takes 8.9 to 10.2 s (six runs each, in turn). The length
-matters because a new manifest starts the step again, and until it is done questions read whole tables.
-
 **Not solved here.** A sync of any repository makes a new manifest: the kept answers of every
 repository are dropped (ADR 0052) and the index is filled again, and until then a question reads the
 tables whole. The callers found by a common method name are still too many. Both are separate work.
 
 `TestHeadRowsReadsItsOwnFiles` and `TestAgentAnswersDoNotDependOnTheHeadIndex` pin it.
+
+## Amendment, 2026-12-23: a table is judged by a typical file, not by its first
+
+Diagram: none (the order of a file list, no part changed)
+
+**Found.** On a lake of ten repositories with golang/go, filling the index above took 20 to 39 s, all of
+DuckDB's 1,800 MB and 6.3 GB of temporary files, after each new manifest. Until it was done, questions
+read whole tables. DuckDB takes a table to have the rows of its first file times the number of files.
+The first of the 762 files of `calls` has a few rows, so DuckDB saw 0.17 million rows where there are 101
+million. A join then kept `calls` in memory and not the few thousand blobs it was joined with. The query
+that fills the index had this fault before the files were added to it; the added one made it three times
+worse.
+
+**Decided.** `readParquetOf` puts the file whose row count is nearest to the average first; the others
+keep their order. The rows come from the footers it reads anyway, once per file and process. It holds for
+every table and every question, not only for the index.
+
+**Measured** on a laptop, two threads, 1,800 MB for DuckDB:
+
+| | Before the files were added | With them | Typical file first |
+|---|---|---|---|
+| Filling the index | 6 to 8 s | 20 to 39 s | 1.6 to 1.7 s |
+| Memory of DuckDB | 1,717 MB | 1,717 MB | 113 to 122 MB |
+| Temporary files | 2.9 to 4.0 GB | 6.3 GB | none |
+
+The same 851 files and 507,806 rows of calls each time. `TestReadParquetJudgesATableBySize` reads
+DuckDB's own estimate with a tiny file first.
+
+**Not taken.** The largest file first gives the same plans, but overstates every table that has one large
+file. Rewriting the one query helps the index only.

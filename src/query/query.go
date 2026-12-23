@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -562,7 +563,7 @@ func readParquetOf(abs []string, place bool) string {
 		return fmt.Sprintf("read_parquet(%s, union_by_name = true%s)", list(abs), opts)
 	}
 	if len(groups) == 1 {
-		return fmt.Sprintf("read_parquet(%s%s)", list(abs), opts)
+		return fmt.Sprintf("read_parquet(%s%s)", list(groups[0]), opts)
 	}
 	sels := make([]string, len(groups))
 	for i, g := range groups {
@@ -571,13 +572,19 @@ func readParquetOf(abs []string, place bool) string {
 	return "(" + strings.Join(sels, " UNION ALL BY NAME ") + ")"
 }
 
-// schemas is the schema of each file bySchema read, by absolute path. A lake file never
+// schemas is the fileSchema of each file bySchema read, by absolute path. A lake file never
 // changes once written (its name holds its manifest's sequence number and its run's id),
 // so one read serves every engine of the process.
 var schemas sync.Map
 
+type fileSchema struct {
+	schema string
+	rows   int64
+}
+
 // bySchema groups paths by their files' schema, in the order each schema first appears,
-// reading the footers not read before side by side.
+// reading the footers not read before side by side. The first file of a group is a typical one
+// (typicalFirst).
 func bySchema(paths []string) ([][]string, error) {
 	var g errgroup.Group
 	g.SetLimit(16)
@@ -586,11 +593,11 @@ func bySchema(paths []string) ([][]string, error) {
 			continue
 		}
 		g.Go(func() error {
-			s, err := parquet.FileSchema(p)
+			s, n, err := parquet.FileSchema(p)
 			if err != nil {
 				return err
 			}
-			schemas.Store(p, s)
+			schemas.Store(p, fileSchema{s, n})
 			return nil
 		})
 	}
@@ -601,7 +608,7 @@ func bySchema(paths []string) ([][]string, error) {
 	at := map[string]int{}
 	for _, p := range paths {
 		s, _ := schemas.Load(p)
-		k := s.(string)
+		k := s.(fileSchema).schema
 		i, ok := at[k]
 		if !ok {
 			i = len(out)
@@ -610,7 +617,36 @@ func bySchema(paths []string) ([][]string, error) {
 		}
 		out[i] = append(out[i], p)
 	}
+	for _, g := range out {
+		typicalFirst(g)
+	}
 	return out, nil
+}
+
+// typicalFirst moves the file whose rows are nearest to the average of paths to the front; the
+// others keep their order. DuckDB takes a table to have the rows of its first file times the
+// number of files. With a small file first it took the 101 million calls of a lake for 0.2
+// million, and built a join's hash table of them and not of the other side: 7.8 s, 1.7 GB of
+// memory and 2.9 GB on disk where 0.5 s and 113 MB do (atlas/adr/0061).
+func typicalFirst(paths []string) {
+	rows := func(p string) int64 {
+		s, _ := schemas.Load(p)
+		return s.(fileSchema).rows
+	}
+	var sum int64
+	for _, p := range paths {
+		sum += rows(p)
+	}
+	mean := sum / int64(len(paths))
+	best, off := 0, int64(math.MaxInt64)
+	for i, p := range paths {
+		if d := max(rows(p)-mean, mean-rows(p)); d < off {
+			best, off = i, d
+		}
+	}
+	p := paths[best]
+	copy(paths[1:best+1], paths[:best])
+	paths[0] = p
 }
 
 // Close closes the database.
