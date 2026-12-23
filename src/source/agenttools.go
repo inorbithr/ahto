@@ -332,21 +332,34 @@ FROM f JOIN blob_contents c ON c.blob_oid = f.oid WHERE f.path = 'Cargo.toml' OR
 // rustOf is the SQL that says the call or reference row x, in the file at path col, names
 // the definition d (a Rust item outside a type) through a module path: written whole
 // (tokio::task::coop::consume_budget(), qualifier tokio::task::coop), through a module
-// imported (use tokio::task; task::consume_budget()), or by the name imported (use
-// tokio::task::coop::consume_budget). The path starts at crate or at the name of the
-// crate d is in (tokio, written tokio_util for the directory tokio-util), and its module
-// names d, or re-exports it (rx).
+// imported (use tokio::task; task::consume_budget()), by the name imported (use
+// tokio::task::coop::consume_budget), or through a glob use its scope sees (use super::*,
+// use crate::a::*; the parser lists them in import_path of an unresolved call). The path
+// starts at crate or at the name of the crate d is in (tokio, written tokio_util for the
+// directory tokio-util), and its module names d, or re-exports it (rx).
 func rustOf(x, col string) string {
 	mod := `(CASE WHEN ` + x + `.resolution = 'import' AND ` + x + `.qualifier IS NULL THEN regexp_replace(` + x + `.import_path, '::[^:]*$', '')
       WHEN ` + x + `.resolution = 'import' THEN ` + x + `.import_path || CASE WHEN ` + pathRest(x+".qualifier") + ` = '' THEN '' ELSE '::' || ` + pathRest(x+".qualifier") + ` END
       WHEN ` + x + `.resolution = 'none' THEN ` + x + `.qualifier END)`
 	root := srcRoot("d.path")
+	// crate says the path p starts in the crate d is in.
+	crate := func(p string) string {
+		return `(` + pathHead(p) + ` = 'crate' AND ` + srcRoot(col) + ` = ` + root + `
+      OR replace(` + pathHead(p) + `, '_', '-') = regexp_extract(` + root + `, '([^/]+)/src$', 1)
+      OR replace(` + pathHead(p) + `, '_', '-') IN (SELECT cn FROM crates WHERE crates.dir = regexp_replace(` + root + `, 'src$', '')))`
+	}
+	glob := `(g.g || coalesce('::' || ` + x + `.qualifier, ''))`
+	named := func(mk string) string {
+		return `EXISTS (SELECT 1 FROM rx WHERE rx.blob_oid = d.blob_oid AND rx.idx = d.idx AND rx.mk = ` + mk + `)`
+	}
 	return `(d.container IS NULL AND ` + extOf(col) + ` IN (` + filerole.ExtsSQL(filerole.RustExts) + `) AND ` + extOf("d.path") + ` IN (` + filerole.ExtsSQL(filerole.RustExts) + `) AND ` + root + ` <> ''
-    AND ` + mod + ` IS NOT NULL
-    AND (` + pathHead(mod) + ` = 'crate' AND ` + srcRoot(col) + ` = ` + root + `
-      OR replace(` + pathHead(mod) + `, '_', '-') = regexp_extract(` + root + `, '([^/]+)/src$', 1)
-      OR replace(` + pathHead(mod) + `, '_', '-') IN (SELECT cn FROM crates WHERE crates.dir = regexp_replace(` + root + `, 'src$', '')))
-    AND EXISTS (SELECT 1 FROM rx WHERE rx.blob_oid = d.blob_oid AND rx.idx = d.idx AND rx.mk = ` + modAt(root, mod) + `))`
+    AND (` + mod + ` IS NOT NULL AND ` + crate(mod) + `
+      AND ` + named(modAt(root, mod)) + `
+    OR ` + x + `.resolution = 'none' AND ` + x + `.import_path IS NOT NULL AND EXISTS (
+      SELECT 1 FROM (SELECT unnest(string_split(` + x + `.import_path, ',')) AS g) g
+      JOIN rx ON rx.blob_oid = d.blob_oid AND rx.idx = d.idx
+      WHERE CASE WHEN ` + pathHead("g.g") + ` IN ('self', 'super') THEN rx.mk = ` + rustUseMod(col, glob) + `
+        ELSE ` + crate(glob) + ` AND rx.mk = ` + modAt(root, glob) + ` END)))`
 }
 
 // relImportOf is the SQL that says the call or reference row x, in the file at path col,
@@ -913,7 +926,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
     row_number() OVER (ORDER BY near, ` + callerKeys + `) FROM callers WHERE NOT ` + isTest("path"),
 		"callee": `
   SELECT 4, 'callee', d.path, min(c.start_line)::BIGINT, coalesce(c.qualifier || '.', '') || c.callee,
-    c.resolution || coalesce(' ' || c.import_path, '') || ', ' || count(*) || ' call(s)',
+    c.resolution || coalesce(' ' || CASE WHEN c.resolution <> 'none' THEN c.import_path END, '') || ', ' || count(*) || ' call(s)',
     row_number() OVER (ORDER BY min(c.start_line), coalesce(c.qualifier || '.', '') || c.callee, d.path, c.resolution, c.import_path)
   FROM d JOIN calls c ON c.blob_oid = d.blob_oid AND c.caller_idx = d.idx
   WHERE c.callee <> '' AND c.blob_oid IN (SELECT blob_oid FROM d)
