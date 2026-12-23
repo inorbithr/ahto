@@ -127,8 +127,10 @@ func TestQueryWorkerMemoryCap(t *testing.T) {
 	f := isolateFixture(t)
 	old := workerCaps
 	defer func() { workerCaps = old }()
+	// A small margin over the headroom, so that a slow machine reaches the cap well before the
+	// query's own timeout.
 	workerCaps = func(l lake.Limits, timeout time.Duration, cpus int) (string, caps) {
-		return "", caps{CPU: time.Minute, Memory: memoryHeadroom + 2<<30}
+		return "", caps{CPU: time.Minute, Memory: memoryHeadroom + 256<<20}
 	}
 	if _, out, body := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT count(*) FROM commits"}); len(out.GetRows()) != 1 {
 		t.Fatalf("a small query under the memory cap: %s", body)

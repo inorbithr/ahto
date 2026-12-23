@@ -55,15 +55,6 @@ var sortKeys = map[string]string{
 	lake.TableAuthorLogins:  "repo_id, author_email",
 }
 
-// readModelRowGroup is the most rows in one row group of a read model. The calls read a
-// short run of one by key, and a parquet reader decodes whole row groups: at DuckDB's
-// default of 122,880 rows, the run of path_changes under src/runtime of golang/go (38,607
-// of 400,876 rows) took 17 ms to read, and 8 ms at 16,384 (atlas/rfc/0005, Built in
-// chunk 2). The large base tables keep the default: tree_entries of golang/go in groups
-// of 16,384 (1,299 groups) made a lookup of one tree slower, 11 ms against 4 ms, as each
-// query weighs every group.
-const readModelRowGroup = 16_384
-
 // Compaction defaults: a table with more files than CompactMinFiles is compacted into
 // files of about CompactFileBytes.
 const (
@@ -390,14 +381,11 @@ func (mt *maintenance) stage(ctx context.Context, t, dir, q string, fileBytes in
 	p := mt.l.Settings().Parquet
 	o := duckdb.ParquetOptions{
 		Compression:   p.Compression,
-		RowGroupSize:  int(p.RowGroupRows),
+		RowGroupSize:  int(p.RowGroup(t)),
 		FileSizeBytes: fileBytes,
 		KVMetadata: map[string]string{
 			"ahto.table": t, "ahto.schema_version": strconv.Itoa(lake.SchemaVersion), "ahto.run_id": mt.r.ID(),
 		},
-	}
-	if t == lake.TablePathChanges || t == lake.TableTreeFiles {
-		o.RowGroupSize = readModelRowGroup
 	}
 	if o.RowGroupSize > 0 && p.MaxFileRows > 0 {
 		o.RowGroupsPerFile = int(max(1, p.MaxFileRows/int64(o.RowGroupSize)))

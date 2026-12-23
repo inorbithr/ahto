@@ -17,6 +17,7 @@ A network is a set of ahto nodes that know each other by key. Each node has a ke
   new node that knows one bootstrap address finds the rest;
 - remembers where it last reached each member (`<id>.addrs` in `dir`), so after a restart it
   reaches them even when every bootstrap peer is down;
+- remembers when each member was last connected to it (`<id>.seen` in `dir`);
 - trades the membership log with the peers it reaches, so an admit or a revoke made on one
   machine reaches every node;
 - closes the connections of a peer the moment its revoke arrives;
@@ -225,7 +226,7 @@ Everything is under `p2p` and is off until `enabled: true`. `ahto config` prints
 | `networks[].listen`, `announce` | the global ones | the network's own addresses; each server-mode network needs its own `listen` when there are several |
 | `networks[].share` | none | repository globs with `read` or `run`; see [organizations](p2p.md#share) |
 
-`networks` is a list, so it comes from a YAML file, not from an environment variable. Several
+`networks` is a list of maps, so it is best kept in a YAML file. Several
 networks run side by side ([organizations](p2p.md)). The NAT keys are set, but only the DHT and
 the admission rules are proved by the design's tests; how a node behind NAT reaches the network
 shows in `GET /v1/p2p/networks/{network}/self`.

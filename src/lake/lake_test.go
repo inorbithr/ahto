@@ -2,6 +2,7 @@ package lake
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"os"
 	"path/filepath"
@@ -66,6 +67,22 @@ func publishRows(t testing.TB, l *Lake, n int) error {
 		_ = r.Abort()
 	}
 	return err
+}
+
+// TestRowGroup checks the row group of each table: small for the tables read a few rows at
+// a time by key, and never above the setting.
+func TestRowGroup(t *testing.T) {
+	var s Settings
+	s.SetDefaults()
+	want := map[string]int64{TableSymbols: 32_768, TableCalls: 32_768, TablePathChanges: 16_384, TableTreeFiles: 16_384}
+	for _, table := range []string{TableSymbols, TableCalls, TablePathChanges, TableTreeFiles, TableTreeEntries, TableCommits} {
+		if got := s.Parquet.RowGroup(table); got != cmp.Or(want[table], 122_880) {
+			t.Errorf("RowGroup(%s) = %d, want %d", table, got, cmp.Or(want[table], 122_880))
+		}
+		if got := (Parquet{RowGroupRows: 1000}).RowGroup(table); got != 1000 {
+			t.Errorf("RowGroup(%s) with row_group_rows 1000 = %d", table, got)
+		}
+	}
 }
 
 func TestLakeSettings(t *testing.T) {

@@ -104,16 +104,9 @@ func (nd *Node) loadAddrs() {
 	if nd.dht == nil || nd.log == nil {
 		return
 	}
-	b, err := os.ReadFile(nd.s.AddrsPath(nd.n))
-	if errors.Is(err, fs.ErrNotExist) {
-		return
-	}
 	var saved map[string][]string
-	if err == nil {
-		err = json.Unmarshal(b, &saved)
-	}
-	if err != nil {
-		nd.lg.Warn().Err(err).Str("network", nd.n.ID).Msg("p2p: saved addresses unreadable; ignored")
+	b, ok := nd.readSaved(nd.s.AddrsPath(nd.n), "addresses", &saved)
+	if !ok {
 		return
 	}
 	now := time.Now()
@@ -175,15 +168,38 @@ func (nd *Node) saveAddrs() {
 	for id, strs := range next {
 		out[id.String()] = strs
 	}
-	b, err := json.Marshal(out) // map keys are sorted, so equal content gives equal bytes
-	if err != nil || bytes.Equal(b, nd.wrote) {
-		return
+	nd.wrote = nd.writeSaved(nd.s.AddrsPath(nd.n), "addresses", out, nd.wrote)
+}
+
+// readSaved reads a file writeSaved wrote into v, and returns its bytes and whether v holds
+// them. A missing file is a first start; an unreadable one is logged and ignored.
+func (nd *Node) readSaved(path, what string, v any) ([]byte, bool) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false
 	}
-	if err := writeFile(nd.s.AddrsPath(nd.n), b); err != nil {
-		nd.lg.Warn().Err(err).Str("network", nd.n.ID).Msg("p2p: saving addresses failed")
-		return
+	if err == nil {
+		err = json.Unmarshal(b, v)
 	}
-	nd.wrote = b
+	if err != nil {
+		nd.lg.Warn().Err(err).Str("network", nd.n.ID).Msg("p2p: saved " + what + " unreadable; ignored")
+		return b, false
+	}
+	return b, true
+}
+
+// writeSaved writes v, a map, to path as JSON when that differs from wrote, the bytes last
+// read or written, and returns what the file holds now.
+func (nd *Node) writeSaved(path, what string, v any, wrote []byte) []byte {
+	b, err := json.Marshal(v) // map keys are sorted, so equal content gives equal bytes
+	if err != nil || bytes.Equal(b, wrote) {
+		return wrote
+	}
+	if err := writeFile(path, b); err != nil {
+		nd.lg.Warn().Err(err).Str("network", nd.n.ID).Msg("p2p: saving " + what + " failed")
+		return wrote
+	}
+	return b
 }
 
 // privateOnly reports whether addrs holds no address a host outside this one's network

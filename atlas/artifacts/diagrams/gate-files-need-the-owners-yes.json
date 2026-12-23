@@ -1,0 +1,113 @@
+{
+  "artifact": "art-1a378fef76c28609b96d",
+  "edges": [
+    {
+      "from": "pr",
+      "label": "runs",
+      "style": "call",
+      "to": "ci"
+    },
+    {
+      "from": "pr",
+      "label": "starts, no code read",
+      "state": "new",
+      "style": "event",
+      "to": "wf"
+    },
+    {
+      "from": "wf",
+      "label": "asks",
+      "state": "new",
+      "style": "call",
+      "to": "api"
+    },
+    {
+      "from": "owner",
+      "label": "comment",
+      "state": "new",
+      "style": "data",
+      "to": "api"
+    },
+    {
+      "from": "ci",
+      "label": "green",
+      "style": "flow",
+      "to": "merge"
+    },
+    {
+      "from": "wf",
+      "label": "green or held",
+      "state": "new",
+      "style": "flow",
+      "to": "merge"
+    }
+  ],
+  "height": 420,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "any branch or fork",
+      "h": 64,
+      "id": "pr",
+      "kind": "file",
+      "name": "Pull request",
+      "w": 170,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "the pull request's own copy",
+      "h": 64,
+      "id": "ci",
+      "kind": "test",
+      "name": "check",
+      "w": 200,
+      "x": 260,
+      "y": 30
+    },
+    {
+      "detail": "workflow and script from main",
+      "h": 64,
+      "id": "wf",
+      "kind": "test",
+      "name": "gate-files",
+      "state": "new",
+      "w": 200,
+      "x": 260,
+      "y": 200
+    },
+    {
+      "detail": "changed paths, comments",
+      "h": 64,
+      "id": "api",
+      "kind": "cloud",
+      "name": "GitHub API",
+      "w": 180,
+      "x": 540,
+      "y": 200
+    },
+    {
+      "detail": "gate: yes <commit>",
+      "h": 64,
+      "id": "owner",
+      "kind": "person",
+      "name": "Owner",
+      "w": 180,
+      "x": 540,
+      "y": 340
+    },
+    {
+      "detail": "pinned to the commit",
+      "h": 64,
+      "id": "merge",
+      "kind": "gateway",
+      "name": "Merge",
+      "w": 180,
+      "x": 540,
+      "y": 30
+    }
+  ],
+  "text": "Pull request (any branch or fork)\ncheck (the pull request's own copy)\ngate-files (workflow and script from main) (new)\nGitHub API (changed paths, comments)\nOwner (gate: yes <commit>)\nMerge (pinned to the commit)\nPull request → check: runs\nPull request → gate-files: starts, no code read (new)\ngate-files → GitHub API: asks (new)\nOwner → GitHub API: comment (new)\ncheck → Merge: green\ngate-files → Merge: green or held (new)",
+  "title": "Gate files need the owner's yes",
+  "width": 736
+}

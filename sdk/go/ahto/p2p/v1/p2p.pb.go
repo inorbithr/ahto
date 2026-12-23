@@ -1111,8 +1111,12 @@ type Member struct {
 	// Whether it is not connected and this node knows no address it may dial: it announces
 	// only private, loopback or link-local addresses, or none. False for this node itself.
 	NoDialableAddress bool `protobuf:"varint,8,opt,name=no_dialable_address,json=noDialableAddress,proto3" json:"no_dialable_address,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// When its last connection to this node ended, kept over a restart. Unset while it is
+	// connected, and when this node knows of no connection to it: it may have been connected
+	// before the node kept these times, so unset does not mean never.
+	LastSeen      *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=last_seen,json=lastSeen,proto3" json:"last_seen,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Member) Reset() {
@@ -1199,6 +1203,13 @@ func (x *Member) GetNoDialableAddress() bool {
 		return x.NoDialableAddress
 	}
 	return false
+}
+
+func (x *Member) GetLastSeen() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastSeen
+	}
+	return nil
 }
 
 // GetMemberAtRequest is the input of GetMemberAt.
@@ -3691,7 +3702,7 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\x12ListMembersRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\"D\n" +
 	"\x13ListMembersResponse\x12-\n" +
-	"\amembers\x18\x01 \x03(\v2\x13.ahto.p2p.v1.MemberR\amembers\"\xfd\x01\n" +
+	"\amembers\x18\x01 \x03(\v2\x13.ahto.p2p.v1.MemberR\amembers\"\xb6\x02\n" +
 	"\x06Member\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -3700,7 +3711,8 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\arevoked\x18\x05 \x01(\bR\arevoked\x12\x12\n" +
 	"\x04live\x18\x06 \x01(\bR\x04live\x12\x1c\n" +
 	"\tconnected\x18\a \x01(\bR\tconnected\x12.\n" +
-	"\x13no_dialable_address\x18\b \x01(\bR\x11noDialableAddress\"s\n" +
+	"\x13no_dialable_address\x18\b \x01(\bR\x11noDialableAddress\x127\n" +
+	"\tlast_seen\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\blastSeen\"s\n" +
 	"\x12GetMemberAtRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x17\n" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12*\n" +
@@ -3988,71 +4000,72 @@ var file_ahto_p2p_v1_p2p_proto_depIdxs = []int32{
 	11, // 4: ahto.p2p.v1.WatchPeersResponse.peers:type_name -> ahto.p2p.v1.Peer
 	16, // 5: ahto.p2p.v1.ListMembersResponse.members:type_name -> ahto.p2p.v1.Member
 	51, // 6: ahto.p2p.v1.Member.expires:type_name -> google.protobuf.Timestamp
-	51, // 7: ahto.p2p.v1.GetMemberAtRequest.at:type_name -> google.protobuf.Timestamp
-	51, // 8: ahto.p2p.v1.GetMemberAtResponse.expires:type_name -> google.protobuf.Timestamp
-	51, // 9: ahto.p2p.v1.CreateInviteResponse.expires:type_name -> google.protobuf.Timestamp
-	51, // 10: ahto.p2p.v1.AdmitMemberRequest.expires:type_name -> google.protobuf.Timestamp
-	51, // 11: ahto.p2p.v1.AdmitMemberResponse.expires:type_name -> google.protobuf.Timestamp
-	51, // 12: ahto.p2p.v1.AdmitMemberResponse.grant_expires:type_name -> google.protobuf.Timestamp
-	29, // 13: ahto.p2p.v1.PublishLogResponse.targets:type_name -> ahto.p2p.v1.PublishTarget
-	51, // 14: ahto.p2p.v1.RevokeInviteRequest.expires:type_name -> google.protobuf.Timestamp
-	51, // 15: ahto.p2p.v1.RevokeInviteResponse.until:type_name -> google.protobuf.Timestamp
-	0,  // 16: ahto.p2p.v1.JoinRequest.device_kind:type_name -> ahto.p2p.v1.DeviceKind
-	51, // 17: ahto.p2p.v1.JoinRequest.received:type_name -> google.protobuf.Timestamp
-	51, // 18: ahto.p2p.v1.JoinRequest.expires:type_name -> google.protobuf.Timestamp
-	0,  // 19: ahto.p2p.v1.AnnounceJoinRequest.device_kind:type_name -> ahto.p2p.v1.DeviceKind
-	1,  // 20: ahto.p2p.v1.GetJoinStatusResponse.state:type_name -> ahto.p2p.v1.JoinState
-	51, // 21: ahto.p2p.v1.GetJoinStatusResponse.announced:type_name -> google.protobuf.Timestamp
-	51, // 22: ahto.p2p.v1.GetJoinStatusResponse.checked:type_name -> google.protobuf.Timestamp
-	38, // 23: ahto.p2p.v1.ListJoinRequestsResponse.requests:type_name -> ahto.p2p.v1.JoinRequest
-	38, // 24: ahto.p2p.v1.WatchJoinRequestsResponse.requests:type_name -> ahto.p2p.v1.JoinRequest
-	23, // 25: ahto.p2p.v1.P2PService.CreateNetwork:input_type -> ahto.p2p.v1.CreateNetworkRequest
-	19, // 26: ahto.p2p.v1.P2PService.CreateInvite:input_type -> ahto.p2p.v1.CreateInviteRequest
-	21, // 27: ahto.p2p.v1.P2PService.JoinNetwork:input_type -> ahto.p2p.v1.JoinNetworkRequest
-	39, // 28: ahto.p2p.v1.P2PService.AnnounceJoin:input_type -> ahto.p2p.v1.AnnounceJoinRequest
-	41, // 29: ahto.p2p.v1.P2PService.GetJoinStatus:input_type -> ahto.p2p.v1.GetJoinStatusRequest
-	25, // 30: ahto.p2p.v1.P2PService.AdmitMember:input_type -> ahto.p2p.v1.AdmitMemberRequest
-	27, // 31: ahto.p2p.v1.P2PService.PublishLog:input_type -> ahto.p2p.v1.PublishLogRequest
-	30, // 32: ahto.p2p.v1.P2PService.FinishJoin:input_type -> ahto.p2p.v1.FinishJoinRequest
-	32, // 33: ahto.p2p.v1.P2PService.RevokeInvite:input_type -> ahto.p2p.v1.RevokeInviteRequest
-	34, // 34: ahto.p2p.v1.P2PService.LeaveNetwork:input_type -> ahto.p2p.v1.LeaveNetworkRequest
-	36, // 35: ahto.p2p.v1.P2PService.SetNetworkBootstrap:input_type -> ahto.p2p.v1.SetNetworkBootstrapRequest
-	2,  // 36: ahto.p2p.v1.P2PService.ListNetworks:input_type -> ahto.p2p.v1.ListNetworksRequest
-	6,  // 37: ahto.p2p.v1.P2PService.GetSelf:input_type -> ahto.p2p.v1.GetSelfRequest
-	9,  // 38: ahto.p2p.v1.P2PService.ListPeers:input_type -> ahto.p2p.v1.ListPeersRequest
-	12, // 39: ahto.p2p.v1.P2PService.WatchPeers:input_type -> ahto.p2p.v1.WatchPeersRequest
-	43, // 40: ahto.p2p.v1.P2PService.ListJoinRequests:input_type -> ahto.p2p.v1.ListJoinRequestsRequest
-	45, // 41: ahto.p2p.v1.P2PService.WatchJoinRequests:input_type -> ahto.p2p.v1.WatchJoinRequestsRequest
-	46, // 42: ahto.p2p.v1.P2PService.DeclineJoinRequest:input_type -> ahto.p2p.v1.DeclineJoinRequestRequest
-	48, // 43: ahto.p2p.v1.P2PService.RevokeMember:input_type -> ahto.p2p.v1.RevokeMemberRequest
-	14, // 44: ahto.p2p.v1.P2PService.ListMembers:input_type -> ahto.p2p.v1.ListMembersRequest
-	17, // 45: ahto.p2p.v1.P2PService.GetMemberAt:input_type -> ahto.p2p.v1.GetMemberAtRequest
-	24, // 46: ahto.p2p.v1.P2PService.CreateNetwork:output_type -> ahto.p2p.v1.CreateNetworkResponse
-	20, // 47: ahto.p2p.v1.P2PService.CreateInvite:output_type -> ahto.p2p.v1.CreateInviteResponse
-	22, // 48: ahto.p2p.v1.P2PService.JoinNetwork:output_type -> ahto.p2p.v1.JoinNetworkResponse
-	40, // 49: ahto.p2p.v1.P2PService.AnnounceJoin:output_type -> ahto.p2p.v1.AnnounceJoinResponse
-	42, // 50: ahto.p2p.v1.P2PService.GetJoinStatus:output_type -> ahto.p2p.v1.GetJoinStatusResponse
-	26, // 51: ahto.p2p.v1.P2PService.AdmitMember:output_type -> ahto.p2p.v1.AdmitMemberResponse
-	28, // 52: ahto.p2p.v1.P2PService.PublishLog:output_type -> ahto.p2p.v1.PublishLogResponse
-	31, // 53: ahto.p2p.v1.P2PService.FinishJoin:output_type -> ahto.p2p.v1.FinishJoinResponse
-	33, // 54: ahto.p2p.v1.P2PService.RevokeInvite:output_type -> ahto.p2p.v1.RevokeInviteResponse
-	35, // 55: ahto.p2p.v1.P2PService.LeaveNetwork:output_type -> ahto.p2p.v1.LeaveNetworkResponse
-	37, // 56: ahto.p2p.v1.P2PService.SetNetworkBootstrap:output_type -> ahto.p2p.v1.SetNetworkBootstrapResponse
-	3,  // 57: ahto.p2p.v1.P2PService.ListNetworks:output_type -> ahto.p2p.v1.ListNetworksResponse
-	7,  // 58: ahto.p2p.v1.P2PService.GetSelf:output_type -> ahto.p2p.v1.GetSelfResponse
-	10, // 59: ahto.p2p.v1.P2PService.ListPeers:output_type -> ahto.p2p.v1.ListPeersResponse
-	13, // 60: ahto.p2p.v1.P2PService.WatchPeers:output_type -> ahto.p2p.v1.WatchPeersResponse
-	44, // 61: ahto.p2p.v1.P2PService.ListJoinRequests:output_type -> ahto.p2p.v1.ListJoinRequestsResponse
-	50, // 62: ahto.p2p.v1.P2PService.WatchJoinRequests:output_type -> ahto.p2p.v1.WatchJoinRequestsResponse
-	47, // 63: ahto.p2p.v1.P2PService.DeclineJoinRequest:output_type -> ahto.p2p.v1.DeclineJoinRequestResponse
-	49, // 64: ahto.p2p.v1.P2PService.RevokeMember:output_type -> ahto.p2p.v1.RevokeMemberResponse
-	15, // 65: ahto.p2p.v1.P2PService.ListMembers:output_type -> ahto.p2p.v1.ListMembersResponse
-	18, // 66: ahto.p2p.v1.P2PService.GetMemberAt:output_type -> ahto.p2p.v1.GetMemberAtResponse
-	46, // [46:67] is the sub-list for method output_type
-	25, // [25:46] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	51, // 7: ahto.p2p.v1.Member.last_seen:type_name -> google.protobuf.Timestamp
+	51, // 8: ahto.p2p.v1.GetMemberAtRequest.at:type_name -> google.protobuf.Timestamp
+	51, // 9: ahto.p2p.v1.GetMemberAtResponse.expires:type_name -> google.protobuf.Timestamp
+	51, // 10: ahto.p2p.v1.CreateInviteResponse.expires:type_name -> google.protobuf.Timestamp
+	51, // 11: ahto.p2p.v1.AdmitMemberRequest.expires:type_name -> google.protobuf.Timestamp
+	51, // 12: ahto.p2p.v1.AdmitMemberResponse.expires:type_name -> google.protobuf.Timestamp
+	51, // 13: ahto.p2p.v1.AdmitMemberResponse.grant_expires:type_name -> google.protobuf.Timestamp
+	29, // 14: ahto.p2p.v1.PublishLogResponse.targets:type_name -> ahto.p2p.v1.PublishTarget
+	51, // 15: ahto.p2p.v1.RevokeInviteRequest.expires:type_name -> google.protobuf.Timestamp
+	51, // 16: ahto.p2p.v1.RevokeInviteResponse.until:type_name -> google.protobuf.Timestamp
+	0,  // 17: ahto.p2p.v1.JoinRequest.device_kind:type_name -> ahto.p2p.v1.DeviceKind
+	51, // 18: ahto.p2p.v1.JoinRequest.received:type_name -> google.protobuf.Timestamp
+	51, // 19: ahto.p2p.v1.JoinRequest.expires:type_name -> google.protobuf.Timestamp
+	0,  // 20: ahto.p2p.v1.AnnounceJoinRequest.device_kind:type_name -> ahto.p2p.v1.DeviceKind
+	1,  // 21: ahto.p2p.v1.GetJoinStatusResponse.state:type_name -> ahto.p2p.v1.JoinState
+	51, // 22: ahto.p2p.v1.GetJoinStatusResponse.announced:type_name -> google.protobuf.Timestamp
+	51, // 23: ahto.p2p.v1.GetJoinStatusResponse.checked:type_name -> google.protobuf.Timestamp
+	38, // 24: ahto.p2p.v1.ListJoinRequestsResponse.requests:type_name -> ahto.p2p.v1.JoinRequest
+	38, // 25: ahto.p2p.v1.WatchJoinRequestsResponse.requests:type_name -> ahto.p2p.v1.JoinRequest
+	23, // 26: ahto.p2p.v1.P2PService.CreateNetwork:input_type -> ahto.p2p.v1.CreateNetworkRequest
+	19, // 27: ahto.p2p.v1.P2PService.CreateInvite:input_type -> ahto.p2p.v1.CreateInviteRequest
+	21, // 28: ahto.p2p.v1.P2PService.JoinNetwork:input_type -> ahto.p2p.v1.JoinNetworkRequest
+	39, // 29: ahto.p2p.v1.P2PService.AnnounceJoin:input_type -> ahto.p2p.v1.AnnounceJoinRequest
+	41, // 30: ahto.p2p.v1.P2PService.GetJoinStatus:input_type -> ahto.p2p.v1.GetJoinStatusRequest
+	25, // 31: ahto.p2p.v1.P2PService.AdmitMember:input_type -> ahto.p2p.v1.AdmitMemberRequest
+	27, // 32: ahto.p2p.v1.P2PService.PublishLog:input_type -> ahto.p2p.v1.PublishLogRequest
+	30, // 33: ahto.p2p.v1.P2PService.FinishJoin:input_type -> ahto.p2p.v1.FinishJoinRequest
+	32, // 34: ahto.p2p.v1.P2PService.RevokeInvite:input_type -> ahto.p2p.v1.RevokeInviteRequest
+	34, // 35: ahto.p2p.v1.P2PService.LeaveNetwork:input_type -> ahto.p2p.v1.LeaveNetworkRequest
+	36, // 36: ahto.p2p.v1.P2PService.SetNetworkBootstrap:input_type -> ahto.p2p.v1.SetNetworkBootstrapRequest
+	2,  // 37: ahto.p2p.v1.P2PService.ListNetworks:input_type -> ahto.p2p.v1.ListNetworksRequest
+	6,  // 38: ahto.p2p.v1.P2PService.GetSelf:input_type -> ahto.p2p.v1.GetSelfRequest
+	9,  // 39: ahto.p2p.v1.P2PService.ListPeers:input_type -> ahto.p2p.v1.ListPeersRequest
+	12, // 40: ahto.p2p.v1.P2PService.WatchPeers:input_type -> ahto.p2p.v1.WatchPeersRequest
+	43, // 41: ahto.p2p.v1.P2PService.ListJoinRequests:input_type -> ahto.p2p.v1.ListJoinRequestsRequest
+	45, // 42: ahto.p2p.v1.P2PService.WatchJoinRequests:input_type -> ahto.p2p.v1.WatchJoinRequestsRequest
+	46, // 43: ahto.p2p.v1.P2PService.DeclineJoinRequest:input_type -> ahto.p2p.v1.DeclineJoinRequestRequest
+	48, // 44: ahto.p2p.v1.P2PService.RevokeMember:input_type -> ahto.p2p.v1.RevokeMemberRequest
+	14, // 45: ahto.p2p.v1.P2PService.ListMembers:input_type -> ahto.p2p.v1.ListMembersRequest
+	17, // 46: ahto.p2p.v1.P2PService.GetMemberAt:input_type -> ahto.p2p.v1.GetMemberAtRequest
+	24, // 47: ahto.p2p.v1.P2PService.CreateNetwork:output_type -> ahto.p2p.v1.CreateNetworkResponse
+	20, // 48: ahto.p2p.v1.P2PService.CreateInvite:output_type -> ahto.p2p.v1.CreateInviteResponse
+	22, // 49: ahto.p2p.v1.P2PService.JoinNetwork:output_type -> ahto.p2p.v1.JoinNetworkResponse
+	40, // 50: ahto.p2p.v1.P2PService.AnnounceJoin:output_type -> ahto.p2p.v1.AnnounceJoinResponse
+	42, // 51: ahto.p2p.v1.P2PService.GetJoinStatus:output_type -> ahto.p2p.v1.GetJoinStatusResponse
+	26, // 52: ahto.p2p.v1.P2PService.AdmitMember:output_type -> ahto.p2p.v1.AdmitMemberResponse
+	28, // 53: ahto.p2p.v1.P2PService.PublishLog:output_type -> ahto.p2p.v1.PublishLogResponse
+	31, // 54: ahto.p2p.v1.P2PService.FinishJoin:output_type -> ahto.p2p.v1.FinishJoinResponse
+	33, // 55: ahto.p2p.v1.P2PService.RevokeInvite:output_type -> ahto.p2p.v1.RevokeInviteResponse
+	35, // 56: ahto.p2p.v1.P2PService.LeaveNetwork:output_type -> ahto.p2p.v1.LeaveNetworkResponse
+	37, // 57: ahto.p2p.v1.P2PService.SetNetworkBootstrap:output_type -> ahto.p2p.v1.SetNetworkBootstrapResponse
+	3,  // 58: ahto.p2p.v1.P2PService.ListNetworks:output_type -> ahto.p2p.v1.ListNetworksResponse
+	7,  // 59: ahto.p2p.v1.P2PService.GetSelf:output_type -> ahto.p2p.v1.GetSelfResponse
+	10, // 60: ahto.p2p.v1.P2PService.ListPeers:output_type -> ahto.p2p.v1.ListPeersResponse
+	13, // 61: ahto.p2p.v1.P2PService.WatchPeers:output_type -> ahto.p2p.v1.WatchPeersResponse
+	44, // 62: ahto.p2p.v1.P2PService.ListJoinRequests:output_type -> ahto.p2p.v1.ListJoinRequestsResponse
+	50, // 63: ahto.p2p.v1.P2PService.WatchJoinRequests:output_type -> ahto.p2p.v1.WatchJoinRequestsResponse
+	47, // 64: ahto.p2p.v1.P2PService.DeclineJoinRequest:output_type -> ahto.p2p.v1.DeclineJoinRequestResponse
+	49, // 65: ahto.p2p.v1.P2PService.RevokeMember:output_type -> ahto.p2p.v1.RevokeMemberResponse
+	15, // 66: ahto.p2p.v1.P2PService.ListMembers:output_type -> ahto.p2p.v1.ListMembersResponse
+	18, // 67: ahto.p2p.v1.P2PService.GetMemberAt:output_type -> ahto.p2p.v1.GetMemberAtResponse
+	47, // [47:68] is the sub-list for method output_type
+	26, // [26:47] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_ahto_p2p_v1_p2p_proto_init() }

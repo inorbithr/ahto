@@ -81,3 +81,26 @@ What was decided: one subcommand, `scripts/deploy-check.sh cloudflare-ranges` (`
 What was built: `scripts/demo-header-check.sh` runs it last, as step (c), so the check after an identity-on deploy fails on a difference; `ansible-converge.yml` runs it on the first of each month and when the role changes. Proof: `scripts/deploy-check-test.sh` (the same lists, an added IPv4 and IPv6 range, a dropped range, an empty list, a web page, a missing list) and `scripts/demo-header-check-test.sh` (a run that passed fails on one more range, and proves nothing without a list), both on local files; one run against the live lists answered 22 ranges, the same. Not proven: the monthly run itself, and a header check against a real node with this step.
 
 Diagram: art-160264d02991964bdae9 (artifacts/diagrams/cloudflare-ranges-check.json)
+
+## Note 2026-12-22: every server that proxies to ahto must be strict (issue 1829)
+
+What was asked: before the identity run reloads Caddy, it adapts the Caddyfile to JSON and checks that the client address cannot be forged. Does that check hold when the file has more than one server, and does it read only what it should?
+
+What was found (read and run 2026-12-22): the check passed when any one server had `trusted_proxies` ranges and `trusted_proxies_strict`. A file can turn that on for one listener only (`servers :80 { … }`), and then a second listener with its own proxy to ahto passed unnoticed. The check and the three small Python readers of the admin invite step also ran `python3 -c`, which puts the working directory first in the module path, so a `json.py` lying there would be imported in place of the real one.
+
+What was decided: the rule is per server. Each server that holds a reverse proxy to a loopback address must itself have the ranges and strict; a server without such a proxy is not judged, because other sites share the host. No proxy to ahto anywhere is still a failure. Python runs with `-I`, which leaves the working directory and the `PYTHON*` variables out.
+
+What was built: the check in `tasks/identity.yml`, `-I` there and in `tasks/identity_admin_invite.yml`, and in `tests/identity-only.yml` a second server that proxies and is not strict (both files are put back), a second server without a proxy in every good configuration (accepted), and a stray `json.py` in the folder the check runs in.
+
+Proof: both new cases fail on the old code ("the second server without trusted_proxies strict was not noticed", "the stray json module was imported") and pass on the new. With real Caddy 2.11.8 and the role's rendered Caddyfile plus a second listener:
+
+| Second listener | Old check | New check |
+|---|---|---|
+| none | accepts | accepts |
+| proxies to ahto, strict | accepts | accepts |
+| proxies to ahto, not strict | accepts | refuses |
+| no proxy to ahto, not strict | accepts | accepts |
+
+Not proven: a run against a real host. The `-I` in the admin invite step has no case of its own with a stray module; its existing test passes.
+
+Diagram: art-dc86f4bd05ee342ad37d (artifacts/diagrams/strict-on-every-server.json)

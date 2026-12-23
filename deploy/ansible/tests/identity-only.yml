@@ -79,18 +79,35 @@
           echo "$*" >> "$(dirname "$0")/caddy-calls"
           case "$1" in
             validate) ! grep -q INVALID "$3" ;;
-            adapt|adapt-second) # what caddy adapt prints for Caddyfile.j2, cut to the parts the run checks;
-              # adapt-second adds an imported site's proxy to ahto that keeps the client's headers
+            adapt|adapt-second|adapt-server) # what caddy adapt prints for Caddyfile.j2, cut to the parts the run checks,
+              # and a server without a proxy, which needs no trusted_proxies;
+              # adapt-second adds an imported site's proxy to ahto that keeps the client's headers;
+              # adapt-server adds a server that proxies to ahto with the overwrites, but is not strict
               ip='["{http.vars.client_ip}"]'
               set="{\"Cf-Connecting-Ip\":$ip,\"X-Real-Ip\":$ip,\"X-Forwarded-For\":$ip}"
               up='"upstreams":[{"dial":"127.0.0.1:8080"}]'
               rp="{\"handler\":\"reverse_proxy\",$up,\"headers\":{\"request\":{\"set\":$set}}}"
               [ "$1" = adapt-second ] && rp="$rp,{\"handler\":\"reverse_proxy\",$up}"
               tp='"trusted_proxies":{"source":"static","ranges":["173.245.48.0/20"]},"trusted_proxies_strict":1'
-              echo "{\"apps\":{\"http\":{\"servers\":{\"srv0\":{$tp,\"routes\":[{\"handle\":[$rp]}]}}}}}" ;;
+              more='"srv1":{"routes":[{"handle":[{"handler":"static_response"}]}]}'
+              [ "$1" = adapt-server ] && more="$more,\"srv2\":{\"routes\":[{\"handle\":[$rp]}]}"
+              echo "{\"apps\":{\"http\":{\"servers\":{\"srv0\":{$tp,\"routes\":[{\"handle\":[$rp]}]},$more}}}}" ;;
             adapt-bad) echo '{"apps":{"http":{"servers":{"srv0":{"routes":[]}}}}}' ;;
             *) exit 2 ;;
           esac
+
+    - name: Make a folder for a stray Python module
+      ansible.builtin.file:
+        path: "{{ scratch.path }}/stray"
+        state: directory
+        mode: "0755"
+
+    - name: Write a json module there that must never be imported (the adapt check runs in this folder)
+      ansible.builtin.copy:
+        dest: "{{ scratch.path }}/stray/json.py"
+        mode: "0644"
+        content: |
+          raise SystemExit("the stray json module was imported")
 
     - name: Start the stub gateway
       ansible.builtin.include_tasks: stub-gateway-start.yml
@@ -105,7 +122,7 @@
         ahto_caddyfile_path: "{{ scratch.path }}/Caddyfile"
         ahto_caddyfile_template: "{{ playbook_dir }}/../roles/ahto/templates/Caddyfile.j2"
         ahto_caddy_validate: "{{ scratch.path }}/caddy-stub validate --config %s"
-        ahto_caddy_adapt: "{{ scratch.path }}/caddy-stub adapt --config %s"
+        ahto_caddy_adapt: "cd {{ scratch.path }}/stray; {{ scratch.path }}/caddy-stub adapt --config %s"
         ahto_domain: demo.example.org
         ahto_listen: "127.0.0.1:{{ gateway_port.content | b64decode }}"
         ahto_relay_health_retries: 1
@@ -395,6 +412,40 @@
               - "'adapts to' in ansible_failed_result.msg"
               - (after_second.results[0].content | b64decode) == original
               - (after_second.results[1].content | b64decode) == old_caddy
+            quiet: true
+
+    - name: Start from the original files again, before the second-server check
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "{{ item.dest }}"
+        mode: "0644"
+      loop:
+        - {dest: "{{ scratch.path }}/ahto.yaml", content: "{{ original }}"}
+        - {dest: "{{ scratch.path }}/Caddyfile", content: "{{ old_caddy }}"}
+      loop_control:
+        label: "{{ item.dest }}"
+
+    - name: A second server that proxies to ahto and is not strict puts both files back
+      block:
+        - name: Run with caddy adapt answering a config with a second server that is not strict
+          ansible.builtin.include_tasks: ../roles/ahto/tasks/identity.yml
+          vars:
+            ahto_caddy_adapt: "{{ scratch.path }}/caddy-stub adapt-server --config %s"
+        - name: Must not get past the second server
+          ansible.builtin.fail:
+            msg: the second server without trusted_proxies strict was not noticed
+      rescue:
+        - name: Read what is on disk after the second-server check
+          ansible.builtin.slurp:
+            src: "{{ item }}"
+          loop: ["{{ scratch.path }}/ahto.yaml", "{{ scratch.path }}/Caddyfile"]
+          register: after_server
+        - name: Check the run named the adapt check, and both files are the originals once more
+          ansible.builtin.assert:
+            that:
+              - "'adapts to' in ansible_failed_result.msg"
+              - (after_server.results[0].content | b64decode) == original
+              - (after_server.results[1].content | b64decode) == old_caddy
             quiet: true
 
     # 5. a host with the relay's p2p block
