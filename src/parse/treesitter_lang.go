@@ -165,6 +165,12 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		c2.traitImpl = n.f("trait") != nil
 		return c2, true
 	case "mod_item":
+		if nm := n.f("name"); nm != nil && c.mod == "" {
+			if t.childMods == nil {
+				t.childMods = map[string]bool{}
+			}
+			t.childMods[t.text(nm)] = true
+		}
 		t.rustModDecl(n, c)
 		return t.rustMod(n, c, false), true
 	case "trait_item":
@@ -200,6 +206,7 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 	case "use_declaration":
 		first := len(t.res.Imports)
 		t.rustUse(n.f("argument"), "")
+		t.rustAddGlobs(first, c)
 		if t.rustPub(n) {
 			t.pubUse = append(t.pubUse, t.res.Imports[first:]...)
 			if !c.hidden {
@@ -234,6 +241,9 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 			callee, qual = t.text(fn.f("name")), t.text(fn.f("path"))
 		}
 		t.call(n, callee, qual, argCount(n.f("arguments")), c)
+		if fn != nil && fn.kind == "scoped_identifier" {
+			t.calls[len(t.calls)-1].path = true
+		}
 		return c, true
 	case "macro_definition":
 		t.rustMacroTests(n, c)
@@ -249,7 +259,16 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		} else {
 			t.call(n, t.text(m), "", 0, c)
 		}
+		t.calls[len(t.calls)-1].macro = true
+		from := len(t.calls)
 		t.rustTokens(n.kid("token_tree"), c)
+		// A mod written inside a macro has uses of its own that are not read, so no glob of
+		// the module around the macro answers its calls.
+		if strings.Contains(t.text(n), "mod ") {
+			for i := from; i < len(t.calls); i++ {
+				t.calls[i].macro = true
+			}
+		}
 		return c, false
 	case "type_identifier":
 		if n.field != "name" || n.parent.kind == "scoped_type_identifier" {
@@ -376,10 +395,12 @@ func (t *tsx) rustTokenCall(ks []*tsn, i int, c tctx) int {
 	switch {
 	case nx.kind == "!" && j+2 < len(ks) && ks[j+2].kind == "token_tree":
 		t.call(&tsn{start: ks[i].start, end: ks[j+2].end}, callee, qual, 0, c)
+		t.calls[len(t.calls)-1].macro = true
 		t.rustTokens(ks[j+2], c)
 		return j + 2
 	case nx.kind == "token_tree" && strings.HasPrefix(t.text(nx), "("):
 		t.call(&tsn{start: ks[i].start, end: nx.end}, callee, qual, tokenArgs(nx), c)
+		t.calls[len(t.calls)-1].path = len(segs) > 1 && qual == strings.Join(segs[:len(segs)-1], "::")
 		t.rustTokens(nx, c)
 		return j + 1
 	}

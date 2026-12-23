@@ -97,7 +97,7 @@ type CallRow struct {
 	Idx             int32   `parquet:"idx,delta" doc:"the call's order in the file, from 0"`
 	Callee          string  `parquet:"callee,dict" doc:"the called name: f of f(), Sel of x.Sel(); empty for a call of another expression"`
 	Qualifier       *string `parquet:"qualifier,optional,dict" doc:"x of x.Sel() when x is a name or a chain of names (s.rt of s.rt.Run()), else NULL"`
-	ImportPath      *string `parquet:"import_path,optional,dict" doc:"the import path when the qualifier is an import name, else NULL"`
+	ImportPath      *string `parquet:"import_path,optional,dict" doc:"the import path when the qualifier is an import name; of a Rust call of resolution none, the glob uses its scope sees, comma separated; else NULL"`
 	Resolution      string  `parquet:"resolution,dict" doc:"same_file, import, local (the name or qualifier is a local variable), predeclared, value (a method call on a value with no plain name, such as f().x()), or none"`
 	TargetSymbolIdx *int32  `parquet:"target_symbol_idx,optional,dict" doc:"the called symbol of same_file, else NULL"`
 	CallerIdx       *int32  `parquet:"caller_idx,optional,dict" doc:"the function or method symbol the call is in, else NULL"`
