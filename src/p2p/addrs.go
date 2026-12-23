@@ -105,7 +105,7 @@ func (nd *Node) loadAddrs() {
 		return
 	}
 	var saved map[string][]string
-	b, ok := nd.readSaved(nd.s.AddrsPath(nd.n), "addresses", &saved)
+	b, ok := nd.readSaved(nd.s.AddrsPath(nd.network()), "addresses", &saved)
 	if !ok {
 		return
 	}
@@ -144,7 +144,7 @@ func (nd *Node) saveAddrs() {
 	if nd.dht == nil || nd.log == nil {
 		return
 	}
-	now := time.Now()
+	now, path := time.Now(), nd.s.AddrsPath(nd.network())
 	nd.addrsMu.Lock()
 	defer nd.addrsMu.Unlock()
 	next := make(map[peer.ID][]string)
@@ -168,7 +168,7 @@ func (nd *Node) saveAddrs() {
 	for id, strs := range next {
 		out[id.String()] = strs
 	}
-	nd.wrote = nd.writeSaved(nd.s.AddrsPath(nd.n), "addresses", out, nd.wrote)
+	nd.wrote = nd.writeSaved(path, "addresses", out, nd.wrote)
 }
 
 // readSaved reads a file writeSaved wrote into v, and returns its bytes and whether v holds

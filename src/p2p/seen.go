@@ -45,7 +45,7 @@ func (nd *Node) lastSeen(id peer.ID) (time.Time, bool) {
 // so a node that is closed without Start keeps the times. A time ahead of the clock is dropped.
 func (nd *Node) loadSeen() {
 	var saved map[string]time.Time
-	b, ok := nd.readSaved(nd.s.SeenPath(nd.n), "last-seen times", &saved)
+	b, ok := nd.readSaved(nd.s.SeenPath(nd.network()), "last-seen times", &saved)
 	nd.seenMu.Lock()
 	nd.seenWrote = b // unreadable bytes too: the next save replaces them
 	nd.seenMu.Unlock()
@@ -66,7 +66,7 @@ func (nd *Node) saveSeen() {
 	if nd.log == nil {
 		return
 	}
-	hour := time.Now().Truncate(seenEvery)
+	hour, path := time.Now().Truncate(seenEvery), nd.s.SeenPath(nd.network())
 	nd.seenMu.Lock()
 	defer nd.seenMu.Unlock()
 	out := make(map[string]time.Time, len(nd.seen))
@@ -82,7 +82,7 @@ func (nd *Node) saveSeen() {
 	if len(out) == 0 && nd.seenWrote == nil {
 		return // nobody seen yet: no file
 	}
-	nd.seenWrote = nd.writeSaved(nd.s.SeenPath(nd.n), "last-seen times", out, nd.seenWrote)
+	nd.seenWrote = nd.writeSaved(path, "last-seen times", out, nd.seenWrote)
 }
 
 // closeSeen is the last save: a member connected now is seen now. Close calls it before the
