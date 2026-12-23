@@ -83,3 +83,66 @@ func TestBodyHashOfDeepNesting(t *testing.T) {
 		t.Errorf("20000 levels: %d of %d symbols have a hash", with, all)
 	}
 }
+
+// A parse may be stopped at any check, also while tree-sitter balances the finished tree, and
+// the file after it is read as ever.
+func TestParseStoppedAnywhere(t *testing.T) {
+	old := parseChecks
+	t.Cleanup(func() { parseChecks = old })
+	src := []byte(strings.Repeat("fn a() { b(c); }\n", 1500))
+	for at, step := uint64(1), uint64(1); ; at += step {
+		parseChecks = func(int) uint64 { return at }
+		r := Parse("Rust", src, Options{Tables: true})
+		parseChecks = old
+		next := Parse("Rust", []byte("fn a() {}\n"), Options{Tables: true})
+		if next.Status != lake.ParseOK || len(next.Symbols) != 1 {
+			t.Fatalf("after a stop at check %d: status %s, %d symbols", at, next.Status, len(next.Symbols))
+		}
+		if r.Status == lake.ParseOK {
+			if at < 100 {
+				t.Fatalf("the parse took only %d checks", at)
+			}
+			return
+		}
+	}
+}
+
+// The tables of a file of very many small items take a time that fits its size: nothing looks
+// through all the items again for each one. Before, these took from 12 s to minutes.
+func TestTablesOfManyItems(t *testing.T) {
+	const n = 400000
+	for name, c := range map[string]struct {
+		src     string
+		symbols int
+	}{
+		"functions":              {strings.Repeat("fn a(){}\n", n) + "#[test]\nfn b(){}\n", n + 1},
+		"modules":                {strings.Repeat("mod a;\n", n), 0},
+		"one line":               {"// a\n;" + strings.Repeat("fn a(){}", n), n},
+		"attributes, then items": {"// a\n" + strings.Repeat("#![a]\n", n/2) + ";\n" + strings.Repeat("fn a(){}\n", n/2), n / 2},
+		"re-exports":             {"mod m {" + strings.Repeat("pub fn a(){}\n", n/4) + "}\npub use m::*;\n", n / 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t0 := time.Now()
+			r := Parse("Rust", []byte(c.src), Options{Tables: true})
+			if d := time.Since(t0); d > 10*time.Second {
+				t.Errorf("took %s", d)
+			} else {
+				t.Logf("%s, %d bytes", d.Round(time.Millisecond), len(c.src))
+			}
+			fns, tests := 0, 0
+			for i := range r.Symbols {
+				if r.Symbols[i].Kind == "function" {
+					fns++
+				}
+			}
+			for i := range r.Imports {
+				if k := r.Imports[i].Kind; k != nil && *k == "test_fn" {
+					tests++
+				}
+			}
+			if fns != c.symbols || (tests == 1) != (name == "functions") {
+				t.Errorf("%s: %d functions, want %d; %d tests", r.Status, fns, c.symbols, tests)
+			}
+		})
+	}
+}

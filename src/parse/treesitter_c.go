@@ -181,7 +181,7 @@ func init() {
 // in 12 languages, 480 MB, one in a hundred took more than 48 checks a kB, those all small, and
 // the most any file took was 9,946 for 712 kB (2026-12-23); this is 2,000 and 125 a kB. It is a
 // count and not a time, so that one blob gives the same rows on every machine.
-func parseChecks(n int) uint64 { return 2000 + uint64(n)/8 } //nolint:gosec // G115: a length
+var parseChecks = func(n int) uint64 { return 2000 + uint64(n)/8 } //nolint:gosec // G115: a length
 
 // parseTime ends the parse of a source over parseTimed bytes that is slow within its checks:
 // error recovery can cost more with every token. The largest real files take a fraction of a
@@ -191,7 +191,9 @@ var parseTime = 20 * time.Second
 const parseTimed = 64 << 10
 
 // parseSource parses src with p in one cgo call, or returns nil when it takes more than
-// parseChecks or parseTime allow; p is ready for the next source either way. go-tree-sitter v0.25.0's Parser.Parse hands tree-sitter a read callback from C
+// parseChecks or parseTime allow. p must then be closed, not used again: stopped while it
+// balances the finished tree, tree-sitter v0.25 keeps that state through a reset, and the
+// next parse aborts the process. go-tree-sitter v0.25.0's Parser.Parse hands tree-sitter a read callback from C
 // into Go that copies the rest of the source into a Go string and again into C memory on
 // each call, kept until the parse ends: 177 MB of Go allocations for tokio's parse, and as
 // much C memory (2026-11-30). tree-sitter only reads the source during the call, so the
@@ -206,7 +208,6 @@ func parseSource(p *ts.Parser, src []byte) *ts.Tree {
 	t := C.ahto_ts_parse(cp, (*C.char)(unsafe.Pointer(unsafe.SliceData(src))), C.uint32_t(len(src)), //nolint:gosec // G115: len(src) <= MaxSource
 		C.uint64_t(parseChecks(len(src))), (*C.int32_t)(unsafe.Pointer(stop)))
 	if t == nil {
-		p.Reset()
 		return nil
 	}
 	tree := new(ts.Tree)
