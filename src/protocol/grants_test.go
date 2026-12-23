@@ -19,7 +19,7 @@ func TestEveryRpcDeclaresANeed(t *testing.T) {
 	session := []string{"GetSession", "SignOut", "SignQuorumRequest", "RevokeSession", "AddCredential", "GetPerson", "ListCredentials", "ListSessions", "LiftSuspension"}
 	// The history rpcs serve only the caller's own rows, so any signed-in person calls them
 	// (atlas/rfc/0053).
-	history := []string{"GetHistoryStatus", "HasHistoryParts", "PutHistoryBatch", "ListHistorySessions", "ListHistoryEvents", "GetHistoryPart", "ForgetHistory"}
+	history := []string{"GetHistoryStatus", "HasHistoryParts", "PutHistoryBatch", "ListHistorySessions", "ListHistoryEvents", "GetHistoryPart", "GetHistoryParts", "ForgetHistory"}
 	public := []string{"CreateSignInChallenge", "VerifySignIn", "CreateOneTimeCode", "AcceptInvite", "PeekInvite",
 		"StartProviderSignIn", "FinishProviderSignIn", "CompleteSignIn", "WatchSignIn", "CancelSignIn", "BindDeviceKey"} // RFC 0059
 	rpcs := CatalogRpcs()

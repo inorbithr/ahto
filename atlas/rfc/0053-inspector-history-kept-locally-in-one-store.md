@@ -930,7 +930,13 @@ The request and the answer are masked by the client and scanned again here. A re
 whole conversation, so a body is a list of parts (the split parts of 2026-12-12). A part is named
 by the sha256 of its bytes, kept once for each owner, and an event lists its parts in order.
 Inside the store an event holds small part numbers, not digests, so a long conversation costs
-little for each event. `HasHistoryParts` and `GetHistoryPart` are back.
+little for each event. `HasHistoryParts` and `GetHistoryPart` are back. `GetHistoryParts`
+(2026-12-23) answers many digests in one call: one query for the sizes, one for the bytes, up to
+4 MiB of data, the digests that did not fit named to be asked again. A client that opens an event
+uses it instead of one call a part. Measured 2026-12-23 on a shared Linux host (16 threads, three
+runs, event of 300 parts): 316 to 389 ms one call a part, 19 to 25 ms in one call, 7,900
+allocations against 17,100. The same day `PutBatch` of 100 events took 121 ms (about 800 rows a
+second); a CPU profile puts about 60% of it in the secret scan, about 30% in the one transaction.
 
 A part with a secret is not kept: its slot in the event is emptied with `SECRET_FOUND`. An event
 whose text fields hold a secret is kept without them and marked held back.
@@ -939,8 +945,8 @@ whose text fields hold a secret is kept without them and marked held back.
 
 `ahto.history.v1`, `HistoryService`, `/v1/history/...`, tables `history_`, settings `history.`.
 The proto is `proto/ahto/history/v1/history.proto`: `GetHistoryStatus`, `HasHistoryParts`,
-`PutHistoryBatch`, `ListHistorySessions`, `ListHistoryEvents`, `GetHistoryPart`, `ForgetHistory`
-(a session, or everything with `confirm`). A batch is at most 4 MiB encoded (the gateway's
+`PutHistoryBatch`, `ListHistorySessions`, `ListHistoryEvents`, `GetHistoryPart`, `GetHistoryParts`,
+`ForgetHistory` (a session, or everything with `confirm`). A batch is at most 4 MiB encoded (the gateway's
 request limit), 512 events and 256 parts; a part at most 2 MiB; `HasHistoryParts` at most 4096
 digests. A batch may carry session records (title, program, project); an event naming an unknown
 session creates it.
@@ -995,10 +1001,10 @@ port published on loopback, calls it from the host (served), from another contai
 foreign `Host` (refused). ahto cannot see from inside how the port was published, so publishing it
 on `127.0.0.1` only is the operator's part, and the write token is still asked for.
 
-Result, 2026-12-23: the script ran on Docker Desktop (bridge gateway 172.17.0.1) and its six checks
-passed. This machine with the write token was served; without the token, with another `Host`,
-through a proxy and from another container it was refused. Not covered: Docker Engine on Linux,
-Podman and rootless setups.
+Result, 2026-12-23: the script ran at commit 98d69e240 on Docker Desktop (bridge gateway
+172.17.0.1) and its six checks passed. This machine with the write token was served; without the
+token, with another `Host`, through a proxy and from another container it was refused. Not covered:
+Docker Engine on Linux, Podman and rootless setups.
 
 ### A clock that is ahead
 

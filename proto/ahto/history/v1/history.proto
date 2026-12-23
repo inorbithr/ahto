@@ -85,6 +85,17 @@ service HistoryService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/history/parts/{digest_hex}"};
   }
+  // Gets many parts in one call, as for the events of a page: use this, not GetHistoryPart
+  // in a loop.
+  rpc GetHistoryParts(GetHistoryPartsRequest) returns (GetHistoryPartsResponse) {
+    option (ahto.base.v1.tool) = {secret: true};
+    option (ahto.options.v1.needs) = NEED_SESSION;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {
+      post: "/v1/history/parts:get"
+      body: "*"
+    };
+  }
   // Forgets one session or everything of the caller: the rows are gone at once, the file
   // is rewritten, and an event of what was forgotten is refused when it is sent again.
   // Errors: NOT_FOUND for a session that is not the caller's; INVALID_ARGUMENT for
@@ -332,6 +343,30 @@ message GetHistoryPartResponse {
   HistoryEncoding encoding = 2;
   // The size before compression.
   uint64 raw_bytes = 3;
+}
+
+message GetHistoryPartsRequest {
+  // sha256 digests, 32 bytes each, at most max_has_digests. The same digest twice is
+  // answered once.
+  repeated bytes digests = 1;
+  HistoryEncoding encoding = 2;
+}
+
+// HistoryPartData is one kept part.
+message HistoryPartData {
+  bytes digest = 1;
+  bytes data = 2;
+  // The size before compression.
+  uint64 raw_bytes = 3;
+}
+
+message GetHistoryPartsResponse {
+  // In the order asked. An answer holds at most 4 MiB of data, and always one part.
+  repeated HistoryPartData parts = 1;
+  HistoryEncoding encoding = 2;
+  // Digests left out because the answer was full: ask for these again. A digest that is
+  // in neither list is not kept.
+  repeated bytes rest = 3;
 }
 
 message ForgetHistoryRequest {

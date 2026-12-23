@@ -142,4 +142,25 @@ func BenchmarkOpenEvent(b *testing.B) {
 		}
 		b.ReportMetric(float64(len(events[0].Parts)), "parts")
 	})
+	b.Run("parts_one_call", func(b *testing.B) {
+		events, _, err := st.Events(ctx, "local", "s5", nil, true, 1, 0)
+		if err != nil || len(events) != 1 {
+			b.Fatal(err)
+		}
+		b.ReportAllocs()
+		for b.Loop() {
+			got := 0
+			for want := events[0].Parts; len(want) > 0; {
+				res, err := st.Parts(ctx, "local", want, 0)
+				if err != nil || len(res.Parts) == 0 {
+					b.Fatal(res, err)
+				}
+				got, want = got+len(res.Parts), res.Rest
+			}
+			if got != len(events[0].Parts) {
+				b.Fatal(got)
+			}
+		}
+		b.ReportMetric(float64(len(events[0].Parts)), "parts")
+	})
 }

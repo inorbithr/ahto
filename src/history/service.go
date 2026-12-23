@@ -196,6 +196,22 @@ func (s *Server) GetHistoryPart(ctx context.Context, req *historyv1.GetHistoryPa
 	return res, fail(err)
 }
 
+// GetHistoryParts implements HistoryService.
+func (s *Server) GetHistoryParts(ctx context.Context, req *historyv1.GetHistoryPartsRequest) (*historyv1.GetHistoryPartsResponse, error) {
+	owner, err := s.owner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(req.GetDigests()) > MaxHasDigests {
+		return nil, status.Errorf(codes.InvalidArgument, "digests has %d entries, the most is %d", len(req.GetDigests()), MaxHasDigests)
+	}
+	if err := digests(req.GetDigests()); err != nil {
+		return nil, err
+	}
+	res, err := s.st.Parts(ctx, owner, req.GetDigests(), req.GetEncoding())
+	return res, fail(err)
+}
+
 // ForgetHistory implements HistoryService.
 func (s *Server) ForgetHistory(ctx context.Context, req *historyv1.ForgetHistoryRequest) (*historyv1.ForgetHistoryResponse, error) {
 	owner, err := s.owner(ctx)

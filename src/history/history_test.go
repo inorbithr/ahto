@@ -111,6 +111,10 @@ func TestOwners(t *testing.T) {
 	notFound(t, "part", err)
 	_, err = srv.ForgetHistory(bob, &pb.ForgetHistoryRequest{What: &pb.ForgetHistoryRequest_SessionId{SessionId: "s1"}})
 	notFound(t, "forget", err)
+	many, err := srv.GetHistoryParts(bob, &pb.GetHistoryPartsRequest{Digests: [][]byte{p.Digest}})
+	if err != nil || len(many.Parts) != 0 || len(many.Rest) != 0 {
+		t.Errorf("bob's parts = %v, %v: want none", many, err)
+	}
 	has, err := srv.HasHistoryParts(bob, &pb.HasHistoryPartsRequest{Digests: [][]byte{p.Digest}})
 	if err != nil || len(has.Missing) != 1 {
 		t.Errorf("bob's has = %v, %v: want the part missing", has, err)
@@ -141,6 +145,40 @@ func notFound(t *testing.T, what string, err error) {
 	t.Helper()
 	if status.Code(err) != codes.NotFound {
 		t.Errorf("%s: %v, want NOT_FOUND", what, err)
+	}
+}
+
+// Many parts come in one call, in the order asked and each once; what does not fit is named
+// to be asked again.
+func TestParts(t *testing.T) {
+	st := open(t, settings(t), &clock{start})
+	defer func() { _ = st.Close() }()
+	var big []*pb.HistoryPart
+	for _, w := range []string{"one ", "two ", "three "} {
+		p := part(strings.Repeat(w, history.MaxPartBytes/len(w)))
+		put(t, st, "local", []*pb.HistoryPart{p})
+		big = append(big, p)
+	}
+	absentDigest := part("never sent").Digest
+	ask := [][]byte{big[2].Digest, absentDigest, big[0].Digest, big[2].Digest, big[1].Digest}
+	ctx := context.Background()
+	got, err := st.Parts(ctx, "local", ask, pb.HistoryEncoding_HISTORY_ENCODING_UNSPECIFIED)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Parts) != 2 || !bytes.Equal(got.Parts[0].Data, big[2].Data) || !bytes.Equal(got.Parts[1].Data, big[0].Data) {
+		t.Errorf("first answer has %d parts, want three and one", len(got.Parts))
+	}
+	if len(got.Rest) != 1 || !bytes.Equal(got.Rest[0], big[1].Digest) {
+		t.Errorf("rest = %d digests, want two only", len(got.Rest))
+	}
+	// As kept, the three frames are small and fit in one answer.
+	z, err := st.Parts(ctx, "local", ask, pb.HistoryEncoding_HISTORY_ENCODING_ZSTD)
+	if err != nil || len(z.Parts) != 3 || len(z.Rest) != 0 || z.Encoding != pb.HistoryEncoding_HISTORY_ENCODING_ZSTD {
+		t.Fatal(len(z.GetParts()), len(z.GetRest()), err)
+	}
+	if z.Parts[0].RawBytes != uint64(len(big[2].Data)) || len(z.Parts[0].Data) >= len(big[2].Data) {
+		t.Errorf("frame of %d bytes says %d raw", len(z.Parts[0].Data), z.Parts[0].RawBytes)
 	}
 }
 

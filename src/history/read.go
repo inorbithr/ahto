@@ -53,14 +53,8 @@ func (st *Store) Missing(ctx context.Context, owner string, digests [][]byte) ([
 	}
 	st.mu.RLock()
 	defer st.mu.RUnlock()
-	args := make([]any, 1, len(digests)+1)
-	args[0] = owner
-	for _, d := range digests {
-		args = append(args, d)
-	}
 	kept := make(map[string]bool, len(digests))
-	q := "SELECT digest FROM history_parts WHERE owner = ? AND digest IN (" + marks(len(digests)) + ")" //nolint:gosec // parameters only
-	if err := each(ctx, st.db, q, args, func(r *sql.Rows) error {
+	if err := st.byDigest(ctx, "digest", owner, digests, func(r *sql.Rows) error {
 		var d []byte
 		if err := r.Scan(&d); err != nil {
 			return err
@@ -239,6 +233,109 @@ func (st *Store) digests(ctx context.Context, owner string, events []*pb.History
 		}
 	}
 	return nil
+}
+
+// maxAnswerData is the most data one answer of Parts carries, so it stays under the size of
+// a message.
+const maxAnswerData = MaxBatchBytes
+
+// Parts is the owner's parts among digests, in the order asked, each once, as far as
+// maxAnswerData holds, and the digests that did not fit. A digest that is not kept is in
+// neither. Two scans whatever the number: the sizes, then the bytes of those that fit,
+// which are decompressed without the lock.
+func (st *Store) Parts(ctx context.Context, owner string, digests [][]byte, enc pb.HistoryEncoding) (*pb.GetHistoryPartsResponse, error) {
+	out := &pb.GetHistoryPartsResponse{}
+	if enc == pb.HistoryEncoding_HISTORY_ENCODING_ZSTD {
+		out.Encoding = enc
+	}
+	if len(digests) == 0 {
+		return out, nil
+	}
+	if err := st.frames(ctx, owner, digests, out); err != nil {
+		return nil, err
+	}
+	if out.Encoding == pb.HistoryEncoding_HISTORY_ENCODING_ZSTD {
+		return out, nil
+	}
+	for _, p := range out.Parts {
+		data, err := st.dec.DecodeAll(p.Data, make([]byte, 0, p.RawBytes))
+		if err != nil {
+			return nil, fmt.Errorf("a kept part does not decompress: %w", err)
+		}
+		p.Data = data
+	}
+	return out, nil
+}
+
+// frames fills out with the kept zstd frames that fit, and the rest. Both queries are under
+// one read lock, so no part leaves between them.
+func (st *Store) frames(ctx context.Context, owner string, digests [][]byte, out *pb.GetHistoryPartsResponse) error {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	type size struct{ raw, stored uint64 }
+	sizes := make(map[string]size, len(digests))
+	if err := st.byDigest(ctx, "digest, raw_bytes, stored_bytes", owner, digests, func(r *sql.Rows) error {
+		var d []byte
+		var s size
+		if err := r.Scan(&d, &s.raw, &s.stored); err != nil {
+			return err
+		}
+		sizes[string(d)] = s
+		return nil
+	}); err != nil {
+		return err
+	}
+	var fit [][]byte
+	seen := make(map[string]bool, len(sizes))
+	var total uint64
+	for _, d := range digests {
+		s, ok := sizes[string(d)]
+		if !ok || seen[string(d)] {
+			continue
+		}
+		seen[string(d)] = true
+		n := s.raw
+		if out.Encoding == pb.HistoryEncoding_HISTORY_ENCODING_ZSTD {
+			n = s.stored
+		}
+		if len(out.Rest) > 0 || (len(fit) > 0 && total+n > maxAnswerData) {
+			out.Rest = append(out.Rest, d)
+			continue
+		}
+		total += n
+		fit = append(fit, d)
+	}
+	if len(fit) == 0 {
+		return nil
+	}
+	frames := make(map[string][]byte, len(fit))
+	if err := st.byDigest(ctx, "digest, data", owner, fit, func(r *sql.Rows) error {
+		var d, data []byte
+		if err := r.Scan(&d, &data); err != nil {
+			return err
+		}
+		frames[string(d)] = data
+		return nil
+	}); err != nil {
+		return err
+	}
+	out.Parts = make([]*pb.HistoryPartData, len(fit))
+	for i, d := range fit {
+		out.Parts[i] = &pb.HistoryPartData{Digest: d, Data: frames[string(d)], RawBytes: sizes[string(d)].raw}
+	}
+	return nil
+}
+
+// byDigest reads columns of the owner's parts that have one of digests, in one query. The
+// caller holds mu.
+func (st *Store) byDigest(ctx context.Context, columns, owner string, digests [][]byte, row func(*sql.Rows) error) error {
+	args := make([]any, 1, len(digests)+1)
+	args[0] = owner
+	for _, d := range digests {
+		args = append(args, d)
+	}
+	q := "SELECT " + columns + " FROM history_parts WHERE owner = ? AND digest IN (" + marks(len(digests)) + ")" //nolint:gosec // this package's columns and parameters
+	return each(ctx, st.db, q, args, row)
 }
 
 // Part is one part of the owner's by its digest, as the zstd frame kept or decompressed.
