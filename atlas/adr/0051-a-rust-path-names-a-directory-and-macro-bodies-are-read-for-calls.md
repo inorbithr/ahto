@@ -103,4 +103,10 @@ had no wrong one. Targeted checks found 2 wrong ones, both in a test module incl
 that way. Seen on the base and unchanged: a `module::name` call can be tied to more than
 one module of that name.
 
+Speed (2026-12-23, `BenchmarkAgent*`, medians of six alternating rounds against the base):
+trees without Rust stay within noise on ns/op, B/op and allocs/op. The one Rust tree,
+`TestsMacros/ahto`, went from 67.6 to 74.7 ms/op (ranges overlap), 399 to 479 kB/op and
+821 to 890 allocs/op, the price of the longer SQL. On the 551-file repository, explaining
+the 2,042 functions took 189 s against 192 s.
+
 Diagram: art-80560e40666d221c08d7
