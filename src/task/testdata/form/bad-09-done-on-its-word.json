@@ -1,0 +1,21 @@
+{
+ "name": "bad-09-done-on-its-word",
+ "why": "Done with words in place of proof.",
+ "want": [
+  "proof_words",
+  "unproven"
+ ],
+ "input": {
+  "to": "done",
+  "title": "An order is charged once, also after a timeout",
+  "body": "**Must**\nM1 An order is never charged twice.\nM2 The price the buyer saw is the price that is charged.\n**Why** Two buyers paid twice on 3 December.\n**Today** `src/cart.rs:40-62` sends the charge again after a timeout.\n**Do**\n1. Keep the charge's own id in the order before the call.\n2. Send the same id on every try.\n**Reuse** `retry()` in `src/cart.rs:12`. No second retry.\n**Edge cases** The bank answers after the timeout: the order is paid once.\n**Test** `cargo test cart_charge`; it fails before the change.",
+  "acceptance": [
+   "M1: `cargo test cart_charge` sends one order 3 times and the bank fake counts 1 charge",
+   "M2: the same test changes the price between two tries, and 12.00 is charged"
+  ],
+  "evidence": [
+   "A1: done, all tests pass",
+   "Everything was checked"
+  ]
+ }
+}

@@ -1,0 +1,18 @@
+{
+ "name": "bad-07-form-not-filled",
+ "why": "The form is there, its lines are empty.",
+ "want": [
+  "acceptance",
+  "must_empty",
+  "must_unproven"
+ ],
+ "input": {
+  "to": "ready",
+  "title": "Refunds",
+  "body": "**Must**\nM1 TBD\n**Today** TODO\n**Do** ...",
+  "acceptance": [
+   "TBD"
+  ],
+  "evidence": []
+ }
+}

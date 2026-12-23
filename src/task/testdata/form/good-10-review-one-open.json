@@ -1,0 +1,18 @@
+{
+ "name": "good-10-review-one-open",
+ "why": "Review may leave a line open when it says for whom.",
+ "want": [],
+ "input": {
+  "to": "review",
+  "title": "The cart page has the new colours",
+  "body": "**Must**\nM1 Text stays readable in dark mode.\n**Today** `src/cart.rs:100` has the old colours.",
+  "acceptance": [
+   "M1: contrast at least 4.5 in light and dark, measured on 2 pictures",
+   "The owner has seen the 2 pictures"
+  ],
+  "evidence": [
+   "A1: 5.1 and 7.3, shots/cart-light.png and shots/cart-dark.png",
+   "A2: open, the owner looks at the pictures in the review"
+  ]
+ }
+}

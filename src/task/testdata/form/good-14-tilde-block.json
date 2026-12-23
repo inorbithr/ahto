@@ -1,0 +1,14 @@
+{
+ "name": "good-14-tilde-block",
+ "why": "A block of ~~~ may hold three ticks.",
+ "want": [],
+ "input": {
+  "to": "ready",
+  "title": "A bad line in the price list is refused",
+  "body": "~~~\n```\n~~~\n**Must**\nM1 A line with no price is refused.\n**Today** `src/price.rs:12` skips it.",
+  "acceptance": [
+   "M1: `cargo test price` passes with a line that has no price"
+  ],
+  "evidence": []
+ }
+}

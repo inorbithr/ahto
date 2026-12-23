@@ -1,0 +1,14 @@
+{
+ "name": "good-07-times-and-links",
+ "why": "Things that look like path:line and are not.",
+ "want": [],
+ "input": {
+  "to": "ready",
+  "title": "The nightly job runs once in each time zone",
+  "body": "**Must**\nM1 The job runs once a day, also on the day the clock changes.\n**Why** On 25 October it ran at 02:30 and again at 02:30; see https://example.com/a/b.html:443 and std::time::Duration.\n**Today** `src/mail.rs:30` uses local time; the log is /var/log/app.log:12.\n**Do** Use UTC.",
+  "acceptance": [
+   "M1: a test with the clock set to 25 October counts 1 run"
+  ],
+  "evidence": []
+ }
+}

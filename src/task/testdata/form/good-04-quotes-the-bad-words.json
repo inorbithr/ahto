@@ -1,0 +1,15 @@
+{
+ "name": "good-04-quotes-the-bad-words",
+ "why": "A task about the words themselves: the phrases stand in quotes.",
+ "want": [],
+ "input": {
+  "to": "ready",
+  "title": "The task check finds words that point at nothing",
+  "body": "**Must**\nM1 A task that says \"as discussed\" is held.\nM2 A task that only quotes the phrase is not held.\n**Today** `src/mail.rs:7` has the list.\n**Do** Add “see the chat” and `etc` to the list.",
+  "acceptance": [
+   "M1 and M2: 4 tasks, 2 of them held",
+   "M1: the answer names \"as discussed\" and its line"
+  ],
+  "evidence": []
+ }
+}

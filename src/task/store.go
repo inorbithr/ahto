@@ -45,9 +45,12 @@ type Store struct {
 	clock   clock
 	changed broadcast.Signal
 
-	mu   sync.Mutex // serialises writes; guards seq and heads
+	mu   sync.Mutex // serialises writes; guards seq, heads and formed
 	peer string
 	seq  int64
+	// formed says some task may have a form setting (form.go). While it is false no write
+	// looks for one, so a store without the setting does no more work than before it.
+	formed bool
 
 	network        string
 	limits         ArtifactLimits
@@ -131,7 +134,7 @@ func (st *Store) init(ctx context.Context, peer string) error {
 	if pending != "" {
 		return st.rebuild(ctx)
 	}
-	return nil
+	return st.db.QueryRowContext(ctx, `SELECT count(*) > 0 FROM tasks WHERE form <> ''`).Scan(&st.formed)
 }
 
 // Close closes the file.
@@ -173,6 +176,7 @@ type row struct {
 	PR                                           string
 	Issue                                        string // canonical ref of the linked issue, see issue.go
 	Folders                                      []string
+	Form                                         string // a project's form setting: "", tell or refuse
 	Deleted                                      bool
 	Version                                      string
 	CreatedAt                                    time.Time
@@ -184,7 +188,8 @@ type row struct {
 const rowColumns = `t.id, COALESCE(t.parent_id, ''), t.rank, t.title, t.body, t.state, t.size,
 	COALESCE(t.hours, 0), COALESCE(CAST(t.start_on AS VARCHAR), ''), COALESCE(CAST(t.due_on AS VARCHAR), ''),
 	t.labels, t.assignee, COALESCE(t.repository_id, ''), t.acceptance, t.evidence, t.pr, t.deleted,
-	t.version, t.created_at, t.created_by, t.updated_at, COALESCE(t.issue, ''), COALESCE(t.folders, [])`
+	t.version, t.created_at, t.created_by, t.updated_at, COALESCE(t.issue, ''), COALESCE(t.folders, []),
+	COALESCE(t.form, '')`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -194,7 +199,7 @@ func scanRow(sc scanner, extra ...any) (*row, error) {
 	var labels, acceptance, evidence, folders strList
 	dest := []any{&r.ID, &r.ParentID, &r.Rank, &r.Title, &r.Body, &r.State, &r.Size,
 		&r.Hours, &r.StartOn, &r.DueOn, &labels, &r.Assignee, &r.RepositoryID, &acceptance,
-		&evidence, &r.PR, &r.Deleted, &r.Version, &r.CreatedAt, &r.CreatedBy, &r.UpdatedAt, &r.Issue, &folders}
+		&evidence, &r.PR, &r.Deleted, &r.Version, &r.CreatedAt, &r.CreatedBy, &r.UpdatedAt, &r.Issue, &folders, &r.Form}
 	if err := sc.Scan(append(dest, extra...)...); err != nil {
 		return nil, err
 	}
@@ -244,7 +249,7 @@ func (r *row) values() []any {
 	return []any{r.ID, nul(r.ParentID), r.Rank, r.Title, r.Body, r.State, r.Size, hours,
 		day(r.StartOn), day(r.DueOn), list(r.Labels), r.Assignee, nul(r.RepositoryID),
 		list(r.Acceptance), list(r.Evidence), r.PR, r.Deleted, r.Version, r.CreatedAt,
-		r.CreatedBy, r.UpdatedAt, r.Issue, list(r.Folders)}
+		r.CreatedBy, r.UpdatedAt, r.Issue, list(r.Folders), r.Form}
 }
 
 // body is what an op changes, as JSON. A nil field is not changed.
@@ -264,6 +269,8 @@ type body struct {
 	PR           *string   `json:"pr,omitempty"`
 	// Issue is the canonical ref of the linked forge issue; "" unlinks.
 	Issue *string `json:"issue,omitempty"`
+	// Form is a project's form setting; "" is off.
+	Form *string `json:"form,omitempty"`
 
 	// Actor is who wrote the op when it was not a person at a node (forge-sync).
 	Actor string `json:"actor,omitempty"`
@@ -447,6 +454,7 @@ func (b *body) setFields(r *row) {
 	setList(&r.Evidence, b.Evidence)
 	set(&r.PR, b.PR)
 	set(&r.Issue, b.Issue)
+	set(&r.Form, b.Form)
 }
 
 // txModel is the model over a write's transaction.
@@ -464,7 +472,7 @@ func (m txModel) get(id string) (*row, error) {
 }
 
 func (m txModel) put(r *row) error {
-	_, err := m.tx.ExecContext(m.ctx, `INSERT OR REPLACE INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, r.values()...)
+	_, err := m.tx.ExecContext(m.ctx, `INSERT OR REPLACE INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, r.values()...)
 	return err
 }
 
@@ -531,8 +539,10 @@ func (st *Store) rebuild(ctx context.Context) error {
 		}
 	}
 	tasks := make([][]any, 0, len(m.order))
+	st.formed = false
 	for _, id := range m.order {
 		tasks = append(tasks, m.rows[id].values())
+		st.formed = st.formed || m.rows[id].Form != ""
 	}
 	if _, err := st.db.AppendRows(ctx, "", "tasks", tasks); err != nil {
 		return err
@@ -605,6 +615,7 @@ func (w *writer) append(task, kind string, b *body) (*op, error) {
 		return nil, err
 	}
 	w.ops = append(w.ops, o)
+	w.st.formed = w.st.formed || b.Form != nil && *b.Form != ""
 	return o, nil
 }
 
