@@ -22,8 +22,8 @@ parsed and is recorded as a syntax error.
 - Declarations: functions, methods, initialisers, `deinit`, subscripts, properties, classes,
   structs, enums and their cases, actors, protocols, type aliases. The members of an extension
   belong to the extended type. An operator function is a function named by its operator.
-- Exported means `public` or `open`; a member with no modifier in a public protocol, enum or
-  extension counts too.
+- Exported means `public` or `open`; a member with no modifier in a public protocol or extension
+  counts too, and so do the cases of a public enum.
 - Calls are matched by name. ahto has no types, so overloads and protocol dispatch resolve to the
   first declaration of that name. A method call on a value (`xs.map(f).find(1)`, `a?.all().find(1)`)
   or on a member written without its type (`.leaf()`) has the resolution `value` and names no

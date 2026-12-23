@@ -211,6 +211,7 @@ type tctx struct {
 	hidden    bool   // in a Rust or Cairo module that is not plain pub: nothing inside is exported
 	mod       string // the path of the inline Rust or Cairo module (a::b), to match a pub use against
 	traitImpl bool   // in an impl of a trait: its items carry no visibility and take the trait's
+	pubCases  bool   // in a public Swift enum: its cases are public, its other members are not
 	fn        int32
 	top       int32
 }

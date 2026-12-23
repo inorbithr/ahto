@@ -67,7 +67,19 @@ func TestSwiftVisibility(t *testing.T) {
 }
 public protocol P { func inProtocol() }
 public extension A { func inExtension() {}; private func no() {} }
-public enum E { case one }
+public enum E {
+    case one
+    func inEnum() {}
+    struct InEnum {}
+    var held: Int { 1 }
+    public func said() {}
+}
+public extension A {
+    enum G {
+        case three
+        func inG() {}
+    }
+}
 enum F { case two }
 `), Options{Tables: true})
 	if r.Status != lake.ParseOK {
@@ -78,7 +90,8 @@ enum F { case two }
 		got[s.Name] = s.Exported
 	}
 	for name, want := range map[string]bool{"A": true, "p": true, "o": true, "k": false, "i": false, "f": false, "v": false, "d": false,
-		"set": true, "P": true, "inProtocol": true, "inExtension": true, "no": false, "one": true, "two": false} {
+		"set": true, "P": true, "inProtocol": true, "inExtension": true, "no": false, "one": true, "two": false,
+		"inEnum": false, "InEnum": false, "held": false, "said": true, "G": true, "three": true, "inG": false} {
 		if e, ok := got[name]; !ok || e != want {
 			t.Errorf("%s: exported %v (found %v), want %v", name, e, ok, want)
 		}

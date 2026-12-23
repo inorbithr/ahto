@@ -18,7 +18,7 @@ sym 16 type Node in=- exported sig=-
 sym 17 constant leaf in=Node exported sig=-
 sym 18 constant branch in=Node exported sig=-
 sym 19 constant empty in=Node exported sig=-
-sym 20 struct Inner in=Node exported sig=-
+sym 20 struct Inner in=Node sig=-
 sym 21 type Store in=- sig=-
 sym 22 field cache in=Store sig=-
 sym 23 method key in=Store sig=(for url: URL) async -> String

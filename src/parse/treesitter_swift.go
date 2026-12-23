@@ -33,7 +33,7 @@ func swiftChecks(n int) uint64 { return 2000 + uint64(n)/8 } //nolint:gosec // G
 // swiftVisit holds the rules of Swift. A call is resolved by name only: ahto has no types,
 // so overloads and protocol dispatch resolve to the first declaration of the name, as in
 // the other languages. tctx.traitImpl says here that a member with no visibility modifier
-// is public: in a public protocol, a public enum (its cases) or a public extension.
+// is public: in a public protocol or a public extension. Of a public enum only the cases are.
 func swiftVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 	switch n.kind {
 	case "class_declaration":
@@ -55,7 +55,7 @@ func swiftVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 	case "enum_entry":
 		if c.fn < 0 {
 			for _, name := range n.fs("name") {
-				t.sym("constant", name, n, memberContainer(c), c.traitImpl, nil, nil, nil)
+				t.sym("constant", name, n, memberContainer(c), c.pubCases, nil, nil, nil)
 			}
 		}
 		return c, true
@@ -162,7 +162,7 @@ func (t *tsx) swiftType(n *tsn, c tctx) (tctx, bool) {
 	exported := t.swiftPublic(n, c.traitImpl && c.container != "")
 	idx := t.sym(kind, name, n, memberContainer(c), exported, nil, nil, n.f("body"))
 	c = member(c, idx, t.text(name), false)
-	c.traitImpl = what == "enum" && exported
+	c.traitImpl, c.pubCases = false, what == "enum" && exported
 	return c, true
 }
 
