@@ -232,7 +232,7 @@ type Limits struct {
 	// QuerySpill is the most disk one SQL query of a client may spill, as a size such as "2GB":
 	// a query runs in a process of its own (src/source/isolate.go), so it does not draw on the
 	// budget index builds and compaction share. It only ever lowers what SpillMax allows. "0"
-	// leaves SpillMax alone. Default DefaultQuerySpill (atlas/studies/0153).
+	// leaves SpillMax alone. Default DefaultQuerySpill (atlas/studies/0154).
 	QuerySpill string `yaml:"query_spill"`
 	// SpillCeiling is QuerySpill in a client query's process: SpillLimit goes no higher.
 	SpillCeiling string `yaml:"-"`

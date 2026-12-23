@@ -33,6 +33,7 @@ On 2026-12-09 a local gateway (container 4500m, `query_memory` 1500 MB) logged `
 - A range that cannot be cut (one value holds all its rows) or is 10 cuts deep still fails, and the failure is logged and backed off.
 - Proven by a unit test with a forced small cap, not by the failing lake; the proof is the local gateway after it updates, whose crawl log should stop showing the error.
 - 2026-12-09 (#1335): every engine with a `temp_directory` also gets `max_temp_directory_size` from `lake.limits.spill_max`, default the lesser of 4GB and a quarter of the free disk. A spill past the cap is an Out of Memory error, so this cut retries the range smaller; `TestCompactSpillCapCutsRange` (30MB cap) shows it: the cap is hit ("failed to offload data block"), ranges are cut, all rows stay. A table whose range cannot be cut still fails.
+- 2026-12-23: the default is now the lesser of 32GB and a quarter of the free disk (#1410), and one client query has a lower limit of its own, `lake.limits.query_spill` (atlas/rfc/0004, "Client SQL"; atlas/studies/0154).
 
 ## Sources
 

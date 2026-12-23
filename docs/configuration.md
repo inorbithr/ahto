@@ -120,6 +120,11 @@ repositories (#1410). A spill past
 the cap fails the step with an Out of Memory error; a compaction then cuts the range in two and
 sorts each half alone. `0` leaves DuckDB's own cap, 90% of the free space.
 
+`query_spill` is a lower cap for one SQL query of a client that runs in a process of its own: a
+query past it is refused. It never raises `spill_max`, and `query_running` queries at once can
+write that many times the limit. The refusal names `query_spill`, and `spill_max` or a quarter of
+the free disk where that is less; raising `query_spill` does not help in that second case. A much larger lake, or less memory, may need more than 2GB.
+
 A stage of a run (a parse run's candidates, measure and Supersede, a derive, a compaction,
 gc) opens its DuckDB engine next to the one that answers queries, one at a time, with
 `stage_memory`, by default half of `query_memory`. The two limits together are held to half

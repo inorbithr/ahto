@@ -1612,6 +1612,20 @@ and `query_table('…')` could run a recursive query or `files_at` that the chec
 case in its parse, so `QUERY(...)` and `"query"(...)` are refused too. `TestSelectReadOnly`
 holds each form; all five failed before the change. The decision is ADR 0026.
 
+Temporary files and the head's file list (2026-12-23, atlas/studies/0154):
+
+Diagram: art-8043f02ce07068b837f2 (artifacts/diagrams/one-client-query-its-process-and-its-limits-beside-index-bui.json)
+
+- A client query that runs in a process of its own may write at most `lake.limits.query_spill`
+  (2GB) of temporary files. The limit only lowers `spill_max`, never raises it; `"0"` removes
+  it. A query past it is refused and its process is not used again. Index builds and ahto's own
+  questions keep `spill_max`. At most `query_running` queries run at once, so together they
+  write at most that many times the limit (4 x 2 GB by default).
+- `head_files` answers from `tree_files`, which the derive step writes. A head tree that is not
+  listed there yet is walked before the statement runs, once per engine and only for the
+  repositories the statement names (every waiting one when it names none as a literal), so an
+  answer is never short.
+
 Each client query runs in its own process (built 2026-12-02, issue 289). A gateway started
 by `ahto` re-executes its own binary as `ahto __query-worker` for a client SELECT: the
 parent writes the request (settings, email salt, SQL, row and chunk limits, timeout, caps) as
