@@ -953,8 +953,9 @@ settings file, there yet or not. They come from one walk over the settings
 unless listed as naming no file (a URL path), and a test fails on a setting in neither list. The
 certificates a setting names (`protocol.tls.cert_file`, a peer's `ca_file`) are public and often lie
 in a folder every program reads, such as `/etc/ssl`: a policy may read them and may not write them. A
-file that is also named as a key is not read. Links are followed: a path is judged by itself, by each
-link on the way and by the file it ends at (`onTheWay` in `src/sandbox/policy.go`). A
+file that is also named as a key is not read. Links are followed: a path is judged by itself and
+by the file it ends at, and no policy writes the folder of a link on the way, as another link there would
+change what is read (`onTheWay` in `src/sandbox/policy.go`). A
 `--config` file and a folder given only as a command flag are not covered.
 
 **Temporary folders.** No policy writes the whole of `/tmp`, `/var/tmp`, `/dev/shm` or the

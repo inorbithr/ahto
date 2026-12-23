@@ -130,7 +130,7 @@ func (p Policy) Validate(protected ...string) error {
 	}
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
-	protected = onTheWay(append(slices.Clone(protected), datadir.Join()))
+	protected, links := onTheWay(append(slices.Clone(protected), datadir.Join()))
 	home, _ := os.UserHomeDir()
 	check := func(field, path string) bool {
 		r, err := resolvePath(path)
@@ -165,6 +165,7 @@ func (p Policy) Validate(protected ...string) error {
 	}
 	reach("read", p.Read)
 	reach("write", p.Write)
+	errs = append(errs, p.movesNone(links)...)
 	for _, path := range p.Write {
 		if home != "" && inside(home, path) {
 			bad("write: %q holds the whole home folder", path)
@@ -218,8 +219,8 @@ func (p Policy) Validate(protected ...string) error {
 // WritesNone refuses a policy that may write one of paths, which a program may read, such as
 // the certificate of the node.
 func (p Policy) WritesNone(paths ...string) error {
-	var errs []error
-	paths = onTheWay(paths)
+	paths, links := onTheWay(paths)
+	errs := p.movesNone(links)
 	for _, w := range p.Write {
 		for _, path := range paths {
 			if inside(w, path) || inside(path, w) {
@@ -233,18 +234,30 @@ func (p Policy) WritesNone(paths ...string) error {
 // maxLinks is how many links onTheWay follows for one path, as many as Linux does.
 const maxLinks = 40
 
-// onTheWay is paths with all that reading them goes through: each link, and what it leads to. A
-// program that may write one of those can change what is read, and one that may read the last of
-// them reads the file. A path that is not there, or goes in a circle, is followed as far as it goes.
-func onTheWay(paths []string) []string {
-	var out []string
+// movesNone refuses a policy that may write a folder with one of links in it: a program that can
+// put another link there changes what is read. Reading that folder, or a folder below what the link
+// leads to, gives nothing away.
+func (p Policy) movesNone(links []string) (errs []error) {
+	for _, w := range p.Write {
+		for _, l := range links {
+			if inside(filepath.Dir(l), w) {
+				errs = append(errs, fmt.Errorf("write: %q holds the link %q, which leads to a protected file", w, l))
+			}
+		}
+	}
+	return errs
+}
+
+// onTheWay is each path and the file it ends at, and apart from them the links on the way, each
+// in its real folder. A path that is not there, or goes in a circle, is followed as far as it goes.
+func onTheWay(paths []string) (out, links []string) {
 	for _, path := range paths {
 		if path == "" {
 			continue
 		}
 		out = append(out, path)
 		at, rest := filepath.VolumeName(path)+string(filepath.Separator), split(path)
-		for links := 0; len(rest) > 0; {
+		for followed := 0; len(rest) > 0; {
 			next := filepath.Join(at, rest[0])
 			rest = rest[1:]
 			to, err := os.Readlink(next)
@@ -252,10 +265,10 @@ func onTheWay(paths []string) []string {
 				at = next
 				continue
 			}
-			if links++; links > maxLinks {
+			if followed++; followed > maxLinks {
 				break
 			}
-			out = append(out, next)
+			links = append(links, next)
 			if filepath.IsAbs(to) {
 				at = filepath.VolumeName(to) + string(filepath.Separator)
 			}
@@ -263,7 +276,7 @@ func onTheWay(paths []string) []string {
 		}
 		out = append(out, filepath.Join(append([]string{at}, rest...)...))
 	}
-	return out
+	return out, links
 }
 
 // split is the names of a path, without its volume.
