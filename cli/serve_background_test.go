@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -115,6 +116,19 @@ func TestServeBackground(t *testing.T) {
 	_ = res.Body.Close()
 	if res.StatusCode != http.StatusOK || !strings.Contains(string(body), `"result"`) || strings.Contains(string(body), `"error"`) {
 		t.Errorf("describe_tools over the background server: %d %s", res.StatusCode, body)
+	}
+
+	// SIGHUP does not end a gateway, with p2p off as here.
+	if runtime.GOOS != "windows" {
+		if err := sendReloadTo(rec.PID); err != nil {
+			t.Fatal(err)
+		}
+		for range 10 {
+			time.Sleep(50 * time.Millisecond)
+			if !healthy(t.Context(), "http://"+addr) {
+				t.Fatal("the server does not answer after SIGHUP")
+			}
+		}
 	}
 
 	// The same port, then another port on the same lake: both are refused, naming the PID.

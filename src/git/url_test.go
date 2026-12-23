@@ -84,3 +84,16 @@ func TestNormalizeURLRefusesOptionHostsAndControlCharacters(t *testing.T) {
 		t.Errorf("a plain user name and password: %v", err)
 	}
 }
+
+// "file:/dir" has no "//", so it reads as an ssh address: it is refused, saying to give the path.
+func TestNormalizeURLRefusesFileColonPath(t *testing.T) {
+	for _, raw := range []string{"file:/repos/probe", "File:/repos/probe"} {
+		_, err := NormalizeURL(raw)
+		if err == nil || !strings.Contains(err.Error(), `give the folder's path, "/repos/probe"`) {
+			t.Errorf("NormalizeURL(%q) = %v", raw, err)
+		}
+	}
+	if n, err := NormalizeURL("file:///repos/probe"); err != nil || n.IdentityKey != "file:/repos/probe" {
+		t.Errorf("file URL = %q, %v", n.IdentityKey, err)
+	}
+}

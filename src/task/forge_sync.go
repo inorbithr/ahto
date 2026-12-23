@@ -382,7 +382,7 @@ func (y *IssueSync) crossRepo(r *row, issueRepo string) string {
 		key, _ = y.resolve(r.RepositoryID)
 	}
 	if key == "" {
-		key = strings.TrimSuffix(r.RepositoryID, ".git")
+		key = repoglob.TrimGit(r.RepositoryID)
 	}
 	if strings.EqualFold(key, issueRepo) {
 		return ""
@@ -400,7 +400,7 @@ func (y *IssueSync) repoKey(r *row) (string, error) {
 		key, _ = y.resolve(r.RepositoryID)
 	}
 	if key == "" {
-		key = strings.TrimSuffix(r.RepositoryID, ".git")
+		key = repoglob.TrimGit(r.RepositoryID)
 	}
 	if _, _, ok := forge.GitHubRepo(key); !ok {
 		return "", fmt.Errorf("the repository %q is not a GitHub repository ahto can name; only GitHub issues can be filed", r.RepositoryID)
