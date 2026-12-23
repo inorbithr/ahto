@@ -79,6 +79,36 @@ pub struct Task {
     /// ListNext with folder finds the task by them. Stored cleaned, without a trailing slash.
     #[prost(string, repeated, tag="24")]
     pub folders: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// On a project (a root): what ahto does with a task under it whose text does not say what
+    /// done means, when it is set to ready or doing: "" or "off" nothing, "tell" say the points
+    /// and write, "refuse" refuse with them (RFC 0067). "off" is stored as "". Changing it
+    /// needs admin.
+    #[prost(string, tag="25")]
+    pub form: ::prost::alloc::string::String,
+}
+/// One thing a task's text does not say yet, or says in a way that helps nobody (RFC 0067).
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FormPoint {
+    /// The rule: title, must, must_empty, acceptance, must_unproven, acceptance_copies,
+    /// acceptance_vague or points_outside refuse; must_first, must_unknown, title_long,
+    /// title_two, body_long, must_many, acceptance_many, today or loose are only told, and so
+    /// is an acceptance_vague that may be a fair line.
+    #[prost(string, tag="1")]
+    pub rule: ::prost::alloc::string::String,
+    /// The field it is in: title, body or acceptance.
+    #[prost(string, tag="2")]
+    pub field: ::prost::alloc::string::String,
+    /// The line, from 1: of the body, or the number of the acceptance line. The title and a
+    /// missing Must or acceptance list are line 1.
+    #[prost(int32, tag="3")]
+    pub line: i32,
+    /// What to change, for a person. In a refusal only the first 10 points carry it: the rule
+    /// says what the others are.
+    #[prost(string, tag="4")]
+    pub message: ::prost::alloc::string::String,
+    /// Whether the point never refuses a write.
+    #[prost(bool, tag="5")]
+    pub only_told: bool,
 }
 /// IssueRef is the link from a task to a forge issue. The link is task data: it travels
 /// with the op log. What the node last read from the forge (observed) is node-local.
@@ -206,10 +236,10 @@ pub struct Op {
     pub prev_hash: ::prost::alloc::string::String,
 }
 /// Refusal is the detail of a FAILED_PRECONDITION: the rule that refused the write.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Refusal {
     /// The rule: open_children, dependencies_done, evidence, reason, move_cycle,
-    /// dependency_cycle, missing or state.
+    /// dependency_cycle, missing, state or task_is_complete.
     #[prost(string, tag="1")]
     pub guard: ::prost::alloc::string::String,
     /// What the rule found, for a person.
@@ -222,6 +252,10 @@ pub struct Refusal {
     /// The tasks that are in the way: the open children, the dependencies not done.
     #[prost(string, repeated, tag="4")]
     pub task_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// For task_is_complete: the points that refused, each with its place, at most 60; message
+    /// says how many there are.
+    #[prost(message, repeated, tag="5")]
+    pub points: ::prost::alloc::vec::Vec<FormPoint>,
 }
 /// Conflict is the detail of an ABORTED write: the task changed since expected_version.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -434,6 +468,9 @@ pub struct AddTaskResponse {
     /// Why issue_create filed nothing, in words that carry no secret. The task is made anyway.
     #[prost(string, tag="2")]
     pub issue_error: ::prost::alloc::string::String,
+    /// What the task's text does not say, when its project's form is tell or refuse.
+    #[prost(message, repeated, tag="3")]
+    pub points: ::prost::alloc::vec::Vec<FormPoint>,
 }
 /// CreateTaskIssueRequest is the input of CreateTaskIssue.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -465,7 +502,8 @@ pub struct UpdateTaskRequest {
     #[prost(message, optional, tag="3")]
     pub task: ::core::option::Option<Task>,
     /// The fields to change: title, body, size, hours, start_on, due_on, labels, folders,
-    /// assignee, repository_id, acceptance, evidence, pr and issue (an unset issue clears the link).
+    /// assignee, repository_id, acceptance, evidence, pr, issue (an unset issue clears the link)
+    /// and, on a project, form (admin).
     #[prost(message, optional, tag="4")]
     pub update_mask: ::core::option::Option<::pbjson_types::FieldMask>,
 }
@@ -475,6 +513,9 @@ pub struct UpdateTaskResponse {
     /// The task as it is now.
     #[prost(message, optional, tag="1")]
     pub task: ::core::option::Option<Task>,
+    /// What the task's text does not say, when its project's form is tell or refuse.
+    #[prost(message, repeated, tag="2")]
+    pub points: ::prost::alloc::vec::Vec<FormPoint>,
 }
 /// SyncIssuesRequest is the input of SyncIssues.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -552,6 +593,14 @@ pub struct SetStateRequest {
     /// Skips the rules and is kept in the op: why they do not apply here.
     #[prost(string, tag="7")]
     pub force_reason: ::prost::alloc::string::String,
+    /// The task's text, written in the same call before the state: a task that does not
+    /// yet say what done means is finished in one call (RFC 0067). Empty leaves it.
+    #[prost(string, tag="8")]
+    pub body: ::prost::alloc::string::String,
+    /// The acceptance lines, written in the same call; they replace the old ones. Empty
+    /// leaves them.
+    #[prost(string, repeated, tag="9")]
+    pub acceptance: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// SetStateResponse is the output of SetState.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -559,6 +608,9 @@ pub struct SetStateResponse {
     /// The task as it is now.
     #[prost(message, optional, tag="1")]
     pub task: ::core::option::Option<Task>,
+    /// What the task's text does not say, when its project's form is tell or refuse.
+    #[prost(message, repeated, tag="2")]
+    pub points: ::prost::alloc::vec::Vec<FormPoint>,
 }
 /// AddLinkRequest is the input of AddLink.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

@@ -33,9 +33,6 @@ parsed and is recorded as a syntax error.
 - Some code the grammar reads with errors, for example `()` written as a value (`.success(())`) or
   `/*` inside a string literal. Such a file is marked as parsed with syntax errors and keeps what
   was read. A generic initialiser of a qualified type (`Ns.Leaf<Int>()`) is not seen as a call.
-- One parse has a limit of parser work that grows with the file's size, far above what compiling
-  code needs. A source over it (some unfinished or damaged files) is marked as a syntax error and
-  has no rows; the parse of the other files goes on.
 
 ## The tables
 
@@ -48,6 +45,10 @@ parsed and is recorded as a syntax error.
 | `calls` | call, with its callee, how it resolved and the declaration it is inside |
 | `comments` | comment, with the declaration it documents and whether it is a directive |
 | `syntax_nodes` | node of the raw syntax tree; the `syntax_tree` view gives each node its index, parent and offsets |
+
+One parse has a limit of parser work that grows with the size of the file, far above what real code
+needs. A file over it, such as some unfinished or damaged ones, is recorded as a syntax error with no
+rows, and the parse goes on with the next file.
 
 `ahto query schema <table>` gives every column with what it means. The full design, and what
 is still to come (cross-file symbol resolution), is in

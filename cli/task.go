@@ -332,6 +332,7 @@ func taskAdd() *ucli.Command {
 				if e := out.GetIssueError(); e != "" {
 					_, _ = fmt.Fprintln(cmd.Root().ErrWriter, "the task is added, but no issue was filed: "+e)
 				}
+				printPoints(cmd, out.GetPoints())
 				return printTasks(cmd, []*taskv1.Task{out.GetTask()}, out)
 			})
 		},
@@ -348,7 +349,8 @@ func taskUpdate() *ucli.Command {
 		Name:      "update",
 		Usage:     "change the fields of a task named by flags",
 		ArgsUsage: "<id>",
-		Flags:     flagsOf("", expectFlag(), outputFlag()),
+		Flags: flagsOf("", &ucli.StringFlag{Name: "form", Usage: "on a root task: off, tell or refuse ready and doing until a task says what done means (needs admin)"},
+			expectFlag(), outputFlag()),
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			id, err := needID(cmd, "update")
 			if err != nil {
@@ -357,6 +359,9 @@ func taskUpdate() *ucli.Command {
 			k, paths, err := fields(cmd)
 			if err != nil {
 				return err
+			}
+			if cmd.IsSet("form") {
+				k.Form, paths = cmd.String("form"), append(paths, "form")
 			}
 			if len(paths) == 0 && !wantsIssue(cmd) {
 				return errors.New("name a field to change, such as --title or --due")
@@ -379,6 +384,9 @@ func taskUpdate() *ucli.Command {
 						return err
 					}
 					out = made
+				}
+				if u, ok := out.(*taskv1.UpdateTaskResponse); ok {
+					printPoints(cmd, u.GetPoints())
 				}
 				return printTasks(cmd, []*taskv1.Task{out.GetTask()}, out)
 			})
@@ -425,6 +433,8 @@ func taskState() *ucli.Command {
 			&ucli.StringSliceFlag{Name: "evidence", Usage: "what shows it is done; repeat for more"},
 			&ucli.StringFlag{Name: "pr", Usage: "the pull request that did it"},
 			&ucli.StringFlag{Name: "force-reason", Usage: "pass a guard that may be forced, saying why"},
+			&ucli.StringFlag{Name: "body", Usage: "write the description in the same call, before the state"},
+			&ucli.StringSliceFlag{Name: "accept", Usage: "write the acceptance criteria in the same call; repeat for more"},
 			expectFlag(), outputFlag(),
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
@@ -439,12 +449,14 @@ func taskState() *ucli.Command {
 			req := &taskv1.SetStateRequest{
 				Id: id, ExpectedVersion: cmd.String("expect"), State: state, Reason: cmd.String("reason"),
 				Evidence: cmd.StringSlice("evidence"), Pr: cmd.String("pr"), ForceReason: cmd.String("force-reason"),
+				Body: cmd.String("body"), Acceptance: cmd.StringSlice("accept"),
 			}
 			return withTasks(ctx, cmd, func(tc taskv1.TaskServiceClient) error {
 				out, err := tc.SetState(ctx, req)
 				if err != nil {
 					return err
 				}
+				printPoints(cmd, out.GetPoints())
 				return printTasks(cmd, []*taskv1.Task{out.GetTask()}, out)
 			})
 		},
@@ -933,6 +945,14 @@ func absFolder(f string) (string, error) {
 func printHint(cmd *ucli.Command, hint string) {
 	if hint != "" && textOutput(cmd) {
 		_, _ = fmt.Fprintln(cmd.Root().ErrWriter, hint)
+	}
+}
+
+// printPoints writes what a task's text still does not say to stderr, when its project
+// tells or refuses (the form setting); json carries the points as a field.
+func printPoints(cmd *ucli.Command, points []*taskv1.FormPoint) {
+	for _, p := range points {
+		printHint(cmd, fmt.Sprintf("not said yet: %s line %d: %s", p.GetField(), p.GetLine(), p.GetMessage()))
 	}
 }
 

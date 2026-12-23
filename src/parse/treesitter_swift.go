@@ -24,12 +24,6 @@ func swiftInput(src []byte) (in []byte, ok bool) {
 	return append(src[:len(src):len(src)], '\n'), true
 }
 
-// swiftChecks is how many progress checks the parse of n bytes of Swift may take (see
-// parseBounded). Real code takes about 11 checks a KB and never more than 15 (327 files,
-// 8.9 MB, 2026-12-23); this is 2,000 and 125 a KB, under a second for a small file. Over it
-// the file is a syntax error with no rows (RFC 0069).
-func swiftChecks(n int) uint64 { return 2000 + uint64(n)/8 } //nolint:gosec // G115: a length
-
 // swiftVisit holds the rules of Swift. A call is resolved by name only: ahto has no types,
 // so overloads and protocol dispatch resolve to the first declaration of the name, as in
 // the other languages. tctx.traitImpl says here that a member with no visibility modifier

@@ -97,11 +97,9 @@ other languages use, with the module rule added for Swift files.
 
 ### The parse limit (set 2026-12-23)
 
-A Swift parse has a limit of parser work, `2000 + bytes/8` progress checks as tree-sitter counts
-them, far above what compiling code needs: 327 compiling files (8.9 MB) took 10.7 checks per KB (at
-most 14.4 for files over 2 KB). A file over the limit, such as some unfinished or damaged ones, is a
-syntax error with no rows. It is a count and not a time, so one blob gives the same rows everywhere.
-Without cgo nothing changes.
+Swift passes the limit of parser work that every language has (study 0148). 834 Swift files, 15.4 MB, took 13.6
+checks a kB in the middle and 17.3 for 99 in 100; the limit is 2,000 and 125 a kB. A file over it, such as some
+unfinished or damaged ones, is a syntax error with no rows.
 
 ### What the grammar reads with errors (counted 2026-12-23)
 

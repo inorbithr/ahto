@@ -173,20 +173,17 @@ func TestSwiftLongAndDeep(t *testing.T) {
 	}
 }
 
-// An unfinished file over the parse limit is given up after its count of checks, the same way each time, and the parser that gave up parses
-// the next file as usual.
-func TestSwiftParseBound(t *testing.T) {
+// The limit of parser work (parseChecks) holds for Swift too: an unfinished file that needs more
+// is given up, and so is one whose comments never end.
+func TestSwiftParseLimit(t *testing.T) {
 	src, err := os.ReadFile("testdata/swift_unfinished.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
+	for _, src := range [][]byte{src, []byte(strings.Repeat("/*", 100000))} {
 		r := Parse("Swift", src, Options{Nodes: true, Tables: true})
-		if r.Status != lake.ParseSyntaxError || r.Errors != 1 || r.Error != "the parser gave no tree" || len(r.Symbols)+len(r.Nodes) != 0 {
+		if r.Status != lake.ParseSyntaxError || r.Errors != 1 || !strings.Contains(r.Error, "limit") || len(r.Symbols)+len(r.Nodes) != 0 {
 			t.Fatalf("status %s, %d errors, %q, %d symbols", r.Status, r.Errors, r.Error, len(r.Symbols))
-		}
-		if ok := Parse("Swift", []byte("func a() {}\n"), Options{Tables: true}); ok.Status != lake.ParseOK || len(ok.Symbols) != 1 {
-			t.Fatalf("the next file: status %s, %d symbols", ok.Status, len(ok.Symbols))
 		}
 	}
 }

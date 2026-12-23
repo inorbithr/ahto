@@ -255,7 +255,12 @@ type tsx struct {
 	testMacros map[string]*testMacro
 	// macroTpl are the name templates of the test fns the rule being read writes, in order.
 	macroTpl []nameTpl
+	hashed   int // the bytes of the bodies hashed so far
 }
+
+// maxHashed is how many bytes of bodies a source of n bytes may have hashed: 64 levels of
+// nesting over the whole of it.
+func maxHashed(n int) int { return 64*n + 1<<16 }
 
 func treeSitter(lang string, src []byte, o Options) *Result {
 	t0 := time.Now()
@@ -282,15 +287,10 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 	if p == nil {
 		return nil
 	}
-	var tree *ts.Tree
-	if lang == "Swift" {
-		tree = parseBounded(p, in, swiftChecks(len(in)))
-	} else {
-		tree = parseSource(p, in)
-	}
+	tree := parseSource(p, in)
 	g.put(p)
 	if tree == nil {
-		res.Status, res.Errors, res.Error = lake.ParseSyntaxError, 1, "the parser gave no tree"
+		res.Status, res.Errors, res.Error = lake.ParseSyntaxError, 1, "more parser work than the limit for its size"
 		res.Duration = time.Since(t0)
 		return res
 	}
@@ -546,7 +546,11 @@ func (t *tsx) sym(kind string, name *tsn, decl *tsn, container string, exported 
 		row.Signature = x.collapsed(t.src[sig.start:end])
 	}
 	if body != nil {
-		row.BodyHash = x.bodyHash(t.src[body.start:body.end])
+		// Each level of nesting hashes what is in it again; past maxHashed, deeper than any
+		// real code, a symbol has no hash.
+		if t.hashed += int(body.end - body.start); t.hashed <= maxHashed(len(t.src)) {
+			row.BodyHash = x.bodyHash(t.src[body.start:body.end])
+		}
 	}
 	t.res.Symbols = append(t.res.Symbols, row)
 	t.declAt = append(t.declAt, decl)
