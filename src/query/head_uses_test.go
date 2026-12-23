@@ -138,10 +138,10 @@ AND x.blob_oid IN (SELECT oid FROM tree_files WHERE tree_oid = $2 AND path IS NO
 	}
 }
 
-// TestHeadRowsReadsItsOwnFiles checks, on a lake of two repositories that call the same name,
-// that HeadRows opens only the files that hold the asked repository's rows and gives the rows of
+// TestHeadTablesReadTheirOwnFiles checks, on a lake of two repositories that call the same name,
+// that HeadTables opens only the files that hold the asked repository's rows and gives the rows of
 // the whole table for its head files, and that HeadUsesOf is the uses of every name a file declares.
-func TestHeadRowsReadsItsOwnFiles(t *testing.T) {
+func TestHeadTablesReadTheirOwnFiles(t *testing.T) {
 	w := laketest.TempLake(t)
 	s := w.Settings()
 	var rows []lake.RepositoryRow
@@ -186,8 +186,8 @@ func TestHeadRowsReadsItsOwnFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := func(string) bool { return true }
-	if _, ok := repos[0].HeadRows(head, query.UseCalls); ok {
-		t.Fatal("HeadRows answered before the index was built")
+	if repos[0].HeadTables(head) != nil {
+		t.Fatal("HeadTables answered before the index was built")
 	}
 	if _, ok := repos[0].HeadUsesOf(head, query.UseCalls, all); ok {
 		t.Fatal("HeadUsesOf answered before the index was built")
@@ -211,25 +211,39 @@ func TestHeadRowsReadsItsOwnFiles(t *testing.T) {
 		slices.Sort(out)
 		return out, files
 	}
-	for use, table := range map[query.Use]string{query.UseCalls: "calls", query.UseRefs: "symbol_refs", query.UseSymbols: "symbols"} {
-		var seen []map[string]bool
-		for i, r := range repos {
-			c, err := r.Head(t.Context(), "commit")
-			if err != nil {
-				t.Fatal(err)
-			}
-			from, ok := r.HeadRows(c, use)
+	seen := map[string][]map[string]bool{}
+	for i, r := range repos {
+		c, err := r.Head(t.Context(), "commit")
+		if err != nil {
+			t.Fatal(err)
+		}
+		froms := map[string]string{}
+		for _, h := range r.HeadTables(c) {
+			froms[h.Table] = h.From
+		}
+		for _, table := range []string{"calls", "symbol_refs", "symbols", "imports", "blob_contents", "comments"} {
+			from, ok := froms[table]
 			if !ok {
-				t.Fatalf("%s of repository %d: HeadRows cannot say at the head", table, i)
+				// A lake with no file of a table reads the table, which is empty.
+				if want, _ := read(table, r); len(want) != 0 {
+					t.Fatalf("%s of repository %d: HeadTables leaves out a table with %d rows", table, i, len(want))
+				}
+				continue
 			}
 			got, files := read(from, r)
-			if want, _ := read(table, r); len(want) == 0 || !slices.Equal(got, want) {
-				t.Fatalf("%s of repository %d: HeadRows gives %d rows, the table %d", table, i, len(got), len(want))
+			want, _ := read(table, r)
+			if !slices.Equal(got, want) {
+				t.Fatalf("%s of repository %d: HeadTables gives %d rows, the table %d", table, i, len(got), len(want))
 			}
-			seen = append(seen, files)
+			seen[table] = append(seen[table], files)
 		}
-		for f := range seen[0] {
-			if seen[1][f] {
+	}
+	for _, table := range []string{"calls", "symbol_refs", "symbols", "blob_contents"} {
+		if len(seen[table]) != 2 {
+			t.Fatalf("%s: narrowed for %d repositories, want 2", table, len(seen[table]))
+		}
+		for f := range seen[table][0] {
+			if seen[table][1][f] {
 				t.Errorf("%s: both repositories read %s", table, f)
 			}
 		}

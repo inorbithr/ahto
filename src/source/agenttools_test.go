@@ -2,6 +2,7 @@ package source
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -2135,38 +2136,63 @@ func TestAgentAnswersDoNotDependOnTheHeadIndex(t *testing.T) {
 	}); err != nil || len(paths) == 0 {
 		t.Fatal(len(paths), err)
 	}
-	asks := []map[string]string{{"name": "Open"}, {"paths": strings.Join(paths, ",")}}
+	names := []map[string]string{{"name": "Open"}, {"name": "Open", "path": "pkg/a"}, {"name": "Run"}, {"name": "T.Run"}, {"name": "helper"}, {"name": "First"}, {"name": "T"}, {"name": "Nope"}}
+	changes := []map[string]string{{"paths": strings.Join(paths, ",")}, {"diff": "--- a/pkg/a/a.go\n+++ b/pkg/a/a.go\n@@ -11,3 +11,3 @@\n-x\n+y\n"}}
 	for _, p := range paths {
-		asks = append(asks, map[string]string{"path": p})
+		changes = append(changes, map[string]string{"path": p})
 	}
-	rows := 0
-	for name, tool := range map[string]agentTool{"impact": impact, "relevant_tests": relevantTests} {
-		for _, args := range asks {
-			args["limit"] = "50"
+	// Every tool agentTools registers: the ones of a name, of a change, or both.
+	both := append(slices.Clone(names), changes...)
+	tools := map[string]struct {
+		build agentTool
+		asks  []map[string]string
+	}{
+		"explain_symbol": {explainSymbol, names}, "symbol_history": {symbolHistory, names}, "similar_code": {similarCode, names},
+		"impact": {impact, both}, "explain_change": {explainChange, both}, "relevant_tests": {relevantTests, both},
+	}
+	var registered []string
+	for _, b := range srv.agentTools() {
+		if !strings.HasPrefix(b.Name, "run_") { // the run tools read the run log, not the lake's tables
+			registered = append(registered, b.Name)
+		}
+	}
+	for _, name := range registered {
+		if _, ok := tools[name]; !ok {
+			t.Errorf("%s is not compared here", name)
+		}
+	}
+	read := regexp.MustCompile(`(?:FROM|JOIN) (calls|symbol_refs|symbols|imports|blob_contents|comments)\b`)
+	for name, tool := range tools {
+		rows := 0
+		for _, ask := range tool.asks {
+			args := maps.Clone(ask)
+			maps.Copy(args, map[string]string{"limit": "50", "min_score": "50", "changes": "changed", "tests": "all", "signatures": "yes"})
 			var got [2][][]any
 			for i, r := range []*query.Repo{without, with} {
-				n, err := agentQuery(tool)(t.Context(), r, c, function.BuiltinCall{Args: args})
+				n, err := agentQuery(tool.build)(t.Context(), r, c, function.BuiltinCall{Args: args})
 				if err != nil {
-					t.Fatal(name, args, err)
+					t.Fatal(name, ask, err)
 				}
-				if whole := regexp.MustCompile(`JOIN (calls|symbol_refs) `).MatchString(n.SQL); whole == (r == with) {
-					t.Errorf("%s %v: reads a table whole: %v, with the index: %v", name, args, whole, r == with)
+				for _, m := range read.FindAllStringSubmatch(n.SQL, -1) {
+					if narrowed := strings.Contains(n.SQL, m[1]+" AS NOT MATERIALIZED ("); narrowed != (r == with) {
+						t.Errorf("%s %v: %s narrowed: %v, with the index: %v", name, ask, m[1], narrowed, r == with)
+					}
 				}
 				res, err := map[bool]*query.Engine{true: st.engine, false: e}[r == with].SQL(t.Context(), n.SQL, n.Args...)
 				n.Release()
 				if err != nil {
-					t.Fatal(name, args, err)
+					t.Fatal(name, ask, err)
 				}
 				got[i] = res.Rows
 			}
 			rows += len(got[0])
 			if !reflect.DeepEqual(got[0], got[1]) {
-				t.Errorf("%s %v: without the index %v\nwith it %v", name, args, got[0], got[1])
+				t.Errorf("%s %v: without the index %v\nwith it %v", name, ask, got[0], got[1])
 			}
 		}
-	}
-	if rows < 10 {
-		t.Errorf("only %d rows compared", rows)
+		if rows < 3 {
+			t.Errorf("%s: only %d rows compared", name, rows)
+		}
 	}
 }
 

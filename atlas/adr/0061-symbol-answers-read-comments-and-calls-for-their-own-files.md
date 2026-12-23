@@ -336,6 +336,62 @@ tables whole. The callers found by a common method name are still too many. Both
 
 `TestHeadRowsReadsItsOwnFiles` and `TestAgentAnswersDoNotDependOnTheHeadIndex` pin it.
 
+## Amendment, 2026-12-23: every agent question opens the asked tree's lake files
+
+Diagram: art-ccee2c7e75034237bc4e (artifacts/diagrams/own-files-for-every-agent-question.json)
+
+**Found.** After the amendment above only `calls`, `symbol_refs` and, for a file, a directory or a
+diff, `symbols` were narrowed to the lake files of the tree, each at its own place in the SQL. The
+other reads of `symbols`, `calls`, `imports`, `blob_contents` and `comments` still opened every
+file of the lake, so their cost grew with repositories the question was not about.
+
+**Decided.**
+
+- The index keeps the lake files of `symbols`, `calls`, `symbol_refs`, `imports`, `blob_contents`
+  and `comments` per head tree (`headTables`, `Repo.HeadTables`). A table that holds no row of the
+  tree has an empty list; a table with no list (several lakes) is read whole.
+- They are put in front of an agent query at one place (`parts.with`): a CTE named like the table,
+  `AS NOT MATERIALIZED`, only for the tables the query names. `HeadRows` and the two special cases
+  in the use queries are gone.
+- What reads versions older than the head says `main.symbols` and `main.comments` (`addHistory`).
+- `blobs` is not read by the agent tools. The exported-API read of `src/query/rustmod.go` is kept
+  lazily per repository and still reads `symbols` and `imports` whole.
+
+**Measured** on a 16-core server, one lake of six repositories (17.2 million symbols, 69 million
+calls, 67 million references, 43 million comments, 12 to 68 files per table), medians of six warm
+calls per question, "main 2fe0fd356 to the branch" in each cell, with the index built. Row counts were equal.
+
+| Question | Repository of 1,600 commits, ms | bytes read, MB | golang/go with history, ms | bytes read, MB |
+|---|---|---|---|---|
+| `explain_symbol`, a name | 291 to 267 | 153 to 105 | 358 to 305 | 306 to 269 |
+| `impact`, a name | 157 to 128 | 39 to 5 | 199 to 185 | 66 to 19 |
+| `impact`, a file | 220 to 215 | 32 to 8 | 370 to 311 | 47 to 23 |
+| `relevant_tests`, a name | 284 to 248 | 242 to 162 | 237 to 226 | 253 to 174 |
+| `relevant_tests`, a file | 356 to 347 | 245 to 164 | 382 to 364 | 252 to 179 |
+| `symbol_history`, a name | 153 to 204 | 170 to 174 | 475 to 467 | 282 to 291 |
+| `similar_code`, a name | 543 to 114 | 450 to 4 | 209 to 83 | 295 to 25 |
+
+A run before this one gave `symbol_history` 145 and 142 ms (name, main and branch with the index);
+it reads old versions, so it reads whole tables as before.
+
+Without the index (before the warm-up ends, or right after a crawl of the asked repository dropped
+it) main and branch are the same: 0.1 to 0.9 s and 0.2 to 0.9 GB per question. That is the second
+cause and is not solved by this amendment.
+
+The index of all six repositories was built in 2.3 to 2.9 s on both. Its memory did not grow:
+golang/go with history held 26.75 MB on main and 26.70 MB on the branch, the other five between
+4 and 18 MB each, equal to within 0.1 MB.
+
+`BenchmarkAgent…` on the same server, main to branch, medians of six runs: the lake arms
+(`/ahto`) take -12% to -2% for explain, impact, change and since; for the three tests benchmarks,
+run again with main and branch alternating, -2% to -7%. Warm (cached) arms allocate the same. The
+lake arms allocate 2% to 14% more bytes and up to 5% more objects per question (the CTE text and
+file lists).
+
+`TestHeadTablesReadTheirOwnFiles` pins that each narrowed table gives the rows of the whole table.
+`TestAgentAnswersDoNotDependOnTheHeadIndex` now compares all six lake-reading agent tools, names,
+paths, diffs and history, with and without the index, row by row.
+
 ## Amendment, 2026-12-23: DuckDB is told how many rows a table has
 
 Diagram: none (one option of read_parquet, no part changed)

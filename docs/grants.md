@@ -185,6 +185,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.source.v1.SourceService.GetCommit` | read | read |
 | `ahto.source.v1.SourceService.GetFile` | read | read |
 | `ahto.source.v1.SourceService.GetFileSummary` | read | read |
+| `ahto.source.v1.SourceService.GetPulls` | read | read |
 | `ahto.source.v1.SourceService.GetReview` | read | read |
 | `ahto.source.v1.SourceService.GetSchema` | read | read |
 | `ahto.source.v1.SourceService.GetSyncJob` | read | read |
@@ -210,6 +211,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.source.v1.SourceService.StreamTimeLapse` | read | read, stream |
 | `ahto.source.v1.SourceService.StreamUpkeep` | read | read, stream |
 | `ahto.source.v1.SourceService.SyncRepository` | source.write | write |
+| `ahto.source.v1.SourceService.WatchPulls` | read | read, stream |
 | `ahto.source.v1.SourceService.WatchSnapshots` | read | read, stream |
 | `ahto.source.v1.SourceService.WatchSyncJobs` | read | read, stream |
 | `ahto.task.v1.TaskService.AddComment` | tasks.write | write |

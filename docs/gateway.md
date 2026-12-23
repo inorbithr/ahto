@@ -8,7 +8,7 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are fourteen backends, all inside the process, and 173 rpcs (`/readyz`
+With no configuration there are fourteen backends, all inside the process, and 175 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
 [sign-in](identity.md) on adds a fifteenth backend, the identity service (`cli/settings.go`). The
@@ -263,6 +263,8 @@ until one appears.
 | `GetBlame` | `GET /v1/source/blame` | `repo`, `commit`, `path` (a file) | yes |
 | `RunQuery` | `POST /v1/source/query` | `sql` (one `SELECT` or `WITH`), `limit` (rows, default 1,000, at most 100,000), `timeout` (default 10 s, at most 60 s) | no |
 | `WatchSnapshots` | `GET /v1/source/snapshots/watch` | | no; a stream of published snapshots |
+| `GetPulls` | `GET /v1/source/pulls` | `repo`, `numbers` (at most 50) | no; what GitHub says now ([setting](configuration.md#pull-request-states)) |
+| `WatchPulls` | `GET /v1/source/pulls/watch` | `repo`, `numbers` (at most 50) | no; a stream of pull request states as they change |
 
 `repo` is the repository's id or name. `commit` must be a full commit id: resolve a branch
 or tag with `Resolve` first. An answer named by a commit id never changes, so the REST
@@ -744,7 +746,7 @@ are not slowed.
 
 `streams` counts only long-lived streams: the rpcs that set `(ahto.options.v1.long_lived)` in their
 proto. They are `Run`, `WatchRun` and `Dispatch` (agent), `Watch` and `WatchStatus` (base),
-`WatchSnapshots` and `WatchSyncJobs` (source), `WatchRuns` (function), `WatchPeers` (p2p),
+`WatchSnapshots`, `WatchSyncJobs` and `WatchPulls` (source), `WatchRuns` (function), `WatchPeers` (p2p),
 `WatchTasks` (task) and `WatchAgentTraffic` (debug). A stream that ends by itself, such as
 `StreamQuery`, `StreamHistory` or `StreamFindings`, is not counted: a page opens many of those
 at once, and the call limit bounds them. A test fails when a stream named `Watch*`, `Follow*` or

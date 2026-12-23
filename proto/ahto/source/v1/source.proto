@@ -211,6 +211,25 @@ service SourceService {
     option (google.api.http) = {get: "/v1/source/snapshots/watch"};
   }
 
+  // Where the pull requests of a GitHub repository listed in source.pulls.repos stand: the
+  // open ones and those closed in the last day, or the named ones however old. It reads
+  // GitHub now, unless a read under 5 seconds old held what is asked. A repository that is
+  // not listed is not found.
+  rpc GetPulls(GetPullsRequest) returns (GetPullsResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
+    option (google.api.http) = {get: "/v1/source/pulls"};
+  }
+
+  // Streams the state of the pull requests of a repository, as GetPulls answers it: first
+  // all of them, then after each read, once a minute, those that differ, often none, with
+  // the time of that read. ahto reads GitHub only while somebody listens. State, not
+  // events: what happened between two reads is not told apart.
+  rpc WatchPulls(WatchPullsRequest) returns (stream WatchPullsResponse) {
+    option (ahto.options.v1.long_lived) = true;
+    option (ahto.options.v1.needs) = NEED_READ;
+    option (google.api.http) = {get: "/v1/source/pulls/watch"};
+  }
+
   // Streams every file of the tree of a commit under a path, by path, with the fields of
   // ListFileStats, in chunks, as DuckDB reads them: the first chunk arrives before the
   // last file is read. Each message says how many files were sent and how many there are;
@@ -2007,4 +2026,110 @@ message BlameCommit {
   string previous_path = 8;
   // The author's account on the forge, when known.
   Profile profile = 9;
+}
+
+message GetPullsRequest {
+  // github.com/<owner>/<repo>.
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // These pull requests, however old, at most 50; empty: the open ones and those closed in
+  // the last day.
+  repeated int32 numbers = 2;
+}
+
+message GetPullsResponse {
+  string repo = 1;
+  // The last read of GitHub that succeeded; unset when none did.
+  google.protobuf.Timestamp read_at = 2;
+  repeated Pull pulls = 3;
+  // Why the read after read_at failed; empty when it did not.
+  string problem = 4;
+  // Named numbers that GitHub does not answer.
+  repeated int32 missing = 5;
+}
+
+message WatchPullsRequest {
+  // github.com/<owner>/<repo>.
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // These pull requests, however old, at most 50; empty: the open ones and those closed in
+  // the last day.
+  repeated int32 numbers = 2;
+}
+
+message WatchPullsResponse {
+  string repo = 1;
+  // The last read of GitHub that succeeded; unset when none did.
+  google.protobuf.Timestamp read_at = 2;
+  // With all set, every pull request asked for; otherwise those that differ from the last
+  // message, often none.
+  repeated Pull pulls = 3;
+  // Why the read after read_at failed; empty when it did not.
+  string problem = 4;
+  // pulls is all of them: the first message of the stream that carries a read.
+  bool all = 5;
+  // Named numbers that GitHub does not answer, in every message.
+  repeated int32 missing = 6;
+}
+
+// Pull is where one pull request stands. It carries no title, description, review text or
+// commit message.
+message Pull {
+  int32 number = 1;
+  string url = 2;
+  PullState state = 3;
+  // The commit on the base branch, when merged.
+  string merge_commit = 4;
+  // When it was merged or closed.
+  google.protobuf.Timestamp ended_at = 5;
+  string branch = 6;
+  string base = 7;
+  // The full commit id of the head.
+  string head = 8;
+  bool draft = 9;
+  // Unset while GitHub works it out.
+  optional bool conflict = 10;
+  PullChecks checks = 11;
+  // The last verdict of each person.
+  repeated PullReview reviews = 12;
+}
+
+enum PullState {
+  PULL_STATE_UNSPECIFIED = 0;
+  PULL_STATE_OPEN = 1;
+  PULL_STATE_MERGED = 2;
+  PULL_STATE_CLOSED = 3;
+}
+
+// PullChecks sums the check runs and commit statuses of the head.
+message PullChecks {
+  ChecksState state = 1;
+  int32 total = 2;
+  // Names of the failed ones, at most 20.
+  repeated string failed = 3;
+}
+
+enum ChecksState {
+  CHECKS_STATE_UNSPECIFIED = 0;
+  CHECKS_STATE_NONE = 1;
+  CHECKS_STATE_PENDING = 2;
+  CHECKS_STATE_PASSED = 3;
+  CHECKS_STATE_FAILED = 4;
+  // The token may not read the checks.
+  CHECKS_STATE_UNKNOWN = 5;
+}
+
+message PullReview {
+  string id = 1;
+  string person = 2;
+  ReviewVerdict verdict = 3;
+  // The commit that was reviewed.
+  string commit = 4;
+  google.protobuf.Timestamp at = 5;
+}
+
+enum ReviewVerdict {
+  REVIEW_VERDICT_UNSPECIFIED = 0;
+  REVIEW_VERDICT_APPROVED = 1;
+  REVIEW_VERDICT_CHANGES_REQUESTED = 2;
+  REVIEW_VERDICT_COMMENTED = 3;
+  REVIEW_VERDICT_DISMISSED = 4;
 }
