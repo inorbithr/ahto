@@ -89,12 +89,19 @@ func TestRustGlobsOverTheLimit(t *testing.T) {
 	for i := range 257 {
 		fmt.Fprintf(&many, "use a%d::*;\n", i)
 	}
-	long := "use " + strings.Repeat("p", 5000)
+	long := "use " + strings.Repeat("p", 4000)
+	deep := func(names int, in string) string { // in, below modules whose path is that many names long
+		return strings.Repeat("mod "+strings.Repeat("m", 40)+" {\n", names) + in + strings.Repeat("}", names) + "\n"
+	}
 	for name, src := range map[string]string{
-		"a function":         many.String() + "fn f() { use b::*; g(); }\n",
-		"an inner module":    many.String() + "mod m { use super::*; use b::*; fn f() { g(); } }\n",
-		"a module two below": many.String() + "mod m { use super::*; mod n { use super::*; fn f() { g(); } } }\n",
-		"by the bytes":       long + "0::*;\n" + long + "1::*;\nfn f() { use b::*; g(); }\n",
+		"a function":                         many.String() + "fn f() { use b::*; g(); }\n",
+		"an inner module":                    many.String() + "mod m { use super::*; use b::*; fn f() { g(); } }\n",
+		"a module two below":                 many.String() + "mod m { use super::*; mod n { use super::*; fn f() { g(); } } }\n",
+		"by the bytes":                       long + "0::*;\n" + long + "1::*;\n" + long + "2::*;\nfn f() { use b::*; g(); }\n",
+		"a glob of a path that is not kept":  "use " + strings.Repeat("p", 4097) + "::*;\nfn f() { use b::*; g(); }\n",
+		"a glob in a list under such a path": "use " + strings.Repeat("p", 4097) + "::{a, b::*};\nfn f() { use b::*; g(); }\n",
+		"a module whose path is not kept":    deep(100, "use b::*; fn f() { g(); }"),
+		"another module of such a path":      deep(100, "use b::*;") + deep(101, "fn f() { g(); }"),
 	} {
 		r := parse.Parse("Rust", []byte(src), parse.Options{Tables: true})
 		if len(r.Calls) != 1 || r.Calls[0].ImportPath != nil {

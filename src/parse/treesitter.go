@@ -241,7 +241,8 @@ type memberKey struct{ container, name string }
 
 // tsx turns one tree into rows.
 type tsx struct {
-	pathsText int // bytes of the paths join wrote
+	pathsText int  // bytes of the paths join wrote
+	lostGlob  bool // imp left out a glob use since rustAddGlobs last looked
 	lang      string
 	src       []byte
 	str       string // src as a string, to cut texts from
@@ -618,9 +619,14 @@ func (t *tsx) join(a, sep, b string) string {
 	return a + sep + b
 }
 
-// imp adds an import binding name to path. A path over maxPath is no import.
+// imp adds an import binding name to path. A path over maxPath is no import, but a glob use of one
+// is kept in mind: what its scope sees is then not known (rustGlobScope).
 func (t *tsx) imp(n *tsn, path, alias, name string) {
-	if path == "" && name == "" || len(path) > maxPath {
+	if len(path) > maxPath {
+		t.lostGlob = t.lostGlob || name == "*"
+		return
+	}
+	if path == "" && name == "" {
 		return
 	}
 	a := n.start

@@ -91,6 +91,7 @@ above count the work of the parser, not what the walk writes.
 **Decided.** A module path of more than 4,096 bytes is not kept, and neither are further ones once a file's
 paths take more than 1 MiB and 16 times its size (`tsx.join`). The names below such a path have no import row;
 the rest of the file is read as before. One function joins paths for all languages; four had their own.
+A Rust glob use of such a path puts its scope over the limit of ADR 0051, and a call in a module of such a path gets no list of globs.
 
 **Proof.** `TestLongPaths`: 13 shapes in six languages, what is kept grows with the size of the file.
 `TestPathAtTheLimit`: a path at the limit is kept, one byte more is not. In 181,130 Rust files of published crates
