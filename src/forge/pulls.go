@@ -65,6 +65,8 @@ type Verdict struct {
 
 // PullList is the answer of PullStates.
 type PullList struct {
+	// Repo is owner/repo as GitHub names it now; a renamed one answers to its old name too.
+	Repo string
 	// Listed are the numbers of the open pull requests, last changed first, then of those
 	// closed in the last day; empty when the list was not asked.
 	Listed []int
@@ -125,7 +127,7 @@ func (c *Client) PullStates(ctx context.Context, owner, repo string, list bool, 
 		return out, ErrNoToken
 	}
 	var q strings.Builder
-	q.WriteString("query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id")
+	q.WriteString("query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { nameWithOwner")
 	if list {
 		for _, l := range [...]struct{ alias, states string }{{"open", "OPEN"}, {"closed", "CLOSED, MERGED"}} {
 			fmt.Fprintf(&q, " %s: pullRequests(states: [%s], first: %d, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { ...p } }", l.alias, l.states, PullsListed)
@@ -157,6 +159,7 @@ func (c *Client) PullStates(ctx context.Context, owner, repo string, list bool, 
 	if data.Repository == nil {
 		return out, fmt.Errorf("reading GitHub's answer: no repository")
 	}
+	out.Repo = data.Repository["nameWithOwner"].text
 	if list {
 		for _, alias := range [...]string{"open", "closed"} {
 			for _, p := range data.Repository[alias].nodes {
@@ -181,13 +184,17 @@ func (c *Client) PullStates(ctx context.Context, owner, repo string, list bool, 
 }
 
 // rawPulls is one field of the answer's repository: a list (nodes), one pull request, or the
-// repository's own id, which is only asked so that the query always selects a field.
+// repository's own name.
 type rawPulls struct {
+	text  string
 	nodes []*gqlPull
 	one   *gqlPull
 }
 
 func (r *rawPulls) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '"' {
+		return json.Unmarshal(b, &r.text)
+	}
 	if len(b) == 0 || b[0] != '{' {
 		return nil
 	}

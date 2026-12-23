@@ -86,7 +86,8 @@ message PullReview {
 ```
 
 - **A message after every read**, with the new `read_at`, also when `pulls` is empty. A failed read sends the old
-  `read_at` and `problem`.
+  `read_at` and `problem`. When no read that succeeded had asked what this caller
+  asks, there is no `read_at` and `all` is not set: nothing is known yet.
 - **One reader for each repository**, started by the first listener and ended with the last. It reads every 60 seconds.
   All listeners share it; the numbers they name are read together. Nothing is read while nobody listens, and nothing is
   written to the lake.
@@ -97,8 +98,9 @@ message PullReview {
 - **Off until listed.** `source.pulls.repos` is a list of globs over `host/path`, as `tasks.issues.repos` is, empty by
   default. A repository that is not listed answers "not found", the same for one that does not exist. ahto's token may
   read more than a caller may see, so the caller never chooses freely what it reads.
-- **Who may see it.** The same right as reading the repository. `never_share` is judged for each message, as on every
-  stream (RFC 0062). A caller whose answers are filtered gets a repository only when the lake holds it under that name.
+- **Who may see it.** The same right as reading the repository. GitHub answers a renamed repository under its
+  old name too, so its name of now is asked for, and `never_share` judges both names for each message, as on
+  every stream (RFC 0062). A caller whose answers are filtered gets a repository only when the lake holds it under that name.
 - **No words of others.** Titles, descriptions, review texts and commit messages are left out. Names of branches,
   people and checks are cut to one line.
 - **Limits.** 50 open pull requests, the last changed first; 50 numbers in a request; 100 listeners.

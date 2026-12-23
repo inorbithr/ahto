@@ -44,7 +44,7 @@ func fakeGitHub(t *testing.T, status int, header http.Header, answer string, que
 func TestPullStates(t *testing.T) {
 	old := strings.NewReplacer(`"number":7`, `"number":2`, "2026-10-05T10", "2020-10-01T10").Replace(onePull)
 	var query string
-	c := fakeGitHub(t, 200, nil, `{"data":{"repository":{"id":"R_1",
+	c := fakeGitHub(t, 200, nil, `{"data":{"repository":{"nameWithOwner":"o/renamed",
 		"open":{"nodes":[]},"closed":{"nodes":[`+onePull+`,`+old+`]},"n2":`+old+`,"n9":null}},
 		"errors":[{"type":"NOT_FOUND","message":"no","path":["repository","n9"]}]}`, &query)
 	now := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
@@ -58,8 +58,8 @@ func TestPullStates(t *testing.T) {
 		}
 	}
 	// 2 ended years ago: not in the list, answered because it was named. 9 is no pull request.
-	if len(got.Listed) != 1 || got.Listed[0] != 7 || len(got.Pulls) != 2 {
-		t.Fatalf("listed %v, %d pulls", got.Listed, len(got.Pulls))
+	if got.Repo != "o/renamed" || len(got.Listed) != 1 || got.Listed[0] != 7 || len(got.Pulls) != 2 {
+		t.Fatalf("%q: listed %v, %d pulls", got.Repo, got.Listed, len(got.Pulls))
 	}
 	p := got.Pulls[7]
 	if p.State != PullMerged || p.MergeCommit != "aaa" || p.Branch != "feat/x y" || p.Base != "main" || p.Head != "bbb" || p.Conflict != nil || p.EndedAt.IsZero() {
@@ -75,7 +75,7 @@ func TestPullStates(t *testing.T) {
 
 func TestPullStatesChecksRefused(t *testing.T) {
 	noChecks := strings.Replace(onePull, `"statusCheckRollup":{"state":"FAILURE"`, `"statusCheckRollup":null,"x":{"state":"FAILURE"`, 1)
-	c := fakeGitHub(t, 200, nil, `{"data":{"repository":{"id":"R_1","n7":`+noChecks+`}},
+	c := fakeGitHub(t, 200, nil, `{"data":{"repository":{"nameWithOwner":"o/renamed","n7":`+noChecks+`}},
 		"errors":[{"type":"FORBIDDEN","message":"Resource not accessible","path":["repository","n7","commits","nodes",0,"commit","statusCheckRollup"]}]}`, nil)
 	got, err := c.PullStates(t.Context(), "o", "r", false, []int{7}, time.Now())
 	if err != nil {
@@ -114,7 +114,7 @@ func TestPullStatesFailures(t *testing.T) {
 // BenchmarkPullStates is one read of a full answer: 50 open and 50 closed pull requests.
 func BenchmarkPullStates(b *testing.B) {
 	list := strings.Repeat(onePull+",", PullsListed-1) + onePull
-	answer := `{"data":{"repository":{"id":"R_1","open":{"nodes":[` + list + `]},"closed":{"nodes":[` + list + `]}}}}`
+	answer := `{"data":{"repository":{"nameWithOwner":"o/renamed","open":{"nodes":[` + list + `]},"closed":{"nodes":[` + list + `]}}}}`
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, answer) }))
 	defer s.Close()
 	c := &Client{GitHubAPI: s.URL, GitHubToken: "made-up"}

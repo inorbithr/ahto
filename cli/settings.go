@@ -276,9 +276,9 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	fns.SetPublic(cfg.Public)
 	// ahto's GitHub token may read more than a caller may see, so GetPulls asks who it is
 	// (atlas/rfc/0071). Without sign-in, on a gateway others reach, only what the lake holds.
-	src.SetPulls(cfg.Source.Pulls.Repos, &forge.Client{Token: task.TokenSource(cfg.Tasks.Issues, cfg.Lake.Git)}, func(ctx context.Context, repo string) bool {
+	src.SetPulls(cfg.Source.Pulls.Repos, &forge.Client{Token: task.TokenSource(cfg.Tasks.Issues, cfg.Lake.Git)}, func(ctx context.Context, repo, now string) bool {
 		if m != nil {
-			return m.svc.MayReadRepo(ctx, repo)
+			return m.svc.MayReadRepo(ctx, repo, now)
 		}
 		if !cfg.Public && !cfg.Protocol.AllowRemote {
 			return true

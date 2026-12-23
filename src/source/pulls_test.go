@@ -1,6 +1,7 @@
 package source
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -30,6 +31,7 @@ type pullsFake struct {
 	old   map[int]forge.PullStatus // answered only when named
 	fail  error
 	reads []string
+	now   string // the name after a rename, owner/repo
 }
 
 func (f *pullsFake) PullStates(_ context.Context, owner, repo string, list bool, numbers []int, _ time.Time) (forge.PullList, error) {
@@ -43,7 +45,7 @@ func (f *pullsFake) PullStates(_ context.Context, owner, repo string, list bool,
 		read += " " + strconv.Itoa(n)
 	}
 	f.reads = append(f.reads, read)
-	out := forge.PullList{Pulls: map[int]forge.PullStatus{}}
+	out := forge.PullList{Repo: cmp.Or(f.now, owner+"/"+repo), Pulls: map[int]forge.PullStatus{}}
 	if f.fail != nil {
 		return out, f.fail
 	}
@@ -79,7 +81,7 @@ func openPull(n int) forge.PullStatus {
 }
 
 // pullServer is a server with only what GetPulls and WatchPulls use.
-func pullServer(t *testing.T, f *pullsFake, visible func(context.Context, string) bool) *Server {
+func pullServer(t *testing.T, f *pullsFake, visible func(ctx context.Context, key, now string) bool) *Server {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{ctx: ctx, cancel: cancel}
@@ -281,6 +283,46 @@ func TestGetPullsKeepsTheLastRead(t *testing.T) {
 	})
 }
 
+// A read that failed says why, and nothing about what no read has answered yet.
+func TestPullsNotReadYet(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &pullsFake{open: map[int]forge.PullStatus{1: openPull(1), 2: openPull(2), 9: openPull(9)}}
+		s := pullServer(t, f, nil)
+		one, _, leave := watch(s, "github.com/o/r", 1)
+		defer leave()
+		got(t, one)
+		f.set(func() { f.fail = errors.New("502") })
+		time.Sleep(10 * time.Second)
+
+		list, _, leave2 := watch(s, "github.com/o/r")
+		defer leave2()
+		if m := got(t, list); m.ReadAt != nil || m.All || len(m.Pulls) != 0 || m.Problem != "502" {
+			t.Fatalf("the list before any read of it = %v", m)
+		}
+		for _, numbers := range [][]int32{nil, {9}, {1, 9}} {
+			m, err := s.GetPulls(t.Context(), &sourcev1.GetPullsRequest{Repo: "github.com/o/r", Numbers: numbers})
+			if err != nil || m.ReadAt != nil || len(m.Pulls)+len(m.Missing) != 0 || m.Problem != "502" {
+				t.Fatalf("numbers %v before any read of them = %v, %v", numbers, m, err)
+			}
+		}
+		// What the good read answered stays, with its time and the problem since.
+		if m, err := s.GetPulls(t.Context(), &sourcev1.GetPullsRequest{Repo: "github.com/o/r", Numbers: []int32{1}}); err != nil || m.ReadAt == nil || numbersOf(m.Pulls) != "1:OPEN" || m.Problem != "502" {
+			t.Fatalf("number 1 = %v, %v", m, err)
+		}
+
+		f.set(func() { f.fail = nil })
+		time.Sleep(pullsEvery)
+		synctest.Wait()
+		var last *sourcev1.WatchPullsResponse
+		for len(list) > 0 {
+			last = <-list
+		}
+		if last == nil || !last.All || last.ReadAt == nil || numbersOf(last.Pulls) != "1:OPEN 2:OPEN 9:OPEN" || last.Problem != "" {
+			t.Fatalf("the first read of the list = %v", last)
+		}
+	})
+}
+
 func TestPullsWaitsForGitHubsLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := &pullsFake{fail: fmt.Errorf("GitHub: %w", &forge.LimitError{Wait: 10 * time.Minute})}
@@ -319,7 +361,9 @@ func TestPullsRefuses(t *testing.T) {
 		f := &pullsFake{}
 		var shown atomic.Bool
 		shown.Store(true)
-		s := pullServer(t, f, func(_ context.Context, key string) bool { return shown.Load() && key != "github.com/o/hidden" })
+		s := pullServer(t, f, func(_ context.Context, key, now string) bool {
+			return shown.Load() && key != "github.com/o/hidden" && now != "github.com/o/hidden"
+		})
 		var words []string
 		refused := func(repo string) {
 			t.Helper()
@@ -340,6 +384,15 @@ func TestPullsRefuses(t *testing.T) {
 			t.Fatalf("the answers differ: %q", words)
 		}
 		f.set(func() { f.fail = nil })
+
+		f.set(func() { f.now = "o/hidden" }) // renamed to a name the caller may not be shown
+		refused("github.com/o/renamed")
+		moved, movedDone, leaveMoved := watch(s, "github.com/o/renamed")
+		defer leaveMoved()
+		if err := <-movedDone; err == nil || err.Error() != words[0] || len(moved) != 0 {
+			t.Fatalf("a stream of a renamed repository = %v, %d messages", err, len(moved))
+		}
+		f.set(func() { f.now = "" })
 
 		out, done, leave := watch(s, "github.com/o/r")
 		defer leave()

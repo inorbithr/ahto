@@ -1016,8 +1016,9 @@ func (s *Service) MayReadBlob(ctx context.Context, sha string) bool {
 // service about the repository name, which its own token may read past what the caller may
 // see (GetPulls, atlas/rfc/0071). The node's own owner may for any name, as may an admin on a
 // node with no never_share list; every other caller only when the lake holds the repository
-// and never_share does not list it.
-func (s *Service) MayReadRepo(ctx context.Context, name string) bool {
+// and never_share does not list it. now is the name the service gives the repository after a
+// rename, or empty: the lake need not hold it, but never_share may not list it either.
+func (s *Service) MayReadRepo(ctx context.Context, name, now string) bool {
 	if !s.on() {
 		return true
 	}
@@ -1039,7 +1040,7 @@ func (s *Service) MayReadRepo(ctx context.Context, name string) bool {
 		return false
 	}
 	_, key, held := s.Resolve(name)
-	return held && !s.Shares.Barred(key) && !s.barredName(name)
+	return held && !s.Shares.Barred(key) && !s.barredName(name) && (now == "" || !s.Shares.Barred(now) && !s.barredName(now))
 }
 
 // idleOK is the identity rpcs a session may call after it went idle: it reads what the

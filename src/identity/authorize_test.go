@@ -1108,8 +1108,14 @@ func TestMayReadRepo(t *testing.T) {
 		ctx := protocol.WithCaller(t.Context(), c)
 		mine := strings.HasPrefix(name, "owner")
 		for repo, want := range map[string]bool{"github.com/acme/x": true, "github.com/other/secret": mine, "github.com/acme/unheld": mine} {
-			if got := f.svc.MayReadRepo(ctx, repo); got != want {
+			if got := f.svc.MayReadRepo(ctx, repo, ""); got != want {
 				t.Errorf("%s reads %s: %v, want %v", name, repo, got, want)
+			}
+		}
+		// Renamed since the crawl: to a name the lake does not know, and to one never_share lists.
+		for now, want := range map[string]bool{"github.com/acme/x": true, "github.com/acme/new": true, "github.com/other/secret": mine, "github.com/Other/Secret": mine, "github.com/other/unheld": mine} {
+			if got := f.svc.MayReadRepo(ctx, "github.com/acme/x", now); got != want {
+				t.Errorf("%s reads what is now %s: %v, want %v", name, now, got, want)
 			}
 		}
 	}

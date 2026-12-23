@@ -71,7 +71,8 @@ type pullHub struct {
 	repos  []string
 	client pullReads
 	// visible says whether the caller of ctx may be shown the repository named key (nil: may).
-	visible func(ctx context.Context, key string) bool
+	// now is what GitHub calls it, or empty before a read: a renamed one answers to both.
+	visible func(ctx context.Context, key, now string) bool
 
 	mu        sync.Mutex
 	readers   map[string]*pullReader // by lower-case key
@@ -94,12 +95,13 @@ type pullReader struct {
 	changed chan struct{} // closed and replaced as one ends
 	// The last read, successful or not: when it started, what it asked and why it failed.
 	at       time.Time
-	list     bool
-	asked    map[int]bool
+	last     pullAsked
 	problem  string
 	notFound bool
-	// The last read that succeeded.
+	// The last read that succeeded, and what it asked.
 	readAt time.Time
+	good   pullAsked
+	name   string // what GitHub calls the repository now, host/owner/repo
 	listed []int32
 	pulls  map[int32]*sourcev1.Pull // never edited once stored
 }
@@ -108,9 +110,10 @@ type pullReader struct {
 type pullAsk struct{ numbers []int }
 
 // SetPulls turns GetPulls and WatchPulls on for the repositories the globs repos match, read
-// by client. visible says whether the caller of ctx may be shown a repository. Call it before
+// by client. visible says whether the caller of ctx may be shown a repository, now being the
+// name GitHub gives it once it was read. Call it before
 // the server serves.
-func (s *Server) SetPulls(repos []string, client *forge.Client, visible func(ctx context.Context, repo string) bool) {
+func (s *Server) SetPulls(repos []string, client *forge.Client, visible func(ctx context.Context, repo, now string) bool) {
 	s.pulls.repos, s.pulls.client, s.pulls.visible = repos, client, visible
 }
 
@@ -140,7 +143,7 @@ func (s *Server) pullTarget(ctx context.Context, name string) (owner, repo, key 
 	}
 	owner, repo, ok := forge.GitHubRepo(key)
 	key = "github.com/" + owner + "/" + repo
-	if !ok || !repoglob.AllowAny(s.pulls.repos, key) || s.pulls.visible != nil && !s.pulls.visible(ctx, key) {
+	if !ok || !repoglob.AllowAny(s.pulls.repos, key) || s.pulls.visible != nil && !s.pulls.visible(ctx, key, "") {
 		return "", "", "", errPullsNotFound
 	}
 	return owner, repo, key, nil
@@ -161,12 +164,21 @@ func pullNumbers(in []int32) ([]int, error) {
 	return slices.Compact(out), nil
 }
 
-// covers says whether the last read asked everything a asks.
-func (r *pullReader) covers(a *pullAsk) bool {
+// pullAsked is what one read asked: the list, and the numbers in order.
+type pullAsked struct {
+	list    bool
+	numbers []int
+}
+
+// covers says whether the read asked everything a asks.
+func (q pullAsked) covers(a *pullAsk) bool {
 	if len(a.numbers) == 0 {
-		return r.list
+		return q.list
 	}
-	return !slices.ContainsFunc(a.numbers, func(n int) bool { return !r.asked[n] })
+	return !slices.ContainsFunc(a.numbers, func(n int) bool {
+		_, ok := slices.BinarySearch(q.numbers, n)
+		return !ok
+	})
 }
 
 // wanted is what the listeners ask together.
@@ -211,7 +223,7 @@ func (h *pullHub) join(owner, repo, key string, a *pullAsk) (r *pullReader, seen
 	h.listeners++
 	r.listeners[a] = struct{}{}
 	seen = r.seq
-	if r.seq > 0 && time.Since(r.at) < pullsFresh && r.covers(a) {
+	if r.seq > 0 && time.Since(r.at) < pullsFresh && r.last.covers(a) {
 		seen = r.seq - 1
 	}
 	switch {
@@ -275,7 +287,7 @@ func (h *pullHub) answered(r *pullReader) bool {
 		return false
 	}
 	for a := range r.listeners {
-		if !r.covers(a) {
+		if !r.last.covers(a) {
 			return false
 		}
 	}
@@ -325,13 +337,10 @@ func (h *pullHub) read(ctx context.Context, r *pullReader) time.Duration {
 	case err != nil:
 		problem = err.Error()
 	default:
-		r.readAt, r.pulls, r.listed = start, pulls, listed
+		r.readAt, r.pulls, r.listed, r.good = start, pulls, listed, pullAsked{list, numbers}
+		r.name = "github.com/" + got.Repo
 	}
-	r.at, r.list, r.problem = start, list, problem
-	r.asked = make(map[int]bool, len(numbers))
-	for _, n := range numbers {
-		r.asked[n] = true
-	}
+	r.at, r.last, r.problem = start, pullAsked{list, numbers}, problem
 	r.seq++
 	close(r.changed)
 	r.changed = make(chan struct{})
@@ -341,6 +350,7 @@ func (h *pullHub) read(ctx context.Context, r *pullReader) time.Duration {
 // pullView is one read as one listener sees it.
 type pullView struct {
 	seq     uint64
+	name    string // pullReader.name of the read
 	readAt  *timestamppb.Timestamp
 	pulls   []*sourcev1.Pull
 	missing []int32
@@ -351,7 +361,7 @@ type pullView struct {
 func (h *pullHub) next(ctx context.Context, r *pullReader, a *pullAsk, seen uint64) (pullView, error) {
 	for {
 		h.mu.Lock()
-		if r.seq > seen && r.covers(a) {
+		if r.seq > seen && r.last.covers(a) {
 			defer h.mu.Unlock()
 			if r.notFound {
 				return pullView{}, errPullsNotFound
@@ -372,10 +382,11 @@ func (h *pullHub) next(ctx context.Context, r *pullReader, a *pullAsk, seen uint
 
 func (r *pullReader) view(a *pullAsk) pullView {
 	v := pullView{seq: r.seq, problem: r.problem}
-	if r.readAt.IsZero() {
+	// An older read that did not ask what a asks says nothing about it.
+	if r.readAt.IsZero() || !r.good.covers(a) {
 		return v
 	}
-	v.readAt = timestamppb.New(r.readAt)
+	v.readAt, v.name = timestamppb.New(r.readAt), r.name
 	if len(a.numbers) == 0 {
 		for _, n := range r.listed {
 			v.pulls = append(v.pulls, r.pulls[n])
@@ -462,6 +473,9 @@ func (s *Server) GetPulls(ctx context.Context, req *sourcev1.GetPullsRequest) (*
 	if err != nil {
 		return nil, err
 	}
+	if s.pulls.visible != nil && !s.pulls.visible(ctx, key, v.name) {
+		return nil, errPullsNotFound
+	}
 	return &sourcev1.GetPullsResponse{Repo: key, ReadAt: v.readAt, Pulls: v.pulls, Problem: v.problem, Missing: v.missing}, nil
 }
 
@@ -493,7 +507,7 @@ func (s *Server) WatchPulls(req *sourcev1.WatchPullsRequest, stream grpc.ServerS
 		}
 		seen = v.seq
 		// never_share may list the repository while the stream is open.
-		if s.pulls.visible != nil && !s.pulls.visible(ctx, key) {
+		if s.pulls.visible != nil && !s.pulls.visible(ctx, key, v.name) {
 			return errPullsNotFound
 		}
 		msg := &sourcev1.WatchPullsResponse{Repo: key, ReadAt: v.readAt, Problem: v.problem, Missing: v.missing}
