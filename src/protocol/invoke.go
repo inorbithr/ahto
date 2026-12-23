@@ -120,6 +120,22 @@ var (
 	errHereToken      = ReasonStatus(codes.PermissionDenied, ReasonWriteToken, "sign-in is off, so every call to this service, reads too, needs the gateway's write token in the Ahto-Write header. `ahto write-token` prints it", nil)
 )
 
+// gate holds a call to the write gate (allowWrite) when it changes something. On a gateway
+// that accepts remote callers two kinds of read are held to it as well: one that runs the
+// caller's code (RunsCallerCode), and one that asks for what is private to somebody else
+// (AsksPrivate). With sign-in on Options.Authorize decides, and the gate is off.
+func (g *Gateway) gate(ctx context.Context, surface string, c *Caller, rpc *transcode.Rpc, req proto.Message) error {
+	private := g.settings.AllowRemote && AsksPrivate(req)
+	if ChangesNothing(rpc, req, g.opts.Builtin) && !private && (!g.settings.AllowRemote || !RunsCallerCode(rpc)) {
+		return nil
+	}
+	err := g.allowWrite(ctx, surface, c)
+	if private && errors.Is(err, errRemoteWrite) {
+		return errRemotePrivate
+	}
+	return err
+}
+
 // trustedPeer reports whether the socket address addr is in protocol.trusted_proxies.
 func (g *Gateway) trustedPeer(addr string) bool { return inPrefixes(g.trusted, addr) }
 
@@ -151,6 +167,9 @@ func inPrefixes(list []netip.Prefix, addr string) bool {
 // errRemoteWrite is the refusal of a write on a gateway that accepts remote callers with
 // sign-in off, from a caller without the gateway's write token.
 var errRemoteWrite = ReasonStatus(codes.PermissionDenied, ReasonRemoteWrite, "this gateway is open to the network (protocol.allow_remote) and sign-in is off, so every write needs the gateway's write token. Fix one of: turn sign-in on, or set protocol.write_token and send it in the Ahto-Write header", nil)
+
+// errRemotePrivate is errRemoteWrite for a read with include_private.
+var errRemotePrivate = ReasonStatus(codes.PermissionDenied, ReasonRemoteWrite, "this gateway is open to the network (protocol.allow_remote) and sign-in is off, so a read with include_private needs the gateway's write token. Fix one of: turn sign-in on, or set protocol.write_token and send it in the Ahto-Write header", nil)
 
 // errWriteToken is the refusal of a write that lacks the gateway's write token, on every
 // surface.
@@ -227,10 +246,8 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 			return nil, err
 		}
 	}
-	if !ChangesNothing(rpc, req, g.opts.Builtin) || (g.settings.AllowRemote && RunsCallerCode(rpc)) {
-		if err := g.allowWrite(ctx, surface, CallerOf(ctx)); err != nil {
-			return nil, err
-		}
+	if err := g.gate(ctx, surface, CallerOf(ctx), rpc, req); err != nil {
+		return nil, err
 	}
 	s := &Stream{gateway: g, surface: surface, rpc: rpc, caller: CallerOf(ctx), ctx: ctx, start: time.Now()}
 	if rpc.Streaming() {

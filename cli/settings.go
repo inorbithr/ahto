@@ -433,6 +433,9 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 			return "", ""
 		},
 	}
+	if net != nil {
+		logUnmatchedNever(net.Shares(), src.AnyRepoKey)
+	}
 	if m != nil {
 		opts.NodeCredential = func() string { return hex.EncodeToString(m.owner) }
 		m.svc.Public, m.svc.Origins, m.svc.TesterLimits = cfg.Public, cfg.Protocol.Origins, cfg.Protocol.Limits.Tester

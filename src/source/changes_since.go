@@ -9,18 +9,68 @@ import (
 
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
 )
 
-// atVersion names the snapshot the lake is at (every lake's id and manifest sequence).
-// Every lake built-in's answer is cached per snapshot as well as per commit (lake), so a
-// ref that moved with a crawl or rows that a parse rewrote are read again.
-func (s *Server) atVersion() string {
-	if st := s.peek(); st != nil {
-		return st.at
+// repoVersion is the last manifest at which what the lake says of one repository changed, and
+// its position (lake.Position), which names it.
+type repoVersion struct {
+	m  lake.Manifest
+	at string
+}
+
+// repoVersion names the lake snapshot at which the answers about repo last changed. Every lake
+// built-in's answer is cached per version as well as per commit (lake), so a ref that moved with
+// a crawl or rows that a parse rewrote are read again, and a crawl of another repository keeps
+// the answers. For a name the catalog does not find it is the snapshot the lake is at.
+func (s *Server) repoVersion(repo string) string {
+	st := s.peek()
+	if st == nil {
+		return ""
 	}
-	return ""
+	if st.catalog != nil {
+		if row, err := st.catalog.Select(repo, "repo"); err == nil {
+			if v, ok := st.since[row.RepoID]; ok {
+				return v.at
+			}
+		}
+	}
+	return st.at
+}
+
+// keepVersions fills st.since: a repository keeps the version it had in prev when nothing the
+// lake holds of it changed since (query.SameRepo, Engine.SameSince), and then also its head uses
+// index. When that cannot be told it starts a new version.
+func (s *Server) keepVersions(ctx context.Context, st, prev *state, ms []lake.Manifest) {
+	st.since = map[string]repoVersion{}
+	if len(ms) != 1 {
+		return
+	}
+	same := map[int64]bool{} // by the sequence of the version's manifest
+	for id, r := range st.repos {
+		st.since[id] = repoVersion{ms[0], st.at}
+		if prev == nil {
+			continue
+		}
+		v, ok := prev.since[id]
+		if !ok || !query.SameRepo(v.m, ms[0], id) {
+			continue
+		}
+		keep, known := same[v.m.Seq]
+		if !known {
+			var err error
+			if keep, err = st.engine.SameSince(ctx, v.m); err != nil {
+				s.logger.Warn().Err(err).Msg("source: the kept answers start over")
+			}
+			same[v.m.Seq] = keep
+		}
+		if keep {
+			st.since[id] = v
+			r.KeepUses(prev.repos[id])
+		}
+	}
 }
 
 // changesSince is changes_since (RFC 0042): what changed since a commit, tag or branch,

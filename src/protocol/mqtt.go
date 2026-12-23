@@ -2,13 +2,17 @@ package protocol
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/coder/websocket"
 	mqtt "github.com/mochi-mqtt/server/v2"
@@ -32,25 +36,30 @@ import (
 // "ok" (the answer of a unary rpc), "data", "end" or "error". Without a response topic
 // the last two go to "rpc/<name>/end" and "rpc/<name>/error".
 //
-// Clients may subscribe to anything and publish only to "rpc/<name>"; a request is not
-// handed to subscribers. Every client sees every answer that goes to a topic it
-// subscribed to, so MQTT carries no session of its own: a call carries the Caller of the
-// upgrade request, kept for the life of the connection, so Options.Authorize and the write
-// token (the Ahto-Write header of the upgrade) apply as on REST. A publish on a connection
-// with no such Caller is dropped.
+// Clients may subscribe to anything and publish only to "rpc/<name>". Nothing one client sends
+// or is answered reaches another: a request is not handed to subscribers, an answer is written
+// to the connection that asked (when it subscribed to the topic) and never published, a last
+// will is dropped, and a connection takes over no session of another, whatever client id it names.
+//
+// MQTT carries no session of its own: a call carries the Caller of the upgrade request, kept
+// for the life of the connection, so Options.Authorize and the write token (the Ahto-Write
+// header of the upgrade) apply as on REST. A publish on a connection with no such Caller is
+// dropped.
 
 const (
 	// MQTTTopic is the prefix of the topic of a request.
 	MQTTTopic = "rpc/"
 	// MaxBrokerCalls is how many calls the broker runs at once, for all clients.
 	MaxBrokerCalls = 256
+	// mqttWriteTime ends a connection whose client does not take what is written to it, so it
+	// does not keep one of the MaxBrokerCalls.
+	mqttWriteTime = 10 * time.Second
 )
 
 // broker is the MQTT broker of a gateway. It starts with the first connection.
 type broker struct {
 	mu     sync.Mutex
 	srv    *mqtt.Server
-	local  *mqtt.Client
 	closed bool
 	slots  chan struct{}
 	conns  sync.WaitGroup // the handlers inside EstablishConnection; close waits for them
@@ -72,14 +81,16 @@ func (b *broker) start(g *Gateway) (*mqtt.Server, error) {
 	caps := mqtt.NewDefaultServerCapabilities()
 	caps.RetainAvailable = 0
 	caps.MaximumPacketSize = MaxBodyBytes
-	srv := mqtt.New(&mqtt.Options{Capabilities: caps, InlineClient: true, Logger: slog.New(slog.DiscardHandler)})
+	caps.MaximumSessionExpiryInterval = 0 // a session ends with its connection
+	caps.SharedSubAvailable = 0           // an answer goes to the asker, so there is nothing to share
+	srv := mqtt.New(&mqtt.Options{Capabilities: caps, Logger: slog.New(slog.DiscardHandler)})
 	if err := srv.AddHook(&mqttHook{g: g}, nil); err != nil {
 		return nil, err
 	}
 	if err := srv.Serve(); err != nil {
 		return nil, err
 	}
-	b.srv, b.local, b.slots = srv, srv.NewClient(nil, "local", "ahto", true), make(chan struct{}, MaxBrokerCalls)
+	b.srv, b.slots = srv, make(chan struct{}, MaxBrokerCalls)
 	b.conns.Add(1)
 	return srv, nil
 }
@@ -131,6 +142,11 @@ type visitConn struct {
 	caller *Caller
 }
 
+func (c visitConn) Write(p []byte) (int, error) {
+	_ = c.SetWriteDeadline(time.Now().Add(mqttWriteTime))
+	return c.Conn.Write(p)
+}
+
 // upgradeCaller is the Caller of the upgrade request, kept for the life of the connection.
 // It has no response writer: the upgrade's is hijacked.
 func upgradeCaller(ctx context.Context) *Caller {
@@ -177,8 +193,17 @@ func (h *mqttHook) Provides(b byte) bool {
 }
 
 // OnConnectAuthenticate lets every client the guard let through in: each call is
-// authorized on its own, as the caller of the upgrade request (Gateway.Call).
-func (h *mqttHook) OnConnectAuthenticate(*mqtt.Client, packets.Packet) bool { return true }
+// authorized on its own, as the caller of the upgrade request (Gateway.Call). It also cuts
+// the client off from the others: the broker hands the session of a client id to whoever
+// names it next, and publishes a last will to every subscriber of its topic.
+func (h *mqttHook) OnConnectAuthenticate(cl *mqtt.Client, _ packets.Packet) bool {
+	if cl.Properties.Props.AssignedClientID == "" { // else the broker made the id
+		cl.ID = rand.Text()
+	}
+	cl.Properties.Clean = true
+	atomic.StoreUint32(&cl.Properties.Will.Flag, 0)
+	return true
+}
 
 // OnACLCheck lets a client read every topic and write only requests.
 func (h *mqttHook) OnACLCheck(_ *mqtt.Client, topic string, write bool) bool {
@@ -189,12 +214,8 @@ func (h *mqttHook) OnACLCheck(_ *mqtt.Client, topic string, write bool) bool {
 	return ok && name != "" && !strings.Contains(name, "/")
 }
 
-// OnPublish runs the call of a request and keeps the request from the subscribers. The
-// answers, which the broker itself publishes, pass.
+// OnPublish runs the call of a request and keeps the request from the subscribers.
 func (h *mqttHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Packet, error) {
-	if cl.Net.Inline {
-		return pk, nil
-	}
 	b := &h.g.broker
 	// A connection without the caller of its upgrade request would run its calls with no
 	// caller, which the write gate lets pass, so such a publish is dropped. Every
@@ -207,6 +228,7 @@ func (h *mqttHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Packet
 	ctx := WithCaller(h.g.ctx, vc.caller)
 	call := mqttCall{
 		g:           h.g,
+		cl:          cl,
 		ctx:         ctx,
 		client:      client,
 		key:         userProperty(pk, HeaderIdempotencyKey),
@@ -241,6 +263,7 @@ func userProperty(pk packets.Packet, key string) string {
 // mqttCall is one request.
 type mqttCall struct {
 	g           *Gateway
+	cl          *mqtt.Client    // the connection that asked, and the only one answered
 	ctx         context.Context // the gateway's with the caller of the upgrade request; run adds the visit of the call
 	client      string          // the client key of the connection
 	key         string          // the Idempotency-Key user property, if any
@@ -250,7 +273,8 @@ type mqttCall struct {
 	correlation []byte
 }
 
-// send publishes one answer.
+// send writes one answer to the connection that asked, when it subscribed to the topic. It
+// is written there and not published: every subscriber of the topic would hear it.
 func (c mqttCall) send(state string, payload []byte) {
 	topic := c.reply
 	if topic == "" {
@@ -259,16 +283,24 @@ func (c mqttCall) send(state string, payload []byte) {
 			topic = MQTTTopic + c.name + "/" + state
 		}
 	}
-	b := &c.g.broker
-	_ = b.srv.InjectPacket(b.local, packets.Packet{
-		FixedHeader:     packets.FixedHeader{Type: packets.Publish},
-		ProtocolVersion: 5,
-		TopicName:       topic,
-		Payload:         payload,
+	sub, ok := c.g.broker.srv.Topics.Subscribers(topic).Subscriptions[c.cl.ID]
+	if !ok {
+		return
+	}
+	var ids []int
+	for _, id := range sub.Identifiers {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	_ = c.cl.WritePacket(packets.Packet{
+		FixedHeader: packets.FixedHeader{Type: packets.Publish},
+		TopicName:   topic,
+		Payload:     payload,
 		Properties: packets.Properties{
-			ContentType:     "application/json",
-			CorrelationData: c.correlation,
-			User:            []packets.UserProperty{{Key: "status", Val: state}},
+			ContentType:            "application/json",
+			CorrelationData:        c.correlation,
+			SubscriptionIdentifier: ids,
+			User:                   []packets.UserProperty{{Key: "status", Val: state}},
 		},
 	})
 }

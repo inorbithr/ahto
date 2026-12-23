@@ -135,7 +135,11 @@ type callerKey struct{}
 // CallNote is what Options.Authorize learned about one call, for the MCP call log (atlas/rfc/0047,
 // P7): the person the call was made as and the grant it relied on, "" for none. It is set
 // for refused calls too, with no grant.
-type CallNote struct{ Person, Grant string }
+type CallNote struct {
+	Person, Grant string
+	// Private: the call asked for what is private to somebody else (AsksPrivate).
+	Private bool
+}
 
 type noteKey struct{}
 

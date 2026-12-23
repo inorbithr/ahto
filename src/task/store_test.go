@@ -490,7 +490,7 @@ func TestReadsAndNext(t *testing.T) {
 	defer stop()
 	seen := make(chan *taskv1.Op, 16)
 	go func() {
-		_ = st.Watch(watchCtx, &taskv1.WatchTasksRequest{TaskId: p.GetId()}, func(o *taskv1.Op) error { seen <- o; return nil })
+		_ = st.Watch(watchCtx, &taskv1.WatchTasksRequest{TaskId: p.GetId()}, func(m *taskv1.WatchTasksResponse) error { seen <- m.GetOp(); return nil })
 	}()
 
 	next, err := st.ListNext(ctx, &taskv1.ListNextRequest{ParentId: p.GetId()})

@@ -112,8 +112,9 @@ type Builtin struct {
 	// with a Version that changes with them.
 	Pure bool
 	// Version, when set, names the lake data beyond the commit that a pure answer reads,
-	// such as the advisory files. It joins the cache key, so a new version is a miss.
-	Version func() string
+	// such as the advisory files. It joins the cache key, so a new version is a miss. It is
+	// asked with the repository of the call.
+	Version func(repository string) string
 	// NoRepository says the built-in reads no repository, such as the agent run table, so
 	// a call names none.
 	NoRepository bool
@@ -275,7 +276,7 @@ func (b *Builtin) cacheKey(call BuiltinCall) string {
 		fmt.Fprintf(&sb, "\x00%s=%s", k, call.Args[k])
 	}
 	if b.Version != nil {
-		sb.WriteString("\x00v=" + b.Version())
+		sb.WriteString("\x00v=" + b.Version(call.Repository))
 	}
 	return sb.String()
 }

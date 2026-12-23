@@ -8,4 +8,6 @@ import (
 )
 
 // sendReload makes this process reload its config, as `kill -HUP` does.
-func sendReload() error { return syscall.Kill(os.Getpid(), syscall.SIGHUP) }
+func sendReload() error { return sendReloadTo(os.Getpid()) }
+
+func sendReloadTo(pid int) error { return syscall.Kill(pid, syscall.SIGHUP) }
