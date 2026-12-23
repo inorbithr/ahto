@@ -291,11 +291,14 @@ func (lake) Resolve(_ context.Context, req *sourcev1.ResolveRequest) (*sourcev1.
 	return nil, status.Error(codes.NotFound, "no such revision")
 }
 
-func (lake) CommitHolders(_ context.Context, commit string) ([]string, error) {
-	if strings.HasPrefix(rev, commit) {
-		return []string{"r1"}, nil
+func (lake) CommitHolders(_ context.Context, commits []string) (map[string][]string, error) {
+	out := map[string][]string{}
+	for _, c := range commits {
+		if strings.HasPrefix(rev, c) {
+			out[c] = []string{"r1"}
+		}
 	}
-	return nil, nil
+	return out, nil
 }
 
 func (l lake) FindFiles(_ context.Context, req *sourcev1.FindFilesRequest) (*sourcev1.FindFilesResponse, error) {

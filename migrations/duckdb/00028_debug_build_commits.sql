@@ -15,5 +15,9 @@ CREATE TABLE debug_build_commits (
 -- Which commits sent what is stored already is not known.
 INSERT INTO debug_build_commits SELECT service, version, '', last_us FROM debug_builds;
 
+-- The commit the site table of a file is of, '' when its sender named none.
+ALTER TABLE debug_sites ADD COLUMN commit_id VARCHAR DEFAULT '';
+
 -- +goose Down
+ALTER TABLE debug_sites DROP COLUMN commit_id;
 DROP TABLE debug_build_commits;

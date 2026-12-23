@@ -924,7 +924,7 @@ func (st *state) repoAt(ctx context.Context, name, commit string) (*query.Repo, 
 	if err == nil || name != "" || commit == "" || commit == "HEAD" {
 		return r, err
 	}
-	ids, herr := st.engine.HoldersOf(ctx, commit, 2)
+	ids, herr := st.engine.HoldersOf(ctx, commit)
 	if herr != nil || len(ids) == 0 {
 		return nil, err
 	}
@@ -940,31 +940,37 @@ func (st *state) repoAt(ctx context.Context, name, commit string) (*query.Repo, 
 	return nil, err
 }
 
-// maxHolders is how many repositories CommitHolders answers.
-const maxHolders = 1000
-
-// CommitHolders is the ids of the repositories with the commit id, or with one that starts with
-// it, sorted. An id that more than maxHolders have is an error, so an answer is never a part of
-// them. It is kept as holdersOfPath's answer is.
-func (s *Server) CommitHolders(ctx context.Context, id string) ([]string, error) {
+// CommitHolders is the ids of all repositories with each of the commits, sorted, by the commit as it
+// was asked for (12 hex digits or more of it). One that no repository has has no ids. An answer is
+// kept as holdersOfPath's is, and what is not kept is asked in one query.
+func (s *Server) CommitHolders(ctx context.Context, commits []string) (map[string][]string, error) {
 	st, release, err := s.acquire(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	key := "commit\x00" + st.snaps + "\x00" + id
-	if ids, ok := s.kept.get(key); ok {
-		return ids.([]string), nil
+	key := func(c string) string { return "commit\x00" + st.snaps + "\x00" + c }
+	out := make(map[string][]string, len(commits))
+	var ask []string
+	for _, c := range commits {
+		if ids, ok := s.kept.get(key(c)); ok {
+			out[c] = ids.([]string)
+		} else {
+			ask = append(ask, c)
+		}
 	}
-	ids, err := st.engine.HoldersOf(ctx, id, maxHolders+1)
+	if len(ask) == 0 {
+		return out, nil
+	}
+	held, err := st.engine.HoldersOfCommits(ctx, ask)
 	if err != nil {
 		return nil, err
 	}
-	if len(ids) > maxHolders {
-		return nil, fmt.Errorf("commit %s is in more than %d repositories", id, maxHolders)
+	for _, c := range ask {
+		out[c] = held[c]
+		s.kept.add(key(c), held[c])
 	}
-	s.kept.add(key, ids)
-	return ids, nil
+	return out, nil
 }
 
 // holdersOfPath is the ids of the repositories whose default branch head has path, sorted.

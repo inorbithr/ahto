@@ -137,9 +137,9 @@ ON CONFLICT (service, version) DO UPDATE SET last_us = excluded.last_us, modifie
 }
 
 // commits is every commit the builds named, "" for a sender that named none, by service and
-// version.
+// version, sorted.
 func (st *Store) commits(ctx context.Context) (map[buildKey][]string, error) {
-	rows, err := st.db.QueryContext(ctx, `SELECT service, version, commit_id FROM debug_build_commits`)
+	rows, err := st.db.QueryContext(ctx, `SELECT service, version, commit_id FROM debug_build_commits ORDER BY ALL`)
 	if err != nil {
 		return nil, err
 	}
@@ -448,18 +448,13 @@ type traceRow struct {
 }
 
 // buildSet is the builds a caller may read, Services[i] with Versions[i]; a nil one is all.
-type buildSet struct{ Services, Versions []string }
+type buildSet struct {
+	Services, Versions []string
+	in                 map[buildKey]bool // the same
+}
 
 func (b *buildSet) has(service, version string) bool {
-	if b == nil {
-		return true
-	}
-	for i, s := range b.Services {
-		if s == service && b.Versions[i] == version {
-			return true
-		}
-	}
-	return false
+	return b == nil || b.in[buildKey{service, version}]
 }
 
 // and narrows the condition where, with its args, to the rows whose build, in the two columns, is

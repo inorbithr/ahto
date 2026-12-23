@@ -1,7 +1,10 @@
 package source
 
 import (
+	"maps"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/inorbithr/ahto/src/git/gittest"
@@ -29,13 +32,20 @@ func TestCommitHolders(t *testing.T) {
 	}
 	crawlInto(t, s, first, false)
 	srv := serveSettings(t, first, s).srv
-	for commit, want := range map[string]int{
-		shared: 3, shared[:12]: 3, own: 1, "0123456789abcdef0123456789abcdef01234567": 0, "main": 0,
-	} {
-		for range 2 { // the second answer is the kept one
-			ids, err := srv.CommitHolders(t.Context(), commit)
-			if err != nil || len(ids) != want {
-				t.Errorf("holders of %s: %q, %v; want %d", commit, ids, err, want)
+	wants := map[string]int{
+		shared: 3, shared[:12]: 3, own: 1, shared[:11]: 0, shared[:12] + "zz": 0, strings.Repeat("0", 40): 0, "main": 0,
+	}
+	if ids, err := srv.CommitHolders(t.Context(), []string{own}); err != nil || len(ids[own]) != 1 {
+		t.Errorf("holders of one: %q, %v", ids, err)
+	}
+	for range 2 { // the first time one of them is kept, the second time all are
+		ids, err := srv.CommitHolders(t.Context(), slices.Collect(maps.Keys(wants)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for commit, want := range wants {
+			if len(ids[commit]) != want {
+				t.Errorf("holders of %s: %q; want %d", commit, ids[commit], want)
 			}
 		}
 	}

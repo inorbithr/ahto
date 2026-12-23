@@ -3,6 +3,7 @@ package debug
 import (
 	"context"
 	"errors"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -181,9 +182,10 @@ type coder struct {
 	s      *Server
 	st     *Store
 	builds map[[2]string]mapped
-	// commits is what every build sent (Store.commits), nil until from asks; froms is what from
-	// answered.
-	commits, froms map[buildKey][]string
+	// commits is what every build sent (Store.commits), nil until load; holders is the repositories
+	// that have each of those.
+	commits map[buildKey][]string
+	holders map[string][]string
 }
 
 type mapped struct {
@@ -209,28 +211,44 @@ func (c *coder) build(ctx context.Context, service, version string) mapped {
 	return m
 }
 
-// from is mapper.builtFrom of a service and version, for the built_from of a record. Only the
-// gateway's filter reads it, so a call that is not filtered (protocol.Filtered) has none and asks
-// for nothing. A record that names none is withheld, so a store that cannot say loses no secret.
+// from is builtFrom of a service and version, for the built_from of a record. Only the gateway's
+// filter reads it, so a call that is not filtered (protocol.Filtered) has none and asks for nothing.
+// A record that names none is withheld, so a store or a lake that cannot say loses no secret.
+//
+// What is answered must have been read before the first call of from or visible: a record is stored
+// after its commit, so then the commits are those of each record read (or see judged).
 func (c *coder) from(ctx context.Context, service, version string) []string {
 	if !protocol.Filtered(ctx) || c.load(ctx) != nil {
 		return nil
 	}
-	k := buildKey{service, version}
-	ids, ok := c.froms[k]
-	if !ok {
-		ids = c.s.code.builtFrom(ctx, c.commits[k])
-		c.froms[k] = ids
-	}
-	return ids
+	return builtFrom(c.commits[buildKey{service, version}], c.holders)
 }
 
-func (c *coder) load(ctx context.Context) (err error) {
-	if c.commits == nil {
-		c.froms = map[buildKey][]string{}
-		c.commits, err = c.st.commits(ctx)
+// load reads the commits of the builds and asks the lake for all of them at once.
+func (c *coder) load(ctx context.Context) error {
+	if c.commits != nil {
+		return nil
 	}
-	return err
+	commits, err := c.st.commits(ctx)
+	if err != nil {
+		return err
+	}
+	var ask []string
+	for _, cs := range commits {
+		for _, id := range cs {
+			if id != "" {
+				ask = append(ask, id)
+			}
+		}
+	}
+	slices.Sort(ask)
+	if ask = slices.Compact(ask); len(ask) > 0 && c.s.code != nil && c.s.code.src != nil {
+		if c.holders, err = c.s.code.src.CommitHolders(ctx, ask); err != nil {
+			return err
+		}
+	}
+	c.commits = commits
+	return nil
 }
 
 func (c *coder) ref(ctx context.Context, service, version, file string, line int32, function string) *debugv1.CodeRef {
@@ -258,20 +276,60 @@ func (c *coder) visible(ctx context.Context) (*buildSet, error) {
 	if !protocol.Filtered(ctx) {
 		return nil, nil
 	}
-	set, open := &buildSet{Services: []string{}, Versions: []string{}}, c.s.open.Load()
-	if open == nil {
-		return set, nil
-	}
 	if err := c.load(ctx); err != nil {
 		return nil, internal(err)
 	}
-	for k := range c.commits {
-		from := c.from(ctx, k.Service, k.Version)
-		if len(from) > 0 && !slices.ContainsFunc(from, func(id string) bool { return !(*open)(id) }) {
+	set := &buildSet{Services: []string{}, Versions: []string{}, in: map[buildKey]bool{}}
+	for k, commits := range c.commits {
+		if c.opens(commits) {
+			set.in[k] = true
 			set.Services, set.Versions = append(set.Services, k.Service), append(set.Versions, k.Version)
 		}
 	}
 	return set, nil
+}
+
+// opens says whether a caller the gateway filters may read what builds of these commits sent.
+func (c *coder) opens(commits []string) bool {
+	open, from := c.s.open.Load(), builtFrom(commits, c.holders)
+	return open != nil && len(from) > 0 && !slices.ContainsFunc(from, func(id string) bool { return !(*open)(id) })
+}
+
+// judged runs read, which reads the records of the builds in only from the store. A build that sends
+// its first record under the service and version of another while read runs was not judged, so for a
+// filtered call the commits are read again after it, and all of it is done again if they changed.
+func (c *coder) judged(ctx context.Context, read func(only *buildSet) error) error {
+	for range 3 {
+		only, err := c.visible(ctx)
+		if err != nil {
+			return err
+		}
+		if err := read(only); err != nil {
+			return internal(err)
+		}
+		if only == nil {
+			return nil
+		}
+		now, err := c.st.commits(ctx)
+		if err != nil {
+			return internal(err)
+		}
+		if maps.EqualFunc(now, c.commits, slices.Equal) {
+			return nil
+		}
+		c.commits = nil
+	}
+	return status.Error(codes.Unavailable, "new builds are being recorded: ask again")
+}
+
+// known refuses a filtered call that names a build whose records it may not read, with the answer for
+// a build that is not there.
+func (c *coder) known(ctx context.Context, service, version string) error {
+	only, err := c.visible(ctx)
+	if err == nil && !only.has(service, version) {
+		err = status.Error(codes.NotFound, "the debug store has no such build: name a service and a version that sent something")
+	}
+	return err
 }
 
 func (s *Server) ListTargets(ctx context.Context, _ *debugv1.ListTargetsRequest) (*debugv1.ListTargetsResponse, error) {
@@ -279,18 +337,21 @@ func (s *Server) ListTargets(ctx context.Context, _ *debugv1.ListTargetsRequest)
 	if err != nil {
 		return nil, err
 	}
-	builds, err := st.builds(ctx)
-	if err != nil {
-		return nil, internal(err)
-	}
+	var (
+		only   *buildSet
+		builds []buildRow
+		cs     map[string]*counts
+		bc     map[buildKey]*counts
+	)
 	c := s.coder(st)
-	only, err := c.visible(ctx)
-	if err != nil {
+	if err := c.judged(ctx, func(o *buildSet) (err error) {
+		only = o
+		if builds, err = st.builds(ctx); err == nil {
+			cs, bc, err = st.counts(ctx)
+		}
+		return err
+	}); err != nil {
 		return nil, err
-	}
-	cs, bc, err := st.counts(ctx)
-	if err != nil {
-		return nil, internal(err)
 	}
 	s.mu.Lock()
 	resp := &debugv1.ListTargetsResponse{IngestOn: s.ingest != "", IngestAddress: s.ingest, RetentionDays: int32(st.RetentionDays())}
@@ -349,14 +410,14 @@ func (s *Server) FindTraces(ctx context.Context, req *debugv1.FindTracesRequest)
 		return nil, status.Error(codes.InvalidArgument, "min_duration_us is negative")
 	}
 	c := s.coder(st)
-	only, err := c.visible(ctx)
-	if err != nil {
+	var rows []traceRow
+	var total int
+	if err := c.judged(ctx, func(only *buildSet) (err error) {
+		rows, total, err = st.findTraces(ctx, traceFilter{Only: only, Service: req.GetService(), ErrorsOnly: req.GetErrorsOnly(),
+			MinDurationUS: req.GetMinDurationUs(), SinceUS: sinceUS(req.GetSince()), Query: req.GetQuery()}, offset, n)
+		return err
+	}); err != nil {
 		return nil, err
-	}
-	rows, total, err := st.findTraces(ctx, traceFilter{Only: only, Service: req.GetService(), ErrorsOnly: req.GetErrorsOnly(),
-		MinDurationUS: req.GetMinDurationUs(), SinceUS: sinceUS(req.GetSince()), Query: req.GetQuery()}, offset, n)
-	if err != nil {
-		return nil, internal(err)
 	}
 	resp := &debugv1.FindTracesResponse{NextPageToken: paging.Next(req, offset, n, total)}
 	for _, r := range rows {
@@ -437,12 +498,14 @@ func (s *Server) ListLogs(ctx context.Context, req *debugv1.ListLogsRequest) (*d
 		Query: req.GetQuery(), SinceUS: sinceUS(req.GetSince()), Oldest: req.GetTraceId() != "" || req.GetProbeId() != "",
 		ProbeID: req.GetProbeId()}
 	c := s.coder(st)
-	if f.Only, err = c.visible(ctx); err != nil {
+	var rows []logRow
+	var total int
+	if err := c.judged(ctx, func(only *buildSet) (err error) {
+		f.Only = only
+		rows, total, err = st.logs(ctx, f, offset, n)
+		return err
+	}); err != nil {
 		return nil, err
-	}
-	rows, total, err := st.logs(ctx, f, offset, n)
-	if err != nil {
-		return nil, internal(err)
 	}
 	resp := &debugv1.ListLogsResponse{NextPageToken: paging.Next(req, offset, n, total)}
 	for _, r := range rows {
@@ -496,13 +559,13 @@ func (s *Server) ListCrashes(ctx context.Context, req *debugv1.ListCrashesReques
 		return nil, err
 	}
 	cd := s.coder(st)
-	only, err := cd.visible(ctx)
-	if err != nil {
+	var rows []crashRow
+	var total int
+	if err := cd.judged(ctx, func(only *buildSet) (err error) {
+		rows, total, err = st.crashes(ctx, only, req.GetService(), sinceUS(req.GetSince()), offset, n)
+		return err
+	}); err != nil {
 		return nil, err
-	}
-	rows, total, err := st.crashes(ctx, only, req.GetService(), sinceUS(req.GetSince()), offset, n)
-	if err != nil {
-		return nil, internal(err)
 	}
 	resp := &debugv1.ListCrashesResponse{NextPageToken: paging.Next(req, offset, n, total)}
 	for _, r := range rows {

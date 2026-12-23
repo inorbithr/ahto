@@ -19,8 +19,9 @@ type Source interface {
 	ListRepositories(context.Context, *sourcev1.ListRepositoriesRequest) (*sourcev1.ListRepositoriesResponse, error)
 	Resolve(context.Context, *sourcev1.ResolveRequest) (*sourcev1.ResolveResponse, error)
 	FindFiles(context.Context, *sourcev1.FindFilesRequest) (*sourcev1.FindFilesResponse, error)
-	// CommitHolders is the ids of all repositories with the commit, or one that starts with it.
-	CommitHolders(ctx context.Context, commit string) ([]string, error)
+	// CommitHolders is the ids of all repositories with each of the commits, or with one that starts
+	// with it, by the commit as asked for.
+	CommitHolders(ctx context.Context, commits []string) (map[string][]string, error)
 }
 
 const (
@@ -31,8 +32,6 @@ const (
 	retryMapping = time.Minute
 	// maxMemo is how many file paths the mapper remembers before it starts over.
 	maxMemo = 10000
-	// maxCommits is how many commits of one service and version builtFrom looks up.
-	maxCommits = 256
 )
 
 // mapper maps builds to commits of the lake and the files a service names to paths in
@@ -92,23 +91,17 @@ func commitOf(version, vcsRevision string) string {
 	return vcsRevision
 }
 
-// builtFrom is the ids of the lake's repositories that hold the commits, sorted. It is empty when
-// one of them is in none, or is "" (a sender that named none): what such a build sent can be from
-// anywhere. build answers where to look for code, which may be a guess; this may not.
-func (m *mapper) builtFrom(ctx context.Context, commits []string) []string {
-	if m == nil || m.src == nil || len(commits) > maxCommits {
-		return nil
-	}
+// builtFrom is the ids of the lake's repositories that hold the commits, sorted, by what
+// CommitHolders answered for them. It is empty when one of them is in none, or is "" (a sender that
+// named none): what such a build sent can be from anywhere. mapper.build answers where to look for
+// code, which may be a guess; this may not.
+func builtFrom(commits []string, holders map[string][]string) []string {
 	var from []string
 	for _, c := range commits {
-		if c == "" {
+		if c == "" || len(holders[c]) == 0 {
 			return nil
 		}
-		ids, err := m.src.CommitHolders(ctx, c)
-		if err != nil || len(ids) == 0 {
-			return nil
-		}
-		from = append(from, ids...)
+		from = append(from, holders[c]...)
 	}
 	slices.Sort(from)
 	return slices.Compact(from)

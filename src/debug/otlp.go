@@ -591,10 +591,12 @@ func (o otlp) probes(w http.ResponseWriter, r *http.Request) {
 // siteTable is the body of POST /v1/sites: the probe sites of one build, as the build
 // wrapper's publish command sends them. Reset drops the build's earlier table first.
 type siteTable struct {
-	Service string         `json:"service"`
-	Version string         `json:"version"`
-	Reset   bool           `json:"reset"`
-	Sites   []rewrite.Site `json:"sites"`
+	Service string `json:"service"`
+	Version string `json:"version"`
+	// Revision is the commit the build is of, as vcs.revision is.
+	Revision string         `json:"revision"`
+	Reset    bool           `json:"reset"`
+	Sites    []rewrite.Site `json:"sites"`
 }
 
 // sites takes a build's site table (atlas/prd/0005). JSON only, loopback only like the
@@ -609,7 +611,7 @@ func (o otlp) sites(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the body must be JSON with service, version and sites", http.StatusBadRequest)
 		return
 	}
-	if err := o.st.putSites(r.Context(), t.Service, t.Version, t.Reset, t.Sites); err != nil {
+	if err := o.st.putSites(r.Context(), t.Service, t.Version, commitOf(t.Version, t.Revision), t.Reset, t.Sites); err != nil {
 		http.Error(w, "the site table was not stored", http.StatusInternalServerError)
 		return
 	}

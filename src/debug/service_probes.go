@@ -53,6 +53,33 @@ func (s *Server) probe(ctx context.Context, c *coder, p probeRow) *debugv1.Probe
 		Code: c.ref(ctx, p.Service, p.Version, p.File, p.Line, "")}
 }
 
+// ownProbe is errNotFound for a filtered call that names a probe on a build it may not read.
+func (c *coder) ownProbe(ctx context.Context, id string) (probeRow, error) {
+	if !protocol.Filtered(ctx) {
+		return probeRow{}, nil
+	}
+	r, err := c.st.probe(ctx, id)
+	if err != nil {
+		return r, err
+	}
+	only, err := c.visible(ctx)
+	if err == nil && !only.has(r.Service, r.Version) {
+		err = errNotFound
+	}
+	return r, err
+}
+
+// sites is what sitesOf keeps for this call: for a filtered one, the files whose table came from a
+// commit the caller may read. A table is not a record of its build, so it is judged by itself, and
+// one that names no commit is as if it had not been sent. known has loaded the commits' holders, and
+// a commit that only a table names is not among them.
+func (c *coder) sites(ctx context.Context) func(commit string) bool {
+	if !protocol.Filtered(ctx) {
+		return nil
+	}
+	return func(commit string) bool { return c.opens([]string{commit}) }
+}
+
 // probeErr is a store error of a probe call as a status.
 func probeErr(err error, id string, limit codes.Code) error {
 	switch {
@@ -90,7 +117,11 @@ func (s *Server) CreateProbe(ctx context.Context, req *debugv1.CreateProbeReques
 	case len(p.Message) > ProbeMessageMax:
 		return nil, status.Errorf(codes.InvalidArgument, "message is over %d bytes", ProbeMessageMax)
 	}
-	if err := st.checkSite(ctx, p); err != nil {
+	c := s.coder(st)
+	if err := c.known(ctx, p.Service, p.Version); err != nil {
+		return nil, err
+	}
+	if err := st.checkSite(ctx, p, c.sites(ctx)); err != nil {
 		var ns errNoSite
 		if errors.As(err, &ns) {
 			s.note("debug.probe.create", protocol.FromGateway(ctx, protocol.MDPerson), "", err)
@@ -106,7 +137,7 @@ func (s *Server) CreateProbe(ctx context.Context, req *debugv1.CreateProbeReques
 	if err != nil {
 		return nil, err
 	}
-	return &debugv1.CreateProbeResponse{Probe: s.probe(ctx, s.coder(st), r)}, nil
+	return &debugv1.CreateProbeResponse{Probe: s.probe(ctx, c, r)}, nil
 }
 
 // ApproveProbe takes only a person at the browser: a call that carries a browser's
@@ -132,7 +163,11 @@ func (s *Server) ApproveProbe(ctx context.Context, req *debugv1.ApproveProbeRequ
 		s.note("debug.probe.approve", person, req.GetId(), err)
 		return nil, err
 	}
-	r, err := st.approveProbe(ctx, req.GetId(), who(ctx))
+	c := s.coder(st)
+	r, err := c.ownProbe(ctx, req.GetId())
+	if err == nil {
+		r, err = st.approveProbe(ctx, req.GetId(), who(ctx))
+	}
 	if err != nil {
 		err = probeErr(err, req.GetId(), codes.FailedPrecondition)
 	}
@@ -140,7 +175,7 @@ func (s *Server) ApproveProbe(ctx context.Context, req *debugv1.ApproveProbeRequ
 	if err != nil {
 		return nil, err
 	}
-	return &debugv1.ApproveProbeResponse{Probe: s.probe(ctx, s.coder(st), r)}, nil
+	return &debugv1.ApproveProbeResponse{Probe: s.probe(ctx, c, r)}, nil
 }
 
 func (s *Server) ListProbes(ctx context.Context, req *debugv1.ListProbesRequest) (*debugv1.ListProbesResponse, error) {
@@ -158,13 +193,13 @@ func (s *Server) ListProbes(ctx context.Context, req *debugv1.ListProbesRequest)
 		return nil, status.Errorf(codes.InvalidArgument, "state %q is not one of pending, live, done, expired, removed", req.GetState())
 	}
 	c := s.coder(st)
-	only, err := c.visible(ctx)
-	if err != nil {
+	var rows []probeRow
+	var total int
+	if err := c.judged(ctx, func(only *buildSet) (err error) {
+		rows, total, err = st.probes(ctx, only, req.GetService(), req.GetState(), offset, n)
+		return err
+	}); err != nil {
 		return nil, err
-	}
-	rows, total, err := st.probes(ctx, only, req.GetService(), req.GetState(), offset, n)
-	if err != nil {
-		return nil, internal(err)
 	}
 	resp := &debugv1.ListProbesResponse{NextPageToken: paging.Next(req, offset, n, total)}
 	for _, r := range rows {
@@ -181,7 +216,11 @@ func (s *Server) RemoveProbe(ctx context.Context, req *debugv1.RemoveProbeReques
 	if req.GetId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "id is required")
 	}
-	r, err := st.removeProbe(ctx, req.GetId())
+	c := s.coder(st)
+	r, err := c.ownProbe(ctx, req.GetId())
+	if err == nil {
+		r, err = st.removeProbe(ctx, req.GetId())
+	}
 	if err != nil {
 		err = probeErr(err, req.GetId(), codes.FailedPrecondition)
 	}
@@ -189,7 +228,7 @@ func (s *Server) RemoveProbe(ctx context.Context, req *debugv1.RemoveProbeReques
 	if err != nil {
 		return nil, err
 	}
-	return &debugv1.RemoveProbeResponse{Probe: s.probe(ctx, s.coder(st), r)}, nil
+	return &debugv1.RemoveProbeResponse{Probe: s.probe(ctx, c, r)}, nil
 }
 
 // GetProbeSites says which lines of a file the build can probe.
@@ -207,7 +246,11 @@ func (s *Server) GetProbeSites(ctx context.Context, req *debugv1.GetProbeSitesRe
 	case file == "":
 		return nil, status.Error(codes.InvalidArgument, "file is required")
 	}
-	known, name, lines, _, err := st.sitesOf(ctx, service, version, file)
+	c := s.coder(st)
+	if err := c.known(ctx, service, version); err != nil {
+		return nil, err
+	}
+	known, name, lines, _, err := st.sitesOf(ctx, service, version, file, c.sites(ctx))
 	if err != nil {
 		return nil, internal(err)
 	}
@@ -215,7 +258,7 @@ func (s *Server) GetProbeSites(ctx context.Context, req *debugv1.GetProbeSitesRe
 		return nil, status.Errorf(codes.NotFound, "build %s of %s has no probe site in %s", version, service, file)
 	}
 	resp := &debugv1.GetProbeSitesResponse{Known: known, File: name,
-		BuiltFrom: s.coder(st).from(ctx, service, version)}
+		BuiltFrom: c.from(ctx, service, version)}
 	for _, l := range lines {
 		resp.Sites = append(resp.Sites, &debugv1.ProbeSite{Line: int32(l.Line), Function: l.Func, Variables: l.Vars}) //nolint:gosec // a line number
 	}

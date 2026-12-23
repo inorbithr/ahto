@@ -40,11 +40,13 @@ func (twoRepos) FindFiles(context.Context, *sourcev1.FindFilesRequest) (*sourcev
 	return &sourcev1.FindFilesResponse{}, nil
 }
 
-func (l twoRepos) CommitHolders(_ context.Context, commit string) ([]string, error) {
-	var out []string
+func (l twoRepos) CommitHolders(_ context.Context, commits []string) (map[string][]string, error) {
+	out := map[string][]string{}
 	for _, r := range []struct{ rev, id string }{{bothRev, "listed"}, {listedRev, "listed"}, {bothRev, "open"}, {openRev, "open"}} {
-		if strings.HasPrefix(r.rev, commit) {
-			out = append(out, r.id)
+		for _, c := range commits {
+			if strings.HasPrefix(r.rev, c) {
+				out[c] = append(out[c], r.id)
+			}
 		}
 	}
 	return out, l.err

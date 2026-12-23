@@ -530,8 +530,16 @@ withheld span or log withholds the whole trace, as one frame does a crash.
 **Lists, pages and queries.** The gateway marks a call it filters (`ahto-filtered`), and the debug service
 then leaves the withheld builds out in the query of `FindTraces`, `ListLogs`, `ListCrashes`, `ListProbes` and
 `ListTargets`. Rows, totals, page tokens and what `query` matches are over the records the caller gets. It
-asks the same judgement as `Redact` (`OpenRepository`), which stays as the second layer. A call that is not
-filtered runs the query it always did and gets no `built_from`.
+asks the same judgement as `Redact` (`OpenRepository`), which stays as the second layer. The commits are read
+before the records and again after them, and the call starts over when a build sent its first record in
+between. The lake is asked for all commits in one query (15 ms for 200, and for one, over the commits of the Go
+repository), once for each change of the lake. A call that is not filtered runs the query it always did and
+gets no `built_from`.
+
+**Probes.** A filtered call that names a build whose records the caller may not read, or a probe on one, is
+answered as one that names none that exists, before anything else is looked up. A site table is not a record
+of its build, so each file of it is judged by the commit its sender named (`revision` of `POST /v1/sites`, which
+`probebuild publish` fills in from git), and one that names none is as if it had not been sent.
 
 **Open streams.** A stream asks for the list on each message, so a list set or changed while the stream
 is open holds for what it sends next. A unary answer with no list is not touched.

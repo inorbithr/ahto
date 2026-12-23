@@ -848,13 +848,14 @@ func nameLists(d protoreflect.MessageDescriptor) []named {
 	return out
 }
 
-// namesRepo says whether d, or a message below it, has a field that names a repository.
+// namesRepo says whether d, or a message below it, has a field that names a repository, or is one of
+// buildRecords.
 func namesRepo(d protoreflect.MessageDescriptor, seen map[protoreflect.FullName]bool) bool {
 	if seen[d.FullName()] {
 		return false
 	}
 	seen[d.FullName()] = true
-	if stringField(d, "identity_key") != nil || len(refFields(d)) > 0 || len(nameLists(d)) > 0 {
+	if stringField(d, "identity_key") != nil || len(refFields(d)) > 0 || len(nameLists(d)) > 0 || len(buildRecords[d.FullName()]) > 0 {
 		return true
 	}
 	for i := 0; i < d.Fields().Len(); i++ {

@@ -382,8 +382,20 @@ func tnSnapshotOf(b []byte, id string) bool {
 	return regexp.MustCompile(`"repo":\s*"` + regexp.QuoteMeta(id) + `"`).Match(b)
 }
 
-// ask sends q for the repository p (nil: a call that names none) and judges the answer.
+// ask asks once, and again while A answers 503: on a loaded machine it is still reading, and such an
+// answer is no control. Each answer is judged.
 func (r *tnRun) ask(phase, role, session string, q tnReq, p *tnRepo, listed bool) {
+	for range 10 {
+		if r.askOnce(phase, role, session, q, p, listed) != http.StatusServiceUnavailable {
+			return
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// askOnce sends q for the repository p (nil: a call that names none), judges the answer and returns
+// its status.
+func (r *tnRun) askOnce(phase, role, session string, q tnReq, p *tnRepo, listed bool) (st int) {
 	st, raw, sent := r.send(session, q)
 	if st == http.StatusUnauthorized || st == http.StatusTooManyRequests {
 		r.t.Errorf("%s: B's call was not heard (%d), it proves nothing: %s", q.way, st, raw)
@@ -447,6 +459,7 @@ func (r *tnRun) ask(phase, role, session string, q tnReq, p *tnRepo, listed bool
 	}
 	tnDump(fmt.Sprintf("WAY %s | %s %s %s %s -> %d %v\n%s\n", q.way, key, q.method, q.path, sent, st, got, raw))
 	c.leaks = append(c.leaks, fmt.Sprintf("%s %s %s %s -> %d %v; %.300s", key, q.method, q.path, sent, st, got, raw))
+	return
 }
 
 // tnDump keeps a whole answer that held private data, outside the repository.

@@ -33,8 +33,8 @@ func BenchmarkList(b *testing.B) {
 	}
 	s := NewServer(st, nil, lake{})
 	callers := map[string]context.Context{"all": b.Context()}
-	s.SetOpenRepository(func(string) bool { return true }) // new
-	callers["filtered"] = filtered(b)                      // new
+	s.SetOpenRepository(func(string) bool { return true })
+	callers["filtered"] = filtered(b)
 	for name, ctx := range callers {
 		b.Run("ListLogs/"+name, func(b *testing.B) {
 			b.ReportAllocs()
