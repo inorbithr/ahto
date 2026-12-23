@@ -1372,6 +1372,42 @@ func TestRelevantTestsOtherFolderCSharpBareJSMacroRust(t *testing.T) {
 	}
 }
 
+// TestRelevantTestsSwift: a Swift test is linked by its call, in a file named for tests or,
+// for a @Test function, in any file; a bare call reaches the definition across the folders
+// of one module (Sources/App from Tests/AppTests), not from another module's tests; no
+// command is made up for it.
+func TestRelevantTestsSwift(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "Sources/App/Calc.swift", "public func add(_ a: Int) -> Int { a + 1 }\n", "calc")
+	gittest.Commit(t, w, "Sources/App/Inline.swift", "import Testing\n\n@Test func adds() { _ = add(1) }\n\nfunc notATest() { _ = add(2) }\n", "inline")
+	gittest.Commit(t, w, "Tests/AppTests/CalcTests.swift", "import XCTest\n\nfinal class CalcTests: XCTestCase {\n    func testAdd() { _ = add(1) }\n}\n", "xctest")
+	gittest.Commit(t, w, "Tests/OtherTests/OtherTests.swift", "import XCTest\n\nfinal class OtherTests: XCTestCase {\n    func testOther() { _ = add(3) }\n}\n", "other module")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	rows, err := runTool(t, f, "relevant_tests", map[string]string{"name": "add"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []map[string]string{
+		{"path": "Tests/AppTests/CalcTests.swift", "test": "CalcTests.testAdd"},
+		{"path": "Sources/App/Inline.swift", "test": "adds"},
+	} {
+		if !has(rows, want) {
+			t.Errorf("relevant_tests of add lacks %v: %v", want, rows)
+		}
+	}
+	for _, r := range rows {
+		if r["test"] == "notATest" || r["path"] == "Tests/OtherTests/OtherTests.swift" || r["command"] != "" {
+			t.Errorf("relevant_tests of add: %v", r)
+		}
+	}
+}
+
 // TestRelevantTestsTypesAndMacros (issues 922, 923, 924): relevant_tests links a C# test to a
 // type named by its name (ahto defines no C# type), a file of several C# types by each of them,
 // a Kotlin test in another folder by package and class (the same package or an import, not
@@ -1894,8 +1930,8 @@ func TestSitesGatedByLanguage(t *testing.T) {
 		"refs":  func(l langs, n string) string { return refSitesSQL(l, n, headBlobs{}) },
 	} {
 		q := func(l langs) string { return site(l, "") }
-		if n := strings.Count(site(langs{js: true, rs: true}, "it's"), " = 'it''s'"); n != 3 {
-			t.Errorf("%s: the name filters %d of the 3 branches", name, n)
+		if n := strings.Count(site(langs{js: true, rs: true, sw: true}, "it's"), " = 'it''s'"); n != 4 {
+			t.Errorf("%s: the name filters %d of the 4 branches", name, n)
 		}
 		if all := q(langs{js: true, rs: true}); strings.Contains(all, "c.callee = '") || strings.Contains(all, "x.name = '") {
 			t.Errorf("%s: no name must add no filter", name)
