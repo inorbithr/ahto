@@ -61,6 +61,8 @@ Every issue gets labels so anyone can see how urgent it is and where it lands:
   scope: `feat(function): ...`, `fix(ui): ...`, `docs: ...`.
 - Breaking changes use `!` (`feat(query)!: ...`) and explain the migration in the body.
 - Keep a pull request to one change. CI must be green; the required check is `check`.
+- A change to a file that decides what CI checks (`.github/`, `ci/`, `scripts/`, a mise file, the
+  lint rules) stays red on `gate-files` until a code owner comments `gate: yes <head commit>`.
 - The body keeps the template's sections. **Not proven live** says what only a unit test, a
   mock or another setup shows. **Follow-ups** links an issue for each piece of work left for
   later; work named only in a pull request's text gets lost. A known security hole is fixed in
