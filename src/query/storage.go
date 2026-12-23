@@ -588,7 +588,7 @@ var gcSeen = map[lake.SeenKind]string{
 // snapshots and objects they reach that no other repository reaches. Objects no
 // repository reaches (a crawl may list dangling ones) stay. It rewrites only the tables
 // that lose rows, takes the dropped ids out of the seen indexes and forgets the removed
-// repositories. The lake must be open for writing.
+// repositories, all but their names (lake.Remember). The lake must be open for writing.
 func GC(ctx context.Context, l *lake.Lake) (Collected, error) {
 	var c Collected
 	m := l.Current()
@@ -599,6 +599,9 @@ func GC(ctx context.Context, l *lake.Lake) (Collected, error) {
 	}
 	if len(c.Repos) == 0 {
 		return c, nil
+	}
+	if err := l.Remember(c.Repos); err != nil {
+		return Collected{}, err
 	}
 	mt, err := begin(ctx, l)
 	if err != nil {

@@ -1,0 +1,113 @@
+{
+  "artifact": "art-c5a6d229eba6d39c6a37",
+  "edges": [
+    {
+      "from": "gc",
+      "label": "1. writes names first",
+      "state": "new",
+      "style": "data",
+      "to": "file"
+    },
+    {
+      "from": "gc",
+      "label": "2. publishes without the rows",
+      "style": "data",
+      "to": "tables"
+    },
+    {
+      "from": "file",
+      "label": "read at load; bad file = error",
+      "state": "new",
+      "style": "data",
+      "to": "cat"
+    },
+    {
+      "from": "tables",
+      "label": "repositories",
+      "style": "data",
+      "to": "cat"
+    },
+    {
+      "from": "auth",
+      "label": "AnyKey(name)",
+      "style": "call",
+      "to": "cat"
+    },
+    {
+      "from": "tables",
+      "label": "rows only",
+      "style": "data",
+      "to": "read"
+    }
+  ],
+  "height": 370,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "src/query/storage.go",
+      "h": 64,
+      "id": "gc",
+      "kind": "app",
+      "name": "storage gc",
+      "state": "changed",
+      "w": 190,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "src/lake/forgotten.go: id, key, name",
+      "h": 64,
+      "id": "file",
+      "kind": "file",
+      "name": "forgotten.json",
+      "state": "new",
+      "w": 250,
+      "x": 300,
+      "y": 30
+    },
+    {
+      "detail": "rows of removed repositories go",
+      "h": 64,
+      "id": "tables",
+      "kind": "db",
+      "name": "Lake tables",
+      "w": 250,
+      "x": 300,
+      "y": 210
+    },
+    {
+      "detail": "live rows, then forgotten names",
+      "h": 64,
+      "id": "cat",
+      "kind": "app",
+      "name": "Catalog.AnyKey",
+      "state": "changed",
+      "w": 220,
+      "x": 640,
+      "y": 120
+    },
+    {
+      "detail": "src/identity/authorize.go",
+      "h": 64,
+      "id": "auth",
+      "kind": "key",
+      "name": "Name check",
+      "w": 190,
+      "x": 980,
+      "y": 120
+    },
+    {
+      "detail": "never read the file",
+      "h": 64,
+      "id": "read",
+      "kind": "app",
+      "name": "SQL, lists, bundles",
+      "w": 220,
+      "x": 640,
+      "y": 290
+    }
+  ],
+  "text": "storage gc (src/query/storage.go) (changed)\nforgotten.json (src/lake/forgotten.go: id, key, name) (new)\nLake tables (rows of removed repositories go)\nCatalog.AnyKey (live rows, then forgotten names) (changed)\nName check (src/identity/authorize.go)\nSQL, lists, bundles (never read the file)\nstorage gc → forgotten.json: 1. writes names first (new)\nstorage gc → Lake tables: 2. publishes without the rows\nforgotten.json → Catalog.AnyKey: read at load; bad file = error (new)\nLake tables → Catalog.AnyKey: repositories\nName check → Catalog.AnyKey: AnyKey(name)\nLake tables → SQL, lists, bundles: rows only",
+  "title": "Storage gc keeps the names of what it removed (built)",
+  "width": 1186
+}

@@ -392,14 +392,15 @@ func (s *Service) ownerCall(c *protocol.Caller, cred []byte) bool {
 	return c.IsLoopback() || (cred != nil && s.LocalAgents.Has(cred))
 }
 
-// holdsBarred says whether the lake holds a repository on the never_share list, removed ones
-// included (their rows stay until a gc). Without AnyRepoKey it assumes it does.
+// holdsBarred says whether the lake holds rows of a repository on the never_share list, removed
+// ones included until a gc takes their rows out. Without AnyRepoKey it assumes it does.
 func (s *Service) holdsBarred() bool {
 	return s.AnyRepoKey == nil || s.AnyRepoKey("", s.Shares.Barred)
 }
 
 // barredName says whether a repository name or id is one on the never_share list. A name that
-// several repositories carry, or a removed one, is barred when any repository carrying it is.
+// several repositories carry, or a removed one, is barred when any repository carrying it is, also
+// after a gc. One that no repository ever carried is not.
 func (s *Service) barredName(name string) bool {
 	if name == "" || s.Resolve == nil {
 		return false
