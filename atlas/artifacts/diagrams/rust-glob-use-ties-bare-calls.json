@@ -1,0 +1,109 @@
+{
+  "artifact": "art-80560e40666d221c08d7",
+  "edges": [
+    {
+      "from": "src",
+      "label": "parse",
+      "style": "flow",
+      "to": "parser"
+    },
+    {
+      "from": "parser",
+      "label": "writes",
+      "state": "new",
+      "style": "data",
+      "to": "calls"
+    },
+    {
+      "from": "calls",
+      "label": "read",
+      "style": "data",
+      "to": "rule"
+    },
+    {
+      "from": "rx",
+      "label": "lookup",
+      "state": "changed",
+      "style": "data",
+      "to": "rule"
+    },
+    {
+      "from": "rule",
+      "label": "ties",
+      "style": "call",
+      "to": "tools"
+    }
+  ],
+  "height": 276,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "use super::* / crate::a::*",
+      "h": 70,
+      "id": "src",
+      "kind": "file",
+      "name": "Rust file",
+      "w": 200,
+      "x": 20,
+      "y": 40
+    },
+    {
+      "detail": "rustglob.go: scope per call",
+      "h": 70,
+      "id": "parser",
+      "kind": "app",
+      "name": "Parser",
+      "state": "new",
+      "w": 200,
+      "x": 280,
+      "y": 40
+    },
+    {
+      "detail": "import_path on none rows",
+      "h": 70,
+      "id": "calls",
+      "kind": "db",
+      "name": "calls table",
+      "state": "changed",
+      "w": 200,
+      "x": 540,
+      "y": 40
+    },
+    {
+      "detail": "plus module uses, one step",
+      "h": 70,
+      "id": "rx",
+      "kind": "db",
+      "name": "rx re-exports",
+      "state": "changed",
+      "w": 200,
+      "x": 800,
+      "y": 190
+    },
+    {
+      "detail": "glob candidates against rx",
+      "h": 70,
+      "id": "rule",
+      "kind": "app",
+      "name": "rustOf rule",
+      "state": "changed",
+      "w": 200,
+      "x": 540,
+      "y": 190
+    },
+    {
+      "detail": "callers, impact, tests",
+      "h": 70,
+      "id": "tools",
+      "kind": "app",
+      "name": "Agent tools",
+      "state": "changed",
+      "w": 200,
+      "x": 280,
+      "y": 190
+    }
+  ],
+  "text": "Rust file (use super::* / crate::a::*)\nParser (rustglob.go: scope per call) (new)\ncalls table (import_path on none rows) (changed)\nrx re-exports (plus module uses, one step) (changed)\nrustOf rule (glob candidates against rx) (changed)\nAgent tools (callers, impact, tests) (changed)\nRust file → Parser: parse\nParser → calls table: writes (new)\ncalls table → rustOf rule: read\nrx re-exports → rustOf rule: lookup (changed)\nrustOf rule → Agent tools: ties",
+  "title": "Rust glob use ties bare calls",
+  "width": 1016
+}
