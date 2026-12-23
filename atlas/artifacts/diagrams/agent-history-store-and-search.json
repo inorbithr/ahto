@@ -1,0 +1,298 @@
+{
+  "artifact": "art-d92adccd02a2779757b2",
+  "edges": [
+    {
+      "from": "files",
+      "label": "new lines",
+      "state": "new",
+      "style": "data",
+      "to": "follow"
+    },
+    {
+      "from": "own",
+      "state": "new",
+      "style": "data",
+      "to": "mask"
+    },
+    {
+      "from": "follow",
+      "state": "new",
+      "style": "data",
+      "to": "mask"
+    },
+    {
+      "from": "mask",
+      "label": "write",
+      "state": "new",
+      "style": "call",
+      "to": "tail"
+    },
+    {
+      "from": "tail",
+      "label": "seal",
+      "state": "new",
+      "style": "data",
+      "to": "past"
+    },
+    {
+      "from": "tail",
+      "state": "new",
+      "style": "data",
+      "to": "view"
+    },
+    {
+      "from": "past",
+      "state": "new",
+      "style": "data",
+      "to": "view"
+    },
+    {
+      "from": "field",
+      "label": "asks",
+      "state": "new",
+      "style": "call",
+      "to": "gate"
+    },
+    {
+      "from": "agent",
+      "label": "asks",
+      "state": "new",
+      "style": "call",
+      "to": "gate"
+    },
+    {
+      "from": "gate",
+      "label": "search",
+      "state": "new",
+      "style": "call",
+      "to": "view"
+    },
+    {
+      "from": "view",
+      "label": "proof",
+      "state": "new",
+      "style": "learn",
+      "to": "lessons"
+    },
+    {
+      "from": "owner",
+      "label": "yes",
+      "state": "new",
+      "style": "event",
+      "to": "lessons"
+    },
+    {
+      "from": "lessons",
+      "label": "fits exactly",
+      "state": "new",
+      "style": "learn",
+      "to": "moment"
+    },
+    {
+      "from": "moment",
+      "label": "gives",
+      "state": "new",
+      "style": "learn",
+      "to": "agent"
+    },
+    {
+      "from": "agent",
+      "label": "writes",
+      "state": "new",
+      "style": "call",
+      "to": "out"
+    },
+    {
+      "from": "moment",
+      "label": "counted",
+      "state": "new",
+      "style": "data",
+      "to": "helped"
+    }
+  ],
+  "groups": [
+    {
+      "h": 660,
+      "id": "mac",
+      "label": "Term on this Mac",
+      "w": 580,
+      "x": 10,
+      "y": 10
+    },
+    {
+      "h": 660,
+      "id": "ahto",
+      "label": "ahto, the home of the data",
+      "w": 460,
+      "x": 650,
+      "y": 10
+    }
+  ],
+  "height": 686,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "also the waiting line",
+      "h": 70,
+      "id": "files",
+      "kind": "file",
+      "name": "Agents' own files",
+      "w": 220,
+      "x": 30,
+      "y": 60
+    },
+    {
+      "detail": "messages, handoffs, asks",
+      "h": 70,
+      "id": "own",
+      "kind": "file",
+      "name": "Term's records",
+      "w": 220,
+      "x": 30,
+      "y": 170
+    },
+    {
+      "detail": "the decoder that exists",
+      "h": 70,
+      "id": "follow",
+      "kind": "app",
+      "name": "Reader, bookmark",
+      "state": "new",
+      "w": 220,
+      "x": 350,
+      "y": 60
+    },
+    {
+      "detail": "built 12 Dec, off",
+      "h": 70,
+      "id": "mask",
+      "kind": "app",
+      "name": "Mask, then send",
+      "state": "changed",
+      "w": 220,
+      "x": 350,
+      "y": 170
+    },
+    {
+      "detail": "Command-F, exists",
+      "h": 70,
+      "id": "field",
+      "kind": "mac",
+      "name": "Search field",
+      "state": "changed",
+      "w": 220,
+      "x": 30,
+      "y": 310
+    },
+    {
+      "detail": "which projects, who",
+      "h": 70,
+      "id": "gate",
+      "kind": "key",
+      "name": "One gate",
+      "state": "new",
+      "w": 220,
+      "x": 350,
+      "y": 310
+    },
+    {
+      "h": 70,
+      "id": "agent",
+      "kind": "agent",
+      "name": "Agent",
+      "w": 220,
+      "x": 30,
+      "y": 450
+    },
+    {
+      "detail": "at most three lessons",
+      "h": 70,
+      "id": "moment",
+      "kind": "app",
+      "name": "Right moment",
+      "state": "new",
+      "w": 220,
+      "x": 350,
+      "y": 450
+    },
+    {
+      "detail": "names, shown texts",
+      "h": 70,
+      "id": "out",
+      "kind": "key",
+      "name": "Check on the way out",
+      "state": "changed",
+      "w": 220,
+      "x": 30,
+      "y": 580
+    },
+    {
+      "detail": "helped.rs, exists",
+      "h": 70,
+      "id": "helped",
+      "kind": "test",
+      "name": "Did it help?",
+      "state": "changed",
+      "w": 220,
+      "x": 350,
+      "y": 580
+    },
+    {
+      "detail": "DuckDB",
+      "h": 70,
+      "id": "tail",
+      "kind": "db",
+      "name": "Open days",
+      "state": "new",
+      "w": 160,
+      "x": 680,
+      "y": 110
+    },
+    {
+      "detail": "Parquet",
+      "h": 70,
+      "id": "past",
+      "kind": "db",
+      "name": "Finished days",
+      "state": "new",
+      "w": 160,
+      "x": 930,
+      "y": 110
+    },
+    {
+      "detail": "owner's words first",
+      "h": 70,
+      "id": "view",
+      "kind": "db",
+      "name": "One view",
+      "state": "new",
+      "w": 200,
+      "x": 780,
+      "y": 310
+    },
+    {
+      "detail": "when, what, proof",
+      "h": 70,
+      "id": "lessons",
+      "kind": "db",
+      "name": "Lessons",
+      "state": "new",
+      "w": 200,
+      "x": 780,
+      "y": 450
+    },
+    {
+      "detail": "yes for all projects",
+      "h": 70,
+      "id": "owner",
+      "kind": "person",
+      "name": "Owner",
+      "w": 200,
+      "x": 780,
+      "y": 580
+    }
+  ],
+  "text": "Agents' own files (also the waiting line)\nTerm's records (messages, handoffs, asks)\nReader, bookmark (the decoder that exists) (new)\nMask, then send (built 12 Dec, off) (changed)\nSearch field (Command-F, exists) (changed)\nOne gate (which projects, who) (new)\nAgent\nRight moment (at most three lessons) (new)\nCheck on the way out (names, shown texts) (changed)\nDid it help? (helped.rs, exists) (changed)\nOpen days (DuckDB) (new)\nFinished days (Parquet) (new)\nOne view (owner's words first) (new)\nLessons (when, what, proof) (new)\nOwner (yes for all projects)\nAgents' own files → Reader, bookmark: new lines (new)\nTerm's records → Mask, then send (new)\nReader, bookmark → Mask, then send (new)\nMask, then send → Open days: write (new)\nOpen days → Finished days: seal (new)\nOpen days → One view (new)\nFinished days → One view (new)\nSearch field → One gate: asks (new)\nAgent → One gate: asks (new)\nOne gate → One view: search (new)\nOne view → Lessons: proof (new)\nOwner → Lessons: yes (new)\nLessons → Right moment: fits exactly (new)\nRight moment → Agent: gives (new)\nAgent → Check on the way out: writes (new)\nRight moment → Did it help?: counted (new)",
+  "title": "Whole history kept, searched, learned from",
+  "width": 1126
+}
