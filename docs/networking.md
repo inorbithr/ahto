@@ -225,7 +225,7 @@ Everything is under `p2p` and is off until `enabled: true`. `ahto config` prints
 | `networks[].listen`, `announce` | the global ones | the network's own addresses; each server-mode network needs its own `listen` when there are several |
 | `networks[].share` | none | repository globs with `read` or `run`; see [organizations](p2p.md#share) |
 
-`networks` is a list, so it comes from a YAML file, not from an environment variable. Several
+`networks` is a list of maps, so it is best kept in a YAML file. Several
 networks run side by side ([organizations](p2p.md)). The NAT keys are set, but only the DHT and
 the admission rules are proved by the design's tests; how a node behind NAT reaches the network
 shows in `GET /v1/p2p/networks/{network}/self`.

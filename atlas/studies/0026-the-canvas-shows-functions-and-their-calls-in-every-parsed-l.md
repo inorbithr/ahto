@@ -219,6 +219,8 @@ All read from the public demo's query API on 2026-12-22, on this repository at `
 | edges, four boards | 504 at about 10.3 s | 2.3 to 4.4 s | yes, against the old query run in parts |
 | edges by name | 8.26 s | 6.22 s | yes |
 
+Correction, same day: the live page did not hold these times. See "the read still timed out on the live page" below.
+
 For one function, eight reads were tried. Four could be compared with the old query and all
 four gave the same rows. For three functions the old read of callers through imports times out
 even alone, so there was nothing to compare with: the five callers of `DisplayName` and the
@@ -247,3 +249,79 @@ read.
 
 The read by name takes about six seconds on the demo, which is not far from the limit. When it
 fails, the box says so and the exact edges stay.
+
+## 2026-12-22, later: the read still timed out on the live page
+
+Diagram: art-e885416fc3cbccc1c467 (artifacts/diagrams/canvas-edges-one-read-of-the-lake-per-table.json)
+
+### What was asked
+
+With the change above deployed, the demo's canvas still drew no edges on some loads. Find out
+why, and make the read cheap enough to hold under normal load. A longer timeout is not a fix.
+
+### What was found
+
+Read from the public demo's page and query API on 2026-12-22.
+
+- The default board of this repository asks for 325 files. The page's own `edgesSql` took 9.9
+  to 10.3 s on some loads and was stopped at the ten-second limit. At other times the same
+  text took 6.3 to 7.7 s and gave 2,482 edges. The 2.3 to 4.4 s above does not describe it.
+- The cost grows with the number of files. The part that reads `calls` takes about 0.35 s and
+  then about 10 ms for each file.
+- `symbols` and `calls` are sorted by `blob_oid`, which is a hash, so 325 files lie in up to
+  325 different places. A reader decodes a whole row group to get one file's rows, and a row
+  group held 122,880 rows.
+- The gateway runs a client's SQL with a quarter of the query memory, and on the demo with two
+  threads. That limit protects the other queries and stays as it is (RFC 0004).
+
+What a smaller row group does, on 23 million made-up `calls` rows with four threads
+(Apple M4 Pro):
+
+| Rows in a group | File size | One file | 40 files | Every callee |
+|---|---|---|---|---|
+| 122,880 (before) | 134 MB | 3.1 ms | 17.3 ms | 89.6 ms |
+| 61,440 | 144 MB | 3.7 ms | 10.8 ms | 89.7 ms |
+| **32,768** | 150 MB | 3.2 ms | 7.9 ms | 92.1 ms |
+| 16,384 | 170 MB | 6.5 ms | 8.8 ms | 111.4 ms |
+| 8,192 | 186 MB | 9.9 ms | 13.0 ms | 107.8 ms |
+
+Every query also weighs every group, about 3.2 microseconds each. For the demo's 1.4 billion
+`calls` rows that is about 37 ms now and about 137 ms at 32,768.
+
+### What was decided
+
+- Write `symbols` and `calls` in row groups of 32,768 rows: 40 files read 2.2 times faster,
+  a full scan stays within 3 percent, and the file grows by 12 percent on this made-up data.
+- One function, `Parquet.RowGroup`, gives the size for a table, to the crawl and to the
+  compaction alike. Before, only the compaction had a rule of its own, for the read models.
+- `lake.parquet.row_group_rows` stays the upper bound for every table, so a smaller setting
+  still counts.
+- Not chosen: more threads or memory for a client's SQL, a longer limit, and groups of 16,384
+  or less, which make one file slower.
+
+### What was built
+
+`src/lake/settings.go` (`RowGroup`), `src/lake/writer.go` and `src/query/storage.go`.
+`TestRowGroup` checks the size per table, and `TestSymbolsRowGroups` reads the groups back from
+the files of a crawl and of a compaction.
+
+`BenchmarkSymbolsRowGroups` runs ahto's own writer, compaction and query on 1,000,000 `symbols`
+rows. Three rounds each, new and old by turns, on a machine that was busy with other builds:
+
+| | 122,880 rows (before) | 32,768 rows (now) |
+|---|---|---|
+| Look up one file's symbols | 5.9, 5.9, 10.3 ms | 3.2, 3.5, 3.9 ms |
+| Write, as a crawl does | 3.1, 3.1, 3.4 s; 3.1 GB allocated | 2.7, 3.0, 3.7 s; 1.9 GB allocated |
+| Compact into one file | 0.71, 0.78, 0.99 s; 0.75 MB allocated | 0.67, 0.77, 0.94 s; 1.8 MB allocated |
+| Size of the file | 139.4 MiB | 139.5 MiB |
+
+The lookup is faster in every round. The times to write and to compact overlap, so they show no
+difference.
+
+### What is left
+
+- Files written before keep their large groups until `ahto storage compact symbols calls`
+  writes them anew. The demo has not been rewritten, so nothing is proven there yet.
+- To prove it there: 20 loads of the default board in a row, after a deploy and again an hour
+  later, none over 5 s, with edges on the page.
+- If that is not enough: ask for fewer files in one read, or keep the answer for a commit.

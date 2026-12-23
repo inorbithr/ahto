@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"go.yaml.in/yaml/v4"
 )
 
 func lookup(m map[string]string) func(string) (string, bool) {
@@ -189,6 +192,80 @@ func TestLoadRefuses(t *testing.T) {
 	}
 }
 
+// A directory that gives no settings is refused by its path, and one file is enough.
+func TestDirWithoutSettings(t *testing.T) {
+	ctx := context.Background()
+	for name, files := range map[string]map[string]string{
+		"empty":             {},
+		"another name":      {"ahto.yaml": "log:\n  level: warn\n"},
+		"other environment": {"production.yaml": "log:\n  level: warn\n"},
+	} {
+		dir := t.TempDir()
+		writeFiles(t, dir, files)
+		if _, err := Load[Config](ctx, Development, Path(dir)); err == nil || !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "development.yaml") {
+			t.Errorf("%s: err = %v, want it to name %s and the files it looked for", name, err, dir)
+		}
+	}
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"local.yaml": "log:\n  level: warn\n"})
+	if cfg, err := Load[Config](ctx, Development, Path(dir)); err != nil || cfg.Log.Level != "warn" {
+		t.Errorf("local.yaml alone: %q, %v", cfg.Log.Level, err)
+	}
+}
+
+// A list setting comes from its variable, as YAML text or with commas, and replaces the file's list.
+func TestEnvList(t *testing.T) {
+	ctx := context.Background()
+	file := File(filepath.Join(writeFiles(t, t.TempDir(), map[string]string{"c.yaml": "peers: [old]\n"}), "c.yaml"))
+	load := func(v string) (serviceA, error) {
+		return Load[serviceA](ctx, Development, file, Env("X_", lookup(map[string]string{"X_PEERS": v})))
+	}
+	for v, want := range map[string][]string{
+		"":                       {"old"},
+		"github.com/acme/*":      {"github.com/acme/*"},
+		" a.b/c-* , d.e/f/** ,7": {"a.b/c-*", "d.e/f/**", "7"},
+		"*, true, #x":            {"*", "true", "#x"},
+		"a.b/[cd]-*, 007":        {"a.b/[cd]-*", "007"},
+		"[a.b/c-*, 'd, e', 007]": {"a.b/c-*", "d, e", "007"},
+		" [] ":                   nil,
+	} {
+		if got, err := load(v); err != nil || !slices.Equal(got.Peers, want) {
+			t.Errorf("%q: peers = %q, %v, want %q", v, got.Peers, err, want)
+		}
+	}
+	for _, v := range []string{",", "a,,b", "a,", "[a, b", "[*, a]", "[a] b", "[{a: b}]", `"a"`, "'a,b'", "a\nb"} {
+		if got, err := load(v); err == nil || !strings.Contains(err.Error(), "X_PEERS") {
+			t.Errorf("%q: peers = %q, err = %v, want a refusal that names X_PEERS", v, got.Peers, err)
+		}
+	}
+}
+
+// words reads itself from text split at spaces or commas, as protocol.AddressList does.
+type words []string
+
+func (w *words) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		*w = strings.FieldsFunc(n.Value, func(r rune) bool { return r == ',' || r == ' ' })
+		return nil
+	}
+	return n.Decode((*[]string)(w))
+}
+
+// A list type that decodes itself gets the text of its variable unchanged, and a YAML list as one.
+func TestEnvOwnDecoder(t *testing.T) {
+	type cfg struct {
+		Peers words `yaml:"peers"`
+	}
+	for v, want := range map[string]words{
+		"a": {"a"}, "a,b": {"a", "b"}, "a b": {"a", "b"}, " a, b , ": {"a", "b"}, ",": {}, "[a, b]": {"a", "b"},
+	} {
+		got, err := Load[cfg](context.Background(), Development, Env("X_", lookup(map[string]string{"X_PEERS": v})))
+		if err != nil || !slices.Equal(got.Peers, want) {
+			t.Errorf("%q: peers = %q, %v, want %q", v, got.Peers, err, want)
+		}
+	}
+}
+
 // Trace says which layer set each key; Edit and Optional make the saved file.
 func TestTraceEditOptional(t *testing.T) {
 	ctx := context.Background()
@@ -260,5 +337,31 @@ func TestTraceEditOptional(t *testing.T) {
 	// A bad value in candidate text is refused before it is saved.
 	if _, _, err := Trace[serviceA](ctx, Development, TextSource("saved", []byte("http:\n  max_conns: 0\n"))); err == nil {
 		t.Error("max_conns 0 accepted")
+	}
+}
+
+// A map and a list of maps come from their variable as YAML text only.
+func TestEnvMap(t *testing.T) {
+	type item struct {
+		Name string `yaml:"name"`
+	}
+	type settings struct {
+		Config `yaml:",inline"`
+		Labels map[string]string `yaml:"labels"`
+		Items  []item            `yaml:"items"`
+	}
+	load := func(name, v string) (settings, error) {
+		return Load[settings](context.Background(), Development, Env("X_", lookup(map[string]string{name: v})))
+	}
+	if got, err := load("X_LABELS", "{a: b, c: 007}"); err != nil || got.Labels["a"] != "b" || got.Labels["c"] != "007" {
+		t.Errorf("labels = %v, %v", got.Labels, err)
+	}
+	if got, err := load("X_ITEMS", "[{name: a}, {name: b}]"); err != nil || !slices.Equal(got.Items, []item{{"a"}, {"b"}}) {
+		t.Errorf("items = %v, %v", got.Items, err)
+	}
+	for name, v := range map[string]string{"X_LABELS": "a=b", "X_ITEMS": "a, b"} {
+		if _, err := load(name, v); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s=%s: err = %v, want a refusal that names it", name, v, err)
+		}
 	}
 }

@@ -127,3 +127,8 @@ Built: `src/source/isolate_unix.go` (`tailBuffer.memory` in `isolate.go`, which 
 `isolate_other.go`). Tests in `src/source/isolate_exit_test.go`: the cases of `exitMessage`,
 and a helper worker that caps its address space and allocates past it, so the Go runtime
 ends it with its own out-of-memory fatal (Linux only).
+
+Later, issue 2006: the same test failed once more on a slow runner, with "context deadline exceeded" after
+34 seconds. Its cap was 2 GiB over the headroom, and the runner had not filled that before the query's time
+ran out. The test now caps the worker 256 MiB over the headroom, so it reaches the cap much sooner. What it
+proves is the same: without a cap, the answer does not name memory and the test fails.
