@@ -42,6 +42,7 @@ The same measurements after the change:
 
 - golang/go count: 0.14 s and 0.15 GB, the same md5 over all rows.
 - The last form, with `head_walk`, on the same golang/go lake (7.9 GB with its other files), three new processes each: `SELECT 1` 0.05 s; a statement that needs the macros 0.09 to 0.13 s; `count(*)` over `head_files` 0.11 to 0.13 s, over `tree_files` directly 0.12 to 0.13 s. So the look for missing heads costs a new process about 0.02 s at most.
+- Found in review: a call of `head_files` or `commits_of` with its name in quotes, or with a comment inside, was not recognised, so nothing was filled for it and it answered no rows and no error (`commits_of` before this change too). Quotes and comments are part of the pattern now, and a call it still does not know looks at every repository (`otherCalls` in `src/query/heads.go`, `TestCallSpellings`).
 - `head_walk` holds paths as the lake has them, so client SQL reads it only through `head_files`, masked like `tree_files` (`src/query/shadow.go`), and is refused when it names the table; `TestShadowEveryView` checks both.
 - The four questions: 0.8 s, 0.7 s, 1.4 s and 2.1 s, no temporary files, all rows equal to `git ls-tree`.
 - The 16 statements: 127 MB written, the temporary folder at most 1 MB, none timed out.

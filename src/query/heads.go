@@ -40,12 +40,20 @@ const headWalkName = "head_walk"
 // its paths as those of tree_files.
 var headWalkColumns = []column{{"tree_oid", "VARCHAR"}, {"path", "VARCHAR"}, {"mode", "VARCHAR"}, {"kind", "VARCHAR"}, {"oid", "VARCHAR"}}
 
-// filesCall is a call of head_files with a literal repository, filesCallAny one with
-// anything for an argument (commitsCall says why the bracket follows the quote).
-var (
-	filesCall    = regexp.MustCompile(`(?i)\bhead_files\s*\(\s*'([^']*)'\s*\)`)
-	filesCallAny = regexp.MustCompile(`(?i)\bhead_files\s*\(`)
-)
+// filesCall is a call of head_files with a literal repository (commitsCall says why the
+// bracket follows the quote).
+var filesCall = regexp.MustCompile(`(?i)\bhead_files"?` + gap + `\(` + gap + `'([^']*)'` + gap + `\)`)
+
+// gap is what SQL lets stand between two words of a call: blanks and comments.
+const gap = `(?:\s|/\*(?s:.*?)\*/|--[^\n]*\n)*`
+
+// otherCalls is whether q holds the macro name more often than the literal calls found in
+// it: a call with something else for an argument, or one written in a way the pattern does
+// not know. It then needs every repository, as a call that is missed answers no rows and no
+// error. A name in a string or a comment counts too, which only costs time.
+func otherCalls(q, name string, literal int) bool {
+	return strings.Count(strings.ToLower(q), name) > literal
+}
 
 // headsNotListed are the heads of the repositories %s names that tree_files does not have.
 // The empty tree (SHA-1 and SHA-256) has no files to list.
@@ -59,7 +67,7 @@ WHERE h.oid IS NOT NULL
 // repository. Nothing is walked for a head tree_files has.
 func (e *Engine) headWalk(ctx context.Context, q string) error {
 	m := filesCall.FindAllStringSubmatch(q, -1)
-	every := len(filesCallAny.FindAllString(q, -1)) > len(m)
+	every := otherCalls(q, "head_files", len(m))
 	e.headMu.Lock()
 	defer e.headMu.Unlock()
 	var ids, in []string
@@ -122,10 +130,7 @@ func (e *Engine) headWalk(ctx context.Context, q string) error {
 // commitsCall is a call of commits_of with a literal repository, and a literal mode when
 // it has one. The closing quote must be followed by the end of the argument list, so
 // 'a' || x and 'a' || 'b' are not the literal 'a'.
-var commitsCall = regexp.MustCompile(`(?i)\bcommits_of\s*\(\s*'([^']*)'\s*(?:,\s*'([^']*)'\s*)?\)`)
-
-// commitsCallAny is a call of commits_of with anything for an argument.
-var commitsCallAny = regexp.MustCompile(`(?i)\bcommits_of\s*\(`)
+var commitsCall = regexp.MustCompile(`(?i)\bcommits_of"?` + gap + `\(` + gap + `'([^']*)'` + gap + `(,` + gap + `'([^']*)'` + gap + `)?\)`)
 
 // revArg is a commits_of(repo, rev) call whose rev is not 'head': a commit id, a branch,
 // a tag or HEAD, as Repo.At takes one.
@@ -144,15 +149,15 @@ func repoArgs(q string) (heads, names []string, revs []revArg, every bool) {
 	m := commitsCall.FindAllStringSubmatch(q, -1)
 	for _, s := range m {
 		switch {
-		case s[2] == "" && !strings.Contains(s[0], ","):
+		case s[2] == "":
 			names = append(names, s[1])
-		case s[2] == "head":
+		case s[3] == "head":
 			heads = append(heads, s[1])
 		default:
-			revs = append(revs, revArg{repo: s[1], rev: s[2]})
+			revs = append(revs, revArg{repo: s[1], rev: s[3]})
 		}
 	}
-	if len(commitsCallAny.FindAllString(q, -1)) > len(m) && strings.Contains(strings.ToLower(q), "'head'") {
+	if otherCalls(q, "commits_of", len(m)) && strings.Contains(strings.ToLower(q), "'head'") {
 		every = true
 	}
 	return heads, names, revs, every
