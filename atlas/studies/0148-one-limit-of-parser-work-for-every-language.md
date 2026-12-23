@@ -93,7 +93,7 @@ paths take more than 1 MiB and 16 times its size (`tsx.join`). The names below s
 the rest of the file is read as before. One function joins paths for all languages; four had their own.
 A Rust glob use of such a path puts its scope over the limit of ADR 0051, and a call in a module of such a path gets no list of globs.
 
-**Proof.** `TestLongPaths`: 13 shapes in six languages, what is kept grows with the size of the file.
+**Proof.** `TestLongPaths`: 16 shapes in nine languages, what is kept grows with the size of the file.
 `TestPathAtTheLimit`: a path at the limit is kept, one byte more is not. In 181,130 Rust files of published crates
 every import, symbol and call is the same as before. `BenchmarkTreeSitter` for Rust, Python, PHP, Java and Cairo, medians
 of five rounds in turn against main: from 1.3 % faster to 1.2 % slower, allocations the same.

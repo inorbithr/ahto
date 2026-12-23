@@ -971,7 +971,7 @@ func (t *tsx) jsImport(n *tsn) {
 				if alias != "" {
 					bind = alias
 				}
-				t.imp(s, p+"#"+name, alias, bind)
+				t.imp(s, t.member(p, name), alias, bind)
 			}
 		}
 	}

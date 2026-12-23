@@ -242,7 +242,7 @@ type memberKey struct{ container, name string }
 // tsx turns one tree into rows.
 type tsx struct {
 	pathsText int  // bytes of the paths join wrote
-	lostGlob  bool // imp left out a glob use since rustAddGlobs last looked
+	lostUse   bool // imp left out an import since rustAddGlobs last looked
 	lang      string
 	src       []byte
 	str       string // src as a string, to cut texts from
@@ -619,11 +619,19 @@ func (t *tsx) join(a, sep, b string) string {
 	return a + sep + b
 }
 
-// imp adds an import binding name to path. A path over maxPath is no import, but a glob use of one
-// is kept in mind: what its scope sees is then not known (rustGlobScope).
+// member is the path of a name that a JavaScript, TypeScript or Solidity file imports from the module p.
+func (t *tsx) member(p, name string) string {
+	if p == "" {
+		return "#" + name
+	}
+	return t.join(p, "#", name)
+}
+
+// imp adds an import binding name to path. A path over maxPath is no import, but that there was one is
+// kept in mind: which name a Rust scope binds, or which globs it sees, is then not known (rustGlobScope).
 func (t *tsx) imp(n *tsn, path, alias, name string) {
 	if len(path) > maxPath {
-		t.lostGlob = t.lostGlob || name == "*"
+		t.lostUse = true
 		return
 	}
 	if path == "" && name == "" {

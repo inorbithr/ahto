@@ -45,6 +45,9 @@ func TestLongPaths(t *testing.T) {
 			return strings.Repeat(strings.Repeat("pub mod a { pub fn f() {}\n", 1000)+strings.Repeat("}", 1000), n/1000)
 		}},
 		{"Python", "names under a path at the limit", func(n int) string { return "from " + long(".", 1000) + " import (" + names(",", n) + ")\n" }},
+		{"JavaScript", "names of a module with a long path", func(n int) string { return "import {" + names(",", n) + "} from \"" + long("/", 1000) + "\";\n" }},
+		{"TypeScript", "names of a module with a long path", func(n int) string { return "import {" + names(",", n) + "} from \"" + long("/", 1000) + "\";\n" }},
+		{"Solidity", "names of a module with a long path", func(n int) string { return "import {" + names(",", n) + "} from \"" + long("/", 1000) + "\";\n" }},
 		{"Noir", "names under a long path", func(n int) string { return "use " + long("::", n) + "::{" + names(",", n) + "};" }},
 		{"Move", "names under a long path", func(n int) string {
 			return "module 0x1::m { use 0x1::" + strings.Repeat("abcd", n) + "::{" + names(",", n) + "}; }"

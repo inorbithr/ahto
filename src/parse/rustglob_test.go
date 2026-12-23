@@ -100,6 +100,7 @@ func TestRustGlobsOverTheLimit(t *testing.T) {
 		"by the bytes":                       long + "0::*;\n" + long + "1::*;\n" + long + "2::*;\nfn f() { use b::*; g(); }\n",
 		"a glob of a path that is not kept":  "use " + strings.Repeat("p", 4097) + "::*;\nfn f() { use b::*; g(); }\n",
 		"a glob in a list under such a path": "use " + strings.Repeat("p", 4097) + "::{a, b::*};\nfn f() { use b::*; g(); }\n",
+		"a named use of such a path":         "use " + strings.Repeat("p", 4097) + "::g;\nuse b::*;\nfn f() { g(); }\n",
 		"a module whose path is not kept":    deep(100, "use b::*; fn f() { g(); }"),
 		"another module of such a path":      deep(100, "use b::*;") + deep(101, "fn f() { g(); }"),
 	} {

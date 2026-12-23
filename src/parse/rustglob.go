@@ -24,8 +24,8 @@ func (t *tsx) rustAddGlobs(first int, c tctx) {
 			t.globs = append(t.globs, rustGlob{mod: c.mod, path: i.Path, fn: c.fn})
 		}
 	}
-	if t.lostGlob {
-		t.lostGlob = false
+	if t.lostUse {
+		t.lostUse = false
 		t.globs = append(t.globs, rustGlob{path: noPath, mod: c.mod, fn: c.fn})
 	}
 }
