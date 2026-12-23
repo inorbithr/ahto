@@ -115,3 +115,15 @@ Proof (macOS, 2026-12-22):
 - The p2p, identity and CLI packages pass, and the revoke, cut and reservation tests pass 5 times under the race detector.
 
 Not proven: Windows, and a live network between two machines.
+
+## 2026-12-23: a fifth one, the bounds of the phone hub
+
+`TestPhoneHubPendingAndResultBounds` failed once in CI with `pending = 63` (issue 2022). The hub keeps 64 events for the
+app, and the phone's arrival is one of them. The test sent 64 answers without reading any, so with a reader that was
+not scheduled meanwhile the last answer found no place and was refused as busy, as it should be.
+
+- **Shown.** With a reader that waits 2 ms after the hello, the old test failed 5 times of 5 with `pending = 63`, and the
+  new one passed 5 times of 5. Without the wait the old one failed once in 11,000 runs on a laptop.
+- **Fixed.** The test reads up to each answer's event before it sends the next answer. The hub did not change.
+
+Diagram: none (one test, no part changed)
