@@ -298,6 +298,38 @@ pub struct GetHistoryPartResponse {
     pub raw_bytes: u64,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetHistoryPartsRequest {
+    /// sha256 digests, 32 bytes each, at most max_has_digests. The same digest twice is
+    /// answered once.
+    #[prost(bytes="vec", repeated, tag="1")]
+    pub digests: ::prost::alloc::vec::Vec<::prost::alloc::vec::Vec<u8>>,
+    #[prost(enumeration="HistoryEncoding", tag="2")]
+    pub encoding: i32,
+}
+/// HistoryPartData is one kept part.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct HistoryPartData {
+    #[prost(bytes="vec", tag="1")]
+    pub digest: ::prost::alloc::vec::Vec<u8>,
+    #[prost(bytes="vec", tag="2")]
+    pub data: ::prost::alloc::vec::Vec<u8>,
+    /// The size before compression.
+    #[prost(uint64, tag="3")]
+    pub raw_bytes: u64,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GetHistoryPartsResponse {
+    /// In the order asked. An answer holds at most 4 MiB of data, and always one part.
+    #[prost(message, repeated, tag="1")]
+    pub parts: ::prost::alloc::vec::Vec<HistoryPartData>,
+    #[prost(enumeration="HistoryEncoding", tag="2")]
+    pub encoding: i32,
+    /// Digests left out because the answer was full: ask for these again. A digest that is
+    /// in neither list is not kept.
+    #[prost(bytes="vec", repeated, tag="3")]
+    pub rest: ::prost::alloc::vec::Vec<::prost::alloc::vec::Vec<u8>>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ForgetHistoryRequest {
     /// The word forget-all, when everything is set.
     #[prost(string, tag="3")]

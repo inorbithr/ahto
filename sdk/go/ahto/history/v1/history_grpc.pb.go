@@ -40,6 +40,7 @@ const (
 	HistoryService_ListHistorySessions_FullMethodName = "/ahto.history.v1.HistoryService/ListHistorySessions"
 	HistoryService_ListHistoryEvents_FullMethodName   = "/ahto.history.v1.HistoryService/ListHistoryEvents"
 	HistoryService_GetHistoryPart_FullMethodName      = "/ahto.history.v1.HistoryService/GetHistoryPart"
+	HistoryService_GetHistoryParts_FullMethodName     = "/ahto.history.v1.HistoryService/GetHistoryParts"
 	HistoryService_ForgetHistory_FullMethodName       = "/ahto.history.v1.HistoryService/ForgetHistory"
 )
 
@@ -74,6 +75,9 @@ type HistoryServiceClient interface {
 	ListHistoryEvents(ctx context.Context, in *ListHistoryEventsRequest, opts ...grpc.CallOption) (*ListHistoryEventsResponse, error)
 	// Gets one part. Errors: NOT_FOUND.
 	GetHistoryPart(ctx context.Context, in *GetHistoryPartRequest, opts ...grpc.CallOption) (*GetHistoryPartResponse, error)
+	// Gets many parts in one call, as for the events of a page: use this, not GetHistoryPart
+	// in a loop.
+	GetHistoryParts(ctx context.Context, in *GetHistoryPartsRequest, opts ...grpc.CallOption) (*GetHistoryPartsResponse, error)
 	// Forgets one session or everything of the caller: the rows are gone at once, the file
 	// is rewritten, and an event of what was forgotten is refused when it is sent again.
 	// Errors: NOT_FOUND for a session that is not the caller's; INVALID_ARGUMENT for
@@ -149,6 +153,16 @@ func (c *historyServiceClient) GetHistoryPart(ctx context.Context, in *GetHistor
 	return out, nil
 }
 
+func (c *historyServiceClient) GetHistoryParts(ctx context.Context, in *GetHistoryPartsRequest, opts ...grpc.CallOption) (*GetHistoryPartsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetHistoryPartsResponse)
+	err := c.cc.Invoke(ctx, HistoryService_GetHistoryParts_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *historyServiceClient) ForgetHistory(ctx context.Context, in *ForgetHistoryRequest, opts ...grpc.CallOption) (*ForgetHistoryResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ForgetHistoryResponse)
@@ -190,6 +204,9 @@ type HistoryServiceServer interface {
 	ListHistoryEvents(context.Context, *ListHistoryEventsRequest) (*ListHistoryEventsResponse, error)
 	// Gets one part. Errors: NOT_FOUND.
 	GetHistoryPart(context.Context, *GetHistoryPartRequest) (*GetHistoryPartResponse, error)
+	// Gets many parts in one call, as for the events of a page: use this, not GetHistoryPart
+	// in a loop.
+	GetHistoryParts(context.Context, *GetHistoryPartsRequest) (*GetHistoryPartsResponse, error)
 	// Forgets one session or everything of the caller: the rows are gone at once, the file
 	// is rewritten, and an event of what was forgotten is refused when it is sent again.
 	// Errors: NOT_FOUND for a session that is not the caller's; INVALID_ARGUMENT for
@@ -222,6 +239,9 @@ func (UnimplementedHistoryServiceServer) ListHistoryEvents(context.Context, *Lis
 }
 func (UnimplementedHistoryServiceServer) GetHistoryPart(context.Context, *GetHistoryPartRequest) (*GetHistoryPartResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetHistoryPart not implemented")
+}
+func (UnimplementedHistoryServiceServer) GetHistoryParts(context.Context, *GetHistoryPartsRequest) (*GetHistoryPartsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetHistoryParts not implemented")
 }
 func (UnimplementedHistoryServiceServer) ForgetHistory(context.Context, *ForgetHistoryRequest) (*ForgetHistoryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ForgetHistory not implemented")
@@ -355,6 +375,24 @@ func _HistoryService_GetHistoryPart_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _HistoryService_GetHistoryParts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetHistoryPartsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HistoryServiceServer).GetHistoryParts(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: HistoryService_GetHistoryParts_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HistoryServiceServer).GetHistoryParts(ctx, req.(*GetHistoryPartsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _HistoryService_ForgetHistory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ForgetHistoryRequest)
 	if err := dec(in); err != nil {
@@ -403,6 +441,10 @@ var HistoryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetHistoryPart",
 			Handler:    _HistoryService_GetHistoryPart_Handler,
+		},
+		{
+			MethodName: "GetHistoryParts",
+			Handler:    _HistoryService_GetHistoryParts_Handler,
 		},
 		{
 			MethodName: "ForgetHistory",

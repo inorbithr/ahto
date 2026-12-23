@@ -47,6 +47,11 @@ class HistoryServiceStub:
                 request_serializer=ahto_dot_history_dot_v1_dot_history__pb2.GetHistoryPartRequest.SerializeToString,
                 response_deserializer=ahto_dot_history_dot_v1_dot_history__pb2.GetHistoryPartResponse.FromString,
                 _registered_method=True)
+        self.GetHistoryParts = channel.unary_unary(
+                '/ahto.history.v1.HistoryService/GetHistoryParts',
+                request_serializer=ahto_dot_history_dot_v1_dot_history__pb2.GetHistoryPartsRequest.SerializeToString,
+                response_deserializer=ahto_dot_history_dot_v1_dot_history__pb2.GetHistoryPartsResponse.FromString,
+                _registered_method=True)
         self.ForgetHistory = channel.unary_unary(
                 '/ahto.history.v1.HistoryService/ForgetHistory',
                 request_serializer=ahto_dot_history_dot_v1_dot_history__pb2.ForgetHistoryRequest.SerializeToString,
@@ -113,6 +118,14 @@ class HistoryServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetHistoryParts(self, request, context):
+        """Gets many parts in one call, as for the events of a page: use this, not GetHistoryPart
+        in a loop.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def ForgetHistory(self, request, context):
         """Forgets one session or everything of the caller: the rows are gone at once, the file
         is rewritten, and an event of what was forgotten is refused when it is sent again.
@@ -155,6 +168,11 @@ def add_HistoryServiceServicer_to_server(servicer, server):
                     servicer.GetHistoryPart,
                     request_deserializer=ahto_dot_history_dot_v1_dot_history__pb2.GetHistoryPartRequest.FromString,
                     response_serializer=ahto_dot_history_dot_v1_dot_history__pb2.GetHistoryPartResponse.SerializeToString,
+            ),
+            'GetHistoryParts': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetHistoryParts,
+                    request_deserializer=ahto_dot_history_dot_v1_dot_history__pb2.GetHistoryPartsRequest.FromString,
+                    response_serializer=ahto_dot_history_dot_v1_dot_history__pb2.GetHistoryPartsResponse.SerializeToString,
             ),
             'ForgetHistory': grpc.unary_unary_rpc_method_handler(
                     servicer.ForgetHistory,
@@ -327,6 +345,33 @@ class HistoryService:
             '/ahto.history.v1.HistoryService/GetHistoryPart',
             ahto_dot_history_dot_v1_dot_history__pb2.GetHistoryPartRequest.SerializeToString,
             ahto_dot_history_dot_v1_dot_history__pb2.GetHistoryPartResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetHistoryParts(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.history.v1.HistoryService/GetHistoryParts',
+            ahto_dot_history_dot_v1_dot_history__pb2.GetHistoryPartsRequest.SerializeToString,
+            ahto_dot_history_dot_v1_dot_history__pb2.GetHistoryPartsResponse.FromString,
             options,
             channel_credentials,
             insecure,

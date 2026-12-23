@@ -510,6 +510,14 @@
   },
   {
     "tag": "history",
+    "name": "GetHistoryParts",
+    "method": "POST",
+    "path": "/v1/history/parts:get",
+    "description": "Gets many parts in one call, as for the events of a page: use this, not GetHistoryPart\nin a loop.",
+    "secret": true
+  },
+  {
+    "tag": "history",
     "name": "GetHistoryStatus",
     "method": "GET",
     "path": "/v1/history/status",

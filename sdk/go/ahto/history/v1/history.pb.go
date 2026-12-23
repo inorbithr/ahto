@@ -1546,6 +1546,185 @@ func (x *GetHistoryPartResponse) GetRawBytes() uint64 {
 	return 0
 }
 
+type GetHistoryPartsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// sha256 digests, 32 bytes each, at most max_has_digests. The same digest twice is
+	// answered once.
+	Digests       [][]byte        `protobuf:"bytes,1,rep,name=digests,proto3" json:"digests,omitempty"`
+	Encoding      HistoryEncoding `protobuf:"varint,2,opt,name=encoding,proto3,enum=ahto.history.v1.HistoryEncoding" json:"encoding,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetHistoryPartsRequest) Reset() {
+	*x = GetHistoryPartsRequest{}
+	mi := &file_ahto_history_v1_history_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetHistoryPartsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetHistoryPartsRequest) ProtoMessage() {}
+
+func (x *GetHistoryPartsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_history_v1_history_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetHistoryPartsRequest.ProtoReflect.Descriptor instead.
+func (*GetHistoryPartsRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_history_v1_history_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *GetHistoryPartsRequest) GetDigests() [][]byte {
+	if x != nil {
+		return x.Digests
+	}
+	return nil
+}
+
+func (x *GetHistoryPartsRequest) GetEncoding() HistoryEncoding {
+	if x != nil {
+		return x.Encoding
+	}
+	return HistoryEncoding_HISTORY_ENCODING_UNSPECIFIED
+}
+
+// HistoryPartData is one kept part.
+type HistoryPartData struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Digest []byte                 `protobuf:"bytes,1,opt,name=digest,proto3" json:"digest,omitempty"`
+	Data   []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	// The size before compression.
+	RawBytes      uint64 `protobuf:"varint,3,opt,name=raw_bytes,json=rawBytes,proto3" json:"raw_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HistoryPartData) Reset() {
+	*x = HistoryPartData{}
+	mi := &file_ahto_history_v1_history_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HistoryPartData) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HistoryPartData) ProtoMessage() {}
+
+func (x *HistoryPartData) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_history_v1_history_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HistoryPartData.ProtoReflect.Descriptor instead.
+func (*HistoryPartData) Descriptor() ([]byte, []int) {
+	return file_ahto_history_v1_history_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *HistoryPartData) GetDigest() []byte {
+	if x != nil {
+		return x.Digest
+	}
+	return nil
+}
+
+func (x *HistoryPartData) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *HistoryPartData) GetRawBytes() uint64 {
+	if x != nil {
+		return x.RawBytes
+	}
+	return 0
+}
+
+type GetHistoryPartsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// In the order asked. An answer holds at most 4 MiB of data, and always one part.
+	Parts    []*HistoryPartData `protobuf:"bytes,1,rep,name=parts,proto3" json:"parts,omitempty"`
+	Encoding HistoryEncoding    `protobuf:"varint,2,opt,name=encoding,proto3,enum=ahto.history.v1.HistoryEncoding" json:"encoding,omitempty"`
+	// Digests left out because the answer was full: ask for these again. A digest that is
+	// in neither list is not kept.
+	Rest          [][]byte `protobuf:"bytes,3,rep,name=rest,proto3" json:"rest,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetHistoryPartsResponse) Reset() {
+	*x = GetHistoryPartsResponse{}
+	mi := &file_ahto_history_v1_history_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetHistoryPartsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetHistoryPartsResponse) ProtoMessage() {}
+
+func (x *GetHistoryPartsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_history_v1_history_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetHistoryPartsResponse.ProtoReflect.Descriptor instead.
+func (*GetHistoryPartsResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_history_v1_history_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *GetHistoryPartsResponse) GetParts() []*HistoryPartData {
+	if x != nil {
+		return x.Parts
+	}
+	return nil
+}
+
+func (x *GetHistoryPartsResponse) GetEncoding() HistoryEncoding {
+	if x != nil {
+		return x.Encoding
+	}
+	return HistoryEncoding_HISTORY_ENCODING_UNSPECIFIED
+}
+
+func (x *GetHistoryPartsResponse) GetRest() [][]byte {
+	if x != nil {
+		return x.Rest
+	}
+	return nil
+}
+
 type ForgetHistoryRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to What:
@@ -1561,7 +1740,7 @@ type ForgetHistoryRequest struct {
 
 func (x *ForgetHistoryRequest) Reset() {
 	*x = ForgetHistoryRequest{}
-	mi := &file_ahto_history_v1_history_proto_msgTypes[16]
+	mi := &file_ahto_history_v1_history_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1573,7 +1752,7 @@ func (x *ForgetHistoryRequest) String() string {
 func (*ForgetHistoryRequest) ProtoMessage() {}
 
 func (x *ForgetHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_history_v1_history_proto_msgTypes[16]
+	mi := &file_ahto_history_v1_history_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1586,7 +1765,7 @@ func (x *ForgetHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgetHistoryRequest.ProtoReflect.Descriptor instead.
 func (*ForgetHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_history_v1_history_proto_rawDescGZIP(), []int{16}
+	return file_ahto_history_v1_history_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ForgetHistoryRequest) GetWhat() isForgetHistoryRequest_What {
@@ -1653,7 +1832,7 @@ type ForgetHistoryResponse struct {
 
 func (x *ForgetHistoryResponse) Reset() {
 	*x = ForgetHistoryResponse{}
-	mi := &file_ahto_history_v1_history_proto_msgTypes[17]
+	mi := &file_ahto_history_v1_history_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1665,7 +1844,7 @@ func (x *ForgetHistoryResponse) String() string {
 func (*ForgetHistoryResponse) ProtoMessage() {}
 
 func (x *ForgetHistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_history_v1_history_proto_msgTypes[17]
+	mi := &file_ahto_history_v1_history_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1678,7 +1857,7 @@ func (x *ForgetHistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgetHistoryResponse.ProtoReflect.Descriptor instead.
 func (*ForgetHistoryResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_history_v1_history_proto_rawDescGZIP(), []int{17}
+	return file_ahto_history_v1_history_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ForgetHistoryResponse) GetRemovedEvents() uint64 {
@@ -1837,7 +2016,18 @@ const file_ahto_history_v1_history_proto_rawDesc = "" +
 	"\x16GetHistoryPartResponse\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\x12<\n" +
 	"\bencoding\x18\x02 \x01(\x0e2 .ahto.history.v1.HistoryEncodingR\bencoding\x12\x1b\n" +
-	"\traw_bytes\x18\x03 \x01(\x04R\brawBytes\"{\n" +
+	"\traw_bytes\x18\x03 \x01(\x04R\brawBytes\"p\n" +
+	"\x16GetHistoryPartsRequest\x12\x18\n" +
+	"\adigests\x18\x01 \x03(\fR\adigests\x12<\n" +
+	"\bencoding\x18\x02 \x01(\x0e2 .ahto.history.v1.HistoryEncodingR\bencoding\"Z\n" +
+	"\x0fHistoryPartData\x12\x16\n" +
+	"\x06digest\x18\x01 \x01(\fR\x06digest\x12\x12\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\x12\x1b\n" +
+	"\traw_bytes\x18\x03 \x01(\x04R\brawBytes\"\xa3\x01\n" +
+	"\x17GetHistoryPartsResponse\x126\n" +
+	"\x05parts\x18\x01 \x03(\v2 .ahto.history.v1.HistoryPartDataR\x05parts\x12<\n" +
+	"\bencoding\x18\x02 \x01(\x0e2 .ahto.history.v1.HistoryEncodingR\bencoding\x12\x12\n" +
+	"\x04rest\x18\x03 \x03(\fR\x04rest\"{\n" +
 	"\x14ForgetHistoryRequest\x12\x1f\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tH\x00R\tsessionId\x12 \n" +
@@ -1864,14 +2054,15 @@ const file_ahto_history_v1_history_proto_rawDesc = "" +
 	"\x1eHISTORY_REASON_FIELD_TOO_LARGE\x10\t*N\n" +
 	"\x0fHistoryEncoding\x12 \n" +
 	"\x1cHISTORY_ENCODING_UNSPECIFIED\x10\x00\x12\x19\n" +
-	"\x15HISTORY_ENCODING_ZSTD\x10\x012\xbd\b\n" +
+	"\x15HISTORY_ENCODING_ZSTD\x10\x012\xd3\t\n" +
 	"\x0eHistoryService\x12\x90\x01\n" +
 	"\x10GetHistoryStatus\x12(.ahto.history.v1.GetHistoryStatusRequest\x1a).ahto.history.v1.GetHistoryStatusResponse\"'\xc2\xf3\x18\x02 \x01\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/history/status\x90\x02\x01\x12\x93\x01\n" +
 	"\x0fHasHistoryParts\x12'.ahto.history.v1.HasHistoryPartsRequest\x1a(.ahto.history.v1.HasHistoryPartsResponse\"-\xc2\xf3\x18\x02 \x01\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02\x1a:\x01*\"\x15/v1/history/parts:has\x90\x02\x01\x12\x90\x01\n" +
 	"\x0fPutHistoryBatch\x12'.ahto.history.v1.PutHistoryBatchRequest\x1a(.ahto.history.v1.PutHistoryBatchResponse\"*\xc2\xf3\x18\x06\x10\x00\x18\x01 \x01\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02\x16:\x01*\"\x11/v1/history/batch\x12\x9b\x01\n" +
 	"\x13ListHistorySessions\x12+.ahto.history.v1.ListHistorySessionsRequest\x1a,.ahto.history.v1.ListHistorySessionsResponse\")\xc2\xf3\x18\x02 \x01\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/history/sessions\x90\x02\x01\x12\xa9\x01\n" +
 	"\x11ListHistoryEvents\x12).ahto.history.v1.ListHistoryEventsRequest\x1a*.ahto.history.v1.ListHistoryEventsResponse\"=\xc2\xf3\x18\x02 \x01\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02*\x12(/v1/history/sessions/{session_id}/events\x90\x02\x01\x12\x96\x01\n" +
-	"\x0eGetHistoryPart\x12&.ahto.history.v1.GetHistoryPartRequest\x1a'.ahto.history.v1.GetHistoryPartResponse\"3\xc2\xf3\x18\x02 \x01\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02 \x12\x1e/v1/history/parts/{digest_hex}\x90\x02\x01\x12\x8b\x01\n" +
+	"\x0eGetHistoryPart\x12&.ahto.history.v1.GetHistoryPartRequest\x1a'.ahto.history.v1.GetHistoryPartResponse\"3\xc2\xf3\x18\x02 \x01\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02 \x12\x1e/v1/history/parts/{digest_hex}\x90\x02\x01\x12\x93\x01\n" +
+	"\x0fGetHistoryParts\x12'.ahto.history.v1.GetHistoryPartsRequest\x1a(.ahto.history.v1.GetHistoryPartsResponse\"-\xc2\xf3\x18\x02 \x01\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02\x1a:\x01*\"\x15/v1/history/parts:get\x90\x02\x01\x12\x8b\x01\n" +
 	"\rForgetHistory\x12%.ahto.history.v1.ForgetHistoryRequest\x1a&.ahto.history.v1.ForgetHistoryResponse\"+\xc2\xf3\x18\x06\x10\x01\x18\x01 \x01\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02\x17:\x01*\"\x12/v1/history:forgetB<Z:github.com/inorbithr/ahto/sdk/go/ahto/history/v1;historyv1b\x06proto3"
 
 var (
@@ -1887,7 +2078,7 @@ func file_ahto_history_v1_history_proto_rawDescGZIP() []byte {
 }
 
 var file_ahto_history_v1_history_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_ahto_history_v1_history_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_ahto_history_v1_history_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_ahto_history_v1_history_proto_goTypes = []any{
 	(HistoryReason)(0),                  // 0: ahto.history.v1.HistoryReason
 	(HistoryEncoding)(0),                // 1: ahto.history.v1.HistoryEncoding
@@ -1907,19 +2098,22 @@ var file_ahto_history_v1_history_proto_goTypes = []any{
 	(*ListHistoryEventsResponse)(nil),   // 15: ahto.history.v1.ListHistoryEventsResponse
 	(*GetHistoryPartRequest)(nil),       // 16: ahto.history.v1.GetHistoryPartRequest
 	(*GetHistoryPartResponse)(nil),      // 17: ahto.history.v1.GetHistoryPartResponse
-	(*ForgetHistoryRequest)(nil),        // 18: ahto.history.v1.ForgetHistoryRequest
-	(*ForgetHistoryResponse)(nil),       // 19: ahto.history.v1.ForgetHistoryResponse
-	(*timestamppb.Timestamp)(nil),       // 20: google.protobuf.Timestamp
+	(*GetHistoryPartsRequest)(nil),      // 18: ahto.history.v1.GetHistoryPartsRequest
+	(*HistoryPartData)(nil),             // 19: ahto.history.v1.HistoryPartData
+	(*GetHistoryPartsResponse)(nil),     // 20: ahto.history.v1.GetHistoryPartsResponse
+	(*ForgetHistoryRequest)(nil),        // 21: ahto.history.v1.ForgetHistoryRequest
+	(*ForgetHistoryResponse)(nil),       // 22: ahto.history.v1.ForgetHistoryResponse
+	(*timestamppb.Timestamp)(nil),       // 23: google.protobuf.Timestamp
 }
 var file_ahto_history_v1_history_proto_depIdxs = []int32{
-	20, // 0: ahto.history.v1.HistorySession.first_event_at:type_name -> google.protobuf.Timestamp
-	20, // 1: ahto.history.v1.HistorySession.last_event_at:type_name -> google.protobuf.Timestamp
-	20, // 2: ahto.history.v1.HistoryEvent.happened:type_name -> google.protobuf.Timestamp
+	23, // 0: ahto.history.v1.HistorySession.first_event_at:type_name -> google.protobuf.Timestamp
+	23, // 1: ahto.history.v1.HistorySession.last_event_at:type_name -> google.protobuf.Timestamp
+	23, // 2: ahto.history.v1.HistoryEvent.happened:type_name -> google.protobuf.Timestamp
 	0,  // 3: ahto.history.v1.HistoryEvent.withheld_reasons:type_name -> ahto.history.v1.HistoryReason
 	0,  // 4: ahto.history.v1.HistoryEvent.held_back:type_name -> ahto.history.v1.HistoryReason
 	0,  // 5: ahto.history.v1.HistoryRejection.reason:type_name -> ahto.history.v1.HistoryReason
-	20, // 6: ahto.history.v1.GetHistoryStatusResponse.kept_from:type_name -> google.protobuf.Timestamp
-	20, // 7: ahto.history.v1.GetHistoryStatusResponse.size_removed_at:type_name -> google.protobuf.Timestamp
+	23, // 6: ahto.history.v1.GetHistoryStatusResponse.kept_from:type_name -> google.protobuf.Timestamp
+	23, // 7: ahto.history.v1.GetHistoryStatusResponse.size_removed_at:type_name -> google.protobuf.Timestamp
 	2,  // 8: ahto.history.v1.PutHistoryBatchRequest.sessions:type_name -> ahto.history.v1.HistorySession
 	4,  // 9: ahto.history.v1.PutHistoryBatchRequest.parts:type_name -> ahto.history.v1.HistoryPart
 	3,  // 10: ahto.history.v1.PutHistoryBatchRequest.events:type_name -> ahto.history.v1.HistoryEvent
@@ -1928,25 +2122,30 @@ var file_ahto_history_v1_history_proto_depIdxs = []int32{
 	3,  // 13: ahto.history.v1.ListHistoryEventsResponse.events:type_name -> ahto.history.v1.HistoryEvent
 	1,  // 14: ahto.history.v1.GetHistoryPartRequest.encoding:type_name -> ahto.history.v1.HistoryEncoding
 	1,  // 15: ahto.history.v1.GetHistoryPartResponse.encoding:type_name -> ahto.history.v1.HistoryEncoding
-	6,  // 16: ahto.history.v1.HistoryService.GetHistoryStatus:input_type -> ahto.history.v1.GetHistoryStatusRequest
-	8,  // 17: ahto.history.v1.HistoryService.HasHistoryParts:input_type -> ahto.history.v1.HasHistoryPartsRequest
-	10, // 18: ahto.history.v1.HistoryService.PutHistoryBatch:input_type -> ahto.history.v1.PutHistoryBatchRequest
-	12, // 19: ahto.history.v1.HistoryService.ListHistorySessions:input_type -> ahto.history.v1.ListHistorySessionsRequest
-	14, // 20: ahto.history.v1.HistoryService.ListHistoryEvents:input_type -> ahto.history.v1.ListHistoryEventsRequest
-	16, // 21: ahto.history.v1.HistoryService.GetHistoryPart:input_type -> ahto.history.v1.GetHistoryPartRequest
-	18, // 22: ahto.history.v1.HistoryService.ForgetHistory:input_type -> ahto.history.v1.ForgetHistoryRequest
-	7,  // 23: ahto.history.v1.HistoryService.GetHistoryStatus:output_type -> ahto.history.v1.GetHistoryStatusResponse
-	9,  // 24: ahto.history.v1.HistoryService.HasHistoryParts:output_type -> ahto.history.v1.HasHistoryPartsResponse
-	11, // 25: ahto.history.v1.HistoryService.PutHistoryBatch:output_type -> ahto.history.v1.PutHistoryBatchResponse
-	13, // 26: ahto.history.v1.HistoryService.ListHistorySessions:output_type -> ahto.history.v1.ListHistorySessionsResponse
-	15, // 27: ahto.history.v1.HistoryService.ListHistoryEvents:output_type -> ahto.history.v1.ListHistoryEventsResponse
-	17, // 28: ahto.history.v1.HistoryService.GetHistoryPart:output_type -> ahto.history.v1.GetHistoryPartResponse
-	19, // 29: ahto.history.v1.HistoryService.ForgetHistory:output_type -> ahto.history.v1.ForgetHistoryResponse
-	23, // [23:30] is the sub-list for method output_type
-	16, // [16:23] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	1,  // 16: ahto.history.v1.GetHistoryPartsRequest.encoding:type_name -> ahto.history.v1.HistoryEncoding
+	19, // 17: ahto.history.v1.GetHistoryPartsResponse.parts:type_name -> ahto.history.v1.HistoryPartData
+	1,  // 18: ahto.history.v1.GetHistoryPartsResponse.encoding:type_name -> ahto.history.v1.HistoryEncoding
+	6,  // 19: ahto.history.v1.HistoryService.GetHistoryStatus:input_type -> ahto.history.v1.GetHistoryStatusRequest
+	8,  // 20: ahto.history.v1.HistoryService.HasHistoryParts:input_type -> ahto.history.v1.HasHistoryPartsRequest
+	10, // 21: ahto.history.v1.HistoryService.PutHistoryBatch:input_type -> ahto.history.v1.PutHistoryBatchRequest
+	12, // 22: ahto.history.v1.HistoryService.ListHistorySessions:input_type -> ahto.history.v1.ListHistorySessionsRequest
+	14, // 23: ahto.history.v1.HistoryService.ListHistoryEvents:input_type -> ahto.history.v1.ListHistoryEventsRequest
+	16, // 24: ahto.history.v1.HistoryService.GetHistoryPart:input_type -> ahto.history.v1.GetHistoryPartRequest
+	18, // 25: ahto.history.v1.HistoryService.GetHistoryParts:input_type -> ahto.history.v1.GetHistoryPartsRequest
+	21, // 26: ahto.history.v1.HistoryService.ForgetHistory:input_type -> ahto.history.v1.ForgetHistoryRequest
+	7,  // 27: ahto.history.v1.HistoryService.GetHistoryStatus:output_type -> ahto.history.v1.GetHistoryStatusResponse
+	9,  // 28: ahto.history.v1.HistoryService.HasHistoryParts:output_type -> ahto.history.v1.HasHistoryPartsResponse
+	11, // 29: ahto.history.v1.HistoryService.PutHistoryBatch:output_type -> ahto.history.v1.PutHistoryBatchResponse
+	13, // 30: ahto.history.v1.HistoryService.ListHistorySessions:output_type -> ahto.history.v1.ListHistorySessionsResponse
+	15, // 31: ahto.history.v1.HistoryService.ListHistoryEvents:output_type -> ahto.history.v1.ListHistoryEventsResponse
+	17, // 32: ahto.history.v1.HistoryService.GetHistoryPart:output_type -> ahto.history.v1.GetHistoryPartResponse
+	20, // 33: ahto.history.v1.HistoryService.GetHistoryParts:output_type -> ahto.history.v1.GetHistoryPartsResponse
+	22, // 34: ahto.history.v1.HistoryService.ForgetHistory:output_type -> ahto.history.v1.ForgetHistoryResponse
+	27, // [27:35] is the sub-list for method output_type
+	19, // [19:27] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_ahto_history_v1_history_proto_init() }
@@ -1954,7 +2153,7 @@ func file_ahto_history_v1_history_proto_init() {
 	if File_ahto_history_v1_history_proto != nil {
 		return
 	}
-	file_ahto_history_v1_history_proto_msgTypes[16].OneofWrappers = []any{
+	file_ahto_history_v1_history_proto_msgTypes[19].OneofWrappers = []any{
 		(*ForgetHistoryRequest_SessionId)(nil),
 		(*ForgetHistoryRequest_Everything)(nil),
 	}
@@ -1964,7 +2163,7 @@ func file_ahto_history_v1_history_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_history_v1_history_proto_rawDesc), len(file_ahto_history_v1_history_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   18,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

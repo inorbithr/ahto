@@ -291,6 +291,34 @@ class GetHistoryPartResponse(_message.Message):
     raw_bytes: int
     def __init__(self, data: _Optional[bytes] = ..., encoding: _Optional[_Union[HistoryEncoding, str]] = ..., raw_bytes: _Optional[int] = ...) -> None: ...
 
+class GetHistoryPartsRequest(_message.Message):
+    __slots__ = ("digests", "encoding")
+    DIGESTS_FIELD_NUMBER: _ClassVar[int]
+    ENCODING_FIELD_NUMBER: _ClassVar[int]
+    digests: _containers.RepeatedScalarFieldContainer[bytes]
+    encoding: HistoryEncoding
+    def __init__(self, digests: _Optional[_Iterable[bytes]] = ..., encoding: _Optional[_Union[HistoryEncoding, str]] = ...) -> None: ...
+
+class HistoryPartData(_message.Message):
+    __slots__ = ("digest", "data", "raw_bytes")
+    DIGEST_FIELD_NUMBER: _ClassVar[int]
+    DATA_FIELD_NUMBER: _ClassVar[int]
+    RAW_BYTES_FIELD_NUMBER: _ClassVar[int]
+    digest: bytes
+    data: bytes
+    raw_bytes: int
+    def __init__(self, digest: _Optional[bytes] = ..., data: _Optional[bytes] = ..., raw_bytes: _Optional[int] = ...) -> None: ...
+
+class GetHistoryPartsResponse(_message.Message):
+    __slots__ = ("parts", "encoding", "rest")
+    PARTS_FIELD_NUMBER: _ClassVar[int]
+    ENCODING_FIELD_NUMBER: _ClassVar[int]
+    REST_FIELD_NUMBER: _ClassVar[int]
+    parts: _containers.RepeatedCompositeFieldContainer[HistoryPartData]
+    encoding: HistoryEncoding
+    rest: _containers.RepeatedScalarFieldContainer[bytes]
+    def __init__(self, parts: _Optional[_Iterable[_Union[HistoryPartData, _Mapping]]] = ..., encoding: _Optional[_Union[HistoryEncoding, str]] = ..., rest: _Optional[_Iterable[bytes]] = ...) -> None: ...
+
 class ForgetHistoryRequest(_message.Message):
     __slots__ = ("session_id", "everything", "confirm")
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
