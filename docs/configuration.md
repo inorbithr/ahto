@@ -86,7 +86,7 @@ lake:
     slow_call: 250ms             # a source call slower than this logs one "slow source call" line; negative is off
   parquet:
     compression: zstd            # none, snappy, gzip, zstd or lz4
-    row_group_rows: 122880       # the most rows in one row group
+    row_group_rows: 122880       # the most rows in one row group; tables read by key use smaller ones (symbols and calls 32768, read models 16384)
     max_file_rows: 10000000      # a run starts a new file of a table after this many rows
   content:
     scope: baseline        # which files fill blob_contents: those in the baseline commit's tree, all or none

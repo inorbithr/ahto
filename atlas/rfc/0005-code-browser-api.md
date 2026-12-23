@@ -2522,3 +2522,14 @@ adapted (a limit now reads the kept list, so it is kept first).
 every call a key no earlier call had): listing every author 2.5 ms, 3.48 MB and 45,062 allocs a call; the two calls Home made
 0.83 ms, 969 KB and 12,563 allocs each (twice per repository); the one call now 9 us, 1,613 B and 28
 allocs (the first call after a crawl builds the kept list once, as the stats do).
+
+## Smaller row groups for symbols and calls (built 2026-12-22)
+
+Diagram: art-e885416fc3cbccc1c467 (artifacts/diagrams/canvas-edges-one-read-of-the-lake-per-table.json)
+
+Chunk 2 gave only the read models smaller row groups. `symbols` and `calls` now have them too,
+32,768 rows, because the canvas reads them for a few hundred files at once and each file cost a
+whole group of 122,880 rows. `lake.Parquet.RowGroup` holds the size for each table, and both the
+crawl and the compaction use it. The other base tables keep `lake.parquet.row_group_rows`, for
+the reason chunk 2 gives. The numbers are in study 0026, "the read still timed out on the live
+page".
