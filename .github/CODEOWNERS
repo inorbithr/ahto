@@ -1,5 +1,6 @@
 # Who must review a change (GitHub reads this file: the last matching line wins).
 # Turn on "Require review from Code Owners" in the branch protection of the default branch.
 * @0x19
+# The owners of /.github/ are also who can open the gate-files check (scripts/gate-files.sh).
 /.github/ @0x19
 /SECURITY.md @0x19
