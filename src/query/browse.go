@@ -560,6 +560,9 @@ type headUses struct {
 	tree  string
 	blobs []string
 	by    [nUses]map[string][]int32
+	// files are the lake files that hold the tree's rows of the table of each Use: nil when
+	// they are not known (an engine over several lakes).
+	files [nUses][]string
 }
 
 func newHeadUses(tree string) *headUses {
@@ -636,6 +639,20 @@ JOIN `+q.table+` x ON x.blob_oid = tf.oid WHERE x.`+q.col+` IS NOT NULL`, []any{
 		if err != nil {
 			return err
 		}
+		fs := e.m.Files(q.table)
+		if len(e.others) > 0 || len(fs) == 0 {
+			continue
+		}
+		// One column of the table says which of its files hold rows of the tree.
+		if err := e.Each(ctx, `SELECT DISTINCT tf.tree_oid, x.filename
+FROM (SELECT DISTINCT tree_oid, oid FROM tree_files WHERE tree_oid IN (SELECT unnest($1::VARCHAR[])) AND path IS NOT NULL) tf
+JOIN `+readParquet(e.dir, fs, true)+` x ON x.blob_oid = tf.oid ORDER BY ALL`, []any{trees}, func(row []any) error {
+			h := of(row[0].(string))
+			h.files[q.use] = append(h.files[q.use], row[1].(string))
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
 	for t, h := range idx {
 		h.blobs = blobs
@@ -677,6 +694,71 @@ func (r *Repo) HeadUses(commit git.OID, use Use, name string) (oids []string, ok
 		oids[k] = hu.blobs[i]
 	}
 	return oids, true
+}
+
+// HeadRows is the calls or symbol_refs rows (use) of the files of the tree at commit, as a FROM
+// item: the table read from the lake files that hold them only, with rows of other files beside
+// them, so a caller still joins on the blobs it means. A lake of many repositories keeps each
+// one's rows in the files its own crawls wrote. ok is false as HeadUses says it, or when the
+// files are not known: read the table then.
+func (r *Repo) HeadRows(commit git.OID, use Use) (from string, ok bool) {
+	hu, hf := r.hu.Load(), r.hf.Load()
+	if hu == nil || hf == nil || hu.tree != hf.tree || len(hu.files[use]) == 0 {
+		return "", false
+	}
+	if head, ok := r.heads.Get("commit"); !ok || head != commit {
+		return "", false
+	}
+	t := map[Use]string{UseCalls: lake.TableCalls, UseRefs: lake.TableSymbolRefs, UseSymbols: lake.TableSymbols}[use]
+	from, err := relationOf(t, hu.files[use], false)
+	return from, err == nil
+}
+
+// HeadUsesOf is HeadUses for every name a file of the tree declares, for the files in reports
+// true for: the files that use any of those names so. A question about a whole file, a
+// directory or a diff reads the uses of all their symbols at once. ok is false as HeadUses says
+// it, the cap counting the files of all the names together.
+func (r *Repo) HeadUsesOf(commit git.OID, use Use, in func(path string) bool) (oids []string, ok bool) {
+	hu, hf := r.hu.Load(), r.hf.Load()
+	if hu == nil || hf == nil || hu.tree != hf.tree {
+		return nil, false
+	}
+	if head, ok := r.heads.Get("commit"); !ok || head != commit {
+		return nil, false
+	}
+	of := map[string]struct{}{}
+	for path, e := range hf.files {
+		if in(path) {
+			of[e.OID] = struct{}{}
+		}
+	}
+	seen := map[int32]struct{}{}
+	for name, decl := range hu.by[UseSymbols] {
+		uses := hu.by[use][name]
+		if len(uses) == 0 || !slices.ContainsFunc(decl, func(i int32) bool { _, ok := of[hu.blobs[i]]; return ok }) {
+			continue
+		}
+		for _, i := range uses {
+			seen[i] = struct{}{}
+		}
+		if len(seen) > HeadUsesCap {
+			return nil, false
+		}
+	}
+	oids = make([]string, 0, len(seen))
+	for i := range seen {
+		oids = append(oids, hu.blobs[i])
+	}
+	slices.Sort(oids) // the same question writes the same query
+	return oids, true
+}
+
+// KeepUses takes old's head uses index, for a repository whose rows did not change since old
+// (Engine.SameSince): the index names blobs and lake files, and both are still there.
+func (r *Repo) KeepUses(old *Repo) {
+	if old != nil && old != r && old.Row.RepoID == r.Row.RepoID && old.Snapshot == r.Snapshot {
+		r.hu.Store(old.hu.Load())
+	}
 }
 
 // KeepFrom takes old's default branch, heads, commit trees, head files and .mailmap when

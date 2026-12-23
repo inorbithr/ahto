@@ -293,3 +293,45 @@ when the caller passes `signatures=yes` (default `no`). Without it `impact` buil
 as before this change plus two NULL constants, so the plan does not grow for a default call. The
 columns stay in the result in both cases. `exported` rides in the definitions table at no
 measurable cost. Numbers are in the pull request.
+
+## Amendment, 2026-12-23: a question about a file reads its own repository's lake files
+
+Diagram: art-a223f875a2c8b67f96f3 (artifacts/diagrams/own-files-for-a-file-question.json)
+
+**Found.** `impact` on one file took 1.8 to 3.0 s on a gateway with eleven repositories, and the same
+question 0.1 s on a lake that held only that repository. The way to the gateway took 1 ms. The
+profile of one such question (69 million calls, 67 million references, golang/go with its history in
+the same lake) gave 80% of the 9.8 s of processor time to four reads of the whole `calls` and
+`symbol_refs` tables. The in-memory index of the amendments of 2026-12-06 was not used: it is asked
+for one name, and a question about a file, a directory or a diff has many.
+
+**Decided.**
+
+- The index also keeps, for the head tree, which lake files hold its rows of `calls`, `symbol_refs`
+  and `symbols` (`Repo.HeadRows`). A crawl writes its own files, so a repository's rows are in a few
+  of them. A question about the head opens only those. The answer still joins on the blobs of the
+  tree, so other rows in the same files change nothing.
+- `Repo.HeadUsesOf` answers for every name that the asked files declare, with the cap of
+  `HeadUses`. It helps where one repository's own files are large.
+- Without the index (another commit than the head, the time before the warm-up ends, an engine over
+  several lakes) the tables are read whole, as before.
+
+**Measured** on a laptop with four threads, two gateways on copies of one lake of five repositories,
+three calls each, medians. All 63 answers were identical, row by row.
+
+| Question | Before | After |
+|---|---|---|
+| `impact`, a file of a repository with 599 commits (5 paths) | 1079 to 1795 ms | 154 to 241 ms |
+| `impact`, a file of a repository with 1,646 commits (4 paths) | 918 to 2090 ms | 72 to 203 ms |
+| `impact`, `src/sort/sort.go` of golang/go | 965 ms | 139 ms |
+| `relevant_tests` (4 paths) | 973 to 1427 ms | 119 to 331 ms |
+| `explain_symbol` (5 names) | 213 to 593 ms | 199 to 429 ms |
+
+The bytes read for one question fell from 950 MB to 132 MB. Filling the index takes about 0.1 s
+longer (0.88 and 0.96 s before, 1.01 and 1.04 s after).
+
+**Not solved here.** A sync of any repository makes a new manifest: the kept answers of every
+repository are dropped (ADR 0052) and the index is filled again, and until then a question reads the
+tables whole. The callers found by a common method name are still too many. Both are separate work.
+
+`TestHeadRowsReadsItsOwnFiles` and `TestAgentAnswersDoNotDependOnTheHeadIndex` pin it.
