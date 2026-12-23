@@ -1039,6 +1039,8 @@ port, not a name below it.
 - At most 3 questions open in a run, 10 in the gate's process, 20 different host and port pairs a
   run may raise, and `MaxTunnels` requests waiting. Every limit is checked before a question is
   raised: past one, the request is refused and nobody is asked.
+- Also at most 20 questions shown in a run, a second question about the same target counted,
+  besides the 20 pairs. Past it nobody is asked. Not built.
 - A waiting request holds no tunnel slot.
 - The end of a run does not wait for the asker. An answer that comes after it changes nothing, and
   the question counts as open until the asker returns.
@@ -1175,17 +1177,22 @@ not work inside.
 | R14. One gate per run. It starts no child process and marks the channel's descriptor close-on-exec. | A descriptor listing of a child started in a test shows no channel. |
 | R15. Messages are JSON objects, one per line, at most 2 KB, in both directions. A line the reader cannot read, an empty one included, is dropped; only a line longer than 2 KB ends the channel. A type or field the reader does not know is ignored. | Table and fuzz test of the reader: an empty line, half a line followed by a whole one, and a long line. |
 | R16. Only the two ends speak. The only outside text the gate sends is the host: the characters `a-z 0-9 - _ .`, or a number address, whole, an `xn--` label never decoded. No program, tab or project name is sent. | Encode test with hostile names; the message type has no such field. |
-| R17. The gate never waits for the other side. Writes go through a bounded queue. When it is full a `tries` message, and any other that is not `ask` or `end`, is dropped; the channel ends only when an `ask` or an `end` does not fit. No request, and no lock a request needs, waits on a write. | `synctest`: a peer that never reads; requests are answered in the usual time, `tries` are dropped, and the channel ends at the first `ask` that does not fit. |
-| R18. Once the channel has ended, a new question is refused at once without asking, open ones end as not answered, and a yes already given stays. Listed hosts work as before. | Close the pair with a question open. |
+| R17. The gate never waits for the other side. Writes go through a bounded queue. When it is full only a `tries` message may be dropped. `ask`, `open` and `end`, and every other type, are never dropped: the channel ends when one of them does not fit. No request, and no lock a request needs, waits on a write. | `synctest`: a peer that never reads; requests are answered in the usual time, `tries` are dropped, and the channel ends at the first `ask`, `open` or `end` that does not fit. |
+| R18. Once the channel has ended, a new question is refused at once without asking and open ones end as not answered. While the launcher holds the gate (R25), a yes already given stays and listed hosts work as before. Without that hold, the end of the channel ends the gate. | Close the pair with a question open, with a hold and without one. |
 | R19. An answer counts once: each id takes the first answer, a second one, an unknown id and an answer after the question ended change nothing. An answer is written before the other side calls it sent. | Table test with a test peer. |
 | R20. Nothing of the channel is in the program's environment, files or open descriptors. The launcher never receives it. | From inside: `env` and `/proc/self/fd` (Linux) show none of it. |
-| R25. The gate ends with the run, not with the tab: the launcher holds one connection to the gate, and when it closes, however the launcher ended, the gate closes every tunnel and stops. The hold is proven with a second random value that the launcher gets and the program never does, since the program can reach the port (R8). The launcher makes its hold before the program starts and takes the value out of the program's environment; a second hold is refused, so the value is worthless afterwards, even to a program that could read the launcher's environment. A gate that gets no hold within a short time ends. When the launcher reports that no process of the run is left (R22), the gate ends and frees the port. When the launcher cannot tell, or goes without a report, the gate closes all tunnels, keeps the port and refuses everything until the tab closes. | Close the hold with the report: the gate is gone and its tunnels are closed. Close it without one: the tunnels are closed, the port stays taken and refuses. A hold without the value, and a second hold, are refused. |
+| R25. The gate ends with the run, not with the tab: the launcher holds one connection to the gate, and when it closes, however the launcher ended, the gate closes every tunnel and stops. The hold is proven with a second random value that the launcher gets and the program never does, since the program can reach the port (R8). The launcher makes its hold before the program starts and takes the value out of the program's environment; a second hold is refused, so the value is worthless afterwards, even to a program that could read the launcher's environment. A gate that gets no hold within a short time ends. On `end`, sent or received, the gate refuses every request at once, also while the launcher still holds it. When the launcher reports that no process of the run is left (R22), the gate ends and frees the port. When the launcher cannot tell, or goes without a report, the gate closes all tunnels, keeps the port and refuses everything until the tab closes. | Close the hold with the report: the gate is gone and its tunnels are closed. Close it without one: the tunnels are closed, the port stays taken and refuses. A hold without the value, and a second hold, are refused. After `end`, with the hold still open, a listed host is refused. |
 
 Messages from the gate: `hello` (protocol version, the port and password the start line needs,
 the value for the launcher's hold (R25), whether "always" can be kept), `ask` (id, host, port, reason, seconds left, tries), `tries`, `end`
-(the run or the time is over), `open` (the answer to `sync`: a question still open) and `kept` (an
+(the run or the time is over), `open` (the answer to `sync`) and `kept` (an
 "always" was saved). Messages to the gate: `answer`, `closed`, `full` (the question cannot be shown
 now), `sync` (send the open questions again, after a restart) and `end`.
+
+`open` is one message that lists every question still open, and it is sent also when there is none.
+It fits into the 2 KB of R15 because at most 3 questions are open in a run and a host has at most
+253 characters. ahto holds that limit of 3 itself, whatever the other side does; a test at the
+longest names will hold the size.
 
 The reason in `ask` is one of three: the host is not allowed, the port is not allowed, or both.
 
@@ -1196,6 +1203,7 @@ The answers:
 | run | yes for this run |
 | always | yes for this run, and the pair is added to the project's list; where the gate said it cannot keep, it counts as run |
 | no | refused for the run |
+| `stop` | refused, and no further question is raised in the run: open ones end as not answered. What was already allowed stays allowed |
 | `closed` | no answer, and never ask about this target again in the run |
 | `full` | nobody saw it: `Ask` returns `ErrNotShown`; it uses up no question about the target, which is asked again after 5 minutes at the earliest (built in the gate) |
 | none in time | no answer; asked once more after 5 minutes at the earliest, then no longer (built) |
