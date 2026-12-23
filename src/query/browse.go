@@ -560,13 +560,18 @@ type headUses struct {
 	tree  string
 	blobs []string
 	by    [nUses]map[string][]int32
-	// files are the lake files that hold the tree's rows of the table of each Use: nil when
-	// they are not known (an engine over several lakes).
-	files [nUses][]string
+	// files are, for each of headTables, the lake files that hold the tree's rows of it
+	// (empty when no file does). A table with no entry is read whole: an engine over
+	// several lakes, or a lake without a file of it.
+	files map[string][]string
 }
 
+// headTables are the tables a question about one tree reads by the blobs of that tree, so
+// their rows are in the lake files that hold those blobs and no other file need be opened.
+var headTables = []string{lake.TableCalls, lake.TableSymbolRefs, lake.TableSymbols, lake.TableImports, lake.TableBlobContents, lake.TableComments}
+
 func newHeadUses(tree string) *headUses {
-	h := &headUses{tree: tree}
+	h := &headUses{tree: tree, files: map[string][]string{}}
 	for u := range h.by {
 		h.by[u] = map[string][]int32{}
 	}
@@ -603,17 +608,13 @@ func (e *Engine) IndexHeadUses(ctx context.Context, repos []*Repo) error {
 	if len(trees) == 0 {
 		return nil
 	}
+	// A head tree with no calls, refs or symbols still has an index: every name has no uses.
 	idx := map[string]*headUses{}
+	for _, t := range trees {
+		idx[t] = newHeadUses(t)
+	}
 	oids := map[string]int32{}
 	var blobs []string
-	of := func(t string) *headUses {
-		h := idx[t]
-		if h == nil {
-			h = newHeadUses(t)
-			idx[t] = h
-		}
-		return h
-	}
 	for _, q := range []struct {
 		col, table string
 		use        Use
@@ -632,23 +633,28 @@ JOIN `+q.table+` x ON x.blob_oid = tf.oid WHERE x.`+q.col+` IS NOT NULL`, []any{
 				oids[oid] = i
 				blobs = append(blobs, oid)
 			}
-			m := of(t).by[q.use]
+			m := idx[t].by[q.use]
 			m[name] = append(m[name], i)
 			return nil
 		})
 		if err != nil {
 			return err
 		}
-		fs := e.m.Files(q.table)
+	}
+	for _, table := range headTables {
+		fs := e.m.Files(table)
 		if len(e.others) > 0 || len(fs) == 0 {
 			continue
+		}
+		for _, h := range idx {
+			h.files[table] = []string{}
 		}
 		// One column of the table says which of its files hold rows of the tree.
 		if err := e.Each(ctx, `SELECT DISTINCT tf.tree_oid, x.filename
 FROM (SELECT DISTINCT tree_oid, oid FROM tree_files WHERE tree_oid IN (SELECT unnest($1::VARCHAR[])) AND path IS NOT NULL) tf
 JOIN `+readParquet(e.dir, fs, true)+` x ON x.blob_oid = tf.oid ORDER BY ALL`, []any{trees}, func(row []any) error {
-			h := of(row[0].(string))
-			h.files[q.use] = append(h.files[q.use], row[1].(string))
+			h := idx[row[0].(string)]
+			h.files[table] = append(h.files[table], row[1].(string))
 			return nil
 		}); err != nil {
 			return err
@@ -657,16 +663,6 @@ JOIN `+readParquet(e.dir, fs, true)+` x ON x.blob_oid = tf.oid ORDER BY ALL`, []
 	for t, h := range idx {
 		h.blobs = blobs
 		for _, r := range byTree[t] {
-			r.hu.Store(h)
-		}
-	}
-	// A head tree with no calls, refs or symbols still has an index: every name has no uses.
-	for t, rs := range byTree {
-		if _, ok := idx[t]; ok {
-			continue
-		}
-		h := newHeadUses(t)
-		for _, r := range rs {
 			r.hu.Store(h)
 		}
 	}
@@ -696,22 +692,35 @@ func (r *Repo) HeadUses(commit git.OID, use Use, name string) (oids []string, ok
 	return oids, true
 }
 
-// HeadRows is the calls or symbol_refs rows (use) of the files of the tree at commit, as a FROM
-// item: the table read from the lake files that hold them only, with rows of other files beside
-// them, so a caller still joins on the blobs it means. A lake of many repositories keeps each
-// one's rows in the files its own crawls wrote. ok is false as HeadUses says it, or when the
-// files are not known: read the table then.
-func (r *Repo) HeadRows(commit git.OID, use Use) (from string, ok bool) {
+// HeadTable is one table of headTables narrowed to the lake files of a head tree: From is
+// the FROM item that reads them.
+type HeadTable struct{ Table, From string }
+
+// HeadTables is the tables narrowed to the lake files that hold the rows of the tree at
+// commit, with rows of other files beside them, so a caller still joins on the blobs it
+// means. A lake of many repositories keeps each one's rows in the files its own crawls
+// wrote. What reads other blobs than the tree's (old versions of files) reads the table as
+// main.<table>. It is nil when commit is not the default branch head or IndexHeadUses has
+// not built its tree: read the tables then.
+func (r *Repo) HeadTables(commit git.OID) []HeadTable {
 	hu, hf := r.hu.Load(), r.hf.Load()
-	if hu == nil || hf == nil || hu.tree != hf.tree || len(hu.files[use]) == 0 {
-		return "", false
+	if hu == nil || hf == nil || hu.tree != hf.tree {
+		return nil
 	}
 	if head, ok := r.heads.Get("commit"); !ok || head != commit {
-		return "", false
+		return nil
 	}
-	t := map[Use]string{UseCalls: lake.TableCalls, UseRefs: lake.TableSymbolRefs, UseSymbols: lake.TableSymbols}[use]
-	from, err := relationOf(t, hu.files[use], false)
-	return from, err == nil
+	var out []HeadTable
+	for _, t := range headTables {
+		files, ok := hu.files[t]
+		if !ok {
+			continue
+		}
+		if from, err := relationOf(t, files, false); err == nil {
+			out = append(out, HeadTable{t, from})
+		}
+	}
+	return out
 }
 
 // HeadUsesOf is HeadUses for every name a file of the tree declares, for the files in reports
