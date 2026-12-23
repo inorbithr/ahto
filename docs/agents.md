@@ -486,7 +486,11 @@ start line of a program sandboxed in that folder (`argv`, `env`, `provider`, `fs
 `policy_version`) and starts nothing. `--policy <file.json>` adds
 `{"read": [], "write": [], "hosts": []}`; every entry is checked. In a linked git worktree the
 repository's common git folder is writable too, so a commit works, while its hooks, `info` and
-config stay read only (an isolated run in a linked worktree may write the config). No sandbox provider is built yet: the command fails and prints no start
+config stay read only (an isolated run in a linked worktree may write the config).
+Every writable folder that is a repository is held this way, as are `config.worktree` and
+`commondir` in each of its git folders, there or not, and a name that is a link together with what
+it leads to. No policy reaches what ahto's settings or `AHTO_*_FILE` variables name, or the whole
+of `/tmp` or `$TMPDIR`. No sandbox provider is built yet: the command fails and prints no start
 line, no run is sandboxed, and `GetInfo` names no `agent-sandbox` capability (RFC 0061).
 
 ### Host requirements

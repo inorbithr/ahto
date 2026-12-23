@@ -906,8 +906,8 @@ Diagram: art-53f08b00ed34e84e0bbd (artifacts/diagrams/agent-sandbox-phase-1-poli
 
 - `src/sandbox`: `Policy` (`PolicyVersion` 1), `Policy.Resolve` (refuses a relative, unclean or
   missing path and resolves links, once) and `Policy.Validate(protected...)`, which also refuses
-  the data folder and the folders the caller names, `/proc`, `/sys`, the whole home, `/tmp`,
-  `/var/tmp` and `/dev/shm` in `Write`, and `Hide` outside `Read` and `Write`. `Confiner` is the
+  the data folder and the folders the caller names, `/proc`, `/sys`, the whole home, the temporary
+  folders as a whole in `Write`, and `Hide` outside `Read` and `Write`. `Confiner` is the
   `Provider` that answers a start line (`Start`), and `CapabilityNames` the only source of the
   section 7 names, from the active provider.
 - `src/agent`: the settings `agents.os_sandbox` and `DefaultPolicy(settings, task, run, goos)`.
@@ -919,17 +919,45 @@ Diagram: art-53f08b00ed34e84e0bbd (artifacts/diagrams/agent-sandbox-phase-1-poli
   answers `argv`, `env`, `provider`, `fs`, `net`, `proc` and `policy_version`. No provider is
   built, so outside tests it fails and prints no start line. `GetInfo` answers as before.
 
-Read only inside a writable folder can only cover what exists when the policy is built: a `hooks`
-folder, a `config.worktree` or a submodule's git folder made later is not covered. A provider must
-close two things before it starts a program, each with a test in its own probe:
+**What git runs or follows.** `DefaultPolicy` looks at every writable folder that is a
+repository, the run's own and those of `write` and `--policy`, in every mode. In each of its git
+folders (the common one, the worktree's own, each linked worktree's and each submodule's)
+`hooks`, `info`, `config`, `config.worktree` and `commondir` are held, and `gitdir` of a linked
+worktree's: a `Read` path where there is one, a `Policy.Sealed` name where there is none. A
+provider must refuse to make, write, move or remove a sealed name, and these names are the ones
+to refuse to create or write. One exception stands: the common `config` of an isolated linked
+worktree (below).
 
-- *Names that do not exist yet.* Making `hooks`, `info` or `config.worktree` in a git folder is
-  refused as writing them is.
-- *The folders above.* A read-only path keeps nothing when a folder between it and the `Write` path can
-  be renamed or replaced: with `.git` moved away, a new `.git` holds other hooks. So `.git` itself, and
-  every folder from the `Write` path down to a read-only one, cannot be renamed, removed or replaced.
-  A mount namespace refuses the rename of a folder that holds a mount; a Seatbelt profile needs its own
-  `deny` for each of these folders.
+- *A name that is a link* is held by its own name, so that it cannot be swapped, and by what it
+  leads to, through every link on the way. A link to nothing seals the place it names. Hooks kept
+  elsewhere through a link are a normal layout: held, not refused.
+- *A folder with only a file `HEAD`* is not a repository and is not refused.
+
+A provider must also keep *the folders above* a held name. A read-only or sealed path keeps
+nothing when a folder between it and the `Write` path can be renamed or replaced: with `.git`
+moved away, a new `.git` holds other hooks. So `.git` itself, and every folder from the `Write`
+path down to a held name, cannot be renamed, removed or replaced. A mount namespace refuses the
+rename of a folder that holds a mount; a Seatbelt profile needs its own `deny` for each of these
+folders. A git folder made after the policy was built (a submodule or worktree added by the run)
+is not covered.
+
+**Protected paths.** No policy reaches the data folder, the node's key folders and files, any
+file or folder a setting names (the lake, the task, run and debug databases, secret and key files,
+adapter files), a file named by an `AHTO_*_FILE` variable or `AHTO_CAS_DIR`, or ahto's saved
+settings file, there yet or not. They come from one walk over the settings
+(`cli/sandbox_protected.go`): a setting named `file`, `path` or `dir`, or ending so, is protected
+unless listed as naming no file (a URL path), and a test fails on a setting in neither list. A
+`--config` file and a folder given only as a command flag are not covered.
+
+**Temporary folders.** No policy writes the whole of `/tmp`, `/var/tmp`, `/dev/shm` or the
+caller's `$TMPDIR` (on macOS a folder under `/var/folders` that all programs of the user share).
+A run writes a folder of its own below them.
+
+**Residual.** A repository added inside a repository as a gitlink, with no entry under
+`modules/`, keeps its own `.git` in the worktree. `git status` run by the owner in the parent
+looks into it and runs that repository's `core.fsmonitor`. No list of paths stops this: the run
+can make such a repository anywhere it may write. Git commands run on a tree an agent wrote need
+`-c core.fsmonitor=false` or a sandbox.
 
 `DefaultPolicy` leaves the common `config` writable for an isolated linked worktree only, as
 section 11 item 3 says. The allow-list rebuild at run end that guards it is not built: a
