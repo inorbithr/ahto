@@ -69,6 +69,14 @@ func swiftVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 	case "call_expression":
 		t.swiftCall(n, c)
 		return c, true
+	case "navigation_expression":
+		// Kind.value, Store.shared.x() and Store.open() use the type they start with.
+		if to := n.f("target"); to != nil && to.kind == "simple_identifier" {
+			if name := t.text(to); capitalised(name) && name != "Self" && !t.declared(to, name, swiftScopes) {
+				t.ref(to, name, "", c)
+			}
+		}
+		return c, true
 	case "constructor_expression":
 		ty := n.f("constructed_type")
 		if ty != nil && ty.kind == "user_type" {
@@ -390,6 +398,9 @@ func (t *tsx) swiftCall(n *tsn, c tctx) {
 		}
 	}
 }
+
+// swiftScopes are the declarations whose locals and parameters a name can be.
+var swiftScopes = set("function_declaration", "init_declaration", "subscript_declaration", "property_declaration")
 
 // swiftReceiver is the text before the dot of a method call. It is never empty, so that a
 // call with a receiver is never taken for a call of a name. a?.b and a!.b read as a.b.

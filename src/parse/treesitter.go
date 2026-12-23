@@ -256,6 +256,8 @@ type tsx struct {
 	// macroTpl are the name templates of the test fns the rule being read writes, in order.
 	macroTpl []nameTpl
 	hashed   int // the bytes of the bodies hashed so far
+	// localNames are the locals and parameters of a declaration (see declared).
+	localNames map[*tsn]map[string]bool
 }
 
 // maxHashed is how many bytes of bodies a source of n bytes may have hashed: 64 levels of
@@ -621,6 +623,45 @@ func (t *tsx) call(n *tsn, callee, qual string, args int32, c tctx) {
 	}
 	t.res.Calls = append(t.res.Calls, row)
 	t.calls = append(t.calls, rc)
+}
+
+// capitalised is whether s is written as a type: a capital letter after any underscores.
+func capitalised(s string) bool {
+	s = strings.TrimLeft(s, "_")
+	return s != "" && s[0] >= 'A' && s[0] <= 'Z'
+}
+
+// declared is whether name is a local or a parameter of the outermost declaration around n
+// that is one of scopes. A declaration's names are read once.
+func (t *tsx) declared(n *tsn, name string, scopes map[string]bool) bool {
+	var top *tsn
+	for p := n.parent; p != nil; p = p.parent {
+		if scopes[p.kind] {
+			top = p
+		}
+	}
+	if top == nil {
+		return false
+	}
+	names, ok := t.localNames[top]
+	if !ok {
+		names = map[string]bool{}
+		var read func(*tsn)
+		read = func(k *tsn) {
+			if (k.field == "name" || k.field == "bound_identifier") && (k.kind == "identifier" || k.kind == "simple_identifier") {
+				names[t.text(k)] = true
+			}
+			for _, kid := range k.kids {
+				read(kid)
+			}
+		}
+		read(top)
+		if t.localNames == nil {
+			t.localNames = map[*tsn]map[string]bool{}
+		}
+		t.localNames[top] = names
+	}
+	return names[name]
 }
 
 // ref adds a use at n of the type name, with qual the scope it is named through.

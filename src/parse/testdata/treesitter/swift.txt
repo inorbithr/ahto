@@ -67,6 +67,8 @@ ref Double qual=- path=- none target=- in=3
 ref T qual=- path=- none target=- in=3
 ref Int qual=- path=- none target=- in=3
 ref T qual=- path=- none target=- in=3
+ref DispatchQueue qual=- path=- none target=- in=3
+ref Canvas qual=- path=- same_file target=3 in=3
 ref Shape qual=- path=- same_file target=0 in=12
 ref Double qual=- path=- none target=- in=12
 ref Double qual=- path=- none target=- in=12

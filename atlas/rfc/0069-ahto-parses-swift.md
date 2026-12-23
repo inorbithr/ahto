@@ -83,7 +83,7 @@ The extractor is `src/parse/treesitter_swift.go`, beside the other languages' in
 
 | What | Found |
 |---|---|
-| `BenchmarkTreeSitter/Swift`, three runs | 11.9 to 12.0 ms an operation, 5.6 MB/s, 5.7 to 5.8 MB and 2158 to 2296 allocations |
+| `BenchmarkTreeSitter/Swift`, three runs | 12.0 to 12.1 ms an operation, 5.5 MB/s, 5.9 to 6.0 MB and 2253 to 2392 allocations |
 | The other languages' benchmarks, against the base `f8f2d6053` | within their spread; Rust 4,665,905 to 4,672,439 B and 2877 to 2888 allocations an operation |
 | Binary (`-trimpath -ldflags "-s -w"`) | 164,183,346 to 168,444,802 bytes, 4.3 MB more |
 | Without cgo | the binary has the same size, 28,950,354 bytes |
@@ -127,6 +127,12 @@ definition of the same module: `Sources/<Module>/`, seen from there and from `Te
 and the same folder where a repository has no such layout. A method call on a value that has no plain
 name (`items.map { }.first()`, `a[0].run()`, `.leaf()`) has the resolution `value` and names no
 symbol.
+
+A member read from a capitalised name (`Kind.value`, `Store.shared.x()`, `Store.open()`) is a use of
+that type, so a test that only reads it is linked to it. The name is the first of the dotted path, and it
+is not one of the declaration's locals or parameters. On 331 Swift files this adds 21,077 of 69,846 uses.
+Of 20 picked at random, 19 were types and one was `NSApp`, a capitalised global variable of AppKit,
+which stays unlinked (2026-12-23).
 
 Not linked, because it needs types or more than one file read together:
 

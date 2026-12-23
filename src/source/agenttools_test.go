@@ -1383,6 +1383,8 @@ func TestRelevantTestsSwift(t *testing.T) {
 	gittest.Commit(t, w, "Sources/App/Inline.swift", "import Testing\n\n@Test func adds() { _ = add(1) }\n\nfunc notATest() { _ = add(2) }\n", "inline")
 	gittest.Commit(t, w, "Tests/AppTests/CalcTests.swift", "import XCTest\n\nfinal class CalcTests: XCTestCase {\n    func testAdd() { _ = add(1) }\n}\n", "xctest")
 	gittest.Commit(t, w, "Tests/OtherTests/OtherTests.swift", "import XCTest\n\nfinal class OtherTests: XCTestCase {\n    func testOther() { _ = add(3) }\n}\n", "other module")
+	gittest.Commit(t, w, "Sources/App/Mode.swift", "public enum Mode { case fast }\n", "mode")
+	gittest.Commit(t, w, "Tests/AppTests/ModeTests.swift", "import XCTest\n\nfinal class ModeTests: XCTestCase {\n    func testFast() { _ = Mode.fast }\n}\n", "member read")
 	gittest.Git(t, w, "tag", "v1")
 	var s lake.Settings
 	s.SetDefaults()
@@ -1405,6 +1407,13 @@ func TestRelevantTestsSwift(t *testing.T) {
 		if r["test"] == "notATest" || r["path"] == "Tests/OtherTests/OtherTests.swift" || r["command"] != "" {
 			t.Errorf("relevant_tests of add: %v", r)
 		}
+	}
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"name": "Mode"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (map[string]string{"path": "Tests/AppTests/ModeTests.swift", "test": "ModeTests"}); !has(rows, want) {
+		t.Errorf("relevant_tests of Mode lacks %v: %v", want, rows)
 	}
 }
 

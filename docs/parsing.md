@@ -28,6 +28,8 @@ parsed and is recorded as a syntax error.
   first declaration of that name. A method call on a value (`xs.map(f).find(1)`, `a?.all().find(1)`)
   or on a member written without its type (`.leaf()`) has the resolution `value` and names no
   symbol. A subscript is no call.
+- A member read from a capitalised name (`Kind.value`, `Store.open()`) is a use of that type,
+  unless the name is a local or a parameter of the function.
 - Tests: a function with `@Test`, and a `test...` method without parameters of a class in a file
   that imports XCTest.
 - Some code the grammar reads with errors, for example `()` written as a value (`.success(())`) or

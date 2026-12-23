@@ -310,3 +310,22 @@ func TestSwiftOwnNames(t *testing.T) {
 		t.Errorf("resolutions %q, want %q", got, want)
 	}
 }
+
+// A type that a member is read from is a use of that type; a local or a parameter is not.
+func TestSwiftStaticUse(t *testing.T) {
+	r := Parse("Swift", []byte(`func f(Given: Int) {
+  let Own = 1
+  _ = Kind.value
+  Store.shared.x()
+  Log.open()
+  _ = Given.magnitude + Own.magnitude + Self.zero.hashValue + value.count
+}
+`), Options{Tables: true})
+	var got []string
+	for _, ref := range r.Refs {
+		got = append(got, ref.Name)
+	}
+	if want := []string{"Int", "Kind", "Store", "Log"}; !slices.Equal(got, want) {
+		t.Errorf("refs %q, want %q", got, want)
+	}
+}
