@@ -313,7 +313,9 @@ A restart loop shows. `serve` keeps a small record beside the lake (`serve-start
 atomically, at most 16 start times, emptied by a clean stop). A start that follows 3 starts in 10
 minutes with no clean stop logs one `ERR startup: restarted N times in 10 minutes without a clean
 stop; last run lived S s` line, and says whether the container's cgroup counted an out-of-memory
-kill (`memory.events`), the last run sat at its limit, or there is no container limit at all.
+kill (`memory.events`), the last run sat at its limit, the kernel killed programs for memory on the
+whole machine since then (`oom_kill` in `/proc/vmstat`), the machine itself was started again, or
+there is no container limit at all.
 `/healthz?verbose`, `GetInfo` and `ahto serve --status` carry `restarts_recent` and
 `last_unclean_stop`.
 

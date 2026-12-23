@@ -129,6 +129,12 @@ func TestStorageCompactGCVerify(t *testing.T) {
 	if out := ahto("repo", "list", "--all"); strings.Contains(out, gone) {
 		t.Errorf("the removed repository is still listed after gc:\n%s", out)
 	}
+	if out := ahto("query", "sql", "SELECT count(*) AS n FROM repositories WHERE repo_id = '"+gone+"'"); !strings.Contains(out, "0") {
+		t.Errorf("the removed repository still has a row after gc:\n%s", out)
+	}
+	if b, err := os.ReadFile(filepath.Join(lakeDir, "forgotten.json")); err != nil || !strings.Contains(string(b), gone) { //nolint:gosec // the test's own lake
+		t.Errorf("gc did not keep the name of the removed repository: %v\n%s", err, b)
+	}
 	if out := ahto("storage", "gc"); !strings.Contains(out, "nothing to collect") {
 		t.Errorf("a second gc:\n%s", out)
 	}

@@ -1,0 +1,253 @@
+{
+  "artifact": "art-9902a0a5de8bd2f98fc5",
+  "edges": [
+    {
+      "from": "agent",
+      "label": "about to act",
+      "style": "call",
+      "to": "hook"
+    },
+    {
+      "from": "hook",
+      "label": "which fit?",
+      "state": "new",
+      "style": "data",
+      "to": "journal"
+    },
+    {
+      "from": "journal",
+      "label": "copied in the background",
+      "style": "event",
+      "to": "role"
+    },
+    {
+      "from": "hook",
+      "label": "given",
+      "state": "new",
+      "style": "event",
+      "to": "count"
+    },
+    {
+      "from": "hook",
+      "label": "always true: becomes a check",
+      "style": "learn",
+      "to": "check"
+    },
+    {
+      "from": "other",
+      "label": "asks",
+      "style": "call",
+      "to": "role"
+    },
+    {
+      "from": "role",
+      "label": "proof",
+      "style": "data",
+      "to": "history"
+    },
+    {
+      "from": "lessons",
+      "label": "folded in",
+      "state": "removed",
+      "style": "learn",
+      "to": "role"
+    },
+    {
+      "from": "forget",
+      "style": "flow",
+      "to": "move"
+    },
+    {
+      "from": "move",
+      "style": "flow",
+      "to": "share"
+    },
+    {
+      "from": "share",
+      "style": "flow",
+      "to": "net"
+    }
+  ],
+  "groups": [
+    {
+      "h": 420,
+      "id": "mac",
+      "label": "On the Mac (works with the gateway down)",
+      "w": 900,
+      "x": 0,
+      "y": 0
+    },
+    {
+      "h": 330,
+      "id": "ahto",
+      "label": "ahto",
+      "w": 900,
+      "x": 0,
+      "y": 460
+    },
+    {
+      "h": 790,
+      "id": "later",
+      "label": "Later steps",
+      "w": 420,
+      "x": 940,
+      "y": 0
+    }
+  ],
+  "height": 806,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "Any agent program. It gets lessons, and writes one when it was corrected.",
+      "group": "mac",
+      "h": 120,
+      "id": "agent",
+      "kind": "agent",
+      "name": "Agent with a role",
+      "w": 260,
+      "x": 20,
+      "y": 50
+    },
+    {
+      "detail": "At the start, before a tool, at the second same error. At most three, each once in a session, again after compaction.",
+      "group": "mac",
+      "h": 140,
+      "id": "hook",
+      "kind": "app",
+      "name": "Term hook",
+      "state": "changed",
+      "w": 270,
+      "x": 320,
+      "y": 50
+    },
+    {
+      "detail": "One file. New kind: lesson, with when, proof, the owner's sentence and a scope.",
+      "group": "mac",
+      "h": 140,
+      "id": "journal",
+      "kind": "file",
+      "name": "Journal of the role",
+      "state": "changed",
+      "w": 250,
+      "x": 630,
+      "y": 50
+    },
+    {
+      "detail": "Rules, workflows, reactors. They warn; they hold a call only in a version the owner approved.",
+      "group": "mac",
+      "h": 130,
+      "id": "check",
+      "kind": "test",
+      "name": "Checks that exist",
+      "w": 270,
+      "x": 320,
+      "y": 260
+    },
+    {
+      "detail": "How often its moment came, how often the same correction came again.",
+      "group": "mac",
+      "h": 130,
+      "id": "count",
+      "kind": "test",
+      "name": "Did it help",
+      "state": "new",
+      "w": 260,
+      "x": 20,
+      "y": 260
+    },
+    {
+      "detail": "The signed log that exists. Same entry. The next holder reads it, in any folder.",
+      "group": "ahto",
+      "h": 130,
+      "id": "role",
+      "kind": "db",
+      "name": "Role record",
+      "state": "changed",
+      "w": 270,
+      "x": 320,
+      "y": 510
+    },
+    {
+      "detail": "Without the lease token it gets a number, no words.",
+      "group": "ahto",
+      "h": 110,
+      "id": "other",
+      "kind": "agent",
+      "name": "Another role",
+      "w": 260,
+      "x": 20,
+      "y": 510
+    },
+    {
+      "detail": "What happened. A lesson points into it. Its own lessons table is dropped.",
+      "group": "ahto",
+      "h": 130,
+      "id": "history",
+      "kind": "db",
+      "name": "History store (RFC 0053)",
+      "state": "changed",
+      "w": 250,
+      "x": 630,
+      "y": 510
+    },
+    {
+      "detail": "Planned on 23 December, never built. Folded into the role record.",
+      "group": "ahto",
+      "h": 100,
+      "id": "lessons",
+      "kind": "db",
+      "name": "Table history_lessons",
+      "state": "removed",
+      "w": 250,
+      "x": 630,
+      "y": 670
+    },
+    {
+      "detail": "The words leave the log and the files; the id and signature stay.",
+      "group": "later",
+      "h": 100,
+      "id": "forget",
+      "kind": "key",
+      "name": "2. Forget",
+      "w": 380,
+      "x": 960,
+      "y": 50
+    },
+    {
+      "detail": "Old notes become proposals, no bulk import. One clone, a worktree for each role, the SRE first.",
+      "group": "later",
+      "h": 120,
+      "id": "move",
+      "kind": "file",
+      "name": "3. Old notes, and the one-clone trial",
+      "w": 380,
+      "x": 960,
+      "y": 190
+    },
+    {
+      "detail": "One lesson, a tag or everything. A signed event; it can be ended.",
+      "group": "later",
+      "h": 110,
+      "id": "share",
+      "kind": "person",
+      "name": "4. Share with a project or a role",
+      "w": 380,
+      "x": 960,
+      "y": 350
+    },
+    {
+      "detail": "Waits for shared trees to sync (RFC 0056). What a peer received stays there.",
+      "group": "later",
+      "h": 110,
+      "id": "net",
+      "kind": "cloud",
+      "name": "5. Share with a network",
+      "w": 380,
+      "x": 960,
+      "y": 510
+    }
+  ],
+  "text": "Agent with a role (Any agent program. It gets lessons, and writes one when it was corrected.)\nTerm hook (At the start, before a tool, at the second same error. At most three, each once in a session, again after compaction.) (changed)\nJournal of the role (One file. New kind: lesson, with when, proof, the owner's sentence and a scope.) (changed)\nChecks that exist (Rules, workflows, reactors. They warn; they hold a call only in a version the owner approved.)\nDid it help (How often its moment came, how often the same correction came again.) (new)\nRole record (The signed log that exists. Same entry. The next holder reads it, in any folder.) (changed)\nAnother role (Without the lease token it gets a number, no words.)\nHistory store (RFC 0053) (What happened. A lesson points into it. Its own lessons table is dropped.) (changed)\nTable history_lessons (Planned on 23 December, never built. Folded into the role record.) (removed)\n2. Forget (The words leave the log and the files; the id and signature stay.)\n3. Old notes, and the one-clone trial (Old notes become proposals, no bulk import. One clone, a worktree for each role, the SRE first.)\n4. Share with a project or a role (One lesson, a tag or everything. A signed event; it can be ended.)\n5. Share with a network (Waits for shared trees to sync (RFC 0056). What a peer received stays there.)\nAgent with a role → Term hook: about to act\nTerm hook → Journal of the role: which fit? (new)\nJournal of the role → Role record: copied in the background\nTerm hook → Did it help: given (new)\nTerm hook → Checks that exist: always true: becomes a check\nAnother role → Role record: asks\nRole record → History store (RFC 0053): proof\nTable history_lessons → Role record: folded in (removed)\n2. Forget → 3. Old notes, and the one-clone trial\n3. Old notes, and the one-clone trial → 4. Share with a project or a role\n4. Share with a project or a role → 5. Share with a network",
+  "title": "Lessons in the role record",
+  "width": 1376
+}

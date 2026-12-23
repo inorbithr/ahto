@@ -61,6 +61,9 @@ found.
   tail (study 0102).
 - **The cause is logged at every unclean start**, not only in a loop (`Report.Cause`), and says
   when the cgroup did not do it (no out-of-memory kill counted, memory below the limit).
+  **Changed 2026-12-23:** the cgroup's count can no longer rule memory out, because a container gets a
+  new cgroup, and a count of 0, at every restart. Only the kernel's count for the whole machine can
+  (study 0102, "The machine ran out of memory").
 
 ## Alternatives
 

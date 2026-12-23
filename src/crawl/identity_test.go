@@ -108,6 +108,7 @@ func TestAnyKeyJudgesEveryRepositoryOfAName(t *testing.T) {
 		lake.RepositoryRow{RepoID: "2", IdentityKey: "file:/b/shared.git", DisplayName: "file:/b/shared.git"},
 		lake.RepositoryRow{RepoID: "3", IdentityKey: "github.com/acme/api", DisplayName: "github.com/acme/api", RemovedRun: &gone},
 	)
+	c.forgotten = []lake.Forgotten{{RepoID: "4", IdentityKey: "github.com/acme/old", DisplayName: "github.com/acme/old"}}
 	for _, tc := range []struct {
 		name, key string
 		want      bool
@@ -119,6 +120,10 @@ func TestAnyKeyJudgesEveryRepositoryOfAName(t *testing.T) {
 		{"api", "file:/a/shared", false},
 		{"", "github.com/acme/api", true},
 		{"none", "file:/a/shared", false},
+		{"4", "github.com/acme/old", true}, // taken out by gc: its id and its names still mean it
+		{"acme/old", "github.com/acme/old", true},
+		{"old", "github.com/acme/api", false},
+		{"", "github.com/acme/old", false}, // the lake holds none of its rows
 	} {
 		if got := c.AnyKey(tc.name, func(key string) bool { return key == tc.key }); got != tc.want {
 			t.Errorf("AnyKey(%q) for %s = %v, want %v", tc.name, tc.key, got, tc.want)

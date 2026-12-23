@@ -49,7 +49,7 @@ ahto storage status          # size of the tables, the mirrors and the index
 ahto repo list               # the repositories in the lake
 ahto repo show <repository>  # its remotes, refs and last crawls
 ahto repo rm <repository>    # remove it (its shared objects stay until a later gc)
-ahto storage gc              # delete what removed repositories left behind
+ahto storage gc              # delete what removed repositories left behind (their names stay in forgotten.json)
 ahto storage compact [table] # merge small files; with no table, those with more than --min-files files
 ahto storage derive          # bring the read models (tree_files, path_changes) up to date
 ahto storage verify          # check every file, row count and id index of the lake
