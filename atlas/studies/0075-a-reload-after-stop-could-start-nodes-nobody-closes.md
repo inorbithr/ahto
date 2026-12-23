@@ -25,3 +25,16 @@ summary: "stop() closed the nodes without the reload mutex, so a Reconfigure or 
 # Not proven
 
 A real SIGHUP delivered by the OS during stop (the test calls `Reload`, the SIGHUP body); no Linux run.
+
+## SIGHUP with P2P off (2026-12-23)
+
+Diagram: art-2172cfb9fd24d8c6c3df (artifacts/diagrams/ahto-storage-gc-bundle-install-and-reload-signal.json)
+
+With P2P off the gateway did not listen for `SIGHUP`, so the signal ended the process. A gateway
+never ends on `SIGHUP` now. With P2P off there is no running copy of the settings a reload would
+replace (`never_share` is handed to the gateway only with a network), so it logs one line that
+there is nothing to reload. Both cases use one helper, `onHangup` in `cli/p2p.go`.
+
+`TestServeBackground` sends the signal to a running gateway with P2P off and checks that it still
+answers. Not covered: a signal that arrives before the gateway has read its config or after it
+began to stop. Windows has no `SIGHUP`.

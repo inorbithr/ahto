@@ -21,6 +21,31 @@ import (
 	"github.com/inorbithr/ahto/src/safego"
 )
 
+// onHangup calls f on each SIGHUP until ctx is done or stop is called. While it listens,
+// SIGHUP does not end the process. stop returns once f is not running.
+func onHangup(ctx context.Context, name string, f func()) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	done := make(chan struct{})
+	safego.Go(name, func() {
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-hup:
+				f()
+			}
+		}
+	})
+	return func() {
+		signal.Stop(hup)
+		cancel()
+		<-done
+	}
+}
+
 // serveP2P starts the P2P nodes when p2p.enabled is set and reloads them on SIGHUP, and
 // after a call that saves a network (Reload). Bootstrap dials run in the background, so a
 // bootstrap peer that is down does not hold the gateway back. m is the node's identity
@@ -29,7 +54,10 @@ import (
 func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err error) {
 	cfg, _ := config.FromContext[Settings](ctx)
 	if !cfg.P2P.Enabled {
-		return nil, nil, func() {}, nil
+		// No node, and nothing holds never_share: a SIGHUP is only logged.
+		return nil, nil, onHangup(ctx, "SIGHUP with p2p off", func() {
+			log.Info().Msg("SIGHUP: p2p is off, there is nothing to reload")
+		}), nil
 	}
 	if len(cfg.P2P.Networks) == 0 {
 		_, err := cfg.P2P.Network("")
@@ -42,20 +70,9 @@ func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err
 		cancel()
 		return nil, nil, nil, err
 	}
-	hup := make(chan os.Signal, 1)
-	signal.Notify(hup, syscall.SIGHUP)
-	done := make(chan struct{})
-	safego.Go("p2p reload on SIGHUP", func() {
-		defer close(done)
-		for {
-			select {
-			case <-nodeCtx.Done():
-				return
-			case <-hup:
-				if err := r.srv.Reload(ctx); err != nil {
-					log.Error().Err(err).Msg("p2p: SIGHUP: the reload failed; before the swap the nodes are unchanged, after it a restarted network may be down")
-				}
-			}
+	stopHangup := onHangup(nodeCtx, "p2p reload on SIGHUP", func() {
+		if err := r.srv.Reload(ctx); err != nil {
+			log.Error().Err(err).Msg("p2p: SIGHUP: the reload failed; before the swap the nodes are unchanged, after it a restarted network may be down")
 		}
 	})
 	var once sync.Once
@@ -86,9 +103,8 @@ func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err
 			if pushSender != nil {
 				defer pushSender.Close()
 			}
-			signal.Stop(hup)
 			cancel()
-			<-done
+			stopHangup()
 			r.close()
 			if phoneLink != nil {
 				phoneLink.FlushAttest() // the counters not yet on disk
