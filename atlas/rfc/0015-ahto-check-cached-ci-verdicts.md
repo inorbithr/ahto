@@ -460,3 +460,24 @@ Diagram: art-1a378fef76c28609b96d (artifacts/diagrams/gate-files-need-the-owners
   failing `jq` or `grep` (red, never a pass), and the lint rule files. Against
   GitHub, read only: #1994 and #1975 are held (they change `mise.toml` and scripts, `mise.toml`
   and `ci/Dockerfile`), #1993 and #1992 pass. The workflow itself first runs after it is on `main`.
+
+## Update 2026-12-23: a test script without its tools is red (issue 2001)
+
+Diagram: art-2a921d0057923f6e341b (artifacts/diagrams/test-scripts-fail-when-a-tool-is-missing.json)
+
+- Found (2026-12-22, in a `check-full` log): `health:probe:test` was green in CI after 93 ms and had
+  tested nothing. The CI image has no `jq`, and the script then said "skipped" and ended with 0.
+- Why it was not seen: three scripts (`health-probe-test.sh`, `apt-probe-test.sh`,
+  `demo-header-check-test.sh`) meant to fail in CI and to skip on a developer's machine, and told the
+  two apart by the variable `CI`. `ahto check` gives every check a cleaned environment, so `CI` is
+  never set there. That is on purpose: a check must not depend on who started it.
+- Decided: a missing tool is a failure everywhere, with the tool's name in the message. The task
+  `health:probe:test` brings its own `jq` 1.8.2, as `gate-files:test` does.
+- Not chosen: passing `CI` to the checks. It would make a verdict depend on the machine, and one Go
+  test (`src/protocol/writeprobe_test.go`) fails on purpose when `CI` is set and no binary is given.
+- Looked at and left as they are: `tap-test.sh` (`brew style` runs only where Homebrew is) and
+  `scratch-run-test.sh` (one case needs an environment scan the system may not offer). Both say so in the log
+  and still run the rest of their cases.
+  `deploy-check.sh` goes on without `tflint`, but its task pins it, so CI always has it.
+- `gate-files-test.sh` now looks for `edited` inside the brackets of the trigger list. Before, the
+  comment on the same line was enough to pass.
