@@ -33,9 +33,9 @@ type Policy struct {
 	MemoryMB int      `json:"memory_mb,omitempty"` // 0 is no limit where the provider cannot enforce one
 	WallSec  int      `json:"wall_sec,omitempty"`  // run time bound; 0 is the run's own
 
-	// Sealed are paths inside Write that may not be made, written, moved or removed,
-	// whether or not they exist yet: a git folder's hooks, before there are any. A Read
-	// path does the same for one that exists.
+	// Sealed are names inside Write that may not be made, written, moved or removed,
+	// whether or not anything is there yet: a git folder's hooks before there are any, or
+	// the name of a link. A Read path does the same for what a name leads to.
 	Sealed []string `json:"sealed,omitempty"`
 	// GatePort is the loopback port of the caller's proxy, the one way out to other
 	// hosts; 0 is none. The proxy, not the provider, holds the program to Egress.
@@ -69,7 +69,7 @@ func (p Policy) Resolve() (Policy, error) {
 	p.Sockets = paths("sockets", p.Sockets)
 	var sealed []string
 	for _, path := range p.Sealed {
-		r, err := resolveMissing(path)
+		r, err := resolveName(path)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("sealed: %w", err))
 			continue
@@ -96,9 +96,9 @@ func resolvePath(path string) (string, error) {
 	return r, nil
 }
 
-// resolveMissing is resolvePath for a path that need not exist: the links of the part
-// that does are followed.
-func resolveMissing(path string) (string, error) {
+// resolveName is path with the links of its folder followed, as far as that exists. The
+// last name is kept as it is, there or not, a link or not: it is the name that is held.
+func resolveName(path string) (string, error) {
 	clean, err := CleanPath(path)
 	if err != nil {
 		return "", err
@@ -106,10 +106,13 @@ func resolveMissing(path string) (string, error) {
 	if clean != path {
 		return "", fmt.Errorf("path %q is not clean; write %q", path, clean)
 	}
-	rest := ""
-	for q := path; ; q = filepath.Dir(q) {
+	rest := filepath.Base(path)
+	for q := filepath.Dir(path); ; q = filepath.Dir(q) {
 		r, err := filepath.EvalSymlinks(q)
 		if err == nil {
+			if fi, err := os.Stat(r); err != nil || !fi.IsDir() {
+				return "", fmt.Errorf("path %q: %q is not a folder", path, q)
+			}
 			return filepath.Join(r, rest), nil
 		}
 		// A file in the middle of the path (ENOTDIR) is an error too.
@@ -120,7 +123,9 @@ func resolveMissing(path string) (string, error) {
 	}
 }
 
-// temporary are the shared temporary folders no program may write as a whole.
+// temporary are the shared temporary folders no program may write as a whole. The
+// caller's own, $TMPDIR, is one more: on macOS it is a folder of the user that every
+// program of theirs shares. A run writes a folder of its own below them.
 var temporary = []string{"/tmp", "/var/tmp", "/dev/shm"}
 
 // Validate refuses a policy a provider must not apply. p is as Resolve answers it: a path
@@ -156,7 +161,7 @@ func (p Policy) Validate(protected ...string) error {
 			}
 			for _, d := range protected {
 				// Both ways: a path below the folder, and one that holds it.
-				if d != "" && (inside(path, d) || exists(d) && inside(d, path)) {
+				if d != "" && (inside(path, d) || inside(d, path)) {
 					bad("%s: %q reaches %q, where ahto keeps its keys and data", field, path, d)
 				}
 			}
@@ -171,7 +176,7 @@ func (p Policy) Validate(protected ...string) error {
 		if home != "" && inside(home, path) {
 			bad("write: %q holds the whole home folder", path)
 		}
-		for _, t := range temporary {
+		for _, t := range append(slices.Clone(temporary), filepath.Clean(os.TempDir())) {
 			if exists(t) && inside(t, path) {
 				bad("write: %q holds the whole of %s; give a folder of its own", path, t)
 			}
@@ -221,7 +226,7 @@ func (p Policy) Validate(protected ...string) error {
 		}
 	}
 	for _, path := range p.Sealed {
-		if r, err := resolveMissing(path); err != nil {
+		if r, err := resolveName(path); err != nil {
 			bad("sealed: %w", err)
 		} else if r != path {
 			bad("sealed: path %q is a link to %q", path, r)

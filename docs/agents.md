@@ -516,6 +516,11 @@ while its hooks, `info` and config stay read only, also the ones that do not exi
 run in a linked worktree may write the config). So `git remote add`, `git push -u` and
 `git branch -u` fail inside, and `git gc` cannot write `info/refs`.
 
+Every writable folder that is a repository is held this way, as are `config.worktree` and
+`commondir` in each of its git folders, there or not, and a name that is a link together with what
+it leads to. No policy reaches what ahto's settings or `AHTO_*_FILE` variables name, or the whole
+of `/tmp` or `$TMPDIR`.
+
 Inside the sandbox a program reads the system, the tools and what the policy names, writes the
 folder, the policy's `write` folders and a `TMPDIR` of its own, and signals and inspects only its
 own processes. It cannot start a program outside the sandbox, use the clipboard or read a stored

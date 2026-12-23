@@ -44,16 +44,6 @@ func sandboxCapabilities(cfg Settings, version string) []string {
 	return sandbox.CapabilityNames(active, set.Mode == agent.OSSandboxRequire, cfg.Agents.RunAs != "")
 }
 
-// protectedPaths are what no sandboxed program reads or writes, besides the data folder:
-// the node's keys and the owner's key file.
-func protectedPaths(cfg Settings) []string {
-	out := []string{cfg.P2P.Dir, cfg.Identity.OwnerKeyFile}
-	for _, n := range cfg.P2P.Networks {
-		out = append(out, filepath.Dir(cfg.P2P.KeyPath(n)))
-	}
-	return slices.DeleteFunc(out, func(p string) bool { return p == "" })
-}
-
 // policyFile is what --policy may add to the default policy.
 type policyFile struct {
 	Read       []string `json:"read"`
@@ -107,12 +97,13 @@ func sandboxStart(cfg Settings, version, dir, file string, argv []string) (sandb
 	if dir, err = filepath.Abs(dir); err != nil {
 		return none, err
 	}
+	// The file's folders go in with the settings', so that a repository among them is held.
+	set.Read = append(slices.Clone(set.Read), add.Read...)
+	set.Write = append(slices.Clone(set.Write), add.Write...)
 	p, err := agent.DefaultPolicy(set, agent.Task{Dir: dir}, "", runtime.GOOS)
 	if err != nil {
 		return none, err
 	}
-	p.Read = append(p.Read, add.Read...)
-	p.Write = append(p.Write, add.Write...)
 	p.Egress = append(p.Egress, add.Hosts...)
 	slices.Sort(p.Egress)
 	p.Egress = slices.Compact(p.Egress)
@@ -120,7 +111,7 @@ func sandboxStart(cfg Settings, version, dir, file string, argv []string) (sandb
 	if p, err = p.Resolve(); err != nil {
 		return none, err
 	}
-	if err := p.Validate(protectedPaths(cfg)...); err != nil {
+	if err := p.Validate(protectedPaths(cfg, cfg.Env)...); err != nil {
 		return none, err
 	}
 	// A program named by a path is that file seen from the folder, not from here.
