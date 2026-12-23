@@ -13,8 +13,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 if ! command -v python3 >/dev/null || ! command -v curl >/dev/null; then
-	[[ -n ${CI:-} ]] && { echo "demo-header-check-test: FAIL: python3 or curl missing in CI" >&2; exit 1; }
-	echo "demo-header-check-test: python3 or curl missing, skipped"; exit 0
+	echo "demo-header-check-test: FAIL: python3 or curl missing" >&2; exit 1
 fi
 w=$(mktemp -d); chmod 700 "$w"
 srv=

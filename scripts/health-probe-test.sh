@@ -6,8 +6,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 command -v python3 >/dev/null && command -v jq >/dev/null && command -v curl >/dev/null || {
-	[[ -n ${CI:-} ]] && { echo "health-probe-test: FAIL: python3, curl or jq missing in CI" >&2; exit 1; }
-	echo "health-probe-test: python3, curl or jq missing, skipped"; exit 0
+	echo "health-probe-test: FAIL: python3, curl or jq missing" >&2; exit 1
 }
 w=$(mktemp -d); chmod 700 "$w"
 srv=

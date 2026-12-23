@@ -394,7 +394,7 @@ run = "scripts/build-race-test.sh"
 
 # Proves scripts/apt-probe.sh (#602, and its --compare of two names, RFC 0055), the URL checks and the host input of
 # scripts/public-safety.sh against signed InRelease files served on a free loopback port;
-# needs gpg and gpgv: skips without them on a dev machine, fails when CI is set. Run by the
+# needs gpg and gpgv and fails without them, on a dev machine and in CI. Run by the
 # apt:probe:test entry of ci/checks.json (not by `mise run check`, which CI does not call).
 [tasks."apt:probe:test"]
 description = "Prove the APT InRelease probe: healthy case and every failure, with a throwaway key"
@@ -410,6 +410,7 @@ run = "scripts/demo-header-check-test.sh"
 # gateway on loopback (python3, curl, jq). Run by the health:probe:test entry of ci/checks.json.
 [tasks."health:probe:test"]
 description = "Prove the health probe: each alert rule of #1418 against a fake gateway"
+tools = { jq = "1.8.2" }
 run = "scripts/health-probe-test.sh"
 
 # Proves scripts/wait-ready.sh, the deploy's wait for /readyz, against a fake gateway on loopback
