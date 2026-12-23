@@ -7,6 +7,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -77,8 +78,10 @@ func (r *Repo) RunJobs(ctx context.Context, list []Job, n int, out io.Writer) []
 			defer func() { <-slots }()
 			start := r.now()
 			cmd := exec.CommandContext(ctx, j.Args[0], j.Args[1:]...) //nolint:gosec // G204: a test runner the caller planned from the repository's own tests; no shell
-			res := r.execute(w, j.Name, filepath.Join(r.Dir, j.Dir), cmd, start)
+			see, noTests := watchTests(j)
+			res := r.execute(w, j.Name, filepath.Join(r.Dir, j.Dir), cmd, start, see)
 			if res.Err == nil {
+				res.NoTests = noTests()
 				w.line(j.Name, fmt.Sprintf("pass in %s", res.Took.Round(time.Millisecond)))
 			}
 			results[i] = res
@@ -88,12 +91,47 @@ func (r *Repo) RunJobs(ctx context.Context, list []Job, n int, out io.Writer) []
 	return results
 }
 
+// goNoTests is go test's line for a package it ran no test of; cargoRan is cargo's count
+// line, one per test target.
+var (
+	goNoTests = regexp.MustCompile(`^(?:\?|ok)\s+(\S+)\s.*\[no (?:test files|tests to run)\]`)
+	cargoRan  = regexp.MustCompile(`^running (\d+) tests?$`)
+)
+
+// watchTests reads the output of a test job for tests that did not run, since go and cargo
+// pass then: see takes each line, noTests answers what ran none. A go package is judged
+// alone; cargo only as a whole, as it prints 0 for every target a name filter misses.
+func watchTests(j Job) (see func(string), noTests func() []string) {
+	var empty []string
+	targets, ran := 0, false
+	see = func(line string) {
+		switch j.Args[0] {
+		case "go":
+			if m := goNoTests.FindStringSubmatch(line); m != nil {
+				empty = append(empty, m[1])
+			}
+		case "cargo":
+			if m := cargoRan.FindStringSubmatch(line); m != nil {
+				targets++
+				ran = ran || m[1] != "0"
+			}
+		}
+	}
+	return see, func() []string {
+		if targets > 0 && !ran {
+			return []string{j.Name}
+		}
+		return empty
+	}
+}
+
 // execute runs cmd in dir with the check environment, its output prefixed with name, and
 // says when it failed. It is the one place a check or a job is started.
-func (r *Repo) execute(w *prefixed, name, dir string, cmd *exec.Cmd, start time.Time) Result {
+func (r *Repo) execute(w *prefixed, name, dir string, cmd *exec.Cmd, start time.Time, see func(string)) Result {
 	cmd.Dir = dir
 	cmd.Env = r.environ()
 	pw := w.writer(name)
+	pw.see = see
 	cmd.Stdout, cmd.Stderr = pw, pw
 	err := cmd.Run()
 	pw.flush()

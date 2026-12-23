@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +15,10 @@ import (
 	"github.com/inorbithr/ahto/src/source"
 )
 
+// exitNotSure ends `ahto check affected` when it does not know that the tests it ran cover
+// the change: a CI runs the whole suite on it.
+const exitNotSure = 3
+
 // checkAffectedCommand is `ahto check affected`: the tests relevant_tests finds for the
 // change since the merge base with --base, run with the check environment (RFC 0042, G20).
 func checkAffectedCommand() *ucli.Command {
@@ -22,7 +27,9 @@ func checkAffectedCommand() *ucli.Command {
 		Usage: "run the tests the change since the base can reach",
 		Description: "Reads the change against the merge base with --base (committed, staged, unstaged and untracked files), " +
 			"asks relevant_tests at that merge base which tests reach it, and runs them: one go test per package with -run, " +
-			"one pytest with the test ids. A changed test file runs whole. The lake must hold the merge base (ahto crawl).",
+			"one pytest with the test ids. A changed test file runs whole. The lake must hold the merge base (ahto crawl). " +
+			"Exit 0: the change is covered by tests that passed, or is docs only. Exit 1: a test failed, or an error. " +
+			"Exit 3: not sure the change is covered, or a test command ran no test; run the whole suite.",
 		Flags: []ucli.Flag{
 			repoFlag(),
 			&ucli.StringFlag{Name: "base", Usage: "the branch the change is against; default origin/HEAD, else main, else master"},
@@ -58,25 +65,35 @@ func checkAffected(ctx context.Context, cmd *ucli.Command) error {
 	}
 	args, err := changeArgs(ch)
 	if err != nil {
-		return err
+		return notSure(err.Error())
 	}
 	args["limit"] = strconv.Itoa(function.MaxBuiltinRows)
+	args["reaches"] = "yes"
 	hits, err := affectedTests(ctx, cmd, ch.MergeBase, args)
 	if err != nil {
 		return fmt.Errorf("relevant_tests at %s (the merge base with %s): %w; run `ahto crawl` if the lake does not have it", short(ch.MergeBase), base, err)
 	}
 	if len(hits) >= function.MaxBuiltinRows {
-		return fmt.Errorf("the change reaches %d tests or more; run the whole suite", function.MaxBuiltinRows)
+		return notSure(fmt.Sprintf("the change reaches %d tests or more", function.MaxBuiltinRows))
 	}
-	jobs, notes := checkrun.PlanTests(root, hits, changed)
+	jobs, notes, unsure := checkrun.PlanTests(root, hits, changed, ch.Deleted)
 	for _, n := range notes {
 		if _, err := fmt.Fprintln(errw, "ahto check affected: "+n); err != nil {
 			return err
 		}
 	}
+	// sure ends the command after what could run has run.
+	sure := func() error {
+		if len(unsure) == 0 {
+			return nil
+		}
+		return notSure(strings.Join(unsure, "; "))
+	}
 	if len(jobs) == 0 {
-		_, err := fmt.Fprintln(out, "ahto check affected: no tests reach this change")
-		return err
+		if _, err := fmt.Fprintln(out, "ahto check affected: no tests reach this change"); err != nil {
+			return err
+		}
+		return sure()
 	}
 	if cmd.Bool("dry-run") {
 		for _, j := range jobs {
@@ -84,28 +101,49 @@ func checkAffected(ctx context.Context, cmd *ucli.Command) error {
 				return err
 			}
 		}
-		return nil
+		return sure()
 	}
 	start := time.Now()
 	failed := 0
+	var noTests []string
 	for _, res := range r.RunJobs(ctx, jobs, cmd.Int("jobs"), out) {
 		if res.Err != nil {
 			failed++
 		}
+		noTests = append(noTests, res.NoTests...)
+	}
+	// A pass that ran no test says nothing about the change.
+	if len(noTests) > 0 {
+		unsure = append(unsure, "no test ran in "+strings.Join(noTests, ", "))
 	}
 	msg := fmt.Sprintf("ahto check affected: %d passed, %d failed in %s", len(jobs)-failed, failed, time.Since(start).Round(time.Millisecond))
 	if failed > 0 {
+		// A failure is the answer; the doubt is still said.
+		if len(unsure) > 0 {
+			msg += "\n" + notSure(strings.Join(unsure, "; ")).Error()
+		}
 		return ucli.Exit(msg, 1)
 	}
-	_, err = fmt.Fprintln(out, msg)
-	return err
+	if _, err := fmt.Fprintln(out, msg); err != nil {
+		return err
+	}
+	return sure()
+}
+
+// notSure is the exit of a run that cannot say the change is tested.
+func notSure(reason string) ucli.ExitCoder {
+	// The reasons of changeArgs already end with the advice.
+	reason = strings.TrimSuffix(reason, "; run the whole suite")
+	reason = strings.TrimSuffix(reason, ", or run the whole suite")
+	return ucli.Exit("ahto check affected: not sure: "+reason+"; run the whole suite", exitNotSure)
 }
 
 // changeArgs are relevant_tests' change args: the diff and the untracked files as paths,
 // or every changed path when the diff has more ranges than impact reads. A change past
 // that cap even as paths is refused, since the answer would be most of the tree.
 func changeArgs(ch checkrun.Change) (map[string]string, error) {
-	if strings.Count(ch.Diff, "\n@@ ")+len(ch.Untracked) <= source.MaxImpactRanges {
+	// A diff with no range (binary files, a mode change) names its files by path.
+	if n := strings.Count(ch.Diff, "\n@@ ") + len(ch.Untracked); n > 0 && n <= source.MaxImpactRanges {
 		// relevant_tests splits paths on commas and white space, so an untracked file
 		// named with one would silently lose its tests.
 		for _, p := range ch.Untracked {
@@ -115,7 +153,7 @@ func changeArgs(ch checkrun.Change) (map[string]string, error) {
 		}
 		return map[string]string{"diff": ch.Diff, "paths": joinPaths(ch.Untracked)}, nil
 	}
-	all := append(append([]string{}, ch.Paths...), ch.Untracked...)
+	all := slices.Concat(ch.Paths, ch.Deleted, ch.Untracked)
 	if len(all) > source.MaxImpactRanges {
 		return nil, fmt.Errorf("the change has more than %d files; run the whole suite", source.MaxImpactRanges)
 	}
@@ -148,7 +186,11 @@ func affectedTests(ctx context.Context, cmd *ucli.Command, at string, args map[s
 		}
 		hits = make([]checkrun.Hit, 0, len(rows))
 		for _, row := range rows {
-			hits = append(hits, checkrun.Hit{Path: text(row["path"]), Test: text(row["test"]), Why: text(row["why"]), Command: text(row["command"])})
+			h := checkrun.Hit{Path: text(row["path"]), Test: text(row["test"]), Why: text(row["why"]), Command: text(row["command"])}
+			if r := text(row["reaches"]); r != "" {
+				h.Reaches = strings.Split(r, "\n")
+			}
+			hits = append(hits, h)
 		}
 		return nil
 	})

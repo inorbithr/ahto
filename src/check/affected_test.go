@@ -67,7 +67,7 @@ func TestPlanTests(t *testing.T) {
 		{Path: "crate/src/lib.rs", Test: "tests::two", Command: "cargo test --manifest-path crate/Cargo.toml tests::two"},
 		{Path: "a/a_test.go", Command: "go test ./a", Why: "in the directory of the change"},
 	}
-	jobs, notes := PlanTests(root, hits, []string{"c/c.go", "c/c_test.go", "a/a.go"})
+	jobs, notes, _ := PlanTests(root, hits, []string{"c/c.go", "c/c_test.go", "a/a.go"}, nil)
 	want := []Job{
 		{Name: "cargo --test api", Args: []string{"cargo", "test", "--test", "api", "--", "it_works"}},
 		{Name: "cargo crate", Dir: "crate", Args: []string{"cargo", "test", "--", "tests::one", "tests::two"}},
@@ -88,20 +88,20 @@ func TestPlanTests(t *testing.T) {
 	}
 
 	// Names alone stay a -run list, sorted.
-	jobs, _ = PlanTests(root, []Hit{goHit("a/b_test.go", "TestZ"), goHit("a/a_test.go", "TestA")}, nil)
+	jobs, _, _ = PlanTests(root, []Hit{goHit("a/b_test.go", "TestZ"), goHit("a/a_test.go", "TestA")}, nil, nil)
 	if len(jobs) != 1 || strings.Join(jobs[0].Args, " ") != "go test ./a -run ^(TestA|TestZ)$" {
 		t.Errorf("names = %+v", jobs)
 	}
 	// A module at the root of a package dir runs as ./ in it; nothing to run is no job.
-	jobs, _ = PlanTests(tree(t, "tools/go.mod", "tools/t_test.go"), []Hit{goHit("tools/t_test.go", "")}, nil)
+	jobs, _, _ = PlanTests(tree(t, "tools/go.mod", "tools/t_test.go"), []Hit{goHit("tools/t_test.go", "")}, nil, nil)
 	if len(jobs) != 1 || jobs[0].Dir != "tools" || strings.Join(jobs[0].Args, " ") != "go test ./" {
 		t.Errorf("module root = %+v", jobs)
 	}
-	if jobs, notes = PlanTests(root, nil, []string{"a/a.go", "README.md"}); jobs != nil || notes != nil {
+	if jobs, notes, _ = PlanTests(root, nil, []string{"a/a.go", "README.md"}, nil); jobs != nil || notes != nil {
 		t.Errorf("no tests = %+v %q", jobs, notes)
 	}
 	// A changed Python test file runs whole, in either naming.
-	jobs, _ = PlanTests(tree(t, "q/test_a.py", "q/b_test.py"), nil, []string{"q/b_test.py", "q/test_a.py", "q/a.py"})
+	jobs, _, _ = PlanTests(tree(t, "q/test_a.py", "q/b_test.py"), nil, []string{"q/b_test.py", "q/test_a.py", "q/a.py"}, nil)
 	if len(jobs) != 1 || strings.Join(jobs[0].Args, " ") != "pytest q/b_test.py q/test_a.py" {
 		t.Errorf("python files = %+v", jobs)
 	}
@@ -155,6 +155,9 @@ func TestChange(t *testing.T) {
 	if want := []string{"a/a.go", "b/b.go", "new.go"}; !slices.Equal(c.Paths, want) {
 		t.Errorf("paths = %q, want %q", c.Paths, want)
 	}
+	if want := []string{"del.go", "old.go"}; !slices.Equal(c.Deleted, want) {
+		t.Errorf("deleted = %q, want %q", c.Deleted, want)
+	}
 	if want := []string{"new file_test.go"}; !slices.Equal(c.Untracked, want) {
 		t.Errorf("untracked = %q, want %q", c.Untracked, want)
 	}
@@ -187,7 +190,7 @@ func BenchmarkPlanTests(b *testing.B) {
 	root := tree(b, append(files, "go.mod")...)
 	b.ReportAllocs()
 	for b.Loop() {
-		if jobs, _ := PlanTests(root, hits, nil); len(jobs) != 200 {
+		if jobs, _, _ := PlanTests(root, hits, nil, nil); len(jobs) != 200 {
 			b.Fatal(len(jobs))
 		}
 	}
@@ -212,5 +215,33 @@ func BenchmarkChange(b *testing.B) {
 		if c, err := r.Change(b.Context(), "main"); err != nil || len(c.Paths) != 2 || len(c.Untracked) != 1 {
 			b.Fatal(c, err)
 		}
+	}
+}
+
+// A changed file is covered by a job that runs a test reaching it, or runs it whole as a
+// test file; docs need no test.
+func TestPlanTestsUnsure(t *testing.T) {
+	root := tree(t, "a/a.go", "a/a_test.go", "a/b.go", "README.md", "docs/guide.md", "examples/run.py", "history.py", "conftest.py", "q/test_q.py", "j/x.test.js")
+	hits := []Hit{
+		{Path: "a/a_test.go", Test: "TestA", Command: "go test ./a -run '^TestA$'", Reaches: []string{"a/a.go", "old.go"}},
+		{Path: "a/a_test.go", Why: "in the directory of the change", Command: "go test ./a"},
+	}
+	_, _, unsure := PlanTests(root, hits, []string{"a/a.go", "q/test_q.py", "README.md", "docs/guide.md"}, []string{"old.go", "gone.md"})
+	if len(unsure) != 0 {
+		t.Errorf("all covered: unsure = %q", unsure)
+	}
+	_, _, unsure = PlanTests(root, hits, []string{"a/b.go", "examples/run.py", "history.py", "conftest.py"}, []string{"c.go"})
+	if want := []string{"no test is known to cover a/b.go, examples/run.py, history.py, conftest.py, c.go"}; !slices.Equal(unsure, want) {
+		t.Errorf("unsure = %q, want %q", unsure, want)
+	}
+	hits = []Hit{
+		{Path: "j/x.test.js"},
+		{Path: "a/a_test.go", Command: "go test ./a", Reaches: []string{"a/a.go"}},
+		{Path: "gone_test.go", Command: "go test ./"},
+		{Path: "old_test.go", Command: "go test ./"},
+	}
+	_, _, unsure = PlanTests(root, hits, []string{"a/a.go"}, []string{"old_test.go"})
+	if want := []string{"no test is known to cover old_test.go", "cannot run j/x.test.js, gone_test.go"}; !slices.Equal(unsure, want) {
+		t.Errorf("unsure = %q, want %q", unsure, want)
 	}
 }

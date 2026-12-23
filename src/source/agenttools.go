@@ -120,13 +120,16 @@ func (s *Server) agentTools() []function.Builtin {
 			Name: "relevant_tests", Title: "Relevant tests", Category: function.CategoryQuality, Pure: true,
 			Description: "The tests to run for a change (a diff, paths, a symbol name or a directory, read as impact reads them): the tests that call or use a changed symbol, nearest first, " +
 				"then the other test files in the changed directories. command is the line that runs it: go test, pytest, cargo test (with --manifest-path of the nearest Cargo.toml), or cd <package> && npx vitest run or npx jest on the test file (with -t '<title>' when the test is an it() or test() title that is plain words), gradle test --tests or mvn test -Dtest for Java and Kotlin, dotnet test --filter for C#, ctest -R for C and C++ (each from the nearest build file); only when the package shows its runner, and a name that is not plain words adds no filter; empty for other languages or when unsure. Rust tests inside src (mod tests, #[test]) and calls from tests/*.rs into another crate's src count.",
-			Tags:   []string{"agent", "tests", "change", "diff", "blast-radius", "review"},
-			Params: append(append([]function.Param{}, changeParams...), limitParam(200)),
+			Tags: []string{"agent", "tests", "change", "diff", "blast-radius", "review"},
+			Params: append(append([]function.Param{}, changeParams...), limitParam(200),
+				function.Param{Name: "reaches", Type: function.ParamChoice, Choices: []string{"no", "yes"}, Default: "no",
+					Description: "yes: fill the reaches column"}),
 			Columns: []function.Col{pathCol,
 				{Name: "line", Type: function.Int, Description: "the first line in the file that calls or uses the change; empty for a test file taken from the directory"},
 				{Name: "test", Type: function.Text, Description: "the test function that calls or uses the change; empty when none is known"},
 				{Name: "why", Type: function.Text, Description: "why the test is listed: calls or uses a changed symbol, or in the directory of the change; not_found: and a hint when nothing matched"},
-				{Name: "command", Type: function.Text, Description: "the go test, pytest, cargo test, npx vitest/jest, gradle, mvn, dotnet test or ctest line that runs it; empty for other languages"}},
+				{Name: "command", Type: function.Text, Description: "the go test, pytest, cargo test, npx vitest/jest, gradle, mvn, dotnet test or ctest line that runs it; empty for other languages"},
+				{Name: "reaches", Type: function.Text, Description: "with reaches=yes, the changed files whose symbols this test calls or uses, one per line; empty for a test taken from the directory"}},
 		}, agentQuery(relevantTests)),
 	}, s.runTools()...)
 }
@@ -1869,7 +1872,7 @@ func (x typeScope) query(name string) string {
 		join = `(c.sc <> '' AND ` + join + `) OR (c.sc = '' AND ` + folder("t.path") + ` = ` + folder("c.path") + `
     AND NOT regexp_matches(t.text, '` + x.scope + `'))`
 	}
-	return `SELECT t.path, 'names ' || c.ty || ` + where + ` AS why
+	return `SELECT t.path, 'names ' || c.ty || ` + where + ` AS why, c.path AS d_path
 FROM (SELECT * FROM (SELECT ch.path, regexp_extract(bc.text, '` + x.scope + `', 1) AS sc,
       unnest(list_distinct(list_append(regexp_extract_all(bc.text, '` + x.decl + `', 1), regexp_replace(ch.path, '^.*/|` + x.ext + `', '', 'g')))) AS ty
     FROM (` + changed + `) ch JOIN f ON f.path = ch.path JOIN blob_contents bc ON bc.blob_oid = f.oid
@@ -1885,15 +1888,15 @@ JOIN (SELECT f.path, bc.text FROM f JOIN blob_contents bc ON bc.blob_oid = f.oid
 // in name when the invocation says it, else empty). A call in the macro's body reaches every
 // test the macro makes, and a call in an invocation's arguments the tests of that invocation,
 // each at the invocation's line. A test of no known name is left to the whole-file rule.
-const macroTests = `SELECT cc.path, mc.start_line::BIGINT AS line, mc.name AS test, 'function' AS tk, 'calls ' || cc.d_name AS why, 0 AS near, true AS forced
+const macroTests = `SELECT cc.path, mc.start_line::BIGINT AS line, mc.name AS test, 'function' AS tk, 'calls ' || cc.d_name AS why, 0 AS near, true AS forced, cc.d_path
 FROM cc JOIN imports md ON md.blob_oid = cc.blob_oid AND md.kind = 'test_macro_def' AND cc.start_byte BETWEEN md.start_byte AND md.end_byte
 JOIN imports mc ON mc.blob_oid = cc.blob_oid AND mc.kind = 'test_macro_call' AND mc.path = md.name AND mc.name <> ''
 UNION ALL
-SELECT cc.path, mc.start_line::BIGINT, mc.name, 'function', 'calls ' || cc.d_name, 0, true
+SELECT cc.path, mc.start_line::BIGINT, mc.name, 'function', 'calls ' || cc.d_name, 0, true, cc.d_path
 FROM cc JOIN imports mc ON mc.blob_oid = cc.blob_oid AND mc.kind = 'test_macro_call' AND mc.name <> ''
   AND cc.start_byte BETWEEN mc.start_byte AND mc.end_byte
 UNION ALL
-SELECT x.cpath, x.line, x.cname, 'function', 'calls ' || cc.d_name, 0, true
+SELECT x.cpath, x.line, x.cname, 'function', 'calls ' || cc.d_name, 0, true, cc.d_path
 FROM cc JOIN mx x ON x.d_blob = cc.blob_oid AND cc.start_byte BETWEEN x.ds AND x.de AND x.cname <> ''`
 
 // macroLinks is mx: the invocations of a macro that sit in another Rust file than its
@@ -1992,39 +1995,45 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 			inFile += ` OR EXISTS (SELECT 1 FROM rmu WHERE rmu.path = u.path AND u.start_byte BETWEEN rmu.s AND rmu.e)`
 			p.sql("mt", macroTests)
 			mt = `
-  UNION ALL SELECT path, line, test, tk, why, near, forced, NULL::BIGINT FROM mt`
+  UNION ALL SELECT path, line, test, tk, why, near, forced, NULL::BIGINT, d_path FROM mt`
 		}
 	}
 	cs := ""
 	if names != "" {
 		cs = `
-  UNION ALL SELECT path, NULL::BIGINT, NULL::VARCHAR, 'file', why, 2, false, NULL::BIGINT FROM csn`
+  UNION ALL SELECT path, NULL::BIGINT, NULL::VARCHAR, 'file', why, 2, false, NULL::BIGINT, d_path FROM csn`
+	}
+	// reaches is which changed files a test reaches, asked for by `ahto check affected` so
+	// it knows the files no test covers.
+	reaches := "NULL::VARCHAR"
+	if call.Args["reaches"] == "yes" {
+		reaches = `string_agg(DISTINCT d_path, chr(10) ORDER BY d_path)`
 	}
 	p.sql("linked", `SELECT path, min(line)::BIGINT AS line, nullif(test, '') AS test, string_agg(DISTINCT why, ', ' ORDER BY why) AS why, min(near) AS near,
-  bool_or(tk = 'test') AS title
-FROM (SELECT path, line, caller AS test, ckind AS tk, 'calls ' || d_name AS why, near, false AS forced, start_byte::BIGINT AS start_byte FROM callers
-  UNION ALL SELECT path, line, "user", ukind, 'uses ' || d_name, 0, false, NULL::BIGINT FROM refs`+cs+mt+`) u
+  bool_or(tk = 'test') AS title, `+reaches+` AS reaches
+FROM (SELECT path, line, caller AS test, ckind AS tk, 'calls ' || d_name AS why, near, false AS forced, start_byte::BIGINT AS start_byte, d_path FROM callers
+  UNION ALL SELECT path, line, "user", ukind, 'uses ' || d_name, 0, false, NULL::BIGINT, d_path FROM refs`+cs+mt+`) u
 WHERE (forced OR `+isTestFile("path", need)+inFile+`) GROUP BY path, test`)
-	rows := `SELECT 0 AS o, 0 AS near, path, NULL::BIGINT AS line, name AS test, 'not_found: ' || detail AS why, false AS title FROM nf
+	rows := `SELECT 0 AS o, 0 AS near, path, NULL::BIGINT AS line, name AS test, 'not_found: ' || detail AS why, false AS title, NULL::VARCHAR AS reaches FROM nf
   UNION ALL
-  SELECT 1, near, path, line, test, why, title FROM linked
+  SELECT 1, near, path, line, test, why, title, reaches FROM linked
   UNION ALL
-  SELECT 2, 99, f.path, NULL, NULL, 'in the directory of the change', false
+  SELECT 2, 99, f.path, NULL, NULL, 'in the directory of the change', false, NULL::VARCHAR
   FROM f WHERE ` + isTestFile("f.path", need) + ` AND ` + dirOf("f.path") + ` IN (SELECT ` + dirOf("path") + ` FROM chg)
     AND f.path NOT IN (SELECT path FROM linked)`
 	// cut is the rows, nearest first and cut to the limit; the commands are built after the
 	// cut, so a regex runs on at most limit rows and not on every candidate row.
-	cut := `SELECT o, near, path, line, test, why, title FROM (
+	cut := `SELECT o, near, path, line, test, why, title, reaches FROM (
   ` + rows + `
 ) ORDER BY o, near, path, line NULLS FIRST LIMIT ` + limit(call)
 	if !need {
 		// A Go or Python tree: no manifest stage and no join; a projection keeps the order of the cut.
-		return `SELECT path, line, test, why, CASE WHEN o = 0 THEN NULL ELSE ` + testCommand("path", "test", "false", false) + ` END AS command FROM (` + cut + `)`, nil, nil
+		return `SELECT path, line, test, why, CASE WHEN o = 0 THEN NULL ELSE ` + testCommand("path", "test", "false", false) + ` END AS command, reaches FROM (` + cut + `)`, nil, nil
 	}
 	p.sql("rt", cut)
 	p.sql("manifests", manifests)
 	p.sql("near_manifests", nearManifests)
-	return `SELECT rt.path, rt.line, rt.test, rt.why, CASE WHEN rt.o = 0 THEN NULL ELSE ` + testCommand("rt.path", "rt.test", "rt.title", true) + ` END AS command
+	return `SELECT rt.path, rt.line, rt.test, rt.why, CASE WHEN rt.o = 0 THEN NULL ELSE ` + testCommand("rt.path", "rt.test", "rt.title", true) + ` END AS command, rt.reaches
 FROM ` + nearJoin + ` ORDER BY rt.o, rt.near, rt.path, rt.line NULLS FIRST`, nil, nil
 }
 
