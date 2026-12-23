@@ -1,0 +1,14 @@
+{
+ "name": "bad-06-no-acceptance",
+ "why": "Nobody can say when it is done.",
+ "want": [
+  "acceptance"
+ ],
+ "input": {
+  "to": "ready",
+  "title": "The search finds words with accents",
+  "body": "**Must**\nM1 A search without accents finds the word with accents.\n**Today** `src/cart.rs:20` compares bytes.",
+  "acceptance": [],
+  "evidence": []
+ }
+}

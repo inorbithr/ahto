@@ -42,6 +42,7 @@ func (st *Store) AddTask(ctx context.Context, req *taskv1.AddTaskRequest) (*task
 		return nil, err
 	}
 	var out *row
+	var points []*taskv1.FormPoint
 	err = st.write(ctx, func(w *writer) error {
 		parent := req.GetParentId()
 		if parent != "" {
@@ -54,6 +55,16 @@ func (st *Store) AddTask(ctx context.Context, req *taskv1.AddTaskRequest) (*task
 			}
 			if err := openParent(p); err != nil {
 				return err
+			}
+		}
+		mode, err := w.formMode(parent)
+		if err != nil {
+			return err
+		}
+		if mode != "" {
+			points = checkForm(req.GetTitle(), req.GetBody(), req.GetAcceptance())
+			if bad := refusing(points); mode == formRefuse && state != "backlog" && len(bad) > 0 {
+				return incomplete(bad, " A task is added as backlog whatever it says; a group is added as backlog first, then its children.")
 			}
 		}
 		id := ulid.New(time.Now())
@@ -85,7 +96,7 @@ func (st *Store) AddTask(ctx context.Context, req *taskv1.AddTaskRequest) (*task
 	if err != nil {
 		return nil, err
 	}
-	return &taskv1.AddTaskResponse{Task: out.proto()}, nil
+	return &taskv1.AddTaskResponse{Task: out.proto(), Points: points}, nil
 }
 
 // openParent is the parent_closed guard: open work does not go under a done or dropped
@@ -168,18 +179,36 @@ func (st *Store) UpdateTask(ctx context.Context, req *taskv1.UpdateTaskRequest) 
 				return nil, err
 			}
 			b.Issue = &link
+		case "form":
+			v := t.GetForm()
+			switch v {
+			case "off":
+				v = ""
+			case "", formTell, formRefuse:
+			default:
+				return nil, invalid("form %q is not one of off, tell, refuse", v)
+			}
+			b.Form = &v
 		default:
-			return nil, invalid("update_mask path %q is not one of title, body, size, hours, start_on, due_on, labels, folders, assignee, repository_id, acceptance, evidence, pr, issue (the state, the parent and the place change with SetState and MoveTask)", p)
+			return nil, invalid("update_mask path %q is not one of title, body, size, hours, start_on, due_on, labels, folders, assignee, repository_id, acceptance, evidence, pr, issue, form (the state, the parent and the place change with SetState and MoveTask)", p)
 		}
 	}
+	var points []*taskv1.FormPoint
 	out, err := st.change(ctx, req.GetId(), req.GetExpectedVersion(), func(w *writer, r *row) error {
-		_, err := w.append(r.ID, "set", &b)
+		if b.Form != nil && *b.Form != "" && r.ParentID != "" {
+			return invalid("form is a project's setting: set it on the root task, not on %s under %s", r.ID, r.ParentID)
+		}
+		var err error
+		if points, err = w.editPoints(r, &b); err != nil {
+			return err
+		}
+		_, err = w.append(r.ID, "set", &b)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &taskv1.UpdateTaskResponse{Task: out.proto()}, nil
+	return &taskv1.UpdateTaskResponse{Task: out.proto(), Points: points}, nil
 }
 
 // change is a write on one live task at expected: fn checks its rules and appends;
@@ -253,7 +282,38 @@ func (st *Store) SetState(ctx context.Context, req *taskv1.SetStateRequest) (*ta
 	}
 	g := &rules{force: strings.TrimSpace(req.GetForceReason())}
 	reason := strings.TrimSpace(req.GetReason())
+	var text body
+	if v := req.GetBody(); v != "" {
+		text.Body = &v
+	}
+	if a := req.GetAcceptance(); len(a) > 0 {
+		text.Acceptance = new(list(a))
+	}
+	edits := text.Body != nil || text.Acceptance != nil
+	var points []*taskv1.FormPoint
 	out, err := st.change(ctx, req.GetId(), req.GetExpectedVersion(), func(w *writer, r *row) error {
+		points = nil
+		// A task that stays ready or doing may not lose its text on the way, as with UpdateTask.
+		if edits && !held(r.State, next) && (next == "ready" || next == "doing") {
+			told, err := w.editPoints(r, &text)
+			if err != nil {
+				return err
+			}
+			points = told
+		}
+		// The rules of the form read the task as this call leaves its text.
+		after := *r
+		text.setFields(&after)
+		start, err := w.startPoints(&after, next)
+		if err != nil {
+			return err
+		}
+		points = append(points, start...)
+		end, err := w.endPoints(ctx, &after, next)
+		if err != nil {
+			return err
+		}
+		points = append(points, end...)
 		if next == "doing" {
 			deps, err := w.ids(`SELECT l.to_id FROM task_links l JOIN tasks d ON d.id = l.to_id
 				WHERE l.from_id = ? AND l.kind = 'depends_on' AND NOT d.deleted AND d.state NOT IN `+closed+`
@@ -292,13 +352,18 @@ func (st *Store) SetState(ctx context.Context, req *taskv1.SetStateRequest) (*ta
 		if req.GetPr() != "" {
 			b.PR = new(req.GetPr())
 		}
-		_, err := w.append(r.ID, "state", b)
+		if edits {
+			if _, err := w.append(r.ID, "set", &text); err != nil {
+				return err
+			}
+		}
+		_, err = w.append(r.ID, "state", b)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &taskv1.SetStateResponse{Task: out.proto()}, nil
+	return &taskv1.SetStateResponse{Task: out.proto(), Points: points}, nil
 }
 
 // AddLink links two tasks; a link that is there already is answered as it is.

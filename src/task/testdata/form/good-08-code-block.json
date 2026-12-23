@@ -1,0 +1,14 @@
+{
+ "name": "good-08-code-block",
+ "why": "A code block may hold anything.",
+ "want": [],
+ "input": {
+  "to": "ready",
+  "title": "The settings file takes a list of shops",
+  "body": "**Must**\nM1 An old file with one shop still loads.\n**Today** `src/cart.rs:5` reads one name.\n**Do** Take this shape:\n```\n# as discussed\nshops = [\"north\", \"south\"] # TODO: more, see src/none.rs:900\n```",
+  "acceptance": [
+   "M1: the old file from `tests/old.toml` loads and gives 1 shop"
+  ],
+  "evidence": []
+ }
+}

@@ -1,0 +1,144 @@
+{
+  "artifact": "art-1ab1658c2a426b4862e5",
+  "edges": [
+    {
+      "from": "cli",
+      "label": "UpdateTask, SetState",
+      "state": "changed",
+      "style": "call",
+      "to": "auth"
+    },
+    {
+      "from": "auth",
+      "label": "allowed",
+      "style": "flow",
+      "to": "write"
+    },
+    {
+      "from": "sync",
+      "label": "state, pr",
+      "style": "call",
+      "to": "write"
+    },
+    {
+      "from": "write",
+      "label": "rules",
+      "state": "changed",
+      "style": "call",
+      "to": "guards"
+    },
+    {
+      "from": "guards",
+      "label": "checkForm",
+      "state": "new",
+      "style": "call",
+      "to": "form"
+    },
+    {
+      "from": "write",
+      "label": "set and state ops",
+      "state": "changed",
+      "style": "data",
+      "to": "db"
+    },
+    {
+      "from": "peer",
+      "label": "append and rebuild",
+      "style": "data",
+      "to": "db"
+    }
+  ],
+  "height": 350,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "--form; state --body --accept",
+      "h": 64,
+      "id": "cli",
+      "kind": "app",
+      "name": "CLI and MCP",
+      "state": "changed",
+      "w": 200,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "mask path form: admin",
+      "h": 64,
+      "id": "auth",
+      "kind": "key",
+      "name": "authorize.go",
+      "state": "changed",
+      "w": 200,
+      "x": 290,
+      "y": 20
+    },
+    {
+      "detail": "actor forge-sync: not held at review, done",
+      "h": 64,
+      "id": "sync",
+      "kind": "cloud",
+      "name": "Issue sync",
+      "w": 200,
+      "x": 20,
+      "y": 140
+    },
+    {
+      "detail": "AddTask UpdateTask SetState",
+      "h": 64,
+      "id": "write",
+      "kind": "app",
+      "name": "write.go",
+      "state": "changed",
+      "w": 200,
+      "x": 290,
+      "y": 140
+    },
+    {
+      "detail": "startPoints editPoints endPoints",
+      "h": 64,
+      "id": "guards",
+      "kind": "app",
+      "name": "guards.go",
+      "state": "changed",
+      "w": 220,
+      "x": 560,
+      "y": 140
+    },
+    {
+      "detail": "title body acceptance to points",
+      "h": 64,
+      "id": "form",
+      "kind": "file",
+      "name": "form.go",
+      "state": "new",
+      "w": 220,
+      "x": 850,
+      "y": 140
+    },
+    {
+      "detail": "column form, migration 00027",
+      "h": 64,
+      "id": "db",
+      "kind": "db",
+      "name": "tasks + task_ops",
+      "state": "changed",
+      "w": 200,
+      "x": 290,
+      "y": 270
+    },
+    {
+      "detail": "ops from another node, no rules",
+      "h": 64,
+      "id": "peer",
+      "kind": "mac",
+      "name": "Import",
+      "w": 200,
+      "x": 20,
+      "y": 270
+    }
+  ],
+  "text": "CLI and MCP (--form; state --body --accept) (changed)\nauthorize.go (mask path form: admin) (changed)\nIssue sync (actor forge-sync: not held at review, done)\nwrite.go (AddTask UpdateTask SetState) (changed)\nguards.go (startPoints editPoints endPoints) (changed)\nform.go (title body acceptance to points) (new)\ntasks + task_ops (column form, migration 00027) (changed)\nImport (ops from another node, no rules)\nCLI and MCP → authorize.go: UpdateTask, SetState (changed)\nauthorize.go → write.go: allowed\nIssue sync → write.go: state, pr\nwrite.go → guards.go: rules (changed)\nguards.go → form.go: checkForm (new)\nwrite.go → tasks + task_ops: set and state ops (changed)\nImport → tasks + task_ops: append and rebuild",
+  "title": "Task form guard: what done means must be said",
+  "width": 1086
+}

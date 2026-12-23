@@ -1,0 +1,17 @@
+{
+ "name": "bad-01-idea-only",
+ "why": "One sentence, as most tasks are today.",
+ "want": [
+  "acceptance_vague",
+  "must"
+ ],
+ "input": {
+  "to": "ready",
+  "title": "Make the checkout better",
+  "body": "The checkout is slow and people leave. Make it fast.",
+  "acceptance": [
+   "The checkout works well"
+  ],
+  "evidence": []
+ }
+}
