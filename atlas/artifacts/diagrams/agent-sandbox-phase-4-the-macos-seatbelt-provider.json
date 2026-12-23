@@ -20,6 +20,13 @@
       "to": "policy"
     },
     {
+      "from": "protected",
+      "label": "never open",
+      "state": "changed",
+      "style": "data",
+      "to": "policy"
+    },
+    {
       "from": "cli",
       "label": "Command(policy, argv)",
       "state": "new",
@@ -77,13 +84,13 @@
       "y": 20
     },
     {
-      "detail": "git paths, sealed names",
+      "detail": "git paths and link names",
       "h": 60,
       "id": "agent",
       "kind": "app",
       "name": "agent.DefaultPolicy",
       "state": "changed",
-      "w": 190,
+      "w": 240,
       "x": 540,
       "y": 20
     },
@@ -94,9 +101,20 @@
       "kind": "file",
       "name": "sandbox.Policy",
       "state": "changed",
-      "w": 190,
+      "w": 240,
       "x": 540,
       "y": 130
+    },
+    {
+      "detail": "data and secret paths",
+      "h": 60,
+      "id": "protected",
+      "kind": "key",
+      "name": "cli.protectedPaths",
+      "state": "changed",
+      "w": 240,
+      "x": 540,
+      "y": 240
     },
     {
       "detail": "profile text + -D paths",
@@ -141,7 +159,7 @@
       "y": 240
     }
   ],
-  "text": "Caller (Term tab) (runs the start line)\nsandbox command (cli: policy file, reasons) (changed)\nagent.DefaultPolicy (git paths, sealed names) (changed)\nsandbox.Policy (gate_port, sockets, sealed) (changed)\nSeatbelt confiner (profile text + -D paths) (new)\nSelf-test (kept per macOS build) (new)\nConfined program (sandbox-exec)\nCaller's proxy (loopback gate_port)\nCaller (Term tab) → sandbox command: worktree, policy\nsandbox command → agent.DefaultPolicy: default policy\nagent.DefaultPolicy → sandbox.Policy: builds\nsandbox command → Seatbelt confiner: Command(policy, argv) (new)\nsandbox.Policy → Seatbelt confiner: reads\nSeatbelt confiner → Self-test: before first answer (new)\nCaller (Term tab) → Confined program: runs argv, env\nConfined program → Caller's proxy: only way out",
+  "text": "Caller (Term tab) (runs the start line)\nsandbox command (cli: policy file, reasons) (changed)\nagent.DefaultPolicy (git paths and link names) (changed)\nsandbox.Policy (gate_port, sockets, sealed) (changed)\ncli.protectedPaths (data and secret paths) (changed)\nSeatbelt confiner (profile text + -D paths) (new)\nSelf-test (kept per macOS build) (new)\nConfined program (sandbox-exec)\nCaller's proxy (loopback gate_port)\nCaller (Term tab) → sandbox command: worktree, policy\nsandbox command → agent.DefaultPolicy: default policy\nagent.DefaultPolicy → sandbox.Policy: builds\ncli.protectedPaths → sandbox.Policy: never open (changed)\nsandbox command → Seatbelt confiner: Command(policy, argv) (new)\nsandbox.Policy → Seatbelt confiner: reads\nSeatbelt confiner → Self-test: before first answer (new)\nCaller (Term tab) → Confined program: runs argv, env\nConfined program → Caller's proxy: only way out",
   "title": "ahto sandbox command: the macOS provider",
-  "width": 746
+  "width": 796
 }
