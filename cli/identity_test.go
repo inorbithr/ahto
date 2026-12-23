@@ -308,9 +308,7 @@ func TestUICode(t *testing.T) {
 		if res := local(http.MethodPost, "/v1/identity/signin", string(redeem), ""); res.code != http.StatusUnauthorized {
 			t.Errorf("the code a second time: %d", res.code)
 		}
-		dead := httptest.NewServer(http.NotFoundHandler())
-		deadURL := dead.URL
-		dead.Close() // a refused connection
+		const deadURL = "http://127.0.0.1:1" // a refused connection
 		if _, err := mintCode(ctx, deadURL); err == nil || !strings.Contains(err.Error(), "is `ahto serve` running?") {
 			t.Errorf("mintCode on a refused connection: %v", err)
 		}
