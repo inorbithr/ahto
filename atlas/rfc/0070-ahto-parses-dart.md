@@ -98,3 +98,7 @@ is in one file, `src/parse/treesitter_dart.go`.
 - `BenchmarkParse`, three runs: Dart 22.4 to 23.5 ms for an operation, about 6.55 MB and 3428 allocations.
   There is no Dart line on main to compare with.
 - The `ahto` binary is about 1.5 MB larger than with Swift alone.
+- A type use knows the declaration around it without a climb to the root, so a deep or long expression costs
+  by its number of uses (`TestDeepTypeUses`, four shapes for Dart and four for Swift).
+- A cascade (`x..a()..b()`) of many thousand parts is quadratic inside the tree-sitter library. The one
+  limit of parser work ends such a file, as it does for every language.
