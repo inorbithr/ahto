@@ -120,3 +120,16 @@ func TestGitWorktreesOfAnyName(t *testing.T) {
 	put(t, w+"/commondir", w+"/gitdir")
 	held(t, gitPolicy(t, OSSandbox{}, a), w+"/commondir", w+"/gitdir", w+"/config.worktree")
 }
+
+// TestGitModuleNamedObjects proves a submodule whose name ends in objects is held.
+func TestGitModuleNamedObjects(t *testing.T) {
+	base := gitBase(t)
+	a := checkout(t, filepath.Join(base, "a"))
+	for _, m := range []string{a + "/.git/modules/objects", a + "/.git/modules/lib/objects"} {
+		put(t, m+"/HEAD", m+"/config", m+"/objects/x", m+"/hooks/h")
+	}
+	p := gitPolicy(t, OSSandbox{}, a)
+	for _, m := range []string{a + "/.git/modules/objects", a + "/.git/modules/lib/objects"} {
+		held(t, p, m+"/hooks", m+"/config")
+	}
+}

@@ -248,7 +248,8 @@ func gitPaths(dir string, isolated bool) (write, read, sealed []string, err erro
 				return nil
 			case err != nil:
 				return err
-			case d.IsDir() && d.Name() == "objects":
+			// The objects of a git folder, not a submodule of that name.
+			case d.IsDir() && d.Name() == "objects" && exists(filepath.Join(filepath.Dir(path), "HEAD")):
 				return fs.SkipDir
 			case d.IsDir():
 				if _, err := os.Stat(filepath.Join(path, "HEAD")); err == nil {
