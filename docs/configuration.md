@@ -228,6 +228,30 @@ anonymous limit, and a write answers that there is no token. The token is sent o
 GitHub API host, a redirect to another host is not followed, and it is never written to a log,
 an error, the call log or the task history.
 
+## Pull request states
+
+`GetPulls` and `WatchPulls` answer a client what GitHub says about a repository's pull requests:
+open, merged or closed, the checks on the head, each person's latest review and the merge commit.
+It is off until the repository is listed, and nothing is ever written to GitHub.
+
+```yaml
+source:
+  pulls:
+    repos: []   # globs over host/owner/repo, as tasks.issues.repos, such as github.com/acme/*; empty is off
+```
+
+`AHTO_SOURCE_PULLS_REPOS` sets the same list. A change takes effect after a restart. A
+repository the list does not match answers not found, as one that does not exist, and a caller
+whose answers are filtered gets one only when the node holds it under that name and may show it
+to that caller.
+
+While at least one client watches a repository, the node asks GitHub once a minute, one request
+for all its watchers, and waits as long as GitHub says when a rate limit is reached. It asks at
+most 200 pull requests by number per repository across all watchers, and 50 for one. The token
+is found as for [tasks](#tasks); it needs Pull requests read, and Checks and Commit statuses
+read for `checks`, which answers `UNKNOWN` when the token is refused that part
+([RFC 0071](../atlas/rfc/0071-a-stream-of-pull-request-states.md)).
+
 ## Self-review
 
 `ahto self-review --nightly` is the run a timer or cron line calls. It does nothing until the

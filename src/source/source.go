@@ -58,6 +58,8 @@ type Server struct {
 	runner   *git.Runner
 	// forge asks GitHub and Gerrit for the review of a commit (GetReview).
 	forge *forge.Client
+	// pulls reads pull requests for GetPulls and WatchPulls (SetPulls).
+	pulls pullHub
 
 	ctx    context.Context // lives until Close; the held cat-file streams run under it
 	cancel context.CancelFunc
@@ -211,6 +213,7 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	srv := &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
 		blobs: blobs{held: map[string]*heldStream{}}, heavy: make(chan struct{}, 1), sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
 		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning))}
+	srv.pulls.start(ctx)
 	srv.workers = NewWorkers(s, &srv.public, logger)
 	if n := s.Limits.SearchBytes(); n > 0 {
 		srv.codeIndexes, srv.codeIndexLimit, srv.codeIndexBytes = newWholeLRU(codeIndexEntries, n), n-n/4, n // room for the paths and filters
@@ -339,7 +342,7 @@ func (s *Server) Loading() string {
 // held streams.
 func (s *Server) Close() error {
 	s.sync.Close()
-	s.cancel()
+	s.pulls.close(s.cancel)
 	s.workers.Close()
 	s.warmDone(nil)
 	s.poll.Wait()
