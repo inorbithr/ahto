@@ -1,0 +1,167 @@
+{
+  "artifact": "art-c730a5557d8eafed60bb",
+  "edges": [
+    {
+      "from": "files",
+      "style": "data",
+      "to": "lang"
+    },
+    {
+      "from": "lang",
+      "style": "call",
+      "to": "grammar"
+    },
+    {
+      "from": "grammar",
+      "label": "bounded",
+      "style": "call",
+      "to": "bounds"
+    },
+    {
+      "from": "grammar",
+      "label": "tree",
+      "style": "data",
+      "to": "rules"
+    },
+    {
+      "from": "rules",
+      "style": "call",
+      "to": "shared"
+    },
+    {
+      "from": "shared",
+      "style": "data",
+      "to": "lake"
+    },
+    {
+      "from": "lake",
+      "label": "imports",
+      "state": "new",
+      "style": "data",
+      "to": "reach"
+    },
+    {
+      "from": "reach",
+      "state": "new",
+      "style": "data",
+      "to": "tools"
+    },
+    {
+      "from": "files",
+      "state": "changed",
+      "style": "data",
+      "to": "roles"
+    }
+  ],
+  "height": 376,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "h": 60,
+      "id": "files",
+      "kind": "file",
+      "name": ".dart files",
+      "w": 160,
+      "x": 20,
+      "y": 40
+    },
+    {
+      "detail": "src/parse: .dart to parser",
+      "h": 60,
+      "id": "lang",
+      "kind": "app",
+      "name": "Language table",
+      "state": "changed",
+      "w": 190,
+      "x": 230,
+      "y": 40
+    },
+    {
+      "detail": "nielsenko v0.3.0",
+      "h": 60,
+      "id": "grammar",
+      "kind": "app",
+      "name": "Dart grammar",
+      "state": "new",
+      "w": 190,
+      "x": 470,
+      "y": 40
+    },
+    {
+      "detail": "one for every language",
+      "h": 60,
+      "id": "bounds",
+      "kind": "app",
+      "name": "Parse limit",
+      "w": 200,
+      "x": 710,
+      "y": 40
+    },
+    {
+      "detail": "symbols, calls, imports, tests",
+      "h": 60,
+      "id": "rules",
+      "kind": "app",
+      "name": "Dart rules",
+      "state": "new",
+      "w": 190,
+      "x": 470,
+      "y": 170
+    },
+    {
+      "detail": "member reads and super, as Swift",
+      "h": 60,
+      "id": "shared",
+      "kind": "app",
+      "name": "Shared walk",
+      "state": "changed",
+      "w": 190,
+      "x": 230,
+      "y": 170
+    },
+    {
+      "h": 60,
+      "id": "lake",
+      "kind": "db",
+      "name": "Symbols and calls",
+      "w": 160,
+      "x": 20,
+      "y": 170
+    },
+    {
+      "detail": "package:, export, part",
+      "h": 60,
+      "id": "reach",
+      "kind": "app",
+      "name": "Dart reach",
+      "state": "new",
+      "w": 190,
+      "x": 20,
+      "y": 300
+    },
+    {
+      "detail": "generated and test files",
+      "h": 60,
+      "id": "roles",
+      "kind": "app",
+      "name": "File roles",
+      "state": "changed",
+      "w": 200,
+      "x": 710,
+      "y": 170
+    },
+    {
+      "detail": "callers, tests, impact",
+      "h": 60,
+      "id": "tools",
+      "kind": "agent",
+      "name": "Agent tools",
+      "w": 190,
+      "x": 270,
+      "y": 300
+    }
+  ],
+  "text": ".dart files\nLanguage table (src/parse: .dart to parser) (changed)\nDart grammar (nielsenko v0.3.0) (new)\nParse limit (one for every language)\nDart rules (symbols, calls, imports, tests) (new)\nShared walk (member reads and super, as Swift) (changed)\nSymbols and calls\nDart reach (package:, export, part) (new)\nFile roles (generated and test files) (changed)\nAgent tools (callers, tests, impact)\n.dart files → Language table\nLanguage table → Dart grammar\nDart grammar → Parse limit: bounded\nDart grammar → Dart rules: tree\nDart rules → Shared walk\nShared walk → Symbols and calls\nSymbols and calls → Dart reach: imports (new)\nDart reach → Agent tools (new)\n.dart files → File roles (changed)",
+  "title": "ahto parses Dart: built",
+  "width": 926
+}
