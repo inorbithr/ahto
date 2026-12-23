@@ -1005,12 +1005,14 @@ Diagram: art-30caa488d0985bd05935 (artifacts/diagrams/agent-sandbox-phase-4-the-
   hard link; a write to, a new name in and a rename of a read only folder; the git config, also in
   another case; making `hooks` or `config.worktree`, also as a link, by move or by swap; moving or
   swapping `.git` or the folder above it; a hidden path; the data folder; reading outside.
+  A git name that is a link (`hooks`, and `info` leading nowhere yet) is held by the link and by
+  what it leads to.
 - Refused: an unnamed loopback port, a connection or datagram to another address, name lookup,
   listening on an unnamed port, an unnamed unix socket, a signal to and the arguments and
   environment of a process outside, a second sandbox inside.
 - A session of git, zsh and node works in a plain clone and in a linked worktree.
-- Start time of `/usr/bin/true`: about 2 ms bare, about 9 ms confined. `BenchmarkSeatbeltStart`
-  (M4 Pro): 227-245 us/op, about 74 kB/op, 1115 allocs/op. `ahto sandbox command` answered in
+- Start time of `/usr/bin/true`: about 2 ms bare, about 8 to 9 ms confined. `BenchmarkSeatbeltStart`
+  (M4 Pro): 219-241 us/op, about 74 kB/op, 1115 allocs/op. `ahto sandbox command` answered in
   1.3 s with no kept self-test and in 0.05 s with one.
 
 **Not proven, or not held.**

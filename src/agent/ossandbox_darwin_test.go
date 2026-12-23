@@ -74,7 +74,7 @@ func TestSeatbeltSession(t *testing.T) {
 	}
 	git := func(dir string, args ...string) {
 		t.Helper()
-		c := exec.Command("git", args...) //nolint:gosec // G204: a test's own arguments
+		c := exec.CommandContext(t.Context(), "git", args...) //nolint:gosec // G204: a test's own arguments
 		c.Dir = dir
 		if out, err := c.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
@@ -172,6 +172,9 @@ func TestSeatbeltLinkedNames(t *testing.T) {
 	}
 	t.Setenv("HOME", filepath.Join(base, "home"))
 	t.Setenv("XDG_DATA_HOME", filepath.Join(base, "data"))
+	// The system's own tools only: a stand-in on the caller's PATH would be refused for
+	// its own sake, and the refusals below would prove nothing.
+	t.Setenv("PATH", "/usr/bin:/bin")
 	repo := filepath.Join(base, "repo")
 	git := filepath.Join(repo, ".git")
 	out, err := exec.CommandContext(t.Context(), "git", "init", "-q", repo).CombinedOutput() //nolint:gosec // G204: a test's own folder
