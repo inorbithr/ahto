@@ -1,0 +1,111 @@
+{
+  "artifact": "art-52645a256af2fd9178b0",
+  "edges": [
+    {
+      "from": "term",
+      "label": "repository, numbers",
+      "style": "call",
+      "to": "rpc"
+    },
+    {
+      "from": "rpc",
+      "label": "listen",
+      "style": "flow",
+      "to": "reader"
+    },
+    {
+      "from": "reader",
+      "label": "once a minute, or when asked",
+      "style": "call",
+      "to": "forge"
+    },
+    {
+      "from": "forge",
+      "label": "state, checks, reviews, merge commit",
+      "style": "call",
+      "to": "gh"
+    },
+    {
+      "from": "reader",
+      "label": "every read, with its time",
+      "style": "event",
+      "to": "rpc"
+    },
+    {
+      "from": "rpc",
+      "label": "may this caller see it",
+      "style": "call",
+      "to": "seen"
+    }
+  ],
+  "height": 270,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "listens, compares, shows",
+      "h": 64,
+      "id": "term",
+      "kind": "mac",
+      "name": "Ahto Term",
+      "w": 170,
+      "x": 20,
+      "y": 60
+    },
+    {
+      "detail": "source service",
+      "h": 64,
+      "id": "rpc",
+      "kind": "gateway",
+      "name": "WatchPulls, GetPulls",
+      "state": "new",
+      "w": 190,
+      "x": 260,
+      "y": 60
+    },
+    {
+      "detail": "reads while somebody listens",
+      "h": 64,
+      "id": "reader",
+      "kind": "app",
+      "name": "One reader per repository",
+      "state": "new",
+      "w": 210,
+      "x": 520,
+      "y": 60
+    },
+    {
+      "detail": "GraphQL, one request",
+      "h": 64,
+      "id": "forge",
+      "kind": "app",
+      "name": "forge.Client",
+      "state": "changed",
+      "w": 170,
+      "x": 800,
+      "y": 60
+    },
+    {
+      "detail": "read only",
+      "h": 64,
+      "id": "gh",
+      "kind": "cloud",
+      "name": "GitHub",
+      "w": 150,
+      "x": 1040,
+      "y": 60
+    },
+    {
+      "detail": "judged for each message",
+      "h": 64,
+      "id": "seen",
+      "kind": "key",
+      "name": "never_share and the caller's grants",
+      "w": 230,
+      "x": 260,
+      "y": 190
+    }
+  ],
+  "text": "Ahto Term (listens, compares, shows)\nWatchPulls, GetPulls (source service) (new)\nOne reader per repository (reads while somebody listens) (new)\nforge.Client (GraphQL, one request) (changed)\nGitHub (read only)\nnever_share and the caller's grants (judged for each message)\nAhto Term → WatchPulls, GetPulls: repository, numbers\nWatchPulls, GetPulls → One reader per repository: listen\nOne reader per repository → forge.Client: once a minute, or when asked\nforge.Client → GitHub: state, checks, reviews, merge commit\nOne reader per repository → WatchPulls, GetPulls: every read, with its time\nWatchPulls, GetPulls → never_share and the caller's grants: may this caller see it",
+  "title": "A stream of pull request states",
+  "width": 1206
+}
