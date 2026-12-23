@@ -279,18 +279,26 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 	if p == nil {
 		return nil
 	}
-	tree := parseSource(p, src)
-	if tree == nil {
-		p.Close()
+	stop, done := parseClock(len(src))
+	defer done()
+	stopped := func() *Result {
 		res.Status, res.Errors, res.Error = lake.ParseSyntaxError, 1, "more parser work than the limit for its size"
 		res.Duration = time.Since(t0)
 		return res
 	}
+	tree := parseSource(p, src, stop)
+	if tree == nil {
+		p.Close()
+		return stopped()
+	}
 	g.put(p)
 	root := tree.RootNode()
 	hasErr := root.HasError()
-	tt := copyTree(g, root, hasErr, int32(len(src))) //nolint:gosec // G115: len(src) <= MaxSource
+	tt := copyTree(g, root, hasErr, int32(len(src)), stop) //nolint:gosec // G115: len(src) <= MaxSource
 	tree.Close()
+	if tt == nil {
+		return stopped()
+	}
 	defer tt.put()
 	top := tt.top
 	top.start, top.end = 0, i32(len(src))
@@ -354,10 +362,13 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 // kids list at its exact length: one allocation per node, with kids grown by append, held
 // 200 MB for a 3 MB C file of two million nodes (2026-11-29). The two slices come from
 // tsTrees and go back after the parse: made anew, they were 3.5 GB of the 14 GB a tokio
-// parse allocated (2026-11-30).
-func copyTree(g *grammar, root *ts.Node, hasErr bool, size int32) *tsTree {
-	recs, buf := flatten(root, hasErr)
+// parse allocated (2026-11-30). It is nil when stop was set.
+func copyTree(g *grammar, root *ts.Node, hasErr bool, size int32, stop *int32) *tsTree {
+	recs, buf := flatten(root, hasErr, stop)
 	defer putRecs(buf)
+	if recs == nil {
+		return nil
+	}
 	tt := tsTrees.Get().(*tsTree)
 	tt.named = 0
 	nodes, ptrs := grow(tt.nodes, len(recs)), grow(tt.ptrs, len(recs)-1)
