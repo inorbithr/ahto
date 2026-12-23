@@ -138,6 +138,7 @@ type state struct {
 	lakeID string
 	// at is every lake's id and manifest seq: the server reloads when it changes.
 	at     string
+	since  map[string]repoVersion // by repository id: where its answers last changed
 	lakes  []*lake.Lake
 	engine *query.Engine
 	// retired closes when retire has closed the engine and the lakes; nil where nothing waits for it.
@@ -455,6 +456,7 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 	}
 	slices.Sort(snaps)
 	st.snaps = strings.Join(snaps, " ")
+	s.keepVersions(ctx, st, prev, ms)
 	return st, nil
 }
 
@@ -467,7 +469,7 @@ func (s *Server) peek() *state {
 
 // feedsVersion names the advisory files in force, so an answer that reads them is
 // cached per advisory sync as well as per commit.
-func (s *Server) feedsVersion() string {
+func (s *Server) feedsVersion(string) string {
 	if st := s.peek(); st != nil {
 		return st.feeds
 	}

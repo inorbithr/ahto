@@ -1,0 +1,87 @@
+{
+  "artifact": "art-3736bf9d98bb27ea1f67",
+  "groups": [
+    {
+      "first": 4,
+      "label": "a was already waiting for b (usual)",
+      "last": 6
+    },
+    {
+      "first": 7,
+      "label": "a had not started to read (the failed run)",
+      "last": 9
+    }
+  ],
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "agent",
+      "id": "b",
+      "label": "Node b (revoked)"
+    },
+    {
+      "icon": "gateway",
+      "id": "a",
+      "label": "Node a"
+    },
+    {
+      "icon": "key",
+      "id": "p",
+      "label": "Members policy of a"
+    }
+  ],
+  "steps": [
+    {
+      "from": "b",
+      "text": "opens a sync",
+      "to": "a"
+    },
+    {
+      "from": "a",
+      "reply": true,
+      "text": "its head",
+      "to": "b"
+    },
+    {
+      "from": "p",
+      "text": "b is revoked",
+      "to": "p"
+    },
+    {
+      "from": "b",
+      "text": "I hold nothing",
+      "to": "a"
+    },
+    {
+      "from": "a",
+      "text": "may b read? no",
+      "to": "p"
+    },
+    {
+      "from": "a",
+      "mark": "ok",
+      "reply": true,
+      "text": "reset, b reads nothing",
+      "to": "b"
+    },
+    {
+      "from": "a",
+      "text": "may b write? no",
+      "to": "p"
+    },
+    {
+      "from": "a",
+      "reply": true,
+      "text": "reset before b wrote",
+      "to": "b"
+    },
+    {
+      "from": "b",
+      "mark": "changed",
+      "text": "write fails: accepted now",
+      "to": "a"
+    }
+  ],
+  "text": "1. Node b (revoked) → Node a: opens a sync\n2. Node a → Node b (revoked) (reply): its head\n3. Members policy of a → Members policy of a: b is revoked\n4. Node b (revoked) → Node a: I hold nothing\n5. Node a → Members policy of a: may b read? no\n6. Node a → Node b (revoked) (reply): reset, b reads nothing (ok)\n7. Node a → Members policy of a: may b write? no\n8. Node a → Node b (revoked) (reply): reset before b wrote\n9. Node b (revoked) → Node a: write fails: accepted now (changed)\n4–6: a was already waiting for b (usual)\n7–9: a had not started to read (the failed run)",
+  "title": "A revoke in the middle of a members sync"
+}

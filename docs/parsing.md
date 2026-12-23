@@ -25,6 +25,10 @@ ahto ships leave it out; build with `-tags noir` to parse `.nr` files.
 | `comments` | comment, with the declaration it documents and whether it is a directive |
 | `syntax_nodes` | node of the raw syntax tree; the `syntax_tree` view gives each node its index, parent and offsets |
 
+One parse has a limit of parser work that grows with the size of the file, far above what real code
+needs. A file over it, such as some unfinished or damaged ones, is recorded as a syntax error with no
+rows, and the parse goes on with the next file.
+
 `ahto query schema <table>` gives every column with what it means. The full design, and what
 is still to come (cross-file symbol resolution), is in
 [the source intelligence design document](../atlas/rfc/0004-ahto-source-intelligence.md).

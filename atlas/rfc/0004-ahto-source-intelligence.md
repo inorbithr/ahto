@@ -2419,7 +2419,7 @@ Decided:
     keyword) holds uses of names that are not calls, with `kind` `type` or `value`,
     `qualifier`, `import_path` and `symbol_idx` (the declaration it is inside); `calls` holds
     every call expression, conversions included, with `callee`, `qualifier`, `import_path`,
-    `caller_idx`, `args` and the span. `resolution` is `same_file`, `import`, `local`,
+    `caller_idx`, `args` and the span. `resolution` is `same_file`, `import`, `local`, `value` (study 0146),
     `predeclared` (calls only) or `none`. Callers and references take an `import_path` to
     name the directory that is that path, ends in `/` and it, is `src/` and it (GOROOT), or
     ends in `/src/` and it (ADR 0049). Local variables, fields, predeclared names and

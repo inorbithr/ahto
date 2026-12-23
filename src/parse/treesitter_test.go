@@ -976,3 +976,88 @@ func TestRustMacroTplAndUse(t *testing.T) {
 		t.Errorf("test_macro_use rows = %q, want %q", uses, want)
 	}
 }
+
+// TestCallOnAValueIsNoCallByName: the find of xs.iter().find() is not the function find of the
+// file, nor the method find of the type the caller is in, nor an imported find. Only the name is
+// known, so the row says value and names no symbol and no import. A bare find() and a call on a
+// plain name stay as they are.
+func TestCallOnAValueIsNoCallByName(t *testing.T) {
+	for _, c := range []struct{ lang, src string }{
+		{"Rust", `
+use other::seek;
+struct S { xs: Vec<u32> }
+impl S {
+    fn find(&self) {}
+    fn a(&self) { self.xs.iter().find(1); self.xs[0].find(1); (1 + 2).find(1); "a".seek(1); assert!(self.xs.iter().find(1)); }
+    fn b(&self) { find(2); self.find(2, 2); }
+}
+fn find(n: u32) {}
+`},
+		{"TypeScript", `
+import { seek } from "./other"
+class S {
+  find() {}
+  a() { this.xs.filter(f).find(1); this.xs[0].find(1); (1 + 2).find(1); "a".seek(1) }
+  b() { find(2); this.find(2, 2) }
+}
+function find(n: number) {}
+`},
+		{"JavaScript", `
+import { seek } from "./other"
+class S {
+  find() {}
+  a() { this.xs.filter(f).find(1); this.xs[0].find(1); (1 + 2).find(1); "a".seek(1) }
+  b() { find(2); this.find(2, 2) }
+}
+function find(n) {}
+`},
+		{"Python", `
+from other import seek
+class S:
+    def find(self): pass
+    def a(self):
+        self.xs.copy().find(1); self.xs[0].find(1); (1 + 2).find(1); "a".seek(1)
+    def b(self):
+        find(2); self.find(2, 2)
+def find(n): pass
+`},
+		{"Go", `package a
+type S struct{ xs []T }
+func (s S) find(n int) {}
+func (s S) a() { s.get().find(1); s.xs[0].find(1); T{}.find(1); (s).get().seek(1) }
+func (s S) b() { find(2) }
+func find(n int) {}
+func seek(n int) {}
+`},
+	} {
+		r := Parse(c.lang, []byte(c.src), Options{Tables: true})
+		if r.Status != lake.ParseOK {
+			t.Fatalf("%s: status %s: %s", c.lang, r.Status, r.Error)
+		}
+		onValue, byName := 0, 0
+		for _, call := range r.Calls {
+			if call.Callee != "find" && call.Callee != "seek" {
+				continue
+			}
+			caller := ""
+			if call.CallerIdx != nil {
+				caller = r.Symbols[*call.CallerIdx].Name
+			}
+			switch caller {
+			case "a":
+				onValue++
+				if call.Resolution != "value" || call.TargetSymbolIdx != nil || call.ImportPath != nil || call.Qualifier != nil {
+					t.Errorf("%s line %d: %s on a value is %s (target %v, import %v)", c.lang, call.StartLine, call.Callee, call.Resolution, call.TargetSymbolIdx, call.ImportPath)
+				}
+			case "b":
+				byName++
+				if call.Resolution != "same_file" || call.TargetSymbolIdx == nil {
+					t.Errorf("%s line %d: %s by name is %s", c.lang, call.StartLine, call.Callee, call.Resolution)
+				}
+			}
+		}
+		if onValue < 4 || byName < 1 {
+			t.Errorf("%s: %d calls on a value and %d by name", c.lang, onValue, byName)
+		}
+	}
+}

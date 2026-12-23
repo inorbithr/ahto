@@ -95,6 +95,22 @@ Main CI on 5ea1dae1, a deploy-role change that does not touch `src/debug`, faile
 
 Decision: test fix. `probeTimeout` becomes a package var, and the test raises it to 30 s for its own run, then restores it. No test in the package runs in parallel. The test checks what the probes find, not how fast they answer. The production bound stays 2 s.
 
+# Addendum 2026-12-23: saving read the network settings without the lock (issue 2029)
+
+Diagram: art-308801e788618b5dd197 (artifacts/diagrams/network-settings-lock.json)
+
+`TestRelayAddrsExported` failed in CI with a data race: the test cleared the bootstrap list under the
+node's lock while `saveAddrs` copied the whole network settings without it. The product has the same
+pair. `SetPeers` swaps the peer and bootstrap lists under the lock at a config reload, and four readers
+did not take it: `saveAddrs`, `saveSeen`, the save of the membership log and `ReloadLog`. They only use
+the network's name for a file name, so no wrong file was written.
+
+They now read the settings through `Node.network()`, which takes the lock. The savers call it before
+they take a lock of their own, so no new order of locks exists.
+
+`TestSetPeersWhileSaving` fails under the race detector on the old code, in all four readers, and
+passes on the new one, 3 of 3 together with the address, last-seen, reload and bootstrap tests.
+
 # Addendum 2026-12-22: a revoked peer is told of the cut at once (issue 1812)
 
 Diagram: art-647f36e0011af6f51ad3 (artifacts/diagrams/cutting-a-revoked-peer.json)
@@ -115,3 +131,15 @@ Proof (macOS, 2026-12-22):
 - The p2p, identity and CLI packages pass, and the revoke, cut and reservation tests pass 5 times under the race detector.
 
 Not proven: Windows, and a live network between two machines.
+
+## 2026-12-23: a fifth one, the bounds of the phone hub
+
+`TestPhoneHubPendingAndResultBounds` failed once in CI with `pending = 63` (issue 2022). The hub keeps 64 events for the
+app, and the phone's arrival is one of them. The test sent 64 answers without reading any, so with a reader that was
+not scheduled meanwhile the last answer found no place and was refused as busy, as it should be.
+
+- **Shown.** With a reader that waits 2 ms after the hello, the old test failed 5 times of 5 with `pending = 63`, and the
+  new one passed 5 times of 5. Without the wait the old one failed once in 11,000 runs on a laptop.
+- **Fixed.** The test reads up to each answer's event before it sends the next answer. The hub did not change.
+
+Diagram: none (one test, no part changed)

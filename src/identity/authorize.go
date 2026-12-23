@@ -187,6 +187,11 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		if roles&RoleAdmin == 0 && flag(req, "issue_create") {
 			return "", deny(m, g.Person, cur.cred, errNeeds(optionsv1.Need_NEED_ADMIN, roles))
 		}
+		// The task form setting (UpdateTask's mask path "form") decides what every agent's
+		// writes under a root are held to: admin only (atlas/rfc/0067).
+		if roles&RoleAdmin == 0 && m.FullName() == "ahto.task.v1.TaskService.UpdateTask" && maskNames(req, "form") {
+			return "", deny(m, g.Person, cur.cred, errNeeds(optionsv1.Need_NEED_ADMIN, roles))
+		}
 		// Only a call that changes state is noted: the reads of runs.dispatch (ListRuns,
 		// GetRun) are reads, and reads are not journaled (D7).
 		if journal && !protocol.ReadOnly(rpc) {

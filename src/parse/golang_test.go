@@ -225,7 +225,7 @@ func f() *S { return nil }
 		}
 		got[c.Callee] = q + " " + c.Resolution
 	}
-	for callee, want := range map[string]string{"Close": "s.rt.in local", "Write": "os.Stdout none", "Run": "<nil> none"} {
+	for callee, want := range map[string]string{"Close": "s.rt.in local", "Write": "os.Stdout none", "Run": "<nil> value"} {
 		if got[callee] != want {
 			t.Errorf("call %s = %q, want %q", callee, got[callee], want)
 		}

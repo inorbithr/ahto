@@ -514,6 +514,8 @@ board and the "Whole subtree" mode. No parallel tree component. Keep API parity.
 - While Import applies the log again, a read may see the tables empty for a moment.
 - `WatchTasks` follows the log by row order, so a stream started during an import may see its
   ops in log order rather than clock order.
+  A resume (`after_hlc`) also sends the ops that reached the node after that op, whatever their clock
+  says, so a change that arrives late is not lost (study 0147; Diagram: art-d62f7ce79c2373cab943).
 - `GetTask` answers a removed task with `deleted` set; lists and trees leave it out.
 - `ListNext` lists a ready parent as well as its children.
 - The migration runs on every DuckDB adapter, not only the task store; the tables are small and

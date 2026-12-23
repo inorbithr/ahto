@@ -136,7 +136,7 @@ func find(t *testing.T) Local {
 
 // dial opens a WebSocket on an http URL of the test server, with the subprotocol when
 // one is named and the header pairs, and closes it when the test ends.
-func dial(ctx context.Context, t *testing.T, url, subprotocol string, header ...string) *websocket.Conn {
+func dial(ctx context.Context, t testing.TB, url, subprotocol string, header ...string) *websocket.Conn {
 	t.Helper()
 	opts := websocket.DialOptions{HTTPHeader: http.Header{}}
 	for i := 0; i+1 < len(header); i += 2 {
@@ -357,7 +357,15 @@ func TestGraphQL(t *testing.T) {
 
 // mqttClient connects an MQTT 5 client to the gateway at url as id, with the header pairs
 // on the upgrade, and returns how it writes a packet and reads the next one of the type kind.
-func mqttClient(t *testing.T, url, id string, header ...string) (write func(packets.Packet), read func(kind byte) packets.Packet) {
+func mqttClient(t testing.TB, url, id string, header ...string) (write func(packets.Packet), read func(kind byte) packets.Packet) {
+	t.Helper()
+	write, read, _ = mqttConnect(t, url, packets.ConnectParams{ProtocolName: []byte("MQTT"), Clean: true, Keepalive: 30, ClientIdentifier: id}, header...)
+	return write, read
+}
+
+// mqttConnect is mqttClient with the whole CONNECT packet; cut ends the connection without a
+// DISCONNECT.
+func mqttConnect(t testing.TB, url string, params packets.ConnectParams, header ...string) (write func(packets.Packet), read func(kind byte) packets.Packet, cut func()) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	t.Cleanup(cancel)
@@ -386,18 +394,78 @@ func mqttClient(t *testing.T, url, id string, header ...string) (write func(pack
 		}
 		return pk
 	}
-	write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Connect}, Connect: packets.ConnectParams{
-		ProtocolName: []byte("MQTT"), Clean: true, Keepalive: 30, ClientIdentifier: id,
-	}})
+	write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Connect}, Connect: params})
 	ack := read(packets.Connack)
 	if ack.ReasonCode != 0 {
 		t.Fatalf("connack: %+v", ack)
 	}
 	// No client ID: the broker names the client with xid (third_party/xid, ADR 0015).
-	if id == "" && len(ack.Properties.AssignedClientID) != 20 {
+	if params.ClientIdentifier == "" && len(ack.Properties.AssignedClientID) != 20 {
 		t.Fatalf("assigned client id: %+v", ack)
 	}
-	return write, read
+	return write, read, func() { _ = c.CloseNow() }
+}
+
+// Nothing of one MQTT client reaches another: no answer, of any kind and on any topic, no last
+// will, and no session, also under the same client id.
+func TestMQTTClientsApart(t *testing.T) {
+	_, url := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
+	all := func(write func(packets.Packet), read func(byte) packets.Packet) {
+		t.Helper()
+		write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Subscribe, Qos: 1}, PacketID: 1, Filters: packets.Subscriptions{{Filter: "#"}, {Filter: "rpc/+/reply"}, {Filter: "private/1"}}})
+		read(packets.Suback)
+	}
+	ask := func(write func(packets.Packet), topic, body, reply string) {
+		t.Helper()
+		write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Publish}, TopicName: topic, Payload: []byte(body), Properties: packets.Properties{ResponseTopic: reply}})
+	}
+	// next asks a ping and reads up to its answer: whatever reached the client before shows.
+	next := func(who string, write func(packets.Packet), read func(byte) packets.Packet) {
+		t.Helper()
+		ask(write, "rpc/base.Ping", `{"message":"`+who+`"}`, "mine/"+who)
+		for {
+			pk := read(packets.Publish)
+			if pk.TopicName == "mine/"+who {
+				return
+			}
+			t.Errorf("%s heard %s %s", who, pk.TopicName, pk.Payload)
+		}
+	}
+
+	listen, hear := mqttClient(t, url, "listener")
+	all(listen, hear)
+	write, read := mqttClient(t, url, "asker")
+	all(write, read)
+	for _, c := range []struct {
+		topic, body, reply string
+		answers            int
+	}{
+		{"rpc/base.Ping", `{"message":"secret"}`, "", 1},
+		{"rpc/base.Ping", `{"message":"secret"}`, "private/1", 1},
+		{"rpc/base.Watch", `{"count":2,"interval_ms":1}`, "", 3},
+		{"rpc/echo.Say", `{"text":"fail"}`, "", 1},
+	} {
+		ask(write, c.topic, c.body, c.reply)
+		for range c.answers {
+			read(packets.Publish)
+		}
+	}
+	next("listener", listen, hear)
+
+	// A last will is not sent.
+	_, _, cut := mqttConnect(t, url, packets.ConnectParams{
+		ProtocolName: []byte("MQTT"), Clean: true, Keepalive: 30, ClientIdentifier: "will",
+		WillFlag: true, WillTopic: "rpc/base.Ping/reply", WillPayload: []byte(`{"message":"forged"}`),
+	})
+	cut()
+	time.Sleep(200 * time.Millisecond)
+	next("listener", listen, hear)
+
+	// The same client id is another client: the first stays, and its subscriptions stay its own.
+	twin, twinRead, _ := mqttConnect(t, url, packets.ConnectParams{ProtocolName: []byte("MQTT"), Keepalive: 30, ClientIdentifier: "asker"})
+	next("asker", write, read)
+	all(twin, twinRead)
+	next("twin", twin, twinRead)
 }
 
 func TestMQTT(t *testing.T) {
