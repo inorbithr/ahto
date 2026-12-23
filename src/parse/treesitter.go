@@ -216,7 +216,7 @@ type tctx struct {
 	pubCases  bool   // in a public Swift enum: its cases are public, its other members are not
 	fn        int32
 	top       int32
-	scope     *tsn // the outermost declaration around that can hold locals (Swift, for declared)
+	scope     *tsn // the outermost declaration around that can hold locals (Swift and Dart, for declared)
 }
 
 type rawCall struct {

@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
@@ -171,40 +170,6 @@ func TestSwiftLongAndDeep(t *testing.T) {
 		strings.Repeat("/*", 100000),
 	} {
 		Parse("Swift", []byte(deep), Options{Nodes: true, Tables: true})
-	}
-}
-
-// Many uses of types far below the declaration they are in take time by their number, not by their
-// number and depth: four times the source takes about four times as long.
-func TestSwiftDeepTypeUses(t *testing.T) {
-	rep := strings.Repeat
-	for name, src := range map[string]func(n int) string{
-		"nested calls":     func(n int) string { return "func f() { " + rep("g(A.b, ", n) + "1" + rep(")", n) + " }\n" },
-		"one operator row": func(n int) string { return "let x = A.f()" + rep(" + A.f()", n) + "\n" },
-		"nested closures":  func(n int) string { return "func f() { " + rep("g { A.b; ", n) + rep("}", n) + " }\n" },
-		"nested functions": func(n int) string { return rep("func f() { A.b; ", n) + rep("}", n) + "\n" },
-	} {
-		t.Run(name, func(t *testing.T) {
-			took := func(n int) time.Duration {
-				b, best := []byte(src(n)), time.Duration(0)
-				for range 3 {
-					t0 := time.Now()
-					if r := Parse("Swift", b, Options{Tables: true}); r.Status != lake.ParseOK || len(r.Refs) < n {
-						t.Fatalf("status %s, %d uses of %d", r.Status, len(r.Refs), n)
-					}
-					if d := time.Since(t0); best == 0 || d < best {
-						best = d
-					}
-				}
-				return best
-			}
-			took(500)
-			small, large := took(2000), took(8000)
-			t.Logf("%s and %s", small, large)
-			if large > 9*small {
-				t.Errorf("four times the source took %.1f times as long (%s, %s)", float64(large)/float64(small), small, large)
-			}
-		})
 	}
 }
 

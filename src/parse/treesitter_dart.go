@@ -8,6 +8,9 @@ import "strings"
 // the grammar (RFC 0070). A call is resolved by name only: ahto has no types, as in the other
 // languages. A name that starts with an underscore is private to its library.
 func dartVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
+	if c.scope == nil && dartScopes[n.kind] {
+		c.scope = n
+	}
 	switch n.kind {
 	case "class_declaration", "mixin_declaration", "enum_declaration", "extension_type_declaration", "extension_declaration":
 		return t.dartType(n, c)
@@ -432,7 +435,7 @@ func (t *tsx) dartReceiver(n *tsn, c tctx) {
 		return
 	}
 	if name := t.text(obj); capitalised(name) {
-		if !t.declared(obj, name, dartScopes) {
+		if !t.declared(c.scope, name) {
 			t.ref(obj, name, "", c)
 		}
 		return
