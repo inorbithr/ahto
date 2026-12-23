@@ -90,6 +90,10 @@ func TestTasksWriteGrant(t *testing.T) {
 		// Filing a forge issue with the node's credentials needs admin; CreateTaskIssue too.
 		{"tasks add filing an issue", tasks, taskRpc(t, "AddTask"), "", codes.PermissionDenied, "needs network.admin", dyn(t, &taskv1.AddTaskRequest{IssueCreate: true})},
 		{"tasks create issue", tasks, taskRpc(t, "CreateTaskIssue"), "", codes.PermissionDenied, "needs network.admin", nil},
+		// The form setting of a project needs admin; a text edit does not (atlas/rfc/0067).
+		{"tasks set form", tasks, taskRpc(t, "UpdateTask"), "", codes.PermissionDenied, "needs network.admin", dyn(t, &taskv1.UpdateTaskRequest{UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"form"}}})},
+		{"tasks edit body", tasks, taskRpc(t, "UpdateTask"), "p2", codes.OK, "", dyn(t, &taskv1.UpdateTaskRequest{UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"body"}}})},
+		{"admin set form", admin, taskRpc(t, "UpdateTask"), "p4", codes.OK, "", dyn(t, &taskv1.UpdateTaskRequest{UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"form"}}})},
 		{"admin add filing an issue", admin, taskRpc(t, "AddTask"), "p4", codes.OK, "", dyn(t, &taskv1.AddTaskRequest{IssueCreate: true})},
 		{"admin add", admin, taskRpc(t, "AddTask"), "p4", codes.OK, "", nil},
 		{"admin remove", admin, taskRpc(t, "RemoveTask"), "p4", codes.OK, "", nil},

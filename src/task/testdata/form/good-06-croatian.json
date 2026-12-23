@@ -1,0 +1,14 @@
+{
+ "name": "good-06-croatian",
+ "why": "Another language with the English headings.",
+ "want": [],
+ "input": {
+  "to": "ready",
+  "title": "Košarica čuva artikle nakon prijave",
+  "body": "**Must**\nM1 Nijedan artikl se ne gubi kod prijave.\n**Why** Kupac je izgubio 5 artikala, 2. prosinca u 10:30.\n**Today** `src/cart.rs:88` briše košaricu.\n**Do** Spoji obje košarice po šifri artikla.",
+  "acceptance": [
+   "M1: test s 3 artikla prije prijave i 2 poslije daje 5 artikala"
+  ],
+  "evidence": []
+ }
+}

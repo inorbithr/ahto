@@ -1,0 +1,17 @@
+{
+ "name": "bad-03-points-at-the-chat",
+ "why": "What must hold was said somewhere else.",
+ "want": [
+  "points_outside",
+  "points_outside"
+ ],
+ "input": {
+  "to": "ready",
+  "title": "The import takes the new file",
+  "body": "**Must**\nM1 Keep the columns as discussed.\n**Today** `docs/import.md:1` lists the old ones.",
+  "acceptance": [
+   "M1: the columns are as agreed, 7 of them"
+  ],
+  "evidence": []
+ }
+}

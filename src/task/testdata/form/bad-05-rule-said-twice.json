@@ -1,0 +1,16 @@
+{
+ "name": "bad-05-rule-said-twice",
+ "why": "The acceptance line is the rule once more: nobody learns how it is seen. Must also stands last, which is only told.",
+ "want": [
+  "acceptance_copies"
+ ],
+ "input": {
+  "to": "ready",
+  "title": "Old orders are removed after 2 years",
+  "body": "**Why** The table has 9 million rows.\n**Today** `src/cart.rs:70` keeps everything.\n**Do** Remove by day, 1,000 rows at a time.\n**Must**\nM1 An order with an open invoice is never removed.",
+  "acceptance": [
+   "M1: An order with an open invoice is never removed"
+  ],
+  "evidence": []
+ }
+}

@@ -1,0 +1,18 @@
+{
+ "name": "bad-04-wrong-places",
+ "why": "A file that is not there and a line past the end. Not refused: the file may be in work that has not landed. This is the one bad task that gets through.",
+ "want": [],
+ "input": {
+  "to": "ready",
+  "title": "The mail has a subject",
+  "body": "**Must**\nM1 No mail goes out without a subject.\n**Today** `src/mail.rs:310` builds the mail and `src/mailer/send.rs:9` sends it.",
+  "acceptance": [
+   "M1: a test with an empty subject sends 0 mails"
+  ],
+  "evidence": []
+ },
+ "told": [
+  "place",
+  "place"
+ ]
+}

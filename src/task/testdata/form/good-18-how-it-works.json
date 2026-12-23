@@ -1,0 +1,14 @@
+{
+ "name": "good-18-how-it-works",
+ "why": "A line may tell of a thing that works.",
+ "want": [],
+ "input": {
+  "to": "ready",
+  "title": "A bad line in the price list is refused",
+  "body": "**Must**\nM1 A reader learns how a sync runs.\n**Today** The guide does not name it.",
+  "acceptance": [
+   "M1: the guide says how sync works"
+  ],
+  "evidence": []
+ }
+}

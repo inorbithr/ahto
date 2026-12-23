@@ -1,0 +1,15 @@
+{
+ "name": "good-15-checkbox-and-numbers",
+ "why": "Must lines may stand in a list.",
+ "want": [],
+ "input": {
+  "to": "ready",
+  "title": "A bad line in the price list is refused",
+  "body": "## Must (hard rules)\n- [ ] M1 A line with no price is refused.\n2. M2 The other lines are kept.\n\n## Today\n`src/price.rs:12` skips it.",
+  "acceptance": [
+   "- [ ] M1: `cargo test price` passes with a line that has no price",
+   "M2: the same test counts 3 lines"
+  ],
+  "evidence": []
+ }
+}

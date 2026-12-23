@@ -1,0 +1,14 @@
+{
+ "name": "good-02-short",
+ "why": "Short and complete: two rules, no other heading but Today.",
+ "want": [],
+ "input": {
+  "to": "ready",
+  "title": "The import skips an empty line",
+  "body": "**Must**\nM1 No row of a file is lost.\n**Today** `docs/import.md:3` promises it, and an empty line ends the import.",
+  "acceptance": [
+   "M1: a file with 3 rows and 2 empty lines gives 3 rows"
+  ],
+  "evidence": []
+ }
+}

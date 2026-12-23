@@ -1,0 +1,14 @@
+{
+ "name": "good-03-new-file",
+ "why": "Do and Record name files that are still to be made.",
+ "want": [],
+ "input": {
+  "to": "ready",
+  "title": "A shop can export its orders as CSV",
+  "body": "**Must**\nM1 A shop sees only its own orders.\n**Today** There is no export.\n**Do** Make `src/export.rs:1` with one function, `orders_csv(shop)`.\n**Test** `tests/export.rs:10`, new.\n**Record** docs/export.md, new.",
+  "acceptance": [
+   "M1: a test with 2 shops exports 1 of them, and no row of the other is in the file"
+  ],
+  "evidence": []
+ }
+}
