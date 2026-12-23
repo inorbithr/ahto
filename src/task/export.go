@@ -20,17 +20,17 @@ const Format = "ahto.task.v1"
 // maxAhead is how far past this node's wall clock an imported op may be dated.
 const maxAhead = 5 * time.Minute
 
-// Export answers the whole op log, oldest first.
-func (st *Store) Export(ctx context.Context, _ *taskv1.ExportRequest) (*taskv1.ExportResponse, error) {
+// Export answers the whole op log, oldest first, without the lessons of the roles unless the
+// call asks for them: the answer says how many it left out.
+func (st *Store) Export(ctx context.Context, req *taskv1.ExportRequest) (*taskv1.ExportResponse, error) {
 	ops, err := st.ops(ctx, `SELECT `+opColumns+` FROM task_ops WHERE `+taskOps+` ORDER BY hlc, peer_id, seq`)
 	if err != nil {
 		return nil, err
 	}
 	ex := &taskv1.TaskExport{Format: Format, PeerId: st.peer, ExportedAt: timestamppb.Now()}
-	for _, o := range ops {
-		ex.Ops = append(ex.Ops, o.proto())
-	}
-	return &taskv1.ExportResponse{Export: ex}, nil
+	resp := &taskv1.ExportResponse{Export: ex}
+	ex.Ops, resp.LessonsWithheld = opsProto(ops, req.GetIncludePrivate())
+	return resp, nil
 }
 
 // Import adds the ops of an export that the store does not have, then works the tree
