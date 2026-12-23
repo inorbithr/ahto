@@ -32,6 +32,7 @@ var tsBroken = map[string]string{
 	"Move":       "module 0x1::m { fun f( { } \n",
 	"Sway":       "contract;\nfn main( { let x = ; }\n",
 	"Swift":      "func f( { let x = }\n",
+	"Dart":       "void f( { var x = }\n",
 }
 
 // tsSamples are one small file per tree-sitter language. The rows each gives, one line per
@@ -479,6 +480,61 @@ let limit = 3
 
 final class CanvasTests: XCTestCase {
     func testRedraw() { Canvas(items: [Circle]()).redraw() }
+}
+`},
+	{"Dart", `import 'package:flutter/material.dart';
+import 'shape.dart' show Shape, area;
+import '../util/log.dart' as log;
+export 'src/public.dart';
+part 'canvas.g.dart';
+
+/// A canvas.
+abstract class Canvas<T extends Shape> extends Base with Painter implements Drawing {
+  static const limit = 3;
+  static final shared = Canvas<Circle>.empty();
+  final List<T> items;
+  int _count = 0;
+  Canvas(this.items);
+  Canvas.empty() : items = [];
+  factory Canvas.of(T one) => Canvas([one]);
+  double get total => items.map((e) => e.area()).fold(0, add);
+  set count(int v) => _count = v;
+  Canvas operator +(Canvas other) => Canvas([...items, ...other.items]);
+  void draw(int at);
+  @override
+  Future<void> redraw() async {
+    for (final item in items) { await item.draw(1); }
+    log.info('drawn');
+    this._reset();
+    super.redraw();
+    Canvas.of(items.first)..draw(1)..redraw();
+    const Point.zero();
+    new Buffer(2);
+  }
+  void _reset() {}
+}
+
+mixin Painter on Base { void paint() => print(1); }
+
+enum Node { leaf, branch; bool get done => this == leaf; }
+
+extension Doubling on Circle { double twice() => area() * 2; }
+
+extension type Id(int value) { String show() => value.toString(); }
+
+typedef Handler = void Function(Result<int> r);
+
+/// Adds one.
+int add(int a, int b) => a + b;
+
+final shape = Circle(1);
+const two = 2;
+
+void main() {
+  group('canvas', () {
+    test('adds', () { expect(add(1, two), 3); });
+    testWidgets('draws', (tester) async { await tester.pumpWidget(Canvas.empty()); });
+  });
 }
 `},
 }
@@ -1105,6 +1161,17 @@ struct S {
     func b() { find(2); self.find(2); self?.find(2) }
 }
 func find(_ n: Int) {}
+`},
+		{"Dart", `import 'other.dart';
+class S {
+  void find(int n) {}
+  void a() {
+    xs.map(f).find(1); xs[0].find(1); (1 + 2).find(1); 'a'.seek(1);
+    items.where((e) => e > 1).find(1); make()?.find(1); box?.all().find(1);
+  }
+  void b() { find(2); this.find(2); }
+}
+void find(int n) {}
 `},
 	} {
 		r := Parse(c.lang, []byte(c.src), Options{Tables: true})

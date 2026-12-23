@@ -1,0 +1,98 @@
+sym 0 type Canvas in=- exported sig=- lines=7..8 doc=A canvas.
+sym 1 constant limit in=Canvas exported sig=-
+sym 2 constant shared in=Canvas exported sig=-
+sym 3 field items in=Canvas exported sig=-
+sym 4 field _count in=Canvas sig=-
+sym 5 method Canvas in=Canvas exported sig=(this.items)
+sym 6 method empty in=Canvas exported sig=()
+sym 7 method of in=Canvas exported sig=(T one)
+sym 8 method total in=Canvas exported sig=-
+sym 9 method count in=Canvas exported sig=(int v)
+sym 10 method + in=Canvas exported sig=(Canvas other)
+sym 11 method draw in=Canvas exported sig=(int at)
+sym 12 method redraw in=Canvas exported sig=() lines=20..21
+sym 13 method _reset in=Canvas sig=()
+sym 14 type Painter in=- exported sig=-
+sym 15 method paint in=Painter exported sig=()
+sym 16 type Node in=- exported sig=-
+sym 17 constant leaf in=Node exported sig=-
+sym 18 constant branch in=Node exported sig=-
+sym 19 method done in=Node exported sig=-
+sym 20 type Doubling in=- exported sig=-
+sym 21 method twice in=Circle exported sig=()
+sym 22 type Id in=- exported sig=-
+sym 23 field value in=Id exported sig=-
+sym 24 method show in=Id exported sig=()
+sym 25 type Handler in=- exported sig=-
+sym 26 function add in=- exported sig=(int a, int b) lines=43..44 doc=Adds one.
+sym 27 constant shape in=- exported sig=-
+sym 28 constant two in=- exported sig=-
+sym 29 function main in=- exported sig=()
+sym 30 test adds in=- sig=-
+sym 31 test draws in=- sig=-
+imp package:flutter/material.dart alias=- name=*
+imp shape.dart alias=- name=Shape
+imp shape.dart alias=- name=area
+imp ../util/log.dart alias=log name=*
+imp src/public.dart alias=- name=*
+imp canvas.g.dart alias=- name=*
+call empty qual=Canvas path=- same_file target=6 caller=- args=0
+call Canvas qual=- path=- same_file target=5 caller=7 args=1
+call fold qual=- path=- value target=- caller=8 args=2
+call map qual=items path=- none target=- caller=8 args=1
+call area qual=e path=- none target=- caller=8 args=0
+call Canvas qual=- path=- same_file target=5 caller=10 args=1
+call draw qual=item path=- none target=- caller=12 args=1
+call info qual=log path=../util/log.dart import target=- caller=12 args=1
+call _reset qual=this path=- same_file target=13 caller=12 args=0
+call redraw qual=super path=- none target=- caller=12 args=0
+call of qual=Canvas path=- same_file target=7 caller=12 args=1
+call draw qual=- path=- value target=- caller=12 args=1
+call redraw qual=- path=- value target=- caller=12 args=0
+call zero qual=Point path=- none target=- caller=12 args=0
+call Buffer qual=- path=- none target=- caller=12 args=1
+call print qual=- path=- predeclared target=- caller=15 args=1
+call area qual=- path=shape.dart import target=- caller=21 args=0
+call toString qual=value path=- none target=- caller=24 args=0
+call Circle qual=- path=- none target=- caller=- args=1
+call Circle qual=- path=- none target=- caller=- args=1
+call group qual=- path=- predeclared target=- caller=29 args=2
+call test qual=- path=- predeclared target=- caller=29 args=2
+call expect qual=- path=- predeclared target=- caller=30 args=2
+call add qual=- path=- same_file target=26 caller=30 args=2
+call testWidgets qual=- path=- predeclared target=- caller=29 args=2
+call pumpWidget qual=tester path=- none target=- caller=31 args=1
+call empty qual=Canvas path=- same_file target=6 caller=31 args=0
+ref Shape qual=- path=shape.dart import target=- in=0
+ref Base qual=- path=- none target=- in=0
+ref Painter qual=- path=- same_file target=14 in=0
+ref Drawing qual=- path=- none target=- in=0
+ref Canvas qual=- path=- same_file target=0 in=0
+ref Circle qual=- path=- none target=- in=0
+ref List qual=- path=- none target=- in=0
+ref T qual=- path=- none target=- in=0
+ref int qual=- path=- none target=- in=0
+ref T qual=- path=- none target=- in=0
+ref double qual=- path=- none target=- in=0
+ref int qual=- path=- none target=- in=0
+ref Canvas qual=- path=- same_file target=0 in=0
+ref Canvas qual=- path=- same_file target=0 in=0
+ref int qual=- path=- none target=- in=0
+ref Future qual=- path=- none target=- in=0
+ref Canvas qual=- path=- same_file target=0 in=0
+ref Point qual=- path=- none target=- in=0
+ref Buffer qual=- path=- none target=- in=0
+ref Base qual=- path=- none target=- in=14
+ref bool qual=- path=- none target=- in=16
+ref Circle qual=- path=- none target=- in=20
+ref double qual=- path=- none target=- in=20
+ref int qual=- path=- none target=- in=22
+ref String qual=- path=- none target=- in=22
+ref Result qual=- path=- none target=- in=25
+ref int qual=- path=- none target=- in=25
+ref int qual=- path=- none target=- in=26
+ref int qual=- path=- none target=- in=26
+ref int qual=- path=- none target=- in=26
+ref Canvas qual=- path=- same_file target=0 in=29
+comment line line 7 owner=0
+comment line line 43 owner=26
