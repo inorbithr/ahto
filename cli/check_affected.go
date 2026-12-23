@@ -29,7 +29,7 @@ func checkAffectedCommand() *ucli.Command {
 			"asks relevant_tests at that merge base which tests reach it, and runs them: one go test per package with -run, " +
 			"one pytest with the test ids. A changed test file runs whole. The lake must hold the merge base (ahto crawl). " +
 			"Exit 0: the change is covered by tests that passed, or is docs only. Exit 1: a test failed, or an error. " +
-			"Exit 3: not sure the change is covered; run the whole suite.",
+			"Exit 3: not sure the change is covered, or a test command ran no test; run the whole suite.",
 		Flags: []ucli.Flag{
 			repoFlag(),
 			&ucli.StringFlag{Name: "base", Usage: "the branch the change is against; default origin/HEAD, else main, else master"},
@@ -105,10 +105,16 @@ func checkAffected(ctx context.Context, cmd *ucli.Command) error {
 	}
 	start := time.Now()
 	failed := 0
+	var noTests []string
 	for _, res := range r.RunJobs(ctx, jobs, cmd.Int("jobs"), out) {
 		if res.Err != nil {
 			failed++
 		}
+		noTests = append(noTests, res.NoTests...)
+	}
+	// A pass that ran no test says nothing about the change.
+	if len(noTests) > 0 {
+		unsure = append(unsure, "no test ran in "+strings.Join(noTests, ", "))
 	}
 	msg := fmt.Sprintf("ahto check affected: %d passed, %d failed in %s", len(jobs)-failed, failed, time.Since(start).Round(time.Millisecond))
 	if failed > 0 {

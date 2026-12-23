@@ -122,7 +122,8 @@ const notFound = "not_found: "
 // unsure says why the jobs may not be enough: a test relevant_tests names that no job
 // runs, or a changed file (changed, deleted), other than docs, that no job covers. A file
 // is covered when a job runs a test that reaches it, or runs it whole as a test file. A
-// test run only because it is in the directory of the change covers no file.
+// test run only because it is in the directory of the change covers no file, and neither
+// does a Go benchmark, which go test does not run.
 func PlanTests(root string, hits []Hit, changed, deleted []string) (jobs []Job, notes, unsure []string) {
 	pkgs := map[string][]string{} // a package dir to its test names; nil runs it whole
 	var order []string
@@ -207,7 +208,9 @@ func PlanTests(root string, hits []Hit, changed, deleted []string) (jobs []Job, 
 			continue
 		}
 		// The row is in a job.
-		if h.Path == "" || strings.HasPrefix(h.Why, notFound) {
+		// go test runs no benchmark, so one covers no file.
+		if h.Path == "" || strings.HasPrefix(h.Why, notFound) ||
+			(testcmd.Runner(h.Command) == filerole.RunnerGo && strings.HasPrefix(h.Test, "Benchmark")) {
 			continue
 		}
 		for _, p := range h.Reaches {

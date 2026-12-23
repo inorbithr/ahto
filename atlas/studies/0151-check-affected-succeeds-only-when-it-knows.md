@@ -23,6 +23,7 @@ On 2026-12-23, with ahto v0.2.11 and public projects, one function was broken at
 - Exit 0 means a known test covers each changed file that is not documentation, or only documentation changed.
 - Exit 1 stays a failed test, or an error.
 - Exit 3 is new: `ahto check affected: not sure: <reason>; run the whole suite`. It is given when a changed code, test, build or config file has no planned test, when `relevant_tests` names a test the command cannot run, and when the change cannot be asked about at all. Tests that can be run are run first.
+- A job that passes without running a test is not sure too. `go test` says `[no test files]` or `[no tests to run]` for a package; `cargo test` says `running 0 tests` for every target. It counts as passed, not failed, and the package is named. A Go benchmark covers no file, since `go test` does not run it.
 - "Covers" is asked for each changed file, from a new column `reaches` of `relevant_tests` (`reaches=yes`). A test listed only because it is in the directory of the change covers nothing.
 
 # What was built
@@ -30,6 +31,7 @@ On 2026-12-23, with ahto v0.2.11 and public projects, one function was broken at
 - `relevant_tests` takes `reaches`, default `no` (`src/source/agenttools.go`).
 - `PlanTests` answers the reasons it is not sure, and reads deleted files (`src/check/affected.go`).
 - `check affected` ends with exit 3 and says why, also with `--dry-run` (`cli/check_affected.go`).
+- `RunJobs` reads each job's output for tests that did not run (`src/check/jobs.go`, `watchTests`).
 - `docs/checks.md` says what each exit code means and how a CI uses it; `docs/commands.md` and `docs/querying.md` follow.
 
 What this does not catch:
@@ -38,6 +40,9 @@ What this does not catch:
 - A change some tests reach, while the test that would fail is not among them, ends with 0. The classes below are how that happens.
 - `src/filerole` calls `security.go`, `history.py`, `changes.go` and code under `examples/` documentation, by name. `check affected` also asks the language type, so it does not treat such code as documentation; the roles themselves are unchanged.
 - A pytest test id built from a helper function, a linked `conftest.py` row and a cargo name filter that matches no test can end wrongly, as before this change.
+- A test that calls `t.Skip` counts as passed.
+- A Go test behind a build tag that is off, in a package where another named test does run, is not noticed: `go test` reports the package as passed.
+- `--dry-run` runs nothing, so it cannot know that a command would run no test.
 
 # Why tests are missed
 

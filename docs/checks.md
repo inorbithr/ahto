@@ -117,7 +117,11 @@ removed or has no parsed language counts too), when `relevant_tests` named a tes
 (a gradle, mvn, dotnet or ctest line, a test with no command, a test file that is gone), or when
 the change is too big or has a path it cannot send. A file is covered when a test it runs calls
 or uses something in it, or is that test file; the other tests of a changed directory run too but
-cover nothing. `--dry-run` says the same and exits the same (it cannot know of a failed test).
+cover nothing, and neither does a Go benchmark, which `go test` does not run. It also answers 3
+when a job passes without running a test: `go test` printed `[no test files]` or
+`[no tests to run]` for a package, or `cargo test` printed `running 0 tests` for every target.
+`--dry-run` says the same and exits the same, except for what only a run can know: a failed test,
+or a command that runs no test.
 
 Exit 0 is not a proof. Coverage is per file, not per function, and the lake reads calls and
 references only: a test that reaches the code through a fixture, a framework or a value's method

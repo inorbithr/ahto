@@ -142,6 +142,15 @@ func TestCheckAffectedNotSure(t *testing.T) {
 	gittest.Commit(t, work, "e/e.go", "package e\n\n// E is e.\nfunc E() int { return 1 }\n", "e")
 	gittest.Commit(t, work, "e/e_test.go", "package e\n\nimport \"testing\"\n\nfunc TestE(t *testing.T) {\n\tif E() != 1 {\n\t\tt.Fatal(\"e\")\n\t}\n}\n", "e test")
 	gittest.Commit(t, work, "e/x.test.js", "it('x', () => {})\n", "js test")
+	// i's only test is behind a build tag, k has only a benchmark, and m has a test of
+	// f.go and a benchmark of g.go.
+	gittest.Commit(t, work, "i/i.go", "package i\n\n// I is i.\nfunc I() int { return 1 }\n", "i")
+	gittest.Commit(t, work, "i/i_test.go", "//go:build integration\n\npackage i\n\nimport \"testing\"\n\nfunc TestI(t *testing.T) { _ = I() }\n", "i test")
+	gittest.Commit(t, work, "k/k.go", "package k\n\n// K is k.\nfunc K() int { return 1 }\n", "k")
+	gittest.Commit(t, work, "k/k_test.go", "package k\n\nimport \"testing\"\n\nfunc BenchmarkK(b *testing.B) { _ = K() }\n", "k bench")
+	gittest.Commit(t, work, "m/f.go", "package m\n\n// F is f.\nfunc F() int { return 1 }\n", "m f")
+	gittest.Commit(t, work, "m/g.go", "package m\n\n// G is g.\nfunc G() int { return 1 }\n", "m g")
+	gittest.Commit(t, work, "m/m_test.go", "package m\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) { _ = F() }\n\nfunc BenchmarkG(b *testing.B) { _ = G() }\n", "m test")
 	ahto("crawl", work)
 
 	defer func(f func(int)) { ucli.OsExiter = f }(ucli.OsExiter)
@@ -188,27 +197,38 @@ func TestCheckAffectedNotSure(t *testing.T) {
 		code   int
 		out    string // in stdout
 		msg    string // in the exit message
+		ran    bool   // only a run can know, so a dry run is not held to it
 	}{
-		{"docs", file("docs/guide.md", "# Guide\n"), 0, "no tests reach", ""},
-		{"a changed test file", file("b/b_test.go", "package b\n\nimport \"testing\"\n\nfunc TestB(t *testing.T) {}\n"), 0, "1 passed, 0 failed", ""},
-		{"a covered change", file("a/a.go", "package a\n\n// Add adds.\nfunc Add(x, y int) int { return y + x }\n\n// Sub subtracts.\nfunc Sub(x, y int) int { return x - y }\n"), 0, "1 passed, 0 failed", ""},
-		{"no test at all", file("d/d.go", "package d\n\nfunc D() {}\n"), 3, "no tests reach", "no test is known to cover d/d.go"},
-		{"only the tests of the directory", file("c/c.go", "package c\n\n// C is c.\nfunc C() int { return 2 }\n"), 3, "", "no test is known to cover c/c.go"},
-		{"directory tests run and pass", file("a/mul.go", "package a\n\nfunc Mul() {}\n"), 3, "1 passed, 0 failed", "no test is known to cover a/mul.go"},
-		{"code named as a document", file("security.go", "package ex\n"), 3, "", "security.go"},
-		{"a build file", file("Makefile", "all:\n"), 3, "", "Makefile"},
-		{"a removed file", remove("c/c.go"), 3, "", "no test is known to cover c/c.go"},
-		{"a test no job runs", file("e/e.go", "package e\n\n// E is e.\nfunc E() int { return 2 - 1 }\n"), 3, "1 passed, 0 failed", "cannot run e/x.test.js"},
-		{"a name it cannot send", file("a b.go", "package ex\n"), 3, "", "a b.go"},
+		{"docs", file("docs/guide.md", "# Guide\n"), 0, "no tests reach", "", false},
+		{"a changed test file", file("b/b_test.go", "package b\n\nimport \"testing\"\n\nfunc TestB(t *testing.T) {}\n"), 0, "1 passed, 0 failed", "", false},
+		{"a covered change", file("a/a.go", "package a\n\n// Add adds.\nfunc Add(x, y int) int { return y + x }\n\n// Sub subtracts.\nfunc Sub(x, y int) int { return x - y }\n"), 0, "1 passed, 0 failed", "", false},
+		{"no test at all", file("d/d.go", "package d\n\nfunc D() {}\n"), 3, "no tests reach", "no test is known to cover d/d.go", false},
+		{"only the tests of the directory", file("c/c.go", "package c\n\n// C is c.\nfunc C() int { return 2 }\n"), 3, "", "no test is known to cover c/c.go", false},
+		{"directory tests run and pass", file("a/mul.go", "package a\n\nfunc Mul() {}\n"), 3, "1 passed, 0 failed", "no test is known to cover a/mul.go", false},
+		{"code named as a document", file("security.go", "package ex\n"), 3, "", "security.go", false},
+		{"a build file", file("Makefile", "all:\n"), 3, "", "Makefile", false},
+		{"a removed file", remove("c/c.go"), 3, "", "no test is known to cover c/c.go", false},
+		{"a test no job runs", file("e/e.go", "package e\n\n// E is e.\nfunc E() int { return 2 - 1 }\n"), 3, "1 passed, 0 failed", "cannot run e/x.test.js", false},
+		{"a name it cannot send", file("a b.go", "package ex\n"), 3, "", "a b.go", false},
 		{"a failed test", func() {
 			file("a/a.go", "package a\n\n// Add adds.\nfunc Add(x, y int) int { return x * y }\n\n// Sub subtracts.\nfunc Sub(x, y int) int { return x - y }\n")()
 			file("d/d.go", "package d\n")()
-		}, 1, "TestAdd", "0 passed, 1 failed"},
+		}, 1, "TestAdd", "0 passed, 1 failed", false},
+		{"a test behind a build tag", file("i/i.go", "package i\n\n// I is i.\nfunc I() int { return 2 }\n"), 3, "1 passed, 0 failed", "no test ran in ex/i", true},
+		{"only a benchmark", file("k/k.go", "package k\n\n// K is k.\nfunc K() int { return 2 }\n"), 3, "1 passed, 0 failed", "no test ran in ex/k", true},
+		{"a benchmark beside tests", file("m/g.go", "package m\n\n// G is g.\nfunc G() int { return 2 }\n"), 3, "1 passed, 0 failed", "no test is known to cover m/g.go", false},
+		{"one package of two runs no test", func() {
+			file("a/a.go", "package a\n\n// Add adds.\nfunc Add(x, y int) int { return y + x }\n\n// Sub subtracts.\nfunc Sub(x, y int) int { return x - y }\n")()
+			file("i/i.go", "package i\n\n// I is i.\nfunc I() int { return 2 }\n")()
+		}, 3, "2 passed, 0 failed", "no test ran in ex/i", true},
 	}
 	for _, c := range cases {
 		code, out, msg := check(c.change)
 		if code != c.code || !strings.Contains(out, c.out) || !strings.Contains(msg, c.msg) || (c.code == 3 && (!strings.HasPrefix(msg, sureNot) || !strings.HasSuffix(msg, "; run the whole suite"))) {
 			t.Errorf("%s: exit %d, want %d\nout: %s\nmsg: %s", c.name, code, c.code, out, msg)
+		}
+		if c.ran {
+			continue
 		}
 		// A dry run says the same and exits the same; it cannot know of a failed test.
 		want, wantMsg := c.code, msg
