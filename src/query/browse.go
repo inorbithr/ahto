@@ -643,10 +643,12 @@ JOIN `+q.table+` x ON x.blob_oid = tf.oid WHERE x.`+q.col+` IS NOT NULL`, []any{
 		if len(e.others) > 0 || len(fs) == 0 {
 			continue
 		}
-		// One column of the table says which of its files hold rows of the tree.
+		// One column of the table says which of its files hold rows of the tree. The blobs of each
+		// file come first: joining every row took 5.4 s for a lake of ten repositories with
+		// golang/go, and this 0.9 s (atlas/adr/0061).
 		if err := e.Each(ctx, `SELECT DISTINCT tf.tree_oid, x.filename
 FROM (SELECT DISTINCT tree_oid, oid FROM tree_files WHERE tree_oid IN (SELECT unnest($1::VARCHAR[])) AND path IS NOT NULL) tf
-JOIN `+readParquet(e.dir, fs, true)+` x ON x.blob_oid = tf.oid ORDER BY ALL`, []any{trees}, func(row []any) error {
+JOIN (SELECT DISTINCT blob_oid, filename FROM `+readParquet(e.dir, fs, true)+`) x ON x.blob_oid = tf.oid ORDER BY ALL`, []any{trees}, func(row []any) error {
 			h := of(row[0].(string))
 			h.files[q.use] = append(h.files[q.use], row[1].(string))
 			return nil

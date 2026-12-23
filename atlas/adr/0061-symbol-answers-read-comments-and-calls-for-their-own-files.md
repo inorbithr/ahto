@@ -330,6 +330,12 @@ three calls each, medians. All 63 answers were identical, row by row.
 The bytes read for one question fell from 950 MB to 132 MB. Filling the index takes about 0.1 s
 longer (0.88 and 0.96 s before, 1.01 and 1.04 s after).
 
+That number was from a small lake. On one with ten repositories and golang/go (two threads, 1,800 MB
+for DuckDB) the step took 20 to 26 s, about twice what it took before, because each file's rows were
+joined with the tree one by one to learn which files matter. Reading the distinct blobs of each file
+first gives the same 851 files and the step takes 8.9 to 10.2 s (six runs each, in turn). The length
+matters because a new manifest starts the step again, and until it is done questions read whole tables.
+
 **Not solved here.** A sync of any repository makes a new manifest: the kept answers of every
 repository are dropped (ADR 0052) and the index is filled again, and until then a question reads the
 tables whole. The callers found by a common method name are still too many. Both are separate work.
