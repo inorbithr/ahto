@@ -333,44 +333,57 @@ func CheckPolicy(profile string, outage time.Duration) error {
 	return nil
 }
 
+// countsAt says whether the grant is neither removed nor run out at at.
+func (g Grant) countsAt(at time.Time) bool {
+	return g.Live && (g.Expires == 0 || at.Unix() < g.Expires)
+}
+
 // live reports whether a grant counts: found, live, unexpired, and the log readable here.
 func (s *Snapshot) live(g Grant, ok bool) bool { return s.liveAt(g, ok, time.Now()) }
 
 // liveAt is live as of at: the grant's expiry is judged against at, not now.
 func (s *Snapshot) liveAt(g Grant, ok bool, at time.Time) bool {
-	return ok && !s.blocked && g.Live && (g.Expires == 0 || at.Unix() < g.Expires)
+	return ok && !s.blocked && g.countsAt(at)
 }
 
 // AdmitsAt is Admits judged on the grant as the log stood at at: build s with
 // LogV2.SnapshotAt(at), so a later revoke or expiry change does not count.
 func (s *Snapshot) AdmitsAt(id peer.ID, at time.Time) (live, named bool) {
-	if s == nil || s.blocked {
+	if s == nil {
 		return false, false
 	}
 	b, ok := s.peers.get(id)
-	return s.liveAt(s.grant(b, ok), ok, at), ok
+	g := s.grant(b, ok)
+	if s.blocked { // a removal or an end already read stays; the older rules decide the rest
+		return false, ok && !g.countsAt(at)
+	}
+	return s.liveAt(g, ok, at), ok
 }
 
 // Admits says whether the log lets peer id connect, and whether it decides at all: named is
-// false when there is no snapshot, the log needs a newer reader, or it does not name id,
-// and the older rules then decide. It takes no lock and allocates nothing.
+// false when there is no snapshot, it does not name id, or the log needs a newer reader and
+// id's grant in the part read here is neither removed nor run out by now; the older rules
+// then decide. An end that comes after the log was blocked counts from that moment. It takes
+// no lock and allocates nothing.
 func (s *Snapshot) Admits(id peer.ID) (live, named bool) {
-	if s == nil || s.blocked {
+	if s == nil {
 		return false, false
 	}
-	b, ok := s.peers.get(id)
-	return s.live(s.grant(b, ok), ok), ok
+	return s.AdmitsAt(id, time.Now())
 }
 
 // transportRoles is Admits with the node's transport roles, as bits of Roles. It takes no
 // lock and allocates nothing.
 func (s *Snapshot) transportRoles(id peer.ID) (roles uint8, live, named bool) {
-	if s == nil || s.blocked {
+	if s == nil {
 		return 0, false, false
 	}
 	b, ok := s.peers.get(id)
 	if !ok {
 		return 0, false, false
+	}
+	if s.blocked {
+		return 0, false, !s.grant(b, ok).countsAt(time.Now())
 	}
 	return b.transport, s.live(s.grant(b, ok), ok), true
 }
