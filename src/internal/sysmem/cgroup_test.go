@@ -67,3 +67,27 @@ func TestCgroupIn(t *testing.T) {
 		t.Errorf("cgroup of a v1 file = %+v, want zero", got)
 	}
 }
+
+// The machine's count comes from /proc/vmstat, and says nothing without the boot id.
+func TestAddMachine(t *testing.T) {
+	const vmstat = "nr_free_pages 1\npgmajfault 3\noom_kill 17\nnuma_hit 5\n"
+	for _, tc := range []struct{ vmstat, boot, wantBoot string }{
+		{vmstat, "b1\n", "b1"},
+		{vmstat, "", ""},
+		{"nr_free_pages 1\n", "b1\n", ""},
+	} {
+		var c Cgroup
+		c.addMachine(tc.vmstat, tc.boot)
+		if c.Boot != tc.wantBoot || (tc.wantBoot != "" && c.MachineOOMKill != 17) {
+			t.Errorf("addMachine(%q, %q) = %+v", tc.vmstat, tc.boot, c)
+		}
+	}
+}
+
+// BenchmarkOwnCgroup is the read a running gateway does at every beat (3 s).
+func BenchmarkOwnCgroup(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = OwnCgroup()
+	}
+}
