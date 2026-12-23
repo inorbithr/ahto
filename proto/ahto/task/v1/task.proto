@@ -405,14 +405,16 @@ message Task {
 message FormPoint {
   // The rule: title, must, must_empty, acceptance, must_unproven, acceptance_copies,
   // acceptance_vague or points_outside refuse; must_first, must_unknown, title_long,
-  // title_two, body_long, must_many, acceptance_many, today or loose are only told.
+  // title_two, body_long, must_many, acceptance_many, today or loose are only told, and so
+  // is an acceptance_vague that may be a fair line.
   string rule = 1;
   // The field it is in: title, body or acceptance.
   string field = 2;
   // The line, from 1: of the body, or the number of the acceptance line. The title and a
   // missing Must or acceptance list are line 1.
   int32 line = 3;
-  // What to change, for a person.
+  // What to change, for a person. In a refusal only the first 10 points carry it: the rule
+  // says what the others are.
   string message = 4;
   // Whether the point never refuses a write.
   bool only_told = 5;
@@ -522,7 +524,8 @@ message Refusal {
   bool forceable = 3;
   // The tasks that are in the way: the open children, the dependencies not done.
   repeated string task_ids = 4;
-  // For task_is_complete: every point that refused, each with its place.
+  // For task_is_complete: the points that refused, each with its place, at most 60; message
+  // says how many there are.
   repeated FormPoint points = 5;
 }
 

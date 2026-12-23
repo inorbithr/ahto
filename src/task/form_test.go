@@ -3,14 +3,21 @@ package task
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
@@ -18,8 +25,8 @@ import (
 	"github.com/inorbithr/ahto/src/internal/ulid"
 )
 
-// formFile is one task of the test data: testdata/form holds the 20 tasks the rules were
-// tried on first, with the rules each of them breaks. Some of those rules need a folder or
+// formFile is one task of the test data: testdata/form holds the tasks the rules were
+// tried on, with the rules each of them breaks. Some of those rules need a folder or
 // proof and are not rules of the text.
 type formFile struct {
 	Name  string   `json:"name"`
@@ -101,8 +108,8 @@ func pointsOf(t testing.TB, err error) []*taskv1.FormPoint {
 
 func TestFormRulesOfTheTestData(t *testing.T) {
 	files := formFiles(t, "")
-	if len(files) != 22 {
-		t.Fatalf("%d files, want 22", len(files))
+	if len(files) != 29 {
+		t.Fatalf("%d files, want 29", len(files))
 	}
 	for _, f := range files {
 		var want, got []string
@@ -532,5 +539,76 @@ func TestFormLayoutForReaders(t *testing.T) {
 	_, err := setState(st, t.Context(), without.GetId(), taskv1.State_STATE_READY)
 	if !slices.ContainsFunc(pointsOf(t, err), func(p *taskv1.FormPoint) bool { return p.GetRule() == "must" }) {
 		t.Errorf("no must point: %v", err)
+	}
+}
+
+// What the test data cannot show: which lines are still refused, and what a point says.
+func TestFormReadsWhatTheLineSays(t *testing.T) {
+	const three = "**Must**\nM1 a\nM2 b\nM3 c\n"
+	for name, c := range map[string]struct {
+		body string
+		acc  []string
+		want string // the refusing points as "rule line"
+	}{
+		"praise after a range":     {three, []string{"M1-M3: works"}, "acceptance_vague 1"},
+		"praise ends a clause":     {"**Must**\nM1 a\n", []string{"M1: it works, and quickly"}, "acceptance_vague 1"},
+		"works inside a line":      {"**Must**\nM1 a\n", []string{"M1: still works with the network off"}, ""},
+		"a range that stops early": {three, []string{"M1–M2: `x` passes"}, "must_unproven 4"},
+		"a range backwards":        {three, []string{"M3-1: `x` passes"}, ""},
+		"a huge range":             {three, []string{"M1-M999999999: `x` passes"}, ""},
+		"a copy behind a checkbox": {"**Must**\nM1 the total is right\n", []string{"- [ ] M1 the total is right"}, "acceptance_copies 1"},
+		"a block never closed":     {"text\n```\n**Must**\nM1 a\n", []string{"M1: `x` passes"}, "must 2"},
+		"a closer with words":      {"```\n``` go\n**Must**\nM1 no\n```\n**Must**\nM2 a\n", []string{"M2: `x` passes"}, ""},
+		"a shorter closer":         {"~~~~\n~~~\n**Must**\nM1 no\n~~~~\n", []string{"M1: `x` passes"}, "must 1"},
+		"another heading":          {"## Must have\nM1 a\n", []string{"M1: `x` passes"}, "must 1"},
+	} {
+		var got []string
+		for _, p := range refusing(checkForm("t", c.body, c.acc)) {
+			got = append(got, p.GetRule()+" "+strconv.Itoa(int(p.GetLine())))
+		}
+		if s := strings.Join(got, ","); s != c.want {
+			t.Errorf("%s: refused by %q, want %q", name, s, c.want)
+		}
+	}
+}
+
+// A refusal travels in the trailers. A client that reads at most 16 kB there, as hyper does by
+// default, still gets the refusal of the longest task and not a protocol error.
+func TestFormRefusalFitsTheTrailers(t *testing.T) {
+	st := openStore(t)
+	p := formProject(t, st, formRefuse)
+	lis := bufconn.Listen(1 << 16)
+	srv := grpc.NewServer()
+	taskv1.RegisterTaskServiceServer(srv, NewServer(st, nil))
+	go srv.Serve(lis) //nolint:errcheck // ends with Stop
+	t.Cleanup(srv.Stop)
+	conn, err := grpc.NewClient("passthrough:///form", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithMaxHeaderListSize(16<<10),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	for _, n := range []int{3, 60, 400} {
+		var b strings.Builder
+		b.WriteString("**Must**\n")
+		for i := range n {
+			fmt.Fprintf(&b, "M%d rule number that matters\n", i+1)
+		}
+		_, err := taskv1.NewTaskServiceClient(conn).AddTask(t.Context(), &taskv1.AddTaskRequest{ParentId: p.GetId(), Title: "long", State: taskv1.State_STATE_READY, Body: b.String(), Acceptance: []string{"ready"}})
+		if status.Code(err) != codes.FailedPrecondition {
+			t.Fatalf("%d Musts: %v", n, err)
+		}
+		pts := pointsOf(t, err)
+		if want := min(n, pointsNamed); len(pts) != want {
+			t.Errorf("%d Musts: %d points, want %d", n, len(pts), want)
+		}
+		for i, pt := range pts {
+			if pt.GetRule() == "" || pt.GetLine() == 0 || (pt.GetMessage() != "") != (i < pointsInFull) {
+				t.Errorf("%d Musts: point %d is %v", n, i, pt)
+			}
+		}
+		if more := strconv.Itoa(n-pointsNamed) + " more"; n > pointsNamed && !strings.Contains(err.Error(), more) {
+			t.Errorf("%d Musts: the message does not say %q", n, more)
+		}
 	}
 }

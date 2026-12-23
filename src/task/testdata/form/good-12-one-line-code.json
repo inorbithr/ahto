@@ -1,0 +1,14 @@
+{
+ "name": "good-12-one-line-code",
+ "why": "Three ticks around words on one line are no code block.",
+ "want": [],
+ "input": {
+  "to": "ready",
+  "title": "A bad line in the price list is refused",
+  "body": "Run this first:\n```mise run test```\n\n**Must**\nM1 A line with no price is refused.\n**Today** `src/price.rs:12` skips it.",
+  "acceptance": [
+   "M1: `cargo test price` passes with a line that has no price"
+  ],
+  "evidence": []
+ }
+}

@@ -511,14 +511,16 @@ type FormPoint struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The rule: title, must, must_empty, acceptance, must_unproven, acceptance_copies,
 	// acceptance_vague or points_outside refuse; must_first, must_unknown, title_long,
-	// title_two, body_long, must_many, acceptance_many, today or loose are only told.
+	// title_two, body_long, must_many, acceptance_many, today or loose are only told, and so
+	// is an acceptance_vague that may be a fair line.
 	Rule string `protobuf:"bytes,1,opt,name=rule,proto3" json:"rule,omitempty"`
 	// The field it is in: title, body or acceptance.
 	Field string `protobuf:"bytes,2,opt,name=field,proto3" json:"field,omitempty"`
 	// The line, from 1: of the body, or the number of the acceptance line. The title and a
 	// missing Must or acceptance list are line 1.
 	Line int32 `protobuf:"varint,3,opt,name=line,proto3" json:"line,omitempty"`
-	// What to change, for a person.
+	// What to change, for a person. In a refusal only the first 10 points carry it: the rule
+	// says what the others are.
 	Message string `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
 	// Whether the point never refuses a write.
 	OnlyTold      bool `protobuf:"varint,5,opt,name=only_told,json=onlyTold,proto3" json:"only_told,omitempty"`
@@ -1092,7 +1094,8 @@ type Refusal struct {
 	Forceable bool `protobuf:"varint,3,opt,name=forceable,proto3" json:"forceable,omitempty"`
 	// The tasks that are in the way: the open children, the dependencies not done.
 	TaskIds []string `protobuf:"bytes,4,rep,name=task_ids,json=taskIds,proto3" json:"task_ids,omitempty"`
-	// For task_is_complete: every point that refused, each with its place.
+	// For task_is_complete: the points that refused, each with its place, at most 60; message
+	// says how many there are.
 	Points        []*FormPoint `protobuf:"bytes,5,rep,name=points,proto3" json:"points,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

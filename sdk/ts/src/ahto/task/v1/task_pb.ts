@@ -234,7 +234,8 @@ export type FormPoint = Message<"ahto.task.v1.FormPoint"> & {
   /**
    * The rule: title, must, must_empty, acceptance, must_unproven, acceptance_copies,
    * acceptance_vague or points_outside refuse; must_first, must_unknown, title_long,
-   * title_two, body_long, must_many, acceptance_many, today or loose are only told.
+   * title_two, body_long, must_many, acceptance_many, today or loose are only told, and so
+   * is an acceptance_vague that may be a fair line.
    *
    * @generated from field: string rule = 1;
    */
@@ -256,7 +257,8 @@ export type FormPoint = Message<"ahto.task.v1.FormPoint"> & {
   line: number;
 
   /**
-   * What to change, for a person.
+   * What to change, for a person. In a refusal only the first 10 points carry it: the rule
+   * says what the others are.
    *
    * @generated from field: string message = 4;
    */
@@ -621,7 +623,8 @@ export type Refusal = Message<"ahto.task.v1.Refusal"> & {
   taskIds: string[];
 
   /**
-   * For task_is_complete: every point that refused, each with its place.
+   * For task_is_complete: the points that refused, each with its place, at most 60; message
+   * says how many there are.
    *
    * @generated from field: repeated ahto.task.v1.FormPoint points = 5;
    */

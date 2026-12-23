@@ -1,0 +1,14 @@
+{
+ "name": "good-16-range",
+ "why": "M1-M3 names M2 too.",
+ "want": [],
+ "input": {
+  "to": "ready",
+  "title": "A bad line in the price list is refused",
+  "body": "**Must**\nM1 A line with no price is refused.\nM2 The other lines are kept.\nM3 The message names the line.\n**Today** `src/price.rs:12` skips it.",
+  "acceptance": [
+   "M1-M3: `cargo test price` passes"
+  ],
+  "evidence": []
+ }
+}

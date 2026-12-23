@@ -91,7 +91,8 @@ pub struct Task {
 pub struct FormPoint {
     /// The rule: title, must, must_empty, acceptance, must_unproven, acceptance_copies,
     /// acceptance_vague or points_outside refuse; must_first, must_unknown, title_long,
-    /// title_two, body_long, must_many, acceptance_many, today or loose are only told.
+    /// title_two, body_long, must_many, acceptance_many, today or loose are only told, and so
+    /// is an acceptance_vague that may be a fair line.
     #[prost(string, tag="1")]
     pub rule: ::prost::alloc::string::String,
     /// The field it is in: title, body or acceptance.
@@ -101,7 +102,8 @@ pub struct FormPoint {
     /// missing Must or acceptance list are line 1.
     #[prost(int32, tag="3")]
     pub line: i32,
-    /// What to change, for a person.
+    /// What to change, for a person. In a refusal only the first 10 points carry it: the rule
+    /// says what the others are.
     #[prost(string, tag="4")]
     pub message: ::prost::alloc::string::String,
     /// Whether the point never refuses a write.
@@ -250,7 +252,8 @@ pub struct Refusal {
     /// The tasks that are in the way: the open children, the dependencies not done.
     #[prost(string, repeated, tag="4")]
     pub task_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
-    /// For task_is_complete: every point that refused, each with its place.
+    /// For task_is_complete: the points that refused, each with its place, at most 60; message
+    /// says how many there are.
     #[prost(message, repeated, tag="5")]
     pub points: ::prost::alloc::vec::Vec<FormPoint>,
 }

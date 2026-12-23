@@ -44,16 +44,35 @@ func precondition(r *taskv1.Refusal) error {
 	return st.Err()
 }
 
-// incomplete is the refusal of task_is_complete. It names every point with its place, in the
-// message too, so a caller that shows only the message gets them all at once.
+// The answer of a refusal travels in the trailers, twice: as the message and as the detail.
+// Some clients read at most 16 kB there, so only the first points carry their text.
+const (
+	pointsInFull = 10
+	pointsNamed  = 60
+)
+
+// incomplete is the refusal of task_is_complete. It names the points with their place, in the
+// message too, so a caller that shows only the message gets them all at once: the first ten in
+// full, the next by field, line and rule, and how many more there are.
 func incomplete(points []*taskv1.FormPoint, hint string) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "this task does not say what done means; %d to fix:", len(points))
-	for _, p := range points {
-		fmt.Fprintf(&b, " [%s %d] %s", p.Field, p.Line, p.Message)
+	named := make([]*taskv1.FormPoint, min(len(points), pointsNamed))
+	for i := range named {
+		p := points[i]
+		if i < pointsInFull {
+			fmt.Fprintf(&b, " [%s %d] %s", p.Field, p.Line, p.Message)
+		} else {
+			p = &taskv1.FormPoint{Rule: p.Rule, Field: p.Field, Line: p.Line}
+			fmt.Fprintf(&b, " [%s %d] %s", p.Field, p.Line, p.Rule)
+		}
+		named[i] = p
+	}
+	if more := len(points) - len(named); more > 0 {
+		fmt.Fprintf(&b, " and %d more", more)
 	}
 	b.WriteString(hint)
-	return precondition(&taskv1.Refusal{Guard: ruleTaskComplete, Message: b.String(), Points: points})
+	return precondition(&taskv1.Refusal{Guard: ruleTaskComplete, Message: b.String(), Points: named})
 }
 
 // The values of a project's form setting; "" is off. A value this node does not know, from a

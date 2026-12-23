@@ -2,6 +2,7 @@ package task
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,8 +49,24 @@ type must struct {
 	line formLine
 }
 
+var sections = []string{"must", "why", "today", "do", "reuse", "not here", "edge cases", "test", "record", "open", "for the worker"}
+
+// sectionOf is the section a heading names: its first words, up to a sign: "Must (hard rules)"
+// is must, "Must have" is not. Empty when it names none.
+func sectionOf(heading string) string {
+	h := strings.ToLower(strings.TrimSpace(heading))
+	for _, name := range sections {
+		if rest, ok := strings.CutPrefix(h, name); ok {
+			if next, _ := utf8.DecodeRuneInString(strings.TrimSpace(rest)); !isWordRune(next) {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
 // formHeading is a heading on a line of its own or before its first words: "**Must** M1 ...",
-// "## Must".
+// "## Must". Any "##" heading ends the section before it; of the bold ones only a known name.
 func formHeading(l string) (name, rest string, ok bool) {
 	t := strings.TrimSpace(l)
 	if r, bold := strings.CutPrefix(t, "**"); bold {
@@ -57,33 +74,55 @@ func formHeading(l string) (name, rest string, ok bool) {
 		if !ok {
 			return "", "", false
 		}
-		name = strings.ToLower(strings.TrimRight(strings.TrimSpace(name), ":"))
-		switch name {
-		case "must", "why", "today", "do", "reuse", "not here", "edge cases", "test", "record", "open", "for the worker":
-			return name, strings.TrimSpace(strings.TrimLeft(rest, ":")), true
+		if name = sectionOf(name); name == "" {
+			return "", "", false
 		}
-		return "", "", false
+		return name, strings.TrimSpace(strings.TrimLeft(rest, ":")), true
 	}
 	r, hash := strings.CutPrefix(t, "#")
 	r = strings.TrimLeft(r, "#")
 	if !hash || !strings.HasPrefix(r, " ") {
 		return "", "", false
 	}
-	return strings.ToLower(strings.TrimRight(strings.TrimSpace(r), ":")), "", true
+	return sectionOf(r), "", true
 }
 
-// formLines is the body as lines with their section; text inside ``` is left out.
-func formLines(body string) []formLine {
-	var out []formLine
-	section, fence, no := "", false, 0
+// fenceMark reads a code fence as CommonMark does: three or more of ` or ~. rest is what
+// follows the signs; an opener of backticks has no backtick there, and a closer has nothing.
+func fenceMark(l string) (sign byte, n int, rest string) {
+	t := strings.TrimSpace(l)
+	if t == "" || t[0] != '`' && t[0] != '~' {
+		return 0, 0, ""
+	}
+	rest = strings.TrimLeft(t, t[:1])
+	if n = len(t) - len(rest); n < 3 || t[0] == '`' && strings.Contains(rest, "`") {
+		return 0, 0, ""
+	}
+	return t[0], n, rest
+}
+
+var listMark = regexp.MustCompile(`^(?:[-+*]+\s*|\d{1,9}[.)]\s+)?(?:\[[ xX]\]\s+)?`)
+
+// listText is a line without the signs of a list in front: "- [ ] M1 ...", "1. M1 ...".
+func listText(t string) string { return strings.TrimSpace(t[len(listMark.FindString(t)):]) }
+
+// formLines is the body as lines with their section; text inside a code fence is left out.
+// open is the line of a fence that nothing closes, which takes in the rest of the body, or 0.
+func formLines(body string) (out []formLine, open int) {
+	section, no := "", 0
+	var sign byte // of the open fence, and how many
+	var size int
 	for l := range strings.Lines(body) {
 		no++
-		l = strings.TrimRight(l, "\r\n")
-		if strings.HasPrefix(strings.TrimLeftFunc(l, unicode.IsSpace), "```") {
-			fence = !fence
+		c, n, rest := fenceMark(l)
+		switch {
+		case sign != 0:
+			if c == sign && n >= size && rest == "" {
+				sign, open = 0, 0
+			}
 			continue
-		}
-		if fence {
+		case c != 0:
+			sign, size, open = c, n, no
 			continue
 		}
 		text := strings.TrimSpace(l)
@@ -91,9 +130,9 @@ func formLines(body string) []formLine {
 			section, text = name, rest
 		}
 		divider := len(text) >= 3 && strings.Trim(text, "-") == ""
-		out = append(out, formLine{no, section, strings.TrimSpace(strings.TrimLeft(text, "-*")), divider})
+		out = append(out, formLine{no, section, listText(text), divider})
 	}
-	return out
+	return out, open
 }
 
 // mustNo is the number of a line that starts with "M3".
@@ -119,18 +158,37 @@ func words(t string) []string {
 	return strings.FieldsFunc(t, func(c rune) bool { return !isWordRune(c) })
 }
 
-// mustMarks are the M numbers that stand as words of their own in a line.
-func mustMarks(t string) []int {
-	var out []int
-	for _, w := range words(t) {
-		if d, ok := strings.CutPrefix(w, "M"); ok {
-			if n, err := strconv.Atoi(d); err == nil && n >= 0 {
-				out = append(out, n)
-			}
+// span is the Musts from lo to hi that a line names.
+type span struct{ lo, hi int }
+
+// mustRange is "M1-M3", "M1-3" or "M1 to M3".
+var mustRange = regexp.MustCompile(`\bM(\d+)(?:\s*[-–—]\s*M|[-–—]|\s+(?:to|through)\s+M)(\d+)\b`)
+
+// mustMarks are the M numbers that stand as words of their own in a line, a range as one.
+func mustMarks(t string) []span {
+	var out []span
+	add := func(a, b string) {
+		lo, err := strconv.Atoi(a)
+		hi, err2 := strconv.Atoi(b)
+		if err == nil && err2 == nil {
+			out = append(out, span{min(lo, hi), max(lo, hi)})
+		}
+	}
+	for _, m := range mustRange.FindAllStringSubmatch(t, -1) {
+		add(m[1], m[2])
+	}
+	for _, w := range words(oneMark(t)) {
+		if isMustMark(w) && w != rangeMark {
+			add(w[1:], w[1:])
 		}
 	}
 	return out
 }
+
+// rangeMark stands for a range where only the words around it count.
+const rangeMark = "M00"
+
+func oneMark(t string) string { return mustRange.ReplaceAllString(t, rangeMark) }
 
 func isMustMark(w string) bool {
 	d, ok := strings.CutPrefix(w, "M")
@@ -159,21 +217,43 @@ func unquoted(t string) string {
 	return strings.ToLower(out.String())
 }
 
-// hasPhrase finds phrase in text as whole words.
-func hasPhrase(text, phrase string) bool {
+// phraseIn finds phrase in text as whole words; ends says that one of them ends the line or a
+// clause.
+func phraseIn(text, phrase string) (found, ends bool) {
 	for i := 0; ; {
 		j := strings.Index(text[i:], phrase)
 		if j < 0 {
-			return false
+			return found, false
 		}
 		at := i + j
+		rest := text[at+len(phrase):]
 		before, _ := utf8.DecodeLastRuneInString(text[:at])
-		after, _ := utf8.DecodeRuneInString(text[at+len(phrase):])
+		after, _ := utf8.DecodeRuneInString(rest)
 		if !isWordRune(before) && !isWordRune(after) {
-			return true
+			found = true
+			next, _ := utf8.DecodeRuneInString(strings.TrimSpace(rest))
+			if strings.TrimSpace(rest) == "" || strings.ContainsRune(".,;:!?)", next) {
+				return true, true
+			}
 		}
 		i = at + len(phrase)
 	}
+}
+
+func hasPhrase(text, phrase string) bool { found, _ := phraseIn(text, phrase); return found }
+
+// reports are words after which a line tells of a thing and does not judge it: "the guide says
+// how sync works" is a fair line.
+var reports = []string{"how", "what", "when", "where", "why", "whether", "if", "that", "which", "says", "shows"}
+
+// onlyGood says how far a line is only praise: refuse when a phrase of saysGood ends the line
+// or a clause and nothing makes it a report, tell when such a phrase is there at all.
+func onlyGood(plain string) (tell, refuse bool) {
+	for _, w := range saysGood {
+		found, ends := phraseIn(plain, w)
+		tell, refuse = tell || found, refuse || ends
+	}
+	return tell, refuse && !slices.ContainsFunc(words(plain), func(w string) bool { return slices.Contains(reports, w) })
 }
 
 func isPlaceholder(t string) bool {
@@ -184,7 +264,7 @@ func isPlaceholder(t string) bool {
 // checkable says the line holds something to go and look at: a number that is not the Must's
 // own, a name in backticks, a quoted text, a path.
 func checkable(t string) bool {
-	for _, w := range strings.Fields(t) {
+	for _, w := range strings.Fields(oneMark(t)) {
 		if isMustMark(strings.TrimFunc(w, func(c rune) bool { return !isWordRune(c) })) {
 			continue
 		}
@@ -202,7 +282,7 @@ func namesSource(t string) bool {
 
 // bare is a line without its M numbers and signs, to see whether two say the same.
 func bare(t string) string {
-	return strings.ToLower(strings.Join(slices.DeleteFunc(words(t), isMustMark), " "))
+	return strings.ToLower(strings.Join(slices.DeleteFunc(words(oneMark(t)), isMustMark), " "))
 }
 
 // checkForm is every point of a task's text, the refusing ones and the only told ones, in the
@@ -219,7 +299,7 @@ func checkForm(title, body string, acceptance []string) []*taskv1.FormPoint {
 	tell := func(rule, field string, line int, format string, a ...any) {
 		add(true, rule, field, line, format, a...)
 	}
-	ls := formLines(body)
+	ls, open := formLines(body)
 
 	if strings.TrimSpace(title) == "" {
 		refuse("title", "title", 1, "The title is empty. Write the one result.")
@@ -238,6 +318,8 @@ func checkForm(title, body string, acceptance []string) []*taskv1.FormPoint {
 	worker := ls[from:]
 	first := slices.IndexFunc(worker, func(l formLine) bool { return l.text != "" || l.section == "must" })
 	switch {
+	case len(musts) == 0 && open > 0:
+		refuse("must", "body", open, "The code block that starts here is never closed, so the rest of the body is read as code and no Must line is seen. Close it.")
 	case len(musts) == 0:
 		refuse("must", "body", 1, "The body has no Must lines. Below the line --- write **Must** and lines M1, M2: the rules whose breaking makes the work wrong.")
 	case first < 0 || worker[first].section != "must":
@@ -253,27 +335,28 @@ func checkForm(title, body string, acceptance []string) []*taskv1.FormPoint {
 	if none {
 		refuse("acceptance", "acceptance", 1, "There is no acceptance line. Write what must be true at the end, one line for each Must.")
 	}
-	marked := map[int]bool{}
+	var marked []span
 	for _, a := range acceptance {
-		for _, n := range mustMarks(a) {
-			marked[n] = true
-		}
+		marked = append(marked, mustMarks(a)...)
 	}
 	for _, m := range musts {
-		if !marked[m.n] && len(acceptance) > 0 {
+		if len(acceptance) > 0 && !slices.ContainsFunc(marked, func(s span) bool { return s.lo <= m.n && m.n <= s.hi }) {
 			refuse("must_unproven", "body", m.line.no, "No acceptance line proves M%d. Add one that names M%d and says how it is seen.", m.n, m.n)
 		}
 	}
 	for i, a := range acceptance {
+		a = listText(strings.TrimSpace(a))
 		no, plain, said := i+1, unquoted(a), bare(a)
+		good, onlyThat := onlyGood(plain)
 		same := slices.IndexFunc(musts, func(m must) bool { return !isPlaceholder(a) && said != "" && bare(m.line.text) == said })
 		switch {
 		case same >= 0 && !checkable(a):
 			refuse("acceptance_copies", "acceptance", no, "Acceptance %d only repeats M%d. Say how it is seen: a test, a number, a file or a picture.", no, musts[same].n)
-		case !checkable(a) && len(strings.Split(said, " ")) <= vagueWords && slices.ContainsFunc(saysGood, func(w string) bool { return hasPhrase(plain, w) }):
-			refuse("acceptance_vague", "acceptance", no, "Acceptance %d says that it is good and not what is seen. Name a test, a number, a file or a picture.", no)
+		case good && !checkable(a) && len(strings.Split(said, " ")) <= vagueWords:
+			add(!onlyThat, "acceptance_vague", "acceptance", no, "Acceptance %d says that it is good and not what is seen. Name a test, a number, a file or a picture.", no)
 		}
-		for _, n := range mustMarks(a) {
+		for _, s := range mustMarks(a) {
+			n := s.hi // of a range the last one, which is the one that runs out
 			if len(musts) > 0 && !slices.ContainsFunc(musts, func(m must) bool { return m.n == n }) {
 				tell("must_unknown", "acceptance", no, "Acceptance %d names M%d, and the body has no M%d.", no, n, n)
 			}

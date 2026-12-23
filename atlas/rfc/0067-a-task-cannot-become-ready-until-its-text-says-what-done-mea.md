@@ -57,7 +57,16 @@ project follows that project from its next change. A value a node does not know 
 ## Rules
 
 A point is `{rule, field, line, message, only_told}`. `line` is the line of the body, or the number of the
-acceptance line; the title and a missing list are line 1. Text inside code fences is not read.
+acceptance line; the title and a missing list are line 1. Text inside code fences is not read. A fence is read as
+CommonMark reads it: three or more backticks or `~`, closed by the same sign, at least as many, alone on the line;
+three ticks around words on one line are no fence. When no Must line is seen and a fence is never closed, the
+refusal names the line of that fence.
+
+A Must line may stand in a list: `- [ ] M1 ...` and `1. M1 ...` count, and so does a heading with a remark,
+`## Must (hard rules)`. In an acceptance line `M1-M3`, `M1-3` and `M1 to M3` name every Must between.
+
+A refusal travels in the gRPC trailers, and some clients read at most 16 kB there. So the first 10 points carry
+their text, the next ones up to 60 only field, line and rule, and the message says how many more there are.
 
 A body may open with plain paragraphs for a reader, then a line `---` and the worker's part under
 `**For the worker**`. Neither line is needed or hides anything: the Must lines are found under `**Must**` or
@@ -72,7 +81,7 @@ without one it looks at the whole body. A `---` after Must divides nothing.
 | `acceptance` | no acceptance line that says something | refuses: nothing says when it is done |
 | `must_unproven` | no acceptance line names this Must | refuses: the Must has no way to be seen; naming it is an edit |
 | `acceptance_copies` | a line only repeats its Must and holds nothing to look at | refuses: it adds no way to see it |
-| `acceptance_vague` | a short line that says only that it is good ("works") | refuses: whole phrases only, at most 8 words, nothing to look at |
+| `acceptance_vague` | a short line that says that it is good ("works"), at most 8 words, nothing to look at | refuses when the phrase ends the line or a clause; tells when the line goes on ("works with the network off") or reports ("the guide says how sync works"): that may be a fair line |
 | `points_outside` | Must, Do or acceptance point at a chat ("as discussed") and name no source | refuses: the worker cannot have it |
 | `must_first` | Must is not first below the line `---`, or first of all when there is none | tells: the text still says what done means |
 | `must_unknown` | acceptance names a Must the body lacks | tells: a slip that decides nothing |
@@ -94,7 +103,8 @@ without one it looks at the whole body. A `---` after Must divides nothing.
 | `UpdateTask` on any other task | not refused | points in the answer |
 
 A task with a child is a group and is not held. A group added as ready has no child yet, so it is held, and the
-message says to add it as backlog first. Old thin tasks are held at their next change to ready, not before.
+message says to add it as backlog first. An old thin
+task is held at its next step to ready, or from ready to doing, and not before.
 `force_reason` does not skip the rule: the way past it is to edit the text or to turn the setting off.
 
 ### One call to finish an old task
@@ -167,6 +177,10 @@ times only say that nothing large changed with the setting off; the bytes and al
 With the setting off a write costs 16 to 20 more allocations and under 1 kB, from the one more column of a task
 row. With it on, about 300 allocations and 14 to 28 kB more.
 
+Reading fences, lists and ranges as described under Rules took the check of one full text from 12 µs, 9.1 kB and 132
+allocations to 26 µs, 10.2 kB and 160 (medians of three). It runs once in a write of about 5 ms. The table above was
+not measured again.
+
 Hot paths: `AddTask`, `SetState`, `UpdateTask`. While no root in the store has the setting, one flag in memory
 (`Store.formed`) is read and nothing else. With the setting, a write walks to its root, asks for one child and
 reads the text once.
@@ -177,4 +191,9 @@ reads the text once.
 - Issue sync against a real forge: it was tested with the in-process stand-in.
 - `ahto task state --body --accept` and `ahto task update --form` have no CLI test, and MCP was not called.
 - Times on a large store or a quiet machine.
-- Whether the rules fit a team's tasks beyond the 20 test files: that is what `tell` is for.
+- A Rust client reading the longest refusal: the limit of 16 kB was tried with a Go client set to it.
+- Whether the rules fit a team's tasks beyond the test files: that is what `tell` is for.
+
+One limit is accepted: only an admin changes the setting, but whoever may write tasks can move a project's root under
+another task, and then the setting of the new root counts. The rule guards honest agents against thin tasks; it is
+not a wall against somebody who wants around it.
