@@ -241,13 +241,14 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	if err := g.admitCall(v, surface); err != nil {
 		return nil, err
 	}
+	if err := g.gate(ctx, surface, CallerOf(ctx), rpc, req); err != nil {
+		return nil, err
+	}
+	// After the write gate, so a remote write is refused with the same answer everywhere.
 	if b.here {
 		if err := g.allowHere(ctx, surface, CallerOf(ctx)); err != nil {
 			return nil, err
 		}
-	}
-	if err := g.gate(ctx, surface, CallerOf(ctx), rpc, req); err != nil {
-		return nil, err
 	}
 	s := &Stream{gateway: g, surface: surface, rpc: rpc, caller: CallerOf(ctx), ctx: ctx, start: time.Now()}
 	if rpc.Streaming() {
