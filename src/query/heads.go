@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
@@ -55,12 +56,57 @@ func otherCalls(q, name string, literal int) bool {
 	return strings.Count(strings.ToLower(q), name) > literal
 }
 
-// headsNotListed are the heads of the repositories %s names that tree_files does not have.
-// The empty tree (SHA-1 and SHA-256) has no files to list.
-const headsNotListed = `SELECT DISTINCT h.oid FROM (SELECT head_tree(repo_id) AS oid FROM repositories WHERE repo_id IN (%s)) h
-WHERE h.oid IS NOT NULL
-  AND h.oid NOT IN ('4b825dc642cb6eb9a060e54bf8d69288fbee4904', '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321')
-  AND NOT EXISTS (SELECT 1 FROM tree_files t WHERE t.tree_oid = h.oid)`
+// headsNotListed are the heads of the repositories ids that tree_files does not have. It
+// asks tree_files for the heads by value, so the files' minimum and maximum leave out the
+// rest; one statement with NOT EXISTS built a table of every row's tree id, 250 MB for each
+// question on a lake of 2.8 million rows (atlas/studies/0154). The empty tree (SHA-1 and
+// SHA-256) has no files to list.
+func (e *Engine) headsNotListed(ctx context.Context, ids []string) ([]string, error) {
+	heads, err := e.texts(ctx, "SELECT DISTINCT head_tree(repo_id) FROM repositories WHERE repo_id IN ("+quotedList(ids)+")")
+	if err != nil {
+		return nil, err
+	}
+	heads = slices.DeleteFunc(heads, func(oid string) bool {
+		return oid == "4b825dc642cb6eb9a060e54bf8d69288fbee4904" || oid == "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+	})
+	if len(heads) == 0 {
+		return nil, nil
+	}
+	listed, err := e.texts(ctx, "SELECT DISTINCT tree_oid FROM tree_files WHERE tree_oid IN ("+quotedList(heads)+")")
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(heads, func(oid string) bool { return slices.Contains(listed, oid) }), nil
+}
+
+// quotedList is vs as the SQL literals of an IN list.
+func quotedList(vs []string) string {
+	q := make([]string, len(vs))
+	for i, v := range vs {
+		q[i] = duckdb.QuoteText(v)
+	}
+	return strings.Join(q, ", ")
+}
+
+// texts are the values of the one text column q answers, without its NULLs.
+func (e *Engine) texts(ctx context.Context, q string) ([]string, error) {
+	rows, err := e.db.QueryContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var v sql.NullString
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		if v.Valid {
+			out = append(out, v.String)
+		}
+	}
+	return out, rows.Err()
+}
 
 // headWalk fills head_walk for the repositories the head_files calls of q name, every
 // repository when a call passes something else than a literal, once per engine and
@@ -70,10 +116,10 @@ func (e *Engine) headWalk(ctx context.Context, q string) error {
 	every := otherCalls(q, "head_files", len(m))
 	e.headMu.Lock()
 	defer e.headMu.Unlock()
-	var ids, in []string
+	var ids []string
 	add := func(id string) {
 		if !e.headWalked[id] && !slices.Contains(ids, id) {
-			ids, in = append(ids, id), append(in, duckdb.QuoteText(id))
+			ids = append(ids, id)
 		}
 	}
 	if every {
@@ -89,20 +135,8 @@ func (e *Engine) headWalk(ctx context.Context, q string) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	rows, err := e.db.QueryContext(ctx, fmt.Sprintf(headsNotListed, strings.Join(in, ", ")))
+	oids, err := e.headsNotListed(ctx, ids)
 	if err != nil {
-		return fmt.Errorf("query: head_walk: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var oids []string
-	for rows.Next() {
-		var oid string
-		if err := rows.Scan(&oid); err != nil {
-			return fmt.Errorf("query: head_walk: %w", err)
-		}
-		oids = append(oids, oid)
-	}
-	if err := rows.Err(); err != nil {
 		return fmt.Errorf("query: head_walk: %w", err)
 	}
 	for _, oid := range oids {
