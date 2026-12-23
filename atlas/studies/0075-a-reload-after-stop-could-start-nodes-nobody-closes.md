@@ -45,5 +45,5 @@ The P2P-on path is as before. Both use one helper, `onHangup` in `cli/p2p.go`.
 
 `TestServeBackground` sends the signal to a running gateway with P2P off and no terminal and checks
 that it still answers. `TestHangupWithP2POff` checks both cases, with the terminal question stubbed.
-A real terminal being closed was not tried. Not covered: a signal that arrives before the gateway has read its config or after it
-began to stop. Windows has no `SIGHUP`.
+A real terminal being closed was not tried. Not covered: a signal that arrives before the gateway
+has read its config or after it began to stop. Windows has no `SIGHUP`.

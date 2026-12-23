@@ -588,7 +588,7 @@ var gcSeen = map[lake.SeenKind]string{
 
 // gcDerived is the rows a derived table keeps: every one is made by an on_blob function
 // (atlas/rfc/0006) and keyed by its blob.
-const gcDerived = "t.blob_oid NOT IN (SELECT oid FROM drop_blobs)"
+const gcDerived = "(t.blob_oid IS NULL OR t.blob_oid NOT IN (SELECT oid FROM drop_blobs))"
 
 // GC takes out what ahto repo rm left: the rows of the removed repositories, and the
 // snapshots and objects they reach that no other repository reaches. Objects no
@@ -674,7 +674,7 @@ func (mt *maintenance) gc(ctx context.Context, c *Collected) (map[string]int64, 
 	// A derived row whose blob the lake no longer lists (an earlier gc left it) goes too,
 	// with its id in the seen index, so a later crawl runs the function again.
 	for _, t := range mt.m.Derived() {
-		if err := exec(fmt.Sprintf("INSERT INTO drop_blobs SELECT blob_oid FROM %s EXCEPT SELECT blob_oid FROM blobs EXCEPT SELECT oid FROM drop_blobs",
+		if err := exec(fmt.Sprintf("INSERT INTO drop_blobs SELECT blob_oid FROM %s WHERE blob_oid IS NOT NULL EXCEPT SELECT blob_oid FROM blobs EXCEPT SELECT oid FROM drop_blobs",
 			readParquet(mt.e.dir, mt.m.Files(t), false))); err != nil {
 			return nil, change, err
 		}
