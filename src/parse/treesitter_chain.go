@@ -497,7 +497,7 @@ func (t *tsx) moveUse(n *tsn) {
 			for _, m := range u.kidsOf("use_member") {
 				member := t.text(m.f("member"))
 				alias := t.text(m.kid("use_alias").f("alias"))
-				p, bind := path+"::"+member, member
+				p, bind := t.join(path, "::", member), member
 				if member == "Self" {
 					p, bind = path, module
 				}
