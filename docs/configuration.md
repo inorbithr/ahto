@@ -77,6 +77,7 @@ lake:
     query_memory: 50%            # DuckDB's memory limit, as bytes or a share of RAM; empty is DuckDB's own
     stage_memory: ""             # DuckDB's memory limit for a stage's engine (parse, derive, compaction); empty is half of query_memory
     spill_max: ""                # the most disk one engine may spill (max_temp_directory_size); empty is the lesser of 32GB and a quarter of the free disk, "0" is DuckDB's own
+    query_spill: 2GB             # the most disk one SQL query of a client may spill; it only lowers spill_max; "0" is no cap of its own
     query_threads: 0             # DuckDB threads per engine; 0 derives it: one per CPU, fewer when the engine's memory holds fewer (256 MiB each)
     query_time: 10s              # public mode: the longest a client's SQL query runs
     query_running: 4             # public mode: client SQL queries that run at once
