@@ -26,6 +26,27 @@ func (t *tsx) rustAddGlobs(first int, c tctx) {
 	}
 }
 
+// The limits of what is kept for one call. Of the scopes of 5,700 published crates none comes near them;
+// a scope over one of them has no list, and its calls stay unresolved.
+const (
+	maxGlobs    = 64   // globs one scope sees
+	maxGlobText = 4096 // bytes of the list, and of the path of the module it is for
+)
+
+// rustScopeKey is a function of an inline module of the file, or the module itself (fn -1).
+type rustScopeKey struct {
+	mod string
+	fn  int32
+}
+
+// rustGlobs works out what each scope of the file sees, once.
+type rustGlobs struct {
+	t     *tsx
+	own   map[rustScopeKey][]string // the glob paths written in each scope, as written
+	seen  map[rustScopeKey][]string // scope's results: sorted, each path once
+	lists map[rustScopeKey]*string  // the results as calls.import_path holds them
+}
+
 // rustGlobScope writes the globs on the calls they could answer: unresolved calls of a bare
 // name no binding of the function takes, or of a path (a::f) whose first module the file
 // does not declare. Macro invocations and method calls are left out.
@@ -33,10 +54,22 @@ func (t *tsx) rustGlobScope() {
 	if len(t.globs) == 0 {
 		return
 	}
+	gs := rustGlobs{
+		t: t, own: map[rustScopeKey][]string{}, seen: map[rustScopeKey][]string{}, lists: map[rustScopeKey]*string{},
+	}
+	for _, g := range t.globs {
+		k := rustScopeKey{g.mod, g.fn}
+		gs.own[k] = append(gs.own[k], g.path)
+	}
 	bound := map[int32]map[string]bool{}
+	steps := 64 * len(t.src) // of rustBound: functions nested in each other are read once for each
 	for _, rc := range t.calls {
 		row := &t.res.Calls[rc.row]
-		if row.Resolution != "none" || rc.macro || (rc.hasQual && !rc.path) {
+		if row.Resolution != "none" || rc.macro || (rc.hasQual && !rc.path) || len(rc.mod) > maxGlobText {
+			continue
+		}
+		list := gs.list(rc.mod, rc.fn)
+		if list == nil {
 			continue
 		}
 		if rc.hasQual {
@@ -48,38 +81,63 @@ func (t *tsx) rustGlobScope() {
 			names, ok := bound[rc.fn]
 			if !ok {
 				names = map[string]bool{}
-				t.rustBound(t.declAt[rc.fn], names)
+				t.rustBound(t.declAt[rc.fn], names, &steps)
 				bound[rc.fn] = names
+			}
+			if steps <= 0 {
+				return // what the functions left bind is not known
 			}
 			if names[rc.callee] {
 				continue
 			}
 		}
-		var scope []string
-		var parts []string
-		if rc.mod != "" {
-			parts = strings.Split(rc.mod, "::")
-		}
-		t.rustScope(parts, rc.fn, &scope)
-		if len(scope) == 0 {
-			continue
-		}
-		slices.Sort(scope)
-		row.ImportPath = t.x.strp(strings.Join(slices.Compact(scope), ","))
+		row.ImportPath = list
 	}
 }
 
-// rustScope adds to out the globs that the inline module mod of the file sees in function
-// fn, each written as read from the file's own module: self, super::x, crate::x or a
-// crate's name. A super that stays inside the file adds the globs of that outer module
-// too, which is always a shorter mod, so this ends.
-func (t *tsx) rustScope(mod []string, fn int32, out *[]string) {
-	at, depth := strings.Join(mod, "::"), len(mod)
-	for _, g := range t.globs {
-		if g.mod != at || (g.fn >= 0 && g.fn != fn) {
-			continue
+// list is what function fn of the inline module mod sees, joined by commas, or nil when it
+// sees no glob or more than the limits.
+func (gs *rustGlobs) list(mod string, fn int32) *string {
+	k := rustScopeKey{mod, fn}
+	if fn >= 0 && gs.own[k] == nil {
+		k.fn = -1
+	}
+	l, ok := gs.lists[k]
+	if !ok {
+		if s := strings.Join(gs.scope(k), ","); s != "" && len(s) <= maxGlobText {
+			l = gs.t.x.strp(s)
 		}
-		segs := strings.Split(strings.TrimPrefix(g.path, "::"), "::")
+		gs.lists[k] = l
+	}
+	return l
+}
+
+// scope is the globs that k sees, each written as read from the file's own module: self,
+// super::x, crate::x or a crate's name. A super that stays inside the file adds the globs of
+// that outer module too, which is always a shorter mod, so this ends. More than maxGlobs of
+// them are none.
+func (gs *rustGlobs) scope(k rustScopeKey) []string {
+	if out, ok := gs.seen[k]; ok {
+		return out
+	}
+	var mod []string
+	if k.mod != "" {
+		mod = strings.Split(k.mod, "::")
+	}
+	depth := len(mod)
+	var out []string
+	add := func(paths ...string) {
+		for _, p := range paths {
+			if at, ok := slices.BinarySearch(out, p); !ok && len(out) <= maxGlobs {
+				out = slices.Insert(out, at, p)
+			}
+		}
+	}
+	if k.fn >= 0 {
+		add(gs.scope(rustScopeKey{k.mod, -1})...)
+	}
+	for _, path := range gs.own[k] {
+		segs := strings.Split(strings.TrimPrefix(path, "::"), "::")
 		switch segs[0] {
 		case "super":
 			n := 1
@@ -89,37 +147,44 @@ func (t *tsx) rustScope(mod []string, fn int32, out *[]string) {
 			rest := segs[n:]
 			switch {
 			case n <= depth && len(rest) == 0:
-				*out = append(*out, "self")
-				t.rustScope(mod[:depth-n], -1, out)
+				add("self")
+				add(gs.scope(rustScopeKey{strings.Join(mod[:depth-n], "::"), -1})...)
 			case n == depth:
-				*out = append(*out, "self::"+strings.Join(rest, "::"))
+				add("self::" + strings.Join(rest, "::"))
 			case n == depth+1:
-				*out = append(*out, strings.Join(append([]string{"super"}, rest...), "::"))
+				add(strings.Join(append([]string{"super"}, rest...), "::"))
 			}
 		case "self":
 			if depth == 0 && len(segs) > 1 {
-				*out = append(*out, g.path)
+				add(path)
 			}
 		default:
-			if depth == 0 && t.childMods[segs[0]] {
-				*out = append(*out, "self::"+g.path)
+			if depth == 0 && gs.t.childMods[segs[0]] {
+				add("self::" + path)
 			} else {
-				*out = append(*out, strings.TrimPrefix(g.path, "::"))
+				add(strings.TrimPrefix(path, "::"))
 			}
 		}
 	}
+	if len(out) > maxGlobs {
+		out = nil
+	}
+	gs.seen[k] = out
+	return out
 }
 
 // rustBound adds the names that n, a function, binds: in its parameters, let, if let,
 // match, for and closure patterns, and the functions declared inside it. A call of such a
-// name is not a call of what a glob brings in.
-func (t *tsx) rustBound(n *tsn, out map[string]bool) {
+// name is not a call of what a glob brings in. It takes one of steps for each node and ends
+// when none is left.
+func (t *tsx) rustBound(n *tsn, out map[string]bool, steps *int) {
 	var names func(p *tsn)
 	names = func(p *tsn) {
 		if p.kind == "identifier" || p.kind == "shorthand_field_identifier" {
 			out[t.text(p)] = true
 		}
 		for _, k := range p.kids {
+			*steps--
 			if k.field != "condition" {
 				names(k)
 			}
@@ -128,6 +193,9 @@ func (t *tsx) rustBound(n *tsn, out map[string]bool) {
 	var walk func(p *tsn)
 	walk = func(p *tsn) {
 		for _, k := range p.kids {
+			if *steps--; *steps <= 0 {
+				return
+			}
 			switch {
 			case k.field == "pattern" || k.kind == "closure_parameters":
 				names(k)
