@@ -216,6 +216,7 @@ type tctx struct {
 	pubCases  bool   // in a public Swift enum: its cases are public, its other members are not
 	fn        int32
 	top       int32
+	scope     *tsn // the outermost declaration around that can hold locals (Swift, for declared)
 }
 
 type rawCall struct {
@@ -645,15 +646,9 @@ func capitalised(s string) bool {
 	return s != "" && s[0] >= 'A' && s[0] <= 'Z'
 }
 
-// declared is whether name is a local or a parameter of the outermost declaration around n
-// that is one of scopes. A declaration's names are read once.
-func (t *tsx) declared(n *tsn, name string, scopes map[string]bool) bool {
-	var top *tsn
-	for p := n.parent; p != nil; p = p.parent {
-		if scopes[p.kind] {
-			top = p
-		}
-	}
+// declared is whether name is a local or a parameter of the declaration top, the scope of a tctx:
+// nil outside of one. A declaration's names are read once.
+func (t *tsx) declared(top *tsn, name string) bool {
 	if top == nil {
 		return false
 	}

@@ -29,6 +29,9 @@ func swiftInput(src []byte) (in []byte, ok bool) {
 // the other languages. tctx.traitImpl says here that a member with no visibility modifier
 // is public: in a public protocol or a public extension. Of a public enum only the cases are.
 func swiftVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
+	if c.scope == nil && swiftScopes[n.kind] {
+		c.scope = n
+	}
 	switch n.kind {
 	case "class_declaration":
 		return t.swiftType(n, c)
@@ -72,7 +75,7 @@ func swiftVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 	case "navigation_expression":
 		// Kind.value, Store.shared.x() and Store.open() use the type they start with.
 		if to := n.f("target"); to != nil && to.kind == "simple_identifier" {
-			if name := t.text(to); capitalised(name) && name != "Self" && !t.declared(to, name, swiftScopes) {
+			if name := t.text(to); capitalised(name) && name != "Self" && !t.declared(c.scope, name) {
 				t.ref(to, name, "", c)
 			}
 		}
