@@ -192,7 +192,7 @@ func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 		Name:        rpc.Tool,
 		Title:       title,
 		Description: rpc.Comment,
-		InputSchema: withSizeArgs(transcode.Schema(rpc.Method.Input()), linePaged(rpc)),
+		InputSchema: withSizeArgs(withoutPrivate(transcode.Schema(rpc.Method.Input())), linePaged(rpc)),
 		Annotations: &mcp.ToolAnnotations{
 			Title:           over.Title, // the tool's own title says it; this one is the older place
 			ReadOnlyHint:    ReadOnly(rpc),
@@ -222,6 +222,14 @@ func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 		tool.Meta = mcp.Meta{NeedsMeta: NeedName(n)}
 	}
 	return tool
+}
+
+// withoutPrivate is an input schema less include_private (argPrivate).
+func withoutPrivate(schema map[string]any) map[string]any {
+	if props, ok := schema["properties"].(map[string]any); ok {
+		delete(props, argPrivate)
+	}
+	return schema
 }
 
 // Tools returns the tools the MCP surface lists, by name: the catalog without what

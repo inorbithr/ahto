@@ -2,10 +2,10 @@
 kind: rfc
 number: 68
 title: Lessons in the role record, private by default, given when they apply
-status: proposed
+status: accepted
 date: 2026-12-23
 public: false
-summary: "Agent memory without a new store: a lesson is one more kind of entry in the role record (RFC 0056), with a load rule, a scope and a proof. Ahto Term keeps the same journal locally, so lessons are given by its hook from a local file just before the matching step, also while the gateway is down. The table history_lessons of RFC 0053 is dropped in favour of this. A forget that removes the words from the append-only log comes before any old note is moved in. Sharing with a project, a role, a person or a network is a signed event of its own, later. Design only."
+summary: "Agent memory without a new store: a lesson is one more kind of entry in the role record (RFC 0056), with a load rule, a scope and a proof. Ahto Term keeps the same journal locally, so lessons are given by its hook from a local file just before the matching step, also while the gateway is down. The table history_lessons of RFC 0053 is dropped in favour of this. A forget that removes the words from the append-only log comes before any old note is moved in. Sharing with a project, a role, a person or a network is a signed event of its own, later. Step 1a (the entry kind and its privacy in ahto) is built."
 ---
 
 # Lessons in the role record, private by default, given when they apply
@@ -153,6 +153,47 @@ no module of its own; that part of the first sketch is withdrawn. `check` names 
 then no longer given as text. **A check only warns until the owner approved that exact version. Only then may it hold a
 call** (the owner, 2026-12-22).
 
+## Built: step 1a, in ahto (2026-12-23)
+
+The rules of a lesson and its privacy are in `src/task/lesson.go`; the role record (`role.go`) calls them. No new table,
+service or migration. What the code decides where this text left it open:
+
+- **The token opens lessons in `GetRole` only.** `ListHistory`, `WatchTasks` and `Export` take only `include_private`: the
+  holder reads its lessons from `GetRole` or from the claim, so a second way with a token has no use. Narrower than
+  "Decided", point 3. A new holder gets them in the answer of `ClaimRole` or `TakeOverRole`; a release answers none.
+- **The admin check is the gateway's**, one rule for every request with `include_private` (`src/identity/authorize.go`), next
+  to the one for a task's form. With sign-in off every caller is the owner's machine, as for the rest of the record.
+- **No tool's description names `include_private`** (MCP). It works when sent; see "Limits".
+- **The token stays out of URLs:** `GetRole` has a second route, `POST /v1/roles/read`.
+- **`WatchTasks` tells its number with the next event it sends**, so a client that expects an event in each message still
+  gets one.
+- **Lessons are counted apart from the other lines.** A new key such as `decision-7` comes from that count; a store restored
+  from an export without lessons would otherwise give a key that is taken, and replace that entry. A lesson's own key is random.
+- **Too long is refused, not cut,** for a lesson's words and the owner's sentence. Half a sentence is not the owner's.
+- **A key is not private:** `drop` names it in an event that everybody with the full view reads. It must hold no words of the
+  lesson.
+
+**One way out this text had missed.** The gateway keeps the last 1,000 tool calls in memory for the Debugger, with the first
+kilobytes of arguments and answers. That is where a lesson written or read over MCP would have stood, for any admin. It now keeps
+neither for `NoteRole`, `GetRole`, `ClaimRole` and `TakeOverRole`, nor for a call with `include_private`.
+
+**For step 2.** A call with an `Idempotency-Key` leaves its answer in the gateway's request record on disk until the key
+expires. Only the same caller gets it again, so it is no way out, but `forget` must clear it as well.
+
+**Measured** (Mac, other builds running, median of three rounds, main 1204104a against this; `src/task`, `src/protocol`):
+
+| Path | main | step 1a |
+|---|---|---|
+| `NoteRole`, a note | 1.89 ms, 212 allocations | 1.92 ms, 215 |
+| `NoteRole`, a lesson | none | 1.94 ms, 233 |
+| `GetRole`, 100 notes | 1.27 ms | 1.27 ms |
+| `GetRole`, 500 lessons | none | 2.61 ms |
+| Renewal of a role | 1.44 ms | 1.35 ms |
+| Call log, one tool call, small | 11.5 µs | 11.5 µs |
+| Call log, 16 KiB of arguments | 36.7 µs | 38.0 µs |
+
+A note is within the 5% asked for. The rounds themselves differ by up to 20%, so the times only show that nothing large changed.
+
 ## Forgetting
 
 `drop` hides an entry; its words stay in the append-only log. For a lesson with the owner's sentence that is not enough,
@@ -242,7 +283,7 @@ merged; 1b starts when the field names of 1a are final.
 
 ## Not proven
 
-Nothing here is built. Not known: whether agents write lessons without being asked (they drifted from the structured
+Step 1a is built; no lesson has been given to an agent yet. Not known: whether agents write lessons without being asked (they drifted from the structured
 journal to free text within hours, measured 2026-12-19), whether lessons lower the number of corrections, the cost of the
 hook, and whether every agent program shows text added before a tool call. Claude Code does.
 
@@ -259,3 +300,4 @@ None blocks step 1. Before step 4: may a lesson with the owner's own sentence co
   owner's sentence stays a proposal.
 - 2026-12-23: reviewed by the Manager. Changed: signatures are verified for forgetting, the `forget` event proves a marker's
   fields, and the admin grant alone no longer gets private words.
+- 2026-12-23: step 1a built in ahto, on the owner's yes of 2026-12-22 (ask-797aabab41). See "Built".

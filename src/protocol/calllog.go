@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -155,7 +156,7 @@ func (l *CallLog) record(ctx context.Context, req *mcp.CallToolRequest, start ti
 		}
 	}
 	c.ResultBytes = len(text)
-	if !keepsNothing(c.Tool) {
+	if !keepsNothing(c.Tool) && !asksPrivate(req.Params.Arguments) {
 		c.Arguments, c.ArgumentsCut = keep(req.Params.Arguments, maxLogArguments)
 		if err == nil {
 			c.Result, c.ResultCut = keep([]byte(text), maxLogResult)
@@ -304,7 +305,7 @@ func newLogID() string {
 var secretTools = sync.OnceValue(func() map[string]bool {
 	out := map[string]bool{}
 	for _, rpc := range CatalogRpcs() {
-		if Secret(rpc) || rpc.FullMethod() == addCommentMethod || rpc.FullMethod() == putBlobMethod {
+		if Secret(rpc) || rpc.FullMethod() == addCommentMethod || rpc.FullMethod() == putBlobMethod || slices.Contains(lessonMethods, rpc.FullMethod()) {
 			out[rpc.Tool] = true
 		}
 	}
@@ -318,6 +319,20 @@ const addCommentMethod = "/ahto.artifact.v1.ArtifactService/AddComment"
 // putBlobMethod is the blob upload, named here as well as marked secret in its proto: the
 // call log keeps the head of every call's arguments, and for this one that is file bytes.
 const putBlobMethod = "/ahto.artifact.v1.ArtifactService/PutBlob"
+
+// lessonMethods are the calls that carry a role's lessons to or from its holder. They are private to the role (atlas/rfc/0068), and this log is not.
+var lessonMethods = []string{
+	"/ahto.task.v1.TaskService/NoteRole", "/ahto.task.v1.TaskService/GetRole", "/ahto.task.v1.TaskService/ClaimRole", "/ahto.task.v1.TaskService/TakeOverRole",
+}
+
+// argPrivate is the request field that asks for what is private to somebody else, in both
+// spellings protobuf JSON reads. A call that sets it is kept by the call log in no form, and
+// no tool's input schema names it: it is for the owner's console, not for agents.
+const argPrivate, argPrivateJSON = "include_private", "includePrivate"
+
+func asksPrivate(args []byte) bool {
+	return bytes.Contains(args, []byte(argPrivate)) || bytes.Contains(args, []byte(argPrivateJSON))
+}
 
 // keepsNothing reports whether a tool's arguments and result are kept in no form: a tool
 // whose rpc is Secret (the identity tools, an invite, a one-time code).

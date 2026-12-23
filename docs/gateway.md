@@ -490,12 +490,12 @@ answers `PERMISSION_DENIED`: the tree is the owner's own.
 | `GetChain` | `GET /v1/tasks/chain` | the longest chain of open tasks by hours, each waiting on the one before |
 | `ListLate` | `GET /v1/tasks/late` | open tasks past their due day, or planned to end after it, paged |
 | `WatchTasks` | `GET /v1/tasks/watch` | a stream of new ops |
-| `Export`, `Import` | `GET /v1/tasks/export`, `POST /v1/tasks/import` | the whole op log in the `ahto.task.v1` format |
+| `Export`, `Import` | `GET /v1/tasks/export`, `POST /v1/tasks/import` | the op log in the `ahto.task.v1` format; `lessons_withheld` says how many private lessons of roles are not in it, and a backup sets `include_private` (admin grant) |
 | `ClaimRole` | `POST /v1/roles/claim` | take a role of a project (the answer holds the lease token, once), or renew the lease with the token (120 s; renew at least every 30 s); refused with who holds it while another session's lease is live; an optional `parent` (`project/name`, must exist, no cycle, kept from the first claim) hangs the role under another |
 | `ReleaseRole` | `POST /v1/roles/release` | give a role up (the holder only, with its token) |
 | `TakeOverRole` | `POST /v1/roles/takeover` | the owner takes a role from a live holder, with a reason that the log keeps (admin grant) |
 | `NoteRole` | `POST /v1/roles/notes` | one short line of the role's handoff log, from its holder with its token; secrets are masked |
-| `GetRole` | `GET /v1/roles` | the holder, the lease and the log folded, for the next holder; a read-only caller sees the holder's name, the epoch and the lease times only; `children` lists the roles under it (holder, lease state, last note time), every descendant with `subtree=true` |
+| `GetRole` | `GET /v1/roles` | the holder, the lease and the log folded, for the next holder; a read-only caller sees the holder's name, the epoch and the lease times only; `children` lists the roles under it (holder, lease state, last note time), every descendant with `subtree=true`; with the holder's `token` the answer has the role's lessons (send it with `POST /v1/roles/read`, so it stands in no URL) |
 
 A role is the seat of a long-running agent session in a project: one holder at a time, kept
 with a lease, and a handoff log it writes for the next holder (RFC 0056, "A role with one
@@ -503,6 +503,17 @@ holder, a lease and a handoff log"). Its events are comment ops in the same log,
 import and sync with the tasks; the role itself is no task and no list counts it. The same calls
 are `ahto task role show|claim|release|takeover|note` and the MCP tools `task_get_role`,
 `task_claim_role`, `task_release_role`, `task_take_over_role` and `task_note_role`.
+
+**Lessons.** An entry of kind `lesson` is a rule for the role's later sessions: what to do (`text`, at
+most 160 characters), when (`when`: the start of a session, a file glob, a command, a tool, a repeated
+error) and its proof (`refs`). With the owner's sentence in `said` and the message it stands in as an
+`ask` or `history` reference it is `active`; without, it needs a `test`, `commit` or `pr` reference and
+stays `proposed`. A lesson is private to its role: only the holder's lease token opens it in `GetRole`,
+and a new holder gets it with the claim. Every other answer (`GetRole`, `ListHistory`, `WatchTasks`,
+`Export`) leaves lessons out and counts them in `lessons_withheld`; `include_private` answers them to
+the admin grant. ahto keeps lessons and gives none by itself: the agent's client does
+([RFC 0068](../atlas/rfc/0068-lessons-in-the-role-record.md)). `ClaimRole` answers `entry_kinds`, the
+kinds this ahto takes, for a client that keeps its own copy of the log.
 
 States are `backlog`, `ready`, `doing`, `review`, `done` and `dropped`. A rollup counts the
 subtree below a task, not the task itself: total, done, dropped, hours and the latest due day.

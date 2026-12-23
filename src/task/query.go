@@ -514,9 +514,7 @@ func (st *Store) ListHistory(ctx context.Context, req *taskv1.ListHistoryRequest
 		return nil, err
 	}
 	resp := &taskv1.ListHistoryResponse{NextPageToken: paging.Next(req, offset, size, offset+len(ops))}
-	for _, o := range paging.Slice(ops, 0, size) {
-		resp.Ops = append(resp.Ops, o.proto())
-	}
+	resp.Ops, resp.LessonsWithheld = opsProto(paging.Slice(ops, 0, size), req.GetIncludePrivate())
 	return resp, nil
 }
 
@@ -562,8 +560,9 @@ func (st *Store) rows(ctx context.Context, q string, args ...any) ([]*row, error
 // Watch sends each op as it is written (imports included), after the ops past
 // after_hlc when it is set. With task_id it sends only the ops of that task and of the
 // tasks under it at the time. It returns when ctx ends or send fails. Artifact ops are not
-// task ops: WatchArtifacts sends them, to the callers who may see them.
-func (st *Store) Watch(ctx context.Context, req *taskv1.WatchTasksRequest, send func(*taskv1.Op) error) error {
+// task ops: WatchArtifacts sends them, to the callers who may see them. A role's lesson is not
+// sent unless the call asks for them; the next op says how many were left out before it.
+func (st *Store) Watch(ctx context.Context, req *taskv1.WatchTasksRequest, send func(*taskv1.WatchTasksResponse) error) error {
 	top := req.GetTaskId()
 	if top != "" {
 		if ok, err := st.exists(ctx, top); err != nil || !ok {
@@ -582,12 +581,19 @@ func (st *Store) Watch(ctx context.Context, req *taskv1.WatchTasksRequest, send 
 			) SELECT count(*) FROM up WHERE id = ?`, task, top).Scan(&n)
 		return n > 0, err
 	}
+	var withheld int32
 	return st.follow(ctx, follow{after: req.GetAfterHlc(), where: taskOps}, func(o *op) error {
 		ok, err := in(o.Task)
 		if err != nil || !ok {
 			return err
 		}
-		return send(o.proto())
+		if !req.GetIncludePrivate() && o.lesson() {
+			withheld++
+			return nil
+		}
+		m := &taskv1.WatchTasksResponse{Op: o.proto(), LessonsWithheld: withheld}
+		withheld = 0
+		return send(m)
 	})
 }
 
