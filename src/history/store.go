@@ -258,7 +258,7 @@ func (st *Store) compact(ctx context.Context) error {
 	return errors.Join(err, st.reopen(ctx), removeAll(next, next+".wal"))
 }
 
-func (st *Store) copyTo(ctx context.Context, next string) error {
+func (st *Store) copyTo(ctx context.Context, next string) (err error) {
 	conn, err := st.db.Conn(ctx)
 	if err != nil {
 		return err
@@ -273,14 +273,19 @@ func (st *Store) copyTo(ctx context.Context, next string) error {
 	for _, q := range []string{
 		"CHECKPOINT",
 		"ATTACH '" + strings.ReplaceAll(next, "'", "''") + "' AS history_next",
-		`COPY FROM DATABASE "` + strings.ReplaceAll(current, `"`, `""`) + `" TO history_next`,
-		"DETACH history_next",
 	} {
 		if _, err := conn.ExecContext(ctx, q); err != nil {
 			return err
 		}
 	}
-	return nil
+	// Also when the copy fails, on a full disk say: still attached, the name would stop
+	// every later rewrite.
+	defer func() {
+		_, detachErr := conn.ExecContext(context.WithoutCancel(ctx), "DETACH history_next")
+		err = errors.Join(err, detachErr)
+	}()
+	_, err = conn.ExecContext(ctx, `COPY FROM DATABASE "`+strings.ReplaceAll(current, `"`, `""`)+`" TO history_next`) //nolint:gosec // the name is DuckDB's own, quoted
+	return err
 }
 
 func syncPath(path string) error {

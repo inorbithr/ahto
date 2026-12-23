@@ -70,3 +70,36 @@ func TestForgetOpensAgain(t *testing.T) {
 	}
 	put("bob", "b2")
 }
+
+// A copy that fails must not stop the rewrites after it.
+func TestForgetAfterAFailedCopy(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, Settings{Enabled: true, Path: filepath.Join(t.TempDir(), "h", "history.duckdb"), KeepDays: 30, MaxBytes: DefaultMaxBytes}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	for _, id := range []string{"a1", "a2"} {
+		e := &pb.HistoryEvent{Id: id, SessionId: id, Happened: timestamppb.Now(), Kind: "request", Text: "x"}
+		if _, err := st.PutBatch(ctx, "ann", &pb.PutHistoryBatchRequest{Events: []*pb.HistoryEvent{e}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec := func(q string) {
+		t.Helper()
+		if _, err := st.db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// DuckDB cannot copy the rows of a table that refers to itself.
+	exec("CREATE TABLE self (n INTEGER PRIMARY KEY, up INTEGER REFERENCES self(n))")
+	exec("INSERT INTO self VALUES (1, NULL)")
+	exec("INSERT INTO self VALUES (2, 1)")
+	if f, err := st.Forget(ctx, "ann", "a1"); err != nil || f.Rewritten {
+		t.Fatalf("forget with a copy that fails = %+v, %v", f, err)
+	}
+	exec("DROP TABLE self")
+	if f, err := st.Forget(ctx, "ann", "a2"); err != nil || !f.Rewritten {
+		t.Fatalf("the forget after it = %+v, %v", f, err)
+	}
+}
