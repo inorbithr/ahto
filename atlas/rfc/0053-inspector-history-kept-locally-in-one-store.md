@@ -954,6 +954,11 @@ session creates it.
 Every method needs a sign-in, answers only its caller's own rows (another owner's session is
 `NOT_FOUND`, for an admin too) and is in no MCP tool, not in GraphQL and not in `Call`.
 
+### Measured on this slice (2026-12-23, a busy arm64 Mac)
+
+`PutBatch` with 100 events and their new parts takes about 121 ms; 60% of it is the secret scan. 300
+parts take 19 to 25 ms with `GetHistoryParts` and took 316 to 389 ms with one `GetHistoryPart` each.
+
 ### A large row, and a row that grows
 
 - A row larger than one batch comes as several batches, its parts before its event. A part that no

@@ -9,7 +9,7 @@
     },
     {
       "from": "gw",
-      "label": "/v1/history",
+      "label": "/v1/history, many parts in one call",
       "state": "new",
       "style": "call",
       "to": "svc"
@@ -30,7 +30,7 @@
     },
     {
       "from": "svc",
-      "label": "one transaction",
+      "label": "one transaction a batch, two reads an answer",
       "state": "new",
       "style": "data",
       "to": "db"
@@ -49,7 +49,7 @@
       "to": "mcp"
     }
   ],
-  "height": 340,
+  "height": 346,
   "kind": "diagram",
   "nodes": [
     {
@@ -81,7 +81,7 @@
       "name": "HistoryService",
       "state": "new",
       "w": 220,
-      "x": 540,
+      "x": 560,
       "y": 140
     },
     {
@@ -92,8 +92,8 @@
       "name": "cli wiring, settings",
       "state": "new",
       "w": 220,
-      "x": 540,
-      "y": 260
+      "x": 560,
+      "y": 270
     },
     {
       "detail": "HasSecret: scan each new part once",
@@ -103,8 +103,8 @@
       "name": "secscan",
       "state": "changed",
       "w": 220,
-      "x": 540,
-      "y": 30
+      "x": 560,
+      "y": 20
     },
     {
       "detail": "events, parts, sessions, forgotten",
@@ -114,7 +114,7 @@
       "name": "history.duckdb",
       "state": "new",
       "w": 220,
-      "x": 820,
+      "x": 880,
       "y": 140
     },
     {
@@ -125,8 +125,8 @@
       "name": "End of history",
       "state": "new",
       "w": 240,
-      "x": 820,
-      "y": 260
+      "x": 870,
+      "y": 266
     },
     {
       "detail": "service is kept out by code",
@@ -136,10 +136,10 @@
       "name": "MCP, GraphQL, Call",
       "w": 220,
       "x": 260,
-      "y": 260
+      "y": 270
     }
   ],
-  "text": "Client Inspector (masks, splits into parts)\nGateway (sign-in, need session; this machine only) (changed)\nHistoryService (owner from sign-in; REST and gRPC) (new)\ncli wiring, settings (history.* settings, off until on) (new)\nsecscan (HasSecret: scan each new part once) (changed)\nhistory.duckdb (events, parts, sessions, forgotten) (new)\nEnd of history (keep_days 30, max_bytes 2 GB, oldest first) (new)\nMCP, GraphQL, Call (service is kept out by code)\nClient Inspector → Gateway: parts and events\nGateway → HistoryService: /v1/history (new)\ncli wiring, settings → HistoryService: starts (new)\nHistoryService → secscan: new part (new)\nHistoryService → history.duckdb: one transaction (new)\nEnd of history → history.duckdb: removes oldest, counts (new)\nGateway → MCP, GraphQL, Call: never offered",
+  "text": "Client Inspector (masks, splits into parts)\nGateway (sign-in, need session; this machine only) (changed)\nHistoryService (owner from sign-in; REST and gRPC) (new)\ncli wiring, settings (history.* settings, off until on) (new)\nsecscan (HasSecret: scan each new part once) (changed)\nhistory.duckdb (events, parts, sessions, forgotten) (new)\nEnd of history (keep_days 30, max_bytes 2 GB, oldest first) (new)\nMCP, GraphQL, Call (service is kept out by code)\nClient Inspector → Gateway: parts and events\nGateway → HistoryService: /v1/history, many parts in one call (new)\ncli wiring, settings → HistoryService: starts (new)\nHistoryService → secscan: new part (new)\nHistoryService → history.duckdb: one transaction a batch, two reads an answer (new)\nEnd of history → history.duckdb: removes oldest, counts (new)\nGateway → MCP, GraphQL, Call: never offered",
   "title": "ahto history store, first slice",
-  "width": 1076
+  "width": 1126
 }
