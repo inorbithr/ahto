@@ -32,7 +32,7 @@
     }
     rm -f "$file" "$file.expires" "$file.json" "$cache"
     session=$(as_service {{ ahto_bin | quote }} --config {{ ahto_config_path | quote }} mcp-headers \
-      | python3 -c 'import json, sys; print(json.load(sys.stdin).get("ahto-session") or "")')
+      | python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("ahto-session") or "")')
     [ -n "$session" ]
     hdr() { printf 'ahto-session: %s\n' "$session"; }
     end_session() {
@@ -42,9 +42,10 @@
     trap end_session EXIT
     hdr | curl -fsS -m 15 -X POST -H @- -H 'content-type: application/json' \
       -d '{"role":"ROLE_ADMIN","ttl":"{{ ahto_identity_admin_invite_ttl }}"}' "$url/v1/identity/invites" > "$file.json"
-    python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("token") or "")' "$file.json" > "$file"
-    python3 -c 'import json,sys;i=json.load(open(sys.argv[1])).get("invite") or {};print(i.get("expires_at") or i.get("expiresAt") or "")' \
-      "$file.json" > "$file.expires"
+    python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("token") or "")' "$file.json" > "$file"
+    python3 -I -c 'import json, sys
+    i = json.load(open(sys.argv[1])).get("invite") or {}
+    print(i.get("expires_at") or i.get("expiresAt") or "")' "$file.json" > "$file.expires"
     rm -f "$file.json"
     [ -s "$file" ]
     chmod 600 "$file" "$file.expires"

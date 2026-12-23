@@ -139,31 +139,58 @@ cloudflare_ranges() (
   echo "cloudflare-ranges: ok ($(awk 'END {print NR}' "$tmp/ours") ranges, the same as Cloudflare publishes)"
 )
 
+# retry <command...> runs a step that downloads from the network up to 3 times, 5 s and then 10 s
+# apart, and returns the last exit status. The setup container gets this same function.
+retry() {
+  local n rc
+  for n in 1 2 3; do
+    "$@" && return 0
+    rc=$?
+    echo "try $n of 3 failed (exit $rc): $*" >&2
+    [ "$n" = 3 ] || sleep $((n * 5))
+  done
+  return "$rc"
+}
+
 # One Ubuntu container with systemd, a stub binary that answers /healthz (tests/stub-ahto.py) and
 # the role's own Caddy repository task (ahto_caddy_repo; the Caddyfile needs a newer Caddy than
 # Ubuntu's package). ansible-core is pinned to 2.21.7: 2.22 needs a newer Python than the 3.12 of
-# Ubuntu 24.04 (checked 2026-12-04 against PyPI). Removed at the end.
+# Ubuntu 24.04 (checked 2026-12-04 against PyPI). Removed at the end. The downloads are retried;
+# a setup that still fails, or a container that stops, ends the check with the container's log (#1727).
 ansible_docker() {
   command -v docker >/dev/null || { echo "docker is not installed" >&2; exit 1; }
-  local c=ahto-role-check
+  local c=ahto-role-check img=ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
   docker rm -f "$c" >/dev/null 2>&1 || true
   trap 'docker rm -f ahto-role-check >/dev/null 2>&1 || true' EXIT
-  docker run -d --name "$c" --privileged --cgroupns=host ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 bash -c '
+  docker image inspect "$img" >/dev/null 2>&1 || retry docker pull -q "$img" >/dev/null
+  # set -e: /ready is written only after every step worked. Without Error-Mode=any, apt-get update
+  # exits 0 when some lists could not be fetched.
+  docker run -d --name "$c" --privileged --cgroupns=host "$img" bash -c "$(declare -f retry)"'
+    set -e
     export DEBIAN_FRONTEND=noninteractive
-    apt-get update -qq && apt-get install -y -qq systemd systemd-sysv dbus python3 python3-apt python3-venv curl ca-certificates \
-      gnupg openssh-server apt-transport-https >/dev/null
-    python3 -m venv --system-site-packages /v && /v/bin/pip install -q ansible-core==2.21.7
+    apt_setup() {
+      apt-get update -qq -o APT::Update::Error-Mode=any &&
+        apt-get install -y -qq systemd systemd-sysv dbus python3 python3-apt python3-venv curl ca-certificates \
+          gnupg openssh-server apt-transport-https >/dev/null
+    }
+    retry apt_setup
+    python3 -m venv --system-site-packages /v
+    retry /v/bin/pip install -q ansible-core==2.21.7
     touch /ready; exec /sbin/init' >/dev/null
   local i
-  for i in $(seq 1 90); do docker exec "$c" test -f /ready 2>/dev/null && break; sleep 5; done
-  docker exec "$c" test -f /ready || { echo "container did not come up" >&2; exit 1; }
+  for i in $(seq 1 90); do
+    docker exec "$c" test -f /ready 2>/dev/null && break
+    [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" = true ] || break
+    sleep 5
+  done
+  docker exec "$c" test -f /ready 2>/dev/null || { echo "container did not come up; the end of its log:" >&2; docker logs --tail 60 "$c" >&2 || true; exit 1; }
   docker cp deploy/ansible "$c:/work"
   # The role copies these two from the checkout's scripts/ folder, four levels above it.
   docker exec "$c" mkdir -p /scripts
   docker cp scripts/health-probe.sh "$c:/scripts/" && docker cp scripts/unit-failed.sh "$c:/scripts/"
   docker exec "$c" sh -c 'mkdir -p /opt/stub && cp /work/tests/stub-ahto.py /opt/stub/ahto && chmod +x /opt/stub/ahto
-    printf "[ahto]\nlocalhost ansible_connection=local\n" >/inv.ini; sleep 3
-    /v/bin/ansible-galaxy collection install -r /work/requirements.yml -p /col >/dev/null'
+    printf "[ahto]\nlocalhost ansible_connection=local\n" >/inv.ini; sleep 3'
+  retry docker exec "$c" /v/bin/ansible-galaxy collection install -r /work/requirements.yml -p /col >/dev/null
   local run='cd /work && ANSIBLE_COLLECTIONS_PATH=/col ANSIBLE_CONFIG=/work/ansible.cfg /v/bin/ansible-playbook -i /inv.ini playbooks/ahto.yml -e ahto_binary_source=path -e ahto_binary_path=/opt/stub/ahto -e ahto_caddy_repo=true'
   local out
   out=$(docker exec "$c" sh -c "$run" 2>&1) || { echo "$out" | tail -30 >&2; exit 1; }
