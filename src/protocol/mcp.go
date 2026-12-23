@@ -346,6 +346,9 @@ const blameAuthorsLimit = 10
 // (brief, full, core) shares.
 func mcpDefaults(msg proto.Message) {
 	m := msg.ProtoReflect()
+	if fd, short := shortValue(m); fd != nil && m.Get(fd).Enum() == 0 {
+		m.Set(fd, protoreflect.ValueOfEnum(short))
+	}
 	if m.Descriptor().FullName() != "ahto.source.v1.GetBlameRequest" {
 		return
 	}

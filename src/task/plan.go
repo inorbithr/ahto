@@ -67,6 +67,7 @@ func (j *job) milestone() bool { return j.parent && j.r.Hours <= 0 }
 
 // plan is the open tasks under a root, ordered and placed into days.
 type plan struct {
+	short       bool // the answer is short, so a miss names its task with what that keeps
 	first       time.Time
 	jobs        []*job // in tree order
 	topo        []int  // the jobs not in a cycle, each after what it waits on
@@ -105,7 +106,7 @@ func (st *Store) firstDay(startOn string) (time.Time, error) {
 
 // jobs reads root and its open subtree (every open task when root is empty) as jobs,
 // each waiting on its open children and on its open dependencies among them.
-func (st *Store) jobs(ctx context.Context, root string) ([]*job, error) {
+func (st *Store) jobs(ctx context.Context, cols, root string) ([]*job, error) {
 	var rows []*row
 	if root != "" {
 		r, err := st.get(ctx, root)
@@ -117,7 +118,7 @@ func (st *Store) jobs(ctx context.Context, root string) ([]*job, error) {
 		}
 		rows = append(rows, r)
 	}
-	nodes, err := st.tree(ctx, root, false, 0)
+	nodes, err := st.tree(ctx, cols, root, false, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -344,7 +345,7 @@ func (st *Store) planOf(ctx context.Context, root string, hoursPerDay float64, s
 	if err != nil {
 		return nil, err
 	}
-	jobs, err := st.jobs(ctx, root)
+	jobs, err := st.jobs(ctx, shortColumns, root)
 	if err != nil {
 		return nil, err
 	}
@@ -381,6 +382,9 @@ func (p *plan) miss(j *job, reason string) *taskv1.Miss {
 	m := &taskv1.Miss{Task: &taskv1.Task{Id: j.r.ID, ParentId: j.r.ParentID, Title: j.r.Title, Hours: j.r.Hours, RepositoryId: j.r.RepositoryID, Issue: issueRef(j.r.Issue)}, DueOn: j.r.DueOn, Reason: reason}
 	if j.end >= 0 {
 		m.EndsOn = p.day(j.end)
+	}
+	if p.short {
+		m.Task.State, m.Task.Assignee = stateOf(j.r.State), j.r.Assignee
 	}
 	if reason == ruleDependencyCycle {
 		for _, k := range j.waitsOn {
@@ -450,6 +454,7 @@ func (st *Store) PlanTasks(ctx context.Context, req *taskv1.PlanTasksRequest) (*
 		resp.EndsOn = p.days[n-1].GetDay()
 	}
 	if offset == 0 {
+		p.short = req.GetView() == taskv1.TaskView_TASK_VIEW_SHORT
 		resp.Misses = p.misses(false)
 	}
 	if len(p.jobs) == 0 {
@@ -464,7 +469,7 @@ func (st *Store) GetChain(ctx context.Context, req *taskv1.GetChainRequest) (*ta
 	if err != nil {
 		return nil, err
 	}
-	jobs, err := st.jobs(ctx, req.GetRootId())
+	jobs, err := st.jobs(ctx, columns(req.GetView()), req.GetRootId())
 	if err != nil {
 		return nil, err
 	}
@@ -531,6 +536,7 @@ func (st *Store) ListLate(ctx context.Context, req *taskv1.ListLateRequest) (*ta
 	if err != nil {
 		return nil, err
 	}
+	p.short = req.GetView() == taskv1.TaskView_TASK_VIEW_SHORT
 	late := p.misses(true)
 	resp := &taskv1.ListLateResponse{Tasks: paging.Slice(late, offset, size), NextPageToken: paging.Next(req, offset, size, len(late))}
 	if len(p.jobs) == 0 {

@@ -120,7 +120,7 @@ func (st *Store) ListTasks(ctx context.Context, req *taskv1.ListTasksRequest) (*
 	if len(where) > 0 {
 		cond = " WHERE " + strings.Join(where, " AND ")
 	}
-	q := subtree + ` SELECT ` + rowColumns + `, count(*) OVER () FROM sub JOIN tasks t ON t.id = sub.id` + cond + ` ORDER BY sub.path LIMIT ? OFFSET ?`
+	q := subtree + ` SELECT ` + columns(req.GetView()) + `, count(*) OVER () FROM sub JOIN tasks t ON t.id = sub.id` + cond + ` ORDER BY sub.path LIMIT ? OFFSET ?`
 	rows, err := st.db.QueryContext(ctx, q, append(args, size, offset)...)
 	if err != nil {
 		return nil, err
@@ -138,8 +138,10 @@ func (st *Store) ListTasks(ctx context.Context, req *taskv1.ListTasksRequest) (*
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if err := st.observe(ctx, resp.Tasks...); err != nil {
-		return nil, err
+	if req.GetView() != taskv1.TaskView_TASK_VIEW_SHORT { // a short answer has no issue
+		if err := st.observe(ctx, resp.Tasks...); err != nil {
+			return nil, err
+		}
 	}
 	if len(resp.Tasks) == 0 && offset > 0 {
 		// Past the end: count(*) OVER () had no row to ride on.
@@ -201,7 +203,7 @@ func (st *Store) GetTask(ctx context.Context, req *taskv1.GetTaskRequest) (*task
 		return nil, err
 	}
 	resp.Children, resp.OpenChildren = int32(children), int32(open)
-	nodes, err := st.tree(ctx, r.ID, false, 0)
+	nodes, err := st.tree(ctx, rowColumns, r.ID, false, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -249,8 +251,8 @@ type node struct {
 }
 
 // tree reads the subtree under top (every tree when empty), in tree order.
-func (st *Store) tree(ctx context.Context, top string, deleted bool, depth int) ([]node, error) {
-	rows, err := st.db.QueryContext(ctx, subtree+` SELECT `+rowColumns+`, sub.depth FROM sub JOIN tasks t ON t.id = sub.id ORDER BY sub.path`, subtreeArgs(top, deleted, depth)...)
+func (st *Store) tree(ctx context.Context, cols, top string, deleted bool, depth int) ([]node, error) {
+	rows, err := st.db.QueryContext(ctx, subtree+` SELECT `+cols+`, sub.depth FROM sub JOIN tasks t ON t.id = sub.id ORDER BY sub.path`, subtreeArgs(top, deleted, depth)...)
 	if err != nil {
 		return nil, err
 	}
@@ -351,13 +353,13 @@ func (st *Store) GetTree(ctx context.Context, req *taskv1.GetTreeRequest) (*task
 			return nil, err
 		}
 		nodes = append(nodes, node{r, 0})
-		under, err := st.tree(ctx, id, req.GetIncludeDeleted(), 0)
+		under, err := st.tree(ctx, columns(req.GetView()), id, req.GetIncludeDeleted(), 0)
 		if err != nil {
 			return nil, err
 		}
 		nodes = append(nodes, under...)
 	} else {
-		all, err := st.tree(ctx, "", req.GetIncludeDeleted(), 0)
+		all, err := st.tree(ctx, columns(req.GetView()), "", req.GetIncludeDeleted(), 0)
 		if err != nil {
 			return nil, err
 		}
@@ -414,7 +416,7 @@ func (st *Store) ListNext(ctx context.Context, req *taskv1.ListNextRequest) (*ta
 		prefix, from = subtree+" ", `sub JOIN tasks t ON t.id = sub.id`
 		args = selfTreeArgs(top, false, 0)
 	}
-	q := prefix + `SELECT ` + rowColumns + `, count(*) OVER () FROM ` + from
+	q := prefix + `SELECT ` + columns(req.GetView()) + `, count(*) OVER () FROM ` + from
 	where := []string{`t.state = 'ready'`, `NOT t.deleted`}
 	for col, v := range map[string]string{"t.repository_id": req.GetRepositoryId(), "t.assignee": req.GetAssignee()} {
 		if v != "" {

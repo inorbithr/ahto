@@ -727,7 +727,7 @@ func nameLists(d protoreflect.MessageDescriptor) []named {
 		switch name := fd.Name(); {
 		case name == "repositories" || name == "partial_repos":
 			out = append(out, named{fd, ofRepo})
-		case name == "task_ids" || name == "cycle_ids":
+		case name == "task_ids" || name == "cycle_ids" || name == "waits_for":
 			out = append(out, named{fd, ofTask})
 		case fd.FullName() == syncSkipped:
 			out = append(out, named{fd, ofSkip})

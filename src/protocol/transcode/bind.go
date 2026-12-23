@@ -59,9 +59,12 @@ func MarshalOptions(sparse bool) protojson.MarshalOptions {
 
 // ToJSON writes a message as JSON with the field names of the .proto file. Fields at
 // their zero value are written too, so the shape of an answer does not depend on its
-// values.
+// values. A short answer (ShortMark) is the exception: the fields it leaves out must not
+// come back as zero values.
 func ToJSON(m proto.Message) ([]byte, error) {
-	raw, err := MarshalOptions(false).Marshal(m)
+	r := m.ProtoReflect()
+	mark := ShortMark(r.Descriptor())
+	raw, err := MarshalOptions(mark != nil && r.Get(mark).Bool()).Marshal(m)
 	if err != nil {
 		return nil, err
 	}
@@ -71,6 +74,14 @@ func ToJSON(m proto.Message) ([]byte, error) {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+// ShortMark is the field by which an answer says it is short, bool "short", or nil.
+func ShortMark(d protoreflect.MessageDescriptor) protoreflect.FieldDescriptor {
+	if fd := d.Fields().ByName("short"); fd != nil && fd.Kind() == protoreflect.BoolKind && !fd.IsList() {
+		return fd
+	}
+	return nil
 }
 
 // Bind builds the request message of a REST call: the body first, then the query

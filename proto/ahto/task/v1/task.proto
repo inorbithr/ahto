@@ -408,6 +408,8 @@ message Task {
   // and write, "refuse" refuse with them (RFC 0067). "off" is stored as "". Changing it
   // needs admin.
   string form = 25;
+  // The ids of the open tasks it depends on. Filled in short answers only (TaskView).
+  repeated string waits_for = 26;
 }
 
 // One thing a task's text does not say yet, or says in a way that helps nobody (RFC 0067).
@@ -544,6 +546,17 @@ message Conflict {
   Task current = 1;
 }
 
+// TaskView is how much of each task an answer holds (RFC 0020). GetTask is always whole.
+enum TaskView {
+  // What the surface does by default: an MCP call answers short tasks, REST, gRPC and the
+  // CLI answer whole ones.
+  TASK_VIEW_UNSPECIFIED = 0;
+  // id, parent_id, title, state, due_on and assignee when set, and waits_for. Nothing else.
+  TASK_VIEW_SHORT = 1;
+  // Whole tasks.
+  TASK_VIEW_WHOLE = 2;
+}
+
 // ListTasksRequest is the input of ListTasks.
 message ListTasksRequest {
   // Only the subtree under this task, the task itself left out. Empty is every task.
@@ -572,6 +585,9 @@ message ListTasksRequest {
   // levels under that task. Not with parent_id or roots. When no task is bound to it,
   // the answer is empty and hint says how to bind one.
   string folder = 11;
+  // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+  // for id, title, state and what it waits for (an MCP call's default).
+  TaskView view = 12;
 }
 
 // ListTasksResponse is the output of ListTasks.
@@ -584,6 +600,9 @@ message ListTasksResponse {
   int32 total = 3;
   // Set when folder is bound to no task: it says how to bind the folder to a project.
   string hint = 4;
+  // True when the tasks here are short (TaskView): a field one does not have was left out,
+  // it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+  bool short = 5;
 }
 
 // GetTaskRequest is the input of GetTask.
@@ -622,6 +641,9 @@ message GetTreeRequest {
   int32 page_size = 4;
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 5;
+  // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+  // for id, title, state and what it waits for (an MCP call's default).
+  TaskView view = 6;
 }
 
 // GetTreeResponse is the output of GetTree.
@@ -632,6 +654,9 @@ message GetTreeResponse {
   string next_page_token = 2;
   // How many nodes the tree has, over every page.
   int32 total = 3;
+  // True when the tasks here are short (TaskView): a field one does not have was left out,
+  // it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+  bool short = 4;
 }
 
 // TreeNode is a task in a tree.
@@ -686,6 +711,9 @@ message AddTaskRequest {
   // even when the issue cannot be (see issue_error). Not with issue. Needs network.admin:
   // tasks.write alone does not file issues (atlas/rfc/0047).
   bool issue_create = 16;
+  // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+  // for id, title, state and what it waits for (an MCP call's default).
+  TaskView view = 18;
 }
 
 // AddTaskResponse is the output of AddTask.
@@ -696,12 +724,18 @@ message AddTaskResponse {
   string issue_error = 2;
   // What the task's text does not say, when its project's form is tell or refuse.
   repeated FormPoint points = 3;
+  // True when the tasks here are short (TaskView): a field one does not have was left out,
+  // it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+  bool short = 4;
 }
 
 // CreateTaskIssueRequest is the input of CreateTaskIssue.
 message CreateTaskIssueRequest {
   // The task. It must have a repository_id and no issue link.
   string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+  // for id, title, state and what it waits for (an MCP call's default).
+  TaskView view = 2;
 }
 
 // CreateTaskIssueResponse is the output of CreateTaskIssue.
@@ -710,6 +744,9 @@ message CreateTaskIssueResponse {
   Task task = 1;
   // True when this call filed the issue; false when it found the one an earlier try filed.
   bool created = 2;
+  // True when the tasks here are short (TaskView): a field one does not have was left out,
+  // it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+  bool short = 3;
 }
 
 // UpdateTaskRequest is the input of UpdateTask.
@@ -724,6 +761,9 @@ message UpdateTaskRequest {
   // assignee, repository_id, acceptance, evidence, pr, issue (an unset issue clears the link)
   // and, on a project, form (admin).
   google.protobuf.FieldMask update_mask = 4 [(google.api.field_behavior) = REQUIRED];
+  // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+  // for id, title, state and what it waits for (an MCP call's default).
+  TaskView view = 5;
 }
 
 // UpdateTaskResponse is the output of UpdateTask.
@@ -732,6 +772,9 @@ message UpdateTaskResponse {
   Task task = 1;
   // What the task's text does not say, when its project's form is tell or refuse.
   repeated FormPoint points = 2;
+  // True when the tasks here are short (TaskView): a field one does not have was left out,
+  // it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+  bool short = 3;
 }
 
 // SyncIssuesRequest is the input of SyncIssues.
@@ -766,12 +809,18 @@ message MoveTaskRequest {
   string before_id = 4;
   // Place it just after this sibling under the new parent.
   string after_id = 5;
+  // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+  // for id, title, state and what it waits for (an MCP call's default).
+  TaskView view = 6;
 }
 
 // MoveTaskResponse is the output of MoveTask.
 message MoveTaskResponse {
   // The task as it is now.
   Task task = 1;
+  // True when the tasks here are short (TaskView): a field one does not have was left out,
+  // it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+  bool short = 2;
 }
 
 // SetStateRequest is the input of SetState.
@@ -796,6 +845,9 @@ message SetStateRequest {
   // The acceptance lines, written in the same call; they replace the old ones. Empty
   // leaves them.
   repeated string acceptance = 9;
+  // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+  // for id, title, state and what it waits for (an MCP call's default).
+  TaskView view = 10;
 }
 
 // SetStateResponse is the output of SetState.
@@ -804,6 +856,9 @@ message SetStateResponse {
   Task task = 1;
   // What the task's text does not say, when its project's form is tell or refuse.
   repeated FormPoint points = 2;
+  // True when the tasks here are short (TaskView): a field one does not have was left out,
+  // it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+  bool short = 3;
 }
 
 // AddLinkRequest is the input of AddLink.
@@ -909,6 +964,9 @@ message ListNextRequest {
   // subtree, as ListTasks folder finds it. Not with parent_id. When no task is bound to
   // it, the answer is empty and hint says how to bind one.
   string folder = 7;
+  // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+  // for id, title, state and what it waits for (an MCP call's default).
+  TaskView view = 8;
 }
 
 // ListNextResponse is the output of ListNext.
@@ -921,6 +979,9 @@ message ListNextResponse {
   // to make one ready. Also set when no task is open at all (every task is done or
   // dropped), and when folder is bound to no task.
   string hint = 3;
+  // True when the tasks here are short (TaskView): a field one does not have was left out,
+  // it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+  bool short = 4;
 }
 
 // PlanTasksRequest is the input of PlanTasks.
@@ -935,6 +996,9 @@ message PlanTasksRequest {
   int32 page_size = 4;
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 5;
+  // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+  // for id, title, state and what it waits for (an MCP call's default).
+  TaskView view = 6;
 }
 
 // PlanTasksResponse is the output of PlanTasks.
@@ -953,6 +1017,9 @@ message PlanTasksResponse {
   string next_page_token = 6;
   // Set when no task is open under the root: every task is done or dropped, or there are none.
   string hint = 7;
+  // True when the tasks here are short (TaskView): a field one does not have was left out,
+  // it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+  bool short = 8;
 }
 
 // PlanDay is one day of a plan.
@@ -1005,6 +1072,9 @@ message GetChainRequest {
   int32 page_size = 2;
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 3;
+  // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+  // for id, title, state and what it waits for (an MCP call's default).
+  TaskView view = 4;
 }
 
 // GetChainResponse is the output of GetChain.
@@ -1019,6 +1089,9 @@ message GetChainResponse {
   string next_page_token = 4;
   // Set when no task is open under the root: every task is done or dropped, or there are none.
   string hint = 5;
+  // True when the tasks here are short (TaskView): a field one does not have was left out,
+  // it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+  bool short = 6;
 }
 
 // ListLateRequest is the input of ListLate.
@@ -1034,6 +1107,9 @@ message ListLateRequest {
   int32 page_size = 4;
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 5;
+  // How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+  // for id, title, state and what it waits for (an MCP call's default).
+  TaskView view = 6;
 }
 
 // ListLateResponse is the output of ListLate.
@@ -1044,6 +1120,9 @@ message ListLateResponse {
   string next_page_token = 2;
   // Set when no task is open under the root: every task is done or dropped, or there are none.
   string hint = 3;
+  // True when the tasks here are short (TaskView): a field one does not have was left out,
+  // it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+  bool short = 4;
 }
 
 // WatchTasksRequest is the input of WatchTasks.
