@@ -99,6 +99,7 @@ Every command that calls a running gateway (`task`, `agent`, `decide`, `query` w
 | `bundle probe` | the live check of the multipart upload (issue #551): against the real bucket, with the same R2 settings as publish (no key file), it prints whether `ListParts` returns each part's md5 as its ETag (a "no" only slows resume and does not fail the run), whether `CompleteMultipartUpload` honours `If-None-Match: *` and what a failed Complete answers; exits non-zero on any answer that is not yes. `mise run r2:probe` runs it |
 | `bench run`, `bench history` | the History bench: ask a coding agent questions about a repository's history with files and git, with ahto, or with both, and grade each answer against what git computes; [the baseline](bench-baseline.md) lists each arm's prompt, tools, limits and rates |
 | `sandbox host`, `sandbox stop` | the root sandbox host that runs a gateway's Firecracker sandboxes on Linux, and stopping it ([agents](agents.md#run-on-another-peer)) |
+| `sandbox command --worktree <dir> -- <program>` | the start line of a program sandboxed in a folder, starting nothing; it fails while no sandbox provider is built ([agents](agents.md#the-policy-and-the-start-line)) |
 
 ## Global flags
 

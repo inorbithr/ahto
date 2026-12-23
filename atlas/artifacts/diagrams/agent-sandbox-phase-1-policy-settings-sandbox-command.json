@@ -1,0 +1,194 @@
+{
+  "artifact": "art-53f08b00ed34e84e0bbd",
+  "edges": [
+    {
+      "from": "set",
+      "label": "read, write, hosts",
+      "style": "data",
+      "to": "def"
+    },
+    {
+      "from": "def",
+      "label": "builds",
+      "style": "call",
+      "to": "pol"
+    },
+    {
+      "from": "def",
+      "label": "worktree",
+      "style": "call",
+      "to": "git"
+    },
+    {
+      "from": "sync",
+      "label": "common dir",
+      "style": "call",
+      "to": "git"
+    },
+    {
+      "from": "pol",
+      "label": "checks hosts",
+      "style": "call",
+      "to": "host"
+    },
+    {
+      "from": "cmd",
+      "label": "asks for policy",
+      "style": "call",
+      "to": "def"
+    },
+    {
+      "from": "cmd",
+      "label": "start line",
+      "style": "call",
+      "to": "prov"
+    },
+    {
+      "from": "cmd",
+      "label": "asks for paths",
+      "state": "new",
+      "style": "call",
+      "to": "prot"
+    },
+    {
+      "from": "prot",
+      "label": "never reached",
+      "state": "new",
+      "style": "data",
+      "to": "pol"
+    },
+    {
+      "from": "prov",
+      "label": "names",
+      "style": "data",
+      "to": "cap"
+    },
+    {
+      "from": "cap",
+      "label": "features",
+      "style": "data",
+      "to": "info"
+    }
+  ],
+  "height": 490,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "settings, default off",
+      "h": 64,
+      "id": "set",
+      "kind": "file",
+      "name": "agents.os_sandbox",
+      "w": 230,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "git names of every write folder",
+      "h": 64,
+      "id": "def",
+      "kind": "app",
+      "name": "agent.DefaultPolicy",
+      "state": "changed",
+      "w": 220,
+      "x": 300,
+      "y": 20
+    },
+    {
+      "detail": "Validate, Sealed, TMPDIR",
+      "h": 64,
+      "id": "pol",
+      "kind": "app",
+      "name": "sandbox.Policy",
+      "state": "changed",
+      "w": 230,
+      "x": 580,
+      "y": 20
+    },
+    {
+      "detail": "starts nothing",
+      "h": 64,
+      "id": "cmd",
+      "kind": "person",
+      "name": "ahto sandbox command",
+      "state": "changed",
+      "w": 230,
+      "x": 20,
+      "y": 150
+    },
+    {
+      "detail": "none built yet",
+      "h": 64,
+      "id": "prov",
+      "kind": "app",
+      "name": "Active Confiner",
+      "w": 220,
+      "x": 300,
+      "y": 150
+    },
+    {
+      "detail": "was agent.egressName",
+      "h": 64,
+      "id": "host",
+      "kind": "app",
+      "name": "egress.CheckName",
+      "w": 230,
+      "x": 580,
+      "y": 150
+    },
+    {
+      "detail": "every path the settings name",
+      "h": 64,
+      "id": "prot",
+      "kind": "key",
+      "name": "cli.protectedPaths",
+      "state": "new",
+      "w": 230,
+      "x": 20,
+      "y": 280
+    },
+    {
+      "detail": "only from the active provider",
+      "h": 64,
+      "id": "cap",
+      "kind": "app",
+      "name": "CapabilityNames",
+      "w": 220,
+      "x": 300,
+      "y": 280
+    },
+    {
+      "detail": "unchanged today",
+      "h": 64,
+      "id": "info",
+      "kind": "gateway",
+      "name": "GetInfo",
+      "w": 230,
+      "x": 580,
+      "y": 280
+    },
+    {
+      "detail": "uses gitdir",
+      "h": 64,
+      "id": "sync",
+      "kind": "app",
+      "name": "syncer watch",
+      "w": 230,
+      "x": 20,
+      "y": 410
+    },
+    {
+      "detail": "git folders from files",
+      "h": 64,
+      "id": "git",
+      "kind": "file",
+      "name": "internal/gitdir",
+      "w": 220,
+      "x": 300,
+      "y": 410
+    }
+  ],
+  "text": "agents.os_sandbox (settings, default off)\nagent.DefaultPolicy (git names of every write folder) (changed)\nsandbox.Policy (Validate, Sealed, TMPDIR) (changed)\nahto sandbox command (starts nothing) (changed)\nActive Confiner (none built yet)\negress.CheckName (was agent.egressName)\ncli.protectedPaths (every path the settings name) (new)\nCapabilityNames (only from the active provider)\nGetInfo (unchanged today)\nsyncer watch (uses gitdir)\ninternal/gitdir (git folders from files)\nagents.os_sandbox → agent.DefaultPolicy: read, write, hosts\nagent.DefaultPolicy → sandbox.Policy: builds\nagent.DefaultPolicy → internal/gitdir: worktree\nsyncer watch → internal/gitdir: common dir\nsandbox.Policy → egress.CheckName: checks hosts\nahto sandbox command → agent.DefaultPolicy: asks for policy\nahto sandbox command → Active Confiner: start line\nahto sandbox command → cli.protectedPaths: asks for paths (new)\ncli.protectedPaths → sandbox.Policy: never reached (new)\nActive Confiner → CapabilityNames: names\nCapabilityNames → GetInfo: features",
+  "title": "Agent sandbox phase 1: policy, settings, sandbox command",
+  "width": 826
+}
