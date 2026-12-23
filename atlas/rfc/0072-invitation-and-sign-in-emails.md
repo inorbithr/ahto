@@ -35,7 +35,7 @@ secret scanning, provider profiles and the invitee field below.
 | Optional 6-digit code, 5 tries, only a salted hash kept, told over another channel | `require_code`; `newCode`, `matches` in `src/identity/invitemeta.go` | second factor; the sign-in code |
 | `invitee_email`, shown to admins only, dropped 7 days after the invitation ends | `invitemeta.go`, `pruneInvites` | the recipient |
 | Request limits per step and client address, in memory | `throttled` (`service.go`), `inviteThrottled` (`invites.go`), `protocol.NewLimiter` | not enough for sending, see Limits |
-| A fresh proof within 5 minutes, asked before adding a key | `freshProof`, `proved` on the session, `AddCredential` | the step-up for `send_email` |
+| Single-use challenge bound to network and origin, signed by a passkey | `challenge`, `spend` (`service.go`), `assert` (`webauthn.go`) | the proof for `send_email` |
 | List and revoke an invitation, API only | `GET /v1/identity/invites`; `POST /v1/identity/revoke` with `invite_id` | undoing a send |
 | A secret from a file, an environment variable or a command | `adapters.Secret` (`src/adapters/secret.go`); `client_secret_file` in `src/identity/settings.go` | the SMTP password |
 | Settings hidden in the UI, and keys locked against it | `src/settings/settings.go`, `Locked` in `cli/settings.go` | protecting `mail.*` |
@@ -52,13 +52,23 @@ secret scanning, provider profiles and the invitee field below.
 
 **First step: the invitation only.** `CreateInvite` gets `send_email` (field 10). It has to happen at creation,
 because the token is not kept: there is no later "resend", only a new invitation and a revoke of the old one. No
-request without a signed-in admin can send anything.
+request without a signed-in admin can send anything. This is the identity invitation (`/v1/identity/invites`), not the
+P2P network's (`/v1/p2p/networks/{network}/invites`, with its own `RevokeInvite`).
 
 **Who may cause it.** "Admin only" is not enough: a program that holds an admin's session or key is an admin too.
-`send_email` needs a passkey proof (user presence and verification) made within `freshProof`, and one proof sends one
-mail. A session proved with a device key is refused, because a program can repeat that proof by itself. The session
-must then record the kind of proof, which it does not today. No approval step exists for invitations, so none is
-reused. Every send is in the journal with the person and the credential.
+
+- `send_email` needs a passkey signature (user presence and verification) over a challenge made from this request:
+  recipient, grants, `ttl`, access time, code yes or no. It binds them as today's nonce binds network and origin, and
+  is spent once, as a sign-in's is. So one proof is one mail, and a session taken over cannot reuse it.
+- A device-key proof does not count, because a program makes one by itself.
+- A new passkey does not count either. `AddCredential` takes any proof of the last five minutes, a device key's too,
+  so a program with an admin's device key could add its own software passkey, or invite a new admin and join as
+  them. A passkey proves a send only once it has been in the log for 24 hours, the founder's too.
+- The journal and the admin's list show every new admin passkey, and every send with person and credential.
+- ahto checks no attestation by default, so a software passkey that has waited 24 hours passes. The real lock is
+  attestation roots in the network's passkey policy, where they are set.
+
+No approval step exists for invitations, so none is reused.
 
 **The code.** The mail holds the whole key, so every mailed invitation also needs the 6-digit code, told over
 another channel and never mailed. An admin may leave it off only when the grants are read-only (`readOnly`, decided
@@ -130,7 +140,8 @@ no stored copy of the links, and two locks where the second option has one. Both
 | Threat | Rule | Test |
 | --- | --- | --- |
 | A stranger makes the gateway send mail | invitations: admin only. Sign-in code: only to a stored, bound address | anonymous and member calls leave the receiver empty |
-| A program with an admin's session or key sends | passkey proof within 5 minutes, one per mail; journal holds person and credential | device-key session, stale proof and second send are refused |
+| A program with an admin's session or key sends | a passkey signature over this request; journal holds person and credential | device-key proof, changed request and second use are refused |
+| Such a program makes itself a passkey | a passkey proves a send after 24 hours in the log; new admin passkeys are shown | a device-key session adds a passkey and sends at once: refused; the same through a new admin made by invitation |
 | Probing which addresses are known | invitations look up nothing. The code request gives the same answer and sends after answering | same body and status for known and unknown |
 | Flooding a person, a domain or our reputation | the limits below | each limit with a fixed clock, local and public node, across a restart |
 | Guessing or reusing a sign-in code | 6 digits, 10 minutes, 5 tries, one use, a new code ends the old | expired, sixth try, second use |
@@ -156,7 +167,8 @@ admin is told where the setting is described.
 
 The existing limiters do not fit: `throttled` does nothing on a node that is not public, the client address is empty
 for local callers, and counts are lost on restart. Sending gets its own counts, on every node, in a node-local file.
-Every attempt counts, failed ones too. Recipients are compared in lower case without a `+tag` (the mail still goes to
+Every attempt counts, failed ones too. If the file cannot be read or written, nothing is sent: counts never start
+again at zero (tested with an unreadable, a damaged and a read-only file). Recipients are compared in lower case without a `+tag` (the mail still goes to
 the typed address) and stored as a keyed hash. Proposed:
 
 | Counted per | Per hour | Per day |
@@ -214,8 +226,8 @@ For a sign-in code the person sees the same answer either way and can ask again 
 | Step | Holds | Tests, all against a receiver inside the test, no real mail |
 | --- | --- | --- |
 | 1 | `src/mail`, the settings, `.env.example`, locked and protected keys | both TLS modes, no plain, sign-in, refusal, timeout, lost answer, address cases; off by default |
-| 2 | `send_email`, proof kind on the session, templates, limits, journal, `docs/identity.md` | the table above; a gateway without the setting is unchanged and `send_email` is refused |
-| 3 | UI: checkbox (hidden when mail is off), invitation list with revoke. No CLI flag: it signs in with a device key | running app against the local receiver |
+| 2 | `send_email`, the request-bound passkey proof and passkey age, templates, limits, journal, `docs/identity.md` | the table above; a gateway without the setting is unchanged and `send_email` is refused |
+| 3 | UI: checkbox (hidden when mail is off), with a note to announce the mail and give the code another way, since the mail names nobody; invitation list with revoke. No CLI flag: it signs in with a device key | running app against the local receiver |
 | 4 | one real test mail, only after the owner allows it | SPF, DKIM and DMARC pass in the received headers |
 | later | sign-in code, then the new device notice | the code rows of the table |
 
@@ -238,13 +250,11 @@ None. Parsing, indexing, queries and MCP are not touched; a send happens only on
 ## Duplicates found
 
 No second mail sender. The send limits are new, because the existing limiters do not fit: one helper for both emails.
-The step-up reuses `freshProof`, codes reuse `newCode` and `matches`, and undo reuses `ListInvites` and `Revoke`.
+The proof reuses `challenge`, `spend` and `assert`, codes reuse `newCode` and `matches`, and undo reuses `ListInvites` and `Revoke`.
 
 ## Not proven
 
 - Nothing was sent or tried. The daily limits in the Google table are Google's; the ahto limits are proposals.
-- ahto checks no authenticator attestation by default, so it cannot tell a software passkey from a person's. A
-  program that takes over a session just after a proof can also use that one send before the person does.
 - Google's pages say less secure password sign-in ended on 1 May 2025 and name app passwords as the exception on one
   page, not on the relay page. Step 4 shows whether the app password works for the relay.
 - App passwords can be unavailable (security keys only, Advanced Protection, organisation policy) and are revoked
@@ -256,9 +266,11 @@ The step-up reuses `freshProof`, codes reuse `newCode` and `matches`, and undo r
    that host could send as the domain)? Recommended: both.
 2. Should a sign-in code by email exist at all, given that it makes a mailbox a way in? Recommended: decide after the
    invitation email has been used; if yes, off by default, never for admins, and after its own review.
+3. Should every mailed invitation need the 6-digit code? Recommended by review, and the default here: on, and an
+   admin may leave it off only for read-only testers.
 
 ## Status log
 
 - 2026-12-23: written. Nothing built, nothing sent.
 - 2026-12-23: reviewed by two reviewers; gaps worked in (who may send, no names, limits, TLS, address, results).
-  The code on mailed invitations is decided: on by default.
+  The code on mailed invitations is recommended by review: on by default. The proof is bound to the request.
