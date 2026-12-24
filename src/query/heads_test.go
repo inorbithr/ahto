@@ -119,9 +119,7 @@ func TestHeadCommits(t *testing.T) {
 		if _, _, err := e.Select(t.Context(), fmt.Sprintf("SELECT count(*) FROM commits_of('%s', 'no-such-ref')", res.RepoID), 1); err == nil {
 			t.Errorf("locked %v: commits_of with an unknown ref answered", locked)
 		}
-		if n := count("SELECT count(*) FROM commits_of('no-such-repo', 'head')"); n != int64(0) {
-			t.Errorf("locked %v: commits_of head form of an unknown repository has %v rows", locked, n)
-		}
+		unknownRepo(t, e, "no-such-repo")
 		if locked {
 			if s := fmt.Sprint(count(fmt.Sprintf("SELECT min(author_email) FROM commits_of('%s', 'head')", res.RepoID))); strings.Contains(s, "@") {
 				t.Errorf("commits_of head form gives an address back: %s", s)
@@ -293,7 +291,8 @@ func TestHeadFilesByName(t *testing.T) {
 		} {
 			unknown := answer(fmt.Sprintf(q, "never"))
 			for _, arg := range []string{"gone", ids[1]} {
-				if got := answer(fmt.Sprintf(q, arg)); got != unknown {
+				// The name the caller wrote is the one difference.
+				if got := strings.ReplaceAll(answer(fmt.Sprintf(q, arg)), arg, "never"); got != unknown || !strings.Contains(got, "no repository") {
 					t.Errorf("locked %v: %s of a removed repository (%s) = %s, unknown = %s", locked, q, arg, got, unknown)
 				}
 			}
@@ -410,5 +409,65 @@ func TestCallSpellings(t *testing.T) {
 				t.Errorf("%q answers %v rows, want 1", q, r.Rows[0][0])
 			}
 		}
+	}
+}
+
+// unknownRepo checks that every function that takes a repository refuses name with one text.
+func unknownRepo(t *testing.T, e *Engine, name string) {
+	t.Helper()
+	want := fmt.Sprintf("no repository %q in the lake", name)
+	for _, q := range []string{
+		"SELECT count(*) FROM commits_of('%s')",
+		"SELECT count(*) FROM commits_of('%s', 'head')",
+		"SELECT count(*) FROM commits_of('%s', 'main')",
+		"SELECT count(*) FROM head_files('%s')",
+		"SELECT head_tree('%s')",
+	} {
+		for range 2 { // the second time nothing is remembered as an empty answer
+			if _, _, err := e.Select(t.Context(), fmt.Sprintf(q, name), 1); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), want) {
+				t.Errorf(q+": error = %v, want %q", name, err, want)
+			}
+		}
+	}
+}
+
+// A removed repository is refused as one that never was, by its name and by its id, and does
+// not stop the calls that ask for every repository.
+func TestRemovedRepositoryIsUnknown(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	l := laketest.OpenWrite(t, s)
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "a.txt", "one\n", "one")
+	in, err := crawl.ResolveInputs(s, []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := crawl.Remove(t.Context(), l, res.RepoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	unknownRepo(t, e, res.RepoID)
+	unknownRepo(t, e, r.DisplayName)
+	for _, q := range []string{
+		"SELECT count(*) FROM commits_of(NULL, 'head')",
+		"SELECT count(*) FROM repositories r, head_files(r.repo_id)",
+	} {
+		if got, _, err := e.Select(t.Context(), q, 1); err != nil || got.Rows[0][0] != int64(0) {
+			t.Errorf("%s = %v, %v, want 0", q, got, err)
+		}
+	}
+	if err := e.WarmHeads(t.Context()); err != nil {
+		t.Errorf("WarmHeads: %v", err)
 	}
 }

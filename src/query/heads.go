@@ -3,7 +3,6 @@ package query
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -133,7 +132,7 @@ func (e *Engine) headWalk(ctx context.Context, q string) error {
 		}
 	}
 	if every {
-		for _, id := range slices.Sorted(maps.Keys(e.m.Repos)) {
+		for _, id := range e.repoIDs() {
 			add(id)
 		}
 	}
@@ -245,7 +244,7 @@ func (e *Engine) repoArgs(ctx context.Context, args ...string) error {
 	var rows [][]any
 	var asked []string
 	for _, arg := range args {
-		if _, ok := e.m.Repos[arg]; ok || e.argFilled[arg] {
+		if st, ok := e.m.Repos[arg]; ok && !st.Removed || e.argFilled[arg] {
 			continue
 		}
 		id, err := e.headRepoID(arg)
@@ -272,14 +271,10 @@ func (e *Engine) repoArgs(ctx context.Context, args ...string) error {
 }
 
 // headReach fills head_reach for the repositories ids, every repository with a snapshot
-// when ids is nil, once per engine and repository. An id the lake does not have adds no
-// rows, so the head form of it is empty, as the one-argument form is.
+// when ids is nil, once per engine and repository.
 func (e *Engine) headReach(ctx context.Context, ids []string) error {
 	if ids == nil {
-		for id := range e.m.Repos {
-			ids = append(ids, id)
-		}
-		slices.Sort(ids)
+		ids = e.repoIDs()
 	}
 	e.headMu.Lock()
 	defer e.headMu.Unlock()
@@ -305,8 +300,7 @@ func (e *Engine) headReach(ctx context.Context, ids []string) error {
 }
 
 // revReach fills head_reach under repo@rev for each call of the rev form, once per
-// engine and call: the commits rev reaches, as git log <rev> lists them. A repository the
-// lakes do not have adds no rows.
+// engine and call: the commits rev reaches, as git log <rev> lists them.
 func (e *Engine) revReach(ctx context.Context, revs []revArg) error {
 	if len(revs) == 0 {
 		return nil
@@ -405,11 +399,15 @@ func (e *Engine) headRowsKept(ctx context.Context, arg string) ([][]any, error) 
 
 // headRepoID is the repository a commits_of argument names: its id, or a name as
 // crawl.Catalog.Find takes one (owner/name, host/owner/name, a URL), since agents write
-// owner/name as often as the id. "" when the lakes have neither; a name that is more than
-// one repository's is an invalid argument, not an empty answer.
+// owner/name as often as the id. What names no repository, a removed one, or more than one is
+// an invalid argument, not an empty answer.
 func (e *Engine) headRepoID(arg string) (string, error) {
-	if _, ok := e.m.Repos[arg]; ok || e.l == nil {
+	st, ok := e.m.Repos[arg]
+	if ok && !st.Removed || e.l == nil {
 		return arg, nil
+	}
+	if ok {
+		return "", invalidWith{crawl.UnknownRepo(arg)}
 	}
 	ls := []*lake.Lake{e.l}
 	for _, p := range e.others {
@@ -420,13 +418,25 @@ func (e *Engine) headRepoID(arg string) (string, error) {
 		return "", nil //nolint:nilerr // an unreadable catalog names no repository
 	}
 	r, err := c.Find(arg)
-	if errors.Is(err, crawl.ErrAmbiguousName) {
+	if err != nil {
 		return "", invalidWith{err}
 	}
-	if err != nil {
-		return "", nil //nolint:nilerr // an unknown name has no rows
+	if st, ok := e.m.Repos[r.RepoID]; !ok || st.Removed {
+		return "", invalidWith{crawl.UnknownRepo(arg)}
 	}
 	return r.RepoID, nil
+}
+
+// repoIDs is the ids of the repositories that are not removed, sorted.
+func (e *Engine) repoIDs() []string {
+	ids := make([]string, 0, len(e.m.Repos))
+	for id, st := range e.m.Repos {
+		if !st.Removed {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // invalidWith is an invalid argument that keeps its own typed error, so the caller can still
@@ -481,12 +491,7 @@ func (e *Engine) WarmHeads(ctx context.Context) error {
 	if err := e.makeMacros(ctx); err != nil {
 		return err
 	}
-	ids := make([]string, 0, len(e.m.Repos))
-	for id := range e.m.Repos {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	err := WarmEach(ctx, ids, func(id string) error {
+	err := WarmEach(ctx, e.repoIDs(), func(id string) error {
 		defer e.observe("head_reach", e.nameOf(id), time.Now())
 		return e.headReach(ctx, []string{id})
 	})
