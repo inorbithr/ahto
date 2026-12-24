@@ -1,0 +1,261 @@
+{
+  "artifact": "art-2fd8687332bef001a820",
+  "edges": [
+    {
+      "from": "starter",
+      "label": "asks",
+      "style": "call",
+      "to": "command"
+    },
+    {
+      "from": "starter",
+      "label": "starts",
+      "style": "call",
+      "to": "launch"
+    },
+    {
+      "from": "starter",
+      "label": "starts, socket pair",
+      "state": "new",
+      "style": "call",
+      "to": "gatecmd"
+    },
+    {
+      "from": "command",
+      "label": "reads",
+      "style": "data",
+      "to": "policy"
+    },
+    {
+      "from": "gatecmd",
+      "label": "same policy",
+      "state": "new",
+      "style": "data",
+      "to": "policy"
+    },
+    {
+      "from": "gatecmd",
+      "label": "serves",
+      "state": "new",
+      "style": "call",
+      "to": "run"
+    },
+    {
+      "from": "run",
+      "label": "hello, end",
+      "state": "new",
+      "style": "data",
+      "to": "channel"
+    },
+    {
+      "from": "gate",
+      "label": "ask, answer",
+      "state": "new",
+      "style": "data",
+      "to": "channel"
+    },
+    {
+      "from": "run",
+      "label": "refuse, close",
+      "state": "new",
+      "style": "call",
+      "to": "gate"
+    },
+    {
+      "from": "channel",
+      "label": "messages",
+      "state": "new",
+      "style": "data",
+      "to": "starter"
+    },
+    {
+      "from": "term",
+      "label": "keys and output",
+      "style": "flow",
+      "to": "launch"
+    },
+    {
+      "from": "launch",
+      "label": "start line",
+      "style": "call",
+      "to": "provider"
+    },
+    {
+      "from": "launch",
+      "label": "copies",
+      "style": "data",
+      "to": "pty"
+    },
+    {
+      "from": "pty",
+      "label": "controlling terminal",
+      "style": "data",
+      "to": "prog"
+    },
+    {
+      "from": "launch",
+      "label": "stops the whole run",
+      "style": "call",
+      "to": "prog"
+    },
+    {
+      "from": "launch",
+      "label": "hold, then clear",
+      "state": "new",
+      "style": "call",
+      "to": "run"
+    },
+    {
+      "from": "prog",
+      "label": "CONNECT",
+      "style": "flow",
+      "to": "gate"
+    },
+    {
+      "from": "tests",
+      "label": "proves",
+      "state": "changed",
+      "style": "learn",
+      "to": "run"
+    }
+  ],
+  "height": 666,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "test peer only",
+      "h": 70,
+      "id": "starter",
+      "kind": "app",
+      "name": "starter",
+      "w": 200,
+      "x": 20,
+      "y": 40
+    },
+    {
+      "h": 70,
+      "id": "term",
+      "kind": "mac",
+      "name": "terminal",
+      "w": 200,
+      "x": 20,
+      "y": 180
+    },
+    {
+      "detail": "policy and start line",
+      "h": 70,
+      "id": "command",
+      "kind": "app",
+      "name": "sandbox command",
+      "w": 220,
+      "x": 320,
+      "y": 40
+    },
+    {
+      "h": 70,
+      "id": "policy",
+      "kind": "file",
+      "name": "policy",
+      "w": 220,
+      "x": 620,
+      "y": 40
+    },
+    {
+      "detail": "holds the gate",
+      "h": 70,
+      "id": "launch",
+      "kind": "app",
+      "name": "sandbox launch",
+      "w": 220,
+      "x": 320,
+      "y": 180
+    },
+    {
+      "detail": "none in the product",
+      "h": 70,
+      "id": "provider",
+      "kind": "app",
+      "name": "provider",
+      "w": 220,
+      "x": 620,
+      "y": 180
+    },
+    {
+      "h": 60,
+      "id": "pty",
+      "kind": "app",
+      "name": "pty",
+      "w": 220,
+      "x": 320,
+      "y": 320
+    },
+    {
+      "detail": "stand-in in tests",
+      "h": 60,
+      "id": "prog",
+      "kind": "agent",
+      "name": "program",
+      "w": 220,
+      "x": 320,
+      "y": 440
+    },
+    {
+      "detail": "hidden, off without a provider",
+      "h": 70,
+      "id": "gatecmd",
+      "kind": "app",
+      "name": "sandbox gate",
+      "state": "new",
+      "w": 260,
+      "x": 620,
+      "y": 320
+    },
+    {
+      "detail": "port, hold route, end",
+      "h": 70,
+      "id": "run",
+      "kind": "gateway",
+      "name": "ServeRun",
+      "state": "new",
+      "w": 260,
+      "x": 620,
+      "y": 440
+    },
+    {
+      "detail": "bounded, one writer",
+      "h": 70,
+      "id": "channel",
+      "kind": "queue",
+      "name": "channel",
+      "state": "new",
+      "w": 200,
+      "x": 940,
+      "y": 440
+    },
+    {
+      "detail": "20 shown per run; hush",
+      "h": 70,
+      "id": "gate",
+      "kind": "gateway",
+      "name": "gate and questions",
+      "state": "changed",
+      "w": 260,
+      "x": 620,
+      "y": 580
+    },
+    {
+      "detail": "test peer on the channel",
+      "h": 70,
+      "id": "tests",
+      "kind": "test",
+      "name": "tests",
+      "state": "changed",
+      "w": 200,
+      "x": 940,
+      "y": 580
+    }
+  ],
+  "text": "starter (test peer only)\nterminal\nsandbox command (policy and start line)\npolicy\nsandbox launch (holds the gate)\nprovider (none in the product)\npty\nprogram (stand-in in tests)\nsandbox gate (hidden, off without a provider) (new)\nServeRun (port, hold route, end) (new)\nchannel (bounded, one writer) (new)\ngate and questions (20 shown per run; hush) (changed)\ntests (test peer on the channel) (changed)\nstarter → sandbox command: asks\nstarter → sandbox launch: starts\nstarter → sandbox gate: starts, socket pair (new)\nsandbox command → policy: reads\nsandbox gate → policy: same policy (new)\nsandbox gate → ServeRun: serves (new)\nServeRun → channel: hello, end (new)\ngate and questions → channel: ask, answer (new)\nServeRun → gate and questions: refuse, close (new)\nchannel → starter: messages (new)\nterminal → sandbox launch: keys and output\nsandbox launch → provider: start line\nsandbox launch → pty: copies\npty → program: controlling terminal\nsandbox launch → program: stops the whole run\nsandbox launch → ServeRun: hold, then clear (new)\nprogram → gate and questions: CONNECT\ntests → ServeRun: proves (changed)",
+  "title": "Sandbox gate (step 3)",
+  "width": 1156
+}

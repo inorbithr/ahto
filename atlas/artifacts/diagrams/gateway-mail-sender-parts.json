@@ -1,0 +1,146 @@
+{
+  "artifact": "art-933c19ee542ee05468ce",
+  "edges": [
+    {
+      "from": "admin",
+      "label": "create invite",
+      "style": "call",
+      "to": "inv"
+    },
+    {
+      "from": "inv",
+      "label": "may send?",
+      "state": "new",
+      "style": "call",
+      "to": "lim"
+    },
+    {
+      "from": "inv",
+      "label": "address and link",
+      "state": "new",
+      "style": "data",
+      "to": "mail"
+    },
+    {
+      "from": "cfg",
+      "label": "read at start",
+      "state": "new",
+      "style": "data",
+      "to": "mail"
+    },
+    {
+      "from": "sec",
+      "label": "read on send",
+      "state": "new",
+      "style": "data",
+      "to": "mail"
+    },
+    {
+      "from": "mail",
+      "label": "TLS 587 or 465",
+      "state": "changed",
+      "style": "flow",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "label": "email",
+      "state": "new",
+      "style": "flow",
+      "to": "to"
+    }
+  ],
+  "height": 376,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "asks to mail an invitation",
+      "h": 60,
+      "id": "admin",
+      "kind": "person",
+      "name": "Admin",
+      "w": 170,
+      "x": 20,
+      "y": 40
+    },
+    {
+      "detail": "send_email, fresh passkey",
+      "h": 60,
+      "id": "inv",
+      "kind": "app",
+      "name": "Identity service",
+      "state": "changed",
+      "w": 190,
+      "x": 250,
+      "y": 40
+    },
+    {
+      "detail": "admin, recipient, domain",
+      "h": 60,
+      "id": "lim",
+      "kind": "app",
+      "name": "Send limits",
+      "state": "changed",
+      "w": 180,
+      "x": 500,
+      "y": 40
+    },
+    {
+      "detail": "STARTTLS or implicit TLS",
+      "h": 60,
+      "id": "mail",
+      "kind": "app",
+      "name": "Mail sender",
+      "state": "new",
+      "w": 180,
+      "x": 500,
+      "y": 170
+    },
+    {
+      "detail": "off by default",
+      "h": 60,
+      "id": "cfg",
+      "kind": "file",
+      "name": "mail.smtp settings",
+      "state": "new",
+      "w": 190,
+      "x": 250,
+      "y": 170
+    },
+    {
+      "detail": "owner writes it",
+      "h": 60,
+      "id": "sec",
+      "kind": "key",
+      "name": "Password file",
+      "state": "new",
+      "w": 190,
+      "x": 250,
+      "y": 270
+    },
+    {
+      "detail": "or any SMTP server",
+      "h": 60,
+      "id": "g",
+      "kind": "cloud",
+      "name": "Google SMTP relay",
+      "state": "new",
+      "w": 180,
+      "x": 740,
+      "y": 170
+    },
+    {
+      "detail": "opens the link",
+      "h": 60,
+      "id": "to",
+      "kind": "person",
+      "name": "Invited person",
+      "w": 180,
+      "x": 740,
+      "y": 300
+    }
+  ],
+  "text": "Admin (asks to mail an invitation)\nIdentity service (CreateInvite, send_email) (changed)\nSend limits (address, IP, hour, day) (new)\nMail sender (SMTP submission, TLS only) (new)\nmail.smtp settings (off by default) (new)\nPassword file (owner writes it) (new)\nGoogle SMTP relay (or any SMTP server) (new)\nInvited person (opens the link)\nAdmin → Identity service: create invite\nIdentity service → Send limits: may send? (new)\nIdentity service → Mail sender: address and link (new)\nmail.smtp settings → Mail sender: read at start (new)\nPassword file → Mail sender: read on send (new)\nMail sender → Google SMTP relay: STARTTLS 587 (new)\nGoogle SMTP relay → Invited person: email (new)\n\nAdmin (asks to mail an invitation)\nIdentity service (send_email, fresh passkey) (changed)\nSend limits (admin, recipient, domain) (changed)\nMail sender (STARTTLS or implicit TLS) (new)\nmail.smtp settings (off by default) (new)\nPassword file (owner writes it) (new)\nGoogle SMTP relay (or any SMTP server) (new)\nInvited person (opens the link)\nAdmin → Identity service: create invite\nIdentity service → Send limits: may send? (new)\nIdentity service → Mail sender: address and link (new)\nmail.smtp settings → Mail sender: read at start (new)\nPassword file → Mail sender: read on send (new)\nMail sender → Google SMTP relay: TLS 587 or 465 (changed)\nGoogle SMTP relay → Invited person: email (new)",
+  "title": "Gateway mail sender: parts",
+  "width": 936
+}

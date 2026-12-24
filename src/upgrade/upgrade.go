@@ -35,6 +35,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/inorbithr/ahto/src/forge"
+	"github.com/inorbithr/ahto/src/internal/childenv"
 	"github.com/inorbithr/ahto/src/internal/datadir"
 	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/retry"
@@ -730,7 +731,9 @@ func version(ctx context.Context, bin string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	// ahto-scan: reviewed bin is the release binary the person asked ahto upgrade for, run only after its SHA256 matched the signed statement (RFC 0054); the argument is the constant --version (study 0063)
-	out, err := exec.CommandContext(ctx, bin, "--version").Output()
+	cmd := exec.CommandContext(ctx, bin, "--version")
+	cmd.Env = childenv.Strip(os.Environ())
+	out, err := cmd.Output()
 	if err != nil {
 		return "", err
 	}

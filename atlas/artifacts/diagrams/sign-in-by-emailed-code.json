@@ -1,0 +1,79 @@
+{
+  "artifact": "art-f45ce9599a08f35ffc3a",
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "person",
+      "id": "p",
+      "label": "Person"
+    },
+    {
+      "icon": "web",
+      "id": "w",
+      "label": "Browser"
+    },
+    {
+      "icon": "gateway",
+      "id": "g",
+      "label": "Gateway"
+    },
+    {
+      "icon": "cloud",
+      "id": "m",
+      "label": "Mail server"
+    }
+  ],
+  "steps": [
+    {
+      "from": "p",
+      "text": "types the address",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "text": "ask for a code",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "reply": true,
+      "text": "same answer for any address, plus a request id",
+      "to": "w"
+    },
+    {
+      "from": "g",
+      "mark": "new",
+      "text": "only for a bound address within limits: 6-digit code",
+      "to": "m"
+    },
+    {
+      "from": "m",
+      "mark": "new",
+      "text": "email with the code, no link",
+      "to": "p"
+    },
+    {
+      "from": "p",
+      "text": "types the code",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "text": "request id, code, new passkey or device key",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "mark": "new",
+      "text": "check once: 10 minutes, 5 tries, then burn",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "reply": true,
+      "text": "key added to the person, session opens",
+      "to": "w"
+    }
+  ],
+  "text": "1. Person → Browser: types the address\n2. Browser → Gateway: ask for a code\n3. Gateway → Browser (reply): same answer for any address, plus a request id\n4. Gateway → Mail server: only for a bound address within limits: 6-digit code (new)\n5. Mail server → Person: email with the code, no link (new)\n6. Person → Browser: types the code\n7. Browser → Gateway: request id, code, new passkey or device key\n8. Gateway → Gateway: check once: 10 minutes, 5 tries, then burn (new)\n9. Gateway → Browser (reply): key added to the person, session opens"
+}

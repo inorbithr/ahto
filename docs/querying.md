@@ -44,7 +44,8 @@ UUID, the only key in the other tables), its name (`repositories.display_name`, 
 to go from a name to the tables: `repo_id IN (SELECT repo_id FROM repositories WHERE display_name
 LIKE '%/go')`.
 
-A name that is more than one repository's is an invalid argument; name one by its id. A name
+A name that is more than one repository's is an invalid argument; name one by its id. So is a name or an
+id written as a literal that is no repository of the lake. A name
 that is not a literal (a column, a subquery) must be an id.
 
 `kind` is `file`, `exec`, `symlink`, `gitlink` or `other`; `oid` is the blob, or the commit

@@ -27,6 +27,9 @@ type Start struct {
 	Net           string   `json:"net"`
 	Proc          string   `json:"proc"`
 	PolicyVersion int      `json:"policy_version"`
+	// Terminal is "own" when Argv starts ahto's launcher, which gives the program a
+	// terminal of its own (RFC 0061 R3).
+	Terminal string `json:"terminal"`
 }
 
 // CapabilityNames are the GetInfo capabilities of the sandbox (RFC 0061 section 7).
