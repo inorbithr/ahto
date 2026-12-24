@@ -2525,7 +2525,7 @@ func TestSwiftBareCalls(t *testing.T) {
 
 // TestSwiftParentsUp: a call reaches a method two classes up, through super, self and no receiver,
 // from an extension in another file too, but not one that a nearer class declares itself. Two
-// classes that name each other end.
+// classes that name each other end, and a parent may have the class's own name.
 func TestSwiftParentsUp(t *testing.T) {
 	duckdbtest.NeedArrow(t)
 	w := gittest.Init(t)
@@ -2533,6 +2533,8 @@ func TestSwiftParentsUp(t *testing.T) {
 	gittest.Commit(t, w, "App/Middle.swift", "class Middle: Top {\n  override func load() {}\n}\n", "the middle")
 	gittest.Commit(t, w, "App/Low.swift", "final class Low: Middle {\n  func a() { press() }\n  func b() { self.press() }\n  func c() { super.press() }\n  override func load() { super.load() }\n}\n", "the low one")
 	gittest.Commit(t, w, "App/LowMore.swift", "extension Low {\n  func e() { press() }\n}\n", "its extension")
+	gittest.Commit(t, w, "Kit/Button.swift", "open class Button {\n  open func draw() {}\n}\n", "a class of a module")
+	gittest.Commit(t, w, "App/Button.swift", "final class Button: Kit.Button {\n  override func draw() { super.draw() }\n  func again() { super.draw() }\n}\n", "one of the same name")
 	gittest.Commit(t, w, "App/Ring.swift", "class RingA: RingB {\n  func one() { press() }\n}\nclass RingB: RingA {\n  func two() { press() }\n}\n", "a cycle")
 	gittest.Git(t, w, "tag", "v1")
 	f := serveParsed(t, w)
@@ -2540,6 +2542,7 @@ func TestSwiftParentsUp(t *testing.T) {
 		{"Top.press", "App/Low.swift:2 method of the parent class call, App/Low.swift:3 method of the parent class call, App/Low.swift:4 method of the parent class call, App/LowMore.swift:2 method of the parent class call"},
 		{"Middle.load", "App/Low.swift:5 method of the parent class call"},
 		{"Top.load", ""},
+		{"Button.draw", "App/Button.swift:2 method of the parent class call of Button.draw at App/Button.swift:2, App/Button.swift:2 method of the parent class call of Button.draw at Kit/Button.swift:2, App/Button.swift:3 method of the parent class call of Button.draw at App/Button.swift:2, App/Button.swift:3 method of the parent class call of Button.draw at Kit/Button.swift:2"},
 	} {
 		rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": c.name, "section": "caller"})
 		if err != nil {

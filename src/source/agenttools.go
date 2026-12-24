@@ -728,7 +728,7 @@ const swiftLevels = "6"
 // for an extension of a class of another file, the class of that name; swr, the types a member
 // reaches a method of d through, its own (level 0) and its parents. A level above the first
 // counts only when no nearer one declares the method: nearest from the own type (bare), and
-// from the parent (sup).
+// from the parent (sup), which can have the type's own name in another module.
 func addSwiftCalls(p *parts, h headBlobs) {
 	p.sql("sws", `SELECT blob_oid, idx, kind, name, container, start_byte, end_byte FROM symbols
 WHERE blob_oid IN (SELECT oid FROM f WHERE `+extOf("path")+` IN (`+filerole.ExtsSQL(filerole.SwiftExts)+`))`)
@@ -746,9 +746,11 @@ WHERE blob_oid IN (SELECT oid FROM f WHERE `+extOf("path")+` IN (`+filerole.Exts
   UNION SELECT a.blob_oid, a.container, e.parent, a.lvl + 1 FROM a JOIN (SELECT DISTINCT child, parent FROM swe) e ON e.child = a.name WHERE a.lvl < `+swiftLevels+`)
 SELECT blob_oid, container, name, min(lvl) AS lvl FROM a GROUP BY ALL`)
 	p.sql("swr", `SELECT p.blob_oid, p.idx, p.name, s.name AS method, p.lvl,
-  p.lvl <= 1 OR p.lvl = min(p.lvl) OVER w AS bare, p.lvl = 1 OR p.lvl = min(CASE WHEN p.lvl > 0 THEN p.lvl END) OVER w AS sup
-FROM (SELECT blob_oid, idx, container AS name, 0 AS lvl FROM swm
-  UNION ALL SELECT m.blob_oid, m.idx, a.name, a.lvl FROM swm m JOIN swa a ON a.blob_oid = m.blob_oid AND a.container = m.container AND a.name <> m.container) p
+  p.lvl <= 1 OR p.lvl = min(p.lvl) OVER w AS bare, p.up = 1 OR p.up = min(p.up) OVER w AS sup
+FROM (SELECT blob_oid, idx, name, min(lvl) AS lvl, min(lvl) FILTER (WHERE lvl > 0) AS up FROM (
+    SELECT blob_oid, idx, container AS name, 0 AS lvl FROM swm
+    UNION ALL SELECT m.blob_oid, m.idx, a.name, a.lvl FROM swm m JOIN swa a ON a.blob_oid = m.blob_oid AND a.container = m.container)
+  GROUP BY ALL) p
 JOIN (SELECT DISTINCT container, name FROM sws WHERE container IS NOT NULL AND name IN (SELECT name FROM d)) s ON s.container = p.name
 WINDOW w AS (PARTITION BY p.blob_oid, p.idx, s.name)`)
 }
