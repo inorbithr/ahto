@@ -5188,8 +5188,8 @@ Found:
   enough, submodules are not needed. Fixed in 2.50.2, 2.51.3, 2.52.1, 2.53.1, 2.54.1, 2.55.1 and 2.56.1.
 - The image used Alpine 3.22 with git 2.49.1. Alpine's security list for 3.22 has no entry for this fix; 3.24 has 2.54.1.
 - A crawl does not check anything out: it fetches into a bare mirror. The checkouts are those of `src/workspace`, a
-  folder for an agent. ahto's own git calls set `core.hooksPath` and `core.fsmonitor`, so they do not run what such a
-  tree plants; another program that runs git in that folder could. This is by reading, no crafted tree was tried.
+  folder for an agent, where any program that runs git afterwards would read what such a tree plants. This is by
+  reading, no crafted tree was tried.
 - Ubuntu put the fix into 2.34.1, 2.43.0 and 2.53.0 without a new upstream number.
 
 Decided: the runtime image moves to Alpine 3.24, and `patched` in `src/git/version.go` lists all seven versions. A
