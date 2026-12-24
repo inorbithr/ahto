@@ -33,6 +33,9 @@ func (g *Gateway) buildGraphQL(t *table) {
 	b := &gqlBuilder{out: map[protoreflect.FullName]*graphql.Object{}, in: map[protoreflect.FullName]graphql.Input{}}
 	query, mutation := graphql.Fields{}, graphql.Fields{}
 	for _, rpc := range t.rpcs {
+		if g.thisMachineOnly(rpc) {
+			continue
+		}
 		name := rpc.Tool
 		if name == "" {
 			name = strings.ReplaceAll(rpc.Name, ".", "_")

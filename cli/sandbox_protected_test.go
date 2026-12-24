@@ -119,6 +119,7 @@ var protectedSettings = []string{
 	"agents.dispatch.peers.*.ca_file",
 	"debug.ingest.token_file",
 	"debug.path",
+	"history.path",
 	"identity.owner_key_file",
 	"identity.sso.github.client_secret_file",
 	"identity.sso.google.client_secret_file",

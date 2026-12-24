@@ -667,6 +667,26 @@ func Redact(text string) string {
 	return b.String()
 }
 
+// HasSecret reports whether Redact would mask something in data. It stops at the first
+// find and copies nothing but the lower-case view the rules read, so it fits a check that
+// refuses the data rather than rewrites it.
+func HasSecret(data []byte) bool {
+	lower := bytes.ToLower(data)
+	var lines *lineIndex
+	index := func() *lineIndex {
+		if lines == nil {
+			lines = newLineIndex(data)
+		}
+		return lines
+	}
+	hit := false
+	secrets(".env", data, lower, index, func(found) bool {
+		hit = true
+		return false
+	}, nil)
+	return hit
+}
+
 // npmToken is an auth token line of an .npmrc.
 var npmToken = regexp.MustCompile(`(?m)_authToken\s*=\s*([^\s$][^\s]*)`)
 
