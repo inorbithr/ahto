@@ -9,6 +9,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,9 +25,11 @@ import (
 
 const secretName = "token_key"
 
-// rewriteName marks in request_meta that answers were dropped and the file still holds their
-// bytes: a rewrite that failed, or that a stop cut off, is made at the next start.
-const rewriteName = "rewrite"
+// rewrittenName is the row of request_meta that says for which methods (its value) the file was
+// written anew after their answers went. Without it the file may hold their bytes, also of
+// answers that aged out long before: DuckDB leaves them. A rewrite that failed, or that a stop
+// cut off, sets no mark and is made at the next start.
+const rewrittenName = "rewritten_without"
 
 // rewriteKiB is the memory DuckDB may use while the file is written anew, before the gateway
 // serves, for a store with a limit of own KiB on a machine (or in a cgroup) of total bytes, 0
@@ -44,6 +50,7 @@ type Table struct {
 	db     *sql.DB
 	duck   *duckdb.DB
 	file   duckdb.StoreFile // its Path is empty for a table in memory
+	fresh  bool             // Open made the file: it never held an answer
 	closeF func() error
 	once   sync.Once
 	err    error
@@ -59,6 +66,8 @@ func Open(ctx context.Context, path string, limits duckdb.StoreLimits) (*Table, 
 	var db *duckdb.DB
 	var err error
 	if path != "" {
+		_, statErr := os.Stat(path)
+		t.fresh = errors.Is(statErr, fs.ErrNotExist)
 		db, _, err = duckdb.OpenStore(ctx, t.file)
 	} else {
 		db, err = openMemory(ctx)
@@ -186,8 +195,8 @@ func (t *Table) ClearAnswer(ctx context.Context, scope string) error {
 	return wrap(err)
 }
 
-// ClearMethods also writes a file that held such an answer anew, so no byte of it stays. A
-// rewrite that fails is a warning and is tried again at the next start.
+// ClearMethods also writes a file that may have held such an answer anew, once, so no byte of
+// one stays. A rewrite that fails is a warning and is tried again at the next start.
 func (t *Table) ClearMethods(ctx context.Context, methods []string) error {
 	tx, err := t.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -206,32 +215,50 @@ func (t *Table) ClearMethods(ctx context.Context, methods []string) error {
 		}
 		cleared += n
 	}
-	if cleared > 0 {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO request_meta (name, value) VALUES (?, '1') ON CONFLICT DO NOTHING`, rewriteName); err != nil {
+	if cleared > 0 { // written by an older ahto, perhaps after a rewrite
+		t.fresh = false
+		if _, err := tx.ExecContext(ctx, `DELETE FROM request_meta WHERE name = ?`, rewrittenName); err != nil {
 			return wrap(err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return wrap(err)
 	}
-	return t.finishRewrite(ctx)
-}
-
-// finishRewrite writes the file anew when the mark asks for it. Nothing else may use the table
-// meanwhile. Its error means that the table cannot be used.
-func (t *Table) finishRewrite(ctx context.Context) error {
-	var marked bool
-	if err := t.db.QueryRowContext(ctx, `SELECT count(*) > 0 FROM request_meta WHERE name = ?`, rewriteName).Scan(&marked); err != nil {
-		return wrap(err)
-	}
-	if !marked || t.file.Path == "" {
+	if t.file.Path == "" {
 		return nil
 	}
+	of := slices.Clone(methods)
+	slices.Sort(of)
+	return t.rewriteOnce(ctx, strings.Join(of, " "))
+}
+
+// rewriteOnce writes the file anew unless its mark says that this was done for these methods.
+// Nothing else may use the table meanwhile. Its error means that the table cannot be used.
+func (t *Table) rewriteOnce(ctx context.Context, methods string) error {
+	var done string
+	if err := t.db.QueryRowContext(ctx, `SELECT coalesce(max(value), '') FROM request_meta WHERE name = ?`, rewrittenName).Scan(&done); err != nil {
+		return wrap(err)
+	}
+	if done == methods {
+		return nil
+	}
+	if !t.fresh {
+		if ok, err := t.rewrite(ctx); err != nil || !ok {
+			return err
+		}
+	}
+	_, err := t.db.ExecContext(ctx, `INSERT OR REPLACE INTO request_meta (name, value) VALUES (?, ?)`, rewrittenName, methods)
+	return wrap(err)
+}
+
+// rewrite writes the file anew and says whether it did; a failure it could live with is a
+// warning.
+func (t *Table) rewrite(ctx context.Context) (bool, error) {
 	ctx = context.WithoutCancel(ctx)
 	var kib int64 // a node gives the limit in KiB; any other text is left as it is
 	if _, err := fmt.Sscanf(t.file.Limits.MemoryLimit, "%dKiB", &kib); err == nil {
 		if _, err := t.db.ExecContext(ctx, fmt.Sprintf("SET memory_limit = '%dKiB'", rewriteKiB(kib, sysmem.Total()))); err != nil {
-			return wrap(err)
+			return false, wrap(err)
 		}
 	}
 	closed, err := t.file.Rewrite(ctx, t.duck)
@@ -241,16 +268,15 @@ func (t *Table) finishRewrite(ctx context.Context) error {
 	if closed {
 		db, _, openErr := duckdb.OpenStore(ctx, t.file)
 		if openErr != nil {
-			return errors.Join(wrap(err), openErr)
+			return false, errors.Join(wrap(err), openErr)
 		}
 		t.use(db)
 	}
 	if err != nil {
 		log.Warn().Err(err).Msg("request record: the file could not be written anew, so it may still hold bytes of answers that were dropped; the next start tries again")
-		return nil
+		return false, nil
 	}
-	_, err = t.db.ExecContext(ctx, `DELETE FROM request_meta WHERE name = ?`, rewriteName)
-	return wrap(err)
+	return true, nil
 }
 
 func (t *Table) OldestAnswers(ctx context.Context, n int) ([]record.Answer, error) {

@@ -3,10 +3,12 @@ package protocol
 import (
 	"bytes"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/protocol/record"
@@ -31,6 +33,7 @@ func roleCalls() map[string][2]proto.Message {
 	return map[string][2]proto.Message{
 		"/ahto.task.v1.TaskService/NoteRole":     {&taskv1.NoteRoleRequest{Name: "lead"}, &taskv1.NoteRoleResponse{Entry: e}},
 		"/ahto.task.v1.TaskService/ClaimRole":    {&taskv1.ClaimRoleRequest{Name: "lead"}, &taskv1.ClaimRoleResponse{Role: r}},
+		"/ahto.task.v1.TaskService/ReleaseRole":  {&taskv1.ReleaseRoleRequest{Name: "lead"}, &taskv1.ReleaseRoleResponse{Role: r}},
 		"/ahto.task.v1.TaskService/TakeOverRole": {&taskv1.TakeOverRoleRequest{Reason: "r"}, &taskv1.TakeOverRoleResponse{Role: r}},
 	}
 }
@@ -60,8 +63,8 @@ func TestRecordKeepsNoAnswerOfARole(t *testing.T) {
 					t.Errorf("%s again: %v %v %v, want %s", method, c, out, err, ReasonAnswerExpired)
 				}
 			}
-			if st, err := g.RecordStats(t.Context()); err != nil || st.Rows != 3 || st.AnswerBytes != 0 {
-				t.Errorf("stats %+v %v, want 3 keys and no answer", st, err)
+			if st, err := g.RecordStats(t.Context()); err != nil || st.Rows != 4 || st.AnswerBytes != 0 {
+				t.Errorf("stats %+v %v, want 4 keys and no answer", st, err)
 			}
 			if kind != "duck" {
 				return
@@ -107,9 +110,43 @@ func TestRecordClearsOldAnswersOfARole(t *testing.T) {
 			g.rec.mu.Lock() // the first prune of the gateway counts too
 			size, rows := g.rec.size, g.rec.rows
 			g.rec.mu.Unlock()
-			if size != int64(len("answer")) || rows != 4 {
-				t.Errorf("counted %d bytes and %d rows, want 6 and 4", size, rows)
+			if size != int64(len("answer")) || rows != 5 {
+				t.Errorf("counted %d bytes and %d rows, want 6 and 5", size, rows)
 			}
 		})
+	}
+}
+
+// Every rpc whose answer can hold an entry of a role is one of lessonMethods.
+func TestLessonMethodsAreAllOfThem(t *testing.T) {
+	entry := (&taskv1.RoleEntry{}).ProtoReflect().Descriptor().FullName()
+	var holds func(m protoreflect.MessageDescriptor, seen map[protoreflect.FullName]bool) bool
+	holds = func(m protoreflect.MessageDescriptor, seen map[protoreflect.FullName]bool) bool {
+		if m.FullName() == entry {
+			return true
+		}
+		if seen[m.FullName()] {
+			return false
+		}
+		seen[m.FullName()] = true
+		for i := range m.Fields().Len() {
+			if f := m.Fields().Get(i).Message(); f != nil && holds(f, seen) {
+				return true
+			}
+		}
+		return false
+	}
+	found := 0
+	for _, rpc := range CatalogRpcs() {
+		if !holds(rpc.Method.Output(), map[protoreflect.FullName]bool{}) {
+			continue
+		}
+		found++
+		if !slices.Contains(lessonMethods, rpc.FullMethod()) {
+			t.Errorf("%s answers with entries of a role and is not in lessonMethods", rpc.FullMethod())
+		}
+	}
+	if found != len(lessonMethods) {
+		t.Errorf("%d calls answer with entries of a role, lessonMethods has %d", found, len(lessonMethods))
 	}
 }

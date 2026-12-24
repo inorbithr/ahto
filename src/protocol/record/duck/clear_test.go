@@ -2,6 +2,7 @@ package duck
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,7 +64,7 @@ func onDisk(t *testing.T, path, words string) bool {
 
 func marked(t *testing.T, tbl *Table) (n int) {
 	t.Helper()
-	if err := tbl.db.QueryRowContext(t.Context(), `SELECT count(*) FROM request_meta WHERE name = ?`, rewriteName).Scan(&n); err != nil {
+	if err := tbl.db.QueryRowContext(t.Context(), `SELECT count(*) FROM request_meta WHERE name = ?`, rewrittenName).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -76,8 +77,8 @@ func checkCleared(t *testing.T, tbl *Table, path string) {
 			t.Errorf("%s: found %v, state %s, answer %v, %v", scope, found, r.State, r.HasAnswer, err)
 		}
 	}
-	if marked(t, tbl) != 0 {
-		t.Error("the mark is still there")
+	if marked(t, tbl) != 1 {
+		t.Error("no mark, so every start would write the file again")
 	}
 	if onDisk(t, path, "words of private") {
 		t.Error("the disk still holds the words, with the file open")
@@ -142,8 +143,8 @@ func TestClearMethodsAfterAFailedRewrite(t *testing.T) {
 	if r, found, err := tbl.Get(t.Context(), "private"); err != nil || !found || r.HasAnswer {
 		t.Errorf("after the failed rewrite: found %v, answer %v, %v", found, r.HasAnswer, err)
 	}
-	if marked(t, tbl) != 1 {
-		t.Error("no mark, so the next start would not try again")
+	if marked(t, tbl) != 0 {
+		t.Error("the mark is there, so the next start would not try again")
 	}
 	if err := tbl.Close(); err != nil {
 		t.Fatal(err)
@@ -188,8 +189,8 @@ func TestClearMethodsOutOfMemory(t *testing.T) {
 	if err := tbl.ClearMethods(t.Context(), []string{clearedMethod}); err != nil {
 		t.Fatalf("a rewrite without memory stopped the start: %v", err)
 	}
-	if n := marked(t, tbl); n != 1 {
-		t.Fatalf("%d marks: the rewrite did not fail, so this test shows nothing", n)
+	if marked(t, tbl) != 0 {
+		t.Fatal("the rewrite did not fail, so this test shows nothing")
 	}
 	if r, found, err := tbl.Get(t.Context(), "private"); err != nil || !found || r.HasAnswer {
 		t.Errorf("after the failed rewrite: found %v, answer %v, %v", found, r.HasAnswer, err)
@@ -213,6 +214,79 @@ func TestClearMethodsOutOfMemory(t *testing.T) {
 		t.Errorf("the key written after the failed rewrite: found %v, %v", found, err)
 	}
 	checkCleared(t, tbl, path)
+}
+
+// An older ahto let the answers go after a day and the rows after a week, and left their bytes.
+// The first start cleans such a file too, a file made by this version is left alone, and one
+// that got an answer from an older ahto after its rewrite is written anew again.
+func TestClearMethodsAfterAnswersAgedOut(t *testing.T) {
+	for name, age := range map[string]func(*Table) error{
+		"answer gone": func(tbl *Table) error { return tbl.ClearAnswer(t.Context(), "private") },
+		"row gone":    func(tbl *Table) error { return tbl.Delete(t.Context(), "private") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := oldFile(t)
+			tbl := openAt(t, path)
+			if err := errors.Join(age(tbl), tbl.Close()); err != nil {
+				t.Fatal(err)
+			}
+			if !onDisk(t, path, "words of private") {
+				t.Skip("DuckDB left no byte this time")
+			}
+			tbl = openAt(t, path)
+			if err := errors.Join(tbl.ClearMethods(t.Context(), []string{clearedMethod}), tbl.Close()); err != nil {
+				t.Fatal(err)
+			}
+			if onDisk(t, path, "words of private") || !onDisk(t, path, "words of other") {
+				t.Error("the file holds the words that aged out, or lost the kept ones")
+			}
+		})
+	}
+}
+
+func TestClearMethodsWritesOnlyWhenNeeded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "r", "requests.duckdb")
+	start := func(methods ...string) (written bool) {
+		t.Helper()
+		tbl := openAt(t, path)
+		before, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tbl.ClearMethods(t.Context(), methods); err != nil {
+			t.Fatal(err)
+		}
+		after, err := os.Stat(path)
+		if err := errors.Join(err, tbl.Close()); err != nil {
+			t.Fatal(err)
+		}
+		return !os.SameFile(before, after)
+	}
+	if start(clearedMethod) {
+		t.Error("a new file was written anew")
+	}
+	if start(clearedMethod) {
+		t.Error("the second start wrote it anew")
+	}
+	if !start(clearedMethod, "/x.S/More") {
+		t.Error("one more method did not write it anew")
+	}
+	if start("/x.S/More", clearedMethod) {
+		t.Error("the same methods in another order wrote it anew")
+	}
+	tbl := openAt(t, path) // an older ahto keeps an answer after the rewrite
+	if err := tbl.Insert(t.Context(), record.Row{Scope: "s", Method: clearedMethod, Caller: "c", Print: []byte("p"), State: record.Pending, Epoch: "e"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tbl.Settle(t.Context(), "s", []byte("words"), true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := tbl.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !start("/x.S/More", clearedMethod) {
+		t.Error("an answer kept after the rewrite did not write it anew")
+	}
 }
 
 func TestRewriteMemory(t *testing.T) {

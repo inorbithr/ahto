@@ -177,25 +177,28 @@ service or migration. What the code decides where this text left it open:
 
 **One way out this text had missed.** The gateway keeps the last 1,000 tool calls in memory for the Debugger, with the first
 kilobytes of arguments and answers. That is where a lesson written or read over MCP would have stood, for any admin. It now keeps
-neither for `NoteRole`, `GetRole`, `ClaimRole` and `TakeOverRole`, nor for a call with `include_private`, and of their errors
+neither for `NoteRole`, `GetRole`, `ClaimRole`, `TakeOverRole` and `ReleaseRole`, nor for a call with `include_private`, and of their errors
 only the code, because a message can quote what was sent. It judges the decoded request, not its text.
 
 **The request record.** A call with an `Idempotency-Key` leaves its answer in the gateway's request record on disk. Of
-`ClaimRole`, `TakeOverRole` and `NoteRole` that record keeps the key only, for every kind of entry, because `forget` may
-name any note. A repeat gets `answer_expired`: applied, not written again. The method option `secret` was not used for this:
+`ClaimRole`, `TakeOverRole`, `ReleaseRole` and `NoteRole` that record keeps the key only, for every kind of entry, because
+`forget` may name any note; a test finds every call whose answer can hold an entry of a role. A repeat gets `answer_expired`: applied, not written again. The method option `secret` was not used for this:
 it takes the key away as well, and a repeated note would be written twice. The cost: who loses the answer of a claim waits
 until the lease lapses, at most 120 s, and claims with a new key. Answers from before are cleared at the start,
 and the file is then written anew once with the helper of the history store (`duckdb.StoreFile.Rewrite`), because DuckDB
-leaves the bytes of a dropped value in the file. A mark in the file is set together with the clearing and goes after the
-rewrite, so a stop in between is finished at the next start; a rewrite that fails is a warning and never stops a start.
+leaves the bytes of a dropped value in the file. That holds for answers that aged out before the update too, of which no row
+may be left, so the rewrite does not depend on what the clearing finds: a mark says for which calls the file was written
+anew, a file without it is written anew, and only a rewrite that worked sets it. A new file gets the mark at once. So a stop
+in between is finished at the next start; a rewrite that fails is a warning and never stops a start. One case stays open:
+an older ahto run on the file after the update knows no mark, and what it keeps and ages out itself is not noticed.
 
 Measured on 2026-12-24 on Linux with a full record (a million keys, 64 MiB of answers, a file of 222 MB): 6 s, once, and
-at most 446 MB on disk for that time. 132 processes were killed at points spread over the rewrite, 56 of them with the
-memory change below; each next start finished it, with every row and every other answer as before. With the 128 to 192
-MiB a node gives this store, DuckDB could not build the index of the keys and gave up the whole database, so the rewrite
-alone may use 512 MiB, or half of the machine (or container) when that is less: a start killed for its memory would be
-killed again each time. The shared helper now says closed in that case. The history store uses the helper too; its own
-tables have no index, so this could hardly happen there.
+at most 446 MB on disk for that time. 178 processes were killed at points spread over the rewrite, the last 46 of them
+on the version merged here; each next start finished it, with every row and every other answer as before. With the 128
+to 192 MiB a node gives this store, DuckDB could not build the index of the keys and gave up the whole database, so the
+rewrite alone may use 512 MiB, or half of the machine (or container) when that is less: a start killed for its memory
+would be killed again each time. The shared helper now says closed in that case. The history store uses the helper too;
+its own tables have no index, so this could hardly happen there.
 
 **Measured** (Mac, other builds running, median of three rounds, main 1204104a against this; `src/task`, `src/protocol`):
 
