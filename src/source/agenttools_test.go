@@ -2484,6 +2484,41 @@ func TestAnswerVersionStaysWhenAnotherRepositoryIsCrawled(t *testing.T) {
 	moves("its own parse", own)
 }
 
+// TestSwiftBareCalls: a method called with no receiver from another file is linked when the caller
+// is of its type (an extension) or inherits from it, and to no other type's method of the name.
+func TestSwiftBareCalls(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "App/Pane.swift", "final class Pane {\n  func run() {}\n}\n", "the type")
+	gittest.Commit(t, w, "App/PaneMore.swift", "extension Pane {\n  func start() {\n    run()\n  }\n}\n", "its extension")
+	gittest.Commit(t, w, "App/Other.swift", "final class Other {\n  func run() {}\n}\nfinal class Third {\n  func go() { run() }\n}\n", "another type")
+	gittest.Commit(t, w, "Tests/Support.swift", "import XCTest\nextension XCTestCase {\n  func press() {}\n}\n", "a helper")
+	gittest.Commit(t, w, "Tests/PaneTests.swift", "import XCTest\nfinal class PaneTests: XCTestCase {\n  func testPane() {\n    press()\n  }\n}\n", "a test")
+	gittest.Git(t, w, "tag", "v1")
+	f := serveParsed(t, w)
+	for _, c := range []struct{ name, section, want string }{
+		{"Pane.run", "caller", "App/PaneMore.swift:3 method of its type call"},
+		{"XCTestCase.press", "test", "Tests/PaneTests.swift:4 1 use(s)"},
+	} {
+		rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": c.name, "section": c.section})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0]["path"]+":"+rows[0]["line"]+" "+rows[0]["detail"] != c.want {
+			t.Errorf("%s of %s: %v, want %s", c.section, c.name, rows, c.want)
+		}
+	}
+	rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": "Other.run", "section": "caller"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r["path"] == "App/PaneMore.swift" {
+			t.Errorf("Pane's call is a caller of Other.run: %v", r)
+		}
+	}
+}
+
 // TestAGuessedTestSaysSo: a test whose call only the name links to the change is listed after the
 // tests that surely call it, and its row says that it is a guess, in Go and in Swift.
 func TestAGuessedTestSaysSo(t *testing.T) {

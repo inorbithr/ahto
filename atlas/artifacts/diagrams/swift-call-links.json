@@ -16,37 +16,53 @@
     {
       "from": "uses",
       "label": "Swift tree",
-      "state": "new",
       "style": "call",
       "to": "facts"
     },
     {
       "from": "sites",
       "label": "all rows",
-      "state": "new",
       "style": "data",
       "to": "filter"
     },
     {
       "from": "facts",
       "label": "tables",
-      "state": "new",
       "style": "data",
       "to": "filter"
     },
     {
       "from": "lake",
       "label": "one scan",
-      "state": "new",
       "style": "data",
       "to": "facts"
     },
     {
+      "from": "bare",
+      "label": "more rows",
+      "state": "new",
+      "style": "data",
+      "to": "sites"
+    },
+    {
+      "from": "facts",
+      "label": "members",
+      "state": "new",
+      "style": "data",
+      "to": "bare"
+    },
+    {
       "from": "test",
+      "label": "proves",
+      "style": "flow",
+      "to": "filter"
+    },
+    {
+      "from": "baretest",
       "label": "proves",
       "state": "new",
       "style": "flow",
-      "to": "filter"
+      "to": "bare"
     }
   ],
   "height": 366,
@@ -68,7 +84,6 @@
       "id": "uses",
       "kind": "app",
       "name": "addUses",
-      "state": "changed",
       "w": 160,
       "x": 270,
       "y": 60
@@ -90,7 +105,6 @@
       "id": "facts",
       "kind": "app",
       "name": "addSwiftCalls",
-      "state": "new",
       "w": 190,
       "x": 490,
       "y": 180
@@ -101,7 +115,7 @@
       "id": "filter",
       "kind": "app",
       "name": "swiftCalls",
-      "state": "new",
+      "state": "changed",
       "w": 230,
       "x": 740,
       "y": 60
@@ -117,18 +131,39 @@
       "y": 290
     },
     {
-      "detail": "fails on main",
+      "detail": "run() with no receiver: own type or a parent",
+      "h": 70,
+      "id": "bare",
+      "kind": "app",
+      "name": "swiftBareCalls",
+      "state": "new",
+      "w": 200,
+      "x": 250,
+      "y": 180
+    },
+    {
+      "detail": "receivers",
       "h": 60,
       "id": "test",
       "kind": "test",
       "name": "TestSwiftCallLinks",
-      "state": "new",
       "w": 190,
       "x": 740,
       "y": 180
+    },
+    {
+      "detail": "fails without the rule",
+      "h": 60,
+      "id": "baretest",
+      "kind": "test",
+      "name": "TestSwiftBareCalls",
+      "state": "new",
+      "w": 190,
+      "x": 20,
+      "y": 180
     }
   ],
-  "text": "Four agent tools (impact, explain_symbol, explain_change, relevant_tests)\naddUses (one path for callers) (changed)\ncallSitesSQL (candidate calls, plus Type(...) for init) (changed)\naddSwiftCalls (types, members, parents) (new)\nswiftCalls (super: parent only. Type: its own. Unknown: name only) (new)\nLake (calls, symbols, symbol_refs (unchanged))\nTestSwiftCallLinks (fails on main) (new)\nFour agent tools → addUses: callers\naddUses → callSitesSQL: query\naddUses → addSwiftCalls: Swift tree (new)\ncallSitesSQL → swiftCalls: all rows (new)\naddSwiftCalls → swiftCalls: tables (new)\nLake → addSwiftCalls: one scan (new)\nTestSwiftCallLinks → swiftCalls: proves (new)",
+  "text": "Four agent tools (impact, explain_symbol, explain_change, relevant_tests)\naddUses (one path for callers)\ncallSitesSQL (candidate calls, plus Type(...) for init) (changed)\naddSwiftCalls (types, members, parents)\nswiftCalls (super: parent only. Type: its own. Unknown: name only) (changed)\nLake (calls, symbols, symbol_refs (unchanged))\nswiftBareCalls (run() with no receiver: own type or a parent) (new)\nTestSwiftCallLinks (receivers)\nTestSwiftBareCalls (fails without the rule) (new)\nFour agent tools → addUses: callers\naddUses → callSitesSQL: query\naddUses → addSwiftCalls: Swift tree\ncallSitesSQL → swiftCalls: all rows\naddSwiftCalls → swiftCalls: tables\nLake → addSwiftCalls: one scan\nswiftBareCalls → callSitesSQL: more rows (new)\naddSwiftCalls → swiftBareCalls: members (new)\nTestSwiftCallLinks → swiftCalls: proves\nTestSwiftBareCalls → swiftBareCalls: proves (new)",
   "title": "Swift call links in impact and explain_symbol",
   "width": 986
 }

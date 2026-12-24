@@ -230,6 +230,9 @@ again):
   the row is `method by name only`. An `init` is not linked through such a receiver: a value rarely
   constructs.
 - `Type(...)`, with no receiver or a module's, is a caller of `Type`'s `init`, ranked first.
+- A call with no receiver, `run()`, from another file is a caller of the method of the caller's own type, an
+  extension's too, or of a type named in the inheritance clause of the caller's class. Swift reads it the same
+  way: with no receiver it is `self`. No other type's method of that name is linked. See "Calls without a receiver".
 
 **Built.** `callSitesSQL` marks the rows and `swiftCalls` reads the receiver over all of them;
 `addSwiftCalls` reads types, members and inheritance names from `symbols` and `symbol_refs`. `impact`,
@@ -275,6 +278,30 @@ and Swift.
 
 **Time on a Swift app of 721 files**, whole command with its start, median of 7: `impact` on three files 128 to 181 ms
 before and 159 to 200 ms after; `explain_symbol` of an `init` by its type 148 and 192 ms, of every `init` 172 and 210 ms.
+
+### Calls without a receiver (2026-12-24)
+
+Diagram: art-e91348d8aa6675615c71 (artifacts/diagrams/swift-call-links.json)
+
+**Asked.** On the same app, 40 names were compared with the source by hand (2026-12-24). The definition was right in 40 of
+40. The callers were right in 31, incomplete in 5 and too many in 4. The first cause of the incomplete ones: a method
+called without `self` from another file of its type.
+
+**Found.** The parser links a call with no receiver only inside one file. The caller query linked one from another file
+only when the callee is no member of a type. An extension in a second file, which is how Swift splits a large
+type, therefore had no callers: a method with 5 showed 0. The same for a helper in an extension of `XCTestCase`: used in
+22 test files, 2 shown.
+
+**Built.** `swiftBareCalls` adds these rows to `callSitesSQL`. It reads the member table (`swm`) and the
+inheritance names (`swp`) that `addSwiftCalls` already makes, so nothing is stored and nothing is parsed again. The rows say `method of
+its type` or `method of the parent class` and are among the nearest. `TestSwiftBareCalls` fails without the rule.
+
+**Result.** The two names now show 5 callers and 23 rows. Over the files of a comparison of 22, 14 callers are
+new; all 14 were read and are right. Four rows by name only left two answers that were cut at 500 rows, in favour of four
+of the new ones. `explain_symbol` on five names, whole command, median of 7: 169 to 211 ms before, 181 to 214 ms after.
+
+**Stays unlinked.** A method of a grandparent, a method a protocol's extension gives to a type that conforms in another
+extension, and a method called inside a nested type.
 
 ### open and async as plain names (2026-12-24)
 
