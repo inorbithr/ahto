@@ -361,16 +361,11 @@ func TestPhoneRequestBusy(t *testing.T) {
 	h.mu.Lock()
 	ch := h.watch.ch
 	h.mu.Unlock()
-	// The fake app reads the queue into its own buffer: fill that first, so it stops reading and
-	// the hub's queue stays full.
-	for range cap(app.events) + cap(ch) {
+	// The fake app moves events to its own buffer. Exactly as many as that buffer, the one event the
+	// app then holds and the hub's queue take: after the last send nothing moves, and the queue is full.
+	for range cap(app.events) + 1 + cap(ch) {
 		ch <- &p2pv1.WatchLinkResponse{}
 	}
-	h.mu.Lock()
-	for len(ch) < cap(ch) {
-		ch <- &p2pv1.WatchLinkResponse{}
-	}
-	h.mu.Unlock()
 	f, _ := requestFrame("over", "ls", 300)
 	h.HandleFrame(c, f, 0)
 	wantResult(t, c, "over", stRefused, "busy")
