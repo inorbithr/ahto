@@ -66,7 +66,7 @@ Diagram: art-1652936523e941c20295 (artifacts/diagrams/head-files-and-head-tree-b
 ## Decided and built
 
 - head_files and head_tree take a name as commits_of does: `headWalk` resolves the literal arguments into `repo_arg` before the statement runs. An ambiguous name is refused. A name or id ahto does not know, or a removed repository, answers no rows.
-- head_tree reads the crawl run by the id, or by the id `repo_arg` holds for the argument. head_files has one `tree_oid = head_tree(repo)` filter over tree_files and head_walk, so the subquery stands once and no common-table step is planned.
+- head_tree reads the crawl runs under their id and, joined to `repo_arg`, under each name asked for, then filters by the argument. head_files has one `tree_oid = head_tree(repo)` filter over tree_files and head_walk, so the subquery stands once and no common-table step is planned.
 - A name that is a column or an expression is not resolved, as with commits_of.
 
 ## Measured
@@ -80,9 +80,22 @@ A lab lake of golang/example, golang/tools and golang/go (depth 1), the same sit
 | count of head_files, tools | 8.3 | 5.6 | 9 to 5 | 27 to 15 | |
 | head_files of go joined to symbols | 12.5 | 10.6 | 10 to 6 | 41 to 29 | |
 | head_tree by id | 5.1 | 5.2 | 4 to 4 | 12 to 12 | |
-| head_tree of a column | 6.0 | 8.2 | 5 to 5 | 15 to 15 | |
 
-head_tree of a column is about 1.5 to 2 ms slower (41 interleaved runs under load: minimum 6.4 and 8.1, median 12.8 and 14.2); it is used by the background tip-root query. By name (main answered 0 rows) the times are 5.6 to 5.9 ms with the same scans and files as by id. The rows by id are the same on both, and the rows by name are the same as by id.
+By name (main answered 0 rows) the times are 5.6 to 5.9 ms with the same scans and files as by id. The rows by id are the same on both, and the rows by name are the same as by id.
+
+### head_tree of a column, with many repositories
+
+The first form of this change filtered `repo_id IN (SELECT repo UNION ALL SELECT ... FROM repo_arg)`. Of a column that is a correlated filter DuckDB cannot turn into a hash join, so it costs repositories times crawl runs. Three repositories in the lab showed 2 ms; review measured it with more. The union form built here keeps the hash joins. `SELECT head_tree(repo_id)` over n repositories, 100,000 crawl runs, generated tables in memory, 4 threads on a Linux server, median of 7, in ms:
+
+| repositories | main | filter with IN | the union built here |
+| --- | --- | --- | --- |
+| 11 | 13.5 | 75.1 | 14.9 |
+| 100 | 13.0 | 759.5 | 14.4 |
+| 5,000 | 13.8 | not run | 14.8 |
+| 11, with 16,500 crawl runs | 5.6 | 19.0 | 7.2 |
+| a literal id | 5.3 | 5.2 | 4.8 |
+
+`TestHeadFilesByName` reads the plan and fails on a cross product, which the IN form has and the union form has not, and on a nested loop or blockwise join. The table above this section was measured with the first form; for a literal the two cost the same.
 
 ## The refused join
 

@@ -190,9 +190,11 @@ SELECT h.repo_id, c.* FROM commits c JOIN head_reach h ON h.commit_oid = c.commi
 WHERE mode <> 'head' AND h.arg = repo || '@' || mode`,
 	`CREATE MACRO head_tree(repo) AS (
   SELECT c.tree_oid
-  FROM (SELECT snapshot_id FROM crawl_runs
-    WHERE repo_id IN (SELECT repo UNION ALL SELECT a.repo_id FROM repo_arg a WHERE a.arg = repo)
-    ORDER BY run_id DESC LIMIT 1) r
+  FROM (SELECT snapshot_id FROM (
+      SELECT repo_id AS arg, snapshot_id, run_id FROM crawl_runs
+      UNION ALL
+      SELECT a.arg, x.snapshot_id, x.run_id FROM crawl_runs x JOIN repo_arg a ON a.repo_id = x.repo_id)
+    WHERE arg = repo ORDER BY run_id DESC LIMIT 1) r
   JOIN snapshots s ON s.snapshot_id = r.snapshot_id
   LEFT JOIN refs f ON f.snapshot_id = s.snapshot_id AND f.name = s.head_target AND s.head_state <> 'detached'
   JOIN commits c ON c.commit_oid = CASE WHEN s.head_state = 'detached' THEN s.head_target ELSE coalesce(f.peeled_oid, f.target_oid) END

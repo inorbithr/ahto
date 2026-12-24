@@ -264,6 +264,21 @@ func TestHeadFilesByName(t *testing.T) {
 			}
 			return fmt.Sprint(res.Rows)
 		}
+		// Of a column too it is planned as hash joins. A form that takes the name inside the repo_id
+		// filter loses them, and then costs repositories times crawls (study 0154).
+		res, err := e.SQL(t.Context(), "EXPLAIN SELECT head_tree(repo_id) FROM repositories")
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan := fmt.Sprint(res.Rows)
+		if !strings.Contains(plan, "Hash Join") {
+			t.Fatalf("locked %v: no hash join in the plan, or DuckDB names it anew:\n%s", locked, plan)
+		}
+		for _, op := range []string{"Cross Product", "Nested Loop", "Blockwise"} {
+			if strings.Contains(plan, op) {
+				t.Errorf("locked %v: the plan of head_tree(column) has a %s:\n%s", locked, op, plan)
+			}
+		}
 		if got := answer("SELECT path FROM head_files('kept')"); got != "[[kept.txt]]" {
 			t.Errorf("locked %v: head_files by name = %s", locked, got)
 		}
