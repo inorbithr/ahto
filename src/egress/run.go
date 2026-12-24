@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -49,6 +50,7 @@ type Run struct {
 type hold struct {
 	value string // the second secret of the run; never logged, never in a message of an error
 	log   zerolog.Logger
+	on    atomic.Bool // a hold was taken; the gate serves no CONNECT before
 
 	mu    sync.Mutex
 	taken bool // one hold was accepted
@@ -76,6 +78,7 @@ func (h *hold) take() bool {
 		return false
 	}
 	h.taken = true
+	h.on.Store(true)
 	return true
 }
 
@@ -160,6 +163,7 @@ func ServeRun(ctx context.Context, r Run) error {
 		_ = r.Channel.Close()
 		return err
 	}
+	gt.held = &h.on
 	// `end`, sent or received: every request is refused and every tunnel closed at once,
 	// whatever the hold does. Losing the channel only ends the asking.
 	c.onEnd = func() {

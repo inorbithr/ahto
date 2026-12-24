@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -386,15 +387,6 @@ func TestRunChannelLostWithAHold(t *testing.T) {
 // R18: without a hold, the end of the channel ends the gate.
 func TestRunChannelLostWithoutAHold(t *testing.T) {
 	r := startRun(t, nil)
-	// A request with an open question; the gate's end cuts it off.
-	c, err := new(net.Dialer).DialContext(t.Context(), "tcp", strings.TrimPrefix(r.gate.URL(), "http://"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = c.Close() }()
-	_, _ = io.WriteString(c, "CONNECT new.example.org:443 HTTP/1.1\r\nHost: x\r\nProxy-Authorization: "+
-		basic("ahto", r.hello.Password)+"\r\n\r\n")
-	r.peer.message(t)
 	_ = r.peer.Close()
 	if err := r.returned(); !errors.Is(err, ErrNoHold) {
 		t.Errorf("ServeRun: %v", err)
@@ -402,6 +394,50 @@ func TestRunChannelLostWithoutAHold(t *testing.T) {
 	if r.portTaken() {
 		t.Error("the port is still taken")
 	}
+}
+
+// R25: before the hold no host is reached and no question is asked, with the right password too.
+func TestRunNothingBeforeTheHold(t *testing.T) {
+	r := startRun(t, nil)
+	for _, host := range []string{"listed.example.com", "new.example.org"} {
+		c, _, code := connect(t, r.gate, "CONNECT "+host+":443 HTTP/1.1\r\nHost: x")
+		_ = c.Close()
+		if code != 503 {
+			t.Errorf("CONNECT %s before the hold: %d, want 503", host, code)
+		}
+	}
+	r.peer.say(t, `{"type":"sync"}`)
+	if m := r.peer.message(t); m["type"] != "open" || len(m["open"].([]any)) != 0 {
+		t.Errorf("the gate asked before the hold: %v", m)
+	}
+	r.hold()
+	r.tunnel("listed.example.com")
+}
+
+// R25: what a process left behind knows of an ended run opens nothing at the next gate on its port.
+func TestRunPortUsedAgain(t *testing.T) {
+	old := startRun(t, nil)
+	h := old.hold()
+	old.tunnel("listed.example.com")
+	h.End(true)
+	old.sawEnd()
+	if err := old.returned(); err != nil {
+		t.Fatal(err)
+	}
+	next := startRun(t, func(run *Run) { run.Gate.Listen = strings.TrimPrefix(old.gate.URL(), "http://") })
+	if next.hello.Port != old.hello.Port {
+		t.Fatalf("port %d, want %d", next.hello.Port, old.hello.Port)
+	}
+	if _, err := launch.DialHold(old.proxy(), old.hello.Hold, 10*time.Second); err == nil {
+		t.Error("the old hold value was accepted")
+	}
+	next.hold() // the old value did not take it
+	c, _, code := connect(t, old.gate, "CONNECT listed.example.com:443 HTTP/1.1\r\nHost: x")
+	_ = c.Close()
+	if code != 407 {
+		t.Errorf("CONNECT with the old password: %d, want 407", code)
+	}
+	next.tunnel("listed.example.com")
 }
 
 // R25: a gate that gets no hold within its short time ends.
@@ -476,6 +512,43 @@ func TestRunHoldValue(t *testing.T) {
 	}
 	if !strings.Contains(r.logs.String(), "gate refused") {
 		t.Error("nothing was logged, so the look at the log proves nothing")
+	}
+}
+
+// R25: of many holds at once with the right value, one is taken.
+func TestRunOneHoldOfMany(t *testing.T) {
+	r := startRun(t, nil)
+	var taken atomic.Int32
+	var wg sync.WaitGroup
+	for range 60 {
+		wg.Go(func() {
+			if h, err := launch.DialHold(r.proxy(), r.hello.Hold, 10*time.Second); err == nil {
+				taken.Add(1)
+				t.Cleanup(h.Close)
+			}
+		})
+	}
+	wg.Wait()
+	if n := taken.Load(); n != 1 {
+		t.Errorf("%d holds were taken, want 1", n)
+	}
+}
+
+// R25: only the exact report frees the port.
+func TestRunOnlyClearFreesThePort(t *testing.T) {
+	for _, report := range []string{"clear", "clear\r\n", "CLEAR\n", " clear\n", "clear \n", "\nclear\n", strings.Repeat("a", 70) + "\nclear\n"} {
+		r := startRun(t, nil)
+		c, _, code, _ := send(t, r.gate, "GET /ahto/hold HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer "+r.hello.Hold)
+		if code != 200 {
+			t.Fatalf("hold: %d", code)
+		}
+		_, _ = io.WriteString(c, report)
+		_ = c.Close()
+		r.sawEnd()
+		r.peer.say(t, `{"type":"sync"}`) // a gate that ends does not answer any more
+		if m := r.peer.message(t); m["type"] != "open" || !r.portTaken() {
+			t.Errorf("%q freed the port", report)
+		}
 	}
 }
 

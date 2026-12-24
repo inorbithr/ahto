@@ -83,6 +83,7 @@ type gate struct {
 	slots    chan struct{}       // one per tunnel open or being dialed
 	ctx      context.Context     // ends on Close; cancels lookups and dials
 	cancel   context.CancelFunc
+	held     *atomic.Bool // when set, no CONNECT is served until it is true (RFC 0061 R25)
 
 	mu      sync.Mutex
 	closed  bool
@@ -229,6 +230,11 @@ func (gt *gate) serveHTTP(log zerolog.Logger, w http.ResponseWriter, r *http.Req
 		log.Warn().Str("method", r.Method).Str("decision", "refuse").Str("reason", "not CONNECT").Msg("egress: gate refused")
 		w.Header().Set("Allow", http.MethodConnect)
 		http.Error(w, "egress: only CONNECT", http.StatusMethodNotAllowed)
+		return
+	}
+	if gt.held != nil && !gt.held.Load() {
+		log.Warn().Str("decision", "refuse").Str("reason", "no hold yet").Msg("egress: gate refused")
+		http.Error(w, "egress: the run has not started", http.StatusServiceUnavailable)
 		return
 	}
 	host, port, err := splitTarget(r.URL.Host) // the request target; a Host header cannot stand in for it
