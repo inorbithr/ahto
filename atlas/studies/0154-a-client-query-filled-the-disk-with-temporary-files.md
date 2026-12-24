@@ -110,3 +110,21 @@ SELECT b.text FROM f JOIN blob_contents b ON b.blob_oid = f.oid LIMIT 1
 ```
 
 The canvas sent that statement. Since 2026-12-24 it reads go.mod through the file call instead (study 0026), so nothing in ahto sends it now; the shape above is for queries people write.
+
+## An unknown repository is an error (2026-12-24)
+
+Diagram: art-2a3840e7f46f0bd56e36 (artifacts/diagrams/an-unknown-repository-name-is-an-error.json)
+
+Asked: `head_files('<name>')` on a gateway from before the change above answered no rows and no error, so an agent took
+a wrong name for an empty repository. A name with a typing mistake did the same after it.
+
+Decided: `commits_of`, `head_tree` and `head_files` answer a literal name or id that is no repository of the lake with an
+invalid argument that says so and names the two places that list them (`crawl.UnknownRepo`, the text `--repo` and the
+tools already gave). A removed repository gets the same text, whether it is asked for by name or by id: the answer
+does not tell that it was there once. The forms for every repository skip the removed ones, as before.
+
+What changes for a caller: a statement that relied on no rows for an unknown name now fails. A column or subquery as
+the argument still gives no rows for an id the lake does not have.
+
+Cost: one more look into a map per literal argument. Tests: `TestHeadCommits`, `TestHeadFilesByName`,
+`TestRemovedRepositoryIsUnknown`, `TestWarmHeadsChangedRefsOnly`.

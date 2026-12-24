@@ -190,11 +190,13 @@ func TestSwiftDeepTypeUses(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			TimeFitsSize(t, 2000, func(n int) time.Duration {
-				b, t0 := []byte(src(n)), time.Now()
-				if r := Parse("Swift", b, Options{Tables: true}); r.Status != lake.ParseOK || len(r.Refs) < n {
+				b := []byte(src(n))
+				var r *Result
+				d := OwnTime(func() { r = Parse("Swift", b, Options{Tables: true}) })
+				if r.Status != lake.ParseOK || len(r.Refs) < n {
 					t.Fatalf("status %s, %d uses of %d", r.Status, len(r.Refs), n)
 				}
-				return time.Since(t0)
+				return d
 			})
 		})
 	}
@@ -415,9 +417,9 @@ func TestSwiftDeepChain(t *testing.T) { swiftChain(t, "b", 60000) }
 // swiftChain parses a chain of n calls of name, checks that every call is there, and answers the time.
 func swiftChain(t *testing.T, name string, n int) time.Duration {
 	t.Helper()
-	src, t0 := []byte("func f(){a"+strings.Repeat("."+name+"()", n)+"}"), time.Now()
-	r := Parse("Swift", src, Options{Tables: true})
-	d := time.Since(t0)
+	src := []byte("func f(){a" + strings.Repeat("."+name+"()", n) + "}")
+	var r *Result
+	d := OwnTime(func() { r = Parse("Swift", src, Options{Tables: true}) })
 	if r.Status != lake.ParseOK || len(r.Calls) != n {
 		t.Fatalf("status %s, %d calls, want %d", r.Status, len(r.Calls), n)
 	}

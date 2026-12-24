@@ -6,9 +6,10 @@ import (
 )
 
 // TimeFitsSize fails the test when four times the size takes much more than four times as long: what
-// looks through everything again for each item takes about sixteen times as long. Another process on
-// the machine only ever adds time, so both sizes are timed in turn, the shortest of each counts, and
-// a machine that was busy for the first rounds gets more of them.
+// looks through everything again for each item takes about sixteen times as long. took answers the
+// OwnTime of what it runs: on the clock, a short run finds a quiet moment on a busy machine and a long
+// one does not, which looks like a bend. Neighbours still slow the caches, so both sizes are
+// timed in turn, the shortest of each counts, and a busy machine gets more rounds.
 func TimeFitsSize(t *testing.T, n int, took func(n int) time.Duration) {
 	t.Helper()
 	small, large := took(n), took(4*n)
