@@ -54,3 +54,46 @@ The same measurements after the change:
 - The refusal names `query_spill`, and `spill_max` or a quarter of the free disk where that is less; raising `query_spill` does not help in the second case.
 - A much larger lake, or less memory, needs more than 2GB for the same questions.
 - Where a query runs in the calling process (no process of its own), `query_spill` does not apply.
+
+# 2026-12-24: head_files by name, and a refused join with file text
+
+Diagram: art-1652936523e941c20295 (artifacts/diagrams/head-files-and-head-tree-by-repository-name.json)
+
+## Asked
+
+`SELECT count(*) FROM head_files('github.com/golang/go')` answered 0 rows and no error: head_files and head_tree took a repository id only, while commits_of takes an id or a name. Separately, a statement that reads the text of `go.mod` through a join of the head's files with blob_contents was refused for memory, for repositories of any size.
+
+## Decided and built
+
+- head_files and head_tree take a name as commits_of does: `headWalk` resolves the literal arguments into `repo_arg` before the statement runs. An ambiguous name is refused. A name or id ahto does not know, or a removed repository, answers no rows.
+- head_tree reads the crawl run by the id, or by the id `repo_arg` holds for the argument. head_files has one `tree_oid = head_tree(repo)` filter over tree_files and head_walk, so the subquery stands once and no common-table step is planned.
+- A name that is a column or an expression is not resolved, as with commits_of.
+
+## Measured
+
+A lab lake of golang/example, golang/tools and golang/go (depth 1), the same sitting, main 16a5f990f against this change, median of 7 fresh processes, EXPLAIN ANALYZE. By id:
+
+| statement | main ms | new ms | scans | files read | peak RSS MB |
+| --- | --- | --- | --- | --- | --- |
+| head_files of go, LIMIT 2 | 8.9 | 6.0 | 9 to 5 | 27 to 15 | 138 to 135 |
+| count of head_files, go | 9.3 | 5.9 | 9 to 5 | 27 to 15 | |
+| count of head_files, tools | 8.3 | 5.6 | 9 to 5 | 27 to 15 | |
+| head_files of go joined to symbols | 12.5 | 10.6 | 10 to 6 | 41 to 29 | |
+| head_tree by id | 5.1 | 5.2 | 4 to 4 | 12 to 12 | |
+| head_tree of a column | 6.0 | 8.2 | 5 to 5 | 15 to 15 | |
+
+head_tree of a column is about 1.5 to 2 ms slower (41 interleaved runs under load: minimum 6.4 and 8.1, median 12.8 and 14.2); it is used by the background tip-root query. By name (main answered 0 rows) the times are 5.6 to 5.9 ms with the same scans and files as by id. The rows by id are the same on both, and the rows by name are the same as by id.
+
+## The refused join
+
+The statement joins `f`, the head's files filtered to `path = 'go.mod'`, to blob_contents for the text. The lake has no distinct counts, so DuckDB guesses how much the filters on commit, kind and path keep, and its estimate of `f` grows with all of tree_files (every root of every repository and tag), although the result is one row. When that estimate passes the row count of blob_contents, it builds the hash table on blob_contents: the text of every blob in the lake, and the masked copy the client view makes of it, is held in memory. count(*) reads no text, and a literal blob id has no join.
+
+Reproduced with 1.27 million tree_files rows against 18,319 blobs (128.7 MB of text): the statement needs 340 MB and fails at a 150 MiB cap. `threads=1`, `preserve_insertion_order=false` and both together do not change this, so no engine setting is changed. The statement shape does: with the path filter and `LIMIT 1` inside the subquery it runs at a 100 MiB cap, 113 MB peak, 26 to 30 ms against 157 ms:
+
+```sql
+WITH f AS (SELECT tf.oid FROM commits c JOIN tree_files tf ON tf.tree_oid = c.tree_oid
+  WHERE c.commit_oid = '<head>' AND tf.kind IN ('file','exec') AND tf.path = 'go.mod' LIMIT 1)
+SELECT b.text FROM f JOIN blob_contents b ON b.blob_oid = f.oid LIMIT 1
+```
+
+The page that sends the statement is changed separately.
