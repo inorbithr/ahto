@@ -19,6 +19,7 @@ import (
 	tsrust "github.com/tree-sitter/tree-sitter-rust/bindings/go"
 	tsts "github.com/tree-sitter/tree-sitter-typescript/bindings/go"
 
+	tsswift "github.com/alex-pinkus/tree-sitter-swift/bindings/go"
 	tsmove "github.com/aptos-labs/tree-sitter-move-on-aptos/bindings/go"
 	tstact "github.com/tact-lang/tree-sitter-tact/bindings/go"
 
@@ -61,6 +62,7 @@ func grammarSpecs() []grammarSpec {
 		{"Tact", "github.com/tact-lang/tree-sitter-tact", "", tstact.Language(), tactVisit},
 		{"Move", "github.com/aptos-labs/tree-sitter-move-on-aptos", "", tsmove.Language(), moveVisit},
 		{"Sway", tssway.Module, tssway.Version, tssway.Language(), swayVisit},
+		{"Swift", "github.com/alex-pinkus/tree-sitter-swift", "", tsswift.Language(), swiftVisit},
 	}, optionalGrammars...)
 }
 

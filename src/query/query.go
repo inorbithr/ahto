@@ -75,6 +75,9 @@ type Engine struct {
 	// the macros, made before the first statement that names one.
 	macroOnce sync.Once
 	macroErr  error
+	// headWalked are the repositories headWalk has looked at, treeWalked the heads it walked
+	// into head_walk; headMu guards both.
+	headWalked, treeWalked map[string]bool
 
 	// head_reach, the commits each repository's default branch reaches (heads.go), made
 	// on first use; headFilled holds the repositories it has rows for.
@@ -144,7 +147,9 @@ var latest = map[string]struct{ key, order string }{
 //     under repo@rev first).
 //   - head_tree(repo): a scalar, the root tree of the commit the default branch of the
 //     repository's last snapshot points at, or the commit of a detached HEAD.
-//   - head_files(repo): the columns of files_at, for head_tree(repo).
+//   - head_files(repo): the columns of files_at, for head_tree(repo): from
+//     tree_files, or from head_walk for a head tree_files does not have yet (heads.go fills
+//     it first, for the repositories a statement names).
 var macros = []string{
 	// files_at reads tree_files when it has the root, and walks tree_entries otherwise:
 	// the walk starts from nothing when tree_files has the root. DuckDB still scans
@@ -190,7 +195,9 @@ WHERE mode <> 'head' AND h.arg = repo || '@' || mode`,
   JOIN commits c ON c.commit_oid = CASE WHEN s.head_state = 'detached' THEN s.head_target ELSE coalesce(f.peeled_oid, f.target_oid) END
 )`,
 	`CREATE MACRO head_files(repo) AS TABLE
-SELECT * FROM files_at(head_tree(repo))`,
+SELECT path, mode, kind, oid FROM tree_files WHERE tree_oid = head_tree(repo)
+UNION ALL
+SELECT path, mode, kind, oid FROM head_walk WHERE tree_oid = head_tree(repo)`,
 }
 
 // macroNames are the names of macros, in lower case.
@@ -211,18 +218,27 @@ func (e *Engine) withMacros(ctx context.Context, q string) error {
 	if !slices.ContainsFunc(macroNames, func(n string) bool { return strings.Contains(lower, n) }) {
 		return nil
 	}
-	if err := e.makeMacros(ctx); err != nil || !strings.Contains(lower, "commits_of") {
+	if err := e.makeMacros(ctx); err != nil {
 		return err
+	}
+	if strings.Contains(lower, "head_files") {
+		if err := e.headWalk(ctx, q); err != nil {
+			return err
+		}
+	}
+	if !strings.Contains(lower, "commits_of") {
+		return nil
 	}
 	return e.fillArgs(ctx, q)
 }
 
-// makeMacros creates head_reach and the macros, once per engine.
+// makeMacros creates head_reach, repo_arg, head_walk and the macros, once per engine.
 func (e *Engine) makeMacros(ctx context.Context) error {
 	e.macroOnce.Do(func() {
 		ctx := context.WithoutCancel(ctx)
-		// commits_of binds head_reach and repo_arg, so the tables are there before the macros.
-		if _, err := e.db.ExecContext(ctx, headReachTable+";\n"+repoArgTable); err != nil {
+		// commits_of binds head_reach and repo_arg, and head_files head_walk, so the tables are
+		// there before the macros.
+		if _, err := e.db.ExecContext(ctx, headReachTable+";\n"+repoArgTable+";\n"+headWalkTable); err != nil {
 			e.macroErr = fmt.Errorf("query: head_reach: %w", err)
 			return
 		}

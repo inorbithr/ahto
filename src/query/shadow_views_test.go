@@ -87,6 +87,14 @@ func TestShadowEveryView(t *testing.T) {
 		}
 		leaks(sql, res.Rows)
 	}
+	// The lake is not derived, so head_files above walked the head into head_walk: a client
+	// reads it through the macro only, masked, never by its name.
+	if n, err := e.SQL(t.Context(), "SELECT count(*) FROM head_walk"); err != nil || n.Rows[0][0] == int64(0) {
+		t.Errorf("head_walk is not filled: %v", err)
+	}
+	if res, _, err := e.Select(t.Context(), "SELECT reverse(path) FROM head_walk", 100); err == nil {
+		t.Errorf("client SQL reads head_walk by its name: %d rows", len(res.Rows))
+	}
 	// Every column of every lake view, as text reversed and in hex.
 	for _, v := range query.Views(e) {
 		if slices.ContainsFunc(runs.Views, func(r runs.View) bool { return r.Name == v }) {

@@ -35,7 +35,9 @@ ARG AHTO_VERSION=dev
 ENV AHTO_VERSION=${AHTO_VERSION} AHTO_STATIC=1 AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a
 WORKDIR /src
 COPY go.mod go.sum ./
+# Each local replace of go.mod: the download reads its go.mod (TestImageCopiesLocalModules).
 COPY third_party/xid third_party/xid
+COPY third_party/tree-sitter-swift third_party/tree-sitter-swift
 RUN go mod download
 COPY . .
 COPY --from=web /src/ui/app/dist ui/app/dist

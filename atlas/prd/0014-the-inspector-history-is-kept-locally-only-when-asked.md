@@ -51,3 +51,11 @@ admin override in version 1.
 
 No admin access to private content (a break-glass path is a later, legally reviewed document),
 encryption at rest, a remote ahto (a second document with its own consent text), screen content, encryption at rest.
+
+## Asked again (owner, 2026-12-23)
+
+Keep the history in Parquet, compressed well, for a settable time, on this machine. First slice
+(RFC 0053, "Amendment 2026-12-23 (second)"): the store and its service under the name `history`,
+`keep_days` and `max_bytes` with the oldest going first and counted. Sealing into Parquet,
+search and sharing come later, so points 7 and 8 above are not fully met by this slice.
+Diagram: art-251c8fb90e5ced10204f

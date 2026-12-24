@@ -60,6 +60,10 @@ const TypeScriptVersion = TreeSitterVersion + 3
 // TypeScriptVersion.
 const JavaScriptVersion = TreeSitterVersion + 3
 
+// SwiftVersion is Swift's own: a change of what Swift gives raises it, so that no other
+// language parses again.
+const SwiftVersion = TreeSitterVersion
+
 // versionOf is the extraction version that parses lang today.
 func versionOf(lang string) int {
 	switch lang {
@@ -67,6 +71,8 @@ func versionOf(lang string) int {
 		return Version
 	case "Rust":
 		return RustVersion
+	case "Swift":
+		return SwiftVersion
 	case "TypeScript", "TSX":
 		return TypeScriptVersion
 	case "JavaScript":

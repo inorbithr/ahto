@@ -160,7 +160,8 @@ func TestWarmUpWaitsForOldEngine(t *testing.T) {
 
 // The author and uses warm-ups of indexHeads take the heavy slot, so they never run beside a
 // security warm or an index build (#1174): while the slot is held the head files are still
-// built and indexed closes, and the uses index waits; when the slot frees it is built.
+// built and indexed closes, and the uses index waits; when the slot frees it is built, before
+// the author warm-ups (ADR 0061).
 func TestIndexHeadsWaitsForHeavySlot(t *testing.T) {
 	f := serve(t, fixture(t))
 	var logs lockedBuffer
@@ -208,11 +209,14 @@ func TestIndexHeadsWaitsForHeavySlot(t *testing.T) {
 	held = false
 	release()
 	deadline := time.Now().Add(time.Minute)
-	for !strings.Contains(logs.String(), "head uses warm-up") {
+	for !strings.Contains(logs.String(), "head uses warm-up") || !strings.Contains(logs.String(), "source: author warm-up") {
 		if time.Now().After(deadline) {
-			t.Fatal("the uses warm-up did not run after the slot was freed")
+			t.Fatal("the uses and author warm-ups did not run after the slot was freed")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	if l := logs.String(); strings.Index(l, "head uses warm-up") > strings.Index(l, "source: author warm-up") {
+		t.Fatal("the uses index was built after the author warm-ups, so reads waited for them without it")
 	}
 }
 

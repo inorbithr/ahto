@@ -213,8 +213,10 @@ type tctx struct {
 	hidden    bool   // in a Rust or Cairo module that is not plain pub: nothing inside is exported
 	mod       string // the path of the inline Rust or Cairo module (a::b), to match a pub use against
 	traitImpl bool   // in an impl of a trait: its items carry no visibility and take the trait's
+	pubCases  bool   // in a public Swift enum: its cases are public, its other members are not
 	fn        int32
 	top       int32
+	scope     *tsn // the outermost declaration around that can hold locals (Swift, for declared)
 }
 
 type rawCall struct {
@@ -268,6 +270,8 @@ type tsx struct {
 	// macroTpl are the name templates of the test fns the rule being read writes, in order.
 	macroTpl []nameTpl
 	hashed   int // the bytes of the bodies hashed so far
+	// localNames are the locals and parameters of a declaration (see declared).
+	localNames map[*tsn]map[string]bool
 }
 
 // maxHashed is how many bytes of bodies a source of n bytes may have hashed: 64 levels of
@@ -286,6 +290,15 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 	if g == nil {
 		return nil
 	}
+	in := src // what the grammar reads; every position stays one of src
+	if lang == "Swift" {
+		var ok bool
+		if in, ok = swiftInput(src); !ok {
+			res.Status, res.Errors, res.Error = lake.ParseSyntaxError, 1, "a zero byte in the source"
+			res.Duration = time.Since(t0)
+			return res
+		}
+	}
 	p := g.get()
 	if p == nil {
 		return nil
@@ -297,7 +310,7 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 		res.Duration = time.Since(t0)
 		return res
 	}
-	tree := parseSource(p, src, stop)
+	tree := parseSource(p, in, stop)
 	if tree == nil {
 		p.Close()
 		return stopped()
@@ -677,6 +690,39 @@ func (t *tsx) call(n *tsn, callee, qual string, args int32, c tctx) {
 	t.calls = append(t.calls, rc)
 }
 
+// capitalised is whether s is written as a type: a capital letter after any underscores.
+func capitalised(s string) bool {
+	s = strings.TrimLeft(s, "_")
+	return s != "" && s[0] >= 'A' && s[0] <= 'Z'
+}
+
+// declared is whether name is a local or a parameter of the declaration top, the scope of a tctx:
+// nil outside of one. A declaration's names are read once.
+func (t *tsx) declared(top *tsn, name string) bool {
+	if top == nil {
+		return false
+	}
+	names, ok := t.localNames[top]
+	if !ok {
+		names = map[string]bool{}
+		var read func(*tsn)
+		read = func(k *tsn) {
+			if (k.field == "name" || k.field == "bound_identifier") && (k.kind == "identifier" || k.kind == "simple_identifier") {
+				names[t.text(k)] = true
+			}
+			for _, kid := range k.kids {
+				read(kid)
+			}
+		}
+		read(top)
+		if t.localNames == nil {
+			t.localNames = map[*tsn]map[string]bool{}
+		}
+		t.localNames[top] = names
+	}
+	return names[name]
+}
+
 // ref adds a use at n of the type name, with qual the scope it is named through.
 func (t *tsx) ref(n *tsn, name, qual string, c tctx) {
 	if name == "" {
@@ -697,6 +743,18 @@ func (t *tsx) ref(n *tsn, name, qual string, c tctx) {
 	}
 	t.res.Refs = append(t.res.Refs, row)
 	t.refs = append(t.refs, rr)
+}
+
+// maxReceiver is the longest text before a called name that is read as a path. In a long chain
+// each call has the whole chain before it, so a longer text is taken for a value unread.
+const maxReceiver = 1024
+
+// receiver is s, or the sign of a value ("().") when s is too long to be a path.
+func receiver(s string) string {
+	if len(s) > maxReceiver {
+		return "()."
+	}
+	return s
 }
 
 // simpleName is whether q is a name or a path of names, such as a, a.b, a::b or a\b.
@@ -728,6 +786,18 @@ func firstSegment(q string) string {
 // self are the names a method uses for its own object or type.
 var self = map[string]bool{"this": true, "self": true, "Self": true, "static": true, "$this": true, "cls": true, "parent": true, "super": true}
 
+// ownNames narrows self for a language where some of those names are plain variables, such
+// as parent.
+var ownNames = map[string]map[string]bool{"Swift": set("self", "Self")}
+
+// ownName is whether q is how a method of lang names its own object or type.
+func ownName(lang, q string) bool {
+	if m := ownNames[lang]; m != nil {
+		return m[q]
+	}
+	return self[q]
+}
+
 // finish resolves the calls and references now every symbol is known and attaches doc
 // comments.
 func (t *tsx) finish() {
@@ -751,7 +821,9 @@ func (t *tsx) finish() {
 			continue
 		}
 		switch {
-		case self[rc.qual]:
+		case rc.qual == "super" && t.lang == "Swift":
+			// The method of the parent class, not the one of the same name declared here.
+		case ownName(t.lang, rc.qual):
 			if idx, ok := t.methods[memberKey{rc.container, rc.callee}]; ok && rc.container != "" {
 				row.Resolution, row.TargetSymbolIdx = "same_file", x.i32p(idx)
 			}
@@ -1006,7 +1078,13 @@ var builtins = map[string]map[string]bool{
 		"is_string", "is_int", "is_null", "intval", "strval", "trim", "str_replace", "substr",
 		"strpos", "preg_match", "preg_replace", "array_key_exists", "die", "exit", "define",
 		"defined", "function_exists", "class_exists", "sort", "usort", "compact", "extract"),
-	"Java":       set(),
+	"Java": set(),
+	"Swift": set("print", "debugPrint", "dump", "fatalError", "precondition", "preconditionFailure", "assert",
+		"assertionFailure", "min", "max", "abs", "zip", "stride", "swap", "type", "repeatElement", "numericCast",
+		"String", "Int", "UInt", "Double", "Float", "Bool", "Array", "Dictionary", "Set", "Optional",
+		"expect", "require", "selector", "keyPath", "available", "warning", "error", "Preview", "withAnimation",
+		"XCTAssert", "XCTAssertEqual", "XCTAssertNotEqual", "XCTAssertTrue", "XCTAssertFalse", "XCTAssertNil",
+		"XCTAssertNotNil", "XCTAssertThrowsError", "XCTAssertNoThrow", "XCTUnwrap", "XCTFail"),
 	"JavaScript": jsBuiltins,
 	"TypeScript": jsBuiltins,
 	"TSX":        jsBuiltins,

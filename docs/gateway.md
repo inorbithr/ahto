@@ -8,13 +8,15 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are fourteen backends, all inside the process, and 175 rpcs (`/readyz`
+With no configuration there are fifteen backends, all inside the process, and 183 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
-[sign-in](identity.md) on adds a fifteenth backend, the identity service (`cli/settings.go`). The
+[sign-in](identity.md) on adds a sixteenth backend, the identity service (`cli/settings.go`). The
 debugger's rpcs (`debug.*`) have no sign-in, so a public gateway, or one that allows remote
 callers (`protocol.allow_remote`), denies them: they leave the catalog and `GetInfo` lists them
-in `denied_rpcs`. `source` reads the lake: see
+in `denied_rpcs`. `history` keeps what your agent programs sent and got back, is off by default,
+and answers only callers on this machine
+([RFC 0053](../atlas/rfc/0053-inspector-history-kept-locally-in-one-store.md)). `source` reads the lake: see
 [The source service](#the-source-service). The catalog is the same on every surface, so
 `/llms.txt` always lists what your build has.
 
@@ -498,7 +500,7 @@ answers `PERMISSION_DENIED`: the tree is the owner's own.
 | `ClaimRole` | `POST /v1/roles/claim` | take a role of a project (the answer holds the lease token, once), or renew the lease with the token (120 s; renew at least every 30 s); refused with who holds it while another session's lease is live; an optional `parent` (`project/name`, must exist, no cycle, kept from the first claim) hangs the role under another |
 | `ReleaseRole` | `POST /v1/roles/release` | give a role up (the holder only, with its token) |
 | `TakeOverRole` | `POST /v1/roles/takeover` | the owner takes a role from a live holder, with a reason that the log keeps (admin grant) |
-| `NoteRole` | `POST /v1/roles/notes` | one short line of the role's handoff log, from its holder with its token; secrets are masked |
+| `NoteRole` | `POST /v1/roles/notes` | one short line of the role's handoff log, from its holder with its token; secrets are masked; a log takes at most 20,000 lines, whoever holds the role, and then a note is refused with `role_full` |
 | `GetRole` | `GET /v1/roles` | the holder, the lease and the log folded, for the next holder; a read-only caller sees the holder's name, the epoch and the lease times only; `children` lists the roles under it (holder, lease state, last note time), every descendant with `subtree=true`; with the holder's `token` the answer has the role's lessons (send it with `POST /v1/roles/read`, so it stands in no URL) |
 
 A role is the seat of a long-running agent session in a project: one holder at a time, kept

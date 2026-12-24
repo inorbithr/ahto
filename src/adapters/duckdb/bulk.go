@@ -37,6 +37,23 @@ func (db *DB) Appender(ctx context.Context, schema, table string) (*Appender, er
 	return &Appender{Appender: a, conn: conn}, nil
 }
 
+// AppenderOn opens an appender on a connection the caller holds, so its rows join the
+// transaction open on that connection. Close it before the transaction commits; the
+// connection stays the caller's.
+func AppenderOn(conn *sql.Conn, schema, table string) (*driver.Appender, error) {
+	var a *driver.Appender
+	err := conn.Raw(func(dc any) error {
+		c, ok := dc.(sqldriver.Conn)
+		if !ok {
+			return fmt.Errorf("the connection is %T, not a driver connection", dc)
+		}
+		var err error
+		a, err = driver.NewAppenderFromConn(c, schema, table)
+		return err
+	})
+	return a, err
+}
+
 // hold takes one connection of the pool and builds a driver value on its driver
 // connection. The value is used outside conn.Raw, so the connection stays out of the
 // pool until the caller closes it; on an error it is back already.

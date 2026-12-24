@@ -1,0 +1,128 @@
+{
+  "artifact": "art-e7fda50239556c59f86d",
+  "edges": [
+    {
+      "from": "crawl",
+      "label": "swap",
+      "style": "event",
+      "to": "keep"
+    },
+    {
+      "from": "keep",
+      "label": "warm-up",
+      "style": "flow",
+      "to": "files"
+    },
+    {
+      "from": "files",
+      "label": "then",
+      "state": "changed",
+      "style": "flow",
+      "to": "build"
+    },
+    {
+      "from": "build",
+      "label": "then",
+      "state": "changed",
+      "style": "flow",
+      "to": "authors"
+    },
+    {
+      "from": "build",
+      "label": "takes",
+      "style": "lease",
+      "to": "slot"
+    },
+    {
+      "from": "authors",
+      "label": "takes",
+      "style": "lease",
+      "to": "slot"
+    },
+    {
+      "from": "q",
+      "label": "narrowed by",
+      "style": "call",
+      "to": "build"
+    }
+  ],
+  "height": 506,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "new manifest",
+      "h": 60,
+      "id": "crawl",
+      "kind": "file",
+      "name": "crawl",
+      "w": 190,
+      "x": 20,
+      "y": 40
+    },
+    {
+      "detail": "new state",
+      "h": 60,
+      "id": "keep",
+      "kind": "app",
+      "name": "refresh",
+      "w": 200,
+      "x": 270,
+      "y": 40
+    },
+    {
+      "detail": "head files; reads go on",
+      "h": 70,
+      "id": "files",
+      "kind": "app",
+      "name": "IndexHeads",
+      "w": 240,
+      "x": 270,
+      "y": 160
+    },
+    {
+      "detail": "now right after head files",
+      "h": 70,
+      "id": "build",
+      "kind": "app",
+      "name": "IndexHeadUses",
+      "state": "changed",
+      "w": 240,
+      "x": 270,
+      "y": 290
+    },
+    {
+      "detail": "one heavy slot per repository",
+      "h": 70,
+      "id": "authors",
+      "kind": "app",
+      "name": "warmAuthors",
+      "state": "changed",
+      "w": 240,
+      "x": 270,
+      "y": 420
+    },
+    {
+      "detail": "also security warm, code index",
+      "h": 70,
+      "id": "slot",
+      "kind": "queue",
+      "name": "heavy slot",
+      "w": 230,
+      "x": 600,
+      "y": 360
+    },
+    {
+      "detail": "full scan until the index is there",
+      "h": 70,
+      "id": "q",
+      "kind": "agent",
+      "name": "Questions",
+      "w": 250,
+      "x": 600,
+      "y": 200
+    }
+  ],
+  "text": "crawl (new manifest)\nrefresh (new state)\nIndexHeads (head files; reads go on)\nIndexHeadUses (now right after head files) (changed)\nwarmAuthors (one heavy slot per repository) (changed)\nheavy slot (also security warm, code index)\nQuestions (full scan until the index is there)\ncrawl → refresh: swap\nrefresh → IndexHeads: warm-up\nIndexHeads → IndexHeadUses: then (changed)\nIndexHeadUses → warmAuthors: then (changed)\nIndexHeadUses → heavy slot: takes\nwarmAuthors → heavy slot: takes\nQuestions → IndexHeadUses: narrowed by",
+  "title": "After new data: the uses index is built before the author warm-ups",
+  "width": 866
+}

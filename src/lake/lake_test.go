@@ -653,6 +653,42 @@ func TestSpillLimit(t *testing.T) {
 	}
 }
 
+// In a client query's process the spill goes no higher than query_spill, and never above what
+// spill_max or the free disk allows; the engines of index builds do not see query_spill.
+func TestQuerySpill(t *testing.T) {
+	const gb = 1_000_000_000
+	for _, c := range []struct {
+		max, query string
+		free       uint64
+		want       string
+	}{
+		{"", "", 1000 * gb, "1953125KiB"},       // the default, 2GB
+		{"", "1GB", 1000 * gb, "976562KiB"},     // the setting
+		{"", "2GB", 4 * gb, "976562KiB"},        // a quarter of what is free is less
+		{"500MB", "2GB", 100 * gb, "488281KiB"}, // spill_max is less
+		{"0", "2GB", 100 * gb, "1953125KiB"},    // DuckDB's own cap is no way around it
+		{"", "0", 1000 * gb, "31250000KiB"},     // no cap of its own: spill_max's
+		{"0", "0", 1000 * gb, ""},
+	} {
+		l := Limits{SpillMax: c.max, QuerySpill: c.query}
+		if got := l.ForClientQuery().SpillLimit(c.free, true); got != c.want {
+			t.Errorf("client query, spill_max %q, query_spill %q, %d free: %q, want %q", c.max, c.query, c.free, got, c.want)
+		}
+		if got, want := l.SpillLimit(c.free, true), (Limits{SpillMax: c.max}).SpillLimit(c.free, true); got != want {
+			t.Errorf("another engine, query_spill %q: %q, want %q", c.query, got, want)
+		}
+	}
+	for v, ok := range map[string]bool{"": true, "0": true, "2GB": true, "-1GB": false, "4": false, "5%": false} {
+		var s Settings
+		s.SetDefaults()
+		s.Dir, s.Limits.QuerySpill = t.TempDir(), v
+		err := s.Validate()
+		if bad := err != nil && strings.Contains(err.Error(), "query_spill"); bad == ok {
+			t.Errorf("query_spill %q: error %v, want ok=%v", v, err, ok)
+		}
+	}
+}
+
 func TestValidateSpillMax(t *testing.T) {
 	for v, ok := range map[string]bool{"": true, "0": true, "0GB": true, "4GB": true, "-1GB": false, "4": false, "5%": false} {
 		var s Settings
