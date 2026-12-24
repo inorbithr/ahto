@@ -1948,8 +1948,12 @@ func TestSitesGatedByLanguage(t *testing.T) {
 		"refs":  func(l langs, n string) string { return refSitesSQL(l, n, headBlobs{}) },
 	} {
 		q := func(l langs) string { return site(l, "") }
-		if n := strings.Count(site(langs{js: true, rs: true, sw: true}, "it's"), " = 'it''s'"); n != 4 {
-			t.Errorf("%s: the name filters %d of the 4 branches", name, n)
+		want := 4
+		if name == "calls" {
+			want = 5 // and swiftBareCalls
+		}
+		if n := strings.Count(site(langs{js: true, rs: true, sw: true}, "it's"), " = 'it''s'"); n != want {
+			t.Errorf("%s: the name filters %d of the %d branches", name, n, want)
 		}
 		if all := q(langs{js: true, rs: true}); strings.Contains(all, "c.callee = '") || strings.Contains(all, "x.name = '") {
 			t.Errorf("%s: no name must add no filter", name)
