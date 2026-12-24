@@ -69,8 +69,10 @@ P2P network's (`/v1/p2p/networks/{network}/invites`, with its own `RevokeInvite`
   the log for 24 hours.
 - The passkey must belong to the person of the session. `assert` answers whichever live person signed, so the caller
   compares the two and refuses when they differ.
-- The snapshot keeps no time for a credential or a grant, so the age is read from the log entry that wrote it. An age
-  that is not known refuses.
+- The snapshot keeps no time for a credential or a grant, so the age is read from the log entry that gives the
+  role or the passkey now: one taken away and given again counts from the second giving, with a test for that order.
+  An age that is not known refuses. The entry's time is the word of the node that signed it; the log only refuses one
+  before the entry ahead of it or in the future, so a node with a delegated signing key is outside this rule.
 - The refusal names the reason and the way out: "this passkey is new; it can send invitations from <time>. Until then
   copy the link and send it yourself", and the same for a new admin role.
 - The journal and the admin's list show every new admin passkey, and every send with person and credential.
@@ -269,14 +271,12 @@ The proof reuses `challenge`, `spend` and `assert`, codes reuse `newCode` and `m
 - App passwords can be unavailable (security keys only, Advanced Protection, organisation policy) and are revoked
   when the account password changes. Then: the IP rule alone, or OAuth, which this RFC does not design.
 
-## Open for the owner
+## Decided by the owner (2026-12-24)
 
-1. Relay rule: allowed IP addresses and a password, or IP addresses alone (no password to hold, but any program on
-   that host could send as the domain)? Recommended: both.
-2. Should a sign-in code by email exist at all, given that it makes a mailbox a way in? Recommended: decide after the
-   invitation email has been used; if yes, off by default, never for admins, and after its own review.
-3. Should every mailed invitation need the 6-digit code? Recommended by review, and the default here: on, and an
-   admin may leave it off only for read-only testers.
+1. Build it, switched off until the operator sets it up.
+2. Relay rule: the server's IP address and a password, both.
+3. Every mailed invitation needs the 6-digit code. An admin may leave it off only for a read-only tester.
+4. A sign-in code by email is decided later, after the invitation email has been used. It is not part of this RFC's steps.
 
 ## Status log
 
@@ -285,3 +285,5 @@ The proof reuses `challenge`, `spend` and `assert`, codes reuse `newCode` and `m
   The code on mailed invitations is recommended by review: on by default. The proof is bound to the request.
 - 2026-12-24: the admin role waits 24 hours as the passkey does, the passkey must be the session person's, an unknown age
   refuses, and the refusal says how to go on.
+- 2026-12-24: the owner decided the four open points as recommended. Step 1 starts. No mail is sent before the owner
+  makes the address and its password and says so.
