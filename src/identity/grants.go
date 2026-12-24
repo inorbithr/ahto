@@ -26,7 +26,7 @@ const (
 	RoleSourceWrite  p2p.RoleSet = p2p.RoleSet(grants.SourceWrite)  // source.write: adding and syncing repositories, functions, feeds
 	RoleRunsDispatch p2p.RoleSet = p2p.RoleSet(grants.RunsDispatch) // runs.dispatch: starting an agent run, and reading its own runs
 	RoleNetworkRead  p2p.RoleSet = p2p.RoleSet(grants.NetworkRead)  // network.read: the listing calls of P2PService
-	RolePhoneLink    p2p.RoleSet = p2p.RoleSet(grants.PhoneLink)    // phone.link: the calls of PhoneLinkService
+	RolePhoneLink    p2p.RoleSet = p2p.RoleSet(grants.PhoneLink)    // phone.link: the calls of PhoneLinkService and PictureService
 )
 
 // grantBits is the role set the grant names name, or an InvalidArgument that lists the

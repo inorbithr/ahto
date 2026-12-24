@@ -12,19 +12,23 @@ import (
 
 	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
+	picturev1 "github.com/inorbithr/ahto/sdk/go/ahto/picture/v1"
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/picture/pictureservice"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 // The phone.link grant (atlas/rfc/0047, atlas/rfc/0052, issue 1580): the calls of
 // PhoneLinkService (PublishAgents, PublishStatus, PublishShares and PushTerminalFrame are publisher calls like PublishItems), met by its bit or by network.admin. read alone does not meet them, and
-// nothing in P2PService or any other service is reachable by the bit.
+// nothing in P2PService is reachable by the bit. The two picture calls declare it too
+// (TestPhoneLinkAloneMakesAPicture, which also checks the rest of the catalog).
 func TestPhoneLinkGrant(t *testing.T) {
 	f := newFixture(t)
 	sign := func(id string, roles p2p.RoleSet) *protocol.Caller {
@@ -112,6 +116,98 @@ func TestPhoneLinkGrant(t *testing.T) {
 	}
 	if _, err := ParseAgentGrants("phone.link,network.admin"); err == nil {
 		t.Error("network.admin in a list must still be refused")
+	}
+}
+
+// A caller that holds phone.link and nothing else, as the terminal app does while its owner is
+// signed out, gets a picture made and checked, and is still refused every call that needs
+// network.admin (atlas/rfc/0060, section of 2026-12-24).
+func TestPhoneLinkAloneMakesAPicture(t *testing.T) {
+	f := newFixture(t)
+	sign := func(id string, roles p2p.RoleSet) *protocol.Caller {
+		return caller(t, f.session(t, f.person(t, id, roles, "")))
+	}
+	reader, only, admin := sign("p1", RoleMember), sign("p2", RolePhoneLink), sign("p3", RoleAdmin)
+	pics, err := pictureservice.New().Local()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{
+		Version: "test", Environment: "development", Logger: f.logger,
+		Local: []protocol.Local{f.svc.Local(), pics}, Authorize: f.svc.Authorize, Recheck: f.svc.Reauthorize,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	calls := picturev1.File_ahto_picture_v1_picture_proto.Services().ByName("PictureService").Methods()
+	call := func(c *protocol.Caller, name protoreflect.Name, req proto.Message) (proto.Message, error) {
+		s, err := g.Invoke(protocol.WithCaller(t.Context(), c), "test", rpcOf(t, pictureservice.Name, calls.ByName(name)), req)
+		if err != nil {
+			return nil, err
+		}
+		defer s.Close()
+		return s.Recv()
+	}
+	for who, c := range map[string]*protocol.Caller{"phone.link only": only, "admin": admin} {
+		got, err := call(c, "Make", &picturev1.MakeRequest{Source: "flowchart LR\n  a[Agent] --> b[Gateway]\n"})
+		if err != nil {
+			t.Fatalf("Make as %s: %v", who, err)
+		}
+		var made picturev1.MakeResponse
+		remarshal(t, got, &made)
+		if len(made.GetPicture()) == 0 || made.GetMadeBy() != picturev1.MadeBy_MADE_BY_MERMAID || len(made.GetRefusals()) != 0 {
+			t.Fatalf("Make as %s: %v", who, &made)
+		}
+		got, err = call(c, "Check", &picturev1.CheckRequest{Picture: made.GetPicture()})
+		if err != nil {
+			t.Fatalf("Check as %s: %v", who, err)
+		}
+		var checked picturev1.CheckResponse
+		if remarshal(t, got, &checked); !checked.GetOk() {
+			t.Fatalf("Check as %s: %v", who, &checked)
+		}
+	}
+	for _, name := range []protoreflect.Name{"Make", "Check"} {
+		if _, err := call(reader, name, map[protoreflect.Name]proto.Message{"Make": &picturev1.MakeRequest{}, "Check": &picturev1.CheckRequest{}}[name]); status.Code(err) != codes.PermissionDenied {
+			t.Errorf("%s with read alone: %v, want PermissionDenied", name, err)
+		}
+	}
+	// The rest of the catalog: phone.link meets the phone link's own calls and these two, named
+	// here so that a new one is added on purpose, and no call that needs network.admin.
+	var other []string
+	admins := 0
+	for _, rpc := range protocol.CatalogRpcs() {
+		switch protocol.Needs(rpc) {
+		case optionsv1.Need_NEED_PHONE_LINK:
+			if svc := rpc.Method.Parent().Name(); svc != "PhoneLinkService" {
+				other = append(other, string(svc)+"."+string(rpc.Method.Name()))
+			}
+		case optionsv1.Need_NEED_ADMIN:
+			admins++
+			if _, err := f.svc.Authorize(only, rpc, nil); status.Code(err) != codes.PermissionDenied {
+				t.Errorf("%s with phone.link alone: %v, want PermissionDenied", rpc.Method.FullName(), err)
+			}
+		}
+	}
+	slices.Sort(other)
+	if want := []string{"PictureService.Check", "PictureService.Make"}; !slices.Equal(other, want) {
+		t.Errorf("outside the phone link, phone.link meets %v, want %v", other, want)
+	}
+	if admins == 0 {
+		t.Error("the catalog has no call that needs network.admin: the test lost its target")
+	}
+}
+
+// remarshal copies a message the gateway answered into its Go type.
+func remarshal(t *testing.T, from, to proto.Message) {
+	t.Helper()
+	b, err := proto.Marshal(from)
+	if err == nil {
+		err = proto.Unmarshal(b, to)
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

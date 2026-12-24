@@ -8,9 +8,10 @@
 // the phone (atlas/rfc/0060-one-picture-format-with-a-strict-checker-and-a-mermaid-subset.md).
 //
 // The terminal app calls it on its own gateway over loopback; it keeps no copy of the format.
-// Both calls are pure: they read what they are given, keep nothing and touch nothing. They
-// need a network admin while identity is on, and a gateway that is public or open to remote
-// callers without sign-in does not serve them. A picture that breaks a rule is refused whole:
+// Both calls are pure: they read what they are given, keep nothing and touch nothing. While
+// identity is on they need the grant phone.link (or a network admin), as the phone link does,
+// so the app makes a picture with its own credential while its owner is signed out. A gateway
+// that is public or open to remote callers without sign-in does not serve them. A picture that breaks a rule is refused whole:
 // the answer carries the refusals and no picture.
 
 package picturev1

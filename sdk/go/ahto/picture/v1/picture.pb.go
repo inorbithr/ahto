@@ -8,9 +8,10 @@
 // the phone (atlas/rfc/0060-one-picture-format-with-a-strict-checker-and-a-mermaid-subset.md).
 //
 // The terminal app calls it on its own gateway over loopback; it keeps no copy of the format.
-// Both calls are pure: they read what they are given, keep nothing and touch nothing. They
-// need a network admin while identity is on, and a gateway that is public or open to remote
-// callers without sign-in does not serve them. A picture that breaks a rule is refused whole:
+// Both calls are pure: they read what they are given, keep nothing and touch nothing. While
+// identity is on they need the grant phone.link (or a network admin), as the phone link does,
+// so the app makes a picture with its own credential while its owner is signed out. A gateway
+// that is public or open to remote callers without sign-in does not serve them. A picture that breaks a rule is refused whole:
 // the answer carries the refusals and no picture.
 
 package picturev1
@@ -432,8 +433,8 @@ const file_ahto_picture_v1_picture_proto_rawDesc = "" +
 	"\x0fMADE_BY_MERMAID\x10\x02\x12\x10\n" +
 	"\fMADE_BY_TEXT\x10\x032\xe8\x01\n" +
 	"\x0ePictureService\x12h\n" +
-	"\x04Make\x12\x1c.ahto.picture.v1.MakeRequest\x1a\x1d.ahto.picture.v1.MakeResponse\"#\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x16:\x01*\"\x11/v1/pictures/make\x90\x02\x01\x12l\n" +
-	"\x05Check\x12\x1d.ahto.picture.v1.CheckRequest\x1a\x1e.ahto.picture.v1.CheckResponse\"$\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x17:\x01*\"\x12/v1/pictures/check\x90\x02\x01B<Z:github.com/inorbithr/ahto/sdk/go/ahto/picture/v1;picturev1b\x06proto3"
+	"\x04Make\x12\x1c.ahto.picture.v1.MakeRequest\x1a\x1d.ahto.picture.v1.MakeResponse\"#\xc8\xf3\x18\t\x82\xd3\xe4\x93\x02\x16:\x01*\"\x11/v1/pictures/make\x90\x02\x01\x12l\n" +
+	"\x05Check\x12\x1d.ahto.picture.v1.CheckRequest\x1a\x1e.ahto.picture.v1.CheckResponse\"$\xc8\xf3\x18\t\x82\xd3\xe4\x93\x02\x17:\x01*\"\x12/v1/pictures/check\x90\x02\x01B<Z:github.com/inorbithr/ahto/sdk/go/ahto/picture/v1;picturev1b\x06proto3"
 
 var (
 	file_ahto_picture_v1_picture_proto_rawDescOnce sync.Once

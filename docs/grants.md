@@ -165,8 +165,8 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.p2p.v1.PhoneLinkService.ResolveAnswer` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.ResolvePhoneRequest` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.WatchLink` | phone.link | write, stream |
-| `ahto.picture.v1.PictureService.Check` | network.admin | read |
-| `ahto.picture.v1.PictureService.Make` | network.admin | read |
+| `ahto.picture.v1.PictureService.Check` | phone.link | read |
+| `ahto.picture.v1.PictureService.Make` | phone.link | read |
 | `ahto.security.v1.SecurityService.GetAdvisory` | read | read |
 | `ahto.security.v1.SecurityService.GetPosture` | read | read |
 | `ahto.security.v1.SecurityService.GetSources` | read | read |

@@ -160,7 +160,8 @@ this package; the app keeps no copy of the format.
   refusals[{code, path, message}]}`. It is whole or refused: on a refusal the answer carries the
   refusals and no picture or text (an answer, not an error). `Check{picture}` returns `{ok,
   refusals}` and masks nothing. Both are pure.
-- Who may call: the same rule as the phone link. Both need `network.admin` while sign-in is on; a
+- Who may call: the same rule as the phone link. Both need the grant `phone.link` or
+  `network.admin` while sign-in is on (`network.admin` alone until 2026-12-24, see the status log); a
   gateway that is public, or open to remote callers without sign-in, does not serve them
   (`picture.*` is denied). They are not MCP tools (`picture.*` is on the MCP deny list): an agent
   sends its picture through `ahto_ask` in the terminal app, which calls this service.
@@ -222,3 +223,20 @@ Numbers are in the pull request that adds this document.
   `text` reads differently. The checker still takes both spellings: refusing one would break an agent
   that sends it. A reader that joins a value and its unit itself follows the same
   rule. Diagram: art-258a4986a87427e13be7 (artifacts/diagrams/chart-text-one-space-before-the-unit-1776.json)
+- 2026-12-24: `Make` and `Check` accept `phone.link`. Asked: the terminal app ends its owner's sign-in
+  after eight hours without use, and from then on no agent could draw a diagram or put a picture in a
+  question, because both calls needed `network.admin`. Found: this record already said "the same rule as
+  the phone link", and `phone.link` was there before the service was, but the two calls declared
+  `network.admin`; no reason for the stricter choice is written down. Both calls work only on the text
+  they are given and keep nothing. The terminal app's own credential holds `phone.link` already and
+  sends `Make` with it when no person is signed in, so the app needs no change and no credential gets a
+  new grant. Decided: both declare `NEED_PHONE_LINK`; `network.admin` still meets it. Not chosen: a
+  grant of its own (one more thing to ask the owner for, with nothing gained), and no session at all (a
+  need belongs to the call and not to the loopback address, so a gateway with sign-in that is open to
+  remote callers would serve it to anyone). A public gateway, or a remote one without sign-in, still
+  leaves `picture.*` out, and so does MCP. What a holder gains: it can have a picture made, and can see
+  which of its own words are masked. Cost, timed once per case on an Apple silicon Mac: 3 to 15 ms for a
+  source of 64 KiB, 0.21 s and 27 MB allocated for the largest found, a table of almost 1 MB full of
+  words that look like keys. Many calls at once were not timed. Test:
+  `TestPhoneLinkAloneMakesAPicture` (a holder of `phone.link` alone gets a picture made and checked, a
+  reader does not, and the holder is refused every call in the catalog that needs `network.admin`).
