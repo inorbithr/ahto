@@ -23,6 +23,7 @@ var blocked = func() []block {
 		{"10.0.0.0/8", "private"},
 		{"100.64.0.0/10", "shared address space"},
 		{"127.0.0.0/8", "loopback"},
+		{"168.63.129.16/32", "cloud host service"}, // a cloud's own services, on a public address
 		{"169.254.0.0/16", "link-local"},
 		{"172.16.0.0/12", "private"},
 		{"192.0.0.0/24", "protocol assignments"},

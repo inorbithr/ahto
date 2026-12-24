@@ -976,6 +976,101 @@ provider must not start such a run before it is.
 run's first event; `Spec.Policy`; the owner override per run (`--allow-write`, `--allow-read`);
 refusing `require` with an empty `agents.run_as` at start-up; every provider.
 
+## Asking the owner before a new address (2026-12-23)
+
+Built in the gate (`src/egress/gate.go`, `ask.go`); no second proxy. Off by default: `Gate.Ask` is
+nil and nothing changes. No sandbox turns it on yet, and the only `Asker` is a test double.
+
+Diagram: art-d33a92512324ff0a3c4b (artifacts/diagrams/sandbox-gate-asks-the-owner-before-a-new-address.json)
+
+With asking on, a host or a port the lists do not allow raises a question instead of a 403. These
+targets are refused without one:
+
+- an address the gate never dials: private, loopback, link-local, metadata, the host's own, and the
+  address a cloud uses for its host services (`168.63.129.16`, a public address);
+- a name that can only be local: one label, or ending in `.localhost`, `.local`, `.localdomain`,
+  `.internal`, `.intranet`, `.corp`, `.home`, `.lan`, `.home.arpa`, `.in-addr.arpa` or `.ip6.arpa`;
+- a name whose last label starts with a digit, since it may be an address written another way;
+- a target that is neither a name nor an address.
+
+**Interface.**
+
+- `Asker.Ask(ctx, Question) (yes bool, err error)` blocks until the owner answers or `ctx` ends, at
+  `Until` or when the gate closes. It returns as soon as `ctx` ends.
+- A question the owner dismisses is a no (`false, nil`), not an error. An error means nobody
+  answered.
+- `Question` holds the ask id, run id, program, pane id (optional, passed by whoever starts the run;
+  never a pane's secret token), the project folder's name, host, port, the reason, first asked, the
+  tries so far and valid until. No resolved address, and never a path, query, header or body.
+- When the host and the port are both new, the reason names both.
+- The asker shows the full host name, its end included. It shows an `xn--` name as written, never as
+  the letters it stands for, and marks a very long or random-looking label.
+
+**Rule: the sandboxed program cannot ask in the gate's name, give an answer or read one.** The
+asker lives in the gate's process, outside the sandbox. Its channel and key never appear in the
+program's environment, files or open descriptors, and the proxy port carries no way to answer.
+`TestAskProxyPortCannotAnswer` covers the port (other methods get 405, the question stays open) and
+the proxy URL, the one thing the environment gets. Files and descriptors depend on the real asker
+and the provider; their test comes with them.
+
+**What is dialled.** No name that is not listed reaches the DNS before a yes: the program chooses
+the name, so a lookup of `<secret>.attacker.example` would deliver the secret by itself. The
+question is by name. After a yes the name is looked up like a listed one, at each request, with the
+same address check and the recheck at the dial. A lookup that fails keeps the yes. A name that
+resolves to an address the gate never dials is refused at that try only. A yes covers that name and
+port, not a name below it.
+
+**Limits.**
+
+- One question per host and port while it is open or answered. An IP address is one target however
+  it is written.
+- An owner's yes or no holds for the run.
+- A target nobody answered for is asked again at most once in 5 minutes, counted from when it was
+  last asked.
+- At most 3 questions open in a run, 10 in the gate's process, 20 different host and port pairs a
+  run may raise, and `MaxTunnels` requests waiting. Every limit is checked before a question is
+  raised: past one, the request is refused and nobody is asked.
+- A waiting request holds no tunnel slot.
+- The end of a run does not wait for the asker. An answer that comes after it changes nothing, and
+  the question counts as open until the asker returns.
+
+**What the program sees.** While the question is open: `503 ahto asked a person; try again before
+<time, UTC>`, in the status line and the body, with `Retry-After: 30`. After a no:
+`403 ahto asked a person, who said no`. When nobody answered and a new question is not yet due:
+`403 ahto asked a person and got no answer; it may ask again after <time, UTC>`. A try that is
+refused while its question is still open is not decided, so it is not told to `Decided` and is not
+in a run's list of refused hosts.
+
+**Wait.** `Asking.Wait`, 12 s by default; the question stays open 10 minutes, and a yes in that time
+lets the next try through. Measured 2026-12-23 on macOS 27 (arm64) against a local proxy that never
+answers the `CONNECT`, one run each:
+
+| Client | Gives up on the `CONNECT` answer after | Shows the refusal text |
+| --- | --- | --- |
+| pip 26.3.1 | 15 s an attempt, 6 attempts, 98 s in all | yes |
+| Go 1.27.5 `net/http`, default client | 60 s | yes |
+| curl 8.7.1 | 300 s | only with `-v` |
+| git 2.56.1 (`ls-remote`, https) | 300 s | no, only 503 |
+| Node 26.15.1 `fetch`, `NODE_USE_ENV_PROXY=1` | 301 s | no, only 503 |
+| Python 3.14.11 `urllib` | not within 330 s | yes |
+| `requests` (the copy inside pip) | not within 330 s | yes |
+
+Not measured: `httpx`, a separately installed `requests`, any client on Linux. A client with its own
+total timeout may give up sooner. The number proposed for the setting is **45 s**: under Go's 60 s
+with room to spare, far under curl, git, Node and Python. pip gives up each attempt at 15 s, but its
+tries share one question, so a yes should reach a later one (inferred, not measured against the
+gate). 12 s is under every measured limit and stays the default until Term's asker shows how fast
+an answer comes back.
+
+curl, git and Node do not show an agent the text, so whoever turns asking on also tells the agent,
+in its instructions, that a 503 from the proxy may mean a person was asked and to try again.
+
+**How long a yes lasts.** For the run. "Always" would add the host and port to the settings' list; it
+is only described here, not built.
+
+**Residual.** The names a program asks for are shown to the owner and written to the log, so a yes
+to an odd long name is itself a way out. The asker shows the full name, its end included.
+
 ## Test plan
 
 Grouped, targeted, as the repository's rules ask; heavy ones on a Linux host.
