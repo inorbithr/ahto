@@ -158,7 +158,8 @@ Not linked, because it needs types or more than one file read together:
 
 - a call without `self` to a method that the type declares in another file, such as in an extension;
 - which overload is called, and which conformance a protocol method call reaches;
-- a call on `super`, which is the parent class's method;
+- a call on `super`, which is the parent class's method (the stored call still names no symbol; the caller
+  answers read the parent since 2026-12-24, below);
 - the type of a receiver held in a variable or a property;
 - a generic initialiser written with its module (`Module.Box<Int>()`).
 
@@ -194,3 +195,150 @@ Measured because `TestSwiftLongChain` went red on a busy runner. Linux server, r
 | 480,000 | 8.40 s | 2,021 |
 
 The old test held 3.3 GB at its peak, the new one 0.35 GB. Study 0137 has the cause and the new form.
+
+### Which calls are callers (2026-12-24)
+
+Diagram: art-e91348d8aa6675615c71 (artifacts/diagrams/swift-call-links.json)
+
+**Asked.** On a real Swift app, all of its Swift in one folder, `impact` on a small file answered 3,672
+callers and 157 test files, where a text search found two other files that name its types.
+`explain_symbol X.init` listed 474 callers, of which one was right (`X(...)`), and it was not among the
+first five. Study 0155 has the cause.
+
+**Found** (main at `857ce7786`, measured 2026-12-24 on Alamofire and two other public Swift packages):
+
+- The site query linked every call with a receiver to every method of that name in any file of the
+  language, and ranked a call from the same folder as `method in package`. Every `super.init(...)` was a
+  caller of every `init`.
+- `Type(...)` was found when asking for `Type`, not for `Type.init`.
+- How an `init` is called, to decide what an unknown receiver may link:
+
+| repository | `super.init` | `self.init` | `.init` or `type(of:)` | `value.init` | `Type.init` |
+| --- | --- | --- | --- | --- | --- |
+| Alamofire | 7 | 13 | 54 | 0 | 0 |
+| swift-argument-parser | | 128 | 81 | 9, all on a metatype variable | 4 |
+| swift-nio | 30 | 99 | 578 | 0 | 15 |
+
+**Decided.** In the caller answers, for Swift only (the stored rows do not change, so nothing is parsed
+again):
+
+- `super` is a caller only of a method whose type is named in the calling class's inheritance clause. The
+  clause is read from the references before the class's first member. With no such name, it is not linked.
+- A capitalised receiver that no value of the tree is named after is that type only. `self` and `Self` are
+  the caller's type or one it inherits from, and `self.init` only the caller's type.
+- Any other receiver has no known type. The folder says nothing, because one folder can be a whole app, so
+  the row is `method by name only`. An `init` is not linked through such a receiver: a value rarely
+  constructs.
+- `Type(...)`, with no receiver or a module's, is a caller of `Type`'s `init`, ranked first.
+- A call with no receiver, `run()`, from another file is a caller of the method of the caller's own type, an
+  extension's too, or of a type named in the inheritance clause of the caller's class. Swift reads it the same
+  way: with no receiver it is `self`. No other type's method of that name is linked. See "Calls without a receiver".
+
+**Built.** `callSitesSQL` marks the rows and `swiftCalls` reads the receiver over all of them;
+`addSwiftCalls` reads types, members and inheritance names from `symbols` and `symbol_refs`. `impact`,
+`explain_symbol`, `explain_change` and `relevant_tests` all go through this query. `TestSwiftCallLinks`
+fails on main. Callers of other languages are the same as before; the
+words and the order of their tests change, see the end of this section.
+
+**Result on Alamofire** (every method and type asked):
+
+- Of the 4,299 rows of the answers that were not cut, 712 are gone: 709 calls on `super` and 3
+  `JSONSerialization.data`. One of them was right: `super.cleanup()` in `UploadRequest.swift` reaches a
+  grandparent's method. 269 `init` calls are added, of which 6 are wrong (`Result { ... }` is the
+  standard library's initialiser and is linked to the repository's extension of `Result`).
+- Two independent random samples of 100 rows, judged by reading the code, had 41 wrong before and 53
+  after. A sample of 100 cannot see a change of this size (only about 7 rows in 100 differ). Taking both
+  samples and the whole difference together, the share of wrong rows goes from about 47% to about 43%.
+  What is left is mostly calls on receivers of unknown type.
+- Among the first five rows of each answer, rows from `super` calls went from 585 of 2,213 to 13 of 1,852,
+  and the 13 are right.
+- Cost, median of 9 runs: `impact` 65 to 86 ms became 102 to 120 ms, and `explain_symbol` 112 to 129 ms
+  became 139 to 166 ms. A tree with no Swift file runs the same statement as before: the four agent benchmarks are
+  within run-to-run noise of main.
+
+**Stays unlinked or wrong.**
+
+- A `super` call to a method of a parent outside the tree. (Methods further up, and calls in an extension: solved, see
+  "Calls without a receiver".)
+- A static method called on a subclass, a protocol's static called on a conforming type, and a type alias
+  or a generic parameter as receiver.
+- An `init` reached through `.init(...)`, `type(of:)` or a metatype variable, and `Type(...)` where the
+  repository only extends a type it does not declare.
+- Two types with one name cannot be told apart. A class named in a generic constraint of the inheritance
+  clause counts as a parent. A trailing closure after a type name can match an initialiser of another
+  shape.
+- Which method a call on a value of unknown type reaches: it stays `method by name only`.
+
+**A guessed test says so, in every language.** `impact`, `explain_change` and `relevant_tests` said "calls X" of a test
+also when only the name linked the call to X. Such a test now says "may call X (by name only)", and in `explain_symbol`
+its row ends with "by name only". `impact` and `explain_change` listed tests by path; they now list the nearest first,
+as `relevant_tests` did. A call in a Rust macro that writes tests is as near as the call itself, no longer always the
+nearest. No test is added or taken away, but a cut list keeps the sure ones. `TestAGuessedTestSaysSo` holds this for Go
+and Swift.
+
+**Time on a Swift app of 721 files**, whole command with its start, median of 7: `impact` on three files 128 to 181 ms
+before and 159 to 200 ms after; `explain_symbol` of an `init` by its type 148 and 192 ms, of every `init` 172 and 210 ms.
+
+### Calls without a receiver (2026-12-24)
+
+Diagram: art-e91348d8aa6675615c71 (artifacts/diagrams/swift-call-links.json)
+
+**Asked.** On the same app, 40 names were compared with the source by hand (2026-12-24). The definition was right in 40 of
+40. The callers were right in 31, incomplete in 5 and too many in 4. The first cause of the incomplete ones: a method
+called without `self` from another file of its type.
+
+**Found.** The parser links a call with no receiver only inside one file. The caller query linked one from another file
+only when the callee is no member of a type. An extension in a second file, which is how Swift splits a large
+type, therefore had no callers: a method with 5 showed 0. The same for a helper in an extension of `XCTestCase`: used in
+22 test files, 2 shown.
+
+**Built.** `swiftBareCalls` adds these rows to `callSitesSQL`. It reads the members
+and the inheritance names that `addSwiftCalls` makes for the query, so nothing is stored and nothing is parsed again. The rows say `method of
+its type` or `method of the parent class` and are among the nearest. `TestSwiftBareCalls` fails without the rule.
+
+**Result.** The two names now show 5 callers and 23 rows. Over the files of a comparison of 22, 14 callers are
+new; all 14 were read and are right. Four rows by name only left two answers that were cut at 500 rows, in favour of four
+of the new ones. `explain_symbol` on five names, whole command, median of 7: 169 to 211 ms before, 181 to 214 ms after.
+
+The 40 names and three more that had failed, compared again line by line, before and after this rule: 31 and 34 of 43 exact,
+58 and 48 lines missing, 9 and 9 rows too many. All 10 callers added are right, none is wrong and none is gone.
+
+**Parents further up.** Only the names in the class's own inheritance clause counted at first, so a helper in an extension of
+`XCTestCase` with 30 calls showed 2: most of those test classes inherit from it through a class between. `addSwiftCalls` now
+follows the clauses by name (`swa`), at most 6 levels, which also ends a cycle. It holds for a call with no receiver, for
+`self` and for `super`. A level above the first counts only when no nearer class declares the method; without that, every
+`super.init` would be a caller of every ancestor. An extension in another file inherits as its class does. `TestSwiftParentsUp`
+has two levels, an extension, an override between and a cycle.
+
+On the same app that helper now shows its 30 uses, and six such helpers 358 instead of 239. A use of a name with two
+definitions is counted for each, as before. Of the 43 names, one has 2 callers more, both right; none is wrong. `impact` on
+the 22 files gives the same rows in the same time (152 and 153 ms), and `explain_symbol` takes 154 to 165 ms against
+160 to 170 ms.
+
+**Stays unlinked.** A method that a protocol's extension gives to a type which conforms in another extension, and a method
+called inside a nested type. Classes are followed by name, so two classes with one name share their parents above the
+first level, and for an extension in another file at the first level too. A generic argument in the clause counts as a parent:
+with `class Cell: Base<Model>`, a bare call in `Cell` can be shown as one of a method of `Model` or of its parents. Of the
+2,376 clauses of the app 2 hold a generic argument, both on a struct, which this rule does not read.
+
+### open and async as plain names (2026-12-24)
+
+Diagram: none (one function, `swiftInput`, no part changed)
+
+**Asked.** `explain_symbol` named a caller in a Swift app of 721 files "t" instead of its function.
+
+**Found.** The grammar reads `open(…)` or `async(…)` at the start of a statement as the modifier or the effect of a
+declaration. In a `switch` it then lost the class around the call: in one file 338 members had no class, and a
+`let t` of a `case` became a constant from line 4 to the end of the file. Of the 43,271 symbols of the app 367 were
+without their class, in 2 files.
+
+**Built.** `swiftInput` gives the grammar another first letter for a call of these two names, `open(set)` excepted.
+Names and positions are still cut from the source itself. `SwiftVersion` goes up by one, so that Swift files are parsed
+again and no other language is. `TestSwiftKeywordsAsNames` holds the case.
+
+**Result on the same app.** 29 symbols in one file are still without their class. That file holds comment marks in string
+literals (`"/*"`), which the grammar takes for a comment; not solved here. In 39 files more the grammar reports a
+problem at `()` as a value, such as `.success(())`; no symbol is lost there.
+
+**Cost.** 17 ms for the 17 MB of the app, 0.2 ms before, and one copy of a file that calls one of the names (170 files).
+Parsing 120 of its files: 517 to 617 ms before, 521 to 547 ms after, which is noise.

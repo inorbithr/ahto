@@ -62,7 +62,7 @@ const JavaScriptVersion = TreeSitterVersion + 3
 
 // SwiftVersion is Swift's own: a change of what Swift gives raises it, so that no other
 // language parses again.
-const SwiftVersion = TreeSitterVersion
+const SwiftVersion = TreeSitterVersion + 1
 
 // versionOf is the extraction version that parses lang today.
 func versionOf(lang string) int {
