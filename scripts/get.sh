@@ -8,8 +8,8 @@
 #   sh scripts/get.sh --from dist                  the release `mise run release` wrote to dist/
 #   sh scripts/get.sh --binary dist/ahto           install a binary you built (scripts/install.sh)
 #
-# A release is one archive per target named ahto-<os>-<arch>.tar.gz, holding one file
-# (ahto-<os>-<arch>/ahto), with SHA256SUMS beside them: on GitHub (.github/workflows/release.yml),
+# A release is one archive per target named ahto-<os>-<arch>.tar.gz, holding
+# ahto-<os>-<arch>/ahto and its licence texts, with SHA256SUMS beside them: on GitHub (.github/workflows/release.yml),
 # or in dist/ from `mise run release`. The archive is checked against SHA256SUMS before it is
 # opened; a release without the sum is refused. This script needs only sh, curl or wget, tar,
 # and sha256sum or shasum.

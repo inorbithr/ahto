@@ -35,6 +35,17 @@ Issue 1837: make `TestInviteCodeTriesRace` catch a missing admit flag in the try
 
 The hook proves the two orderings of one right code against the wrong ones; interleavings inside the metadata file write are not covered. Linux CI is the arbiter.
 
+# Addendum 2026-12-23: a ratio of two times on a starved machine
+
+Diagram: none (tests, no part changed)
+
+`TestTablesOfManyItems` failed once in CI and once on a busy laptop: four times the items took 13.9 times as long. Measured on
+a Linux server, the parse of one line of 25,000 to 400,000 items takes 0.16 to 2.4 s, exactly in step with the size, also with
+eight processes at once. In the CI run all three tries of the larger size were slow and the smaller one was not: the test
+timed three of one size, then three of the other. Now `TimeFitsSize` times both sizes in turn, keeps the shortest of each and
+goes on for up to eight rounds until the ratio fits. The shortest times only get nearer to the true ones, so more rounds do
+not hide a parse that looks through everything for each item. The two tests that compared times use it.
+
 # Addendum 2026-12-23: the port of a closed server was given to the next one
 
 Diagram: art-8830fe0fcd673b0987c0 (artifacts/diagrams/dead-server-port.json)
@@ -45,6 +56,15 @@ dead address answers. `cli/identity_test.go`, `src/agenttap/tap_test.go` and
 `src/objstore/multipart_test.go` had the same pattern.
 
 All four now use `127.0.0.1:1`, which nobody serves, as many other tests do.
+
+# Addendum 2026-12-23: a step and its own parts were added up
+
+Diagram: none (one test, no part changed)
+
+`TestHeadLoadStepsLogged` failed once in CI: the whole load took 193 ms, "below the sum of the steps" of 202 ms. The steps
+`rust_lock_wait`, `rust_count` and `rust_derive` are parts of the step `rust` (`src/query/rustmod.go`), so their time was
+added twice. The rest of the load is usually longer than that and hid it. The test now leaves the parts out of the sum. The
+product did not change.
 
 # Addendum 2026-12-23: a frame the phone already has still counted as queued
 
@@ -58,3 +78,42 @@ the old test fails with that text in the first run and the new one passes ten of
 
 The test now waits for the first frame before it pushes the second. That a refusal counts against the
 frames of another view of the same phone is a fault of its own and is fixed apart from this.
+
+# Addendum 2026-12-23: a request that compiled a module met the limit of one call
+
+Diagram: none (one test, no part changed)
+
+`TestRemoteFunctionTestNeedsToken/not_public` failed again in CI (issue 1668) with `504 deadline_exceeded`, on a pull
+request that changes no Go file. The call that must succeed uploads a Go module of 2 to 3 MB, and the gateway compiled it
+inside the request. With the race detector on a slow runner (the `cli` package took 1,053 s there, 561 to 796 s in three
+green runs of the same day) that took longer than the 30 s one call may take.
+
+How long a compile takes is not what the test is about, so it now compiles the module first, with no limit, in the folder
+where the gateway keeps compiled modules, and the request only loads it. The gateway's limit is unchanged, and the call
+without the token must still be refused with 403. The test logs how long the call took.
+
+Measured on a laptop with both builds held to the slow cores (`GOMAXPROCS=2`, background priority, race detector), ten runs
+each, side by side: the call took 24.9 to 56.1 s before, and four of ten runs failed with that text; it takes 1.2 to 2.5 s
+now, and all ten pass.
+
+# Addendum 2026-12-24: a test that searched a program for two words
+
+Diagram: none (one test, no part changed)
+
+Main's check failed at 530c14de in `install:test` with "--force did not replace the unreadable one"; the
+other 45 checks passed. The installer had replaced the file. `scripts/install-test.sh` decided that by
+searching the installed `ahto` for `exit 7`, the text of its own stub. The program carries the web app when
+`ui/app/dist` was built before it (`scripts/lib/webui-sync.sh`), the web app carries the docs, and
+`docs/development.md` says "exit 75". The checks run side by side: in that run three of them had copied the
+web app in before this test built its program. In a run with another order the test passes.
+
+Reproduced on one Mac at 530c14de: a program without the web app does not hold the text and the old test
+passes, a program with it holds the text on 4 lines and the old test fails with the same message. A Linux
+build without the web app passes too.
+
+The line above it, "an unreadable ahto was replaced", had the same fault the other way round: with the web
+app in the program it would have passed on a replaced file. Both now compare whole files with `cmp`: the
+stub before, the real program after. No other script in `scripts/` searches a built `ahto` for a word.
+
+A pull request did not show it because `install:test` runs only when its own six inputs change. That stays:
+the result no longer depends on what the program contains.

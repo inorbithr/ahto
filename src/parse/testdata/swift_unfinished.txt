@@ -1,0 +1,20 @@
+#!/usr/bin/env swift
+import Foule import struct Shapes.Circle
+
+/// A shape.
+ift
+import Foule import struct Shapes.Circle
+
+/// A shape.
+public protocol Shape: AnyObject {
+    associatedtype Unit = Double
+    var area: Double { get }
+    func draw(on canvas: inout Canvas, at point: (x: Int, y: Int)) throws -> Bool
+    init(tor
+open class Canvas<T: Shape> where T.Unit == Double {
+    public private(set) var items: [T] = []
+    static let shared =set) var items: [T] = []
+    static let shared = Canvas<Circle>()
+    var size: CGSize = .zero { didSet { redraw() } }
+    var total: Double {
+        items.map

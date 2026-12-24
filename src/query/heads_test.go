@@ -267,3 +267,64 @@ func TestHeadReachConcurrent(t *testing.T) {
 		t.Errorf("head_reach has %v rows, want %d (one fill)", r.Rows[0][0], want)
 	}
 }
+
+// A call is found however SQL lets it be written: a missed one answers no rows and no error.
+// The repository is crawled and not derived, so head_files has to walk its head.
+func TestCallSpellings(t *testing.T) {
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "a.txt", "one\n", "one")
+	w := laketest.TempLake(t)
+	in, err := crawl.ResolveInputs(w.Settings(), []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := crawl.Crawl(t.Context(), w, in[0], crawl.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := laketest.ReopenRead(t, w)
+	ne, err := Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _, err := ne.Select(t.Context(), "SELECT display_name FROM repositories", 1)
+	_ = ne.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, _ := n.Rows[0][0].(string)
+	for _, c := range []struct{ fn, id, rest string }{
+		{"head_files", res.RepoID, ""},
+		{"commits_of", res.RepoID, ", 'head'"},
+		{"commits_of", res.RepoID, ", 'main'"},
+		{"commits_of", name, ", 'head'"},
+		{"commits_of", name, ""},
+	} {
+		lit := "'" + c.id + "'" + c.rest
+		qs := []string{
+			c.fn + "(" + lit + ")",
+			strings.ToUpper(c.fn) + " ( " + lit + " )",
+			`"` + c.fn + `"(` + lit + ")",
+			c.fn + " /* a ' b */ (" + lit + ")",
+			c.fn + " -- c\n(" + lit + ")",
+			c.fn + "(/* c */ '" + c.id + "' /* d */" + c.rest + " -- e\n)",
+		}
+		if c.id == res.RepoID && c.rest != ", 'main'" { // these fall back to every repository, by id
+			qs = append(qs, c.fn+"(E'"+c.id+"'"+c.rest+")", c.fn+"($$"+c.id+"$$"+c.rest+")", c.fn+" /* /* nested */ */ ("+lit+")")
+		}
+		for _, q := range qs {
+			// An engine of its own: a call before would have filled the table.
+			e, err := Open(t.Context(), l)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, _, err := e.Select(t.Context(), "SELECT count(*) FROM "+q, 1)
+			_ = e.Close()
+			if err != nil {
+				t.Errorf("%q: %v", q, err)
+			} else if r.Rows[0][0] != int64(1) {
+				t.Errorf("%q answers %v rows, want 1", q, r.Rows[0][0])
+			}
+		}
+	}
+}

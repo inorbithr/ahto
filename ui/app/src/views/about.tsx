@@ -296,8 +296,8 @@ export function AboutSystem({ g, error }: { g: Gateway | null; error: string | n
             <span className="text-muted-foreground font-mono text-[12px]">atlas/</span> folder.
           </li>
           <li className="text-muted-foreground">
-            Third-party licences are listed in the repository's <span className="font-mono text-[12px]">go.mod</span> and{" "}
-            <span className="font-mono text-[12px]">ui/app/package.json</span>; the repository has no licence file yet.
+            ahto is Apache-2.0. The licence texts of the third-party parts come with every release, in{" "}
+            <span className="font-mono text-[12px]">THIRD_PARTY_LICENSES.txt</span>.
           </li>
         </ul>
       </Card>

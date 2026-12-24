@@ -65,6 +65,12 @@ func runRestart(t *testing.T, rs *restarter, public string, check func(h http.Ha
 // runGateway builds the gateway as `ahto serve` does and hands it to check.
 func runGateway(t *testing.T, rs *restarter, public string, check func(g *protocol.Gateway)) {
 	t.Helper()
+	runGatewayOn(t, rs, public, t.TempDir(), check)
+}
+
+// runGatewayOn is runGateway over the lake folder the test gives.
+func runGatewayOn(t *testing.T, rs *restarter, public, lakeDir string, check func(g *protocol.Gateway)) {
+	t.Helper()
 	t.Setenv(EnvPrefix+"PUBLIC", public)
 	o := Options{EnvPrefix: EnvPrefix}
 	cmd := &ucli.Command{
@@ -83,7 +89,7 @@ func runGateway(t *testing.T, rs *restarter, public string, check func(g *protoc
 			return nil
 		},
 	}
-	if err := cmd.Run(t.Context(), []string{"ahto", "--lake", t.TempDir()}); err != nil {
+	if err := cmd.Run(t.Context(), []string{"ahto", "--lake", lakeDir}); err != nil {
 		t.Fatal(err)
 	}
 }

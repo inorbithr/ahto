@@ -1,0 +1,215 @@
+{
+  "artifact": "art-b2bbb75a6a58e5499ae7",
+  "edges": [
+    {
+      "from": "mod",
+      "label": "linked via cgo",
+      "style": "flow",
+      "to": "ts"
+    },
+    {
+      "from": "lang",
+      "label": "routes .swift",
+      "style": "call",
+      "to": "ts"
+    },
+    {
+      "from": "ts",
+      "label": "asks first",
+      "style": "call",
+      "to": "guard"
+    },
+    {
+      "from": "ts",
+      "label": "tree",
+      "style": "data",
+      "to": "rules"
+    },
+    {
+      "from": "rules",
+      "label": "receiver",
+      "state": "new",
+      "style": "call",
+      "to": "call"
+    },
+    {
+      "from": "reparse",
+      "label": "asks",
+      "style": "call",
+      "to": "lang"
+    },
+    {
+      "from": "ts",
+      "label": "writes",
+      "style": "data",
+      "to": "lake"
+    },
+    {
+      "from": "lake",
+      "label": "calls",
+      "style": "data",
+      "to": "modrule"
+    },
+    {
+      "from": "modrule",
+      "label": "callers",
+      "style": "data",
+      "to": "tests"
+    },
+    {
+      "from": "lake",
+      "label": "test marks",
+      "style": "data",
+      "to": "tests"
+    },
+    {
+      "from": "lake",
+      "label": "read by",
+      "style": "data",
+      "to": "ans"
+    },
+    {
+      "from": "tests",
+      "label": "relevant tests",
+      "style": "data",
+      "to": "ans"
+    },
+    {
+      "from": "rfc",
+      "label": "records choice",
+      "style": "learn",
+      "to": "mod"
+    }
+  ],
+  "height": 340,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "alex-pinkus, pinned generated files",
+      "h": 64,
+      "id": "mod",
+      "kind": "cloud",
+      "name": "Swift grammar module",
+      "w": 220,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": ".swift",
+      "h": 64,
+      "id": "lang",
+      "kind": "app",
+      "name": "languages.go",
+      "w": 180,
+      "x": 290,
+      "y": 20
+    },
+    {
+      "detail": "one place for every parse",
+      "h": 64,
+      "id": "ts",
+      "kind": "app",
+      "name": "tree-sitter parser",
+      "w": 220,
+      "x": 520,
+      "y": 20
+    },
+    {
+      "detail": "newline at end, no zero byte, bounded parse",
+      "h": 64,
+      "id": "guard",
+      "kind": "gateway",
+      "name": "Swift input guard",
+      "w": 220,
+      "x": 780,
+      "y": 20
+    },
+    {
+      "detail": "symbols incl. init and subscript, calls, exported, tests",
+      "h": 64,
+      "id": "rules",
+      "kind": "app",
+      "name": "Swift rules",
+      "state": "changed",
+      "w": 220,
+      "x": 780,
+      "y": 140
+    },
+    {
+      "detail": "method on a value = value; super not self",
+      "h": 64,
+      "id": "call",
+      "kind": "app",
+      "name": "Shared call rule",
+      "state": "changed",
+      "w": 210,
+      "x": 20,
+      "y": 260
+    },
+    {
+      "detail": "SwiftVersion: Swift files only",
+      "h": 64,
+      "id": "reparse",
+      "kind": "app",
+      "name": "Re-parse",
+      "state": "changed",
+      "w": 180,
+      "x": 290,
+      "y": 140
+    },
+    {
+      "detail": "symbols, calls",
+      "h": 64,
+      "id": "lake",
+      "kind": "db",
+      "name": "Lake",
+      "w": 180,
+      "x": 540,
+      "y": 140
+    },
+    {
+      "detail": "a bare name reaches its module and the module's tests",
+      "h": 64,
+      "id": "modrule",
+      "kind": "app",
+      "name": "Swift module rule",
+      "w": 210,
+      "x": 260,
+      "y": 260
+    },
+    {
+      "detail": "XCTest and Swift Testing",
+      "h": 64,
+      "id": "tests",
+      "kind": "test",
+      "name": "Test selection",
+      "w": 180,
+      "x": 540,
+      "y": 260
+    },
+    {
+      "detail": "definition, callers, tests, impact, canvas",
+      "h": 64,
+      "id": "ans",
+      "kind": "web",
+      "name": "Answers",
+      "w": 220,
+      "x": 780,
+      "y": 260
+    },
+    {
+      "detail": "decision and results",
+      "h": 64,
+      "id": "rfc",
+      "kind": "file",
+      "name": "RFC 0069",
+      "state": "changed",
+      "w": 220,
+      "x": 20,
+      "y": 140
+    }
+  ],
+  "text": "Swift grammar module (alex-pinkus, pinned generated files)\nlanguages.go (.swift)\ntree-sitter parser (one place for every parse)\nSwift input guard (newline at end, no zero byte, bounded parse)\nSwift rules (symbols incl. init and subscript, calls, exported, tests) (changed)\nShared call rule (method on a value = value; super not self) (changed)\nRe-parse (SwiftVersion: Swift files only) (changed)\nLake (symbols, calls)\nSwift module rule (a bare name reaches its module and the module's tests)\nTest selection (XCTest and Swift Testing)\nAnswers (definition, callers, tests, impact, canvas)\nRFC 0069 (decision and results) (changed)\nSwift grammar module → tree-sitter parser: linked via cgo\nlanguages.go → tree-sitter parser: routes .swift\ntree-sitter parser → Swift input guard: asks first\ntree-sitter parser → Swift rules: tree\nSwift rules → Shared call rule: receiver (new)\nRe-parse → languages.go: asks\ntree-sitter parser → Lake: writes\nLake → Swift module rule: calls\nSwift module rule → Test selection: callers\nLake → Test selection: test marks\nLake → Answers: read by\nTest selection → Answers: relevant tests\nRFC 0069 → Swift grammar module: records choice",
+  "title": "ahto parses Swift",
+  "width": 1016
+}

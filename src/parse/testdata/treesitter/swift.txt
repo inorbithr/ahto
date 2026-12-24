@@ -1,0 +1,94 @@
+sym 0 interface Shape in=- exported sig=- lines=4..5 doc=A shape.
+sym 1 field area in=Shape exported sig=-
+sym 2 interface_method draw in=Shape exported sig=(at point: Int) throws -> Bool
+sym 3 type Canvas in=- exported sig=-
+sym 4 field items in=Canvas exported sig=-
+sym 5 constant shared in=Canvas sig=-
+sym 6 field total in=Canvas sig=-
+sym 7 method init in=Canvas sig=(items: [T])
+sym 8 method deinit in=Canvas sig=-
+sym 9 method subscript in=Canvas sig=(index: Int) -> T
+sym 10 method redraw in=Canvas exported sig=()
+sym 11 method reset in=Canvas sig=()
+sym 12 struct Circle in=- sig=-
+sym 13 field radius in=Circle sig=-
+sym 14 field area in=Circle sig=-
+sym 15 method draw in=Circle sig=(at point: Int) -> Bool
+sym 16 type Node in=- exported sig=-
+sym 17 constant leaf in=Node exported sig=-
+sym 18 constant branch in=Node exported sig=-
+sym 19 constant empty in=Node exported sig=-
+sym 20 struct Inner in=Node sig=-
+sym 21 type Store in=- sig=-
+sym 22 field cache in=Store sig=-
+sym 23 method key in=Store sig=(for url: URL) async -> String
+sym 24 field summary in=Canvas exported sig=-
+sym 25 method each in=Canvas exported sig=()
+sym 26 method hidden in=Canvas sig=()
+sym 27 type Handler in=- sig=-
+sym 28 function helper in=- sig=(_ a: Int, two: Int) -> Int lines=51..52 doc=Adds one.
+sym 29 constant limit in=- sig=-
+sym 30 type CanvasTests in=- sig=-
+sym 31 method testRedraw in=CanvasTests sig=()
+imp Foundation alias=- name=Foundation
+imp XCTest alias=- name=XCTest
+imp  alias=- name=testRedraw
+call Canvas qual=- path=- same_file target=3 caller=- args=0
+call reduce qual=- path=- value target=- caller=6 args=2
+call map qual=items path=- none target=- caller=6 args=1
+call init qual=super path=- none target=- caller=7 args=0
+call cleanup qual=- path=- none target=- caller=8 args=0
+call draw qual=item path=- none target=- caller=10 args=1
+call async qual=DispatchQueue.main path=- none target=- caller=10 args=1
+call redraw qual=self path=- same_file target=10 caller=10 args=0
+call helper qual=- path=- same_file target=28 caller=10 args=2
+call reset qual=Canvas path=- same_file target=11 caller=10 args=0
+call fetch qual=- path=- none target=- caller=23 args=1
+call forEach qual=items path=- none target=- caller=25 args=1
+call print qual=- path=- predeclared target=- caller=25 args=1
+call each qual=self path=- same_file target=25 caller=26 args=0
+call stringify qual=- path=- none target=- caller=26 args=1
+call stringify qual=- path=- none target=- caller=26 args=1
+call Circle qual=- path=- same_file target=12 caller=28 args=1
+call leaf qual=- path=- value target=- caller=28 args=1
+call withLock qual=- path=- none target=- caller=28 args=2
+call stop qual=- path=- none target=- caller=28 args=0
+call redraw qual=- path=- value target=- caller=31 args=0
+call Canvas qual=- path=- same_file target=3 caller=31 args=1
+ref Double qual=- path=- none target=- in=0
+ref Int qual=- path=- none target=- in=0
+ref Bool qual=- path=- none target=- in=0
+ref Shape qual=- path=- same_file target=0 in=3
+ref Base qual=- path=- none target=- in=3
+ref T qual=- path=- none target=- in=3
+ref Canvas qual=- path=- same_file target=3 in=3
+ref Circle qual=- path=- same_file target=12 in=3
+ref Double qual=- path=- none target=- in=3
+ref T qual=- path=- none target=- in=3
+ref Int qual=- path=- none target=- in=3
+ref T qual=- path=- none target=- in=3
+ref DispatchQueue qual=- path=- none target=- in=3
+ref Canvas qual=- path=- same_file target=3 in=3
+ref Shape qual=- path=- same_file target=0 in=12
+ref Double qual=- path=- none target=- in=12
+ref Double qual=- path=- none target=- in=12
+ref Int qual=- path=- none target=- in=12
+ref Bool qual=- path=- none target=- in=12
+ref Int qual=- path=- none target=- in=16
+ref String qual=- path=- none target=- in=21
+ref Data qual=- path=- none target=- in=21
+ref URL qual=- path=- none target=- in=21
+ref String qual=- path=- none target=- in=21
+ref Canvas qual=- path=- same_file target=3 in=-
+ref String qual=- path=- none target=- in=24
+ref Result qual=- path=- none target=- in=27
+ref Int qual=- path=- none target=- in=27
+ref Error qual=- path=- none target=- in=27
+ref Void qual=- path=- none target=- in=27
+ref Int qual=- path=- none target=- in=28
+ref Int qual=- path=- none target=- in=28
+ref Int qual=- path=- none target=- in=28
+ref Node qual=- path=- same_file target=16 in=28
+ref XCTestCase qual=- path=- none target=- in=30
+comment line line 4 owner=0
+comment line line 51 owner=28

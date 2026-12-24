@@ -115,6 +115,16 @@ class SourceServiceStub:
                 request_serializer=ahto_dot_source_dot_v1_dot_source__pb2.WatchSnapshotsRequest.SerializeToString,
                 response_deserializer=ahto_dot_source_dot_v1_dot_source__pb2.WatchSnapshotsResponse.FromString,
                 _registered_method=True)
+        self.GetPulls = channel.unary_unary(
+                '/ahto.source.v1.SourceService/GetPulls',
+                request_serializer=ahto_dot_source_dot_v1_dot_source__pb2.GetPullsRequest.SerializeToString,
+                response_deserializer=ahto_dot_source_dot_v1_dot_source__pb2.GetPullsResponse.FromString,
+                _registered_method=True)
+        self.WatchPulls = channel.unary_stream(
+                '/ahto.source.v1.SourceService/WatchPulls',
+                request_serializer=ahto_dot_source_dot_v1_dot_source__pb2.WatchPullsRequest.SerializeToString,
+                response_deserializer=ahto_dot_source_dot_v1_dot_source__pb2.WatchPullsResponse.FromString,
+                _registered_method=True)
         self.StreamFileStats = channel.unary_stream(
                 '/ahto.source.v1.SourceService/StreamFileStats',
                 request_serializer=ahto_dot_source_dot_v1_dot_source__pb2.StreamFileStatsRequest.SerializeToString,
@@ -390,6 +400,26 @@ class SourceServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetPulls(self, request, context):
+        """Where the pull requests of a GitHub repository listed in source.pulls.repos stand: the
+        open ones and those closed in the last day, or the named ones however old. It reads
+        GitHub now, unless a read under 5 seconds old held what is asked. A repository that is
+        not listed is not found.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def WatchPulls(self, request, context):
+        """Streams the state of the pull requests of a repository, as GetPulls answers it: first
+        all of them, then after each read, once a minute, those that differ, often none, with
+        the time of that read. ahto reads GitHub only while somebody listens. State, not
+        events: what happened between two reads is not told apart.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def StreamFileStats(self, request, context):
         """Streams every file of the tree of a commit under a path, by path, with the fields of
         ListFileStats, in chunks, as DuckDB reads them: the first chunk arrives before the
@@ -625,6 +655,16 @@ def add_SourceServiceServicer_to_server(servicer, server):
                     servicer.WatchSnapshots,
                     request_deserializer=ahto_dot_source_dot_v1_dot_source__pb2.WatchSnapshotsRequest.FromString,
                     response_serializer=ahto_dot_source_dot_v1_dot_source__pb2.WatchSnapshotsResponse.SerializeToString,
+            ),
+            'GetPulls': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetPulls,
+                    request_deserializer=ahto_dot_source_dot_v1_dot_source__pb2.GetPullsRequest.FromString,
+                    response_serializer=ahto_dot_source_dot_v1_dot_source__pb2.GetPullsResponse.SerializeToString,
+            ),
+            'WatchPulls': grpc.unary_stream_rpc_method_handler(
+                    servicer.WatchPulls,
+                    request_deserializer=ahto_dot_source_dot_v1_dot_source__pb2.WatchPullsRequest.FromString,
+                    response_serializer=ahto_dot_source_dot_v1_dot_source__pb2.WatchPullsResponse.SerializeToString,
             ),
             'StreamFileStats': grpc.unary_stream_rpc_method_handler(
                     servicer.StreamFileStats,
@@ -1238,6 +1278,60 @@ class SourceService:
             '/ahto.source.v1.SourceService/WatchSnapshots',
             ahto_dot_source_dot_v1_dot_source__pb2.WatchSnapshotsRequest.SerializeToString,
             ahto_dot_source_dot_v1_dot_source__pb2.WatchSnapshotsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetPulls(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.source.v1.SourceService/GetPulls',
+            ahto_dot_source_dot_v1_dot_source__pb2.GetPullsRequest.SerializeToString,
+            ahto_dot_source_dot_v1_dot_source__pb2.GetPullsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def WatchPulls(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/ahto.source.v1.SourceService/WatchPulls',
+            ahto_dot_source_dot_v1_dot_source__pb2.WatchPullsRequest.SerializeToString,
+            ahto_dot_source_dot_v1_dot_source__pb2.WatchPullsResponse.FromString,
             options,
             channel_credentials,
             insecure,

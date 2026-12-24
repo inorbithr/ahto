@@ -2,6 +2,7 @@ package source
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1372,6 +1373,59 @@ func TestRelevantTestsOtherFolderCSharpBareJSMacroRust(t *testing.T) {
 	}
 }
 
+// swiftFixture is a Swift package of two modules' tests over one module's sources, with a
+// comment, so a lake of it has a file of every table.
+func swiftFixture(t *testing.T) string {
+	t.Helper()
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "Sources/App/Calc.swift", "public func add(_ a: Int) -> Int { a + 1 }\n\n// TODO: subtract\n", "calc")
+	gittest.Commit(t, w, "Sources/App/Inline.swift", "import Testing\n\n@Test func adds() { _ = add(1) }\n\nfunc notATest() { _ = add(2) }\n", "inline")
+	gittest.Commit(t, w, "Tests/AppTests/CalcTests.swift", "import XCTest\n\nfinal class CalcTests: XCTestCase {\n    func testAdd() { _ = add(1) }\n}\n", "xctest")
+	gittest.Commit(t, w, "Tests/OtherTests/OtherTests.swift", "import XCTest\n\nfinal class OtherTests: XCTestCase {\n    func testOther() { _ = add(3) }\n}\n", "other module")
+	gittest.Commit(t, w, "Sources/App/Mode.swift", "public enum Mode { case fast }\n", "mode")
+	gittest.Commit(t, w, "Tests/AppTests/ModeTests.swift", "import XCTest\n\nfinal class ModeTests: XCTestCase {\n    func testFast() { _ = Mode.fast }\n}\n", "member read")
+	gittest.Git(t, w, "tag", "v1")
+	return w
+}
+
+// TestRelevantTestsSwift: a Swift test is linked by its call, in a file named for tests or,
+// for a @Test function, in any file; a bare call reaches the definition across the folders
+// of one module (Sources/App from Tests/AppTests), not from another module's tests; no
+// command is made up for it.
+func TestRelevantTestsSwift(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := swiftFixture(t)
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	rows, err := runTool(t, f, "relevant_tests", map[string]string{"name": "add"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []map[string]string{
+		{"path": "Tests/AppTests/CalcTests.swift", "test": "CalcTests.testAdd"},
+		{"path": "Sources/App/Inline.swift", "test": "adds"},
+	} {
+		if !has(rows, want) {
+			t.Errorf("relevant_tests of add lacks %v: %v", want, rows)
+		}
+	}
+	for _, r := range rows {
+		if r["test"] == "notATest" || r["path"] == "Tests/OtherTests/OtherTests.swift" || r["command"] != "" {
+			t.Errorf("relevant_tests of add: %v", r)
+		}
+	}
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"name": "Mode"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (map[string]string{"path": "Tests/AppTests/ModeTests.swift", "test": "ModeTests"}); !has(rows, want) {
+		t.Errorf("relevant_tests of Mode lacks %v: %v", want, rows)
+	}
+}
+
 // TestRelevantTestsTypesAndMacros (issues 922, 923, 924): relevant_tests links a C# test to a
 // type named by its name (ahto defines no C# type), a file of several C# types by each of them,
 // a Kotlin test in another folder by package and class (the same package or an import, not
@@ -1894,8 +1948,8 @@ func TestSitesGatedByLanguage(t *testing.T) {
 		"refs":  func(l langs, n string) string { return refSitesSQL(l, n, headBlobs{}) },
 	} {
 		q := func(l langs) string { return site(l, "") }
-		if n := strings.Count(site(langs{js: true, rs: true}, "it's"), " = 'it''s'"); n != 3 {
-			t.Errorf("%s: the name filters %d of the 3 branches", name, n)
+		if n := strings.Count(site(langs{js: true, rs: true, sw: true}, "it's"), " = 'it''s'"); n != 4 {
+			t.Errorf("%s: the name filters %d of the 4 branches", name, n)
 		}
 		if all := q(langs{js: true, rs: true}); strings.Contains(all, "c.callee = '") || strings.Contains(all, "x.name = '") {
 			t.Errorf("%s: no name must add no filter", name)
@@ -2054,9 +2108,27 @@ func TestExplainSymbolScansTheNameOnce(t *testing.T) {
 // TestAgentAnswersDoNotDependOnTheHeadIndex checks that the questions about a file, a diff or a
 // name answer the same rows with the head uses index (which names the files to read) as without
 // it (which reads the tables whole), and that with it no question reads calls or symbol_refs whole.
+// The Swift tree runs the branch of the site queries only a tree with Swift has.
 func TestAgentAnswersDoNotDependOnTheHeadIndex(t *testing.T) {
 	t.Parallel()
-	srv, id := benchServer(t, agentFixture(t))
+	t.Run("go", func(t *testing.T) {
+		t.Parallel()
+		sameWithoutHeadIndex(t, agentFixture(t), "pkg/a", []string{"Open", "Run", "T.Run", "helper", "First", "T", "Nope"},
+			"--- a/pkg/a/a.go\n+++ b/pkg/a/a.go\n@@ -11,3 +11,3 @@\n-x\n+y\n", 3)
+	})
+	t.Run("swift", func(t *testing.T) {
+		t.Parallel()
+		sameWithoutHeadIndex(t, swiftFixture(t), "Sources/App", []string{"add", "adds", "Mode", "testAdd", "CalcTests", "Nope"},
+			"--- a/Sources/App/Calc.swift\n+++ b/Sources/App/Calc.swift\n@@ -1 +1 @@\n-x\n+y\n", 1)
+	})
+}
+
+// sameWithoutHeadIndex compares every agent tool's answers over the repository w: names are
+// asked by themselves and the first one in dir too, then diff and each path. Every tool must
+// answer minRows rows or more in all.
+func sameWithoutHeadIndex(t *testing.T, w, dir string, symbols []string, diff string, minRows int) {
+	t.Helper()
+	srv, id := benchServer(t, w)
 	st, release, err := srv.acquire(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -2090,38 +2162,71 @@ func TestAgentAnswersDoNotDependOnTheHeadIndex(t *testing.T) {
 	}); err != nil || len(paths) == 0 {
 		t.Fatal(len(paths), err)
 	}
-	asks := []map[string]string{{"name": "Open"}, {"paths": strings.Join(paths, ",")}}
-	for _, p := range paths {
-		asks = append(asks, map[string]string{"path": p})
+	names := []map[string]string{{"name": symbols[0], "path": dir}}
+	for _, n := range symbols {
+		names = append(names, map[string]string{"name": n})
 	}
-	rows := 0
-	for name, tool := range map[string]agentTool{"impact": impact, "relevant_tests": relevantTests} {
-		for _, args := range asks {
-			args["limit"] = "50"
+	changes := []map[string]string{{"paths": strings.Join(paths, ",")}, {"diff": diff}}
+	for _, p := range paths {
+		changes = append(changes, map[string]string{"path": p})
+	}
+	// Every tool agentTools registers: the ones of a name, of a change, or both.
+	both := append(slices.Clone(names), changes...)
+	tools := map[string]struct {
+		build agentTool
+		asks  []map[string]string
+	}{
+		"explain_symbol": {explainSymbol, names}, "symbol_history": {symbolHistory, names}, "similar_code": {similarCode, names},
+		"impact": {impact, both}, "explain_change": {explainChange, both}, "relevant_tests": {relevantTests, both},
+	}
+	var registered []string
+	for _, b := range srv.agentTools() {
+		if !strings.HasPrefix(b.Name, "run_") { // the run tools read the run log, not the lake's tables
+			registered = append(registered, b.Name)
+		}
+	}
+	for _, name := range registered {
+		if _, ok := tools[name]; !ok {
+			t.Errorf("%s is not compared here", name)
+		}
+	}
+	swift := false // a query had the Swift branch
+	read := regexp.MustCompile(`(?:FROM|JOIN) (calls|symbol_refs|symbols|imports|blob_contents|comments)\b`)
+	for name, tool := range tools {
+		rows := 0
+		for _, ask := range tool.asks {
+			args := maps.Clone(ask)
+			maps.Copy(args, map[string]string{"limit": "50", "min_score": "50", "changes": "changed", "tests": "all", "signatures": "yes"})
 			var got [2][][]any
 			for i, r := range []*query.Repo{without, with} {
-				n, err := agentQuery(tool)(t.Context(), r, c, function.BuiltinCall{Args: args})
+				n, err := agentQuery(tool.build)(t.Context(), r, c, function.BuiltinCall{Args: args})
 				if err != nil {
-					t.Fatal(name, args, err)
+					t.Fatal(name, ask, err)
 				}
-				if whole := regexp.MustCompile(`JOIN (calls|symbol_refs) `).MatchString(n.SQL); whole == (r == with) {
-					t.Errorf("%s %v: reads a table whole: %v, with the index: %v", name, args, whole, r == with)
+				swift = swift || strings.Contains(n.SQL, swiftOf("c", "cf.path"))
+				for _, m := range read.FindAllStringSubmatch(n.SQL, -1) {
+					if narrowed := strings.Contains(n.SQL, m[1]+" AS NOT MATERIALIZED ("); narrowed != (r == with) {
+						t.Errorf("%s %v: %s narrowed: %v, with the index: %v", name, ask, m[1], narrowed, r == with)
+					}
 				}
 				res, err := map[bool]*query.Engine{true: st.engine, false: e}[r == with].SQL(t.Context(), n.SQL, n.Args...)
 				n.Release()
 				if err != nil {
-					t.Fatal(name, args, err)
+					t.Fatal(name, ask, err)
 				}
 				got[i] = res.Rows
 			}
 			rows += len(got[0])
 			if !reflect.DeepEqual(got[0], got[1]) {
-				t.Errorf("%s %v: without the index %v\nwith it %v", name, args, got[0], got[1])
+				t.Errorf("%s %v: without the index %v\nwith it %v", name, ask, got[0], got[1])
 			}
 		}
+		if rows < minRows {
+			t.Errorf("%s: only %d rows compared", name, rows)
+		}
 	}
-	if rows < 10 {
-		t.Errorf("only %d rows compared", rows)
+	if has := slices.ContainsFunc(paths, func(p string) bool { return strings.HasSuffix(p, ".swift") }); swift != has {
+		t.Errorf("a query had the Swift branch: %v, the tree has Swift: %v", swift, has)
 	}
 }
 

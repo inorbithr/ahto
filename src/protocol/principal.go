@@ -26,6 +26,7 @@ const (
 	MDAddr       = "ahto-addr"        // the caller's address as the limiter keys it, empty on this machine
 	MDLoopback   = "ahto-loopback"    // "1" when the caller is on this machine, empty otherwise
 	MDSurface    = "ahto-surface"     // the surface the call came in on (SurfaceREST, SurfaceGRPC, SurfaceMCP, ...)
+	MDFiltered   = "ahto-filtered"    // "1" when Options.Redact edits the answer (Filtered), absent otherwise
 	MDSetSession = "ahto-set-session" // a new session secret in hex; empty clears it
 )
 
@@ -68,6 +69,9 @@ type Caller struct {
 	// protocol.sign_in_peers) with a loopback Host and Origin and no forwarding header. Only the
 	// sign-in routes read it (LocalBrowser); it is never Loopback and opens nothing else.
 	SignInLocal bool
+	// PublishedLocal: the same, with the socket peer in Options.PublishedPeers, on any route. Only
+	// ThisMachine reads it; it is never Loopback and opens no write by itself.
+	PublishedLocal bool
 	// ConsoleToken: the request is on this machine's socket (Loopback or SocketLocal) and sends
 	// the gateway's write token, whatever allow_remote says (guard). Only identity reads it, to
 	// tell the node's own console from a loopback hop that any forwarder looks like.
@@ -88,6 +92,18 @@ type Caller struct {
 // IsLoopback reports whether c is Loopback (on this machine, and with allow_remote on, with the
 // write token). False for nil.
 func (c *Caller) IsLoopback() bool { return c != nil && c.Loopback }
+
+// ThisMachine reports whether c is on this machine for a service that serves no one else
+// (history): Loopback (with allow_remote on that needs the write token), or PublishedLocal. With
+// sign-in off such a service asks for the write token too (SentWriteToken): the address alone
+// proves nothing behind a proxy or in a container. False for nil.
+func (c *Caller) ThisMachine() bool { return c != nil && (c.Loopback || c.PublishedLocal) }
+
+// SentWriteToken reports whether c sent token in Ahto-Write, in constant time. False for nil and
+// for an empty token.
+func (c *Caller) SentWriteToken(token string) bool {
+	return c != nil && token != "" && sameToken(c.WriteToken, token)
+}
 
 // ReachedAt is the address the caller reached the gateway on (Host), "" for none. A published
 // port of a gateway in a container shows here as the host's address, not the container's.
@@ -194,13 +210,13 @@ func FromGateway(ctx context.Context, key string) string {
 // The gateway owns these keys: each one replaces any value already in the outgoing
 // metadata (Set), and a key the gateway sends nothing for (address, session, loopback) is
 // dropped, so FromGateway reads only the gateway's value. Other keys (a trace id) stay.
-func (c *Caller) outgoing(ctx context.Context, person, surface string) context.Context {
+func (c *Caller) outgoing(ctx context.Context, person, surface string, filtered bool) context.Context {
 	md, _ := metadata.FromOutgoingContext(ctx) // already a copy: ctx's own MD is not touched
 	if md == nil {
-		md = make(metadata.MD, 7)
+		md = make(metadata.MD, 8)
 	}
 	// One backing array for every single-value key: one allocation, not one per key.
-	vals := new([7]string)
+	vals := new([8]string)
 	set := func(i int, key, v string) { vals[i] = v; md[key] = vals[i : i+1 : i+1] }
 	set(0, MDOrigin, c.Origin)
 	set(1, MDClient, c.Client)
@@ -221,7 +237,21 @@ func (c *Caller) outgoing(ctx context.Context, person, surface string) context.C
 	} else {
 		delete(md, MDLoopback)
 	}
+	if filtered {
+		set(7, MDFiltered, "1")
+	} else {
+		delete(md, MDFiltered)
+	}
 	return metadata.NewOutgoingContext(ctx, md)
+}
+
+// Filtered says, in a backend, whether the gateway takes the records of some repositories out of
+// this call's answer (Options.Redact). A backend that counts, searches or pages its records leaves
+// those out itself, so that a total, a page token or a query says nothing about them.
+func Filtered(ctx context.Context) bool {
+	md, _ := metadata.FromIncomingContext(ctx)
+	v := md.Get(MDFiltered)
+	return len(v) > 0 && v[0] == "1"
 }
 
 // setSession hands the caller the session secret a sign-in answered with, or clears it

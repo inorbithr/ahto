@@ -77,6 +77,7 @@ lake:
     query_memory: 50%            # DuckDB's memory limit, as bytes or a share of RAM; empty is DuckDB's own
     stage_memory: ""             # DuckDB's memory limit for a stage's engine (parse, derive, compaction); empty is half of query_memory
     spill_max: ""                # the most disk one engine may spill (max_temp_directory_size); empty is the lesser of 32GB and a quarter of the free disk, "0" is DuckDB's own
+    query_spill: 2GB             # the most disk one SQL query of a client may spill; it only lowers spill_max; "0" is no cap of its own
     query_threads: 0             # DuckDB threads per engine; 0 derives it: one per CPU, fewer when the engine's memory holds fewer (256 MiB each)
     query_time: 10s              # public mode: the longest a client's SQL query runs
     query_running: 4             # public mode: client SQL queries that run at once
@@ -118,6 +119,11 @@ warm-up and visitors' queries on one engine share it; 4GB was too small for them
 repositories (#1410). A spill past
 the cap fails the step with an Out of Memory error; a compaction then cuts the range in two and
 sorts each half alone. `0` leaves DuckDB's own cap, 90% of the free space.
+
+`query_spill` is a lower cap for one SQL query of a client that runs in a process of its own: a
+query past it is refused. It never raises `spill_max`, and `query_running` queries at once can
+write that many times the limit. The refusal names `query_spill`, and `spill_max` or a quarter of
+the free disk where that is less; raising `query_spill` does not help in that second case. A much larger lake, or less memory, may need more than 2GB.
 
 A stage of a run (a parse run's candidates, measure and Supersede, a derive, a compaction,
 gc) opens its DuckDB engine next to the one that answers queries, one at a time, with
@@ -227,6 +233,30 @@ repositories). Without a token the read half still works for public repositories
 anonymous limit, and a write answers that there is no token. The token is sent only to the
 GitHub API host, a redirect to another host is not followed, and it is never written to a log,
 an error, the call log or the task history.
+
+## Pull request states
+
+`GetPulls` and `WatchPulls` answer a client what GitHub says about a repository's pull requests:
+open, merged or closed, the checks on the head, each person's latest review and the merge commit.
+It is off until the repository is listed, and nothing is ever written to GitHub.
+
+```yaml
+source:
+  pulls:
+    repos: []   # globs over host/owner/repo, as tasks.issues.repos, such as github.com/acme/*; empty is off
+```
+
+`AHTO_SOURCE_PULLS_REPOS` sets the same list. A change takes effect after a restart. A
+repository the list does not match answers not found, as one that does not exist, and a caller
+whose answers are filtered gets one only when the node holds it under that name and may show it
+to that caller.
+
+While at least one client watches a repository, the node asks GitHub once a minute, one request
+for all its watchers, and waits as long as GitHub says when a rate limit is reached. It asks at
+most 200 pull requests by number per repository across all watchers, and 50 for one. The token
+is found as for [tasks](#tasks); it needs Pull requests read, and Checks and Commit statuses
+read for `checks`, which answers `UNKNOWN` when the token is refused that part
+([RFC 0071](../atlas/rfc/0071-a-stream-of-pull-request-states.md)).
 
 ## Self-review
 

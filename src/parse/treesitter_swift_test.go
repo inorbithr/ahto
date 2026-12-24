@@ -1,0 +1,357 @@
+//go:build cgo
+
+package parse
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
+	"github.com/inorbithr/ahto/src/query"
+)
+
+// A file that ends in a compiler directive with no newline is parsed; one with a zero byte
+// is not (RFC 0069). Neither changes the source.
+func TestSwiftDirectiveAtEnd(t *testing.T) {
+	for _, d := range []string{"#if", "#elseif", "#else", "#endif"} {
+		for _, src := range []string{d, d + "\n", "func a() {}\n" + d} {
+			b := []byte(src)
+			r := Parse("Swift", b, Options{Nodes: true, Tables: true})
+			if r.Status == "" || r.Error == "a zero byte in the source" || string(b) != src {
+				t.Errorf("%q: status %s, %q", src, r.Status, r.Error)
+			}
+			for _, n := range r.Nodes {
+				if int(n.End) > len(src)+1 {
+					t.Errorf("%q: node ends at %d", src, n.End)
+				}
+			}
+		}
+		r := Parse("Swift", []byte("func a() {}\n"+d+"\x00"), Options{Nodes: true, Tables: true})
+		if r.Status != lake.ParseSyntaxError || r.Errors != 1 || r.Error != "a zero byte in the source" || len(r.Symbols)+len(r.Nodes) != 0 {
+			t.Errorf("%s and a zero byte: status %s, %d errors, %q", d, r.Status, r.Errors, r.Error)
+		}
+	}
+}
+
+func TestSwiftInput(t *testing.T) {
+	ends := []byte("a\n")
+	if in, ok := swiftInput(ends); !ok || &in[0] != &ends[0] || len(in) != 2 {
+		t.Error("a source that ends in a newline is copied")
+	}
+	buf := []byte("abX")
+	if in, ok := swiftInput(buf[:2]); !ok || string(in) != "ab\n" || buf[2] != 'X' {
+		t.Errorf("input %q, the buffer behind the source %q", in, buf)
+	}
+	if in, ok := swiftInput(nil); !ok || string(in) != "\n" {
+		t.Errorf("empty source: %q", in)
+	}
+}
+
+func TestSwiftVisibility(t *testing.T) {
+	r := Parse("Swift", []byte(`public struct A {
+    public func p() {}
+    open func o() {}
+    package func k() {}
+    internal func i() {}
+    fileprivate func f() {}
+    private func v() {}
+    func d() {}
+    public private(set) var set = 1
+}
+public protocol P { func inProtocol() }
+public extension A { func inExtension() {}; private func no() {} }
+public enum E {
+    case one
+    func inEnum() {}
+    struct InEnum {}
+    var held: Int { 1 }
+    public func said() {}
+}
+public extension A {
+    enum G {
+        case three
+        func inG() {}
+    }
+}
+enum F { case two }
+`), Options{Tables: true})
+	if r.Status != lake.ParseOK {
+		t.Fatalf("status %s: %s", r.Status, r.Error)
+	}
+	got := map[string]bool{}
+	for _, s := range r.Symbols {
+		got[s.Name] = s.Exported
+	}
+	for name, want := range map[string]bool{"A": true, "p": true, "o": true, "k": false, "i": false, "f": false, "v": false, "d": false,
+		"set": true, "P": true, "inProtocol": true, "inExtension": true, "no": false, "one": true, "two": false,
+		"inEnum": false, "InEnum": false, "held": false, "said": true, "G": true, "three": true, "inG": false} {
+		if e, ok := got[name]; !ok || e != want {
+			t.Errorf("%s: exported %v (found %v), want %v", name, e, ok, want)
+		}
+	}
+}
+
+// testFns are the names of the test_fn rows of src.
+func testFns(src string) []string {
+	var out []string
+	for _, i := range Parse("Swift", []byte(src), Options{Tables: true}).Imports {
+		if i.Kind != nil && *i.Kind == "test_fn" {
+			out = append(out, i.Name)
+		}
+	}
+	return out
+}
+
+func TestSwiftTestMarks(t *testing.T) {
+	got := testFns(`import XCTest
+import Testing
+final class CanvasTests: XCTestCase {
+    func testRedraw() throws {}
+    func testWith(value: Int) {}
+    func helper() {}
+}
+@Suite("s") struct S {
+    @Test func plain() {}
+    @Test("named", arguments: [1]) func args(r: Int) {}
+    func no() {}
+}
+@Test @MainActor func free() async {}
+func testFree() {}
+`)
+	if want := []string{"testRedraw", "plain", "args", "free"}; !slices.Equal(got, want) {
+		t.Errorf("test_fn rows %v, want %v", got, want)
+	}
+	if got := testFns("class A { func testIt() {} }\n"); len(got) != 0 {
+		t.Errorf("without XCTest: %v", got)
+	}
+}
+
+// A broken or unfinished file gives what can be read and never stops the parse: every
+// prefix of a file, and some forms that are wrong.
+func TestSwiftBrokenSources(t *testing.T) {
+	var src string
+	for _, s := range tsSamples {
+		if s.lang == "Swift" {
+			src = s.src
+		}
+	}
+	for i := range len(src) {
+		Parse("Swift", []byte(src[:i]), Options{Nodes: true, Tables: true})
+	}
+	for _, bad := range []string{"\"", "\"\"\"", "#\"", "/*", "/* /*", "}}}}", "((((", "class {", "func (", "@", "#", "\\(", "\xff\xfe", "let a = \"x\n"} {
+		Parse("Swift", []byte(bad), Options{Nodes: true, Tables: true})
+	}
+	r := Parse("Swift", []byte("func good() { helper() }\nfunc bad( {\n"), Options{Tables: true})
+	if r.Status != lake.ParseSyntaxError || !slices.ContainsFunc(r.Symbols, func(s lake.SymbolRow) bool { return s.Name == "good" }) {
+		t.Errorf("status %s, symbols %+v: want the whole function before the broken one", r.Status, r.Symbols)
+	}
+}
+
+func TestSwiftLongAndDeep(t *testing.T) {
+	var long strings.Builder
+	for i := range 20000 {
+		fmt.Fprintf(&long, "func f%d() { g(%d) }\n", i, i)
+	}
+	r := Parse("Swift", []byte(long.String()), Options{Tables: true})
+	if r.Status != lake.ParseOK || len(r.Symbols) != 20000 || len(r.Calls) != 20000 {
+		t.Errorf("long file: status %s, %d symbols, %d calls", r.Status, len(r.Symbols), len(r.Calls))
+	}
+	for _, deep := range []string{
+		"func f() " + strings.Repeat("{ if true ", 2000) + strings.Repeat("}", 2000) + "\n",
+		"let a = " + strings.Repeat("[", 5000) + strings.Repeat("]", 5000) + "\n",
+		strings.Repeat("struct S { ", 2000) + strings.Repeat("}", 2000) + "\n",
+		strings.Repeat("/*", 100000),
+	} {
+		Parse("Swift", []byte(deep), Options{Nodes: true, Tables: true})
+	}
+}
+
+// Many uses of types far below the declaration they are in take time by their number, not by their
+// number and depth: four times the source takes about four times as long.
+func TestSwiftDeepTypeUses(t *testing.T) {
+	rep := strings.Repeat
+	for name, src := range map[string]func(n int) string{
+		"nested calls":     func(n int) string { return "func f() { " + rep("g(A.b, ", n) + "1" + rep(")", n) + " }\n" },
+		"one operator row": func(n int) string { return "let x = A.f()" + rep(" + A.f()", n) + "\n" },
+		"nested closures":  func(n int) string { return "func f() { " + rep("g { A.b; ", n) + rep("}", n) + " }\n" },
+		"nested functions": func(n int) string { return rep("func f() { A.b; ", n) + rep("}", n) + "\n" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			TimeFitsSize(t, 2000, func(n int) time.Duration {
+				b, t0 := []byte(src(n)), time.Now()
+				if r := Parse("Swift", b, Options{Tables: true}); r.Status != lake.ParseOK || len(r.Refs) < n {
+					t.Fatalf("status %s, %d uses of %d", r.Status, len(r.Refs), n)
+				}
+				return time.Since(t0)
+			})
+		})
+	}
+}
+
+// The limit of parser work (parseChecks) holds for Swift too: an unfinished file that needs more
+// is given up, and so is one whose comments never end.
+func TestSwiftParseLimit(t *testing.T) {
+	src, err := os.ReadFile("testdata/swift_unfinished.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, src := range [][]byte{src, []byte(strings.Repeat("/*", 100000))} {
+		r := Parse("Swift", src, Options{Nodes: true, Tables: true})
+		if r.Status != lake.ParseSyntaxError || r.Errors != 1 || !strings.Contains(r.Error, "limit") || len(r.Symbols)+len(r.Nodes) != 0 {
+			t.Fatalf("status %s, %d errors, %q, %d symbols", r.Status, r.Errors, r.Error, len(r.Symbols))
+		}
+	}
+}
+
+// A lake made by a version that did not parse Swift: the next run parses its Swift files
+// and no file of another language again (ADR 0047).
+func TestSwiftParsedOnAnOldLake(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	l := laketest.OpenWrite(t, s)
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "a.go", "package a\n\nfunc A() {}\n", "a")
+	gittest.Commit(t, src, "b.rs", "pub fn b() {}\n", "b")
+	gittest.Commit(t, src, "c.swift", "public func c() {}\n", "c")
+	in, err := crawl.ResolveInputs(s, []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{}); err != nil {
+		t.Fatal(err)
+	}
+
+	langs, ext := treeSitterLanguages, extensions[".swift"]
+	treeSitterLanguages = slices.DeleteFunc(slices.Clone(langs), func(l string) bool { return l == "Swift" })
+	delete(extensions, ".swift")
+	restore := func() { treeSitterLanguages, extensions[".swift"] = langs, ext }
+	defer restore()
+	old, err := Run(t.Context(), l, RunOptions{})
+	if err != nil || old.Parsed != 2 {
+		t.Fatalf("the old version parsed %d, %v; want a.go and b.rs", old.Parsed, err)
+	}
+	restore()
+
+	st, err := Run(t.Context(), l, RunOptions{})
+	if err != nil || st.Parsed != 1 || st.Reparsed != 0 {
+		t.Fatalf("the new version parsed %d, again %d, %v; want c.swift alone", st.Parsed, st.Reparsed, err)
+	}
+	e, err := query.Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	res, err := e.SQL(t.Context(), "SELECT count(*) FROM symbols WHERE name = 'c'")
+	if err != nil || res.Rows[0][0].(int64) != 1 {
+		t.Fatalf("symbol c: %v, %v", res, err)
+	}
+	if again, err := Run(t.Context(), l, RunOptions{}); err != nil || again.Parsed != 0 {
+		t.Errorf("a third run parsed %d, %v", again.Parsed, err)
+	}
+}
+
+// TestSwiftDeclarations: initialisers, deinitialisers and subscripts are members with a
+// signature, and what a function or a closure declares is no symbol.
+func TestSwiftDeclarations(t *testing.T) {
+	r := Parse("Swift", []byte(`let top = 1
+func free() { let a = 1 }
+struct S {
+    init(n: Int) { let b = n }
+    deinit { var c = 0 }
+    subscript(i: Int) -> Int { i }
+    lazy var made: Int = {
+        let d = 1
+        func inner() {}
+        struct Local {}
+        return d
+    }()
+}
+`), Options{Tables: true})
+	if r.Status != lake.ParseOK {
+		t.Fatalf("status %s: %s", r.Status, r.Error)
+	}
+	var got []string
+	for _, s := range r.Symbols {
+		got = append(got, s.Kind+" "+s.Name)
+		if (s.Name == "init" || s.Name == "subscript") && (s.Signature == nil || !strings.HasPrefix(*s.Signature, "(")) {
+			t.Errorf("%s has no signature", s.Name)
+		}
+	}
+	want := []string{"constant top", "function free", "struct S", "method init", "method deinit", "method subscript", "field made"}
+	if !slices.Equal(got, want) {
+		t.Errorf("symbols %q, want %q", got, want)
+	}
+}
+
+// TestSwiftCallAfterAnOperator: an operator before a call does not hide the call.
+func TestSwiftCallAfterAnOperator(t *testing.T) {
+	r := Parse("Swift", []byte(`func run(d: Dir) {
+    line(d.s + " - " + W.short(d.dir), mono: true)
+    if !M.last(t) && d.ok { }
+    let n = d.x ?? W.fallback(1)
+    let p = -scale(2) * W.twice(3)
+}
+`), Options{Tables: true})
+	if r.Status != lake.ParseOK {
+		t.Fatalf("status %s: %s", r.Status, r.Error)
+	}
+	var got []string
+	for _, c := range r.Calls {
+		got = append(got, c.Callee)
+	}
+	slices.Sort(got)
+	want := []string{"fallback", "last", "line", "scale", "short", "twice"}
+	if !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+}
+
+// TestSwiftOwnNames: only self and Self name a method's own type; parent is a variable.
+func TestSwiftOwnNames(t *testing.T) {
+	r := Parse("Swift", []byte(`struct S {
+    func a() {}
+    func b(parent: S) {
+        parent.a()
+        self.a()
+    }
+}
+`), Options{Tables: true})
+	var got []string
+	for _, c := range r.Calls {
+		got = append(got, c.Resolution)
+	}
+	if want := []string{"none", "same_file"}; !slices.Equal(got, want) {
+		t.Errorf("resolutions %q, want %q", got, want)
+	}
+}
+
+// A type that a member is read from is a use of that type; a local or a parameter is not.
+func TestSwiftStaticUse(t *testing.T) {
+	r := Parse("Swift", []byte(`func f(Given: Int) {
+  let Own = 1
+  _ = Kind.value
+  Store.shared.x()
+  Log.open()
+  _ = Given.magnitude + Own.magnitude + Self.zero.hashValue + value.count
+}
+`), Options{Tables: true})
+	var got []string
+	for _, ref := range r.Refs {
+		got = append(got, ref.Name)
+	}
+	if want := []string{"Int", "Kind", "Store", "Log"}; !slices.Equal(got, want) {
+		t.Errorf("refs %q, want %q", got, want)
+	}
+}
+
+// A long chain of calls takes a time that fits its length: no call reads the chain before it.
+func TestSwiftLongChain(t *testing.T) { longChain(t, "Swift", "func f(){a", ".b()", "}") }
