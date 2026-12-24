@@ -790,7 +790,7 @@ person with an identical method and body replay the same answer on any surface.
 - A key belongs to the client and the signed-in person that sent it, so two clients never share one. With sign-in off the scope also holds a keyed hash of the write token the call sent (`Ahto-Write`), so two callers behind one address with different tokens do not see each other's answers. Callers behind one address with the same token still share keys; turn sign-in on to separate them.
 - A key covers one call. A JSON-RPC batch makes several, so the second call under the key is refused.
 - A bad key in a WebSocket or MQTT call is refused with `invalid_argument`. A WebSocket call that names a binary `format` takes no key.
-- The kept answer is the same body. A WebSocket or MQTT answer has no replay marker.
+- The kept answer is the same body. An answer over JSON-RPC, GraphQL, MCP, WebSocket or MQTT has no replay marker.
 
 #### The CLI sends keys
 
@@ -799,6 +799,8 @@ The `ahto` commands that call a gateway over gRPC send a key on every write (eve
 When the gateway answers again the CLI prints `already applied; showing the first result` on stderr and adds `"replayed": true` to `-o json` output; a key still running says `the same request is still running; try again shortly`, and a key used for another request says `this key was used for a different request; use a new key`. Neither the key nor the write token is logged or printed, also with `--log-level debug`.
 
 Reads and streams ignore the key, and so do the sign-in service and calls that carry a secret: no row is ever written for them.
+
+Of `ClaimRole`, `TakeOverRole`, `ReleaseRole` and `NoteRole` the gateway keeps the key and not the answer, because a role's record is private to the role. A repeat gets `failed_precondition` with reason `answer_expired`, which means that the first call was applied: a note is written, and nothing is written twice. Who lost the answer of a claim waits until the lease lapses (at most 120 s) and claims again with a new key. Answers an older ahto kept for these calls are cleared when the gateway starts, and every record file from before is written anew once, also one that shows no such answer now, because one that aged out can have left its bytes. None stay in it. That one start can take some seconds longer (6 s for a full record); a new file is not written anew. If it fails, on a full disk say, the gateway starts all the same, logs a warning and tries again at the next start.
 
 #### The record survives a restart
 

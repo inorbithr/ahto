@@ -9,19 +9,48 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/internal/sysmem"
 	"github.com/inorbithr/ahto/src/protocol/record"
+	"github.com/rs/zerolog/log"
 )
 
 const secretName = "token_key"
 
+// rewrittenName is the row of request_meta that says for which methods (its value) the file was
+// written anew after their answers went. Without it the file may hold their bytes, also of
+// answers that aged out long before: DuckDB leaves them. A rewrite that failed, or that a stop
+// cut off, sets no mark and is made at the next start.
+const rewrittenName = "rewritten_without"
+
+// rewriteKiB is the memory DuckDB may use while the file is written anew, before the gateway
+// serves, for a store with a limit of own KiB on a machine (or in a cgroup) of total bytes, 0
+// when unknown. The index of the keys is built in memory and cannot spill: a full record of a
+// million keys failed with 192 MiB and passed with 256 (2026-12-24), and a store gets 128 on a
+// small node. So it is 512 MiB, but at most half of the machine: a start the system kills for
+// its memory would be killed again at every start, and a rewrite that fails is only a warning.
+func rewriteKiB(own int64, total uint64) int64 {
+	most := int64(512 << 10)
+	if total > 0 {
+		most = int64(min(total/2/1024, uint64(most))) //nolint:gosec // at most 512 << 10
+	}
+	return max(most, own)
+}
+
 // Table is a record.Table in DuckDB: the tables request_records and request_meta.
 type Table struct {
 	db     *sql.DB
+	duck   *duckdb.DB
+	file   duckdb.StoreFile // its Path is empty for a table in memory
+	fresh  bool             // Open made the file: it never held an answer
 	closeF func() error
 	once   sync.Once
 	err    error
@@ -33,18 +62,29 @@ var _ record.Table = (*Table)(nil)
 // its schema up to date with the migrations the stores share. An empty path is a database in
 // memory, gone at Close.
 func Open(ctx context.Context, path string, limits duckdb.StoreLimits) (*Table, error) {
+	t := &Table{file: duckdb.StoreFile{Name: "request record", Migrations: "requests", Key: "protocol.limits.idempotency.path", Path: path, Private: true, Limits: limits}}
 	var db *duckdb.DB
 	var err error
 	if path != "" {
-		db, _, err = duckdb.OpenStore(ctx, duckdb.StoreFile{Name: "request record", Migrations: "requests", Key: "protocol.limits.idempotency.path", Path: path, Private: true, Limits: limits})
+		_, statErr := os.Stat(path)
+		t.fresh = errors.Is(statErr, fs.ErrNotExist)
+		db, _, err = duckdb.OpenStore(ctx, t.file)
 	} else {
 		db, err = openMemory(ctx)
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &Table{db: db.SQLDB(), closeF: db.Close}, nil
+	t.use(db)
+	if path != "" {
+		if err := t.file.RemoveLeftovers(); err != nil {
+			log.Warn().Err(err).Msg("request record: what an earlier stop left beside the file could not be removed")
+		}
+	}
+	return t, nil
 }
+
+func (t *Table) use(db *duckdb.DB) { t.db, t.duck, t.closeF = db.SQLDB(), db, db.Close }
 
 // openMemory is a database with no file. It uses one thread and little memory.
 func openMemory(ctx context.Context) (*duckdb.DB, error) {
@@ -153,6 +193,90 @@ func (t *Table) Reclaim(ctx context.Context, scope, epoch string, at time.Time) 
 func (t *Table) ClearAnswer(ctx context.Context, scope string) error {
 	_, err := t.db.ExecContext(ctx, `UPDATE request_records SET answer = NULL WHERE scope = ?`, scope)
 	return wrap(err)
+}
+
+// ClearMethods also writes a file that may have held such an answer anew, once, so no byte of
+// one stays. A rewrite that fails is a warning and is tried again at the next start.
+func (t *Table) ClearMethods(ctx context.Context, methods []string) error {
+	tx, err := t.db.BeginTx(ctx, nil)
+	if err != nil {
+		return wrap(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var cleared int64
+	for _, m := range methods {
+		res, err := tx.ExecContext(ctx, `UPDATE request_records SET answer = NULL WHERE method = ? AND answer IS NOT NULL`, m)
+		if err != nil {
+			return wrap(err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return wrap(err)
+		}
+		cleared += n
+	}
+	if cleared > 0 { // written by an older ahto, perhaps after a rewrite
+		t.fresh = false
+		if _, err := tx.ExecContext(ctx, `DELETE FROM request_meta WHERE name = ?`, rewrittenName); err != nil {
+			return wrap(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return wrap(err)
+	}
+	if t.file.Path == "" {
+		return nil
+	}
+	of := slices.Clone(methods)
+	slices.Sort(of)
+	return t.rewriteOnce(ctx, strings.Join(of, " "))
+}
+
+// rewriteOnce writes the file anew unless its mark says that this was done for these methods.
+// Nothing else may use the table meanwhile. Its error means that the table cannot be used.
+func (t *Table) rewriteOnce(ctx context.Context, methods string) error {
+	var done string
+	if err := t.db.QueryRowContext(ctx, `SELECT coalesce(max(value), '') FROM request_meta WHERE name = ?`, rewrittenName).Scan(&done); err != nil {
+		return wrap(err)
+	}
+	if done == methods {
+		return nil
+	}
+	if !t.fresh {
+		if ok, err := t.rewrite(ctx); err != nil || !ok {
+			return err
+		}
+	}
+	_, err := t.db.ExecContext(ctx, `INSERT OR REPLACE INTO request_meta (name, value) VALUES (?, ?)`, rewrittenName, methods)
+	return wrap(err)
+}
+
+// rewrite writes the file anew and says whether it did; a failure it could live with is a
+// warning.
+func (t *Table) rewrite(ctx context.Context) (bool, error) {
+	ctx = context.WithoutCancel(ctx)
+	var kib int64 // a node gives the limit in KiB; any other text is left as it is
+	if _, err := fmt.Sscanf(t.file.Limits.MemoryLimit, "%dKiB", &kib); err == nil {
+		if _, err := t.db.ExecContext(ctx, fmt.Sprintf("SET memory_limit = '%dKiB'", rewriteKiB(kib, sysmem.Total()))); err != nil {
+			return false, wrap(err)
+		}
+	}
+	closed, err := t.file.Rewrite(ctx, t.duck)
+	if err != nil && !closed { // open it again with the store's own limit
+		closed, err = true, errors.Join(err, t.duck.Close())
+	}
+	if closed {
+		db, _, openErr := duckdb.OpenStore(ctx, t.file)
+		if openErr != nil {
+			return false, errors.Join(wrap(err), openErr)
+		}
+		t.use(db)
+	}
+	if err != nil {
+		log.Warn().Err(err).Msg("request record: the file could not be written anew, so it may still hold bytes of answers that were dropped; the next start tries again")
+		return false, nil
+	}
+	return true, nil
 }
 
 func (t *Table) OldestAnswers(ctx context.Context, n int) ([]record.Answer, error) {
