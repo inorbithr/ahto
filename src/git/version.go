@@ -21,10 +21,9 @@ var FixedVersion = Version{2, 56, 1}
 // patched are releases that carry the fix for CVE-2026-111760 on an older line: a
 // version is patched when it is on the same major.minor line and not older.
 //
-// The list starts with the three releases named in atlas/rfc/0004 (2026-11-23). The
-// backports in between are to be copied from the Git security advisory; that copy was
-// not made yet (not verified), so other lines get the warning even when patched.
-var patched = []Version{{2, 50, 2}, {2, 55, 1}, {2, 56, 1}}
+// The list is the one of Git's advisory GHSA-vp2w-7xxj-jvxr. An older line has no fixed release;
+// a distribution may have put the fix into it under the old number, so it gets the warning.
+var patched = []Version{{2, 50, 2}, {2, 51, 3}, {2, 52, 1}, {2, 53, 1}, {2, 54, 1}, {2, 55, 1}, {2, 56, 1}}
 
 var versionRE = regexp.MustCompile(`^git version (\d+)\.(\d+)(?:\.(\d+))?`)
 

@@ -166,3 +166,17 @@ product was wrong, in two places of `Node.connect`.
 **Proof.** The test under the race detector on a Linux server, 8 processes of 2 CPUs each at once:
 17 of 3,200 runs failed before, and none of 4,000 with both changes. With the second change alone 10 of 3,200 failed.
 `TestOneConnectPerMember` covers the second part by itself.
+
+# Addendum 2026-12-24: a full queue that had one free place (main run 51597295867)
+
+`TestPhoneRequestBusy` failed once on main with "the phone got no frame". The test fills the hub's queue to the app and
+expects the next request to be refused as busy. Its fake app moves events to its own buffer. The test counted that
+buffer and the queue, but not the one event the app holds between the two. When the app was slow, it took that event
+only after the queue was filled, so the queue had one free place and the request was accepted.
+
+- **Shown.** With an app that waits 2 ms for each event and a pause of 5 ms before the request, the old test failed 5
+  times of 5 with the same message, and the new one never.
+- **Fixed.** The test sends exactly as many events as the buffer, the one in the app's hand and the queue take. After
+  the last one nothing moves. The hub did not change.
+
+Diagram: none (one test, no part changed)

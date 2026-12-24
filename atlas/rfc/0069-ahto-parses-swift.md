@@ -181,6 +181,21 @@ Diagram: none (one copied folder and its test, no part changed)
 - Not done: no pull request builds the image when `go.mod`, `third_party` or the Dockerfile changes.
   That is a rule of the workflow and needs the owner's yes.
 
+### A long call chain takes a time in step with its length (2026-12-24)
+
+Diagram: none (one test, no part changed)
+
+Measured because `TestSwiftLongChain` went red on a busy runner. Linux server, race detector, best of three:
+
+| Calls | Time | Bytes per call |
+| --- | --- | --- |
+| 60,000 | 0.96 s | 2,039 |
+| 120,000 | 1.86 s | 2,043 |
+| 240,000 | 3.90 s | 2,035 |
+| 480,000 | 8.40 s | 2,021 |
+
+The old test held 3.3 GB at its peak, the new one 0.35 GB. Study 0137 has the cause and the new form.
+
 ### Which calls are callers (2026-12-24)
 
 Diagram: art-e91348d8aa6675615c71 (artifacts/diagrams/swift-call-links.json)

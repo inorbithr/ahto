@@ -47,9 +47,9 @@ RUN go run ./src/licences -binary dist/ahto -musl -mimalloc -out /licences/THIRD
 	&& cp LICENSE NOTICE /licences/
 
 # The runtime: Alpine, not distroless or scratch, because crawling runs the git program
-# (2.42.0 or newer; Alpine 3.22 has it) and https remotes need CA certificates. The binary is
-# static, so nothing else is needed. The base is the release's clean-machine image.
-FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS base
+# and https remotes need CA certificates. Alpine 3.24 has git 2.54.1, with the fix for
+# CVE-2026-111760; 3.22 stayed on 2.49.1 without it. The binary is static, so nothing else is needed.
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS base
 ARG AHTO_VERSION=dev
 LABEL org.opencontainers.image.title="ahto" \
 	org.opencontainers.image.description="ahto: the code and its history as data, with a gateway, an MCP server and a web app" \
@@ -59,7 +59,7 @@ LABEL org.opencontainers.image.title="ahto" \
 	org.opencontainers.image.licenses="Apache-2.0" \
 	org.opencontainers.image.version="${AHTO_VERSION}"
 # tini is PID 1 (see ENTRYPOINT): it reaps zombies (the git processes a crawl starts and an
-# orphan leaves) and forwards SIGTERM and SIGINT to ahto. Pinned to the version Alpine 3.22
+# orphan leaves) and forwards SIGTERM and SIGINT to ahto. Pinned to the version Alpine 3.24
 # ships; apk checks the package signature and checksum. It is /sbin/tini.
 RUN apk add --no-cache git ca-certificates tini=0.19.0-r3 \
 	&& addgroup -S -g 10001 ahto \
