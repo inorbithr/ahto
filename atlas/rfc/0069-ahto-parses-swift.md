@@ -300,6 +300,9 @@ its type` or `method of the parent class` and are among the nearest. `TestSwiftB
 new; all 14 were read and are right. Four rows by name only left two answers that were cut at 500 rows, in favour of four
 of the new ones. `explain_symbol` on five names, whole command, median of 7: 169 to 211 ms before, 181 to 214 ms after.
 
+The 40 names and three more that had failed, compared again line by line, before and after this rule: 31 and 34 of 43 exact,
+58 and 48 lines missing, 9 and 9 rows too many. All 10 callers added are right, none is wrong and none is gone.
+
 **Stays unlinked.** A method of a grandparent, a method a protocol's extension gives to a type that conforms in another
 extension, and a method called inside a nested type.
 
