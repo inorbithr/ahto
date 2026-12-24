@@ -6,10 +6,11 @@
 // the phone (atlas/rfc/0060-one-picture-format-with-a-strict-checker-and-a-mermaid-subset.md).
 //
 // The terminal app calls it on its own gateway over loopback; it keeps no copy of the format.
-// Both calls are pure: they read what they are given, keep nothing and touch nothing. They
-// need a network admin while identity is on, and a gateway that is public or open to remote
-// callers without sign-in does not serve them. A picture that breaks a rule is refused whole:
-// the answer carries the refusals and no picture.
+// Both calls are pure: they read what they are given, keep nothing and touch nothing. While
+// identity is on they need the grant phone.link (or a network admin), as the phone link does,
+// so the app makes a picture with its own credential while its owner is signed out. A gateway
+// that is public or open to remote callers without sign-in does not serve them. A picture that
+// breaks a rule is refused whole: the answer carries the refusals and no picture.
 
 import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
@@ -21,7 +22,7 @@ import type { Message, UnknownEnum } from "@bufbuild/protobuf";
  * Describes the file ahto/picture/v1/picture.proto.
  */
 export const file_ahto_picture_v1_picture: GenFile = /*@__PURE__*/
-  fileDesc("Ch1haHRvL3BpY3R1cmUvdjEvcGljdHVyZS5wcm90bxIPYWh0by5waWN0dXJlLnYxIj0KC01ha2VSZXF1ZXN0Eg4KBnNvdXJjZRgBIAEoCRILCgNmb3IYAiABKAkSEQoJbWF4X2J5dGVzGAMgASgFIjYKB1JlZnVzYWwSDAoEY29kZRgBIAEoCRIMCgRwYXRoGAIgASgJEg8KB21lc3NhZ2UYAyABKAkikwEKDE1ha2VSZXNwb25zZRIPCgdwaWN0dXJlGAEgASgMEgwKBHRleHQYAiABKAkSKAoHbWFkZV9ieRgDIAEoDjIXLmFodG8ucGljdHVyZS52MS5NYWRlQnkSDgoGcmVhc29uGAQgASgJEioKCHJlZnVzYWxzGAUgAygLMhguYWh0by5waWN0dXJlLnYxLlJlZnVzYWwiHwoMQ2hlY2tSZXF1ZXN0Eg8KB3BpY3R1cmUYASABKAwiRwoNQ2hlY2tSZXNwb25zZRIKCgJvaxgBIAEoCBIqCghyZWZ1c2FscxgCIAMoCzIYLmFodG8ucGljdHVyZS52MS5SZWZ1c2FsKloKBk1hZGVCeRIXChNNQURFX0JZX1VOU1BFQ0lGSUVEEAASEAoMTUFERV9CWV9WSUVXEAESEwoPTUFERV9CWV9NRVJNQUlEEAISEAoMTUFERV9CWV9URVhUEAMy6AEKDlBpY3R1cmVTZXJ2aWNlEmgKBE1ha2USHC5haHRvLnBpY3R1cmUudjEuTWFrZVJlcXVlc3QaHS5haHRvLnBpY3R1cmUudjEuTWFrZVJlc3BvbnNlIiOQAgHI8xgHgtPkkwIWOgEqIhEvdjEvcGljdHVyZXMvbWFrZRJsCgVDaGVjaxIdLmFodG8ucGljdHVyZS52MS5DaGVja1JlcXVlc3QaHi5haHRvLnBpY3R1cmUudjEuQ2hlY2tSZXNwb25zZSIkkAIByPMYB4LT5JMCFzoBKiISL3YxL3BpY3R1cmVzL2NoZWNrQjxaOmdpdGh1Yi5jb20vaW5vcmJpdGhyL2FodG8vc2RrL2dvL2FodG8vcGljdHVyZS92MTtwaWN0dXJldjFiBnByb3RvMw", [file_ahto_options_v1_options, file_google_api_annotations]);
+  fileDesc("Ch1haHRvL3BpY3R1cmUvdjEvcGljdHVyZS5wcm90bxIPYWh0by5waWN0dXJlLnYxIj0KC01ha2VSZXF1ZXN0Eg4KBnNvdXJjZRgBIAEoCRILCgNmb3IYAiABKAkSEQoJbWF4X2J5dGVzGAMgASgFIjYKB1JlZnVzYWwSDAoEY29kZRgBIAEoCRIMCgRwYXRoGAIgASgJEg8KB21lc3NhZ2UYAyABKAkikwEKDE1ha2VSZXNwb25zZRIPCgdwaWN0dXJlGAEgASgMEgwKBHRleHQYAiABKAkSKAoHbWFkZV9ieRgDIAEoDjIXLmFodG8ucGljdHVyZS52MS5NYWRlQnkSDgoGcmVhc29uGAQgASgJEioKCHJlZnVzYWxzGAUgAygLMhguYWh0by5waWN0dXJlLnYxLlJlZnVzYWwiHwoMQ2hlY2tSZXF1ZXN0Eg8KB3BpY3R1cmUYASABKAwiRwoNQ2hlY2tSZXNwb25zZRIKCgJvaxgBIAEoCBIqCghyZWZ1c2FscxgCIAMoCzIYLmFodG8ucGljdHVyZS52MS5SZWZ1c2FsKloKBk1hZGVCeRIXChNNQURFX0JZX1VOU1BFQ0lGSUVEEAASEAoMTUFERV9CWV9WSUVXEAESEwoPTUFERV9CWV9NRVJNQUlEEAISEAoMTUFERV9CWV9URVhUEAMy6AEKDlBpY3R1cmVTZXJ2aWNlEmgKBE1ha2USHC5haHRvLnBpY3R1cmUudjEuTWFrZVJlcXVlc3QaHS5haHRvLnBpY3R1cmUudjEuTWFrZVJlc3BvbnNlIiOQAgHI8xgJgtPkkwIWOgEqIhEvdjEvcGljdHVyZXMvbWFrZRJsCgVDaGVjaxIdLmFodG8ucGljdHVyZS52MS5DaGVja1JlcXVlc3QaHi5haHRvLnBpY3R1cmUudjEuQ2hlY2tSZXNwb25zZSIkkAIByPMYCYLT5JMCFzoBKiISL3YxL3BpY3R1cmVzL2NoZWNrQjxaOmdpdGh1Yi5jb20vaW5vcmJpdGhyL2FodG8vc2RrL2dvL2FodG8vcGljdHVyZS92MTtwaWN0dXJldjFiBnByb3RvMw", [file_ahto_options_v1_options, file_google_api_annotations]);
 
 /**
  * MakeRequest is what an agent gave.

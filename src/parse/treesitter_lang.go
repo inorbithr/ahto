@@ -19,6 +19,7 @@ import (
 	tsrust "github.com/tree-sitter/tree-sitter-rust/bindings/go"
 	tsts "github.com/tree-sitter/tree-sitter-typescript/bindings/go"
 
+	tsswift "github.com/alex-pinkus/tree-sitter-swift/bindings/go"
 	tsmove "github.com/aptos-labs/tree-sitter-move-on-aptos/bindings/go"
 	tstact "github.com/tact-lang/tree-sitter-tact/bindings/go"
 
@@ -61,6 +62,7 @@ func grammarSpecs() []grammarSpec {
 		{"Tact", "github.com/tact-lang/tree-sitter-tact", "", tstact.Language(), tactVisit},
 		{"Move", "github.com/aptos-labs/tree-sitter-move-on-aptos", "", tsmove.Language(), moveVisit},
 		{"Sway", tssway.Module, tssway.Version, tssway.Language(), swayVisit},
+		{"Swift", "github.com/alex-pinkus/tree-sitter-swift", "", tsswift.Language(), swiftVisit},
 	}, optionalGrammars...)
 }
 
@@ -430,15 +432,7 @@ func tokenArgs(tt *tsn) int32 {
 // rustUseTokens adds the imports of one use tree, written as the tokens ks of a macro's
 // token tree, under prefix; at gives their position. It is rustUse for tokens.
 func (t *tsx) rustUseTokens(at *tsn, ks []*tsn, prefix string) {
-	join := func(a, b string) string {
-		switch {
-		case a == "":
-			return b
-		case b == "":
-			return a
-		}
-		return a + "::" + b
-	}
+	join := func(a, b string) string { return t.join(a, "::", b) }
 	path, alias, star := "", "", false
 	for i := 0; i < len(ks); i++ {
 		k := ks[i]
@@ -495,15 +489,7 @@ func (t *tsx) rustUse(n *tsn, prefix string) {
 	if n == nil {
 		return
 	}
-	join := func(s string) string {
-		switch {
-		case prefix == "":
-			return s
-		case s == "":
-			return prefix
-		}
-		return prefix + "::" + s
-	}
+	join := func(s string) string { return t.join(prefix, "::", s) }
 	switch n.kind {
 	case "use_as_clause":
 		p := join(t.text(n.f("path")))
@@ -987,7 +973,7 @@ func (t *tsx) jsImport(n *tsn) {
 				if alias != "" {
 					bind = alias
 				}
-				t.imp(s, p+"#"+name, alias, bind)
+				t.imp(s, t.member(p, name), alias, bind)
 			}
 		}
 	}
@@ -1072,9 +1058,9 @@ func pyVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		mod := t.text(n.f("module_name"))
 		join := func(s string) string {
 			if strings.HasSuffix(mod, ".") {
-				return mod + s
+				return t.join(mod, "", s)
 			}
-			return mod + "." + s
+			return t.join(mod, ".", s)
 		}
 		if w := n.kid("wildcard_import"); w != nil {
 			t.imp(n, mod, "", "*")
@@ -1212,7 +1198,7 @@ func (t *tsx) rustPub(n *tsn) bool {
 // is plain pub, a member of a trait, or in an impl of a trait (those carry no visibility
 // of their own and are public when the trait and the type are).
 func (t *tsx) rustExported(n *tsn, c tctx) bool {
-	if c.mod != "" && (t.rustPub(n) || c.iface || c.traitImpl) {
+	if c.mod != "" && len(c.mod) <= maxPath && (t.rustPub(n) || c.iface || c.traitImpl) {
 		t.rustModItem(n, c)
 	}
 	if c.hidden {
@@ -1317,10 +1303,10 @@ func (t *tsx) rustModDecl(n *tsn, c tctx) {
 	if t.rustPub(n) && !c.hidden {
 		kind = "pub_mod"
 	}
-	path := "self::" + name
-	if c.mod != "" {
-		path = "self::" + c.mod + "::" + name
+	if len(c.mod) > maxPath {
+		return
 	}
+	path := "self::" + t.join(c.mod, "::", name)
 	if p := t.rustPathAttr(n); p != "" {
 		path = p
 	}
@@ -1837,10 +1823,7 @@ func (t *tsx) rustMod(n *tsn, c tctx, asSym bool) tctx {
 		c = enter(c, idx, false)
 	}
 	c.hidden = c.hidden || !t.rustPub(n)
-	if c.mod != "" {
-		c.mod += "::"
-	}
-	c.mod += t.text(n.f("name"))
+	c.mod = t.join(c.mod, "::", t.text(n.f("name")))
 	return c
 }
 
@@ -1926,7 +1909,7 @@ func phpVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		prefix := ""
 		if g := n.kid("namespace_use_group"); g != nil {
 			if ns := n.kid("namespace_name"); ns != nil {
-				prefix = strings.TrimPrefix(t.text(ns), "\\") + "\\"
+				prefix = strings.TrimPrefix(t.text(ns), "\\")
 			}
 		}
 		var each func(k *tsn)
@@ -1937,7 +1920,7 @@ func phpVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 				if target == nil {
 					return
 				}
-				p := prefix + strings.TrimPrefix(t.text(target), "\\")
+				p := t.join(prefix, "\\", strings.TrimPrefix(t.text(target), "\\"))
 				alias := t.text(k.f("alias"))
 				bind := alias
 				if bind == "" {

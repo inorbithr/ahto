@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The Windows installer of ahto (atlas/adr/0008), built by scripts/msi.sh with WiX 5. Per machine:
      ahto.exe in %ProgramFiles%\ahto, that folder added to the system PATH, an upgrade replaces the
-     old version. The values come from msi.sh: Version, ProductCode (one per version) and AhtoExe. -->
+     old version. LICENSE, NOTICE and THIRD_PARTY_LICENSES.txt go beside ahto.exe. The values come from
+     msi.sh: Version, ProductCode (one per version), AhtoExe, License, Notice and ThirdParty. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="ahto" Manufacturer="InOrbit" Version="$(Version)" ProductCode="$(ProductCode)"
            UpgradeCode="0B6F1C52-7D4A-5E36-9A1B-4C8E2D7F3A90" Scope="perMachine" Compressed="yes">
@@ -15,11 +16,23 @@
           <File Id="AhtoExeFile" Name="ahto.exe" Source="$(AhtoExe)" KeyPath="yes" />
           <Environment Id="AhtoPath" Name="PATH" Value="[INSTALLFOLDER]" Part="last" Action="set" System="yes" Permanent="no" />
         </Component>
+        <Component Id="License" Bitness="always64">
+          <File Id="LicenseFile" Name="LICENSE" Source="$(License)" KeyPath="yes" />
+        </Component>
+        <Component Id="Notice" Bitness="always64">
+          <File Id="NoticeFile" Name="NOTICE" Source="$(Notice)" KeyPath="yes" />
+        </Component>
+        <Component Id="ThirdParty" Bitness="always64">
+          <File Id="ThirdPartyFile" Name="THIRD_PARTY_LICENSES.txt" Source="$(ThirdParty)" KeyPath="yes" />
+        </Component>
       </Directory>
     </StandardDirectory>
 
     <Feature Id="Main" Title="ahto" Level="1">
       <ComponentRef Id="AhtoExe" />
+      <ComponentRef Id="License" />
+      <ComponentRef Id="Notice" />
+      <ComponentRef Id="ThirdParty" />
     </Feature>
   </Package>
 </Wix>

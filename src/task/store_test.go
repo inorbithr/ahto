@@ -57,18 +57,18 @@ func setState(st *Store, ctx context.Context, id string, s taskv1.State, mod ...
 	return resp.GetTask(), err
 }
 
-// guardOf is the rule a FAILED_PRECONDITION names, or "".
+// guardOf is the rule a refusal names, "?" for a FAILED_PRECONDITION that names none, else "".
 func guardOf(err error) string {
 	s := status.Convert(err)
-	if s.Code() != codes.FailedPrecondition {
-		return ""
-	}
 	for _, d := range s.Details() {
 		if r, ok := d.(*taskv1.Refusal); ok {
 			return r.GetGuard()
 		}
 	}
-	return "?"
+	if s.Code() == codes.FailedPrecondition {
+		return "?"
+	}
+	return ""
 }
 
 // lastBody is the body of the task's newest op.

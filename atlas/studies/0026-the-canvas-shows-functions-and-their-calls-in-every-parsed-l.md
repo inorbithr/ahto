@@ -325,3 +325,35 @@ difference.
 - To prove it there: 20 loads of the default board in a row, after a deploy and again an hour
   later, none over 5 s, with edges on the page.
 - If that is not enough: ask for fewer files in one read, or keep the answer for a commit.
+
+## 2026-12-24: no lines between Go folders on the demo, because go.mod was read by SQL
+
+Diagram: art-a477e782659ad6c41a42 (artifacts/diagrams/the-canvas-reads-go-mod-through-the-file-call.json)
+
+Asked: a check of the live canvas after the demo's update found that its first question was refused
+every time, for each repository tried.
+
+Found: the page read `go.mod` with a join of the commit's files with `blob_contents`, the texts of
+all files. The gateway refused it after about a second ("the query needs more memory than its cap
+allows"). The page then went on as if the repository had no `go.mod`, so it drew no Go call and no
+import between folders, and said "No go.mod, so imports cannot be matched to folders".
+
+Decided: read it with `GetFile`, one file at a commit. The name card of the code view already had
+such a reader, `goModule`, and the canvas had a second parser for the same line. The page now uses
+`goModule`, there is one parser (`moduleOf`), and it takes a quoted module path too. A repository
+with no `go.mod` still answers an empty name. Any other failed read is shown as an error and is not
+kept, so a reload asks again.
+
+Measured on 2026-12-24 against the live demo, the root board of ahto, one load each:
+
+| | the live page | the page with this change |
+| --- | --- | --- |
+| `go.mod` | 429, refused | 200, two small reads |
+| folders and files drawn | 47 after 7.7 s | 47 after 3.0 s |
+| lines between folders | none; that question went to 504 | 4 after 10.5 s |
+
+One load each shows that the lines are there. It says nothing about the speed: the server's load
+differed.
+
+Not done here: why the join runs out of memory for one row, for any client that asks it. Task
+01MAJ1PY5TQ4HPJ9CCQ8XCZB9F has the questions that read a whole table.

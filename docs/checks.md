@@ -136,36 +136,33 @@ Limits:
   is refused with exit 3: run the whole suite.
 - Nothing is cached: `ahto check run` is the command that skips what already passed.
 
-## Pull request follow-ups (designed, not built)
+## Pull request text
 
-Not built yet. The design is RFC 0046, "Update 2026-12-17", and the work is tracked in #1757,
-#1758 and #1759. This section says what `ahto check` will do, so that the page and the code
-agree when it lands.
+`.github/workflows/pr-body.yml` runs `scripts/pr-text.sh` on the text of every pull request
+that is not a draft and not a bot's. It is not a cached check: a pull request's text is not a
+git input, so it stays out of `ci/checks.json` and runs on every edit. A pull
+request that changes the script or the workflow is held by `gate-files`. It goes red when:
 
-A pull request body has a `## Follow-ups` section. A study of 150 pull requests merged
-2026-12-03 to 2026-12-17 found 232 bullets there and only 22 that link an issue or a pull
-request; the other 210 lived only as text. The check will close that gap in two steps.
+- a `## Proof`, `## Not proven live` or `## Follow-ups` heading is missing;
+- a point under Follow-ups is neither "None" nor ends with where the work is kept and who has
+  it: a task id or an issue, and `ahto-<lane>`, `@login` or "the owner";
+- a mermaid block is never closed, starts with an unknown word, or a sequence diagram has a
+  semicolon or a `<tag>` in a message, a note or a label;
+- the text has a `Diagram:` line and does not show an SVG the pull request adds or changes in
+  `atlas/artifacts/diagrams/`. The run prints the line to paste.
 
 ```sh
-ahto check follow-ups --pr 123            # lint: print each item and whether it is linked
-ahto check follow-ups --pr 123 --file     # file the unlinked items (needs the setting below)
+gh pr view 123 --json body --jq .body >/tmp/text.md
+BODY="$(cat /tmp/text.md)" scripts/pr-text.sh
 ```
 
-- **Lint.** Each item is linked (`#n`, `owner/repo#n` or a GitHub issue or pull request URL), or
-  the section reads "None". CI runs it on the body (`.github/workflows/pr-body.yml`) and fails on
-  an unlinked item, for pull requests opened after the gate merges (an earlier `created_at` is
-  skipped) and after the v0.2.5 tag. The gate is always on in this repository; only filing is
-  behind a setting (the choice is in RFC 0046, F2b). It is not a cached check: a pull request body is not a git input, so it
-  stays out of `ci/checks.json` and runs every time.
-- **File.** For each unlinked item, ahto makes a follow-up task under the pull request's task
-  (it makes that task once if there is none), files the issue through the task's forge link
-  (RFC 0046, `--issue create`), and writes the issue link back into the item in the body. A
-  second run changes nothing. It runs on demand, when the pull request leaves draft and before
-  the merge ask, never on a push, and it refuses a draft.
-- **Switched on.** Filing needs the repository in `tasks.issues.repos` and
-  `tasks.issues.follow_ups: true` (default false). Without both, the command only lints.
-- **Host steps.** An item that starts with `[host]` gets the label `host-step` on its task and
-  issue; an item that holds an address or a home path is not filed until its text is neutral.
+It does not look up the task, so it cannot tell whether the task exists or is assigned.
+
+### Filing follow-ups (designed, not built)
+
+Not built. RFC 0046, "Update 2026-12-17", designs `ahto check follow-ups --file`, which would
+make a task and an issue for a point that has none and write the link back into the text
+(#1758, #1759). It needs `tasks.issues.repos` and `tasks.issues.follow_ups: true`.
 
 ## A Go build cache
 

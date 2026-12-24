@@ -155,7 +155,11 @@ type Build struct {
 	// How many log records this build sent that the store still has.
 	Logs int64 `protobuf:"varint,9,opt,name=logs,proto3" json:"logs,omitempty"`
 	// Crash groups of this build.
-	Crashes       int64 `protobuf:"varint,10,opt,name=crashes,proto3" json:"crashes,omitempty"`
+	Crashes int64 `protobuf:"varint,10,opt,name=crashes,proto3" json:"crashes,omitempty"`
+	// The lake's repositories that hold the commits this service and version sent. Empty when one
+	// of them is in none, when a sender named no commit, and when the gateway shares every
+	// repository with the caller: it is what the gateway goes by when it does not.
+	BuiltFrom     []string `protobuf:"bytes,11,rep,name=built_from,json=builtFrom,proto3" json:"built_from,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -258,6 +262,13 @@ func (x *Build) GetCrashes() int64 {
 		return x.Crashes
 	}
 	return 0
+}
+
+func (x *Build) GetBuiltFrom() []string {
+	if x != nil {
+		return x.BuiltFrom
+	}
+	return nil
 }
 
 // A service that sent anything.
@@ -615,7 +626,11 @@ type Span struct {
 	// The span's events, in time order.
 	Events []*SpanEvent `protobuf:"bytes,11,rep,name=events,proto3" json:"events,omitempty"`
 	// From the code.* attributes, mapped to the lake. Unset when the span has none.
-	Code          *CodeRef `protobuf:"bytes,12,opt,name=code,proto3" json:"code,omitempty"`
+	Code *CodeRef `protobuf:"bytes,12,opt,name=code,proto3" json:"code,omitempty"`
+	// The lake's repositories that hold the commits this service and version sent. Empty when one
+	// of them is in none, when a sender named no commit, and when the gateway shares every
+	// repository with the caller: it is what the gateway goes by when it does not.
+	BuiltFrom     []string `protobuf:"bytes,13,rep,name=built_from,json=builtFrom,proto3" json:"built_from,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -734,6 +749,13 @@ func (x *Span) GetCode() *CodeRef {
 	return nil
 }
 
+func (x *Span) GetBuiltFrom() []string {
+	if x != nil {
+		return x.BuiltFrom
+	}
+	return nil
+}
+
 // A trace in brief, as FindTraces lists it.
 type TraceSummary struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -754,9 +776,15 @@ type TraceSummary struct {
 	// The first error span's status message, or its exception.message.
 	ErrorMessage string `protobuf:"bytes,8,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
 	// The build, as service.version.
-	Version       string `protobuf:"bytes,9,opt,name=version,proto3" json:"version,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Version string `protobuf:"bytes,9,opt,name=version,proto3" json:"version,omitempty"`
+	// The lake's repositories that hold the commits this service and version sent. Empty when one
+	// of them is in none, when a sender named no commit, and when the gateway shares every
+	// repository with the caller: it is what the gateway goes by when it does not.
+	BuiltFrom []string `protobuf:"bytes,10,rep,name=built_from,json=builtFrom,proto3" json:"built_from,omitempty"`
+	// built_from of the build error_message came from; empty too when there is no error message.
+	ErrorBuiltFrom []string `protobuf:"bytes,11,rep,name=error_built_from,json=errorBuiltFrom,proto3" json:"error_built_from,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *TraceSummary) Reset() {
@@ -850,6 +878,20 @@ func (x *TraceSummary) GetVersion() string {
 		return x.Version
 	}
 	return ""
+}
+
+func (x *TraceSummary) GetBuiltFrom() []string {
+	if x != nil {
+		return x.BuiltFrom
+	}
+	return nil
+}
+
+func (x *TraceSummary) GetErrorBuiltFrom() []string {
+	if x != nil {
+		return x.ErrorBuiltFrom
+	}
+	return nil
 }
 
 // FindTracesRequest is the input of FindTraces.
@@ -1137,7 +1179,11 @@ type LogRecord struct {
 	// The code that wrote it, from the code.* attributes. Unset when it has none.
 	Code *CodeRef `protobuf:"bytes,8,opt,name=code,proto3" json:"code,omitempty"`
 	// The probe whose hit this is (ahto.probe.id); empty for any other record.
-	ProbeId       string `protobuf:"bytes,9,opt,name=probe_id,json=probeId,proto3" json:"probe_id,omitempty"`
+	ProbeId string `protobuf:"bytes,9,opt,name=probe_id,json=probeId,proto3" json:"probe_id,omitempty"`
+	// The lake's repositories that hold the commits this service and version sent. Empty when one
+	// of them is in none, when a sender named no commit, and when the gateway shares every
+	// repository with the caller: it is what the gateway goes by when it does not.
+	BuiltFrom     []string `protobuf:"bytes,10,rep,name=built_from,json=builtFrom,proto3" json:"built_from,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1233,6 +1279,13 @@ func (x *LogRecord) GetProbeId() string {
 		return x.ProbeId
 	}
 	return ""
+}
+
+func (x *LogRecord) GetBuiltFrom() []string {
+	if x != nil {
+		return x.BuiltFrom
+	}
+	return nil
 }
 
 // ListLogsRequest is the input of ListLogs.
@@ -1647,7 +1700,11 @@ type CrashSummary struct {
 	// When the group's last crash was seen.
 	LastSeen *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=last_seen,json=lastSeen,proto3" json:"last_seen,omitempty"`
 	// report (ReportCrash) or otel (an exception event with exception.stacktrace).
-	Source        string `protobuf:"bytes,9,opt,name=source,proto3" json:"source,omitempty"`
+	Source string `protobuf:"bytes,9,opt,name=source,proto3" json:"source,omitempty"`
+	// The lake's repositories that hold the commits this service and version sent. Empty when one
+	// of them is in none, when a sender named no commit, and when the gateway shares every
+	// repository with the caller: it is what the gateway goes by when it does not.
+	BuiltFrom     []string `protobuf:"bytes,10,rep,name=built_from,json=builtFrom,proto3" json:"built_from,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1743,6 +1800,13 @@ func (x *CrashSummary) GetSource() string {
 		return x.Source
 	}
 	return ""
+}
+
+func (x *CrashSummary) GetBuiltFrom() []string {
+	if x != nil {
+		return x.BuiltFrom
+	}
+	return nil
 }
 
 // ReportCrashRequest is the input of ReportCrash.
@@ -2147,7 +2211,11 @@ type Probe struct {
 	// It is done after this many hits.
 	MaxHits int32 `protobuf:"varint,16,opt,name=max_hits,json=maxHits,proto3" json:"max_hits,omitempty"`
 	// Where the line is in the lake, when the build maps to a repository.
-	Code          *CodeRef `protobuf:"bytes,17,opt,name=code,proto3" json:"code,omitempty"`
+	Code *CodeRef `protobuf:"bytes,17,opt,name=code,proto3" json:"code,omitempty"`
+	// The lake's repositories that hold the commits this service and version sent. Empty when one
+	// of them is in none, when a sender named no commit, and when the gateway shares every
+	// repository with the caller: it is what the gateway goes by when it does not.
+	BuiltFrom     []string `protobuf:"bytes,18,rep,name=built_from,json=builtFrom,proto3" json:"built_from,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2297,6 +2365,13 @@ func (x *Probe) GetMaxHits() int32 {
 func (x *Probe) GetCode() *CodeRef {
 	if x != nil {
 		return x.Code
+	}
+	return nil
+}
+
+func (x *Probe) GetBuiltFrom() []string {
+	if x != nil {
+		return x.BuiltFrom
 	}
 	return nil
 }
@@ -2794,7 +2869,11 @@ type GetProbeSitesResponse struct {
 	// The file as the build names it.
 	File string `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`
 	// The lines with a site, in line order.
-	Sites         []*ProbeSite `protobuf:"bytes,3,rep,name=sites,proto3" json:"sites,omitempty"`
+	Sites []*ProbeSite `protobuf:"bytes,3,rep,name=sites,proto3" json:"sites,omitempty"`
+	// The lake's repositories that hold the commits this service and version sent. Empty when one
+	// of them is in none, when a sender named no commit, and when the gateway shares every
+	// repository with the caller: it is what the gateway goes by when it does not.
+	BuiltFrom     []string `protobuf:"bytes,4,rep,name=built_from,json=builtFrom,proto3" json:"built_from,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2846,6 +2925,13 @@ func (x *GetProbeSitesResponse) GetFile() string {
 func (x *GetProbeSitesResponse) GetSites() []*ProbeSite {
 	if x != nil {
 		return x.Sites
+	}
+	return nil
+}
+
+func (x *GetProbeSitesResponse) GetBuiltFrom() []string {
+	if x != nil {
+		return x.BuiltFrom
 	}
 	return nil
 }
@@ -5121,7 +5207,7 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\x04path\x18\x03 \x01(\tR\x04path\x12\x12\n" +
 	"\x04line\x18\x04 \x01(\x05R\x04line\x12\x1a\n" +
 	"\bfunction\x18\x05 \x01(\tR\bfunction\x12\x1a\n" +
-	"\bmodified\x18\x06 \x01(\bR\bmodified\"\xc7\x02\n" +
+	"\bmodified\x18\x06 \x01(\bR\bmodified\"\xe6\x02\n" +
 	"\x05Build\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12\x1e\n" +
@@ -5136,7 +5222,9 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\x06errors\x18\b \x01(\x03R\x06errors\x12\x12\n" +
 	"\x04logs\x18\t \x01(\x03R\x04logs\x12\x18\n" +
 	"\acrashes\x18\n" +
-	" \x01(\x03R\acrashes\"\xe7\x01\n" +
+	" \x01(\x03R\acrashes\x12\x1d\n" +
+	"\n" +
+	"built_from\x18\v \x03(\tR\tbuiltFrom\"\xe7\x01\n" +
 	"\x06Target\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12,\n" +
 	"\x06builds\x18\x02 \x03(\v2\x14.ahto.debug.v1.BuildR\x06builds\x12\x16\n" +
@@ -5159,7 +5247,7 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\x04time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x128\n" +
 	"\n" +
 	"attributes\x18\x03 \x03(\v2\x18.ahto.debug.v1.AttributeR\n" +
-	"attributes\"\xaf\x03\n" +
+	"attributes\"\xce\x03\n" +
 	"\x04Span\x12\x17\n" +
 	"\aspan_id\x18\x01 \x01(\tR\x06spanId\x12$\n" +
 	"\x0eparent_span_id\x18\x02 \x01(\tR\fparentSpanId\x12\x12\n" +
@@ -5176,7 +5264,9 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	" \x03(\v2\x18.ahto.debug.v1.AttributeR\n" +
 	"attributes\x120\n" +
 	"\x06events\x18\v \x03(\v2\x18.ahto.debug.v1.SpanEventR\x06events\x12*\n" +
-	"\x04code\x18\f \x01(\v2\x16.ahto.debug.v1.CodeRefR\x04code\"\x95\x02\n" +
+	"\x04code\x18\f \x01(\v2\x16.ahto.debug.v1.CodeRefR\x04code\x12\x1d\n" +
+	"\n" +
+	"built_from\x18\r \x03(\tR\tbuiltFrom\"\xde\x02\n" +
 	"\fTraceSummary\x12\x19\n" +
 	"\btrace_id\x18\x01 \x01(\tR\atraceId\x12\x18\n" +
 	"\aservice\x18\x02 \x01(\tR\aservice\x12\x12\n" +
@@ -5187,7 +5277,11 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\x05spans\x18\x06 \x01(\x05R\x05spans\x12\x14\n" +
 	"\x05error\x18\a \x01(\bR\x05error\x12#\n" +
 	"\rerror_message\x18\b \x01(\tR\ferrorMessage\x12\x18\n" +
-	"\aversion\x18\t \x01(\tR\aversion\"\xfa\x01\n" +
+	"\aversion\x18\t \x01(\tR\aversion\x12\x1d\n" +
+	"\n" +
+	"built_from\x18\n" +
+	" \x03(\tR\tbuiltFrom\x12(\n" +
+	"\x10error_built_from\x18\v \x03(\tR\x0eerrorBuiltFrom\"\xfa\x01\n" +
 	"\x11FindTracesRequest\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12\x1f\n" +
 	"\verrors_only\x18\x02 \x01(\bR\n" +
@@ -5206,7 +5300,7 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\x10GetTraceResponse\x125\n" +
 	"\asummary\x18\x01 \x01(\v2\x1b.ahto.debug.v1.TraceSummaryR\asummary\x12)\n" +
 	"\x05spans\x18\x02 \x03(\v2\x13.ahto.debug.v1.SpanR\x05spans\x12,\n" +
-	"\x04logs\x18\x03 \x03(\v2\x18.ahto.debug.v1.LogRecordR\x04logs\"\xba\x02\n" +
+	"\x04logs\x18\x03 \x03(\v2\x18.ahto.debug.v1.LogRecordR\x04logs\"\xd9\x02\n" +
 	"\tLogRecord\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x18\n" +
 	"\aservice\x18\x02 \x01(\tR\aservice\x12\x1a\n" +
@@ -5218,7 +5312,10 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"attributes\x18\a \x03(\v2\x18.ahto.debug.v1.AttributeR\n" +
 	"attributes\x12*\n" +
 	"\x04code\x18\b \x01(\v2\x16.ahto.debug.v1.CodeRefR\x04code\x12\x19\n" +
-	"\bprobe_id\x18\t \x01(\tR\aprobeId\"\x88\x02\n" +
+	"\bprobe_id\x18\t \x01(\tR\aprobeId\x12\x1d\n" +
+	"\n" +
+	"built_from\x18\n" +
+	" \x03(\tR\tbuiltFrom\"\x88\x02\n" +
 	"\x0fListLogsRequest\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12!\n" +
 	"\fmin_severity\x18\x02 \x01(\tR\vminSeverity\x12\x19\n" +
@@ -5248,7 +5345,7 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\x05state\x18\x01 \x01(\tR\x05state\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\x05R\x05count\x12\x10\n" +
 	"\x03ids\x18\x03 \x03(\x03R\x03ids\x12,\n" +
-	"\x06frames\x18\x04 \x03(\v2\x14.ahto.debug.v1.FrameR\x06frames\"\xb2\x02\n" +
+	"\x06frames\x18\x04 \x03(\v2\x14.ahto.debug.v1.FrameR\x06frames\"\xd1\x02\n" +
 	"\fCrashSummary\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aservice\x18\x02 \x01(\tR\aservice\x12\x18\n" +
@@ -5259,7 +5356,10 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\n" +
 	"first_seen\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tfirstSeen\x127\n" +
 	"\tlast_seen\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\blastSeen\x12\x16\n" +
-	"\x06source\x18\t \x01(\tR\x06source\"f\n" +
+	"\x06source\x18\t \x01(\tR\x06source\x12\x1d\n" +
+	"\n" +
+	"built_from\x18\n" +
+	" \x03(\tR\tbuiltFrom\"f\n" +
 	"\x12ReportCrashRequest\x12\x1d\n" +
 	"\aservice\x18\x01 \x01(\tB\x03\xe0A\x02R\aservice\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x17\n" +
@@ -5282,7 +5382,7 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\bcrashing\x18\x02 \x01(\v2\x18.ahto.debug.v1.GoroutineR\bcrashing\x125\n" +
 	"\x06groups\x18\x03 \x03(\v2\x1d.ahto.debug.v1.GoroutineGroupR\x06groups\x12\x19\n" +
 	"\btrace_id\x18\x04 \x01(\tR\atraceId\x12\x10\n" +
-	"\x03raw\x18\x05 \x01(\tR\x03raw\"\xc6\x04\n" +
+	"\x03raw\x18\x05 \x01(\tR\x03raw\"\xe5\x04\n" +
 	"\x05Probe\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aservice\x18\x02 \x01(\tR\aservice\x12\x18\n" +
@@ -5304,7 +5404,9 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"expireTime\x12\x12\n" +
 	"\x04hits\x18\x0f \x01(\x05R\x04hits\x12\x19\n" +
 	"\bmax_hits\x18\x10 \x01(\x05R\amaxHits\x12*\n" +
-	"\x04code\x18\x11 \x01(\v2\x16.ahto.debug.v1.CodeRefR\x04code\"\xb2\x01\n" +
+	"\x04code\x18\x11 \x01(\v2\x16.ahto.debug.v1.CodeRefR\x04code\x12\x1d\n" +
+	"\n" +
+	"built_from\x18\x12 \x03(\tR\tbuiltFrom\"\xb2\x01\n" +
 	"\x12CreateProbeRequest\x12\x1d\n" +
 	"\aservice\x18\x01 \x01(\tB\x03\xe0A\x02R\aservice\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x17\n" +
@@ -5334,11 +5436,13 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\tProbeSite\x12\x12\n" +
 	"\x04line\x18\x01 \x01(\x05R\x04line\x12\x1a\n" +
 	"\bfunction\x18\x02 \x01(\tR\bfunction\x12\x1c\n" +
-	"\tvariables\x18\x03 \x03(\tR\tvariables\"q\n" +
+	"\tvariables\x18\x03 \x03(\tR\tvariables\"\x90\x01\n" +
 	"\x15GetProbeSitesResponse\x12\x14\n" +
 	"\x05known\x18\x01 \x01(\bR\x05known\x12\x12\n" +
 	"\x04file\x18\x02 \x01(\tR\x04file\x12.\n" +
-	"\x05sites\x18\x03 \x03(\v2\x18.ahto.debug.v1.ProbeSiteR\x05sites\")\n" +
+	"\x05sites\x18\x03 \x03(\v2\x18.ahto.debug.v1.ProbeSiteR\x05sites\x12\x1d\n" +
+	"\n" +
+	"built_from\x18\x04 \x03(\tR\tbuiltFrom\")\n" +
 	"\x12RemoveProbeRequest\x12\x13\n" +
 	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\"A\n" +
 	"\x13RemoveProbeResponse\x12*\n" +

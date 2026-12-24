@@ -33,6 +33,30 @@ class SearchKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     SEARCH_KIND_COMMIT: _ClassVar[SearchKind]
     SEARCH_KIND_PERSON: _ClassVar[SearchKind]
     SEARCH_KIND_CODE: _ClassVar[SearchKind]
+
+class PullState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    PULL_STATE_UNSPECIFIED: _ClassVar[PullState]
+    PULL_STATE_OPEN: _ClassVar[PullState]
+    PULL_STATE_MERGED: _ClassVar[PullState]
+    PULL_STATE_CLOSED: _ClassVar[PullState]
+
+class ChecksState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    CHECKS_STATE_UNSPECIFIED: _ClassVar[ChecksState]
+    CHECKS_STATE_NONE: _ClassVar[ChecksState]
+    CHECKS_STATE_PENDING: _ClassVar[ChecksState]
+    CHECKS_STATE_PASSED: _ClassVar[ChecksState]
+    CHECKS_STATE_FAILED: _ClassVar[ChecksState]
+    CHECKS_STATE_UNKNOWN: _ClassVar[ChecksState]
+
+class ReviewVerdict(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    REVIEW_VERDICT_UNSPECIFIED: _ClassVar[ReviewVerdict]
+    REVIEW_VERDICT_APPROVED: _ClassVar[ReviewVerdict]
+    REVIEW_VERDICT_CHANGES_REQUESTED: _ClassVar[ReviewVerdict]
+    REVIEW_VERDICT_COMMENTED: _ClassVar[ReviewVerdict]
+    REVIEW_VERDICT_DISMISSED: _ClassVar[ReviewVerdict]
 NAME_SOURCE_UNSPECIFIED: NameSource
 NAME_SOURCE_MAILMAP: NameSource
 NAME_SOURCE_SIGNED_OFF_BY: NameSource
@@ -46,6 +70,21 @@ SEARCH_KIND_SYMBOL: SearchKind
 SEARCH_KIND_COMMIT: SearchKind
 SEARCH_KIND_PERSON: SearchKind
 SEARCH_KIND_CODE: SearchKind
+PULL_STATE_UNSPECIFIED: PullState
+PULL_STATE_OPEN: PullState
+PULL_STATE_MERGED: PullState
+PULL_STATE_CLOSED: PullState
+CHECKS_STATE_UNSPECIFIED: ChecksState
+CHECKS_STATE_NONE: ChecksState
+CHECKS_STATE_PENDING: ChecksState
+CHECKS_STATE_PASSED: ChecksState
+CHECKS_STATE_FAILED: ChecksState
+CHECKS_STATE_UNKNOWN: ChecksState
+REVIEW_VERDICT_UNSPECIFIED: ReviewVerdict
+REVIEW_VERDICT_APPROVED: ReviewVerdict
+REVIEW_VERDICT_CHANGES_REQUESTED: ReviewVerdict
+REVIEW_VERDICT_COMMENTED: ReviewVerdict
+REVIEW_VERDICT_DISMISSED: ReviewVerdict
 
 class AddRepositoryRequest(_message.Message):
     __slots__ = ("url", "depth", "branches", "tags", "all_branches", "sync_interval_seconds")
@@ -1536,3 +1575,101 @@ class BlameCommit(_message.Message):
     previous_path: str
     profile: Profile
     def __init__(self, commit: _Optional[str] = ..., author: _Optional[str] = ..., email: _Optional[str] = ..., author_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., subject: _Optional[str] = ..., boundary: _Optional[bool] = ..., previous: _Optional[str] = ..., previous_path: _Optional[str] = ..., profile: _Optional[_Union[Profile, _Mapping]] = ...) -> None: ...
+
+class GetPullsRequest(_message.Message):
+    __slots__ = ("repo", "numbers")
+    REPO_FIELD_NUMBER: _ClassVar[int]
+    NUMBERS_FIELD_NUMBER: _ClassVar[int]
+    repo: str
+    numbers: _containers.RepeatedScalarFieldContainer[int]
+    def __init__(self, repo: _Optional[str] = ..., numbers: _Optional[_Iterable[int]] = ...) -> None: ...
+
+class GetPullsResponse(_message.Message):
+    __slots__ = ("repo", "read_at", "pulls", "problem", "missing")
+    REPO_FIELD_NUMBER: _ClassVar[int]
+    READ_AT_FIELD_NUMBER: _ClassVar[int]
+    PULLS_FIELD_NUMBER: _ClassVar[int]
+    PROBLEM_FIELD_NUMBER: _ClassVar[int]
+    MISSING_FIELD_NUMBER: _ClassVar[int]
+    repo: str
+    read_at: _timestamp_pb2.Timestamp
+    pulls: _containers.RepeatedCompositeFieldContainer[Pull]
+    problem: str
+    missing: _containers.RepeatedScalarFieldContainer[int]
+    def __init__(self, repo: _Optional[str] = ..., read_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., pulls: _Optional[_Iterable[_Union[Pull, _Mapping]]] = ..., problem: _Optional[str] = ..., missing: _Optional[_Iterable[int]] = ...) -> None: ...
+
+class WatchPullsRequest(_message.Message):
+    __slots__ = ("repo", "numbers")
+    REPO_FIELD_NUMBER: _ClassVar[int]
+    NUMBERS_FIELD_NUMBER: _ClassVar[int]
+    repo: str
+    numbers: _containers.RepeatedScalarFieldContainer[int]
+    def __init__(self, repo: _Optional[str] = ..., numbers: _Optional[_Iterable[int]] = ...) -> None: ...
+
+class WatchPullsResponse(_message.Message):
+    __slots__ = ("repo", "read_at", "pulls", "problem", "all", "missing")
+    REPO_FIELD_NUMBER: _ClassVar[int]
+    READ_AT_FIELD_NUMBER: _ClassVar[int]
+    PULLS_FIELD_NUMBER: _ClassVar[int]
+    PROBLEM_FIELD_NUMBER: _ClassVar[int]
+    ALL_FIELD_NUMBER: _ClassVar[int]
+    MISSING_FIELD_NUMBER: _ClassVar[int]
+    repo: str
+    read_at: _timestamp_pb2.Timestamp
+    pulls: _containers.RepeatedCompositeFieldContainer[Pull]
+    problem: str
+    all: bool
+    missing: _containers.RepeatedScalarFieldContainer[int]
+    def __init__(self, repo: _Optional[str] = ..., read_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., pulls: _Optional[_Iterable[_Union[Pull, _Mapping]]] = ..., problem: _Optional[str] = ..., all: _Optional[bool] = ..., missing: _Optional[_Iterable[int]] = ...) -> None: ...
+
+class Pull(_message.Message):
+    __slots__ = ("number", "url", "state", "merge_commit", "ended_at", "branch", "base", "head", "draft", "conflict", "checks", "reviews")
+    NUMBER_FIELD_NUMBER: _ClassVar[int]
+    URL_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    MERGE_COMMIT_FIELD_NUMBER: _ClassVar[int]
+    ENDED_AT_FIELD_NUMBER: _ClassVar[int]
+    BRANCH_FIELD_NUMBER: _ClassVar[int]
+    BASE_FIELD_NUMBER: _ClassVar[int]
+    HEAD_FIELD_NUMBER: _ClassVar[int]
+    DRAFT_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_FIELD_NUMBER: _ClassVar[int]
+    CHECKS_FIELD_NUMBER: _ClassVar[int]
+    REVIEWS_FIELD_NUMBER: _ClassVar[int]
+    number: int
+    url: str
+    state: PullState
+    merge_commit: str
+    ended_at: _timestamp_pb2.Timestamp
+    branch: str
+    base: str
+    head: str
+    draft: bool
+    conflict: bool
+    checks: PullChecks
+    reviews: _containers.RepeatedCompositeFieldContainer[PullReview]
+    def __init__(self, number: _Optional[int] = ..., url: _Optional[str] = ..., state: _Optional[_Union[PullState, str]] = ..., merge_commit: _Optional[str] = ..., ended_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., branch: _Optional[str] = ..., base: _Optional[str] = ..., head: _Optional[str] = ..., draft: _Optional[bool] = ..., conflict: _Optional[bool] = ..., checks: _Optional[_Union[PullChecks, _Mapping]] = ..., reviews: _Optional[_Iterable[_Union[PullReview, _Mapping]]] = ...) -> None: ...
+
+class PullChecks(_message.Message):
+    __slots__ = ("state", "total", "failed")
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_FIELD_NUMBER: _ClassVar[int]
+    FAILED_FIELD_NUMBER: _ClassVar[int]
+    state: ChecksState
+    total: int
+    failed: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, state: _Optional[_Union[ChecksState, str]] = ..., total: _Optional[int] = ..., failed: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class PullReview(_message.Message):
+    __slots__ = ("id", "person", "verdict", "commit", "at")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    PERSON_FIELD_NUMBER: _ClassVar[int]
+    VERDICT_FIELD_NUMBER: _ClassVar[int]
+    COMMIT_FIELD_NUMBER: _ClassVar[int]
+    AT_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    person: str
+    verdict: ReviewVerdict
+    commit: str
+    at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[str] = ..., person: _Optional[str] = ..., verdict: _Optional[_Union[ReviewVerdict, str]] = ..., commit: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...

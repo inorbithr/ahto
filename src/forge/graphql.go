@@ -56,57 +56,27 @@ func (c *Client) commitLogins(ctx context.Context, token, owner, repo string, oi
 		fmt.Fprintf(&q, " c%d: object(oid: %q) { ... on Commit { author { user { login } } } }", i, oid)
 	}
 	q.WriteString(" } }")
-	body, err := json.Marshal(map[string]any{"query": q.String(), "variables": map[string]string{"owner": owner, "name": repo}})
+	var data struct {
+		Repository map[string]*struct {
+			Author *struct {
+				User *struct{ Login string } `json:"user"`
+			} `json:"author"`
+		} `json:"repository"`
+	}
+	errs, err := c.graphql(ctx, token, q.String(), map[string]string{"owner": owner, "name": repo}, &data)
 	if err != nil {
 		return err
 	}
-	api := c.GitHubAPI
-	if api == "" {
-		api = GitHubAPI
-	}
-	req, err := request(ctx, http.MethodPost, api+"/graphql", token, body)
-	if err != nil {
-		return err
-	}
-	resp, err := pinned(c.client()).Do(req)
-	if err != nil {
-		return fmt.Errorf("asking GitHub: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if err := status(resp, "GitHub"); err != nil {
-		return err
-	}
-	var a struct {
-		Data struct {
-			Repository map[string]*struct {
-				Author *struct {
-					User *struct{ Login string } `json:"user"`
-				} `json:"author"`
-			} `json:"repository"`
-		} `json:"data"`
-		Errors []struct {
-			Type    string `json:"type"`
-			Message string `json:"message"`
-		} `json:"errors"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(&a); err != nil {
-		return fmt.Errorf("reading GitHub's answer: %w", err)
-	}
-	for _, e := range a.Errors {
-		switch e.Type {
-		case "RATE_LIMITED":
-			return fmt.Errorf("GitHub: %w", ErrRateLimited)
-		case "NOT_FOUND":
-			if a.Data.Repository == nil {
-				return fmt.Errorf("GitHub has no repository %s/%s: %w", owner, repo, ErrNotFound)
-			}
+	for _, e := range errs {
+		if e.Type == "NOT_FOUND" && data.Repository == nil {
+			return fmt.Errorf("GitHub has no repository %s/%s: %w", owner, repo, ErrNotFound)
 		}
 	}
-	if a.Data.Repository == nil && len(a.Errors) > 0 {
-		return fmt.Errorf("GitHub: %s", a.Errors[0].Message)
+	if data.Repository == nil && len(errs) > 0 {
+		return fmt.Errorf("GitHub: %s", errs[0].Message)
 	}
 	for i, oid := range oids {
-		o := a.Data.Repository["c"+strconv.Itoa(i)]
+		o := data.Repository["c"+strconv.Itoa(i)]
 		if o == nil {
 			continue // GitHub does not know the commit
 		}
@@ -117,4 +87,50 @@ func (c *Client) commitLogins(ctx context.Context, token, owner, repo string, oi
 		out[oid] = login
 	}
 	return nil
+}
+
+// graphQLError is one entry of the errors of a GraphQL answer; Path is the field it is about.
+type graphQLError struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
+	Path    []any  `json:"path"`
+}
+
+// graphql asks GitHub's GraphQL API query with vars and decodes the data of the answer into
+// data. GitHub answers a query it could only partly run with both, so the errors are returned
+// for the caller to judge; a spent rate limit is a LimitError.
+func (c *Client) graphql(ctx context.Context, token, query string, vars, data any) ([]graphQLError, error) {
+	body, err := json.Marshal(map[string]any{"query": query, "variables": vars})
+	if err != nil {
+		return nil, err
+	}
+	api := c.GitHubAPI
+	if api == "" {
+		api = GitHubAPI
+	}
+	req, err := request(ctx, http.MethodPost, api+"/graphql", token, body)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := pinned(c.client()).Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("asking GitHub: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if err := status(resp, "GitHub"); err != nil {
+		return nil, err
+	}
+	a := struct {
+		Data   any            `json:"data"`
+		Errors []graphQLError `json:"errors"`
+	}{Data: data}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(&a); err != nil {
+		return nil, fmt.Errorf("reading GitHub's answer: %w", err)
+	}
+	for _, e := range a.Errors {
+		if e.Type == "RATE_LIMITED" {
+			return nil, &LimitError{Wait: limitWait(resp.Header), err: fmt.Errorf("GitHub: %w", ErrRateLimited)}
+		}
+	}
+	return a.Errors, nil
 }

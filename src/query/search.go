@@ -151,9 +151,12 @@ func DeclLineFromSQL(s, docEnd string) string {
 // once a symbol. DeclLineFromSQL needs l only for a row without name_line (an older
 // parse), so syms should hold only those: when every symbol has name_line the join is
 // empty and the comments are not read at all.
-func DocEndSQL(syms string) string {
+func DocEndSQL(syms string) string { return DocEndFromSQL("comments", syms) }
+
+// DocEndFromSQL is DocEndSQL reading the comments from the FROM item comments.
+func DocEndFromSQL(comments, syms string) string {
 	return `SELECT dc.blob_oid, dc.symbol_idx, max(dc.end_line) + 1 AS l
-FROM (` + syms + `) q JOIN comments dc ON dc.blob_oid = q.blob_oid AND dc.symbol_idx = q.idx GROUP BY 1, 2`
+FROM (` + syms + `) q JOIN ` + comments + ` dc ON dc.blob_oid = q.blob_oid AND dc.symbol_idx = q.idx GROUP BY 1, 2`
 }
 
 // SymbolHit is a symbol Search found. StartLine is the line of its declaration, after any

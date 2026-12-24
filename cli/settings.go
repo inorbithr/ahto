@@ -36,6 +36,7 @@ import (
 	"github.com/inorbithr/ahto/src/decide"
 	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/function"
+	historystore "github.com/inorbithr/ahto/src/history"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
@@ -101,6 +102,9 @@ type Settings struct {
 	// `ahto serve` opens its file.
 	Tasks task.Settings `yaml:"tasks"`
 
+	// Source is what the source service asks outside the lake: source.pulls (atlas/rfc/0071).
+	Source source.Settings `yaml:"source"`
+
 	// Debug is the debugger's store of telemetry and crashes; see package debug and
 	// atlas/rfc/0021. Only `ahto serve` opens its file.
 	Debug debug.Settings `yaml:"debug"`
@@ -108,6 +112,10 @@ type Settings struct {
 	// Runs is the node's run table: every agent run the gateway starts is a row with
 	// its events; see package runs and atlas/rfc/0024. Only `ahto serve` opens its file.
 	Runs runs.Settings `yaml:"runs"`
+
+	// History keeps what the owner's agent programs sent and got back, on this machine; see
+	// package history and atlas/rfc/0053. Off by default; only `ahto serve` opens its file.
+	History historystore.Settings `yaml:"history"`
 
 	// SelfReview is the nightly self-review switch; see atlas/rfc/0040. Off by default.
 	SelfReview selfreview.Settings `yaml:"self_review"`
@@ -136,6 +144,7 @@ func (s *Settings) SetDefaults(env config.Environment) {
 	s.Tasks.SetDefaults()
 	s.Debug.SetDefaults()
 	s.Runs.SetDefaults()
+	s.History.SetDefaults()
 	s.Monitors.SetDefaults()
 }
 
@@ -154,7 +163,7 @@ func (s Settings) Validate() error { return s.ValidateContext(context.Background
 func (s Settings) ValidateContext(ctx context.Context) error {
 	// The query engine may read every file under lake.dir (query.Engine.LockDown), so
 	// the run table, which holds prompts and tool output, must live elsewhere.
-	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir), s.Monitors.Validate(), p2p.CheckNeverShare(s.NeverShare, s.P2P.Networks, s.Agents.Dispatch.Repos), s.neverNeedsSignIn(), s.publicAuthority(!printOnly(ctx)))
+	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Source.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir), s.Monitors.Validate(), s.History.Validate(), s.History.Outside("lake.dir", s.Lake.Dir), p2p.CheckNeverShare(s.NeverShare, s.P2P.Networks, s.Agents.Dispatch.Repos), s.neverNeedsSignIn(), s.publicAuthority(!printOnly(ctx)))
 }
 
 // neverNeedsSignIn refuses never_share on a gateway others reach (public, or protocol.allow_remote)
@@ -271,6 +280,18 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	fns.SetLocalRoots(cfg.Protocol.LocalRoots)
 	src.SetPublic(cfg.Public)
 	fns.SetPublic(cfg.Public)
+	// ahto's GitHub token may read more than a caller may see, so GetPulls asks who it is
+	// (atlas/rfc/0071). Without sign-in, on a gateway others reach, only what the lake holds.
+	src.SetPulls(cfg.Source.Pulls.Repos, &forge.Client{Token: task.TokenSource(cfg.Tasks.Issues, cfg.Lake.Git)}, func(ctx context.Context, repo, now string) bool {
+		if m != nil {
+			return m.svc.MayReadRepo(ctx, repo, now)
+		}
+		if !cfg.Public && !cfg.Protocol.AllowRemote {
+			return true
+		}
+		_, _, held := src.ResolveRepo(repo)
+		return held
+	})
 	agents := agent.NewRegistry(cfg.Agents, agent.Options{Version: cmd.Root().Version, SavedMCP: savedMCP(ctx)})
 	ags := agent.NewServer(agents)
 	ags.SetPublic(cfg.Public)
@@ -350,10 +371,11 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		})
 	}
 	dbg.SetNodeStats(nodeStats(cmd, cfg, m, net))
+	hist, closeHistory := historyService(ctx, cmd, cfg)
 	closeSources := closeBack
-	closeBack = func() { closeDebug(); closeSources(); closeRuns(); closeTasks() }
+	closeBack = func() { closeDebug(); closeSources(); closeRuns(); closeTasks(); closeHistory() }
 	local := make([]protocol.Local, 0, 10)
-	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, src.Deps().Local, fns.Local, set.Local, ags.Local, dec.Local, ts.Local, ts.Artifacts().Local, dbg.Local, net.Local, mons.Local, pictureservice.New().Local} {
+	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, src.Deps().Local, fns.Local, set.Local, ags.Local, dec.Local, ts.Local, ts.Artifacts().Local, dbg.Local, net.Local, mons.Local, pictureservice.New().Local, hist.Local} {
 		one, err := l()
 		if err != nil {
 			closeBack()
@@ -443,11 +465,16 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		opts.Authorize, opts.Hide, opts.Holds, opts.Recheck, opts.Authority, opts.Grants = m.svc.Authorize, m.svc.Hide, m.svc.Holds, m.svc.Reauthorize, m.svc.AuthorityStatus, m.svc.Grants
 		opts.NamesVisible, opts.Redact, opts.SessionError = m.svc.MayListRepositories, m.svc.Redact, m.svc.SessionError
 		opts.Tester = m.svc.Tester
+		dbg.SetOpenRepository(m.svc.OpenRepository)
 	}
 	if m == nil { // no identity service: an identity call says why, and whether a restart brings it (RFC 0059)
 		opts.IdentityOff = identityOffReason(ctx)
 	}
 	opts.Local = local
+	if opts.PublishedPeers, err = protocol.ParsePublishedPeers("history.container_peer", cfg.History.ContainerPeer); err != nil {
+		closeBack()
+		return nil, nil, nil, err
+	}
 	// Only `ahto serve` keeps the request record in a file (it holds the file lock, as for
 	// the task store and the run table); any other gateway keeps it in memory.
 	if cmd.Name == "serve" && cfg.Protocol.Limits.Idempotency.Path == "" {
@@ -1468,7 +1495,7 @@ func nodeStats(cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) *nod
 	}
 	return &nodestats.Collector{
 		Version: cmd.Root().Version, Started: time.Now(),
-		Paths:         map[string]string{"lake": cfg.Lake.Dir, "tasks": cfg.Tasks.Path, "runs": cfg.Runs.Path, "debug": cfg.Debug.Path},
+		Paths:         map[string]string{"lake": cfg.Lake.Dir, "tasks": cfg.Tasks.Path, "runs": cfg.Runs.Path, "debug": cfg.Debug.Path, "history": cfg.History.Path},
 		FilesystemDir: cfg.Lake.Dir,
 		Signer:        k, Fingerprint: fp,
 		Ingest: debug.IntakeStats().Snapshot,

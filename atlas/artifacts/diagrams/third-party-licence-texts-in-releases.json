@@ -1,0 +1,180 @@
+{
+  "artifact": "art-9724075609bcc5f77820",
+  "edges": [
+    {
+      "from": "vite",
+      "label": "npm texts",
+      "state": "new",
+      "style": "data",
+      "to": "gen"
+    },
+    {
+      "from": "bin",
+      "label": "linked modules",
+      "state": "new",
+      "style": "data",
+      "to": "gen"
+    },
+    {
+      "from": "src",
+      "label": "texts",
+      "state": "new",
+      "style": "data",
+      "to": "gen"
+    },
+    {
+      "from": "kept",
+      "label": "where none ships",
+      "state": "new",
+      "style": "data",
+      "to": "gen"
+    },
+    {
+      "from": "gen",
+      "label": "build.sh",
+      "state": "new",
+      "style": "flow",
+      "to": "arch"
+    },
+    {
+      "from": "gen",
+      "label": "Dockerfile build stage",
+      "state": "new",
+      "style": "flow",
+      "to": "img"
+    },
+    {
+      "from": "arch",
+      "label": "release image",
+      "style": "flow",
+      "to": "img"
+    },
+    {
+      "from": "arch",
+      "style": "flow",
+      "to": "msi"
+    },
+    {
+      "from": "arch",
+      "style": "flow",
+      "to": "deb"
+    },
+    {
+      "from": "arch",
+      "style": "flow",
+      "to": "brew"
+    }
+  ],
+  "height": 396,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "writes npm-licences.json",
+      "h": 60,
+      "id": "vite",
+      "kind": "web",
+      "name": "Web build (vite)",
+      "state": "changed",
+      "w": 190,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "go build info, go list -deps",
+      "h": 60,
+      "id": "bin",
+      "kind": "app",
+      "name": "Built program",
+      "w": 190,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "module cache, GOROOT, third_party",
+      "h": 60,
+      "id": "src",
+      "kind": "file",
+      "name": "Licence files",
+      "w": 190,
+      "x": 20,
+      "y": 220
+    },
+    {
+      "detail": "third_party/licences: musl, mimalloc, npm",
+      "h": 60,
+      "id": "kept",
+      "kind": "file",
+      "name": "Kept texts",
+      "state": "new",
+      "w": 190,
+      "x": 20,
+      "y": 320
+    },
+    {
+      "detail": "stops on a missing text",
+      "h": 60,
+      "id": "gen",
+      "kind": "app",
+      "name": "src/licences",
+      "state": "new",
+      "w": 180,
+      "x": 290,
+      "y": 170
+    },
+    {
+      "detail": "LICENSE, NOTICE, THIRD_PARTY_LICENSES.txt",
+      "h": 60,
+      "id": "arch",
+      "kind": "file",
+      "name": "Release archives",
+      "state": "changed",
+      "w": 230,
+      "x": 540,
+      "y": 170
+    },
+    {
+      "detail": "/usr/share/doc/ahto",
+      "h": 60,
+      "id": "img",
+      "kind": "cloud",
+      "name": "Container images",
+      "state": "changed",
+      "w": 250,
+      "x": 840,
+      "y": 20
+    },
+    {
+      "h": 56,
+      "id": "msi",
+      "kind": "app",
+      "name": "Windows MSI",
+      "state": "changed",
+      "w": 250,
+      "x": 840,
+      "y": 110
+    },
+    {
+      "h": 56,
+      "id": "deb",
+      "kind": "app",
+      "name": "deb package",
+      "state": "changed",
+      "w": 250,
+      "x": 840,
+      "y": 200
+    },
+    {
+      "h": 56,
+      "id": "brew",
+      "kind": "app",
+      "name": "Homebrew formula",
+      "state": "changed",
+      "w": 250,
+      "x": 840,
+      "y": 290
+    }
+  ],
+  "text": "Web build (vite) (writes npm-licences.json) (changed)\nBuilt program (go build info, go list -deps)\nLicence files (module cache, GOROOT, third_party)\nKept texts (third_party/licences: musl, mimalloc, npm) (new)\nsrc/licences (stops on a missing text) (new)\nRelease archives (LICENSE, NOTICE, THIRD_PARTY_LICENSES.txt) (changed)\nContainer images (/usr/share/doc/ahto) (changed)\nWindows MSI (changed)\ndeb package (changed)\nHomebrew formula (changed)\nWeb build (vite) → src/licences: npm texts (new)\nBuilt program → src/licences: linked modules (new)\nLicence files → src/licences: texts (new)\nKept texts → src/licences: where none ships (new)\nsrc/licences → Release archives: build.sh (new)\nsrc/licences → Container images: Dockerfile build stage (new)\nRelease archives → Container images: release image\nRelease archives → Windows MSI\nRelease archives → deb package\nRelease archives → Homebrew formula",
+  "title": "Third-party licence texts in releases",
+  "width": 1106
+}

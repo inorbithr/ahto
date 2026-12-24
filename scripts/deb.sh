@@ -4,7 +4,8 @@
 #   scripts/deb.sh v0.1.6 dist/<archive> dist     writes dist/ahto_0.1.6_<arch>.deb
 #   <archive> is a Linux archive named by scripts/assets.txt (ahto-linux-amd64.tar.gz today)
 #
-# The package holds /usr/bin/ahto, the static musl binary of the archive, so it has no
+# The package holds /usr/bin/ahto, the static musl binary of the archive, and the archive's licence
+# files in /usr/share/doc/ahto, so it has no
 # hard dependencies and installs on any Debian or Ubuntu (git is only recommended: crawl needs it).
 # The archive is the release's (the same bytes get.sh and the Homebrew formula install); the
 # caller checks it against SHA256SUMS first (the apt job does). The .deb is reproducible: file
@@ -34,7 +35,9 @@ export SOURCE_DATE_EPOCH
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/pkg/usr/bin" "$stage/pkg/DEBIAN" "$out"
-tar -xf "$archive" -C "$stage" "$name/$archive_entry"
+tar -xf "$archive" -C "$stage" "$name/$archive_entry" "$name/LICENSE" "$name/NOTICE" "$name/THIRD_PARTY_LICENSES.txt"
+mkdir -p "$stage/pkg/usr/share/doc/ahto"
+install -m 0644 "$stage/$name/LICENSE" "$stage/$name/NOTICE" "$stage/$name/THIRD_PARTY_LICENSES.txt" "$stage/pkg/usr/share/doc/ahto/"
 install -m 0755 "$stage/$name/$archive_entry" "$stage/pkg/usr/bin/ahto"
 find "$stage/pkg" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 size="$(du -sk "$stage/pkg/usr" | cut -f1)"

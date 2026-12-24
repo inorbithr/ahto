@@ -160,8 +160,9 @@ sudo apt upgrade                         # everything, ahto included
 waiting. `sudo apt-mark hold ahto` keeps `apt upgrade` away from ahto until `sudo apt-mark unhold
 ahto`. `apt install ahto=<version>` installs a specific version only while the repository still
 lists it (`apt-cache madison ahto` shows what it lists; on 2026-12-09 it listed only 0.2.1), so
-for the way back one version use the install script with `--version`. The package puts one file,
-`/usr/bin/ahto`, on the machine and no service unit. `ahto upgrade` on it prints "a package manager
+for the way back one version use the install script with `--version`. The package puts
+`/usr/bin/ahto` and the licence texts under `/usr/share/doc/ahto/` on the machine and no service
+unit. `ahto upgrade` on it prints "a package manager
 owns /usr/bin/ahto; update it with `sudo apt upgrade ahto`" and changes nothing.
 
 <!-- private:start -->

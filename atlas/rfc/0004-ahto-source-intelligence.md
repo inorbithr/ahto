@@ -548,6 +548,13 @@ crawls were never fetched, so ahto cannot see them; the docs say so.
 4. If the snapshot id equals the last one for this repository and every selected tip is in
    the manifest's complete tips: write only a `crawl_runs` row with status `unchanged`,
    publish and stop.
+   A shallow crawl cannot stop here: its tips are never complete, and another depth brings
+   commits with the same refs. It runs steps 5 to 8, and when they give no row, no new id
+   and the same repository state it is `unchanged` too (2026-12-23). A scheduled crawl that
+   is unchanged publishes nothing, not even the row. Until then a scheduled sync of a
+   repository crawled with `--depth` published an empty manifest every time, and a gateway
+   builds its indexes anew for each manifest: on one gateway 421 of the 921 manifests of two
+   days were such ones, all of golang/go at depth 1.
 5. Fetch the selected refs; create keep refs.
 6. List new objects (initial crawl: `cat-file --batch-all-objects --unordered`; later crawls:
    `rev-list --objects --no-object-names <new tips> --not <complete tips>`), then drop ids the
@@ -1604,6 +1611,20 @@ and `query_table('…')` could run a recursive query or `files_at` that the chec
 `json_execute_serialized_sql`) beside `files_at`. DuckDB writes function names in lower
 case in its parse, so `QUERY(...)` and `"query"(...)` are refused too. `TestSelectReadOnly`
 holds each form; all five failed before the change. The decision is ADR 0026.
+
+Temporary files and the head's file list (2026-12-23, atlas/studies/0154):
+
+Diagram: art-8043f02ce07068b837f2 (artifacts/diagrams/one-client-query-its-process-and-its-limits-beside-index-bui.json)
+
+- A client query that runs in a process of its own may write at most `lake.limits.query_spill`
+  (2GB) of temporary files. The limit only lowers `spill_max`, never raises it; `"0"` removes
+  it. A query past it is refused and its process is not used again. Index builds and ahto's own
+  questions keep `spill_max`. At most `query_running` queries run at once, so together they
+  write at most that many times the limit (4 x 2 GB by default).
+- `head_files` answers from `tree_files`, which the derive step writes. A head tree that is not
+  listed there yet is walked before the statement runs, once per engine and only for the
+  repositories the statement names (every waiting one when it names none as a literal), so an
+  answer is never short.
 
 Each client query runs in its own process (built 2026-12-02, issue 289). A gateway started
 by `ahto` re-executes its own binary as `ahto __query-worker` for a client SELECT: the

@@ -1,0 +1,94 @@
+{
+  "artifact": "art-611d1465a75145eb79f1",
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "agent",
+      "id": "h",
+      "label": "Role holder"
+    },
+    {
+      "icon": "gateway",
+      "id": "g",
+      "label": "Gateway (NoteRole)"
+    },
+    {
+      "icon": "db",
+      "id": "log",
+      "label": "Op log"
+    },
+    {
+      "icon": "app",
+      "id": "f",
+      "label": "foldRole"
+    }
+  ],
+  "steps": [
+    {
+      "from": "h",
+      "text": "note a line",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "mark": "changed",
+      "text": "lines at the cap: refuse as role_full (built)",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "mark": "changed",
+      "reply": true,
+      "text": "role_full: says how many lines, no handoff advice",
+      "to": "h"
+    },
+    {
+      "from": "g",
+      "mark": "asked",
+      "text": "proposed, not built: near the cap, fold the log",
+      "to": "f"
+    },
+    {
+      "from": "f",
+      "mark": "asked",
+      "reply": true,
+      "text": "proposed, not built: ids of ended lines, each with the id that ended it",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "mark": "asked",
+      "text": "proposed, not built: append snapshot op (ids only, signed by this node)",
+      "to": "log"
+    },
+    {
+      "from": "g",
+      "text": "append the note; no line is deleted",
+      "to": "log"
+    },
+    {
+      "from": "h",
+      "text": "read the role",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "text": "fold the role's ops",
+      "to": "f"
+    },
+    {
+      "from": "f",
+      "mark": "asked",
+      "text": "proposed, not built: skip a listed line only when the line that ended it is held",
+      "to": "log"
+    },
+    {
+      "from": "g",
+      "reply": true,
+      "text": "live entries; lessons only to the holder",
+      "to": "h"
+    }
+  ],
+  "text": "1. Role holder → Gateway (NoteRole): note a line\n2. Gateway (NoteRole) → Gateway (NoteRole): lines at the cap: refuse as role_full (built) (changed)\n3. Gateway (NoteRole) → Role holder (reply): role_full: says how many lines, no handoff advice (changed)\n4. Gateway (NoteRole) → foldRole: proposed, not built: near the cap, fold the log (asked)\n5. foldRole → Gateway (NoteRole) (reply): proposed, not built: ids of ended lines, each with the id that ended it (asked)\n6. Gateway (NoteRole) → Op log: proposed, not built: append snapshot op (ids only, signed by this node) (asked)\n7. Gateway (NoteRole) → Op log: append the note; no line is deleted\n8. Role holder → Gateway (NoteRole): read the role\n9. Gateway (NoteRole) → foldRole: fold the role's ops\n10. foldRole → Op log: proposed, not built: skip a listed line only when the line that ended it is held (asked)\n11. Gateway (NoteRole) → Role holder (reply): live entries; lessons only to the holder",
+  "title": "Full role log: note, limit, snapshot, fold"
+}

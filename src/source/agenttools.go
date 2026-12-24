@@ -153,6 +153,7 @@ func sectionLimit(def int) function.Param {
 // parts are the named queries of an agent tool, as the CTEs of one query in order, with
 // their args (positional, so in the same order) and what each holds.
 type parts struct {
+	tables  []query.HeadTable
 	names   []string
 	ctes    []string
 	args    []any
@@ -192,7 +193,7 @@ func agentQuery(build agentTool) lakeQuery {
 		if _, _, _, err := symbolName(call); err != nil {
 			return query.Named{}, err
 		}
-		p := &parts{}
+		p := &parts{tables: r.HeadTables(c)}
 		sel, args, err := build(ctx, r, c, call, p)
 		if err != nil {
 			p.free()
@@ -208,8 +209,21 @@ func agentQuery(build agentTool) lakeQuery {
 func (p *parts) with(sel string) string {
 	var b strings.Builder
 	b.WriteString("WITH ")
+	// The narrowed tables come first, each under its table's name, so the text of every
+	// query reads them in place of the tables. Only those the query names are added.
+	sep := ""
+	for _, t := range p.tables {
+		if wordUses(sel, t.Table, 1) == 0 && !slices.ContainsFunc(p.ctes, func(c string) bool { return wordUses(c, t.Table, 1) > 0 }) {
+			continue
+		}
+		b.WriteString(sep + t.Table + " AS NOT MATERIALIZED (SELECT * FROM " + t.From + " t)")
+		sep = ",\n"
+	}
+	if sep == "" && len(p.names) == 0 {
+		return sel
+	}
 	for i, name := range p.names {
-		if i > 0 {
+		if i > 0 || sep != "" {
 			b.WriteString(",\n")
 		}
 		b.WriteString(name)
@@ -391,11 +405,26 @@ func relImportOf(x, col string) string {
     AND (` + target + ` = regexp_replace(d.path, '\.[^./]+$', '') OR ` + target + ` = d.dir))`
 }
 
+// swiftOf is the SQL that says the call or reference row x, in the file at path col, names
+// the definition d (a Swift item outside a type) by its bare name within one Swift module.
+// Swift files import modules, not files, so a module's files see each other from any
+// folder, and its tests (Tests/<M>Tests) see Sources/<M> with @testable import. A module
+// is read from the Swift Package Manager layout; outside it only the rule of one folder
+// (useOf) applies. Visibility is not read: a fileprivate name can match from another file.
+func swiftOf(x, col string) string {
+	exts := filerole.ExtsSQL(filerole.SwiftExts)
+	def := `regexp_extract(d.path, '^((.*/)?Sources/[^/]+)/', 1)`
+	use := `regexp_replace(regexp_extract(` + col + `, '^((.*/)?(Sources/[^/]+|Tests/[^/]+Tests))/', 1), 'Tests/([^/]+)Tests$', 'Sources/\1')`
+	return `(d.container IS NULL AND ` + x + `.resolution = 'none' AND ` + x + `.qualifier IS NULL
+    AND ` + extOf("d.path") + ` IN (` + exts + `) AND ` + extOf(col) + ` IN (` + exts + `)
+    AND ` + def + ` <> '' AND ` + use + ` = ` + def + `)`
+}
+
 // useOf is the SQL that says the call or reference row x, in the file at path col, names
 // the definition d outside a method's own rule, by the rules callers and references share:
 // in the same file (the parser resolved it), through an import of d's directory, or by
-// a bare name in d's own directory and language (one package). The JS and Rust rules
-// (relImportOf, rustOf) are added as branches of the site queries (langBranches).
+// a bare name in d's own directory and language (one package). The JS, Rust and Swift
+// rules (relImportOf, rustOf, swiftOf) are added as branches of the site queries (langBranches).
 func useOf(x, col string) string {
 	return `((` + x + `.resolution = 'same_file' AND ` + x + `.blob_oid = d.blob_oid AND ` + x + `.target_symbol_idx = d.idx)
   OR (d.container IS NULL AND ` + x + `.resolution = 'import' AND d.dir <> '' AND ` + importOf(x+".import_path", "d.dir") + `)
@@ -627,7 +656,7 @@ func callSitesSQL(l langs, name string, h headBlobs) string {
     WHEN ` + dirOf("cf.path") + ` = d.dir THEN 1
     WHEN di.blob_oid IS NOT NULL THEN 2
     ELSE 3 END AS near0
-FROM d JOIN ` + h.from("calls") + ` c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
+FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
 LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '' AND container IS NOT NULL) dd
   JOIN imports i ON ` + importRow + ` AND ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
 WHERE d.kind <> 'field'` + nameIs("c.callee", name) + h.in("c.blob_oid") + ` AND ` + where
@@ -641,7 +670,7 @@ WHERE d.kind <> 'field'` + nameIs("c.callee", name) + h.in("c.blob_oid") + ` AND
 // langBranches is the extra rows the language rules add to the base rule of a site query:
 // one branch per language of the tree (l), each read only over the files of that language,
 // so the module-path joins never run over the pairs of other files, and each leaving out a
-// row the base rule already has. A tree without Rust or JS adds nothing, so it reads the
+// row the base rule already has. A tree without Rust, JS or Swift adds nothing, so it reads the
 // SQL it read before they existed. sel is the query of the site with its rule as the
 // argument.
 func langBranches(sel func(string) string, x, col, base string, l langs) string {
@@ -651,6 +680,9 @@ func langBranches(sel func(string) string, x, col, base string, l langs) string 
 	}
 	if l.rs {
 		s += "\nUNION ALL\n" + sel(`coalesce(`+base+`, false) = false AND `+rustOf(x, col))
+	}
+	if l.sw {
+		s += "\nUNION ALL\n" + sel(`coalesce(`+base+`, false) = false AND `+swiftOf(x, col))
 	}
 	return s
 }
@@ -673,7 +705,7 @@ func refSitesSQL(l langs, name string, h headBlobs) string {
 	sel := func(where string) string {
 		return `SELECT d.path AS d_path, d.line AS d_line, d.name AS d_name, rf.path, x.start_line::BIGINT AS line,
   x.kind, x.blob_oid, x.symbol_idx
-FROM d JOIN ` + h.from("symbol_refs") + ` x ON x.name = d.name JOIN f rf ON rf.oid = x.blob_oid
+FROM d JOIN symbol_refs x ON x.name = d.name JOIN f rf ON rf.oid = x.blob_oid
 WHERE d.container IS NULL AND d.kind <> 'field'` + nameIs("x.name", name) + h.in("x.blob_oid") + ` AND ` + where
 	}
 	base := useOf("x", "rf.path")
@@ -694,21 +726,12 @@ func nameIs(col, name string) string {
 
 // headBlobs is the head files that call (or refer to) one name, from the head uses index
 // (query.Repo.HeadUses), or ok false when the index cannot answer and the site query scans
-// calls or symbol_refs whole. The site queries join their rows to f, the files of the tree
+// calls or symbol_refs for the name. The site queries join their rows to f, the files of the tree
 // at the commit, so at the head commit the list is the same files the join keeps: the
 // filter changes no row, only how many rows the scan reads.
 type headBlobs struct {
 	oids []string
 	ok   bool
-	rows string // the table narrowed to the head's lake files, "" when they are not known
-}
-
-// from is the FROM item of table t: its rows in the head's lake files, else all of it.
-func (h headBlobs) from(t string) string {
-	if h.rows != "" {
-		return h.rows
-	}
-	return t
 }
 
 // in is " AND col IN (...)", " AND false" for a name no head file uses, or nothing when the
@@ -734,12 +757,11 @@ type useFiles func(use query.Use) headBlobs
 // usesOfName is useFiles of the one name every definition has; the zero value without a name.
 func usesOfName(r *query.Repo, c git.OID, name string) useFiles {
 	return func(use query.Use) headBlobs {
-		rows, _ := r.HeadRows(c, use)
 		if name == "" {
-			return headBlobs{rows: rows}
+			return headBlobs{}
 		}
 		oids, ok := r.HeadUses(c, use, name)
-		return headBlobs{oids, ok, rows}
+		return headBlobs{oids, ok}
 	}
 }
 
@@ -747,9 +769,8 @@ func usesOfName(r *query.Repo, c git.OID, name string) useFiles {
 // whole files, or of lines in them).
 func usesOfFiles(r *query.Repo, c git.OID, in func(path string) bool) useFiles {
 	return func(use query.Use) headBlobs {
-		rows, _ := r.HeadRows(c, use)
 		oids, ok := r.HeadUsesOf(c, use, in)
-		return headBlobs{oids, ok, rows}
+		return headBlobs{oids, ok}
 	}
 }
 
@@ -777,7 +798,7 @@ func addUses(p *parts, l langs, callers, refs bool, name string, of useFiles) {
 		p.sql("rc", refSitesSQL(l, name, of(query.UseRefs)))
 		files = append(files, "SELECT blob_oid FROM rc")
 	}
-	p.sql("us", `SELECT blob_oid, idx, kind, name, container, signature FROM `+of(query.UseSymbols).from("symbols")+` WHERE blob_oid IN (`+strings.Join(files, " UNION ")+`)`)
+	p.sql("us", `SELECT blob_oid, idx, kind, name, container, signature FROM symbols WHERE blob_oid IN (`+strings.Join(files, " UNION ")+`)`)
 	if callers {
 		p.sql("callers", callersSQL)
 	}
@@ -800,14 +821,16 @@ func addHistory(p *parts, call function.BuiltinCall) {
 	// of h from symbols, a few row groups of the table sorted by blob.
 	from := `FROM h JOIN nsym s ON s.blob_oid = h.new_oid
 WHERE `
-	if p.has("nsb") {
-		from = `FROM h JOIN symbols s ON s.blob_oid = h.new_oid
+	// Old versions are not blobs of the head tree, so they are read from the whole tables
+	// (main.symbols, main.comments), not from the ones narrowed to it (parts.tables).
+	if p.has("nsb") || len(p.tables) > 0 {
+		from = `FROM h JOIN main.symbols s ON s.blob_oid = h.new_oid
 WHERE s.blob_oid IN (SELECT new_oid FROM h) AND `
 	}
 	p.sql("v_s", `SELECT h.pos, h.path, s.blob_oid, s.idx, s.kind, s.container, s.signature, s.body_hash, s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line
 `+from+cond+` AND s.kind <> 'field'
 QUALIFY row_number() OVER (PARTITION BY h.pos, h.path, s.kind, s.container ORDER BY s.start_line, s.idx) = 1`, args...)
-	p.sql("v_dc", query.DocEndSQL(`SELECT blob_oid, idx FROM v_s WHERE name_line IS NULL`))
+	p.sql("v_dc", query.DocEndFromSQL("main.comments", `SELECT blob_oid, idx FROM v_s WHERE name_line IS NULL`))
 	p.sql("v", `SELECT vs.pos, vs.path, vs.kind, vs.container, vs.signature, vs.body_hash, vs.start_line, `+query.DeclLineFromSQL("vs", "dc.l")+` AS line, vs.end_line
 FROM v_s vs LEFT JOIN v_dc dc ON dc.blob_oid = vs.blob_oid AND dc.symbol_idx = vs.idx`)
 	p.sql("k", `SELECT DISTINCT path, kind, container FROM v`)
@@ -1279,8 +1302,7 @@ func addChange(ctx context.Context, r *query.Repo, c git.OID, call function.Buil
 			p.sql("chg", `SELECT * FROM (VALUES `+strings.Join(values, ", ")+`) v(path, lo, hi)`, args...)
 		}
 		// d is the changed symbols: each declaration a range overlaps, fields left to their type.
-		syms, _ := r.HeadRows(c, query.UseSymbols)
-		addSymbols(p, "d", `FROM chg JOIN f ON f.path = chg.path JOIN `+headBlobs{rows: syms}.from("symbols")+` s ON s.blob_oid = f.oid
+		addSymbols(p, "d", `FROM chg JOIN f ON f.path = chg.path JOIN symbols s ON s.blob_oid = f.oid
 WHERE s.kind <> 'field' AND s.start_line <= chg.hi AND s.end_line >= chg.lo
 QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.lo) = 1`)
 	}
@@ -1447,7 +1469,7 @@ WHERE EXISTS (SELECT 1 FROM rt WHERE starts_with(rt.path, m.dir) AND ` + manifes
 
 // manifestTestRow is the SQL that says a path column is a file whose command reads a manifest.
 func manifestTestRow(col string) string {
-	return `(` + filerole.EndsWith(col, filerole.RustExts) + ` OR regexp_matches(` + col + `, '` + manifestTest + `'))`
+	return `(` + filerole.EndsWith(col, append(slices.Clone(filerole.RustExts), filerole.SwiftExts...)) + ` OR regexp_matches(` + col + `, '` + manifestTest + `'))`
 }
 
 // nearManifests is the SQL of a CTE with one row per Rust or JavaScript test path of rt
@@ -1488,11 +1510,13 @@ const nearJoin = `rt LEFT JOIN near_manifests nm ON nm.path = rt.path`
 
 // langs says which languages the tree at a commit holds that the use rules read: rs, a .rs
 // file (the Rust module path rule and its tables); js, a JS or TS file (the relative import
-// rule); manifest, a file whose test command reads a manifest (a .rs file or a test file of
-// JS, TS, Java, Kotlin, C#, C or C++), so a Go or Python tree skips the two manifest stages;
-// cs, a .cs file, and jvm, a .java or .kt file (relevant_tests names C#, Java and Kotlin tests by
+// rule); manifest, a file whose tests need more than its name (a .rs or .swift file, where a
+// test may be in any file, or a test file of JS, TS, Java, Kotlin, C#, C or C++, whose command
+// reads a manifest), so a Go or Python tree skips those stages;
+// cs, a .cs file, and sw, a .swift file (the module rule);
+// jvm, a .java or .kt file (relevant_tests names C#, Java and Kotlin tests by
 // namespace or package and type, see typeNames).
-type langs struct{ rs, js, manifest, cs, jvm, uses bool }
+type langs struct{ rs, js, manifest, cs, jvm, uses, sw bool }
 
 // commitLangs probes the tree at c. A commit's tree never changes, so the answer is kept per
 // lake position and commit (bounded), and only the first query at a commit pays the probe.
@@ -1621,7 +1645,7 @@ func langsAndDefs(ctx context.Context, r *query.Repo, c git.OID, p *parts) (lang
 			continue
 		}
 		l = langsOf(b)
-		if err := d.read(b, 5); err != nil {
+		if err := d.read(b, 6); err != nil {
 			return langs{}, defFacts{}, err
 		}
 	}
@@ -1664,16 +1688,17 @@ func defFactsSize(d defFacts) int64 {
 	return n
 }
 
-// langsSelect is the languages of a table f of paths: one row, the five columns of langs.
+// langsSelect is the languages of a table f of paths: one row, the six columns of langs.
 var langsSelect = `SELECT coalesce(bool_or(` + filerole.EndsWith("path", filerole.RustExts) + `), false),
   coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.JSExtsSQL + `)), false),
   coalesce(bool_or(` + manifestTestRow("path") + `), false), coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.CSharpExts) + `)), false),
-  coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.JVMExts) + `)), false)`
+  coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.JVMExts) + `)), false),
+  coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.SwiftExts) + `)), false)`
 
 // langsOf is the langs of the first row of b, the columns of langsSelect.
 func langsOf(b arrow.RecordBatch) langs {
 	v := func(i int) bool { col, ok := b.Column(i).(*array.Boolean); return ok && col.Len() > 0 && col.Value(0) }
-	return langs{rs: v(0), js: v(1), manifest: v(2), cs: v(3), jvm: v(4)}
+	return langs{rs: v(0), js: v(1), manifest: v(2), cs: v(3), jvm: v(4), sw: v(5)}
 }
 
 func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
@@ -1707,8 +1732,9 @@ func rustMacros(ctx context.Context, r *query.Repo, c git.OID) (macros, uses boo
 			return langs{}, err
 		}
 		defer f.Release()
-		rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT coalesce(bool_or(ti.kind = 'test_macro'), false), coalesce(bool_or(ti.kind = 'test_macro_use'), false) FROM (` + f.SQL + `) tf
-JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind IN ('test_macro', 'test_macro_use') WHERE ` + filerole.EndsWith("tf.path", filerole.RustExts) + ``, Args: f.Args})
+		narrowed := parts{tables: r.HeadTables(c)}
+		rd, err := r.Arrow(ctx, query.Named{SQL: narrowed.with(`SELECT coalesce(bool_or(ti.kind = 'test_macro'), false), coalesce(bool_or(ti.kind = 'test_macro_use'), false) FROM (` + f.SQL + `) tf
+JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind IN ('test_macro', 'test_macro_use') WHERE ` + filerole.EndsWith("tf.path", filerole.RustExts)), Args: f.Args})
 		if err != nil {
 			return langs{}, err
 		}
@@ -1969,7 +1995,8 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 	nf, args := notFound(c, call, target, unless)
 	p.sql("nf", nf, args...)
 	need := l.manifest
-	// A Rust test in a src file (mod tests) is a test file by its #[test] function: the call
+	// A Rust test in a src file (mod tests), or a Swift test in a file not named for one, is a
+	// test file by its #[test] or @Test function: the call
 	// is a test when its caller is one (an import row of kind test_fn names it). A macro that
 	// writes tests makes the calls inside its own body tests, unless its invocations give the names
 	// of the tests (macroTests): then only a macro with an invocation of no known name, or with
@@ -1982,7 +2009,7 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 		}
 	}
 	if need {
-		inFile = ` OR (` + filerole.EndsWith("path", filerole.RustExts) + ` AND EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_fn'
+		inFile = ` OR (` + filerole.EndsWith("path", append(slices.Clone(filerole.RustExts), filerole.SwiftExts...)) + ` AND EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_fn'
     WHERE tf.path = u.path AND ti.name = u.test))
 `
 		if l.rs && macros {

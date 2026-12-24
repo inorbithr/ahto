@@ -77,6 +77,14 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.function.v1.FunctionService.Remove` | network.admin | write |
 | `ahto.function.v1.FunctionService.Test` | read | read |
 | `ahto.function.v1.FunctionService.WatchRuns` | read | read, stream |
+| `ahto.history.v1.HistoryService.ForgetHistory` | session | write |
+| `ahto.history.v1.HistoryService.GetHistoryPart` | session | read |
+| `ahto.history.v1.HistoryService.GetHistoryParts` | session | read |
+| `ahto.history.v1.HistoryService.GetHistoryStatus` | session | read |
+| `ahto.history.v1.HistoryService.HasHistoryParts` | session | read |
+| `ahto.history.v1.HistoryService.ListHistoryEvents` | session | read |
+| `ahto.history.v1.HistoryService.ListHistorySessions` | session | read |
+| `ahto.history.v1.HistoryService.PutHistoryBatch` | session | write |
 | `ahto.identity.v1.IdentityService.AcceptInvite` | public | write |
 | `ahto.identity.v1.IdentityService.AddCredential` | session | write |
 | `ahto.identity.v1.IdentityService.AdmitWorkload` | network.admin | write |
@@ -165,8 +173,8 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.p2p.v1.PhoneLinkService.ResolveAnswer` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.ResolvePhoneRequest` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.WatchLink` | phone.link | write, stream |
-| `ahto.picture.v1.PictureService.Check` | network.admin | read |
-| `ahto.picture.v1.PictureService.Make` | network.admin | read |
+| `ahto.picture.v1.PictureService.Check` | phone.link | read |
+| `ahto.picture.v1.PictureService.Make` | phone.link | read |
 | `ahto.security.v1.SecurityService.GetAdvisory` | read | read |
 | `ahto.security.v1.SecurityService.GetPosture` | read | read |
 | `ahto.security.v1.SecurityService.GetSources` | read | read |
@@ -185,6 +193,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.source.v1.SourceService.GetCommit` | read | read |
 | `ahto.source.v1.SourceService.GetFile` | read | read |
 | `ahto.source.v1.SourceService.GetFileSummary` | read | read |
+| `ahto.source.v1.SourceService.GetPulls` | read | read |
 | `ahto.source.v1.SourceService.GetReview` | read | read |
 | `ahto.source.v1.SourceService.GetSchema` | read | read |
 | `ahto.source.v1.SourceService.GetSyncJob` | read | read |
@@ -210,6 +219,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.source.v1.SourceService.StreamTimeLapse` | read | read, stream |
 | `ahto.source.v1.SourceService.StreamUpkeep` | read | read, stream |
 | `ahto.source.v1.SourceService.SyncRepository` | source.write | write |
+| `ahto.source.v1.SourceService.WatchPulls` | read | read, stream |
 | `ahto.source.v1.SourceService.WatchSnapshots` | read | read, stream |
 | `ahto.source.v1.SourceService.WatchSyncJobs` | read | read, stream |
 | `ahto.task.v1.TaskService.AddComment` | tasks.write | write |

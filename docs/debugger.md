@@ -339,7 +339,9 @@ run and set one:
    the SDK's `sdk/go/probe` package in `main`. It polls the loopback receiver for
    probes of this build.
 3. Send the build's site table, so a probe on a line with no site is refused:
-   `probebuild publish -receiver 127.0.0.1:4318 -service shop -version v1.2.0`.
+   `probebuild publish -receiver 127.0.0.1:4318 -service shop -version v1.2.0`. It names the
+   commit too (HEAD of the module directory, or `-revision`), which decides who may read the table
+   while repositories are [kept private](private-repositories.md).
 4. Create a probe with `POST /v1/debug/probes` (service, version, file, line and kind:
    snapshot, logpoint or record).
 5. A signed-in person approves it in the browser, Debugger, Probes tab. An agent can ask for

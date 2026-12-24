@@ -1,0 +1,140 @@
+{
+  "artifact": "art-8043f02ce07068b837f2",
+  "edges": [
+    {
+      "from": "client",
+      "label": "one statement",
+      "style": "call",
+      "to": "engine"
+    },
+    {
+      "from": "engine",
+      "label": "over memory",
+      "state": "new",
+      "style": "data",
+      "to": "spill"
+    },
+    {
+      "from": "engine",
+      "label": "file list",
+      "state": "changed",
+      "style": "data",
+      "to": "flat"
+    },
+    {
+      "from": "engine",
+      "label": "fill first",
+      "state": "new",
+      "style": "data",
+      "to": "walk"
+    },
+    {
+      "from": "build",
+      "label": "over memory",
+      "style": "data",
+      "to": "bspill"
+    }
+  ],
+  "groups": [
+    {
+      "h": 330,
+      "id": "q",
+      "label": "One client query: a process of its own",
+      "w": 660,
+      "x": 200,
+      "y": 20
+    },
+    {
+      "h": 110,
+      "id": "b",
+      "label": "Server process: index builds",
+      "w": 660,
+      "x": 200,
+      "y": 390
+    }
+  ],
+  "height": 516,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "h": 56,
+      "id": "client",
+      "kind": "app",
+      "name": "Client SQL",
+      "w": 140,
+      "x": 20,
+      "y": 90
+    },
+    {
+      "detail": "memory: share of query_memory",
+      "group": "q",
+      "h": 64,
+      "id": "engine",
+      "kind": "app",
+      "name": "Query engine",
+      "w": 200,
+      "x": 220,
+      "y": 90
+    },
+    {
+      "detail": "query_spill 2GB, never above spill_max",
+      "group": "q",
+      "h": 64,
+      "id": "spill",
+      "kind": "file",
+      "name": "Temporary files",
+      "state": "new",
+      "w": 240,
+      "x": 500,
+      "y": 50
+    },
+    {
+      "detail": "reads tree_files and head_walk",
+      "group": "q",
+      "h": 64,
+      "id": "flat",
+      "kind": "db",
+      "name": "head_files",
+      "state": "changed",
+      "w": 240,
+      "x": 500,
+      "y": 160
+    },
+    {
+      "detail": "named heads not listed yet, walked once",
+      "group": "q",
+      "h": 64,
+      "id": "walk",
+      "kind": "db",
+      "name": "head_walk",
+      "state": "new",
+      "w": 240,
+      "x": 500,
+      "y": 260
+    },
+    {
+      "group": "b",
+      "h": 56,
+      "id": "build",
+      "kind": "app",
+      "name": "Index build engine",
+      "w": 200,
+      "x": 220,
+      "y": 420
+    },
+    {
+      "detail": "spill_max",
+      "group": "b",
+      "h": 56,
+      "id": "bspill",
+      "kind": "file",
+      "name": "Temporary files",
+      "w": 240,
+      "x": 500,
+      "y": 420
+    }
+  ],
+  "text": "Client SQL\nQuery engine (memory: share of query_memory)\nTemporary files (query_spill 2GB, never above spill_max) (new)\nhead_files (reads tree_files and head_walk) (changed)\nhead_walk (named heads not listed yet, walked once) (new)\nIndex build engine\nTemporary files (spill_max)\nClient SQL → Query engine: one statement\nQuery engine → Temporary files: over memory (new)\nQuery engine → head_files: file list (changed)\nQuery engine → head_walk: fill first (new)\nIndex build engine → Temporary files: over memory",
+  "title": "One client query, its process and its limits, beside index builds",
+  "width": 876
+}
