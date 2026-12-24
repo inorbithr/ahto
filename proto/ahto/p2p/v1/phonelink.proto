@@ -182,6 +182,20 @@ message PublishItemsRequest {
   repeated string resolved_ids = 5;
   // The peer ids of the phones the app has pinned: the only phones served.
   repeated string paired_peers = 6;
+  // Why items of resolved_ids closed, at most one entry each. An id that is not in
+  // resolved_ids too is refused.
+  repeated ResolvedItem resolved = 7;
+}
+
+// ResolvedItem says why an item closed. It never says who closed it.
+message ResolvedItem {
+  // The item id, as in resolved_ids.
+  string id = 1;
+  // Why, in snake case: answered, dismissed, withdrawn, replaced, agent_gone or expired. The
+  // gateway empties any other word. Empty reads as closed, no reason known.
+  string why = 2;
+  // The id of the item that took its place, or empty.
+  string replaced_by = 3;
 }
 
 // PublishItemsResponse is the output of PublishItems.
@@ -500,6 +514,9 @@ message ItemsUpdate {
   repeated PhoneItem upserts = 3;
   // Items to remove.
   repeated string resolved_ids = 4;
+  // Why items of resolved_ids closed, when the app said so. Left out of an update that would
+  // not fit one frame with it.
+  repeated ResolvedItem resolved = 5;
 }
 
 // PublishAgentsRequest is the input of PublishAgents.
@@ -1008,4 +1025,7 @@ message PhoneOffers {
   // default, separate from the send-text switches. Absent reads as off. Like every kind it is false while
   // p2p.phone.requests is off, because the phones are then sent an empty PhoneOffers.
   bool artifact_comment = 9;
+  // The Mac's screen is locked, so it takes no request now: the lists are empty for that and not because
+  // everything is switched off. The app sets it. It says nothing of a Mac that sleeps.
+  bool mac_locked = 10;
 }

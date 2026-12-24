@@ -1,0 +1,78 @@
+{
+  "artifact": "art-bb316e31832f9c86818c",
+  "groups": [
+    {
+      "first": 1,
+      "label": "An item closes",
+      "last": 4
+    },
+    {
+      "first": 5,
+      "label": "The Mac locks",
+      "last": 7
+    }
+  ],
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "mac",
+      "id": "app",
+      "label": "Terminal app"
+    },
+    {
+      "icon": "gateway",
+      "id": "gw",
+      "label": "ahto gateway"
+    },
+    {
+      "icon": "phone",
+      "id": "phone",
+      "label": "Paired phone"
+    }
+  ],
+  "steps": [
+    {
+      "from": "app",
+      "mark": "changed",
+      "text": "PublishItems: resolved_ids, and resolved with why and replaced_by",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "mark": "new",
+      "text": "each id is in resolved_ids; an unknown word is emptied",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "mark": "changed",
+      "text": "ItemsUpdate with the same reasons",
+      "to": "phone"
+    },
+    {
+      "from": "gw",
+      "mark": "new",
+      "text": "over one frame: the ids without the reasons",
+      "to": "phone"
+    },
+    {
+      "from": "app",
+      "mark": "changed",
+      "text": "PublishOffers: mac_locked, empty lists",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "mark": "changed",
+      "text": "PhoneOffers: mac_locked, requests_on",
+      "to": "phone"
+    },
+    {
+      "from": "gw",
+      "text": "the app leaves: empty PhoneOffers",
+      "to": "phone"
+    }
+  ],
+  "text": "1. Terminal app → ahto gateway: PublishItems: resolved_ids, and resolved with why and replaced_by (changed)\n2. ahto gateway → ahto gateway: each id is in resolved_ids; an unknown word is emptied (new)\n3. ahto gateway → Paired phone: ItemsUpdate with the same reasons (changed)\n4. ahto gateway → Paired phone: over one frame: the ids without the reasons (new)\n5. Terminal app → ahto gateway: PublishOffers: mac_locked, empty lists (changed)\n6. ahto gateway → Paired phone: PhoneOffers: mac_locked, requests_on (changed)\n7. ahto gateway → Paired phone: the app leaves: empty PhoneOffers\n1–4: An item closes\n5–7: The Mac locks",
+  "title": "The phone learns why an item closed, and that the Mac is locked"
+}
