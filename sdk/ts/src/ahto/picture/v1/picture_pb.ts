@@ -9,8 +9,8 @@
 // Both calls are pure: they read what they are given, keep nothing and touch nothing. While
 // identity is on they need the grant phone.link (or a network admin), as the phone link does,
 // so the app makes a picture with its own credential while its owner is signed out. A gateway
-// that is public or open to remote callers without sign-in does not serve them. A picture that breaks a rule is refused whole:
-// the answer carries the refusals and no picture.
+// that is public or open to remote callers without sign-in does not serve them. A picture that
+// breaks a rule is refused whole: the answer carries the refusals and no picture.
 
 import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";

@@ -288,27 +288,28 @@ func TestGrantRolePhoneLinkIsNetworkWide(t *testing.T) {
 	}
 }
 
-// A call of phone.link that changes state is journaled as a write; the listing is a read and
-// is not (atlas/rfc/0047, D7).
+// A call of phone.link that changes state is journaled as a write; the listing and the two
+// picture calls are reads and are not (atlas/rfc/0047, D7).
 func TestPhoneLinkJournalsWritesNotReads(t *testing.T) {
 	f := newFixture(t)
 	c := caller(t, f.session(t, f.person(t, "p1", RoleMember|RolePhoneLink, "")))
 	pl := p2pv1.File_ahto_p2p_v1_phonelink_proto.Services().ByName("PhoneLinkService").Methods()
-	for _, name := range []string{"PublishItems", "ListPhones"} {
-		if _, err := f.svc.Authorize(c, rpcOf(t, "p2p", pl.ByName(protoreflect.Name(name))), nil); err != nil {
-			t.Fatalf("%s: %v", name, err)
+	pics := picturev1.File_ahto_picture_v1_picture_proto.Services().ByName("PictureService").Methods()
+	for _, rpc := range []*transcode.Rpc{
+		rpcOf(t, "p2p", pl.ByName("PublishItems")), rpcOf(t, "p2p", pl.ByName("ListPhones")),
+		rpcOf(t, pictureservice.Name, pics.ByName("Make")), rpcOf(t, pictureservice.Name, pics.ByName("Check")),
+	} {
+		if _, err := f.svc.Authorize(c, rpc, nil); err != nil {
+			t.Fatalf("%s: %v", rpc.Method.FullName(), err)
 		}
 	}
-	var writes, reads int
+	var writes []string
 	for _, e := range journaled(t, f) {
-		switch {
-		case e.GetAction() == "call.write" && e.GetTarget() == "ahto.p2p.v1.PhoneLinkService.PublishItems":
-			writes++
-		case e.GetAction() == "call.write" && e.GetTarget() == "ahto.p2p.v1.PhoneLinkService.ListPhones":
-			reads++
+		if e.GetAction() == "call.write" {
+			writes = append(writes, e.GetTarget())
 		}
 	}
-	if writes != 1 || reads != 0 {
-		t.Errorf("%d call.write of PublishItems (want 1) and %d of ListPhones (want 0)", writes, reads)
+	if want := []string{"ahto.p2p.v1.PhoneLinkService.PublishItems"}; !slices.Equal(writes, want) {
+		t.Errorf("call.write of %v, want %v", writes, want)
 	}
 }
