@@ -11,17 +11,46 @@ import (
 
 // swiftInput is src as the Swift grammar takes it: ending in a newline, and with no zero
 // byte (ok is false then, and the file is not parsed; RFC 0069). Every Swift parse goes
-// through treeSitter, which asks this first. A source that already ends in a newline is not
-// copied; one that does not is copied once, and every byte and line position of src stays
-// what it was.
+// through treeSitter, which asks this first. A source that already ends in a newline and calls
+// none of swiftWords is not copied, and every byte and line position of src stays what it was.
 func swiftInput(src []byte) (in []byte, ok bool) {
 	if bytes.IndexByte(src, 0) >= 0 {
 		return nil, false
 	}
-	if len(src) > 0 && src[len(src)-1] == '\n' {
-		return src, true
+	in = src
+	if len(src) == 0 || src[len(src)-1] != '\n' {
+		in = append(src[:len(src):len(src)], '\n')
 	}
-	return append(src[:len(src):len(src)], '\n'), true
+	for _, word := range swiftWords {
+		for i := 0; ; i++ {
+			n := bytes.Index(in[i:], word)
+			if n < 0 {
+				break
+			}
+			i += n
+			if bytes.HasPrefix(in[i:], swiftOpenSet) || i > 0 && swiftNameByte(in[i-1]) {
+				continue
+			}
+			if len(src) > 0 && &in[0] == &src[0] {
+				in = bytes.Clone(src)
+			}
+			in[i] = '_'
+		}
+	}
+	return in, true
+}
+
+// swiftWords are the names of functions that are also a keyword elsewhere. The grammar reads
+// a call such as open(url) at the start of a statement as the modifier, and can lose the class
+// around it (2026-12-24), so it gets another name there. The names ahto keeps are cut from src.
+var swiftWords = [][]byte{[]byte("open("), []byte("async(")}
+
+// swiftOpenSet is the one place where open before a parenthesis is the modifier.
+var swiftOpenSet = []byte("open(set)")
+
+// swiftNameByte is whether b can be part of a name.
+func swiftNameByte(b byte) bool {
+	return b == '_' || b >= 0x80 || '0' <= b && b <= '9' || 'a' <= b|0x20 && b|0x20 <= 'z'
 }
 
 // swiftVisit holds the rules of Swift. A call is resolved by name only: ahto has no types,

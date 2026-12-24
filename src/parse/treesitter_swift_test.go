@@ -50,6 +50,10 @@ func TestSwiftInput(t *testing.T) {
 	if in, ok := swiftInput(buf[:2]); !ok || string(in) != "ab\n" || buf[2] != 'X' {
 		t.Errorf("input %q, the buffer behind the source %q", in, buf)
 	}
+	call := []byte("open(set) reopen(1) open(2)\n")
+	if in, ok := swiftInput(call); !ok || string(in) != "open(set) reopen(1) _pen(2)\n" || string(call[20:24]) != "open" {
+		t.Errorf("input %q, the source %q", in, call)
+	}
 	if in, ok := swiftInput(nil); !ok || string(in) != "\n" {
 		t.Errorf("empty source: %q", in)
 	}
@@ -311,6 +315,48 @@ func TestSwiftCallAfterAnOperator(t *testing.T) {
 	slices.Sort(got)
 	want := []string{"fallback", "last", "line", "scale", "short", "twice"}
 	if !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+}
+
+// TestSwiftKeywordsAsNames: open and async are also plain names of functions; a call of one at
+// the start of a statement keeps the class around it, and its own name and place.
+func TestSwiftKeywordsAsNames(t *testing.T) {
+	src := `final class App {
+    open(set) var state = 0
+    func open(_ s: String) {}
+    func async(_ a: () -> Void, _ b: () -> Void) {}
+    func start(k: Kind) {
+        switch k {
+        case .a(let t):
+            open(t)
+        case .b:
+            guard let t = load() else { return }
+            open(t)
+        }
+        async({ [k] in run(k) }, { [weak self] in self?.reopen(1) })
+    }
+    func last() { close() }
+}
+`
+	r := Parse("Swift", []byte(src), Options{Tables: true})
+	var got []string
+	for _, s := range r.Symbols {
+		c := ""
+		if s.Container != nil {
+			c = *s.Container + "."
+		}
+		got = append(got, c+s.Name)
+	}
+	if want := []string{"App", "App.state", "App.open", "App.async", "App.start", "App.last"}; !slices.Equal(got, want) {
+		t.Errorf("symbols %q, want %q (%s)", got, want, r.Error)
+	}
+	got = nil
+	for _, c := range r.Calls {
+		got = append(got, c.Callee)
+	}
+	slices.Sort(got)
+	if want := []string{"async", "close", "load", "open", "open", "reopen", "run"}; !slices.Equal(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
 	}
 }

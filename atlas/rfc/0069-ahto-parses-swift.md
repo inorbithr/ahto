@@ -249,3 +249,25 @@ fails on main. Answers for other languages are the same as before.
   clause counts as a parent. A trailing closure after a type name can match an initialiser of another
   shape.
 - Which method a call on a value of unknown type reaches: it stays `method by name only`.
+
+### open and async as plain names (2026-12-24)
+
+Diagram: none (one function, `swiftInput`, no part changed)
+
+**Asked.** `explain_symbol` named a caller in a Swift app of 721 files "t" instead of its function.
+
+**Found.** The grammar reads `open(…)` or `async(…)` at the start of a statement as the modifier or the effect of a
+declaration. In a `switch` it then lost the class around the call: in one file 338 members had no class, and a
+`let t` of a `case` became a constant from line 4 to the end of the file. Of the 43,271 symbols of the app 367 were
+without their class, in 2 files.
+
+**Built.** `swiftInput` gives the grammar another first letter for a call of these two names, `open(set)` excepted.
+Names and positions are still cut from the source itself. `SwiftVersion` goes up by one, so that Swift files are parsed
+again and no other language is. `TestSwiftKeywordsAsNames` holds the case.
+
+**Result on the same app.** 29 symbols in one file are still without their class. That file holds comment marks in string
+literals (`"/*"`), which the grammar takes for a comment; not solved here. In 39 files more the grammar reports a
+problem at `()` as a value, such as `.success(())`; no symbol is lost there.
+
+**Cost.** 17 ms for the 17 MB of the app, 0.2 ms before, and one copy of a file that calls one of the names (170 files).
+Parsing 120 of its files: 517 to 617 ms before, 521 to 547 ms after, which is noise.
