@@ -605,3 +605,36 @@ Pending the maintainer's review. Nothing here is built.
 Diagram: art-ba438fae885e18ea5a53
 
 The deploy role makes `/etc/ahto` root:ahto 0750 and `/etc/ahto/ahto.yaml` root:ahto 0640, and the unit description is the variable `ahto_service_description` (Study 0139).
+
+### Releases carry the third-party licence texts 2026-12-24
+
+Diagram: art-9724075609bcc5f77820 (artifacts/diagrams/third-party-licence-texts-in-releases.json)
+
+**Asked.** Every release brings the licence texts of the third-party parts inside it: each Go module linked into the program (name, version, licence, full text, any NOTICE), the source address of the MPL-2.0 modules at that version, a stop that names a module with no text, the vendored tree-sitter grammars, the npm packages in the web UI, DuckDB and the Go standard library. Every archive, the container images and the MSI hold `LICENSE`, `NOTICE` and this file.
+
+**Found (2026-12-24, at b4906cae9).**
+- No generator or list of licence texts existed. `NOTICE` names fonts and grammars by hand, `ui/app/public/font-licences.txt` holds the two font licences, and the release image has `sbom: true` (`.github/workflows/release.yml`), which is not the texts. Archives held the program alone (`scripts/build.sh`).
+- `go list -deps` gives 179 modules for the full darwin/arm64 build, 180 for linux/amd64, 176 for windows/amd64; the light builds 36, 37 and 36. A list from `go.mod` would not fit any of them.
+- `third_party/xid`, ahto's own stand-in for rs/xid ([ADR 0015](../adr/0015-clickhouse-without-the-xid-bundled-zone-database.md)), was the one linked module with no licence file.
+- The pion modules keep texts in `LICENSES/`, gonum in `THIRD_PARTY_LICENSES/`.
+- Two npm packages in the bundle publish no licence file: `@bufbuild/protobuf` and `react-compiler-runtime`.
+- DuckDB comes as the `go.duckdb.org/libduckdb/<platform>` modules: MIT text and `provenance.json` with the DuckDB version (v2.0.1).
+- musl 1.2.5 `COPYRIGHT`: <https://sources.debian.org/data/main/m/musl/1.2.5-3/COPYRIGHT> (the same bytes as the copy in zig 0.15.2). mimalloc: `LICENSE` of <https://github.com/microsoft/mimalloc> at v2.5.2. protobuf-es: <https://github.com/bufbuild/protobuf-es> at v2.17.0.
+
+**Decided.**
+- A Go program in the repository, `src/licences`, and no new tool or dependency (`golang.org/x/mod`, already direct, escapes the proxy addresses). It reads the built program's build information, lists its packages with the same platform and tags, and stops if the two module lists differ.
+- MPL-2.0 is found in the text. The source address is the module proxy's zip of that version, which is what the build downloads.
+- A part whose root has no licence text stops the run and is named; a NOTICE or PATENTS file alone does not count.
+- The web build writes `npm-licences.json` from the modules that reach the bundle (and the CSS a source stylesheet imports), so no step reads `node_modules` at release time.
+- Texts that no package or module brings are kept in `third_party/licences/` with their sources in its `README`.
+- `scripts/build.sh` writes the file per built program, so each archive's file fits its program. The Dockerfile writes its own for the images built from source.
+
+**Built.** `src/licences`; `npmLicences` in `ui/app/vite.config.ts`; `third_party/licences/`, `third_party/xid/LICENSE`; `scripts/build.sh` (three files into each archive), `scripts/deb.sh` (`/usr/share/doc/ahto`), `scripts/msi.sh` and `scripts/ahto.wxs`, `scripts/ahto.rb.in`, `deploy/docker/Dockerfile`, `NOTICE`. No hot path: release tooling only.
+
+**Measured.** Full darwin/arm64 build: 179 modules listed, 179 `dep` lines in `go version -m`; 5 grammars, 49 npm packages, 884 KB (about 72 KB compressed with `LICENSE` and `NOTICE`). Light linux/amd64: 37 and 37, 209 KB. On the released v0.2.12 programs (same `go.mod`), with the web list of this tree: linux/amd64 180 and 180, windows/amd64 176 and 176. `go test ./src/licences` removes a module's text and sees the run stop with its name.
+
+**Not proven.**
+- No docker build, MSI build, `.deb` build, `brew install` or build on Windows was run; no release workflow ran.
+- Not covered: the third-party code inside the DuckDB library (its module brings DuckDB's licence only), libstdc++ and libgcc, and the MinGW runtime of the Windows build.
+- The musl and mimalloc versions of the build image were not read from the image.
+- Whether these contents meet each licence's terms is not judged here; this records what the file holds.
