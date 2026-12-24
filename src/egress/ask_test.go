@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -29,22 +30,29 @@ type fakeAsker struct {
 	withdrawn int
 }
 
-func (f *fakeAsker) Ask(ctx context.Context, q Question) (bool, error) {
+func (f *fakeAsker) Ask(ctx context.Context, q Question) (Answer, error) {
 	f.mu.Lock()
 	f.asked = append(f.asked, q)
 	f.mu.Unlock()
 	if f.fail != nil {
-		return false, f.fail
+		return AnswerNo, f.fail
 	}
 	select {
 	case yes := <-f.say:
-		return yes, nil
+		return yesNo(yes), nil
 	case <-ctx.Done():
 		f.mu.Lock()
 		f.withdrawn++
 		f.mu.Unlock()
-		return false, ctx.Err()
+		return AnswerNo, ctx.Err()
 	}
+}
+
+func yesNo(yes bool) Answer {
+	if yes {
+		return AnswerRun
+	}
+	return AnswerNo
 }
 
 func (f *fakeAsker) got() ([]Question, int) {
@@ -365,8 +373,11 @@ func TestAskLimits(t *testing.T) {
 		}
 		time.Sleep(10 * time.Minute)
 		want(t, r.try(t, "new.example.org", 443), "host not allowed, too many new addresses in this run")
-		// One already asked about may be asked again.
-		want(t, r.try(t, "h0.example.org", 443), waiting)
+		// One already asked about would be asked again, but 20 questions were shown.
+		want(t, r.try(t, "h0.example.org", 443), "host not allowed, too many questions in this run")
+		if asked, _ := rigs[0].asker.got(); len(asked) != askShown {
+			t.Errorf("questions shown %d", len(asked))
+		}
 		if r.dns.count() != 0 {
 			t.Errorf("lookups %d", r.dns.count())
 		}
@@ -480,8 +491,12 @@ func TestAskNightWithoutAnAnswer(t *testing.T) {
 			for _, q := range asked {
 				per[q.Host]++
 			}
-			if len(asked) != 2*names || len(per) != names {
+			// Two a target, and no more than askShown in the run.
+			if len(asked) != min(2*names, askShown) || slices.ContainsFunc(slices.Collect(maps.Values(per)), func(n int) bool { return n > 2 }) {
 				t.Errorf("%d names: %d questions, %v", names, len(asked), per)
+			}
+			if names > 1 {
+				return
 			}
 			_, _, err := r.gt.open(t.Context(), host(0), 443)
 			var no *refused
@@ -543,9 +558,9 @@ type deafAsker struct {
 	asked atomic.Int32
 }
 
-func (a *deafAsker) Ask(context.Context, Question) (bool, error) {
+func (a *deafAsker) Ask(context.Context, Question) (Answer, error) {
 	a.asked.Add(1)
-	return <-a.say, nil
+	return yesNo(<-a.say), nil
 }
 
 // Neither the end of a question nor the end of a run waits for an asker that ignores its

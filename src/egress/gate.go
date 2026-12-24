@@ -93,6 +93,11 @@ type gate struct {
 	asked   map[target]*question // by host and port; only with Ask
 	pending int                  // questions not ended
 	waiting int                  // requests waiting for an answer
+	shown   int                  // questions a person was, or may have been, shown
+	hushed  *refused             // set when nothing more is asked, with why
+	// askCtx carries the open questions: it ends with ctx, or earlier by hush.
+	askCtx    context.Context
+	askCancel context.CancelFunc
 }
 
 // StartGate checks g and serves it until ctx ends or Close.
@@ -161,6 +166,7 @@ func newGate(ctx context.Context, g Gate) (*gate, error) {
 	}
 	gt.slots = make(chan struct{}, gt.MaxTunnels)
 	gt.ctx, gt.cancel = context.WithCancel(context.WithoutCancel(ctx))
+	gt.askCtx, gt.askCancel = context.WithCancel(gt.ctx)
 	gt.log = zerolog.Ctx(ctx).With().Str("egress", "gate").Logger()
 	return gt, nil
 }
@@ -484,15 +490,22 @@ func (gt *gate) untrack(cs ...net.Conn) {
 	}
 }
 
-// stop ends lookups, dials and tunnels in flight and waits for their handlers to return.
-func (gt *gate) stop() {
+// shut refuses every request from now on and then ends the lookups, dials and tunnels in
+// flight. The order matters: a request in flight finds the gate closed before it could put
+// a new tunnel in the place of one that was closed. It does not wait for the handlers.
+func (gt *gate) shut() {
 	gt.mu.Lock()
+	defer gt.mu.Unlock()
 	gt.closed = true
 	gt.cancel()
 	for c := range gt.conns {
 		_ = c.Close()
 	}
-	gt.mu.Unlock()
+}
+
+// stop is shut, and waits for the handlers of the tunnels to return.
+func (gt *gate) stop() {
+	gt.shut()
 	gt.running.Wait()
 }
 

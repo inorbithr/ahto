@@ -3,16 +3,21 @@
 package cli
 
 import (
+	"bufio"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	ucli "github.com/urfave/cli/v3"
+	"golang.org/x/sys/unix"
 
 	"github.com/inorbithr/ahto/src/agent"
+	"github.com/inorbithr/ahto/src/egress"
 	"github.com/inorbithr/ahto/src/sandbox"
 	"github.com/inorbithr/ahto/src/sandbox/launch"
 )
@@ -138,5 +143,105 @@ func TestSandboxLaunchRefused(t *testing.T) {
 	}
 	if os.Getenv(launch.HoldEnv) != "" {
 		t.Error("the hold value stayed in the environment")
+	}
+}
+
+// socketPair is two connected ends as files, as the one who starts a gate makes them.
+func socketPair(t *testing.T) (ours, theirs *os.File) {
+	t.Helper()
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ours, theirs = os.NewFile(uintptr(fds[0]), "gate"), os.NewFile(uintptr(fds[1]), "peer")
+	t.Cleanup(func() { _, _ = ours.Close(), theirs.Close() })
+	return ours, theirs
+}
+
+func setStdin(t *testing.T, f *os.File) {
+	t.Helper()
+	old := os.Stdin
+	t.Cleanup(func() { os.Stdin = old })
+	os.Stdin = f
+}
+
+// The gate takes the channel from its standard input, which is closed then, and no
+// program it starts gets the descriptor it keeps (RFC 0061 R14).
+func TestSandboxGateChannel(t *testing.T) {
+	stdin, _ := socketPair(t)
+	conn, err := gateChannel(stdin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := stdin.Stat(); err == nil {
+		t.Error("the standard input is still open")
+	}
+	raw, err := conn.(*net.UnixConn).SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Control(func(fd uintptr) {
+		flags, err := unix.FcntlInt(fd, unix.F_GETFD, 0)
+		if err != nil || flags&unix.FD_CLOEXEC == 0 {
+			t.Errorf("not closed on exec: %d %v", flags, err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(filepath.Join(t.TempDir(), "file"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = r.Close(), w.Close() }()
+	for _, f := range []*os.File{file, r} {
+		if _, err := gateChannel(f); err == nil || !strings.Contains(err.Error(), "socket pair") {
+			t.Errorf("%s: %v", f.Name(), err)
+		}
+	}
+}
+
+// Without a provider "sandbox gate" opens no port and says nothing on its channel. With
+// a stand-in it says hello, and ends when no hold comes.
+func TestSandboxGateCommand(t *testing.T) {
+	dir, _ := sandboxTree(t)
+	run := func() error {
+		root := &ucli.Command{Name: "ahto", Commands: []*ucli.Command{SandboxCommand()}}
+		return root.Run(t.Context(), []string{"ahto", "sandbox", "gate", "--worktree", dir})
+	}
+	if !sandboxGateCommand().Hidden {
+		t.Error("the command is listed")
+	}
+	stdin, peer := socketPair(t)
+	setStdin(t, stdin)
+	if err := run(); err == nil || !strings.Contains(err.Error(), "no sandbox provider") {
+		t.Errorf("gate: %v", err)
+	}
+	if _, err := stdin.Stat(); err != nil {
+		t.Errorf("the standard input was taken: %v", err)
+	}
+	conn, err := net.FileConn(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = peer.Close()
+	useStandIn(t, standIn{})
+	done := make(chan error, 1)
+	go func() { done <- run() }()
+	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	// The first line of all is the hello: the refused run wrote nothing.
+	if err != nil || !strings.HasPrefix(line, `{"type":"hello","version":1,`) {
+		t.Fatalf("no hello: %v", err)
+	}
+	_ = conn.Close()
+	if err := <-done; !errors.Is(err, egress.ErrNoHold) {
+		t.Errorf("gate: %v", err)
 	}
 }

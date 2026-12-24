@@ -1040,7 +1040,7 @@ port, not a name below it.
   run may raise, and `MaxTunnels` requests waiting. Every limit is checked before a question is
   raised: past one, the request is refused and nobody is asked.
 - Also at most 20 questions shown in a run, a second question about the same target counted,
-  besides the 20 pairs. Past it nobody is asked. Not built.
+  besides the 20 pairs. Past it nobody is asked (`TestAskLimits`).
 - A waiting request holds no tunnel slot.
 - The end of a run does not wait for the asker. An answer that comes after it changes nothing, and
   the question counts as open until the asker returns.
@@ -1087,8 +1087,9 @@ to an odd long name is itself a way out. The asker shows the full name, its end 
 
 ## The real asker: a plan (2026-12-23)
 
-Of this section, step 2 is built ([below](#step-2-built-the-launcher-2026-12-23)); the channel and
-the providers are not. No channel and no launcher was written before this text had a
+Of this section, step 2 ([below](#step-2-built-the-launcher-2026-12-23)) and step 3
+([below](#step-3-built-the-gate-the-channel-and-the-hold-2026-12-24)) are built; the providers are
+not. No channel and no launcher was written before this text had a
 security review, and asking stays off until every rule that applies to the platform has its test.
 Until then the only `Asker` is the test double. Each rule names the test that will hold it. R1 to
 R7, R11 to R25 are for the launcher and the channel; R8 to R10 are conditions for the Seatbelt
@@ -1181,7 +1182,7 @@ not work inside.
 | R18. Once the channel has ended, a new question is refused at once without asking and open ones end as not answered. While the launcher holds the gate (R25), a yes already given stays and listed hosts work as before. Without that hold, the end of the channel ends the gate. | Close the pair with a question open, with a hold and without one. |
 | R19. An answer counts once: each id takes the first answer, a second one, an unknown id and an answer after the question ended change nothing. An answer is written before the other side calls it sent. | Table test with a test peer. |
 | R20. Nothing of the channel is in the program's environment, files or open descriptors. The launcher never receives it. | From inside: `env` and `/proc/self/fd` (Linux) show none of it. |
-| R25. The gate ends with the run, not with the tab: the launcher holds one connection to the gate, and when it closes, however the launcher ended, the gate closes every tunnel and stops. The hold is proven with a second random value that the launcher gets and the program never does, since the program can reach the port (R8). The launcher makes its hold before the program starts and takes the value out of the program's environment; a second hold is refused, so the value is worthless afterwards, even to a program that could read the launcher's environment. A gate that gets no hold within a short time ends. On `end`, sent or received, the gate refuses every request at once, also while the launcher still holds it. When the launcher reports that no process of the run is left (R22), the gate ends and frees the port. When the launcher cannot tell, or goes without a report, the gate closes all tunnels, keeps the port and refuses everything until the tab closes. | Close the hold with the report: the gate is gone and its tunnels are closed. Close it without one: the tunnels are closed, the port stays taken and refuses. A hold without the value, and a second hold, are refused. After `end`, with the hold still open, a listed host is refused. |
+| R25. The gate ends with the run, not with the tab: the launcher holds one connection to the gate, and when it closes, however the launcher ended, the gate closes every tunnel and stops. The hold is proven with a second random value that the launcher gets and the program never does, since the program can reach the port (R8). The launcher makes its hold before the program starts and takes the value out of the program's environment; a second hold is refused, so the value is worthless afterwards, even to a program that could read the launcher's environment. A gate that gets no hold within a short time ends. On `end`, sent or received, the gate refuses every request at once and closes every open tunnel, also while the launcher still holds it: a run that is ending has no use for an open tunnel, and nothing may leave between the end and the stop of its processes. When the launcher reports that no process of the run is left (R22), the gate ends and frees the port. When the launcher cannot tell, or goes without a report, the gate closes all tunnels, keeps the port and refuses everything until the tab closes. | Close the hold with the report: the gate is gone and its tunnels are closed. Close it without one: the tunnels are closed, the port stays taken and refuses. A hold without the value, and a second hold, are refused. After `end`, with the hold still open, a listed host is refused, open tunnels are closed and a `CONNECT` that was being dialled ends closed. A channel lost without `end` keeps the tunnels. |
 
 Messages from the gate: `hello` (protocol version, the port and password the start line needs,
 the value for the launcher's hold (R25), whether "always" can be kept), `ask` (id, host, port, reason, seconds left, tries), `tries`, `end`
@@ -1296,6 +1297,49 @@ R21; a program that ignores `SIGHUP` then lives on, and the hold ends without "c
 that does not answer the mode queries costs 2 s at the end and a line saying its modes are not
 restored. How a real terminal treats the half-sent sequences and the queries is not proven by the
 test's parser.
+
+## Step 3 built: the gate, the channel and the hold (2026-12-24)
+
+Built: the hidden command `sandbox gate`, the channel and the gate's side of the hold, against a
+test peer. No provider and no real peer are built and no sandbox was run. With no provider the
+command fails before it opens a port or touches its standard input (`TestSandboxGateCommand`), so
+no user reaches any of it. It reuses the gate, the asking, the limits and the token check of the
+run's proxy.
+
+Diagram: art-2fd8687332bef001a820 (artifacts/diagrams/sandbox-gate-step-3.json)
+
+| Rule | What is built | Held by, run on macOS |
+| --- | --- | --- |
+| R13 | The channel is standard input. It must be one end of a pair of unix sockets; a file and a pipe are refused. The gate opens one listener, the proxy's. | `TestSandboxGateChannel`; the one listener by reading the code |
+| R14 | The gate takes a close-on-exec copy of the descriptor, closes standard input and starts no child process. | `TestSandboxGateChannel` reads the flag; no child's descriptors are listed |
+| R15 | One JSON object a line, 2 KB and its newline. A line that cannot be read, and an unknown type, field or answer, change nothing. A longer line, and the end of the stream, end the channel. | `TestChannelAnswers`, `TestChannelTooLongLineEndsIt`; `FuzzChannelLine` on its seeds only |
+| R16 | The messages have no field for a program, tab or project name. The one outside text is the host, which has passed the gate's name check. | `TestChannelSendsOnlyTheHost` |
+| R17 | One writer and a queue of 32. A question has at most one `tries` waiting. A full queue drops a `tries`; any other message that finds no room ends the channel. | `TestChannelPeerThatDoesNotRead`, `TestChannelSync` |
+| R18 | A lost channel ends the asking: open questions end as not answered, new ones are refused. With a hold, listed hosts, earlier yes answers and open tunnels go on. Without one the gate ends. | `TestRunChannelLostWithAHold`, `TestRunChannelLostWithoutAHold` |
+| R19 | The first answer of an id counts. A later one, `stop` included, does nothing. | `TestChannelAnswers`, `TestChannelSecondAnswer` |
+| R20 | The launcher is given neither the channel nor its descriptor. | nothing yet |
+| R25, the hold | `hello` carries a hold value of 256 random bits, apart from the proxy password, compared in constant time by the check the password uses, and written to no log, error or answer. `GET /ahto/hold` takes it and refuses the password; a second hold is refused, and so is one after `end`. A gate with no hold after 30 s ends. | `TestRunHoldValue`, `TestRunNoHoldAfterEnd`, `TestRunWithoutAHold` |
+| R25, a closed hold | With "clear" the gate ends and frees the port, open tunnels closed. Without it, it closes every tunnel, refuses everything, sends `end` and keeps the port. | `TestRunHoldClear`, `TestRunHoldLost` |
+| R25, `end` | Sent or received: new requests are refused first, then open tunnels are closed, and a dial in flight ends closed. The gate sends `end` only after that. The port is freed only on "clear". | `TestRunEndReceived`, `TestRunEndSent`, `TestRunEndWhileDialling` |
+
+Each behaviour in the last three rows, and those of R17, R18 and R19, was taken out of the code
+once, and the named test then failed. The constant-time comparison is not measured by a test.
+
+The kept port is given up when the gate's process is signalled, or when the channel closes after
+the hold was lost. A channel that was already lost by then does not free it. A channel that the
+gate itself ends in that state, for a line too long or a full queue, frees it too.
+
+Not built in this step: a real peer, the providers, the message `kept` and the "always" list
+(`hello` says it cannot keep), and R20 seen from inside a sandbox.
+
+The hot path is a request for a listed host. Step 3 adds no lock, clock read or allocation to it.
+`BenchmarkGateOpen` on macOS (Apple M4 Pro), medians of 6 runs, before and after: 54.6 us against 55.3 us
+measured in the same sitting (53.3 us in an earlier one), 23640 B and 297 allocations in all of them.
+
+Unproven, beyond the above: nothing was run inside a sandbox, so R20 and the port rule of R8 rest
+on the providers; what the kernel had already taken into a socket's buffers when a tunnel is closed
+may still be delivered; a yes that arrives in the same instant as the end of the channel may be
+dropped, which refuses; the 30 s of R25 is a choice, the rule says only "a short time".
 
 ## Test plan
 
