@@ -694,6 +694,7 @@ WHERE d.kind <> 'field'` + filter + ` AND ` + where
 	if name == "" || name == "init" {
 		out += "\nUNION ALL\n" + sel("d.container", "", swiftConstructs())
 	}
+	out += "\nUNION ALL\n" + byName(swiftBareCalls())
 	return swiftCalls(out)
 }
 
@@ -712,6 +713,16 @@ func swiftConstructs() string {
 	return `d.name = 'init' AND d.kind = 'method' AND ` + extOf("d.path") + ` IN (` + exts + `) AND ` + extOf("cf.path") + ` IN (` + exts + `)
   AND c.resolution IN ('none', 'same_file') AND (c.qualifier IS NULL OR regexp_matches(c.qualifier, '(^|\.)\p{Lu}[^.]*$'))
   AND d.container IN (SELECT name FROM swt)`
+}
+
+// swiftBareCalls is the rule of a method called with no receiver from another file: the caller is
+// a member of the method's type, an extension's too, or of a class that names the type in its
+// inheritance clause (a helper in an extension of XCTestCase, called in a test case).
+func swiftBareCalls() string {
+	exts := filerole.ExtsSQL(filerole.SwiftExts)
+	return `d.kind = 'method' AND d.name <> 'init' AND ` + extOf("d.path") + ` IN (` + exts + `) AND ` + extOf("cf.path") + ` IN (` + exts + `)
+  AND c.resolution = 'none' AND c.qualifier IS NULL
+  AND (c.blob_oid, c.caller_idx, d.container) IN (SELECT blob_oid, idx, container FROM swm UNION ALL SELECT blob_oid, idx, name FROM swp)`
 }
 
 // addSwiftCalls adds the tables swiftCalls reads: sws, the symbols of the Swift files of
@@ -743,6 +754,7 @@ WHERE blob_oid IN (SELECT oid FROM f WHERE `+extOf("path")+` IN (`+filerole.Exts
 //     the global AF does) is that type only;
 //   - self and Self name the caller's type, or one it inherits from, but self.init only
 //     the caller's type;
+//   - no receiver is the caller's own type, or one it inherits from (swiftBareCalls);
 //   - any other receiver has no known type: the call is matched by name alone, and an init
 //     is not linked, since a value rarely constructs.
 //
@@ -755,13 +767,15 @@ func swiftCalls(sites string) string {
     AND r.how0 = 'method' AND r.callee = r.d_container)`
 	ranked := `(` + swift + ` AND r.d_container IS NOT NULL AND r.qualifier IS NOT NULL AND r.resolution IN ('local', 'none')
     AND NOT ` + construct + `)`
+	bare := `(` + swift + ` AND r.d_container IS NOT NULL AND r.qualifier IS NULL AND r.resolution = 'none' AND r.how0 = 'method' AND NOT ` + construct + `)`
 	typed := `(r.qualifier <> 'Self' AND regexp_matches(` + last + `, '^\p{Lu}') AND v.name IS NULL)`
 	sure := `CASE WHEN r.qualifier = 'super' THEN true WHEN r.qualifier IN ('self', 'Self') THEN m.idx IS NOT NULL ELSE ` + typed + ` END`
 	return `SELECT r.* EXCLUDE (callee) REPLACE (
-  CASE WHEN ` + construct + ` THEN 'method of its type'
+  CASE WHEN ` + construct + ` OR ` + bare + ` AND m.idx IS NOT NULL THEN 'method of its type'
+    WHEN ` + bare + ` THEN 'method of the parent class'
     WHEN ` + ranked + ` AND (` + sure + `) THEN CASE WHEN r.qualifier = 'super' THEN 'method of the parent class' ELSE 'method of its type' END
     ELSE r.how0 END AS how0,
-  CASE WHEN ` + construct + ` THEN 0 WHEN ` + ranked + ` THEN CASE WHEN ` + sure + ` THEN 0 ELSE 3 END ELSE r.near0 END AS near0)
+  CASE WHEN ` + construct + ` OR ` + bare + ` THEN 0 WHEN ` + ranked + ` THEN CASE WHEN ` + sure + ` THEN 0 ELSE 3 END ELSE r.near0 END AS near0)
 FROM (` + sites + `) r
 LEFT JOIN swm m ON m.blob_oid = r.blob_oid AND m.idx = r.caller_idx AND m.container = r.d_container
 LEFT JOIN swp p ON p.blob_oid = r.blob_oid AND p.idx = r.caller_idx AND p.name = r.d_container
