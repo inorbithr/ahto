@@ -13,7 +13,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -679,4 +681,58 @@ func TestRoleRenewalGivesAParentToAParentlessRole(t *testing.T) {
 	if got := foldRole(ops, clk.now()).state.Parent; got != "term/a" {
 		t.Fatalf("parent folded from the ops = %q", got)
 	}
+}
+
+// A log at its limit refuses the next line as role_full, whoever holds the role: the
+// counts only go up. The lease row is set just short of the limit, not written up to it.
+func TestRoleFull(t *testing.T) {
+	ctx := context.Background()
+	st := roleStore(t, "", newClock())
+	first, err := claimT(st, ctx, claim("s-one"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const key = keyRolePrefix + "term/lead"
+	raw, err := st.info(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rs roleState
+	if err := json.Unmarshal([]byte(raw), &rs); err != nil {
+		t.Fatal(err)
+	}
+	rs.Notes, rs.Lessons = roleEntriesMax-2, 1
+	full, err := json.Marshal(rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.setInfo(ctx, st.db.DB, key, string(full)); err != nil {
+		t.Fatal(err)
+	}
+	add := func(session string, epoch int64) error {
+		req := note(session, "note", "a line")
+		req.Epoch, req.Token = epoch, tokenOfSession(session)
+		_, err := st.NoteRole(ctx, req)
+		return err
+	}
+	refused := func(err error) {
+		t.Helper()
+		if status.Code(err) != codes.FailedPrecondition || guardOf(err) != ruleRoleFull || !strings.Contains(err.Error(), "holds 20000 lines") {
+			t.Fatalf("a note on a full log: %v", err)
+		}
+	}
+	epoch := first.GetRole().GetLease().GetEpoch()
+	if err := add("s-one", epoch); err != nil {
+		t.Fatalf("the last line: %v", err)
+	}
+	refused(add("s-one", epoch))
+
+	if _, err := st.ReleaseRole(ctx, &taskv1.ReleaseRoleRequest{Project: "term", Name: "lead", Session: "s-one", Token: tokenOfSession("s-one"), Epoch: epoch}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := claimT(st, ctx, claim("s-two"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused(add("s-two", next.GetRole().GetLease().GetEpoch()))
 }

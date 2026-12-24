@@ -655,7 +655,9 @@ func (st *Store) NoteRole(ctx context.Context, req *taskv1.NoteRoleRequest) (*ta
 		case req.GetEpoch() != rs.Epoch:
 			return staleEpoch(req.GetEpoch(), rs, now)
 		case rs.Notes+rs.Lessons >= roleEntriesMax:
-			return invalid("the log of %s holds %d lines: hand the role over", id, rs.Notes+rs.Lessons)
+			// The counts only go up, so no claim or release makes room: the role's state
+			// refuses the note, not anything the request says.
+			return refusal(ruleRoleFull, fmt.Sprintf("the log of %s is full: it holds %d lines and takes at most %d", id, rs.Notes+rs.Lessons, roleEntriesMax))
 		}
 		// The log names the holder as the role has it, whatever label the call carried.
 		ev.By, ev.Name, ev.Epoch = rs.Holder.Session, rs.Holder.Name, rs.Epoch

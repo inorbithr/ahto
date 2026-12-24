@@ -26,6 +26,7 @@ const (
 	ruleRoleHeld        = "role_held"         // a claim while another session's lease is live
 	ruleRoleNotHolder   = "role_not_holder"   // a write to a role by a session that does not hold it
 	ruleRoleStale       = "role_stale"        // a write at an epoch the role has left behind
+	ruleRoleFull        = "role_full"         // a note on a role whose log holds roleEntriesMax lines
 	ruleTaskComplete    = "task_is_complete"  // work started before the text says what done means
 )
 
