@@ -483,12 +483,18 @@ func (st *Store) put(ctx context.Context, conn *sql.Conn, tx *sql.Tx, owner stri
 			return err
 		}
 	}
-	// A part sent again that nothing names yet waits from now.
+	// A part sent again beside no event that is kept waits from now. One statement: a batch sent
+	// again after a lost answer has all its parts here.
+	var again []any
 	for key, p := range parts {
 		if no := kept[key].no; no != 0 && p.refuse == 0 && !p.used {
-			if _, err := tx.ExecContext(ctx, "UPDATE history_parts SET put_at = ? WHERE owner = ? AND part_no = ?", now, owner, no); err != nil {
-				return err
-			}
+			again = append(again, no)
+		}
+	}
+	if len(again) > 0 {
+		q := "UPDATE history_parts SET put_at = ? WHERE owner = ? AND part_no IN (" + marks(len(again)) + ")" //nolint:gosec // parameters only
+		if _, err := tx.ExecContext(ctx, q, append([]any{now, owner}, again...)...); err != nil {
+			return err
 		}
 	}
 	if len(named) > 0 {

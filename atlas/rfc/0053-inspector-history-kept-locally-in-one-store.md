@@ -973,6 +973,7 @@ parts take 19 to 25 ms with `GetHistoryParts` and took 316 to 389 ms with one `G
 Measured 2026-12-24 on the same Mac: the separate count of waiting parts leaves `PutBatch` where it was (median of three
 runs in turns 48 ms before and after, 32 allocations more of 32,000). Writing a file of 256 MB anew took 1.4 s, so one of
 2 GB takes about 12 s if it grows in line; other calls wait that long, once a day.
+A batch sent again after a lost answer (100 events, 300 parts, all kept already) takes 102 to 103 ms, 100 to 101 ms before.
 
 ### A large row, and a row that grows
 

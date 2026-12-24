@@ -193,3 +193,21 @@ func BenchmarkRewrite(b *testing.B) {
 		}
 	}
 }
+
+// A batch sent again after a lost answer: every event and part is there already.
+func BenchmarkPutBatchAgain(b *testing.B) {
+	st := open(b, benchSettings(b), &clock{start.Add(time.Hour)})
+	defer func() { _ = st.Close() }()
+	c := talk(b, st)
+	req := c.batch(0)
+	req.Parts = append(req.Parts, c.base...)
+	if _, err := st.PutBatch(context.Background(), "local", req); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if res, err := st.PutBatch(context.Background(), "local", req); err != nil || res.KnownEvents != perBatch {
+			b.Fatal(res, err)
+		}
+	}
+}
