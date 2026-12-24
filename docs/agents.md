@@ -483,8 +483,10 @@ The settings `agents.os_sandbox` say what a sandboxed program may do: `mode` (`o
 `toolchain_hosts` (`[default]` is the built-in package and source hosts) and `net` (`gate` or
 `none`). `ahto sandbox command --worktree <dir> --output json -- <program> [args...]` answers the
 start line of a program sandboxed in that folder (`argv`, `env`, `provider`, `fs`, `net`, `proc`,
-`policy_version`) and starts nothing. `--policy <file.json>` adds
-`{"read": [], "write": [], "hosts": []}`; every entry is checked. In a linked git worktree the
+`terminal`, `policy_version`) and starts nothing. `argv` starts ahto's launcher, which gives the
+program a terminal of its own (`terminal` is `own`). `--policy <file.json>` adds
+`{"read": [], "write": [], "hosts": []}`; every entry is checked, and the file itself must lie
+outside every folder the run can write and have one name. In a linked git worktree the
 repository's common git folder is writable too, so a commit works, while its hooks, `info` and
 config stay read only (an isolated run in a linked worktree may write the config).
 Every writable folder that is a repository is held this way, as are `config.worktree` and

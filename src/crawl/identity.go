@@ -145,6 +145,12 @@ func (e AmbiguousError) Error() string {
 }
 func (e AmbiguousError) Unwrap() error { return ErrAmbiguousName }
 
+// UnknownRepo is the error for a name or id that is no repository of the lake. A removed one gets
+// the same text as one that never was.
+func UnknownRepo(name string) error {
+	return fmt.Errorf("no repository %q in the lake; `ahto repo list` or ListRepositories lists them", name)
+}
+
 // Find returns the repository that name names: its id, or its display name when exactly
 // one repository that is not removed has it. A name that is not a whole display name may
 // be its end, as owner/name or a URL is: github.com/owner/name is found by owner/name and
@@ -168,7 +174,7 @@ func (c *Catalog) Find(name string) (lake.RepositoryRow, error) {
 	}
 	switch len(found) {
 	case 0:
-		return lake.RepositoryRow{}, fmt.Errorf("no repository %q in the lake; `ahto repo list` or ListRepositories lists them", name)
+		return lake.RepositoryRow{}, UnknownRepo(name)
 	case 1:
 		return found[0], nil
 	}
