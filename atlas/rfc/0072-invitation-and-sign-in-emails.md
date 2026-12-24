@@ -64,6 +64,15 @@ P2P network's (`/v1/p2p/networks/{network}/invites`, with its own `RevokeInvite`
 - A new passkey does not count either. `AddCredential` takes any proof of the last five minutes, a device key's too,
   so a program with an admin's device key could add its own software passkey, or invite a new admin and join as
   them. A passkey proves a send only once it has been in the log for 24 hours, the founder's too.
+- The admin role waits as long. `GrantRole` takes a device-key session, so such a program could make a member it
+  controls an admin whose passkey is weeks old. Both the passkey and the person's `network.admin` must have been in
+  the log for 24 hours.
+- The passkey must belong to the person of the session. `assert` answers whichever live person signed, so the caller
+  compares the two and refuses when they differ.
+- The snapshot keeps no time for a credential or a grant, so the age is read from the log entry that wrote it. An age
+  that is not known refuses.
+- The refusal names the reason and the way out: "this passkey is new; it can send invitations from <time>. Until then
+  copy the link and send it yourself", and the same for a new admin role.
 - The journal and the admin's list show every new admin passkey, and every send with person and credential.
 - ahto checks no attestation by default, so a software passkey that has waited 24 hours passes. The real lock is
   attestation roots in the network's passkey policy, where they are set.
@@ -141,7 +150,7 @@ no stored copy of the links, and two locks where the second option has one. Both
 | --- | --- | --- |
 | A stranger makes the gateway send mail | invitations: admin only. Sign-in code: only to a stored, bound address | anonymous and member calls leave the receiver empty |
 | A program with an admin's session or key sends | a passkey signature over this request; journal holds person and credential | device-key proof, changed request and second use are refused |
-| Such a program makes itself a passkey | a passkey proves a send after 24 hours in the log; new admin passkeys are shown | a device-key session adds a passkey and sends at once: refused; the same through a new admin made by invitation |
+| Such a program makes itself a passkey | a passkey proves a send after 24 hours in the log; new admin passkeys are shown | a device-key session adds a passkey and sends at once: refused; the same through a new admin made by invitation; a member with an old passkey is made admin and sends at once: refused; a passkey of another person than the session's: refused |
 | Probing which addresses are known | invitations look up nothing. The code request gives the same answer and sends after answering | same body and status for known and unknown |
 | Flooding a person, a domain or our reputation | the limits below | each limit with a fixed clock, local and public node, across a restart |
 | Guessing or reusing a sign-in code | 6 digits, 10 minutes, 5 tries, one use, a new code ends the old | expired, sixth try, second use |
@@ -274,3 +283,5 @@ The proof reuses `challenge`, `spend` and `assert`, codes reuse `newCode` and `m
 - 2026-12-23: written. Nothing built, nothing sent.
 - 2026-12-23: reviewed by two reviewers; gaps worked in (who may send, no names, limits, TLS, address, results).
   The code on mailed invitations is recommended by review: on by default. The proof is bound to the request.
+- 2026-12-24: the admin role waits 24 hours as the passkey does, the passkey must be the session person's, an unknown age
+  refuses, and the refusal says how to go on.
