@@ -154,3 +154,26 @@ A fast search through the text is still too quick for the clock (7.6 times), so 
 | Peak memory | 3.3 GB | 0.35 GB |
 | Beside four busy loops on the same two processors | not run | 5 of 5 pass |
 | `maxReceiver` taken out | not run | fails |
+
+# Addendum 2026-12-24: tests of growth count their own processor time
+
+Diagram: none (one test helper, no part changed)
+
+**Asked.** Two more pull requests went red in `test:noir` on tests they do not touch: `TestRustGlobsOfManyScopes` (13.0
+times, 537 ms and 7.0 s) and `TestSwiftDeepTypeUses` (11.5 times, 65 ms and 743 ms). With the Swift chain that makes three
+tests of one kind in one day. All use `TimeFitsSize`, which fails when four times the size takes more than nine times as long.
+
+**Is the parser at fault? No.** The Rust shape takes 2.0 to 2.3 microseconds a call from 20,000 to 160,000 calls, on a
+quiet machine and on one slowed down on purpose.
+
+**Cause.** The helper read the clock on the wall. The runner has few processors and runs several test programs at once. A run of
+65 ms finds a quiet moment in eight rounds, and one of 743 ms does not, so only the large size carries the neighbours. That is
+the same picture as a bend. It is read from the numbers: what else ran in those seconds was not recorded. The addendum above
+gave memory as the likely cause for the Swift chain; this fits all three.
+
+**Changed.** `OwnTime` in `src/parse/clock_unix_test.go` reads the processor time of the test's own thread, and the four users
+of `TimeFitsSize` time their parse with it. The factor of nine stays, no test is skipped, and no size changed. On a system with no
+such clock it is the clock on the wall, as before.
+
+**Still caught.** With the kept names of a function taken out of `rustglob.go`, the Rust test fails: 16 times instead of 4.
+The kept lists of a scope are not guarded by it: without them the time still fits the size, because a scope holds at most 256 globs.

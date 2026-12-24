@@ -150,9 +150,8 @@ func TestRustGlobsOfManyScopes(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			parse.TimeFitsSize(t, 20000, func(n int) time.Duration {
-				b, t0 := []byte(src(n)), time.Now()
-				parse.Parse("Rust", b, parse.Options{Tables: true})
-				return time.Since(t0)
+				b := []byte(src(n))
+				return parse.OwnTime(func() { parse.Parse("Rust", b, parse.Options{Tables: true}) })
 			})
 		})
 	}
