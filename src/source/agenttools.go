@@ -707,40 +707,58 @@ func swiftConstructs() string {
 }
 
 // swiftBareCalls is the rule of a method called with no receiver from another file: the caller is
-// a member of the method's type, an extension's too, or of a class that names the type in its
-// inheritance clause (a helper in an extension of XCTestCase, called in a test case).
+// a member of the method's type, an extension's too, or of a class that inherits from it (a
+// helper in an extension of XCTestCase, called in a test case).
 func swiftBareCalls() string {
 	exts := filerole.ExtsSQL(filerole.SwiftExts)
 	return `d.kind = 'method' AND d.name <> 'init' AND ` + extOf("d.path") + ` IN (` + exts + `) AND ` + extOf("cf.path") + ` IN (` + exts + `)
   AND c.resolution = 'none' AND c.qualifier IS NULL
-  AND (c.blob_oid, c.caller_idx, d.container) IN (SELECT blob_oid, idx, container FROM swm UNION ALL SELECT blob_oid, idx, name FROM swp)`
+  AND (c.blob_oid, c.caller_idx, d.container, d.name) IN (SELECT blob_oid, idx, name, method FROM swr WHERE bare)`
 }
+
+// swiftLevels is how many classes up swr follows an inheritance clause. The end also stops a
+// cycle, which names alone can make.
+const swiftLevels = "6"
 
 // addSwiftCalls adds the tables swiftCalls reads: sws, the symbols of the Swift files of
 // the tree, scanned once for all of them; swv, its capitalised value names; swt, the types
-// it declares; swm, the members of types in the files that may call (h); swp, the names in
-// the inheritance clause (the references before the first member) of each member's class.
+// it declares; swm, the members of types in the files that may call (h); swe, the names in
+// the inheritance clause (the references before the first member) of every class; swa, the
+// names each type of swm inherits from, by level, over swe: the class in the type's own file, or
+// for an extension of a class of another file, the class of that name; swr, the types a member
+// reaches a method of d through, its own (level 0) and its parents. A level above the first
+// counts only when no nearer one declares the method: nearest from the own type (bare), and
+// from the parent (sup).
 func addSwiftCalls(p *parts, h headBlobs) {
 	p.sql("sws", `SELECT blob_oid, idx, kind, name, container, start_byte, end_byte FROM symbols
 WHERE blob_oid IN (SELECT oid FROM f WHERE `+extOf("path")+` IN (`+filerole.ExtsSQL(filerole.SwiftExts)+`))`)
 	p.sql("swv", `SELECT DISTINCT name FROM sws WHERE kind IN ('variable', 'constant', 'field') AND regexp_matches(name, '^\p{Lu}')`)
 	p.sql("swt", `SELECT DISTINCT name FROM sws WHERE kind IN ('type', 'struct')`)
 	p.sql("swm", `SELECT blob_oid, idx, container FROM sws WHERE container IS NOT NULL`+h.in("blob_oid"))
-	p.sql("swk", `SELECT m.blob_oid, m.idx, k.idx AS class, k.start_byte, k.end_byte FROM swm m
-  JOIN sws k ON k.blob_oid = m.blob_oid AND k.name = m.container AND k.kind = 'type'`)
-	p.sql("swp", `SELECT DISTINCT k.blob_oid, k.idx, x.name FROM swk k
-  JOIN (SELECT k.blob_oid, k.class, coalesce(min(n.start_byte), any_value(k.end_byte)) AS body FROM swk k
-    LEFT JOIN sws n ON n.blob_oid = k.blob_oid AND n.start_byte > k.start_byte AND n.start_byte < k.end_byte
-    GROUP BY k.blob_oid, k.class) b ON b.blob_oid = k.blob_oid AND b.class = k.class
-  JOIN symbol_refs x ON x.blob_oid = k.blob_oid AND x.symbol_idx = k.class AND x.start_byte < b.body`)
+	p.sql("swe", `SELECT DISTINCT k.blob_oid, k.name AS child, x.name AS parent FROM (
+  SELECT blob_oid, idx, kind, name, least(end_byte, coalesce(first_value(start_byte) OVER (
+    PARTITION BY blob_oid ORDER BY start_byte RANGE BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING), end_byte)) AS body FROM sws) k
+  JOIN symbol_refs x ON x.blob_oid = k.blob_oid AND x.symbol_idx = k.idx AND x.start_byte < k.body WHERE k.kind = 'type'`)
+	p.sql("swa", `WITH RECURSIVE a(blob_oid, container, name, lvl) AS (
+  SELECT DISTINCT m.blob_oid, m.container, e.parent, 1 FROM (SELECT DISTINCT m.blob_oid, m.container, k.name IS NOT NULL AS own FROM swm m
+    LEFT JOIN sws k ON k.blob_oid = m.blob_oid AND k.name = m.container AND k.kind = 'type') m
+  JOIN swe e ON e.child = m.container AND (e.blob_oid = m.blob_oid OR NOT m.own)
+  UNION SELECT a.blob_oid, a.container, e.parent, a.lvl + 1 FROM a JOIN (SELECT DISTINCT child, parent FROM swe) e ON e.child = a.name WHERE a.lvl < `+swiftLevels+`)
+SELECT blob_oid, container, name, min(lvl) AS lvl FROM a GROUP BY ALL`)
+	p.sql("swr", `SELECT p.blob_oid, p.idx, p.name, s.name AS method, p.lvl,
+  p.lvl <= 1 OR p.lvl = min(p.lvl) OVER w AS bare, p.lvl = 1 OR p.lvl = min(CASE WHEN p.lvl > 0 THEN p.lvl END) OVER w AS sup
+FROM (SELECT blob_oid, idx, container AS name, 0 AS lvl FROM swm
+  UNION ALL SELECT m.blob_oid, m.idx, a.name, a.lvl FROM swm m JOIN swa a ON a.blob_oid = m.blob_oid AND a.container = m.container AND a.name <> m.container) p
+JOIN (SELECT DISTINCT container, name FROM sws WHERE container IS NOT NULL AND name IN (SELECT name FROM d)) s ON s.container = p.name
+WINDOW w AS (PARTITION BY p.blob_oid, p.idx, s.name)`)
 }
 
 // swiftCalls reads a Swift receiver over the call rows sites, as far as the lake says its
 // type (the tables of addSwiftCalls). A module can be one folder and a whole app, so the
 // folder of a call says nothing. Of the calls of a Swift method by the method's name with
 // a receiver:
-//   - super is the parent class only: a type named in the calling class's inheritance
-//     clause;
+//   - super is a parent class only: a type named in the calling class's inheritance
+//     clause, or further up when no class between declares the method;
 //   - a type's name (the last part capitalised, and no value of the tree has that name, as
 //     the global AF does) is that type only;
 //   - self and Self name the caller's type, or one it inherits from, but self.init only
@@ -760,19 +778,19 @@ func swiftCalls(sites string) string {
     AND NOT ` + construct + `)`
 	bare := `(` + swift + ` AND r.d_container IS NOT NULL AND r.qualifier IS NULL AND r.resolution = 'none' AND r.how0 = 'method' AND NOT ` + construct + `)`
 	typed := `(r.qualifier <> 'Self' AND regexp_matches(` + last + `, '^\p{Lu}') AND v.name IS NULL)`
-	sure := `CASE WHEN r.qualifier = 'super' THEN true WHEN r.qualifier IN ('self', 'Self') THEN m.idx IS NOT NULL ELSE ` + typed + ` END`
+	sure := `CASE WHEN r.qualifier = 'super' THEN true
+    WHEN r.qualifier IN ('self', 'Self') THEN p.lvl = 0 OR p.bare AND NOT suffix(r.d_name, '.init') ELSE ` + typed + ` END`
 	return `SELECT r.* EXCLUDE (callee) REPLACE (
-  CASE WHEN ` + construct + ` OR ` + bare + ` AND m.idx IS NOT NULL THEN 'method of its type'
+  CASE WHEN ` + construct + ` OR ` + bare + ` AND p.lvl = 0 THEN 'method of its type'
     WHEN ` + bare + ` THEN 'method of the parent class'
-    WHEN ` + ranked + ` AND (` + sure + `) THEN CASE WHEN r.qualifier = 'super' THEN 'method of the parent class' ELSE 'method of its type' END
+    WHEN ` + ranked + ` AND (` + sure + `) THEN CASE WHEN r.qualifier = 'super' OR r.qualifier IN ('self', 'Self') AND p.lvl > 0 THEN 'method of the parent class' ELSE 'method of its type' END
     ELSE r.how0 END AS how0,
   CASE WHEN ` + construct + ` OR ` + bare + ` THEN 0 WHEN ` + ranked + ` THEN CASE WHEN ` + sure + ` THEN 0 ELSE 3 END ELSE r.near0 END AS near0)
 FROM (` + sites + `) r
-LEFT JOIN swm m ON m.blob_oid = r.blob_oid AND m.idx = r.caller_idx AND m.container = r.d_container
-LEFT JOIN swp p ON p.blob_oid = r.blob_oid AND p.idx = r.caller_idx AND p.name = r.d_container
+LEFT JOIN swr p ON p.blob_oid = r.blob_oid AND p.idx = r.caller_idx AND p.name = r.d_container AND p.method = r.callee
 LEFT JOIN swv v ON v.name = ` + last + `
-WHERE NOT ` + ranked + ` OR CASE WHEN r.qualifier = 'super' THEN p.idx IS NOT NULL
-  WHEN r.qualifier IN ('self', 'Self') THEN NOT suffix(r.d_name, '.init') OR m.idx IS NOT NULL
+WHERE NOT ` + ranked + ` OR CASE WHEN r.qualifier = 'super' THEN coalesce(p.sup, false)
+  WHEN r.qualifier IN ('self', 'Self') THEN NOT suffix(r.d_name, '.init') OR coalesce(p.lvl = 0, false)
   WHEN ` + typed + ` THEN ` + last + ` = r.d_container
   ELSE NOT suffix(r.d_name, '.init') END`
 }
