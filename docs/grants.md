@@ -77,6 +77,14 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.function.v1.FunctionService.Remove` | network.admin | write |
 | `ahto.function.v1.FunctionService.Test` | read | read |
 | `ahto.function.v1.FunctionService.WatchRuns` | read | read, stream |
+| `ahto.history.v1.HistoryService.ForgetHistory` | session | write |
+| `ahto.history.v1.HistoryService.GetHistoryPart` | session | read |
+| `ahto.history.v1.HistoryService.GetHistoryParts` | session | read |
+| `ahto.history.v1.HistoryService.GetHistoryStatus` | session | read |
+| `ahto.history.v1.HistoryService.HasHistoryParts` | session | read |
+| `ahto.history.v1.HistoryService.ListHistoryEvents` | session | read |
+| `ahto.history.v1.HistoryService.ListHistorySessions` | session | read |
+| `ahto.history.v1.HistoryService.PutHistoryBatch` | session | write |
 | `ahto.identity.v1.IdentityService.AcceptInvite` | public | write |
 | `ahto.identity.v1.IdentityService.AddCredential` | session | write |
 | `ahto.identity.v1.IdentityService.AdmitWorkload` | network.admin | write |

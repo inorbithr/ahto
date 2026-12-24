@@ -145,6 +145,44 @@ func TestQueryWorkerMemoryCap(t *testing.T) {
 	}
 }
 
+// A client query that writes more temporary data than lake.limits.query_spill is refused with
+// the setting's name and a way out, and the server answers the next query. spill_max, which
+// index builds share, is far higher here and does not come into it.
+func TestQueryWorkerSpillCap(t *testing.T) {
+	if !workerSupported {
+		t.Skip("query workers need a unix system")
+	}
+	old := workerCaps
+	defer func() { workerCaps = old }()
+	workerCaps = func(l lake.Limits, timeout time.Duration, cpus int) (string, caps) {
+		_, c := old(l, timeout, cpus)
+		return "128MiB", c
+	}
+	// About 200 MB of distinct text: more than the memory, so it goes to disk.
+	req := &sourcev1.RunQueryRequest{Sql: "SELECT count(*) FROM (SELECT DISTINCT range::VARCHAR || repeat('x', 40) FROM range(4000000))", Timeout: durationpb.New(time.Minute)}
+	serve := func(spill string) *fixtureServer {
+		w := searchFixture(t)
+		var s lake.Settings
+		s.SetDefaults()
+		s.Dir = filepath.Join(t.TempDir(), "lake")
+		s.Limits.QueryThreads, s.Limits.SpillMax, s.Limits.QuerySpill = 2, "4GB", spill
+		crawlInto(t, s, w, true)
+		return serveSettings(t, w, s)
+	}
+	f := serve("32MB")
+	resp, _, body := f.runQuery(t, req)
+	if resp.StatusCode != http.StatusTooManyRequests || !strings.Contains(string(body), "lake.limits.query_spill") {
+		t.Errorf("RunQuery over its spill cap: %d %s, want a refusal naming lake.limits.query_spill", resp.StatusCode, body)
+	}
+	if _, out, body := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT count(*) FROM commits"}); len(out.GetRows()) != 1 {
+		t.Errorf("RunQuery after the refusal: %s", body)
+	}
+	// The same query with room answers: the cap refused it, nothing else.
+	if _, out, body := serve("2GB").runQuery(t, req); len(out.GetRows()) != 1 {
+		t.Errorf("RunQuery with room to spill: %s", body)
+	}
+}
+
 // A worker whose resident memory passes its cap is stopped alone, with a resource error that
 // names memory, also where RLIMIT_AS does not apply (macOS) and for memory the engine does not
 // hold (the Go heap, the Arrow buffers). The test worker holds 1 GiB of Go memory.

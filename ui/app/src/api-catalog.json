@@ -493,6 +493,70 @@
     "stream": true
   },
   {
+    "tag": "history",
+    "name": "ForgetHistory",
+    "method": "POST",
+    "path": "/v1/history:forget",
+    "description": "Forgets one session or everything of the caller: the rows are gone at once, the file\nis rewritten, and an event of what was forgotten is refused when it is sent again.\nErrors: NOT_FOUND for a session that is not the caller's; INVALID_ARGUMENT for\neverything without confirm.",
+    "secret": true
+  },
+  {
+    "tag": "history",
+    "name": "GetHistoryPart",
+    "method": "GET",
+    "path": "/v1/history/parts/{digest_hex}",
+    "description": "Gets one part. Errors: NOT_FOUND.",
+    "secret": true
+  },
+  {
+    "tag": "history",
+    "name": "GetHistoryParts",
+    "method": "POST",
+    "path": "/v1/history/parts:get",
+    "description": "Gets many parts in one call, as for the events of a page: use this, not GetHistoryPart\nin a loop.",
+    "secret": true
+  },
+  {
+    "tag": "history",
+    "name": "GetHistoryStatus",
+    "method": "GET",
+    "path": "/v1/history/status",
+    "description": "Says whether history is kept, how full the store is, from which day it is kept and\nwhat left because of its age or its size. No content. Answers also while history is\noff.",
+    "secret": true
+  },
+  {
+    "tag": "history",
+    "name": "HasHistoryParts",
+    "method": "POST",
+    "path": "/v1/history/parts:has",
+    "description": "Says which of these parts the caller's history does not hold, so only those are sent.",
+    "secret": true
+  },
+  {
+    "tag": "history",
+    "name": "ListHistoryEvents",
+    "method": "GET",
+    "path": "/v1/history/sessions/{session_id}/events",
+    "description": "Lists the events of one session, oldest first, with the digests of their parts and\nwithout the parts. Paged. Errors: NOT_FOUND.",
+    "secret": true
+  },
+  {
+    "tag": "history",
+    "name": "ListHistorySessions",
+    "method": "GET",
+    "path": "/v1/history/sessions",
+    "description": "Lists the caller's sessions, the one with the newest event first. Paged.",
+    "secret": true
+  },
+  {
+    "tag": "history",
+    "name": "PutHistoryBatch",
+    "method": "POST",
+    "path": "/v1/history/batch",
+    "description": "Keeps sessions, parts and events. It answers after they are on disk, all of the batch\nor none. An id that is kept already changes nothing unless the event's version is higher,\nwhich replaces the row. A large row may come as several batches, its parts before its\nevent: a part that no kept event names stays at least 15 minutes, then it may be\nremoved (only ForgetHistory removes it sooner). A part or an event that is refused is\nnamed in rejected; the rest is kept. Errors: INVALID_ARGUMENT for a batch\nover a limit of GetHistoryStatus; RESOURCE_EXHAUSTED with reason store_full only when\nthe disk is full. The limit history.max_bytes refuses nothing: the oldest history\ngoes first.",
+    "secret": true
+  },
+  {
     "tag": "identity",
     "name": "AcceptInvite",
     "method": "POST",
