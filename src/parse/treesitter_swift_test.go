@@ -353,5 +353,27 @@ func TestSwiftStaticUse(t *testing.T) {
 	}
 }
 
-// A long chain of calls takes a time that fits its length: no call reads the chain before it.
-func TestSwiftLongChain(t *testing.T) { longChain(t, "Swift", "func f(){a", ".b()", "}") }
+// A long chain of calls takes a time that fits its length: no call reads the whole chain before
+// it. The called name is long, so that such a look costs far more than the tree.
+func TestSwiftLongChain(t *testing.T) {
+	// A fast look at the whole chain is still too quick for the clock, so the limit is asked too.
+	if s := strings.Repeat("a", maxReceiver+1); receiver(s) != "()." {
+		t.Error("a text longer than maxReceiver is read as a path")
+	}
+	TimeFitsSize(t, 4000, func(n int) time.Duration { return swiftChain(t, strings.Repeat("b", 200), n) })
+}
+
+// A chain tens of thousands of calls deep is read whole.
+func TestSwiftDeepChain(t *testing.T) { swiftChain(t, "b", 60000) }
+
+// swiftChain parses a chain of n calls of name, checks that every call is there, and answers the time.
+func swiftChain(t *testing.T, name string, n int) time.Duration {
+	t.Helper()
+	src, t0 := []byte("func f(){a"+strings.Repeat("."+name+"()", n)+"}"), time.Now()
+	r := Parse("Swift", src, Options{Tables: true})
+	d := time.Since(t0)
+	if r.Status != lake.ParseOK || len(r.Calls) != n {
+		t.Fatalf("status %s, %d calls, want %d", r.Status, len(r.Calls), n)
+	}
+	return d
+}

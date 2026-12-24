@@ -127,6 +127,7 @@ var protectedSettings = []string{
 	"lake.git.credentials.*.password.file",
 	"lake.locations.*.dir",
 	"lake.webhook.secret_file",
+	"mail.smtp.password.file",
 	"monitors.dir",
 	"p2p.dir",
 	"p2p.networks.*.audit.dir",

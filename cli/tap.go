@@ -29,6 +29,7 @@ import (
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/agenttap"
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/mail"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"github.com/inorbithr/ahto/src/records"
 )
@@ -299,7 +300,7 @@ func tapRun(ctx context.Context, cmd *ucli.Command, c debugv1.DebugServiceClient
 
 	child := exec.CommandContext(ctx, args[0], args[1:]...) //nolint:gosec // the person's own command
 	child.Stdin, child.Stdout, child.Stderr = cmd.Root().Reader, cmd.Writer, p
-	child.Env = append(os.Environ(), env...)
+	child.Env = append(mail.StripSecret(os.Environ()), env...)
 	runErr := child.Run()
 
 	// The tap records a packet after its reply, and a stream sends a summary at most

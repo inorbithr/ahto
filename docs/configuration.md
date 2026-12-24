@@ -367,6 +367,41 @@ holding a keyed hash (HMAC-SHA256 under a key file beside the runs database) of 
 informs a choice. The agent's probabilities are the model's own words, so its answers carry `calibrated: false`; its confidence is derived from its probabilities (`max(p, 1-p)` for a bool), and like every provider it abstains under `decide.threshold` unless the request sets its own. `ahto decide --outcome` (or `decide_record_outcome`, `POST /v1/decide/{decision_id}/outcome`) records what happened so calibration can be measured. The jev provider is experimental: it pins the alpha shape, fails closed on a change and logs unknown field names. A decision does not replace a rule: egress, permissions and sandbox admission stay
 deterministic ([RFC 0039](../atlas/rfc/0039-typed-decisions.md)). Changing `decide` needs a restart.
 
+## Mail
+
+`mail` names the one SMTP server ahto may hand mail to
+(RFC 0072, [ADR 0097](../atlas/adr/0097-mail-over-smtp-off-by-default.md)). It is off unless
+`mail.smtp.host` is set, and in this version nothing in the gateway sends a mail yet: only
+the sender and its settings exist.
+
+```yaml
+mail:
+  from: no-reply@example.org
+  link_origin: https://ahto.example.org   # https, one of protocol.origins
+  smtp:
+    host: smtp.example.org                # empty (the default): mail is off
+    tls: starttls                         # port 587 (default), or implicit, port 465
+    user: mailer@example.org              # optional, together with password
+    password: {file: /etc/ahto/smtp-password}   # or {env: NAME} or {command: [...]}
+```
+
+- The connection is always TLS 1.2 or later and the certificate must be for `host`. There
+  is no plain mode and no fallback: a server that offers no STARTTLS gets no password and
+  no mail. A private certificate authority goes into the system's trust store (on Linux,
+  `SSL_CERT_FILE` also works).
+- `password` says where the password is, never what it is, like the other secrets. It is
+  read for every send, so a new one needs no restart. The variable named by `env` is
+  taken away from every program the gateway starts, until a restart; give it a name of its own. `file` is the
+  better choice: another program of the same user can often read ahto's own environment.
+  A password file is protected from sandboxed programs.
+- No web page and no API saves any `mail.*` key: set them in the config file or with
+  `AHTO_MAIL_...` variables ([`.env.example`](../.env.example)).
+- A send ends as `sent`, `not sent` (cannot connect, tls, sign-in refused, rejected) or
+  `not known`: the answer to the message was lost, so it may or may not arrive, and it is
+  not sent again. One send takes at most 10 seconds; it is tried a second time only when
+  the first try failed before the message left. Errors carry the server's reply code, not
+  its text.
+
 ## The gateway, adapters and peers
 
 - `protocol`: the gateway's address, TLS, backends, allowed rpcs, streams, surfaces and MCP
