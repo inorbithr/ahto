@@ -317,7 +317,9 @@ the 22 files gives the same rows in the same time (152 and 153 ms), and `explain
 
 **Stays unlinked.** A method that a protocol's extension gives to a type which conforms in another extension, and a method
 called inside a nested type. Classes are followed by name, so two classes with one name share their parents above the
-first level.
+first level, and for an extension in another file at the first level too. A generic argument in the clause counts as a parent:
+with `class Cell: Base<Model>`, a bare call in `Cell` can be shown as one of a method of `Model` or of its parents. Of the
+2,376 clauses of the app 2 hold a generic argument, both on a struct, which this rule does not read.
 
 ### open and async as plain names (2026-12-24)
 
