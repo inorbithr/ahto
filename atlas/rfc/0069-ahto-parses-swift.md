@@ -219,7 +219,8 @@ again):
 **Built.** `callSitesSQL` marks the rows and `swiftCalls` reads the receiver over all of them;
 `addSwiftCalls` reads types, members and inheritance names from `symbols` and `symbol_refs`. `impact`,
 `explain_symbol`, `explain_change` and `relevant_tests` all go through this query. `TestSwiftCallLinks`
-fails on main. Answers for other languages are the same as before.
+fails on main. Callers of other languages are the same as before; the
+words and the order of their tests change, see the end of this section.
 
 **Result on Alamofire** (every method and type asked):
 
@@ -249,6 +250,16 @@ fails on main. Answers for other languages are the same as before.
   clause counts as a parent. A trailing closure after a type name can match an initialiser of another
   shape.
 - Which method a call on a value of unknown type reaches: it stays `method by name only`.
+
+**A guessed test says so, in every language.** `impact`, `explain_change` and `relevant_tests` said "calls X" of a test
+also when only the name linked the call to X. Such a test now says "may call X (by name only)", and in `explain_symbol`
+its row ends with "by name only". `impact` and `explain_change` listed tests by path; they now list the nearest first,
+as `relevant_tests` did. A call in a Rust macro that writes tests is as near as the call itself, no longer always the
+nearest. No test is added or taken away, but a cut list keeps the sure ones. `TestAGuessedTestSaysSo` holds this for Go
+and Swift.
+
+**Time on a Swift app of 721 files**, whole command with its start, median of 7: `impact` on three files 128 to 181 ms
+before and 159 to 200 ms after; `explain_symbol` of an `init` by its type 148 and 192 ms, of every `init` 172 and 210 ms.
 
 ### open and async as plain names (2026-12-24)
 

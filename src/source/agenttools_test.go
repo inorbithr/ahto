@@ -2484,6 +2484,55 @@ func TestAnswerVersionStaysWhenAnotherRepositoryIsCrawled(t *testing.T) {
 	moves("its own parse", own)
 }
 
+// TestAGuessedTestSaysSo: a test whose call only the name links to the change is listed after the
+// tests that surely call it, and its row says that it is a guess, in Go and in Swift.
+func TestAGuessedTestSaysSo(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "go.mod", "module example.org/m\n", "module")
+	gittest.Commit(t, w, "store/store.go", "package store\n\ntype Store struct{}\n\nfunc (s *Store) Compact() {}\n", "store")
+	gittest.Commit(t, w, "store/store_test.go", "package store\n\nimport \"testing\"\n\nfunc TestStore(t *testing.T) { s := &Store{}; s.Compact() }\n", "its test")
+	gittest.Commit(t, w, "alpha/alpha_test.go", "package alpha\n\nimport \"testing\"\n\nfunc TestAlpha(t *testing.T) { x := other(); x.Compact() }\n", "another type")
+	gittest.Commit(t, w, "Sources/Panel.swift", "final class Panel {\n  func show() {}\n  static func make() {}\n}\n", "panel")
+	gittest.Commit(t, w, "Tests/AlphaTests.swift", "import XCTest\nfinal class AlphaTests: XCTestCase {\n  func testAlpha() { thing.show() }\n}\n", "another type")
+	gittest.Commit(t, w, "Tests/PanelTests.swift", "import XCTest\nfinal class PanelTests: XCTestCase {\n  func testPanel() { Panel.make() }\n}\n", "its test")
+	gittest.Git(t, w, "tag", "v1")
+	f := serveParsed(t, w)
+	for _, c := range []struct{ path, sure, sureWhy, guess, guessWhy string }{
+		{"store/store.go", "store/store_test.go", "calls Store.Compact", "alpha/alpha_test.go", "may call Store.Compact (by name only)"},
+		{"Sources/Panel.swift", "Tests/PanelTests.swift", "calls Panel.make", "Tests/AlphaTests.swift", "may call Panel.show (by name only)"},
+	} {
+		for tool, why := range map[string]string{"impact": "detail", "relevant_tests": "why"} {
+			rows, err := runTool(t, f, tool, map[string]string{"paths": c.path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sure, guess := -1, -1
+			for i, r := range rows {
+				if tool == "impact" && r["section"] != "test" {
+					continue
+				}
+				switch {
+				case r["path"] == c.sure && strings.Contains(r[why], c.sureWhy) && !strings.Contains(r[why], "may call"):
+					sure = i
+				case r["path"] == c.guess && strings.Contains(r[why], c.guessWhy):
+					guess = i
+				}
+			}
+			if sure < 0 || guess < sure {
+				t.Errorf("%s of %s: the sure test at %d, the guess at %d in\n%v", tool, c.path, sure, guess, rows)
+			}
+		}
+	}
+	rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": "Compact", "section": "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || strings.Contains(rows[0]["detail"], "by name only") || !strings.HasSuffix(rows[1]["detail"], ", by name only") {
+		t.Errorf("explain_symbol tests of Compact: %v", rows)
+	}
+}
+
 // TestSwiftCallLinks: what a Swift receiver says about the method a call names. super is
 // the parent class only, a type's name is that type only, self.init is the caller's type,
 // an unknown receiver is matched by name alone and never to an init, and Type(...) calls
