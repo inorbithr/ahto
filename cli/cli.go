@@ -402,6 +402,10 @@ func load[T any](ctx context.Context, cmd *ucli.Command, o Options) (T, []string
 		return zero, nil, err
 	}
 	cfg, err := config.Load[T](ctx, env, sources...)
+	// Before anything starts a program, also at a reload.
+	if w, ok := any(cfg).(interface{ WithholdSecrets() }); ok && err == nil {
+		w.WithholdSecrets()
+	}
 	return cfg, paths, err
 }
 

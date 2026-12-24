@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/inorbithr/ahto/src/internal/childenv"
 	"github.com/inorbithr/ahto/src/internal/datadir"
 	"github.com/inorbithr/ahto/src/internal/words"
 )
@@ -77,6 +78,7 @@ func BinaryVersion(path string) string {
 	defer cancel()
 	out := &capWriter{max: maxVersionOutput}
 	cmd := exec.CommandContext(ctx, path, "--version") //nolint:gosec // a file on the user's PATH named ahto
+	cmd.Env = childenv.Strip(os.Environ())
 	cmd.Stdout = out
 	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) { // ErrWaitDelay: it exited 0, a child kept the pipe

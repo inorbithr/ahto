@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Proxy are the proxy settings, in both spellings tools read.
@@ -33,6 +34,39 @@ var Toolchain = []string{"CC", "CXX", "GO*", "CGO_*", "MISE_*"}
 
 // secretNames are parts of a variable name that read as a secret.
 var secretNames = []string{"TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "AUTH", "COOKIE", "SESSION", "_KEY", "PRIVATE"}
+
+// withheld are the variables of ahto's own environment that no program gets (Withhold).
+var withheld sync.Map
+
+// Withhold takes a variable of ahto's own environment away from every program ahto
+// starts from now on, also from one whose keep list names it: it holds a secret that only
+// ahto reads (the mail password). There is no way back, so a reload that drops the setting
+// keeps withholding it until a restart.
+func Withhold(variable string) {
+	if fold {
+		variable = strings.ToUpper(variable)
+	}
+	if variable != "" {
+		withheld.Store(variable, true)
+	}
+}
+
+// Strip returns env without the withheld variables, for a program that gets ahto's whole
+// environment on purpose.
+func Strip(env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), isWithheld)
+}
+
+func isWithheld(kv string) bool {
+	_, ok := withheld.Load(name(kv))
+	return ok
+}
+
+// Needed reports whether programs ahto starts need the variable (Base, Toolchain), so it
+// cannot be withheld.
+func Needed(variable string) bool {
+	return kept(Base, variable) || kept(Toolchain, variable)
+}
 
 // Tools returns of parent what a build or a package tool needs: Base without the ssh
 // agent, and Toolchain, minus any name that reads as a secret (MISE_GITHUB_TOKEN,
@@ -77,7 +111,8 @@ func hasLogin(v string) bool {
 // Build returns the variables of parent whose name is in keep, followed by set, a list
 // of NAME=value pairs. A name in keep that ends in "*" keeps every variable with that
 // prefix (LC_*). A variable in set replaces one of the same name from parent. A variable
-// of parent whose value is a URL with a login in it (a proxy with a password) is dropped.
+// of parent whose value is a URL with a login in it (a proxy with a password) is dropped, and
+// so is a withheld one.
 func Build(parent, keep []string, set ...string) []string {
 	given := make(map[string]bool, len(set))
 	for _, kv := range set {
@@ -86,7 +121,7 @@ func Build(parent, keep []string, set ...string) []string {
 	env := make([]string, 0, len(keep)+len(set))
 	for _, kv := range parent {
 		k, v, ok := strings.Cut(kv, "=")
-		if ok && !given[name(kv)] && kept(keep, k) && !hasLogin(v) {
+		if ok && !given[name(kv)] && kept(keep, k) && !hasLogin(v) && !isWithheld(kv) {
 			env = append(env, kv)
 		}
 	}
