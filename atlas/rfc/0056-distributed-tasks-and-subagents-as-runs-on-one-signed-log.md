@@ -755,8 +755,8 @@ that replaces A: B is there but does not count, so A is live, and skipping A wou
   how many there were, or their ids. They are always folded.
 - **Late and concurrent writes.** A late line is in no list, so it is folded in its place, and what it
   changes is caught by the rule above. Two snapshots add up to the union of their pairs, in any order.
-- **Only a node's own snapshots count.** An imported one is ignored; the node writes its own at the next
-  note that is due.
+- **Only a node's own snapshots count.** A node knows its own snapshots by its signature. It ignores any
+  other and writes its own at the next note that is due. A node with no signing key writes and honours none.
 - **The query.** `roleOpsQuery` (`role.go:226`) finds lines by the text `"role":{` and does not find
   `body.role_snapshot`. It must ask for both.
 - **Old releases** import it as a plain comment and fold every line: the same entries, slower.
@@ -788,6 +788,7 @@ and each read still grows with the log (about 150 ms at 20,000 lines, extrapolat
 - A note from another node with an earlier clock shows after a snapshot.
 - A takeover from another node between a line and the line that ended it: the first one is live.
 - The lease lapses at the same time with and without the skipped lines.
+- A snapshot that this node did not sign is ignored, whichever node it names.
 - Two snapshots written apart, imported in both orders, give the same role.
 - A caller without the lease token sees no lesson; an export without lessons carries none.
 - v0.2.12 imports an export that holds a snapshot and folds the same entries.
@@ -796,7 +797,7 @@ and each read still grows with the log (about 150 ms at 20,000 lines, extrapolat
 
 ### Settled on review (2026-12-24)
 
-1. A node honours only the snapshots it wrote itself.
+1. A node honours only the snapshots it wrote itself, known by its signature.
 2. `reconcileRoles` (`role.go:933`) refreshes the row's counts from the fold after an import, never
    downwards, since keys come from them and must not repeat.
 3. The export of a full log is larger than one 4 MiB request. It is imported in parts; the limit stays.
