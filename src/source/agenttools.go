@@ -461,12 +461,15 @@ const nsymCols = `blob_oid, idx, kind, name, container, start_line, name_line, e
 // clause over f and symbols s, or nsym s for a name) with line: the line after the last
 // line of the definition's doc comment, else start_line. The line comes from
 // query.DeclLineSQL, the same expression every other declaration view uses.
+// outside says that code outside the definition's directory can name it: Go lets a name that
+// does not start with a capital be used only in its own package, which is its directory.
 func addSymbols(p *parts, name, from string, args ...any) {
 	p.sql(name+"_s", `SELECT `+symbolCols+` `+from, args...)
 	// _dc reads the doc comments of the rows of _s that have no name_line only (query.DocEndSQL).
 	p.sql(name+"_dc", query.DocEndSQL(`SELECT blob_oid, idx FROM `+name+`_s WHERE name_line IS NULL`))
 	p.sql(name, `SELECT ds.path, ds.dir, ds.blob_oid, ds.idx, ds.kind, ds.name, ds.container, ds.start_line,
-  `+query.DeclLineFromSQL("ds", "dc.l")+` AS line, ds.end_line, ds.signature, ds.body_hash, ds.doc, ds.exported
+  `+query.DeclLineFromSQL("ds", "dc.l")+` AS line, ds.end_line, ds.signature, ds.body_hash, ds.doc, ds.exported,
+  NOT `+filerole.EndsWith("ds.path", filerole.GoExts)+` OR regexp_matches(ds.name, '^\p{Lu}') AS outside
 FROM `+name+`_s ds LEFT JOIN `+name+`_dc dc ON dc.blob_oid = ds.blob_oid AND dc.symbol_idx = ds.idx`)
 }
 
@@ -699,10 +702,9 @@ WHERE d.kind <> 'field'` + filter + ` AND ` + where
 }
 
 // goReach is the SQL that says a call in the file at path col can name the method d by the
-// rule of the language: Go lets a name that does not start with a capital be used only in
-// its own package, which is its directory. A method of another language always passes.
+// rule of the language (d.outside, which addSymbols works out once for each definition).
 func goReach(col string) string {
-	return `(` + dirOf(col) + ` = d.dir OR NOT ` + filerole.EndsWith("d.path", filerole.GoExts) + ` OR regexp_matches(d.name, '^\p{Lu}'))`
+	return `(d.outside OR ` + dirOf(col) + ` = d.dir)`
 }
 
 // swiftConstructs is the rule of Type(...): a call by the name of a type the tree declares
@@ -835,7 +837,7 @@ const goParam = `[(,] ?([A-Za-z_][A-Za-z0-9_]*) (\*?[A-Za-z_][A-Za-z0-9_.]*)`
 // refsSQL is the references in the tree f to a definition of d that is not a method, by
 // the rules of callersSQL: one row per use, with the symbol it is in (user).
 var refsSQL = `SELECT d_path, d_line, d_name, rc.path, rc.line,
-  coalesce(us.container || '.', '') || coalesce(us.name, '') AS user, rc.kind, us.kind AS ukind
+  coalesce(us.container || '.', '') || coalesce(us.name, '') AS user, rc.kind, us.kind AS ukind, rc.start_byte
 FROM rc LEFT JOIN us ON us.blob_oid = rc.blob_oid AND us.idx = rc.symbol_idx`
 
 // refSitesSQL is rc, the uses refsSQL reads before it names the symbol each is in; name
@@ -843,7 +845,7 @@ FROM rc LEFT JOIN us ON us.blob_oid = rc.blob_oid AND us.idx = rc.symbol_idx`
 func refSitesSQL(l langs, name string, h headBlobs) string {
 	sel := func(where string) string {
 		return `SELECT d.path AS d_path, d.line AS d_line, d.name AS d_name, rf.path, x.start_line::BIGINT AS line,
-  x.kind, x.blob_oid, x.symbol_idx
+  x.kind, x.blob_oid, x.symbol_idx, x.start_byte
 FROM d JOIN symbol_refs x ON x.name = d.name JOIN f rf ON rf.oid = x.blob_oid
 WHERE d.container IS NULL AND d.kind <> 'field'` + nameIs("x.name", name) + h.in("x.blob_oid") + ` AND ` + where
 	}
@@ -1143,13 +1145,15 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
   SELECT 5, 'reference', path, line, "user", kind || ' use'` + ofTarget + `,
     row_number() OVER (ORDER BY path, line, "user", kind, d_path, d_line, d_name) FROM refs WHERE NOT ` + isTest("path"),
 		// A test row counts the calls and the references in the test; when it has
-		// references, the calls are said apart, so section=caller,test counts call sites.
+		// references, the calls are said apart, so section=caller,test counts call sites. A use of
+		// a name with two definitions is one row for each in callers and refs, and one use here.
 		"test": `
   SELECT 6, 'test', path, min(line), test,
     count(*) || ' use(s)' || CASE WHEN count(*) FILTER (WHERE is_call) < count(*) THEN ' (' || count(*) FILTER (WHERE is_call) || ' call(s))' ELSE '' END ||
       CASE WHEN min(near) = ` + nearByName + ` THEN ', by name only' ELSE '' END,
     row_number() OVER (ORDER BY min(near), path, min(line), test)
-  FROM (SELECT path, line, caller AS test, near, true AS is_call FROM callers UNION ALL SELECT path, line, "user", 0, false FROM refs)
+  FROM (SELECT path, line, caller AS test, min(near) AS near, true AS is_call FROM callers GROUP BY path, line, caller, start_byte
+    UNION ALL SELECT path, line, "user", 0, false FROM refs GROUP BY path, line, "user", start_byte)
   WHERE ` + isTest("path") + ` GROUP BY path, test`,
 		"history": `
   SELECT 7, 'history', path, line, ` + query.HideEmailsSQL("author_name") + `,

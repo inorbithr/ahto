@@ -1219,3 +1219,12 @@ Diagram: art-976b0fad012e5f1c5b09 (artifacts/diagrams/go-callers-own-package.jso
   sample of 50 removed rows was read in the source; none was a right caller.
 - **Not covered.** The page's code graph (`ui/app/src/code-graph.ts`) has its own rules and never
   links a Go method by name across files, so it did not have this fault.
+
+## A use is counted once (2026-12-24)
+
+Diagram: none (one count, no part changed)
+
+`explain_symbol` said 62 uses of a Swift test helper that the text uses 32 times. The name has two definitions, an instance and
+a static method, and each use is linked to both, since the call does not say which. A test row now counts the places: calls by
+their first byte, references by theirs. The caller and reference rows still name each definition, because there the row says
+which one. `TestAUseIsCountedOnce` said 2 and 4 before for one use and two.
