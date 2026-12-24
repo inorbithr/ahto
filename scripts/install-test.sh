@@ -85,12 +85,14 @@ stub "$tmp/bin6/ahto" v0.3.0-edge.1
 refused "$tmp/bin6" --global
 case $out in *"release v0.3.0-edge.1"*) ;; *) fail "edge not refused as a release: $out" ;; esac
 [ "$(ver "$tmp/bin6/ahto")" = v0.3.0-edge.1 ] || fail "an edge release was replaced"
-mkdir -p "$tmp/bin7"; printf '#!/bin/sh\nexit 7\n' >"$tmp/bin7/ahto"; chmod +x "$tmp/bin7/ahto"
+# Whole files are compared: a word searched for in a real binary can be there by chance.
+printf '#!/bin/sh\nexit 7\n' >"$tmp/unreadable"; chmod +x "$tmp/unreadable"
+mkdir -p "$tmp/bin7"; cp "$tmp/unreadable" "$tmp/bin7/ahto"
 refused "$tmp/bin7" --global
 case $out in *"cannot tell what it is"*"$tmp/bin7/ahto"*|*"$tmp/bin7/ahto"*"cannot tell what it is"*) ;; *) fail "unknown version not refused with the path: $out" ;; esac
-grep -q 'exit 7' "$tmp/bin7/ahto" || fail "an unreadable ahto was replaced"
+cmp -s "$tmp/unreadable" "$tmp/bin7/ahto" || fail "an unreadable ahto was replaced"
 inst "$tmp/bin7" --force >/dev/null
-grep -q 'exit 7' "$tmp/bin7/ahto" && fail "--force did not replace the unreadable one"
+cmp -s "$tmp/ahto-real" "$tmp/bin7/ahto" || fail "--force did not replace the unreadable one"
 
 # 8. A link into a Cellar folder (the real Homebrew layout: bin/ahto -> Cellar/ahto/<v>/bin/ahto)
 # is package-managed: refused, and the Cellar file is untouched.

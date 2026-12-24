@@ -229,6 +229,13 @@ type Limits struct {
 	// fails the step with Out of Memory, which cuts a compaction range in two and tries again
 	// (atlas/adr/0067). "0" leaves DuckDB's own default, 90% of the free space.
 	SpillMax string `yaml:"spill_max"`
+	// QuerySpill is the most disk one SQL query of a client may spill, as a size such as "2GB":
+	// a query runs in a process of its own (src/source/isolate.go), so it does not draw on the
+	// budget index builds and compaction share. It only ever lowers what SpillMax allows. "0"
+	// leaves SpillMax alone. Default DefaultQuerySpill (atlas/studies/0154).
+	QuerySpill string `yaml:"query_spill"`
+	// SpillCeiling is QuerySpill in a client query's process: SpillLimit goes no higher.
+	SpillCeiling string `yaml:"-"`
 	// QueryTime is the longest one SQL query a client sends may run in public mode
 	// (gateway.public); a longer timeout the query asks for is cut to it. Off public mode a
 	// query keeps its own timeout, at most query.MaxSelectTime. Default 10 seconds.
@@ -389,20 +396,47 @@ const (
 	SpillFreeShare      = 4
 )
 
+// DefaultQuerySpill is lake.limits.query_spill when the config names none. With query_running
+// queries at once a gateway writes at most that many times it.
+const DefaultQuerySpill = "2GB"
+
+// ForClientQuery is l for the process of one client query: its spill goes no higher than
+// query_spill.
+func (l Limits) ForClientQuery() Limits {
+	if l.QuerySpill != "0" {
+		l.SpillCeiling = cmp.Or(l.QuerySpill, DefaultQuerySpill)
+	}
+	return l
+}
+
 // SpillLimit is the max_temp_directory_size of an engine that spills to a disk with free
 // bytes free (known is false when the system does not say): spill_max, else the lesser of
 // DefaultSpillMax and free divided by SpillFreeShare (DefaultSpillUnknown when free is not
-// known). "" leaves DuckDB's default (spill_max "0").
+// known), and never more than the ceiling ForClientQuery sets. "" leaves DuckDB's default
+// (spill_max "0" and no ceiling).
 func (l Limits) SpillLimit(free uint64, known bool) string {
-	n := int64(DefaultSpillUnknown)
-	if l.SpillMax != "" {
-		v, err := MemoryBytes(l.SpillMax, 0)
-		if err != nil || v <= 0 {
-			return ""
+	size := func(v string) int64 {
+		n, err := MemoryBytes(v, 0)
+		if err != nil {
+			return 0
 		}
-		n = v
-	} else if known {
-		n = min(DefaultSpillMax, int64(free/SpillFreeShare)) //nolint:gosec // a quarter of a disk fits int64
+		return n
+	}
+	ceiling := size(l.SpillCeiling)
+	var n int64 // 0: no limit of its own
+	switch {
+	case l.SpillMax != "":
+		n = size(l.SpillMax)
+	case known:
+		n = max(1, min(DefaultSpillMax, int64(free/SpillFreeShare))) //nolint:gosec // a quarter of a disk fits int64
+	default:
+		n = DefaultSpillUnknown
+	}
+	if ceiling > 0 && (n <= 0 || n > ceiling) {
+		n = ceiling
+	}
+	if n <= 0 {
+		return ""
 	}
 	return fmt.Sprintf("%dKiB", max(n/1024, 1))
 }
@@ -567,7 +601,7 @@ func DefaultDir() string { return lakedir.Default() }
 func (s *Settings) SetDefaults() {
 	s.Dir = DefaultDir()
 	s.Git.SetDefaults()
-	s.Limits = Limits{BlobScanBytes: 16 << 20, MaxRefs: 100_000, MaxPathBytes: 4096, MaxTreeEntries: 1_000_000, QueryMemory: "50%", AnswerMemory: DefaultAnswerMemory, SearchMemory: DefaultSearchMemory,
+	s.Limits = Limits{BlobScanBytes: 16 << 20, MaxRefs: 100_000, MaxPathBytes: 4096, MaxTreeEntries: 1_000_000, QueryMemory: "50%", QuerySpill: DefaultQuerySpill, AnswerMemory: DefaultAnswerMemory, SearchMemory: DefaultSearchMemory,
 		QueryTime: DefaultQueryTime, QueryRunning: DefaultQueryRunning, QueryWait: DefaultQueryWait, SlowCall: DefaultSlowCall}
 	s.Parquet = Parquet{Compression: "zstd", RowGroupRows: 122_880, MaxFileRows: 10_000_000}
 	s.Content = Content{Scope: ContentBaseline, MaxBytes: 1 << 20}
@@ -624,6 +658,9 @@ func (s Settings) Validate() error {
 	}
 	if v := s.Limits.SpillMax; v != "" && v != "0" && (!memorySize.MatchString(v) || strings.HasSuffix(v, "%")) {
 		errs = append(errs, fmt.Errorf("lake.limits.spill_max: %q is not a size such as 4GB, or 0 for DuckDB's own cap", v))
+	}
+	if v := s.Limits.QuerySpill; v != "" && v != "0" && (!memorySize.MatchString(v) || strings.HasSuffix(v, "%")) {
+		errs = append(errs, fmt.Errorf("lake.limits.query_spill: %q is not a size such as 2GB, or 0 for no cap of its own", v))
 	}
 	if s.Limits.QueryThreads < 0 {
 		errs = append(errs, fmt.Errorf("lake.limits.query_threads: %d is negative", s.Limits.QueryThreads))

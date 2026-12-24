@@ -40,7 +40,7 @@ var (
 	buildName = regexp.MustCompile(`(?i)^(dockerfile([._-].*)?|.*\.dockerfile|containerfile([._-].*)?|\.dockerignore|` +
 		`(docker-)?compose([._-].*)?\.ya?ml|g?nu?makefile|makefile|.*\.mk|justfile|taskfile\.ya?ml|\.?mise\.toml|` +
 		`\.goreleaser\.ya?ml|build(\.bazel)?|workspace(\.bazel)?|module\.bazel|.*\.bzl|cmakelists\.txt|.*\.cmake|` +
-		`meson\.build|(build|settings)\.gradle(\.kts)?|pom\.xml|earthfile|vagrantfile|procfile|build\.rs|` +
+		`meson\.build|(build|settings)\.gradle(\.kts)?|pom\.xml|earthfile|vagrantfile|procfile|build\.rs|package\.swift|` +
 		`buf(\.gen|\.work)?\.ya?ml)$`)
 	buildLanguage = map[string]bool{"Dockerfile": true, "Makefile": true, "CMake": true, "Meson": true, "Starlark": true, "Earthly": true, "Just": true}
 	deployPath    = regexp.MustCompile(`(?i)(^|/)(deploy|deployments?|k8s|kubernetes|kustomize|helm|charts|terraform|ansible|` +
@@ -50,7 +50,7 @@ var (
 		`history|security|code_of_conduct|contributing|patents|maintainers|codeowners)([._-].*)?$`)
 	configName = regexp.MustCompile(`(?i)^(go\.(mod|sum|work|work\.sum)|package(-lock)?\.json|yarn\.lock|pnpm-(lock|workspace)\.yaml|` +
 		`bun\.lockb?|cargo\.(toml|lock)|pyproject\.toml|setup\.(cfg|py)|requirements([._-].*)?\.txt|pipfile(\.lock)?|` +
-		`poetry\.lock|uv\.lock|gemfile(\.lock)?|composer\.(json|lock)|tsconfig([._-].*)?\.json|.*\.lock|` +
+		`poetry\.lock|uv\.lock|package\.resolved|gemfile(\.lock)?|composer\.(json|lock)|tsconfig([._-].*)?\.json|.*\.lock|` +
 		`\.env(\..*)?|.*\.(conf|cfg|ini|properties|editorconfig))$`)
 	configLanguage = map[string]bool{"JSON": true, "JSON with Comments": true, "JSON5": true, "TOML": true, "YAML": true,
 		"MiniYAML": true, "INI": true, "XML": true, "EditorConfig": true, "Ignore List": true, "Git Config": true,
@@ -76,6 +76,7 @@ const (
 	RunnerCSharp = "csharp"
 	RunnerC      = "c"
 	RunnerCPP    = "cpp"
+	RunnerSwift  = "swift"
 )
 
 // bareTestJS is a JS or TS test file named only test or tests (test.js, src/tests.ts): the
@@ -98,6 +99,7 @@ var testNames = []struct {
 	{runner: RunnerRust, pattern: `_test` + ExtRegexp(RustExts)},
 	{runner: RunnerC, pattern: `_test\.c`},
 	{runner: RunnerCPP, pattern: `_test\.(cc|cpp)`},
+	{runner: RunnerSwift, pattern: `Tests?` + ExtRegexp(SwiftExts)},
 }
 
 // RustIntegrationTest is the name of a Rust integration test, tests/<file>.rs. It is a test by
@@ -309,6 +311,7 @@ var (
 	GoExts     = []string{".go"}
 	PythonExts = []string{".py"}
 	RustExts   = []string{".rs"}
+	SwiftExts  = []string{".swift"}
 )
 
 // ExtsSQL is a language's extensions as the body of an SQL IN list: '.js', '.jsx', ...

@@ -893,3 +893,176 @@ year, not after somebody finds the search slow.
 None of ahto's own code was run. Not measured: Parquet written by `src/adapters/parquet`, the
 alias-buffer path, sealing under load, the refusal of a known id against sealed files, and a
 volume's encryption seen from inside a container.
+
+## Amendment 2026-12-23 (second): the first slice, with an end
+
+Asked 2026-12-23: a restart two seconds after a model's answer was stopped lost the request and
+the answer for good. History must be kept on this machine, compressed well, for a time that can
+be set. This section changes the amendment above where they differ; history stays off until it is
+switched on.
+
+Diagram: art-251c8fb90e5ced10204f (artifacts/diagrams/history-store-first-slice.json)
+
+### There is an end
+
+- `history.keep_days`, first value 30. A day past its end is removed whole (the UTC day of
+  `happened`) and counted in the status. A row that arrives later for such a day is refused
+  (`PAST_END`).
+- `history.max_bytes`, first value 2 GB, for each owner. At the limit new rows are still taken
+  and the owner's oldest go first: whole finished days, then whole sessions, oldest first. The
+  newest session is never removed, so one session larger than the limit stays and the status
+  shows more than 100 percent.
+- Rows are not refused at the limit, and "nobody's data is evicted" does not hold for an owner's
+  own limit: the newest rows are what the owner looks for, and a store that refuses them loses
+  exactly those. Between owners it still holds: only the owner's own rows are removed for the
+  owner's own limit (question 3, finding S9). A store-wide ceiling is not in this slice.
+- Nothing is dropped silently. `GetHistoryStatus` says the first day kept, how many events and
+  bytes left because of the size and when, how many because of age, and how full the store is, so
+  a client can warn at 80 percent before anything goes.
+- `store_full` means only that the disk itself is full.
+- A part goes when no kept event names it (a part that waits for its event: see below).
+- The limit counts the bytes of kept rows and compressed parts, not the size of the file: a
+  DuckDB file does not shrink until it is rewritten.
+- Parts that wait for their event are counted apart (2026-12-24): at most 64 MiB for each owner,
+  compressed, and past that the ones put first go. So parts whose event never comes push no kept
+  history out. A part counts as any other once an event that is kept names it, not when it comes
+  with an event the store has already or refuses. Before the size takes anything, parts that no
+  event names any more, because a new version dropped them, are counted as waiting too.
+- What left stays readable in the file until the file is written anew. When rows left, by age, by
+  size or as parts nobody named, the store writes the file anew, at most once a day, at its next
+  turn (at start, then every 15 minutes). So a text past its end can be in the file for up to a day
+  more, or longer while ahto does not run. The rewrite needs disk space for a second file. With less
+  than that and 1 GiB free it is left for the next day, or the next start, and the log says so; a
+  forget still tries. Other calls wait while it runs.
+
+### Bodies come first, as parts
+
+The request and the answer are masked by the client and scanned again here. A request repeats the
+whole conversation, so a body is a list of parts (the split parts of 2026-12-12). A part is named
+by the sha256 of its bytes, kept once for each owner, and an event lists its parts in order.
+Inside the store an event holds small part numbers, not digests, so a long conversation costs
+little for each event. `HasHistoryParts` and `GetHistoryPart` are back. `GetHistoryParts`
+(2026-12-23) answers many digests in one call: one query for the sizes, one for the bytes, up to
+4 MiB of data, the digests that did not fit named to be asked again. A client that opens an event
+uses it instead of one call a part. Measured 2026-12-23 on a shared Linux host (16 threads, three
+runs, event of 300 parts): 316 to 389 ms one call a part, 19 to 25 ms in one call, 7,900
+allocations against 17,100. The same day `PutBatch` of 100 events took 121 ms (about 800 rows a
+second); a CPU profile puts about 60% of it in the secret scan, about 30% in the one transaction.
+
+A part with a secret is not kept: its slot in the event is emptied with `SECRET_FOUND`. An event
+whose text fields hold a secret is kept without them and marked held back.
+
+### Names and limits
+
+`ahto.history.v1`, `HistoryService`, `/v1/history/...`, tables `history_`, settings `history.`.
+The proto is `proto/ahto/history/v1/history.proto`: `GetHistoryStatus`, `HasHistoryParts`,
+`PutHistoryBatch`, `ListHistorySessions`, `ListHistoryEvents`, `GetHistoryPart`, `GetHistoryParts`,
+`ForgetHistory` (a session, or everything with `confirm`). A batch is at most 4 MiB encoded (the gateway's
+request limit), 512 events and 256 parts; a part at most 2 MiB; `HasHistoryParts` at most 4096
+digests. A batch may carry session records (title, program, project); an event naming an unknown
+session creates it.
+
+Every method needs a sign-in, answers only its caller's own rows (another owner's session is
+`NOT_FOUND`, for an admin too) and is in no MCP tool, not in GraphQL and not in `Call`.
+
+### Measured on this slice (2026-12-23, a busy arm64 Mac)
+
+`PutBatch` with 100 events and their new parts takes about 121 ms; 60% of it is the secret scan. 300
+parts take 19 to 25 ms with `GetHistoryParts` and took 316 to 389 ms with one `GetHistoryPart` each.
+
+Measured 2026-12-24 on the same Mac: the separate count of waiting parts leaves `PutBatch` where it was (median of three
+runs in turns 48 ms before and after, 32 allocations more of 32,000). Writing a file of 256 MB anew took 1.4 s, so one of
+2 GB takes about 12 s if it grows in line; other calls wait that long, once a day.
+A batch sent again after a lost answer (100 events, 300 parts, all kept already) takes 102 to 103 ms, 100 to 101 ms before.
+
+### A large row, and a row that grows
+
+- A row larger than one batch comes as several batches, its parts before its event. A part that no
+  kept event names waits at least 15 minutes; then it may go. Sending a part again that no event
+  names starts its wait again. `HasHistoryParts` does not, so an event can still meet a part that
+  was removed: it is refused as `BAD_REFERENCE`, and the client sends the part again. A forget
+  removes every part that no kept event names, the waiting ones too.
+- A request's row is sent at its start and again at its end. `HistoryEvent.version` orders the two:
+  for one id a higher version replaces the row whole, the same or a lower one counts as known.
+  "A kept event never changes" therefore reads "only a higher version replaces it". Lists and counts
+  show rows, never versions.
+- A day that is sealed already (not built yet) takes a higher version into its later file, and for
+  one id the later file wins, by version. Joining the files of a day drops the older row.
+- A forgotten id stays refused, whatever its version. For that a forget keeps the ids of the rows it
+  removed, and nothing else of them.
+
+### Field limits
+
+`tool`, `model` and `source` are at most 256 bytes; `file` and `error` at most 4096, like `text`;
+ids 128, `kind` 32, `program` 64, a session's title 256. A row over a limit is refused and the
+reason says so. A longer title, project or program of a session record is cut; it is scanned for
+secrets whole, before the cut.
+
+### Which callers are this machine
+
+The history service is for this machine only, on every call, reads too.
+
+- With sign-in on, the grants decide, as for every other service, and the caller must also be this
+  machine.
+- With sign-in off, a call needs the write token, as a write does. A loopback address alone proves
+  nothing: a proxy on the same host, or a container's published port, makes a stranger look local.
+  The rows then belong to one owner, `local`.
+- With no write token to check against, every call is refused. A caller that is not this machine is
+  refused with `not_this_machine`, also with `protocol.allow_remote` on and the right token.
+
+### The container rule and its method
+
+In a container every request arrives from the bridge, not from loopback. `history.container_peer`
+names the one address the published port arrives from. A request counts as this machine when its
+socket peer is that address, its `Host` and `Origin` are this machine's, no proxy marked it and it
+is not gRPC. A range is refused, because it would admit every container in it. So the rule covers
+the REST paths only.
+
+The written method is `scripts/history-container-rule.sh`: it runs a gateway in a container with the
+port published on loopback, calls it from the host (served), from another container and with a
+foreign `Host` (refused). ahto cannot see from inside how the port was published, so publishing it
+on `127.0.0.1` only is the operator's part, and the write token is still asked for.
+
+The address does not tell this machine from a container that calls the machine's own published port
+(`host.docker.internal` on Docker Desktop): both arrive from the bridge. The write token does, so it
+must not be given to a container. The script does not cover this way in.
+
+Result, 2026-12-23: the script ran at commit 98d69e240 on Docker Desktop (bridge gateway
+172.17.0.1) and its six checks passed. This machine with the write token was served; without the
+token, with another `Host`, through a proxy and from another container it was refused. Not covered:
+Docker Engine on Linux, Podman and rootless setups.
+
+### A clock that is ahead
+
+A container's clock drifts from its host's. A time up to a minute after the store's clock is taken
+as the store's time; a later one counts as none, as above. An event without a time is refused when
+everything or its own session was forgotten, not because another session was.
+
+### Not yet: agent credentials
+
+With sign-in on, every history call needs `session`. An agent credential of the same person is a
+session like any other, so it reaches that person's history over REST and gRPC. "The agents never
+hold the credential" is therefore not enforced by this slice; it needs a way for the node to tell
+the two apart. A client must not switch the store on for its user before that is there.
+
+### Forgetting in this slice
+
+A forget writes `history_forgotten` first, deletes, rewrites the file and only then records that it
+is done; it answers after that. At start every forget without that record runs again.
+
+### Three findings of the first review (2026-12-23)
+
+- A caller that gave up during a forget could leave the store closed for everybody: the rewrite
+  closes the file and opened it again under that caller's context, and the closed handle stayed, so
+  every later call of every owner failed until a restart. Now, once the mark is written, the erase
+  and the rewrite run without the caller's cancel, at start too; and a file that could not be opened
+  again is opened by the next call.
+- A page of events could be larger than one gRPC message (500 rows with three long fields made
+  6.2 MB). A page now ends before 4 MiB, counted from each row's stored size, and still holds at
+  least one row; the next page continues from there.
+- Open removed the files of an unfinished rewrite before it held the lock on the file, so a second
+  server on the same data folder could remove the first one's. They are removed once the lock is
+  held.
+
+Not in this slice: forgetting one row, sealing finished days into Parquet, search and the MCP
+tool.

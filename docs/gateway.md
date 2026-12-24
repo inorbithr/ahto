@@ -8,13 +8,15 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are fourteen backends, all inside the process, and 175 rpcs (`/readyz`
+With no configuration there are fifteen backends, all inside the process, and 183 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
-[sign-in](identity.md) on adds a fifteenth backend, the identity service (`cli/settings.go`). The
+[sign-in](identity.md) on adds a sixteenth backend, the identity service (`cli/settings.go`). The
 debugger's rpcs (`debug.*`) have no sign-in, so a public gateway, or one that allows remote
 callers (`protocol.allow_remote`), denies them: they leave the catalog and `GetInfo` lists them
-in `denied_rpcs`. `source` reads the lake: see
+in `denied_rpcs`. `history` keeps what your agent programs sent and got back, is off by default,
+and answers only callers on this machine
+([RFC 0053](../atlas/rfc/0053-inspector-history-kept-locally-in-one-store.md)). `source` reads the lake: see
 [The source service](#the-source-service). The catalog is the same on every surface, so
 `/llms.txt` always lists what your build has.
 
