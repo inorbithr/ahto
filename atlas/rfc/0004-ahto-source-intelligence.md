@@ -2057,7 +2057,7 @@ Done: Phase 1 acceptance above; B1 and B2 written into this RFC.
 | Path case on GitHub | open | GitHub paths look case-insensitive; not verified; path case is kept |
 | fsck failures on old public repositories | risk | not measured; `--no-fsck` is recorded |
 | `upload-pack` and repository-local config of a local target | open | not verified; tested in Phase 1 |
-| CVE-2026-111760 details and backport versions | open | not verified; Phase 1 copies them from the advisory |
+| CVE-2026-111760 details and backport versions | closed 2026-12-24 | copied from the advisory, see the section of that date |
 | SHA-256 hosting (GitHub, kernel.org) | open | not verified; local SHA-256 fixtures in Phase 1 |
 | Mirrors per fork duplicate packs | open | alternates in Phase 4, with their own safety review |
 | DuckDB lockdown settings for MCP | open | not verified; Phase 5 |
@@ -5175,3 +5175,24 @@ GitLab or Gitea lists.
 No sync, forge call or delivery was run. Proven only: the `merge-tree` exit codes and output
 shape on a scratch repository with git 2.56.1. Not checked: that `merge-tree` runs no attribute
 driver (chunk 1 test), the Term hook inbox (not in this repository), and the GitHub list call.
+
+### The image carries a git with the fix for CVE-2026-111760 (2026-12-24)
+
+Diagram: none (one base image and one list, no part changed)
+
+Asked: ahto in the container warned at every crawl that its git may lack the fix.
+
+Found:
+
+- Git's advisory GHSA-vp2w-7xxj-jvxr (2026-11-10): a crafted tree makes a checkout overwrite `.git`. A plain checkout is
+  enough, submodules are not needed. Fixed in 2.50.2, 2.51.3, 2.52.1, 2.53.1, 2.54.1, 2.55.1 and 2.56.1.
+- The image used Alpine 3.22 with git 2.49.1. Alpine's security list for 3.22 has no entry for this fix; 3.24 has 2.54.1.
+- A crawl does not check anything out: it fetches into a bare mirror. The checkouts are those of `src/workspace`, a
+  folder for an agent. ahto's own git calls set `core.hooksPath` and `core.fsmonitor`, so they do not run what such a
+  tree plants; another program that runs git in that folder could. This is by reading, no crafted tree was tried.
+- Ubuntu put the fix into 2.34.1, 2.43.0 and 2.53.0 without a new upstream number.
+
+Decided: the runtime image moves to Alpine 3.24, and `patched` in `src/git/version.go` lists all seven versions. A
+version of a distribution that carries the fix under its old number still gets the warning, which says "may lack",
+because `git version` does not tell. The clean-machine test of the release keeps Alpine 3.22, so that the binaries
+stay tried on the older system too.
