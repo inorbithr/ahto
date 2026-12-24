@@ -2,7 +2,7 @@
 kind: rfc
 number: 72
 title: Invitation and sign-in emails through a generic SMTP setting
-status: proposed
+status: accepted
 date: 2026-12-23
 public: true
 summary: "A gateway can send email through any SMTP submission server, off by default, with TLS required. First step: mail an invitation that an admin creates, to one address the admin types. A short-lived sign-in code by email is a later step. Google Workspace is our case, through its SMTP relay service. Nothing is built."
