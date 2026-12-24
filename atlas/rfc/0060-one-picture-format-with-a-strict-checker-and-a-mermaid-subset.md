@@ -240,3 +240,4 @@ Numbers are in the pull request that adds this document.
   words that look like keys. Many calls at once were not timed. Test:
   `TestPhoneLinkAloneMakesAPicture` (a holder of `phone.link` alone gets a picture made and checked, a
   reader does not, and the holder is refused every call in the catalog that needs `network.admin`).
+  Diagram: art-fc485f57f88fc77fe150 (artifacts/diagrams/pictures-while-the-owner-is-signed-out.json)
