@@ -2523,6 +2523,39 @@ func TestSwiftBareCalls(t *testing.T) {
 	}
 }
 
+// TestSwiftParentsUp: a call reaches a method two classes up, through super, self and no receiver,
+// from an extension in another file too, but not one that a nearer class declares itself. Two
+// classes that name each other end.
+func TestSwiftParentsUp(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "App/Top.swift", "class Top {\n  func press() {}\n  func load() {}\n}\n", "the top")
+	gittest.Commit(t, w, "App/Middle.swift", "class Middle: Top {\n  override func load() {}\n}\n", "the middle")
+	gittest.Commit(t, w, "App/Low.swift", "final class Low: Middle {\n  func a() { press() }\n  func b() { self.press() }\n  func c() { super.press() }\n  override func load() { super.load() }\n}\n", "the low one")
+	gittest.Commit(t, w, "App/LowMore.swift", "extension Low {\n  func e() { press() }\n}\n", "its extension")
+	gittest.Commit(t, w, "App/Ring.swift", "class RingA: RingB {\n  func one() { press() }\n}\nclass RingB: RingA {\n  func two() { press() }\n}\n", "a cycle")
+	gittest.Git(t, w, "tag", "v1")
+	f := serveParsed(t, w)
+	for _, c := range []struct{ name, want string }{
+		{"Top.press", "App/Low.swift:2 method of the parent class call, App/Low.swift:3 method of the parent class call, App/Low.swift:4 method of the parent class call, App/LowMore.swift:2 method of the parent class call"},
+		{"Middle.load", "App/Low.swift:5 method of the parent class call"},
+		{"Top.load", ""},
+	} {
+		rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": c.name, "section": "caller"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range rows {
+			got = append(got, r["path"]+":"+r["line"]+" "+r["detail"])
+		}
+		slices.Sort(got)
+		if s := strings.Join(got, ", "); s != c.want {
+			t.Errorf("callers of %s: %s\nwant %s", c.name, s, c.want)
+		}
+	}
+}
+
 // TestAGuessedTestSaysSo: a test whose call only the name links to the change is listed after the
 // tests that surely call it, and its row says that it is a guess, in Go and in Swift.
 func TestAGuessedTestSaysSo(t *testing.T) {

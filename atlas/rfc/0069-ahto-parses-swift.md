@@ -258,8 +258,8 @@ words and the order of their tests change, see the end of this section.
 
 **Stays unlinked or wrong.**
 
-- A `super` call to a method the direct parent does not declare itself, a `super` call in an extension,
-  and a parent outside the tree.
+- A `super` call to a method of a parent outside the tree. (Methods further up, and calls in an extension: solved, see
+  "Calls without a receiver".)
 - A static method called on a subclass, a protocol's static called on a conforming type, and a type alias
   or a generic parameter as receiver.
 - An `init` reached through `.init(...)`, `type(of:)` or a metatype variable, and `Type(...)` where the
@@ -292,8 +292,8 @@ only when the callee is no member of a type. An extension in a second file, whic
 type, therefore had no callers: a method with 5 showed 0. The same for a helper in an extension of `XCTestCase`: used in
 22 test files, 2 shown.
 
-**Built.** `swiftBareCalls` adds these rows to `callSitesSQL`. It reads the member table (`swm`) and the
-inheritance names (`swp`) that `addSwiftCalls` already makes, so nothing is stored and nothing is parsed again. The rows say `method of
+**Built.** `swiftBareCalls` adds these rows to `callSitesSQL`. It reads the members
+and the inheritance names that `addSwiftCalls` makes for the query, so nothing is stored and nothing is parsed again. The rows say `method of
 its type` or `method of the parent class` and are among the nearest. `TestSwiftBareCalls` fails without the rule.
 
 **Result.** The two names now show 5 callers and 23 rows. Over the files of a comparison of 22, 14 callers are
@@ -303,8 +303,21 @@ of the new ones. `explain_symbol` on five names, whole command, median of 7: 169
 The 40 names and three more that had failed, compared again line by line, before and after this rule: 31 and 34 of 43 exact,
 58 and 48 lines missing, 9 and 9 rows too many. All 10 callers added are right, none is wrong and none is gone.
 
-**Stays unlinked.** A method of a grandparent, a method a protocol's extension gives to a type that conforms in another
-extension, and a method called inside a nested type.
+**Parents further up.** Only the names in the class's own inheritance clause counted at first, so a helper in an extension of
+`XCTestCase` with 30 calls showed 2: most of those test classes inherit from it through a class between. `addSwiftCalls` now
+follows the clauses by name (`swa`), at most 6 levels, which also ends a cycle. It holds for a call with no receiver, for
+`self` and for `super`. A level above the first counts only when no nearer class declares the method; without that, every
+`super.init` would be a caller of every ancestor. An extension in another file inherits as its class does. `TestSwiftParentsUp`
+has two levels, an extension, an override between and a cycle.
+
+On the same app that helper now shows its 30 uses, and six such helpers 358 instead of 239. A use of a name with two
+definitions is counted for each, as before. Of the 43 names, one has 2 callers more, both right; none is wrong. `impact` on
+the 22 files gives the same rows in the same time (152 and 153 ms), and `explain_symbol` takes 154 to 165 ms against
+160 to 170 ms.
+
+**Stays unlinked.** A method that a protocol's extension gives to a type which conforms in another extension, and a method
+called inside a nested type. Classes are followed by name, so two classes with one name share their parents above the
+first level.
 
 ### open and async as plain names (2026-12-24)
 
