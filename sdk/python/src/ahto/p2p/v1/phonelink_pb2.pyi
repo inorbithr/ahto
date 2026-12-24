@@ -107,20 +107,32 @@ PHONE_REQUEST_STATUS_REFUSED: PhoneRequestStatus
 PHONE_REQUEST_STATUS_EXPIRED: PhoneRequestStatus
 
 class PublishItemsRequest(_message.Message):
-    __slots__ = ("network", "seq", "snapshot", "upserts", "resolved_ids", "paired_peers")
+    __slots__ = ("network", "seq", "snapshot", "upserts", "resolved_ids", "paired_peers", "resolved")
     NETWORK_FIELD_NUMBER: _ClassVar[int]
     SEQ_FIELD_NUMBER: _ClassVar[int]
     SNAPSHOT_FIELD_NUMBER: _ClassVar[int]
     UPSERTS_FIELD_NUMBER: _ClassVar[int]
     RESOLVED_IDS_FIELD_NUMBER: _ClassVar[int]
     PAIRED_PEERS_FIELD_NUMBER: _ClassVar[int]
+    RESOLVED_FIELD_NUMBER: _ClassVar[int]
     network: str
     seq: int
     snapshot: bool
     upserts: _containers.RepeatedCompositeFieldContainer[PhoneItem]
     resolved_ids: _containers.RepeatedScalarFieldContainer[str]
     paired_peers: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, network: _Optional[str] = ..., seq: _Optional[int] = ..., snapshot: _Optional[bool] = ..., upserts: _Optional[_Iterable[_Union[PhoneItem, _Mapping]]] = ..., resolved_ids: _Optional[_Iterable[str]] = ..., paired_peers: _Optional[_Iterable[str]] = ...) -> None: ...
+    resolved: _containers.RepeatedCompositeFieldContainer[ResolvedItem]
+    def __init__(self, network: _Optional[str] = ..., seq: _Optional[int] = ..., snapshot: _Optional[bool] = ..., upserts: _Optional[_Iterable[_Union[PhoneItem, _Mapping]]] = ..., resolved_ids: _Optional[_Iterable[str]] = ..., paired_peers: _Optional[_Iterable[str]] = ..., resolved: _Optional[_Iterable[_Union[ResolvedItem, _Mapping]]] = ...) -> None: ...
+
+class ResolvedItem(_message.Message):
+    __slots__ = ("id", "why", "replaced_by")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    WHY_FIELD_NUMBER: _ClassVar[int]
+    REPLACED_BY_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    why: str
+    replaced_by: str
+    def __init__(self, id: _Optional[str] = ..., why: _Optional[str] = ..., replaced_by: _Optional[str] = ...) -> None: ...
 
 class PublishItemsResponse(_message.Message):
     __slots__ = ("accepted_seq", "phones_reached", "refused")
@@ -377,16 +389,18 @@ class PhoneAnswer(_message.Message):
     def __init__(self, item_id: _Optional[str] = ..., answer_id: _Optional[str] = ..., signed: _Optional[bytes] = ..., signature: _Optional[bytes] = ..., signer: _Optional[_Union[PhoneSigner, str]] = ..., edit: _Optional[bytes] = ..., assertion: _Optional[bytes] = ...) -> None: ...
 
 class ItemsUpdate(_message.Message):
-    __slots__ = ("seq", "snapshot", "upserts", "resolved_ids")
+    __slots__ = ("seq", "snapshot", "upserts", "resolved_ids", "resolved")
     SEQ_FIELD_NUMBER: _ClassVar[int]
     SNAPSHOT_FIELD_NUMBER: _ClassVar[int]
     UPSERTS_FIELD_NUMBER: _ClassVar[int]
     RESOLVED_IDS_FIELD_NUMBER: _ClassVar[int]
+    RESOLVED_FIELD_NUMBER: _ClassVar[int]
     seq: int
     snapshot: bool
     upserts: _containers.RepeatedCompositeFieldContainer[PhoneItem]
     resolved_ids: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, seq: _Optional[int] = ..., snapshot: _Optional[bool] = ..., upserts: _Optional[_Iterable[_Union[PhoneItem, _Mapping]]] = ..., resolved_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+    resolved: _containers.RepeatedCompositeFieldContainer[ResolvedItem]
+    def __init__(self, seq: _Optional[int] = ..., snapshot: _Optional[bool] = ..., upserts: _Optional[_Iterable[_Union[PhoneItem, _Mapping]]] = ..., resolved_ids: _Optional[_Iterable[str]] = ..., resolved: _Optional[_Iterable[_Union[ResolvedItem, _Mapping]]] = ...) -> None: ...
 
 class PublishAgentsRequest(_message.Message):
     __slots__ = ("network", "agents")
@@ -783,7 +797,7 @@ class PhoneOffer(_message.Message):
     def __init__(self, id: _Optional[str] = ..., label: _Optional[str] = ...) -> None: ...
 
 class PhoneOffers(_message.Message):
-    __slots__ = ("workflows", "tools", "projects", "start_workflow", "new_agent", "send_text_agent", "send_text_terminal", "requests_on", "artifact_comment")
+    __slots__ = ("workflows", "tools", "projects", "start_workflow", "new_agent", "send_text_agent", "send_text_terminal", "requests_on", "artifact_comment", "mac_locked")
     WORKFLOWS_FIELD_NUMBER: _ClassVar[int]
     TOOLS_FIELD_NUMBER: _ClassVar[int]
     PROJECTS_FIELD_NUMBER: _ClassVar[int]
@@ -793,6 +807,7 @@ class PhoneOffers(_message.Message):
     SEND_TEXT_TERMINAL_FIELD_NUMBER: _ClassVar[int]
     REQUESTS_ON_FIELD_NUMBER: _ClassVar[int]
     ARTIFACT_COMMENT_FIELD_NUMBER: _ClassVar[int]
+    MAC_LOCKED_FIELD_NUMBER: _ClassVar[int]
     workflows: _containers.RepeatedCompositeFieldContainer[PhoneOffer]
     tools: _containers.RepeatedCompositeFieldContainer[PhoneOffer]
     projects: _containers.RepeatedCompositeFieldContainer[PhoneOffer]
@@ -802,4 +817,5 @@ class PhoneOffers(_message.Message):
     send_text_terminal: bool
     requests_on: bool
     artifact_comment: bool
-    def __init__(self, workflows: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., tools: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., projects: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., start_workflow: _Optional[bool] = ..., new_agent: _Optional[bool] = ..., send_text_agent: _Optional[bool] = ..., send_text_terminal: _Optional[bool] = ..., requests_on: _Optional[bool] = ..., artifact_comment: _Optional[bool] = ...) -> None: ...
+    mac_locked: bool
+    def __init__(self, workflows: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., tools: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., projects: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., start_workflow: _Optional[bool] = ..., new_agent: _Optional[bool] = ..., send_text_agent: _Optional[bool] = ..., send_text_terminal: _Optional[bool] = ..., requests_on: _Optional[bool] = ..., artifact_comment: _Optional[bool] = ..., mac_locked: _Optional[bool] = ...) -> None: ...

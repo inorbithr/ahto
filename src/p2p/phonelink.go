@@ -560,6 +560,39 @@ func stringsCompare(a, b string) int {
 	return 0
 }
 
+// phoneClosed are the words of ResolvedItem.why.
+var phoneClosed = []string{"answered", "dismissed", "withdrawn", "replaced", "agent_gone", "expired"}
+
+// checkResolved refuses a list of reasons that does not belong to the update's resolved_ids,
+// and empties a word it does not know: a newer app's word must not cost the phone the update.
+func checkResolved(req *p2pv1.PublishItemsRequest) error {
+	list := req.GetResolved()
+	if len(list) == 0 {
+		return nil
+	}
+	if len(list) > PhoneMaxItems {
+		return status.Errorf(codes.ResourceExhausted, "at most %d items", PhoneMaxItems)
+	}
+	open := make(map[string]struct{}, len(req.GetResolvedIds()))
+	for _, id := range req.GetResolvedIds() {
+		open[id] = struct{}{}
+	}
+	for _, r := range list {
+		id, by := r.GetId(), r.GetReplacedBy()
+		if id == "" || len(id) > phoneMaxID || !utf8.ValidString(id) || len(by) > phoneMaxID || !utf8.ValidString(by) {
+			return status.Errorf(codes.InvalidArgument, "resolved: an item id is 1 to %d bytes of valid UTF-8, replaced_by the same or empty", phoneMaxID)
+		}
+		if _, ok := open[id]; !ok {
+			return status.Errorf(codes.InvalidArgument, "resolved: item %q is not in resolved_ids, or is listed twice", id)
+		}
+		delete(open, id)
+		if !slices.Contains(phoneClosed, r.GetWhy()) {
+			r.Why = ""
+		}
+	}
+	return nil
+}
+
 // Publish applies the app's update to the table and hands it, encoded once, to every
 // phone. The table, the paired list and the sequence number change together or not at all.
 func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsResponse, error) {
@@ -574,6 +607,9 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 			return nil, status.Errorf(codes.InvalidArgument, "an item id is 1 to %d bytes of valid UTF-8", phoneMaxID)
 		}
 		cleanItem(it)
+	}
+	if err := checkResolved(req); err != nil {
+		return nil, err
 	}
 	var refused []*p2pv1.RefusedItem
 	var kept []*p2pv1.PhoneItem // built only when a row is refused: the common update allocates nothing here
@@ -598,7 +634,7 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 			}
 		}
 		req = &p2pv1.PublishItemsRequest{Network: req.GetNetwork(), Seq: req.GetSeq(), Snapshot: req.GetSnapshot(),
-			Upserts: kept, ResolvedIds: resolved, PairedPeers: req.GetPairedPeers()}
+			Upserts: kept, ResolvedIds: resolved, Resolved: req.GetResolved(), PairedPeers: req.GetPairedPeers()}
 	}
 	for i, p := range req.GetPairedPeers() {
 		if p == "" || len(p) > phoneMaxID {
@@ -672,8 +708,13 @@ func (h *PhoneHub) publishLocked(req *p2pv1.PublishItemsRequest, refused []*p2pv
 	}
 	reached := uint32(len(h.conns))
 	if req.GetSnapshot() || len(req.GetUpserts()) > 0 || len(req.GetResolvedIds()) > 0 {
-		frame := phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Items{Items: &p2pv1.ItemsUpdate{
-			Seq: seq, Snapshot: req.GetSnapshot(), Upserts: req.GetUpserts(), ResolvedIds: req.GetResolvedIds()}}})
+		items := &p2pv1.ItemsUpdate{Seq: seq, Snapshot: req.GetSnapshot(), Upserts: req.GetUpserts(), ResolvedIds: req.GetResolvedIds(), Resolved: req.GetResolved()}
+		body := &p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Items{Items: items}}
+		frame := phoneFrame(body)
+		if len(frame) > PhoneMaxFrame && len(items.GetResolved()) > 0 { // fits counted the update without the reasons: they go first
+			items.Resolved = nil
+			frame = phoneFrame(body)
+		}
 		for c := range h.conns {
 			if !c.offer(frame) { // a phone that cannot keep up redials and gets the table whole
 				h.drop(c, p2pv1.PhoneState_PHONE_STATE_DISCONNECTED)

@@ -2103,6 +2103,20 @@ func TestExplainSymbolScansTheNameOnce(t *testing.T) {
 	if strings.Contains(n.SQL, "JOIN symbols s ON s.blob_oid = h.new_oid") && !strings.Contains(n.SQL, "s.blob_oid IN (SELECT new_oid FROM h)") {
 		t.Error("the versions join symbols without limiting them to the history's blobs")
 	}
+	// A name nothing defines has no uses and no history: the query reads neither.
+	none, err := agentQuery(explainSymbol)(t.Context(), r, c, function.BuiltinCall{Args: map[string]string{"name": "Nope"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer none.Release()
+	for _, part := range []string{"callers AS", "refs AS", "x AS", "sc AS", "changes"} {
+		if !strings.Contains(n.SQL, part) {
+			t.Errorf("the query of a defined name has no %q, so this test looks for the wrong words", part)
+		}
+		if strings.Contains(none.SQL, part) {
+			t.Errorf("a name with no definition still reads %q", part)
+		}
+	}
 }
 
 // TestAgentAnswersDoNotDependOnTheHeadIndex checks that the questions about a file, a diff or a
