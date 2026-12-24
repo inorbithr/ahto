@@ -26,6 +26,7 @@ const (
 	ruleRoleHeld        = "role_held"         // a claim while another session's lease is live
 	ruleRoleNotHolder   = "role_not_holder"   // a write to a role by a session that does not hold it
 	ruleRoleStale       = "role_stale"        // a write at an epoch the role has left behind
+	ruleRoleFull        = "role_full"         // a note on a role whose log holds roleEntriesMax lines
 	ruleTaskComplete    = "task_is_complete"  // work started before the text says what done means
 )
 
@@ -36,8 +37,10 @@ func refusal(rule, msg string, ids ...string) error {
 	return precondition(&taskv1.Refusal{Guard: rule, Message: msg, Forceable: forceable[rule], TaskIds: ids})
 }
 
-func precondition(r *taskv1.Refusal) error {
-	st := status.New(codes.FailedPrecondition, r.Guard+": "+r.Message)
+func precondition(r *taskv1.Refusal) error { return refused(codes.FailedPrecondition, r) }
+
+func refused(code codes.Code, r *taskv1.Refusal) error {
+	st := status.New(code, r.Guard+": "+r.Message)
 	if d, err := st.WithDetails(r); err == nil {
 		st = d
 	}
