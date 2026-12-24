@@ -38,6 +38,11 @@ type Policy struct {
 	// whether or not anything is there yet: a git folder's hooks before there are any, or
 	// the name of a link. A Read path does the same for what a name leads to.
 	Sealed []string `json:"sealed,omitempty"`
+
+	// Terminal is the path of the run's own pty, set by the launcher on a policy that
+	// has passed Validate: a provider lets the program open it and /dev/tty, and no
+	// other terminal device (RFC 0061 R7).
+	Terminal string `json:"terminal,omitempty"`
 }
 
 // Resolve is p with the symbolic links of every path followed, once, when the policy is
