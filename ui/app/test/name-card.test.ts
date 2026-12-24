@@ -4,7 +4,7 @@
 // Written for ahto on 2026-11-28.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { askFor, cardOf, clearNameCards, goModule, importedPath, loadCard, loadTargets, placeTargets, targetAt, targetsSql, utf16Offsets, type Target } from "../src/name-card.ts";
+import { askFor, cardOf, clearNameCards, goModule, importedPath, loadCard, loadTargets, moduleOf, placeTargets, targetAt, targetsSql, utf16Offsets, type Target } from "../src/name-card.ts";
 import { clearSourceCache } from "../src/source.ts";
 import { panelAt } from "../src/hover-panel.ts";
 
@@ -152,6 +152,7 @@ test("askFor sends a package outside the repository to its own docs, and a name 
 let asked: string[] = [];
 let held: (() => void)[] = [];
 let hold = false;
+let gomod = 200; // the status GetFile answers for go.mod
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
 const batch = (rs: (string | null)[][]) => ({
   rows: String(rs.length),
@@ -170,11 +171,13 @@ beforeEach(() => {
   asked = [];
   held = [];
   hold = false;
+  gomod = 200;
   clearSourceCache();
   clearNameCards();
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     asked.push(url);
+    if (url.includes("/source/file?") && gomod !== 200) return new Response(JSON.stringify({ message: "no" }), { status: gomod, headers: { "content-type": "application/json" } });
     if (url.includes("/source/file?")) return json({ raw_url: "/raw/gomod" });
     if (url.includes("/raw/gomod")) return new Response("// x\nmodule github.com/acme/thing\n\ngo 1.25\n", { status: 200 });
     if (url.includes("/source/query")) return json({ columns: [], rows: [[...def(1, "function", "Go", null, 5)]], truncated: false });
@@ -192,6 +195,22 @@ test("goModule reads go.mod's module line once per commit", async () => {
   assert.equal(await goModule("ahto", "c".repeat(40)), "github.com/acme/thing");
   await goModule("ahto", "c".repeat(40));
   assert.equal(asked.filter((u) => u.includes("/source/file?")).length, 1);
+});
+
+test("go.mod gives the module path, quoted or not", () => {
+  assert.equal(moduleOf("// x\nmodule github.com/examplecorp/ledgerd\n\ngo 1.23\n"), "github.com/examplecorp/ledgerd");
+  assert.equal(moduleOf('module "example.com/m"\n'), "example.com/m");
+  assert.equal(moduleOf("go 1.23\n"), "");
+});
+
+test("goModule answers \"\" for a repository with no go.mod, and throws a failed read without keeping it", async () => {
+  gomod = 404;
+  assert.equal(await goModule("ahto", "d".repeat(40)), "");
+  gomod = 429;
+  await assert.rejects(goModule("ahto", "e".repeat(40)));
+  clearSourceCache();
+  gomod = 200;
+  assert.equal(await goModule("ahto", "e".repeat(40)), "github.com/acme/thing");
 });
 
 test("loadTargets asks once per blob and path", async () => {

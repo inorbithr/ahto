@@ -164,3 +164,18 @@ Not linked, because it needs types or more than one file read together:
 
 Visibility is read for what counts as exported, not for this link, so a `fileprivate` definition can
 match a call in another file of the module.
+
+### The container image copies the grammar's Go module (2026-12-24)
+
+Diagram: none (one copied folder and its test, no part changed)
+
+- Found: since the grammar's module is a local folder (`third_party/tree-sitter-swift`, a `replace` in
+  `go.mod`), the image could not be built from source. `deploy/docker/Dockerfile` copied only
+  `third_party/xid` before `go mod download`, and the download reads the `go.mod` of every local
+  replace. The nightly agent-path run failed there. Images made from a release's archives do not build
+  from source and were not hit.
+- Built: the Dockerfile copies that folder too. `TestImageCopiesLocalModules` reads `go.mod` and the
+  Dockerfile and names each local replace that is not copied before the download. It fails on the
+  Dockerfile before this change.
+- Not done: no pull request builds the image when `go.mod`, `third_party` or the Dockerfile changes.
+  That is a rule of the workflow and needs the owner's yes.

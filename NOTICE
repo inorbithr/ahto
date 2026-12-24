@@ -3,6 +3,9 @@ Copyright 2026 The ahto authors
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
+Every release archive, installer and container image also carries THIRD_PARTY_LICENSES.txt: the
+licence and notice texts of the third-party parts inside that program.
+
 Third-party grammars
 --------------------
 

@@ -400,10 +400,16 @@ func ParseTrustedProxies(list AddressList) ([]netip.Prefix, error) {
 
 // ParseSignInPeers reads protocol.sign_in_peers, the same form as trusted_proxies.
 func ParseSignInPeers(list AddressList) ([]netip.Prefix, error) {
-	out, err := parsePeers("protocol.sign_in_peers", list, "the published port arrives from")
+	return ParsePublishedPeers("protocol.sign_in_peers", list)
+}
+
+// ParsePublishedPeers reads the setting field, which names the address a published port of a
+// container arrives from: single addresses only.
+func ParsePublishedPeers(field string, list AddressList) ([]netip.Prefix, error) {
+	out, err := parsePeers(field, list, "the published port arrives from")
 	for _, p := range out {
 		if err == nil && p.Bits() != p.Addr().BitLen() {
-			err = fmt.Errorf("protocol.sign_in_peers: %q is a range; list the one gateway address (for example 172.17.0.1/32): a range admits every container in it", p)
+			err = fmt.Errorf("%s: %q is a range; list the one gateway address (for example 172.17.0.1/32): a range admits every container in it", field, p)
 		}
 	}
 	return out, err

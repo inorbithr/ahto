@@ -1,0 +1,416 @@
+syntax = "proto3";
+
+// The history service: what the owner's agent programs sent and got back, kept on this
+// machine for a time that can be set
+// (atlas/rfc/0053-inspector-history-kept-locally-in-one-store.md, amendment "the first
+// slice").
+//
+// Off until switched on (setting history.enabled). The owner of every row is the signed-in
+// person, never a field a client sends; another person's session or part answers NOT_FOUND,
+// to an admin too. A gateway answers it only to a caller on the same machine, and it is
+// not offered to MCP, GraphQL or Call.
+//
+// A body (a request to a model, an answer) is a list of parts. A part is kept once for its
+// owner and is named by the sha256 of its bytes, so a conversation that repeats in every
+// request is stored once. A client asks HasHistoryParts, sends the missing parts and the
+// events that list them in PutHistoryBatch, and sending a batch again changes nothing.
+package ahto.history.v1;
+
+import "ahto/base/v1/options.proto";
+import "ahto/options/v1/options.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/history/v1;historyv1";
+
+// HistoryService keeps and reads the caller's own history. Errors of every call but
+// GetHistoryStatus: FAILED_PRECONDITION with reason history_off while it is not switched
+// on; PERMISSION_DENIED for a caller that is not on this machine.
+service HistoryService {
+  // Says whether history is kept, how full the store is, from which day it is kept and
+  // what left because of its age or its size. No content. Answers also while history is
+  // off.
+  rpc GetHistoryStatus(GetHistoryStatusRequest) returns (GetHistoryStatusResponse) {
+    option (ahto.base.v1.tool) = {secret: true};
+    option (ahto.options.v1.needs) = NEED_SESSION;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/history/status"};
+  }
+  // Says which of these parts the caller's history does not hold, so only those are sent.
+  rpc HasHistoryParts(HasHistoryPartsRequest) returns (HasHistoryPartsResponse) {
+    option (ahto.base.v1.tool) = {secret: true};
+    option (ahto.options.v1.needs) = NEED_SESSION;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {
+      post: "/v1/history/parts:has"
+      body: "*"
+    };
+  }
+  // Keeps sessions, parts and events. It answers after they are on disk, all of the batch
+  // or none. An id that is kept already changes nothing unless the event's version is higher,
+  // which replaces the row. A large row may come as several batches, its parts before its
+  // event: a part that no kept event names stays at least 15 minutes, then it may be
+  // removed (only ForgetHistory removes it sooner). A part or an event that is refused is
+  // named in rejected; the rest is kept. Errors: INVALID_ARGUMENT for a batch
+  // over a limit of GetHistoryStatus; RESOURCE_EXHAUSTED with reason store_full only when
+  // the disk is full. The limit history.max_bytes refuses nothing: the oldest history
+  // goes first.
+  rpc PutHistoryBatch(PutHistoryBatchRequest) returns (PutHistoryBatchResponse) {
+    option (ahto.base.v1.tool) = {secret: true, destructive: false, idempotent: true};
+    option (ahto.options.v1.needs) = NEED_SESSION;
+    option (google.api.http) = {
+      post: "/v1/history/batch"
+      body: "*"
+    };
+  }
+  // Lists the caller's sessions, the one with the newest event first. Paged.
+  rpc ListHistorySessions(ListHistorySessionsRequest) returns (ListHistorySessionsResponse) {
+    option (ahto.base.v1.tool) = {secret: true};
+    option (ahto.options.v1.needs) = NEED_SESSION;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/history/sessions"};
+  }
+  // Lists the events of one session, oldest first, with the digests of their parts and
+  // without the parts. Paged. Errors: NOT_FOUND.
+  rpc ListHistoryEvents(ListHistoryEventsRequest) returns (ListHistoryEventsResponse) {
+    option (ahto.base.v1.tool) = {secret: true};
+    option (ahto.options.v1.needs) = NEED_SESSION;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/history/sessions/{session_id}/events"};
+  }
+  // Gets one part. Errors: NOT_FOUND.
+  rpc GetHistoryPart(GetHistoryPartRequest) returns (GetHistoryPartResponse) {
+    option (ahto.base.v1.tool) = {secret: true};
+    option (ahto.options.v1.needs) = NEED_SESSION;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/history/parts/{digest_hex}"};
+  }
+  // Gets many parts in one call, as for the events of a page: use this, not GetHistoryPart
+  // in a loop.
+  rpc GetHistoryParts(GetHistoryPartsRequest) returns (GetHistoryPartsResponse) {
+    option (ahto.base.v1.tool) = {secret: true};
+    option (ahto.options.v1.needs) = NEED_SESSION;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {
+      post: "/v1/history/parts:get"
+      body: "*"
+    };
+  }
+  // Forgets one session or everything of the caller: the rows are gone at once, the file
+  // is rewritten, and an event of what was forgotten is refused when it is sent again.
+  // Errors: NOT_FOUND for a session that is not the caller's; INVALID_ARGUMENT for
+  // everything without confirm.
+  rpc ForgetHistory(ForgetHistoryRequest) returns (ForgetHistoryResponse) {
+    option (ahto.base.v1.tool) = {secret: true, destructive: true, idempotent: true};
+    option (ahto.options.v1.needs) = NEED_SESSION;
+    option (google.api.http) = {
+      post: "/v1/history:forget"
+      body: "*"
+    };
+  }
+}
+
+// Why a part or an event was refused, or why a slot of an event holds no part.
+enum HistoryReason {
+  HISTORY_REASON_UNSPECIFIED = 0;
+  // The scan found a secret. Final: sending it again is refused too.
+  HISTORY_REASON_SECRET_FOUND = 1;
+  // The client masked it out and sent no part.
+  HISTORY_REASON_WITHHELD = 2;
+  // The bytes do not hash to the digest.
+  HISTORY_REASON_DIGEST_MISMATCH = 3;
+  // Over max_part_bytes.
+  HISTORY_REASON_PART_TOO_LARGE = 4;
+  // The event lists a part that is neither kept nor in this batch: send it and retry.
+  HISTORY_REASON_BAD_REFERENCE = 5;
+  // It was forgotten.
+  HISTORY_REASON_FORGOTTEN = 6;
+  // Its day is past the end of the history, by age or by size.
+  HISTORY_REASON_PAST_END = 7;
+  // An id that is empty, too long or holds a character outside A-Z a-z 0-9 . _ : -
+  HISTORY_REASON_BAD_ID = 8;
+  // A field of the event is over its limit.
+  HISTORY_REASON_FIELD_TOO_LARGE = 9;
+}
+
+// HistorySession is what the client says about a session. The times and counts are set
+// by the gateway.
+message HistorySession {
+  // The client's id: 1 to 128 of A-Z a-z 0-9 . _ : -
+  string id = 1;
+  // The agent program, at most 64 bytes.
+  string program = 2;
+  // At most 256 bytes. A title with a secret is kept empty.
+  string title = 3;
+  // At most 256 bytes.
+  string project = 4;
+  // Set by the gateway: the time of the oldest event kept.
+  google.protobuf.Timestamp first_event_at = 5;
+  // Set by the gateway: the time of the newest event kept.
+  google.protobuf.Timestamp last_event_at = 6;
+  // Set by the gateway: events kept.
+  uint64 events = 7;
+}
+
+// HistoryEvent is one thing that happened. Every text field is scanned; an event with a
+// secret in one of them is kept without any of them, with held_back set. A text field is
+// at most 4096 bytes unless it says less.
+message HistoryEvent {
+  // The client's stable id, unique for its owner: 1 to 128 of A-Z a-z 0-9 . _ : -
+  // Never built from the text or a hash of it.
+  string id = 1;
+  // The session it belongs to, with the characters of id.
+  string session_id = 2;
+  // When it happened. A time up to a minute after the gateway's clock counts as the
+  // gateway's time; a later one counts as none.
+  google.protobuf.Timestamp happened = 3;
+  // The client's order within a session, for events of the same time.
+  uint64 position = 4;
+  // The agent program that sent it, at most 64 bytes.
+  string program = 5;
+  // At most 256 bytes.
+  string model = 6;
+  // The client's id of the thread within the session. At most 4096 bytes.
+  string thread = 7;
+  // The client's id of what this came from, an event or an agent. At most 4096 bytes.
+  string parent = 8;
+  // The project it was for. At most 4096 bytes.
+  string project = 9;
+  // The client's kind, for example request or answer. At most 32 bytes.
+  string kind = 10;
+  // Who did it: a person, an agent or a program. At most 4096 bytes.
+  string who = 11;
+  // Whom it was for. At most 4096 bytes.
+  string whom = 12;
+  // At most 256 bytes.
+  string tool = 13;
+  // At most 4096 bytes.
+  string file = 14;
+  // The command line that ran. At most 4096 bytes.
+  string command = 15;
+  // A short line that says what it was, at most 4096 bytes.
+  string text = 16;
+  // At most 4096 bytes, like text.
+  string error = 17;
+  // The id that ties a tool call to its result.
+  string call = 18;
+  // What it is about outside the history, for example a commit or a pull request. At most
+  // 4096 bytes.
+  string ref = 19;
+  // At most 256 bytes.
+  string source = 20;
+  // The size of what happened, as the client counts it.
+  uint64 bytes = 21;
+  // The tokens the model read.
+  uint64 tokens_in = 22;
+  // The tokens the model wrote.
+  uint64 tokens_out = 23;
+  // How many of tokens_in came from the provider's cache.
+  uint64 tokens_cached = 24;
+  // In millionths of a US dollar.
+  uint64 cost_micros = 25;
+  // How long it took, in milliseconds.
+  uint64 duration_ms = 26;
+  // The body: the sha256 of each part, 32 bytes, in order. An empty entry holds no part;
+  // its index is in withheld_slots. At most 4096 entries.
+  repeated bytes parts = 27;
+  // The indexes of the empty entries of parts, ascending. A client
+  // sends WITHHELD for what it masked out.
+  repeated uint32 withheld_slots = 28;
+  // Why each entry of withheld_slots is empty, in the same order.
+  repeated HistoryReason withheld_reasons = 29;
+  // Set by the gateway: why the text fields are empty.
+  HistoryReason held_back = 30;
+  // Which state of this id the row is: a request is sent at its start and again, with a
+  // higher version, at its end. A higher version replaces the kept row whole; the same or a
+  // lower one counts as known. Lists and counts show rows, never versions. A forgotten id
+  // stays refused whatever its version.
+  uint32 version = 31;
+}
+
+// HistoryPart is a piece of a body.
+message HistoryPart {
+  // The sha256 of data, 32 bytes. The gateway checks it.
+  bytes digest = 1;
+  // The part as it is, not compressed, at most max_part_bytes.
+  bytes data = 2;
+}
+
+// HistoryRejection names what was refused: an event by its id, or a part by its digest.
+message HistoryRejection {
+  string event_id = 1;
+  bytes digest = 2;
+  HistoryReason reason = 3;
+}
+
+message GetHistoryStatusRequest {}
+
+// The status of the caller's own history.
+message GetHistoryStatusResponse {
+  // Whether history is kept.
+  bool enabled = 1;
+  // history.keep_days; 0 keeps with no end by age.
+  uint32 keep_days = 2;
+  // history.max_bytes, for each owner; 0 keeps with no end by size.
+  uint64 max_bytes = 3;
+  // What counts against max_bytes: the kept rows and their parts as compressed. Parts that
+  // wait for their event have a limit of their own. The file on disk can be larger until it
+  // is rewritten.
+  uint64 used_bytes = 4;
+  // used_bytes in percent of max_bytes, so a client can warn at 80. 0 without a limit.
+  uint32 percent_full = 5;
+  // The oldest day that is kept (UTC midnight). Unset while nothing is kept.
+  google.protobuf.Timestamp kept_from = 6;
+  uint64 sessions = 7;
+  uint64 events = 8;
+  uint64 parts = 9;
+  // Removed since the store was made, because of history.max_bytes: the oldest go first.
+  uint64 size_removed_events = 10;
+  uint64 size_removed_bytes = 11;
+  // The last time the size removed something.
+  google.protobuf.Timestamp size_removed_at = 12;
+  // Removed since the store was made, because of history.keep_days.
+  uint64 age_removed_events = 13;
+  uint64 age_removed_bytes = 14;
+  // Events kept without their text, and part slots emptied, because of a secret.
+  uint64 held_back = 15;
+  // The disk is full: PutHistoryBatch answers store_full.
+  bool store_full = 16;
+  // The limits of a request. max_batch_bytes is the whole encoded request.
+  uint32 max_batch_bytes = 17;
+  uint32 max_batch_events = 18;
+  uint32 max_batch_parts = 19;
+  uint32 max_part_bytes = 20;
+  uint32 max_has_digests = 21;
+}
+
+message HasHistoryPartsRequest {
+  // sha256 digests, 32 bytes each, at most max_has_digests.
+  repeated bytes digests = 1;
+}
+
+message HasHistoryPartsResponse {
+  // Those of digests that are not kept, in the order asked.
+  repeated bytes missing = 1;
+}
+
+message PutHistoryBatchRequest {
+  // Sessions to add or to rename. An event of a session that is not named here or kept
+  // makes the session, with no title.
+  repeated HistorySession sessions = 1;
+  // The parts the events name that the gateway does not have (HasHistoryParts), at most
+  // max_batch_parts.
+  repeated HistoryPart parts = 2;
+  // The events to keep, at most max_batch_events.
+  repeated HistoryEvent events = 3;
+}
+
+message PutHistoryBatchResponse {
+  // Events written, new or replacing a lower version.
+  uint32 kept_events = 1;
+  // Events that were kept already, at this version or a higher one.
+  uint32 known_events = 2;
+  uint32 kept_parts = 3;
+  uint32 known_parts = 4;
+  repeated HistoryRejection rejected = 5;
+}
+
+message ListHistorySessionsRequest {
+  // At most 200; 0 means 50.
+  int32 page_size = 1;
+  // next_page_token of the page before; empty for the first.
+  string page_token = 2;
+  // Only this program.
+  string program = 3;
+}
+
+message ListHistorySessionsResponse {
+  repeated HistorySession sessions = 1;
+  string next_page_token = 2;
+  uint64 total_size = 3;
+}
+
+message ListHistoryEventsRequest {
+  // The session to read.
+  string session_id = 1;
+  // At most 500; 0 means 100.
+  int32 page_size = 2;
+  // next_page_token of the page before; empty for the first.
+  string page_token = 3;
+  // Only these kinds.
+  repeated string kinds = 4;
+  // Newest first instead.
+  bool newest_first = 5;
+}
+
+message ListHistoryEventsResponse {
+  repeated HistoryEvent events = 1;
+  string next_page_token = 2;
+}
+
+// How GetHistoryPart sends the bytes.
+enum HistoryEncoding {
+  // As they were sent.
+  HISTORY_ENCODING_UNSPECIFIED = 0;
+  // The zstd frame as it is kept, with its checksum.
+  HISTORY_ENCODING_ZSTD = 1;
+}
+
+message GetHistoryPartRequest {
+  // The sha256 of the part as 64 hex digits.
+  string digest_hex = 1;
+  // How the part is sent: as it is, or as the store holds it.
+  HistoryEncoding encoding = 2;
+}
+
+message GetHistoryPartResponse {
+  bytes data = 1;
+  HistoryEncoding encoding = 2;
+  // The size before compression.
+  uint64 raw_bytes = 3;
+}
+
+message GetHistoryPartsRequest {
+  // sha256 digests, 32 bytes each, at most max_has_digests. The same digest twice is
+  // answered once.
+  repeated bytes digests = 1;
+  // How the parts are sent: as they are, or as the store holds them.
+  HistoryEncoding encoding = 2;
+}
+
+// HistoryPartData is one kept part.
+message HistoryPartData {
+  bytes digest = 1;
+  bytes data = 2;
+  // The size before compression.
+  uint64 raw_bytes = 3;
+}
+
+message GetHistoryPartsResponse {
+  // In the order asked. An answer holds at most 4 MiB of data, and always one part.
+  repeated HistoryPartData parts = 1;
+  HistoryEncoding encoding = 2;
+  // Digests left out because the answer was full: ask for these again. A digest that is
+  // in neither list is not kept.
+  repeated bytes rest = 3;
+}
+
+message ForgetHistoryRequest {
+  oneof what {
+    // One session and the parts no other kept event names.
+    string session_id = 1;
+    // Everything of the caller; needs confirm.
+    bool everything = 2;
+  }
+  // The word forget-all, when everything is set.
+  string confirm = 3;
+}
+
+message ForgetHistoryResponse {
+  uint64 removed_events = 1;
+  uint64 removed_parts = 2;
+  uint64 removed_bytes = 3;
+  // True when the file has been rewritten and holds no bytes of what was removed; false
+  // when that still runs or runs again at the next start.
+  bool rewritten = 4;
+}

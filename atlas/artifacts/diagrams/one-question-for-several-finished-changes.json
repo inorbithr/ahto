@@ -1,0 +1,105 @@
+{
+  "artifact": "art-9776b0caf99aa577e579",
+  "edges": [
+    {
+      "from": "author",
+      "label": "asks",
+      "style": "call",
+      "to": "check"
+    },
+    {
+      "from": "check",
+      "label": "reads",
+      "style": "data",
+      "to": "github"
+    },
+    {
+      "from": "review",
+      "label": "pass or hold",
+      "style": "data",
+      "to": "check"
+    },
+    {
+      "from": "check",
+      "label": "all fit",
+      "state": "new",
+      "style": "flow",
+      "to": "owner"
+    },
+    {
+      "from": "owner",
+      "label": "yes",
+      "style": "flow",
+      "to": "main"
+    }
+  ],
+  "height": 306,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "names finished changes",
+      "h": 60,
+      "id": "author",
+      "kind": "agent",
+      "name": "Author",
+      "w": 190,
+      "x": 20,
+      "y": 110
+    },
+    {
+      "detail": "read from GitHub's main",
+      "h": 60,
+      "id": "check",
+      "kind": "app",
+      "name": "check merge",
+      "state": "new",
+      "w": 200,
+      "x": 290,
+      "y": 110
+    },
+    {
+      "detail": "checks, commits, main",
+      "h": 56,
+      "id": "github",
+      "kind": "web",
+      "name": "GitHub",
+      "w": 200,
+      "x": 290,
+      "y": 10
+    },
+    {
+      "detail": "a word on each commit",
+      "h": 60,
+      "id": "review",
+      "kind": "agent",
+      "name": "Reviewer",
+      "w": 200,
+      "x": 290,
+      "y": 230
+    },
+    {
+      "detail": "one question, one tap",
+      "h": 60,
+      "id": "owner",
+      "kind": "phone",
+      "name": "Owner",
+      "state": "changed",
+      "w": 180,
+      "x": 580,
+      "y": 110
+    },
+    {
+      "detail": "tree compared each time",
+      "h": 60,
+      "id": "main",
+      "kind": "db",
+      "name": "main",
+      "w": 190,
+      "x": 850,
+      "y": 110
+    }
+  ],
+  "text": "Author (names finished changes)\ncheck merge (read from GitHub's main) (new)\nGitHub (checks, commits, main)\nReviewer (a word on each commit)\nOwner (one question, one tap) (changed)\nmain (tree compared each time)\nAuthor → check merge: asks\ncheck merge → GitHub: reads\nReviewer → check merge: pass or hold\ncheck merge → Owner: all fit (new)\nOwner → main: yes",
+  "title": "One question for several finished changes",
+  "width": 1056
+}

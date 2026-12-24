@@ -1,6 +1,7 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import { docMdUrl, llmsFull, llmsTxt, splitDocs, type DocPage } from "./src/docs-data.ts";
@@ -107,8 +108,51 @@ function ahtoDocs(): Plugin {
   };
 }
 
+// The npm packages whose code, styles or fonts end up in the built app, with their licence and notice files:
+// npm-licences.json. A release puts the texts in THIRD_PARTY_LICENSES.txt and stops on a package without one
+// (src/licences). Code is taken from the chunks, fonts from the emitted files, a CSS `@import "package"` from the
+// stylesheet that makes it (Tailwind inlines it, so no module is left), and the bundler's own helpers from their ids.
+function npmLicences(): Plugin {
+  const root = fileURLToPath(new URL("./", import.meta.url));
+  return {
+    name: "ahto-npm-licences",
+    generateBundle: {
+      order: "post",
+      handler(_, bundle) {
+        const ids = new Set<string>();
+        for (const out of Object.values(bundle)) {
+          if (out.type === "chunk") for (const id of Object.keys(out.modules)) ids.add(id);
+          else for (const file of out.originalFileNames) ids.add(resolve(root, file));
+        }
+        const dirs = new Set<string>();
+        for (const id of ids) {
+          const helper = /^\0(vite|rolldown)\//.exec(id)?.[1];
+          if (helper === "vite") dirs.add(realpathSync(`${root}node_modules/vite`));
+          if (helper === "rolldown") dirs.add(realpathSync(`${realpathSync(`${root}node_modules/vite`)}/../rolldown`));
+          const dir = /^\/.*\/node_modules\/(@[^/]+\/[^/]+|[^@/][^/]*)(?=\/)/.exec(id)?.[0];
+          if (dir) dirs.add(dir);
+          if (!id.startsWith(`${root}src/`) || !id.endsWith(".css")) continue;
+          for (const [, name] of readFileSync(id, "utf8").matchAll(/@import\s+["']((?:@[^/"']+\/)?[^./"'][^/"']*)/g))
+            dirs.add(realpathSync(`${root}node_modules/${name}`));
+        }
+        const packages = new Map<string, unknown>();
+        for (const dir of [...dirs].sort()) {
+          const { name, version } = JSON.parse(readFileSync(`${dir}/package.json`, "utf8")) as { name: string; version: string };
+          const files = readdirSync(dir)
+            .filter((f) => /^(licen[cs]e|copying|notice)([-._].*)?$/i.test(f))
+            .sort()
+            // Vite's LICENSE.md goes on to list what Vite itself bundles; none of that is in the app.
+            .map((f) => ({ name: f, text: readFileSync(`${dir}/${f}`, "utf8").split("# Licenses of bundled dependencies")[0] }));
+          packages.set(`${name}@${version}`, { name, version, files });
+        }
+        this.emitFile({ type: "asset", fileName: "npm-licences.json", source: JSON.stringify([...packages.values()]) });
+      },
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), ahtoDocs()],
+  plugins: [react(), tailwindcss(), ahtoDocs(), npmLicences()],
   define: {
     __UI_VERSION__: JSON.stringify(pkg.version ?? "0.0.0"),
     __UI_BUILT_AT__: JSON.stringify(new Date().toISOString()),

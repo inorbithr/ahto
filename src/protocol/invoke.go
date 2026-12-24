@@ -99,6 +99,27 @@ func (g *Gateway) allowWrite(ctx context.Context, surface string, c *Caller) err
 	return errWriteToken
 }
 
+// allowHere gates every call of a Local.ThisMachineOnly service: the caller is on this
+// machine, and with sign-in off it sends the gateway's write token, reads too, because a
+// loopback or published-port address alone proves nothing behind a proxy or in a container.
+// A call with no Caller is refused.
+func (g *Gateway) allowHere(ctx context.Context, surface string, c *Caller) error {
+	switch {
+	case !c.ThisMachine():
+		return errNotThisMachine
+	case g.opts.Authorize != nil:
+		return nil
+	case g.writeToken == "" || c.WriteToken == "":
+		return errHereToken
+	}
+	return g.checkWriteToken(ctx, surface, c.WriteToken)
+}
+
+var (
+	errNotThisMachine = ReasonStatus(codes.PermissionDenied, ReasonNotThisMachine, "this service answers only callers on the machine that runs the gateway", nil)
+	errHereToken      = ReasonStatus(codes.PermissionDenied, ReasonWriteToken, "sign-in is off, so every call to this service, reads too, needs the gateway's write token in the Ahto-Write header. `ahto write-token` prints it", nil)
+)
+
 // gate holds a call to the write gate (allowWrite) when it changes something. On a gateway
 // that accepts remote callers two kinds of read are held to it as well: one that runs the
 // caller's code (RunsCallerCode), and one that asks for what is private to somebody else
@@ -195,12 +216,15 @@ func (g *Gateway) checkWriteToken(ctx context.Context, surface, tok string) erro
 // consoleTokenOK reports whether tok is the console token (Caller.Console), in constant time.
 // It is never a write gate.
 func (g *Gateway) consoleTokenOK(tok string) bool {
-	return g.consoleToken != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(g.consoleToken)) == 1
+	return g.consoleToken != "" && sameToken(tok, g.consoleToken)
 }
+
+// sameToken compares two tokens in constant time.
+func sameToken(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 
 // writeTokenOK reports whether tok is the gateway's write token, in constant time.
 func (g *Gateway) writeTokenOK(tok string) bool {
-	return subtle.ConstantTimeCompare([]byte(tok), []byte(g.writeToken)) == 1
+	return sameToken(tok, g.writeToken)
 }
 
 func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc, req proto.Message) (*Stream, error) {
@@ -219,6 +243,12 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	}
 	if err := g.gate(ctx, surface, CallerOf(ctx), rpc, req); err != nil {
 		return nil, err
+	}
+	// After the write gate, so a remote write is refused with the same answer everywhere.
+	if b.here {
+		if err := g.allowHere(ctx, surface, CallerOf(ctx)); err != nil {
+			return nil, err
+		}
 	}
 	s := &Stream{gateway: g, surface: surface, rpc: rpc, caller: CallerOf(ctx), ctx: ctx, start: time.Now()}
 	if rpc.Streaming() {

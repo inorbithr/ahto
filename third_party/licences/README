@@ -1,0 +1,8 @@
+Licence texts that a release needs and no module cache or node_modules holds (src/licences).
+
+musl/COPYRIGHT         musl 1.2.5, copied from Debian's source of that version.
+mimalloc/LICENSE       microsoft/mimalloc at tag v2.5.2.
+npm/<package>/         for npm packages whose published files hold no licence text:
+  @bufbuild/protobuf   LICENSE is bufbuild/protobuf-es at tag v2.17.0; LICENSE-BSD-3-Clause is the header of
+                       the package's own dist/esm/wire/varint.js.
+  react-compiler-runtime  the LICENSE of the react package, from the same project.

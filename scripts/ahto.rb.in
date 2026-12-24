@@ -31,6 +31,8 @@ class Ahto < Formula
 
   def install
     bin.install "@ENTRY@"
+    # Homebrew keeps LICENSE and NOTICE by itself.
+    prefix.install "THIRD_PARTY_LICENSES.txt"
   end
 
   test do

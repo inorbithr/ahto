@@ -25,7 +25,6 @@ import {
   importersSql,
   layoutBoard,
   lit,
-  moduleOf,
   namedEdgesSql,
   namedFamilies,
   parentId,
@@ -57,12 +56,6 @@ test("ids go up from a symbol to its file and its folder", () => {
   assert.equal(parentId(fileId("main.go")), pkgId(""));
   assert.equal(parentId(pkgId("pkg/types")), null);
   assert.deepEqual(refOf("n:1"), { kind: "note", id: "n:1" });
-});
-
-test("go.mod gives the module path, quoted or not", () => {
-  assert.equal(moduleOf("// x\nmodule github.com/examplecorp/ledgerd\n\ngo 1.23\n"), "github.com/examplecorp/ledgerd");
-  assert.equal(moduleOf('module "example.com/m"\n'), "example.com/m");
-  assert.equal(moduleOf("go 1.23\n"), "");
 });
 
 test("SQL quotes every value it is given", () => {

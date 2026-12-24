@@ -760,6 +760,117 @@ do not count (`TestReviewedNote`, with the shape of markdown.tsx:185). The reaso
 `aside_reason` (security.proto field 25, `query.Finding.AsideReason`, set from `Hit.Reason`), so the API answer
 carries it (`TestAsideReason`).
 
+## Red team (2026-12-23): never_share after a cleanup, in debug records and on an open stream
+
+Diagram: art-2172cfb9fd24d8c6c3df (#2033); art-5b729962f39736adc1c6 (#2043)
+
+**What was believed.** After 0.2.11 a repository on the `never_share` list leaves the node in no answer: every
+record that names one is judged, and a removed repository stays on the list (RFC 0062).
+
+**Method.** Code reading of the storage cleanup, the bundle install, the share list and the debug service, then
+in-process tests. The Engineer's acceptance test with two gateways on one machine found the gaps in crashes,
+traces and streams; the red team confirmed the first two in the code and did not run that test. The caller
+assumed is an admin on a second node, whom the list also bars. Ratings are judged, without a CVSS vector.
+
+**Result.** The list was right, but some data did not say which repository it belonged to.
+
+- **After a cleanup.** `ahto storage gc` left the rows of a removed repository in two kinds of table, and free
+  SQL was open again while they were there. Low.
+- **After a bundle install.** Repositories that only the replaced lake held were not remembered, so a task or
+  an artifact that named one was no longer withheld. Low, read in the code.
+- **A local folder written another way.** A repository added by its `.git` path did not match an entry for the
+  folder, and there was no warning. Low, read in the code.
+- **Crashes and traces.** A crash with no frame in the lake's code, and a trace in a list, named no repository.
+  Their text and the commit of the build went out. Medium.
+- **An open stream.** The list was asked once, when a stream opened. An entry added later did not hold for a
+  stream that was already open. Medium, shown on the artifact stream; the others used the same code.
+
+All five are in v0.2.11. Review of the fix found three more points before it was merged, so they were in
+no release: totals and page tokens must not count withheld records (Medium), a withheld id must answer like a
+missing one (Low), and a trace list must not tell that a withheld span failed (Info).
+
+**What was built.** #2033 (`c255000a`): the cleanup takes out every row of a removed repository, also those an
+older cleanup left; a bundle install keeps the node's list of removed names; an entry and a folder match however
+the git directory is written. #2043 (`29aa2508`): a debug record is judged by every commit its build sent, in the
+query and again in the answer, and one whose repository cannot be told is withheld while the list has an entry.
+A stream asks for the list on each message. Tests: `TestGCDropsDerivedRows`, `TestGCDropsRowsAnEarlierGCLeft`,
+`TestBarredGitDirectory`, `TestBuiltFrom`, `TestFilteredCallerPages` and `TestNeverShareTwoNodes`.
+
+The red team reviewed each head and checked each squash tree. First released in v0.2.12. A node that removed a
+repository before needs one `ahto storage gc` after the update. Not proven live: two machines; the two-node test
+runs over loopback, by hand and not in CI.
+
+**Lesson.** A list of repositories can only judge data that names its repository. Where the name cannot be told,
+withhold the record.
+
+## Red team (2026-12-23): an MQTT answer went to everybody who listened
+
+Diagram: art-9ab576e9bdf2676a40a8
+
+**What was believed.** Every surface gives an answer to its caller only, and sign-in decides each call.
+
+**Method.** Code reading of `src/protocol/mqtt.go`, then an in-process test with the real identity service and
+two clients, one signed in and one not.
+
+**Result.** The broker published each answer to a topic, and any client could subscribe to all topics. Opening
+the connection asked for no session. The signed-out client's own call was refused, but it received the answer to
+the signed-in client's call. Medium (judged, without a CVSS vector): it needs a gateway that others can reach with
+MQTT on, and somebody who calls over MQTT. On a gateway that only listens on loopback, only programs on that
+machine could listen. v0.2.11 has the gap.
+
+**What was built.** #2038 (`a9e43c29`): an answer is written to the connection that asked. Each connection has an
+id of its own, its session ends with it, and a last will is not sent (study 0149). `TestMQTTClientsApart` fails on
+the code before. The red team's listener hears nothing on the fixed head, and the squash tree was checked. First
+released in v0.2.12.
+
+**Lesson.** A check on who may ask is not a check on who hears the answer. A surface built on a message bus needs
+both.
+
+## Red team (2026-12-23): a small source file could keep the parser busy
+
+Diagram: art-599e5300fe50a610bf0a
+
+**What was believed.** With the new limit on parser work (study 0148), the time for a file fits its size.
+
+**Method.** In-process parses of generated files, at sizes that are safe for the machine. The attacker assumed is
+the author of a repository that somebody crawls.
+
+**Result.** The limit held for every input tried, but it covered the parser and not the walk of the tree after it.
+
+- A valid Rust file of 4 MiB with very many small functions took about 30 seconds, because the walk looked through
+  all items for each one. Medium.
+- Modules nested very deep kept their whole path at each level, so memory grew with the square of the depth. The
+  Engineer found this one and measured about 800 MB for a file of 128 kB; the red team confirmed the growth at
+  smaller depths. Medium.
+
+Both ratings are judged, without a CVSS vector. Both are in v0.2.11.
+
+**What was built.** #2035 (`14ddada5`): the walk no longer looks for an item among all others; the same file takes
+about one second, with all its symbols. #2045 (`8304de37`): a module path is kept up to 4,096 bytes, and all paths
+of a file up to a limit that follows its size; 16,000 nested modules now keep 2.5 MiB. Tests:
+`TestTablesOfManyItems`, `TestParseStoppedAnywhere` and `TestLongPaths`. First released in v0.2.12.
+
+**Lesson.** A limit covers the step it is around. Measure the whole way from the file to the rows.
+
+## Red team (2026-12-23): private lessons on a gateway without sign-in
+
+Diagram: art-9902a0a5de8bd2f98fc5
+
+**What was believed.** Only the holder of a role reads its lessons, and an admin who asks for them (RFC 0068).
+
+**Method.** Review of the change before its merge, with in-process calls over every surface.
+
+**Result.** No release had these gaps. With sign-in off, no admin check ran, so on a gateway with `allow_remote`
+another machine could ask for the lessons without a token. Low. The gateway's call log in memory could also keep a
+lesson's words, when the request was written in an unusual but valid way or an error quoted it. Very low.
+
+**What was built.** #2041 (`a03e076e`): with sign-in off and `allow_remote` on, asking for private rows needs the
+write token, by the rule writes follow (ADR 0071), in one place for all surfaces. The log keeps no
+answer of a role call, and of an error only its code. The red team's calls over JSON-RPC, MCP, GraphQL, WebSocket, MQTT, gRPC and REST were
+answered or refused as they should be. First released in v0.2.12.
+
+**Lesson.** "Sign-in is off" does not mean "the caller is the owner". A private read needs the same proof as a write.
+
 ## Red team (2026-12-22): the never_share list held for lists, not for every record that names a repository
 
 Diagram: art-777aaa4dae151eb7b3a1 (drawn with the fix in #1990); art-977ba7cae4ddba4f8a32 (#1998)

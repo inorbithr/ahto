@@ -103,8 +103,6 @@ import {
   importersSql,
   importsSql,
   layoutBoard,
-  moduleOf,
-  moduleSql,
   namedEdgesSql,
   namedFamilies,
   parentId,
@@ -147,6 +145,7 @@ import { formatCode } from "../code-route.ts";
 import { CodeText } from "../code.tsx";
 import { hideEmails } from "../commit-message.ts";
 import { localStore } from "../local.ts";
+import { goModule } from "../name-card.ts";
 import { EYEBROW, GLASS, KeyHint, Note } from "../parts.tsx";
 import { findFiles, getTree, runQuery } from "../source.ts";
 import { readFile } from "./code-file.tsx";
@@ -477,13 +476,18 @@ function CodeBoard({ here }: { here: At }) {
   useEffect(() => {
     let live = true;
     setMod(null);
-    void ask(moduleSql(commit), 1).then((rows) => {
-      if (live) setMod(moduleOf(typeof rows?.[0]?.[0] === "string" ? rows[0][0] : ""));
-    });
+    goModule(repo, commit).then(
+      (m) => live && setMod(m),
+      (e: unknown) => {
+        if (!live) return;
+        setFault(readError(e));
+        setMod(""); // the edges that need no module are still drawn
+      },
+    );
     return () => {
       live = false;
     };
-  }, [commit, ask]);
+  }, [repo, commit]);
 
   /** Reads the symbols of these files once; resolves when every one of them is read (or failed). */
   const loadSyms = useCallback(

@@ -49,6 +49,13 @@ pub mod ahto {
             // @@protoc_insertion_point(ahto.function.v1)
         }
     }
+    pub mod history {
+        // @@protoc_insertion_point(attribute:ahto.history.v1)
+        pub mod v1 {
+            include!("ahto/history/v1/ahto.history.v1.rs");
+            // @@protoc_insertion_point(ahto.history.v1)
+        }
+    }
     pub mod identity {
         // @@protoc_insertion_point(attribute:ahto.identity.v1)
         pub mod v1 {
