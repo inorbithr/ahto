@@ -505,3 +505,34 @@ package's tests.
 ## Rust rows kept across a restart, kept files pruned (2026-12-13, #1429, #1430)
 
 Asked: the Rust rows of the head load were derived again on every start (190.7 ms of a 376.7 ms head load on the ahto repository). Found: this RFC's "answers kept on disk across restarts" had no code behind it on main; the commit graph snapshot of #1431 was closed unmerged, and the Rust rows are the first kept derived state. Decided: one kept-file layout (`src/query/keptfile.go`) with the repository, snapshot, lake schema and format version in a CRC-checked header, and the head tree id in the Rust body; a stale or damaged file is rebuilt, never used. `PruneKept` removes the files of repositories the lake no longer holds after the Rust warm-up. Built and measured on the Mac: Rust step 190.7 ms first start, 7.5 ms with the kept file (80.5 ms when the file is deleted and the cache is warm); reading 20,000 rows 699 microseconds, 11 allocations. Study 0116 has the sources and the table.
+
+## A name nothing defines ends early in explain_symbol (2026-12-24)
+
+Diagram: art-4a741f1b713286afd22c (artifacts/diagrams/explain-symbol-a-missing-name-ends-early.json)
+
+Asked: a review of the public demo found that a name that does not exist was the slowest question of
+all: 7.7 to 16.0 s, against 2.0 to 2.6 s for names that exist. Agents guess names all the time.
+
+Found: `explainSymbol` reads the definitions first (`langsAndDefs`), and so knows at that point that
+there are none. It went on all the same: it built the callers, the references and the history with an
+empty list of files, and the final query then joined them to no definition and answered the one
+`not_found` row.
+
+Decided: with no definition, no section is built and the `not_found` row is the whole query. Callers and
+references are read from the definitions (`FROM d JOIN calls`), so a name that is only used and nowhere
+defined answered `not_found` before too. No answer changes.
+
+Measured on 2026-12-24 on golang/go in a lake of five repositories, on a Mac under heavy load from other
+work, two fresh gateways of each kind in turn, the first call of each name:
+
+| | main (75c48b13) | with this change |
+| --- | --- | --- |
+| three names that do not exist, middle of six calls | 463 ms | 50 ms |
+| the first question to a fresh gateway, a name that does not exist | 691 and 637 ms | 168 and 175 ms |
+| `ReadFile`, which exists | 1,396 and 401 ms | 476 and 665 ms |
+
+The last row shows the noise of the load, not a gain: that path is the same code.
+
+Built: `src/source/agenttools.go`; `TestExplainSymbolScansTheNameOnce` now also reads the query of a
+missing name and finds no callers, references or history in it. Not done: `impact` and `relevant_tests`
+for a missing name, and the search for the definition itself (task 01MAJ1PY5TQ4HPJ9CCQ8XCZB9F).

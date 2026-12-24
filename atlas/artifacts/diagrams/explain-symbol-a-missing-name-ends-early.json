@@ -1,0 +1,88 @@
+{
+  "artifact": "art-4a741f1b713286afd22c",
+  "edges": [
+    {
+      "from": "ask",
+      "label": "finds",
+      "style": "call",
+      "to": "defs"
+    },
+    {
+      "from": "defs",
+      "label": "no definition",
+      "state": "new",
+      "style": "flow",
+      "to": "none"
+    },
+    {
+      "from": "defs",
+      "label": "one or more",
+      "style": "flow",
+      "to": "rest"
+    },
+    {
+      "from": "rest",
+      "label": "rows",
+      "style": "data",
+      "to": "answer"
+    }
+  ],
+  "height": 256,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "a name, one commit",
+      "h": 60,
+      "id": "ask",
+      "kind": "agent",
+      "name": "explain_symbol",
+      "w": 180,
+      "x": 20,
+      "y": 100
+    },
+    {
+      "detail": "read once, kept",
+      "h": 60,
+      "id": "defs",
+      "kind": "app",
+      "name": "Definitions",
+      "w": 180,
+      "x": 270,
+      "y": 100
+    },
+    {
+      "detail": "one row with a hint",
+      "h": 60,
+      "id": "none",
+      "kind": "file",
+      "name": "Not found",
+      "state": "new",
+      "w": 190,
+      "x": 540,
+      "y": 10
+    },
+    {
+      "detail": "callers, tests, commits",
+      "h": 60,
+      "id": "rest",
+      "kind": "db",
+      "name": "Uses and history",
+      "w": 190,
+      "x": 540,
+      "y": 180
+    },
+    {
+      "detail": "all sections",
+      "h": 60,
+      "id": "answer",
+      "kind": "file",
+      "name": "Answer",
+      "w": 160,
+      "x": 810,
+      "y": 180
+    }
+  ],
+  "text": "explain_symbol (a name, one commit)\nDefinitions (read once, kept)\nNot found (one row with a hint) (new)\nUses and history (callers, tests, commits)\nAnswer (all sections)\nexplain_symbol → Definitions: finds\nDefinitions → Not found: no definition (new)\nDefinitions → Uses and history: one or more\nUses and history → Answer: rows",
+  "title": "explain_symbol: a missing name ends early",
+  "width": 986
+}
