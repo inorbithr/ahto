@@ -175,5 +175,11 @@ gave memory as the likely cause for the Swift chain; this fits all three.
 of `TimeFitsSize` time their parse with it. The factor of nine stays, no test is skipped, and no size changed. On a system with no
 such clock it is the clock on the wall, as before.
 
-**Still caught.** With the kept names of a function taken out of `rustglob.go`, the Rust test fails: 16 times instead of 4.
+**Measured.** The four tests with the race detector on 4 cores of a Linux server, beside two more runs of the whole suite, 20
+times each way, 300 factors each: median 4.1 before and now, highest 9.0 before and 6.7 now. None went red, the old ones
+neither.
+
+**Still caught.** With the kept names of a function and the step budget (`steps`) taken out of `rustglob.go`, the Rust test fails
+at 15.8 times (1,000 and 4,000 calls; at its own size it runs into minutes). With only the names taken out it passes, because
+the budget ends the work.
 The kept lists of a scope are not guarded by it: without them the time still fits the size, because a scope holds at most 256 globs.
