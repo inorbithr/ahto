@@ -190,11 +190,12 @@ leaves the bytes of a dropped value in the file. A mark in the file is set toget
 rewrite, so a stop in between is finished at the next start; a rewrite that fails is a warning and never stops a start.
 
 Measured on 2026-12-24 on Linux with a full record (a million keys, 64 MiB of answers, a file of 222 MB): 6 s, once, and
-at most 446 MB on disk for that time. 132 processes were killed at points spread over the rewrite, 56 of them on the version
-merged here; each next start finished it, with every row and every other answer as before. With the 128 to 192 MiB a node gives this store, DuckDB could not
-build the index of the keys and gave up the whole database, so the rewrite alone may use 512 MiB, and the shared helper
-now says closed in that case. The history store uses the helper too; its own tables have no index, so this could hardly
-happen there.
+at most 446 MB on disk for that time. 132 processes were killed at points spread over the rewrite, 56 of them with the
+memory change below; each next start finished it, with every row and every other answer as before. With the 128 to 192
+MiB a node gives this store, DuckDB could not build the index of the keys and gave up the whole database, so the rewrite
+alone may use 512 MiB, or half of the machine (or container) when that is less: a start killed for its memory would be
+killed again each time. The shared helper now says closed in that case. The history store uses the helper too; its own
+tables have no index, so this could hardly happen there.
 
 **Measured** (Mac, other builds running, median of three rounds, main 1204104a against this; `src/task`, `src/protocol`):
 

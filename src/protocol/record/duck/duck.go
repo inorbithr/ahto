@@ -14,6 +14,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/internal/sysmem"
 	"github.com/inorbithr/ahto/src/protocol/record"
 	"github.com/rs/zerolog/log"
 )
@@ -24,11 +25,19 @@ const secretName = "token_key"
 // bytes: a rewrite that failed, or that a stop cut off, is made at the next start.
 const rewriteName = "rewrite"
 
-// rewriteKiB is the least memory DuckDB may use while the file is written anew, before the
-// gateway serves. The index of the keys is built in memory and cannot spill: a full record of
-// a million keys failed with 192 MiB and passed with 256 (2026-12-24), and a store gets 128
-// on a small node.
-const rewriteKiB = 512 << 10
+// rewriteKiB is the memory DuckDB may use while the file is written anew, before the gateway
+// serves, for a store with a limit of own KiB on a machine (or in a cgroup) of total bytes, 0
+// when unknown. The index of the keys is built in memory and cannot spill: a full record of a
+// million keys failed with 192 MiB and passed with 256 (2026-12-24), and a store gets 128 on a
+// small node. So it is 512 MiB, but at most half of the machine: a start the system kills for
+// its memory would be killed again at every start, and a rewrite that fails is only a warning.
+func rewriteKiB(own int64, total uint64) int64 {
+	most := int64(512 << 10)
+	if total > 0 {
+		most = int64(min(total/2/1024, uint64(most))) //nolint:gosec // at most 512 << 10
+	}
+	return max(most, own)
+}
 
 // Table is a record.Table in DuckDB: the tables request_records and request_meta.
 type Table struct {
@@ -220,8 +229,8 @@ func (t *Table) finishRewrite(ctx context.Context) error {
 	}
 	ctx = context.WithoutCancel(ctx)
 	var kib int64 // a node gives the limit in KiB; any other text is left as it is
-	if _, err := fmt.Sscanf(t.file.Limits.MemoryLimit, "%dKiB", &kib); err == nil && kib < rewriteKiB {
-		if _, err := t.db.ExecContext(ctx, fmt.Sprintf("SET memory_limit = '%dKiB'", rewriteKiB)); err != nil {
+	if _, err := fmt.Sscanf(t.file.Limits.MemoryLimit, "%dKiB", &kib); err == nil {
+		if _, err := t.db.ExecContext(ctx, fmt.Sprintf("SET memory_limit = '%dKiB'", rewriteKiB(kib, sysmem.Total()))); err != nil {
 			return wrap(err)
 		}
 	}

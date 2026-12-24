@@ -800,7 +800,7 @@ When the gateway answers again the CLI prints `already applied; showing the firs
 
 Reads and streams ignore the key, and so do the sign-in service and calls that carry a secret: no row is ever written for them.
 
-Of `ClaimRole`, `TakeOverRole` and `NoteRole` the gateway keeps the key and not the answer, because a role's record is private to the role. A repeat gets `failed_precondition` with reason `answer_expired`, which means that the first call was applied: a note is written, and nothing is written twice. Who lost the answer of a claim waits until the lease lapses (at most 120 s) and claims again with a new key. Answers an older ahto kept for these calls are cleared when the gateway starts, and the record file is written anew once, so none of their bytes stay in it. If that fails, on a full disk say, the gateway starts all the same, logs a warning and tries again at the next start.
+Of `ClaimRole`, `TakeOverRole` and `NoteRole` the gateway keeps the key and not the answer, because a role's record is private to the role. A repeat gets `failed_precondition` with reason `answer_expired`, which means that the first call was applied: a note is written, and nothing is written twice. Who lost the answer of a claim waits until the lease lapses (at most 120 s) and claims again with a new key. Answers an older ahto kept for these calls are cleared when the gateway starts, and the record file is written anew once, so none of their bytes stay in it. That one start can take some seconds longer (6 s for a full record). If it fails, on a full disk say, the gateway starts all the same, logs a warning and tries again at the next start.
 
 #### The record survives a restart
 
