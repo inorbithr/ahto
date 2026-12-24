@@ -193,7 +193,8 @@ Measured on 2026-12-24 on Linux with a full record (a million keys, 64 MiB of an
 at most 446 MB on disk for that time. 132 processes were killed at points spread over the rewrite, 56 of them on the version
 merged here; each next start finished it, with every row and every other answer as before. With the 128 to 192 MiB a node gives this store, DuckDB could not
 build the index of the keys and gave up the whole database, so the rewrite alone may use 512 MiB, and the shared helper
-now says closed in that case, for the history store too.
+now says closed in that case. The history store uses the helper too; its own tables have no index, so this could hardly
+happen there.
 
 **Measured** (Mac, other builds running, median of three rounds, main 1204104a against this; `src/task`, `src/protocol`):
 

@@ -103,3 +103,54 @@ func TestForgetAfterAFailedCopy(t *testing.T) {
 		t.Fatalf("the forget after it = %+v, %v", f, err)
 	}
 }
+
+// Out of memory in the copy, DuckDB gives up the whole database: the store opens its file again
+// and goes on. The history's own tables have no index, which is what takes the memory; a table
+// with one stands in for it.
+func TestForgetAfterACopyOutOfMemory(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, Settings{Enabled: true, Path: filepath.Join(t.TempDir(), "h", "history.duckdb"), KeepDays: 30, MaxBytes: DefaultMaxBytes}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	limits := []string{"32MiB", "40MiB", "48MiB"} // DuckDB gives up at these on Linux
+	for i := range len(limits) + 1 {
+		id := string(rune('a' + i))
+		e := &pb.HistoryEvent{Id: id, SessionId: id, Happened: timestamppb.Now(), Kind: "request", Text: "x"}
+		if _, err := st.PutBatch(ctx, "ann", &pb.PutHistoryBatchRequest{Events: []*pb.HistoryEvent{e}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec := func(q string) {
+		t.Helper()
+		if _, err := st.db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("CREATE TABLE keys (k VARCHAR PRIMARY KEY)")
+	exec("INSERT INTO keys SELECT sha256(i::VARCHAR) FROM range(200000) r(i)")
+	exec("CHECKPOINT")
+	failed := 0
+	for i, limit := range limits {
+		exec("SET threads = 1")
+		exec("SET memory_limit = '" + limit + "'")
+		f, err := st.Forget(ctx, "ann", string(rune('a'+i)))
+		if err != nil {
+			t.Fatalf("%s: forget = %+v, %v", limit, f, err)
+		}
+		if !f.Rewritten {
+			failed++
+		}
+		if got, err := st.Status(ctx, "ann"); err != nil || got.Events != uint64(len(limits)-i) {
+			t.Fatalf("%s: status after it = %v, %v", limit, got, err)
+		}
+	}
+	if failed == 0 {
+		t.Error("no copy ran out of memory, so this test shows nothing")
+	}
+	exec("RESET memory_limit")
+	if f, err := st.Forget(ctx, "ann", string(rune('a'+len(limits)))); err != nil || !f.Rewritten {
+		t.Fatalf("the forget after it = %+v, %v", f, err)
+	}
+}

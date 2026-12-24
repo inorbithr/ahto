@@ -157,3 +157,60 @@ func TestClearMethodsAfterAFailedRewrite(t *testing.T) {
 	}
 	checkCleared(t, tbl, path)
 }
+
+// At the least memory a node gives this store, DuckDB cannot build the index of a large record
+// and gives up the database. The rewrite has more memory for itself, the store has its own limit
+// again after it, and where the rewrite fails all the same the record works and keeps the mark.
+func TestClearMethodsOutOfMemory(t *testing.T) {
+	if testing.Short() {
+		t.Skip("fills a large file")
+	}
+	path := oldFile(t)
+	open := func(limit string) *Table {
+		t.Helper()
+		tbl, err := Open(t.Context(), path, duckdb.StoreLimits{Threads: 2, MemoryLimit: limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tbl.Close() })
+		return tbl
+	}
+	tbl := openAt(t, path)
+	if _, err := tbl.db.ExecContext(t.Context(), `INSERT INTO request_records (scope, method, caller, fingerprint, state, boot_epoch, created, settled)
+		SELECT sha256(i::VARCHAR), '/x.S/Many', 'c', 'p'::BLOB, 'done', 'e', now()::TIMESTAMP, now()::TIMESTAMP FROM range(800000) r(i)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tbl.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	tbl = open("128MiB") // not in KiB, so the rewrite is not given more
+	if err := tbl.ClearMethods(t.Context(), []string{clearedMethod}); err != nil {
+		t.Fatalf("a rewrite without memory stopped the start: %v", err)
+	}
+	if n := marked(t, tbl); n != 1 {
+		t.Fatalf("%d marks: the rewrite did not fail, so this test shows nothing", n)
+	}
+	if r, found, err := tbl.Get(t.Context(), "private"); err != nil || !found || r.HasAnswer {
+		t.Errorf("after the failed rewrite: found %v, answer %v, %v", found, r.HasAnswer, err)
+	}
+	if err := tbl.Insert(t.Context(), record.Row{Scope: "new", Method: keptMethod, Caller: "c", Print: []byte("p"), State: record.Pending, Epoch: "e"}); err != nil {
+		t.Errorf("a new key after the failed rewrite: %v", err)
+	}
+	if err := tbl.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	tbl = open("131072KiB") // 128 MiB as a node gives it
+	if err := tbl.ClearMethods(t.Context(), []string{clearedMethod}); err != nil {
+		t.Fatal(err)
+	}
+	var limit string
+	if err := tbl.db.QueryRowContext(t.Context(), `SELECT current_setting('memory_limit')`).Scan(&limit); err != nil || limit != "128.0 MiB" {
+		t.Errorf("the store's limit after the rewrite is %q, %v", limit, err)
+	}
+	if _, found, err := tbl.Get(t.Context(), "new"); err != nil || !found {
+		t.Errorf("the key written after the failed rewrite: found %v, %v", found, err)
+	}
+	checkCleared(t, tbl, path)
+}
