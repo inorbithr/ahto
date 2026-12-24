@@ -24,6 +24,12 @@ const secretName = "token_key"
 // bytes: a rewrite that failed, or that a stop cut off, is made at the next start.
 const rewriteName = "rewrite"
 
+// rewriteKiB is the least memory DuckDB may use while the file is written anew, before the
+// gateway serves. The index of the keys is built in memory and cannot spill: a full record of
+// a million keys failed with 192 MiB and passed with 256 (2026-12-24), and a store gets 128
+// on a small node.
+const rewriteKiB = 512 << 10
+
 // Table is a record.Table in DuckDB: the tables request_records and request_meta.
 type Table struct {
 	db     *sql.DB
@@ -213,7 +219,16 @@ func (t *Table) finishRewrite(ctx context.Context) error {
 		return nil
 	}
 	ctx = context.WithoutCancel(ctx)
+	var kib int64 // a node gives the limit in KiB; any other text is left as it is
+	if _, err := fmt.Sscanf(t.file.Limits.MemoryLimit, "%dKiB", &kib); err == nil && kib < rewriteKiB {
+		if _, err := t.db.ExecContext(ctx, fmt.Sprintf("SET memory_limit = '%dKiB'", rewriteKiB)); err != nil {
+			return wrap(err)
+		}
+	}
 	closed, err := t.file.Rewrite(ctx, t.duck)
+	if err != nil && !closed { // open it again with the store's own limit
+		closed, err = true, errors.Join(err, t.duck.Close())
+	}
 	if closed {
 		db, _, openErr := duckdb.OpenStore(ctx, t.file)
 		if openErr != nil {

@@ -113,6 +113,11 @@ func (f StoreFile) Rewrite(ctx context.Context, db *DB) (closed bool, err error)
 		return false, err
 	}
 	if err := copyDatabase(ctx, db, next); err != nil {
+		// Out of memory while it builds an index, DuckDB gives up the whole database: every
+		// later statement fails until the file is opened again.
+		if _, dead := db.ExecContext(context.WithoutCancel(ctx), "SELECT 1"); dead != nil {
+			return true, errors.Join(err, db.Close())
+		}
 		return false, err
 	}
 	mode := fs.FileMode(0o600)
