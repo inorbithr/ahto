@@ -96,4 +96,4 @@ WITH f AS (SELECT tf.oid FROM commits c JOIN tree_files tf ON tf.tree_oid = c.tr
 SELECT b.text FROM f JOIN blob_contents b ON b.blob_oid = f.oid LIMIT 1
 ```
 
-The page that sends the statement is changed separately.
+The canvas sent that statement. Since 2026-12-24 it reads go.mod through the file call instead (study 0026), so nothing in ahto sends it now; the shape above is for queries people write.
