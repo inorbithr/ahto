@@ -118,7 +118,7 @@ func (s *Server) agentTools() []function.Builtin {
 		}, agentQuery(explainChange)),
 		s.lake(function.Builtin{
 			Name: "relevant_tests", Title: "Relevant tests", Category: function.CategoryQuality, Pure: true,
-			Description: "The tests to run for a change (a diff, paths, a symbol name or a directory, read as impact reads them): the tests that call or use a changed symbol, nearest first, " +
+			Description: "The tests to run for a change (a diff, paths, a symbol name or a directory, read as impact reads them): the tests that call or use a changed symbol, nearest first (may call: only the name says so), " +
 				"then the other test files in the changed directories. command is the line that runs it: go test, pytest, cargo test (with --manifest-path of the nearest Cargo.toml), or cd <package> && npx vitest run or npx jest on the test file (with -t '<title>' when the test is an it() or test() title that is plain words), gradle test --tests or mvn test -Dtest for Java and Kotlin, dotnet test --filter for C#, ctest -R for C and C++ (each from the nearest build file); only when the package shows its runner, and a name that is not plain words adds no filter; empty for other languages or when unsure. Rust tests inside src (mod tests, #[test]) and calls from tests/*.rs into another crate's src count.",
 			Tags: []string{"agent", "tests", "change", "diff", "blast-radius", "review"},
 			Params: append(append([]function.Param{}, changeParams...), limitParam(200),
@@ -569,6 +569,15 @@ func noSymbolHint(c git.OID) string {
 // and index in the file. prefix is the table alias ("s." or "").
 func symbolKeys(prefix string) string {
 	return prefix + "start_line, " + prefix + "name, " + prefix + "container, " + prefix + "idx"
+}
+
+// nearByName is the near of a call that only the name links to the definition.
+const nearByName = "3"
+
+// whyCalls is why a test is listed for a call of table t (callers or cc) that is as near as the
+// column near says: a call that only the name links is a guess, and says so.
+func whyCalls(t, near string) string {
+	return "CASE WHEN " + t + near + " = " + nearByName + " THEN 'may call ' || " + t + "d_name || ' (by name only)' ELSE 'calls ' || " + t + "d_name END"
 }
 
 // callerKeys breaks ties between caller rows, after near (explain_change puts test code last
@@ -1103,7 +1112,8 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 		// references, the calls are said apart, so section=caller,test counts call sites.
 		"test": `
   SELECT 6, 'test', path, min(line), test,
-    count(*) || ' use(s)' || CASE WHEN count(*) FILTER (WHERE is_call) < count(*) THEN ' (' || count(*) FILTER (WHERE is_call) || ' call(s))' ELSE '' END,
+    count(*) || ' use(s)' || CASE WHEN count(*) FILTER (WHERE is_call) < count(*) THEN ' (' || count(*) FILTER (WHERE is_call) || ' call(s))' ELSE '' END ||
+      CASE WHEN min(near) = ` + nearByName + ` THEN ', by name only' ELSE '' END,
     row_number() OVER (ORDER BY min(near), path, min(line), test)
   FROM (SELECT path, line, caller AS test, near, true AS is_call FROM callers UNION ALL SELECT path, line, "user", 0, false FROM refs)
   WHERE ` + isTest("path") + ` GROUP BY path, test`,
@@ -1463,7 +1473,7 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
 	sameDir := ""
 	if call.Args["tests"] != "direct" {
 		sameDir = `
-    UNION ALL SELECT f.path, 'in a changed directory' FROM f WHERE ` + dirOf("f.path") + ` IN (SELECT ` + dirOf("path") + ` FROM chg)`
+    UNION ALL SELECT f.path, 'in a changed directory', 9 FROM f WHERE ` + dirOf("f.path") + ` IN (SELECT ` + dirOf("path") + ` FROM chg)`
 	}
 	callers := "callers WHERE path NOT IN (SELECT path FROM chg)"
 	if target == targetSymbol {
@@ -1479,8 +1489,8 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
   FROM ` + callers + `
   UNION ALL
   SELECT 3, 'test', path, NULL, NULL, string_agg(DISTINCT why, ', ' ORDER BY why),
-    row_number() OVER (ORDER BY bool_or(why <> 'in a changed directory') DESC, path)
-  FROM (SELECT path, 'calls ' || d_name AS why FROM callers UNION ALL SELECT path, 'uses ' || d_name FROM refs` + sameDir + `)
+    row_number() OVER (ORDER BY min(near), path)
+  FROM (SELECT path, ` + whyCalls("", "near") + ` AS why, near FROM callers UNION ALL SELECT path, 'uses ' || d_name, 0 FROM refs` + sameDir + `)
   WHERE ` + isTest("path") + ` GROUP BY path
   UNION ALL
   SELECT 4, 'co_change', path, NULL, NULL, n || ' of ' || (SELECT count(*) FROM touched) || ' commits that changed these',
@@ -2020,15 +2030,15 @@ JOIN (SELECT f.path, bc.text FROM f JOIN blob_contents bc ON bc.blob_oid = f.oid
 // in name when the invocation says it, else empty). A call in the macro's body reaches every
 // test the macro makes, and a call in an invocation's arguments the tests of that invocation,
 // each at the invocation's line. A test of no known name is left to the whole-file rule.
-const macroTests = `SELECT cc.path, mc.start_line::BIGINT AS line, mc.name AS test, 'function' AS tk, 'calls ' || cc.d_name AS why, 0 AS near, true AS forced, cc.d_path
+var macroTests = `SELECT cc.path, mc.start_line::BIGINT AS line, mc.name AS test, 'function' AS tk, ` + whyCalls("cc.", "near0") + ` AS why, cc.near0 AS near, true AS forced, cc.d_path
 FROM cc JOIN imports md ON md.blob_oid = cc.blob_oid AND md.kind = 'test_macro_def' AND cc.start_byte BETWEEN md.start_byte AND md.end_byte
 JOIN imports mc ON mc.blob_oid = cc.blob_oid AND mc.kind = 'test_macro_call' AND mc.path = md.name AND mc.name <> ''
 UNION ALL
-SELECT cc.path, mc.start_line::BIGINT, mc.name, 'function', 'calls ' || cc.d_name, 0, true, cc.d_path
+SELECT cc.path, mc.start_line::BIGINT, mc.name, 'function', ` + whyCalls("cc.", "near0") + `, cc.near0, true, cc.d_path
 FROM cc JOIN imports mc ON mc.blob_oid = cc.blob_oid AND mc.kind = 'test_macro_call' AND mc.name <> ''
   AND cc.start_byte BETWEEN mc.start_byte AND mc.end_byte
 UNION ALL
-SELECT x.cpath, x.line, x.cname, 'function', 'calls ' || cc.d_name, 0, true, cc.d_path
+SELECT x.cpath, x.line, x.cname, 'function', ` + whyCalls("cc.", "near0") + `, cc.near0, true, cc.d_path
 FROM cc JOIN mx x ON x.d_blob = cc.blob_oid AND cc.start_byte BETWEEN x.ds AND x.de AND x.cname <> ''`
 
 // macroLinks is mx: the invocations of a macro that sit in another Rust file than its
@@ -2144,7 +2154,7 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 	}
 	p.sql("linked", `SELECT path, min(line)::BIGINT AS line, nullif(test, '') AS test, string_agg(DISTINCT why, ', ' ORDER BY why) AS why, min(near) AS near,
   bool_or(tk = 'test') AS title, `+reaches+` AS reaches
-FROM (SELECT path, line, caller AS test, ckind AS tk, 'calls ' || d_name AS why, near, false AS forced, start_byte::BIGINT AS start_byte, d_path FROM callers
+FROM (SELECT path, line, caller AS test, ckind AS tk, `+whyCalls("", "near")+` AS why, near, false AS forced, start_byte::BIGINT AS start_byte, d_path FROM callers
   UNION ALL SELECT path, line, "user", ukind, 'uses ' || d_name, 0, false, NULL::BIGINT, d_path FROM refs`+cs+mt+`) u
 WHERE (forced OR `+isTestFile("path", need)+inFile+`) GROUP BY path, test`)
 	rows := `SELECT 0 AS o, 0 AS near, path, NULL::BIGINT AS line, name AS test, 'not_found: ' || detail AS why, false AS title, NULL::VARCHAR AS reaches FROM nf

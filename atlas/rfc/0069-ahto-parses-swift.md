@@ -181,6 +181,21 @@ Diagram: none (one copied folder and its test, no part changed)
 - Not done: no pull request builds the image when `go.mod`, `third_party` or the Dockerfile changes.
   That is a rule of the workflow and needs the owner's yes.
 
+### A long call chain takes a time in step with its length (2026-12-24)
+
+Diagram: none (one test, no part changed)
+
+Measured because `TestSwiftLongChain` went red on a busy runner. Linux server, race detector, best of three:
+
+| Calls | Time | Bytes per call |
+| --- | --- | --- |
+| 60,000 | 0.96 s | 2,039 |
+| 120,000 | 1.86 s | 2,043 |
+| 240,000 | 3.90 s | 2,035 |
+| 480,000 | 8.40 s | 2,021 |
+
+The old test held 3.3 GB at its peak, the new one 0.35 GB. Study 0137 has the cause and the new form.
+
 ### Which calls are callers (2026-12-24)
 
 Diagram: art-e91348d8aa6675615c71 (artifacts/diagrams/swift-call-links.json)
@@ -219,7 +234,8 @@ again):
 **Built.** `callSitesSQL` marks the rows and `swiftCalls` reads the receiver over all of them;
 `addSwiftCalls` reads types, members and inheritance names from `symbols` and `symbol_refs`. `impact`,
 `explain_symbol`, `explain_change` and `relevant_tests` all go through this query. `TestSwiftCallLinks`
-fails on main. Answers for other languages are the same as before.
+fails on main. Callers of other languages are the same as before; the
+words and the order of their tests change, see the end of this section.
 
 **Result on Alamofire** (every method and type asked):
 
@@ -249,6 +265,16 @@ fails on main. Answers for other languages are the same as before.
   clause counts as a parent. A trailing closure after a type name can match an initialiser of another
   shape.
 - Which method a call on a value of unknown type reaches: it stays `method by name only`.
+
+**A guessed test says so, in every language.** `impact`, `explain_change` and `relevant_tests` said "calls X" of a test
+also when only the name linked the call to X. Such a test now says "may call X (by name only)", and in `explain_symbol`
+its row ends with "by name only". `impact` and `explain_change` listed tests by path; they now list the nearest first,
+as `relevant_tests` did. A call in a Rust macro that writes tests is as near as the call itself, no longer always the
+nearest. No test is added or taken away, but a cut list keeps the sure ones. `TestAGuessedTestSaysSo` holds this for Go
+and Swift.
+
+**Time on a Swift app of 721 files**, whole command with its start, median of 7: `impact` on three files 128 to 181 ms
+before and 159 to 200 ms after; `explain_symbol` of an `init` by its type 148 and 192 ms, of every `init` 172 and 210 ms.
 
 ### open and async as plain names (2026-12-24)
 
