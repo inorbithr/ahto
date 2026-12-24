@@ -717,7 +717,7 @@ func TestRoleFull(t *testing.T) {
 	}
 	refused := func(err error) {
 		t.Helper()
-		if status.Code(err) != codes.FailedPrecondition || guardOf(err) != ruleRoleFull || !strings.Contains(err.Error(), "holds 20000 lines") {
+		if status.Code(err) != codes.InvalidArgument || guardOf(err) != ruleRoleFull || !strings.Contains(err.Error(), "holds 20000 lines") {
 			t.Fatalf("a note on a full log: %v", err)
 		}
 	}

@@ -37,8 +37,10 @@ func refusal(rule, msg string, ids ...string) error {
 	return precondition(&taskv1.Refusal{Guard: rule, Message: msg, Forceable: forceable[rule], TaskIds: ids})
 }
 
-func precondition(r *taskv1.Refusal) error {
-	st := status.New(codes.FailedPrecondition, r.Guard+": "+r.Message)
+func precondition(r *taskv1.Refusal) error { return refused(codes.FailedPrecondition, r) }
+
+func refused(code codes.Code, r *taskv1.Refusal) error {
+	st := status.New(code, r.Guard+": "+r.Message)
 	if d, err := st.WithDetails(r); err == nil {
 		st = d
 	}

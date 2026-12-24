@@ -33,6 +33,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
@@ -655,9 +656,11 @@ func (st *Store) NoteRole(ctx context.Context, req *taskv1.NoteRoleRequest) (*ta
 		case req.GetEpoch() != rs.Epoch:
 			return staleEpoch(req.GetEpoch(), rs, now)
 		case rs.Notes+rs.Lessons >= roleEntriesMax:
-			// The counts only go up, so no claim or release makes room: the role's state
-			// refuses the note, not anything the request says.
-			return refusal(ruleRoleFull, fmt.Sprintf("the log of %s is full: it holds %d lines and takes at most %d", id, rs.Notes+rs.Lessons, roleEntriesMax))
+			// The counts only go up, so no claim or release makes room. InvalidArgument, unlike
+			// the other role rules: a client that hands a role over leaves out a line refused
+			// so and goes on to the release; on any other code it stops and tries again.
+			return refused(codes.InvalidArgument, &taskv1.Refusal{Guard: ruleRoleFull,
+				Message: fmt.Sprintf("the log of %s is full: it holds %d lines and takes at most %d", id, rs.Notes+rs.Lessons, roleEntriesMax)})
 		}
 		// The log names the holder as the role has it, whatever label the call carried.
 		ev.By, ev.Name, ev.Epoch = rs.Holder.Session, rs.Holder.Name, rs.Epoch

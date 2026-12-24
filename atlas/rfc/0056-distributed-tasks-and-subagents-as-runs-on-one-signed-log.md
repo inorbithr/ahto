@@ -740,13 +740,25 @@ starts there, the gateway writes the snapshot itself, no line is deleted or rewr
 A comment op on the role with `body.role_snapshot` (not `body.role`): a list of pairs, the id of
 a note that no longer counts and the id of the line that ended it (superseded, done or dropped),
 both of one epoch, so that a missing claim cannot keep one and lose the other.
-The fold does not decode a note listed this way **when it holds the line that ended it**. Every
-other line is folded as today, so the live entries are what is left, not a copy.
+The fold skips a note listed this way **only when the line that ended it counts in this fold**. A
+line that is listed itself counts when its own ending line does. If one ending line does not count, the
+fold starts again without any pairs. Every other line is folded as today, so the live entries are what
+is left, not a copy.
 
-- **No words are copied.** Lessons stay in their own ops, shown only to the holder; an export
-  without lessons stays without them. A pair whose second id is missing there skips nothing.
-- **Late and concurrent writes need no rule of their own.** A late line is in no list, so it is
-  folded in its place. Two snapshots add up to the union of their pairs, in any order.
+It is not enough that the ending line is there. Line A, a takeover written on another node, then line B
+that replaces A: B is there but does not count, so A is live, and skipping A would lose it.
+
+- **A skipped line keeps its time.** It still moves the role's last sign of life (`Seen`, `NoteAt`) by
+  the time of its op, which needs no decoding. Without that the lease would look lapsed earlier, and a
+  claim could count that did not before.
+- **No words are copied.** Lessons are never listed in a pair: an export without lessons must not show
+  how many there were, or their ids. They are always folded.
+- **Late and concurrent writes.** A late line is in no list, so it is folded in its place, and what it
+  changes is caught by the rule above. Two snapshots add up to the union of their pairs, in any order.
+- **Only a node's own snapshots count.** An imported one is ignored; the node writes its own at the next
+  note that is due.
+- **The query.** `roleOpsQuery` (`role.go:226`) finds lines by the text `"role":{` and does not find
+  `body.role_snapshot`. It must ask for both.
 - **Old releases** import it as a plain comment and fold every line: the same entries, slower.
 - **Size.** A pair of hex ids is about 135 bytes. At most 10,000 pairs per op (about 1.4 MB);
   more pairs go in a second op, with nothing to assemble.
@@ -774,19 +786,27 @@ and each read still grows with the log (about 150 ms at 20,000 lines, extrapolat
 - For random logs (drop, done, same key, release, takeover, conflict), the fold with snapshots
   equals the fold without them, in every delivery order and with any one op missing.
 - A note from another node with an earlier clock shows after a snapshot.
+- A takeover from another node between a line and the line that ended it: the first one is live.
+- The lease lapses at the same time with and without the skipped lines.
 - Two snapshots written apart, imported in both orders, give the same role.
 - A caller without the lease token sees no lesson; an export without lessons carries none.
 - v0.2.12 imports an export that holds a snapshot and folds the same entries.
 - Keys never repeat across a snapshot; 20,001 lines are written with no refusal.
 - A benchmark of the read and of `NoteRole` against main (time, bytes, allocations).
 
-### Open questions
+### Settled on review (2026-12-24)
 
-1. Whose snapshots does a node honour: only its own, or also those of other nodes?
-2. Keys come from the row's count, and an import can leave the row behind the fold. Should
-   `reconcileRoles` (`role.go:933`) refresh the counts?
-3. The export of a full log is larger than one 4 MiB request. Import in parts, or a higher limit?
-4. Should the fold also have a cap on live lines, and what should the refusal advise then?
+1. A node honours only the snapshots it wrote itself.
+2. `reconcileRoles` (`role.go:933`) refreshes the row's counts from the fold after an import, never
+   downwards, since keys come from them and must not repeat.
+3. The export of a full log is larger than one 4 MiB request. It is imported in parts; the limit stays.
+4. Live lines get no cap of their own for now. Once snapshots exist, `role_full` advises to end lines
+   with done or drop.
+
+`role_full` is `INVALID_ARGUMENT`, where the other role rules are `FAILED_PRECONDITION`. Asked was a code
+that no client can take for a bad note. But a client that hands a role over leaves out a line refused as
+an invalid argument and goes on, and on any other code it stops and tries again, so the role would never
+be released. The rule's name tells the two apart. The code can change once the clients know the rule.
 
 ## A role names its parent and lists its child roles (2026-12-19, plan T11)
 
