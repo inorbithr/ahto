@@ -102,7 +102,10 @@ ADD dist/ahto-linux-${TARGETARCH}.tar.gz /
 
 FROM base AS release
 ARG TARGETARCH
-COPY --from=released /ahto-linux-${TARGETARCH}/LICENSE /ahto-linux-${TARGETARCH}/NOTICE /ahto-linux-${TARGETARCH}/THIRD_PARTY_LICENSES.txt /usr/share/doc/ahto/
+# LICENSE, NOTICE and THIRD_PARTY_LICENSES.txt. A pattern, because an archive up to v0.2.12 holds none of
+# them and the chart's test builds this image from the last published one. In a new archive none can be
+# missing: scripts/build.sh fails first.
+COPY --from=released /ahto-linux-${TARGETARCH}/[LNT]* /usr/share/doc/ahto/
 COPY --from=released /ahto-linux-${TARGETARCH}/ahto /usr/local/bin/ahto
 
 # Target claude-release and claude-source: the same image plus the claude program, so
@@ -169,7 +172,7 @@ RUN chown root:ahto /usr/local/bin/ahto && chmod 0750 /usr/local/bin/ahto \
 
 FROM claude-agent AS claude-release
 ARG TARGETARCH
-COPY --from=released /ahto-linux-${TARGETARCH}/LICENSE /ahto-linux-${TARGETARCH}/NOTICE /ahto-linux-${TARGETARCH}/THIRD_PARTY_LICENSES.txt /usr/share/doc/ahto/
+COPY --from=released /ahto-linux-${TARGETARCH}/[LNT]* /usr/share/doc/ahto/
 COPY --from=claude-cap-release --chown=root:ahto --chmod=0750 /usr/local/bin/ahto /usr/local/bin/ahto
 USER ahto
 
