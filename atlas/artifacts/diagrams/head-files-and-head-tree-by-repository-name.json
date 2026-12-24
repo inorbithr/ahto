@@ -1,0 +1,121 @@
+{
+  "artifact": "art-1652936523e941c20295",
+  "edges": [
+    {
+      "from": "sql",
+      "label": "before it runs",
+      "style": "call",
+      "to": "fill"
+    },
+    {
+      "from": "fill",
+      "label": "fills and reads ids",
+      "state": "changed",
+      "style": "data",
+      "to": "arg"
+    },
+    {
+      "from": "fill",
+      "label": "walks missing heads",
+      "style": "data",
+      "to": "walk"
+    },
+    {
+      "from": "sql",
+      "label": "runs",
+      "style": "flow",
+      "to": "files"
+    },
+    {
+      "from": "arg",
+      "label": "name to id",
+      "state": "new",
+      "style": "data",
+      "to": "tree"
+    },
+    {
+      "from": "tree",
+      "label": "tree id as a value",
+      "style": "data",
+      "to": "files"
+    },
+    {
+      "from": "walk",
+      "label": "rows",
+      "style": "data",
+      "to": "files"
+    }
+  ],
+  "height": 406,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "head_files('owner/name') or head_tree(...)",
+      "h": 70,
+      "id": "sql",
+      "kind": "agent",
+      "name": "Client SQL",
+      "w": 250,
+      "x": 20,
+      "y": 40
+    },
+    {
+      "detail": "reads the literal arguments of both calls",
+      "h": 70,
+      "id": "fill",
+      "kind": "app",
+      "name": "headWalk",
+      "state": "changed",
+      "w": 250,
+      "x": 330,
+      "y": 40
+    },
+    {
+      "detail": "argument to repository id, as commits_of",
+      "h": 70,
+      "id": "arg",
+      "kind": "db",
+      "name": "repo_arg",
+      "state": "changed",
+      "w": 250,
+      "x": 640,
+      "y": 40
+    },
+    {
+      "detail": "heads tree_files does not have, by id found",
+      "h": 70,
+      "id": "walk",
+      "kind": "db",
+      "name": "head_walk",
+      "state": "changed",
+      "w": 250,
+      "x": 330,
+      "y": 180
+    },
+    {
+      "detail": "crawl run by id, or by the id repo_arg names",
+      "h": 70,
+      "id": "tree",
+      "kind": "app",
+      "name": "head_tree",
+      "state": "changed",
+      "w": 250,
+      "x": 640,
+      "y": 180
+    },
+    {
+      "detail": "one tree_oid filter over tree_files and head_walk",
+      "h": 70,
+      "id": "files",
+      "kind": "app",
+      "name": "head_files",
+      "state": "changed",
+      "w": 250,
+      "x": 640,
+      "y": 320
+    }
+  ],
+  "text": "Client SQL (head_files('owner/name') or head_tree(...))\nheadWalk (reads the literal arguments of both calls) (changed)\nrepo_arg (argument to repository id, as commits_of) (changed)\nhead_walk (heads tree_files does not have, by id found) (changed)\nhead_tree (crawl run by id, or by the id repo_arg names) (changed)\nhead_files (one tree_oid filter over tree_files and head_walk) (changed)\nClient SQL → headWalk: before it runs\nheadWalk → repo_arg: fills and reads ids (changed)\nheadWalk → head_walk: walks missing heads\nClient SQL → head_files: runs\nrepo_arg → head_tree: name to id (new)\nhead_tree → head_files: tree id as a value\nhead_walk → head_files: rows",
+  "title": "head_files and head_tree by repository name",
+  "width": 906
+}

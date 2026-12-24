@@ -24,8 +24,8 @@ import (
 // under load.
 const headReachTable = "CREATE TABLE IF NOT EXISTS head_reach (arg VARCHAR, repo_id VARCHAR, commit_oid VARCHAR)"
 
-// repoArgTable holds the names commits_of(repo) was called with that are not an id, and
-// the id each names, so the one-argument form takes owner/name as the head form does.
+// repoArgTable holds the names commits_of, head_files and head_tree were called with that
+// are not an id, and the id each names, so they take owner/name as an id.
 const repoArgTable = "CREATE TABLE IF NOT EXISTS repo_arg (arg VARCHAR, repo_id VARCHAR)"
 
 // headWalkTable holds the files of the heads tree_files does not have: a repository crawled
@@ -41,9 +41,9 @@ const headWalkName = "head_walk"
 // its paths as those of tree_files.
 var headWalkColumns = []column{{"tree_oid", "VARCHAR"}, {"path", "VARCHAR"}, {"mode", "VARCHAR"}, {"kind", "VARCHAR"}, {"oid", "VARCHAR"}}
 
-// filesCall is a call of head_files with a literal repository (commitsCall says why the
-// bracket follows the quote).
-var filesCall = regexp.MustCompile(`(?i)\bhead_files"?` + gap + `\(` + gap + `'([^']*)'` + gap + `\)`)
+// treeCall is a call of head_files or head_tree with a literal repository (commitsCall says
+// why the bracket follows the quote); the first group says which of the two.
+var treeCall = regexp.MustCompile(`(?i)\bhead_(files|tree)"?` + gap + `\(` + gap + `'([^']*)'` + gap + `\)`)
 
 // gap is what SQL lets stand between two words of a call: blanks and comments.
 const gap = `(?:\s|/\*(?s:.*?)\*/|--[^\n]*\n)*`
@@ -108,15 +108,25 @@ func (e *Engine) texts(ctx context.Context, q string) ([]string, error) {
 	return out, rows.Err()
 }
 
-// headWalk fills head_walk for the repositories the head_files calls of q name, every
-// repository when a call passes something else than a literal, once per engine and
-// repository. Nothing is walked for a head tree_files has.
+// headWalk resolves the names the head_files and head_tree calls of q pass (repo_arg) and
+// fills head_walk for the repositories the head_files calls name, every repository when a
+// call passes something else than a literal, once per engine and repository. Nothing is
+// walked for a head tree_files has.
 func (e *Engine) headWalk(ctx context.Context, q string) error {
-	m := filesCall.FindAllStringSubmatch(q, -1)
-	every := otherCalls(q, "head_files", len(m))
+	var args, files []string
+	for _, s := range treeCall.FindAllStringSubmatch(q, -1) {
+		args = append(args, s[2])
+		if strings.EqualFold(s[1], "files") {
+			files = append(files, s[2])
+		}
+	}
+	if err := e.repoArgs(ctx, args...); err != nil {
+		return err
+	}
+	every := otherCalls(q, "head_files", len(files))
 	e.headMu.Lock()
 	defer e.headMu.Unlock()
-	var ids []string
+	var ids, names []string
 	add := func(id string) {
 		if !e.headWalked[id] && !slices.Contains(ids, id) {
 			ids = append(ids, id)
@@ -127,9 +137,20 @@ func (e *Engine) headWalk(ctx context.Context, q string) error {
 			add(id)
 		}
 	}
-	for _, s := range m {
-		if _, ok := e.m.Repos[s[1]]; ok {
-			add(s[1])
+	for _, arg := range files {
+		if _, ok := e.m.Repos[arg]; ok {
+			add(arg)
+		} else {
+			names = append(names, arg)
+		}
+	}
+	if len(names) > 0 && !every {
+		named, err := e.texts(ctx, "SELECT repo_id FROM repo_arg WHERE arg IN ("+quotedList(names)+")")
+		if err != nil {
+			return fmt.Errorf("query: head_walk: %w", err)
+		}
+		for _, id := range named {
+			add(id)
 		}
 	}
 	if len(ids) == 0 {
