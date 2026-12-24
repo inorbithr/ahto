@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/childenv"
 )
 
 // Result is what happened to one check in a run.
@@ -244,6 +246,7 @@ func (r *Repo) Mtime(ctx context.Context) (int, error) {
 	}
 	cmd := exec.CommandContext(ctx, "git", "-C", r.Dir, "-c", "core.quotepath=off", //nolint:gosec // G204: git with fixed arguments
 		"log", "--format=@@%ct", "--name-only", "--no-renames", "HEAD")
+	cmd.Env = childenv.Strip(os.Environ())
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return 0, err
