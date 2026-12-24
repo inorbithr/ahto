@@ -35,16 +35,21 @@ ARG AHTO_VERSION=dev
 ENV AHTO_VERSION=${AHTO_VERSION} AHTO_STATIC=1 AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a
 WORKDIR /src
 COPY go.mod go.sum ./
+# Each local replace of go.mod: the download reads its go.mod (TestImageCopiesLocalModules).
 COPY third_party/xid third_party/xid
+COPY third_party/tree-sitter-swift third_party/tree-sitter-swift
 RUN go mod download
 COPY . .
 COPY --from=web /src/ui/app/dist ui/app/dist
 RUN scripts/build.sh && test -x dist/ahto
+# The licence files of the image, /usr/share/doc/ahto, as a release archive carries them.
+RUN go run ./src/licences -binary dist/ahto -musl -mimalloc -out /licences/THIRD_PARTY_LICENSES.txt \
+	&& cp LICENSE NOTICE /licences/
 
 # The runtime: Alpine, not distroless or scratch, because crawling runs the git program
-# (2.42.0 or newer; Alpine 3.22 has it) and https remotes need CA certificates. The binary is
-# static, so nothing else is needed. The base is the release's clean-machine image.
-FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS base
+# and https remotes need CA certificates. Alpine 3.24 has git 2.54.1, with the fix for
+# CVE-2026-111760; 3.22 stayed on 2.49.1 without it. The binary is static, so nothing else is needed.
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS base
 ARG AHTO_VERSION=dev
 LABEL org.opencontainers.image.title="ahto" \
 	org.opencontainers.image.description="ahto: the code and its history as data, with a gateway, an MCP server and a web app" \
@@ -54,7 +59,7 @@ LABEL org.opencontainers.image.title="ahto" \
 	org.opencontainers.image.licenses="Apache-2.0" \
 	org.opencontainers.image.version="${AHTO_VERSION}"
 # tini is PID 1 (see ENTRYPOINT): it reaps zombies (the git processes a crawl starts and an
-# orphan leaves) and forwards SIGTERM and SIGINT to ahto. Pinned to the version Alpine 3.22
+# orphan leaves) and forwards SIGTERM and SIGINT to ahto. Pinned to the version Alpine 3.24
 # ships; apk checks the package signature and checksum. It is /sbin/tini.
 RUN apk add --no-cache git ca-certificates tini=0.19.0-r3 \
 	&& addgroup -S -g 10001 ahto \
@@ -90,7 +95,8 @@ CMD ["serve", "--listen", "0.0.0.0:8080"]
 
 # Target release (no compiler, no emulation, a minute): the Linux archive a release already
 # published for this architecture. release.yml's job image builds it for amd64 and arm64.
-# The archive is dist/ahto-linux-<arch>.tar.gz (scripts/assets.txt) holding ahto-linux-<arch>/ahto.
+# The archive is dist/ahto-linux-<arch>.tar.gz (scripts/assets.txt) holding ahto-linux-<arch>/ with
+# ahto and the licence files.
 #   docker buildx build -f deploy/docker/Dockerfile --target release --build-arg AHTO_VERSION=v0.1.8 .
 FROM scratch AS released
 ARG TARGETARCH
@@ -98,6 +104,10 @@ ADD dist/ahto-linux-${TARGETARCH}.tar.gz /
 
 FROM base AS release
 ARG TARGETARCH
+# LICENSE, NOTICE and THIRD_PARTY_LICENSES.txt. A pattern, because an archive up to v0.2.12 holds none of
+# them and the chart's test builds this image from the last published one. In a new archive none can be
+# missing: scripts/build.sh fails first.
+COPY --from=released /ahto-linux-${TARGETARCH}/[LNT]* /usr/share/doc/ahto/
 COPY --from=released /ahto-linux-${TARGETARCH}/ahto /usr/local/bin/ahto
 
 # Target claude-release and claude-source: the same image plus the claude program, so
@@ -163,13 +173,17 @@ RUN chown root:ahto /usr/local/bin/ahto && chmod 0750 /usr/local/bin/ahto \
 	&& setcap cap_setuid,cap_setgid,cap_chown+ep /usr/local/bin/ahto
 
 FROM claude-agent AS claude-release
+ARG TARGETARCH
+COPY --from=released /ahto-linux-${TARGETARCH}/[LNT]* /usr/share/doc/ahto/
 COPY --from=claude-cap-release --chown=root:ahto --chmod=0750 /usr/local/bin/ahto /usr/local/bin/ahto
 USER ahto
 
 FROM claude-agent AS claude-source
+COPY --from=build /licences/ /usr/share/doc/ahto/
 COPY --from=claude-cap-source --chown=root:ahto --chmod=0750 /usr/local/bin/ahto /usr/local/bin/ahto
 USER ahto
 
 # Target source, the default and the last stage: the binary built above.
 FROM base AS source
+COPY --from=build /licences/ /usr/share/doc/ahto/
 COPY --from=build /src/dist/ahto /usr/local/bin/ahto

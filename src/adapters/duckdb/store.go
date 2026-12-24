@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/internal/datadir"
 	"github.com/rs/zerolog/log"
 )
@@ -94,4 +95,111 @@ func chmodPrivate(paths ...string) error {
 		}
 	}
 	return nil
+}
+
+// rewriteSuffix is the file a rewrite is made in, beside the store.
+const rewriteSuffix = ".compact"
+
+// Rewrite writes the file anew, so it holds no byte of a removed row. The new file is made
+// beside the old one, then takes its name. db is the open store, and the caller keeps every
+// other use of it out until Rewrite returns. closed says db is closed, with or without an
+// error: open the file again with OpenStore. Otherwise db is as it was. A caller that must
+// have the result gives a ctx that does not end (context.WithoutCancel). DuckDB cannot copy a
+// table with a foreign key to itself.
+func (f StoreFile) Rewrite(ctx context.Context, db *DB) (closed bool, err error) {
+	next := f.Path + rewriteSuffix
+	defer func() { err = errors.Join(err, removeAll(next, next+".wal")) }()
+	if err := removeAll(next, next+".wal"); err != nil {
+		return false, err
+	}
+	if err := copyDatabase(ctx, db, next); err != nil {
+		// Out of memory while it builds an index, DuckDB gives up the whole database: every
+		// later statement fails until the file is opened again.
+		if _, dead := db.ExecContext(context.WithoutCancel(ctx), "SELECT 1"); dead != nil {
+			return true, errors.Join(err, db.Close())
+		}
+		return false, err
+	}
+	mode := fs.FileMode(0o600)
+	if !f.Private {
+		info, err := os.Stat(f.Path)
+		if err != nil {
+			return false, err
+		}
+		mode = info.Mode().Perm()
+	}
+	if err := errors.Join(os.Chmod(next, mode), syncFile(next)); err != nil {
+		return false, err
+	}
+	if err := db.Close(); err != nil {
+		return true, err
+	}
+	// The old write-ahead log holds old rows and must not be read into the new file.
+	if err := removeAll(f.Path + ".wal"); err != nil {
+		return true, err
+	}
+	if err := os.Rename(next, f.Path); err != nil {
+		return true, err
+	}
+	dir, err := os.OpenRoot(filepath.Dir(f.Path))
+	if err != nil {
+		return true, err
+	}
+	defer func() { _ = dir.Close() }()
+	return true, atomicfile.SyncDir(dir, ".")
+}
+
+// RemoveLeftovers removes what a process that was killed left beside the file: a rewrite not
+// finished, and what DuckDB spilled. Call it only with the store open: before that they may be
+// those of the process that holds it.
+func (f StoreFile) RemoveLeftovers() error {
+	return removeAll(f.Path+rewriteSuffix, f.Path+rewriteSuffix+".wal", f.Path+".tmp")
+}
+
+func copyDatabase(ctx context.Context, db *DB, next string) (err error) {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	var current string
+	if err := conn.QueryRowContext(ctx, "SELECT current_database()").Scan(&current); err != nil {
+		return err
+	}
+	// ATTACH and COPY take no parameters: the path is the operator's setting and the name
+	// is DuckDB's own, both quoted.
+	for _, q := range []string{
+		"CHECKPOINT",
+		"ATTACH '" + strings.ReplaceAll(next, "'", "''") + "' AS store_rewrite",
+	} {
+		if _, err := conn.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	// Also when the copy fails, on a full disk say: still attached, the name would stop
+	// every later rewrite.
+	defer func() {
+		_, detachErr := conn.ExecContext(context.WithoutCancel(ctx), "DETACH store_rewrite")
+		err = errors.Join(err, detachErr)
+	}()
+	_, err = conn.ExecContext(ctx, `COPY FROM DATABASE "`+strings.ReplaceAll(current, `"`, `""`)+`" TO store_rewrite`) //nolint:gosec // the name is DuckDB's own, quoted
+	return err
+}
+
+func removeAll(paths ...string) error {
+	for _, p := range paths {
+		if err := os.RemoveAll(p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// syncFile flushes a file written by path; Windows flushes only one open for writing.
+func syncFile(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0) //nolint:gosec // the store's own file
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
 }

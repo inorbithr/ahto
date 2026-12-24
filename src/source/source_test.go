@@ -1668,7 +1668,10 @@ func TestHeadLoadStepsLogged(t *testing.T) {
 		switch rec["message"] {
 		case "source: head load step":
 			took, _ := rec["took"].(float64) // zerolog logs a Dur in ms
-			sum += time.Duration(took * float64(time.Millisecond))
+			// rust_lock_wait, rust_count and rust_derive are parts of the step rust.
+			if step, _ := rec["step"].(string); !strings.HasPrefix(step, "rust_") {
+				sum += time.Duration(took * float64(time.Millisecond))
+			}
 			if n, _ := rec["repository"].(string); n != "" {
 				names[n] = true
 			}

@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
@@ -163,7 +165,11 @@ func serveWritesGateway(t *testing.T, env map[string]string, remote bool, check 
 		t.Setenv(EnvPrefix+k, v)
 	}
 	defer func(l zerolog.Logger) { log.Logger = l }(log.Logger)
-	runGateway(t, nil, env["PUBLIC"], func(g *protocol.Gateway) {
+	lakeDir := env["LAKE"]
+	if lakeDir == "" {
+		lakeDir = t.TempDir()
+	}
+	runGatewayOn(t, nil, env["PUBLIC"], lakeDir, func(g *protocol.Gateway) {
 		h := g.Router()
 		if remote {
 			h = remoteOnly(h)
@@ -571,15 +577,34 @@ func TestInstallDefaultsStartClosed(t *testing.T) {
 
 // functionTestBody is a FunctionService.Test request over REST: the todo_count example,
 // uploaded with its manifest, over no rows. It changes nothing and runs caller-supplied wasm.
-func functionTestBody(t *testing.T) string {
+// lakeDir gets the compiled module first, in the folder a gateway keeps them in: compiling a
+// Go module of 2 to 3 MB with the race detector on a busy host took longer than the 30 s one
+// call may take (#1668), and how long a compile takes is not what the test is about.
+func functionTestBody(t *testing.T, lakeDir string) string {
 	t.Helper()
 	const example = "../examples/functions/todo_count"
 	m, err := os.ReadFile(filepath.Join(example, function.ManifestFile))
 	if err != nil {
 		t.Fatal(err)
 	}
+	module := functiontest.Module(t, example)
+	manifest, err := function.ParseManifest(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := function.New(function.Options{CompileDir: filepath.Join(lakeDir, lakedir.Cache, "wasm")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn, err := rt.Compile(t.Context(), manifest, module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(fn.Close(t.Context()), rt.Close(t.Context())); err != nil {
+		t.Fatal(err)
+	}
 	b, err := protojson.Marshal(&functionv1.TestRequest{
-		Source: &functionv1.TestRequest_Upload{Upload: &functionv1.Upload{Manifest: m, Module: functiontest.Module(t, example)}},
+		Source: &functionv1.TestRequest_Upload{Upload: &functionv1.Upload{Manifest: m, Module: module}},
 		Rows:   &functionv1.Batch{Columns: []*functionv1.Column{{Name: "blob_oid", Type: functionv1.ColumnType_COLUMN_TYPE_VARCHAR}}},
 	})
 	if err != nil {
@@ -593,7 +618,8 @@ func functionTestBody(t *testing.T) string {
 // untokened remote caller is refused with remote_write, one with the token runs it. A public
 // gateway still refuses it, with the token too (the function service's public refusal).
 func TestRemoteFunctionTestNeedsToken(t *testing.T) {
-	body := functionTestBody(t)
+	lakeDir := t.TempDir()
+	body := functionTestBody(t, lakeDir)
 	call := func(t *testing.T, base string, c *http.Client, token string) (int, string) {
 		t.Helper()
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/v1/functions:test", strings.NewReader(body))
@@ -610,13 +636,15 @@ func TestRemoteFunctionTestNeedsToken(t *testing.T) {
 		return res.StatusCode, string(out)
 	}
 	t.Run("not public", func(t *testing.T) {
-		serveWrites(t, nil, true, func(base string, c *http.Client) {
+		serveWrites(t, map[string]string{"LAKE": lakeDir}, true, func(base string, c *http.Client) {
 			if code, out := call(t, base, c, ""); code != http.StatusForbidden || !strings.Contains(out, protocol.ReasonRemoteWrite) {
 				t.Errorf("untokened remote function.Test answered %d %s, want 403 %s", code, out, protocol.ReasonRemoteWrite)
 			}
+			start := time.Now()
 			if code, out := call(t, base, c, testWriteToken); code != http.StatusOK || !strings.Contains(out, `"status":"ok"`) {
 				t.Errorf("function.Test with the write token answered %d %s, want 200 and a run with status ok", code, out)
 			}
+			t.Logf("the call that runs the module took %s", time.Since(start).Round(time.Millisecond))
 		})
 	})
 	t.Run("public", func(t *testing.T) {

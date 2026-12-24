@@ -8,6 +8,7 @@ package record
 import (
 	"context"
 	"crypto/rand"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -66,6 +67,9 @@ type Table interface {
 	Reclaim(ctx context.Context, scope, epoch string, at time.Time) (bool, error)
 	// ClearAnswer drops the answer of a row and keeps the row.
 	ClearAnswer(ctx context.Context, scope string) error
+	// ClearMethods drops every kept answer of these rpcs, from the disk too, and keeps the
+	// rows. Call it before any other use of the table.
+	ClearMethods(ctx context.Context, methods []string) error
 	// OldestAnswers lists up to n kept answers, the oldest settled first.
 	OldestAnswers(ctx context.Context, n int) ([]Answer, error)
 	// Prune clears the answers settled before answers and deletes the rows settled (or, if
@@ -166,6 +170,17 @@ func (m *Memory) ClearAnswer(_ context.Context, scope string) error {
 	defer m.mu.Unlock()
 	if r, ok := m.rows[scope]; ok {
 		r.Answer, r.HasAnswer = nil, false
+	}
+	return nil
+}
+
+func (m *Memory) ClearMethods(_ context.Context, methods []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.rows {
+		if slices.Contains(methods, r.Method) {
+			r.Answer, r.HasAnswer = nil, false
+		}
 	}
 	return nil
 }

@@ -118,7 +118,7 @@ func (s *Server) agentTools() []function.Builtin {
 		}, agentQuery(explainChange)),
 		s.lake(function.Builtin{
 			Name: "relevant_tests", Title: "Relevant tests", Category: function.CategoryQuality, Pure: true,
-			Description: "The tests to run for a change (a diff, paths, a symbol name or a directory, read as impact reads them): the tests that call or use a changed symbol, nearest first, " +
+			Description: "The tests to run for a change (a diff, paths, a symbol name or a directory, read as impact reads them): the tests that call or use a changed symbol, nearest first (may call: only the name says so), " +
 				"then the other test files in the changed directories. command is the line that runs it: go test, pytest, cargo test (with --manifest-path of the nearest Cargo.toml), or cd <package> && npx vitest run or npx jest on the test file (with -t '<title>' when the test is an it() or test() title that is plain words), gradle test --tests or mvn test -Dtest for Java and Kotlin, dotnet test --filter for C#, ctest -R for C and C++ (each from the nearest build file); only when the package shows its runner, and a name that is not plain words adds no filter; empty for other languages or when unsure. Rust tests inside src (mod tests, #[test]) and calls from tests/*.rs into another crate's src count.",
 			Tags: []string{"agent", "tests", "change", "diff", "blast-radius", "review"},
 			Params: append(append([]function.Param{}, changeParams...), limitParam(200),
@@ -153,6 +153,7 @@ func sectionLimit(def int) function.Param {
 // parts are the named queries of an agent tool, as the CTEs of one query in order, with
 // their args (positional, so in the same order) and what each holds.
 type parts struct {
+	tables  []query.HeadTable
 	names   []string
 	ctes    []string
 	args    []any
@@ -192,7 +193,7 @@ func agentQuery(build agentTool) lakeQuery {
 		if _, _, _, err := symbolName(call); err != nil {
 			return query.Named{}, err
 		}
-		p := &parts{}
+		p := &parts{tables: r.HeadTables(c)}
 		sel, args, err := build(ctx, r, c, call, p)
 		if err != nil {
 			p.free()
@@ -208,8 +209,21 @@ func agentQuery(build agentTool) lakeQuery {
 func (p *parts) with(sel string) string {
 	var b strings.Builder
 	b.WriteString("WITH ")
+	// The narrowed tables come first, each under its table's name, so the text of every
+	// query reads them in place of the tables. Only those the query names are added.
+	sep := ""
+	for _, t := range p.tables {
+		if wordUses(sel, t.Table, 1) == 0 && !slices.ContainsFunc(p.ctes, func(c string) bool { return wordUses(c, t.Table, 1) > 0 }) {
+			continue
+		}
+		b.WriteString(sep + t.Table + " AS NOT MATERIALIZED (SELECT * FROM " + t.From + " t)")
+		sep = ",\n"
+	}
+	if sep == "" && len(p.names) == 0 {
+		return sel
+	}
 	for i, name := range p.names {
-		if i > 0 {
+		if i > 0 || sep != "" {
 			b.WriteString(",\n")
 		}
 		b.WriteString(name)
@@ -391,11 +405,26 @@ func relImportOf(x, col string) string {
     AND (` + target + ` = regexp_replace(d.path, '\.[^./]+$', '') OR ` + target + ` = d.dir))`
 }
 
+// swiftOf is the SQL that says the call or reference row x, in the file at path col, names
+// the definition d (a Swift item outside a type) by its bare name within one Swift module.
+// Swift files import modules, not files, so a module's files see each other from any
+// folder, and its tests (Tests/<M>Tests) see Sources/<M> with @testable import. A module
+// is read from the Swift Package Manager layout; outside it only the rule of one folder
+// (useOf) applies. Visibility is not read: a fileprivate name can match from another file.
+func swiftOf(x, col string) string {
+	exts := filerole.ExtsSQL(filerole.SwiftExts)
+	def := `regexp_extract(d.path, '^((.*/)?Sources/[^/]+)/', 1)`
+	use := `regexp_replace(regexp_extract(` + col + `, '^((.*/)?(Sources/[^/]+|Tests/[^/]+Tests))/', 1), 'Tests/([^/]+)Tests$', 'Sources/\1')`
+	return `(d.container IS NULL AND ` + x + `.resolution = 'none' AND ` + x + `.qualifier IS NULL
+    AND ` + extOf("d.path") + ` IN (` + exts + `) AND ` + extOf(col) + ` IN (` + exts + `)
+    AND ` + def + ` <> '' AND ` + use + ` = ` + def + `)`
+}
+
 // useOf is the SQL that says the call or reference row x, in the file at path col, names
 // the definition d outside a method's own rule, by the rules callers and references share:
 // in the same file (the parser resolved it), through an import of d's directory, or by
-// a bare name in d's own directory and language (one package). The JS and Rust rules
-// (relImportOf, rustOf) are added as branches of the site queries (langBranches).
+// a bare name in d's own directory and language (one package). The JS, Rust and Swift
+// rules (relImportOf, rustOf, swiftOf) are added as branches of the site queries (langBranches).
 func useOf(x, col string) string {
 	return `((` + x + `.resolution = 'same_file' AND ` + x + `.blob_oid = d.blob_oid AND ` + x + `.target_symbol_idx = d.idx)
   OR (d.container IS NULL AND ` + x + `.resolution = 'import' AND d.dir <> '' AND ` + importOf(x+".import_path", "d.dir") + `)
@@ -542,6 +571,15 @@ func symbolKeys(prefix string) string {
 	return prefix + "start_line, " + prefix + "name, " + prefix + "container, " + prefix + "idx"
 }
 
+// nearByName is the near of a call that only the name links to the definition.
+const nearByName = "3"
+
+// whyCalls is why a test is listed for a call of table t (callers or cc) that is as near as the
+// column near says: a call that only the name links is a guess, and says so.
+func whyCalls(t, near string) string {
+	return "CASE WHEN " + t + near + " = " + nearByName + " THEN 'may call ' || " + t + "d_name || ' (by name only)' ELSE 'calls ' || " + t + "d_name END"
+}
+
 // callerKeys breaks ties between caller rows, after near (explain_change puts test code last
 // between the two).
 const callerKeys = `path, line, caller, how, d_path, d_line, d_name`
@@ -599,7 +637,8 @@ QUALIFY row_number() OVER (ORDER BY s.kind = 'field', `+isTest("f.path")+`, f.pa
 // import), else by the name alone (method by name only). One type is known without a
 // type checker: a Go parameter's, written in the caller's signature. A method call on a
 // parameter of the method's type ranks first (method of a parameter of its type), and one
-// on a parameter of another type (t.Run with t *testing.T) is not a caller.
+// on a parameter of another type (t.Run with t *testing.T) is not a caller. A Swift
+// receiver is read before this, in callSitesSQL (swiftCalls).
 var callersSQL = `SELECT d_path, d_line, d_name, path, line, caller, ckind,
   CASE near WHEN 1 THEN 'method in package' WHEN 2 THEN 'method via an import' WHEN 3 THEN 'method by name only' ELSE how END AS how, near, start_byte
 FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0 END AS how,
@@ -616,10 +655,17 @@ FROM cc LEFT JOIN us ON us.blob_oid = cc.blob_oid AND us.idx = cc.caller_idx) WH
 // di, the files that import a definition's directory, only matters to a method (near0 is
 // 0 for anything else), so it reads the imports of methods' directories only. A name
 // (nameIs) is the one name every row of d has, written into the query as a constant.
+// A tree with Swift files adds Type(...) and then reads what a Swift receiver says
+// (swiftCalls) over all of these rows.
 func callSitesSQL(l langs, name string, h headBlobs) string {
-	sel := func(where string) string {
+	// Swift's rules also read the name the call is by.
+	var callee string
+	if l.sw {
+		callee = " c.callee,"
+	}
+	sel := func(on, filter, where string) string {
 		return `SELECT d.path AS d_path, d.line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
-  d.container AS d_container, cf.path, c.start_line::BIGINT AS line, c.start_byte, c.blob_oid, c.caller_idx, c.qualifier, c.resolution,
+  d.container AS d_container, cf.path, c.start_line::BIGINT AS line, c.start_byte, c.blob_oid, c.caller_idx, c.qualifier, c.resolution,` + callee + `
   CASE WHEN c.resolution = 'same_file' THEN 'same_file' WHEN c.resolution = 'import' THEN 'import'
     WHEN d.container IS NULL AND c.qualifier IS NOT NULL THEN 'module path'
     WHEN d.container IS NULL THEN 'package' ELSE 'method' END AS how0,
@@ -627,21 +673,134 @@ func callSitesSQL(l langs, name string, h headBlobs) string {
     WHEN ` + dirOf("cf.path") + ` = d.dir THEN 1
     WHEN di.blob_oid IS NOT NULL THEN 2
     ELSE 3 END AS near0
-FROM d JOIN ` + h.from("calls") + ` c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
+FROM d JOIN calls c ON c.callee = ` + on + ` JOIN f cf ON cf.oid = c.blob_oid
 LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '' AND container IS NOT NULL) dd
   JOIN imports i ON ` + importRow + ` AND ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
-WHERE d.kind <> 'field'` + nameIs("c.callee", name) + h.in("c.blob_oid") + ` AND ` + where
+WHERE d.kind <> 'field'` + filter + ` AND ` + where
 	}
+	named := nameIs("c.callee", name) + h.in("c.blob_oid")
+	byName := func(where string) string { return sel("d.name", named, where) }
 	base := `(` + useOf("c", "cf.path") + `
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')
     AND ` + extOf("cf.path") + ` = ` + extOf("d.path") + `))`
-	return sel(base) + langBranches(sel, "c", "cf.path", base, l)
+	out := byName(base) + langBranches(byName, "c", "cf.path", base, l)
+	if !l.sw {
+		return out
+	}
+	// Type(...) calls an init of Type. The call names the type, not init, so this branch
+	// reads every call of the tree: the head uses of the name do not hold it.
+	if name == "" || name == "init" {
+		out += "\nUNION ALL\n" + sel("d.container", "", swiftConstructs())
+	}
+	out += "\nUNION ALL\n" + byName(swiftBareCalls())
+	return swiftCalls(out)
+}
+
+// swiftConstructs is the rule of Type(...): a call by the name of a type the tree declares
+// (swt, of addSwiftCalls), with no receiver or a module's, is a call of that type's init.
+// Its rows are told from the others by their callee, which swiftCalls reads in how0.
+func swiftConstructs() string {
+	exts := filerole.ExtsSQL(filerole.SwiftExts)
+	return `d.name = 'init' AND d.kind = 'method' AND ` + extOf("d.path") + ` IN (` + exts + `) AND ` + extOf("cf.path") + ` IN (` + exts + `)
+  AND c.resolution IN ('none', 'same_file') AND (c.qualifier IS NULL OR regexp_matches(c.qualifier, '(^|\.)\p{Lu}[^.]*$'))
+  AND d.container IN (SELECT name FROM swt)`
+}
+
+// swiftBareCalls is the rule of a method called with no receiver from another file: the caller is
+// a member of the method's type, an extension's too, or of a class that inherits from it (a
+// helper in an extension of XCTestCase, called in a test case).
+func swiftBareCalls() string {
+	exts := filerole.ExtsSQL(filerole.SwiftExts)
+	return `d.kind = 'method' AND d.name <> 'init' AND ` + extOf("d.path") + ` IN (` + exts + `) AND ` + extOf("cf.path") + ` IN (` + exts + `)
+  AND c.resolution = 'none' AND c.qualifier IS NULL
+  AND (c.blob_oid, c.caller_idx, d.container, d.name) IN (SELECT blob_oid, idx, name, method FROM swr WHERE bare)`
+}
+
+// swiftLevels is how many classes up swr follows an inheritance clause. The end also stops a
+// cycle, which names alone can make.
+const swiftLevels = "6"
+
+// addSwiftCalls adds the tables swiftCalls reads: sws, the symbols of the Swift files of
+// the tree, scanned once for all of them; swv, its capitalised value names; swt, the types
+// it declares; swm, the members of types in the files that may call (h); swe, the names in
+// the inheritance clause (the references before the first member) of every class; swa, the
+// names each type of swm inherits from, by level, over swe: the class in the type's own file, or
+// for an extension of a class of another file, the class of that name; swr, the types a member
+// reaches a method of d through, its own (level 0) and its parents. A level above the first
+// counts only when no nearer one declares the method: nearest from the own type (bare), and
+// from the parent (sup), which can have the type's own name in another module.
+func addSwiftCalls(p *parts, h headBlobs) {
+	p.sql("sws", `SELECT blob_oid, idx, kind, name, container, start_byte, end_byte FROM symbols
+WHERE blob_oid IN (SELECT oid FROM f WHERE `+extOf("path")+` IN (`+filerole.ExtsSQL(filerole.SwiftExts)+`))`)
+	p.sql("swv", `SELECT DISTINCT name FROM sws WHERE kind IN ('variable', 'constant', 'field') AND regexp_matches(name, '^\p{Lu}')`)
+	p.sql("swt", `SELECT DISTINCT name FROM sws WHERE kind IN ('type', 'struct')`)
+	p.sql("swm", `SELECT blob_oid, idx, container FROM sws WHERE container IS NOT NULL`+h.in("blob_oid"))
+	p.sql("swe", `SELECT DISTINCT k.blob_oid, k.name AS child, x.name AS parent FROM (
+  SELECT blob_oid, idx, kind, name, least(end_byte, coalesce(first_value(start_byte) OVER (
+    PARTITION BY blob_oid ORDER BY start_byte RANGE BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING), end_byte)) AS body FROM sws) k
+  JOIN symbol_refs x ON x.blob_oid = k.blob_oid AND x.symbol_idx = k.idx AND x.start_byte < k.body WHERE k.kind = 'type'`)
+	p.sql("swa", `WITH RECURSIVE a(blob_oid, container, name, lvl) AS (
+  SELECT DISTINCT m.blob_oid, m.container, e.parent, 1 FROM (SELECT DISTINCT m.blob_oid, m.container, k.name IS NOT NULL AS own FROM swm m
+    LEFT JOIN sws k ON k.blob_oid = m.blob_oid AND k.name = m.container AND k.kind = 'type') m
+  JOIN swe e ON e.child = m.container AND (e.blob_oid = m.blob_oid OR NOT m.own)
+  UNION SELECT a.blob_oid, a.container, e.parent, a.lvl + 1 FROM a JOIN (SELECT DISTINCT child, parent FROM swe) e ON e.child = a.name WHERE a.lvl < `+swiftLevels+`)
+SELECT blob_oid, container, name, min(lvl) AS lvl FROM a GROUP BY ALL`)
+	p.sql("swr", `SELECT p.blob_oid, p.idx, p.name, s.name AS method, p.lvl,
+  p.lvl <= 1 OR p.lvl = min(p.lvl) OVER w AS bare, p.up = 1 OR p.up = min(p.up) OVER w AS sup
+FROM (SELECT blob_oid, idx, name, min(lvl) AS lvl, min(lvl) FILTER (WHERE lvl > 0) AS up FROM (
+    SELECT blob_oid, idx, container AS name, 0 AS lvl FROM swm
+    UNION ALL SELECT m.blob_oid, m.idx, a.name, a.lvl FROM swm m JOIN swa a ON a.blob_oid = m.blob_oid AND a.container = m.container)
+  GROUP BY ALL) p
+JOIN (SELECT DISTINCT container, name FROM sws WHERE container IS NOT NULL AND name IN (SELECT name FROM d)) s ON s.container = p.name
+WINDOW w AS (PARTITION BY p.blob_oid, p.idx, s.name)`)
+}
+
+// swiftCalls reads a Swift receiver over the call rows sites, as far as the lake says its
+// type (the tables of addSwiftCalls). A module can be one folder and a whole app, so the
+// folder of a call says nothing. Of the calls of a Swift method by the method's name with
+// a receiver:
+//   - super is a parent class only: a type named in the calling class's inheritance
+//     clause, or further up when no class between declares the method;
+//   - a type's name (the last part capitalised, and no value of the tree has that name, as
+//     the global AF does) is that type only;
+//   - self and Self name the caller's type, or one it inherits from, but self.init only
+//     the caller's type;
+//   - no receiver is the caller's own type, or one it inherits from (swiftBareCalls);
+//   - any other receiver has no known type: the call is matched by name alone, and an init
+//     is not linked, since a value rarely constructs.
+//
+// Every other row is left as it is, but that Type(...) says it is a method of its type.
+func swiftCalls(sites string) string {
+	last := `regexp_extract(r.qualifier, '[^.]*$')`
+	// ranked is a call by the method's name with a receiver; construct is Type(...).
+	swift := extOf("r.d_path") + ` IN (` + filerole.ExtsSQL(filerole.SwiftExts) + `)`
+	construct := `(` + swift + ` AND suffix(r.d_name, '.init') AND (r.qualifier IS NULL OR r.resolution <> 'local')
+    AND r.how0 = 'method' AND r.callee = r.d_container)`
+	ranked := `(` + swift + ` AND r.d_container IS NOT NULL AND r.qualifier IS NOT NULL AND r.resolution IN ('local', 'none')
+    AND NOT ` + construct + `)`
+	bare := `(` + swift + ` AND r.d_container IS NOT NULL AND r.qualifier IS NULL AND r.resolution = 'none' AND r.how0 = 'method' AND NOT ` + construct + `)`
+	typed := `(r.qualifier <> 'Self' AND regexp_matches(` + last + `, '^\p{Lu}') AND v.name IS NULL)`
+	sure := `CASE WHEN r.qualifier = 'super' THEN true
+    WHEN r.qualifier IN ('self', 'Self') THEN p.lvl = 0 OR p.bare AND NOT suffix(r.d_name, '.init') ELSE ` + typed + ` END`
+	return `SELECT r.* EXCLUDE (callee) REPLACE (
+  CASE WHEN ` + construct + ` OR ` + bare + ` AND p.lvl = 0 THEN 'method of its type'
+    WHEN ` + bare + ` THEN 'method of the parent class'
+    WHEN ` + ranked + ` AND (` + sure + `) THEN CASE WHEN r.qualifier = 'super' OR r.qualifier IN ('self', 'Self') AND p.lvl > 0 THEN 'method of the parent class' ELSE 'method of its type' END
+    ELSE r.how0 END AS how0,
+  CASE WHEN ` + construct + ` OR ` + bare + ` THEN 0 WHEN ` + ranked + ` THEN CASE WHEN ` + sure + ` THEN 0 ELSE 3 END ELSE r.near0 END AS near0)
+FROM (` + sites + `) r
+LEFT JOIN swr p ON p.blob_oid = r.blob_oid AND p.idx = r.caller_idx AND p.name = r.d_container AND p.method = r.callee
+LEFT JOIN swv v ON v.name = ` + last + `
+WHERE NOT ` + ranked + ` OR CASE WHEN r.qualifier = 'super' THEN coalesce(p.sup, false)
+  WHEN r.qualifier IN ('self', 'Self') THEN NOT suffix(r.d_name, '.init') OR coalesce(p.lvl = 0, false)
+  WHEN ` + typed + ` THEN ` + last + ` = r.d_container
+  ELSE NOT suffix(r.d_name, '.init') END`
 }
 
 // langBranches is the extra rows the language rules add to the base rule of a site query:
 // one branch per language of the tree (l), each read only over the files of that language,
 // so the module-path joins never run over the pairs of other files, and each leaving out a
-// row the base rule already has. A tree without Rust or JS adds nothing, so it reads the
+// row the base rule already has. A tree without Rust, JS or Swift adds nothing, so it reads the
 // SQL it read before they existed. sel is the query of the site with its rule as the
 // argument.
 func langBranches(sel func(string) string, x, col, base string, l langs) string {
@@ -651,6 +810,9 @@ func langBranches(sel func(string) string, x, col, base string, l langs) string 
 	}
 	if l.rs {
 		s += "\nUNION ALL\n" + sel(`coalesce(`+base+`, false) = false AND `+rustOf(x, col))
+	}
+	if l.sw {
+		s += "\nUNION ALL\n" + sel(`coalesce(`+base+`, false) = false AND `+swiftOf(x, col))
 	}
 	return s
 }
@@ -673,7 +835,7 @@ func refSitesSQL(l langs, name string, h headBlobs) string {
 	sel := func(where string) string {
 		return `SELECT d.path AS d_path, d.line AS d_line, d.name AS d_name, rf.path, x.start_line::BIGINT AS line,
   x.kind, x.blob_oid, x.symbol_idx
-FROM d JOIN ` + h.from("symbol_refs") + ` x ON x.name = d.name JOIN f rf ON rf.oid = x.blob_oid
+FROM d JOIN symbol_refs x ON x.name = d.name JOIN f rf ON rf.oid = x.blob_oid
 WHERE d.container IS NULL AND d.kind <> 'field'` + nameIs("x.name", name) + h.in("x.blob_oid") + ` AND ` + where
 	}
 	base := useOf("x", "rf.path")
@@ -694,21 +856,12 @@ func nameIs(col, name string) string {
 
 // headBlobs is the head files that call (or refer to) one name, from the head uses index
 // (query.Repo.HeadUses), or ok false when the index cannot answer and the site query scans
-// calls or symbol_refs whole. The site queries join their rows to f, the files of the tree
+// calls or symbol_refs for the name. The site queries join their rows to f, the files of the tree
 // at the commit, so at the head commit the list is the same files the join keeps: the
 // filter changes no row, only how many rows the scan reads.
 type headBlobs struct {
 	oids []string
 	ok   bool
-	rows string // the table narrowed to the head's lake files, "" when they are not known
-}
-
-// from is the FROM item of table t: its rows in the head's lake files, else all of it.
-func (h headBlobs) from(t string) string {
-	if h.rows != "" {
-		return h.rows
-	}
-	return t
 }
 
 // in is " AND col IN (...)", " AND false" for a name no head file uses, or nothing when the
@@ -734,12 +887,11 @@ type useFiles func(use query.Use) headBlobs
 // usesOfName is useFiles of the one name every definition has; the zero value without a name.
 func usesOfName(r *query.Repo, c git.OID, name string) useFiles {
 	return func(use query.Use) headBlobs {
-		rows, _ := r.HeadRows(c, use)
 		if name == "" {
-			return headBlobs{rows: rows}
+			return headBlobs{}
 		}
 		oids, ok := r.HeadUses(c, use, name)
-		return headBlobs{oids, ok, rows}
+		return headBlobs{oids, ok}
 	}
 }
 
@@ -747,9 +899,8 @@ func usesOfName(r *query.Repo, c git.OID, name string) useFiles {
 // whole files, or of lines in them).
 func usesOfFiles(r *query.Repo, c git.OID, in func(path string) bool) useFiles {
 	return func(use query.Use) headBlobs {
-		rows, _ := r.HeadRows(c, use)
 		oids, ok := r.HeadUsesOf(c, use, in)
-		return headBlobs{oids, ok, rows}
+		return headBlobs{oids, ok}
 	}
 }
 
@@ -770,6 +921,9 @@ func addUses(p *parts, l langs, callers, refs bool, name string, of useFiles) {
 	}
 	var files []string
 	if callers {
+		if l.sw {
+			addSwiftCalls(p, of(query.UseCalls))
+		}
 		p.sql("cc", callSitesSQL(l, name, of(query.UseCalls)))
 		files = append(files, "SELECT blob_oid FROM cc")
 	}
@@ -777,7 +931,7 @@ func addUses(p *parts, l langs, callers, refs bool, name string, of useFiles) {
 		p.sql("rc", refSitesSQL(l, name, of(query.UseRefs)))
 		files = append(files, "SELECT blob_oid FROM rc")
 	}
-	p.sql("us", `SELECT blob_oid, idx, kind, name, container, signature FROM `+of(query.UseSymbols).from("symbols")+` WHERE blob_oid IN (`+strings.Join(files, " UNION ")+`)`)
+	p.sql("us", `SELECT blob_oid, idx, kind, name, container, signature FROM symbols WHERE blob_oid IN (`+strings.Join(files, " UNION ")+`)`)
 	if callers {
 		p.sql("callers", callersSQL)
 	}
@@ -800,14 +954,16 @@ func addHistory(p *parts, call function.BuiltinCall) {
 	// of h from symbols, a few row groups of the table sorted by blob.
 	from := `FROM h JOIN nsym s ON s.blob_oid = h.new_oid
 WHERE `
-	if p.has("nsb") {
-		from = `FROM h JOIN symbols s ON s.blob_oid = h.new_oid
+	// Old versions are not blobs of the head tree, so they are read from the whole tables
+	// (main.symbols, main.comments), not from the ones narrowed to it (parts.tables).
+	if p.has("nsb") || len(p.tables) > 0 {
+		from = `FROM h JOIN main.symbols s ON s.blob_oid = h.new_oid
 WHERE s.blob_oid IN (SELECT new_oid FROM h) AND `
 	}
 	p.sql("v_s", `SELECT h.pos, h.path, s.blob_oid, s.idx, s.kind, s.container, s.signature, s.body_hash, s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line
 `+from+cond+` AND s.kind <> 'field'
 QUALIFY row_number() OVER (PARTITION BY h.pos, h.path, s.kind, s.container ORDER BY s.start_line, s.idx) = 1`, args...)
-	p.sql("v_dc", query.DocEndSQL(`SELECT blob_oid, idx FROM v_s WHERE name_line IS NULL`))
+	p.sql("v_dc", query.DocEndFromSQL("main.comments", `SELECT blob_oid, idx FROM v_s WHERE name_line IS NULL`))
 	p.sql("v", `SELECT vs.pos, vs.path, vs.kind, vs.container, vs.signature, vs.body_hash, vs.start_line, `+query.DeclLineFromSQL("vs", "dc.l")+` AS line, vs.end_line
 FROM v_s vs LEFT JOIN v_dc dc ON dc.blob_oid = vs.blob_oid AND dc.symbol_idx = vs.idx`)
 	p.sql("k", `SELECT DISTINCT path, kind, container FROM v`)
@@ -928,6 +1084,13 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 			return "", nil, err
 		}
 		l.rs, l.js = l.rs && d.rs, l.js && d.js
+		// Every section is read from the definitions, so a name with none answers its
+		// not_found row alone: building the uses and the history of nothing took longer than
+		// a whole answer.
+		if len(d.paths) == 0 {
+			want = func(...string) bool { return false }
+			callers, refs, hist = false, false, false
+		}
 	}
 	if hist {
 		// h is the history of the definitions' own files, their paths written into the
@@ -974,7 +1137,8 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 		// references, the calls are said apart, so section=caller,test counts call sites.
 		"test": `
   SELECT 6, 'test', path, min(line), test,
-    count(*) || ' use(s)' || CASE WHEN count(*) FILTER (WHERE is_call) < count(*) THEN ' (' || count(*) FILTER (WHERE is_call) || ' call(s))' ELSE '' END,
+    count(*) || ' use(s)' || CASE WHEN count(*) FILTER (WHERE is_call) < count(*) THEN ' (' || count(*) FILTER (WHERE is_call) || ' call(s))' ELSE '' END ||
+      CASE WHEN min(near) = ` + nearByName + ` THEN ', by name only' ELSE '' END,
     row_number() OVER (ORDER BY min(near), path, min(line), test)
   FROM (SELECT path, line, caller AS test, near, true AS is_call FROM callers UNION ALL SELECT path, line, "user", 0, false FROM refs)
   WHERE ` + isTest("path") + ` GROUP BY path, test`,
@@ -1279,8 +1443,7 @@ func addChange(ctx context.Context, r *query.Repo, c git.OID, call function.Buil
 			p.sql("chg", `SELECT * FROM (VALUES `+strings.Join(values, ", ")+`) v(path, lo, hi)`, args...)
 		}
 		// d is the changed symbols: each declaration a range overlaps, fields left to their type.
-		syms, _ := r.HeadRows(c, query.UseSymbols)
-		addSymbols(p, "d", `FROM chg JOIN f ON f.path = chg.path JOIN `+headBlobs{rows: syms}.from("symbols")+` s ON s.blob_oid = f.oid
+		addSymbols(p, "d", `FROM chg JOIN f ON f.path = chg.path JOIN symbols s ON s.blob_oid = f.oid
 WHERE s.kind <> 'field' AND s.start_line <= chg.hi AND s.end_line >= chg.lo
 QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.lo) = 1`)
 	}
@@ -1335,7 +1498,7 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
 	sameDir := ""
 	if call.Args["tests"] != "direct" {
 		sameDir = `
-    UNION ALL SELECT f.path, 'in a changed directory' FROM f WHERE ` + dirOf("f.path") + ` IN (SELECT ` + dirOf("path") + ` FROM chg)`
+    UNION ALL SELECT f.path, 'in a changed directory', 9 FROM f WHERE ` + dirOf("f.path") + ` IN (SELECT ` + dirOf("path") + ` FROM chg)`
 	}
 	callers := "callers WHERE path NOT IN (SELECT path FROM chg)"
 	if target == targetSymbol {
@@ -1351,8 +1514,8 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
   FROM ` + callers + `
   UNION ALL
   SELECT 3, 'test', path, NULL, NULL, string_agg(DISTINCT why, ', ' ORDER BY why),
-    row_number() OVER (ORDER BY bool_or(why <> 'in a changed directory') DESC, path)
-  FROM (SELECT path, 'calls ' || d_name AS why FROM callers UNION ALL SELECT path, 'uses ' || d_name FROM refs` + sameDir + `)
+    row_number() OVER (ORDER BY min(near), path)
+  FROM (SELECT path, ` + whyCalls("", "near") + ` AS why, near FROM callers UNION ALL SELECT path, 'uses ' || d_name, 0 FROM refs` + sameDir + `)
   WHERE ` + isTest("path") + ` GROUP BY path
   UNION ALL
   SELECT 4, 'co_change', path, NULL, NULL, n || ' of ' || (SELECT count(*) FROM touched) || ' commits that changed these',
@@ -1447,7 +1610,7 @@ WHERE EXISTS (SELECT 1 FROM rt WHERE starts_with(rt.path, m.dir) AND ` + manifes
 
 // manifestTestRow is the SQL that says a path column is a file whose command reads a manifest.
 func manifestTestRow(col string) string {
-	return `(` + filerole.EndsWith(col, filerole.RustExts) + ` OR regexp_matches(` + col + `, '` + manifestTest + `'))`
+	return `(` + filerole.EndsWith(col, append(slices.Clone(filerole.RustExts), filerole.SwiftExts...)) + ` OR regexp_matches(` + col + `, '` + manifestTest + `'))`
 }
 
 // nearManifests is the SQL of a CTE with one row per Rust or JavaScript test path of rt
@@ -1488,11 +1651,13 @@ const nearJoin = `rt LEFT JOIN near_manifests nm ON nm.path = rt.path`
 
 // langs says which languages the tree at a commit holds that the use rules read: rs, a .rs
 // file (the Rust module path rule and its tables); js, a JS or TS file (the relative import
-// rule); manifest, a file whose test command reads a manifest (a .rs file or a test file of
-// JS, TS, Java, Kotlin, C#, C or C++), so a Go or Python tree skips the two manifest stages;
-// cs, a .cs file, and jvm, a .java or .kt file (relevant_tests names C#, Java and Kotlin tests by
+// rule); manifest, a file whose tests need more than its name (a .rs or .swift file, where a
+// test may be in any file, or a test file of JS, TS, Java, Kotlin, C#, C or C++, whose command
+// reads a manifest), so a Go or Python tree skips those stages;
+// cs, a .cs file, and sw, a .swift file (the module rule);
+// jvm, a .java or .kt file (relevant_tests names C#, Java and Kotlin tests by
 // namespace or package and type, see typeNames).
-type langs struct{ rs, js, manifest, cs, jvm, uses bool }
+type langs struct{ rs, js, manifest, cs, jvm, uses, sw bool }
 
 // commitLangs probes the tree at c. A commit's tree never changes, so the answer is kept per
 // lake position and commit (bounded), and only the first query at a commit pays the probe.
@@ -1621,7 +1786,7 @@ func langsAndDefs(ctx context.Context, r *query.Repo, c git.OID, p *parts) (lang
 			continue
 		}
 		l = langsOf(b)
-		if err := d.read(b, 5); err != nil {
+		if err := d.read(b, 6); err != nil {
 			return langs{}, defFacts{}, err
 		}
 	}
@@ -1664,16 +1829,17 @@ func defFactsSize(d defFacts) int64 {
 	return n
 }
 
-// langsSelect is the languages of a table f of paths: one row, the five columns of langs.
+// langsSelect is the languages of a table f of paths: one row, the six columns of langs.
 var langsSelect = `SELECT coalesce(bool_or(` + filerole.EndsWith("path", filerole.RustExts) + `), false),
   coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.JSExtsSQL + `)), false),
   coalesce(bool_or(` + manifestTestRow("path") + `), false), coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.CSharpExts) + `)), false),
-  coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.JVMExts) + `)), false)`
+  coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.JVMExts) + `)), false),
+  coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.SwiftExts) + `)), false)`
 
 // langsOf is the langs of the first row of b, the columns of langsSelect.
 func langsOf(b arrow.RecordBatch) langs {
 	v := func(i int) bool { col, ok := b.Column(i).(*array.Boolean); return ok && col.Len() > 0 && col.Value(0) }
-	return langs{rs: v(0), js: v(1), manifest: v(2), cs: v(3), jvm: v(4)}
+	return langs{rs: v(0), js: v(1), manifest: v(2), cs: v(3), jvm: v(4), sw: v(5)}
 }
 
 func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
@@ -1707,8 +1873,9 @@ func rustMacros(ctx context.Context, r *query.Repo, c git.OID) (macros, uses boo
 			return langs{}, err
 		}
 		defer f.Release()
-		rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT coalesce(bool_or(ti.kind = 'test_macro'), false), coalesce(bool_or(ti.kind = 'test_macro_use'), false) FROM (` + f.SQL + `) tf
-JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind IN ('test_macro', 'test_macro_use') WHERE ` + filerole.EndsWith("tf.path", filerole.RustExts) + ``, Args: f.Args})
+		narrowed := parts{tables: r.HeadTables(c)}
+		rd, err := r.Arrow(ctx, query.Named{SQL: narrowed.with(`SELECT coalesce(bool_or(ti.kind = 'test_macro'), false), coalesce(bool_or(ti.kind = 'test_macro_use'), false) FROM (` + f.SQL + `) tf
+JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind IN ('test_macro', 'test_macro_use') WHERE ` + filerole.EndsWith("tf.path", filerole.RustExts)), Args: f.Args})
 		if err != nil {
 			return langs{}, err
 		}
@@ -1888,15 +2055,15 @@ JOIN (SELECT f.path, bc.text FROM f JOIN blob_contents bc ON bc.blob_oid = f.oid
 // in name when the invocation says it, else empty). A call in the macro's body reaches every
 // test the macro makes, and a call in an invocation's arguments the tests of that invocation,
 // each at the invocation's line. A test of no known name is left to the whole-file rule.
-const macroTests = `SELECT cc.path, mc.start_line::BIGINT AS line, mc.name AS test, 'function' AS tk, 'calls ' || cc.d_name AS why, 0 AS near, true AS forced, cc.d_path
+var macroTests = `SELECT cc.path, mc.start_line::BIGINT AS line, mc.name AS test, 'function' AS tk, ` + whyCalls("cc.", "near0") + ` AS why, cc.near0 AS near, true AS forced, cc.d_path
 FROM cc JOIN imports md ON md.blob_oid = cc.blob_oid AND md.kind = 'test_macro_def' AND cc.start_byte BETWEEN md.start_byte AND md.end_byte
 JOIN imports mc ON mc.blob_oid = cc.blob_oid AND mc.kind = 'test_macro_call' AND mc.path = md.name AND mc.name <> ''
 UNION ALL
-SELECT cc.path, mc.start_line::BIGINT, mc.name, 'function', 'calls ' || cc.d_name, 0, true, cc.d_path
+SELECT cc.path, mc.start_line::BIGINT, mc.name, 'function', ` + whyCalls("cc.", "near0") + `, cc.near0, true, cc.d_path
 FROM cc JOIN imports mc ON mc.blob_oid = cc.blob_oid AND mc.kind = 'test_macro_call' AND mc.name <> ''
   AND cc.start_byte BETWEEN mc.start_byte AND mc.end_byte
 UNION ALL
-SELECT x.cpath, x.line, x.cname, 'function', 'calls ' || cc.d_name, 0, true, cc.d_path
+SELECT x.cpath, x.line, x.cname, 'function', ` + whyCalls("cc.", "near0") + `, cc.near0, true, cc.d_path
 FROM cc JOIN mx x ON x.d_blob = cc.blob_oid AND cc.start_byte BETWEEN x.ds AND x.de AND x.cname <> ''`
 
 // macroLinks is mx: the invocations of a macro that sit in another Rust file than its
@@ -1969,7 +2136,8 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 	nf, args := notFound(c, call, target, unless)
 	p.sql("nf", nf, args...)
 	need := l.manifest
-	// A Rust test in a src file (mod tests) is a test file by its #[test] function: the call
+	// A Rust test in a src file (mod tests), or a Swift test in a file not named for one, is a
+	// test file by its #[test] or @Test function: the call
 	// is a test when its caller is one (an import row of kind test_fn names it). A macro that
 	// writes tests makes the calls inside its own body tests, unless its invocations give the names
 	// of the tests (macroTests): then only a macro with an invocation of no known name, or with
@@ -1982,7 +2150,7 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 		}
 	}
 	if need {
-		inFile = ` OR (` + filerole.EndsWith("path", filerole.RustExts) + ` AND EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_fn'
+		inFile = ` OR (` + filerole.EndsWith("path", append(slices.Clone(filerole.RustExts), filerole.SwiftExts...)) + ` AND EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_fn'
     WHERE tf.path = u.path AND ti.name = u.test))
 `
 		if l.rs && macros {
@@ -2011,7 +2179,7 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 	}
 	p.sql("linked", `SELECT path, min(line)::BIGINT AS line, nullif(test, '') AS test, string_agg(DISTINCT why, ', ' ORDER BY why) AS why, min(near) AS near,
   bool_or(tk = 'test') AS title, `+reaches+` AS reaches
-FROM (SELECT path, line, caller AS test, ckind AS tk, 'calls ' || d_name AS why, near, false AS forced, start_byte::BIGINT AS start_byte, d_path FROM callers
+FROM (SELECT path, line, caller AS test, ckind AS tk, `+whyCalls("", "near")+` AS why, near, false AS forced, start_byte::BIGINT AS start_byte, d_path FROM callers
   UNION ALL SELECT path, line, "user", ukind, 'uses ' || d_name, 0, false, NULL::BIGINT, d_path FROM refs`+cs+mt+`) u
 WHERE (forced OR `+isTestFile("path", need)+inFile+`) GROUP BY path, test`)
 	rows := `SELECT 0 AS o, 0 AS near, path, NULL::BIGINT AS line, name AS test, 'not_found: ' || detail AS why, false AS title, NULL::VARCHAR AS reaches FROM nf

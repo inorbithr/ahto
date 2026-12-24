@@ -2,7 +2,7 @@ package query
 
 import (
 	"context"
-	"errors"
+	"database/sql"
 	"fmt"
 	"maps"
 	"regexp"
@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/lake"
 )
@@ -22,17 +23,168 @@ import (
 // under load.
 const headReachTable = "CREATE TABLE IF NOT EXISTS head_reach (arg VARCHAR, repo_id VARCHAR, commit_oid VARCHAR)"
 
-// repoArgTable holds the names commits_of(repo) was called with that are not an id, and
-// the id each names, so the one-argument form takes owner/name as the head form does.
+// repoArgTable holds the names commits_of, head_files and head_tree were called with that
+// are not an id, and the id each names, so they take owner/name as an id.
 const repoArgTable = "CREATE TABLE IF NOT EXISTS repo_arg (arg VARCHAR, repo_id VARCHAR)"
+
+// headWalkTable holds the files of the heads tree_files does not have: a repository crawled
+// a moment ago, before the derive stage. head_files reads it beside tree_files, so a
+// statement about another repository never walks: files_at reads all of tree_entries even
+// when its walk starts from nothing, which on a large repository wrote gigabytes of
+// temporary files for a question with LIMIT 2 (atlas/studies/0154).
+const headWalkTable = "CREATE TABLE IF NOT EXISTS " + headWalkName + " (tree_oid VARCHAR, path VARCHAR, mode VARCHAR, kind VARCHAR, oid VARCHAR)"
+
+const headWalkName = "head_walk"
+
+// headWalkColumns are the columns of head_walk for the shadow of client SQL, which masks
+// its paths as those of tree_files.
+var headWalkColumns = []column{{"tree_oid", "VARCHAR"}, {"path", "VARCHAR"}, {"mode", "VARCHAR"}, {"kind", "VARCHAR"}, {"oid", "VARCHAR"}}
+
+// treeCall is a call of head_files or head_tree with a literal repository (commitsCall says
+// why the bracket follows the quote); the first group says which of the two.
+var treeCall = regexp.MustCompile(`(?i)\bhead_(files|tree)"?` + gap + `\(` + gap + `'([^']*)'` + gap + `\)`)
+
+// gap is what SQL lets stand between two words of a call: blanks and comments.
+const gap = `(?:\s|/\*(?s:.*?)\*/|--[^\n]*\n)*`
+
+// otherCalls is whether q holds the macro name more often than the literal calls found in
+// it: a call with something else for an argument, or one written in a way the pattern does
+// not know. It then needs every repository, as a call that is missed answers no rows and no
+// error. A name in a string or a comment counts too, which only costs time.
+func otherCalls(q, name string, literal int) bool {
+	return strings.Count(strings.ToLower(q), name) > literal
+}
+
+// headsNotListed are the heads of the repositories ids that tree_files does not have. It
+// asks tree_files for the heads by value, so the files' minimum and maximum leave out the
+// rest; one statement with NOT EXISTS built a table of every row's tree id, 250 MB for each
+// question on a lake of 2.8 million rows (atlas/studies/0154). The empty tree (SHA-1 and
+// SHA-256) has no files to list.
+func (e *Engine) headsNotListed(ctx context.Context, ids []string) ([]string, error) {
+	heads, err := e.texts(ctx, "SELECT DISTINCT head_tree(repo_id) FROM repositories WHERE repo_id IN ("+quotedList(ids)+")")
+	if err != nil {
+		return nil, err
+	}
+	heads = slices.DeleteFunc(heads, func(oid string) bool {
+		return oid == "4b825dc642cb6eb9a060e54bf8d69288fbee4904" || oid == "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+	})
+	if len(heads) == 0 {
+		return nil, nil
+	}
+	listed, err := e.texts(ctx, "SELECT DISTINCT tree_oid FROM tree_files WHERE tree_oid IN ("+quotedList(heads)+")")
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(heads, func(oid string) bool { return slices.Contains(listed, oid) }), nil
+}
+
+// quotedList is vs as the SQL literals of an IN list.
+func quotedList(vs []string) string {
+	q := make([]string, len(vs))
+	for i, v := range vs {
+		q[i] = duckdb.QuoteText(v)
+	}
+	return strings.Join(q, ", ")
+}
+
+// texts are the values of the one text column q answers, without its NULLs.
+func (e *Engine) texts(ctx context.Context, q string) ([]string, error) {
+	rows, err := e.db.QueryContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var v sql.NullString
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		if v.Valid {
+			out = append(out, v.String)
+		}
+	}
+	return out, rows.Err()
+}
+
+// headWalk resolves the names the head_files and head_tree calls of q pass (repo_arg) and
+// fills head_walk for the repositories the head_files calls name, every repository when a
+// call passes something else than a literal, once per engine and repository. Nothing is
+// walked for a head tree_files has.
+func (e *Engine) headWalk(ctx context.Context, q string) error {
+	var args, files []string
+	for _, s := range treeCall.FindAllStringSubmatch(q, -1) {
+		args = append(args, s[2])
+		if strings.EqualFold(s[1], "files") {
+			files = append(files, s[2])
+		}
+	}
+	if err := e.repoArgs(ctx, args...); err != nil {
+		return err
+	}
+	every := otherCalls(q, "head_files", len(files))
+	e.headMu.Lock()
+	defer e.headMu.Unlock()
+	var ids, names []string
+	add := func(id string) {
+		if !e.headWalked[id] && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	if every {
+		for _, id := range e.repoIDs() {
+			add(id)
+		}
+	}
+	for _, arg := range files {
+		if _, ok := e.m.Repos[arg]; ok {
+			add(arg)
+		} else {
+			names = append(names, arg)
+		}
+	}
+	if len(names) > 0 && !every {
+		named, err := e.texts(ctx, "SELECT repo_id FROM repo_arg WHERE arg IN ("+quotedList(names)+")")
+		if err != nil {
+			return fmt.Errorf("query: head_walk: %w", err)
+		}
+		for _, id := range named {
+			add(id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	oids, err := e.headsNotListed(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("query: head_walk: %w", err)
+	}
+	for _, oid := range oids {
+		if e.treeWalked[oid] {
+			continue // two repositories can have one head tree
+		}
+		o := duckdb.QuoteText(oid)
+		if _, err := e.db.ExecContext(ctx, "INSERT INTO head_walk SELECT "+o+", path, mode, kind, oid FROM files_at("+o+")"); err != nil {
+			return fmt.Errorf("query: head_walk: %w", err)
+		}
+		if e.treeWalked == nil {
+			e.treeWalked = map[string]bool{}
+		}
+		e.treeWalked[oid] = true
+	}
+	if e.headWalked == nil {
+		e.headWalked = map[string]bool{}
+	}
+	for _, id := range ids {
+		e.headWalked[id] = true
+	}
+	return nil
+}
 
 // commitsCall is a call of commits_of with a literal repository, and a literal mode when
 // it has one. The closing quote must be followed by the end of the argument list, so
 // 'a' || x and 'a' || 'b' are not the literal 'a'.
-var commitsCall = regexp.MustCompile(`(?i)\bcommits_of\s*\(\s*'([^']*)'\s*(?:,\s*'([^']*)'\s*)?\)`)
-
-// commitsCallAny is a call of commits_of with anything for an argument.
-var commitsCallAny = regexp.MustCompile(`(?i)\bcommits_of\s*\(`)
+var commitsCall = regexp.MustCompile(`(?i)\bcommits_of"?` + gap + `\(` + gap + `'([^']*)'` + gap + `(,` + gap + `'([^']*)'` + gap + `)?\)`)
 
 // revArg is a commits_of(repo, rev) call whose rev is not 'head': a commit id, a branch,
 // a tag or HEAD, as Repo.At takes one.
@@ -51,15 +203,15 @@ func repoArgs(q string) (heads, names []string, revs []revArg, every bool) {
 	m := commitsCall.FindAllStringSubmatch(q, -1)
 	for _, s := range m {
 		switch {
-		case s[2] == "" && !strings.Contains(s[0], ","):
+		case s[2] == "":
 			names = append(names, s[1])
-		case s[2] == "head":
+		case s[3] == "head":
 			heads = append(heads, s[1])
 		default:
-			revs = append(revs, revArg{repo: s[1], rev: s[2]})
+			revs = append(revs, revArg{repo: s[1], rev: s[3]})
 		}
 	}
-	if len(commitsCallAny.FindAllString(q, -1)) > len(m) && strings.Contains(strings.ToLower(q), "'head'") {
+	if otherCalls(q, "commits_of", len(m)) && strings.Contains(strings.ToLower(q), "'head'") {
 		every = true
 	}
 	return heads, names, revs, every
@@ -92,7 +244,7 @@ func (e *Engine) repoArgs(ctx context.Context, args ...string) error {
 	var rows [][]any
 	var asked []string
 	for _, arg := range args {
-		if _, ok := e.m.Repos[arg]; ok || e.argFilled[arg] {
+		if st, ok := e.m.Repos[arg]; ok && !st.Removed || e.argFilled[arg] {
 			continue
 		}
 		id, err := e.headRepoID(arg)
@@ -119,14 +271,10 @@ func (e *Engine) repoArgs(ctx context.Context, args ...string) error {
 }
 
 // headReach fills head_reach for the repositories ids, every repository with a snapshot
-// when ids is nil, once per engine and repository. An id the lake does not have adds no
-// rows, so the head form of it is empty, as the one-argument form is.
+// when ids is nil, once per engine and repository.
 func (e *Engine) headReach(ctx context.Context, ids []string) error {
 	if ids == nil {
-		for id := range e.m.Repos {
-			ids = append(ids, id)
-		}
-		slices.Sort(ids)
+		ids = e.repoIDs()
 	}
 	e.headMu.Lock()
 	defer e.headMu.Unlock()
@@ -152,8 +300,7 @@ func (e *Engine) headReach(ctx context.Context, ids []string) error {
 }
 
 // revReach fills head_reach under repo@rev for each call of the rev form, once per
-// engine and call: the commits rev reaches, as git log <rev> lists them. A repository the
-// lakes do not have adds no rows.
+// engine and call: the commits rev reaches, as git log <rev> lists them.
 func (e *Engine) revReach(ctx context.Context, revs []revArg) error {
 	if len(revs) == 0 {
 		return nil
@@ -252,11 +399,15 @@ func (e *Engine) headRowsKept(ctx context.Context, arg string) ([][]any, error) 
 
 // headRepoID is the repository a commits_of argument names: its id, or a name as
 // crawl.Catalog.Find takes one (owner/name, host/owner/name, a URL), since agents write
-// owner/name as often as the id. "" when the lakes have neither; a name that is more than
-// one repository's is an invalid argument, not an empty answer.
+// owner/name as often as the id. What names no repository, a removed one, or more than one is
+// an invalid argument, not an empty answer.
 func (e *Engine) headRepoID(arg string) (string, error) {
-	if _, ok := e.m.Repos[arg]; ok || e.l == nil {
+	st, ok := e.m.Repos[arg]
+	if ok && !st.Removed || e.l == nil {
 		return arg, nil
+	}
+	if ok {
+		return "", invalidWith{crawl.UnknownRepo(arg)}
 	}
 	ls := []*lake.Lake{e.l}
 	for _, p := range e.others {
@@ -267,13 +418,25 @@ func (e *Engine) headRepoID(arg string) (string, error) {
 		return "", nil //nolint:nilerr // an unreadable catalog names no repository
 	}
 	r, err := c.Find(arg)
-	if errors.Is(err, crawl.ErrAmbiguousName) {
+	if err != nil {
 		return "", invalidWith{err}
 	}
-	if err != nil {
-		return "", nil //nolint:nilerr // an unknown name has no rows
+	if st, ok := e.m.Repos[r.RepoID]; !ok || st.Removed {
+		return "", invalidWith{crawl.UnknownRepo(arg)}
 	}
 	return r.RepoID, nil
+}
+
+// repoIDs is the ids of the repositories that are not removed, sorted.
+func (e *Engine) repoIDs() []string {
+	ids := make([]string, 0, len(e.m.Repos))
+	for id, st := range e.m.Repos {
+		if !st.Removed {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // invalidWith is an invalid argument that keeps its own typed error, so the caller can still
@@ -328,12 +491,7 @@ func (e *Engine) WarmHeads(ctx context.Context) error {
 	if err := e.makeMacros(ctx); err != nil {
 		return err
 	}
-	ids := make([]string, 0, len(e.m.Repos))
-	for id := range e.m.Repos {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	err := WarmEach(ctx, ids, func(id string) error {
+	err := WarmEach(ctx, e.repoIDs(), func(id string) error {
 		defer e.observe("head_reach", e.nameOf(id), time.Now())
 		return e.headReach(ctx, []string{id})
 	})

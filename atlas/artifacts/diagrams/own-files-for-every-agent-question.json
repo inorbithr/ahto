@@ -1,0 +1,135 @@
+{
+  "artifact": "art-ccee2c7e75034237bc4e",
+  "edges": [
+    {
+      "from": "warm",
+      "label": "builds",
+      "style": "data",
+      "to": "idx"
+    },
+    {
+      "from": "q",
+      "label": "asks files",
+      "style": "call",
+      "to": "idx"
+    },
+    {
+      "from": "q",
+      "label": "parts",
+      "style": "call",
+      "to": "cte"
+    },
+    {
+      "from": "cte",
+      "label": "reads",
+      "state": "new",
+      "style": "data",
+      "to": "lake"
+    },
+    {
+      "from": "hist",
+      "label": "reads",
+      "style": "data",
+      "to": "all"
+    },
+    {
+      "from": "macros",
+      "label": "narrows",
+      "state": "new",
+      "style": "call",
+      "to": "cte"
+    }
+  ],
+  "height": 336,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "lake files per table and tree",
+      "h": 60,
+      "id": "warm",
+      "kind": "app",
+      "name": "IndexHeadUses",
+      "state": "changed",
+      "w": 200,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "files[table], blobs by name",
+      "h": 60,
+      "id": "idx",
+      "kind": "db",
+      "name": "headUses",
+      "state": "changed",
+      "w": 200,
+      "x": 300,
+      "y": 20
+    },
+    {
+      "detail": "one place: table CTEs",
+      "h": 60,
+      "id": "q",
+      "kind": "app",
+      "name": "agentQuery",
+      "state": "changed",
+      "w": 200,
+      "x": 300,
+      "y": 140
+    },
+    {
+      "detail": "symbols, calls, refs, imports, blob_contents, comments",
+      "h": 60,
+      "id": "cte",
+      "kind": "app",
+      "name": "parts.with",
+      "state": "changed",
+      "w": 240,
+      "x": 580,
+      "y": 140
+    },
+    {
+      "h": 60,
+      "id": "lake",
+      "kind": "file",
+      "name": "Lake files of the tree",
+      "state": "new",
+      "w": 240,
+      "x": 580,
+      "y": 260
+    },
+    {
+      "detail": "old versions: main.symbols, main.comments",
+      "h": 60,
+      "id": "hist",
+      "kind": "app",
+      "name": "addHistory",
+      "state": "changed",
+      "w": 220,
+      "x": 20,
+      "y": 140
+    },
+    {
+      "h": 60,
+      "id": "all",
+      "kind": "db",
+      "name": "Whole lake tables",
+      "w": 220,
+      "x": 20,
+      "y": 260
+    },
+    {
+      "detail": "same CTEs",
+      "h": 60,
+      "id": "macros",
+      "kind": "app",
+      "name": "rustMacros probe",
+      "state": "changed",
+      "w": 240,
+      "x": 580,
+      "y": 20
+    }
+  ],
+  "text": "IndexHeadUses (lake files per table and tree) (changed)\nheadUses (files[table], blobs by name) (changed)\nagentQuery (one place: table CTEs) (changed)\nparts.with (symbols, calls, refs, imports, blob_contents, comments) (changed)\nLake files of the tree (new)\naddHistory (old versions: main.symbols, main.comments) (changed)\nWhole lake tables\nrustMacros probe (same CTEs) (changed)\nIndexHeadUses → headUses: builds\nagentQuery → headUses: asks files\nagentQuery → parts.with: parts\nparts.with → Lake files of the tree: reads (new)\naddHistory → Whole lake tables: reads\nrustMacros probe → parts.with: narrows (new)",
+  "title": "Agent questions read the asked tree's lake files",
+  "width": 836
+}

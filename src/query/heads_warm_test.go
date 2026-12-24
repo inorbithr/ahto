@@ -2,6 +2,7 @@ package query
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/inorbithr/ahto/src/crawl"
@@ -104,8 +105,11 @@ func TestWarmHeadsChangedRefsOnly(t *testing.T) {
 	if e4.headWalks != 0 {
 		t.Errorf("removal walked %d repositories, want 0", e4.headWalks)
 	}
-	if rows(e4, idB) != 0 || rows(e4, idA) != 3 {
-		t.Errorf("after removal rows = %d, %d, want 0, 3", rows(e4, idB), rows(e4, idA))
+	if _, _, err := e4.Select(t.Context(), "SELECT count(*) FROM commits_of('"+idB+"', 'head')", 1); err == nil || !strings.Contains(err.Error(), "no repository") {
+		t.Errorf("a removed repository: %v, want an error that names it", err)
+	}
+	if n := rows(e4, idA); n != 3 {
+		t.Errorf("after removal rows = %d, want 3", n)
 	}
 	if _, ok := e4.headKept[idB]; ok {
 		t.Error("removed repository still kept")

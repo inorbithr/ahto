@@ -8,13 +8,15 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are fourteen backends, all inside the process, and 173 rpcs (`/readyz`
+With no configuration there are fifteen backends, all inside the process, and 183 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
-[sign-in](identity.md) on adds a fifteenth backend, the identity service (`cli/settings.go`). The
+[sign-in](identity.md) on adds a sixteenth backend, the identity service (`cli/settings.go`). The
 debugger's rpcs (`debug.*`) have no sign-in, so a public gateway, or one that allows remote
 callers (`protocol.allow_remote`), denies them: they leave the catalog and `GetInfo` lists them
-in `denied_rpcs`. `source` reads the lake: see
+in `denied_rpcs`. `history` keeps what your agent programs sent and got back, is off by default,
+and answers only callers on this machine
+([RFC 0053](../atlas/rfc/0053-inspector-history-kept-locally-in-one-store.md)). `source` reads the lake: see
 [The source service](#the-source-service). The catalog is the same on every surface, so
 `/llms.txt` always lists what your build has.
 
@@ -263,6 +265,8 @@ until one appears.
 | `GetBlame` | `GET /v1/source/blame` | `repo`, `commit`, `path` (a file) | yes |
 | `RunQuery` | `POST /v1/source/query` | `sql` (one `SELECT` or `WITH`), `limit` (rows, default 1,000, at most 100,000), `timeout` (default 10 s, at most 60 s) | no |
 | `WatchSnapshots` | `GET /v1/source/snapshots/watch` | | no; a stream of published snapshots |
+| `GetPulls` | `GET /v1/source/pulls` | `repo`, `numbers` (at most 50) | no; what GitHub says now ([setting](configuration.md#pull-request-states)) |
+| `WatchPulls` | `GET /v1/source/pulls/watch` | `repo`, `numbers` (at most 50) | no; a stream of pull request states as they change |
 
 `repo` is the repository's id or name. `commit` must be a full commit id: resolve a branch
 or tag with `Resolve` first. An answer named by a commit id never changes, so the REST
@@ -496,7 +500,7 @@ answers `PERMISSION_DENIED`: the tree is the owner's own.
 | `ClaimRole` | `POST /v1/roles/claim` | take a role of a project (the answer holds the lease token, once), or renew the lease with the token (120 s; renew at least every 30 s); refused with who holds it while another session's lease is live; an optional `parent` (`project/name`, must exist, no cycle, kept from the first claim) hangs the role under another |
 | `ReleaseRole` | `POST /v1/roles/release` | give a role up (the holder only, with its token) |
 | `TakeOverRole` | `POST /v1/roles/takeover` | the owner takes a role from a live holder, with a reason that the log keeps (admin grant) |
-| `NoteRole` | `POST /v1/roles/notes` | one short line of the role's handoff log, from its holder with its token; secrets are masked |
+| `NoteRole` | `POST /v1/roles/notes` | one short line of the role's handoff log, from its holder with its token; secrets are masked; a log takes at most 20,000 lines, whoever holds the role, and then a note is refused with `role_full` |
 | `GetRole` | `GET /v1/roles` | the holder, the lease and the log folded, for the next holder; a read-only caller sees the holder's name, the epoch and the lease times only; `children` lists the roles under it (holder, lease state, last note time), every descendant with `subtree=true`; with the holder's `token` the answer has the role's lessons (send it with `POST /v1/roles/read`, so it stands in no URL) |
 
 A role is the seat of a long-running agent session in a project: one holder at a time, kept
@@ -744,7 +748,7 @@ are not slowed.
 
 `streams` counts only long-lived streams: the rpcs that set `(ahto.options.v1.long_lived)` in their
 proto. They are `Run`, `WatchRun` and `Dispatch` (agent), `Watch` and `WatchStatus` (base),
-`WatchSnapshots` and `WatchSyncJobs` (source), `WatchRuns` (function), `WatchPeers` (p2p),
+`WatchSnapshots`, `WatchSyncJobs` and `WatchPulls` (source), `WatchRuns` (function), `WatchPeers` (p2p),
 `WatchTasks` (task) and `WatchAgentTraffic` (debug). A stream that ends by itself, such as
 `StreamQuery`, `StreamHistory` or `StreamFindings`, is not counted: a page opens many of those
 at once, and the call limit bounds them. A test fails when a stream named `Watch*`, `Follow*` or
@@ -786,7 +790,7 @@ person with an identical method and body replay the same answer on any surface.
 - A key belongs to the client and the signed-in person that sent it, so two clients never share one. With sign-in off the scope also holds a keyed hash of the write token the call sent (`Ahto-Write`), so two callers behind one address with different tokens do not see each other's answers. Callers behind one address with the same token still share keys; turn sign-in on to separate them.
 - A key covers one call. A JSON-RPC batch makes several, so the second call under the key is refused.
 - A bad key in a WebSocket or MQTT call is refused with `invalid_argument`. A WebSocket call that names a binary `format` takes no key.
-- The kept answer is the same body. A WebSocket or MQTT answer has no replay marker.
+- The kept answer is the same body. An answer over JSON-RPC, GraphQL, MCP, WebSocket or MQTT has no replay marker.
 
 #### The CLI sends keys
 
@@ -795,6 +799,8 @@ The `ahto` commands that call a gateway over gRPC send a key on every write (eve
 When the gateway answers again the CLI prints `already applied; showing the first result` on stderr and adds `"replayed": true` to `-o json` output; a key still running says `the same request is still running; try again shortly`, and a key used for another request says `this key was used for a different request; use a new key`. Neither the key nor the write token is logged or printed, also with `--log-level debug`.
 
 Reads and streams ignore the key, and so do the sign-in service and calls that carry a secret: no row is ever written for them.
+
+Of `ClaimRole`, `TakeOverRole`, `ReleaseRole` and `NoteRole` the gateway keeps the key and not the answer, because a role's record is private to the role. A repeat gets `failed_precondition` with reason `answer_expired`, which means that the first call was applied: a note is written, and nothing is written twice. Who lost the answer of a claim waits until the lease lapses (at most 120 s) and claims again with a new key. Answers an older ahto kept for these calls are cleared when the gateway starts, and every record file from before is written anew once, also one that shows no such answer now, because one that aged out can have left its bytes. None stay in it. That one start can take some seconds longer (6 s for a full record); a new file is not written anew. If it fails, on a full disk say, the gateway starts all the same, logs a warning and tries again at the next start.
 
 #### The record survives a restart
 

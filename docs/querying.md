@@ -29,8 +29,8 @@ Four macros save the joins most questions need:
 | Macro | Gives | Columns |
 |---|---|---|
 | `files_at(tree_oid)` | the files under a root tree, as `git ls-tree -r` | `path`, `mode`, `kind`, `oid` |
-| `head_tree(repo_id)` | the root tree of the default branch in the last crawl (one value) | |
-| `head_files(repo_id)` | `files_at(head_tree(repo_id))` | `path`, `mode`, `kind`, `oid` |
+| `head_tree(repo)` | the root tree of the default branch in the last crawl (one value); `repo` as in `commits_of` | |
+| `head_files(repo)` | the files of `head_tree(repo)`, from `tree_files` when it has every head | `path`, `mode`, `kind`, `oid` |
 | `commits_of(repo)` | the commits a repository reaches, every crawled branch's; `repo` is an id, or a name such as `owner/name` when it is a literal | the columns of `commits` |
 | `commits_of(repo, 'head')` | the commits the default branch of the last crawl reaches, what `git log` lists at `HEAD`; `commits_of(NULL, 'head')` is every repository's, so group on `repo_id` | `repo_id` and the columns of `commits` |
 
@@ -39,12 +39,13 @@ A repository has three names, and every table and surface agrees on them: its id
 UUID, the only key in the other tables), its name (`repositories.display_name`, such as
 `github.com/golang/go`, or the folder name of a local repository; the `name` of
 `source_list_repositories` and the REPOSITORY column of `ahto repo list`) and its identity key
-(`repositories.identity_key`, what `ahto crawl` prints). Every `repo` argument, `--repo` and
-`commits_of` takes any of them, and the end of a name (`golang/go`) when it is unique. In SQL,
+(`repositories.identity_key`, what `ahto crawl` prints). Every `repo` argument, `--repo`, `commits_of`,
+`head_tree` and `head_files` takes any of them, and the end of a name (`golang/go`) when it is unique. In SQL,
 to go from a name to the tables: `repo_id IN (SELECT repo_id FROM repositories WHERE display_name
 LIKE '%/go')`.
 
-A name that is more than one repository's is an invalid argument; name one by its id. A name
+A name that is more than one repository's is an invalid argument; name one by its id. So is a name or an
+id written as a literal that is no repository of the lake. A name
 that is not a literal (a column, a subquery) must be an id.
 
 `kind` is `file`, `exec`, `symlink`, `gitlink` or `other`; `oid` is the blob, or the commit
@@ -94,7 +95,7 @@ change with its file (`co_change`) and the CVE or GHSA fix commits among the com
 changed its file (`security`); `impact` gives what a change reaches: a diff or `paths`
 from the commit, a symbol (`name`, such as `Server.Close`) or a file or folder (`path`). With `signatures=yes`, each `symbol` row of `impact` also has `signature` (the declaration as written up to its body, such as `func (s *Server) Open(ctx context.Context, name string) (*Engine, error)`; when the file text is not in the lake, the name and the parameters and results only), `exported` (visible outside its file or package by the language's rule: Go upper-case, TypeScript and JavaScript `export`); the other rows, and every row without `signatures=yes`, leave the two empty. The language is the path's extension.
 `relevant_tests` takes the same inputs (and `reaches=yes`, which fills a `reaches` column with the changed files each test is linked to) and gives the tests to run, each with its
-command: `go test`, `pytest`, `cargo test` (with `--manifest-path` of the nearest Cargo.toml when the crate is not at the root) or `cd <package> && npx vitest run` or `npx jest` for a JS or TS test file (only when a config or package.json shows the runner, else empty; an `it()` or `test()` whose title is plain words adds `-t '<title>'`). For Java and Kotlin it gives `gradle test --tests '*.Class[.method]'` or `mvn test -Dtest=Class[#method]`, for C# `dotnet test --filter 'FullyQualifiedName~Class[.method]'`, and for C and C++ `ctest -R <file>`, each from the folder of the nearest build file (build.gradle, pom.xml, a .csproj, CMakeLists.txt); a name that is not plain words adds no filter, and a path that is not plain gives no command. A Rust `#[test]` in a `mod tests` inside `src` counts as a test, and a `use foo::add` in `tests/*.rs` reaches `add` in another crate's `src`. A relative JS or TS import (`./a`, `../lib/a.js`) links a test to what it imports. Lakes made before this need a re-parse of Rust, JS and TS files for the new rows. `ahto check affected` runs them for the working tree's change
+command: `go test`, `pytest`, `cargo test` (with `--manifest-path` of the nearest Cargo.toml when the crate is not at the root) or `cd <package> && npx vitest run` or `npx jest` for a JS or TS test file (only when a config or package.json shows the runner, else empty; an `it()` or `test()` whose title is plain words adds `-t '<title>'`). For Java and Kotlin it gives `gradle test --tests '*.Class[.method]'` or `mvn test -Dtest=Class[#method]`, for C# `dotnet test --filter 'FullyQualifiedName~Class[.method]'`, and for C and C++ `ctest -R <file>`, each from the folder of the nearest build file (build.gradle, pom.xml, a .csproj, CMakeLists.txt); a name that is not plain words adds no filter, and a path that is not plain gives no command. A Rust `#[test]` in a `mod tests` inside `src` counts as a test, and a `use foo::add` in `tests/*.rs` reaches `add` in another crate's `src`. A relative JS or TS import (`./a`, `../lib/a.js`) links a test to what it imports. A Swift `@Test` function, in any file, counts as a test, as does a `test...` method of an `XCTestCase` in a test file; Swift rows give no command. A bare Swift call or type name (`add(1)`, `Circle(radius: 1)`) reaches a top-level definition anywhere in the same Swift Package Manager module (`Sources/<Module>/`), and from that module's tests (`Tests/<Module>Tests/`); outside that layout only the same folder is linked. Visibility is not read, so a `fileprivate` name can match from another file. Lakes made before this need a re-parse of Rust, JS and TS files for the new rows; Swift files are parsed by the first `ahto parse` or crawl of a version that reads Swift. `ahto check affected` runs them for the working tree's change
 ([checks](checks.md#run-the-tests-a-change-reaches)). `explain_change` says why code is as it is: a symbol's definition, and
 for a symbol or a path the commits that changed it and who owns it; for a diff, the same
 for every symbol and file the diff touches. An unknown name or path gives one `not_found` row, not an empty

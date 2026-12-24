@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -93,6 +94,10 @@ func openRecords(ctx context.Context, tbl record.Table, set Idempotency, log zer
 	r := &recordStore{tbl: tbl, set: set, epoch: hex.EncodeToString(e[:]), start: time.Now(), log: log, lost: map[string]struct{}{}, clock: time.Now}
 	var err error
 	if r.secret, err = tbl.Secret(ctx); err != nil {
+		return nil, err
+	}
+	// A file an older ahto wrote may hold answers this one would not keep.
+	if err := tbl.ClearMethods(ctx, lessonMethods); err != nil {
 		return nil, err
 	}
 	tot, err := tbl.Totals(ctx)
@@ -291,7 +296,7 @@ func (r *recordStore) forgetAnswer(ctx context.Context, scope string, n int64) e
 }
 
 // settle makes a pending row done with its answer, after the call returned success. An
-// answer over a sixteenth of max_bytes is not kept: the row is done and its answer gone,
+// answer over a sixteenth of max_bytes, or one that is not ok to keep, is not kept: the row is done and its answer gone,
 // so a repeat is answer_expired and never a second apply. Then the oldest answers go
 // until the answers fit in max_bytes.
 func (r *recordStore) settle(ctx context.Context, scope string, answer []byte, ok bool) error {
@@ -457,6 +462,7 @@ type idemClaim struct {
 	ctx    context.Context
 	scope  string
 	caller string
+	keep   bool // the answer may be kept: false for a role's own calls (lessonMethods)
 	done   bool
 }
 
@@ -493,7 +499,7 @@ func (g *Gateway) claim(ctx context.Context, v *visit, surface, person, token st
 	if err != nil {
 		return nil, nil, status.Errorf(codes.Internal, "idempotency: %v", err)
 	}
-	c := &idemClaim{rec: r, ctx: g.ctx, scope: scope, caller: caller}
+	c := &idemClaim{rec: r, ctx: g.ctx, scope: scope, caller: caller, keep: !slices.Contains(lessonMethods, rpc.FullMethod())}
 	switch kind {
 	case recordNew:
 		return c, nil, nil
@@ -572,7 +578,7 @@ func (c *idemClaim) finish(out proto.Message) {
 	if b == nil { // an empty answer is still an answer
 		b = []byte{}
 	}
-	if err := c.rec.settle(c.ctx, c.scope, b, err == nil); err != nil {
+	if err := c.rec.settle(c.ctx, c.scope, b, err == nil && c.keep); err != nil {
 		// The row is still pending under this epoch, which a repeat would read as a call
 		// that still runs (Aborted for ever). The change is there: lose it, so a repeat
 		// gets operation_outcome_unknown.

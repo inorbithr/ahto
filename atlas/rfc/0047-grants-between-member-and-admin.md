@@ -1224,6 +1224,8 @@ network). Preset `phone` = `read` + `phone.link`. `ParseAgentGrants` refuses onl
 | --- | --- |
 | `phone.link` | `PublishItems`, `WatchLink`, `PublishDetail`, `ResolveAnswer`, `ListPhones` (RFC 0052) |
 
+Since 2026-12-24 it also meets `PictureService.Make` and `Check` (RFC 0060, status log).
+
 Built: `src/internal/grants` row and bit, `src/identity` (`RolePhoneLink`, preset), the options
 and phonelink protos with regenerated SDKs, `docs/identity.md`, `docs/mcp.md`, `docs/grants.md`,
 the `--grants` help. Tests: `TestPhoneLinkGrant`, `TestEveryRpcAuthorize`, `TestParseAgentGrants`.

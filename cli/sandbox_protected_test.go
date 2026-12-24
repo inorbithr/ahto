@@ -119,6 +119,7 @@ var protectedSettings = []string{
 	"agents.dispatch.peers.*.ca_file",
 	"debug.ingest.token_file",
 	"debug.path",
+	"history.path",
 	"identity.owner_key_file",
 	"identity.sso.github.client_secret_file",
 	"identity.sso.google.client_secret_file",
@@ -126,6 +127,7 @@ var protectedSettings = []string{
 	"lake.git.credentials.*.password.file",
 	"lake.locations.*.dir",
 	"lake.webhook.secret_file",
+	"mail.smtp.password.file",
 	"monitors.dir",
 	"p2p.dir",
 	"p2p.networks.*.audit.dir",
@@ -202,7 +204,7 @@ func TestSandboxCertificates(t *testing.T) {
 			cfg.SetDefaults(config.Test)
 			cfg.Agents.OSSandbox.Read = []string{certs}
 			c.change(&cfg)
-			if _, err := sandboxStart(cfg, work, "", []string{"x"}); (err != nil) != c.refused {
+			if _, _, err := sandboxPolicy(cfg, work, ""); (err != nil) != c.refused {
 				t.Errorf("refused %v, want %v: %v", err != nil, c.refused, err)
 			}
 		})

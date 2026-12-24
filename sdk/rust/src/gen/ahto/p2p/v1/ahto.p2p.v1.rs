@@ -882,6 +882,24 @@ pub struct PublishItemsRequest {
     /// The peer ids of the phones the app has pinned: the only phones served.
     #[prost(string, repeated, tag="6")]
     pub paired_peers: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Why items of resolved_ids closed, at most one entry each. An id that is not in
+    /// resolved_ids too is refused.
+    #[prost(message, repeated, tag="7")]
+    pub resolved: ::prost::alloc::vec::Vec<ResolvedItem>,
+}
+/// ResolvedItem says why an item closed. It never says who closed it.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ResolvedItem {
+    /// The item id, as in resolved_ids.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    /// Why, in snake case: answered, dismissed, withdrawn, replaced, agent_gone or expired. The
+    /// gateway empties any other word. Empty reads as closed, no reason known.
+    #[prost(string, tag="2")]
+    pub why: ::prost::alloc::string::String,
+    /// The id of the item that took its place, or empty.
+    #[prost(string, tag="3")]
+    pub replaced_by: ::prost::alloc::string::String,
 }
 /// PublishItemsResponse is the output of PublishItems.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1271,6 +1289,10 @@ pub struct ItemsUpdate {
     /// Items to remove.
     #[prost(string, repeated, tag="4")]
     pub resolved_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Why items of resolved_ids closed, when the app said so. Left out of an update that would
+    /// not fit one frame with it.
+    #[prost(message, repeated, tag="5")]
+    pub resolved: ::prost::alloc::vec::Vec<ResolvedItem>,
 }
 /// PublishAgentsRequest is the input of PublishAgents.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1854,6 +1876,10 @@ pub struct PhoneOffers {
     /// p2p.phone.requests is off, because the phones are then sent an empty PhoneOffers.
     #[prost(bool, tag="9")]
     pub artifact_comment: bool,
+    /// The Mac's screen is locked, so it takes no request now: the lists are empty for that and not because
+    /// everything is switched off. The app sets it. It says nothing of a Mac that sleeps.
+    #[prost(bool, tag="10")]
+    pub mac_locked: bool,
 }
 /// PhoneState is what happened to a phone's connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]

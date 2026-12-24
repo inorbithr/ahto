@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/childenv"
 )
 
 // Login is a user name and a password or token for an https remote, and where it came
@@ -336,7 +338,7 @@ func credentialInput(t Target, username, password string) (string, error) {
 // config, no prompts on the terminal or in a window.
 // The whole environment is passed on purpose: the user's credential helpers read their own variables.
 func userGitEnv() []string {
-	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+	env := slices.DeleteFunc(childenv.Strip(os.Environ()), func(kv string) bool {
 		k, _, _ := strings.Cut(kv, "=")
 		return k == "GIT_ASKPASS" || k == "SSH_ASKPASS" || k == "GIT_TERMINAL_PROMPT" || k == "GCM_INTERACTIVE"
 	})
@@ -362,7 +364,7 @@ func fromCLI(ctx context.Context, prog, user, host string, args ...string) []Fou
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // a fixed program found in PATH, arguments as a list
 	// The whole environment on purpose: gh and glab read their own login variables and config paths.
-	cmd.Env, cmd.Dir = append(os.Environ(), "GH_PROMPT_DISABLED=1", "NO_COLOR=1", "GLAB_NO_PROMPT=1"), neutralDir()
+	cmd.Env, cmd.Dir = append(childenv.Strip(os.Environ()), "GH_PROMPT_DISABLED=1", "NO_COLOR=1", "GLAB_NO_PROMPT=1"), neutralDir()
 	out, err := cmd.Output()
 	tok := strings.TrimSpace(string(out))
 	if err != nil || tok == "" || strings.ContainsAny(tok, " \n") {

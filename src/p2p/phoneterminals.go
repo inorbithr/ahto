@@ -64,21 +64,45 @@ func (r *termReq) take(now time.Time, n int) bool {
 	return true
 }
 
-// offerTerm queues a terminal frame, counted until the phone's writer has taken it.
+// offerTerm queues a terminal frame. Output is counted until the phone's writer has taken it. A
+// frame that ends a request is not: a refusal must not take the place of another terminal's output.
 func (c *PhoneConn) offerTerm(frame []byte) bool {
-	c.termQueued.Add(1)
+	n := termOutput(frame)
+	c.termQueued.Add(n)
 	if c.offer(frame) {
 		return true
 	}
-	c.termQueued.Add(-1)
+	c.termQueued.Add(-n)
 	return false
 }
 
-// termTaken is called by the writer after it wrote f: a terminal frame is no longer queued.
+// termTaken is called by the writer after it wrote f: terminal output is no longer queued.
 func (c *PhoneConn) termTaken(f []byte) {
 	if len(f) > 0 && f[0] == tagTermFrame {
-		c.termQueued.Add(-1)
+		c.termQueued.Add(-termOutput(f))
 	}
+}
+
+// termOutput is 1 for an encoded terminal frame that goes on, 0 for one that ends its request. It
+// steps over the fields and decodes none.
+func termOutput(frame []byte) int32 {
+	_, _, n := protowire.ConsumeTag(frame)
+	b, _ := protowire.ConsumeBytes(frame[max(n, 0):])
+	for len(b) > 0 {
+		num, typ, n := protowire.ConsumeTag(b)
+		if num == 8 { // TerminalFrame.end: a value it does not have is not on the wire
+			return 0
+		}
+		if n < 0 {
+			break
+		}
+		m := protowire.ConsumeFieldValue(num, typ, b[n:])
+		if m < 0 {
+			break
+		}
+		b = b[n+m:]
+	}
+	return 1
 }
 
 // encodeTermFrame is the PhoneFrame holding f, built in one allocation: the field's tag and

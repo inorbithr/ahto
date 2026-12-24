@@ -141,9 +141,9 @@ func TestTablesOfManyItems(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			TimeFitsSize(t, n, func(n int) time.Duration {
-				src, t0 := []byte(c.src(n)), time.Now()
-				r := Parse("Rust", src, Options{Tables: true})
-				d := time.Since(t0)
+				src := []byte(c.src(n))
+				var r *Result
+				d := OwnTime(func() { r = Parse("Rust", src, Options{Tables: true}) })
 				fns, tests := 0, 0
 				for i := range r.Symbols {
 					if r.Symbols[i].Kind == "function" {
