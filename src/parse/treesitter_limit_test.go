@@ -163,26 +163,3 @@ func TestTablesOfManyItems(t *testing.T) {
 		})
 	}
 }
-
-// longChain parses one item n and 4n times and fails when the time grows with the square of n.
-func longChain(t *testing.T, lang, before, item, after string) {
-	t.Helper()
-	took := func(n int) time.Duration {
-		src, best := []byte(before+strings.Repeat(item, n)+after), time.Duration(0)
-		for range 3 {
-			t0 := time.Now()
-			r := Parse(lang, src, Options{Tables: true})
-			if d := time.Since(t0); best == 0 || d < best {
-				best = d
-			}
-			if r.Status != lake.ParseOK || len(r.Calls) != n {
-				t.Fatalf("status %s, %d calls, want %d", r.Status, len(r.Calls), n)
-			}
-		}
-		return best
-	}
-	const n = 60000
-	if small, large := took(n), took(4*n); large > 9*small {
-		t.Errorf("four times the calls took %.1f times as long (%s, %s)", float64(large)/float64(small), small, large)
-	}
-}

@@ -117,3 +117,40 @@ stub before, the real program after. No other script in `scripts/` searches a bu
 
 A pull request did not show it because `install:test` runs only when its own six inputs change. That stays:
 the result no longer depends on what the program contains.
+
+# Addendum 2026-12-24: the Swift chain test was too big for its runner
+
+Diagram: none (one test, no part changed)
+
+`TestSwiftLongChain` parses a chain of 60,000 calls and one of 240,000 and fails when the second takes more than nine
+times as long. In `test:noir` it went red twice: 11.7 times, then 13.4 times (1.26 s and 16.89 s). Both runs were of
+one pull request that changes nothing in the parser, and the test passed in the other test step of the same runs.
+
+**Is the parser at fault? No.** On a Linux server with the race detector, best of three:
+
+| Calls | Time | Bytes per call |
+| --- | --- | --- |
+| 60,000 | 0.96 s | 2,039 |
+| 120,000 | 1.86 s | 2,043 |
+| 240,000 | 3.90 s | 2,035 |
+| 480,000 | 8.40 s | 2,021 |
+
+Two processors and a memory limit of 1.5 GB give the same, and so does JavaScript. The test itself holds 3.3 GB at its
+peak with the race detector, on a runner that compiles other packages beside it. That this shortage made the large
+size slow is the likely cause and not proven: the runner's memory was not recorded.
+
+**What it did not see.** What makes such a chain slow is a look at the text before each call, which holds all calls
+before it. `maxReceiver` stops that look at 1,024 bytes. With names of one letter there is little text to look at, so
+a chain of 15,000 and 60,000 calls passes with the limit taken out.
+
+**Changed.** The called name has 200 letters, and the chain 4,000 and 16,000 calls. The test uses `TimeFitsSize`, as
+its neighbours do, which times both sizes again on a busy machine; its own copy of that is gone. The factor nine stays.
+`TestSwiftDeepChain` keeps a chain of 60,000 calls, without a clock.
+A fast search through the text is still too quick for the clock (7.6 times), so the test also asks `receiver` for its limit.
+
+| | before | now |
+| --- | --- | --- |
+| Time, race detector, two processors | 14.4 s | 0.6 s |
+| Peak memory | 3.3 GB | 0.35 GB |
+| Beside four busy loops on the same two processors | not run | 5 of 5 pass |
+| `maxReceiver` taken out | not run | fails |
