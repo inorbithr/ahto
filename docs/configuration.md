@@ -391,7 +391,8 @@ mail:
   `SSL_CERT_FILE` also works).
 - `password` says where the password is, never what it is, like the other secrets. It is
   read for every send, so a new one needs no restart. The variable named by `env` is
-  taken away from every program ahto starts, until a restart; give it a name of its own.
+  taken away from every program the gateway starts, until a restart; give it a name of its own. `file` is the
+  better choice: another program of the same user can often read ahto's own environment.
   A password file is protected from sandboxed programs.
 - No web page and no API saves any `mail.*` key: set them in the config file or with
   `AHTO_MAIL_...` variables ([`.env.example`](../.env.example)).

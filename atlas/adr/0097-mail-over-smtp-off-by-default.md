@@ -28,16 +28,17 @@ Found on 2026-12-24: the repository had no SMTP client, no mail helper and no ad
 - **TLS only.** `starttls` (port 587) or `implicit` (port 465), TLS 1.2 or newer, the certificate
   checked against the configured host. There is no plain mode and no setting to skip the check.
 - **The password is an `adapters.Secret`** and is read for each send. `childenv` now withholds the
-  variable it names from every program the gateway starts, also where a checks file or an agent list
-  names it. The withholding is for the whole process and lasts until a restart. The variable is not
+  variable it names from every program the gateway starts, also where an agent list names it. Commands a person
+  runs by hand, such as `ahto setup`, start their programs as before. The withholding is for the whole process and lasts until a restart. The variable is not
   removed from the gateway's own environment, so a restart still finds it.
-- **Errors carry no text from the server**, only the step and the reply code: a server can repeat what
-  it was sent. The package logs nothing and counts nothing.
+- **Errors carry no text from the server**, only the step, the reply code, and what is wrong with a
+  certificate in ahto's own words: a server can repeat what it was sent, and Go's certificate error
+  repeats the names in the certificate. The package logs nothing and counts nothing.
 - **Three results:** sent, not sent (cannot connect, TLS, sign-in refused, rejected) and not known.
   One more try happens only before the message is written, after a lost connection, a timeout or a
   4xx reply. A lost answer to the message is never tried again. A send takes at most 10 seconds.
 - **One plain address.** ASCII, no display name, no line break, one recipient; a subject of at most
-  200 bytes without control characters; at most 64 KiB of text and HTML.
+  200 bytes without control characters or an encoded word (`=?`); at most 64 KiB of text and HTML.
 - **No egress rules for the configured host.** The operator writes it, and it is often a relay on a
   private network. No repository and no caller can choose it, and the certificate must match it.
 - **Only the operator sets mail.** Every `mail.*` key is locked in the settings UI and API, and the

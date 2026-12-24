@@ -35,8 +35,9 @@ func build(from string, m Message, now time.Time) ([]byte, error) {
 	if err := CheckAddress(m.To); err != nil {
 		return nil, fmt.Errorf("the recipient: %w", err)
 	}
-	if len(m.Subject) > maxSubject || strings.ContainsFunc(m.Subject, unicode.IsControl) {
-		return nil, fmt.Errorf("the subject: over %d bytes, or with a control character", maxSubject)
+	// "=?" starts an encoded word: the reader's program would show other text than ahto checked.
+	if len(m.Subject) > maxSubject || strings.Contains(m.Subject, "=?") || strings.ContainsFunc(m.Subject, unicode.IsControl) {
+		return nil, fmt.Errorf("the subject: over %d bytes, or with a control character or =?", maxSubject)
 	}
 	if m.Text == "" || len(m.Text)+len(m.HTML) > maxBody {
 		return nil, errors.New("the body: no text, or over 64 KiB")

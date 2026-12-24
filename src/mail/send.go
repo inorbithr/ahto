@@ -48,7 +48,8 @@ const (
 )
 
 // Result is what a send came to. Err is nil when it was sent; it never holds the
-// password, the recipient or the server's reply text, only the reply's code.
+// password, the recipient, or text of the server's: only a reply's code, and what is wrong with a
+// certificate in ahto's words.
 type Result struct {
 	Outcome Outcome
 	Class   Class
@@ -207,7 +208,7 @@ func fail(ctx context.Context, step string, class Class, err error) (Result, boo
 	case errors.As(err, &reply):
 		return notSent(class, fmt.Errorf("mail: %s: the server answered %d", step, reply.Code)), reply.Code/100 == 4 && class != ClassTLS
 	case errors.As(err, &cert):
-		return notSent(ClassTLS, fmt.Errorf("mail: %s: %w", step, cert)), false
+		return notSent(ClassTLS, fmt.Errorf("mail: %s: %s", step, certProblem(cert.Err))), false
 	case errors.As(err, &record):
 		return notSent(ClassTLS, fmt.Errorf("mail: %s: the server does not speak TLS here", step)), false
 	case errors.As(err, &timeout) && timeout.Timeout():
@@ -218,4 +219,23 @@ func fail(ctx context.Context, step string, class Class, err error) (Result, boo
 		return notSent(ClassConnect, fmt.Errorf("mail: %s: %w", step, network)), true
 	}
 	return notSent(class, fmt.Errorf("mail: %s failed", step)), false
+}
+
+// certProblem says what is wrong with the server's certificate in fixed words. Go's own text
+// holds the names in the certificate, which whoever answers on the way there can write.
+func certProblem(err error) string {
+	var (
+		name    x509.HostnameError
+		signer  x509.UnknownAuthorityError
+		invalid x509.CertificateInvalidError
+	)
+	switch {
+	case errors.As(err, &name):
+		return "the certificate is not for mail.smtp.host"
+	case errors.As(err, &signer):
+		return "the certificate is signed by an authority this system does not trust"
+	case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
+		return "the certificate has expired or is not valid yet"
+	}
+	return "the certificate was refused"
 }

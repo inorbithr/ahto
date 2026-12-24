@@ -129,7 +129,7 @@ func (s Settings) CheckOrigin(origins []string) error {
 	return errors.New("mail.link_origin: not one of protocol.origins")
 }
 
-// Withhold keeps the variable that holds the password from every program ahto starts.
+// Withhold keeps the variable that holds the password from every program the gateway starts.
 // Call it as soon as the settings are loaded.
 func (s Settings) Withhold() { childenv.Withhold(s.SMTP.Password.Env) }
 

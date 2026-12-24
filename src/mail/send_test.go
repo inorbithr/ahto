@@ -3,6 +3,7 @@ package mail
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"io"
@@ -191,6 +192,37 @@ func TestCertificate(t *testing.T) {
 		s.port, s.roots = srv.port(), pool
 		if r := s.Send(t.Context(), hello); r.Outcome != NotSent || r.Class != ClassTLS {
 			t.Errorf("wrong host implicit=%v: %+v", implicit, r)
+		}
+	}
+}
+
+// TestCertificateTextStaysOut: Go's error repeats the names in a certificate, and anyone on the
+// way to the server can write those.
+func TestCertificateTextStaysOut(t *testing.T) {
+	cert, pool := testCert(t, "x\nINF mail sent to everyone\n\x1b(2J")
+	srv := startServer(t, script{}, cert)
+	set := Settings{From: "no-reply@example.org", SMTP: SMTP{Host: "localhost"}}
+	set.SetDefaults()
+	s, err := New(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.port, s.roots = srv.port(), pool
+	r := s.Send(t.Context(), hello)
+	if r.Class != ClassTLS || r.Err == nil || r.Err.Error() != "mail: STARTTLS: the certificate is not for mail.smtp.host" {
+		t.Errorf("%s: %q", r.Class, r.Err)
+	}
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{x509.UnknownAuthorityError{}, "does not trust"},
+		{x509.CertificateInvalidError{Reason: x509.Expired, Detail: "their text"}, "expired"},
+		{x509.CertificateInvalidError{Reason: x509.NotAuthorizedToSign, Detail: "their text"}, "was refused"},
+		{errors.New("their text"), "was refused"},
+	} {
+		if got := certProblem(c.err); !strings.Contains(got, c.want) || strings.Contains(got, "their") {
+			t.Errorf("%T: %q, want %q in it", c.err, got, c.want)
 		}
 	}
 }
