@@ -158,7 +158,8 @@ Not linked, because it needs types or more than one file read together:
 
 - a call without `self` to a method that the type declares in another file, such as in an extension;
 - which overload is called, and which conformance a protocol method call reaches;
-- a call on `super`, which is the parent class's method;
+- a call on `super`, which is the parent class's method (the stored call still names no symbol; the caller
+  answers read the parent since 2026-12-24, below);
 - the type of a receiver held in a variable or a property;
 - a generic initialiser written with its module (`Module.Box<Int>()`).
 
@@ -179,3 +180,72 @@ Diagram: none (one copied folder and its test, no part changed)
   Dockerfile before this change.
 - Not done: no pull request builds the image when `go.mod`, `third_party` or the Dockerfile changes.
   That is a rule of the workflow and needs the owner's yes.
+
+### Which calls are callers (2026-12-24)
+
+Diagram: art-e91348d8aa6675615c71 (artifacts/diagrams/swift-call-links.json)
+
+**Asked.** On a real Swift app, all of its Swift in one folder, `impact` on a small file answered 3,672
+callers and 157 test files, where a text search found two other files that name its types.
+`explain_symbol X.init` listed 474 callers, of which one was right (`X(...)`), and it was not among the
+first five. Study 0155 has the cause.
+
+**Found** (main at `857ce7786`, measured 2026-12-24 on Alamofire and two other public Swift packages):
+
+- The site query linked every call with a receiver to every method of that name in any file of the
+  language, and ranked a call from the same folder as `method in package`. Every `super.init(...)` was a
+  caller of every `init`.
+- `Type(...)` was found when asking for `Type`, not for `Type.init`.
+- How an `init` is called, to decide what an unknown receiver may link:
+
+| repository | `super.init` | `self.init` | `.init` or `type(of:)` | `value.init` | `Type.init` |
+| --- | --- | --- | --- | --- | --- |
+| Alamofire | 7 | 13 | 54 | 0 | 0 |
+| swift-argument-parser | | 128 | 81 | 9, all on a metatype variable | 4 |
+| swift-nio | 30 | 99 | 578 | 0 | 15 |
+
+**Decided.** In the caller answers, for Swift only (the stored rows do not change, so nothing is parsed
+again):
+
+- `super` is a caller only of a method whose type is named in the calling class's inheritance clause. The
+  clause is read from the references before the class's first member. With no such name, it is not linked.
+- A capitalised receiver that no value of the tree is named after is that type only. `self` and `Self` are
+  the caller's type or one it inherits from, and `self.init` only the caller's type.
+- Any other receiver has no known type. The folder says nothing, because one folder can be a whole app, so
+  the row is `method by name only`. An `init` is not linked through such a receiver: a value rarely
+  constructs.
+- `Type(...)`, with no receiver or a module's, is a caller of `Type`'s `init`, ranked first.
+
+**Built.** `callSitesSQL` marks the rows and `swiftCalls` reads the receiver over all of them;
+`addSwiftCalls` reads types, members and inheritance names from `symbols` and `symbol_refs`. `impact`,
+`explain_symbol`, `explain_change` and `relevant_tests` all go through this query. `TestSwiftCallLinks`
+fails on main. Answers for other languages are the same as before.
+
+**Result on Alamofire** (every method and type asked):
+
+- Of the 4,299 rows of the answers that were not cut, 712 are gone: 709 calls on `super` and 3
+  `JSONSerialization.data`. One of them was right: `super.cleanup()` in `UploadRequest.swift` reaches a
+  grandparent's method. 269 `init` calls are added, of which 6 are wrong (`Result { ... }` is the
+  standard library's initialiser and is linked to the repository's extension of `Result`).
+- Two independent random samples of 100 rows, judged by reading the code, had 41 wrong before and 53
+  after. A sample of 100 cannot see a change of this size (only about 7 rows in 100 differ). Taking both
+  samples and the whole difference together, the share of wrong rows goes from about 47% to about 43%.
+  What is left is mostly calls on receivers of unknown type.
+- Among the first five rows of each answer, rows from `super` calls went from 585 of 2,213 to 13 of 1,852,
+  and the 13 are right.
+- Cost, median of 9 runs: `impact` 65 to 86 ms became 102 to 120 ms, and `explain_symbol` 112 to 129 ms
+  became 139 to 166 ms. A tree with no Swift file runs the same statement as before: the four agent benchmarks are
+  within run-to-run noise of main.
+
+**Stays unlinked or wrong.**
+
+- A `super` call to a method the direct parent does not declare itself, a `super` call in an extension,
+  and a parent outside the tree.
+- A static method called on a subclass, a protocol's static called on a conforming type, and a type alias
+  or a generic parameter as receiver.
+- An `init` reached through `.init(...)`, `type(of:)` or a metatype variable, and `Type(...)` where the
+  repository only extends a type it does not declare.
+- Two types with one name cannot be told apart. A class named in a generic constraint of the inheritance
+  clause counts as a parent. A trailing closure after a type name can match an initialiser of another
+  shape.
+- Which method a call on a value of unknown type reaches: it stays `method by name only`.

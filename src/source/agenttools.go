@@ -628,7 +628,8 @@ QUALIFY row_number() OVER (ORDER BY s.kind = 'field', `+isTest("f.path")+`, f.pa
 // import), else by the name alone (method by name only). One type is known without a
 // type checker: a Go parameter's, written in the caller's signature. A method call on a
 // parameter of the method's type ranks first (method of a parameter of its type), and one
-// on a parameter of another type (t.Run with t *testing.T) is not a caller.
+// on a parameter of another type (t.Run with t *testing.T) is not a caller. A Swift
+// receiver is read before this, in callSitesSQL (swiftCalls).
 var callersSQL = `SELECT d_path, d_line, d_name, path, line, caller, ckind,
   CASE near WHEN 1 THEN 'method in package' WHEN 2 THEN 'method via an import' WHEN 3 THEN 'method by name only' ELSE how END AS how, near, start_byte
 FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0 END AS how,
@@ -645,10 +646,17 @@ FROM cc LEFT JOIN us ON us.blob_oid = cc.blob_oid AND us.idx = cc.caller_idx) WH
 // di, the files that import a definition's directory, only matters to a method (near0 is
 // 0 for anything else), so it reads the imports of methods' directories only. A name
 // (nameIs) is the one name every row of d has, written into the query as a constant.
+// A tree with Swift files adds Type(...) and then reads what a Swift receiver says
+// (swiftCalls) over all of these rows.
 func callSitesSQL(l langs, name string, h headBlobs) string {
-	sel := func(where string) string {
+	// Swift's rules also read the name the call is by.
+	var callee string
+	if l.sw {
+		callee = " c.callee,"
+	}
+	sel := func(on, filter, where string) string {
 		return `SELECT d.path AS d_path, d.line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
-  d.container AS d_container, cf.path, c.start_line::BIGINT AS line, c.start_byte, c.blob_oid, c.caller_idx, c.qualifier, c.resolution,
+  d.container AS d_container, cf.path, c.start_line::BIGINT AS line, c.start_byte, c.blob_oid, c.caller_idx, c.qualifier, c.resolution,` + callee + `
   CASE WHEN c.resolution = 'same_file' THEN 'same_file' WHEN c.resolution = 'import' THEN 'import'
     WHEN d.container IS NULL AND c.qualifier IS NOT NULL THEN 'module path'
     WHEN d.container IS NULL THEN 'package' ELSE 'method' END AS how0,
@@ -656,15 +664,94 @@ func callSitesSQL(l langs, name string, h headBlobs) string {
     WHEN ` + dirOf("cf.path") + ` = d.dir THEN 1
     WHEN di.blob_oid IS NOT NULL THEN 2
     ELSE 3 END AS near0
-FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
+FROM d JOIN calls c ON c.callee = ` + on + ` JOIN f cf ON cf.oid = c.blob_oid
 LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '' AND container IS NOT NULL) dd
   JOIN imports i ON ` + importRow + ` AND ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
-WHERE d.kind <> 'field'` + nameIs("c.callee", name) + h.in("c.blob_oid") + ` AND ` + where
+WHERE d.kind <> 'field'` + filter + ` AND ` + where
 	}
+	named := nameIs("c.callee", name) + h.in("c.blob_oid")
+	byName := func(where string) string { return sel("d.name", named, where) }
 	base := `(` + useOf("c", "cf.path") + `
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')
     AND ` + extOf("cf.path") + ` = ` + extOf("d.path") + `))`
-	return sel(base) + langBranches(sel, "c", "cf.path", base, l)
+	out := byName(base) + langBranches(byName, "c", "cf.path", base, l)
+	if !l.sw {
+		return out
+	}
+	// Type(...) calls an init of Type. The call names the type, not init, so this branch
+	// reads every call of the tree: the head uses of the name do not hold it.
+	if name == "" || name == "init" {
+		out += "\nUNION ALL\n" + sel("d.container", "", swiftConstructs())
+	}
+	return swiftCalls(out)
+}
+
+// swiftConstructs is the rule of Type(...): a call by the name of a type the tree declares
+// (swt, of addSwiftCalls), with no receiver or a module's, is a call of that type's init.
+// Its rows are told from the others by their callee, which swiftCalls reads in how0.
+func swiftConstructs() string {
+	exts := filerole.ExtsSQL(filerole.SwiftExts)
+	return `d.name = 'init' AND d.kind = 'method' AND ` + extOf("d.path") + ` IN (` + exts + `) AND ` + extOf("cf.path") + ` IN (` + exts + `)
+  AND c.resolution IN ('none', 'same_file') AND (c.qualifier IS NULL OR regexp_matches(c.qualifier, '(^|\.)\p{Lu}[^.]*$'))
+  AND d.container IN (SELECT name FROM swt)`
+}
+
+// addSwiftCalls adds the tables swiftCalls reads: sws, the symbols of the Swift files of
+// the tree, scanned once for all of them; swv, its capitalised value names; swt, the types
+// it declares; swm, the members of types in the files that may call (h); swp, the names in
+// the inheritance clause (the references before the first member) of each member's class.
+func addSwiftCalls(p *parts, h headBlobs) {
+	p.sql("sws", `SELECT blob_oid, idx, kind, name, container, start_byte, end_byte FROM symbols
+WHERE blob_oid IN (SELECT oid FROM f WHERE `+extOf("path")+` IN (`+filerole.ExtsSQL(filerole.SwiftExts)+`))`)
+	p.sql("swv", `SELECT DISTINCT name FROM sws WHERE kind IN ('variable', 'constant', 'field') AND regexp_matches(name, '^\p{Lu}')`)
+	p.sql("swt", `SELECT DISTINCT name FROM sws WHERE kind IN ('type', 'struct')`)
+	p.sql("swm", `SELECT blob_oid, idx, container FROM sws WHERE container IS NOT NULL`+h.in("blob_oid"))
+	p.sql("swk", `SELECT m.blob_oid, m.idx, k.idx AS class, k.start_byte, k.end_byte FROM swm m
+  JOIN sws k ON k.blob_oid = m.blob_oid AND k.name = m.container AND k.kind = 'type'`)
+	p.sql("swp", `SELECT DISTINCT k.blob_oid, k.idx, x.name FROM swk k
+  JOIN (SELECT k.blob_oid, k.class, coalesce(min(n.start_byte), any_value(k.end_byte)) AS body FROM swk k
+    LEFT JOIN sws n ON n.blob_oid = k.blob_oid AND n.start_byte > k.start_byte AND n.start_byte < k.end_byte
+    GROUP BY k.blob_oid, k.class) b ON b.blob_oid = k.blob_oid AND b.class = k.class
+  JOIN symbol_refs x ON x.blob_oid = k.blob_oid AND x.symbol_idx = k.class AND x.start_byte < b.body`)
+}
+
+// swiftCalls reads a Swift receiver over the call rows sites, as far as the lake says its
+// type (the tables of addSwiftCalls). A module can be one folder and a whole app, so the
+// folder of a call says nothing. Of the calls of a Swift method by the method's name with
+// a receiver:
+//   - super is the parent class only: a type named in the calling class's inheritance
+//     clause;
+//   - a type's name (the last part capitalised, and no value of the tree has that name, as
+//     the global AF does) is that type only;
+//   - self and Self name the caller's type, or one it inherits from, but self.init only
+//     the caller's type;
+//   - any other receiver has no known type: the call is matched by name alone, and an init
+//     is not linked, since a value rarely constructs.
+//
+// Every other row is left as it is, but that Type(...) says it is a method of its type.
+func swiftCalls(sites string) string {
+	last := `regexp_extract(r.qualifier, '[^.]*$')`
+	// ranked is a call by the method's name with a receiver; construct is Type(...).
+	swift := extOf("r.d_path") + ` IN (` + filerole.ExtsSQL(filerole.SwiftExts) + `)`
+	construct := `(` + swift + ` AND suffix(r.d_name, '.init') AND (r.qualifier IS NULL OR r.resolution <> 'local')
+    AND r.how0 = 'method' AND r.callee = r.d_container)`
+	ranked := `(` + swift + ` AND r.d_container IS NOT NULL AND r.qualifier IS NOT NULL AND r.resolution IN ('local', 'none')
+    AND NOT ` + construct + `)`
+	typed := `(r.qualifier <> 'Self' AND regexp_matches(` + last + `, '^\p{Lu}') AND v.name IS NULL)`
+	sure := `CASE WHEN r.qualifier = 'super' THEN true WHEN r.qualifier IN ('self', 'Self') THEN m.idx IS NOT NULL ELSE ` + typed + ` END`
+	return `SELECT r.* EXCLUDE (callee) REPLACE (
+  CASE WHEN ` + construct + ` THEN 'method of its type'
+    WHEN ` + ranked + ` AND (` + sure + `) THEN CASE WHEN r.qualifier = 'super' THEN 'method of the parent class' ELSE 'method of its type' END
+    ELSE r.how0 END AS how0,
+  CASE WHEN ` + construct + ` THEN 0 WHEN ` + ranked + ` THEN CASE WHEN ` + sure + ` THEN 0 ELSE 3 END ELSE r.near0 END AS near0)
+FROM (` + sites + `) r
+LEFT JOIN swm m ON m.blob_oid = r.blob_oid AND m.idx = r.caller_idx AND m.container = r.d_container
+LEFT JOIN swp p ON p.blob_oid = r.blob_oid AND p.idx = r.caller_idx AND p.name = r.d_container
+LEFT JOIN swv v ON v.name = ` + last + `
+WHERE NOT ` + ranked + ` OR CASE WHEN r.qualifier = 'super' THEN p.idx IS NOT NULL
+  WHEN r.qualifier IN ('self', 'Self') THEN NOT suffix(r.d_name, '.init') OR m.idx IS NOT NULL
+  WHEN ` + typed + ` THEN ` + last + ` = r.d_container
+  ELSE NOT suffix(r.d_name, '.init') END`
 }
 
 // langBranches is the extra rows the language rules add to the base rule of a site query:
@@ -791,6 +878,9 @@ func addUses(p *parts, l langs, callers, refs bool, name string, of useFiles) {
 	}
 	var files []string
 	if callers {
+		if l.sw {
+			addSwiftCalls(p, of(query.UseCalls))
+		}
 		p.sql("cc", callSitesSQL(l, name, of(query.UseCalls)))
 		files = append(files, "SELECT blob_oid FROM cc")
 	}

@@ -2469,3 +2469,68 @@ func TestAnswerVersionStaysWhenAnotherRepositoryIsCrawled(t *testing.T) {
 	write(parsed)
 	moves("its own parse", own)
 }
+
+// TestSwiftCallLinks: what a Swift receiver says about the method a call names. super is
+// the parent class only, a type's name is that type only, self.init is the caller's type,
+// an unknown receiver is matched by name alone and never to an init, and Type(...) calls
+// Type's init. One folder holds everything, as in an app.
+func TestSwiftCallLinks(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "App/Base.swift", "class Base {\n  init() {}\n  func load() {}\n}\n", "parent")
+	gittest.Commit(t, w, "App/Row.swift", "final class Row {\n  init() {}\n  func load() {}\n  static func read() {}\n}\n", "unrelated")
+	gittest.Commit(t, w, "App/Store.swift", "struct Store {\n  static func read() {}\n}\nlet Shared = Row()\n", "another type")
+	gittest.Commit(t, w, "App/Screen.swift", `class Screen: Base {
+  var row: Row
+  override init() {
+    super.init()
+  }
+  override func load() {
+    super.load()
+  }
+  func use(thing: Thing) {
+    Store.read()
+    thing.load()
+    thing.init()
+    Shared.load()
+    let r = Row()
+  }
+}
+`, "caller")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	callers := func(name string) []string {
+		rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": name, "section": "caller"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range rows {
+			if r["section"] == "caller" {
+				out = append(out, r["path"]+":"+r["line"]+" "+r["detail"])
+			}
+		}
+		return out
+	}
+	for name, want := range map[string][]string{
+		// Line 14 is Row(), line 4 super.init(), line 12 thing.init().
+		"Base.init": {"App/Screen.swift:4 method of the parent class"},
+		"Row.init":  {"App/Store.swift:4 method of its type", "App/Screen.swift:14 method of its type"},
+		// super.load is Base's, thing.load and Shared.load have no known type.
+		"Base.load":  {"App/Screen.swift:7 method of the parent class", "App/Screen.swift:11 method by name only", "App/Screen.swift:13 method by name only"},
+		"Row.load":   {"App/Screen.swift:11 method by name only", "App/Screen.swift:13 method by name only"},
+		"Store.read": {"App/Screen.swift:10 method of its type"},
+		"Row.read":   nil,
+	} {
+		got := callers(name)
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.EqualFunc(got, want, strings.HasPrefix) {
+			t.Errorf("callers of %s: %q, want %q", name, got, want)
+		}
+	}
+}

@@ -1,0 +1,134 @@
+{
+  "artifact": "art-e91348d8aa6675615c71",
+  "edges": [
+    {
+      "from": "tools",
+      "label": "callers",
+      "style": "call",
+      "to": "uses"
+    },
+    {
+      "from": "uses",
+      "label": "query",
+      "style": "call",
+      "to": "sites"
+    },
+    {
+      "from": "uses",
+      "label": "Swift tree",
+      "state": "new",
+      "style": "call",
+      "to": "facts"
+    },
+    {
+      "from": "sites",
+      "label": "all rows",
+      "state": "new",
+      "style": "data",
+      "to": "filter"
+    },
+    {
+      "from": "facts",
+      "label": "tables",
+      "state": "new",
+      "style": "data",
+      "to": "filter"
+    },
+    {
+      "from": "lake",
+      "label": "one scan",
+      "state": "new",
+      "style": "data",
+      "to": "facts"
+    },
+    {
+      "from": "test",
+      "label": "proves",
+      "state": "new",
+      "style": "flow",
+      "to": "filter"
+    }
+  ],
+  "height": 366,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "impact, explain_symbol, explain_change, relevant_tests",
+      "h": 70,
+      "id": "tools",
+      "kind": "agent",
+      "name": "Four agent tools",
+      "w": 200,
+      "x": 20,
+      "y": 60
+    },
+    {
+      "detail": "one path for callers",
+      "h": 70,
+      "id": "uses",
+      "kind": "app",
+      "name": "addUses",
+      "state": "changed",
+      "w": 160,
+      "x": 270,
+      "y": 60
+    },
+    {
+      "detail": "candidate calls, plus Type(...) for init",
+      "h": 70,
+      "id": "sites",
+      "kind": "app",
+      "name": "callSitesSQL",
+      "state": "changed",
+      "w": 190,
+      "x": 490,
+      "y": 60
+    },
+    {
+      "detail": "types, members, parents",
+      "h": 60,
+      "id": "facts",
+      "kind": "app",
+      "name": "addSwiftCalls",
+      "state": "new",
+      "w": 190,
+      "x": 490,
+      "y": 180
+    },
+    {
+      "detail": "super: parent only. Type: its own. Unknown: name only",
+      "h": 70,
+      "id": "filter",
+      "kind": "app",
+      "name": "swiftCalls",
+      "state": "new",
+      "w": 230,
+      "x": 740,
+      "y": 60
+    },
+    {
+      "detail": "calls, symbols, symbol_refs (unchanged)",
+      "h": 60,
+      "id": "lake",
+      "kind": "db",
+      "name": "Lake",
+      "w": 190,
+      "x": 490,
+      "y": 290
+    },
+    {
+      "detail": "fails on main",
+      "h": 60,
+      "id": "test",
+      "kind": "test",
+      "name": "TestSwiftCallLinks",
+      "state": "new",
+      "w": 190,
+      "x": 740,
+      "y": 180
+    }
+  ],
+  "text": "Four agent tools (impact, explain_symbol, explain_change, relevant_tests)\naddUses (one path for callers) (changed)\ncallSitesSQL (candidate calls, plus Type(...) for init) (changed)\naddSwiftCalls (types, members, parents) (new)\nswiftCalls (super: parent only. Type: its own. Unknown: name only) (new)\nLake (calls, symbols, symbol_refs (unchanged))\nTestSwiftCallLinks (fails on main) (new)\nFour agent tools → addUses: callers\naddUses → callSitesSQL: query\naddUses → addSwiftCalls: Swift tree (new)\ncallSitesSQL → swiftCalls: all rows (new)\naddSwiftCalls → swiftCalls: tables (new)\nLake → addSwiftCalls: one scan (new)\nTestSwiftCallLinks → swiftCalls: proves (new)",
+  "title": "Swift call links in impact and explain_symbol",
+  "width": 986
+}
