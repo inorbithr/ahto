@@ -335,7 +335,9 @@ const addCommentMethod = "/ahto.artifact.v1.ArtifactService/AddComment"
 // call log keeps the head of every call's arguments, and for this one that is file bytes.
 const putBlobMethod = "/ahto.artifact.v1.ArtifactService/PutBlob"
 
-// lessonMethods are the calls that carry a role's lessons to or from its holder. They are private to the role (atlas/rfc/0068), and this log is not.
+// lessonMethods are the calls that carry a role's lessons to or from its holder. They are private
+// to the role (atlas/rfc/0068), so this log keeps nothing of them and the request record keeps the
+// key of such a call without its answer: a repeat is answer_expired and never a second write.
 var lessonMethods = []string{
 	"/ahto.task.v1.TaskService/NoteRole", "/ahto.task.v1.TaskService/GetRole", "/ahto.task.v1.TaskService/ClaimRole", "/ahto.task.v1.TaskService/TakeOverRole",
 }

@@ -34,7 +34,6 @@
     {
       "from": "other",
       "label": "number",
-      "state": "changed",
       "style": "call",
       "to": "role"
     },
@@ -62,23 +61,28 @@
     {
       "from": "holder",
       "label": "words",
-      "state": "new",
       "style": "lease",
       "to": "role"
     },
     {
       "from": "backup",
       "label": "asks for all",
-      "state": "new",
       "style": "call",
       "to": "role"
     },
     {
       "from": "role",
-      "label": "words no longer kept",
+      "label": "answers no longer kept",
       "state": "removed",
       "style": "event",
-      "to": "calllog"
+      "to": "requests"
+    },
+    {
+      "from": "rewrite",
+      "label": "once",
+      "state": "new",
+      "style": "flow",
+      "to": "requests"
     }
   ],
   "groups": [
@@ -91,7 +95,7 @@
       "y": 0
     },
     {
-      "h": 380,
+      "h": 550,
       "id": "ahto",
       "label": "ahto",
       "w": 900,
@@ -99,7 +103,7 @@
       "y": 460
     },
     {
-      "h": 840,
+      "h": 1010,
       "id": "later",
       "label": "Later steps",
       "w": 420,
@@ -107,7 +111,7 @@
       "y": 0
     }
   ],
-  "height": 856,
+  "height": 1026,
   "kind": "diagram",
   "nodes": [
     {
@@ -172,7 +176,6 @@
       "id": "role",
       "kind": "db",
       "name": "1a. Role record",
-      "state": "changed",
       "w": 270,
       "x": 320,
       "y": 510
@@ -244,13 +247,12 @@
       "y": 510
     },
     {
-      "detail": "With its lease token, or as the new holder at the claim: the words.",
+      "detail": "With its lease, or as the new holder at the claim: the words.",
       "group": "ahto",
       "h": 110,
       "id": "holder",
       "kind": "key",
       "name": "Holder of the role",
-      "state": "new",
       "w": 260,
       "x": 20,
       "y": 620
@@ -262,7 +264,6 @@
       "id": "backup",
       "kind": "person",
       "name": "Owner's console, a backup",
-      "state": "new",
       "w": 270,
       "x": 320,
       "y": 690
@@ -274,13 +275,36 @@
       "id": "calllog",
       "kind": "db",
       "name": "Log of tool calls",
-      "state": "changed",
       "w": 250,
       "x": 630,
       "y": 690
+    },
+    {
+      "detail": "So that a repeated call is not applied twice. Of a role's calls it keeps the key, not the answer.",
+      "group": "ahto",
+      "h": 130,
+      "id": "requests",
+      "kind": "db",
+      "name": "Request record",
+      "state": "changed",
+      "w": 250,
+      "x": 630,
+      "y": 860
+    },
+    {
+      "detail": "Old answers are cleared and the file is written anew. Cut off or failed: the next start tries again.",
+      "group": "ahto",
+      "h": 130,
+      "id": "rewrite",
+      "kind": "gateway",
+      "name": "First start of the new version",
+      "state": "new",
+      "w": 270,
+      "x": 320,
+      "y": 860
     }
   ],
-  "text": "Agent with a role (Any agent program. It gets lessons, and writes one when it was corrected.)\n1b. Term hook (At the start, before a tool, at the second same error. At most three, each once in a session, again after compaction.)\n1b. Journal of the role (One file. New kind: lesson, with when, proof, the owner's sentence and a scope.)\nChecks that exist (Rules, workflows, reactors. They warn; they hold a call only in a version the owner approved.)\n4. Did it help (How often its moment came, how often the same correction came again.)\n1a. Role record (Kind lesson, built. What to do, when, proof, the owner's sentence, 16 random bytes. A wrong shape is refused, also on import.) (changed)\nEverybody else, admin too (A number and no words: role, history, watch, export, release.)\nHistory store (RFC 0053) (What happened. A lesson points into it.)\n2. Forget (The words leave the log and the files; the id and signature stay.)\n3. Old notes, and the one-clone trial (Old notes become proposals, no bulk import. One clone, a worktree for each role, the SRE first.)\n4. Share with a project or a role (One lesson, a tag or everything. A signed event; it can be ended.)\n5. Share with a network (Waits for shared trees to sync (RFC 0056). What a peer received stays there.)\nHolder of the role (With its lease token, or as the new holder at the claim: the words.) (new)\nOwner's console, a backup (include_private needs the admin grant; with sign-in off on an open gateway, the write token.) (new)\nLog of tool calls (For the Debugger, in memory. Keeps no words of a role's calls, and of an error only its code.) (changed)\nAgent with a role → 1b. Term hook: about to act\n1b. Term hook → 1b. Journal of the role: fits?\n1b. Journal of the role → 1a. Role record: copied in the background\n1b. Term hook → 4. Did it help: given\n1b. Term hook → Checks that exist: always true: becomes a check\nEverybody else, admin too → 1a. Role record: number (changed)\n1a. Role record → History store (RFC 0053): proof\n2. Forget → 3. Old notes, and the one-clone trial\n3. Old notes, and the one-clone trial → 4. Share with a project or a role\n4. Share with a project or a role → 5. Share with a network\nHolder of the role → 1a. Role record: words (new)\nOwner's console, a backup → 1a. Role record: asks for all (new)\n1a. Role record → Log of tool calls: words no longer kept (removed)",
+  "text": "Agent with a role (Any agent program. It gets lessons, and writes one when it was corrected.)\n1b. Term hook (At the start, before a tool, at the second same error. At most three, each once in a session, again after compaction.)\n1b. Journal of the role (One file. New kind: lesson, with when, proof, the owner's sentence and a scope.)\nChecks that exist (Rules, workflows, reactors. They warn; they hold a call only in a version the owner approved.)\n4. Did it help (How often its moment came, how often the same correction came again.)\n1a. Role record (Kind lesson, built. What to do, when, proof, the owner's sentence, 16 random bytes. A wrong shape is refused, also on import.)\nEverybody else, admin too (A number and no words: role, history, watch, export, release.)\nHistory store (RFC 0053) (What happened. A lesson points into it.)\n2. Forget (The words leave the log and the files; the id and signature stay.)\n3. Old notes, and the one-clone trial (Old notes become proposals, no bulk import. One clone, a worktree for each role, the SRE first.)\n4. Share with a project or a role (One lesson, a tag or everything. A signed event; it can be ended.)\n5. Share with a network (Waits for shared trees to sync (RFC 0056). What a peer received stays there.)\nHolder of the role (With its lease, or as the new holder at the claim: the words.)\nOwner's console, a backup (include_private needs the admin grant; with sign-in off on an open gateway, the write token.)\nLog of tool calls (For the Debugger, in memory. Keeps no words of a role's calls, and of an error only its code.)\nRequest record (So that a repeated call is not applied twice. Of a role's calls it keeps the key, not the answer.) (changed)\nFirst start of the new version (Old answers are cleared and the file is written anew. Cut off or failed: the next start tries again.) (new)\nAgent with a role → 1b. Term hook: about to act\n1b. Term hook → 1b. Journal of the role: fits?\n1b. Journal of the role → 1a. Role record: copied in the background\n1b. Term hook → 4. Did it help: given\n1b. Term hook → Checks that exist: always true: becomes a check\nEverybody else, admin too → 1a. Role record: number\n1a. Role record → History store (RFC 0053): proof\n2. Forget → 3. Old notes, and the one-clone trial\n3. Old notes, and the one-clone trial → 4. Share with a project or a role\n4. Share with a project or a role → 5. Share with a network\nHolder of the role → 1a. Role record: words\nOwner's console, a backup → 1a. Role record: asks for all\n1a. Role record → Request record: answers no longer kept (removed)\nFirst start of the new version → Request record: once (new)",
   "title": "Lessons in the role record",
   "width": 1376
 }

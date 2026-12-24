@@ -15,13 +15,20 @@ import (
 	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/protocol/record"
+	"github.com/rs/zerolog/log"
 )
 
 const secretName = "token_key"
 
+// rewriteName marks in request_meta that answers were dropped and the file still holds their
+// bytes: a rewrite that failed, or that a stop cut off, is made at the next start.
+const rewriteName = "rewrite"
+
 // Table is a record.Table in DuckDB: the tables request_records and request_meta.
 type Table struct {
 	db     *sql.DB
+	duck   *duckdb.DB
+	file   duckdb.StoreFile // its Path is empty for a table in memory
 	closeF func() error
 	once   sync.Once
 	err    error
@@ -33,18 +40,27 @@ var _ record.Table = (*Table)(nil)
 // its schema up to date with the migrations the stores share. An empty path is a database in
 // memory, gone at Close.
 func Open(ctx context.Context, path string, limits duckdb.StoreLimits) (*Table, error) {
+	t := &Table{file: duckdb.StoreFile{Name: "request record", Migrations: "requests", Key: "protocol.limits.idempotency.path", Path: path, Private: true, Limits: limits}}
 	var db *duckdb.DB
 	var err error
 	if path != "" {
-		db, _, err = duckdb.OpenStore(ctx, duckdb.StoreFile{Name: "request record", Migrations: "requests", Key: "protocol.limits.idempotency.path", Path: path, Private: true, Limits: limits})
+		db, _, err = duckdb.OpenStore(ctx, t.file)
 	} else {
 		db, err = openMemory(ctx)
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &Table{db: db.SQLDB(), closeF: db.Close}, nil
+	t.use(db)
+	if path != "" {
+		if err := t.file.RemoveLeftovers(); err != nil {
+			log.Warn().Err(err).Msg("request record: what an earlier stop left beside the file could not be removed")
+		}
+	}
+	return t, nil
 }
+
+func (t *Table) use(db *duckdb.DB) { t.db, t.duck, t.closeF = db.SQLDB(), db, db.Close }
 
 // openMemory is a database with no file. It uses one thread and little memory.
 func openMemory(ctx context.Context) (*duckdb.DB, error) {
@@ -152,6 +168,64 @@ func (t *Table) Reclaim(ctx context.Context, scope, epoch string, at time.Time) 
 
 func (t *Table) ClearAnswer(ctx context.Context, scope string) error {
 	_, err := t.db.ExecContext(ctx, `UPDATE request_records SET answer = NULL WHERE scope = ?`, scope)
+	return wrap(err)
+}
+
+// ClearMethods also writes a file that held such an answer anew, so no byte of it stays. A
+// rewrite that fails is a warning and is tried again at the next start.
+func (t *Table) ClearMethods(ctx context.Context, methods []string) error {
+	tx, err := t.db.BeginTx(ctx, nil)
+	if err != nil {
+		return wrap(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var cleared int64
+	for _, m := range methods {
+		res, err := tx.ExecContext(ctx, `UPDATE request_records SET answer = NULL WHERE method = ? AND answer IS NOT NULL`, m)
+		if err != nil {
+			return wrap(err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return wrap(err)
+		}
+		cleared += n
+	}
+	if cleared > 0 {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO request_meta (name, value) VALUES (?, '1') ON CONFLICT DO NOTHING`, rewriteName); err != nil {
+			return wrap(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return wrap(err)
+	}
+	return t.finishRewrite(ctx)
+}
+
+// finishRewrite writes the file anew when the mark asks for it. Nothing else may use the table
+// meanwhile. Its error means that the table cannot be used.
+func (t *Table) finishRewrite(ctx context.Context) error {
+	var marked bool
+	if err := t.db.QueryRowContext(ctx, `SELECT count(*) > 0 FROM request_meta WHERE name = ?`, rewriteName).Scan(&marked); err != nil {
+		return wrap(err)
+	}
+	if !marked || t.file.Path == "" {
+		return nil
+	}
+	ctx = context.WithoutCancel(ctx)
+	closed, err := t.file.Rewrite(ctx, t.duck)
+	if closed {
+		db, _, openErr := duckdb.OpenStore(ctx, t.file)
+		if openErr != nil {
+			return errors.Join(wrap(err), openErr)
+		}
+		t.use(db)
+	}
+	if err != nil {
+		log.Warn().Err(err).Msg("request record: the file could not be written anew, so it may still hold bytes of answers that were dropped; the next start tries again")
+		return nil
+	}
+	_, err = t.db.ExecContext(ctx, `DELETE FROM request_meta WHERE name = ?`, rewriteName)
 	return wrap(err)
 }
 
