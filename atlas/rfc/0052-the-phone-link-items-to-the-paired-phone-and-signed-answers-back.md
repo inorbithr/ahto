@@ -1986,3 +1986,8 @@ leaves or `p2p.phone.requests` is off. It says the screen is locked, not that th
 
 **Older versions.** An older gateway refuses a field it does not know, so the app sends the new fields only to a gateway
 that has them. An older phone ignores them.
+
+**Refusals and a phone's open terminal.** Found on 2026-12-24: at most two terminal frames wait for one phone, and the
+end frame of a refused open counted as one. Two refusals on a slow link ended another terminal of that phone as `SLOW`.
+Now only output counts, so an end frame takes no place. `BenchmarkPhoneTerminalFrame`, five runs in turns: 315 to 343 ns
+before, 356 to 384 ns after, one allocation as before. One terminal sends at most 64 KiB a second.
