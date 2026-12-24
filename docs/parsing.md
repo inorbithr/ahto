@@ -13,6 +13,29 @@ The grammars are vendored under `third_party/treesitter` and compiled into `ahto
 with cgo. A build without cgo parses Go only. The Noir grammar is GPL-3.0, so the binaries
 ahto ships leave it out; build with `-tags noir` to parse `.nr` files.
 
+## Swift
+
+The Swift grammar ([alex-pinkus/tree-sitter-swift](https://github.com/alex-pinkus/tree-sitter-swift),
+MIT) is a Go module pinned to the commit that carries its generated parser. A file with a zero byte is not
+parsed and is recorded as a syntax error.
+
+- Declarations: functions, methods, initialisers, `deinit`, subscripts, properties, classes,
+  structs, enums and their cases, actors, protocols, type aliases. The members of an extension
+  belong to the extended type. An operator function is a function named by its operator.
+- Exported means `public` or `open`; a member with no modifier in a public protocol or extension
+  counts too, and so do the cases of a public enum.
+- Calls are matched by name. ahto has no types, so overloads and protocol dispatch resolve to the
+  first declaration of that name. A method call on a value (`xs.map(f).find(1)`, `a?.all().find(1)`)
+  or on a member written without its type (`.leaf()`) has the resolution `value` and names no
+  symbol. A subscript is no call.
+- A member read from a capitalised name (`Kind.value`, `Store.open()`) is a use of that type,
+  unless the name is a local or a parameter of the function.
+- Tests: a function with `@Test`, and a `test...` method without parameters of a class in a file
+  that imports XCTest.
+- Some code the grammar reads with errors, for example `()` written as a value (`.success(())`) or
+  `/*` inside a string literal. Such a file is marked as parsed with syntax errors and keeps what
+  was read. A generic initialiser of a qualified type (`Ns.Leaf<Int>()`) is not seen as a call.
+
 ## The tables
 
 | Table | One row per |

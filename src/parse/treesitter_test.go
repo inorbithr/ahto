@@ -31,6 +31,7 @@ var tsBroken = map[string]string{
 	"Tact":       "contract A { fun f( { }\n",
 	"Move":       "module 0x1::m { fun f( { } \n",
 	"Sway":       "contract;\nfn main( { let x = ; }\n",
+	"Swift":      "func f( { let x = }\n",
 }
 
 // tsSamples are one small file per tree-sitter language. The rows each gives, one line per
@@ -414,6 +415,71 @@ impl Counter for Contract {
 
 // helper doubles.
 fn helper(v: u64) -> u64 { sha256(v); v * 2 }
+`},
+	{"Swift", `import Foundation
+import XCTest
+
+/// A shape.
+public protocol Shape {
+    var area: Double { get }
+    func draw(at point: Int) throws -> Bool
+}
+
+open class Canvas<T: Shape>: Base {
+    public private(set) var items: [T] = []
+    static let shared = Canvas<Circle>()
+    var total: Double { items.map { $0.area }.reduce(0, +) }
+    init(items: [T]) { self.items = items; super.init() }
+    deinit { cleanup() }
+    subscript(index: Int) -> T { items[index] }
+    public func redraw() {
+        for item in items { _ = try? item.draw(at: 1) }
+        DispatchQueue.main.async { [weak self] in self?.redraw() }
+        helper(1, two: 2)
+        Canvas.reset()
+    }
+    static func reset() {}
+}
+
+struct Circle: Shape {
+    let radius: Double
+    var area: Double { radius * radius }
+    func draw(at point: Int) -> Bool { true }
+}
+
+public enum Node {
+    case leaf(value: Int)
+    case branch, empty
+    struct Inner {}
+}
+
+actor Store {
+    private var cache: [String: Data?] = [:]
+    func key(for url: URL) async -> String { await fetch(url); return "\\(url.path)" }
+}
+
+public extension Canvas {
+    var summary: String { "\\(items.count)" }
+    func each() { items.forEach { print($0) } }
+    private func hidden() { self.each(); stringify(1); #stringify(2) }
+}
+
+typealias Handler = (Result<Int, Error>) -> Void
+
+/// Adds one.
+func helper(_ a: Int, two: Int) -> Int {
+    let c = Circle(radius: 1)
+    let n: Node = .leaf(value: 1)
+    let list = [Circle]()
+    withLock { $0 } onCancel: { stop() }
+    return a
+}
+
+let limit = 3
+
+final class CanvasTests: XCTestCase {
+    func testRedraw() { Canvas(items: [Circle]()).redraw() }
+}
 `},
 }
 
@@ -1028,6 +1094,17 @@ func (s S) a() { s.get().find(1); s.xs[0].find(1); T{}.find(1); (s).get().seek(1
 func (s S) b() { find(2) }
 func find(n int) {}
 func seek(n int) {}
+`},
+		{"Swift", `import Other
+struct S {
+    func find(_ n: Int) {}
+    func a() {
+        xs.map(f).find(1); xs[0].find(1); (1 + 2).find(1); "a".seek(1); .leaf.find(1)
+        items.filter { $0 > 1 }.find(1); make()?.find(1); box?.all().find(1)
+    }
+    func b() { find(2); self.find(2); self?.find(2) }
+}
+func find(_ n: Int) {}
 `},
 	} {
 		r := Parse(c.lang, []byte(c.src), Options{Tables: true})

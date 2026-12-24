@@ -405,11 +405,26 @@ func relImportOf(x, col string) string {
     AND (` + target + ` = regexp_replace(d.path, '\.[^./]+$', '') OR ` + target + ` = d.dir))`
 }
 
+// swiftOf is the SQL that says the call or reference row x, in the file at path col, names
+// the definition d (a Swift item outside a type) by its bare name within one Swift module.
+// Swift files import modules, not files, so a module's files see each other from any
+// folder, and its tests (Tests/<M>Tests) see Sources/<M> with @testable import. A module
+// is read from the Swift Package Manager layout; outside it only the rule of one folder
+// (useOf) applies. Visibility is not read: a fileprivate name can match from another file.
+func swiftOf(x, col string) string {
+	exts := filerole.ExtsSQL(filerole.SwiftExts)
+	def := `regexp_extract(d.path, '^((.*/)?Sources/[^/]+)/', 1)`
+	use := `regexp_replace(regexp_extract(` + col + `, '^((.*/)?(Sources/[^/]+|Tests/[^/]+Tests))/', 1), 'Tests/([^/]+)Tests$', 'Sources/\1')`
+	return `(d.container IS NULL AND ` + x + `.resolution = 'none' AND ` + x + `.qualifier IS NULL
+    AND ` + extOf("d.path") + ` IN (` + exts + `) AND ` + extOf(col) + ` IN (` + exts + `)
+    AND ` + def + ` <> '' AND ` + use + ` = ` + def + `)`
+}
+
 // useOf is the SQL that says the call or reference row x, in the file at path col, names
 // the definition d outside a method's own rule, by the rules callers and references share:
 // in the same file (the parser resolved it), through an import of d's directory, or by
-// a bare name in d's own directory and language (one package). The JS and Rust rules
-// (relImportOf, rustOf) are added as branches of the site queries (langBranches).
+// a bare name in d's own directory and language (one package). The JS, Rust and Swift
+// rules (relImportOf, rustOf, swiftOf) are added as branches of the site queries (langBranches).
 func useOf(x, col string) string {
 	return `((` + x + `.resolution = 'same_file' AND ` + x + `.blob_oid = d.blob_oid AND ` + x + `.target_symbol_idx = d.idx)
   OR (d.container IS NULL AND ` + x + `.resolution = 'import' AND d.dir <> '' AND ` + importOf(x+".import_path", "d.dir") + `)
@@ -655,7 +670,7 @@ WHERE d.kind <> 'field'` + nameIs("c.callee", name) + h.in("c.blob_oid") + ` AND
 // langBranches is the extra rows the language rules add to the base rule of a site query:
 // one branch per language of the tree (l), each read only over the files of that language,
 // so the module-path joins never run over the pairs of other files, and each leaving out a
-// row the base rule already has. A tree without Rust or JS adds nothing, so it reads the
+// row the base rule already has. A tree without Rust, JS or Swift adds nothing, so it reads the
 // SQL it read before they existed. sel is the query of the site with its rule as the
 // argument.
 func langBranches(sel func(string) string, x, col, base string, l langs) string {
@@ -665,6 +680,9 @@ func langBranches(sel func(string) string, x, col, base string, l langs) string 
 	}
 	if l.rs {
 		s += "\nUNION ALL\n" + sel(`coalesce(`+base+`, false) = false AND `+rustOf(x, col))
+	}
+	if l.sw {
+		s += "\nUNION ALL\n" + sel(`coalesce(`+base+`, false) = false AND `+swiftOf(x, col))
 	}
 	return s
 }
@@ -1451,7 +1469,7 @@ WHERE EXISTS (SELECT 1 FROM rt WHERE starts_with(rt.path, m.dir) AND ` + manifes
 
 // manifestTestRow is the SQL that says a path column is a file whose command reads a manifest.
 func manifestTestRow(col string) string {
-	return `(` + filerole.EndsWith(col, filerole.RustExts) + ` OR regexp_matches(` + col + `, '` + manifestTest + `'))`
+	return `(` + filerole.EndsWith(col, append(slices.Clone(filerole.RustExts), filerole.SwiftExts...)) + ` OR regexp_matches(` + col + `, '` + manifestTest + `'))`
 }
 
 // nearManifests is the SQL of a CTE with one row per Rust or JavaScript test path of rt
@@ -1492,11 +1510,13 @@ const nearJoin = `rt LEFT JOIN near_manifests nm ON nm.path = rt.path`
 
 // langs says which languages the tree at a commit holds that the use rules read: rs, a .rs
 // file (the Rust module path rule and its tables); js, a JS or TS file (the relative import
-// rule); manifest, a file whose test command reads a manifest (a .rs file or a test file of
-// JS, TS, Java, Kotlin, C#, C or C++), so a Go or Python tree skips the two manifest stages;
-// cs, a .cs file, and jvm, a .java or .kt file (relevant_tests names C#, Java and Kotlin tests by
+// rule); manifest, a file whose tests need more than its name (a .rs or .swift file, where a
+// test may be in any file, or a test file of JS, TS, Java, Kotlin, C#, C or C++, whose command
+// reads a manifest), so a Go or Python tree skips those stages;
+// cs, a .cs file, and sw, a .swift file (the module rule);
+// jvm, a .java or .kt file (relevant_tests names C#, Java and Kotlin tests by
 // namespace or package and type, see typeNames).
-type langs struct{ rs, js, manifest, cs, jvm, uses bool }
+type langs struct{ rs, js, manifest, cs, jvm, uses, sw bool }
 
 // commitLangs probes the tree at c. A commit's tree never changes, so the answer is kept per
 // lake position and commit (bounded), and only the first query at a commit pays the probe.
@@ -1625,7 +1645,7 @@ func langsAndDefs(ctx context.Context, r *query.Repo, c git.OID, p *parts) (lang
 			continue
 		}
 		l = langsOf(b)
-		if err := d.read(b, 5); err != nil {
+		if err := d.read(b, 6); err != nil {
 			return langs{}, defFacts{}, err
 		}
 	}
@@ -1668,16 +1688,17 @@ func defFactsSize(d defFacts) int64 {
 	return n
 }
 
-// langsSelect is the languages of a table f of paths: one row, the five columns of langs.
+// langsSelect is the languages of a table f of paths: one row, the six columns of langs.
 var langsSelect = `SELECT coalesce(bool_or(` + filerole.EndsWith("path", filerole.RustExts) + `), false),
   coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.JSExtsSQL + `)), false),
   coalesce(bool_or(` + manifestTestRow("path") + `), false), coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.CSharpExts) + `)), false),
-  coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.JVMExts) + `)), false)`
+  coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.JVMExts) + `)), false),
+  coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.SwiftExts) + `)), false)`
 
 // langsOf is the langs of the first row of b, the columns of langsSelect.
 func langsOf(b arrow.RecordBatch) langs {
 	v := func(i int) bool { col, ok := b.Column(i).(*array.Boolean); return ok && col.Len() > 0 && col.Value(0) }
-	return langs{rs: v(0), js: v(1), manifest: v(2), cs: v(3), jvm: v(4)}
+	return langs{rs: v(0), js: v(1), manifest: v(2), cs: v(3), jvm: v(4), sw: v(5)}
 }
 
 func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
@@ -1974,7 +1995,8 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 	nf, args := notFound(c, call, target, unless)
 	p.sql("nf", nf, args...)
 	need := l.manifest
-	// A Rust test in a src file (mod tests) is a test file by its #[test] function: the call
+	// A Rust test in a src file (mod tests), or a Swift test in a file not named for one, is a
+	// test file by its #[test] or @Test function: the call
 	// is a test when its caller is one (an import row of kind test_fn names it). A macro that
 	// writes tests makes the calls inside its own body tests, unless its invocations give the names
 	// of the tests (macroTests): then only a macro with an invocation of no known name, or with
@@ -1987,7 +2009,7 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 		}
 	}
 	if need {
-		inFile = ` OR (` + filerole.EndsWith("path", filerole.RustExts) + ` AND EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_fn'
+		inFile = ` OR (` + filerole.EndsWith("path", append(slices.Clone(filerole.RustExts), filerole.SwiftExts...)) + ` AND EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_fn'
     WHERE tf.path = u.path AND ti.name = u.test))
 `
 		if l.rs && macros {

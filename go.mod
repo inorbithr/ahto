@@ -5,6 +5,7 @@ go 1.27
 require (
 	filippo.io/edwards25519 v1.2.0
 	github.com/ClickHouse/clickhouse-go/v2 v2.52.0
+	github.com/alex-pinkus/tree-sitter-swift v0.0.0-20261004031734-82bb3a533e08
 	github.com/apache/arrow-go/v18 v18.9.0
 	github.com/aptos-labs/tree-sitter-move-on-aptos v0.0.0-20261123223516-1a2ad5fcdb97
 	github.com/coder/websocket v1.8.16
@@ -180,6 +181,7 @@ require (
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/shopspring/decimal v1.6.0 // indirect
 	github.com/spaolacci/murmur3 v1.1.0 // indirect
+	github.com/tree-sitter/tree-sitter-swift v0.0.0-00010101000000-000000000000 // indirect
 	github.com/twpayne/go-geom v1.6.1 // indirect
 	github.com/whyrusleeping/go-keyspace v0.0.0-20160322163242-5b898ac5add1 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
@@ -209,3 +211,6 @@ require (
 )
 
 replace github.com/rs/xid => ./third_party/xid
+
+// Only the Swift grammar's own test imports it, and no version of it exists: see the stub.
+replace github.com/tree-sitter/tree-sitter-swift => ./third_party/tree-sitter-swift
