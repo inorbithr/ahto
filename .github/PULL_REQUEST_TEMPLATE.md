@@ -14,8 +14,8 @@ gateway with its answer. -->
 
 ## Follow-ups
 
-<!-- Every piece of work this PR leaves for later, each as a link to an issue. Write "None" if
-there are none. A known security hole is not a follow-up: fix it here. -->
+<!-- "None", or one point per piece of work left for later, each with a task or an issue and who
+has it: "- <the work>. Task <id>, ahto-engineer." A known security hole is not a follow-up: fix it here. -->
 
 ## Checklist
 
