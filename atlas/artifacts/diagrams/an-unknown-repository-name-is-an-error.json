@@ -1,0 +1,73 @@
+{
+  "artifact": "art-2a3840e7f46f0bd56e36",
+  "edges": [
+    {
+      "from": "sql",
+      "label": "repo",
+      "style": "call",
+      "to": "resolve"
+    },
+    {
+      "from": "resolve",
+      "label": "known",
+      "style": "data",
+      "to": "rows"
+    },
+    {
+      "from": "resolve",
+      "label": "unknown or removed",
+      "state": "new",
+      "style": "call",
+      "to": "err"
+    }
+  ],
+  "height": 240,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "head_files, head_tree, commits_of",
+      "h": 64,
+      "id": "sql",
+      "kind": "app",
+      "name": "SQL or a tool",
+      "w": 260,
+      "x": 20,
+      "y": 90
+    },
+    {
+      "detail": "a name or an id to one repository",
+      "h": 64,
+      "id": "resolve",
+      "kind": "gateway",
+      "name": "headRepoID",
+      "state": "changed",
+      "w": 260,
+      "x": 380,
+      "y": 90
+    },
+    {
+      "detail": "a repository the lake has",
+      "h": 64,
+      "id": "rows",
+      "kind": "db",
+      "name": "Its rows",
+      "w": 240,
+      "x": 760,
+      "y": 20
+    },
+    {
+      "detail": "one error text, also for a removed one",
+      "h": 64,
+      "id": "err",
+      "kind": "app",
+      "name": "crawl.UnknownRepo",
+      "state": "new",
+      "w": 280,
+      "x": 760,
+      "y": 160
+    }
+  ],
+  "text": "SQL or a tool (head_files, head_tree, commits_of)\nheadRepoID (a name or an id to one repository) (changed)\nIts rows (a repository the lake has)\ncrawl.UnknownRepo (one error text, also for a removed one) (new)\nSQL or a tool → headRepoID: repo\nheadRepoID → Its rows: known\nheadRepoID → crawl.UnknownRepo: unknown or removed (new)",
+  "title": "An unknown repository name is an error",
+  "width": 1056
+}

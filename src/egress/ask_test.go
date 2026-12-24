@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -29,22 +30,29 @@ type fakeAsker struct {
 	withdrawn int
 }
 
-func (f *fakeAsker) Ask(ctx context.Context, q Question) (bool, error) {
+func (f *fakeAsker) Ask(ctx context.Context, q Question) (Answer, error) {
 	f.mu.Lock()
 	f.asked = append(f.asked, q)
 	f.mu.Unlock()
 	if f.fail != nil {
-		return false, f.fail
+		return AnswerNo, f.fail
 	}
 	select {
 	case yes := <-f.say:
-		return yes, nil
+		return yesNo(yes), nil
 	case <-ctx.Done():
 		f.mu.Lock()
 		f.withdrawn++
 		f.mu.Unlock()
-		return false, ctx.Err()
+		return AnswerNo, ctx.Err()
 	}
+}
+
+func yesNo(yes bool) Answer {
+	if yes {
+		return AnswerRun
+	}
+	return AnswerNo
 }
 
 func (f *fakeAsker) got() ([]Question, int) {
@@ -365,8 +373,11 @@ func TestAskLimits(t *testing.T) {
 		}
 		time.Sleep(10 * time.Minute)
 		want(t, r.try(t, "new.example.org", 443), "host not allowed, too many new addresses in this run")
-		// One already asked about may be asked again.
-		want(t, r.try(t, "h0.example.org", 443), waiting)
+		// One already asked about would be asked again, but 20 questions were shown.
+		want(t, r.try(t, "h0.example.org", 443), "host not allowed, too many questions in this run")
+		if asked, _ := rigs[0].asker.got(); len(asked) != askShown {
+			t.Errorf("questions shown %d", len(asked))
+		}
 		if r.dns.count() != 0 {
 			t.Errorf("lookups %d", r.dns.count())
 		}
@@ -460,15 +471,96 @@ func TestAskFailingAskerIsNotAskedAtEveryTry(t *testing.T) {
 	})
 }
 
+// A target nobody answers for is asked about twice in a run, however long and often the
+// program tries.
+func TestAskNightWithoutAnAnswer(t *testing.T) {
+	for _, names := range []int{1, askNew} {
+		synctest.Test(t, func(t *testing.T) {
+			r := newAskRig(t, Gate{})
+			defer r.gt.stop()
+			host := func(n int) string { return fmt.Sprintf("n%d.example.org", n) }
+			for range 8 * 60 { // 8 hours, one try a minute for each name
+				for n := range names {
+					go r.try(t, host(n), 443)
+				}
+				time.Sleep(time.Minute)
+			}
+			synctest.Wait()
+			per := map[string]int{}
+			asked, _ := r.asker.got()
+			for _, q := range asked {
+				per[q.Host]++
+			}
+			// Two a target, and no more than askShown in the run.
+			if len(asked) != min(2*names, askShown) || slices.ContainsFunc(slices.Collect(maps.Values(per)), func(n int) bool { return n > 2 }) {
+				t.Errorf("%d names: %d questions, %v", names, len(asked), per)
+			}
+			if names > 1 {
+				return
+			}
+			_, _, err := r.gt.open(t.Context(), host(0), 443)
+			var no *refused
+			if !errors.As(err, &no) || no.status != http.StatusForbidden || no.reason != "host not allowed, no answer" ||
+				no.say != "ahto asked a person twice and got no answer; it does not ask again in this run" {
+				t.Errorf("refusal %v", err)
+			}
+		})
+	}
+}
+
+// A question nobody saw does not use up one of the two about a target, and the program
+// is told that a person was asked twice only after a person was asked twice.
+func TestAskNotShownUsesUpNoQuestion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newAskRig(t, Gate{Ask: &Asking{Wait: time.Second}})
+		defer r.gt.stop()
+		say := func(want string) {
+			t.Helper()
+			_, _, err := r.gt.open(t.Context(), "new.example.org", 443)
+			var no *refused
+			if !errors.As(err, &no) || no.status != http.StatusForbidden || no.say != want {
+				t.Fatalf("refusal %v, want %q", err, want)
+			}
+			synctest.Wait()
+		}
+		after := func(head string) string { return head + time.Now().Add(askAgain).UTC().Format(time.RFC3339) }
+		full := fmt.Errorf("list of questions full: %w", ErrNotShown)
+		shut := "ahto could not ask a person; it may try again after "
+		unanswered := "ahto asked a person and got no answer; it may ask again after "
+
+		r.asker.fail = full
+		for range 3 {
+			text := after(shut)
+			say(text)
+			say(text) // not asked again before the time it names
+			time.Sleep(askAgain)
+		}
+		r.asker.fail = errors.New("nobody answered")
+		say(after(unanswered))
+		time.Sleep(askAgain)
+		r.asker.fail = full
+		say(after(shut))
+		time.Sleep(askAgain)
+		r.asker.fail = errors.New("nobody answered")
+		twice := "ahto asked a person twice and got no answer; it does not ask again in this run"
+		say(twice)
+		time.Sleep(time.Hour)
+		say(twice)
+		if asked, _ := r.asker.got(); len(asked) != 6 || openQuestions.Load() != 0 || r.dns.count() != 0 {
+			t.Errorf("calls %d, open %d, lookups %d", len(asked), openQuestions.Load(), r.dns.count())
+		}
+	})
+}
+
 // deafAsker ignores its context and answers only when told.
 type deafAsker struct {
 	say   chan bool
 	asked atomic.Int32
 }
 
-func (a *deafAsker) Ask(context.Context, Question) (bool, error) {
+func (a *deafAsker) Ask(context.Context, Question) (Answer, error) {
 	a.asked.Add(1)
-	return <-a.say, nil
+	return yesNo(<-a.say), nil
 }
 
 // Neither the end of a question nor the end of a run waits for an asker that ignores its

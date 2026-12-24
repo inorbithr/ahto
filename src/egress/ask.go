@@ -23,10 +23,36 @@ import (
 const (
 	askWait   = 12 * time.Second // how long a request waits for the answer
 	askFor    = 10 * time.Minute // how long a question stays open
-	askAgain  = 5 * time.Minute  // the least between two questions about one target
+	askAgain  = 5 * time.Minute  // the least between a question nobody answered and the one more
 	askPerRun = 3                // questions open at once for one gate
 	askTotal  = 10               // questions open at once for all gates of the process
 	askNew    = 20               // different host and port pairs one gate asks about
+	askShown  = 20               // questions one gate has shown, a second one about a pair counted
+	askMissed = 2                // questions a person leaves unanswered before a target is closed
+)
+
+// ErrNotShown is an Asker's error, plain or wrapped, for a question it could not put in
+// front of anybody, such as when its list is full. It does not count as one of the two
+// questions about a target: the gate may ask again 5 minutes after the first try.
+var ErrNotShown = errors.New("egress: the question was not shown")
+
+// ErrClosed is an Asker's error, plain or wrapped, for a question closed without an
+// answer: the gate never asks about that target again.
+var ErrClosed = errors.New("egress: the question was closed without an answer")
+
+// Answer is what the owner answered.
+type Answer uint8
+
+const (
+	// AnswerNo refuses the target for as long as this gate runs. It is the zero value.
+	AnswerNo Answer = iota
+	// AnswerRun allows the target for as long as this gate runs.
+	AnswerRun
+	// AnswerAlways is AnswerRun to the gate; what "always" keeps is the Asker's business.
+	AnswerAlways
+	// AnswerStop refuses the target, and the gate asks nothing more: open questions end as
+	// not answered. What was already allowed stays allowed.
+	AnswerStop
 )
 
 // Asker puts a question to the owner. It lives in the gate's own process, outside any
@@ -34,16 +60,21 @@ const (
 // program, and the gate's port offers no way to ask in another name or to answer.
 type Asker interface {
 	// Ask blocks until the owner answers or ctx ends, which it must honour: ctx ends at
-	// q.Until or when the gate closes, and withdraws the question. true lets the program
-	// reach q.Host and q.Port for as long as this gate runs. A question the owner
-	// dismissed is a no (false, nil). An error means that nobody could be asked or that
-	// nobody answered; the gate may ask again about that target after 5 minutes.
+	// q.Until or when the gate closes, and withdraws the question. A question the owner
+	// dismissed is AnswerNo. An error means that nobody answered: the gate then asks
+	// about that target once more, no sooner than 5 minutes after the first time, and
+	// after that never again. ErrNotShown means that nobody saw the question, and it is
+	// not counted; any other error is. After ErrClosed the gate never asks again.
 	//
 	// The program chose q.Host, so the owner must be shown it in full, its end included,
 	// and as it is: an xn-- label is shown as written, never decoded into letters. Mark a
 	// name with a very long or random-looking label: it may carry data.
-	Ask(ctx context.Context, q Question) (bool, error)
+	Ask(ctx context.Context, q Question) (Answer, error)
 }
+
+// trier is an Asker that also wants to hear of a further try for an open question. tried
+// must not block.
+type trier interface{ tried(id string) }
 
 // Question is all the owner is told. It never holds a path, a query, a header or a body.
 type Question struct {
@@ -92,17 +123,22 @@ type target struct {
 
 // question is one asking about one host and port, shared by every try while it is open.
 type question struct {
-	done  chan struct{} // closed when it ended; err and again are set before
-	err   error         // nil after a yes
-	again time.Time     // after no answer: when the next question may be asked
-	until time.Time
-	tries atomic.Int32
+	id     string
+	done   chan struct{} // closed when it ended; err, again and missed are set before
+	err    error         // nil after a yes
+	again  time.Time     // after no answer: when the next question may be asked
+	missed int           // questions about the target a person was asked and left unanswered
+	until  time.Time
+	tries  atomic.Int32
 }
 
 // errSaidNo is the owner's no. It stays for as long as the gate runs.
 var errSaidNo = &refused{status: http.StatusForbidden, reason: "the owner said no", say: "ahto asked a person, who said no"}
 
-// ended reports whether q is over; err and again are then safe to read.
+// errStopped is the owner's stop: nothing more is asked.
+var errStopped = &refused{status: http.StatusForbidden, reason: "the owner said stop", say: "ahto asked a person, who said to stop asking in this run"}
+
+// ended reports whether q is over; err, again and missed are then safe to read.
 func (q *question) ended() bool {
 	select {
 	case <-q.done:
@@ -112,9 +148,10 @@ func (q *question) ended() bool {
 	}
 }
 
-// spent reports whether q ended without the owner's answer, so a next try asks again.
+// spent reports whether q ended without the owner's answer and a next try asks again.
+// After askMissed unanswered ones a question is never spent.
 func (q *question) spent() bool {
-	return q.ended() && q.err != nil && q.err != errSaidNo //nolint:errorlint // the value itself, never wrapped
+	return q.ended() && q.missed < askMissed && q.err != nil && q.err != errSaidNo && q.err != errStopped //nolint:errorlint // the values themselves, never wrapped
 }
 
 // localSuffixes end the names that only a local resolver answers, and the names of
@@ -134,6 +171,17 @@ func localName(h string) bool {
 func numeric(h string) bool {
 	last := h[strings.LastIndexByte(h, '.')+1:]
 	return last != "" && last[0] >= '0' && last[0] <= '9'
+}
+
+// hush ends the asking for good, with why: open questions end as not answered and no
+// further one is raised. What was allowed stays allowed. The first reason stays.
+func (gt *gate) hush(why *refused) {
+	gt.mu.Lock()
+	defer gt.mu.Unlock()
+	if gt.hushed == nil {
+		gt.hushed = why
+	}
+	gt.askCancel()
 }
 
 // ask answers nil when the owner allows host and port, or why the request is refused.
@@ -165,6 +213,10 @@ func (gt *gate) ask(ctx context.Context, host string, port uint16, ip netip.Addr
 	case fresh && q != nil && time.Now().Before(q.again):
 		gt.mu.Unlock()
 		return q.err
+	case fresh && gt.hushed != nil && !gt.closed:
+		why := gt.hushed
+		gt.mu.Unlock()
+		return why
 	}
 	// Every limit comes before a question is raised: past one, nobody is asked.
 	full := ""
@@ -178,6 +230,8 @@ func (gt *gate) ask(ctx context.Context, host string, port uint16, ip netip.Addr
 		full = ", too many new addresses in this run"
 	case gt.pending >= askPerRun:
 		full = ", too many open questions in this run"
+	case gt.shown >= askShown:
+		full = ", too many questions in this run"
 	case openQuestions.Add(1) > askTotal:
 		openQuestions.Add(-1)
 		full = ", too many open questions"
@@ -187,14 +241,22 @@ func (gt *gate) ask(ctx context.Context, host string, port uint16, ip netip.Addr
 		return no(full)
 	}
 	if fresh {
-		q = &question{done: make(chan struct{}), until: time.Now().Add(askFor)}
+		next := &question{id: rand.Text(), done: make(chan struct{}), until: time.Now().Add(askFor)}
+		if q != nil {
+			next.missed = q.missed
+		}
+		q = next
 		gt.asked[key] = q
 		gt.pending++
+		gt.shown++
 		go gt.raise(q, key, why)
 	}
 	gt.waiting++
 	q.tries.Add(1)
 	gt.mu.Unlock()
+	if t, ok := gt.Ask.Asker.(trier); ok && !fresh {
+		t.tried(q.id)
+	}
 	defer func() {
 		gt.mu.Lock()
 		gt.waiting--
@@ -214,7 +276,7 @@ func (gt *gate) ask(ctx context.Context, host string, port uint16, ip netip.Addr
 }
 
 // raise asks the owner about key, by name, and ends q with the answer, or with none when
-// q.until passes or the gate closes. The end of a run does not wait for it, and an Asker
+// q.until passes, the gate closes or the asking is hushed. The end of a run does not wait for it, and an Asker
 // that ignores its context holds only its place among openQuestions, until it returns.
 func (gt *gate) raise(q *question, key target, why string) {
 	defer func() {
@@ -223,43 +285,80 @@ func (gt *gate) raise(q *question, key target, why string) {
 		gt.mu.Unlock()
 		close(q.done)
 	}()
-	ask := Question{ID: rand.Text(), Run: gt.Ask.Run, Program: gt.Ask.Program, Pane: gt.Ask.Pane, Project: gt.Ask.Project,
+	ask := Question{ID: q.id, Run: gt.Ask.Run, Program: gt.Ask.Program, Pane: gt.Ask.Pane, Project: gt.Ask.Project,
 		Host: key.host, Port: key.port, Reason: why, Since: q.until.Add(-askFor), Until: q.until,
 		Tries: func() int { return int(q.tries.Load()) }}
 	ev := gt.log.With().Str("ask", ask.ID).Str("host", key.host).Uint16("port", key.port).Logger()
 	ev.Info().Str("reason", why).Msg("egress: gate asks the owner")
-	ctx, cancel := context.WithDeadline(gt.ctx, q.until)
+	ctx, cancel := context.WithDeadline(gt.askCtx, q.until)
 	defer cancel()
-	type answer struct {
-		yes bool
-		err error
+	type reply struct {
+		answer Answer
+		err    error
 	}
-	got := make(chan answer, 1)
+	got := make(chan reply, 1)
 	go func() {
-		yes, err := gt.Ask.Asker.Ask(ctx, ask)
+		answer, err := gt.Ask.Asker.Ask(ctx, ask)
 		openQuestions.Add(-1)
-		got <- answer{yes, err}
+		got <- reply{answer, err}
 	}()
-	var a answer
+	var a reply
 	select {
 	case a = <-got:
 	case <-ctx.Done():
 	}
+	gt.mu.Lock()
+	hushed := gt.hushed
+	gt.mu.Unlock()
 	switch {
+	case hushed != nil && ctx.Err() != nil: // the asking ended, so this question has no answer
+		ev.Info().Msg("egress: gate question ended, nothing more is asked")
+		q.err = hushed
+	case errors.Is(a.err, ErrClosed) && ctx.Err() == nil:
+		ev.Info().Str("answer", "closed").Msg("egress: gate question closed")
+		q.missed = askMissed
+		q.err = &refused{status: http.StatusForbidden, reason: why + ", no answer",
+			say: "ahto asked a person and got no answer; it does not ask again in this run"}
 	case a.err != nil || ctx.Err() != nil: // an answer after the end changes nothing
 		ev.Info().AnErr("error", a.err).Msg("egress: gate question ended without an answer")
-		no := &refused{status: http.StatusForbidden, reason: why + ", no answer"}
-		if again := ask.Since.Add(askAgain); time.Now().Before(again) {
-			q.again = again
-			no.say = "ahto asked a person and got no answer; it may ask again after " + again.UTC().Format(time.RFC3339)
-		}
-		q.err = no
-	case !a.yes:
+		q.err = gt.unanswered(q, ask.Since, why, !errors.Is(a.err, ErrNotShown))
+	case a.answer == AnswerStop:
+		ev.Info().Str("answer", "stop").Msg("egress: gate question answered")
+		gt.hush(errStopped)
+		q.err = errStopped
+	case a.answer == AnswerRun || a.answer == AnswerAlways:
+		ev.Info().Str("answer", "yes").Msg("egress: gate question answered")
+	default:
 		ev.Info().Str("answer", "no").Msg("egress: gate question answered")
 		q.err = errSaidNo
-	default:
-		ev.Info().Str("answer", "yes").Msg("egress: gate question answered")
 	}
+}
+
+// unanswered counts a question nobody answered and says why its target is refused.
+func (gt *gate) unanswered(q *question, since time.Time, why string, shown bool) *refused {
+	no := &refused{status: http.StatusForbidden, reason: why + ", no answer"}
+	if shown {
+		q.missed++
+	} else {
+		gt.mu.Lock()
+		gt.shown--
+		gt.mu.Unlock()
+	}
+	again := since.Add(askAgain)
+	switch {
+	case q.missed >= askMissed:
+		no.say = "ahto asked a person twice and got no answer; it does not ask again in this run"
+	case time.Now().Before(again):
+		q.again = again
+		after := again.UTC().Format(time.RFC3339)
+		no.say = "ahto asked a person and got no answer; it may ask again after " + after
+		if !shown {
+			no.say = "ahto could not ask a person; it may try again after " + after
+		}
+	case !shown:
+		no.say = "ahto could not ask a person"
+	}
+	return no
 }
 
 // tell refuses a CONNECT with say as the status line's reason and as the body: most
