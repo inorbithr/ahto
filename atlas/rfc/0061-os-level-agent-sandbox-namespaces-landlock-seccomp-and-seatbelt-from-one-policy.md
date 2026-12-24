@@ -1190,6 +1190,10 @@ the value for the launcher's hold (R25), whether "always" can be kept), `ask` (i
 "always" was saved). Messages to the gate: `answer`, `closed`, `full` (the question cannot be shown
 now), `sync` (send the open questions again, after a restart) and `end`.
 
+The version rule (2026-12-24). A receiver that does not know the `version` in `hello` shows no question and ends the
+channel, so the gate refuses the address. A field that changes what a question means needs a new version. A field a
+receiver may leave out without the question meaning something else may be added to the same version.
+
 `open` is one message that lists every question still open, and it is sent also when there is none.
 It fits into the 2 KB of R15 because at most 3 questions are open in a run and a host has at most
 253 characters. ahto holds that limit of 3 itself, whatever the other side does; a test at the
