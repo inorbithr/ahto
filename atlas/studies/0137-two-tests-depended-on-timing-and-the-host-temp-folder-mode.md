@@ -69,3 +69,20 @@ the old test fails with that text in the first run and the new one passes ten of
 
 The test now waits for the first frame before it pushes the second. That a refusal counts against the
 frames of another view of the same phone is a fault of its own and is fixed apart from this.
+
+# Addendum 2026-12-23: a request that compiled a module met the limit of one call
+
+Diagram: none (one test, no part changed)
+
+`TestRemoteFunctionTestNeedsToken/not_public` failed again in CI (issue 1668) with `504 deadline_exceeded`, on a pull
+request that changes no Go file. The call that must succeed uploads a Go module of 2 to 3 MB, and the gateway compiled it
+inside the request. With the race detector on a slow runner (the `cli` package took 1,053 s there, 561 to 796 s in three
+green runs of the same day) that took longer than the 30 s one call may take.
+
+How long a compile takes is not what the test is about, so it now compiles the module first, with no limit, in the folder
+where the gateway keeps compiled modules, and the request only loads it. The gateway's limit is unchanged, and the call
+without the token must still be refused with 403. The test logs how long the call took.
+
+Measured on a laptop with both builds held to the slow cores (`GOMAXPROCS=2`, background priority, race detector), ten runs
+each, side by side: the call took 24.9 to 56.1 s before, and four of ten runs failed with that text; it takes 1.2 to 2.5 s
+now, and all ten pass.
