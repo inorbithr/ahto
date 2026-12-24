@@ -95,3 +95,25 @@ without the token must still be refused with 403. The test logs how long the cal
 Measured on a laptop with both builds held to the slow cores (`GOMAXPROCS=2`, background priority, race detector), ten runs
 each, side by side: the call took 24.9 to 56.1 s before, and four of ten runs failed with that text; it takes 1.2 to 2.5 s
 now, and all ten pass.
+
+# Addendum 2026-12-24: a test that searched a program for two words
+
+Diagram: none (one test, no part changed)
+
+Main's check failed at 530c14de in `install:test` with "--force did not replace the unreadable one"; the
+other 45 checks passed. The installer had replaced the file. `scripts/install-test.sh` decided that by
+searching the installed `ahto` for `exit 7`, the text of its own stub. The program carries the web app when
+`ui/app/dist` was built before it (`scripts/lib/webui-sync.sh`), the web app carries the docs, and
+`docs/development.md` says "exit 75". The checks run side by side: in that run three of them had copied the
+web app in before this test built its program. In a run with another order the test passes.
+
+Reproduced on one Mac at 530c14de: a program without the web app does not hold the text and the old test
+passes, a program with it holds the text on 4 lines and the old test fails with the same message. A Linux
+build without the web app passes too.
+
+The line above it, "an unreadable ahto was replaced", had the same fault the other way round: with the web
+app in the program it would have passed on a replaced file. Both now compare whole files with `cmp`: the
+stub before, the real program after. No other script in `scripts/` searches a built `ahto` for a word.
+
+A pull request did not show it because `install:test` runs only when its own six inputs change. That stays:
+the result no longer depends on what the program contains.
