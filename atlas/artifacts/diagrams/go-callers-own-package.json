@@ -1,0 +1,90 @@
+{
+  "artifact": "art-976b0fad012e5f1c5b09",
+  "edges": [
+    {
+      "from": "tools",
+      "label": "one query",
+      "style": "call",
+      "to": "sites"
+    },
+    {
+      "from": "sites",
+      "label": "reads",
+      "style": "data",
+      "to": "lake"
+    },
+    {
+      "from": "sites",
+      "label": "name matches",
+      "state": "new",
+      "style": "flow",
+      "to": "reach"
+    },
+    {
+      "from": "reach",
+      "label": "calls that can reach it",
+      "state": "new",
+      "style": "flow",
+      "to": "rank"
+    }
+  ],
+  "height": 396,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "explain_symbol, impact, explain_change, relevant_tests",
+      "h": 70,
+      "id": "tools",
+      "kind": "agent",
+      "name": "Four agent tools",
+      "w": 200,
+      "x": 20,
+      "y": 30
+    },
+    {
+      "detail": "calls matched by the method's name",
+      "h": 70,
+      "id": "sites",
+      "kind": "app",
+      "name": "callSitesSQL",
+      "state": "changed",
+      "w": 200,
+      "x": 290,
+      "y": 30
+    },
+    {
+      "detail": "unexported name: same directory only",
+      "h": 70,
+      "id": "reach",
+      "kind": "app",
+      "name": "goReach",
+      "state": "new",
+      "w": 200,
+      "x": 290,
+      "y": 170
+    },
+    {
+      "detail": "no receiver type stored",
+      "h": 70,
+      "id": "lake",
+      "kind": "db",
+      "name": "calls, symbols",
+      "w": 180,
+      "x": 560,
+      "y": 30
+    },
+    {
+      "detail": "parameter type, package, import, name only",
+      "h": 70,
+      "id": "rank",
+      "kind": "app",
+      "name": "callersSQL ranks",
+      "w": 200,
+      "x": 290,
+      "y": 310
+    }
+  ],
+  "text": "Four agent tools (explain_symbol, impact, explain_change, relevant_tests)\ncallSitesSQL (calls matched by the method's name) (changed)\ngoReach (unexported name: same directory only) (new)\ncalls, symbols (no receiver type stored)\ncallersSQL ranks (parameter type, package, import, name only)\nFour agent tools → callSitesSQL: one query\ncallSitesSQL → calls, symbols: reads\ncallSitesSQL → goReach: name matches (new)\ngoReach → callersSQL ranks: calls that can reach it (new)",
+  "title": "Who is a caller of a Go method",
+  "width": 756
+}

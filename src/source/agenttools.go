@@ -629,7 +629,9 @@ QUALIFY row_number() OVER (ORDER BY s.kind = 'field', `+isTest("f.path")+`, f.pa
 // type checker: a Go parameter's, written in the caller's signature. A method call on a
 // parameter of the method's type ranks first (method of a parameter of its type), and one
 // on a parameter of another type (t.Run with t *testing.T) is not a caller. A Swift
-// receiver is read before this, in callSitesSQL (swiftCalls).
+// receiver is read before this, in callSitesSQL (swiftCalls). A Go method whose name is not
+// exported can be called only from its own directory (its package), so a call of the name
+// from another one is not a caller (goReach).
 var callersSQL = `SELECT d_path, d_line, d_name, path, line, caller, ckind,
   CASE near WHEN 1 THEN 'method in package' WHEN 2 THEN 'method via an import' WHEN 3 THEN 'method by name only' ELSE how END AS how, near, start_byte
 FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0 END AS how,
@@ -673,7 +675,7 @@ WHERE d.kind <> 'field'` + filter + ` AND ` + where
 	byName := func(where string) string { return sel("d.name", named, where) }
 	base := `(` + useOf("c", "cf.path") + `
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')
-    AND ` + extOf("cf.path") + ` = ` + extOf("d.path") + `))`
+    AND ` + extOf("cf.path") + ` = ` + extOf("d.path") + ` AND ` + goReach("cf.path") + `))`
 	out := byName(base) + langBranches(byName, "c", "cf.path", base, l)
 	if !l.sw {
 		return out
@@ -684,6 +686,13 @@ WHERE d.kind <> 'field'` + filter + ` AND ` + where
 		out += "\nUNION ALL\n" + sel("d.container", "", swiftConstructs())
 	}
 	return swiftCalls(out)
+}
+
+// goReach is the SQL that says a call in the file at path col can name the method d by the
+// rule of the language: Go lets a name that does not start with a capital be used only in
+// its own package, which is its directory. A method of another language always passes.
+func goReach(col string) string {
+	return `(` + dirOf(col) + ` = d.dir OR NOT ` + filerole.EndsWith("d.path", filerole.GoExts) + ` OR regexp_matches(d.name, '^\p{Lu}'))`
 }
 
 // swiftConstructs is the rule of Type(...): a call by the name of a type the tree declares
