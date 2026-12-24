@@ -437,3 +437,58 @@ schemas. It also fails if a later DuckDB no longer takes the option.
 **Not taken.** A file of average size first: with one big file among many tiny ones the guess is still wrong
 by up to the number of files, and rows without an order come back in another one. Rewriting the one query
 helps the index only.
+
+## Amendment, 2026-12-23: the uses index is built before the author warm-ups
+
+Diagram: art-e7fda50239556c59f86d (artifacts/diagrams/head-uses-index-extended-after-a-crawl.json)
+
+**Found.** After new data a state has no uses index until its own is built, and until then
+`explain_symbol`, `impact` and `relevant_tests` read every head file. On the public demo, 2026-12-23,
+that window was 95 s (head files 66 s before the index), and 149 s in a later measurement; 12 of 20
+questions asked inside it answered within 12 s, and 20 of 20 with the index. The build itself takes
+1.5 to 1.8 s on a lab lake of ten repositories with 8 GB of memory. The rest was waiting:
+`indexHeads` started the author warm-ups first, each repository taking the heavy slot in turn, and
+waited for all of them before it built the index.
+
+**Decided.** `indexHeads` builds the head files, then the uses index, then warms the authors. The
+authors now start a few seconds later (head files and uses index), and a burst of new manifests
+reaches them later still. Nothing about the index or an answer changes. Three new debug lines time the
+steps (`head files built`, `uses slot` with `waited`, `author warm-up`).
+
+**Not solved.** The index still waits for what runs before `indexHeads` (the chain, `head_reach` and
+Rust warm-ups) and for other holders of the heavy slot (security warm, code index). Questions in that
+time still read every head file.
+
+**Looked at and not taken: a provisional index.** The new state would answer at once with the old
+state's lists plus every blob that may have rows the old index did not see: blobs the tree gained, and
+blobs with rows in lake files added since. It is a correct superset, since the index only narrows what
+a question reads (`IN` lists and lake file lists; each reader still joins the head files, and limits
+apply after the joins). Two further cases need extras or rows are lost: a blob that returns to the tree
+(its rows are in old files the old list does not name), and the names a changed file declares
+(`explain_change` takes its names from them). A cancelled build passes the last index on, the extras
+grow up to `HeadUsesCap`, and a compaction drops it. It was built and tested (rows equal to a full
+index for the six lake-reading tools after a push, a force push, a deleted file, a removed
+repository, a late parse and a compaction; 3.2 ms and 0.32 MB to make, against 55 ms and 34 MB for a
+full build of the test lake). It is about 290 lines outside tests where the reorder is about 20, and keeps one
+more index in memory until the exact one is ready. It is kept on the local branch
+`perf/provisional-uses-index`, for the case that the window left by the reorder is still too long.
+
+**Measured.** A lab gateway on an Apple M4 Pro over a clone of a demo-size lake, seven repositories,
+`GOMAXPROCS=4`, query memory 2 GB; two repositories gain a commit each round while questions go out.
+Two runs, the first on a much busier machine (load average 15 to 560, not the same for the arms), the
+second calmer (30 to 100). Every question below was asked inside a rebuild.
+
+| Arm | Within 12 s, run 1 / 2 | Slowest, s | New data to index ready, median / most, s | Footprint median, MB |
+|---|---|---|---|---|
+| before | 43 of 48 / 49 of 49 | 27.7 / 9.4 | 15.8 / 63.8, 5.4 / 16.0 | 2777 / 3126 |
+| reorder | 56 of 56 / 56 of 56 | 7.2 / 8.8 | 5.1 / 6.7, 5.7 / 10.7 | 2815 / 2724 |
+| provisional (before reorder) | 49 of 49 / 54 of 54 | 10.8 / 3.4 | provisional 0.3 / 5.3 | 3899 / 2380 |
+
+The 22 or 23 answers per arm and run that could be compared with a second ask on the same data had
+the same rows. The calm run does not tell the arms apart; the busy one does, but its load differed by
+arm. Peak footprint was within the spread of the runs (reorder against before: +3% in run 1, -3% in
+run 2). The demo's longer window was not reproduced in the lab, so what the reorder saves there is an
+inference from its own timestamps (up to 66 of 95 s), not a measurement.
+
+`TestIndexHeadsWaitsForHeavySlot` now also pins that the uses index is built before the author
+warm-ups; it fails on the old order.
