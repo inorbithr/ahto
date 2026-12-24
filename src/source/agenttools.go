@@ -1041,6 +1041,13 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 			return "", nil, err
 		}
 		l.rs, l.js = l.rs && d.rs, l.js && d.js
+		// Every section is read from the definitions, so a name with none answers its
+		// not_found row alone: building the uses and the history of nothing took longer than
+		// a whole answer.
+		if len(d.paths) == 0 {
+			want = func(...string) bool { return false }
+			callers, refs, hist = false, false, false
+		}
 	}
 	if hist {
 		// h is the history of the definitions' own files, their paths written into the

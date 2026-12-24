@@ -371,7 +371,7 @@ const sqlInString = "the query calls %s: client SQL does not run SQL held in a s
 // recursive, the ones that run SQL held in a string, and current_query, whose text holds
 // the shadow and its salt (atlas/adr/0028).
 var refused = map[string]string{
-	"files_at":                    "the query calls files_at: client SQL does not run its tree walk; use head_files(repo_id) or the files API at a commit",
+	"files_at":                    "the query calls files_at: client SQL does not run its tree walk; use head_files(repo) or the files API at a commit",
 	"query":                       sqlInString,
 	"query_table":                 sqlInString,
 	"json_execute_serialized_sql": sqlInString,

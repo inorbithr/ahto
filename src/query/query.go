@@ -146,10 +146,11 @@ var latest = map[string]struct{ key, order string }{
 //     id, a branch, a tag or HEAD, what git log <rev> lists (heads.go fills head_reach
 //     under repo@rev first).
 //   - head_tree(repo): a scalar, the root tree of the commit the default branch of the
-//     repository's last snapshot points at, or the commit of a detached HEAD.
+//     repository's last snapshot points at, or the commit of a detached HEAD. repo is an
+//     id, or a name as in commits_of(repo) when it is a literal.
 //   - head_files(repo): the columns of files_at, for head_tree(repo): from
 //     tree_files, or from head_walk for a head tree_files does not have yet (heads.go fills
-//     it first, for the repositories a statement names).
+//     it first, for the repositories a statement names). repo is named as in head_tree.
 var macros = []string{
 	// files_at reads tree_files when it has the root, and walks tree_entries otherwise:
 	// the walk starts from nothing when tree_files has the root. DuckDB still scans
@@ -189,15 +190,21 @@ SELECT h.repo_id, c.* FROM commits c JOIN head_reach h ON h.commit_oid = c.commi
 WHERE mode <> 'head' AND h.arg = repo || '@' || mode`,
 	`CREATE MACRO head_tree(repo) AS (
   SELECT c.tree_oid
-  FROM (SELECT snapshot_id FROM crawl_runs WHERE repo_id = repo ORDER BY run_id DESC LIMIT 1) r
+  FROM (SELECT snapshot_id FROM (
+      SELECT repo_id AS arg, snapshot_id, run_id FROM crawl_runs
+      UNION ALL
+      SELECT a.arg, x.snapshot_id, x.run_id FROM crawl_runs x JOIN repo_arg a ON a.repo_id = x.repo_id)
+    WHERE arg = repo ORDER BY run_id DESC LIMIT 1) r
   JOIN snapshots s ON s.snapshot_id = r.snapshot_id
   LEFT JOIN refs f ON f.snapshot_id = s.snapshot_id AND f.name = s.head_target AND s.head_state <> 'detached'
   JOIN commits c ON c.commit_oid = CASE WHEN s.head_state = 'detached' THEN s.head_target ELSE coalesce(f.peeled_oid, f.target_oid) END
 )`,
 	`CREATE MACRO head_files(repo) AS TABLE
-SELECT path, mode, kind, oid FROM tree_files WHERE tree_oid = head_tree(repo)
-UNION ALL
-SELECT path, mode, kind, oid FROM head_walk WHERE tree_oid = head_tree(repo)`,
+SELECT path, mode, kind, oid FROM (
+  SELECT tree_oid, path, mode, kind, oid FROM tree_files
+  UNION ALL
+  SELECT tree_oid, path, mode, kind, oid FROM head_walk
+) WHERE tree_oid = head_tree(repo)`,
 }
 
 // macroNames are the names of macros, in lower case.
@@ -221,7 +228,7 @@ func (e *Engine) withMacros(ctx context.Context, q string) error {
 	if err := e.makeMacros(ctx); err != nil {
 		return err
 	}
-	if strings.Contains(lower, "head_files") {
+	if strings.Contains(lower, "head_files") || strings.Contains(lower, "head_tree") {
 		if err := e.headWalk(ctx, q); err != nil {
 			return err
 		}
@@ -236,8 +243,8 @@ func (e *Engine) withMacros(ctx context.Context, q string) error {
 func (e *Engine) makeMacros(ctx context.Context) error {
 	e.macroOnce.Do(func() {
 		ctx := context.WithoutCancel(ctx)
-		// commits_of binds head_reach and repo_arg, and head_files head_walk, so the tables are
-		// there before the macros.
+		// commits_of binds head_reach and repo_arg, head_tree repo_arg and head_files head_walk,
+		// so the tables are there before the macros.
 		if _, err := e.db.ExecContext(ctx, headReachTable+";\n"+repoArgTable+";\n"+headWalkTable); err != nil {
 			e.macroErr = fmt.Errorf("query: head_reach: %w", err)
 			return

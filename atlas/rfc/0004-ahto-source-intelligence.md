@@ -2411,7 +2411,7 @@ Found:
 - go/parser starts the root `File` node at the `package` keyword. Its `FileStart` and
   `FileEnd` give the whole blob.
 - The `head_files(repo)` macro takes the repository id, not its name; with a name it returns
-  no rows, without an error.
+  no rows, without an error. (Since 2026-12-24 it takes a name too, study 0154.)
 - `lake.MirrorDir` returns a relative path when `lake.dir` is relative, and git then runs
   from `/`, so the measurement tool used an absolute lake directory.
 
@@ -3012,7 +3012,7 @@ Planning, before the build:
   `code` and `search` commands; the check against `go doc`; symbol lineage (Phase 5). The
   parse stage of golang/go peaks at 4.7 GB RSS. `lake.MirrorDir` gives a relative path for
   a relative `lake.dir`. `head_files` takes a repository id; a name returns no rows without
-  an error. Built on 2026-11-23 from the two decisions of that day (the owner wants a fast
+  an error (since 2026-12-24 a name works, study 0154). Built on 2026-11-23 from the two decisions of that day (the owner wants a fast
   prototype with no questions, so the session decided them, and the owner chose both kinds
   of reparse): `crawl --no-parse` and `lake.parse.enabled`, the automatic reparse on a
   `parse.Version` change and `ahto parse --rebuild`, see

@@ -205,6 +205,8 @@ func TestCommitsOfAmbiguousName(t *testing.T) {
 	for _, q := range []string{
 		"SELECT count(*) FROM commits_of('repo')",
 		"SELECT count(*) FROM commits_of('repo', 'head')",
+		"SELECT count(*) FROM head_files('repo')",
+		"SELECT head_tree('repo')",
 	} {
 		if _, _, err := e.Select(t.Context(), q, 1); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: error = %v, want ErrInvalid", q, err)
@@ -216,6 +218,87 @@ func TestCommitsOfAmbiguousName(t *testing.T) {
 	res, _, err := e.Select(t.Context(), fmt.Sprintf("SELECT count(*) FROM commits_of('%s', 'head')", ids[0]), 1)
 	if err != nil || res.Rows[0][0] != int64(1) {
 		t.Errorf("commits_of by id = %v, %v, want 1", res, err)
+	}
+}
+
+// head_files and head_tree take a repository by name as commits_of does, on an open and on a
+// locked engine. A removed repository's name answers as a name the lake never had.
+func TestHeadFilesByName(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	l := laketest.OpenWrite(t, s)
+	var ids []string
+	for _, file := range []string{"kept.txt", "gone.txt"} {
+		src := filepath.Join(t.TempDir(), strings.TrimSuffix(file, ".txt"))
+		gittest.Git(t, t.TempDir(), "init", "-q", "-b", "main", src)
+		gittest.Commit(t, src, file, file+"\n", file)
+		in, err := crawl.ResolveInputs(s, []string{src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, res.RepoID)
+	}
+	if _, err := crawl.Remove(t.Context(), l, "gone"); err != nil {
+		t.Fatal(err)
+	}
+	for _, locked := range []bool{false, true} {
+		e, err := Open(t.Context(), l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if locked {
+			if err := e.LockDown(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		answer := func(q string) string {
+			t.Helper()
+			res, _, err := e.Select(t.Context(), q, 10)
+			if err != nil {
+				return "error: " + err.Error()
+			}
+			return fmt.Sprint(res.Rows)
+		}
+		// Of a column too it is planned as hash joins. A form that takes the name inside the repo_id
+		// filter loses them, and then costs repositories times crawls (study 0154).
+		res, err := e.SQL(t.Context(), "EXPLAIN SELECT head_tree(repo_id) FROM repositories")
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan := fmt.Sprint(res.Rows)
+		if !strings.Contains(plan, "Hash Join") {
+			t.Fatalf("locked %v: no hash join in the plan, or DuckDB names it anew:\n%s", locked, plan)
+		}
+		for _, op := range []string{"Cross Product", "Nested Loop", "Blockwise"} {
+			if strings.Contains(plan, op) {
+				t.Errorf("locked %v: the plan of head_tree(column) has a %s:\n%s", locked, op, plan)
+			}
+		}
+		if got := answer("SELECT path FROM head_files('kept')"); got != "[[kept.txt]]" {
+			t.Errorf("locked %v: head_files by name = %s", locked, got)
+		}
+		byID := answer("SELECT head_tree('" + ids[0] + "')")
+		if got := answer("SELECT head_tree('kept')"); got != byID || got == "[[<nil>]]" {
+			t.Errorf("locked %v: head_tree by name = %s, by id %s", locked, got, byID)
+		}
+		for _, q := range []string{
+			"SELECT path FROM head_files('%s')",
+			"SELECT head_tree('%s')",
+			"SELECT count(*) FROM commits_of('%s')",
+		} {
+			unknown := answer(fmt.Sprintf(q, "never"))
+			for _, arg := range []string{"gone", ids[1]} {
+				if got := answer(fmt.Sprintf(q, arg)); got != unknown {
+					t.Errorf("locked %v: %s of a removed repository (%s) = %s, unknown = %s", locked, q, arg, got, unknown)
+				}
+			}
+		}
+		_ = e.Close()
 	}
 }
 
@@ -295,6 +378,7 @@ func TestCallSpellings(t *testing.T) {
 	name, _ := n.Rows[0][0].(string)
 	for _, c := range []struct{ fn, id, rest string }{
 		{"head_files", res.RepoID, ""},
+		{"head_files", name, ""},
 		{"commits_of", res.RepoID, ", 'head'"},
 		{"commits_of", res.RepoID, ", 'main'"},
 		{"commits_of", name, ", 'head'"},

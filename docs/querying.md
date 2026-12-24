@@ -29,8 +29,8 @@ Four macros save the joins most questions need:
 | Macro | Gives | Columns |
 |---|---|---|
 | `files_at(tree_oid)` | the files under a root tree, as `git ls-tree -r` | `path`, `mode`, `kind`, `oid` |
-| `head_tree(repo_id)` | the root tree of the default branch in the last crawl (one value) | |
-| `head_files(repo_id)` | the files of `head_tree(repo_id)`, from `tree_files` when it has every head | `path`, `mode`, `kind`, `oid` |
+| `head_tree(repo)` | the root tree of the default branch in the last crawl (one value); `repo` as in `commits_of` | |
+| `head_files(repo)` | the files of `head_tree(repo)`, from `tree_files` when it has every head | `path`, `mode`, `kind`, `oid` |
 | `commits_of(repo)` | the commits a repository reaches, every crawled branch's; `repo` is an id, or a name such as `owner/name` when it is a literal | the columns of `commits` |
 | `commits_of(repo, 'head')` | the commits the default branch of the last crawl reaches, what `git log` lists at `HEAD`; `commits_of(NULL, 'head')` is every repository's, so group on `repo_id` | `repo_id` and the columns of `commits` |
 
@@ -39,8 +39,8 @@ A repository has three names, and every table and surface agrees on them: its id
 UUID, the only key in the other tables), its name (`repositories.display_name`, such as
 `github.com/golang/go`, or the folder name of a local repository; the `name` of
 `source_list_repositories` and the REPOSITORY column of `ahto repo list`) and its identity key
-(`repositories.identity_key`, what `ahto crawl` prints). Every `repo` argument, `--repo` and
-`commits_of` takes any of them, and the end of a name (`golang/go`) when it is unique. In SQL,
+(`repositories.identity_key`, what `ahto crawl` prints). Every `repo` argument, `--repo`, `commits_of`,
+`head_tree` and `head_files` takes any of them, and the end of a name (`golang/go`) when it is unique. In SQL,
 to go from a name to the tables: `repo_id IN (SELECT repo_id FROM repositories WHERE display_name
 LIKE '%/go')`.
 
