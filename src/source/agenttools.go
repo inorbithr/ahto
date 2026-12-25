@@ -423,7 +423,8 @@ func swiftOf(x, col string) string {
 // export (through any chain) and their parts, and the other files of its own library
 // (part, part of). A uri is relative to the file, or package:<name>/ and then a path under
 // lib of the pubspec.yaml of that name (the folder's name when the lake does not hold the
-// file's text). hide is not read, so a hidden name can still match.
+// file's text). r starts at the files of d and goes back to who exports them, so that it
+// never walks what the tree exports elsewhere. hide is not read, so a hidden name can still match.
 var dartReachSQL = `WITH RECURSIVE df AS (
   SELECT path, oid FROM f WHERE ` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.DartExts) + `)
 ), dp AS (
@@ -446,9 +447,9 @@ var dartReachSQL = `WITH RECURSIVE df AS (
 ), nx AS (
   SELECT src, dst FROM ed WHERE kind = 'export' UNION SELECT lib, part FROM lp
 ), r(entry, target) AS (
-  SELECT dst, dst FROM ed WHERE kind IS NULL
+  SELECT path, path FROM d WHERE path IN (SELECT path FROM df)
   UNION
-  SELECT r.entry, nx.dst FROM r JOIN nx ON nx.src = r.target
+  SELECT nx.src, r.target FROM r JOIN nx ON nx.dst = r.entry
 ), iu AS (
   SELECT src AS u, dst AS entry, name, alias FROM ed WHERE kind IS NULL
   UNION ALL
@@ -485,13 +486,14 @@ func relPath(p, col string) string {
 // useOf is the SQL that says the call or reference row x, in the file at path col, names
 // the definition d outside a method's own rule, by the rules callers and references share:
 // in the same file (the parser resolved it), through an import of d's directory, or by
-// a bare name in d's own directory and language (one package). The JS, Rust, Swift and Dart
+// a bare name in d's own directory and language (one package; not in Dart, where a file sees
+// its neighbour only through an import). The JS, Rust, Swift and Dart
 // rules (relImportOf, rustOf, swiftOf, dartOf) are added as branches of the site queries (langBranches).
 func useOf(x, col string) string {
 	return `((` + x + `.resolution = 'same_file' AND ` + x + `.blob_oid = d.blob_oid AND ` + x + `.target_symbol_idx = d.idx)
   OR (d.container IS NULL AND ` + x + `.resolution = 'import' AND d.dir <> '' AND ` + importOf(x+".import_path", "d.dir") + `)
   OR (d.container IS NULL AND ` + x + `.resolution = 'none' AND ` + x + `.qualifier IS NULL AND ` + dirOf(col) + ` = d.dir
-    AND ` + extOf(col) + ` = ` + extOf("d.path") + `))`
+    AND ` + extOf(col) + ` = ` + extOf("d.path") + ` AND ` + extOf(col) + ` NOT IN (` + filerole.ExtsSQL(filerole.DartExts) + `)))`
 }
 
 // isTest is the SQL that says a path column is a test file, by the common conventions.

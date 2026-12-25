@@ -54,6 +54,18 @@ func dartVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		return c, true
 	case "member_expression", "null_aware_member_expression":
 		t.dartReceiver(n, c)
+		t.dartValue(n, c)
+		return c, true
+	case "assignable_expression": // Kind.on = true
+		t.dartReceiver(n, c)
+		return c, true
+	case "identifier":
+		t.dartValue(n, c)
+		return c, true
+	case "constant_pattern": // case Kind.value, and case Kind for the type itself
+		if k := firstNamed(n); k != nil && k.kind == "identifier" {
+			t.dartName(k, c)
+		}
 		return c, true
 	case "type_identifier":
 		t.dartTypeRef(n, c)
@@ -189,7 +201,7 @@ func (t *tsx) dartVars(decl, d *tsn, c tctx) (tctx, bool) {
 		t.walkKids(v, at)
 	}
 	for _, k := range decl.kids {
-		if k != d {
+		if k != d && k != list { // list's children are walked, and d can be decl
 			t.walk(k, at)
 		}
 	}
@@ -434,14 +446,49 @@ func (t *tsx) dartReceiver(n *tsn, c tctx) {
 	if obj == nil || obj.kind != "identifier" {
 		return
 	}
-	if name := t.text(obj); capitalised(name) {
-		if !t.declared(c.scope, name) {
-			t.ref(obj, name, "", c)
-		}
+	if capitalised(t.text(obj)) {
+		t.dartName(obj, c)
 		return
 	}
 	p, prop := n.parent, n.f("property")
 	if p != nil && p.f("object") == n && prop != nil && t.imports[t.text(obj)] != "" && capitalised(t.text(prop)) {
+		t.ref(prop, t.text(prop), t.text(obj), c)
+	}
+}
+
+// dartName records the plain name n as a use of a type: its capital letter tells, unless the
+// function has a parameter or a local of the name.
+func (t *tsx) dartName(n *tsn, c tctx) {
+	if name := t.text(n); capitalised(name) && !t.declared(c.scope, name) {
+		t.ref(n, name, "", c)
+	}
+}
+
+// dartValues are the nodes whose plain children are values; elsewhere a value has a field.
+var dartValues = set("arguments", "named_argument", "list_literal", "set_or_map_literal", "equality_expression", "return_statement", "function_body", "parenthesized_expression")
+
+// dartValue records a type that is a value itself: MyScreen of find.byType(MyScreen), and of
+// p.MyScreen behind an import's prefix.
+func (t *tsx) dartValue(n *tsn, c tctx) {
+	p := n.parent
+	if p == nil {
+		return
+	}
+	switch n.field {
+	case "value", "key", "right", "consequence", "alternative":
+	case "":
+		if !dartValues[p.kind] {
+			return
+		}
+	default:
+		return
+	}
+	if n.kind == "identifier" {
+		t.dartName(n, c)
+		return
+	}
+	obj, prop := n.f("object"), n.f("property")
+	if obj != nil && prop != nil && obj.kind == "identifier" && t.imports[t.text(obj)] != "" && capitalised(t.text(prop)) {
 		t.ref(prop, t.text(prop), t.text(obj), c)
 	}
 }

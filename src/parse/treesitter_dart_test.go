@@ -108,6 +108,9 @@ func TestDartStaticUse(t *testing.T) {
 	r := Parse("Dart", []byte(`import 'a.dart' as p;
 void f(Object o) { Kind.one; _Log.instance.clear(); Store.open(); p.Mode.two; o.hashCode; x?.y; }
 void g(int X) { var Y = 1; X.abs(); Y.abs(); [].map((Z) => Z.x); }
+void h() { On.a = 1; Or.b ??= 1; Up.c++; find(Arg, k: Named, p.Pre); final l = [Item, {Key: Value}]; if (o == Eq) {} l = c ? Yes : No; return Ret; }
+Object i(int X) => switch (o) { Low.a => 1, p.Far.b || Lit => 2, kMax => X, _ => f(X, (Z) => Z, low, p.low) };
+var t = Top;
 `), Options{Tables: true})
 	var got []string
 	for _, ref := range r.Refs {
@@ -117,8 +120,25 @@ void g(int X) { var Y = 1; X.abs(); Y.abs(); [].map((Z) => Z.x); }
 		}
 		got = append(got, q+ref.Name)
 	}
-	if want := []string{"Object", "Kind", "_Log", "Store", "p.Mode", "int"}; !slices.Equal(got, want) {
+	if want := []string{"Object", "Kind", "_Log", "Store", "p.Mode", "int",
+		"On", "Or", "Up", "Arg", "Named", "p.Pre", "Item", "Key", "Value", "Eq", "Yes", "No", "Ret", "Object", "int", "Low", "p.Far", "Lit", "Top"}; !slices.Equal(got, want) {
 		t.Errorf("refs %q, want %q", got, want)
+	}
+}
+
+// The value of a top-level variable is read once.
+func TestDartTopLevelValue(t *testing.T) {
+	for _, src := range []string{"var a = f(Kind.one);\n", "final Object a = f(Kind.one), b = 1;\n", "class A { static final a = f(Kind.one); }\n"} {
+		r := Parse("Dart", []byte(src), Options{Tables: true})
+		n := 0
+		for _, x := range r.Refs {
+			if x.Name == "Kind" {
+				n++
+			}
+		}
+		if len(r.Calls) != 1 || n != 1 {
+			t.Errorf("%d calls and %d uses, want one of each: %s", len(r.Calls), n, src)
+		}
 	}
 }
 

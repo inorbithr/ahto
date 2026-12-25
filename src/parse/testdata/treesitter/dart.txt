@@ -55,7 +55,6 @@ call print qual=- path=- predeclared target=- caller=15 args=1
 call area qual=- path=shape.dart import target=- caller=21 args=0
 call toString qual=value path=- none target=- caller=24 args=0
 call Circle qual=- path=- none target=- caller=- args=1
-call Circle qual=- path=- none target=- caller=- args=1
 call group qual=- path=- predeclared target=- caller=29 args=2
 call test qual=- path=- predeclared target=- caller=29 args=2
 call expect qual=- path=- predeclared target=- caller=30 args=2

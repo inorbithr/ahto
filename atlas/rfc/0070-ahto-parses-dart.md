@@ -83,7 +83,8 @@ is in one file, `src/parse/treesitter_dart.go`.
   rule for relative imports (`relPath`).
 - `src/filerole` gives `*.g.dart`, `*.freezed.dart`, `*.mocks.dart` and `*.pb.dart` the role `generated`,
   and `*_test.dart` the role `test`.
-- Not done: `hide` is not applied, and `relevant_tests` gives no test command for Dart.
+- Not done: `hide` is not applied, `relevant_tests` gives no test command for Dart, and a method called with no receiver in a
+  subclass of another file (`grow()` for `this.grow()`) is not linked to the parent's.
 
 ## Measured on what was built (2026-12-23, arm64 Mac)
 
@@ -95,7 +96,7 @@ is in one file, `src/parse/treesitter_dart.go`.
   all uses of a type.
 - `relevant_tests` for 20 names that tests mention gave every one of 72 test files that mention them, and
   no other.
-- `BenchmarkParse`, three runs: Dart 22.4 to 23.5 ms for an operation, about 6.55 MB and 3428 allocations.
+- `BenchmarkTreeSitter`, three runs: Dart 22.4 to 23.5 ms for an operation, about 6.55 MB and 3428 allocations.
   There is no Dart line on main to compare with.
 - The `ahto` binary is about 1.5 MB larger than with Swift alone.
 - A type use knows the declaration around it without a climb to the root, so a deep or long expression costs
@@ -108,9 +109,20 @@ is in one file, `src/parse/treesitter_dart.go`.
 Diagram: art-c730a5557d8eafed60bb (artifacts/diagrams/ahto-parses-dart.json)
 
 The branch waited for Swift (#2037), and main went on with Swift callers (#2082, #2085, #2086), the count of one use (#2084)
-and a clock for the timing tests (#2083). Merged with it, nothing of what Dart gives changed.
+and a clock for the timing tests (#2083). Changed on this occasion:
 
+- The rule that a bare name in the same folder names a definition is off for Dart. A file sees its neighbour only through an import,
+  and `dartReachSQL` says which. In the app 89 of 276 such links went to a function the caller cannot see.
+  For 100 pairs of a name and a file, 56 of 1,356 rows of `explain_symbol` are gone. None of the 56 callers can see that file.
+- A type is also used by `Kind.on = true`, by `case Level.low` and `Level.low => 1`, and as a value: `find.byType(MyScreen)`, a list
+  item, one side of `==`. Only a capital letter tells, and not when a parameter or a local has the name. 305 uses more in the app.
+- The value of a top-level variable was read twice, so its calls and uses were there twice: 103 calls in the app.
+- `dartReachSQL` starts at the files of the definition and walks back to who exports them. Before, it walked everything that the tree
+  exports.
 - `TestDeepTypeUses` and `TestDartLongChain` count their own processor time now, and `callChain` is one test helper for Swift and Dart.
+
+Measured:
+
 - The same app, two days later, crawled into a lake: 83 files, 1,134,136 bytes, no file with an error, 3,569 symbols (366 of them tests).
 - 45 functions and methods picked at random have 123 call lines in a text search without their declarations. `explain_symbol` names 107.
   Of the other 16, 12 are later uses in a test that it names already, once per test. 4 call a function declared inside a function, which
