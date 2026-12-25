@@ -25,9 +25,9 @@ import (
 func SandboxCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "sandbox",
-		Usage:    "run the root sandbox host, stop it, or run a command in a guest of it",
+		Usage:    "the root sandbox host, its guests, the probe, and a sandboxed program's start line",
 		Category: "Tools",
-		Commands: []*ucli.Command{sandboxHostCommand(), sandboxStopCommand(), sandboxExecCommand(), sandboxProbeCommand()},
+		Commands: []*ucli.Command{sandboxHostCommand(), sandboxStopCommand(), sandboxExecCommand(), sandboxProbeCommand(), sandboxCommandCommand(), sandboxLaunchCommand(), sandboxGateCommand()},
 	}
 }
 

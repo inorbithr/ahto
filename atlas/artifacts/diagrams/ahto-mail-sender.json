@@ -1,0 +1,136 @@
+{
+  "artifact": "art-a99cc7c3ce3a9ae211c2",
+  "edges": [
+    {
+      "from": "cfg",
+      "label": "loaded",
+      "to": "cli"
+    },
+    {
+      "from": "cli",
+      "label": "locks",
+      "state": "changed",
+      "to": "ui"
+    },
+    {
+      "from": "cfg",
+      "label": "configures",
+      "state": "new",
+      "to": "mail"
+    },
+    {
+      "from": "mail",
+      "label": "reads per send",
+      "state": "new",
+      "to": "sec"
+    },
+    {
+      "from": "mail",
+      "label": "STARTTLS or TLS",
+      "state": "new",
+      "to": "smtp"
+    },
+    {
+      "from": "cli",
+      "label": "names the variable",
+      "state": "new",
+      "to": "env"
+    },
+    {
+      "from": "env",
+      "label": "environment without it",
+      "state": "changed",
+      "to": "kids"
+    }
+  ],
+  "height": 400,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "off by default",
+      "h": 64,
+      "id": "cfg",
+      "name": "Settings mail.*",
+      "state": "new",
+      "w": 200,
+      "x": 20,
+      "y": 40
+    },
+    {
+      "detail": "validate and lock",
+      "h": 64,
+      "id": "cli",
+      "kind": "app",
+      "name": "cli wiring",
+      "state": "changed",
+      "w": 200,
+      "x": 300,
+      "y": 40
+    },
+    {
+      "detail": "mail keys locked",
+      "h": 64,
+      "id": "ui",
+      "kind": "web",
+      "name": "Settings API",
+      "state": "changed",
+      "w": 200,
+      "x": 580,
+      "y": 40
+    },
+    {
+      "detail": "TLS only, no caller yet",
+      "h": 64,
+      "id": "mail",
+      "kind": "app",
+      "name": "src/mail Sender",
+      "state": "new",
+      "w": 200,
+      "x": 300,
+      "y": 180
+    },
+    {
+      "detail": "password, read per send",
+      "h": 64,
+      "id": "sec",
+      "kind": "key",
+      "name": "adapters.Secret",
+      "state": "changed",
+      "w": 200,
+      "x": 20,
+      "y": 180
+    },
+    {
+      "detail": "none tried live",
+      "h": 64,
+      "id": "smtp",
+      "kind": "cloud",
+      "name": "SMTP server",
+      "w": 200,
+      "x": 580,
+      "y": 180
+    },
+    {
+      "detail": "withholds the variable",
+      "h": 64,
+      "id": "env",
+      "name": "childenv",
+      "state": "changed",
+      "w": 200,
+      "x": 20,
+      "y": 320
+    },
+    {
+      "detail": "git, checks, agents",
+      "h": 64,
+      "id": "kids",
+      "name": "Child programs",
+      "w": 200,
+      "x": 300,
+      "y": 320
+    }
+  ],
+  "text": "Settings mail.* (off by default) (new)\ncli wiring (validate and lock) (changed)\nSettings API (mail keys locked) (changed)\nsrc/mail Sender (TLS only, no caller yet) (new)\nadapters.Secret (password, read per send) (changed)\nSMTP server (none tried live)\nchildenv (withholds the variable) (changed)\nChild programs (git, checks, agents)\nSettings mail.* → cli wiring: loaded\ncli wiring → Settings API: locks (changed)\nSettings mail.* → src/mail Sender: configures (new)\nsrc/mail Sender → adapters.Secret: reads per send (new)\nsrc/mail Sender → SMTP server: STARTTLS or TLS (new)\ncli wiring → childenv: names the variable (new)\nchildenv → Child programs: environment without it (changed)",
+  "title": "ahto mail sender: RFC 0072 step 1",
+  "width": 796
+}

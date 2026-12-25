@@ -1,0 +1,119 @@
+{
+  "artifact": "art-52800422e1067756680e",
+  "edges": [
+    {
+      "from": "cli",
+      "label": "diff",
+      "style": "call",
+      "to": "change"
+    },
+    {
+      "from": "cli",
+      "label": "tests + reaches",
+      "style": "call",
+      "to": "rt"
+    },
+    {
+      "from": "cli",
+      "label": "hits, changed",
+      "style": "call",
+      "to": "plan"
+    },
+    {
+      "from": "plan",
+      "label": "run first",
+      "style": "flow",
+      "to": "run"
+    },
+    {
+      "from": "next",
+      "label": "later",
+      "state": "asked",
+      "style": "flow",
+      "to": "rt"
+    }
+  ],
+  "height": 440,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "exit 0 / 1 / 3",
+      "h": 64,
+      "id": "cli",
+      "kind": "app",
+      "name": "ahto check affected",
+      "state": "changed",
+      "w": 230,
+      "x": 40,
+      "y": 200
+    },
+    {
+      "detail": "diff, paths, deleted files",
+      "h": 64,
+      "id": "change",
+      "kind": "app",
+      "name": "Change()",
+      "state": "changed",
+      "w": 230,
+      "x": 360,
+      "y": 40
+    },
+    {
+      "detail": "new column reaches",
+      "h": 64,
+      "id": "rt",
+      "kind": "db",
+      "name": "relevant_tests",
+      "state": "changed",
+      "w": 230,
+      "x": 360,
+      "y": 200
+    },
+    {
+      "detail": "jobs, notes, unsure reasons",
+      "h": 64,
+      "id": "plan",
+      "kind": "app",
+      "name": "PlanTests",
+      "state": "changed",
+      "w": 230,
+      "x": 360,
+      "y": 360
+    },
+    {
+      "detail": "go, pytest, cargo, npx",
+      "h": 64,
+      "id": "run",
+      "kind": "test",
+      "name": "Test runners",
+      "w": 230,
+      "x": 680,
+      "y": 360
+    },
+    {
+      "detail": "exit codes and CI recipe",
+      "h": 64,
+      "id": "docs",
+      "kind": "file",
+      "name": "checks.md",
+      "state": "changed",
+      "w": 230,
+      "x": 40,
+      "y": 360
+    },
+    {
+      "detail": "callers to depth 4, fixtures",
+      "h": 64,
+      "id": "next",
+      "kind": "file",
+      "name": "Proposed, not built",
+      "state": "asked",
+      "w": 230,
+      "x": 680,
+      "y": 200
+    }
+  ],
+  "text": "ahto check affected (exit 0 / 1 / 3) (changed)\nChange() (diff, paths, deleted files) (changed)\nrelevant_tests (new column reaches) (changed)\nPlanTests (jobs, notes, unsure reasons) (changed)\nTest runners (go, pytest, cargo, npx)\nchecks.md (exit codes and CI recipe) (changed)\nProposed, not built (callers to depth 4, fixtures) (asked)\nahto check affected → Change(): diff\nahto check affected → relevant_tests: tests + reaches\nahto check affected → PlanTests: hits, changed\nPlanTests → Test runners: run first\nProposed, not built → relevant_tests: later (asked)",
+  "title": "check affected: success only when it knows",
+  "width": 926
+}

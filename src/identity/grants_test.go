@@ -117,6 +117,20 @@ func TestTasksWriteGrant(t *testing.T) {
 	if _, err := f.svc.Authorize(anon, taskRpc(t, "AddTask"), nil); status.Code(err) != codes.Unauthenticated {
 		t.Errorf("public add: %v", err)
 	}
+	// A visitor reads the task tree, and never what is private to a role (atlas/rfc/0068).
+	for name, r := range map[string]struct{ plain, private proto.Message }{
+		"Export":      {&taskv1.ExportRequest{}, &taskv1.ExportRequest{IncludePrivate: true}},
+		"GetRole":     {&taskv1.GetRoleRequest{}, &taskv1.GetRoleRequest{IncludePrivate: true}},
+		"ListHistory": {&taskv1.ListHistoryRequest{}, &taskv1.ListHistoryRequest{IncludePrivate: true}},
+		"WatchTasks":  {&taskv1.WatchTasksRequest{}, &taskv1.WatchTasksRequest{IncludePrivate: true}},
+	} {
+		if _, err := f.svc.Authorize(anon, taskRpc(t, name), dyn(t, r.plain)); err != nil {
+			t.Errorf("public %s: %v", name, err)
+		}
+		if _, err := f.svc.Authorize(anon, taskRpc(t, name), dyn(t, r.private)); status.Code(err) != codes.Unauthenticated {
+			t.Errorf("public %s, private: %v", name, err)
+		}
+	}
 	f.svc.Public = false
 
 	// The journal has who wrote, by which credential, which rpc; and the refusal's reason.

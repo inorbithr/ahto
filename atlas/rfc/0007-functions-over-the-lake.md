@@ -1193,3 +1193,38 @@ read model built later rewrites the rows of a commit already crawled. Every lake
 `Version` is the lake snapshot (`atVersion`), joined with its own when it has one (the
 advisory files of `explain_symbol` and `explain_change`). `Server.lake` sets it, so a new
 built-in is covered without a line of its own.
+
+## A Go method that is not exported is called in its own package only (2026-12-24)
+
+Diagram: art-976b0fad012e5f1c5b09 (artifacts/diagrams/go-callers-own-package.json)
+
+- **Found.** On the ahto repository on 2026-12-24, explain_symbol for `Store.compact`
+  (`src/history/store.go`) listed two calls in `src/identity/counts.go` as `method by name only`.
+  Both are `c.compact()`, and package `identity` declares its own `compact` in that file. A call
+  matched by the method's name was kept for every definition of the name, wherever it was.
+- **Decided.** Go lets a name that does not start with a capital be used only in its own package.
+  So a call matched by name is no caller of such a method from another directory (`goReach` in
+  `callSitesSQL`). This is certain by the language and needs no receiver type: it also drops
+  `method via an import` and a parameter whose type only has the same name in another package.
+- **The receiver's type is not in the lake** for a local, a field or a method's own receiver:
+  `calls.qualifier` is the text before the dot and `resolution` says `local` or `none`. Only a
+  parameter's type is read from the signature.
+- **An exported name stays**, listed last as `method by name only`, also when the caller's package
+  declares a method of that name. Dropping those was measured and rejected: 3,226 rows are of that
+  kind, and they include right ones such as `s.Decide.SetDefaults()` in `cli`, a package with its
+  own `SetDefaults`.
+- **Measured.** ahto's Go code, `explain_symbol` for 3,041 method names, limit 1000, without the 8
+  names whose answer was cut: `method by name only` went from 23,098 rows to 11,199,
+  `method via an import` from 2,938 to 2,399, one parameter row went, no row was added. A random
+  sample of 50 removed rows was read in the source; none was a right caller.
+- **Not covered.** The page's code graph (`ui/app/src/code-graph.ts`) has its own rules and never
+  links a Go method by name across files, so it did not have this fault.
+
+## A use is counted once (2026-12-24)
+
+Diagram: none (one count, no part changed)
+
+`explain_symbol` said 62 uses of a Swift test helper that the text uses 32 times. The name has two definitions, an instance and
+a static method, and each use is linked to both, since the call does not say which. A test row now counts the places: calls by
+their first byte, references by theirs. The caller and reference rows still name each definition, because there the row says
+which one. `TestAUseIsCountedOnce` said 2 and 4 before for one use and two.

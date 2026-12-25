@@ -1,0 +1,89 @@
+{
+  "artifact": "art-fc485f57f88fc77fe150",
+  "edges": [
+    {
+      "from": "agent",
+      "label": "picture",
+      "style": "call",
+      "to": "term"
+    },
+    {
+      "from": "term",
+      "label": "phone.link",
+      "style": "call",
+      "to": "auth"
+    },
+    {
+      "from": "auth",
+      "label": "allowed",
+      "state": "new",
+      "style": "call",
+      "to": "pic"
+    },
+    {
+      "from": "auth",
+      "label": "refused",
+      "style": "fail",
+      "to": "admin"
+    }
+  ],
+  "height": 280,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "draws a diagram or asks a question",
+      "h": 64,
+      "id": "agent",
+      "kind": "agent",
+      "name": "Agent",
+      "w": 170,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "the person first, else its own access",
+      "h": 64,
+      "id": "term",
+      "kind": "mac",
+      "name": "Terminal app",
+      "w": 190,
+      "x": 260,
+      "y": 120
+    },
+    {
+      "detail": "phone.link or network.admin",
+      "h": 64,
+      "id": "auth",
+      "kind": "key",
+      "name": "Grant check",
+      "state": "changed",
+      "w": 190,
+      "x": 540,
+      "y": 120
+    },
+    {
+      "detail": "Make and Check, keep nothing",
+      "h": 64,
+      "id": "pic",
+      "kind": "gateway",
+      "name": "PictureService",
+      "state": "changed",
+      "w": 190,
+      "x": 820,
+      "y": 40
+    },
+    {
+      "detail": "still needs network.admin",
+      "h": 64,
+      "id": "admin",
+      "kind": "gateway",
+      "name": "Every other admin call",
+      "w": 190,
+      "x": 820,
+      "y": 200
+    }
+  ],
+  "text": "Agent (draws a diagram or asks a question)\nTerminal app (the person first, else its own access)\nGrant check (phone.link or network.admin) (changed)\nPictureService (Make and Check, keep nothing) (changed)\nEvery other admin call (still needs network.admin)\nAgent → Terminal app: picture\nTerminal app → Grant check: phone.link\nGrant check → PictureService: allowed (new)\nGrant check → Every other admin call: refused",
+  "title": "Pictures while the owner is signed out",
+  "width": 1026
+}

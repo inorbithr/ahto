@@ -37,6 +37,8 @@ const (
 	// ReasonWriteTokenInvalid: a write that sent a write token which is not the gateway's.
 	// No token sent stays ReasonWriteToken (or ReasonRemoteWrite on a gateway with allow_remote).
 	ReasonWriteTokenInvalid = "write_token_invalid" //nolint:gosec // a reason code, not a credential
+	// ReasonNotThisMachine: a call to a service kept for callers on this machine.
+	ReasonNotThisMachine = "not_this_machine"
 )
 
 // ReasonStatus is a status of code with an ErrorInfo detail: the reason and the metadata a

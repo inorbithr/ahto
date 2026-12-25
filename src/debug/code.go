@@ -19,6 +19,9 @@ type Source interface {
 	ListRepositories(context.Context, *sourcev1.ListRepositoriesRequest) (*sourcev1.ListRepositoriesResponse, error)
 	Resolve(context.Context, *sourcev1.ResolveRequest) (*sourcev1.ResolveResponse, error)
 	FindFiles(context.Context, *sourcev1.FindFilesRequest) (*sourcev1.FindFilesResponse, error)
+	// CommitHolders is the ids of all repositories with each of the commits, or with one that starts
+	// with it, by the commit as asked for.
+	CommitHolders(ctx context.Context, commits []string) (map[string][]string, error)
 }
 
 const (
@@ -66,6 +69,42 @@ func revisions(version, vcsRevision string) []string {
 	}
 	add(version)
 	return out
+}
+
+// minCommit is the fewest hex digits that name a commit well enough to say where a build is from:
+// what a Go pseudo-version has.
+const minCommit = 12
+
+// commitOf is the commit a sender says it was built from, or "" when it names none: vcs.revision,
+// or with none sent, the commit in service.version. A tag or a branch is no answer, as any
+// repository can have one of that name; nor is a vcs.revision that is no commit id.
+func commitOf(version, vcsRevision string) string {
+	if vcsRevision == "" {
+		vcsRevision = strings.TrimSuffix(version, "+dirty")
+		if i := strings.LastIndexAny(vcsRevision, "+-"); i >= 0 {
+			vcsRevision = vcsRevision[i+1:]
+		}
+	}
+	if vcsRevision = strings.ToLower(vcsRevision); len(vcsRevision) < minCommit || !isHex(vcsRevision) {
+		return ""
+	}
+	return vcsRevision
+}
+
+// builtFrom is the ids of the lake's repositories that hold the commits, sorted, by what
+// CommitHolders answered for them. It is empty when one of them is in none, or is "" (a sender that
+// named none): what such a build sent can be from anywhere. mapper.build answers where to look for
+// code, which may be a guess; this may not.
+func builtFrom(commits []string, holders map[string][]string) []string {
+	var from []string
+	for _, c := range commits {
+		if c == "" || len(holders[c]) == 0 {
+			return nil
+		}
+		from = append(from, holders[c]...)
+	}
+	slices.Sort(from)
+	return slices.Compact(from)
 }
 
 func isHex(s string) bool {

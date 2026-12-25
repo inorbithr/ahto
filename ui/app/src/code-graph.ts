@@ -162,16 +162,6 @@ const importDir = (col: string, mod: string) =>
     ? `CASE WHEN ${col} = ${lit(mod)} THEN '' WHEN starts_with(${col}, ${lit(mod + "/")}) THEN substr(${col}, ${mod.length + 2}) END`
     : "NULL";
 
-/** go.mod at the root, for the module path. */
-export const moduleSql = (commit: string) =>
-  `WITH ${filesAt(commit)} SELECT b.text FROM f JOIN blob_contents b ON b.blob_oid = f.oid WHERE f.path = 'go.mod' LIMIT 1`;
-
-/** The module path go.mod declares, "" when there is none. */
-export function moduleOf(gomod: string): string {
-  const m = /^\s*module\s+("?)([^\s"]+)\1/m.exec(gomod);
-  return m ? m[2] : "";
-}
-
 export const SYMBOL_COLUMNS = ["path", "kind", "name", "container", "start_line", "end_line", "exported", "signature", "doc"] as const;
 
 /** Every symbol of these files, in file order. */

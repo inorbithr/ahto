@@ -451,6 +451,12 @@ description = "Prove the gate-files check: a changed gate file is held until an 
 tools = { jq = "1.8.2" }
 run = "scripts/gate-files-test.sh"
 
+# Proves the check of .github/workflows/pr-body.yml: follow-ups with a task and a name, mermaid
+# mistakes and the picture of a diagram, with a stand-in gh.
+[tasks."pr-text:test"]
+description = "Prove the pull request text check: follow-ups, mermaid mistakes, pictures"
+run = "scripts/pr-text-test.sh"
+
 # Proves the release scripts (#646): verify-sums.sh (good, empty, bad and --exact sums) and gate.sh
 # (run=true or false, names only) and winget.sh with the MSI ProductCode (#624). Needs GNU sha256sum, which the CI image has. Run by the
 # release:test entry of ci/checks.json when a release script or the release workflow changes.

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/inorbithr/ahto/src/lake"
 )
@@ -196,4 +197,6 @@ func TestDartSuperCall(t *testing.T) {
 }
 
 // A long chain of calls takes a time that fits its length: no call reads the chain before it.
-func TestDartLongChain(t *testing.T) { longChain(t, "Dart", "f(){a", ".b()", ";}") }
+func TestDartLongChain(t *testing.T) {
+	TimeFitsSize(t, 4000, func(n int) time.Duration { return callChain(t, "Dart", "f(){a", strings.Repeat("b", 200), ";}", n) })
+}

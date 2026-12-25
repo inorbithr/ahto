@@ -56,6 +56,33 @@ func TestClaudeImageBinaryIsNotRunnableByTheAgent(t *testing.T) {
 	}
 }
 
+// `go mod download` reads the go.mod of every local replace, so the image copies each of those
+// folders first. A missing one stops the image build only, which pull requests do not run.
+func TestImageCopiesLocalModules(t *testing.T) {
+	root := filepath.Join("..", "..")
+	df, err := os.ReadFile(filepath.Join(root, "deploy", "docker", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mod, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _, ok := strings.Cut(string(df), "\nRUN go mod download")
+	if !ok {
+		t.Fatal("the Dockerfile has no RUN go mod download")
+	}
+	local := regexp.MustCompile(`(?m)=> \./(\S+)`).FindAllStringSubmatch(string(mod), -1)
+	if len(local) == 0 {
+		t.Fatal("found no local replace in go.mod")
+	}
+	for _, m := range local {
+		if !strings.Contains(before+"\n", "\nCOPY "+m[1]+" "+m[1]+"\n") {
+			t.Errorf("go.mod replaces a module with ./%s, and the Dockerfile does not copy it before go mod download", m[1])
+		}
+	}
+}
+
 // The files the gateway writes for a run are private to its user.
 func TestRunMCPConfigIsPrivate(t *testing.T) {
 	args := []string{"--mcp-config", `{"mcpServers":{}}`}

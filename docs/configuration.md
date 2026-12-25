@@ -77,6 +77,7 @@ lake:
     query_memory: 50%            # DuckDB's memory limit, as bytes or a share of RAM; empty is DuckDB's own
     stage_memory: ""             # DuckDB's memory limit for a stage's engine (parse, derive, compaction); empty is half of query_memory
     spill_max: ""                # the most disk one engine may spill (max_temp_directory_size); empty is the lesser of 32GB and a quarter of the free disk, "0" is DuckDB's own
+    query_spill: 2GB             # the most disk one SQL query of a client may spill; it only lowers spill_max; "0" is no cap of its own
     query_threads: 0             # DuckDB threads per engine; 0 derives it: one per CPU, fewer when the engine's memory holds fewer (256 MiB each)
     query_time: 10s              # public mode: the longest a client's SQL query runs
     query_running: 4             # public mode: client SQL queries that run at once
@@ -118,6 +119,11 @@ warm-up and visitors' queries on one engine share it; 4GB was too small for them
 repositories (#1410). A spill past
 the cap fails the step with an Out of Memory error; a compaction then cuts the range in two and
 sorts each half alone. `0` leaves DuckDB's own cap, 90% of the free space.
+
+`query_spill` is a lower cap for one SQL query of a client that runs in a process of its own: a
+query past it is refused. It never raises `spill_max`, and `query_running` queries at once can
+write that many times the limit. The refusal names `query_spill`, and `spill_max` or a quarter of
+the free disk where that is less; raising `query_spill` does not help in that second case. A much larger lake, or less memory, may need more than 2GB.
 
 A stage of a run (a parse run's candidates, measure and Supersede, a derive, a compaction,
 gc) opens its DuckDB engine next to the one that answers queries, one at a time, with
@@ -228,6 +234,30 @@ anonymous limit, and a write answers that there is no token. The token is sent o
 GitHub API host, a redirect to another host is not followed, and it is never written to a log,
 an error, the call log or the task history.
 
+## Pull request states
+
+`GetPulls` and `WatchPulls` answer a client what GitHub says about a repository's pull requests:
+open, merged or closed, the checks on the head, each person's latest review and the merge commit.
+It is off until the repository is listed, and nothing is ever written to GitHub.
+
+```yaml
+source:
+  pulls:
+    repos: []   # globs over host/owner/repo, as tasks.issues.repos, such as github.com/acme/*; empty is off
+```
+
+`AHTO_SOURCE_PULLS_REPOS` sets the same list. A change takes effect after a restart. A
+repository the list does not match answers not found, as one that does not exist, and a caller
+whose answers are filtered gets one only when the node holds it under that name and may show it
+to that caller.
+
+While at least one client watches a repository, the node asks GitHub once a minute, one request
+for all its watchers, and waits as long as GitHub says when a rate limit is reached. It asks at
+most 200 pull requests by number per repository across all watchers, and 50 for one. The token
+is found as for [tasks](#tasks); it needs Pull requests read, and Checks and Commit statuses
+read for `checks`, which answers `UNKNOWN` when the token is refused that part
+([RFC 0071](../atlas/rfc/0071-a-stream-of-pull-request-states.md)).
+
 ## Self-review
 
 `ahto self-review --nightly` is the run a timer or cron line calls. It does nothing until the
@@ -336,6 +366,41 @@ signed-in admin only. Every call is a row of the `decisions` view ([querying](qu
 holding a keyed hash (HMAC-SHA256 under a key file beside the runs database) of the state, never the state; `runs.keep` prunes them with the runs. A decision
 informs a choice. The agent's probabilities are the model's own words, so its answers carry `calibrated: false`; its confidence is derived from its probabilities (`max(p, 1-p)` for a bool), and like every provider it abstains under `decide.threshold` unless the request sets its own. `ahto decide --outcome` (or `decide_record_outcome`, `POST /v1/decide/{decision_id}/outcome`) records what happened so calibration can be measured. The jev provider is experimental: it pins the alpha shape, fails closed on a change and logs unknown field names. A decision does not replace a rule: egress, permissions and sandbox admission stay
 deterministic ([RFC 0039](../atlas/rfc/0039-typed-decisions.md)). Changing `decide` needs a restart.
+
+## Mail
+
+`mail` names the one SMTP server ahto may hand mail to
+(RFC 0072, [ADR 0097](../atlas/adr/0097-mail-over-smtp-off-by-default.md)). It is off unless
+`mail.smtp.host` is set, and in this version nothing in the gateway sends a mail yet: only
+the sender and its settings exist.
+
+```yaml
+mail:
+  from: no-reply@example.org
+  link_origin: https://ahto.example.org   # https, one of protocol.origins
+  smtp:
+    host: smtp.example.org                # empty (the default): mail is off
+    tls: starttls                         # port 587 (default), or implicit, port 465
+    user: mailer@example.org              # optional, together with password
+    password: {file: /etc/ahto/smtp-password}   # or {env: NAME} or {command: [...]}
+```
+
+- The connection is always TLS 1.2 or later and the certificate must be for `host`. There
+  is no plain mode and no fallback: a server that offers no STARTTLS gets no password and
+  no mail. A private certificate authority goes into the system's trust store (on Linux,
+  `SSL_CERT_FILE` also works).
+- `password` says where the password is, never what it is, like the other secrets. It is
+  read for every send, so a new one needs no restart. The variable named by `env` is
+  taken away from every program the gateway starts, until a restart; give it a name of its own. `file` is the
+  better choice: another program of the same user can often read ahto's own environment.
+  A password file is protected from sandboxed programs.
+- No web page and no API saves any `mail.*` key: set them in the config file or with
+  `AHTO_MAIL_...` variables ([`.env.example`](../.env.example)).
+- A send ends as `sent`, `not sent` (cannot connect, tls, sign-in refused, rejected) or
+  `not known`: the answer to the message was lost, so it may or may not arrive, and it is
+  not sent again. One send takes at most 10 seconds; it is tried a second time only when
+  the first try failed before the message left. Errors carry the server's reply code, not
+  its text.
 
 ## The gateway, adapters and peers
 

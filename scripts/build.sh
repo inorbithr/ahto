@@ -4,13 +4,15 @@
 #   AHTO_DIST=<dir>   write there instead of dist/ (scripts/build-race-test.sh builds into its own)
 #   scripts/build.sh                          dist/ahto for this machine
 #   scripts/build.sh linux/amd64 linux/arm64  dist/ahto-<os>-<arch> per target, packed as
-#                                             dist/ahto-<os>-<arch>.tar.gz (one file,
-#                                             ahto-<os>-<arch>/ahto), and dist/SHA256SUMS
+#                                             dist/ahto-<os>-<arch>.tar.gz (ahto-<os>-<arch>/ with
+#                                             ahto, LICENSE, NOTICE and the third-party licence
+#                                             texts, THIRD_PARTY_LICENSES.txt), and dist/SHA256SUMS
 #                                             over the archives and the raw binaries: the
 #                                             release assets (the raw ones only for the transition)
 #   scripts/build.sh windows/amd64            on a Windows machine (Git Bash, MinGW gcc on
 #                                             PATH): dist/ahto-windows-amd64.zip holding
-#                                             ahto-windows-amd64/ahto.exe, and dist/SHA256SUMS
+#                                             ahto-windows-amd64/ahto.exe and the same texts, and
+#                                             dist/SHA256SUMS
 #
 #   AHTO_LIGHT=1 scripts/build.sh [targets]   the light build instead (tag ahto_light, no cgo, no
 #                                             DuckDB: atlas/studies/0052): dist/ahto-light[-<os>-<arch>]
@@ -226,12 +228,20 @@ for target in "$@"; do
 		entry="$windows_archive_entry"
 	fi
 	GOOS="$os" GOARCH="$arch" $build "$dist/${name}${exe}"
-	# The release asset is an archive holding one file, <name>/<entry> (scripts/get.sh,
-	# scripts/get.ps1 and `ahto upgrade` read it). The raw binary stays in dist/ and, on Unix,
+	# The third-party licence texts of what this program holds (src/licences); a missing text
+	# stops here. scripts/msi.sh takes the copy in dist/licences/.
+	licences="$dist/licences/${name}/THIRD_PARTY_LICENSES.txt"
+	clib=""
+	if [ "$build" = build ] && [ "${AHTO_STATIC:-}" = 1 ]; then clib="-musl ${AHTO_MALLOC_LIB:+-mimalloc}"; fi
+	# shellcheck disable=SC2086
+	env -u GOOS -u GOARCH -u CGO_ENABLED go run ./src/licences -binary "$dist/${name}${exe}" -out "$licences" $clib
+	# The release asset is an archive; scripts/get.sh, scripts/get.ps1 and `ahto upgrade` take
+	# <name>/<entry> from it and leave the licence files. The raw binary stays in dist/ and, on Unix,
 	# is published too, for the transition (atlas/adr/0018).
 	stage="$(mktemp -d)"
 	mkdir "${stage}/${name}"
 	cp "$dist/${name}${exe}" "${stage}/${name}/${entry}"
+	cp LICENSE NOTICE "$licences" "${stage}/${name}/"
 	if [ "$os" = windows ]; then
 		pack_zip "$stage" "$name" "$(cd "$dist" && pwd)/${name}${ext}"
 		names="${names} ${name}${ext}"

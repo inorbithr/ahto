@@ -10,7 +10,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -151,7 +150,7 @@ func checkDispatch(req task) error {
 		return bad("at most %d egress_hosts", MaxEgressHosts)
 	}
 	for _, h := range hosts {
-		if err := egressName(h); err != nil {
+		if err := egress.CheckName(h); err != nil {
 			return bad("%v", err)
 		}
 	}
@@ -160,19 +159,6 @@ func checkDispatch(req task) error {
 	}
 	if _, err := workspace.ParseScope(req.GetEditPaths()); err != nil {
 		return bad("edit_paths: %v", err)
-	}
-	return nil
-}
-
-// egressName checks one egress host: a host name, not a wildcard or an address.
-func egressName(h string) error {
-	switch {
-	case strings.Contains(h, "*"):
-		return fmt.Errorf("egress host %q is a wildcard; name each host", h)
-	case net.ParseIP(strings.Trim(h, "[]")) != nil:
-		return fmt.Errorf("egress host %q is an address; name the host", h)
-	case !egress.ValidName(h):
-		return fmt.Errorf("egress host %q is not a host name", h)
 	}
 	return nil
 }

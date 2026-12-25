@@ -267,6 +267,10 @@ message Build {
   int64 logs = 9;
   // Crash groups of this build.
   int64 crashes = 10;
+  // The lake's repositories that hold the commits this service and version sent. Empty when one
+  // of them is in none, when a sender named no commit, and when the gateway shares every
+  // repository with the caller: it is what the gateway goes by when it does not.
+  repeated string built_from = 11;
 }
 
 // A service that sent anything.
@@ -346,6 +350,10 @@ message Span {
   repeated SpanEvent events = 11;
   // From the code.* attributes, mapped to the lake. Unset when the span has none.
   CodeRef code = 12;
+  // The lake's repositories that hold the commits this service and version sent. Empty when one
+  // of them is in none, when a sender named no commit, and when the gateway shares every
+  // repository with the caller: it is what the gateway goes by when it does not.
+  repeated string built_from = 13;
 }
 
 // A trace in brief, as FindTraces lists it.
@@ -368,6 +376,12 @@ message TraceSummary {
   string error_message = 8;
   // The build, as service.version.
   string version = 9;
+  // The lake's repositories that hold the commits this service and version sent. Empty when one
+  // of them is in none, when a sender named no commit, and when the gateway shares every
+  // repository with the caller: it is what the gateway goes by when it does not.
+  repeated string built_from = 10;
+  // built_from of the build error_message came from; empty too when there is no error message.
+  repeated string error_built_from = 11;
 }
 
 // FindTracesRequest is the input of FindTraces.
@@ -432,6 +446,10 @@ message LogRecord {
   CodeRef code = 8;
   // The probe whose hit this is (ahto.probe.id); empty for any other record.
   string probe_id = 9;
+  // The lake's repositories that hold the commits this service and version sent. Empty when one
+  // of them is in none, when a sender named no commit, and when the gateway shares every
+  // repository with the caller: it is what the gateway goes by when it does not.
+  repeated string built_from = 10;
 }
 
 // ListLogsRequest is the input of ListLogs.
@@ -520,6 +538,10 @@ message CrashSummary {
   google.protobuf.Timestamp last_seen = 8;
   // report (ReportCrash) or otel (an exception event with exception.stacktrace).
   string source = 9;
+  // The lake's repositories that hold the commits this service and version sent. Empty when one
+  // of them is in none, when a sender named no commit, and when the gateway shares every
+  // repository with the caller: it is what the gateway goes by when it does not.
+  repeated string built_from = 10;
 }
 
 // ReportCrashRequest is the input of ReportCrash.
@@ -614,6 +636,10 @@ message Probe {
   int32 max_hits = 16;
   // Where the line is in the lake, when the build maps to a repository.
   CodeRef code = 17;
+  // The lake's repositories that hold the commits this service and version sent. Empty when one
+  // of them is in none, when a sender named no commit, and when the gateway shares every
+  // repository with the caller: it is what the gateway goes by when it does not.
+  repeated string built_from = 18;
 }
 
 // CreateProbeRequest is the input of CreateProbe.
@@ -698,6 +724,10 @@ message GetProbeSitesResponse {
   string file = 2;
   // The lines with a site, in line order.
   repeated ProbeSite sites = 3;
+  // The lake's repositories that hold the commits this service and version sent. Empty when one
+  // of them is in none, when a sender named no commit, and when the gateway shares every
+  // repository with the caller: it is what the gateway goes by when it does not.
+  repeated string built_from = 4;
 }
 
 // RemoveProbeRequest is the input of RemoveProbe.

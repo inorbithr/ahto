@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/childenv"
 )
 
 // Secret says where a secret is, never what it is: the name of an environment variable,
@@ -55,7 +57,10 @@ func (s Secret) Validate() error {
 
 // Read returns the secret, or "" when it points nowhere. An error names the variable
 // or the file and never holds the secret.
-func (s Secret) Read() (string, error) {
+func (s Secret) Read() (string, error) { return s.ReadContext(context.Background()) }
+
+// ReadContext is Read; a command also ends when ctx does.
+func (s Secret) ReadContext(ctx context.Context) (string, error) {
 	if err := s.Validate(); err != nil {
 		return "", err
 	}
@@ -73,20 +78,24 @@ func (s Secret) Read() (string, error) {
 		}
 		return strings.TrimSpace(string(data)), nil
 	case len(s.Command) > 0:
-		return s.run()
+		return s.run(ctx)
 	}
 	return "", nil
 }
 
 // run runs the secret's command. Its errors name the program and never hold what it
 // printed on stdout; stderr is left out too, since a program may echo its input there.
-func (s Secret) run() (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), SecretCommandTimeout)
+func (s Secret) run(parent context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, SecretCommandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, s.Command[0], s.Command[1:]...) //nolint:gosec // the program is from the operator's config, run without a shell
+	cmd.Env = childenv.Strip(os.Environ())
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	if err := cmd.Run(); err != nil {
+		if parent.Err() != nil {
+			return "", fmt.Errorf("the secret command %s: %w", s.Command[0], parent.Err())
+		}
 		if ctx.Err() != nil {
 			return "", fmt.Errorf("the secret command %s did not finish in %s", s.Command[0], SecretCommandTimeout)
 		}

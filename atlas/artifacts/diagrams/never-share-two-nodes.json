@@ -1,0 +1,170 @@
+{
+  "artifact": "art-5b729962f39736adc1c6",
+  "edges": [
+    {
+      "from": "test",
+      "label": "starts",
+      "style": "call",
+      "to": "a"
+    },
+    {
+      "from": "test",
+      "label": "starts",
+      "style": "call",
+      "to": "b"
+    },
+    {
+      "from": "b",
+      "label": "asks",
+      "style": "call",
+      "to": "ways"
+    },
+    {
+      "from": "ways",
+      "label": "answers pass",
+      "state": "ok",
+      "style": "data",
+      "to": "filter"
+    },
+    {
+      "from": "a",
+      "label": "every answer",
+      "state": "changed",
+      "style": "flow",
+      "to": "filter"
+    },
+    {
+      "from": "filter",
+      "label": "marks a filtered call",
+      "state": "new",
+      "style": "call",
+      "to": "debug"
+    },
+    {
+      "from": "debug",
+      "label": "commits of a build",
+      "state": "new",
+      "style": "data",
+      "to": "commits"
+    },
+    {
+      "from": "debug",
+      "label": "who holds them",
+      "state": "new",
+      "style": "call",
+      "to": "lake"
+    },
+    {
+      "from": "b",
+      "label": "then searched",
+      "style": "data",
+      "to": "proof"
+    }
+  ],
+  "height": 646,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "starts A and B, asks every way, list on and off",
+      "h": 60,
+      "id": "test",
+      "kind": "test",
+      "name": "Go test in cli/",
+      "state": "new",
+      "w": 260,
+      "x": 360,
+      "y": 20
+    },
+    {
+      "detail": "private repositories on never_share, normal ones shared",
+      "h": 70,
+      "id": "a",
+      "kind": "gateway",
+      "name": "Node A: ahto serve",
+      "state": "ok",
+      "w": 260,
+      "x": 40,
+      "y": 160
+    },
+    {
+      "detail": "unnamed text withheld; open streams ask per message",
+      "h": 70,
+      "id": "filter",
+      "kind": "gateway",
+      "name": "Answer filter on A",
+      "state": "changed",
+      "w": 260,
+      "x": 40,
+      "y": 300
+    },
+    {
+      "detail": "lists, pages and queries leave withheld builds out",
+      "h": 60,
+      "id": "debug",
+      "kind": "app",
+      "name": "Debug service",
+      "state": "changed",
+      "w": 260,
+      "x": 40,
+      "y": 440
+    },
+    {
+      "detail": "every commit a service and version sent",
+      "h": 60,
+      "id": "commits",
+      "kind": "db",
+      "name": "debug_build_commits",
+      "state": "new",
+      "w": 260,
+      "x": 40,
+      "y": 570
+    },
+    {
+      "detail": "all repositories that hold a commit",
+      "h": 60,
+      "id": "lake",
+      "kind": "db",
+      "name": "Lake",
+      "state": "changed",
+      "w": 260,
+      "x": 360,
+      "y": 570
+    },
+    {
+      "detail": "joined by invite; member, admin, grant *",
+      "h": 70,
+      "id": "b",
+      "kind": "gateway",
+      "name": "Node B: ahto serve",
+      "state": "ok",
+      "w": 260,
+      "x": 680,
+      "y": 160
+    },
+    {
+      "detail": "REST, streams, MCP, raw, Arrow, bundle, crawl",
+      "h": 70,
+      "id": "ways",
+      "kind": "web",
+      "name": "Ways out",
+      "state": "ok",
+      "w": 260,
+      "x": 360,
+      "y": 300
+    },
+    {
+      "detail": "nothing private on disk",
+      "h": 60,
+      "id": "proof",
+      "kind": "file",
+      "name": "B's folder and log",
+      "state": "ok",
+      "w": 260,
+      "x": 680,
+      "y": 300
+    }
+  ],
+  "text": "Go test in cli/ (starts A and B, asks every way, list on and off) (new)\nNode A: ahto serve (private repositories on never_share, normal ones shared) (ok)\nAnswer filter on A (unnamed text withheld; open streams ask per message) (changed)\nDebug service (lists, pages and queries leave withheld builds out) (changed)\ndebug_build_commits (every commit a service and version sent) (new)\nLake (all repositories that hold a commit) (changed)\nNode B: ahto serve (joined by invite; member, admin, grant *) (ok)\nWays out (REST, streams, MCP, raw, Arrow, bundle, crawl) (ok)\nB's folder and log (nothing private on disk) (ok)\nGo test in cli/ → Node A: ahto serve: starts\nGo test in cli/ → Node B: ahto serve: starts\nNode B: ahto serve → Ways out: asks\nWays out → Answer filter on A: answers pass (ok)\nNode A: ahto serve → Answer filter on A: every answer (changed)\nAnswer filter on A → Debug service: marks a filtered call (new)\nDebug service → debug_build_commits: commits of a build (new)\nDebug service → Lake: who holds them (new)\nNode B: ahto serve → B's folder and log: then searched",
+  "title": "Two nodes: never_share acceptance test",
+  "width": 956
+}

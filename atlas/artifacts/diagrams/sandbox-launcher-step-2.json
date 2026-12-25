@@ -1,0 +1,187 @@
+{
+  "artifact": "art-2fd8687332bef001a820",
+  "edges": [
+    {
+      "from": "starter",
+      "label": "asks",
+      "style": "call",
+      "to": "command"
+    },
+    {
+      "from": "starter",
+      "label": "starts",
+      "style": "call",
+      "to": "launch"
+    },
+    {
+      "from": "command",
+      "label": "reads",
+      "state": "new",
+      "style": "data",
+      "to": "policy"
+    },
+    {
+      "from": "term",
+      "label": "keys and output",
+      "state": "new",
+      "style": "data",
+      "to": "launch"
+    },
+    {
+      "from": "launch",
+      "label": "start line for the pty",
+      "state": "new",
+      "style": "call",
+      "to": "provider"
+    },
+    {
+      "from": "launch",
+      "label": "copies",
+      "state": "new",
+      "style": "data",
+      "to": "pty"
+    },
+    {
+      "from": "pty",
+      "label": "controlling terminal",
+      "state": "new",
+      "style": "data",
+      "to": "prog"
+    },
+    {
+      "from": "launch",
+      "label": "stops the whole run",
+      "state": "new",
+      "style": "flow",
+      "to": "prog"
+    },
+    {
+      "from": "launch",
+      "label": "hold, then clear",
+      "state": "new",
+      "style": "lease",
+      "to": "gate"
+    },
+    {
+      "from": "tests",
+      "label": "proves",
+      "state": "ok",
+      "style": "flow",
+      "to": "prog"
+    }
+  ],
+  "height": 490,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "runs the start line",
+      "h": 64,
+      "id": "starter",
+      "kind": "mac",
+      "name": "Starter (tab app)",
+      "w": 200,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "argv starts the launcher; terminal: own",
+      "h": 64,
+      "id": "command",
+      "kind": "app",
+      "name": "ahto sandbox command",
+      "state": "changed",
+      "w": 240,
+      "x": 300,
+      "y": 20
+    },
+    {
+      "detail": "outside every write folder, opened once, one name",
+      "h": 64,
+      "id": "policy",
+      "kind": "file",
+      "name": "Policy file checks",
+      "state": "new",
+      "w": 260,
+      "x": 620,
+      "y": 20
+    },
+    {
+      "detail": "hidden; refuses without a provider",
+      "h": 64,
+      "id": "launch",
+      "kind": "app",
+      "name": "ahto sandbox launch",
+      "state": "new",
+      "w": 240,
+      "x": 300,
+      "y": 150
+    },
+    {
+      "detail": "raw, then modes off, queries, flush",
+      "h": 64,
+      "id": "term",
+      "kind": "mac",
+      "name": "Outer terminal",
+      "w": 220,
+      "x": 20,
+      "y": 150
+    },
+    {
+      "detail": "byte copy, window size; 0 allocs a chunk",
+      "h": 64,
+      "id": "pty",
+      "kind": "app",
+      "name": "Own pty pair",
+      "state": "new",
+      "w": 240,
+      "x": 300,
+      "y": 280
+    },
+    {
+      "detail": "new session, descriptors 0 1 2",
+      "h": 64,
+      "id": "prog",
+      "kind": "agent",
+      "name": "Program and descendants",
+      "state": "new",
+      "w": 240,
+      "x": 300,
+      "y": 410
+    },
+    {
+      "detail": "none built in; stand-ins in test files",
+      "h": 64,
+      "id": "provider",
+      "kind": "test",
+      "name": "Provider",
+      "state": "new",
+      "w": 260,
+      "x": 620,
+      "y": 150
+    },
+    {
+      "detail": "step 3, not built",
+      "h": 64,
+      "id": "gate",
+      "kind": "gateway",
+      "name": "Gate",
+      "w": 220,
+      "x": 620,
+      "y": 280
+    },
+    {
+      "detail": "hostile output, detached children, killed launcher",
+      "h": 64,
+      "id": "tests",
+      "kind": "test",
+      "name": "Linux process tests",
+      "state": "ok",
+      "w": 220,
+      "x": 20,
+      "y": 410
+    }
+  ],
+  "text": "Starter (tab app) (runs the start line)\nahto sandbox command (argv starts the launcher; terminal: own) (changed)\nPolicy file checks (outside every write folder, opened once, one name) (new)\nahto sandbox launch (hidden; refuses without a provider) (new)\nOuter terminal (raw, then modes off, queries, flush)\nOwn pty pair (byte copy, window size; 0 allocs a chunk) (new)\nProgram and descendants (new session, descriptors 0 1 2) (new)\nProvider (none built in; stand-ins in test files) (new)\nGate (step 3, not built)\nLinux process tests (hostile output, detached children, killed launcher) (ok)\nStarter (tab app) → ahto sandbox command: asks\nStarter (tab app) → ahto sandbox launch: starts\nahto sandbox command → Policy file checks: reads (new)\nOuter terminal → ahto sandbox launch: keys and output (new)\nahto sandbox launch → Provider: start line for the pty (new)\nahto sandbox launch → Own pty pair: copies (new)\nOwn pty pair → Program and descendants: controlling terminal (new)\nahto sandbox launch → Program and descendants: stops the whole run (new)\nahto sandbox launch → Gate: hold, then clear (new)\nLinux process tests → Program and descendants: proves (ok)",
+  "title": "Sandbox launcher (step 2)",
+  "width": 896
+}

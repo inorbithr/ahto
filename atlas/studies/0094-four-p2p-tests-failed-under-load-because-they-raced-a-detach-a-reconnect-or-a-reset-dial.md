@@ -143,3 +143,40 @@ not scheduled meanwhile the last answer found no place and was refused as busy, 
 - **Fixed.** The test reads up to each answer's event before it sends the next answer. The hub did not change.
 
 Diagram: none (one test, no part changed)
+
+# Addendum 2026-12-23: a dial that failed while the member connected (main run 51336278228)
+
+Diagram: art-09e511b369ffd843e368 (artifacts/diagrams/dial-while-member-connects.json)
+
+`TestDHTFindsMembers` failed once on main at "c reaches b through the dht after a stale address". This time the
+product was wrong, in two places of `Node.connect`.
+
+- **A failed dial to a member that is connected.** C dials B at an old address, and B connects to C while that dial
+  runs. The dial fails, and the lookup that should bring B's new address answers from C's own memory, as B is
+  connected. `connect` then said "all dials failed" with a working connection to B open, and the member waited out a
+  retry time. Shown by printing the state at the failure: C connected to B, and only the old address known. `dial` now
+  takes a peer that is connected after a failed dial as reached, and `connectOnce` still asks that connection for
+  identify or a ping.
+- **Two connects to one member at once.** `connect` closes every connection to a peer that seems to refuse this node
+  and dials once more. Start, Publish and the background dials can name the same member at the same time: Start still
+  dials the bootstrap peers when the log it got starts a background run. What one of them closed could be the
+  connection the other just made, which gave "the peer closed the connection; this node is not on its list". One
+  connect to a peer now runs at a time (`holdDial`).
+
+**Proof.** The test under the race detector on a Linux server, 8 processes of 2 CPUs each at once:
+17 of 3,200 runs failed before, and none of 4,000 with both changes. With the second change alone 10 of 3,200 failed.
+`TestOneConnectPerMember` covers the second part by itself.
+
+# Addendum 2026-12-24: a full queue that had one free place (main run 51597295867)
+
+`TestPhoneRequestBusy` failed once on main with "the phone got no frame". The test fills the hub's queue to the app and
+expects the next request to be refused as busy. Its fake app moves events to its own buffer. The test counted that
+buffer and the queue, but not the one event the app holds between the two. When the app was slow, it took that event
+only after the queue was filled, so the queue had one free place and the request was accepted.
+
+- **Shown.** With an app that waits 2 ms for each event and a pause of 5 ms before the request, the old test failed 5
+  times of 5 with the same message, and the new one never.
+- **Fixed.** The test sends exactly as many events as the buffer, the one in the app's hand and the queue take. After
+  the last one nothing moves. The hub did not change.
+
+Diagram: none (one test, no part changed)

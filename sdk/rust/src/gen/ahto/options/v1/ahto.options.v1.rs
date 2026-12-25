@@ -25,8 +25,9 @@ pub enum Need {
     /// The grant network.read: the listing calls of P2PService (networks, self, peers, members),
     /// which show peer and listen addresses, so read does not carry them. Met by it or by network.admin.
     NetworkRead = 8,
-    /// The grant phone.link: the five calls of PhoneLinkService (publish items, watch the link,
-    /// publish a detail, resolve an answer, list phones) and nothing in P2PService. Met by it or
+    /// The grant phone.link: the calls of PhoneLinkService (publish items, watch the link,
+    /// publish a detail, resolve an answer, list phones and the rest) and the two of
+    /// PictureService (make and check a picture), and nothing in P2PService. Met by it or
     /// by network.admin; unlike network.admin an agent credential may hold it.
     /// Network-wide only: its calls name a network, not a repository, so a grant with a
     /// resource glob is refused (scoping is unsupported for phone.link).

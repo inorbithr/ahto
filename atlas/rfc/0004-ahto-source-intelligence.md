@@ -548,6 +548,13 @@ crawls were never fetched, so ahto cannot see them; the docs say so.
 4. If the snapshot id equals the last one for this repository and every selected tip is in
    the manifest's complete tips: write only a `crawl_runs` row with status `unchanged`,
    publish and stop.
+   A shallow crawl cannot stop here: its tips are never complete, and another depth brings
+   commits with the same refs. It runs steps 5 to 8, and when they give no row, no new id
+   and the same repository state it is `unchanged` too (2026-12-23). A scheduled crawl that
+   is unchanged publishes nothing, not even the row. Until then a scheduled sync of a
+   repository crawled with `--depth` published an empty manifest every time, and a gateway
+   builds its indexes anew for each manifest: on one gateway 421 of the 921 manifests of two
+   days were such ones, all of golang/go at depth 1.
 5. Fetch the selected refs; create keep refs.
 6. List new objects (initial crawl: `cat-file --batch-all-objects --unordered`; later crawls:
    `rev-list --objects --no-object-names <new tips> --not <complete tips>`), then drop ids the
@@ -1605,6 +1612,20 @@ and `query_table('…')` could run a recursive query or `files_at` that the chec
 case in its parse, so `QUERY(...)` and `"query"(...)` are refused too. `TestSelectReadOnly`
 holds each form; all five failed before the change. The decision is ADR 0026.
 
+Temporary files and the head's file list (2026-12-23, atlas/studies/0154):
+
+Diagram: art-8043f02ce07068b837f2 (artifacts/diagrams/one-client-query-its-process-and-its-limits-beside-index-bui.json)
+
+- A client query that runs in a process of its own may write at most `lake.limits.query_spill`
+  (2GB) of temporary files. The limit only lowers `spill_max`, never raises it; `"0"` removes
+  it. A query past it is refused and its process is not used again. Index builds and ahto's own
+  questions keep `spill_max`. At most `query_running` queries run at once, so together they
+  write at most that many times the limit (4 x 2 GB by default).
+- `head_files` answers from `tree_files`, which the derive step writes. A head tree that is not
+  listed there yet is walked before the statement runs, once per engine and only for the
+  repositories the statement names (every waiting one when it names none as a literal), so an
+  answer is never short.
+
 Each client query runs in its own process (built 2026-12-02, issue 289). A gateway started
 by `ahto` re-executes its own binary as `ahto __query-worker` for a client SELECT: the
 parent writes the request (settings, email salt, SQL, row and chunk limits, timeout, caps) as
@@ -2036,7 +2057,7 @@ Done: Phase 1 acceptance above; B1 and B2 written into this RFC.
 | Path case on GitHub | open | GitHub paths look case-insensitive; not verified; path case is kept |
 | fsck failures on old public repositories | risk | not measured; `--no-fsck` is recorded |
 | `upload-pack` and repository-local config of a local target | open | not verified; tested in Phase 1 |
-| CVE-2026-111760 details and backport versions | open | not verified; Phase 1 copies them from the advisory |
+| CVE-2026-111760 details and backport versions | closed 2026-12-24 | copied from the advisory, see the section of that date |
 | SHA-256 hosting (GitHub, kernel.org) | open | not verified; local SHA-256 fixtures in Phase 1 |
 | Mirrors per fork duplicate packs | open | alternates in Phase 4, with their own safety review |
 | DuckDB lockdown settings for MCP | open | not verified; Phase 5 |
@@ -2390,7 +2411,7 @@ Found:
 - go/parser starts the root `File` node at the `package` keyword. Its `FileStart` and
   `FileEnd` give the whole blob.
 - The `head_files(repo)` macro takes the repository id, not its name; with a name it returns
-  no rows, without an error.
+  no rows, without an error. (Since 2026-12-24 it takes a name too, study 0154.)
 - `lake.MirrorDir` returns a relative path when `lake.dir` is relative, and git then runs
   from `/`, so the measurement tool used an absolute lake directory.
 
@@ -2419,7 +2440,7 @@ Decided:
     keyword) holds uses of names that are not calls, with `kind` `type` or `value`,
     `qualifier`, `import_path` and `symbol_idx` (the declaration it is inside); `calls` holds
     every call expression, conversions included, with `callee`, `qualifier`, `import_path`,
-    `caller_idx`, `args` and the span. `resolution` is `same_file`, `import`, `local`, `value` (study 0146),
+    `caller_idx`, `args`, the span and `receiver_type` (Swift only, RFC 0069). `resolution` is `same_file`, `import`, `local`, `value` (study 0146),
     `predeclared` (calls only) or `none`. Callers and references take an `import_path` to
     name the directory that is that path, ends in `/` and it, is `src/` and it (GOROOT), or
     ends in `/src/` and it (ADR 0049). Local variables, fields, predeclared names and
@@ -2991,7 +3012,7 @@ Planning, before the build:
   `code` and `search` commands; the check against `go doc`; symbol lineage (Phase 5). The
   parse stage of golang/go peaks at 4.7 GB RSS. `lake.MirrorDir` gives a relative path for
   a relative `lake.dir`. `head_files` takes a repository id; a name returns no rows without
-  an error. Built on 2026-11-23 from the two decisions of that day (the owner wants a fast
+  an error (since 2026-12-24 a name works, study 0154). Built on 2026-11-23 from the two decisions of that day (the owner wants a fast
   prototype with no questions, so the session decided them, and the owner chose both kinds
   of reparse): `crawl --no-parse` and `lake.parse.enabled`, the automatic reparse on a
   `parse.Version` change and `ahto parse --rebuild`, see
@@ -5154,3 +5175,24 @@ GitLab or Gitea lists.
 No sync, forge call or delivery was run. Proven only: the `merge-tree` exit codes and output
 shape on a scratch repository with git 2.56.1. Not checked: that `merge-tree` runs no attribute
 driver (chunk 1 test), the Term hook inbox (not in this repository), and the GitHub list call.
+
+### The image carries a git with the fix for CVE-2026-111760 (2026-12-24)
+
+Diagram: none (one base image and one list, no part changed)
+
+Asked: ahto in the container warned at every crawl that its git may lack the fix.
+
+Found:
+
+- Git's advisory GHSA-vp2w-7xxj-jvxr (2026-11-10): a crafted tree makes a checkout overwrite `.git`. A plain checkout is
+  enough, submodules are not needed. Fixed in 2.50.2, 2.51.3, 2.52.1, 2.53.1, 2.54.1, 2.55.1 and 2.56.1.
+- The image used Alpine 3.22 with git 2.49.1. Alpine's security list for 3.22 has no entry for this fix; 3.24 has 2.54.1.
+- A crawl does not check anything out: it fetches into a bare mirror. The checkouts are those of `src/workspace`, a
+  folder for an agent, where any program that runs git afterwards would read what such a tree plants. This is by
+  reading, no crafted tree was tried.
+- Ubuntu put the fix into 2.34.1, 2.43.0 and 2.53.0 without a new upstream number.
+
+Decided: the runtime image moves to Alpine 3.24, and `patched` in `src/git/version.go` lists all seven versions. A
+version of a distribution that carries the fix under its old number still gets the warning, which says "may lack",
+because `git version` does not tell. The clean-machine test of the release keeps Alpine 3.22, so that the binaries
+stay tried on the older system too.

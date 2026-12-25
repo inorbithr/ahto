@@ -1,0 +1,192 @@
+{
+  "artifact": "art-65d68f22adf7a9410f60",
+  "edges": [
+    {
+      "from": "parse",
+      "label": "local, receiver_type",
+      "state": "new",
+      "style": "data",
+      "to": "lake"
+    },
+    {
+      "from": "lake",
+      "label": "members, parents",
+      "style": "data",
+      "to": "swu"
+    },
+    {
+      "from": "lake",
+      "label": "text positions",
+      "style": "data",
+      "to": "swp"
+    },
+    {
+      "from": "lake",
+      "label": "signature",
+      "style": "data",
+      "to": "sig"
+    },
+    {
+      "from": "lake",
+      "label": "return type",
+      "state": "new",
+      "style": "data",
+      "to": "swg"
+    },
+    {
+      "from": "swu",
+      "label": "types",
+      "style": "data",
+      "to": "swp"
+    },
+    {
+      "from": "swp",
+      "style": "data",
+      "to": "swl"
+    },
+    {
+      "from": "swl",
+      "label": "type",
+      "style": "data",
+      "to": "calls"
+    },
+    {
+      "from": "sig",
+      "label": "type",
+      "style": "data",
+      "to": "calls"
+    },
+    {
+      "from": "swg",
+      "label": "type",
+      "state": "new",
+      "style": "data",
+      "to": "calls"
+    },
+    {
+      "from": "calls",
+      "label": "callers",
+      "style": "data",
+      "to": "tools"
+    },
+    {
+      "from": "test",
+      "label": "proves",
+      "state": "changed",
+      "style": "call",
+      "to": "calls"
+    }
+  ],
+  "height": 430,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "each local value: where it is seen, its type",
+      "h": 64,
+      "id": "parse",
+      "kind": "app",
+      "name": "Parser: swiftLocal",
+      "state": "new",
+      "w": 200,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "symbols, symbol_refs, calls",
+      "h": 64,
+      "id": "lake",
+      "kind": "db",
+      "name": "Lake",
+      "state": "changed",
+      "w": 200,
+      "x": 20,
+      "y": 130
+    },
+    {
+      "detail": "the type that make() returns",
+      "h": 64,
+      "id": "swg",
+      "kind": "app",
+      "name": "swg, swf",
+      "state": "new",
+      "w": 230,
+      "x": 280,
+      "y": 350
+    },
+    {
+      "detail": "which type declares the method, own or parent",
+      "h": 64,
+      "id": "swu",
+      "kind": "app",
+      "name": "swu",
+      "w": 230,
+      "x": 280,
+      "y": 20
+    },
+    {
+      "detail": "a property's one written type",
+      "h": 64,
+      "id": "swp",
+      "kind": "app",
+      "name": "swp",
+      "w": 230,
+      "x": 280,
+      "y": 130
+    },
+    {
+      "detail": "a parameter's written type",
+      "h": 64,
+      "id": "sig",
+      "kind": "app",
+      "name": "Signature",
+      "w": 230,
+      "x": 280,
+      "y": 240
+    },
+    {
+      "detail": "properties a member can name, inherited too",
+      "h": 64,
+      "id": "swl",
+      "kind": "app",
+      "name": "swl",
+      "w": 230,
+      "x": 570,
+      "y": 130
+    },
+    {
+      "detail": "known type: sure, first. Else by name only",
+      "h": 64,
+      "id": "calls",
+      "kind": "app",
+      "name": "swiftCalls",
+      "state": "changed",
+      "w": 220,
+      "x": 860,
+      "y": 130
+    },
+    {
+      "detail": "impact, explain_symbol, explain_change, relevant_tests",
+      "h": 64,
+      "id": "tools",
+      "kind": "agent",
+      "name": "Four agent tools",
+      "w": 220,
+      "x": 860,
+      "y": 20
+    },
+    {
+      "detail": "Locals, ReceiverTypes, ValueTypes",
+      "h": 64,
+      "id": "test",
+      "kind": "test",
+      "name": "Three Swift tests",
+      "state": "changed",
+      "w": 220,
+      "x": 860,
+      "y": 350
+    }
+  ],
+  "text": "Parser: swiftLocal (each local value: where it is seen, its type) (new)\nLake (symbols, symbol_refs, calls) (changed)\nswg, swf (the type that make() returns) (new)\nswu (which type declares the method, own or parent)\nswp (a property's one written type)\nSignature (a parameter's written type)\nswl (properties a member can name, inherited too)\nswiftCalls (known type: sure, first. Else by name only) (changed)\nFour agent tools (impact, explain_symbol, explain_change, relevant_tests)\nThree Swift tests (Locals, ReceiverTypes, ValueTypes) (changed)\nParser: swiftLocal → Lake: local, receiver_type (new)\nLake → swu: members, parents\nLake → swp: text positions\nLake → Signature: signature\nLake → swg, swf: return type (new)\nswu → swp: types\nswp → swl\nswl → swiftCalls: type\nSignature → swiftCalls: type\nswg, swf → swiftCalls: type (new)\nswiftCalls → Four agent tools: callers\nThree Swift tests → swiftCalls: proves (changed)",
+  "title": "Swift value types",
+  "width": 1096
+}

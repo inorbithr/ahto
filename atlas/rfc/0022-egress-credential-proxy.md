@@ -142,6 +142,7 @@ refuses every range below, and refuses any IPv6 address outside `2000::/3`.
 | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` | private use | RFC 1918 |
 | `100.64.0.0/10` | shared address space (carrier-grade NAT) | RFC 6598 |
 | `127.0.0.0/8` | loopback | RFC 1122 |
+| `168.63.129.16/32` | a cloud host's own services, on a public address | Microsoft Azure documentation |
 | `169.254.0.0/16` | link-local, holds the cloud metadata address `169.254.169.254` | RFC 3927 |
 | `192.0.0.0/24` | IETF protocol assignments | RFC 6890 |
 | `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` | documentation | RFC 5737 |
@@ -164,7 +165,7 @@ refuses every range below, and refuses any IPv6 address outside `2000::/3`.
 
 The list is the IANA IPv4 and IPv6 Special-Purpose Address Registries
 (`iana.org/assignments/iana-ipv4-special-registry`, `iana-ipv6-special-registry`, read on
-2026-11-30) plus multicast. A few registry entries are marked globally reachable but sit
+2026-11-30) plus multicast and the one cloud host address above. A few registry entries are marked globally reachable but sit
 inside a larger range refused here (`192.0.0.9`, `192.0.0.10`, `2001:1::1` to `2001:1::3`,
 `2001:3::/32`, `2001:4:112::/48`, `2001:20::/28`, `2001:30::/28`, and `64:ff9b::/96`); they
 are anycast and translation services no allow-listed name should point at, so they are
@@ -450,7 +451,7 @@ after its own DNS lookup, so DNS rebinding and a public name that points at `10.
 | `TestGateCloseEndsTunnels` | `Close` (twice) and a cancelled context end an open tunnel (the client reads EOF), stop the listener, and the goroutine count returns to where it was. |
 | `TestGateWithCurl` | The real `curl` with only `HTTPS_PROXY` set reaches the allowed host and gets the echo; an unlisted host fails. Skipped when `curl` is missing. |
 | `TestStartGateRefusesBadConfig` | No hosts, `*`, `*.`, a space, `*.*.example.com`, `[::1]`, `example.com:443`. |
-| `TestRefusal` | 41 addresses across every range are refused, the zero address too; AS112 addresses pass, also IPv4-mapped. |
+| `TestRefusal` | 43 addresses across every range are refused, the zero address too; AS112 addresses pass, also IPv4-mapped. |
 | `TestControlChecksTheSocketAddress` | The `Control` hook refuses loopback, link-local, mapped private and unparsable addresses, passes a public one, and a dialer using it does not reach a loopback listener. |
 
 With the address check removed from `open`, `TestGateRefusesNonPublicAddresses`,

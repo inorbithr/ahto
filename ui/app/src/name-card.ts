@@ -3,6 +3,7 @@
 // by blob, so the answer never changes and is kept for the session); what the card says comes from the
 // explain_symbol function, kept per commit, path and name.
 // Written for ahto on 2026-11-28.
+import { ApiError } from "./api.ts";
 import { getFile, getText, runQuery, sharedRead } from "./source.ts";
 
 /** A name the pointer can rest on: a definition, a reference or a call, placed on its line in UTF-16 columns. */
@@ -268,14 +269,23 @@ export function askFor(t: Target, file: string, module: string): { args: Record<
 
 const modules = new Map<string, Promise<string>>();
 
+/** The module path go.mod declares, "" when there is none. */
+export function moduleOf(gomod: string): string {
+  const m = /^\s*module\s+("?)([^\s"]+)\1/m.exec(gomod);
+  return m ? m[2] : "";
+}
+
 /** The Go module `repo` declares at `commit` (go.mod's `module` line), "" when it has none. Kept per commit;
- *  a failed read is not kept. */
+ *  a failed read throws and is not kept. */
 export function goModule(repo: string, commit: string): Promise<string> {
   return sharedRead(modules, `${repo}\n${commit}`, () =>
     getFile(repo, commit, "go.mod")
       .then((f) => (f.rawUrl ? getText(f.rawUrl) : ""))
-      .then((text) => /^module\s+(\S+)/m.exec(text)?.[1] ?? ""),
-  ).catch(() => "");
+      .then(moduleOf, (e: unknown) => {
+        if (e instanceof ApiError && e.status === 404) return "";
+        throw e;
+      }),
+  );
 }
 
 const cards = new Map<string, Promise<Card>>();
@@ -283,7 +293,7 @@ const cards = new Map<string, Promise<Card>>();
 /** The card of `t`, a name in the file `file` of `repo` at `commit`. Kept per commit, path, name and container;
  *  an aborted or failed call is not kept, so the next hover asks again. */
 export async function loadCard(repo: string, commit: string, file: string, t: Target, signal?: AbortSignal): Promise<Card> {
-  const module = file.endsWith(".go") && t.resolution === "import" ? await goModule(repo, commit) : "";
+  const module = file.endsWith(".go") && t.resolution === "import" ? await goModule(repo, commit).catch(() => "") : "";
   const ask = askFor(t, file, module);
   if ("external" in ask) return { ...cardOf(t.name, []), found: false, external: ask.external };
   const { args } = ask;

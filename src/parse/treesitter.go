@@ -225,6 +225,14 @@ type rawCall struct {
 	qual      string
 	hasQual   bool
 	container string
+	// mod, fn, path and macro are what a Rust glob use is read by (rustGlobScope): the
+	// inline module and function the call is in, whether its qualifier is written with ::,
+	// and whether no glob may answer it (a macro invocation).
+	mod         string
+	fn          int32
+	path, macro bool
+	// local is whether the qualifier starts with a local value (Swift, see swiftLocal).
+	local bool
 }
 
 type rawRef struct {
@@ -237,30 +245,37 @@ type memberKey struct{ container, name string }
 
 // tsx turns one tree into rows.
 type tsx struct {
-	lang     string
-	src      []byte
-	str      string // src as a string, to cut texts from
-	x        *extractor
-	res      *Result
-	visit    func(t *tsx, n *tsn, c tctx) (tctx, bool)
-	syms     map[string]int32
-	methods  map[memberKey]int32
-	imports  map[string]string
-	comments []*tsn
-	declAt   []*tsn // the node each symbol was declared by
-	calls    []rawCall
-	refs     []rawRef
+	pathsText int  // bytes of the paths join wrote
+	lostUse   bool // imp left out an import since rustAddGlobs last looked
+	lang      string
+	src       []byte
+	str       string // src as a string, to cut texts from
+	x         *extractor
+	res       *Result
+	visit     func(t *tsx, n *tsn, c tctx) (tctx, bool)
+	syms      map[string]int32
+	methods   map[memberKey]int32
+	imports   map[string]string
+	comments  []*tsn
+	declAt    []*tsn // the node each symbol was declared by
+	calls     []rawCall
+	refs      []rawRef
 	// pubUse and hiddenPub tie a Rust pub use back to an item in a private module
 	// (rustReexport).
 	pubUse    []lake.ImportRow
 	hiddenPub []hiddenItem
 	// testMacros are the macro_rules macros of the file that write tests, by name (issue 924).
 	testMacros map[string]*testMacro
+	// globs are the glob uses of a Rust file, childMods the modules it declares at its top.
+	globs     []rustGlob
+	childMods map[string]bool
 	// macroTpl are the name templates of the test fns the rule being read writes, in order.
 	macroTpl []nameTpl
 	hashed   int // the bytes of the bodies hashed so far
 	// localNames are the locals and parameters of a declaration (see declared).
 	localNames map[*tsn]map[string]bool
+	// swiftLocals are the local values of a declaration, each with where it is seen (see swiftLocal).
+	swiftLocals map[*tsn]map[string][]span
 }
 
 // maxHashed is how many bytes of bodies a source of n bytes may have hashed: 64 levels of
@@ -595,8 +610,47 @@ func enter(c tctx, idx int32, fn bool) tctx {
 	return c
 }
 
-// imp adds an import binding name to path.
+// A path is written out for each name under it, so the length of one and of all together are limited.
+// No real file (of 181,130 of published crates) reaches either limit.
+const (
+	maxPath      = 4096    // bytes of one module path that is kept
+	maxPathsText = 1 << 20 // bytes of all paths written out for a file, besides
+	maxPathsOf   = 16      // this many times its size
+)
+
+// noPath stands for a path over a limit. What takes a path leaves out one that long.
+var noPath = strings.Repeat("?", maxPath+1)
+
+// join is the path b under a, or noPath over a limit.
+func (t *tsx) join(a, sep, b string) string {
+	switch {
+	case a == "":
+		return b
+	case b == "" || len(a) > maxPath:
+		return a
+	}
+	n := len(a) + len(sep) + len(b)
+	if t.pathsText += n; n > maxPath || t.pathsText > maxPathsText+maxPathsOf*len(t.src) {
+		return noPath
+	}
+	return a + sep + b
+}
+
+// member is the path of a name that a JavaScript, TypeScript or Solidity file imports from the module p.
+func (t *tsx) member(p, name string) string {
+	if p == "" {
+		return "#" + name
+	}
+	return t.join(p, "#", name)
+}
+
+// imp adds an import binding name to path. A path over maxPath is no import, but that there was one is
+// kept in mind: which name a Rust scope binds, or which globs it sees, is then not known (rustGlobScope).
 func (t *tsx) imp(n *tsn, path, alias, name string) {
+	if len(path) > maxPath {
+		t.lostUse = true
+		return
+	}
 	if path == "" && name == "" {
 		return
 	}
@@ -629,7 +683,7 @@ func (t *tsx) call(n *tsn, callee, qual string, args int32, c tctx) {
 	if c.fn >= 0 {
 		row.CallerIdx = t.x.i32p(c.fn)
 	}
-	rc := rawCall{row: len(t.res.Calls), callee: callee, container: c.container}
+	rc := rawCall{row: len(t.res.Calls), callee: callee, container: c.container, mod: c.mod, fn: c.fn}
 	if simpleName(qual) {
 		row.Qualifier = t.x.strp(qual)
 		rc.qual, rc.hasQual = qual, true
@@ -773,6 +827,8 @@ func (t *tsx) finish() {
 			continue
 		}
 		switch {
+		case rc.local:
+			row.Resolution = "local"
 		case rc.qual == "super" && (t.lang == "Swift" || t.lang == "Dart"):
 			// The method of the parent class, not the one of the same name declared here.
 		case ownName(t.lang, rc.qual):
@@ -787,6 +843,7 @@ func (t *tsx) finish() {
 			}
 		}
 	}
+	t.rustGlobScope()
 	for _, rr := range t.refs {
 		row := &t.res.Refs[rr.row]
 		switch {

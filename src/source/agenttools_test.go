@@ -2,6 +2,7 @@ package source
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1372,20 +1373,28 @@ func TestRelevantTestsOtherFolderCSharpBareJSMacroRust(t *testing.T) {
 	}
 }
 
-// TestRelevantTestsSwift: a Swift test is linked by its call, in a file named for tests or,
-// for a @Test function, in any file; a bare call reaches the definition across the folders
-// of one module (Sources/App from Tests/AppTests), not from another module's tests; no
-// command is made up for it.
-func TestRelevantTestsSwift(t *testing.T) {
-	duckdbtest.NeedArrow(t)
+// swiftFixture is a Swift package of two modules' tests over one module's sources, with a
+// comment, so a lake of it has a file of every table.
+func swiftFixture(t *testing.T) string {
+	t.Helper()
 	w := gittest.Init(t)
-	gittest.Commit(t, w, "Sources/App/Calc.swift", "public func add(_ a: Int) -> Int { a + 1 }\n", "calc")
+	gittest.Commit(t, w, "Sources/App/Calc.swift", "public func add(_ a: Int) -> Int { a + 1 }\n\n// TODO: subtract\n", "calc")
 	gittest.Commit(t, w, "Sources/App/Inline.swift", "import Testing\n\n@Test func adds() { _ = add(1) }\n\nfunc notATest() { _ = add(2) }\n", "inline")
 	gittest.Commit(t, w, "Tests/AppTests/CalcTests.swift", "import XCTest\n\nfinal class CalcTests: XCTestCase {\n    func testAdd() { _ = add(1) }\n}\n", "xctest")
 	gittest.Commit(t, w, "Tests/OtherTests/OtherTests.swift", "import XCTest\n\nfinal class OtherTests: XCTestCase {\n    func testOther() { _ = add(3) }\n}\n", "other module")
 	gittest.Commit(t, w, "Sources/App/Mode.swift", "public enum Mode { case fast }\n", "mode")
 	gittest.Commit(t, w, "Tests/AppTests/ModeTests.swift", "import XCTest\n\nfinal class ModeTests: XCTestCase {\n    func testFast() { _ = Mode.fast }\n}\n", "member read")
 	gittest.Git(t, w, "tag", "v1")
+	return w
+}
+
+// TestRelevantTestsSwift: a Swift test is linked by its call, in a file named for tests or,
+// for a @Test function, in any file; a bare call reaches the definition across the folders
+// of one module (Sources/App from Tests/AppTests), not from another module's tests; no
+// command is made up for it.
+func TestRelevantTestsSwift(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := swiftFixture(t)
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
@@ -1987,8 +1996,12 @@ func TestSitesGatedByLanguage(t *testing.T) {
 		"refs":  func(l langs, n string) string { return refSitesSQL(l, n, headBlobs{}) },
 	} {
 		q := func(l langs) string { return site(l, "") }
-		if n := strings.Count(site(langs{js: true, rs: true, sw: true, dt: true}, "it's"), " = 'it''s'"); n != 5 {
-			t.Errorf("%s: the name filters %d of the 5 branches", name, n)
+		want := 5
+		if name == "calls" {
+			want = 6 // and swiftBareCalls
+		}
+		if n := strings.Count(site(langs{js: true, rs: true, sw: true, dt: true}, "it's"), " = 'it''s'"); n != want {
+			t.Errorf("%s: the name filters %d of the %d branches", name, n, want)
 		}
 		if all := q(langs{js: true, rs: true}); strings.Contains(all, "c.callee = '") || strings.Contains(all, "x.name = '") {
 			t.Errorf("%s: no name must add no filter", name)
@@ -2142,14 +2155,46 @@ func TestExplainSymbolScansTheNameOnce(t *testing.T) {
 	if strings.Contains(n.SQL, "JOIN symbols s ON s.blob_oid = h.new_oid") && !strings.Contains(n.SQL, "s.blob_oid IN (SELECT new_oid FROM h)") {
 		t.Error("the versions join symbols without limiting them to the history's blobs")
 	}
+	// A name nothing defines has no uses and no history: the query reads neither.
+	none, err := agentQuery(explainSymbol)(t.Context(), r, c, function.BuiltinCall{Args: map[string]string{"name": "Nope"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer none.Release()
+	for _, part := range []string{"callers AS", "refs AS", "x AS", "sc AS", "changes"} {
+		if !strings.Contains(n.SQL, part) {
+			t.Errorf("the query of a defined name has no %q, so this test looks for the wrong words", part)
+		}
+		if strings.Contains(none.SQL, part) {
+			t.Errorf("a name with no definition still reads %q", part)
+		}
+	}
 }
 
 // TestAgentAnswersDoNotDependOnTheHeadIndex checks that the questions about a file, a diff or a
 // name answer the same rows with the head uses index (which names the files to read) as without
 // it (which reads the tables whole), and that with it no question reads calls or symbol_refs whole.
+// The Swift tree runs the branch of the site queries only a tree with Swift has.
 func TestAgentAnswersDoNotDependOnTheHeadIndex(t *testing.T) {
 	t.Parallel()
-	srv, id := benchServer(t, agentFixture(t))
+	t.Run("go", func(t *testing.T) {
+		t.Parallel()
+		sameWithoutHeadIndex(t, agentFixture(t), "pkg/a", []string{"Open", "Run", "T.Run", "helper", "First", "T", "Nope"},
+			"--- a/pkg/a/a.go\n+++ b/pkg/a/a.go\n@@ -11,3 +11,3 @@\n-x\n+y\n", 3)
+	})
+	t.Run("swift", func(t *testing.T) {
+		t.Parallel()
+		sameWithoutHeadIndex(t, swiftFixture(t), "Sources/App", []string{"add", "adds", "Mode", "testAdd", "CalcTests", "Nope"},
+			"--- a/Sources/App/Calc.swift\n+++ b/Sources/App/Calc.swift\n@@ -1 +1 @@\n-x\n+y\n", 1)
+	})
+}
+
+// sameWithoutHeadIndex compares every agent tool's answers over the repository w: names are
+// asked by themselves and the first one in dir too, then diff and each path. Every tool must
+// answer minRows rows or more in all.
+func sameWithoutHeadIndex(t *testing.T, w, dir string, symbols []string, diff string, minRows int) {
+	t.Helper()
+	srv, id := benchServer(t, w)
 	st, release, err := srv.acquire(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -2183,38 +2228,71 @@ func TestAgentAnswersDoNotDependOnTheHeadIndex(t *testing.T) {
 	}); err != nil || len(paths) == 0 {
 		t.Fatal(len(paths), err)
 	}
-	asks := []map[string]string{{"name": "Open"}, {"paths": strings.Join(paths, ",")}}
-	for _, p := range paths {
-		asks = append(asks, map[string]string{"path": p})
+	names := []map[string]string{{"name": symbols[0], "path": dir}}
+	for _, n := range symbols {
+		names = append(names, map[string]string{"name": n})
 	}
-	rows := 0
-	for name, tool := range map[string]agentTool{"impact": impact, "relevant_tests": relevantTests} {
-		for _, args := range asks {
-			args["limit"] = "50"
+	changes := []map[string]string{{"paths": strings.Join(paths, ",")}, {"diff": diff}}
+	for _, p := range paths {
+		changes = append(changes, map[string]string{"path": p})
+	}
+	// Every tool agentTools registers: the ones of a name, of a change, or both.
+	both := append(slices.Clone(names), changes...)
+	tools := map[string]struct {
+		build agentTool
+		asks  []map[string]string
+	}{
+		"explain_symbol": {explainSymbol, names}, "symbol_history": {symbolHistory, names}, "similar_code": {similarCode, names},
+		"impact": {impact, both}, "explain_change": {explainChange, both}, "relevant_tests": {relevantTests, both},
+	}
+	var registered []string
+	for _, b := range srv.agentTools() {
+		if !strings.HasPrefix(b.Name, "run_") { // the run tools read the run log, not the lake's tables
+			registered = append(registered, b.Name)
+		}
+	}
+	for _, name := range registered {
+		if _, ok := tools[name]; !ok {
+			t.Errorf("%s is not compared here", name)
+		}
+	}
+	swift := false // a query had the Swift branch
+	read := regexp.MustCompile(`(?:FROM|JOIN) (calls|symbol_refs|symbols|imports|blob_contents|comments)\b`)
+	for name, tool := range tools {
+		rows := 0
+		for _, ask := range tool.asks {
+			args := maps.Clone(ask)
+			maps.Copy(args, map[string]string{"limit": "50", "min_score": "50", "changes": "changed", "tests": "all", "signatures": "yes"})
 			var got [2][][]any
 			for i, r := range []*query.Repo{without, with} {
-				n, err := agentQuery(tool)(t.Context(), r, c, function.BuiltinCall{Args: args})
+				n, err := agentQuery(tool.build)(t.Context(), r, c, function.BuiltinCall{Args: args})
 				if err != nil {
-					t.Fatal(name, args, err)
+					t.Fatal(name, ask, err)
 				}
-				if whole := regexp.MustCompile(`JOIN (calls|symbol_refs) `).MatchString(n.SQL); whole == (r == with) {
-					t.Errorf("%s %v: reads a table whole: %v, with the index: %v", name, args, whole, r == with)
+				swift = swift || strings.Contains(n.SQL, swiftOf("c", "cf.path"))
+				for _, m := range read.FindAllStringSubmatch(n.SQL, -1) {
+					if narrowed := strings.Contains(n.SQL, m[1]+" AS NOT MATERIALIZED ("); narrowed != (r == with) {
+						t.Errorf("%s %v: %s narrowed: %v, with the index: %v", name, ask, m[1], narrowed, r == with)
+					}
 				}
 				res, err := map[bool]*query.Engine{true: st.engine, false: e}[r == with].SQL(t.Context(), n.SQL, n.Args...)
 				n.Release()
 				if err != nil {
-					t.Fatal(name, args, err)
+					t.Fatal(name, ask, err)
 				}
 				got[i] = res.Rows
 			}
 			rows += len(got[0])
 			if !reflect.DeepEqual(got[0], got[1]) {
-				t.Errorf("%s %v: without the index %v\nwith it %v", name, args, got[0], got[1])
+				t.Errorf("%s %v: without the index %v\nwith it %v", name, ask, got[0], got[1])
 			}
 		}
+		if rows < minRows {
+			t.Errorf("%s: only %d rows compared", name, rows)
+		}
 	}
-	if rows < 10 {
-		t.Errorf("only %d rows compared", rows)
+	if has := slices.ContainsFunc(paths, func(p string) bool { return strings.HasSuffix(p, ".swift") }); swift != has {
+		t.Errorf("a query had the Swift branch: %v, the tree has Swift: %v", swift, has)
 	}
 }
 
@@ -2456,4 +2534,299 @@ func TestAnswerVersionStaysWhenAnotherRepositoryIsCrawled(t *testing.T) {
 	stays("another crawl before its parse", own)
 	write(parsed)
 	moves("its own parse", own)
+}
+
+// TestAUseIsCountedOnce: a name with two definitions has one use where it is used once, and two on
+// a line that uses it twice.
+func TestAUseIsCountedOnce(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "Tests/Support.swift", "import XCTest\nextension XCTestCase {\n  func press(_ n: Int) {}\n  static func press() {}\n}\n", "a helper, twice")
+	gittest.Commit(t, w, "Tests/PaneTests.swift", "import XCTest\nfinal class PaneTests: XCTestCase {\n  func testOne() {\n    press(1)\n  }\n  func testTwo() {\n    press(1); press(2)\n  }\n}\n", "the tests")
+	gittest.Git(t, w, "tag", "v1")
+	rows, err := runTool(t, serveParsed(t, w), "explain_symbol", map[string]string{"name": "XCTestCase.press", "section": "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, r := range rows {
+		got[r["name"]] = r["detail"]
+	}
+	if len(got) != 2 || got["PaneTests.testOne"] != "1 use(s)" || got["PaneTests.testTwo"] != "2 use(s)" {
+		t.Errorf("%v, want 1 use in testOne and 2 in testTwo", got)
+	}
+}
+
+// TestSwiftBareCalls: a method called with no receiver from another file is linked when the caller
+// is of its type (an extension) or inherits from it, and to no other type's method of the name.
+func TestSwiftBareCalls(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "App/Pane.swift", "final class Pane {\n  func run() {}\n}\n", "the type")
+	gittest.Commit(t, w, "App/PaneMore.swift", "extension Pane {\n  func start() {\n    run()\n  }\n}\n", "its extension")
+	gittest.Commit(t, w, "App/Other.swift", "final class Other {\n  func run() {}\n}\nfinal class Third {\n  func go() { run() }\n}\n", "another type")
+	gittest.Commit(t, w, "Tests/Support.swift", "import XCTest\nextension XCTestCase {\n  func press() {}\n}\n", "a helper")
+	gittest.Commit(t, w, "Tests/PaneTests.swift", "import XCTest\nfinal class PaneTests: XCTestCase {\n  func testPane() {\n    press()\n  }\n}\n", "a test")
+	gittest.Git(t, w, "tag", "v1")
+	f := serveParsed(t, w)
+	for _, c := range []struct{ name, section, want string }{
+		{"Pane.run", "caller", "App/PaneMore.swift:3 method of its type call"},
+		{"XCTestCase.press", "test", "Tests/PaneTests.swift:4 1 use(s)"},
+	} {
+		rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": c.name, "section": c.section})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0]["path"]+":"+rows[0]["line"]+" "+rows[0]["detail"] != c.want {
+			t.Errorf("%s of %s: %v, want %s", c.section, c.name, rows, c.want)
+		}
+	}
+	rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": "Other.run", "section": "caller"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r["path"] == "App/PaneMore.swift" {
+			t.Errorf("Pane's call is a caller of Other.run: %v", r)
+		}
+	}
+}
+
+// TestSwiftParentsUp: a call reaches a method two classes up, through super, self and no receiver,
+// from an extension in another file too, but not one that a nearer class declares itself. Two
+// classes that name each other end, and a parent may have the class's own name.
+func TestSwiftParentsUp(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "App/Top.swift", "class Top {\n  func press() {}\n  func load() {}\n}\n", "the top")
+	gittest.Commit(t, w, "App/Middle.swift", "class Middle: Top {\n  override func load() {}\n}\n", "the middle")
+	gittest.Commit(t, w, "App/Low.swift", "final class Low: Middle {\n  func a() { press() }\n  func b() { self.press() }\n  func c() { super.press() }\n  override func load() { super.load() }\n}\n", "the low one")
+	gittest.Commit(t, w, "App/LowMore.swift", "extension Low {\n  func e() { press() }\n}\n", "its extension")
+	gittest.Commit(t, w, "Kit/Button.swift", "open class Button {\n  open func draw() {}\n}\n", "a class of a module")
+	gittest.Commit(t, w, "App/Button.swift", "final class Button: Kit.Button {\n  override func draw() { super.draw() }\n  func again() { super.draw() }\n}\n", "one of the same name")
+	gittest.Commit(t, w, "App/Ring.swift", "class RingA: RingB {\n  func one() { press() }\n}\nclass RingB: RingA {\n  func two() { press() }\n}\n", "a cycle")
+	gittest.Git(t, w, "tag", "v1")
+	f := serveParsed(t, w)
+	for _, c := range []struct{ name, want string }{
+		{"Top.press", "App/Low.swift:2 method of the parent class call, App/Low.swift:3 method of the parent class call, App/Low.swift:4 method of the parent class call, App/LowMore.swift:2 method of the parent class call"},
+		{"Middle.load", "App/Low.swift:5 method of the parent class call"},
+		{"Top.load", ""},
+		{"Button.draw", "App/Button.swift:2 method of the parent class call of Button.draw at App/Button.swift:2, App/Button.swift:2 method of the parent class call of Button.draw at Kit/Button.swift:2, App/Button.swift:3 method of the parent class call of Button.draw at App/Button.swift:2, App/Button.swift:3 method of the parent class call of Button.draw at Kit/Button.swift:2"},
+	} {
+		rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": c.name, "section": "caller"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range rows {
+			got = append(got, r["path"]+":"+r["line"]+" "+r["detail"])
+		}
+		slices.Sort(got)
+		if s := strings.Join(got, ", "); s != c.want {
+			t.Errorf("callers of %s: %s\nwant %s", c.name, s, c.want)
+		}
+	}
+}
+
+// TestSwiftValueTypes: a call on a property or a parameter whose type is written is a caller of
+// that type's method, or of the nearest parent's. Any other receiver stays by name only.
+func TestSwiftValueTypes(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "App/Lines.swift", "class Base {\n  func fold() {}\n}\nfinal class Lines: Base {\n  func move() {}\n}\nfinal class Other {\n  func move() {}\n}\n", "the types")
+	gittest.Commit(t, w, "App/View.swift", "class View {\n  lazy var own = Lines(view: self)\n  weak var other: Other?\n  var many: [Lines] = []\n  let high = Lines().height\n"+
+		"  func a() { own.move() }\n  func b() { other?.move() }\n  func c() { self.own.fold() }\n  func d() { many.move() }\n  func e() { high.move() }\n"+
+		"  func f(to it: Lines, or that: Other? = nil) { it.move(); that?.move() }\n}\n", "the values")
+	gittest.Commit(t, w, "App/Twin.swift", "class Twin {\n  var one: Lines\n  func i() { one.move() }\n}\n", "a property")
+	gittest.Commit(t, w, "Kit/Twin.swift", "class Twin {\n  var one: Elsewhere\n}\n", "its namesake with another type")
+	gittest.Commit(t, w, "App/Sub.swift", "final class Sub: View {\n  func g() { own.move() }\n  func h() { let x = make(); x.move() }\n}\n", "an inherited value")
+	gittest.Commit(t, w, "App/Hidden.swift", "class Hidden {\n  var own: Lines\n  var mode: Lines.Mode\n  func a(own: [Other]) { own.move() }\n  func b(own: Box.In) { own.move() }\n"+
+		"  func c(own: (Other) -> Void) { own.move() }\n  func d(own: some Sequence) { own.move() }\n  func e() { mode.move() }\n  func f(own: Other) { own.move() }\n"+
+		"  func g(own: Other) { self.own.move() }\n}\n", "parameters that hide a property, and a nested type")
+	gittest.Commit(t, w, "App/Shadow.swift", "class Shadow {\n  var own: Lines\n  func a() { let own = Other(); own.move() }\n  func b() { own.move(); do { let own = Other(); own.move() } }\n"+
+		"  func c() { if let own { own.move() } }\n  func d(own: Lines) { many.forEach { own in own.move() } }\n"+
+		"  func e() { if case .leaf(let own) = v { own.move() } }\n  func f() { let own = Other(); if let own = self.own { own.move() } }\n"+
+		"  func g(own: Other) { if let own = self.own { own.move() } }\n  func h() { if let own = x as? Other { } else { own.move() } }\n}\n", "local values that hide a property or a parameter")
+	gittest.Commit(t, w, "App/Factory.swift", "class Factory {\n  func make() -> Lines? { nil }\n  func both() -> Lines { Lines() }\n  func both(_ n: Int) -> Other { Other() }\n  func none() {}\n}\n"+
+		"func top() async throws -> Lines { Lines() }\nfunc hidden() -> Lines { Lines() }\n", "functions that return a type")
+	gittest.Commit(t, w, "App/Local.swift", "class Local: Factory {\n  func hidden() -> Other { Other() }\n  func a() { let x: Lines? = nil; x?.move() }\n  func b() { let x = y as? Lines; x?.move() }\n"+
+		"  func c() { let x = Other(); x.move() }\n  func d() { let x = make(); x.move() }\n  func e() { let x = self.both(); x.move() }\n  func f() { let x = try await top(); x.move() }\n"+
+		"  func g() { let x = hidden(); x.move() }\n  func h() { let x = none(); x.move() }\n  func i() { let x = Lines(); x.fold() }\n}\nfunc free() { let x = hidden(); x.move() }\n", "local values that say their type")
+	gittest.Git(t, w, "tag", "v1")
+	f := serveParsed(t, w)
+	for _, c := range []struct{ name, want string }{
+		{"Lines.move", "App/Hidden.swift:10 method of its type, App/Hidden.swift:4 method by name only, App/Hidden.swift:5 method by name only, App/Hidden.swift:6 method by name only, " +
+			"App/Hidden.swift:7 method by name only, App/Hidden.swift:8 method by name only, App/Hidden.swift:9 method by name only, " +
+			"App/Local.swift:10 method by name only, App/Local.swift:13 method of its type, App/Local.swift:3 method of its type, App/Local.swift:4 method of its type, App/Local.swift:5 method by name only, " +
+			"App/Local.swift:6 method of its type, App/Local.swift:7 method by name only, App/Local.swift:8 method of its type, App/Local.swift:9 method by name only, App/Shadow.swift:10 method of its type, " +
+			"App/Shadow.swift:3 method by name only, App/Shadow.swift:4 method by name only, App/Shadow.swift:4 method of its type, App/Shadow.swift:5 method of its type, App/Shadow.swift:6 method by name only, " +
+			"App/Shadow.swift:7 method by name only, App/Shadow.swift:8 method of its type, App/Shadow.swift:9 method by name only, " +
+			"App/Sub.swift:2 method of its type, App/Sub.swift:3 method by name only, App/Twin.swift:3 method by name only, App/View.swift:10 method by name only, App/View.swift:11 method by name only, " +
+			"App/View.swift:11 method of its type, App/View.swift:6 method of its type, App/View.swift:7 method by name only, App/View.swift:9 method by name only"},
+		{"Base.fold", "App/Local.swift:11 method of the parent class, App/View.swift:8 method of the parent class"},
+	} {
+		rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": c.name, "section": "caller", "limit": "50"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range rows {
+			got = append(got, r["path"]+":"+r["line"]+" "+strings.TrimSuffix(r["detail"], " call"))
+		}
+		slices.Sort(got)
+		if s := strings.Join(got, ", "); s != c.want {
+			t.Errorf("callers of %s: %s\nwant %s", c.name, s, c.want)
+		}
+	}
+}
+
+// TestAGuessedTestSaysSo: a test whose call only the name links to the change is listed after the
+// tests that surely call it, and its row says that it is a guess, in Go and in Swift.
+func TestAGuessedTestSaysSo(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "go.mod", "module example.org/m\n", "module")
+	gittest.Commit(t, w, "store/store.go", "package store\n\ntype Store struct{}\n\nfunc (s *Store) Compact() {}\n", "store")
+	gittest.Commit(t, w, "store/store_test.go", "package store\n\nimport \"testing\"\n\nfunc TestStore(t *testing.T) { s := &Store{}; s.Compact() }\n", "its test")
+	gittest.Commit(t, w, "alpha/alpha_test.go", "package alpha\n\nimport \"testing\"\n\nfunc TestAlpha(t *testing.T) { x := other(); x.Compact() }\n", "another type")
+	gittest.Commit(t, w, "Sources/Panel.swift", "final class Panel {\n  func show() {}\n  static func make() {}\n}\n", "panel")
+	gittest.Commit(t, w, "Tests/AlphaTests.swift", "import XCTest\nfinal class AlphaTests: XCTestCase {\n  func testAlpha() { thing.show() }\n}\n", "another type")
+	gittest.Commit(t, w, "Tests/PanelTests.swift", "import XCTest\nfinal class PanelTests: XCTestCase {\n  func testPanel() { Panel.make() }\n}\n", "its test")
+	gittest.Git(t, w, "tag", "v1")
+	f := serveParsed(t, w)
+	for _, c := range []struct{ path, sure, sureWhy, guess, guessWhy string }{
+		{"store/store.go", "store/store_test.go", "calls Store.Compact", "alpha/alpha_test.go", "may call Store.Compact (by name only)"},
+		{"Sources/Panel.swift", "Tests/PanelTests.swift", "calls Panel.make", "Tests/AlphaTests.swift", "may call Panel.show (by name only)"},
+	} {
+		for tool, why := range map[string]string{"impact": "detail", "relevant_tests": "why"} {
+			rows, err := runTool(t, f, tool, map[string]string{"paths": c.path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sure, guess := -1, -1
+			for i, r := range rows {
+				if tool == "impact" && r["section"] != "test" {
+					continue
+				}
+				switch {
+				case r["path"] == c.sure && strings.Contains(r[why], c.sureWhy) && !strings.Contains(r[why], "may call"):
+					sure = i
+				case r["path"] == c.guess && strings.Contains(r[why], c.guessWhy):
+					guess = i
+				}
+			}
+			if sure < 0 || guess < sure {
+				t.Errorf("%s of %s: the sure test at %d, the guess at %d in\n%v", tool, c.path, sure, guess, rows)
+			}
+		}
+	}
+	rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": "Compact", "section": "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || strings.Contains(rows[0]["detail"], "by name only") || !strings.HasSuffix(rows[1]["detail"], ", by name only") {
+		t.Errorf("explain_symbol tests of Compact: %v", rows)
+	}
+}
+
+// TestSwiftCallLinks: what a Swift receiver says about the method a call names. super is
+// the parent class only, a type's name is that type only, self.init is the caller's type,
+// an unknown receiver is matched by name alone and never to an init, and Type(...) calls
+// Type's init. One folder holds everything, as in an app.
+func TestSwiftCallLinks(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "App/Base.swift", "class Base {\n  init() {}\n  func load() {}\n}\n", "parent")
+	gittest.Commit(t, w, "App/Row.swift", "final class Row {\n  init() {}\n  func load() {}\n  static func read() {}\n}\n", "unrelated")
+	gittest.Commit(t, w, "App/Store.swift", "struct Store {\n  static func read() {}\n}\nlet Shared = Row()\n", "another type")
+	gittest.Commit(t, w, "App/Screen.swift", `class Screen: Base {
+  var row: Row
+  override init() {
+    super.init()
+  }
+  override func load() {
+    super.load()
+  }
+  func use(thing: Thing) {
+    Store.read()
+    thing.load()
+    thing.init()
+    Shared.load()
+    let r = Row()
+  }
+}
+`, "caller")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	callers := func(name string) []string {
+		rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": name, "section": "caller"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range rows {
+			if r["section"] == "caller" {
+				out = append(out, r["path"]+":"+r["line"]+" "+r["detail"])
+			}
+		}
+		return out
+	}
+	for name, want := range map[string][]string{
+		// Line 14 is Row(), line 4 super.init(), line 12 thing.init().
+		"Base.init": {"App/Screen.swift:4 method of the parent class"},
+		"Row.init":  {"App/Store.swift:4 method of its type", "App/Screen.swift:14 method of its type"},
+		// super.load is Base's, thing.load and Shared.load have no known type.
+		"Base.load":  {"App/Screen.swift:7 method of the parent class", "App/Screen.swift:11 method by name only", "App/Screen.swift:13 method by name only"},
+		"Row.load":   {"App/Screen.swift:11 method by name only", "App/Screen.swift:13 method by name only"},
+		"Store.read": {"App/Screen.swift:10 method of its type"},
+		"Row.read":   nil,
+	} {
+		got := callers(name)
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.EqualFunc(got, want, strings.HasPrefix) {
+			t.Errorf("callers of %s: %q, want %q", name, got, want)
+		}
+	}
+}
+
+// TestGoCallersOwnPackage: a method whose name is not exported has callers in its own
+// package only, so the call another package makes of its own method of that name is none
+// of them. An exported name called on a value of unknown type stays, by name only.
+func TestGoCallersOwnPackage(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "a/store.go", "package a\n\ntype Store struct{}\n\nfunc (s *Store) compact() {}\n\nfunc (s *Store) Close() {}\n", "defines")
+	gittest.Commit(t, w, "a/end.go", "package a\n\nfunc end(st *holder) {\n\tst.s.compact()\n}\n", "same package")
+	gittest.Commit(t, w, "b/counts.go", "package b\n\ntype counters struct{}\n\nfunc (c *counters) compact() {}\n\nfunc open() {\n\tc := &counters{}\n\tc.compact()\n}\n", "its own method")
+	gittest.Commit(t, w, "b/imports.go", "package b\n\nimport \"example.com/m/a\"\n\nfunc both(s *a.Store) {\n\tc := &counters{}\n\tc.compact()\n}\n", "imports the package")
+	gittest.Commit(t, w, "c/use.go", "package c\n\nfunc use(h holder) {\n\th.s.Close()\n}\n", "another package")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	for name, want := range map[string][]string{
+		"Store.compact": {"a/end.go:4 method in package call"},
+		"Store.Close":   {"c/use.go:4 method by name only call"},
+	} {
+		rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": name, "section": "caller"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range rows {
+			if r["section"] == "caller" {
+				got = append(got, r["path"]+":"+r["line"]+" "+r["detail"])
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: callers %q, want %q", name, got, want)
+		}
+	}
 }

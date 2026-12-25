@@ -329,6 +329,38 @@ func TestPhoneTerminalsSlowPhoneEndsSlow(t *testing.T) {
 	mustTermPush(t, r.h, req2, "t1", 0, "snap")
 }
 
+// A phone that asks for terminals it may not have keeps the one it has: the refusals wait in the
+// phone's queue and are not counted as its output.
+func TestPhoneTerminalsRefusalsDoNotEndAnother(t *testing.T) {
+	r := newTermRig(t)
+	r.share(t, "t1")
+	termOf(t, r.phone)
+	req := r.opened(t, r.phone, "t1")
+	const refused = phoneTermInFlight + 2
+	open, err := proto.Marshal(&p2pv1.TerminalOpen{TerminalId: "gone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.h.mu.Lock()
+	for range refused {
+		r.h.terminalOpen(r.phone, open, r.h.now())
+	}
+	r.h.mu.Unlock()
+	mustTermPush(t, r.h, req, "t1", 0, "a")
+	mustTermPush(t, r.h, req, "t1", 1, "b")
+	for range refused {
+		wantEnd(t, termOf(t, r.phone), p2pv1.TerminalEnd_TERMINAL_END_UNSHARED)
+	}
+	if n := r.phone.termQueued.Load(); n != phoneTermInFlight {
+		t.Fatalf("%d frames counted, want the %d of output", n, phoneTermInFlight)
+	}
+	termOf(t, r.phone)
+	termOf(t, r.phone)
+	if n := r.phone.termQueued.Load(); n != 0 {
+		t.Fatalf("%d frames counted on an empty queue", n)
+	}
+}
+
 // The per request rate: 64 KiB/s direct, 16 KiB/s over a relay; a bucket refills with time.
 func TestPhoneTerminalsRate(t *testing.T) {
 	for _, relayed := range []bool{false, true} {
@@ -730,9 +762,12 @@ func TestPhoneStreamTerminals(t *testing.T) {
 	if ev == nil || ev.TerminalId != "t1" || ev.FromPeer != r.kid.ID().String() {
 		t.Fatalf("event = %v", ev)
 	}
+	// The writer counts a frame out after the phone has it. The refusal above can still count, so
+	// the second push waits for the first frame: two in flight are the limit (phoneTermInFlight).
 	mustTermPush(t, r.hub, ev.RequestId, "t1", 0, "screen")
+	a := mustRecv(t, s).GetTerminalFrame()
 	mustTermPush(t, r.hub, ev.RequestId, "t1", 1, "more")
-	a, b := mustRecv(t, s).GetTerminalFrame(), mustRecv(t, s).GetTerminalFrame()
+	b := mustRecv(t, s).GetTerminalFrame()
 	if !a.Snapshot || string(a.Data) != "screen" || b.Seq != 1 || string(b.Data) != "more" {
 		t.Fatalf("frames = %v %v", a, b)
 	}

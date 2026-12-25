@@ -338,3 +338,9 @@ The root filesystem is read-only and `/tmp` is an emptyDir, and the crawl (git f
 - Go 1.27.5 and golang.org/x/net v0.65.0 (#1477, 2026-12-11): the vuln step failed on GO-2026-7052 (x/net and the standard library of go1.27.4); the same run listed GO-2026-7051 (stdlib and x/net) and other stdlib findings, all fixed in go1.27.5, so one bump clears them.
 - mimalloc v2 with the Go 1.27.5 build image (#1484, 2026-12-11): the image's `mimalloc-dev` became mimalloc v3, whose option prefix the link guard does not find; the build pins `mimalloc2-dev` (details in ADR 0008).
 - The tap formula states its version only for a pre-release (this PR, 2026-12-11): the line added for #1436 (#1437) made the v0.2.3 tap PR fail `brew style` and `brew audit` (details in ADR 0008).
+
+## Licence texts in every release 2026-12-24
+
+Asked: each release, full and light, brings the licence texts of the third-party parts inside it, and a missing text stops the release. Built: `THIRD_PARTY_LICENSES.txt`, made per built program, beside `LICENSE` and `NOTICE` in the archives, the MSI, the `.deb`, the Homebrew install and the container images. The light build's file lists its own 37 modules (linux/amd64), with no grammars and no npm packages. Findings, decisions, measurements and what is not proven: [RFC 0054](../rfc/0054-how-ahto-installs-updates-runs-as-a-service-and-is-signed-on.md).
+
+Diagram: art-9724075609bcc5f77820 (artifacts/diagrams/third-party-licence-texts-in-releases.json)

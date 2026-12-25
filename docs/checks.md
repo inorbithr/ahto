@@ -93,7 +93,39 @@ per package, in the module that holds it, with `-run` naming the tests, and one 
 the test ids. A package with a whole-package answer runs whole, and so does a changed test
 file, since the lake read the merge base and does not know its new tests. A test file the
 change deleted is reported and skipped. `-j N` sets how many commands run at once (same default
-and sharing as `ahto check run`); `-n` prints them. `relevant_tests` also gives `cargo test` and `npx` commands for Rust and JS or TS tests. The command names its crate (`--manifest-path`) or package (`cd <package> &&`); `check affected` runs each in that folder: one `cargo test` per crate and test target, with the test names after `--`, and one `npx --no-install` job per package and runner with its test files (it never downloads a package). `relevant_tests` also gives `gradle`, `mvn`, `dotnet test` and `ctest` commands for Java or Kotlin, C# and C or C++ tests; `check affected` does not run those: it lists each as a note with its command. It exits 1 when any command fails.
+and sharing as `ahto check run`); `-n` prints them. `relevant_tests` also gives `cargo test` and `npx` commands for Rust and JS or TS tests. The command names its crate (`--manifest-path`) or package (`cd <package> &&`); `check affected` runs each in that folder: one `cargo test` per crate and test target, with the test names after `--`, and one `npx --no-install` job per package and runner with its test files (it never downloads a package). `relevant_tests` also gives `gradle`, `mvn`, `dotnet test` and `ctest` commands for Java or Kotlin, C# and C or C++ tests; `check affected` does not run those: it lists each as a note with its command.
+
+### Exit codes, and what a CI does with them
+
+It is a success only when it knows the change is tested.
+
+| Exit | Meaning | What a CI does |
+|---|---|---|
+| 0 | the change is docs only, or every changed file is covered by a test that ran and passed | nothing more |
+| 1 | a test failed, or the command could not work (no lake, the merge base not in it) | fail |
+| 3 | not sure: it prints `not sure: <reason>; run the whole suite`, after it has run the tests it could | run the whole suite |
+
+```sh
+ahto check affected; code=$?
+if [ "$code" -eq 3 ]; then go test ./...   # your whole suite
+else exit "$code"
+fi
+```
+
+It answers 3 when a changed file that is not docs has no test known to reach it (one that was
+removed or has no parsed language counts too), when `relevant_tests` named a test it cannot run
+(a gradle, mvn, dotnet or ctest line, a test with no command, a test file that is gone), or when
+the change is too big or has a path it cannot send. A file is covered when a test it runs calls
+or uses something in it, or is that test file; the other tests of a changed directory run too but
+cover nothing, and neither does a Go benchmark, which `go test` does not run. It also answers 3
+when a job passes without running a test: `go test` printed `[no test files]` or
+`[no tests to run]` for a package, or `cargo test` printed `running 0 tests` for every target.
+`--dry-run` says the same and exits the same, except for what only a run can know: a failed test,
+or a command that runs no test.
+
+Exit 0 is not a proof. Coverage is per file, not per function, and the lake reads calls and
+references only: a test that reaches the code through a fixture, a framework or a value's method
+may be left out while another test covers the file. Run the whole suite before a release.
 
 Limits:
 
@@ -101,39 +133,36 @@ Limits:
   repositories needs `--repo`.
 - A diff with more ranges than `impact` reads is sent as its changed paths instead. A change
   of more files than that, or one that reaches as many tests as a built-in answers at most,
-  is refused: run the whole suite.
+  is refused with exit 3: run the whole suite.
 - Nothing is cached: `ahto check run` is the command that skips what already passed.
 
-## Pull request follow-ups (designed, not built)
+## Pull request text
 
-Not built yet. The design is RFC 0046, "Update 2026-12-17", and the work is tracked in #1757,
-#1758 and #1759. This section says what `ahto check` will do, so that the page and the code
-agree when it lands.
+`.github/workflows/pr-body.yml` runs `scripts/pr-text.sh` on the text of every pull request
+that is not a draft and not a bot's. It is not a cached check: a pull request's text is not a
+git input, so it stays out of `ci/checks.json` and runs on every edit. A pull
+request that changes the script or the workflow is held by `gate-files`. It goes red when:
 
-A pull request body has a `## Follow-ups` section. A study of 150 pull requests merged
-2026-12-03 to 2026-12-17 found 232 bullets there and only 22 that link an issue or a pull
-request; the other 210 lived only as text. The check will close that gap in two steps.
+- a `## Proof`, `## Not proven live` or `## Follow-ups` heading is missing;
+- a point under Follow-ups is neither "None" nor ends with where the work is kept and who has
+  it: a task id or an issue, and `ahto-<lane>`, `@login` or "the owner";
+- a mermaid block is never closed, starts with an unknown word, or a sequence diagram has a
+  semicolon or a `<tag>` in a message, a note or a label;
+- the text has a `Diagram:` line and does not show an SVG the pull request adds or changes in
+  `atlas/artifacts/diagrams/`. The run prints the line to paste.
 
 ```sh
-ahto check follow-ups --pr 123            # lint: print each item and whether it is linked
-ahto check follow-ups --pr 123 --file     # file the unlinked items (needs the setting below)
+gh pr view 123 --json body --jq .body >/tmp/text.md
+BODY="$(cat /tmp/text.md)" scripts/pr-text.sh
 ```
 
-- **Lint.** Each item is linked (`#n`, `owner/repo#n` or a GitHub issue or pull request URL), or
-  the section reads "None". CI runs it on the body (`.github/workflows/pr-body.yml`) and fails on
-  an unlinked item, for pull requests opened after the gate merges (an earlier `created_at` is
-  skipped) and after the v0.2.5 tag. The gate is always on in this repository; only filing is
-  behind a setting (the choice is in RFC 0046, F2b). It is not a cached check: a pull request body is not a git input, so it
-  stays out of `ci/checks.json` and runs every time.
-- **File.** For each unlinked item, ahto makes a follow-up task under the pull request's task
-  (it makes that task once if there is none), files the issue through the task's forge link
-  (RFC 0046, `--issue create`), and writes the issue link back into the item in the body. A
-  second run changes nothing. It runs on demand, when the pull request leaves draft and before
-  the merge ask, never on a push, and it refuses a draft.
-- **Switched on.** Filing needs the repository in `tasks.issues.repos` and
-  `tasks.issues.follow_ups: true` (default false). Without both, the command only lints.
-- **Host steps.** An item that starts with `[host]` gets the label `host-step` on its task and
-  issue; an item that holds an address or a home path is not filed until its text is neutral.
+It does not look up the task, so it cannot tell whether the task exists or is assigned.
+
+### Filing follow-ups (designed, not built)
+
+Not built. RFC 0046, "Update 2026-12-17", designs `ahto check follow-ups --file`, which would
+make a task and an issue for a point that has none and write the link back into the text
+(#1758, #1759). It needs `tasks.issues.repos` and `tasks.issues.follow_ups: true`.
 
 ## A Go build cache
 

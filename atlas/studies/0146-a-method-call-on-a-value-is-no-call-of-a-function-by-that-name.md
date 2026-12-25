@@ -62,4 +62,5 @@ Parsing the Rust, TypeScript and JavaScript blobs again took 71 s, with four thr
 
 - A method call on a name whose type is not known (`v.json()`) still names every method `json`. It is
   ranked last and says "by name only". Go drops it when the caller's signature shows another type; the
-  other languages do not have that rule yet.
+  other languages do not have that rule yet. Since 2026-12-24 Go also drops it for a method that is not exported when the
+  caller is in another package (RFC 0007).

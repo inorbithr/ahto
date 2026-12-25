@@ -1,0 +1,91 @@
+{
+  "artifact": "art-a477e782659ad6c41a42",
+  "edges": [
+    {
+      "from": "canvas",
+      "label": "module name",
+      "state": "new",
+      "style": "call",
+      "to": "mod"
+    },
+    {
+      "from": "card",
+      "label": "module name",
+      "style": "call",
+      "to": "mod"
+    },
+    {
+      "from": "mod",
+      "label": "go.mod",
+      "style": "call",
+      "to": "file"
+    },
+    {
+      "from": "canvas",
+      "label": "go.mod",
+      "state": "removed",
+      "style": "call",
+      "to": "sql"
+    }
+  ],
+  "height": 236,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "calls between folders",
+      "h": 60,
+      "id": "canvas",
+      "kind": "app",
+      "name": "Canvas page",
+      "state": "changed",
+      "w": 200,
+      "x": 20,
+      "y": 40
+    },
+    {
+      "detail": "what a name means",
+      "h": 60,
+      "id": "card",
+      "kind": "app",
+      "name": "Name card",
+      "w": 200,
+      "x": 20,
+      "y": 160
+    },
+    {
+      "detail": "one reader, kept per commit",
+      "h": 60,
+      "id": "mod",
+      "kind": "app",
+      "name": "goModule",
+      "state": "changed",
+      "w": 220,
+      "x": 320,
+      "y": 100
+    },
+    {
+      "detail": "one file at a commit",
+      "h": 60,
+      "id": "file",
+      "kind": "gateway",
+      "name": "GetFile",
+      "w": 180,
+      "x": 640,
+      "y": 100
+    },
+    {
+      "detail": "refused for its memory",
+      "h": 60,
+      "id": "sql",
+      "kind": "db",
+      "name": "SQL over all file texts",
+      "state": "removed",
+      "w": 200,
+      "x": 640,
+      "y": 10
+    }
+  ],
+  "text": "Canvas page (calls between folders) (changed)\nName card (what a name means)\ngoModule (one reader, kept per commit) (changed)\nGetFile (one file at a commit)\nSQL over all file texts (refused for its memory) (removed)\nCanvas page → goModule: module name (new)\nName card → goModule: module name\ngoModule → GetFile: go.mod\nCanvas page → SQL over all file texts: go.mod (removed)",
+  "title": "The canvas reads go.mod through the file call",
+  "width": 856
+}

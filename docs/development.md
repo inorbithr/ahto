@@ -55,7 +55,7 @@ install step for `dist/ahto`.
 Pushing a tag `v*` runs `.github/workflows/release.yml`. It builds ahto for linux and darwin
 on amd64 and arm64, each on its own runner (cgo needs a native build), checks that each
 binary reports the tag, and publishes a GitHub release with one `ahto-<os>-<arch>.tar.gz`
-archive per target (it holds one file, `ahto-<os>-<arch>/ahto`), the raw `ahto-<os>-<arch>`
+archive per target (it holds `ahto`, `LICENSE`, `NOTICE` and `THIRD_PARTY_LICENSES.txt` under `ahto-<os>-<arch>/`), the raw `ahto-<os>-<arch>`
 binaries beside them for a transition, `ahto-windows-amd64.zip` (`ahto.exe` inside; built on a
 Windows runner by `.github/workflows/windows.yml`, which also runs on pull requests that touch
 the Windows path), `SHA256SUMS` (all of them, `get.sh` and `get.ps1`), `get.sh`, `get.ps1` and a
@@ -75,6 +75,16 @@ and Debian 12 for Linux, the macOS runner for macOS. A release published before 
 (v0.1.5 and earlier) carries only raw files. Those clients keep working because the raw files
 stay published; a new `ahto upgrade --version v0.1.5` (or any release before the archives)
 fails with "SHA256SUMS has no sum for ..." and a hint to use that release's `get.sh`.
+
+`scripts/build.sh` writes `THIRD_PARTY_LICENSES.txt` for each program it builds, with
+`go run ./src/licences`, and puts it into the archive; the Windows zip and MSI, the `.deb`, the
+Homebrew formula and the container images carry the same file beside `LICENSE` and `NOTICE`. It
+holds the licence and notice texts of the Go modules in the program (the list of
+`go version -m`), the tree-sitter grammars, the npm packages in the web UI (the web build writes
+`ui/app/dist/npm-licences.json`), the Go standard library and, in the static Linux programs, musl
+and mimalloc. MPL-2.0 modules also name the address of their source at that version. A part with
+no licence text stops the build and names it; a package that publishes none needs its project's
+text in `third_party/licences/`.
 
 Two things come before every tag (since 2026-12-06: v0.1.9 was tagged without them, its
 macOS and light builds stamped `-dirty`, and nothing was published):
@@ -422,7 +432,7 @@ change here shows up there.
 | `sdk/python/`, `sdk/rust/`, `sdk/ts/` | Generated Python, Rust and TypeScript SDKs |
 | `proto/` | Proto sources and buf configuration |
 | `migrations/` | Schema migrations per adapter kind, embedded in the binary |
-| `third_party/` | The vendored tree-sitter grammars and their licences |
+| `third_party/` | The vendored tree-sitter grammars, stand-in modules, and licence texts for parts that ship none |
 | `examples/` | A WebAssembly function to start from |
 | `ui/app/` | The web app |
 | `docs/` | These docs; also the docs pages of the web app |

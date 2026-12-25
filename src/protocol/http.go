@@ -129,11 +129,14 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		}
 		g.refreshSoon()
 		caller.SocketLocal = local
-		// A published port of a container reaches the gateway from the bridge, not from loopback:
-		// with protocol.sign_in_peers the sign-in routes (paths under /signin/ only) take such a request when its Host and
-		// Origin are this machine's and no proxy marked it. Nothing else reads the flag.
-		caller.SignInLocal = !local && !proxied && len(g.signInPeer) > 0 && !isGRPC(r) && strings.HasPrefix(path.Clean(r.URL.Path), "/signin/") && g.signInPeerAddr(r.RemoteAddr) && !g.trustedPeer(r.RemoteAddr) &&
-			loopback.Addr(r.Host) && (origin == "" || LoopbackOrigin(origin))
+		// A published port of a container reaches the gateway from the bridge, not from loopback. Such a
+		// request is this machine's browser or program when its Host and Origin are this machine's and no
+		// proxy marked it, and the socket peer is the one address a setting names. Two settings do, each
+		// for its own routes: protocol.sign_in_peers for /signin/, and Options.PublishedPeers
+		// (history.container_peer) for PublishedLocal. Neither makes the caller Loopback.
+		published := !local && len(g.signInPeer)+len(g.opts.PublishedPeers) > 0 && !proxied && !isGRPC(r) && loopback.Addr(r.Host) && (origin == "" || LoopbackOrigin(origin)) && !g.trustedPeer(r.RemoteAddr)
+		caller.SignInLocal = published && strings.HasPrefix(path.Clean(r.URL.Path), "/signin/") && g.signInPeerAddr(r.RemoteAddr)
+		caller.PublishedLocal = published && inPrefixes(g.opts.PublishedPeers, r.RemoteAddr)
 		caller.ConsoleToken = local && g.consoleTokenOK(caller.WriteToken)
 		caller.Host = g.reachedAt(r)
 		caller.Addr = v.client

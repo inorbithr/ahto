@@ -32,6 +32,7 @@ import (
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/arrow"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/buildhealth"
 	"github.com/inorbithr/ahto/src/internal/childenv"
 	"github.com/inorbithr/ahto/src/internal/sysmem"
 	"github.com/inorbithr/ahto/src/lake"
@@ -180,6 +181,7 @@ type caps struct {
 const (
 	cpuCapMessage    = "the query used more CPU time than its cap allows; its process was stopped"
 	memoryCapMessage = "the query needs more memory than its cap allows (lake.limits.query_memory)"
+	spillCapMessage  = "the query writes more temporary data to disk than one query may (lake.limits.query_spill, or spill_max or a quarter of the free disk where that is less); name one repository, or select and group by fewer columns"
 )
 
 // rssHeadroom is the resident memory a worker may use beyond the memory DuckDB may take:
@@ -629,6 +631,7 @@ func (s *Workers) startWorker(ctx context.Context, req workerRequest) (*workerPr
 	}
 	set := s.settings
 	memory, c := workerCaps(set.Limits, timeout, runtimeCPUs())
+	set.Limits = set.Limits.ForClientQuery()
 	set.Limits.QueryMemory = memory
 	req.Settings, req.Salt, req.Public, req.Timeout, req.Parent, req.Caps, req.Idle = set, query.EmailSalt(), s.public.Load(), timeout, os.Getpid(), c, warmIdle
 	p := &workerProc{s: s, cancel: cancel, caps: c, slot: slot, key: req.key()}
@@ -1152,6 +1155,9 @@ func answerStatement(req workerRequest, held *heldEngine, fo *frameOut) {
 	switch {
 	case err == nil:
 	case errors.As(err, &sent):
+	case buildhealth.IsSpillCap(err):
+		fo.mustRetire.Store(true)
+		_ = fo.fail(grpcstatus.Error(codes.ResourceExhausted, spillCapMessage))
 	case outOfMemory(err):
 		fo.mustRetire.Store(true)
 		_ = fo.fail(grpcstatus.Error(codes.ResourceExhausted, memoryCapMessage))

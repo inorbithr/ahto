@@ -32,6 +32,7 @@ var envExampleInternal = map[string]string{
 	"AHTO_PROBE_CACHE":    "set by the debugger's go build toolexec wrapper (src/debug/rewrite/toolexec)",
 	"AHTO_PROBE_MODULE":   "set by the debugger's go build toolexec wrapper",
 	"AHTO_PROBE_PACKAGES": "set by the debugger's go build toolexec wrapper",
+	"AHTO_SANDBOX_HOLD":   "ahto hands it from the gate of one sandboxed run to that run's launcher",
 	"AHTO_AGENTS_":        "prefix of AHTO_AGENTS_<NAME>_API_KEY, which the example names once",
 	"AHTO_MCP_":           "prefix of the header variables ahto hands the Codex agent",
 }

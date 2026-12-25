@@ -275,9 +275,9 @@ func TestBuildSitesAndPublish(t *testing.T) {
 		t.Fatalf("no site on work.go line %d in %v", line, sites)
 	}
 	var got struct {
-		Service, Version string
-		Reset            bool
-		Sites            []json.RawMessage
+		Service, Version, Revision string
+		Reset                      bool
+		Sites                      []json.RawMessage
 	}
 	var total int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
@@ -287,10 +287,10 @@ func TestBuildSitesAndPublish(t *testing.T) {
 		total += len(got.Sites)
 	}))
 	defer srv.Close()
-	if err := Publish(t.Context(), srv.URL, "shop", "v1", sites); err != nil {
+	if err := Publish(t.Context(), srv.URL, "shop", "v1", "a1b2", sites); err != nil {
 		t.Fatal(err)
 	}
-	if got.Service != "shop" || got.Version != "v1" || !got.Reset || total != len(sites) {
+	if got.Service != "shop" || got.Version != "v1" || got.Revision != "a1b2" || !got.Reset || total != len(sites) {
 		t.Fatalf("received %+v", got)
 	}
 }

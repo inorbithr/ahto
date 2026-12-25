@@ -335,3 +335,160 @@ repository are dropped (ADR 0052) and the index is filled again, and until then 
 tables whole. The callers found by a common method name are still too many. Both are separate work.
 
 `TestHeadRowsReadsItsOwnFiles` and `TestAgentAnswersDoNotDependOnTheHeadIndex` pin it.
+
+## Amendment, 2026-12-23: every agent question opens the asked tree's lake files
+
+Diagram: art-ccee2c7e75034237bc4e (artifacts/diagrams/own-files-for-every-agent-question.json)
+
+**Found.** After the amendment above only `calls`, `symbol_refs` and, for a file, a directory or a
+diff, `symbols` were narrowed to the lake files of the tree, each at its own place in the SQL. The
+other reads of `symbols`, `calls`, `imports`, `blob_contents` and `comments` still opened every
+file of the lake, so their cost grew with repositories the question was not about.
+
+**Decided.**
+
+- The index keeps the lake files of `symbols`, `calls`, `symbol_refs`, `imports`, `blob_contents`
+  and `comments` per head tree (`headTables`, `Repo.HeadTables`). A table that holds no row of the
+  tree has an empty list; a table with no list (several lakes) is read whole.
+- They are put in front of an agent query at one place (`parts.with`): a CTE named like the table,
+  `AS NOT MATERIALIZED`, only for the tables the query names. `HeadRows` and the two special cases
+  in the use queries are gone.
+- What reads versions older than the head says `main.symbols` and `main.comments` (`addHistory`).
+- `blobs` is not read by the agent tools. The exported-API read of `src/query/rustmod.go` is kept
+  lazily per repository and still reads `symbols` and `imports` whole.
+
+**Measured** on a 16-core server, one lake of six repositories (17.2 million symbols, 69 million
+calls, 67 million references, 43 million comments, 12 to 68 files per table), medians of six warm
+calls per question, "main 2fe0fd356 to the branch" in each cell, with the index built. Row counts were equal.
+
+| Question | Repository of 1,600 commits, ms | bytes read, MB | golang/go with history, ms | bytes read, MB |
+|---|---|---|---|---|
+| `explain_symbol`, a name | 291 to 267 | 153 to 105 | 358 to 305 | 306 to 269 |
+| `impact`, a name | 157 to 128 | 39 to 5 | 199 to 185 | 66 to 19 |
+| `impact`, a file | 220 to 215 | 32 to 8 | 370 to 311 | 47 to 23 |
+| `relevant_tests`, a name | 284 to 248 | 242 to 162 | 237 to 226 | 253 to 174 |
+| `relevant_tests`, a file | 356 to 347 | 245 to 164 | 382 to 364 | 252 to 179 |
+| `symbol_history`, a name | 153 to 204 | 170 to 174 | 475 to 467 | 282 to 291 |
+| `similar_code`, a name | 543 to 114 | 450 to 4 | 209 to 83 | 295 to 25 |
+
+A run before this one gave `symbol_history` 145 and 142 ms (name, main and branch with the index);
+it reads old versions, so it reads whole tables as before.
+
+Without the index (before the warm-up ends, or right after a crawl of the asked repository dropped
+it) main and branch are the same: 0.1 to 0.9 s and 0.2 to 0.9 GB per question. That is the second
+cause and is not solved by this amendment.
+
+The index of all six repositories was built in 2.3 to 2.9 s on both. Its memory did not grow:
+golang/go with history held 26.75 MB on main and 26.70 MB on the branch, the other five between
+4 and 18 MB each, equal to within 0.1 MB.
+
+`BenchmarkAgent…` on the same server, main to branch, medians of six runs: the lake arms
+(`/ahto`) take -12% to -2% for explain, impact, change and since; for the three tests benchmarks,
+run again with main and branch alternating, -2% to -7%. Warm (cached) arms allocate the same. The
+lake arms allocate 2% to 14% more bytes and up to 5% more objects per question (the CTE text and
+file lists).
+
+`TestHeadTablesReadTheirOwnFiles` pins that each narrowed table gives the rows of the whole table.
+`TestAgentAnswersDoNotDependOnTheHeadIndex` now compares all six lake-reading agent tools, names,
+paths, diffs and history, with and without the index, row by row.
+
+## Amendment, 2026-12-23: DuckDB is told how many rows a table has
+
+Diagram: none (one option of read_parquet, no part changed)
+
+**Found.** On a lake of ten repositories with golang/go, filling the index above took 20 to 39 s, all of
+DuckDB's 1,800 MB and 6.3 GB of temporary files, after each new manifest. Until it was done, questions
+read whole tables. DuckDB takes a table to have the rows of its first file times the number of files. The
+first of the 762 files of `calls` has a few rows, so it expected 0.6 million rows where there are 101
+million. A join then kept `calls` in memory and not the few thousand blobs it was joined with. The query
+that fills the index had this fault before the files were added to it; the added one made it three times
+worse.
+
+It starts with a compaction. On a second lake (2.76 million rows of `tree_files`, 1,428 branches) the join
+kept the right side in memory while `tree_files` was ten small files, and the wrong one after
+`ahto storage compact` had made one file of them. Told the rows, DuckDB keeps the right side on both.
+
+Rows DuckDB expected, on that lake (the other tables were within 16 percent, `advisory_versions` at 1.9
+times):
+
+| Table | Files | Rows | Expected before | Expected now |
+|---|---|---|---|---|
+| calls | 762 | 101,365,905 | 607,400 | 101,365,905 |
+| comments | 362 | 50,576,316 | 219,356 | 50,576,316 |
+| syntax_nodes | 1,584 | 1,623,046,040 | 18,039,096 | 1,623,046,040 |
+| fn_todo_count | 783 | 273,531 | 196,888,482 | 273,531 |
+
+**Decided.** `readParquetOf` gives each `read_parquet` the rows of its files (`explicit_cardinality`). They
+come from the footers it reads anyway, once per file and process. It holds for every table and every
+question, not only for the index, and the order of the files stays.
+
+**Measured** on a laptop, two threads, 1,800 MB for DuckDB:
+
+| | Before the files were added | With them | Told the rows |
+|---|---|---|---|
+| Filling the index | 6 to 8 s | 20 to 39 s | 2.1 to 2.6 s |
+| Memory of DuckDB | 1,717 MB | 1,717 MB | 110 to 123 MB |
+| Temporary files | 2.9 to 4.0 GB | 6.3 GB | none |
+
+The text of a query over 762 files costs the same as before (0.13 to 0.18 ms, 461 KB, 789 allocations).
+`TestReadParquetTellsTheRows` reads DuckDB's own estimate with a tiny file first, a big one first and two
+schemas. It also fails if a later DuckDB no longer takes the option.
+
+**Not taken.** A file of average size first: with one big file among many tiny ones the guess is still wrong
+by up to the number of files, and rows without an order come back in another one. Rewriting the one query
+helps the index only.
+
+## Amendment, 2026-12-23: the uses index is built before the author warm-ups
+
+Diagram: art-e7fda50239556c59f86d (artifacts/diagrams/head-uses-index-extended-after-a-crawl.json)
+
+**Found.** After new data a state has no uses index until its own is built, and until then
+`explain_symbol`, `impact` and `relevant_tests` read every head file. On the public demo, 2026-12-23,
+that window was 95 s (head files 66 s before the index), and 149 s in a later measurement; 12 of 20
+questions asked inside it answered within 12 s, and 20 of 20 with the index. The build itself takes
+1.5 to 1.8 s on a lab lake of ten repositories with 8 GB of memory. The rest was waiting:
+`indexHeads` started the author warm-ups first, each repository taking the heavy slot in turn, and
+waited for all of them before it built the index.
+
+**Decided.** `indexHeads` builds the head files, then the uses index, then warms the authors. The
+authors now start a few seconds later (head files and uses index), and a burst of new manifests
+reaches them later still. Nothing about the index or an answer changes. Three new debug lines time the
+steps (`head files built`, `uses slot` with `waited`, `author warm-up`).
+
+**Not solved.** The index still waits for what runs before `indexHeads` (the chain, `head_reach` and
+Rust warm-ups) and for other holders of the heavy slot (security warm, code index). Questions in that
+time still read every head file.
+
+**Looked at and not taken: a provisional index.** The new state would answer at once with the old
+state's lists plus every blob that may have rows the old index did not see: blobs the tree gained, and
+blobs with rows in lake files added since. It is a correct superset, since the index only narrows what
+a question reads (`IN` lists and lake file lists; each reader still joins the head files, and limits
+apply after the joins). Two further cases need extras or rows are lost: a blob that returns to the tree
+(its rows are in old files the old list does not name), and the names a changed file declares
+(`explain_change` takes its names from them). A cancelled build passes the last index on, the extras
+grow up to `HeadUsesCap`, and a compaction drops it. It was built and tested (rows equal to a full
+index for the six lake-reading tools after a push, a force push, a deleted file, a removed
+repository, a late parse and a compaction; 3.2 ms and 0.32 MB to make, against 55 ms and 34 MB for a
+full build of the test lake). It is about 290 lines outside tests where the reorder is about 20, and keeps one
+more index in memory until the exact one is ready. It is kept on the local branch
+`perf/provisional-uses-index`, for the case that the window left by the reorder is still too long.
+
+**Measured.** A lab gateway on an Apple M4 Pro over a clone of a demo-size lake, seven repositories,
+`GOMAXPROCS=4`, query memory 2 GB; two repositories gain a commit each round while questions go out.
+Two runs, the first on a much busier machine (load average 15 to 560, not the same for the arms), the
+second calmer (30 to 100). Every question below was asked inside a rebuild.
+
+| Arm | Within 12 s, run 1 / 2 | Slowest, s | New data to index ready, median / most, s | Footprint median, MB |
+|---|---|---|---|---|
+| before | 43 of 48 / 49 of 49 | 27.7 / 9.4 | 15.8 / 63.8, 5.4 / 16.0 | 2777 / 3126 |
+| reorder | 56 of 56 / 56 of 56 | 7.2 / 8.8 | 5.1 / 6.7, 5.7 / 10.7 | 2815 / 2724 |
+| provisional (before reorder) | 49 of 49 / 54 of 54 | 10.8 / 3.4 | provisional 0.3 / 5.3 | 3899 / 2380 |
+
+The 22 or 23 answers per arm and run that could be compared with a second ask on the same data had
+the same rows. The calm run does not tell the arms apart; the busy one does, but its load differed by
+arm. Peak footprint was within the spread of the runs (reorder against before: +3% in run 1, -3% in
+run 2). The demo's longer window was not reproduced in the lab, so what the reorder saves there is an
+inference from its own timestamps (up to 66 of 95 s), not a measurement.
+
+`TestIndexHeadsWaitsForHeavySlot` now also pins that the uses index is built before the author
+warm-ups; it fails on the old order.

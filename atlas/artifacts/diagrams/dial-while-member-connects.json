@@ -1,0 +1,63 @@
+{
+  "artifact": "art-09e511b369ffd843e368",
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "gateway",
+      "id": "c",
+      "label": "node C: connect"
+    },
+    {
+      "icon": "app",
+      "id": "s",
+      "label": "C's links"
+    },
+    {
+      "icon": "gateway",
+      "id": "b",
+      "label": "member B"
+    }
+  ],
+  "steps": [
+    {
+      "from": "c",
+      "mark": "new",
+      "text": "holdDial: one connect per member",
+      "to": "s"
+    },
+    {
+      "from": "c",
+      "text": "dial B's old address",
+      "to": "s"
+    },
+    {
+      "from": "b",
+      "text": "B connects to C",
+      "to": "s"
+    },
+    {
+      "from": "s",
+      "reply": true,
+      "text": "the old address refused",
+      "to": "c"
+    },
+    {
+      "from": "c",
+      "mark": "new",
+      "text": "is B connected? then no failure",
+      "to": "s"
+    },
+    {
+      "from": "c",
+      "text": "wait for identify or a ping on that link",
+      "to": "b"
+    },
+    {
+      "from": "b",
+      "reply": true,
+      "text": "answers",
+      "to": "c"
+    }
+  ],
+  "text": "1. node C: connect → C's links: holdDial: one connect per member (new)\n2. node C: connect → C's links: dial B's old address\n3. member B → C's links: B connects to C\n4. C's links → node C: connect (reply): the old address refused\n5. node C: connect → C's links: is B connected? then no failure (new)\n6. node C: connect → member B: wait for identify or a ping on that link\n7. member B → node C: connect (reply): answers"
+}
