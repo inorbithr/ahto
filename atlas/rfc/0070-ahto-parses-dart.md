@@ -127,4 +127,7 @@ Measured:
 - 45 functions and methods picked at random have 123 call lines in a text search without their declarations. `explain_symbol` names 107.
   Of the other 16, 12 are later uses in a test that it names already, once per test. 4 call a function declared inside a function, which
   is not a symbol. One answer takes 136 ms (median, a Mac, a new process for each).
+- `BenchmarkTreeSitter`, arm64 Mac: Dart 21.7 to 21.9 ms, 6.7 MB, 3,570 allocations. Main and the branch in turns, five runs each: Swift
+  and Move are level. Tact, whose code did not change, takes 10.4 ms for 8.5 on the Mac, and 22.0 for 21.7 on a Linux server. So it is
+  the Mac build only, probably where the linker puts the code; that is not proven.
 - The licence list of the program (`src/licences`) holds the grammar's text without a change.
