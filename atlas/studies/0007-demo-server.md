@@ -2125,6 +2125,18 @@ Decision: `Limits.StoreEngine` (src/lake/settings.go) is the one rule for a stor
 
 Built: `TestStoreEngine` (the rule), `TestOpenStoreLimits` (a store opened under 2 threads and 256MiB reports `current_setting('threads')` 2 and its memory limit). Follow-up #1173 (2026-12-08): `OpenStore` also logs one debug line per store, `store opened`, with `store`, `path`, and the `threads` and `memory_limit` DuckDB reports back from `current_setting`, through the package-wide zerolog logger. A log line, not a status field, because the stores have no status surface of their own and the query engine line is a log too. `TestOpenStoreLimits` reads the line back.
 
+### Their I/O threads too (2026-12-25)
+
+Diagram: none (one option of an opened file, no part changed)
+
+Found: DuckDB 2.0 has `async_threads` beside `threads`: threads for I/O, four for each CPU, for every open database. `StoreLimits` capped `threads` only. On a Mac with 14 cores one open file had 56 of them. On a server with 48 cores a store with `threads` 2 had 192, and one test of the task store held 11,607 threads at once.
+
+Decision: a store gets as many I/O threads as `threads` (`OpenStore`), so at most 4. A store without limits keeps DuckDB's defaults, and so do the lake's engines: they read many Parquet files, and nothing was measured there.
+
+Measured on that Mac, a gateway with an empty data folder, three starts each: 307 to 308 threads before, 87 to 88 after. The memory does not change (326 to 359 MB before and after, more between two starts than between the versions). The task store with 4 threads, medians of 5 rounds with 150 writes: a write 5.6 ms with 56 I/O threads and 5.4 ms with 4, a list 3.4 and 3.6 ms, an export 0.83 and 0.85 ms.
+
+Built: the option in `OpenStore`, the value in its `store opened` line, and `TestOpenStoreLimits` reads it back from DuckDB.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since

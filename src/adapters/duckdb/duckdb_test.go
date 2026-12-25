@@ -343,20 +343,20 @@ func TestOpenStoreLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	var threads int
+	var threads, async int
 	var mem string
-	if err := db.QueryRowContext(t.Context(), "SELECT current_setting('threads'), current_setting('memory_limit')").Scan(&threads, &mem); err != nil {
+	if err := db.QueryRowContext(t.Context(), "SELECT current_setting('threads'), current_setting('async_threads'), current_setting('memory_limit')").Scan(&threads, &async, &mem); err != nil {
 		t.Fatal(err)
 	}
-	if threads != 2 || mem != "256.0 MiB" {
-		t.Errorf("threads = %d, memory_limit = %q, want 2 and 256.0 MiB", threads, mem)
+	if threads != 2 || async != 2 || mem != "256.0 MiB" {
+		t.Errorf("threads = %d, async_threads = %d, memory_limit = %q, want 2, 2 and 256.0 MiB", threads, async, mem)
 	}
 	// The open logs one debug line with the values DuckDB reports.
 	var raw map[string]any
 	if err := json.Unmarshal(logged.Bytes(), &raw); err != nil {
 		t.Fatalf("log %q: %v", logged.String(), err)
 	}
-	if raw["level"] != "debug" || raw["store"] != "task" || raw["memory_limit"] != "256.0 MiB" || raw["threads"] != float64(2) {
-		t.Errorf("log line = %s, want debug, store task, threads 2, memory_limit 256.0 MiB", logged.String())
+	if raw["level"] != "debug" || raw["store"] != "task" || raw["memory_limit"] != "256.0 MiB" || raw["threads"] != float64(2) || raw["async_threads"] != float64(2) {
+		t.Errorf("log line = %s, want debug, store task, threads 2, async_threads 2, memory_limit 256.0 MiB", logged.String())
 	}
 }
