@@ -102,3 +102,17 @@ is in one file, `src/parse/treesitter_dart.go`.
   by its number of uses (`TestDeepTypeUses`, four shapes for Dart and four for Swift).
 - A cascade (`x..a()..b()`) of many thousand parts is quadratic inside the tree-sitter library. The one
   limit of parser work ends such a file, as it does for every language.
+
+## On main with the Swift work (2026-12-25)
+
+Diagram: art-c730a5557d8eafed60bb (artifacts/diagrams/ahto-parses-dart.json)
+
+The branch waited for Swift (#2037), and main went on with Swift callers (#2082, #2085, #2086), the count of one use (#2084)
+and a clock for the timing tests (#2083). Merged with it, nothing of what Dart gives changed.
+
+- `TestDeepTypeUses` and `TestDartLongChain` count their own processor time now, and `callChain` is one test helper for Swift and Dart.
+- The same app, two days later, crawled into a lake: 83 files, 1,134,136 bytes, no file with an error, 3,569 symbols (366 of them tests).
+- 45 functions and methods picked at random have 123 call lines in a text search without their declarations. `explain_symbol` names 107.
+  Of the other 16, 12 are later uses in a test that it names already, once per test. 4 call a function declared inside a function, which
+  is not a symbol. One answer takes 136 ms (median, a Mac, a new process for each).
+- The licence list of the program (`src/licences`) holds the grammar's text without a change.
