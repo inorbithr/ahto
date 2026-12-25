@@ -2488,6 +2488,27 @@ func TestAnswerVersionStaysWhenAnotherRepositoryIsCrawled(t *testing.T) {
 	moves("its own parse", own)
 }
 
+// TestAUseIsCountedOnce: a name with two definitions has one use where it is used once, and two on
+// a line that uses it twice.
+func TestAUseIsCountedOnce(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "Tests/Support.swift", "import XCTest\nextension XCTestCase {\n  func press(_ n: Int) {}\n  static func press() {}\n}\n", "a helper, twice")
+	gittest.Commit(t, w, "Tests/PaneTests.swift", "import XCTest\nfinal class PaneTests: XCTestCase {\n  func testOne() {\n    press(1)\n  }\n  func testTwo() {\n    press(1); press(2)\n  }\n}\n", "the tests")
+	gittest.Git(t, w, "tag", "v1")
+	rows, err := runTool(t, serveParsed(t, w), "explain_symbol", map[string]string{"name": "XCTestCase.press", "section": "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, r := range rows {
+		got[r["name"]] = r["detail"]
+	}
+	if len(got) != 2 || got["PaneTests.testOne"] != "1 use(s)" || got["PaneTests.testTwo"] != "2 use(s)" {
+		t.Errorf("%v, want 1 use in testOne and 2 in testTwo", got)
+	}
+}
+
 // TestSwiftBareCalls: a method called with no receiver from another file is linked when the caller
 // is of its type (an extension) or inherits from it, and to no other type's method of the name.
 func TestSwiftBareCalls(t *testing.T) {
@@ -2669,6 +2690,43 @@ func TestSwiftCallLinks(t *testing.T) {
 		slices.Sort(want)
 		if !slices.EqualFunc(got, want, strings.HasPrefix) {
 			t.Errorf("callers of %s: %q, want %q", name, got, want)
+		}
+	}
+}
+
+// TestGoCallersOwnPackage: a method whose name is not exported has callers in its own
+// package only, so the call another package makes of its own method of that name is none
+// of them. An exported name called on a value of unknown type stays, by name only.
+func TestGoCallersOwnPackage(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "a/store.go", "package a\n\ntype Store struct{}\n\nfunc (s *Store) compact() {}\n\nfunc (s *Store) Close() {}\n", "defines")
+	gittest.Commit(t, w, "a/end.go", "package a\n\nfunc end(st *holder) {\n\tst.s.compact()\n}\n", "same package")
+	gittest.Commit(t, w, "b/counts.go", "package b\n\ntype counters struct{}\n\nfunc (c *counters) compact() {}\n\nfunc open() {\n\tc := &counters{}\n\tc.compact()\n}\n", "its own method")
+	gittest.Commit(t, w, "b/imports.go", "package b\n\nimport \"example.com/m/a\"\n\nfunc both(s *a.Store) {\n\tc := &counters{}\n\tc.compact()\n}\n", "imports the package")
+	gittest.Commit(t, w, "c/use.go", "package c\n\nfunc use(h holder) {\n\th.s.Close()\n}\n", "another package")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	for name, want := range map[string][]string{
+		"Store.compact": {"a/end.go:4 method in package call"},
+		"Store.Close":   {"c/use.go:4 method by name only call"},
+	} {
+		rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": name, "section": "caller"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range rows {
+			if r["section"] == "caller" {
+				got = append(got, r["path"]+":"+r["line"]+" "+r["detail"])
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: callers %q, want %q", name, got, want)
 		}
 	}
 }
