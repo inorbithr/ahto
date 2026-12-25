@@ -361,6 +361,51 @@ hand), and no wrong one was found. A property of the metatype `Lines.Type` is st
 labels stay one name, because a call stores the number of its arguments. These three need a place for a
 receiver's type and get their own design in this document first.
 
+### Local values, return types and argument labels: the design (2026-12-25, not built)
+
+Diagram: none (a design in words, no part changed yet; step 1 brings the picture)
+
+**Asked.** What is left after "Values whose type is written": about 3,000 calls on a local value with a written type, about
+8,900 on one that a call makes, and methods told apart only by their argument labels.
+
+**Found in the code.** The parser walks a function with its locals at hand (`declared` in `src/parse/treesitter.go`), but a
+Swift call is stored as `none` whether its receiver is a local or a property. `calls.resolution` already has the value
+`local`, and the caller queries already read it. `calls` has no place for a receiver's type, and only the number of arguments.
+
+**Step 1: a local is stored as a local.** `swiftCall` sets `resolution = 'local'` when the first name of the receiver is
+declared in the enclosing function and is no parameter of it. `self.own` is never a local. `addSwiftValues` then gives such a
+call no property type. This closes the one known way to a wrong sure caller, and needs no new column. The names have to follow
+the block they are declared in: `declared` reads a whole function as one set, which would turn a use before or beside the
+local's block into a guess. That is a lost sure row, not a wrong one, so the first version may keep it if the count is small.
+
+**Step 2: the type of a local.** One new column, `calls.receiver_type`, NULL where nothing is known:
+
+| Source | Stored |
+|---|---|
+| `let x: Lines`, `let x = Lines()`, `x as? Lines` | `Lines` |
+| `let x = make()` | `make()` |
+| `let x = store.make()` | nothing at first: the type of `store` comes first |
+
+The parser writes what stands in the source and looks nothing up, since `make` can be in another file. The query reads
+`make()` from the signature of the one function of that name the caller can reach, and only when every one of them returns the same type.
+A list, a closure, a tuple, a generic parameter and `some P` give nothing. Files written before have no such column and are read
+by name with the newer ones, as with `imports.kind`.
+
+**Step 3: argument labels.** Not decided. A label tells `move(to:)` from `move(by:)`, and a signature holds the labels, a call
+does not. First count how many rows of the caller answers name two methods of one type and one name. If they are few, this step
+is dropped.
+
+**Rejected.** A table of all locals: every reader would need a join by byte range to find the one in scope, while the parser
+knows it when it reads the call. The type in `qualifier`: that column says what is written before the dot, and the readers
+of other languages rely on it. Asking the Swift compiler: it needs the project to build, and ahto reads repositories that it cannot build.
+
+**Cost to watch.** Steps 1 and 2 each raise `SwiftVersion`, so every Swift file is parsed again once, and no other language's. Both
+in one release means once. The new column is NULL for the other languages; its size on the lake and the time of the caller queries are
+measured against main before the merge.
+
+**Done when.** For each step a test that fails before; the 43 names compared with the source lose none of their 34 exact answers;
+50 newly sure places picked at random are read in the source; and the time of `impact` on the three files is written here.
+
 ### open and async as plain names (2026-12-24)
 
 Diagram: none (one function, `swiftInput`, no part changed)
