@@ -1426,6 +1426,69 @@ func TestRelevantTestsSwift(t *testing.T) {
 	}
 }
 
+// TestRelevantTestsDart: a Dart test reaches what its file imports by a package or a relative
+// path, through an export, through the parts of a library and under a prefix, and not what
+// another package has, what show leaves out or what only stands in the same folder (RFC 0070).
+func TestRelevantTestsDart(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	test := func(imports, title, call string) string {
+		return imports + "\nimport 'package:test/test.dart';\n\nvoid main() {\n  test('" + title + "', () { " + call + "; });\n}\n"
+	}
+	gittest.Commit(t, w, "pubspec.yaml", "name: calc_pkg\n", "pubspec")
+	gittest.Commit(t, w, "lib/calc.dart", "int add(int a) => a + 1;\nint sub(int a) => a - 1;\n", "calc")
+	gittest.Commit(t, w, "lib/barrel.dart", "export 'inner.dart';\n", "barrel")
+	gittest.Commit(t, w, "lib/inner.dart", "export 'calc.dart';\nexport 'barrel.dart';\n", "a second one, in a circle")
+	gittest.Commit(t, w, "lib/screen.dart", "class Screen {}\nenum Level { low, high }\n", "types")
+	gittest.Commit(t, w, "test/type_test.dart", test("import 'package:calc_pkg/screen.dart';", "a type as a value", "find.byType(Screen)"), "type as a value")
+	gittest.Commit(t, w, "test/case_test.dart", test("import 'package:calc_pkg/screen.dart';", "a case", "switch (x) { case Level.low: break; }"), "type in a case")
+	gittest.Commit(t, w, "test/tool/item.dart", "int item() => 1;\n", "a helper")
+	gittest.Commit(t, w, "test/near_test.dart", test("", "defines its own", "item()")+"int item() => 2;\n", "a helper of the same name")
+	gittest.Commit(t, w, "test/next_test.dart", test("import 'tool/item.dart';", "beside it", "item()"), "a neighbour that does not import it")
+	gittest.Commit(t, w, "lib/whole.dart", "part 'piece.dart';\n\nint whole() => 1;\n", "library")
+	gittest.Commit(t, w, "lib/piece.dart", "part of 'whole.dart';\n\nint piece() => 2;\n", "part")
+	gittest.Commit(t, w, "test/pkg_test.dart", test("import 'package:calc_pkg/calc.dart';", "by package", "add(1)"), "package")
+	gittest.Commit(t, w, "test/rel_test.dart", test("import '../lib/calc.dart' show add;", "by path", "add(1)"), "relative")
+	gittest.Commit(t, w, "test/barrel_test.dart", test("import 'package:calc_pkg/barrel.dart';", "by export", "add(1)"), "export")
+	gittest.Commit(t, w, "test/prefix_test.dart", test("import '../lib/calc.dart' as c;", "by prefix", "c.add(1)"), "prefix")
+	gittest.Commit(t, w, "test/part_test.dart", test("import 'package:calc_pkg/whole.dart';", "of a part", "piece()"), "part test")
+	gittest.Commit(t, w, "test/other_test.dart", test("import 'package:other/calc.dart';", "other package", "add(1)"), "other package")
+	gittest.Commit(t, w, "test/shown_test.dart", test("import '../lib/calc.dart' show sub;", "not shown", "add(1)"), "not shown")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	for name, want := range map[string]map[string]string{
+		"add":    {"test/pkg_test.dart": "by package", "test/rel_test.dart": "by path", "test/barrel_test.dart": "by export", "test/prefix_test.dart": "by prefix"},
+		"piece":  {"test/part_test.dart": "of a part"},
+		"Screen": {"test/type_test.dart": "main"},
+		"Level":  {"test/case_test.dart": "main"},
+	} {
+		rows, err := runTool(t, f, "relevant_tests", map[string]string{"name": name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for path, title := range want {
+			if !has(rows, map[string]string{"path": path, "test": title}) {
+				t.Errorf("relevant_tests of %s lacks %s %q: %v", name, path, title, rows)
+			}
+		}
+		for _, r := range rows {
+			if want[r["path"]] == "" {
+				t.Errorf("relevant_tests of %s: %v", name, r)
+			}
+		}
+	}
+	for path, want := range map[string]string{"test/near_test.dart": "test/near_test.dart", "test/tool/item.dart": "test/next_test.dart"} {
+		rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": "item", "path": path, "section": "test"})
+		if err != nil || len(rows) != 1 || rows[0]["path"] != want {
+			t.Errorf("tests of item in %s: %v %v, want %s", path, rows, err, want)
+		}
+	}
+}
+
 // TestRelevantTestsTypesAndMacros (issues 922, 923, 924): relevant_tests links a C# test to a
 // type named by its name (ahto defines no C# type), a file of several C# types by each of them,
 // a Kotlin test in another folder by package and class (the same package or an import, not
@@ -1948,11 +2011,11 @@ func TestSitesGatedByLanguage(t *testing.T) {
 		"refs":  func(l langs, n string) string { return refSitesSQL(l, n, headBlobs{}) },
 	} {
 		q := func(l langs) string { return site(l, "") }
-		want := 4
+		want := 5
 		if name == "calls" {
-			want = 5 // and swiftBareCalls
+			want = 6 // and swiftBareCalls
 		}
-		if n := strings.Count(site(langs{js: true, rs: true, sw: true}, "it's"), " = 'it''s'"); n != want {
+		if n := strings.Count(site(langs{js: true, rs: true, sw: true, dt: true}, "it's"), " = 'it''s'"); n != want {
 			t.Errorf("%s: the name filters %d of the %d branches", name, n, want)
 		}
 		if all := q(langs{js: true, rs: true}); strings.Contains(all, "c.callee = '") || strings.Contains(all, "x.name = '") {

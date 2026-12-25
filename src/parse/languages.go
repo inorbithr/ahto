@@ -20,6 +20,7 @@ var extensions = map[string]string{
 	".py":  "Python", ".pyi": "Python",
 	".java":  "Java",
 	".swift": "Swift",
+	".dart":  "Dart",
 	// Blockchain languages. go-enry knows all of them but FunC; a file go-enry gives no
 	// language is parsed by its extension.
 	".sol":   "Solidity",

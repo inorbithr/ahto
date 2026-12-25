@@ -36,6 +36,30 @@ parsed and is recorded as a syntax error.
   `/*` inside a string literal. Such a file is marked as parsed with syntax errors and keeps what
   was read. A generic initialiser of a qualified type (`Ns.Leaf<Int>()`) is not seen as a call.
 
+## Dart
+
+The Dart grammar ([nielsenko/tree-sitter-dart](https://github.com/nielsenko/tree-sitter-dart), MIT)
+is a Go module pinned to a tag.
+
+- Declarations: functions, methods, getters, setters, operators, constructors, fields, top-level
+  variables and constants, classes, mixins, enums and their values, extension types, named
+  extensions and type aliases. The members of an extension belong to the type it is on.
+- Exported means the name does not start with `_`, also for a member of a private class. The members of
+  an extension without a name, or with a private one, are not exported: no other library can use them.
+- Calls are matched by name. ahto has no types, so an overriding method and the one it overrides
+  look alike. A method call on a value (`xs.map(f).find(1)`, `a?.all().find(1)`) has the resolution
+  `value` and names no symbol.
+- A capitalised name is a use of that type when a member is read from it or set on it (`Kind.value`,
+  `Store.open()`, `Kind.on = true`), in a pattern (`case Level.low`) and as a value
+  (`find.byType(MyScreen)`), unless the name is a local or a parameter of the function.
+- A bare name reaches another file only through an import, also in the same folder. A method that a
+  subclass in another file calls with no receiver (`grow()` for `this.grow()`) is not linked to it.
+- Imports: `package:` and relative paths, `show`, `hide` (not applied) and `as` prefixes, `export`,
+  `part` and `part of`. A `package:` path is matched to the folder whose `pubspec.yaml` has that name.
+- Tests: a `test()` or `testWidgets()` call with a title written as a plain string and a body.
+- Files that end in `.g.dart`, `.freezed.dart`, `.mocks.dart` or `.pb.dart` have the role
+  `generated`.
+
 ## The tables
 
 | Table | One row per |

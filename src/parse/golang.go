@@ -64,6 +64,9 @@ const JavaScriptVersion = TreeSitterVersion + 3
 // language parses again. 8 records a call on a local value as local.
 const SwiftVersion = TreeSitterVersion + 2
 
+// DartVersion is Dart's own.
+const DartVersion = TreeSitterVersion
+
 // versionOf is the extraction version that parses lang today.
 func versionOf(lang string) int {
 	switch lang {
@@ -73,6 +76,8 @@ func versionOf(lang string) int {
 		return RustVersion
 	case "Swift":
 		return SwiftVersion
+	case "Dart":
+		return DartVersion
 	case "TypeScript", "TSX":
 		return TypeScriptVersion
 	case "JavaScript":

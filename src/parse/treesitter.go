@@ -216,7 +216,7 @@ type tctx struct {
 	pubCases  bool   // in a public Swift enum: its cases are public, its other members are not
 	fn        int32
 	top       int32
-	scope     *tsn // the outermost declaration around that can hold locals (Swift, for declared)
+	scope     *tsn // the outermost declaration around that can hold locals (Swift and Dart, for declared)
 }
 
 type rawCall struct {
@@ -711,7 +711,9 @@ func (t *tsx) declared(top *tsn, name string) bool {
 		names = map[string]bool{}
 		var read func(*tsn)
 		read = func(k *tsn) {
-			if (k.field == "name" || k.field == "bound_identifier") && (k.kind == "identifier" || k.kind == "simple_identifier") {
+			// Dart gives an untyped parameter, as in (x) => x, no field name.
+			bare := k.kind == "identifier" && k.field == "" && k.parent != nil && k.parent.kind == "formal_parameter"
+			if bare || (k.field == "name" || k.field == "bound_identifier") && (k.kind == "identifier" || k.kind == "simple_identifier") {
 				names[t.text(k)] = true
 			}
 			for _, kid := range k.kids {
@@ -792,7 +794,7 @@ var self = map[string]bool{"this": true, "self": true, "Self": true, "static": t
 
 // ownNames narrows self for a language where some of those names are plain variables, such
 // as parent.
-var ownNames = map[string]map[string]bool{"Swift": set("self", "Self")}
+var ownNames = map[string]map[string]bool{"Swift": set("self", "Self"), "Dart": set("this")}
 
 // ownName is whether q is how a method of lang names its own object or type.
 func ownName(lang, q string) bool {
@@ -827,7 +829,7 @@ func (t *tsx) finish() {
 		switch {
 		case rc.local:
 			row.Resolution = "local"
-		case rc.qual == "super" && t.lang == "Swift":
+		case rc.qual == "super" && (t.lang == "Swift" || t.lang == "Dart"):
 			// The method of the parent class, not the one of the same name declared here.
 		case ownName(t.lang, rc.qual):
 			if idx, ok := t.methods[memberKey{rc.container, rc.callee}]; ok && rc.container != "" {
@@ -1091,6 +1093,10 @@ var builtins = map[string]map[string]bool{
 		"expect", "require", "selector", "keyPath", "available", "warning", "error", "Preview", "withAnimation",
 		"XCTAssert", "XCTAssertEqual", "XCTAssertNotEqual", "XCTAssertTrue", "XCTAssertFalse", "XCTAssertNil",
 		"XCTAssertNotNil", "XCTAssertThrowsError", "XCTAssertNoThrow", "XCTUnwrap", "XCTFail"),
+	"Dart": set("print", "identical", "identityHashCode", "String", "int", "double", "bool", "List", "Map",
+		"Set", "Future", "Stream", "Duration", "DateTime", "Uri", "RegExp", "Object", "Exception", "StateError",
+		"ArgumentError", "test", "group", "setUp", "tearDown", "setUpAll", "tearDownAll", "testWidgets", "expect",
+		"expectLater", "fail"),
 	"JavaScript": jsBuiltins,
 	"TypeScript": jsBuiltins,
 	"TSX":        jsBuiltins,

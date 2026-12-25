@@ -9,7 +9,7 @@ licence and notice texts of the third-party parts inside that program.
 Third-party grammars
 --------------------
 
-ahto parses smart-contract languages and Swift with tree-sitter grammars. Vendored C copies live in
+ahto parses smart-contract languages, Swift and Dart with tree-sitter grammars. Vendored C copies live in
 third_party/treesitter/<name>, each with its upstream LICENSE file; the others are Go modules.
 
   Solidity  github.com/JoranHonig/tree-sitter-solidity            MIT, Copyright (c) 2020 Joran Honig
@@ -21,6 +21,7 @@ third_party/treesitter/<name>, each with its upstream LICENSE file; the others a
   Move      github.com/aptos-labs/tree-sitter-move-on-aptos       Apache-2.0, Copyright Aptos Foundation
             (Go module)
   Swift     github.com/alex-pinkus/tree-sitter-swift (Go module)   MIT, Copyright (c) 2021 alex-pinkus
+  Dart      github.com/nielsenko/tree-sitter-dart (Go module)      MIT, Copyright (c) 2026 Kasper Overgård Nielsen
 
 Noir: github.com/hhamud/tree-sitter-noir is GPL-3.0. Its source is in third_party/treesitter/noir
 but it is compiled only with the build tag `noir`. No release build sets that tag, so the

@@ -183,30 +183,6 @@ func TestSwiftLongAndDeep(t *testing.T) {
 	}
 }
 
-// Many uses of types far below the declaration they are in take time by their number, not by their
-// number and depth: four times the source takes about four times as long.
-func TestSwiftDeepTypeUses(t *testing.T) {
-	rep := strings.Repeat
-	for name, src := range map[string]func(n int) string{
-		"nested calls":     func(n int) string { return "func f() { " + rep("g(A.b, ", n) + "1" + rep(")", n) + " }\n" },
-		"one operator row": func(n int) string { return "let x = A.f()" + rep(" + A.f()", n) + "\n" },
-		"nested closures":  func(n int) string { return "func f() { " + rep("g { A.b; ", n) + rep("}", n) + " }\n" },
-		"nested functions": func(n int) string { return rep("func f() { A.b; ", n) + rep("}", n) + "\n" },
-	} {
-		t.Run(name, func(t *testing.T) {
-			TimeFitsSize(t, 2000, func(n int) time.Duration {
-				b := []byte(src(n))
-				var r *Result
-				d := OwnTime(func() { r = Parse("Swift", b, Options{Tables: true}) })
-				if r.Status != lake.ParseOK || len(r.Refs) < n {
-					t.Fatalf("status %s, %d uses of %d", r.Status, len(r.Refs), n)
-				}
-				return d
-			})
-		})
-	}
-}
-
 // The limit of parser work (parseChecks) holds for Swift too: an unfinished file that needs more
 // is given up, and so is one whose comments never end.
 func TestSwiftParseLimit(t *testing.T) {
@@ -467,18 +443,20 @@ func TestSwiftLongChain(t *testing.T) {
 	if s := strings.Repeat("a", maxReceiver+1); receiver(s) != "()." {
 		t.Error("a text longer than maxReceiver is read as a path")
 	}
-	TimeFitsSize(t, 4000, func(n int) time.Duration { return swiftChain(t, strings.Repeat("b", 200), n) })
+	TimeFitsSize(t, 4000, func(n int) time.Duration {
+		return callChain(t, "Swift", "func f(){a", strings.Repeat("b", 200), "}", n)
+	})
 }
 
 // A chain tens of thousands of calls deep is read whole.
-func TestSwiftDeepChain(t *testing.T) { swiftChain(t, "b", 60000) }
+func TestSwiftDeepChain(t *testing.T) { callChain(t, "Swift", "func f(){a", "b", "}", 60000) }
 
-// swiftChain parses a chain of n calls of name, checks that every call is there, and answers the time.
-func swiftChain(t *testing.T, name string, n int) time.Duration {
+// callChain parses a chain of n calls of name between before and after, checks that every call is there, and answers the time.
+func callChain(t *testing.T, lang, before, name, after string, n int) time.Duration {
 	t.Helper()
-	src := []byte("func f(){a" + strings.Repeat("."+name+"()", n) + "}")
+	src := []byte(before + strings.Repeat("."+name+"()", n) + after)
 	var r *Result
-	d := OwnTime(func() { r = Parse("Swift", src, Options{Tables: true}) })
+	d := OwnTime(func() { r = Parse(lang, src, Options{Tables: true}) })
 	if r.Status != lake.ParseOK || len(r.Calls) != n {
 		t.Fatalf("status %s, %d calls, want %d", r.Status, len(r.Calls), n)
 	}

@@ -502,7 +502,7 @@ func (m *codeMatcher) hit(l git.GrepLine) *sourcev1.CodeHit {
 var lineComments = map[string]string{
 	".rs": "//", ".go": "//", ".c": "//", ".h": "//", ".cc": "//", ".cpp": "//", ".cxx": "//", ".hh": "//", ".hpp": "//",
 	".java": "//", ".js": "//", ".mjs": "//", ".cjs": "//", ".jsx": "//", ".ts": "//", ".tsx": "//", ".mts": "//", ".cts": "//",
-	".swift": "//", ".kt": "//", ".kts": "//", ".php": "//", ".sol": "//",
+	".swift": "//", ".dart": "//", ".kt": "//", ".kts": "//", ".php": "//", ".sol": "//",
 	".py": "#", ".pyi": "#", ".rb": "#", ".sh": "#", ".bash": "#", ".zsh": "#", ".yaml": "#", ".yml": "#", ".toml": "#",
 	".sql": "--", ".lua": "--", ".hs": "--",
 }
@@ -511,7 +511,7 @@ var lineComments = map[string]string{
 var blockComments = map[string]bool{
 	".rs": true, ".go": true, ".c": true, ".h": true, ".cc": true, ".cpp": true, ".cxx": true, ".hh": true, ".hpp": true,
 	".java": true, ".js": true, ".mjs": true, ".cjs": true, ".jsx": true, ".ts": true, ".tsx": true, ".mts": true, ".cts": true,
-	".swift": true, ".kt": true, ".kts": true, ".php": true, ".sol": true,
+	".swift": true, ".dart": true, ".kt": true, ".kts": true, ".php": true, ".sol": true,
 }
 
 // inComment is whether the match at byte offset at of line sits in a comment: after the
