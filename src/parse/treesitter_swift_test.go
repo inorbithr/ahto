@@ -168,6 +168,11 @@ func TestSwiftLongAndDeep(t *testing.T) {
 	if r.Status != lake.ParseOK || len(r.Symbols) != 20000 || len(r.Calls) != 20000 {
 		t.Errorf("long file: status %s, %d symbols, %d calls", r.Status, len(r.Symbols), len(r.Calls))
 	}
+	// One function with as many locals of one name as calls: a call does not read them all.
+	r = Parse("Swift", []byte("func f() {\n"+strings.Repeat("do { let a = x; a.g() }\na.g()\n", 20000)+"}\n"), Options{Tables: true})
+	if n := len(r.Calls); r.Status != lake.ParseOK || n != 40000 || r.Calls[n-2].Resolution != "local" || r.Calls[n-1].Resolution != "none" {
+		t.Errorf("many locals: status %s, %d calls", r.Status, n)
+	}
 	for _, deep := range []string{
 		"func f() " + strings.Repeat("{ if true ", 2000) + strings.Repeat("}", 2000) + "\n",
 		"let a = " + strings.Repeat("[", 5000) + strings.Repeat("]", 5000) + "\n",
@@ -382,6 +387,60 @@ func TestSwiftOwnNames(t *testing.T) {
 	}
 }
 
+// TestSwiftLocals: a call on a local value is local where the value is seen, and one on a
+// property, a parameter of the function or the same value unwrapped is not.
+func TestSwiftLocals(t *testing.T) {
+	for _, c := range []struct{ name, body, want string }{
+		{"a property", `own.a()`, "none"},
+		{"before and after", `own.a(); let own = Other(); own.b()`, "none local"},
+		{"in its own value", `let own = own.a(); own.b()`, "none local"},
+		{"beside its block", `do { let own = x; own.a() }; own.b()`, "local none"},
+		{"self's", `let own = x; self.own.a()`, "none"},
+		{"with a type and no value", `let own: Other; own.a()`, "local"},
+		{"the second of two", `let a = 1, own = x; own.a()`, "local"},
+		{"a tuple", `let (a, own) = x; own.a()`, "local"},
+		{"if let", `if let own = x.make() { own.a() } else { own.b() }; own.c()`, "none local none none"},
+		{"the same value", `if let own { own.a() }; guard let own = self.own else { return }; own.b()`, "none none"},
+		{"guard let", `guard let own = own.a() else { own.b(); return }; own.c()`, "none none local"},
+		{"while let", `while let own = it.next() { own.a() }; own.b()`, "none local none"},
+		{"for", `for own in own.a() where own.b() { own.c() }; own.d()`, "none local local none"},
+		{"a closure's", `x = { own in own.a() }; y = { (own: T, _ b: Int) in own.b() }; own.c()`, "local local none"},
+		{"captured", `x = { [own] in own.a() }; y = { [own = other] in own.b() }`, "none local"},
+		{"catch", `do { } catch let own { own.a() }; do { } catch { error.b(); own.c() }`, "local local none"},
+		{"a case", `switch v { case .leaf(let own): own.a()
+  default: own.b() }`, "local none"},
+		{"a case with a tuple", "switch v { case let (a, own): own.a()\n  case own: own.b()\n  default: break }", "local none"},
+		{"a nested function's", `func g(to own: Other, own2: Int) { own.a(); own2.b(); to.c() }; own.d()`, "local local none none"},
+		{"a longer path", `let own = x; own.view.a()`, "local"},
+		{"a parameter", `it.a()`, "none"},
+		{"if case", `if case .leaf(let own) = v { own.a() } else { own.b() }; own.c()`, "local none none"},
+		{"if case let", `if case let .leaf(own, _) = v, own.a() { own.b() }; if case let own? = own.c() { own.d() }`, "local local none local"},
+		{"if case let a tuple", `if case let (a, own) = v { own.a() }; if case let own as Lines = v { own.b() }`, "local local"},
+		{"a case with no let", `if case .leaf(own) = v { own.a() }; if case own = v { own.b() }`, "none none"},
+		{"guard case", `guard case .leaf(let own) = v, own.a() else { own.b(); return }; own.c()`, "local none local"},
+		{"while case", `while case .leaf(let own) = v { own.a() }; own.b()`, "local none"},
+		{"case and let", `if case .leaf(let a) = v, let own = x { a.a(); own.b() }; own.c()`, "local local none"},
+		{"an empty block", `if let own = x { } else { own.a() }; if let own = x { /* no */ } else if y { own.b() }`, "none none"},
+		{"the property again", `let own = x; own.a(); if let own = self.own { own.b() }; do { let own = self?.own ?? y; own.c() }; own.d()`, "local none none local"},
+		{"the property captured", `let own = x; y = { [own = self.own] in own.a() }; own.b()`, "none local"},
+		{"the property over a parameter", `if let it = self.it { it.a() }; it.b()`, "local none"},
+	} {
+		r := Parse("Swift", []byte("class V {\n  var own = Lines()\n  func f(it: Lines) {\n    "+c.body+"\n  }\n}\n"), Options{Tables: true})
+		if r.Errors > 0 {
+			t.Errorf("%s: %d errors", c.name, r.Errors)
+		}
+		var got []string
+		for _, call := range r.Calls {
+			if call.Qualifier != nil {
+				got = append(got, call.Resolution)
+			}
+		}
+		if s := strings.Join(got, " "); s != c.want {
+			t.Errorf("%s: %s, want %s", c.name, s, c.want)
+		}
+	}
+}
+
 // A type that a member is read from is a use of that type; a local or a parameter is not.
 func TestSwiftStaticUse(t *testing.T) {
 	r := Parse("Swift", []byte(`func f(Given: Int) {
@@ -424,4 +483,43 @@ func swiftChain(t *testing.T, name string, n int) time.Duration {
 		t.Fatalf("status %s, %d calls, want %d", r.Status, len(r.Calls), n)
 	}
 	return d
+}
+
+// TestSwiftReceiverTypes: a call on a local value has the type the source says the value has.
+func TestSwiftReceiverTypes(t *testing.T) {
+	for _, c := range []struct{ name, body, want string }{
+		{"written", `let a: Lines, b: Lines? = x; a.f(); b?.f()`, "Lines Lines"},
+		{"no plain name", `let a: [Lines] = [], b: Lines.Mode = x, c: any Lines = x, d: Box<Lines> = x; a.f(); b.f(); c.f(); d.f()`, "- - - -"},
+		{"constructed", `let a = Lines(1), b = Lines { 1 }; var c = try? Lines(); a.f(); b.f(); c?.f()`, "Lines Lines Lines"},
+		{"cast", `let a = x as? Lines; guard let b = x as? Lines else { return }; let c = x as! Lines ?? y; a?.f(); b.f(); c.f()`, "Lines Lines Lines"},
+		{"made", `let a = make(), b = self.make(1), c = try await make(); a.f(); b.f(); c.f()`, "make() make() make()"},
+		{"made by another", `let a = store.make(), b = Lines.make(), c = Lines.shared, d = make().other; a.f(); b.f(); c.f(); d.f()`, "- - - -"},
+		{"made by a local", `let make = { 1 }; let a = make(), b = inner(); a.f(); b.f(); func inner() -> Lines { x }`, "- -"},
+		{"a longer path", `let a = Lines(); a.view.f()`, "-"},
+		{"the inner one", `let a = Lines(); do { let a = Other(); a.f(); if x { let a = y; a.f() }; a.f() }; a.f()`, "Other - Other Lines"},
+		{"the same value", `let a = Lines(); if let a { a.f() }; let b = b ?? x; b.f(); guard let own = self?.own else { return }; own.f()`, "Lines - -"},
+		{"a case has none", `let a = Lines(); if case .leaf(let a) = v { a.f() }; if let a = self.a { a.f() }; a.f()`, "- - Lines"},
+		{"parameters", `x = { (a: Lines, b: Lines?, c: [Lines]) in a.f(); b.f(); c.f() }; func g(to a: Lines) { a.f() }`, "Lines Lines - Lines"},
+		{"no type said", `for a in x { a.f() }; let (b, c) = Lines(); b.f(); c.f()`, "- - -"},
+		{"a property", `own.f()`, "-"},
+	} {
+		r := Parse("Swift", []byte("class V {\n  var own = Lines()\n  func f(b: Lines?) {\n    "+c.body+"\n  }\n}\n"), Options{Tables: true})
+		if r.Errors > 0 {
+			t.Errorf("%s: %d errors", c.name, r.Errors)
+		}
+		var got []string
+		for _, call := range r.Calls {
+			if call.Callee != "f" {
+				continue
+			}
+			ty := "-"
+			if call.ReceiverType != nil {
+				ty = *call.ReceiverType
+			}
+			got = append(got, ty)
+		}
+		if s := strings.Join(got, " "); s != c.want {
+			t.Errorf("%s: %s, want %s", c.name, s, c.want)
+		}
+	}
 }

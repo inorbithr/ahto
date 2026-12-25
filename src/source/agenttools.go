@@ -663,10 +663,10 @@ FROM cc LEFT JOIN us ON us.blob_oid = cc.blob_oid AND us.idx = cc.caller_idx) WH
 // A tree with Swift files adds Type(...) and then reads what a Swift receiver says
 // (swiftCalls) over all of these rows.
 func callSitesSQL(l langs, name string, h headBlobs) string {
-	// Swift's rules also read the name the call is by.
+	// Swift's rules also read the name the call is by and what the source says of a local's type.
 	var callee string
 	if l.sw {
-		callee = " c.callee,"
+		callee = " c.callee, c.receiver_type,"
 	}
 	sel := func(on, filter, where string) string {
 		return `SELECT d.path AS d_path, d.line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
@@ -764,7 +764,7 @@ FROM (SELECT blob_oid, idx, name, min(lvl) AS lvl, min(lvl) FILTER (WHERE lvl > 
   GROUP BY ALL) p
 JOIN (SELECT DISTINCT container, name FROM sws WHERE container IS NOT NULL AND name IN (SELECT name FROM d)) s ON s.container = p.name
 WINDOW w AS (PARTITION BY p.blob_oid, p.idx, s.name)`)
-	addSwiftValues(p)
+	addSwiftValues(p, h)
 }
 
 // swiftParam matches one "name: Type" of a Swift signature, the name in group 1 and the type's in
@@ -776,8 +776,12 @@ const swiftParam = `(\w+): (?:inout )?(\p{Lu}\w*)[?!]?(?:[,)]| =)`
 // those types, the type written right after the name (own: Lines) or as the initial value
 // (own = Lines(...)), told by where that use starts; swl, the ones a member of a type can name,
 // its own and inherited. A property that is declared twice counts only with one type for both,
-// and one of a nested type (Lines.Mode, two references side by side) has no type here.
-func addSwiftValues(p *parts) {
+// and one of a nested type (Lines.Mode, two references side by side) has no type here. swg, the
+// type that make() returns, for the functions a local value of these calls is made by, one row
+// for each type that declares one and one with no container for those outside any; it is empty when
+// they do not all return one plain type. swf, the one a member of a type calls by that name: its
+// own, or the nearest inherited.
+func addSwiftValues(p *parts, h headBlobs) {
 	p.sql("swu", `WITH RECURSIVE a(ty, name, lvl) AS (SELECT DISTINCT child, parent, 1 FROM swe
   UNION SELECT a.ty, e.parent, a.lvl + 1 FROM a JOIN (SELECT DISTINCT child, parent FROM swe) e ON e.child = a.name WHERE a.lvl < `+swiftLevels+`),
 s AS (SELECT DISTINCT container, name FROM sws WHERE container IS NOT NULL AND name IN (SELECT name FROM d))
@@ -797,6 +801,13 @@ GROUP BY container, name, n HAVING count(DISTINCT ty) = 1 AND count(*) = n`)
 	p.sql("swl", `SELECT c.blob_oid, c.container, v.name, arg_min(v.ty, c.lvl) AS ty FROM (
   SELECT DISTINCT blob_oid, container, container AS name, 0 AS lvl FROM swm UNION ALL SELECT blob_oid, container, name, lvl FROM swa) c
 JOIN swp v ON v.container = c.name GROUP BY c.blob_oid, c.container, v.name`)
+	p.sql("swg", `SELECT container, name || '()' AS make, CASE WHEN count(DISTINCT ty) = 1 AND count(ty) = count(*) THEN any_value(ty) ELSE '' END AS ty
+FROM (SELECT coalesce(container, '') AS container, name, nullif(regexp_extract(signature, '->\s*(\p{Lu}\w*)[?!]?$', 1), '') AS ty FROM sws
+  WHERE kind IN ('function', 'method') AND name || '()' IN (SELECT c.receiver_type FROM calls c WHERE c.callee IN (SELECT name FROM d)`+h.in("c.blob_oid")+`))
+GROUP BY container, name`)
+	p.sql("swf", `SELECT c.blob_oid, c.container, g.make, arg_min(g.ty, c.lvl) AS ty FROM (
+  SELECT DISTINCT blob_oid, container, container AS name, 0 AS lvl FROM swm UNION ALL SELECT blob_oid, container, name, lvl FROM swa) c
+JOIN swg g ON g.container = c.name GROUP BY c.blob_oid, c.container, g.make`)
 }
 
 // swiftCalls reads a Swift receiver over the call rows sites, as far as the lake says its
@@ -811,8 +822,9 @@ JOIN swp v ON v.container = c.name GROUP BY c.blob_oid, c.container, v.name`)
 //     the caller's type;
 //   - no receiver is the caller's own type, or one it inherits from (swiftBareCalls);
 //   - a parameter or a property whose type is written (addSwiftValues) is a value of that type:
-//     a method of it, or of the nearest type it inherits from, is linked to it. Another type's
-//     method stays matched by name, since a local value can have the name of a property;
+//     a method of it, or of the nearest type it inherits from, is linked to it, and so is a local
+//     value whose type the source says (calls.receiver_type). Another type's method stays
+//     matched by name;
 //   - any other receiver has no known type: the call is matched by name alone, and an init
 //     is not linked, since a value rarely constructs.
 //
@@ -831,9 +843,10 @@ func swiftCalls(sites string) string {
     WHEN r.qualifier IN ('self', 'Self') THEN p.lvl = 0 OR p.bare AND NOT suffix(r.d_name, '.init') ELSE ` + typed + ` OR u.ty IS NOT NULL END`
 	names := `regexp_extract_all(q.signature, '` + swiftParam + `', 1)`
 	// A parameter hides the property of its name, also one whose type swiftParam does not read.
-	value := `CASE WHEN list_contains(` + names + `, r.qualifier) THEN regexp_extract_all(q.signature, '` + swiftParam + `', 2)[list_position(` + names + `, r.qualifier)]
+	// A local value hides both, also one of an unknown type.
+	value := `CASE WHEN r.resolution = 'local' THEN coalesce(mf.ty, mg.ty, r.receiver_type) WHEN list_contains(` + names + `, r.qualifier) THEN regexp_extract_all(q.signature, '` + swiftParam + `', 2)[list_position(` + names + `, r.qualifier)]
     WHEN list_contains(regexp_extract_all(q.signature, '(\w+)\s*:', 1), r.qualifier) THEN NULL ELSE l.ty END`
-	return `SELECT r.* EXCLUDE (callee) REPLACE (
+	return `SELECT r.* EXCLUDE (callee, receiver_type) REPLACE (
   CASE WHEN ` + construct + ` OR ` + bare + ` AND p.lvl = 0 THEN 'method of its type'
     WHEN ` + bare + ` THEN 'method of the parent class'
     WHEN ` + ranked + ` AND (` + sure + `) THEN CASE WHEN r.qualifier = 'super' OR r.qualifier IN ('self', 'Self') AND p.lvl > 0 OR u.lvl > 0 THEN 'method of the parent class' ELSE 'method of its type' END
@@ -844,6 +857,8 @@ LEFT JOIN swr p ON p.blob_oid = r.blob_oid AND p.idx = r.caller_idx AND p.name =
 LEFT JOIN swv v ON v.name = ` + last + `
 LEFT JOIN swm q ON q.blob_oid = r.blob_oid AND q.idx = r.caller_idx
 LEFT JOIN swl l ON l.blob_oid = q.blob_oid AND l.container = q.container AND l.name = regexp_extract(r.qualifier, '^(?:self\.)?(\w+)$', 1)
+LEFT JOIN swf mf ON mf.blob_oid = q.blob_oid AND mf.container = q.container AND mf.make = r.receiver_type
+LEFT JOIN swg mg ON mg.container = '' AND mg.make = r.receiver_type
 LEFT JOIN swu u ON u.ty = ` + value + ` AND u.name = r.d_container AND u.method = r.callee
 WHERE NOT ` + ranked + ` OR CASE WHEN r.qualifier = 'super' THEN coalesce(p.sup, false)
   WHEN r.qualifier IN ('self', 'Self') THEN NOT suffix(r.d_name, '.init') OR coalesce(p.lvl = 0, false)

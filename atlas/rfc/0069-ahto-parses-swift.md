@@ -351,7 +351,7 @@ the gain is large for a file reached through properties and small on average. Th
 the properties, the rest is the lookup of parents and a longer query. Reading only the types that lead to an asked method took
 away about half of what it cost at first. A tree with no Swift file runs the same statement as before.
 
-**Can be wrong.** A local value that hides a property of the same name is not stored, so its call is shown as a sure caller of the
+**Could be wrong, until step 1 of the next section.** A local value that hides a property of the same name was not stored, so its call was shown as a sure caller of the
 property's type: `let own = Other()`, `{ own in ... }`, `for own in`, `if let own = x as? Other`. On the app a script checked 484
 newly sure places of 60 method names against their functions: 11 have such a local value, all of the property's own type (read by
 hand), and no wrong one was found. A property of the metatype `Lines.Type` is still read as `Lines`, since only the first name is stored.
@@ -360,6 +360,73 @@ hand), and no wrong one was found. A property of the metatype `Lines.Type` is st
 `let x = make()` (about 8,900) the type is the return type in the signature of `make`. Two methods told apart only by their argument
 labels stay one name, because a call stores the number of its arguments. These three need a place for a
 receiver's type and get their own design in this document first.
+
+### Local values, return types and argument labels: the design (2026-12-25, steps 1 and 2 built)
+
+Diagram: art-65d68f22adf7a9410f60 (artifacts/diagrams/swift-value-types.json)
+
+**Asked.** What is left after "Values whose type is written": about 3,000 calls on a local value with a written type, about
+8,900 on one that a call makes, and methods told apart only by their argument labels.
+
+**Found in the code.** The parser walks a function with its locals at hand (`declared` in `src/parse/treesitter.go`), but a
+Swift call was stored as `none` whether its receiver is a local or a property. `calls.resolution` already has the value
+`local`, and the caller queries already read it. `calls` has no place for a receiver's type, and only the number of arguments.
+
+**Step 1: a local is stored as a local (built 2026-12-25).** A call whose receiver starts with a local value has the resolution
+`local`, and such a call gets no type from a property or a parameter of that name. `swiftLocal` in `src/parse/treesitter_swift.go`
+reads a function's locals once, each with the bytes where it is seen: `let` and `var`, `if let`, `guard let`, `while let`, `for`, a
+closure's parameters and captures, `catch`, the values of a `case` (in a `switch` or a condition) and a nested function's parameters.
+
+- A value is not seen in the expression that makes it, in the `else` of its `if let` or `guard let`, or after its block.
+- `if let own`, `guard let own = own` and `let own = own ?? x` are what the name already meant there, so nothing changes for the call.
+- `if let own = self.own` is the property again, also inside a block where another local value has the name. When a parameter of the
+  function has it, the value is stored as a local without a type, since the callers' query would read the parameter's.
+- With this no way to a wrong sure caller by a hidden name is known but the ones under "Not read". `TestSwiftValueTypes` had four such
+  rows before.
+- 88 calls of the app are on a value that a `case` in a condition binds (`if case .leaf(let own) = v`). A `case` gives no type.
+- Not read: a bare call of a local closure or a nested function, `move()`, still links by name, and so does a value at the top of a
+  file. The parameter of a property's setter is not seen as a local.
+- **Found on a Swift app: this step alone makes answers worse.** Of 380 sure rows for the 34 methods called on a value that hides
+  another, 19 at 7 places became rows by name only, and all 7 had been right: a local value mostly has the type of the property it
+  hides. No wrong row was there to remove. So steps 1 and 2 are one change.
+
+**Step 2: the type of a local (built 2026-12-25).** One new column, `calls.receiver_type`, NULL where nothing is known:
+
+| Source | Stored |
+|---|---|
+| `let x: Lines`, `let x = Lines()`, `x as? Lines` | `Lines` |
+| `let x = make()`, `let x = self.make()` | `make()` |
+| `let x = store.make()` | nothing at first: the type of `store` comes first |
+
+The parser writes what stands in the source and looks nothing up, since `make` can be in another file. The query reads
+`make()` from the signature of the functions of that name: the caller's own type first, then the nearest it inherits from, then those
+outside any type, and only when all of that place return the same type (`swg`, `swf`). A local closure or function of the name hides them all.
+A list, a closure, a tuple, a generic parameter and `some P` give nothing. Files written before have no such column and are read
+by name with the newer ones, as with `imports.kind`.
+
+Results on the app (721 files):
+
+- 9,556 of 28,267 calls on a local value have a type, 2,505 of them through `make()`.
+- `impact` on 22 files: 1,731 sure rows instead of 1,567, no place became less sure. Of 191 method names, 55 places became sure and 4 of
+  the 7 above stay by name only: a closure's parameter with no written type, and values made by a chain of calls.
+- 50 newly sure places picked at random were read in the source: all are right. The 43 names stay at 34 exact.
+- `impact` takes 182 instead of 177 ms (median of 22 files, a Mac).
+- Parsing 64 KB of the Swift sample takes 34.2 instead of 34.1 ms, which is noise (median of 7 alternating runs, a Linux server), with 2,822
+  instead of 2,481 allocations. 20,000 locals of one name in one function stay in step with their number.
+
+**Step 3: argument labels.** Not decided. A label tells `move(to:)` from `move(by:)`, and a signature holds the labels, a call
+does not. First count how many rows of the caller answers name two methods of one type and one name. If they are few, this step
+is dropped.
+
+**Rejected.** A table of all locals: every reader would need a join by byte range to find the one in scope, while the parser
+knows it when it reads the call. The type in `qualifier`: that column says what is written before the dot, and the readers
+of other languages rely on it. Asking the Swift compiler: it needs the project to build, and ahto reads repositories that it cannot build.
+
+**Cost.** `SwiftVersion` goes from 7 to 8, so every Swift file is parsed again once, and no other language's. The new column is NULL
+for the other languages. On the app, which is Swift only, the `calls` files grow by 4.4% (1.57 to 1.64 MB).
+
+**Done when.** For each step a test that fails before; the 43 names compared with the source lose none of their 34 exact answers;
+50 newly sure places picked at random are read in the source; and the time of `impact` on the 22 files is written here.
 
 ### open and async as plain names (2026-12-24)
 
