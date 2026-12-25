@@ -237,6 +237,63 @@ func (OpKind) EnumDescriptor() ([]byte, []int) {
 	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{2}
 }
 
+// TaskView is how much of each task an answer holds (RFC 0020). GetTask is always whole.
+type TaskView int32
+
+const (
+	// What the surface does by default. An MCP call of a tool that the connection's tool list
+	// shows (agents: /mcp?tools=core+task) answers short tasks. A call of a tool the list does
+	// not show (Ahto Term on ?tools=core), REST, gRPC and the CLI answer whole ones.
+	TaskView_TASK_VIEW_UNSPECIFIED TaskView = 0
+	// id, parent_id, title, state, due_on and assignee when set, waits_for, and deleted on a
+	// removed task (include_deleted). A write of one task also gives its version, the
+	// expected_version of the next write. Nothing else.
+	TaskView_TASK_VIEW_SHORT TaskView = 1
+	// Whole tasks.
+	TaskView_TASK_VIEW_WHOLE TaskView = 2
+)
+
+// Enum value maps for TaskView.
+var (
+	TaskView_name = map[int32]string{
+		0: "TASK_VIEW_UNSPECIFIED",
+		1: "TASK_VIEW_SHORT",
+		2: "TASK_VIEW_WHOLE",
+	}
+	TaskView_value = map[string]int32{
+		"TASK_VIEW_UNSPECIFIED": 0,
+		"TASK_VIEW_SHORT":       1,
+		"TASK_VIEW_WHOLE":       2,
+	}
+)
+
+func (x TaskView) Enum() *TaskView {
+	p := new(TaskView)
+	*p = x
+	return p
+}
+
+func (x TaskView) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (TaskView) Descriptor() protoreflect.EnumDescriptor {
+	return file_ahto_task_v1_task_proto_enumTypes[3].Descriptor()
+}
+
+func (TaskView) Type() protoreflect.EnumType {
+	return &file_ahto_task_v1_task_proto_enumTypes[3]
+}
+
+func (x TaskView) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use TaskView.Descriptor instead.
+func (TaskView) EnumDescriptor() ([]byte, []int) {
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{3}
+}
+
 // Task is one task, as the ops add it up.
 type Task struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -296,7 +353,9 @@ type Task struct {
 	// done means, when it is set to ready or doing: "" or "off" nothing, "tell" say the points
 	// and write, "refuse" refuse with them (RFC 0067). "off" is stored as "". Changing it
 	// needs admin.
-	Form          string `protobuf:"bytes,25,opt,name=form,proto3" json:"form,omitempty"`
+	Form string `protobuf:"bytes,25,opt,name=form,proto3" json:"form,omitempty"`
+	// The ids of the open tasks it depends on. Filled in short answers only (TaskView).
+	WaitsFor      []string `protobuf:"bytes,26,rep,name=waits_for,json=waitsFor,proto3" json:"waits_for,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -504,6 +563,13 @@ func (x *Task) GetForm() string {
 		return x.Form
 	}
 	return ""
+}
+
+func (x *Task) GetWaitsFor() []string {
+	if x != nil {
+		return x.WaitsFor
+	}
+	return nil
 }
 
 // One thing a task's text does not say yet, or says in a way that helps nobody (RFC 0067).
@@ -1240,7 +1306,10 @@ type ListTasksRequest struct {
 	// that is this folder or a parent of it (/a/b holds /a/b/c, not /a/bc). depth counts
 	// levels under that task. Not with parent_id or roots. When no task is bound to it,
 	// the answer is empty and hint says how to bind one.
-	Folder        string `protobuf:"bytes,11,opt,name=folder,proto3" json:"folder,omitempty"`
+	Folder string `protobuf:"bytes,11,opt,name=folder,proto3" json:"folder,omitempty"`
+	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
+	View          TaskView `protobuf:"varint,12,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1352,6 +1421,13 @@ func (x *ListTasksRequest) GetFolder() string {
 	return ""
 }
 
+func (x *ListTasksRequest) GetView() TaskView {
+	if x != nil {
+		return x.View
+	}
+	return TaskView_TASK_VIEW_UNSPECIFIED
+}
+
 // ListTasksResponse is the output of ListTasks.
 type ListTasksResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1362,7 +1438,10 @@ type ListTasksResponse struct {
 	// How many tasks match, over every page.
 	Total int32 `protobuf:"varint,3,opt,name=total,proto3" json:"total,omitempty"`
 	// Set when folder is bound to no task: it says how to bind the folder to a project.
-	Hint          string `protobuf:"bytes,4,opt,name=hint,proto3" json:"hint,omitempty"`
+	Hint string `protobuf:"bytes,4,opt,name=hint,proto3" json:"hint,omitempty"`
+	// True when the tasks here are short (TaskView): a field one does not have was left out,
+	// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+	Short         bool `protobuf:"varint,5,opt,name=short,proto3" json:"short,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1423,6 +1502,13 @@ func (x *ListTasksResponse) GetHint() string {
 		return x.Hint
 	}
 	return ""
+}
+
+func (x *ListTasksResponse) GetShort() bool {
+	if x != nil {
+		return x.Short
+	}
+	return false
 }
 
 // GetTaskRequest is the input of GetTask.
@@ -1583,7 +1669,10 @@ type GetTreeRequest struct {
 	// How many nodes to return: 0 means 1000, at most 10000 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// The next_page_token of the previous page. Empty for the first page.
-	PageToken     string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	PageToken string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
+	View          TaskView `protobuf:"varint,6,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1653,6 +1742,13 @@ func (x *GetTreeRequest) GetPageToken() string {
 	return ""
 }
 
+func (x *GetTreeRequest) GetView() TaskView {
+	if x != nil {
+		return x.View
+	}
+	return TaskView_TASK_VIEW_UNSPECIFIED
+}
+
 // GetTreeResponse is the output of GetTree.
 type GetTreeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1661,7 +1757,10 @@ type GetTreeResponse struct {
 	// Pass it as page_token for the next page. Empty on the last page.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	// How many nodes the tree has, over every page.
-	Total         int32 `protobuf:"varint,3,opt,name=total,proto3" json:"total,omitempty"`
+	Total int32 `protobuf:"varint,3,opt,name=total,proto3" json:"total,omitempty"`
+	// True when the tasks here are short (TaskView): a field one does not have was left out,
+	// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+	Short         bool `protobuf:"varint,4,opt,name=short,proto3" json:"short,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1715,6 +1814,13 @@ func (x *GetTreeResponse) GetTotal() int32 {
 		return x.Total
 	}
 	return 0
+}
+
+func (x *GetTreeResponse) GetShort() bool {
+	if x != nil {
+		return x.Short
+	}
+	return false
 }
 
 // TreeNode is a task in a tree.
@@ -1823,7 +1929,10 @@ type AddTaskRequest struct {
 	// (atlas/rfc/0046). Only when asked: nothing files an issue by itself. The task is made
 	// even when the issue cannot be (see issue_error). Not with issue. Needs network.admin:
 	// tasks.write alone does not file issues (atlas/rfc/0047).
-	IssueCreate   bool `protobuf:"varint,16,opt,name=issue_create,json=issueCreate,proto3" json:"issue_create,omitempty"`
+	IssueCreate bool `protobuf:"varint,16,opt,name=issue_create,json=issueCreate,proto3" json:"issue_create,omitempty"`
+	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
+	View          TaskView `protobuf:"varint,18,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1977,6 +2086,13 @@ func (x *AddTaskRequest) GetIssueCreate() bool {
 	return false
 }
 
+func (x *AddTaskRequest) GetView() TaskView {
+	if x != nil {
+		return x.View
+	}
+	return TaskView_TASK_VIEW_UNSPECIFIED
+}
+
 // AddTaskResponse is the output of AddTask.
 type AddTaskResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1985,7 +2101,10 @@ type AddTaskResponse struct {
 	// Why issue_create filed nothing, in words that carry no secret. The task is made anyway.
 	IssueError string `protobuf:"bytes,2,opt,name=issue_error,json=issueError,proto3" json:"issue_error,omitempty"`
 	// What the task's text does not say, when its project's form is tell or refuse.
-	Points        []*FormPoint `protobuf:"bytes,3,rep,name=points,proto3" json:"points,omitempty"`
+	Points []*FormPoint `protobuf:"bytes,3,rep,name=points,proto3" json:"points,omitempty"`
+	// True when the tasks here are short (TaskView): a field one does not have was left out,
+	// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+	Short         bool `protobuf:"varint,4,opt,name=short,proto3" json:"short,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2041,11 +2160,21 @@ func (x *AddTaskResponse) GetPoints() []*FormPoint {
 	return nil
 }
 
+func (x *AddTaskResponse) GetShort() bool {
+	if x != nil {
+		return x.Short
+	}
+	return false
+}
+
 // CreateTaskIssueRequest is the input of CreateTaskIssue.
 type CreateTaskIssueRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The task. It must have a repository_id and no issue link.
-	Id            string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
+	View          TaskView `protobuf:"varint,2,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2087,13 +2216,23 @@ func (x *CreateTaskIssueRequest) GetId() string {
 	return ""
 }
 
+func (x *CreateTaskIssueRequest) GetView() TaskView {
+	if x != nil {
+		return x.View
+	}
+	return TaskView_TASK_VIEW_UNSPECIFIED
+}
+
 // CreateTaskIssueResponse is the output of CreateTaskIssue.
 type CreateTaskIssueResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The task as it is now, with its issue link.
 	Task *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
 	// True when this call filed the issue; false when it found the one an earlier try filed.
-	Created       bool `protobuf:"varint,2,opt,name=created,proto3" json:"created,omitempty"`
+	Created bool `protobuf:"varint,2,opt,name=created,proto3" json:"created,omitempty"`
+	// True when the tasks here are short (TaskView): a field one does not have was left out,
+	// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+	Short         bool `protobuf:"varint,3,opt,name=short,proto3" json:"short,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2142,6 +2281,13 @@ func (x *CreateTaskIssueResponse) GetCreated() bool {
 	return false
 }
 
+func (x *CreateTaskIssueResponse) GetShort() bool {
+	if x != nil {
+		return x.Short
+	}
+	return false
+}
+
 // UpdateTaskRequest is the input of UpdateTask.
 type UpdateTaskRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2154,7 +2300,10 @@ type UpdateTaskRequest struct {
 	// The fields to change: title, body, size, hours, start_on, due_on, labels, folders,
 	// assignee, repository_id, acceptance, evidence, pr, issue (an unset issue clears the link)
 	// and, on a project, form (admin).
-	UpdateMask    *fieldmaskpb.FieldMask `protobuf:"bytes,4,opt,name=update_mask,json=updateMask,proto3" json:"update_mask,omitempty"`
+	UpdateMask *fieldmaskpb.FieldMask `protobuf:"bytes,4,opt,name=update_mask,json=updateMask,proto3" json:"update_mask,omitempty"`
+	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
+	View          TaskView `protobuf:"varint,5,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2217,13 +2366,23 @@ func (x *UpdateTaskRequest) GetUpdateMask() *fieldmaskpb.FieldMask {
 	return nil
 }
 
+func (x *UpdateTaskRequest) GetView() TaskView {
+	if x != nil {
+		return x.View
+	}
+	return TaskView_TASK_VIEW_UNSPECIFIED
+}
+
 // UpdateTaskResponse is the output of UpdateTask.
 type UpdateTaskResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The task as it is now.
 	Task *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
 	// What the task's text does not say, when its project's form is tell or refuse.
-	Points        []*FormPoint `protobuf:"bytes,2,rep,name=points,proto3" json:"points,omitempty"`
+	Points []*FormPoint `protobuf:"bytes,2,rep,name=points,proto3" json:"points,omitempty"`
+	// True when the tasks here are short (TaskView): a field one does not have was left out,
+	// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+	Short         bool `protobuf:"varint,3,opt,name=short,proto3" json:"short,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2270,6 +2429,13 @@ func (x *UpdateTaskResponse) GetPoints() []*FormPoint {
 		return x.Points
 	}
 	return nil
+}
+
+func (x *UpdateTaskResponse) GetShort() bool {
+	if x != nil {
+		return x.Short
+	}
+	return false
 }
 
 // SyncIssuesRequest is the input of SyncIssues.
@@ -2412,7 +2578,10 @@ type MoveTaskRequest struct {
 	// Place it just before this sibling under the new parent.
 	BeforeId string `protobuf:"bytes,4,opt,name=before_id,json=beforeId,proto3" json:"before_id,omitempty"`
 	// Place it just after this sibling under the new parent.
-	AfterId       string `protobuf:"bytes,5,opt,name=after_id,json=afterId,proto3" json:"after_id,omitempty"`
+	AfterId string `protobuf:"bytes,5,opt,name=after_id,json=afterId,proto3" json:"after_id,omitempty"`
+	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
+	View          TaskView `protobuf:"varint,6,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2482,11 +2651,21 @@ func (x *MoveTaskRequest) GetAfterId() string {
 	return ""
 }
 
+func (x *MoveTaskRequest) GetView() TaskView {
+	if x != nil {
+		return x.View
+	}
+	return TaskView_TASK_VIEW_UNSPECIFIED
+}
+
 // MoveTaskResponse is the output of MoveTask.
 type MoveTaskResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The task as it is now.
-	Task          *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	Task *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	// True when the tasks here are short (TaskView): a field one does not have was left out,
+	// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+	Short         bool `protobuf:"varint,2,opt,name=short,proto3" json:"short,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2528,6 +2707,13 @@ func (x *MoveTaskResponse) GetTask() *Task {
 	return nil
 }
 
+func (x *MoveTaskResponse) GetShort() bool {
+	if x != nil {
+		return x.Short
+	}
+	return false
+}
+
 // SetStateRequest is the input of SetState.
 type SetStateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2550,7 +2736,10 @@ type SetStateRequest struct {
 	Body string `protobuf:"bytes,8,opt,name=body,proto3" json:"body,omitempty"`
 	// The acceptance lines, written in the same call; they replace the old ones. Empty
 	// leaves them.
-	Acceptance    []string `protobuf:"bytes,9,rep,name=acceptance,proto3" json:"acceptance,omitempty"`
+	Acceptance []string `protobuf:"bytes,9,rep,name=acceptance,proto3" json:"acceptance,omitempty"`
+	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
+	View          TaskView `protobuf:"varint,10,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2648,13 +2837,23 @@ func (x *SetStateRequest) GetAcceptance() []string {
 	return nil
 }
 
+func (x *SetStateRequest) GetView() TaskView {
+	if x != nil {
+		return x.View
+	}
+	return TaskView_TASK_VIEW_UNSPECIFIED
+}
+
 // SetStateResponse is the output of SetState.
 type SetStateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The task as it is now.
 	Task *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
 	// What the task's text does not say, when its project's form is tell or refuse.
-	Points        []*FormPoint `protobuf:"bytes,2,rep,name=points,proto3" json:"points,omitempty"`
+	Points []*FormPoint `protobuf:"bytes,2,rep,name=points,proto3" json:"points,omitempty"`
+	// True when the tasks here are short (TaskView): a field one does not have was left out,
+	// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+	Short         bool `protobuf:"varint,3,opt,name=short,proto3" json:"short,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2701,6 +2900,13 @@ func (x *SetStateResponse) GetPoints() []*FormPoint {
 		return x.Points
 	}
 	return nil
+}
+
+func (x *SetStateResponse) GetShort() bool {
+	if x != nil {
+		return x.Short
+	}
+	return false
 }
 
 // AddLinkRequest is the input of AddLink.
@@ -3298,7 +3504,10 @@ type ListNextRequest struct {
 	// Your working folder, as an absolute path: only the project bound to it and its
 	// subtree, as ListTasks folder finds it. Not with parent_id. When no task is bound to
 	// it, the answer is empty and hint says how to bind one.
-	Folder        string `protobuf:"bytes,7,opt,name=folder,proto3" json:"folder,omitempty"`
+	Folder string `protobuf:"bytes,7,opt,name=folder,proto3" json:"folder,omitempty"`
+	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
+	View          TaskView `protobuf:"varint,8,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3382,6 +3591,13 @@ func (x *ListNextRequest) GetFolder() string {
 	return ""
 }
 
+func (x *ListNextRequest) GetView() TaskView {
+	if x != nil {
+		return x.View
+	}
+	return TaskView_TASK_VIEW_UNSPECIFIED
+}
+
 // ListNextResponse is the output of ListNext.
 type ListNextResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3392,7 +3608,10 @@ type ListNextResponse struct {
 	// Set when no task is ready but open tasks are in backlog: it says how many and how
 	// to make one ready. Also set when no task is open at all (every task is done or
 	// dropped), and when folder is bound to no task.
-	Hint          string `protobuf:"bytes,3,opt,name=hint,proto3" json:"hint,omitempty"`
+	Hint string `protobuf:"bytes,3,opt,name=hint,proto3" json:"hint,omitempty"`
+	// True when the tasks here are short (TaskView): a field one does not have was left out,
+	// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+	Short         bool `protobuf:"varint,4,opt,name=short,proto3" json:"short,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3448,6 +3667,13 @@ func (x *ListNextResponse) GetHint() string {
 	return ""
 }
 
+func (x *ListNextResponse) GetShort() bool {
+	if x != nil {
+		return x.Short
+	}
+	return false
+}
+
 // PlanTasksRequest is the input of PlanTasks.
 type PlanTasksRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3460,7 +3686,10 @@ type PlanTasksRequest struct {
 	// How many days to return: 0 means 100, at most 1000 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// The next_page_token of the previous page. Empty for the first page.
-	PageToken     string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	PageToken string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
+	View          TaskView `protobuf:"varint,6,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3530,6 +3759,13 @@ func (x *PlanTasksRequest) GetPageToken() string {
 	return ""
 }
 
+func (x *PlanTasksRequest) GetView() TaskView {
+	if x != nil {
+		return x.View
+	}
+	return TaskView_TASK_VIEW_UNSPECIFIED
+}
+
 // PlanTasksResponse is the output of PlanTasks.
 type PlanTasksResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3546,7 +3782,10 @@ type PlanTasksResponse struct {
 	// Pass it as page_token for the next page. Empty on the last page.
 	NextPageToken string `protobuf:"bytes,6,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	// Set when no task is open under the root: every task is done or dropped, or there are none.
-	Hint          string `protobuf:"bytes,7,opt,name=hint,proto3" json:"hint,omitempty"`
+	Hint string `protobuf:"bytes,7,opt,name=hint,proto3" json:"hint,omitempty"`
+	// True when the tasks here are short (TaskView): a field one does not have was left out,
+	// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+	Short         bool `protobuf:"varint,8,opt,name=short,proto3" json:"short,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3628,6 +3867,13 @@ func (x *PlanTasksResponse) GetHint() string {
 		return x.Hint
 	}
 	return ""
+}
+
+func (x *PlanTasksResponse) GetShort() bool {
+	if x != nil {
+		return x.Short
+	}
+	return false
 }
 
 // PlanDay is one day of a plan.
@@ -3870,7 +4116,10 @@ type GetChainRequest struct {
 	// How many to return: 0 means 100, at most 1000 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// The next_page_token of the previous page. Empty for the first page.
-	PageToken     string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	PageToken string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
+	View          TaskView `protobuf:"varint,4,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3926,6 +4175,13 @@ func (x *GetChainRequest) GetPageToken() string {
 	return ""
 }
 
+func (x *GetChainRequest) GetView() TaskView {
+	if x != nil {
+		return x.View
+	}
+	return TaskView_TASK_VIEW_UNSPECIFIED
+}
+
 // GetChainResponse is the output of GetChain.
 type GetChainResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3938,7 +4194,10 @@ type GetChainResponse struct {
 	// Pass it as page_token for the next page. Empty on the last page.
 	NextPageToken string `protobuf:"bytes,4,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	// Set when no task is open under the root: every task is done or dropped, or there are none.
-	Hint          string `protobuf:"bytes,5,opt,name=hint,proto3" json:"hint,omitempty"`
+	Hint string `protobuf:"bytes,5,opt,name=hint,proto3" json:"hint,omitempty"`
+	// True when the tasks here are short (TaskView): a field one does not have was left out,
+	// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+	Short         bool `protobuf:"varint,6,opt,name=short,proto3" json:"short,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4008,6 +4267,13 @@ func (x *GetChainResponse) GetHint() string {
 	return ""
 }
 
+func (x *GetChainResponse) GetShort() bool {
+	if x != nil {
+		return x.Short
+	}
+	return false
+}
+
 // ListLateRequest is the input of ListLate.
 type ListLateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -4021,7 +4287,10 @@ type ListLateRequest struct {
 	// How many to return: 0 means 100, at most 1000 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// The next_page_token of the previous page. Empty for the first page.
-	PageToken     string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	PageToken string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	// How much of each task the answer holds: TASK_VIEW_WHOLE for whole tasks, TASK_VIEW_SHORT
+	// for id, title, state and what it waits for (the default of an MCP tool your list shows).
+	View          TaskView `protobuf:"varint,6,opt,name=view,proto3,enum=ahto.task.v1.TaskView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4091,6 +4360,13 @@ func (x *ListLateRequest) GetPageToken() string {
 	return ""
 }
 
+func (x *ListLateRequest) GetView() TaskView {
+	if x != nil {
+		return x.View
+	}
+	return TaskView_TASK_VIEW_UNSPECIFIED
+}
+
 // ListLateResponse is the output of ListLate.
 type ListLateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -4099,7 +4375,10 @@ type ListLateResponse struct {
 	// Pass it as page_token for the next page. Empty on the last page.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	// Set when no task is open under the root: every task is done or dropped, or there are none.
-	Hint          string `protobuf:"bytes,3,opt,name=hint,proto3" json:"hint,omitempty"`
+	Hint string `protobuf:"bytes,3,opt,name=hint,proto3" json:"hint,omitempty"`
+	// True when the tasks here are short (TaskView): a field one does not have was left out,
+	// it is not empty. GetTask, or view TASK_VIEW_WHOLE, gives it.
+	Short         bool `protobuf:"varint,4,opt,name=short,proto3" json:"short,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4153,6 +4432,13 @@ func (x *ListLateResponse) GetHint() string {
 		return x.Hint
 	}
 	return ""
+}
+
+func (x *ListLateResponse) GetShort() bool {
+	if x != nil {
+		return x.Short
+	}
+	return false
 }
 
 // WatchTasksRequest is the input of WatchTasks.
@@ -6262,7 +6548,7 @@ var File_ahto_task_v1_task_proto protoreflect.FileDescriptor
 
 const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\n" +
-	"\x17ahto/task/v1/task.proto\x12\fahto.task.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe7\x05\n" +
+	"\x17ahto/task/v1/task.proto\x12\fahto.task.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x84\x06\n" +
 	"\x04Task\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tparent_id\x18\x02 \x01(\tR\bparentId\x12\x12\n" +
@@ -6294,7 +6580,8 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"updated_at\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12,\n" +
 	"\x05issue\x18\x16 \x01(\v2\x16.ahto.task.v1.IssueRefR\x05issue\x12\x18\n" +
 	"\afolders\x18\x18 \x03(\tR\afolders\x12\x12\n" +
-	"\x04form\x18\x19 \x01(\tR\x04form\"\x80\x01\n" +
+	"\x04form\x18\x19 \x01(\tR\x04form\x12\x1b\n" +
+	"\twaits_for\x18\x1a \x03(\tR\bwaitsFor\"\x80\x01\n" +
 	"\tFormPoint\x12\x12\n" +
 	"\x04rule\x18\x01 \x01(\tR\x04rule\x12\x14\n" +
 	"\x05field\x18\x02 \x01(\tR\x05field\x12\x12\n" +
@@ -6348,7 +6635,7 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\btask_ids\x18\x04 \x03(\tR\ataskIds\x12/\n" +
 	"\x06points\x18\x05 \x03(\v2\x17.ahto.task.v1.FormPointR\x06points\"8\n" +
 	"\bConflict\x12,\n" +
-	"\acurrent\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\acurrent\"\xdc\x02\n" +
+	"\acurrent\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\acurrent\"\x88\x03\n" +
 	"\x10ListTasksRequest\x12\x1b\n" +
 	"\tparent_id\x18\x01 \x01(\tR\bparentId\x12\x14\n" +
 	"\x05depth\x18\x02 \x01(\x05R\x05depth\x12\x14\n" +
@@ -6362,12 +6649,14 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\n" +
 	"page_token\x18\n" +
 	" \x01(\tR\tpageToken\x12\x16\n" +
-	"\x06folder\x18\v \x01(\tR\x06folder\"\x8f\x01\n" +
+	"\x06folder\x18\v \x01(\tR\x06folder\x12*\n" +
+	"\x04view\x18\f \x01(\x0e2\x16.ahto.task.v1.TaskViewR\x04view\"\xa5\x01\n" +
 	"\x11ListTasksResponse\x12(\n" +
 	"\x05tasks\x18\x01 \x03(\v2\x12.ahto.task.v1.TaskR\x05tasks\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x14\n" +
 	"\x05total\x18\x03 \x01(\x05R\x05total\x12\x12\n" +
-	"\x04hint\x18\x04 \x01(\tR\x04hint\"%\n" +
+	"\x04hint\x18\x04 \x01(\tR\x04hint\x12\x14\n" +
+	"\x05short\x18\x05 \x01(\bR\x05short\"%\n" +
 	"\x0eGetTaskRequest\x12\x13\n" +
 	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\"\x96\x02\n" +
 	"\x0fGetTaskResponse\x12&\n" +
@@ -6377,22 +6666,24 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\ropen_children\x18\x04 \x01(\x05R\fopenChildren\x12,\n" +
 	"\x06rollup\x18\x05 \x01(\v2\x14.ahto.task.v1.RollupR\x06rollup\x12(\n" +
 	"\x05links\x18\x06 \x03(\v2\x12.ahto.task.v1.LinkR\x05links\x12\x1a\n" +
-	"\bcomments\x18\a \x01(\x05R\bcomments\"\x9b\x01\n" +
+	"\bcomments\x18\a \x01(\x05R\bcomments\"\xc7\x01\n" +
 	"\x0eGetTreeRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05depth\x18\x02 \x01(\x05R\x05depth\x12'\n" +
 	"\x0finclude_deleted\x18\x03 \x01(\bR\x0eincludeDeleted\x12\x1b\n" +
 	"\tpage_size\x18\x04 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x05 \x01(\tR\tpageToken\"}\n" +
+	"page_token\x18\x05 \x01(\tR\tpageToken\x12*\n" +
+	"\x04view\x18\x06 \x01(\x0e2\x16.ahto.task.v1.TaskViewR\x04view\"\x93\x01\n" +
 	"\x0fGetTreeResponse\x12,\n" +
 	"\x05nodes\x18\x01 \x03(\v2\x16.ahto.task.v1.TreeNodeR\x05nodes\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x14\n" +
-	"\x05total\x18\x03 \x01(\x05R\x05total\"v\n" +
+	"\x05total\x18\x03 \x01(\x05R\x05total\x12\x14\n" +
+	"\x05short\x18\x04 \x01(\bR\x05short\"v\n" +
 	"\bTreeNode\x12&\n" +
 	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\x12\x14\n" +
 	"\x05depth\x18\x02 \x01(\x05R\x05depth\x12,\n" +
-	"\x06rollup\x18\x03 \x01(\v2\x14.ahto.task.v1.RollupR\x06rollup\"\xff\x03\n" +
+	"\x06rollup\x18\x03 \x01(\v2\x14.ahto.task.v1.RollupR\x06rollup\"\xab\x04\n" +
 	"\x0eAddTaskRequest\x12\x1b\n" +
 	"\tparent_id\x18\x01 \x01(\tR\bparentId\x12\x19\n" +
 	"\x05title\x18\x02 \x01(\tB\x03\xe0A\x02R\x05title\x12\x12\n" +
@@ -6413,26 +6704,32 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\tbefore_id\x18\r \x01(\tR\bbeforeId\x12\x19\n" +
 	"\bafter_id\x18\x0e \x01(\tR\aafterId\x12,\n" +
 	"\x05issue\x18\x0f \x01(\v2\x16.ahto.task.v1.IssueRefR\x05issue\x12!\n" +
-	"\fissue_create\x18\x10 \x01(\bR\vissueCreate\"\x8b\x01\n" +
+	"\fissue_create\x18\x10 \x01(\bR\vissueCreate\x12*\n" +
+	"\x04view\x18\x12 \x01(\x0e2\x16.ahto.task.v1.TaskViewR\x04view\"\xa1\x01\n" +
 	"\x0fAddTaskResponse\x12&\n" +
 	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\x12\x1f\n" +
 	"\vissue_error\x18\x02 \x01(\tR\n" +
 	"issueError\x12/\n" +
-	"\x06points\x18\x03 \x03(\v2\x17.ahto.task.v1.FormPointR\x06points\"-\n" +
+	"\x06points\x18\x03 \x03(\v2\x17.ahto.task.v1.FormPointR\x06points\x12\x14\n" +
+	"\x05short\x18\x04 \x01(\bR\x05short\"Y\n" +
 	"\x16CreateTaskIssueRequest\x12\x13\n" +
-	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\"[\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\x12*\n" +
+	"\x04view\x18\x02 \x01(\x0e2\x16.ahto.task.v1.TaskViewR\x04view\"q\n" +
 	"\x17CreateTaskIssueResponse\x12&\n" +
 	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\x12\x18\n" +
-	"\acreated\x18\x02 \x01(\bR\acreated\"\xc2\x01\n" +
+	"\acreated\x18\x02 \x01(\bR\acreated\x12\x14\n" +
+	"\x05short\x18\x03 \x01(\bR\x05short\"\xee\x01\n" +
 	"\x11UpdateTaskRequest\x12\x13\n" +
 	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\x12)\n" +
 	"\x10expected_version\x18\x02 \x01(\tR\x0fexpectedVersion\x12+\n" +
 	"\x04task\x18\x03 \x01(\v2\x12.ahto.task.v1.TaskB\x03\xe0A\x02R\x04task\x12@\n" +
 	"\vupdate_mask\x18\x04 \x01(\v2\x1a.google.protobuf.FieldMaskB\x03\xe0A\x02R\n" +
-	"updateMask\"m\n" +
+	"updateMask\x12*\n" +
+	"\x04view\x18\x05 \x01(\x0e2\x16.ahto.task.v1.TaskViewR\x04view\"\x83\x01\n" +
 	"\x12UpdateTaskResponse\x12&\n" +
 	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\x12/\n" +
-	"\x06points\x18\x02 \x03(\v2\x17.ahto.task.v1.FormPointR\x06points\",\n" +
+	"\x06points\x18\x02 \x03(\v2\x17.ahto.task.v1.FormPointR\x06points\x12\x14\n" +
+	"\x05short\x18\x03 \x01(\bR\x05short\",\n" +
 	"\x11SyncIssuesRequest\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\"\x8e\x01\n" +
 	"\x12SyncIssuesResponse\x12\x18\n" +
@@ -6440,15 +6737,17 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\x04read\x18\x02 \x01(\x05R\x04read\x12\x18\n" +
 	"\awritten\x18\x03 \x01(\x05R\awritten\x12\x18\n" +
 	"\askipped\x18\x04 \x01(\x05R\askipped\x12\x16\n" +
-	"\x06errors\x18\x05 \x03(\tR\x06errors\"\xa6\x01\n" +
+	"\x06errors\x18\x05 \x03(\tR\x06errors\"\xd2\x01\n" +
 	"\x0fMoveTaskRequest\x12\x13\n" +
 	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\x12)\n" +
 	"\x10expected_version\x18\x02 \x01(\tR\x0fexpectedVersion\x12\x1b\n" +
 	"\tparent_id\x18\x03 \x01(\tR\bparentId\x12\x1b\n" +
 	"\tbefore_id\x18\x04 \x01(\tR\bbeforeId\x12\x19\n" +
-	"\bafter_id\x18\x05 \x01(\tR\aafterId\":\n" +
+	"\bafter_id\x18\x05 \x01(\tR\aafterId\x12*\n" +
+	"\x04view\x18\x06 \x01(\x0e2\x16.ahto.task.v1.TaskViewR\x04view\"P\n" +
 	"\x10MoveTaskResponse\x12&\n" +
-	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\"\x9c\x02\n" +
+	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\x12\x14\n" +
+	"\x05short\x18\x02 \x01(\bR\x05short\"\xc8\x02\n" +
 	"\x0fSetStateRequest\x12\x13\n" +
 	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\x12)\n" +
 	"\x10expected_version\x18\x02 \x01(\tR\x0fexpectedVersion\x12.\n" +
@@ -6460,10 +6759,13 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\x04body\x18\b \x01(\tR\x04body\x12\x1e\n" +
 	"\n" +
 	"acceptance\x18\t \x03(\tR\n" +
-	"acceptance\"k\n" +
+	"acceptance\x12*\n" +
+	"\x04view\x18\n" +
+	" \x01(\x0e2\x16.ahto.task.v1.TaskViewR\x04view\"\x81\x01\n" +
 	"\x10SetStateResponse\x12&\n" +
 	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\x12/\n" +
-	"\x06points\x18\x02 \x03(\v2\x17.ahto.task.v1.FormPointR\x06points\"y\n" +
+	"\x06points\x18\x02 \x03(\v2\x17.ahto.task.v1.FormPointR\x06points\x12\x14\n" +
+	"\x05short\x18\x03 \x01(\bR\x05short\"y\n" +
 	"\x0eAddLinkRequest\x12\x1c\n" +
 	"\afrom_id\x18\x01 \x01(\tB\x03\xe0A\x02R\x06fromId\x12\x18\n" +
 	"\x05to_id\x18\x02 \x01(\tB\x03\xe0A\x02R\x04toId\x12/\n" +
@@ -6497,7 +6799,7 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\x13ListHistoryResponse\x12\"\n" +
 	"\x03ops\x18\x01 \x03(\v2\x10.ahto.task.v1.OpR\x03ops\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12)\n" +
-	"\x10lessons_withheld\x18\x03 \x01(\x05R\x0flessonsWithheld\"\xd9\x01\n" +
+	"\x10lessons_withheld\x18\x03 \x01(\x05R\x0flessonsWithheld\"\x85\x02\n" +
 	"\x0fListNextRequest\x12\x1b\n" +
 	"\tparent_id\x18\x01 \x01(\tR\bparentId\x12\x1a\n" +
 	"\bassignee\x18\x02 \x01(\tR\bassignee\x12\x14\n" +
@@ -6506,18 +6808,21 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\tpage_size\x18\x05 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
 	"page_token\x18\x06 \x01(\tR\tpageToken\x12\x16\n" +
-	"\x06folder\x18\a \x01(\tR\x06folder\"x\n" +
+	"\x06folder\x18\a \x01(\tR\x06folder\x12*\n" +
+	"\x04view\x18\b \x01(\x0e2\x16.ahto.task.v1.TaskViewR\x04view\"\x8e\x01\n" +
 	"\x10ListNextResponse\x12(\n" +
 	"\x05tasks\x18\x01 \x03(\v2\x12.ahto.task.v1.TaskR\x05tasks\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x12\n" +
-	"\x04hint\x18\x03 \x01(\tR\x04hint\"\xa6\x01\n" +
+	"\x04hint\x18\x03 \x01(\tR\x04hint\x12\x14\n" +
+	"\x05short\x18\x04 \x01(\bR\x05short\"\xd2\x01\n" +
 	"\x10PlanTasksRequest\x12\x17\n" +
 	"\aroot_id\x18\x01 \x01(\tR\x06rootId\x12\"\n" +
 	"\rhours_per_day\x18\x02 \x01(\x01R\vhoursPerDay\x12\x19\n" +
 	"\bstart_on\x18\x03 \x01(\tR\astartOn\x12\x1b\n" +
 	"\tpage_size\x18\x04 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x05 \x01(\tR\tpageToken\"\xfb\x01\n" +
+	"page_token\x18\x05 \x01(\tR\tpageToken\x12*\n" +
+	"\x04view\x18\x06 \x01(\x0e2\x16.ahto.task.v1.TaskViewR\x04view\"\x91\x02\n" +
 	"\x11PlanTasksResponse\x12)\n" +
 	"\x04days\x18\x01 \x03(\v2\x15.ahto.task.v1.PlanDayR\x04days\x12*\n" +
 	"\x06misses\x18\x02 \x03(\v2\x12.ahto.task.v1.MissR\x06misses\x12\x18\n" +
@@ -6525,7 +6830,8 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\vunestimated\x18\x04 \x01(\x05R\vunestimated\x12\x17\n" +
 	"\aends_on\x18\x05 \x01(\tR\x06endsOn\x12&\n" +
 	"\x0fnext_page_token\x18\x06 \x01(\tR\rnextPageToken\x12\x12\n" +
-	"\x04hint\x18\a \x01(\tR\x04hint\"_\n" +
+	"\x04hint\x18\a \x01(\tR\x04hint\x12\x14\n" +
+	"\x05short\x18\b \x01(\bR\x05short\"_\n" +
 	"\aPlanDay\x12\x10\n" +
 	"\x03day\x18\x01 \x01(\tR\x03day\x12\x14\n" +
 	"\x05hours\x18\x02 \x01(\x01R\x05hours\x12,\n" +
@@ -6541,29 +6847,33 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x17\n" +
 	"\aends_on\x18\x03 \x01(\tR\x06endsOn\x12\x19\n" +
 	"\btask_ids\x18\x04 \x03(\tR\ataskIds\x12\x15\n" +
-	"\x06due_on\x18\x05 \x01(\tR\x05dueOn\"f\n" +
+	"\x06due_on\x18\x05 \x01(\tR\x05dueOn\"\x92\x01\n" +
 	"\x0fGetChainRequest\x12\x17\n" +
 	"\aroot_id\x18\x01 \x01(\tR\x06rootId\x12\x1b\n" +
 	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x03 \x01(\tR\tpageToken\"\xab\x01\n" +
+	"page_token\x18\x03 \x01(\tR\tpageToken\x12*\n" +
+	"\x04view\x18\x04 \x01(\x0e2\x16.ahto.task.v1.TaskViewR\x04view\"\xc1\x01\n" +
 	"\x10GetChainResponse\x12(\n" +
 	"\x05tasks\x18\x01 \x03(\v2\x12.ahto.task.v1.TaskR\x05tasks\x12\x14\n" +
 	"\x05hours\x18\x02 \x01(\x01R\x05hours\x12\x1b\n" +
 	"\tcycle_ids\x18\x03 \x03(\tR\bcycleIds\x12&\n" +
 	"\x0fnext_page_token\x18\x04 \x01(\tR\rnextPageToken\x12\x12\n" +
-	"\x04hint\x18\x05 \x01(\tR\x04hint\"\xa5\x01\n" +
+	"\x04hint\x18\x05 \x01(\tR\x04hint\x12\x14\n" +
+	"\x05short\x18\x06 \x01(\bR\x05short\"\xd1\x01\n" +
 	"\x0fListLateRequest\x12\x17\n" +
 	"\aroot_id\x18\x01 \x01(\tR\x06rootId\x12\"\n" +
 	"\rhours_per_day\x18\x02 \x01(\x01R\vhoursPerDay\x12\x19\n" +
 	"\bstart_on\x18\x03 \x01(\tR\astartOn\x12\x1b\n" +
 	"\tpage_size\x18\x04 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x05 \x01(\tR\tpageToken\"x\n" +
+	"page_token\x18\x05 \x01(\tR\tpageToken\x12*\n" +
+	"\x04view\x18\x06 \x01(\x0e2\x16.ahto.task.v1.TaskViewR\x04view\"\x8e\x01\n" +
 	"\x10ListLateResponse\x12(\n" +
 	"\x05tasks\x18\x01 \x03(\v2\x12.ahto.task.v1.MissR\x05tasks\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x12\n" +
-	"\x04hint\x18\x03 \x01(\tR\x04hint\"r\n" +
+	"\x04hint\x18\x03 \x01(\tR\x04hint\x12\x14\n" +
+	"\x05short\x18\x04 \x01(\bR\x05short\"r\n" +
 	"\x11WatchTasksRequest\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x1b\n" +
 	"\tafter_hlc\x18\x02 \x01(\tR\bafterHlc\x12'\n" +
@@ -6757,7 +7067,11 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\fOP_KIND_LINK\x10\x05\x12\x12\n" +
 	"\x0eOP_KIND_UNLINK\x10\x06\x12\x13\n" +
 	"\x0fOP_KIND_COMMENT\x10\a\x12\x12\n" +
-	"\x0eOP_KIND_DELETE\x10\b2\xc4\x17\n" +
+	"\x0eOP_KIND_DELETE\x10\b*O\n" +
+	"\bTaskView\x12\x19\n" +
+	"\x15TASK_VIEW_UNSPECIFIED\x10\x00\x12\x13\n" +
+	"\x0fTASK_VIEW_SHORT\x10\x01\x12\x13\n" +
+	"\x0fTASK_VIEW_WHOLE\x10\x022\xc4\x17\n" +
 	"\vTaskService\x12f\n" +
 	"\tListTasks\x12\x1e.ahto.task.v1.ListTasksRequest\x1a\x1f.ahto.task.v1.ListTasksResponse\"\x18\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\v\x12\t/v1/tasks\x90\x02\x01\x12e\n" +
 	"\aGetTask\x12\x1c.ahto.task.v1.GetTaskRequest\x1a\x1d.ahto.task.v1.GetTaskResponse\"\x1d\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x10\x12\x0e/v1/tasks/{id}\x90\x02\x01\x12e\n" +
@@ -6804,223 +7118,235 @@ func file_ahto_task_v1_task_proto_rawDescGZIP() []byte {
 	return file_ahto_task_v1_task_proto_rawDescData
 }
 
-var file_ahto_task_v1_task_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_ahto_task_v1_task_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
 var file_ahto_task_v1_task_proto_msgTypes = make([]protoimpl.MessageInfo, 74)
 var file_ahto_task_v1_task_proto_goTypes = []any{
 	(State)(0),                      // 0: ahto.task.v1.State
 	(LinkKind)(0),                   // 1: ahto.task.v1.LinkKind
 	(OpKind)(0),                     // 2: ahto.task.v1.OpKind
-	(*Task)(nil),                    // 3: ahto.task.v1.Task
-	(*FormPoint)(nil),               // 4: ahto.task.v1.FormPoint
-	(*IssueRef)(nil),                // 5: ahto.task.v1.IssueRef
-	(*IssueObserved)(nil),           // 6: ahto.task.v1.IssueObserved
-	(*Rollup)(nil),                  // 7: ahto.task.v1.Rollup
-	(*Link)(nil),                    // 8: ahto.task.v1.Link
-	(*Op)(nil),                      // 9: ahto.task.v1.Op
-	(*Refusal)(nil),                 // 10: ahto.task.v1.Refusal
-	(*Conflict)(nil),                // 11: ahto.task.v1.Conflict
-	(*ListTasksRequest)(nil),        // 12: ahto.task.v1.ListTasksRequest
-	(*ListTasksResponse)(nil),       // 13: ahto.task.v1.ListTasksResponse
-	(*GetTaskRequest)(nil),          // 14: ahto.task.v1.GetTaskRequest
-	(*GetTaskResponse)(nil),         // 15: ahto.task.v1.GetTaskResponse
-	(*GetTreeRequest)(nil),          // 16: ahto.task.v1.GetTreeRequest
-	(*GetTreeResponse)(nil),         // 17: ahto.task.v1.GetTreeResponse
-	(*TreeNode)(nil),                // 18: ahto.task.v1.TreeNode
-	(*AddTaskRequest)(nil),          // 19: ahto.task.v1.AddTaskRequest
-	(*AddTaskResponse)(nil),         // 20: ahto.task.v1.AddTaskResponse
-	(*CreateTaskIssueRequest)(nil),  // 21: ahto.task.v1.CreateTaskIssueRequest
-	(*CreateTaskIssueResponse)(nil), // 22: ahto.task.v1.CreateTaskIssueResponse
-	(*UpdateTaskRequest)(nil),       // 23: ahto.task.v1.UpdateTaskRequest
-	(*UpdateTaskResponse)(nil),      // 24: ahto.task.v1.UpdateTaskResponse
-	(*SyncIssuesRequest)(nil),       // 25: ahto.task.v1.SyncIssuesRequest
-	(*SyncIssuesResponse)(nil),      // 26: ahto.task.v1.SyncIssuesResponse
-	(*MoveTaskRequest)(nil),         // 27: ahto.task.v1.MoveTaskRequest
-	(*MoveTaskResponse)(nil),        // 28: ahto.task.v1.MoveTaskResponse
-	(*SetStateRequest)(nil),         // 29: ahto.task.v1.SetStateRequest
-	(*SetStateResponse)(nil),        // 30: ahto.task.v1.SetStateResponse
-	(*AddLinkRequest)(nil),          // 31: ahto.task.v1.AddLinkRequest
-	(*AddLinkResponse)(nil),         // 32: ahto.task.v1.AddLinkResponse
-	(*RemoveLinkRequest)(nil),       // 33: ahto.task.v1.RemoveLinkRequest
-	(*RemoveLinkResponse)(nil),      // 34: ahto.task.v1.RemoveLinkResponse
-	(*AddCommentRequest)(nil),       // 35: ahto.task.v1.AddCommentRequest
-	(*AddCommentResponse)(nil),      // 36: ahto.task.v1.AddCommentResponse
-	(*RemoveTaskRequest)(nil),       // 37: ahto.task.v1.RemoveTaskRequest
-	(*RemoveTaskResponse)(nil),      // 38: ahto.task.v1.RemoveTaskResponse
-	(*ListHistoryRequest)(nil),      // 39: ahto.task.v1.ListHistoryRequest
-	(*ListHistoryResponse)(nil),     // 40: ahto.task.v1.ListHistoryResponse
-	(*ListNextRequest)(nil),         // 41: ahto.task.v1.ListNextRequest
-	(*ListNextResponse)(nil),        // 42: ahto.task.v1.ListNextResponse
-	(*PlanTasksRequest)(nil),        // 43: ahto.task.v1.PlanTasksRequest
-	(*PlanTasksResponse)(nil),       // 44: ahto.task.v1.PlanTasksResponse
-	(*PlanDay)(nil),                 // 45: ahto.task.v1.PlanDay
-	(*PlanItem)(nil),                // 46: ahto.task.v1.PlanItem
-	(*Miss)(nil),                    // 47: ahto.task.v1.Miss
-	(*GetChainRequest)(nil),         // 48: ahto.task.v1.GetChainRequest
-	(*GetChainResponse)(nil),        // 49: ahto.task.v1.GetChainResponse
-	(*ListLateRequest)(nil),         // 50: ahto.task.v1.ListLateRequest
-	(*ListLateResponse)(nil),        // 51: ahto.task.v1.ListLateResponse
-	(*WatchTasksRequest)(nil),       // 52: ahto.task.v1.WatchTasksRequest
-	(*WatchTasksResponse)(nil),      // 53: ahto.task.v1.WatchTasksResponse
-	(*ExportRequest)(nil),           // 54: ahto.task.v1.ExportRequest
-	(*ExportResponse)(nil),          // 55: ahto.task.v1.ExportResponse
-	(*TaskExport)(nil),              // 56: ahto.task.v1.TaskExport
-	(*ImportRequest)(nil),           // 57: ahto.task.v1.ImportRequest
-	(*ImportResponse)(nil),          // 58: ahto.task.v1.ImportResponse
-	(*Role)(nil),                    // 59: ahto.task.v1.Role
-	(*RoleChild)(nil),               // 60: ahto.task.v1.RoleChild
-	(*RoleConflict)(nil),            // 61: ahto.task.v1.RoleConflict
-	(*RoleHolder)(nil),              // 62: ahto.task.v1.RoleHolder
-	(*RoleLease)(nil),               // 63: ahto.task.v1.RoleLease
-	(*RoleRef)(nil),                 // 64: ahto.task.v1.RoleRef
-	(*RoleWhen)(nil),                // 65: ahto.task.v1.RoleWhen
-	(*RoleEntry)(nil),               // 66: ahto.task.v1.RoleEntry
-	(*ClaimRoleRequest)(nil),        // 67: ahto.task.v1.ClaimRoleRequest
-	(*ClaimRoleResponse)(nil),       // 68: ahto.task.v1.ClaimRoleResponse
-	(*ReleaseRoleRequest)(nil),      // 69: ahto.task.v1.ReleaseRoleRequest
-	(*ReleaseRoleResponse)(nil),     // 70: ahto.task.v1.ReleaseRoleResponse
-	(*TakeOverRoleRequest)(nil),     // 71: ahto.task.v1.TakeOverRoleRequest
-	(*TakeOverRoleResponse)(nil),    // 72: ahto.task.v1.TakeOverRoleResponse
-	(*NoteRoleRequest)(nil),         // 73: ahto.task.v1.NoteRoleRequest
-	(*NoteRoleResponse)(nil),        // 74: ahto.task.v1.NoteRoleResponse
-	(*GetRoleRequest)(nil),          // 75: ahto.task.v1.GetRoleRequest
-	(*GetRoleResponse)(nil),         // 76: ahto.task.v1.GetRoleResponse
-	(*timestamppb.Timestamp)(nil),   // 77: google.protobuf.Timestamp
-	(*fieldmaskpb.FieldMask)(nil),   // 78: google.protobuf.FieldMask
+	(TaskView)(0),                   // 3: ahto.task.v1.TaskView
+	(*Task)(nil),                    // 4: ahto.task.v1.Task
+	(*FormPoint)(nil),               // 5: ahto.task.v1.FormPoint
+	(*IssueRef)(nil),                // 6: ahto.task.v1.IssueRef
+	(*IssueObserved)(nil),           // 7: ahto.task.v1.IssueObserved
+	(*Rollup)(nil),                  // 8: ahto.task.v1.Rollup
+	(*Link)(nil),                    // 9: ahto.task.v1.Link
+	(*Op)(nil),                      // 10: ahto.task.v1.Op
+	(*Refusal)(nil),                 // 11: ahto.task.v1.Refusal
+	(*Conflict)(nil),                // 12: ahto.task.v1.Conflict
+	(*ListTasksRequest)(nil),        // 13: ahto.task.v1.ListTasksRequest
+	(*ListTasksResponse)(nil),       // 14: ahto.task.v1.ListTasksResponse
+	(*GetTaskRequest)(nil),          // 15: ahto.task.v1.GetTaskRequest
+	(*GetTaskResponse)(nil),         // 16: ahto.task.v1.GetTaskResponse
+	(*GetTreeRequest)(nil),          // 17: ahto.task.v1.GetTreeRequest
+	(*GetTreeResponse)(nil),         // 18: ahto.task.v1.GetTreeResponse
+	(*TreeNode)(nil),                // 19: ahto.task.v1.TreeNode
+	(*AddTaskRequest)(nil),          // 20: ahto.task.v1.AddTaskRequest
+	(*AddTaskResponse)(nil),         // 21: ahto.task.v1.AddTaskResponse
+	(*CreateTaskIssueRequest)(nil),  // 22: ahto.task.v1.CreateTaskIssueRequest
+	(*CreateTaskIssueResponse)(nil), // 23: ahto.task.v1.CreateTaskIssueResponse
+	(*UpdateTaskRequest)(nil),       // 24: ahto.task.v1.UpdateTaskRequest
+	(*UpdateTaskResponse)(nil),      // 25: ahto.task.v1.UpdateTaskResponse
+	(*SyncIssuesRequest)(nil),       // 26: ahto.task.v1.SyncIssuesRequest
+	(*SyncIssuesResponse)(nil),      // 27: ahto.task.v1.SyncIssuesResponse
+	(*MoveTaskRequest)(nil),         // 28: ahto.task.v1.MoveTaskRequest
+	(*MoveTaskResponse)(nil),        // 29: ahto.task.v1.MoveTaskResponse
+	(*SetStateRequest)(nil),         // 30: ahto.task.v1.SetStateRequest
+	(*SetStateResponse)(nil),        // 31: ahto.task.v1.SetStateResponse
+	(*AddLinkRequest)(nil),          // 32: ahto.task.v1.AddLinkRequest
+	(*AddLinkResponse)(nil),         // 33: ahto.task.v1.AddLinkResponse
+	(*RemoveLinkRequest)(nil),       // 34: ahto.task.v1.RemoveLinkRequest
+	(*RemoveLinkResponse)(nil),      // 35: ahto.task.v1.RemoveLinkResponse
+	(*AddCommentRequest)(nil),       // 36: ahto.task.v1.AddCommentRequest
+	(*AddCommentResponse)(nil),      // 37: ahto.task.v1.AddCommentResponse
+	(*RemoveTaskRequest)(nil),       // 38: ahto.task.v1.RemoveTaskRequest
+	(*RemoveTaskResponse)(nil),      // 39: ahto.task.v1.RemoveTaskResponse
+	(*ListHistoryRequest)(nil),      // 40: ahto.task.v1.ListHistoryRequest
+	(*ListHistoryResponse)(nil),     // 41: ahto.task.v1.ListHistoryResponse
+	(*ListNextRequest)(nil),         // 42: ahto.task.v1.ListNextRequest
+	(*ListNextResponse)(nil),        // 43: ahto.task.v1.ListNextResponse
+	(*PlanTasksRequest)(nil),        // 44: ahto.task.v1.PlanTasksRequest
+	(*PlanTasksResponse)(nil),       // 45: ahto.task.v1.PlanTasksResponse
+	(*PlanDay)(nil),                 // 46: ahto.task.v1.PlanDay
+	(*PlanItem)(nil),                // 47: ahto.task.v1.PlanItem
+	(*Miss)(nil),                    // 48: ahto.task.v1.Miss
+	(*GetChainRequest)(nil),         // 49: ahto.task.v1.GetChainRequest
+	(*GetChainResponse)(nil),        // 50: ahto.task.v1.GetChainResponse
+	(*ListLateRequest)(nil),         // 51: ahto.task.v1.ListLateRequest
+	(*ListLateResponse)(nil),        // 52: ahto.task.v1.ListLateResponse
+	(*WatchTasksRequest)(nil),       // 53: ahto.task.v1.WatchTasksRequest
+	(*WatchTasksResponse)(nil),      // 54: ahto.task.v1.WatchTasksResponse
+	(*ExportRequest)(nil),           // 55: ahto.task.v1.ExportRequest
+	(*ExportResponse)(nil),          // 56: ahto.task.v1.ExportResponse
+	(*TaskExport)(nil),              // 57: ahto.task.v1.TaskExport
+	(*ImportRequest)(nil),           // 58: ahto.task.v1.ImportRequest
+	(*ImportResponse)(nil),          // 59: ahto.task.v1.ImportResponse
+	(*Role)(nil),                    // 60: ahto.task.v1.Role
+	(*RoleChild)(nil),               // 61: ahto.task.v1.RoleChild
+	(*RoleConflict)(nil),            // 62: ahto.task.v1.RoleConflict
+	(*RoleHolder)(nil),              // 63: ahto.task.v1.RoleHolder
+	(*RoleLease)(nil),               // 64: ahto.task.v1.RoleLease
+	(*RoleRef)(nil),                 // 65: ahto.task.v1.RoleRef
+	(*RoleWhen)(nil),                // 66: ahto.task.v1.RoleWhen
+	(*RoleEntry)(nil),               // 67: ahto.task.v1.RoleEntry
+	(*ClaimRoleRequest)(nil),        // 68: ahto.task.v1.ClaimRoleRequest
+	(*ClaimRoleResponse)(nil),       // 69: ahto.task.v1.ClaimRoleResponse
+	(*ReleaseRoleRequest)(nil),      // 70: ahto.task.v1.ReleaseRoleRequest
+	(*ReleaseRoleResponse)(nil),     // 71: ahto.task.v1.ReleaseRoleResponse
+	(*TakeOverRoleRequest)(nil),     // 72: ahto.task.v1.TakeOverRoleRequest
+	(*TakeOverRoleResponse)(nil),    // 73: ahto.task.v1.TakeOverRoleResponse
+	(*NoteRoleRequest)(nil),         // 74: ahto.task.v1.NoteRoleRequest
+	(*NoteRoleResponse)(nil),        // 75: ahto.task.v1.NoteRoleResponse
+	(*GetRoleRequest)(nil),          // 76: ahto.task.v1.GetRoleRequest
+	(*GetRoleResponse)(nil),         // 77: ahto.task.v1.GetRoleResponse
+	(*timestamppb.Timestamp)(nil),   // 78: google.protobuf.Timestamp
+	(*fieldmaskpb.FieldMask)(nil),   // 79: google.protobuf.FieldMask
 }
 var file_ahto_task_v1_task_proto_depIdxs = []int32{
 	0,   // 0: ahto.task.v1.Task.state:type_name -> ahto.task.v1.State
-	77,  // 1: ahto.task.v1.Task.created_at:type_name -> google.protobuf.Timestamp
-	77,  // 2: ahto.task.v1.Task.updated_at:type_name -> google.protobuf.Timestamp
-	5,   // 3: ahto.task.v1.Task.issue:type_name -> ahto.task.v1.IssueRef
-	6,   // 4: ahto.task.v1.IssueRef.observed:type_name -> ahto.task.v1.IssueObserved
-	77,  // 5: ahto.task.v1.IssueObserved.read_at:type_name -> google.protobuf.Timestamp
-	77,  // 6: ahto.task.v1.IssueObserved.synced_at:type_name -> google.protobuf.Timestamp
+	78,  // 1: ahto.task.v1.Task.created_at:type_name -> google.protobuf.Timestamp
+	78,  // 2: ahto.task.v1.Task.updated_at:type_name -> google.protobuf.Timestamp
+	6,   // 3: ahto.task.v1.Task.issue:type_name -> ahto.task.v1.IssueRef
+	7,   // 4: ahto.task.v1.IssueRef.observed:type_name -> ahto.task.v1.IssueObserved
+	78,  // 5: ahto.task.v1.IssueObserved.read_at:type_name -> google.protobuf.Timestamp
+	78,  // 6: ahto.task.v1.IssueObserved.synced_at:type_name -> google.protobuf.Timestamp
 	1,   // 7: ahto.task.v1.Link.kind:type_name -> ahto.task.v1.LinkKind
 	0,   // 8: ahto.task.v1.Link.state:type_name -> ahto.task.v1.State
 	2,   // 9: ahto.task.v1.Op.kind:type_name -> ahto.task.v1.OpKind
-	77,  // 10: ahto.task.v1.Op.at:type_name -> google.protobuf.Timestamp
-	4,   // 11: ahto.task.v1.Refusal.points:type_name -> ahto.task.v1.FormPoint
-	3,   // 12: ahto.task.v1.Conflict.current:type_name -> ahto.task.v1.Task
+	78,  // 10: ahto.task.v1.Op.at:type_name -> google.protobuf.Timestamp
+	5,   // 11: ahto.task.v1.Refusal.points:type_name -> ahto.task.v1.FormPoint
+	4,   // 12: ahto.task.v1.Conflict.current:type_name -> ahto.task.v1.Task
 	0,   // 13: ahto.task.v1.ListTasksRequest.states:type_name -> ahto.task.v1.State
-	3,   // 14: ahto.task.v1.ListTasksResponse.tasks:type_name -> ahto.task.v1.Task
-	3,   // 15: ahto.task.v1.GetTaskResponse.task:type_name -> ahto.task.v1.Task
-	3,   // 16: ahto.task.v1.GetTaskResponse.path:type_name -> ahto.task.v1.Task
-	7,   // 17: ahto.task.v1.GetTaskResponse.rollup:type_name -> ahto.task.v1.Rollup
-	8,   // 18: ahto.task.v1.GetTaskResponse.links:type_name -> ahto.task.v1.Link
-	18,  // 19: ahto.task.v1.GetTreeResponse.nodes:type_name -> ahto.task.v1.TreeNode
-	3,   // 20: ahto.task.v1.TreeNode.task:type_name -> ahto.task.v1.Task
-	7,   // 21: ahto.task.v1.TreeNode.rollup:type_name -> ahto.task.v1.Rollup
-	0,   // 22: ahto.task.v1.AddTaskRequest.state:type_name -> ahto.task.v1.State
-	5,   // 23: ahto.task.v1.AddTaskRequest.issue:type_name -> ahto.task.v1.IssueRef
-	3,   // 24: ahto.task.v1.AddTaskResponse.task:type_name -> ahto.task.v1.Task
-	4,   // 25: ahto.task.v1.AddTaskResponse.points:type_name -> ahto.task.v1.FormPoint
-	3,   // 26: ahto.task.v1.CreateTaskIssueResponse.task:type_name -> ahto.task.v1.Task
-	3,   // 27: ahto.task.v1.UpdateTaskRequest.task:type_name -> ahto.task.v1.Task
-	78,  // 28: ahto.task.v1.UpdateTaskRequest.update_mask:type_name -> google.protobuf.FieldMask
-	3,   // 29: ahto.task.v1.UpdateTaskResponse.task:type_name -> ahto.task.v1.Task
-	4,   // 30: ahto.task.v1.UpdateTaskResponse.points:type_name -> ahto.task.v1.FormPoint
-	3,   // 31: ahto.task.v1.MoveTaskResponse.task:type_name -> ahto.task.v1.Task
-	0,   // 32: ahto.task.v1.SetStateRequest.state:type_name -> ahto.task.v1.State
-	3,   // 33: ahto.task.v1.SetStateResponse.task:type_name -> ahto.task.v1.Task
-	4,   // 34: ahto.task.v1.SetStateResponse.points:type_name -> ahto.task.v1.FormPoint
-	1,   // 35: ahto.task.v1.AddLinkRequest.kind:type_name -> ahto.task.v1.LinkKind
-	8,   // 36: ahto.task.v1.AddLinkResponse.link:type_name -> ahto.task.v1.Link
-	1,   // 37: ahto.task.v1.RemoveLinkRequest.kind:type_name -> ahto.task.v1.LinkKind
-	9,   // 38: ahto.task.v1.AddCommentResponse.op:type_name -> ahto.task.v1.Op
-	2,   // 39: ahto.task.v1.ListHistoryRequest.kinds:type_name -> ahto.task.v1.OpKind
-	9,   // 40: ahto.task.v1.ListHistoryResponse.ops:type_name -> ahto.task.v1.Op
-	3,   // 41: ahto.task.v1.ListNextResponse.tasks:type_name -> ahto.task.v1.Task
-	45,  // 42: ahto.task.v1.PlanTasksResponse.days:type_name -> ahto.task.v1.PlanDay
-	47,  // 43: ahto.task.v1.PlanTasksResponse.misses:type_name -> ahto.task.v1.Miss
-	46,  // 44: ahto.task.v1.PlanDay.items:type_name -> ahto.task.v1.PlanItem
-	3,   // 45: ahto.task.v1.Miss.task:type_name -> ahto.task.v1.Task
-	3,   // 46: ahto.task.v1.GetChainResponse.tasks:type_name -> ahto.task.v1.Task
-	47,  // 47: ahto.task.v1.ListLateResponse.tasks:type_name -> ahto.task.v1.Miss
-	9,   // 48: ahto.task.v1.WatchTasksResponse.op:type_name -> ahto.task.v1.Op
-	56,  // 49: ahto.task.v1.ExportResponse.export:type_name -> ahto.task.v1.TaskExport
-	77,  // 50: ahto.task.v1.TaskExport.exported_at:type_name -> google.protobuf.Timestamp
-	9,   // 51: ahto.task.v1.TaskExport.ops:type_name -> ahto.task.v1.Op
-	56,  // 52: ahto.task.v1.ImportRequest.export:type_name -> ahto.task.v1.TaskExport
-	62,  // 53: ahto.task.v1.Role.holder:type_name -> ahto.task.v1.RoleHolder
-	63,  // 54: ahto.task.v1.Role.lease:type_name -> ahto.task.v1.RoleLease
-	66,  // 55: ahto.task.v1.Role.entries:type_name -> ahto.task.v1.RoleEntry
-	61,  // 56: ahto.task.v1.Role.conflict:type_name -> ahto.task.v1.RoleConflict
-	60,  // 57: ahto.task.v1.Role.children:type_name -> ahto.task.v1.RoleChild
-	63,  // 58: ahto.task.v1.RoleChild.lease:type_name -> ahto.task.v1.RoleLease
-	77,  // 59: ahto.task.v1.RoleChild.last_note_at:type_name -> google.protobuf.Timestamp
-	77,  // 60: ahto.task.v1.RoleHolder.since:type_name -> google.protobuf.Timestamp
-	77,  // 61: ahto.task.v1.RoleLease.until:type_name -> google.protobuf.Timestamp
-	77,  // 62: ahto.task.v1.RoleLease.seen_at:type_name -> google.protobuf.Timestamp
-	64,  // 63: ahto.task.v1.RoleEntry.refs:type_name -> ahto.task.v1.RoleRef
-	77,  // 64: ahto.task.v1.RoleEntry.at:type_name -> google.protobuf.Timestamp
-	65,  // 65: ahto.task.v1.RoleEntry.when:type_name -> ahto.task.v1.RoleWhen
-	77,  // 66: ahto.task.v1.RoleEntry.expires_at:type_name -> google.protobuf.Timestamp
-	59,  // 67: ahto.task.v1.ClaimRoleResponse.role:type_name -> ahto.task.v1.Role
-	59,  // 68: ahto.task.v1.ReleaseRoleResponse.role:type_name -> ahto.task.v1.Role
-	67,  // 69: ahto.task.v1.TakeOverRoleRequest.claim:type_name -> ahto.task.v1.ClaimRoleRequest
-	59,  // 70: ahto.task.v1.TakeOverRoleResponse.role:type_name -> ahto.task.v1.Role
-	64,  // 71: ahto.task.v1.NoteRoleRequest.refs:type_name -> ahto.task.v1.RoleRef
-	65,  // 72: ahto.task.v1.NoteRoleRequest.when:type_name -> ahto.task.v1.RoleWhen
-	77,  // 73: ahto.task.v1.NoteRoleRequest.expires_at:type_name -> google.protobuf.Timestamp
-	66,  // 74: ahto.task.v1.NoteRoleResponse.entry:type_name -> ahto.task.v1.RoleEntry
-	59,  // 75: ahto.task.v1.GetRoleResponse.role:type_name -> ahto.task.v1.Role
-	12,  // 76: ahto.task.v1.TaskService.ListTasks:input_type -> ahto.task.v1.ListTasksRequest
-	14,  // 77: ahto.task.v1.TaskService.GetTask:input_type -> ahto.task.v1.GetTaskRequest
-	16,  // 78: ahto.task.v1.TaskService.GetTree:input_type -> ahto.task.v1.GetTreeRequest
-	19,  // 79: ahto.task.v1.TaskService.AddTask:input_type -> ahto.task.v1.AddTaskRequest
-	23,  // 80: ahto.task.v1.TaskService.UpdateTask:input_type -> ahto.task.v1.UpdateTaskRequest
-	27,  // 81: ahto.task.v1.TaskService.MoveTask:input_type -> ahto.task.v1.MoveTaskRequest
-	29,  // 82: ahto.task.v1.TaskService.SetState:input_type -> ahto.task.v1.SetStateRequest
-	31,  // 83: ahto.task.v1.TaskService.AddLink:input_type -> ahto.task.v1.AddLinkRequest
-	33,  // 84: ahto.task.v1.TaskService.RemoveLink:input_type -> ahto.task.v1.RemoveLinkRequest
-	35,  // 85: ahto.task.v1.TaskService.AddComment:input_type -> ahto.task.v1.AddCommentRequest
-	37,  // 86: ahto.task.v1.TaskService.RemoveTask:input_type -> ahto.task.v1.RemoveTaskRequest
-	39,  // 87: ahto.task.v1.TaskService.ListHistory:input_type -> ahto.task.v1.ListHistoryRequest
-	41,  // 88: ahto.task.v1.TaskService.ListNext:input_type -> ahto.task.v1.ListNextRequest
-	43,  // 89: ahto.task.v1.TaskService.PlanTasks:input_type -> ahto.task.v1.PlanTasksRequest
-	48,  // 90: ahto.task.v1.TaskService.GetChain:input_type -> ahto.task.v1.GetChainRequest
-	50,  // 91: ahto.task.v1.TaskService.ListLate:input_type -> ahto.task.v1.ListLateRequest
-	52,  // 92: ahto.task.v1.TaskService.WatchTasks:input_type -> ahto.task.v1.WatchTasksRequest
-	25,  // 93: ahto.task.v1.TaskService.SyncIssues:input_type -> ahto.task.v1.SyncIssuesRequest
-	21,  // 94: ahto.task.v1.TaskService.CreateTaskIssue:input_type -> ahto.task.v1.CreateTaskIssueRequest
-	54,  // 95: ahto.task.v1.TaskService.Export:input_type -> ahto.task.v1.ExportRequest
-	57,  // 96: ahto.task.v1.TaskService.Import:input_type -> ahto.task.v1.ImportRequest
-	67,  // 97: ahto.task.v1.TaskService.ClaimRole:input_type -> ahto.task.v1.ClaimRoleRequest
-	69,  // 98: ahto.task.v1.TaskService.ReleaseRole:input_type -> ahto.task.v1.ReleaseRoleRequest
-	71,  // 99: ahto.task.v1.TaskService.TakeOverRole:input_type -> ahto.task.v1.TakeOverRoleRequest
-	73,  // 100: ahto.task.v1.TaskService.NoteRole:input_type -> ahto.task.v1.NoteRoleRequest
-	75,  // 101: ahto.task.v1.TaskService.GetRole:input_type -> ahto.task.v1.GetRoleRequest
-	13,  // 102: ahto.task.v1.TaskService.ListTasks:output_type -> ahto.task.v1.ListTasksResponse
-	15,  // 103: ahto.task.v1.TaskService.GetTask:output_type -> ahto.task.v1.GetTaskResponse
-	17,  // 104: ahto.task.v1.TaskService.GetTree:output_type -> ahto.task.v1.GetTreeResponse
-	20,  // 105: ahto.task.v1.TaskService.AddTask:output_type -> ahto.task.v1.AddTaskResponse
-	24,  // 106: ahto.task.v1.TaskService.UpdateTask:output_type -> ahto.task.v1.UpdateTaskResponse
-	28,  // 107: ahto.task.v1.TaskService.MoveTask:output_type -> ahto.task.v1.MoveTaskResponse
-	30,  // 108: ahto.task.v1.TaskService.SetState:output_type -> ahto.task.v1.SetStateResponse
-	32,  // 109: ahto.task.v1.TaskService.AddLink:output_type -> ahto.task.v1.AddLinkResponse
-	34,  // 110: ahto.task.v1.TaskService.RemoveLink:output_type -> ahto.task.v1.RemoveLinkResponse
-	36,  // 111: ahto.task.v1.TaskService.AddComment:output_type -> ahto.task.v1.AddCommentResponse
-	38,  // 112: ahto.task.v1.TaskService.RemoveTask:output_type -> ahto.task.v1.RemoveTaskResponse
-	40,  // 113: ahto.task.v1.TaskService.ListHistory:output_type -> ahto.task.v1.ListHistoryResponse
-	42,  // 114: ahto.task.v1.TaskService.ListNext:output_type -> ahto.task.v1.ListNextResponse
-	44,  // 115: ahto.task.v1.TaskService.PlanTasks:output_type -> ahto.task.v1.PlanTasksResponse
-	49,  // 116: ahto.task.v1.TaskService.GetChain:output_type -> ahto.task.v1.GetChainResponse
-	51,  // 117: ahto.task.v1.TaskService.ListLate:output_type -> ahto.task.v1.ListLateResponse
-	53,  // 118: ahto.task.v1.TaskService.WatchTasks:output_type -> ahto.task.v1.WatchTasksResponse
-	26,  // 119: ahto.task.v1.TaskService.SyncIssues:output_type -> ahto.task.v1.SyncIssuesResponse
-	22,  // 120: ahto.task.v1.TaskService.CreateTaskIssue:output_type -> ahto.task.v1.CreateTaskIssueResponse
-	55,  // 121: ahto.task.v1.TaskService.Export:output_type -> ahto.task.v1.ExportResponse
-	58,  // 122: ahto.task.v1.TaskService.Import:output_type -> ahto.task.v1.ImportResponse
-	68,  // 123: ahto.task.v1.TaskService.ClaimRole:output_type -> ahto.task.v1.ClaimRoleResponse
-	70,  // 124: ahto.task.v1.TaskService.ReleaseRole:output_type -> ahto.task.v1.ReleaseRoleResponse
-	72,  // 125: ahto.task.v1.TaskService.TakeOverRole:output_type -> ahto.task.v1.TakeOverRoleResponse
-	74,  // 126: ahto.task.v1.TaskService.NoteRole:output_type -> ahto.task.v1.NoteRoleResponse
-	76,  // 127: ahto.task.v1.TaskService.GetRole:output_type -> ahto.task.v1.GetRoleResponse
-	102, // [102:128] is the sub-list for method output_type
-	76,  // [76:102] is the sub-list for method input_type
-	76,  // [76:76] is the sub-list for extension type_name
-	76,  // [76:76] is the sub-list for extension extendee
-	0,   // [0:76] is the sub-list for field type_name
+	3,   // 14: ahto.task.v1.ListTasksRequest.view:type_name -> ahto.task.v1.TaskView
+	4,   // 15: ahto.task.v1.ListTasksResponse.tasks:type_name -> ahto.task.v1.Task
+	4,   // 16: ahto.task.v1.GetTaskResponse.task:type_name -> ahto.task.v1.Task
+	4,   // 17: ahto.task.v1.GetTaskResponse.path:type_name -> ahto.task.v1.Task
+	8,   // 18: ahto.task.v1.GetTaskResponse.rollup:type_name -> ahto.task.v1.Rollup
+	9,   // 19: ahto.task.v1.GetTaskResponse.links:type_name -> ahto.task.v1.Link
+	3,   // 20: ahto.task.v1.GetTreeRequest.view:type_name -> ahto.task.v1.TaskView
+	19,  // 21: ahto.task.v1.GetTreeResponse.nodes:type_name -> ahto.task.v1.TreeNode
+	4,   // 22: ahto.task.v1.TreeNode.task:type_name -> ahto.task.v1.Task
+	8,   // 23: ahto.task.v1.TreeNode.rollup:type_name -> ahto.task.v1.Rollup
+	0,   // 24: ahto.task.v1.AddTaskRequest.state:type_name -> ahto.task.v1.State
+	6,   // 25: ahto.task.v1.AddTaskRequest.issue:type_name -> ahto.task.v1.IssueRef
+	3,   // 26: ahto.task.v1.AddTaskRequest.view:type_name -> ahto.task.v1.TaskView
+	4,   // 27: ahto.task.v1.AddTaskResponse.task:type_name -> ahto.task.v1.Task
+	5,   // 28: ahto.task.v1.AddTaskResponse.points:type_name -> ahto.task.v1.FormPoint
+	3,   // 29: ahto.task.v1.CreateTaskIssueRequest.view:type_name -> ahto.task.v1.TaskView
+	4,   // 30: ahto.task.v1.CreateTaskIssueResponse.task:type_name -> ahto.task.v1.Task
+	4,   // 31: ahto.task.v1.UpdateTaskRequest.task:type_name -> ahto.task.v1.Task
+	79,  // 32: ahto.task.v1.UpdateTaskRequest.update_mask:type_name -> google.protobuf.FieldMask
+	3,   // 33: ahto.task.v1.UpdateTaskRequest.view:type_name -> ahto.task.v1.TaskView
+	4,   // 34: ahto.task.v1.UpdateTaskResponse.task:type_name -> ahto.task.v1.Task
+	5,   // 35: ahto.task.v1.UpdateTaskResponse.points:type_name -> ahto.task.v1.FormPoint
+	3,   // 36: ahto.task.v1.MoveTaskRequest.view:type_name -> ahto.task.v1.TaskView
+	4,   // 37: ahto.task.v1.MoveTaskResponse.task:type_name -> ahto.task.v1.Task
+	0,   // 38: ahto.task.v1.SetStateRequest.state:type_name -> ahto.task.v1.State
+	3,   // 39: ahto.task.v1.SetStateRequest.view:type_name -> ahto.task.v1.TaskView
+	4,   // 40: ahto.task.v1.SetStateResponse.task:type_name -> ahto.task.v1.Task
+	5,   // 41: ahto.task.v1.SetStateResponse.points:type_name -> ahto.task.v1.FormPoint
+	1,   // 42: ahto.task.v1.AddLinkRequest.kind:type_name -> ahto.task.v1.LinkKind
+	9,   // 43: ahto.task.v1.AddLinkResponse.link:type_name -> ahto.task.v1.Link
+	1,   // 44: ahto.task.v1.RemoveLinkRequest.kind:type_name -> ahto.task.v1.LinkKind
+	10,  // 45: ahto.task.v1.AddCommentResponse.op:type_name -> ahto.task.v1.Op
+	2,   // 46: ahto.task.v1.ListHistoryRequest.kinds:type_name -> ahto.task.v1.OpKind
+	10,  // 47: ahto.task.v1.ListHistoryResponse.ops:type_name -> ahto.task.v1.Op
+	3,   // 48: ahto.task.v1.ListNextRequest.view:type_name -> ahto.task.v1.TaskView
+	4,   // 49: ahto.task.v1.ListNextResponse.tasks:type_name -> ahto.task.v1.Task
+	3,   // 50: ahto.task.v1.PlanTasksRequest.view:type_name -> ahto.task.v1.TaskView
+	46,  // 51: ahto.task.v1.PlanTasksResponse.days:type_name -> ahto.task.v1.PlanDay
+	48,  // 52: ahto.task.v1.PlanTasksResponse.misses:type_name -> ahto.task.v1.Miss
+	47,  // 53: ahto.task.v1.PlanDay.items:type_name -> ahto.task.v1.PlanItem
+	4,   // 54: ahto.task.v1.Miss.task:type_name -> ahto.task.v1.Task
+	3,   // 55: ahto.task.v1.GetChainRequest.view:type_name -> ahto.task.v1.TaskView
+	4,   // 56: ahto.task.v1.GetChainResponse.tasks:type_name -> ahto.task.v1.Task
+	3,   // 57: ahto.task.v1.ListLateRequest.view:type_name -> ahto.task.v1.TaskView
+	48,  // 58: ahto.task.v1.ListLateResponse.tasks:type_name -> ahto.task.v1.Miss
+	10,  // 59: ahto.task.v1.WatchTasksResponse.op:type_name -> ahto.task.v1.Op
+	57,  // 60: ahto.task.v1.ExportResponse.export:type_name -> ahto.task.v1.TaskExport
+	78,  // 61: ahto.task.v1.TaskExport.exported_at:type_name -> google.protobuf.Timestamp
+	10,  // 62: ahto.task.v1.TaskExport.ops:type_name -> ahto.task.v1.Op
+	57,  // 63: ahto.task.v1.ImportRequest.export:type_name -> ahto.task.v1.TaskExport
+	63,  // 64: ahto.task.v1.Role.holder:type_name -> ahto.task.v1.RoleHolder
+	64,  // 65: ahto.task.v1.Role.lease:type_name -> ahto.task.v1.RoleLease
+	67,  // 66: ahto.task.v1.Role.entries:type_name -> ahto.task.v1.RoleEntry
+	62,  // 67: ahto.task.v1.Role.conflict:type_name -> ahto.task.v1.RoleConflict
+	61,  // 68: ahto.task.v1.Role.children:type_name -> ahto.task.v1.RoleChild
+	64,  // 69: ahto.task.v1.RoleChild.lease:type_name -> ahto.task.v1.RoleLease
+	78,  // 70: ahto.task.v1.RoleChild.last_note_at:type_name -> google.protobuf.Timestamp
+	78,  // 71: ahto.task.v1.RoleHolder.since:type_name -> google.protobuf.Timestamp
+	78,  // 72: ahto.task.v1.RoleLease.until:type_name -> google.protobuf.Timestamp
+	78,  // 73: ahto.task.v1.RoleLease.seen_at:type_name -> google.protobuf.Timestamp
+	65,  // 74: ahto.task.v1.RoleEntry.refs:type_name -> ahto.task.v1.RoleRef
+	78,  // 75: ahto.task.v1.RoleEntry.at:type_name -> google.protobuf.Timestamp
+	66,  // 76: ahto.task.v1.RoleEntry.when:type_name -> ahto.task.v1.RoleWhen
+	78,  // 77: ahto.task.v1.RoleEntry.expires_at:type_name -> google.protobuf.Timestamp
+	60,  // 78: ahto.task.v1.ClaimRoleResponse.role:type_name -> ahto.task.v1.Role
+	60,  // 79: ahto.task.v1.ReleaseRoleResponse.role:type_name -> ahto.task.v1.Role
+	68,  // 80: ahto.task.v1.TakeOverRoleRequest.claim:type_name -> ahto.task.v1.ClaimRoleRequest
+	60,  // 81: ahto.task.v1.TakeOverRoleResponse.role:type_name -> ahto.task.v1.Role
+	65,  // 82: ahto.task.v1.NoteRoleRequest.refs:type_name -> ahto.task.v1.RoleRef
+	66,  // 83: ahto.task.v1.NoteRoleRequest.when:type_name -> ahto.task.v1.RoleWhen
+	78,  // 84: ahto.task.v1.NoteRoleRequest.expires_at:type_name -> google.protobuf.Timestamp
+	67,  // 85: ahto.task.v1.NoteRoleResponse.entry:type_name -> ahto.task.v1.RoleEntry
+	60,  // 86: ahto.task.v1.GetRoleResponse.role:type_name -> ahto.task.v1.Role
+	13,  // 87: ahto.task.v1.TaskService.ListTasks:input_type -> ahto.task.v1.ListTasksRequest
+	15,  // 88: ahto.task.v1.TaskService.GetTask:input_type -> ahto.task.v1.GetTaskRequest
+	17,  // 89: ahto.task.v1.TaskService.GetTree:input_type -> ahto.task.v1.GetTreeRequest
+	20,  // 90: ahto.task.v1.TaskService.AddTask:input_type -> ahto.task.v1.AddTaskRequest
+	24,  // 91: ahto.task.v1.TaskService.UpdateTask:input_type -> ahto.task.v1.UpdateTaskRequest
+	28,  // 92: ahto.task.v1.TaskService.MoveTask:input_type -> ahto.task.v1.MoveTaskRequest
+	30,  // 93: ahto.task.v1.TaskService.SetState:input_type -> ahto.task.v1.SetStateRequest
+	32,  // 94: ahto.task.v1.TaskService.AddLink:input_type -> ahto.task.v1.AddLinkRequest
+	34,  // 95: ahto.task.v1.TaskService.RemoveLink:input_type -> ahto.task.v1.RemoveLinkRequest
+	36,  // 96: ahto.task.v1.TaskService.AddComment:input_type -> ahto.task.v1.AddCommentRequest
+	38,  // 97: ahto.task.v1.TaskService.RemoveTask:input_type -> ahto.task.v1.RemoveTaskRequest
+	40,  // 98: ahto.task.v1.TaskService.ListHistory:input_type -> ahto.task.v1.ListHistoryRequest
+	42,  // 99: ahto.task.v1.TaskService.ListNext:input_type -> ahto.task.v1.ListNextRequest
+	44,  // 100: ahto.task.v1.TaskService.PlanTasks:input_type -> ahto.task.v1.PlanTasksRequest
+	49,  // 101: ahto.task.v1.TaskService.GetChain:input_type -> ahto.task.v1.GetChainRequest
+	51,  // 102: ahto.task.v1.TaskService.ListLate:input_type -> ahto.task.v1.ListLateRequest
+	53,  // 103: ahto.task.v1.TaskService.WatchTasks:input_type -> ahto.task.v1.WatchTasksRequest
+	26,  // 104: ahto.task.v1.TaskService.SyncIssues:input_type -> ahto.task.v1.SyncIssuesRequest
+	22,  // 105: ahto.task.v1.TaskService.CreateTaskIssue:input_type -> ahto.task.v1.CreateTaskIssueRequest
+	55,  // 106: ahto.task.v1.TaskService.Export:input_type -> ahto.task.v1.ExportRequest
+	58,  // 107: ahto.task.v1.TaskService.Import:input_type -> ahto.task.v1.ImportRequest
+	68,  // 108: ahto.task.v1.TaskService.ClaimRole:input_type -> ahto.task.v1.ClaimRoleRequest
+	70,  // 109: ahto.task.v1.TaskService.ReleaseRole:input_type -> ahto.task.v1.ReleaseRoleRequest
+	72,  // 110: ahto.task.v1.TaskService.TakeOverRole:input_type -> ahto.task.v1.TakeOverRoleRequest
+	74,  // 111: ahto.task.v1.TaskService.NoteRole:input_type -> ahto.task.v1.NoteRoleRequest
+	76,  // 112: ahto.task.v1.TaskService.GetRole:input_type -> ahto.task.v1.GetRoleRequest
+	14,  // 113: ahto.task.v1.TaskService.ListTasks:output_type -> ahto.task.v1.ListTasksResponse
+	16,  // 114: ahto.task.v1.TaskService.GetTask:output_type -> ahto.task.v1.GetTaskResponse
+	18,  // 115: ahto.task.v1.TaskService.GetTree:output_type -> ahto.task.v1.GetTreeResponse
+	21,  // 116: ahto.task.v1.TaskService.AddTask:output_type -> ahto.task.v1.AddTaskResponse
+	25,  // 117: ahto.task.v1.TaskService.UpdateTask:output_type -> ahto.task.v1.UpdateTaskResponse
+	29,  // 118: ahto.task.v1.TaskService.MoveTask:output_type -> ahto.task.v1.MoveTaskResponse
+	31,  // 119: ahto.task.v1.TaskService.SetState:output_type -> ahto.task.v1.SetStateResponse
+	33,  // 120: ahto.task.v1.TaskService.AddLink:output_type -> ahto.task.v1.AddLinkResponse
+	35,  // 121: ahto.task.v1.TaskService.RemoveLink:output_type -> ahto.task.v1.RemoveLinkResponse
+	37,  // 122: ahto.task.v1.TaskService.AddComment:output_type -> ahto.task.v1.AddCommentResponse
+	39,  // 123: ahto.task.v1.TaskService.RemoveTask:output_type -> ahto.task.v1.RemoveTaskResponse
+	41,  // 124: ahto.task.v1.TaskService.ListHistory:output_type -> ahto.task.v1.ListHistoryResponse
+	43,  // 125: ahto.task.v1.TaskService.ListNext:output_type -> ahto.task.v1.ListNextResponse
+	45,  // 126: ahto.task.v1.TaskService.PlanTasks:output_type -> ahto.task.v1.PlanTasksResponse
+	50,  // 127: ahto.task.v1.TaskService.GetChain:output_type -> ahto.task.v1.GetChainResponse
+	52,  // 128: ahto.task.v1.TaskService.ListLate:output_type -> ahto.task.v1.ListLateResponse
+	54,  // 129: ahto.task.v1.TaskService.WatchTasks:output_type -> ahto.task.v1.WatchTasksResponse
+	27,  // 130: ahto.task.v1.TaskService.SyncIssues:output_type -> ahto.task.v1.SyncIssuesResponse
+	23,  // 131: ahto.task.v1.TaskService.CreateTaskIssue:output_type -> ahto.task.v1.CreateTaskIssueResponse
+	56,  // 132: ahto.task.v1.TaskService.Export:output_type -> ahto.task.v1.ExportResponse
+	59,  // 133: ahto.task.v1.TaskService.Import:output_type -> ahto.task.v1.ImportResponse
+	69,  // 134: ahto.task.v1.TaskService.ClaimRole:output_type -> ahto.task.v1.ClaimRoleResponse
+	71,  // 135: ahto.task.v1.TaskService.ReleaseRole:output_type -> ahto.task.v1.ReleaseRoleResponse
+	73,  // 136: ahto.task.v1.TaskService.TakeOverRole:output_type -> ahto.task.v1.TakeOverRoleResponse
+	75,  // 137: ahto.task.v1.TaskService.NoteRole:output_type -> ahto.task.v1.NoteRoleResponse
+	77,  // 138: ahto.task.v1.TaskService.GetRole:output_type -> ahto.task.v1.GetRoleResponse
+	113, // [113:139] is the sub-list for method output_type
+	87,  // [87:113] is the sub-list for method input_type
+	87,  // [87:87] is the sub-list for extension type_name
+	87,  // [87:87] is the sub-list for extension extendee
+	0,   // [0:87] is the sub-list for field type_name
 }
 
 func init() { file_ahto_task_v1_task_proto_init() }
@@ -7033,7 +7359,7 @@ func file_ahto_task_v1_task_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_task_v1_task_proto_rawDesc), len(file_ahto_task_v1_task_proto_rawDesc)),
-			NumEnums:      3,
+			NumEnums:      4,
 			NumMessages:   74,
 			NumExtensions: 0,
 			NumServices:   1,

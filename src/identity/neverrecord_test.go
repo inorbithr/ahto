@@ -474,6 +474,43 @@ func TestNeverShareFiltersLateAndPlan(t *testing.T) {
 	}
 }
 
+// A short answer names what a task waits for: a blocker on a barred repository is not named.
+func TestNeverShareFiltersWaitsFor(t *testing.T) {
+	f, _, admin, _, visitor := neverFixture(t)
+	f.svc.Public = true
+	ctx := t.Context()
+	st, srv := neverStore(t, f)
+	add := func(title, repo string) string {
+		r, err := st.AddTask(ctx, &taskv1.AddTaskRequest{Title: title, RepositoryId: repo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.GetTask().GetId()
+	}
+	open, barred, seen := add("open title", "1"), add("secret title", "3"), add("seen title", "1")
+	for _, to := range []string{barred, seen} {
+		if _, err := st.AddLink(ctx, &taskv1.AddLinkRequest{FromId: open, ToId: to, Kind: taskv1.LinkKind_LINK_KIND_DEPENDS_ON}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rpc := taskRPC(t, "ListTasks", http.MethodGet)
+	for who, c := range map[string]*protocol.Caller{"admin": admin, "visitor": visitor} {
+		out, err := srv.ListTasks(ctx, &taskv1.ListTasksRequest{View: taskv1.TaskView_TASK_VIEW_SHORT})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := answerText(t, out); !strings.Contains(s, barred) {
+			t.Fatalf("the server's own answer does not name the blocker: %s", s)
+		}
+		if err := filterAnswer(t, f, c, rpc, out); err != nil {
+			t.Fatalf("%s: %v", who, err)
+		}
+		if s := answerText(t, out); strings.Contains(s, barred) || !strings.Contains(s, seen) {
+			t.Errorf("%s: the barred blocker is named or the open one is lost: %s", who, s)
+		}
+	}
+}
+
 // Every field of an answer or a request whose name says it holds a repository, a task or an
 // artifact is one the filter or the gate judges, or is listed here with the reason it is not.
 func TestEveryNamingFieldIsJudged(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/inorbithr/ahto/sdk/go"
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
@@ -86,14 +87,20 @@ func (s *Server) store() (*Store, error) {
 	return s.st, nil
 }
 
-// call runs one unary method on the store.
+// call runs one unary method on the store. A request for short tasks also gets what each
+// one waits for.
 func call[Q, R any](s *Server, ctx context.Context, req Q, fn func(*Store, context.Context, Q) (R, error)) (R, error) {
 	st, err := s.store()
 	if err != nil {
 		var zero R
 		return zero, err
 	}
-	return fn(st, ctx, req)
+	resp, err := fn(st, ctx, req)
+	if v, ok := any(req).(interface{ GetView() taskv1.TaskView }); ok && err == nil {
+		// R is a pointer to a response message on every method that has a view.
+		err = s.waitsFor(ctx, v.GetView(), any(resp).(proto.Message))
+	}
+	return resp, err
 }
 
 func (s *Server) ListTasks(ctx context.Context, req *taskv1.ListTasksRequest) (*taskv1.ListTasksResponse, error) {
@@ -178,7 +185,7 @@ func (s *Server) AddTask(ctx context.Context, req *taskv1.AddTaskRequest) (*task
 		return resp, nil
 	}
 	resp.Task = out
-	return resp, nil
+	return resp, s.waitsFor(ctx, req.GetView(), resp)
 }
 
 // createIssue files the issue of a task on request (IssueSync.Create) and reads the task.
@@ -194,6 +201,8 @@ func (s *Server) createIssue(ctx context.Context, id string) (*taskv1.Task, bool
 	if err != nil {
 		return nil, false, err
 	}
+	ctx, cancel := afterWrite(ctx) // the issue is filed and linked
+	defer cancel()
 	r, err := st.GetTask(ctx, &taskv1.GetTaskRequest{Id: id})
 	return r.GetTask(), created, err
 }
@@ -206,7 +215,8 @@ func (s *Server) CreateTaskIssue(ctx context.Context, req *taskv1.CreateTaskIssu
 		}
 		return nil, status.Error(codes.FailedPrecondition, sanitize(err))
 	}
-	return &taskv1.CreateTaskIssueResponse{Task: t, Created: created}, nil
+	resp := &taskv1.CreateTaskIssueResponse{Task: t, Created: created}
+	return resp, s.waitsFor(ctx, req.GetView(), resp)
 }
 
 func (s *Server) UpdateTask(ctx context.Context, req *taskv1.UpdateTaskRequest) (*taskv1.UpdateTaskResponse, error) {

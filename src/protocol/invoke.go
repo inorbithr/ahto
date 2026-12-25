@@ -51,6 +51,7 @@ type Stream struct {
 	replay  proto.Message             // the kept answer of a keyed write sent again
 	holdKey string                    // whose open-stream slot this call holds, "" for none
 	redact  func(proto.Message) error // edits each answer (Options.Redact), nil for none
+	short   bool                      // the request asked for a short answer (short.go)
 	kicked  bool                      // the stream is in Gateway.open, until Close
 }
 
@@ -250,7 +251,7 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 			return nil, err
 		}
 	}
-	s := &Stream{gateway: g, surface: surface, rpc: rpc, caller: CallerOf(ctx), ctx: ctx, start: time.Now()}
+	s := &Stream{gateway: g, surface: surface, rpc: rpc, caller: CallerOf(ctx), ctx: ctx, start: time.Now(), short: asksShort(req)}
 	if rpc.Streaming() {
 		ctx, s.cancel = context.WithCancel(ctx)
 	} else {
@@ -400,6 +401,9 @@ func (s *Stream) Recv() (proto.Message, error) {
 	if s.replay != nil {
 		s.done = true
 		s.setItems(1)
+		if s.short {
+			shorten(s.replay) // a stale row's answer can come from Options.Outcome, whole
+		}
 		return s.replay, nil
 	}
 	if s.call == nil { // a direct call: it has answered already
@@ -464,6 +468,9 @@ func (s *Stream) answered(m proto.Message) (proto.Message, error) {
 		s.setOwn()
 		s.fail(err)
 		return nil, err
+	}
+	if s.short {
+		shorten(m)
 	}
 	s.claim.finish(m)
 	return m, nil

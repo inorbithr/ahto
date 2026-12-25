@@ -667,3 +667,79 @@ The merge rule is unchanged. Chunk 4 is cut into the steps of RFC 0056: only tre
 travel; what is signed gains `network`, `tree` and `prev_hash` (op hash v3); a `run` op kind carries
 run summaries; the signature, the signer's right at that time and the clock are checked on import
 and on sync.
+
+## Short task answers (2026-12-23)
+
+Diagram: art-8f409db720f2121f4a15
+
+- **Asked.** Lists, trees and writes of tasks take a short form. Measured on 2026-12-23: by
+  11:00 `task_list_tasks` and `task_get_tree` had brought agents 0.84 million tokens, twelve
+  times all code answers of that day.
+- **Found.** Every list, tree and write answers whole tasks: body, acceptance, evidence,
+  version, authors and times. The CLI's text lists are already short (id, state, hours, due,
+  title); only `--json` prints whole tasks. The source tools' `_truncated` and `next_skip` and
+  the `max_bytes` cut bound an answer but do not make a task smaller, and the row batching of
+  `src/protocol/mcprows.go` only shortens repeated field names. No short form existed.
+  `mcpDefaults` in `src/protocol/mcp.go` could already set a request default for MCP calls.
+- **Decided.**
+  - One enum, `TaskView` (`TASK_VIEW_SHORT`, `TASK_VIEW_WHOLE`), as field `view` on every
+    request whose answer holds more than one task or follows a write: `ListTasks`, `GetTree`,
+    `ListNext`, `ListLate`, `GetChain`, `PlanTasks`, `AddTask`, `UpdateTask`, `MoveTask`,
+    `SetState`, `CreateTaskIssue`. `GetTask` stays whole. `AddLink`, `RemoveLink`,
+    `AddComment`, `RemoveTask` and `SyncIssues` answer no task.
+  - A short task is `id`, `parent_id`, `title`, `state`, `due_on`, `assignee` and `waits_for`
+    (new field: the open tasks it depends on, the same guard `ListNext` uses). The answer says
+    `short: true` and leaves unset fields out. A removed task (`include_deleted`) keeps
+    `deleted: true`, so it does not look like one to start.
+  - A write of one task also keeps its `version`, the `expected_version` of the next write;
+    lists, trees and next go without.
+  - A write that has happened never reads as failed because of its short form: `waits_for` is
+    asked for with a context the caller's leaving does not end (2 s at most), and if that
+    fails the node logs it and answers without the field. Such an answer then looks like that
+    of a task that waits for nothing; `ListNext` and `GetTask` still tell. A read's error
+    stays an error.
+  - Unspecified stays whole for the API, so Ahto Term and the web UI do not change. An MCP call
+    that leaves `view` unset asks for short when the connection's tool list shows the tool, as
+    an agent's does (`?tools=core+task`, `all`). A call of a tool the list does not show answers
+    whole: Ahto Term reads tasks on `?tools=core` and needs body, version, evidence and pr, and
+    copies already installed send no `view`. The client's name was not used (checked 2026-12-23):
+    stateless HTTP answers a `tools/call` with no `clientInfo` from `initialize` (go-sdk 1.9.1),
+    and `User-Agent` is whatever each harness, or `ahto mcp-proxy --client`, puts there. An
+    agent on a bare `/mcp` (the default list is `core`, without the task tools) gets whole, which
+    costs tokens and breaks nothing. A connection that lists them by `?tools=all` or by the
+    node's `default_tools` gets short, whatever program it is; no program of ours reads tasks
+    that way (searched 2026-12-23: web and CLI use REST and gRPC, Mobile has no MCP client). An
+    explicit `view` always wins (`TestShortOnlyWhereTheToolIsListed`). The rule reads the request's shape, not a list of
+    tools: a `view` enum with a `_SHORT` value. Another service joins with the same field and one
+    line in `shortKeeps` (`src/protocol/short.go`).
+  - The gateway cuts the answer, after the never_share filter has judged the whole task (the
+    filter reads fields the short form drops) and before a keyed answer is stored, so a replay
+    is short too. `waits_for` is a list of task ids the filter judges like `task_ids`, so a
+    barred blocker is not named.
+  - The store does not read `body`, `acceptance` or `evidence` for a short list, tree, next or
+    chain, and does not read a plan's text at all.
+- **Built.** `src/protocol/short.go`, `src/task/short.go`, the rule in `mcpDefaults` and `hiddenCall`, sparse
+  marshaling of short answers in `transcode.ToJSON`. `TestEveryTaskAnswerHasAShortForm` fails
+  when a new task rpc answers tasks without `view` and `short`.
+- **Measured.** 50 tasks with bodies of 1 to 3 kB and 5 criteria, over MCP (tokens = bytes/4):
+
+  | Tool | Whole | Short |
+  |---|---|---|
+  | `task_list_tasks` | 131,602 B | 8,815 B (2,203 tokens) |
+  | `task_get_tree` | 135,182 B | 9,806 B (2,451 tokens) |
+  | `task_list_next` | 51,669 B | 3,494 B |
+  | `task_update_task` | 3,714 B | 284 B |
+  | `task_get_chain` | 2,693 B | 188 B |
+  | `task_plan_tasks` | 6,788 B | 6,313 B (mostly days and items) |
+
+- **Missed.** The aim was under 2,000 tokens for 50 tasks. A task costs about 107 bytes plus its
+  title, so the aim holds up to titles of about 45 characters; these have 55. Two ways are open
+  and neither is built: answer rows and columns over MCP, and drop the empty rollup of a leaf
+  from a short tree.
+- **Hot path.** Task list and tree reads, 50 tasks, 6 runs each on a 16-core Linux host. The
+  whole form is not slower than main: list 12.0 to 12.8 ms and 2806 allocs/op (main 12.3 to
+  13.0 ms, 2806 to 2817), tree 11.6 to 12.1 ms and 2967 (main 11.8 to 12.5 ms, 2968). Short
+  against whole on the branch: list 163 KB/op against 290 and 2008 allocs against 2807, tree
+  178 KB against 303 and 2271 against 2969, but 1 to 2 ms slower for the query behind
+  `waits_for`. In the profiles both forms spend most CPU in DuckDB; the short list drops the
+  string copies of the bodies (26 MB of 117 in the whole list's allocation profile).
