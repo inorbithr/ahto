@@ -351,7 +351,7 @@ the gain is large for a file reached through properties and small on average. Th
 the properties, the rest is the lookup of parents and a longer query. Reading only the types that lead to an asked method took
 away about half of what it cost at first. A tree with no Swift file runs the same statement as before.
 
-**Can be wrong.** A local value that hides a property of the same name is not stored, so its call is shown as a sure caller of the
+**Could be wrong, until step 1 of the next section.** A local value that hides a property of the same name was not stored, so its call was shown as a sure caller of the
 property's type: `let own = Other()`, `{ own in ... }`, `for own in`, `if let own = x as? Other`. On the app a script checked 484
 newly sure places of 60 method names against their functions: 11 have such a local value, all of the property's own type (read by
 hand), and no wrong one was found. A property of the metatype `Lines.Type` is still read as `Lines`, since only the first name is stored.
@@ -361,22 +361,30 @@ hand), and no wrong one was found. A property of the metatype `Lines.Type` is st
 labels stay one name, because a call stores the number of its arguments. These three need a place for a
 receiver's type and get their own design in this document first.
 
-### Local values, return types and argument labels: the design (2026-12-25, not built)
+### Local values, return types and argument labels: the design (2026-12-25, step 1 built)
 
-Diagram: none (a design in words, no part changed yet; step 1 brings the picture)
+Diagram: art-65d68f22adf7a9410f60 (artifacts/diagrams/swift-value-types.json)
 
 **Asked.** What is left after "Values whose type is written": about 3,000 calls on a local value with a written type, about
 8,900 on one that a call makes, and methods told apart only by their argument labels.
 
 **Found in the code.** The parser walks a function with its locals at hand (`declared` in `src/parse/treesitter.go`), but a
-Swift call is stored as `none` whether its receiver is a local or a property. `calls.resolution` already has the value
+Swift call was stored as `none` whether its receiver is a local or a property. `calls.resolution` already has the value
 `local`, and the caller queries already read it. `calls` has no place for a receiver's type, and only the number of arguments.
 
-**Step 1: a local is stored as a local.** `swiftCall` sets `resolution = 'local'` when the first name of the receiver is
-declared in the enclosing function and is no parameter of it. `self.own` is never a local. `addSwiftValues` then gives such a
-call no property type. This closes the one known way to a wrong sure caller, and needs no new column. The names have to follow
-the block they are declared in: `declared` reads a whole function as one set, which would turn a use before or beside the
-local's block into a guess. That is a lost sure row, not a wrong one, so the first version may keep it if the count is small.
+**Step 1: a local is stored as a local (built 2026-12-25).** A call whose receiver starts with a local value has the resolution
+`local`, and such a call gets no type from a property or a parameter of that name. `swiftHides` in `src/parse/treesitter_swift.go`
+reads a function's locals once, each with the bytes where it is seen: `let` and `var`, `if let`, `guard let`, `while let`, `for`, a
+closure's parameters and captures, `catch`, a case's values and a nested function's parameters.
+
+- A value is not seen in the expression that makes it, in the `else` of its `if let` or `guard let`, or after its block.
+- `if let own`, `guard let own = own` and `let own = self.own` are the same value, so the call keeps the property's type.
+- This closes the one known way to a wrong sure caller. `TestSwiftValueTypes` had three such rows before.
+- Not read: a bare call of a local closure or a nested function, `move()`, still links by name, and so does a value at the top of a
+  file. The parameter of a property's setter is not seen as a local.
+- Time: 64 KB of the Swift sample parse in 34.4 ms before and after (median of 7 alternating runs, Linux server), with 2,978 instead of
+  2,707 allocations. 20,000 locals of one name in one function stay in step with their number.
+- Not measured yet: how many sure rows of the app become guesses. The app's lake was not at hand on that day.
 
 **Step 2: the type of a local.** One new column, `calls.receiver_type`, NULL where nothing is known:
 
