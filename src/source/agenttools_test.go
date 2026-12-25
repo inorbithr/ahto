@@ -2580,6 +2580,45 @@ func TestSwiftParentsUp(t *testing.T) {
 	}
 }
 
+// TestSwiftValueTypes: a call on a property or a parameter whose type is written is a caller of
+// that type's method, or of the nearest parent's. Any other receiver stays by name only.
+func TestSwiftValueTypes(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "App/Lines.swift", "class Base {\n  func fold() {}\n}\nfinal class Lines: Base {\n  func move() {}\n}\nfinal class Other {\n  func move() {}\n}\n", "the types")
+	gittest.Commit(t, w, "App/View.swift", "class View {\n  lazy var own = Lines(view: self)\n  weak var other: Other?\n  var many: [Lines] = []\n  let high = Lines().height\n"+
+		"  func a() { own.move() }\n  func b() { other?.move() }\n  func c() { self.own.fold() }\n  func d() { many.move() }\n  func e() { high.move() }\n"+
+		"  func f(to it: Lines, or that: Other? = nil) { it.move(); that?.move() }\n}\n", "the values")
+	gittest.Commit(t, w, "App/Twin.swift", "class Twin {\n  var one: Lines\n  func i() { one.move() }\n}\n", "a property")
+	gittest.Commit(t, w, "Kit/Twin.swift", "class Twin {\n  var one: Elsewhere\n}\n", "its namesake with another type")
+	gittest.Commit(t, w, "App/Sub.swift", "final class Sub: View {\n  func g() { own.move() }\n  func h() { let x = make(); x.move() }\n}\n", "an inherited value")
+	gittest.Commit(t, w, "App/Hidden.swift", "class Hidden {\n  var own: Lines\n  var mode: Lines.Mode\n  func a(own: [Other]) { own.move() }\n  func b(own: Box.In) { own.move() }\n"+
+		"  func c(own: (Other) -> Void) { own.move() }\n  func d(own: some Sequence) { own.move() }\n  func e() { mode.move() }\n  func f(own: Other) { own.move() }\n"+
+		"  func g(own: Other) { self.own.move() }\n}\n", "parameters that hide a property, and a nested type")
+	gittest.Git(t, w, "tag", "v1")
+	f := serveParsed(t, w)
+	for _, c := range []struct{ name, want string }{
+		{"Lines.move", "App/Hidden.swift:10 method of its type, App/Hidden.swift:4 method by name only, App/Hidden.swift:5 method by name only, App/Hidden.swift:6 method by name only, " +
+			"App/Hidden.swift:7 method by name only, App/Hidden.swift:8 method by name only, App/Hidden.swift:9 method by name only, " +
+			"App/Sub.swift:2 method of its type, App/Sub.swift:3 method by name only, App/Twin.swift:3 method by name only, App/View.swift:10 method by name only, App/View.swift:11 method by name only, " +
+			"App/View.swift:11 method of its type, App/View.swift:6 method of its type, App/View.swift:7 method by name only, App/View.swift:9 method by name only"},
+		{"Base.fold", "App/View.swift:8 method of the parent class"},
+	} {
+		rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": c.name, "section": "caller"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range rows {
+			got = append(got, r["path"]+":"+r["line"]+" "+strings.TrimSuffix(r["detail"], " call"))
+		}
+		slices.Sort(got)
+		if s := strings.Join(got, ", "); s != c.want {
+			t.Errorf("callers of %s: %s\nwant %s", c.name, s, c.want)
+		}
+	}
+}
+
 // TestAGuessedTestSaysSo: a test whose call only the name links to the change is listed after the
 // tests that surely call it, and its row says that it is a guess, in Go and in Swift.
 func TestAGuessedTestSaysSo(t *testing.T) {
