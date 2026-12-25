@@ -413,6 +413,17 @@ func TestSwiftLocals(t *testing.T) {
 		{"a nested function's", `func g(to own: Other, own2: Int) { own.a(); own2.b(); to.c() }; own.d()`, "local local none none"},
 		{"a longer path", `let own = x; own.view.a()`, "local"},
 		{"a parameter", `it.a()`, "none"},
+		{"if case", `if case .leaf(let own) = v { own.a() } else { own.b() }; own.c()`, "local none none"},
+		{"if case let", `if case let .leaf(own, _) = v, own.a() { own.b() }; if case let own? = own.c() { own.d() }`, "local local none local"},
+		{"if case let a tuple", `if case let (a, own) = v { own.a() }; if case let own as Lines = v { own.b() }`, "local local"},
+		{"a case with no let", `if case .leaf(own) = v { own.a() }; if case own = v { own.b() }`, "none none"},
+		{"guard case", `guard case .leaf(let own) = v, own.a() else { own.b(); return }; own.c()`, "local none local"},
+		{"while case", `while case .leaf(let own) = v { own.a() }; own.b()`, "local none"},
+		{"case and let", `if case .leaf(let a) = v, let own = x { a.a(); own.b() }; own.c()`, "local local none"},
+		{"an empty block", `if let own = x { } else { own.a() }; if let own = x { /* no */ } else if y { own.b() }`, "none none"},
+		{"the property again", `let own = x; own.a(); if let own = self.own { own.b() }; do { let own = self?.own ?? y; own.c() }; own.d()`, "local none none local"},
+		{"the property captured", `let own = x; y = { [own = self.own] in own.a() }; own.b()`, "none local"},
+		{"the property over a parameter", `if let it = self.it { it.a() }; it.b()`, "local none"},
 	} {
 		r := Parse("Swift", []byte("class V {\n  var own = Lines()\n  func f(it: Lines) {\n    "+c.body+"\n  }\n}\n"), Options{Tables: true})
 		if r.Errors > 0 {
@@ -487,6 +498,7 @@ func TestSwiftReceiverTypes(t *testing.T) {
 		{"a longer path", `let a = Lines(); a.view.f()`, "-"},
 		{"the inner one", `let a = Lines(); do { let a = Other(); a.f(); if x { let a = y; a.f() }; a.f() }; a.f()`, "Other - Other Lines"},
 		{"the same value", `let a = Lines(); if let a { a.f() }; let b = b ?? x; b.f(); guard let own = self?.own else { return }; own.f()`, "Lines - -"},
+		{"a case has none", `let a = Lines(); if case .leaf(let a) = v { a.f() }; if let a = self.a { a.f() }; a.f()`, "- - Lines"},
 		{"parameters", `x = { (a: Lines, b: Lines?, c: [Lines]) in a.f(); b.f(); c.f() }; func g(to a: Lines) { a.f() }`, "Lines Lines - Lines"},
 		{"no type said", `for a in x { a.f() }; let (b, c) = Lines(); b.f(); c.f()`, "- - -"},
 		{"a property", `own.f()`, "-"},

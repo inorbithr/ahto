@@ -475,6 +475,10 @@ func (t *tsx) swiftLocal(top *tsn, name string, at int32) (string, bool) {
 	if i == len(s) || s[i].from > at {
 		return "", false
 	}
+	if s[i].ty == swiftProp {
+		// The property again, unless a parameter of top hides it: callers read that one's type.
+		return "", slices.ContainsFunc(top.kids, func(k *tsn) bool { return k.kind == "parameter" && t.swiftParamName(k) == name })
+	}
 	// make() of a local closure or function is not the make that others declare.
 	if f, call := strings.CutSuffix(s[i].ty, "()"); call && locals[f] != nil {
 		return "", true
@@ -557,24 +561,48 @@ func (t *tsx) swiftValue(n *tsn) string {
 	return ""
 }
 
-// swiftSame is whether the value n is the property, parameter or outer local of the name
-// itself: own, self.own, self?.own, or one of them before ??.
-func (t *tsx) swiftSame(n *tsn, name string) bool {
+// swiftProp is the type of a local value that is the property of its own name (own = self.own).
+const swiftProp = "self."
+
+// swiftSame is whether the value n is what the name already means where n stands: own, or own
+// before ??. For self.own and self?.own it is the property, whatever else has the name there.
+func (t *tsx) swiftSame(n *tsn, name string) (same, prop bool) {
 	if n.kind == "nil_coalescing_expression" && n.f("value") != nil {
 		n = n.f("value")
 	}
 	s := t.text(n)
-	return s == name || s == "self."+name || s == "self?."+name
+	return s == name, s == "self."+name || s == "self?."+name
+}
+
+// swiftParamName is the name a parameter has in its function, own of (own: T) and of
+// (to own: T): the last one before the type.
+func (t *tsx) swiftParamName(p *tsn) string {
+	var name string
+	for _, k := range p.kids {
+		if k.kind == "simple_identifier" {
+			name = t.text(k)
+		}
+	}
+	return name
+}
+
+// swiftLets is whether a pattern binds a name: one with no let and no var compares.
+func swiftLets(pattern string) bool {
+	return strings.Contains(pattern, "let ") || strings.Contains(pattern, "var ")
 }
 
 // swiftBinds adds to locals the names that n and what it holds declare inside top, each with
 // the bytes where it is seen and its type; end is where the block around n ends. A name bound to
-// the value of its own name (if let own, guard let own = self.own) is left out: it is still that
-// value.
+// the value of its own name (if let own, guard let own = own) is left out: it is still that value.
 func (t *tsx) swiftBinds(top, n *tsn, end int32, locals map[string][]span) {
+	put := func(name string, from, to int32, ty string) {
+		if name != "" && from < to {
+			locals[name] = append(locals[name], span{from, to, ty})
+		}
+	}
 	add := func(name *tsn, from, to int32, ty string) {
-		if name != nil && from < to {
-			locals[t.text(name)] = append(locals[t.text(name)], span{from, to, ty})
+		if name != nil {
+			put(t.text(name), from, to, ty)
 		}
 	}
 	// names adds every name that the pattern k binds, ty the type of the whole. In a tuple,
@@ -597,9 +625,29 @@ func (t *tsx) swiftBinds(top, n *tsn, end int32, locals map[string][]span) {
 		}
 	}
 	// bound adds the names of n's children that stand before "= value", seen from the value's
-	// end (after 0) or from after on.
+	// end (after 0) or from after on. Its patterns after a case have no type.
 	bound := func(after, to int32) {
+		past := 0 // the children a case has read
 		for i, k := range n.kids {
+			if i < past {
+				continue
+			}
+			if k.kind == "case" {
+				eq := slices.IndexFunc(n.kids[i:], func(x *tsn) bool { return x.kind == "=" })
+				if eq < 0 || i+eq+1 >= len(n.kids) {
+					return
+				}
+				past = i + eq + 1
+				from := max(after, n.kids[past].end)
+				all := false // case let .leaf(own): the let is for every name
+				for _, x := range n.kids[i:past] {
+					all = all || x.kind == "value_binding_pattern"
+					if all || swiftLets(t.text(x)) {
+						names(x, from, to, "")
+					}
+				}
+				continue
+			}
 			if k.kind != "pattern" && k.field != "bound_identifier" {
 				continue
 			}
@@ -619,10 +667,16 @@ func (t *tsx) swiftBinds(top, n *tsn, end int32, locals map[string][]span) {
 			} else if value != nil {
 				ty = t.swiftValue(value)
 			}
+			var same bool
+			if value != nil && written == nil {
+				var prop bool
+				if same, prop = t.swiftSame(value, t.text(k)); prop {
+					ty = swiftProp
+				}
+			}
 			switch {
-			case value == nil && n.kind != "property_declaration":
+			case same || value == nil && n.kind != "property_declaration":
 				// if let own: the same value.
-			case value != nil && written == nil && t.swiftSame(value, t.text(k)):
 			case value != nil && after == 0:
 				names(k, value.end, to, ty)
 			default:
@@ -638,13 +692,16 @@ func (t *tsx) swiftBinds(top, n *tsn, end int32, locals map[string][]span) {
 			bound(n.end, end)
 		}
 	case "if_statement", "while_statement":
-		if body := n.kid("statements"); body != nil {
-			bound(0, body.end)
+		// The first block's end: an empty one has no statements, and those of the else are next.
+		to := n.end
+		if k := n.tok("}"); k != nil {
+			to = k.start
 		}
+		bound(0, to)
 	case "guard_statement":
 		// Seen in the conditions after it and after the guard, not in the guard's else.
-		if body := n.kid("statements"); body != nil {
-			bound(0, body.start)
+		if k := n.tok("else"); k != nil {
+			bound(0, k.start)
 		}
 		bound(n.end, end)
 	case "for_statement":
@@ -664,7 +721,7 @@ func (t *tsx) swiftBinds(top, n *tsn, end int32, locals map[string][]span) {
 	case "switch_entry":
 		for _, k := range n.kids {
 			// case own: compares with own and binds nothing.
-			if text := t.text(k); k.kind == "switch_pattern" && (strings.Contains(text, "let ") || strings.Contains(text, "var ")) {
+			if k.kind == "switch_pattern" && swiftLets(t.text(k)) {
 				names(k, n.start, n.end, "")
 			}
 		}
@@ -680,8 +737,12 @@ func (t *tsx) swiftBinds(top, n *tsn, end int32, locals map[string][]span) {
 		}
 		if l := n.f("captures"); l != nil {
 			for _, k := range l.kids {
-				if name, value := k.f("name"), k.f("value"); value != nil && name != nil && !t.swiftSame(value, t.text(name)) {
-					add(name, l.end, n.end, t.swiftValue(value))
+				if name, value := k.f("name"), k.f("value"); value != nil && name != nil {
+					if same, prop := t.swiftSame(value, t.text(name)); prop {
+						add(name, l.end, n.end, swiftProp)
+					} else if !same {
+						add(name, l.end, n.end, t.swiftValue(value))
+					}
 				}
 			}
 		}
@@ -697,14 +758,7 @@ func (t *tsx) swiftBinds(top, n *tsn, end int32, locals map[string][]span) {
 			if k.kind != "parameter" {
 				continue
 			}
-			// own of (own: T) and of (to own: T): the last name before the type.
-			var name *tsn
-			for _, kid := range k.kids {
-				if kid.kind == "simple_identifier" {
-					name = kid
-				}
-			}
-			add(name, n.start, n.end, t.swiftWritten(k))
+			put(t.swiftParamName(k), n.start, n.end, t.swiftWritten(k))
 		}
 	}
 	for _, k := range n.kids {

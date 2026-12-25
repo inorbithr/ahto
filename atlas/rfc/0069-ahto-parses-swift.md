@@ -375,11 +375,15 @@ Swift call was stored as `none` whether its receiver is a local or a property. `
 **Step 1: a local is stored as a local (built 2026-12-25).** A call whose receiver starts with a local value has the resolution
 `local`, and such a call gets no type from a property or a parameter of that name. `swiftLocal` in `src/parse/treesitter_swift.go`
 reads a function's locals once, each with the bytes where it is seen: `let` and `var`, `if let`, `guard let`, `while let`, `for`, a
-closure's parameters and captures, `catch`, a case's values and a nested function's parameters.
+closure's parameters and captures, `catch`, the values of a `case` (in a `switch` or a condition) and a nested function's parameters.
 
 - A value is not seen in the expression that makes it, in the `else` of its `if let` or `guard let`, or after its block.
-- `if let own`, `guard let own = self?.own` and `let own = own ?? x` are the same value, so the call keeps the property's type.
-- This closes the one known way to a wrong sure caller. `TestSwiftValueTypes` had three such rows before.
+- `if let own`, `guard let own = own` and `let own = own ?? x` are what the name already meant there, so nothing changes for the call.
+- `if let own = self.own` is the property again, also inside a block where another local value has the name. When a parameter of the
+  function has it, the value is stored as a local without a type, since the callers' query would read the parameter's.
+- With this no way to a wrong sure caller by a hidden name is known but the ones under "Not read". `TestSwiftValueTypes` had four such
+  rows before.
+- 88 calls of the app are on a value that a `case` in a condition binds (`if case .leaf(let own) = v`). A `case` gives no type.
 - Not read: a bare call of a local closure or a nested function, `move()`, still links by name, and so does a value at the top of a
   file. The parameter of a property's setter is not seen as a local.
 - **Found on a Swift app: this step alone makes answers worse.** Of 380 sure rows for the 34 methods called on a value that hides
@@ -402,12 +406,12 @@ by name with the newer ones, as with `imports.kind`.
 
 Results on the app (721 files):
 
-- 9,556 of 28,179 calls on a local value have a type, 2,505 of them through `make()`.
+- 9,556 of 28,267 calls on a local value have a type, 2,505 of them through `make()`.
 - `impact` on 22 files: 1,731 sure rows instead of 1,567, no place became less sure. Of 191 method names, 55 places became sure and 4 of
   the 7 above stay by name only: a closure's parameter with no written type, and values made by a chain of calls.
 - 50 newly sure places picked at random were read in the source: all are right. The 43 names stay at 34 exact.
 - `impact` takes 182 instead of 177 ms (median of 22 files, a Mac).
-- Parsing 64 KB of the Swift sample takes 33.8 instead of 34.4 ms, which is noise (median of 7 alternating runs, a Linux server), with 2,822
+- Parsing 64 KB of the Swift sample takes 34.2 instead of 34.1 ms, which is noise (median of 7 alternating runs, a Linux server), with 2,822
   instead of 2,481 allocations. 20,000 locals of one name in one function stay in step with their number.
 
 **Step 3: argument labels.** Not decided. A label tells `move(to:)` from `move(by:)`, and a signature holds the labels, a call
