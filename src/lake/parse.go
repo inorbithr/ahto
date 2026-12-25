@@ -105,6 +105,7 @@ type CallRow struct {
 	StartByte       int32   `parquet:"start_byte,delta" doc:"start of the call"`
 	EndByte         int32   `parquet:"end_byte,delta" doc:"end of the call"`
 	StartLine       int32   `parquet:"start_line,delta" doc:"line of start_byte"`
+	ReceiverType    *string `parquet:"receiver_type,optional,dict" doc:"Swift: what the source says of the type of the local value the call is on: T (written, a cast or T(...)) or make() (the value that make returns); else NULL, also in rows of an older parse"`
 }
 
 // CommentRow is a row of comments: one // or /* */ comment.

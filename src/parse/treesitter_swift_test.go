@@ -473,3 +473,41 @@ func swiftChain(t *testing.T, name string, n int) time.Duration {
 	}
 	return d
 }
+
+// TestSwiftReceiverTypes: a call on a local value has the type the source says the value has.
+func TestSwiftReceiverTypes(t *testing.T) {
+	for _, c := range []struct{ name, body, want string }{
+		{"written", `let a: Lines, b: Lines? = x; a.f(); b?.f()`, "Lines Lines"},
+		{"no plain name", `let a: [Lines] = [], b: Lines.Mode = x, c: any Lines = x, d: Box<Lines> = x; a.f(); b.f(); c.f(); d.f()`, "- - - -"},
+		{"constructed", `let a = Lines(1), b = Lines { 1 }; var c = try? Lines(); a.f(); b.f(); c?.f()`, "Lines Lines Lines"},
+		{"cast", `let a = x as? Lines; guard let b = x as? Lines else { return }; let c = x as! Lines ?? y; a?.f(); b.f(); c.f()`, "Lines Lines Lines"},
+		{"made", `let a = make(), b = self.make(1), c = try await make(); a.f(); b.f(); c.f()`, "make() make() make()"},
+		{"made by another", `let a = store.make(), b = Lines.make(), c = Lines.shared, d = make().other; a.f(); b.f(); c.f(); d.f()`, "- - - -"},
+		{"made by a local", `let make = { 1 }; let a = make(), b = inner(); a.f(); b.f(); func inner() -> Lines { x }`, "- -"},
+		{"a longer path", `let a = Lines(); a.view.f()`, "-"},
+		{"the inner one", `let a = Lines(); do { let a = Other(); a.f(); if x { let a = y; a.f() }; a.f() }; a.f()`, "Other - Other Lines"},
+		{"the same value", `let a = Lines(); if let a { a.f() }; let b = b ?? x; b.f(); guard let own = self?.own else { return }; own.f()`, "Lines - -"},
+		{"parameters", `x = { (a: Lines, b: Lines?, c: [Lines]) in a.f(); b.f(); c.f() }; func g(to a: Lines) { a.f() }`, "Lines Lines - Lines"},
+		{"no type said", `for a in x { a.f() }; let (b, c) = Lines(); b.f(); c.f()`, "- - -"},
+		{"a property", `own.f()`, "-"},
+	} {
+		r := Parse("Swift", []byte("class V {\n  var own = Lines()\n  func f(b: Lines?) {\n    "+c.body+"\n  }\n}\n"), Options{Tables: true})
+		if r.Errors > 0 {
+			t.Errorf("%s: %d errors", c.name, r.Errors)
+		}
+		var got []string
+		for _, call := range r.Calls {
+			if call.Callee != "f" {
+				continue
+			}
+			ty := "-"
+			if call.ReceiverType != nil {
+				ty = *call.ReceiverType
+			}
+			got = append(got, ty)
+		}
+		if s := strings.Join(got, " "); s != c.want {
+			t.Errorf("%s: %s, want %s", c.name, s, c.want)
+		}
+	}
+}

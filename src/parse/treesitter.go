@@ -231,7 +231,7 @@ type rawCall struct {
 	mod         string
 	fn          int32
 	path, macro bool
-	// local is whether the qualifier starts with a local value (Swift, see swiftHides).
+	// local is whether the qualifier starts with a local value (Swift, see swiftLocal).
 	local bool
 }
 
@@ -274,7 +274,7 @@ type tsx struct {
 	hashed   int // the bytes of the bodies hashed so far
 	// localNames are the locals and parameters of a declaration (see declared).
 	localNames map[*tsn]map[string]bool
-	// swiftLocals are the local values of a declaration, each with where it is seen (see swiftHides).
+	// swiftLocals are the local values of a declaration, each with where it is seen (see swiftLocal).
 	swiftLocals map[*tsn]map[string][]span
 }
 

@@ -361,7 +361,7 @@ hand), and no wrong one was found. A property of the metatype `Lines.Type` is st
 labels stay one name, because a call stores the number of its arguments. These three need a place for a
 receiver's type and get their own design in this document first.
 
-### Local values, return types and argument labels: the design (2026-12-25, step 1 built)
+### Local values, return types and argument labels: the design (2026-12-25, steps 1 and 2 built)
 
 Diagram: art-65d68f22adf7a9410f60 (artifacts/diagrams/swift-value-types.json)
 
@@ -373,31 +373,42 @@ Swift call was stored as `none` whether its receiver is a local or a property. `
 `local`, and the caller queries already read it. `calls` has no place for a receiver's type, and only the number of arguments.
 
 **Step 1: a local is stored as a local (built 2026-12-25).** A call whose receiver starts with a local value has the resolution
-`local`, and such a call gets no type from a property or a parameter of that name. `swiftHides` in `src/parse/treesitter_swift.go`
+`local`, and such a call gets no type from a property or a parameter of that name. `swiftLocal` in `src/parse/treesitter_swift.go`
 reads a function's locals once, each with the bytes where it is seen: `let` and `var`, `if let`, `guard let`, `while let`, `for`, a
 closure's parameters and captures, `catch`, a case's values and a nested function's parameters.
 
 - A value is not seen in the expression that makes it, in the `else` of its `if let` or `guard let`, or after its block.
-- `if let own`, `guard let own = own` and `let own = self.own` are the same value, so the call keeps the property's type.
+- `if let own`, `guard let own = self?.own` and `let own = own ?? x` are the same value, so the call keeps the property's type.
 - This closes the one known way to a wrong sure caller. `TestSwiftValueTypes` had three such rows before.
 - Not read: a bare call of a local closure or a nested function, `move()`, still links by name, and so does a value at the top of a
   file. The parameter of a property's setter is not seen as a local.
-- Time: 64 KB of the Swift sample parse in 34.4 ms before and after (median of 7 alternating runs, Linux server), with 2,978 instead of
-  2,707 allocations. 20,000 locals of one name in one function stay in step with their number.
-- Not measured yet: how many sure rows of the app become guesses. The app's lake was not at hand on that day.
+- **Found on a Swift app: this step alone makes answers worse.** Of 380 sure rows for the 34 methods called on a value that hides
+  another, 19 at 7 places became rows by name only, and all 7 had been right: a local value mostly has the type of the property it
+  hides. No wrong row was there to remove. So steps 1 and 2 are one change.
 
-**Step 2: the type of a local.** One new column, `calls.receiver_type`, NULL where nothing is known:
+**Step 2: the type of a local (built 2026-12-25).** One new column, `calls.receiver_type`, NULL where nothing is known:
 
 | Source | Stored |
 |---|---|
 | `let x: Lines`, `let x = Lines()`, `x as? Lines` | `Lines` |
-| `let x = make()` | `make()` |
+| `let x = make()`, `let x = self.make()` | `make()` |
 | `let x = store.make()` | nothing at first: the type of `store` comes first |
 
 The parser writes what stands in the source and looks nothing up, since `make` can be in another file. The query reads
-`make()` from the signature of the one function of that name the caller can reach, and only when every one of them returns the same type.
+`make()` from the signature of the functions of that name: the caller's own type first, then the nearest it inherits from, then those
+outside any type, and only when all of that place return the same type (`swg`, `swf`). A local closure or function of the name hides them all.
 A list, a closure, a tuple, a generic parameter and `some P` give nothing. Files written before have no such column and are read
 by name with the newer ones, as with `imports.kind`.
+
+Results on the app (721 files):
+
+- 9,556 of 28,179 calls on a local value have a type, 2,505 of them through `make()`.
+- `impact` on 22 files: 1,731 sure rows instead of 1,567, no place became less sure. Of 191 method names, 55 places became sure and 4 of
+  the 7 above stay by name only: a closure's parameter with no written type, and values made by a chain of calls.
+- 50 newly sure places picked at random were read in the source: all are right. The 43 names stay at 34 exact.
+- `impact` takes 182 instead of 177 ms (median of 22 files, a Mac).
+- Parsing 64 KB of the Swift sample takes 33.8 instead of 34.4 ms, which is noise (median of 7 alternating runs, a Linux server), with 2,822
+  instead of 2,481 allocations. 20,000 locals of one name in one function stay in step with their number.
 
 **Step 3: argument labels.** Not decided. A label tells `move(to:)` from `move(by:)`, and a signature holds the labels, a call
 does not. First count how many rows of the caller answers name two methods of one type and one name. If they are few, this step
@@ -407,12 +418,11 @@ is dropped.
 knows it when it reads the call. The type in `qualifier`: that column says what is written before the dot, and the readers
 of other languages rely on it. Asking the Swift compiler: it needs the project to build, and ahto reads repositories that it cannot build.
 
-**Cost to watch.** Steps 1 and 2 each raise `SwiftVersion`, so every Swift file is parsed again once, and no other language's. Both
-in one release means once. The new column is NULL for the other languages; its size on the lake and the time of the caller queries are
-measured against main before the merge.
+**Cost.** `SwiftVersion` goes from 7 to 8, so every Swift file is parsed again once, and no other language's. The new column is NULL
+for the other languages. On the app, which is Swift only, the `calls` files grow by 4.4% (1.57 to 1.64 MB).
 
 **Done when.** For each step a test that fails before; the 43 names compared with the source lose none of their 34 exact answers;
-50 newly sure places picked at random are read in the source; and the time of `impact` on the three files is written here.
+50 newly sure places picked at random are read in the source; and the time of `impact` on the 22 files is written here.
 
 ### open and async as plain names (2026-12-24)
 
