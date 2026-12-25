@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/inorbithr/ahto/src/adapters"
@@ -32,7 +33,7 @@ type StoreFile struct {
 
 // StoreLimits are the threads and the memory_limit a store opens its DuckDB with.
 type StoreLimits struct {
-	// Threads is how many threads DuckDB uses; 0 leaves it to DuckDB.
+	// Threads is how many threads DuckDB uses, and how many more for I/O; 0 leaves both to DuckDB.
 	Threads int `yaml:"-"`
 	// MemoryLimit is DuckDB's memory limit, such as "640MiB"; empty leaves it to DuckDB.
 	MemoryLimit string `yaml:"-"`
@@ -43,6 +44,10 @@ type StoreLimits struct {
 // holds the file. Every error names the store and its path.
 func OpenStore(ctx context.Context, f StoreFile) (*DB, Settings, error) {
 	ds := Settings{Path: f.Path, Threads: f.Limits.Threads, MemoryLimit: f.Limits.MemoryLimit}
+	if n := f.Limits.Threads; n > 0 {
+		// DuckDB has threads for I/O beside threads, four for each CPU unless told otherwise.
+		ds.Options = map[string]string{"async_threads": strconv.Itoa(n)}
+	}
 	ds.SetDefaults()
 	fail := func(err error) (*DB, Settings, error) {
 		return nil, ds, fmt.Errorf("%s store %s: %w", f.Name, f.Path, err)
@@ -79,10 +84,10 @@ func OpenStore(ctx context.Context, f StoreFile) (*DB, Settings, error) {
 		return fail(err)
 	}
 	// What DuckDB reports, not what was asked for: it is the proof the limits took.
-	var threads int
+	var threads, async int
 	var memory string
-	if err := db.QueryRowContext(ctx, "SELECT current_setting('threads'), current_setting('memory_limit')").Scan(&threads, &memory); err == nil {
-		log.Debug().Str("store", f.Name).Str("path", f.Path).Int("threads", threads).Str("memory_limit", memory).Msg("store opened")
+	if err := db.QueryRowContext(ctx, "SELECT current_setting('threads'), current_setting('async_threads'), current_setting('memory_limit')").Scan(&threads, &async, &memory); err == nil {
+		log.Debug().Str("store", f.Name).Str("path", f.Path).Int("threads", threads).Int("async_threads", async).Str("memory_limit", memory).Msg("store opened")
 	}
 	return db, ds, nil
 }
