@@ -38,7 +38,7 @@ call reduce qual=- path=- value target=- caller=6 args=2
 call map qual=items path=- none target=- caller=6 args=1
 call init qual=super path=- none target=- caller=7 args=0
 call cleanup qual=- path=- none target=- caller=8 args=0
-call draw qual=item path=- none target=- caller=10 args=1
+call draw qual=item path=- local target=- caller=10 args=1
 call async qual=DispatchQueue.main path=- none target=- caller=10 args=1
 call redraw qual=self path=- same_file target=10 caller=10 args=0
 call helper qual=- path=- same_file target=28 caller=10 args=2

@@ -4,6 +4,9 @@ package parse
 
 import (
 	"bytes"
+	"cmp"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/inorbithr/ahto/src/lake"
@@ -422,7 +425,11 @@ func (t *tsx) swiftCall(n *tsn, c tctx) {
 		if id == nil {
 			return
 		}
-		t.call(n, t.text(id), t.swiftReceiver(f.f("target")), swiftArgs(s), c)
+		qual := t.swiftReceiver(f.f("target"))
+		t.call(n, t.text(id), qual, swiftArgs(s), c)
+		if simpleName(qual) {
+			t.calls[len(t.calls)-1].local = t.swiftHides(c.scope, firstSegment(qual), n.start)
+		}
 	case "prefix_expression":
 		// An implicit member, .leaf(value: 1): the type is not written.
 		if id := f.kid("simple_identifier"); id != nil && t.src[f.start] == '.' {
@@ -433,6 +440,176 @@ func (t *tsx) swiftCall(n *tsn, c tctx) {
 
 // swiftScopes are the declarations whose locals and parameters a name can be.
 var swiftScopes = set("function_declaration", "init_declaration", "subscript_declaration", "property_declaration")
+
+// span is a range of bytes, its end not in it.
+type span struct{ from, to int32 }
+
+// swiftHides is whether at the byte at a local value of the declaration top has the name, so
+// that it is no property and no parameter of top. top's locals are read once.
+func (t *tsx) swiftHides(top *tsn, name string, at int32) bool {
+	if top == nil {
+		return false
+	}
+	locals, ok := t.swiftLocals[top]
+	if !ok {
+		locals = map[string][]span{}
+		t.swiftBinds(top, top, 0, locals)
+		for name, s := range locals {
+			locals[name] = union(s)
+		}
+		if t.swiftLocals == nil {
+			t.swiftLocals = map[*tsn]map[string][]span{}
+		}
+		t.swiftLocals[top] = locals
+	}
+	s := locals[name]
+	i := sort.Search(len(s), func(i int) bool { return s[i].to > at })
+	return i < len(s) && s[i].from <= at
+}
+
+// union is s sorted and with no two spans that touch, so that a name declared often is found
+// as fast as one declared once.
+func union(s []span) []span {
+	slices.SortFunc(s, func(a, b span) int { return cmp.Compare(a.from, b.from) })
+	out := s[:1]
+	for _, x := range s[1:] {
+		if last := &out[len(out)-1]; x.from <= last.to {
+			last.to = max(last.to, x.to)
+		} else {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// swiftBinds adds to locals the names that n and what it holds declare inside top, each with
+// the bytes where it is seen; end is where the block around n ends. A name bound to the value
+// of its own name (if let own, guard let own = self.own) is left out: it is still that value.
+func (t *tsx) swiftBinds(top, n *tsn, end int32, locals map[string][]span) {
+	add := func(name *tsn, from, to int32) {
+		if name != nil && from < to {
+			locals[t.text(name)] = append(locals[t.text(name)], span{from, to})
+		}
+	}
+	// names adds every name that the pattern k binds. In a tuple, let (a, b), each name is a
+	// pattern of its own.
+	var names func(k *tsn, from, to int32)
+	names = func(k *tsn, from, to int32) {
+		if k.field == "bound_identifier" {
+			add(k, from, to)
+			return
+		}
+		if k.kind == "pattern" && len(k.kids) == 1 && k.kids[0].kind == "simple_identifier" {
+			add(k.kids[0], from, to)
+			return
+		}
+		for _, kid := range k.kids {
+			names(kid, from, to)
+		}
+	}
+	// bound adds the names of n's children that stand before "= value", seen from the value's
+	// end (after 0) or from after on.
+	bound := func(after, to int32) {
+		for i, k := range n.kids {
+			if k.kind != "pattern" && k.field != "bound_identifier" {
+				continue
+			}
+			var value *tsn
+			for j := i + 1; j+1 < len(n.kids) && value == nil; j++ {
+				if kind := n.kids[j].kind; kind == "=" {
+					value = n.kids[j+1]
+				} else if kind != "type_annotation" {
+					break
+				}
+			}
+			switch {
+			case value == nil && n.kind != "property_declaration":
+				// if let own: the same value.
+			case value != nil && strings.TrimPrefix(t.text(value), "self.") == t.text(k):
+			case value != nil && after == 0:
+				names(k, value.end, to)
+			default:
+				names(k, max(after, k.end), to)
+			}
+		}
+	}
+	switch n.kind {
+	case "statements":
+		end = n.end
+	case "property_declaration":
+		if n != top && n.parent != nil && n.parent.kind == "statements" {
+			bound(n.end, end)
+		}
+	case "if_statement", "while_statement":
+		if body := n.kid("statements"); body != nil {
+			bound(0, body.end)
+		}
+	case "guard_statement":
+		// Seen in the conditions after it and after the guard, not in the guard's else.
+		if body := n.kid("statements"); body != nil {
+			bound(0, body.start)
+		}
+		bound(n.end, end)
+	case "for_statement":
+		from := n.start
+		if in := n.f("collection"); in != nil {
+			from = in.end
+		}
+		if item := n.f("item"); item != nil {
+			names(item, from, n.end)
+		}
+	case "catch_block":
+		if k := n.f("error"); k != nil {
+			names(k, n.start, n.end)
+		} else {
+			locals["error"] = append(locals["error"], span{n.start, n.end})
+		}
+	case "switch_entry":
+		for _, k := range n.kids {
+			// case own: compares with own and binds nothing.
+			if text := t.text(k); k.kind == "switch_pattern" && (strings.Contains(text, "let ") || strings.Contains(text, "var ")) {
+				names(k, n.start, n.end)
+			}
+		}
+	case "lambda_literal":
+		if ty := n.f("type"); ty != nil {
+			if ps := ty.kid("lambda_function_type_parameters"); ps != nil {
+				for _, k := range ps.kids {
+					if k.kind == "lambda_parameter" {
+						add(k.kid("simple_identifier"), n.start, n.end)
+					}
+				}
+			}
+		}
+		if l := n.f("captures"); l != nil {
+			for _, k := range l.kids {
+				if name, value := k.f("name"), k.f("value"); value != nil && name != nil && strings.TrimPrefix(t.text(value), "self.") != t.text(name) {
+					add(name, l.end, n.end)
+				}
+			}
+		}
+	case "function_declaration", "init_declaration", "subscript_declaration":
+		if n == top {
+			break
+		}
+		for _, k := range n.kids {
+			if k.kind != "parameter" {
+				continue
+			}
+			// own of (own: T) and of (to own: T): the last name before the type.
+			var name *tsn
+			for _, kid := range k.kids {
+				if kid.kind == "simple_identifier" {
+					name = kid
+				}
+			}
+			add(name, n.start, n.end)
+		}
+	}
+	for _, k := range n.kids {
+		t.swiftBinds(top, k, end, locals)
+	}
+}
 
 // swiftReceiver is the text before the dot of a method call. It is never empty, so that a
 // call with a receiver is never taken for a call of a name. a?.b and a!.b read as a.b.

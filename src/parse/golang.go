@@ -61,8 +61,8 @@ const TypeScriptVersion = TreeSitterVersion + 3
 const JavaScriptVersion = TreeSitterVersion + 3
 
 // SwiftVersion is Swift's own: a change of what Swift gives raises it, so that no other
-// language parses again.
-const SwiftVersion = TreeSitterVersion + 1
+// language parses again. 8 records a call on a local value as local.
+const SwiftVersion = TreeSitterVersion + 2
 
 // versionOf is the extraction version that parses lang today.
 func versionOf(lang string) int {

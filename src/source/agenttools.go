@@ -812,7 +812,7 @@ JOIN swp v ON v.container = c.name GROUP BY c.blob_oid, c.container, v.name`)
 //   - no receiver is the caller's own type, or one it inherits from (swiftBareCalls);
 //   - a parameter or a property whose type is written (addSwiftValues) is a value of that type:
 //     a method of it, or of the nearest type it inherits from, is linked to it. Another type's
-//     method stays matched by name, since a local value can have the name of a property;
+//     method stays matched by name, and so does every call on a local value;
 //   - any other receiver has no known type: the call is matched by name alone, and an init
 //     is not linked, since a value rarely constructs.
 //
@@ -831,7 +831,8 @@ func swiftCalls(sites string) string {
     WHEN r.qualifier IN ('self', 'Self') THEN p.lvl = 0 OR p.bare AND NOT suffix(r.d_name, '.init') ELSE ` + typed + ` OR u.ty IS NOT NULL END`
 	names := `regexp_extract_all(q.signature, '` + swiftParam + `', 1)`
 	// A parameter hides the property of its name, also one whose type swiftParam does not read.
-	value := `CASE WHEN list_contains(` + names + `, r.qualifier) THEN regexp_extract_all(q.signature, '` + swiftParam + `', 2)[list_position(` + names + `, r.qualifier)]
+	// A local value hides both.
+	value := `CASE WHEN r.resolution = 'local' THEN NULL WHEN list_contains(` + names + `, r.qualifier) THEN regexp_extract_all(q.signature, '` + swiftParam + `', 2)[list_position(` + names + `, r.qualifier)]
     WHEN list_contains(regexp_extract_all(q.signature, '(\w+)\s*:', 1), r.qualifier) THEN NULL ELSE l.ty END`
 	return `SELECT r.* EXCLUDE (callee) REPLACE (
   CASE WHEN ` + construct + ` OR ` + bare + ` AND p.lvl = 0 THEN 'method of its type'

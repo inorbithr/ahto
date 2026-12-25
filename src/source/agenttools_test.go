@@ -2595,16 +2595,19 @@ func TestSwiftValueTypes(t *testing.T) {
 	gittest.Commit(t, w, "App/Hidden.swift", "class Hidden {\n  var own: Lines\n  var mode: Lines.Mode\n  func a(own: [Other]) { own.move() }\n  func b(own: Box.In) { own.move() }\n"+
 		"  func c(own: (Other) -> Void) { own.move() }\n  func d(own: some Sequence) { own.move() }\n  func e() { mode.move() }\n  func f(own: Other) { own.move() }\n"+
 		"  func g(own: Other) { self.own.move() }\n}\n", "parameters that hide a property, and a nested type")
+	gittest.Commit(t, w, "App/Shadow.swift", "class Shadow {\n  var own: Lines\n  func a() { let own = Other(); own.move() }\n  func b() { own.move(); do { let own = Other(); own.move() } }\n"+
+		"  func c() { if let own { own.move() } }\n  func d(own: Lines) { many.forEach { own in own.move() } }\n}\n", "local values that hide a property or a parameter")
 	gittest.Git(t, w, "tag", "v1")
 	f := serveParsed(t, w)
 	for _, c := range []struct{ name, want string }{
 		{"Lines.move", "App/Hidden.swift:10 method of its type, App/Hidden.swift:4 method by name only, App/Hidden.swift:5 method by name only, App/Hidden.swift:6 method by name only, " +
 			"App/Hidden.swift:7 method by name only, App/Hidden.swift:8 method by name only, App/Hidden.swift:9 method by name only, " +
+			"App/Shadow.swift:3 method by name only, App/Shadow.swift:4 method by name only, App/Shadow.swift:4 method of its type, App/Shadow.swift:5 method of its type, App/Shadow.swift:6 method by name only, " +
 			"App/Sub.swift:2 method of its type, App/Sub.swift:3 method by name only, App/Twin.swift:3 method by name only, App/View.swift:10 method by name only, App/View.swift:11 method by name only, " +
 			"App/View.swift:11 method of its type, App/View.swift:6 method of its type, App/View.swift:7 method by name only, App/View.swift:9 method by name only"},
 		{"Base.fold", "App/View.swift:8 method of the parent class"},
 	} {
-		rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": c.name, "section": "caller"})
+		rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": c.name, "section": "caller", "limit": "50"})
 		if err != nil {
 			t.Fatal(err)
 		}
