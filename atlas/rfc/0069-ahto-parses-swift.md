@@ -267,7 +267,8 @@ words and the order of their tests change, see the end of this section.
 - Two types with one name cannot be told apart. A class named in a generic constraint of the inheritance
   clause counts as a parent. A trailing closure after a type name can match an initialiser of another
   shape.
-- Which method a call on a value of unknown type reaches: it stays `method by name only`.
+- Which method a call on a value of unknown type reaches: it stays `method by name only` (a property and a parameter
+  with a written type: solved, see "Values whose type is written").
 
 **A guessed test says so, in every language.** `impact`, `explain_change` and `relevant_tests` said "calls X" of a test
 also when only the name linked the call to X. Such a test now says "may call X (by name only)", and in `explain_symbol`
@@ -320,6 +321,45 @@ called inside a nested type. Classes are followed by name, so two classes with o
 first level, and for an extension in another file at the first level too. A generic argument in the clause counts as a parent:
 with `class Cell: Base<Model>`, a bare call in `Cell` can be shown as one of a method of `Model` or of its parents. Of the
 2,376 clauses of the app 2 hold a generic argument, both on a struct, which this rule does not read.
+
+### Values whose type is written (2026-12-25)
+
+Diagram: art-65d68f22adf7a9410f60 (artifacts/diagrams/swift-value-types.json)
+
+**Asked.** `impact` on a file of the same app named 1,004 callers, 1,002 of them by name only. The real ones, `own.move()` on a
+property `lazy var own = Lines(view: self)`, stood among calls of other types' `move`.
+
+**Found.** About 21,800 calls of a method the app declares are on one named value. The lake already holds the type of
+4,031 of them: 2,898 on a property and 1,133 on a parameter. For 2,490 that type itself declares the method.
+
+**Built.** `addSwiftValues` reads three things from the stored rows, so no file is parsed again:
+
+- A property's type is the one written right after its name (`own: Lines`), or the initial value `Lines(...)` when that is the
+  whole value. Where the use starts tells them from `[Lines]` and from a type further on. `Lines.Mode` is not `Lines`.
+- A parameter's type is in the caller's signature, optional or not. A parameter hides the property of its name, also when its
+  type is not read (`own: [Other]`, `own: Box.In`): then the call is by name only.
+- A method of that type is a caller row `method of its type`, and one of the nearest type it inherits from
+  `method of the parent class`. Both stand before the guesses.
+
+No row is dropped, and a property declared twice counts only when both have the same type.
+
+**Result on the app.** The calls on `own` moved from place 398 of the answer to place 3. Of the rows that moved up over 22 files, all 23
+that were in both cut answers are right. Over 45 random names no place was lost, and 12 of 469 rows by name only became sure. So
+the gain is large for a file reached through properties and small on average. The 43 names compared with the source stay at 34 exact.
+
+**Time.** `impact` on three files, median of 8 alternating runs: 161, 153 and 167 ms before, 174, 170 and 179 ms after. About 5 ms read
+the properties, the rest is the lookup of parents and a longer query. Reading only the types that lead to an asked method took
+away about half of what it cost at first. A tree with no Swift file runs the same statement as before.
+
+**Can be wrong.** A local value that hides a property of the same name is not stored, so its call is shown as a sure caller of the
+property's type: `let own = Other()`, `{ own in ... }`, `for own in`, `if let own = x as? Other`. On the app a script checked 484
+newly sure places of 60 method names against their functions: 11 have such a local value, all of the property's own type (read by
+hand), and no wrong one was found. A property of the metatype `Lines.Type` is still read as `Lines`, since only the first name is stored.
+
+**Not solved.** A local value (`let x = Lines()`, about 3,000 calls with a written type) needs the parser, which knows its scope. For
+`let x = make()` (about 8,900) the type is the return type in the signature of `make`. Two methods told apart only by their argument
+labels stay one name, because a call stores the number of its arguments. These three need a place for a
+receiver's type and get their own design in this document first.
 
 ### open and async as plain names (2026-12-24)
 

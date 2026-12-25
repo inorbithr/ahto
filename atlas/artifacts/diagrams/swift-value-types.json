@@ -1,0 +1,159 @@
+{
+  "artifact": "art-65d68f22adf7a9410f60",
+  "edges": [
+    {
+      "from": "lake",
+      "label": "members, parents",
+      "state": "new",
+      "style": "data",
+      "to": "swu"
+    },
+    {
+      "from": "lake",
+      "label": "text positions",
+      "state": "new",
+      "style": "data",
+      "to": "swp"
+    },
+    {
+      "from": "lake",
+      "label": "signature",
+      "state": "new",
+      "style": "data",
+      "to": "sig"
+    },
+    {
+      "from": "swu",
+      "label": "types",
+      "state": "new",
+      "style": "data",
+      "to": "swp"
+    },
+    {
+      "from": "swp",
+      "state": "new",
+      "style": "data",
+      "to": "swl"
+    },
+    {
+      "from": "swl",
+      "label": "type",
+      "state": "new",
+      "style": "data",
+      "to": "calls"
+    },
+    {
+      "from": "sig",
+      "label": "type",
+      "state": "new",
+      "style": "data",
+      "to": "calls"
+    },
+    {
+      "from": "calls",
+      "label": "callers",
+      "style": "data",
+      "to": "tools"
+    },
+    {
+      "from": "test",
+      "label": "proves",
+      "state": "new",
+      "style": "call",
+      "to": "calls"
+    }
+  ],
+  "height": 320,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "symbols, symbol_refs, calls (unchanged)",
+      "h": 64,
+      "id": "lake",
+      "kind": "db",
+      "name": "Lake",
+      "w": 200,
+      "x": 20,
+      "y": 130
+    },
+    {
+      "detail": "which type declares the method, own or parent",
+      "h": 64,
+      "id": "swu",
+      "kind": "app",
+      "name": "swu",
+      "state": "new",
+      "w": 230,
+      "x": 280,
+      "y": 20
+    },
+    {
+      "detail": "a property's one written type",
+      "h": 64,
+      "id": "swp",
+      "kind": "app",
+      "name": "swp",
+      "state": "new",
+      "w": 230,
+      "x": 280,
+      "y": 130
+    },
+    {
+      "detail": "a parameter's written type",
+      "h": 64,
+      "id": "sig",
+      "kind": "app",
+      "name": "Signature",
+      "state": "new",
+      "w": 230,
+      "x": 280,
+      "y": 240
+    },
+    {
+      "detail": "properties a member can name, inherited too",
+      "h": 64,
+      "id": "swl",
+      "kind": "app",
+      "name": "swl",
+      "state": "new",
+      "w": 230,
+      "x": 570,
+      "y": 130
+    },
+    {
+      "detail": "known type: sure, first. Else: by name only",
+      "h": 64,
+      "id": "calls",
+      "kind": "app",
+      "name": "swiftCalls",
+      "state": "changed",
+      "w": 220,
+      "x": 860,
+      "y": 130
+    },
+    {
+      "detail": "impact, explain_symbol, explain_change, relevant_tests",
+      "h": 64,
+      "id": "tools",
+      "kind": "agent",
+      "name": "Four agent tools",
+      "w": 220,
+      "x": 860,
+      "y": 20
+    },
+    {
+      "detail": "fails without the rule",
+      "h": 64,
+      "id": "test",
+      "kind": "test",
+      "name": "TestSwiftValueTypes",
+      "state": "new",
+      "w": 220,
+      "x": 860,
+      "y": 240
+    }
+  ],
+  "text": "A call on a property or a parameter whose type is written becomes a sure caller. No file is parsed again.\n\nLake (symbols, symbol_refs, calls (unchanged))\nswu (which type declares the method, own or parent) (new)\nswp (a property's one written type) (new)\nSignature (a parameter's written type) (new)\nswl (properties a member can name, inherited too) (new)\nswiftCalls (known type: sure, first. Else: by name only) (changed)\nFour agent tools (impact, explain_symbol, explain_change, relevant_tests)\nTestSwiftValueTypes (fails without the rule) (new)\nLake → swu: members, parents (new)\nLake → swp: text positions (new)\nLake → Signature: signature (new)\nswu → swp: types (new)\nswp → swl (new)\nswl → swiftCalls: type (new)\nSignature → swiftCalls: type (new)\nswiftCalls → Four agent tools: callers\nTestSwiftValueTypes → swiftCalls: proves (new)",
+  "title": "Swift value types",
+  "width": 1096
+}
