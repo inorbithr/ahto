@@ -294,23 +294,111 @@ func TestEnvListRejectsValues(t *testing.T) {
 	}
 }
 
-// TestGitDoesNotInheritSecrets: the git commands that read the work tree get the
-// allow-listed environment too (a .git/config fsmonitor runs code).
-func TestGitDoesNotInheritSecrets(t *testing.T) {
+// TestGitRunsNothingOfTheFolder plants programs in the folder's own .git/config: none of them runs,
+// and what git does run there, a filter, sees no secret.
+func TestGitRunsNothingOfTheFolder(t *testing.T) {
 	t.Setenv("AHTO_TEST_API_TOKEN", "s3cret")
 	r, _ := fixture(t, basic)
-	out := filepath.Join(t.TempDir(), "fsenv")
-	gittest.Git(t, r.Dir, "config", "core.fsmonitor", "env > "+out+"; true")
-	if _, err := r.git(context.Background(), "status", "--porcelain"); err != nil {
-		t.Log(err)
+	dir := t.TempDir()
+	ran := func(name string) string {
+		b, _ := os.ReadFile(filepath.Join(dir, name))
+		return string(b)
 	}
-	b, _ := os.ReadFile(out)
-	if strings.Contains(string(b), "s3cret") {
-		t.Errorf("git inherited the secret:\n%s", b)
+	plant := func(name, after string) string {
+		p := filepath.Join(dir, name+".sh")
+		if err := os.WriteFile(p, []byte("#!/bin/sh\nenv > "+filepath.Join(dir, name)+"\n"+after+"\n"), 0o755); err != nil { //nolint:gosec // a test's own script
+			t.Fatal(err)
+		}
+		return p
 	}
-	if len(b) == 0 {
-		t.Error("fsmonitor did not run")
+	first, _, _ := strings.Cut(gittest.Git(t, r.Dir, "ls-files"), "\n")
+	// A commit with a signature, so that log.showSignature has something to check.
+	signed := strings.Replace(strings.TrimSpace(gittest.Git(t, r.Dir, "cat-file", "commit", "HEAD"))+"\n", "\n\n",
+		"\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n AAAA\n -----END PGP SIGNATURE-----\n\n", 1)
+	obj := filepath.Join(dir, "commit")
+	if err := os.WriteFile(obj, []byte(signed), 0o600); err != nil {
+		t.Fatal(err)
 	}
+	gittest.Git(t, r.Dir, "reset", "-q", "--soft", strings.TrimSpace(gittest.Git(t, r.Dir, "hash-object", "-t", "commit", "-w", obj)))
+	gittest.Git(t, r.Dir, "config", "log.showSignature", "true")
+	gittest.Git(t, r.Dir, "config", "gpg.program", plant("gpg", "exit 1"))
+	gittest.Git(t, r.Dir, "config", "filter.x.clean", plant("filter", "cat"))
+	gittest.Git(t, r.Dir, "config", "core.fsmonitor", plant("fsmonitor", "exit 1"))
+	gittest.Git(t, r.Dir, "config", "diff.x.textconv", plant("textconv", `cat "$1"`))
+	if err := os.WriteFile(filepath.Join(r.Dir, ".git", "info", "attributes"), []byte("* filter=x diff=x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Mtime(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// Every file has a new time now, so status reads them again, through the filter.
+	if _, err := r.git(t.Context(), "status", "--porcelain"); err != nil {
+		t.Fatal(err)
+	}
+	// A changed file, so that Change has a text to compare.
+	if err := os.WriteFile(filepath.Join(r.Dir, first), []byte("changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ch, err := r.Change(t.Context(), "HEAD"); err != nil || !strings.Contains(ch.Diff, "+changed") {
+		t.Fatalf("err %v, diff %q", err, ch.Diff)
+	}
+	for _, name := range []string{"gpg", "fsmonitor", "textconv"} {
+		if ran(name) != "" {
+			t.Errorf("%s of the folder's config ran", name)
+		}
+	}
+	if env := ran("filter"); env == "" || strings.Contains(env, "s3cret") {
+		t.Errorf("the filter ran %v, with the secret %v; want it run without", env != "", strings.Contains(env, "s3cret"))
+	}
+}
+
+// TestChangeRunsNothingOfANestedRepository: the folder asks for submodule changes as text, which
+// starts a second git inside the nested repository, one that knows no --no-ext-diff.
+func TestChangeRunsNothingOfANestedRepository(t *testing.T) {
+	r, _ := fixture(t, basic)
+	sub, ran := filepath.Join(r.Dir, "sub"), filepath.Join(t.TempDir(), "ran")
+	gittest.Git(t, r.Dir, "init", "-q", "sub")
+	gittest.Commit(t, sub, "f", "one\n", "one")
+	gittest.Git(t, r.Dir, "add", "sub")
+	gittest.Git(t, r.Dir, "commit", "-q", "-m", "sub")
+	gittest.Commit(t, sub, "f", "two\n", "two")
+	gittest.Git(t, r.Dir, "config", "diff.submodule", "diff")
+	gittest.Git(t, sub, "config", "diff.external", markerScript(t, ran))
+	if ch, err := r.Change(t.Context(), "HEAD"); err != nil || !strings.Contains(ch.Diff, "+Subproject commit") {
+		t.Errorf("err %v, diff %q", err, ch.Diff)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("a program of the nested repository's config ran")
+	}
+}
+
+// TestChangeInAPartialClone: a partial clone gets the objects a diff needs, and with NoFetch none.
+func TestChangeInAPartialClone(t *testing.T) {
+	src, _ := fixture(t, basic)
+	base := strings.TrimSpace(gittest.Git(t, src.Dir, "rev-parse", "HEAD"))
+	gittest.Commit(t, src.Dir, "b.txt", "changed\n", "second")
+	gittest.Git(t, src.Dir, "config", "uploadpack.allowFilter", "true")
+	r := *src
+	r.Dir = filepath.Join(t.TempDir(), "partial")
+	gittest.Git(t, src.Dir, "clone", "-q", "--filter=blob:none", "file://"+src.Dir, r.Dir)
+	r.NoFetch = true
+	if ch, err := r.Change(t.Context(), base); err == nil {
+		t.Errorf("with NoFetch the diff came: %q", ch.Diff)
+	}
+	r.NoFetch = false
+	if ch, err := r.Change(t.Context(), base); err != nil || !strings.Contains(ch.Diff, "+changed") {
+		t.Errorf("err %v, diff %q", err, ch.Diff)
+	}
+}
+
+// markerScript writes a program that leaves the file ran.
+func markerScript(t *testing.T, ran string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "program.sh")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\ntouch "+ran+"\nexit 1\n"), 0o755); err != nil { //nolint:gosec // a test's own script
+		t.Fatal(err)
+	}
+	return p
 }
 
 // TestRunJobs runs argument lists, never through a shell, in their own directories with

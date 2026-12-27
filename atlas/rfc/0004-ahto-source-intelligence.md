@@ -5196,3 +5196,38 @@ Decided: the runtime image moves to Alpine 3.24, and `patched` in `src/git/versi
 version of a distribution that carries the fix under its old number still gets the warning, which says "may lack",
 because `git version` does not tell. The clean-machine test of the release keeps Alpine 3.22, so that the binaries
 stay tried on the older system too.
+
+### One list of settings for every git that works in a folder (2026-12-24)
+
+Diagram: art-d658ad55497caf3d488b (artifacts/diagrams/one-list-of-git-settings-for-a-folder.json)
+
+Asked: three places start git in a folder, each with its own settings: the shared runner in `src/git`, `src/check` and
+the dependency updates in `src/depwatch`.
+
+Decided: `git.QuietArgs` is the one list. No hook, file monitor or signature check named in the folder's own `.git/config`
+runs. `src/check` starts git through one helper, `gitCmd`, which also takes secrets out of its
+environment for the history walk of `Mtime`. The dependency updates ask no credential helper either.
+
+The list also says `diff.submodule=short`: a folder that asks for submodule changes as text would start a second git
+inside a nested repository, with that repository's programs. The dependency updates also set `git.NoLazyFetch`, as
+the shared runner did before, and `NoFetch` on the `check.Repo` of their export: git asks no remote for a missing
+object there, since the export is complete.
+
+Two things are not in the list, because git has no `-c` setting for them. A diff that prints text carries
+`--no-ext-diff` and `--no-textconv` itself: `ahto check affected`, the diff of an update train, `src/git` and
+`workspace.Patch`. A text converter would also give `check affected` the line numbers of the converted text. And
+`git ls-remote` of an update train reads no `.git/config` at all (`GIT_DIR` names no repository), since a tool or a
+check that ran in the export before may have written one.
+
+What it costs: `ahto check` does not use a file monitor a person has set up, so its `git status` reads every file's
+time in a very large repository. Not measured.
+
+`ahto check` runs the checks a folder brings, so use it only in a folder you trust.
+
+What it does not cover: filters (`filter.<name>.clean` and `smudge`). Git has no switch for them, so a checkout or a
+`git status` runs the ones the folder's config and attributes name, without ahto's secrets. `workspace.Patch` says what
+has to hold before it reads a folder an agent worked in; nothing calls it on one today.
+
+Tests: `TestGitRunsNothingOfTheFolder` plants all five, `TestApplyRunsNothingOfTheFolder` plants a converter, an
+`ssh` command and a nested repository from an update's own tool, `TestChangeRunsNothingOfANestedRepository` does
+the last for `check affected`, `TestChangeInAPartialClone` covers the missing objects.

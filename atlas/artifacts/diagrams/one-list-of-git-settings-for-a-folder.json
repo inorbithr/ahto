@@ -1,0 +1,121 @@
+{
+  "artifact": "art-d658ad55497caf3d488b",
+  "edges": [
+    {
+      "from": "list",
+      "label": "used by",
+      "style": "data",
+      "to": "runner"
+    },
+    {
+      "from": "list",
+      "label": "used by",
+      "state": "new",
+      "style": "data",
+      "to": "check"
+    },
+    {
+      "from": "list",
+      "label": "used by",
+      "state": "new",
+      "style": "data",
+      "to": "deps"
+    },
+    {
+      "from": "runner",
+      "label": "git",
+      "style": "call",
+      "to": "folder"
+    },
+    {
+      "from": "check",
+      "label": "git",
+      "style": "call",
+      "to": "folder"
+    },
+    {
+      "from": "deps",
+      "label": "git",
+      "style": "call",
+      "to": "folder"
+    },
+    {
+      "from": "deps",
+      "label": "ls-remote",
+      "state": "changed",
+      "style": "call",
+      "to": "remote"
+    }
+  ],
+  "height": 320,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "no hooks, no file monitor, no signature check",
+      "h": 64,
+      "id": "list",
+      "kind": "gateway",
+      "name": "git.QuietArgs",
+      "state": "new",
+      "w": 300,
+      "x": 20,
+      "y": 130
+    },
+    {
+      "detail": "crawls and workspaces",
+      "h": 64,
+      "id": "runner",
+      "kind": "app",
+      "name": "Shared runner",
+      "state": "changed",
+      "w": 290,
+      "x": 420,
+      "y": 20
+    },
+    {
+      "detail": "no secrets, no text converter",
+      "h": 64,
+      "id": "check",
+      "kind": "app",
+      "name": "ahto check",
+      "state": "changed",
+      "w": 290,
+      "x": 420,
+      "y": 130
+    },
+    {
+      "detail": "no text converter in the diff",
+      "h": 64,
+      "id": "deps",
+      "kind": "app",
+      "name": "Dependency updates",
+      "state": "changed",
+      "w": 290,
+      "x": 420,
+      "y": 240
+    },
+    {
+      "detail": "its hooks, file monitor and signature check do not run",
+      "h": 64,
+      "id": "folder",
+      "kind": "file",
+      "name": "A folder's .git/config",
+      "w": 370,
+      "x": 820,
+      "y": 130
+    },
+    {
+      "detail": "asked without the folder's config",
+      "h": 64,
+      "id": "remote",
+      "kind": "cloud",
+      "name": "An action's repository",
+      "w": 370,
+      "x": 820,
+      "y": 240
+    }
+  ],
+  "text": "git.QuietArgs (no hooks, no file monitor, no signature check) (new)\nShared runner (crawls and workspaces) (changed)\nahto check (no secrets, no text converter) (changed)\nDependency updates (no text converter in the diff) (changed)\nA folder's .git/config (its hooks, file monitor and signature check do not run)\nAn action's repository (asked without the folder's config)\ngit.QuietArgs → Shared runner: used by\ngit.QuietArgs → ahto check: used by (new)\ngit.QuietArgs → Dependency updates: used by (new)\nShared runner → A folder's .git/config: git\nahto check → A folder's .git/config: git\nDependency updates → A folder's .git/config: git\nDependency updates → An action's repository: ls-remote (changed)",
+  "title": "One list of settings for every git that works in a folder",
+  "width": 1206
+}

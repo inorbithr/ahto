@@ -242,8 +242,7 @@ func (r *Repo) Mtime(ctx context.Context) (int, error) {
 			left[p] = true
 		}
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", r.Dir, "-c", "core.quotepath=off", //nolint:gosec // G204: git with fixed arguments
-		"log", "--format=@@%ct", "--name-only", "--no-renames", "HEAD")
+	cmd := r.gitCmd(ctx, "log", "--format=@@%ct", "--name-only", "--no-renames", "HEAD")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return 0, err

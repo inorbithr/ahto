@@ -25,6 +25,10 @@ var diffArgs = []string{
 // whether git tracks them or not; files .gitignore ignores do not. The folder's index
 // is not touched: the changes are staged in a throwaway one. An empty patch means
 // nothing changed. A patch over the cap is refused with ErrPatchTooLarge.
+//
+// Staging runs the filters (filter.<name>.clean) the folder's .git/config names, and git has no
+// switch for them. Before this reads a folder an agent worked in, it must refuse a config with a
+// filter.* setting or run in the sandbox. Nothing calls it on such a folder today.
 func (w *Workspace) Patch(ctx context.Context, dir string, base git.OID) ([]byte, error) {
 	r, err := w.open(ctx, dir)
 	if err != nil {

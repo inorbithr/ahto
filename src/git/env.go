@@ -42,7 +42,7 @@ func buildEnv(parent []string, s Settings, t Target, extra ...string) []string {
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_PROTOCOL_FROM_USER=0",
 		"GIT_ALLOW_PROTOCOL=" + strings.Join(allowedProtocols(s, t), ":"),
-		"GIT_NO_LAZY_FETCH=1",
+		NoLazyFetch,
 		"GIT_SSH_COMMAND=" + ssh,
 	}
 	return childenv.Build(parent, childenv.Base, append(env, extra...)...)
@@ -60,10 +60,21 @@ func allowedProtocols(s Settings, t Target) []string {
 	return p
 }
 
+// QuietArgs are the -c settings every git of ahto that works in a folder starts with, the shared
+// Runner's and those that run on their own (src/check, src/depwatch): no hook, file monitor or
+// signature check named in the folder's own .git/config runs. A diff
+// that prints text needs --no-ext-diff and --no-textconv of its own; diff.submodule=short keeps it
+// from starting a second git in a nested repository, which would get neither. Filters
+// (filter.<name>.clean and smudge) have no such switch.
+var QuietArgs = []string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-c", "diff.submodule=short"}
+
+// NoLazyFetch in git's environment keeps it from asking a remote for a missing object. The shared
+// Runner and the dependency updates (src/depwatch) set it.
+const NoLazyFetch = "GIT_NO_LAZY_FETCH=1"
+
 // configArgs are the -c settings given to every git call.
 func configArgs(s Settings, t Target) []string {
 	pairs := []string{
-		"core.hooksPath=/dev/null",
 		"protocol.allow=never",
 		"protocol.https.allow=always",
 		"protocol.ssh.allow=always",
@@ -80,7 +91,6 @@ func configArgs(s Settings, t Target) []string {
 		"protocol.ext.allow=never",
 		"transfer.fsckObjects="+fsck,
 		"fetch.fsckObjects="+fsck,
-		"core.fsmonitor=false",
 		"safe.bareRepository=explicit",
 		"gc.auto=0",
 		"maintenance.auto=false",
@@ -91,7 +101,8 @@ func configArgs(s Settings, t Target) []string {
 	if s.NoRedirects {
 		pairs = append(pairs, "http.followRedirects=false")
 	}
-	args := make([]string, 0, 2*len(pairs))
+	args := make([]string, 0, len(QuietArgs)+2*len(pairs))
+	args = append(args, QuietArgs...)
 	for _, p := range pairs {
 		args = append(args, "-c", p)
 	}
