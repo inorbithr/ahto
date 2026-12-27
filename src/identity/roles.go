@@ -146,6 +146,12 @@ func (s *Service) GrantRole(ctx context.Context, req *identityv1.GrantRoleReques
 	if !expires.IsZero() {
 		d.Expires = uint64(expires.Unix()) //nolint:gosec // a future time
 	}
+	if roles&RoleAdmin != 0 {
+		// The invites of an earlier time as admin do not come back with the role.
+		if err := s.closeInvites(req.GetPrincipalId()); err != nil {
+			return nil, err
+		}
+	}
 	raw, err := s.write(d, cur.cred, "")
 	if err != nil {
 		return nil, err
@@ -204,6 +210,7 @@ func (s *Service) RevokeRole(ctx context.Context, req *identityv1.RevokeRoleRequ
 			return nil, err
 		}
 		resp.GrantIds = append(resp.GrantIds, st.id)
+		_ = s.closeInvites(string(st.draft.F[0])) // one left open admits nobody, and GrantRole tries again
 	}
 	return resp, nil
 }

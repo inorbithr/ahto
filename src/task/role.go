@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -39,6 +40,7 @@ import (
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/secscan"
+	"google.golang.org/grpc/status"
 )
 
 const (
@@ -59,7 +61,7 @@ var (
 	roleKinds    = []string{"objective", "decision", "done", "pending", "constraint", "note", "link", "monitor", "worker", entryLesson, "drop"}
 	roleRefKinds = []string{"commit", "pr", "task", "ask", "artifact", "rfc", "adr", "test", "worktree", "history"}
 	roleStates   = []string{"ready", "doing", "blocked", "done"}
-	roleEvents   = []string{"claim", "takeover", "release", "note", "parent"}
+	roleEvents   = []string{"claim", "takeover", "release", "note", "parent", eventForget}
 )
 
 // roleHolder is the session that holds a role.
@@ -80,6 +82,9 @@ type roleState struct {
 	// Lessons are the log's lessons so far, not in Notes: a log that came back without them
 	// still counts Notes the same, so a new key never meets an old one.
 	Lessons int `json:"lessons,omitempty"`
+	// Auto is the highest number of a key this record made, such as 7 of decision-7: an import can
+	// leave notes out, and then Notes is behind it. It fills no line of the log.
+	Auto int `json:"auto,omitempty"`
 	// Parent is the id of the role this one hangs under: set by the first claim that names
 	// one, never moved. NoteAt is when the holder last wrote a note.
 	Parent string    `json:"parent,omitempty"`
@@ -122,7 +127,27 @@ func (rs *roleState) count(ev *roleEvent) {
 		rs.Lessons++
 	} else {
 		rs.Notes++
+		// A number far above all others is no made one, unless it is the next: so the numbers
+		// never stand still at the end of what is counted.
+		if n := autoNumber(ev); n <= autoFar || n == rs.Auto+1 {
+			rs.Auto = max(rs.Auto, n)
+		}
 	}
+}
+
+const autoFar = 999_999_999
+
+// autoNumber is the number in a note's key when the key has the form of a made one, else 0.
+func autoNumber(ev *roleEvent) int {
+	digits, ok := strings.CutPrefix(ev.Key, ev.Kind+"-")
+	if !ok || len(digits) > 18 {
+		return 0
+	}
+	n, err := strconv.Atoi(digits)
+	if err != nil {
+		return 0
+	}
+	return max(n, 0)
 }
 
 // hop is the number of handoffs so far: the changes of holder after the first.
@@ -162,6 +187,9 @@ type roleEvent struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	Check     string     `json:"check,omitempty"`
 	Salt      string     `json:"salt,omitempty"`
+
+	// Forgets are the notes a forget event names (forget.go), empty on every other event.
+	Forgets []forgotten `json:"forgets,omitempty"`
 }
 
 type roleRef struct {
@@ -224,7 +252,7 @@ func (w *writer) saveRole(id string, rs *roleState) error {
 	return w.st.setInfo(w.ctx, w.tx, keyRolePrefix+id, string(raw))
 }
 
-const roleOpsQuery = `SELECT ` + opColumns + ` FROM task_ops WHERE task_id = ? AND kind = 'comment' AND CAST(body AS VARCHAR) LIKE '%"role":{%' ORDER BY hlc, peer_id, seq`
+const roleOpsQuery = `SELECT ` + opColumns + ` FROM task_ops WHERE task_id = ? AND kind = 'comment' AND (CAST(body AS VARCHAR) LIKE '%"role":{%' OR CAST(body AS VARCHAR) LIKE '{"forgotten":"%') ORDER BY hlc, peer_id, seq`
 
 // roleFold is what a role's ops add up to.
 type roleFold struct {
@@ -244,12 +272,23 @@ type roleFold struct {
 func foldRole(ops []*op, now time.Time) *roleFold {
 	f := &roleFold{state: &roleState{}, entries: map[string]*taskv1.RoleEntry{}, order: map[string]int{}}
 	st := f.state
+	// A forget event stands later in the log than its markers, so read all of it first.
+	evs := make([]*roleEvent, len(ops))
+	var ns names
 	for i, o := range ops {
-		var b body
-		if json.Unmarshal([]byte(o.Body), &b) != nil || b.Role == nil {
+		if evs[i] = o.roleEvent(); evs[i] != nil && evs[i].Event == eventForget {
+			ns.add(o, evs[i])
+		}
+	}
+	for i, o := range ops {
+		ev, at := evs[i], hlcTime(o.HLC)
+		gone := ns.marked(o)
+		switch {
+		case gone != nil: // counted as before, with no entry
+			ev = gone.note()
+		case ev == nil || ev.Event == eventForget: // a forget is no note and renews no lease
 			continue
 		}
-		ev, at := b.Role, hlcTime(o.HLC)
 		if at.After(now) {
 			at = now
 		}
@@ -291,6 +330,9 @@ func foldRole(ops []*op, now time.Time) *roleFold {
 			if at.After(st.NoteAt) {
 				st.NoteAt = at
 			}
+			if gone != nil {
+				continue
+			}
 			switch ev.Kind {
 			case "drop":
 				for k, e := range f.entries {
@@ -307,6 +349,15 @@ func foldRole(ops []*op, now time.Time) *roleFold {
 		}
 	}
 	return f
+}
+
+// roleEvent is the event of a role that the op is, or nil.
+func (o *op) roleEvent() *roleEvent {
+	var b body
+	if o.Kind != "comment" || json.Unmarshal([]byte(o.Body), &b) != nil {
+		return nil
+	}
+	return b.Role
 }
 
 func (ev *roleEvent) entry(o *op, at time.Time) *taskv1.RoleEntry {
@@ -447,6 +498,16 @@ func parentOf(req *taskv1.ClaimRoleRequest) (string, error) {
 	return roleID(project, name)
 }
 
+// parentKept is the refusal to move a role. It names the parent the role has, which the request
+// did not, so a detail names it too: the gateway judges an error by its details.
+func parentKept(has, format string, a ...any) error {
+	st := status.Convert(invalid(format, a...))
+	if d, err := st.WithDetails(&taskv1.Refusal{TaskIds: []string{has}}); err == nil {
+		st = d
+	}
+	return st.Err()
+}
+
 // resolveParent is the parent the role has after a claim that names parent (or none): the
 // first parent given is kept and never moved, so a different one is refused; a new parent
 // must be a role that exists and must not be this role or one below it.
@@ -455,7 +516,7 @@ func (w *writer) resolveParent(id string, rs *roleState, parent string) (string,
 	case parent == "" || parent == rs.Parent:
 		return rs.Parent, nil
 	case rs.Parent != "":
-		return "", invalid("%s hangs under %s and is not moved: parent %s refused (a role keeps the parent of its first claim)", id, rs.Parent, parent)
+		return "", parentKept(rs.Parent, "%s hangs under %s and is not moved: parent %s refused (a role keeps the parent of its first claim)", id, rs.Parent, parent)
 	}
 	for p, n := parent, 0; p != ""; n++ {
 		if p == id {
@@ -505,7 +566,7 @@ func (st *Store) ClaimRole(ctx context.Context, req *taskv1.ClaimRoleRequest) (*
 			}
 			if parent != "" && parent != rs.Parent {
 				if rs.Parent != "" {
-					return invalid("%s hangs under %s and is not moved: parent %s refused (a role keeps its first parent)", id, rs.Parent, parent)
+					return parentKept(rs.Parent, "%s hangs under %s and is not moved: parent %s refused (a role keeps its first parent)", id, rs.Parent, parent)
 				}
 				// A role claimed with no parent may be given one by its holder at a renewal:
 				// one op carries it, so it travels with the log.
@@ -671,7 +732,7 @@ func (st *Store) NoteRole(ctx context.Context, req *taskv1.NoteRoleRequest) (*ta
 				return err
 			}
 		default:
-			ev.Key = fmt.Sprintf("%s-%d", ev.Kind, rs.Notes+1)
+			ev.Key = fmt.Sprintf("%s-%d", ev.Kind, max(rs.Notes, rs.Auto)+1)
 		}
 		ev.Person = who(ctx)
 		line := ev.Kind + " " + ev.Key
@@ -858,6 +919,9 @@ func (st *Store) role(ctx context.Context, id string, summary *string, read role
 	}
 	out := roleView(id, rs, now)
 	out.Ops, out.Conflict = int32(f.ops), f.conflict
+	if read.full {
+		out.ForgottenInFileSince = st.owedSince()
+	}
 	lessons := read.full && (read.private || rs.tokenOK(read.token))
 	for _, k := range slices.SortedFunc(maps.Keys(f.entries), func(a, b string) int { return f.order[a] - f.order[b] }) {
 		switch e := f.entries[k]; {
@@ -928,7 +992,7 @@ func checkRoleEvent(ev *roleEvent) error {
 			return errors.New("a role event holds a control character")
 		}
 	}
-	return checkLesson(ev)
+	return errors.Join(checkLesson(ev), checkForgets(ev))
 }
 
 // reconcileRoles keeps a lease row whose epoch is the fold's or later, with the token hash

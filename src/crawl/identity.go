@@ -186,6 +186,24 @@ func (c *Catalog) Find(name string) (lake.RepositoryRow, error) {
 	return lake.RepositoryRow{}, AmbiguousError{Name: name, Candidates: ids}
 }
 
+// UnnamedError is the error of Select for no name when the lake does not hold exactly one
+// repository. Candidates are the ids of the repositories its text names (none when there are too
+// many to list), so whoever passes the error on can judge what it says.
+type UnnamedError struct {
+	What       string // what names a repository, such as "--repo"
+	Count      int
+	Names      []string
+	Candidates []string
+}
+
+func (e UnnamedError) Error() string {
+	msg := fmt.Sprintf("the lake has %d repositories; name one with %s", e.Count, e.What)
+	if len(e.Names) > 0 {
+		msg += ": " + strings.Join(e.Names, ", ")
+	}
+	return msg
+}
+
 // Select is Find for a name, and for an empty name the one repository that is not
 // removed; what names it is said in the error, such as "--repo".
 func (c *Catalog) Select(name, what string) (lake.RepositoryRow, error) {
@@ -199,23 +217,25 @@ func (c *Catalog) Select(name, what string) (lake.RepositoryRow, error) {
 		}
 	}
 	if len(live) != 1 {
-		return lake.RepositoryRow{}, fmt.Errorf("the lake has %d repositories; name one with %s%s", len(live), what, repoNames(live))
+		names, ids := repoNames(live)
+		return lake.RepositoryRow{}, UnnamedError{What: what, Count: len(live), Names: names, Candidates: ids}
 	}
 	return live[0], nil
 }
 
-// repoNames lists up to 20 repositories by the name they are shown by, so a caller that
-// named none can name one in its next call without listing them first.
-func repoNames(rows []lake.RepositoryRow) string {
+// repoNames lists up to 20 repositories by the name they are shown by, and their ids, so a
+// caller that named none can name one in its next call without listing them first.
+func repoNames(rows []lake.RepositoryRow) (names, ids []string) {
 	if len(rows) == 0 || len(rows) > 20 {
-		return ""
+		return nil, nil
 	}
-	names := make([]string, len(rows))
+	names, ids = make([]string, len(rows)), make([]string, len(rows))
 	for i, r := range rows {
-		names[i] = lake.DisplayName(r.DisplayName, r.IdentityKey)
+		names[i], ids[i] = lake.DisplayName(r.DisplayName, r.IdentityKey), r.RepoID
 	}
 	sort.Strings(names)
-	return ": " + strings.Join(names, ", ")
+	sort.Strings(ids)
+	return names, ids
 }
 
 // byIdentity returns the repository that is not removed with the identity key.

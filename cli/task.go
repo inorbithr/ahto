@@ -765,6 +765,9 @@ func taskImport() *ucli.Command {
 				if err != nil {
 					return err
 				}
+				if n := out.GetLeftOut(); n > 0 {
+					_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "left out: %d ops about forgotten notes that this node cannot take on trust (another node's notes, or nothing proves who wrote or forgot them)\n", n)
+				}
 				t := newTable(1, "ADDED", "SKIPPED", "TASKS")
 				t.Add(strconv.Itoa(int(out.GetAdded())), strconv.Itoa(int(out.GetSkipped())), strconv.Itoa(int(out.GetTasks())))
 				return printProto(cmd, []*taskv1.ImportResponse{out}, out, t)

@@ -165,3 +165,29 @@ func TestTaskRoleLesson(t *testing.T) {
 		}
 	}
 }
+
+// Forgetting for good: the holder with its session, the owner with --include-private. Each
+// command opens the store itself, so the next one has already written the file anew.
+func TestTaskRoleForget(t *testing.T) {
+	conf := "tasks:\n  path: " + filepath.Join(t.TempDir(), "a.duckdb") + "\n"
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	ahto := taskCLI(t, conf)
+	ahto("role", "claim", "term", "lead", "--session", "s-one")
+	for _, text := range []string{"zebra one", "zebra two"} {
+		ahto("role", "note", "term", "lead", "--session", "s-one", "--kind", "decision", "--key", "gone", text)
+	}
+	ahto("role", "note", "term", "lead", "--session", "s-one", "--key", "owner", "zebra three")
+	ahto("role", "note", "term", "lead", "--session", "s-one", "--key", "kept", "stays here")
+	if _, err := runCLI(t, conf, "task", "role", "forget", "term", "lead", "--session", "s-two", "--key", "gone"); err == nil || !strings.Contains(err.Error(), "no lease token") {
+		t.Errorf("a stranger: %v", err)
+	}
+	if out := ahto("role", "forget", "term", "lead", "--session", "s-one", "--key", "gone"); !strings.Contains(out, "forgotten: 2 notes; words forgotten since ") || !strings.Contains(out, "decision") {
+		t.Errorf("the holder:\n%s", out)
+	}
+	if out := ahto("role", "forget", "term", "lead", "--include-private", "--key", "owner"); !strings.Contains(out, "forgotten: 1 notes") {
+		t.Errorf("the owner:\n%s", out)
+	}
+	if out := ahto("role", "show", "term", "lead"); strings.Contains(out, "zebra") || !strings.Contains(out, "stays here") || strings.Contains(out, "leave the store's file") {
+		t.Errorf("show:\n%s", out)
+	}
+}

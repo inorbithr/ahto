@@ -55,6 +55,7 @@ const (
 	TaskService_ReleaseRole_FullMethodName     = "/ahto.task.v1.TaskService/ReleaseRole"
 	TaskService_TakeOverRole_FullMethodName    = "/ahto.task.v1.TaskService/TakeOverRole"
 	TaskService_NoteRole_FullMethodName        = "/ahto.task.v1.TaskService/NoteRole"
+	TaskService_ForgetRoleNotes_FullMethodName = "/ahto.task.v1.TaskService/ForgetRoleNotes"
 	TaskService_GetRole_FullMethodName         = "/ahto.task.v1.TaskService/GetRole"
 )
 
@@ -174,6 +175,13 @@ type TaskServiceClient interface {
 	// refused with who holds it. Text is masked for secrets, and cut at 400 characters. The
 	// kind lesson is a rule for the role's later sessions: what to do, when, and its proof.
 	NoteRole(ctx context.Context, in *NoteRoleRequest, opts ...grpc.CallOption) (*NoteRoleResponse, error)
+	// Forgets every note of a role that has this key, of every kind and with all its earlier
+	// versions, whichever node wrote it. It cannot be undone. The holder may, with its lease
+	// token, and the owner (the admin grant). The words leave the log and every answer at once,
+	// and the store's file at the gateway's next start; that the notes were there, and who
+	// wrote them when, stays. Copies elsewhere keep them: a backup, an
+	// export, what a model has read. To take an entry back in the ordinary way, note a drop.
+	ForgetRoleNotes(ctx context.Context, in *ForgetRoleNotesRequest, opts ...grpc.CallOption) (*ForgetRoleNotesResponse, error)
 	// Reads a role: the holder, the lease, the hop and the log folded to its latest entry
 	// for each kind and key. The next holder reads it on start. Reading renews nothing. A
 	// caller with only the read grant gets the restricted view (see Role.restricted). The role's
@@ -448,6 +456,16 @@ func (c *taskServiceClient) NoteRole(ctx context.Context, in *NoteRoleRequest, o
 	return out, nil
 }
 
+func (c *taskServiceClient) ForgetRoleNotes(ctx context.Context, in *ForgetRoleNotesRequest, opts ...grpc.CallOption) (*ForgetRoleNotesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ForgetRoleNotesResponse)
+	err := c.cc.Invoke(ctx, TaskService_ForgetRoleNotes_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *taskServiceClient) GetRole(ctx context.Context, in *GetRoleRequest, opts ...grpc.CallOption) (*GetRoleResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetRoleResponse)
@@ -574,6 +592,13 @@ type TaskServiceServer interface {
 	// refused with who holds it. Text is masked for secrets, and cut at 400 characters. The
 	// kind lesson is a rule for the role's later sessions: what to do, when, and its proof.
 	NoteRole(context.Context, *NoteRoleRequest) (*NoteRoleResponse, error)
+	// Forgets every note of a role that has this key, of every kind and with all its earlier
+	// versions, whichever node wrote it. It cannot be undone. The holder may, with its lease
+	// token, and the owner (the admin grant). The words leave the log and every answer at once,
+	// and the store's file at the gateway's next start; that the notes were there, and who
+	// wrote them when, stays. Copies elsewhere keep them: a backup, an
+	// export, what a model has read. To take an entry back in the ordinary way, note a drop.
+	ForgetRoleNotes(context.Context, *ForgetRoleNotesRequest) (*ForgetRoleNotesResponse, error)
 	// Reads a role: the holder, the lease, the hop and the log folded to its latest entry
 	// for each kind and key. The next holder reads it on start. Reading renews nothing. A
 	// caller with only the read grant gets the restricted view (see Role.restricted). The role's
@@ -663,6 +688,9 @@ func (UnimplementedTaskServiceServer) TakeOverRole(context.Context, *TakeOverRol
 }
 func (UnimplementedTaskServiceServer) NoteRole(context.Context, *NoteRoleRequest) (*NoteRoleResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method NoteRole not implemented")
+}
+func (UnimplementedTaskServiceServer) ForgetRoleNotes(context.Context, *ForgetRoleNotesRequest) (*ForgetRoleNotesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ForgetRoleNotes not implemented")
 }
 func (UnimplementedTaskServiceServer) GetRole(context.Context, *GetRoleRequest) (*GetRoleResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRole not implemented")
@@ -1131,6 +1159,24 @@ func _TaskService_NoteRole_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TaskService_ForgetRoleNotes_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ForgetRoleNotesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).ForgetRoleNotes(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_ForgetRoleNotes_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).ForgetRoleNotes(ctx, req.(*ForgetRoleNotesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _TaskService_GetRole_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetRoleRequest)
 	if err := dec(in); err != nil {
@@ -1251,6 +1297,10 @@ var TaskService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "NoteRole",
 			Handler:    _TaskService_NoteRole_Handler,
+		},
+		{
+			MethodName: "ForgetRoleNotes",
+			Handler:    _TaskService_ForgetRoleNotes_Handler,
 		},
 		{
 			MethodName: "GetRole",

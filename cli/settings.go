@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 	"go.yaml.in/yaml/v4"
@@ -1013,7 +1014,7 @@ func storeLimits(cfg Settings) duckdb.StoreLimits {
 // carry the node's peer id and are signed with its key. `ahto serve` and `ahto task`
 // open the store with them.
 func taskOptions(cfg Settings) task.Options {
-	var o task.Options
+	o := task.Options{Verify: verifyPeer}
 	if cfg.P2P.Enabled {
 		if n, err := keyNetwork(cfg.P2P); err == nil {
 			if key, id, err := p2p.LoadKey(cfg.P2P.KeyPath(n), false); err == nil {
@@ -1022,6 +1023,23 @@ func taskOptions(cfg Settings) task.Options {
 		}
 	}
 	return o
+}
+
+// verifyPeer checks a signature against the key inside a peer id. An id that holds none (a
+// node without p2p names itself local-...) is task.ErrNoKey.
+func verifyPeer(id string, msg, sig []byte) error {
+	pid, err := peer.Decode(id)
+	if err != nil {
+		return task.ErrNoKey
+	}
+	key, err := pid.ExtractPublicKey()
+	if err != nil {
+		return task.ErrNoKey
+	}
+	if ok, err := key.Verify(msg, sig); err != nil || !ok {
+		return errors.New("the signature is missing or wrong")
+	}
+	return nil
 }
 
 // savedMCP reads agents.mcp.servers as the settings give it now, the saved file included,

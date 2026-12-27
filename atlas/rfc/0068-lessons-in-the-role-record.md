@@ -18,7 +18,7 @@ Diagram: art-9902a0a5de8bd2f98fc5 (artifacts/diagrams/lessons-in-the-role-record
 ## Asked
 
 PRD 0018, "Asked". In short: a memory that is private by default, can be shared in parts or whole with the network,
-can carry a rule, and helps against "lost in the middle". The owner approved building it on 2026-12-22 (ask-797aabab41):
+can carry a rule, and helps against "lost in the middle". The owner approved building it on 2026-12-22:
 documents first, then a small first step.
 
 ## What exists (ahto main at 3b5b9231, Ahto Term main at dfed8985, read 2026-12-23)
@@ -178,7 +178,9 @@ service or migration. What the code decides where this text left it open:
 **One way out this text had missed.** The gateway keeps the last 1,000 tool calls in memory for the Debugger, with the first
 kilobytes of arguments and answers. That is where a lesson written or read over MCP would have stood, for any admin. It now keeps
 neither for `NoteRole`, `GetRole`, `ClaimRole`, `TakeOverRole` and `ReleaseRole`, nor for a call with `include_private`, and of their errors
-only the code, because a message can quote what was sent. It judges the decoded request, not its text.
+only the code, because a message can quote what was sent. The same holds for the calls that carry the task log
+(`ListHistory`, `WatchTasks`, `Export`, `Import`): the notes of the roles stand in it, and what is forgotten later would
+otherwise be in that memory until the restart. A test finds every such call from the api. It judges the decoded request, not its text.
 
 **The request record.** A call with an `Idempotency-Key` leaves its answer in the gateway's request record on disk. Of
 `ClaimRole`, `TakeOverRole`, `ReleaseRole` and `NoteRole` that record keeps the key only, for every kind of entry, because
@@ -222,21 +224,90 @@ and RFC 0053 already promises that a lesson goes when its proof is forgotten. So
 1. A new event `forget` names the entries. For each it carries the id, `seq`, `hlc`, `task_id`, `kind` and the entry's own
    kind. The writer needs the role's lease token or the admin grant, and each must be a **note** of the same role's record.
    A claim, takeover, release or parent is refused: the seat is worked out from them.
+   **It takes a key, not one line.** The record is folded from its events, so blanking only the last version of an entry
+   would bring the one before it back, and blanking a `drop` or a `done` would bring back what it closed. A `forget` of a
+   key names every note of the role with that key, whatever its kind. For each it also carries the session and the epoch
+   the note was written with. The fold reads a marker as that note without words: it counts for new keys and for the
+   lease as before, and gives no entry. Otherwise a new key could meet an old one, or a claim that lost could win later.
+   A later note may use the key again. The event does not repeat the key, only the ids it names (but see "Not reached").
+   - **The `forget` event itself counts for nothing.** It is no note for new keys and does not renew the lease, neither in
+     the live state nor in the fold. Otherwise the admin grant could stretch a lease it does not hold.
+   - **A bound.** One event names at most 500 notes. A key with more gets several events in the same transaction, and each
+     marker names its own.
+   - The fold needs the `forget` events before it reads the notes, although they stand later in the log, and its query has
+     to find markers, which hold no `"role"`.
+   - The answer says how many notes went and of which kinds, because one key can hold a decision and a lesson. The tool's
+     text says that it cannot be undone.
 2. In the same transaction the body of each named event becomes exactly `{"forgotten":"<id of the forget event>"}`. Its id,
    author, number, time and signature stay, so the log has no gap.
 3. **Import verifies signatures here, which it does nowhere today.** `checkOp` only works the hash out again, and `peer_id`
    is a field that anybody can write. Without this, whoever may import could blank another node's notes for good, and a
    marker has lost even the hash check. So `Import` verifies the signature of every `forget` event and of every marker
-   against the key of its `peer_id`, and refuses a missing or wrong one. A node without a key signs nothing: it can forget in
-   its own store, but nobody else accepts that.
+   against the key of its `peer_id`, and does not take one that is missing or wrong. A node without a key signs nothing: it
+   can forget in its own store, but nobody else accepts that.
    `checkOp` sees one event and no log, so it only recognises the marker's exact body. After reading the whole batch,
    `Import` finds the `forget` event in the batch or in the store, from the same node, and compares the fields of point 1.
    The signature covers only the id, and without the body the id no longer proves `seq`, `hlc`, `task_id` or `kind`; the
-   `forget` event does, under its own hash and signature. Any difference refuses the import.
+   `forget` event does, under its own hash and signature. A marker that differs from its event is not taken.
+   **Nothing about a forget refuses a whole import.** What is not proved is left out and counted (`left_out`), and the rest
+   is read. Whole ops come in without a signature check, so a file can bring a note in anybody's name, also in this node's
+   own. Its owner sees it and forgets it, and the marker then has a signature that fits nobody. If that refused the file, no
+   store could read this node's export again, not even its own backup. So the rule is about every store: whatever an import
+   took and the owner then forgot, the store's export can be read by all others, and the honest notes in it arrive
+   (`TestForgetKeepsEveryExportReadable`). What still refuses a file is the form of a single op, and no store holds such an
+   op, because `checkOp` read each one that came in and ahto writes its own in that form:
+   - a marker outside a role's record: only notes of a role are blanked;
+   - a `forget` event that names no note, more than 500, one twice, or without its details: `forgetKey` makes none;
+   - a `forget` event in another spelling than ahto's: its own are written by the same code that checks them.
+   **Notes of several nodes under one key** (a role that moved by export and import). In its own store a `forget` blanks
+   all of them, whoever wrote them. At import:
+   - A `forget` counts for the notes of the node that signed it. Signed by the importing node's own key it counts for all,
+     and vouches for their markers whatever signature those have, so a node can read its own backup, and an older export
+     does not bring the words back. The author of the note itself decides, not the one the event claims: anybody can
+     sign an event that names somebody else's op. Such an event is stored and does nothing.
+   - **A whole op proves itself by its hash, a marker proves nothing.** So where the whole op is there and the `forget`
+     event says something else about it (author, number, time, role, session, epoch, entry kind, or that it is a note at
+     all), the event does nothing and the whole op stands, in one file and in the store, in every order. Otherwise a node
+     could take the id of another node's op, a task too, and keep it out for good, or sign something false about its own
+     note and part the stores that have the note from those that have the event.
+   - A marker of a note of another node than the signer is left out and counted in the answer. Nothing of that node's
+     is blanked, and the rest of the export is read.
+   - An event without a valid signature is left out with its markers, and blanks nothing. So is a marker of another node's
+     event whose own signature is missing or wrong. A node without a key has a `peer_id` that holds none (`local-...`), so
+     nobody can check its `forget`: the same. Read back into the same store nothing changes: it has those ids.
+   - A `forget` event must be spelled as ahto writes it. JSON names are read in any case, and an event in another spelling
+     would be taken and then not be found in the log.
+   - Notes that were left out are not counted. So the record also keeps the highest number of a key it made, such as 7 of
+     `decision-7`, and a new key goes above it. That number fills no line of the 20,000.
+   - Adding rows is not transactional. So the mark that makes `Open` finish a rebuild after a stop also makes it finish the
+     blanking and set the mark of point 5.
 4. **Both orders.** `Import` skips an id it already has. So a `forget` event that arrives blanks the bodies it names, and an
    older export that brings the full entry after the `forget` event is stored as the marker. Otherwise the words stay, or
    come back.
-5. Then `CHECKPOINT` and compaction, so the words leave the file as well (as in RFC 0053, "Forgetting").
+5. **The file is written anew, because nothing else removes the words** (measured 2026-12-23, DuckDB driver v2.20001.0):
+   after the update, `CHECKPOINT`, `FORCE CHECKPOINT` and `VACUUM`, and after a reopen, the old text still stands in the
+   file, in a free block. A copy into a new file (`COPY FROM DATABASE`) does not have it. RFC 0053 asks for such a
+   compaction too, and its copy is used for both: one helper beside `duckdb.OpenStore`.
+   - The transaction of the forget also sets a mark in `schema_info`. While the mark is there, opening the store first
+     copies it into a new file, flushes it, puts it in the old one's place and only then serves. A stop at any point
+     leaves the old file with its mark, or the new one. The mark goes only from the new file, after the rename.
+   - This runs with the file's lock held. If the copy fails (a full disk), the gateway starts with the old file, keeps
+     the mark, logs it and tries again at the next start: a forget never keeps ahto from starting.
+   - An import that brings a `forget` event sets the mark in its own store.
+   - The request record had the same steps already. Both now call `duckdb.StoreFile.RewriteAtStart`: more memory for the
+     copy alone (see "The request record"), the rewrite, and the file open again with the store's own limits.
+   - Opening the task store also removes what a stop left beside it, a copy not finished or what DuckDB spilled, since
+     that can hold the words too.
+   - The running gateway does not swap the file under its readers. So the answer says which of the two is true: "left out
+     now" at once, and "removed from the file" after the next start. A status shows an open mark and since when, because
+     a gateway may run for weeks.
+   - Measured 2026-12-25 on Linux with 2 threads and the 128 MiB a small node gives the store: a start with the rewrite
+     takes 0.35 s for a store of 13 MB (11,000 ops) and 14 s for one of 893 MB (1.1 million ops), once; without it 0.05
+     and 0.06 s. The large one needed 1.5 GB on disk meanwhile and came out at 618 MB. 222 processes were killed at
+     random points of the rewrite: 152 with the copy half made, 34 before it, 36 with the new file in place. Each next
+     start finished it, with the same log in the same order and none of the words on the disk.
+   - **The proof must not search a large file for the words.** DuckDB compresses text, and with 20,000 rows the search
+     finds nothing even before the forget. The test uses a small store and first shows that the words are found.
 6. **Ahto Term** does the same. The words are in `state.jsonl`, in its fold `state.json`, and in a second session folder
    when a role moved. Its reader needs the same exception, because it silently leaves out a line whose hash does not fit.
    Its lock holds inside one process only, and two copies can live for a moment at a restart, so rewriting needs a lock on
@@ -244,7 +315,16 @@ and RFC 0053 already promises that a lesson goes when its proof is forgotten. So
 
 One limit: "the same node" is not "the same agent". All roles on one gateway write as one node.
 
-Not reached: backups, an export made earlier, what a model already read, and other machines once syncing exists.
+Another: with sign-in off, or with the owner's sign-in, an agent that sends `include_private` by itself can forget the notes
+of any role. No tool and no refusal names the field to it, and it gains nothing new: `TakeOverRole` gives the same caller a
+token.
+
+Not reached: **a short text can still be guessed.** The id of a note stays, and it is the hash of its fields. Only a lesson
+carries random bytes. For every other kind somebody with the log can try a short text or a key and see whether the id fits.
+When a note's own node has forgotten it as well, two markers can claim one id and nothing decides between them; the first
+one stays. The same holds for the marker of a node that never wrote the note, when it arrives before the author's and the
+whole note is not there. That moves only the count and the lease, never words.
+Also not reached: backups, an export made earlier, what a model already read, and other machines once syncing exists.
 
 Alternative: keep only a salted hash in the event and the words in a side table that can be deleted. It leaves `checkOp`
 alone, but needs a table, a second write for every lesson, and an export format with two parts. Not chosen.
@@ -275,7 +355,7 @@ alone, but needs a table, a second write for every lesson, and an export format 
 |---|---|---|---|
 | 1a | ahto | kind `lesson`, reference kind `history`, the fields with the random bytes, the checks, `entry_kinds`, `lessons_withheld`, CLI and MCP by the proto | refused: no `when`, no proof, `said` without its message, 161 characters, the fields on another kind. Without the token, also with the admin grant: a number and no words, one test for each way out named above. Two equal lessons have different ids. An older log still folds the same |
 | 1b | Ahto Term | kind `lesson` in the journal and `ahto_state`; the copy to ahto with its new fields; the hook gives them | fits by file and command; never more than three; once in a session; again after compaction; all of it with the gateway stopped; the 2 ms |
-| 2 | both | `forget` | the words are in no byte of the store's files, the journal or its fold; refused: a `forget` without the token, for another role's entry, for a claim; both orders of import end without the words. Import refuses: a forged or unsigned `forget` event, a marker with somebody else's signature, with a changed `seq` or role, or with no `forget` event |
+| 2 | both | `forget` | after the next start the words are in no byte of the store's file, its log, the copy or DuckDB's temporary folder, also after a stop between copy and rename; they are in no byte of the journal or its fold; refused: a `forget` without the token, for another role's entry, for a claim; both orders of import end without the words. Import leaves out and counts: a forged or unsigned `forget` event, a marker with somebody else's signature, with a changed `seq` or role, or with no `forget` event. No forget makes a store's export unreadable |
 | 3a | Improver | goes through the old notes and proposes lessons, duplicates and contradictions listed. No bulk import | each role's holder or the owner says yes; the old files stay until then |
 | 3b | Ahto Term, SRE | the one-clone trial | as above |
 | 4 | both | tags, `share` with a project and a role; the count | another role gets a shared lesson, and none after `unshare` |
@@ -320,9 +400,30 @@ None blocks step 1. Before step 4: may a lesson with the owner's own sentence co
   owner's sentence stays a proposal.
 - 2026-12-23: reviewed by the Manager. Changed: signatures are verified for forgetting, the `forget` event proves a marker's
   fields, and the admin grant alone no longer gets private words.
-- 2026-12-23: step 1a built in ahto, on the owner's yes of 2026-12-22 (ask-797aabab41). See "Built".
+- 2026-12-23: step 1a built in ahto, on the owner's yes of 2026-12-22. See "Built".
 - 2026-12-23: after the review of step 1a. A visitor of a public gateway is refused a read with `include_private` by the
   gateway too, before the rule that lets visitors read; the task service refused it already. A test holds that an op of
   another kind than a comment is no entry of a role. The call log was measured again in turn with main, on one quiet
   server: a small call 31.6 and 31.4 µs, 16 KiB 106.3 and 105.4 µs (main, then with lessons; median of ten).
+- 2026-12-23: before step 2, measured what removes words from a DuckDB file. Changed: the file is written anew at the next
+  start, not by `CHECKPOINT`, and the bar of step 2 says so. Agreed with the Manager.
 - 2026-12-23: the request record keeps the key of a role's calls and not their answer. See "Built".
+- 2026-12-25: before building step 2, read the fold again. Changed: a `forget` takes a key with all its versions, and its
+  event carries what the fold needs of each (point 1), because one version alone would bring the one before it back.
+- 2026-12-25: the store, the fold and the import of step 2 built, reviewed by the Manager and repaired: a marker or an event
+  of one node kept another node's op out; a forget on a free role crashed; a new key could meet a kept one after an import
+  that left notes out. Reading a role costs what it did (medians of five in turn on one server, main 9b23c752 and this): the
+  fold of 2,000 notes 6.1 and 5.9 ms, `GetRole` with 100 notes 4.3 and 4.6 ms, with 500 lessons 8.2 and 8.2 ms, `NoteRole`
+  7.9 and 8.5 ms, with the same allocations; single runs differ by more than that.
+- 2026-12-25: the rewrite of the task store at the next start built (point 5). The order of the log stays, by which a
+  stream that was cut off goes on.
+- 2026-12-25: the call built: `ForgetRoleNotes` (`POST /v1/roles/forget`, `ahto task role forget`, the tool
+  `task_forget_role_notes`). The holder's token, or the owner with `include_private`, the field that needs the admin grant
+  everywhere and that no tool names to an agent. It answers how many notes went, by kind, and since when words wait in the
+  file; `GetRole` says the latter too, until the start that takes them out. The log of tool calls keeps nothing of the call,
+  because a key can be what somebody wants forgotten, and no refusal repeats the key. A wrong token is refused with the
+  admin grant too: this cannot be undone, so a call that says it is the holder must be. A number in a chosen key above
+  999,999,999 counts only when it is the next one, so the made keys never stand still. Still open: Ahto Term (point 6).
+- 2026-12-25: reviewed by the red team before anything was pushed. Changed: nothing about a forget refuses a whole import any
+  more, it is left out and counted; a `forget` event that is false about an op does nothing to it, whoever signed it and in
+  every order; the log of tool calls keeps nothing of the calls that carry the task log.

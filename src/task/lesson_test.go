@@ -567,6 +567,16 @@ func TestLessonOverTheGateway(t *testing.T) {
 	if n != 5 {
 		t.Fatalf("the call log has %d calls", n)
 	}
+	// A refusal lists the fields a call takes, and not the owner's.
+	for _, tool := range []string{"task_get_role", "task_forget_role_notes"} {
+		r, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: map[string]any{"nope": 1}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if said, _ := json.Marshal(r.Content); !r.IsError || !strings.Contains(string(said), "the fields are project, name") || strings.Contains(string(said), "include_private") {
+			t.Errorf("%s with an unknown field: %s", tool, said)
+		}
+	}
 }
 
 // With sign-in off, a gateway open to other machines answers no lesson to a caller without the

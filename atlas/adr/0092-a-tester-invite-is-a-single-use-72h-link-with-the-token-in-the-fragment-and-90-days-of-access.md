@@ -38,3 +38,39 @@ A tester is invited to the public demo (ADR 0090). The invite was a bare token a
 - The record file is per node: used-at is read from the log (a replicated person row), but the sender's name, the device and the code live on the node that made the invite, so the Share sheet talks to that node.
 - Nodes older than the code flag read it as a very long access in the entry's arg; the reader 7 fence keeps older nodes from applying the entry at all, and an invite with a code cannot be checked by a node that holds no hash, so it fails closed there.
 - The terminal join (`ahto identity join --invite`) needs a `--code` flag for an invite with a code; until it lands the passkey path takes the code.
+
+## 2026-12-24: an invite counts while its maker is an admin
+
+Diagram: art-b206a19849e3852e4360 (artifacts/diagrams/an-invite-counts-while-its-maker-is-an-admin.json)
+
+An open invite now ends with the admin role of the person who made it.
+
+1. Accepting an invite, looking at it and the admin's list ask one rule, `Service.phase`: an open invite whose maker holds no live admin credential is revoked. It is computed from the membership log each time, so it needs no new log entry and no new reader version.
+2. `Revoke` of a person, `Revoke` of the last key of an admin and `RevokeRole` also close that person's open invites in the log (`closeInvites`, the entry an admin's own revoke of an invite writes), so an older node refuses them too. An entry that could not be written leaves an invite rule 1 refuses.
+3. `GrantRole` closes what is left open before it gives anyone `network.admin`, and refuses the grant when it cannot. The invites of an earlier time as admin never come back with the role.
+4. A suspension is not a decision against the person, so it closes nothing: the invites rest, and work again when it is lifted. A role taken from the person while they are suspended does close them, whichever role it is. Their records (the code's hash) are kept until the invite itself ends.
+5. When one key of a person is revoked and the person is still an admin through another, their invites stay open. `ListInvites` names them with their maker.
+6. Accepted: a person removed by a node that closes nothing and then admitted again by hand under the same person id would have their old invites back. No call of ahto does that: an invite and a newcomer's provider sign-in give a new person id. The same when the closing entry after the revoke of a last key could not be written and the person is given a new key by hand.
+
+Hot path: none. `PeekInvite` and `AcceptInvite` walk the live credentials once, behind their own limits per address. `ListInvites` walks them once for each open invite.
+
+Tests: `TestInviteEndsWithItsMaker`, `TestInviteRestsWhileItsMakerIsSuspended`, `TestGrantRoleClosesOldInvites` in `src/identity/invites_maker_test.go`.
+
+## 2026-12-24: the answer of Revoke names what stays
+
+Diagram: art-0a04169dd75f2c50571f (artifacts/diagrams/the-answer-of-revoke-names-what-stays.json)
+
+An admin who removes a person has to see what is still admitted, because the log names who admitted a phone and not who carries it.
+
+1. `Revoke` answers `staying_workloads` (at most 50, with `staying_workloads_total`) after a removal, a suspension, and the revoke of a person's last credential. That last one signs the person out and does not end their access: with a linked provider account they sign in again and get a new credential with the same roles. Only the removal ends it. Phones come first, then what that person admitted. Each row says who admitted it; none says whose it is.
+2. A suspension also answers `resting_invites`, the person's open invites, which count again when it is lifted.
+3. `ListInvites` calls such an invite `PHASE_RESTING`; its state stays revoked, so an older client reads it as before. The public invite page and a refused join say withdrawn, and do not tell that somebody is suspended.
+4. Other revokes, and an answer that wrote nothing (wait, needs approvals), list nothing.
+
+Not decided here: an admission that names the person a phone is for, so that it ends with them. That needs its own design.
+
+Hot path: none. The list is read once per removal, from the index `ListWorkloads` uses.
+
+5. A linked person whose last key was revoked gets a new one at the next provider sign-in. `bindPerson` closes that person's old invites before it writes the key and refuses when it cannot, as `GrantRole` does.
+
+Tests: `TestRevokeNamesWhatStays`, `TestInviteRestsWhileItsMakerIsSuspended`, `TestInviteEndsBeforeAProviderKey`.

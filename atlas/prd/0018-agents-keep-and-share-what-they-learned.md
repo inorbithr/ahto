@@ -22,7 +22,7 @@ The owner:
   multiple agents working on the same codebase".
 - 2026-12-18: "some sort of a programmable memory that is by default private but pieces or all can be
   shared with everyone on the network", and it should help with "lost in the middle".
-- 2026-12-22, four answers to one ask (ask-797aabab41):
+- 2026-12-22, four answers of the owner:
   1. Build it: PRD and RFC first, then the small first step.
   2. One clone for all ahto roles, each with its own worktree: try it with the SRE tab first.
   3. The other product's memory hooks are off in ahto sessions, and only there.

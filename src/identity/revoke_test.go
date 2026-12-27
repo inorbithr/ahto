@@ -156,3 +156,57 @@ func TestRevokeOwnNodeKey(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// admitWorkload admits a new peer as the caller as, with one transport role, and returns its id.
+func admitWorkload(t *testing.T, f *fixture, as, name string, tr identityv1.TransportRole) string {
+	t.Helper()
+	id := newPeer(t).String()
+	if _, err := f.client.AdmitWorkload(ctx(origin, as), &identityv1.AdmitWorkloadRequest{PeerId: id, Name: name, TransportRole: tr}); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// staying is the names of the workloads the answer lists, in order.
+func staying(r *identityv1.RevokeResponse) string {
+	var out []string
+	for _, w := range r.GetStayingWorkloads() {
+		out = append(out, w.GetName())
+	}
+	return strings.Join(out, " ")
+}
+
+// The answer that ends a person's access names the phones and workloads still admitted: phones
+// first, then what the person admitted, with who admitted each. Other revokes list nothing.
+func TestRevokeNamesWhatStays(t *testing.T) {
+	const phone, member = identityv1.TransportRole_TRANSPORT_ROLE_CLIENT, identityv1.TransportRole_TRANSPORT_ROLE_MEMBER
+	f := newFixture(t)
+	f.writes()
+	leaver, admin := f.person(t, "p1", RoleAdmin, ""), f.person(t, "p2", RoleAdmin, "")
+	tester := f.person(t, "p3", RoleMember, "")
+	p1, p2 := sessionID(t, f.session(t, leaver)), sessionID(t, f.session(t, admin))
+	admitWorkload(t, f, p2, "node", member)
+	admitWorkload(t, f, p1, "node-of-p1", member)
+	admitWorkload(t, f, p2, "phone", phone)
+	admitWorkload(t, f, p1, "phone-by-p1", phone)
+	gone := admitWorkload(t, f, p2, "gone", phone)
+
+	r, err := f.client.Revoke(ctx(origin, p2), &identityv1.RevokeRequest{Target: &identityv1.RevokeRequest_WorkloadId{WorkloadId: gone}})
+	if err != nil || r.GetStayingWorkloadsTotal() != 0 || staying(r) != "" {
+		t.Fatalf("the revoke of a workload lists %q of %d, %v", staying(r), r.GetStayingWorkloadsTotal(), err)
+	}
+	r, err = f.client.Revoke(ctx(origin, p2), revokePerson("p1"))
+	const want = "phone-by-p1 phone node-of-p1 node"
+	if err != nil || staying(r) != want || r.GetStayingWorkloadsTotal() != 4 {
+		t.Fatalf("the removal lists %q of %d, %v; want %q", staying(r), r.GetStayingWorkloadsTotal(), err, want)
+	}
+	if a, b := r.GetStayingWorkloads()[0].GetOwnerPersonId(), r.GetStayingWorkloads()[1].GetOwnerPersonId(); a != "p1" || b != "p2" {
+		t.Errorf("admitted by %q and %q, want p1 and p2", a, b)
+	}
+	// The last credential of a person ends their access as a removal does.
+	key, _ := p2p.KeyV2(tester)
+	r, err = f.client.Revoke(ctx(origin, p2), &identityv1.RevokeRequest{Target: &identityv1.RevokeRequest_CredentialId{CredentialId: hexKey(key)}})
+	if err != nil || r.GetStayingWorkloadsTotal() != 4 {
+		t.Errorf("the revoke of a last credential lists %d, %v; want 4", r.GetStayingWorkloadsTotal(), err)
+	}
+}

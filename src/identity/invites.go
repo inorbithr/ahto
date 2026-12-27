@@ -240,6 +240,53 @@ func invitePhase(inv p2p.Invite, m inviteMeta, now time.Time) identityv1.Invite_
 	return identityv1.Invite_PHASE_SENT
 }
 
+// phase is invitePhase, and for an open invite whose maker is no live admin now, which admits
+// nobody then: resting while the maker is suspended, else revoked. It is asked again each time.
+func (s *Service) phase(inv p2p.Invite, m inviteMeta, now time.Time) identityv1.Invite_Phase {
+	ph := invitePhase(inv, m, now)
+	if ph != identityv1.Invite_PHASE_SENT {
+		return ph
+	}
+	snap := s.log.Snapshot()
+	if liveAdmin(snap, inv.By) {
+		return ph
+	}
+	if _, held := snap.Suspension(inv.By); held {
+		return identityv1.Invite_PHASE_RESTING
+	}
+	return identityv1.Invite_PHASE_REVOKED
+}
+
+// closeInvites closes in the log the open invites person made, unless person is a live admin. phase
+// refuses them already; the entry keeps them closed should the person be an admin again. Not for a
+// suspension by itself: lifting it brings them back.
+func (s *Service) closeInvites(person string) error {
+	snap := s.log.Snapshot()
+	if liveAdmin(snap, person) {
+		return nil
+	}
+	now := s.now().Unix()
+	for _, inv := range snap.Invites() {
+		if inv.By != person || inv.UsedBy != "" || inv.Revoked || now >= inv.Expires {
+			continue
+		}
+		if _, err := s.write(p2p.Draft{Kind: p2p.KindRevokeInvite, F: [][]byte{inv.Hash[:]}}, nil, "its maker is no admin now"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// liveAdmin says whether a credential of person that counts now holds admin network-wide.
+func liveAdmin(snap *p2p.Snapshot, person string) bool {
+	for _, g := range snap.Credentials() {
+		if g.Person == person && g.Roles&RoleAdmin != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // invitePB is an invite as the API shows it: active while it admits someone, revoked once
 // an admin closed it, expired once it no longer admits anyone otherwise,
 // used_by_person_id saying when that is because someone joined. phase and the fields after it
@@ -251,13 +298,13 @@ func (s *Service) invitePB(inv p2p.Invite) *identityv1.Invite {
 		Id: id, Role: rolePB(inv.Roles), Grants: grantNames(inv.Roles), CreatedByPersonId: inv.By,
 		CreatedAt: timestamppb.New(time.Unix(inv.Created, 0)), ExpiresAt: timestamppb.New(time.Unix(inv.Expires, 0)),
 		State: identityv1.State_STATE_ACTIVE, UsedByPersonId: inv.UsedBy,
-		DisplayName: m.Name, InviteeName: m.IName, InviteeEmail: m.IEmail, CodeRequired: inv.Code, Phase: invitePhase(inv, m, s.now()), UsedClient: m.Client,
+		DisplayName: m.Name, InviteeName: m.IName, InviteeEmail: m.IEmail, CodeRequired: inv.Code, Phase: s.phase(inv, m, s.now()), UsedClient: m.Client,
 	}
 	if inv.Access != 0 {
 		pb.AccessTtl = durationpb.New(time.Duration(inv.Access) * time.Second) //nolint:gosec // under 2^32 seconds
 	}
 	switch {
-	case inv.Revoked:
+	case inv.Revoked, pb.Phase == identityv1.Invite_PHASE_REVOKED, pb.Phase == identityv1.Invite_PHASE_RESTING:
 		pb.State = identityv1.State_STATE_REVOKED
 	case inv.UsedBy != "" || s.now().Unix() >= inv.Expires:
 		pb.State = identityv1.State_STATE_EXPIRED
@@ -299,7 +346,7 @@ func (s *Service) PeekInvite(ctx context.Context, req *identityv1.PeekInviteRequ
 	}
 	id := hex.EncodeToString(h[:])
 	m := s.invites.get(id)
-	phase := invitePhase(inv, m, now)
+	phase := s.phase(inv, m, now)
 	if phase != identityv1.Invite_PHASE_SENT && !m.Tried {
 		s.inviteDead(id, inv.By, phase)
 		_ = s.invites.update(id, func(m *inviteMeta) bool { m.Tried = true; return true })
@@ -316,7 +363,7 @@ func (s *Service) PeekInvite(ctx context.Context, req *identityv1.PeekInviteRequ
 		resp.State, resp.UsedDeviceKind = identityv1.PeekInviteResponse_STATE_USED, deviceKind(m.Client)
 	case identityv1.Invite_PHASE_EXPIRED:
 		resp.State = identityv1.PeekInviteResponse_STATE_EXPIRED
-	case identityv1.Invite_PHASE_REVOKED, identityv1.Invite_PHASE_BURNED:
+	case identityv1.Invite_PHASE_REVOKED, identityv1.Invite_PHASE_RESTING, identityv1.Invite_PHASE_BURNED: // the page does not say that somebody is suspended
 		resp.State = identityv1.PeekInviteResponse_STATE_REVOKED
 	case identityv1.Invite_PHASE_SENT:
 		resp.State = identityv1.PeekInviteResponse_STATE_VALID
@@ -394,7 +441,7 @@ func (s *Service) AcceptInvite(ctx context.Context, req *identityv1.AcceptInvite
 	if !ok {
 		return nil, errInvite
 	}
-	if phase := invitePhase(inv, s.invites.get(id), now); phase != identityv1.Invite_PHASE_SENT {
+	if phase := s.phase(inv, s.invites.get(id), now); phase != identityv1.Invite_PHASE_SENT {
 		if phase == identityv1.Invite_PHASE_BURNED && !inv.Revoked {
 			_ = s.burn(id, inv.By, h) // an earlier burn did not commit: close the invite in the log too
 		}

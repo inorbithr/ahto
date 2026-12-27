@@ -1027,6 +1027,9 @@ message Invite {
     PHASE_REVOKED = 4;
     // Too many wrong codes closed it.
     PHASE_BURNED = 5;
+    // Its maker is suspended: it admits nobody now and counts again when the suspension is
+    // lifted. Its state is revoked meanwhile.
+    PHASE_RESTING = 6;
   }
   // The invite's id: the hex SHA-256 of its token.
   string id = 1;
@@ -1290,6 +1293,17 @@ message RevokeResponse {
   // and MCP connections) this node closed, counted when it answers. 0 for any other target.
   int32 closed_sessions = 8;
   int32 closed_connections = 9;
+  // After a person's removal or suspension, and after the revoke of their last credential, which
+  // signs them out but does not end their access: with a linked Google or GitHub account they can
+  // sign in again and get a new credential, so remove the person to end it. The workloads still
+  // admitted, phones first, then those this person admitted, at most 50. The log names who admitted a phone and not who carries
+  // it, so an admin has to look whether one of them is this person's.
+  repeated Workload staying_workloads = 10;
+  // How many workloads are still admitted, also when staying_workloads was cut.
+  int32 staying_workloads_total = 11;
+  // For a suspension: the open invites this person made. They admit nobody now and count again
+  // when the suspension is lifted; revoke them by id to end them for good. A removal ends them.
+  repeated Invite resting_invites = 12;
 }
 
 // LiftSuspensionRequest is the input of LiftSuspension.

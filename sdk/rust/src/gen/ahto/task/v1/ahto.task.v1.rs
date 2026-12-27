@@ -1096,6 +1096,11 @@ pub struct ImportResponse {
     /// The tasks the store holds after the import, removed ones left out.
     #[prost(int32, tag="3")]
     pub tasks: i32,
+    /// Ops that were not imported because this node cannot take a role's forgotten notes on trust:
+    /// the notes of another node than the one that forgot them, and forgets and forgotten notes
+    /// that no valid signature proves. Nothing was blanked for them, and the rest was imported.
+    #[prost(int32, tag="4")]
+    pub left_out: i32,
 }
 /// Role is the record of one role of a project: who holds it, until when, and what the
 /// holder wrote for the next holder. The field names follow Ahto Term's lead record (its
@@ -1148,6 +1153,11 @@ pub struct Role {
     /// role's holder (atlas/rfc/0068).
     #[prost(int32, tag="14")]
     pub lessons_withheld: i32,
+    /// Since when words that were forgotten, of any role of this node, may still be in the
+    /// store's file. The next start of the gateway writes the file anew and clears this. Unset
+    /// when no words wait, and in a restricted view.
+    #[prost(message, optional, tag="15")]
+    pub forgotten_in_file_since: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// RoleChild is one child (or descendant) role in a parent's answer: who holds it, whether
 /// its lease is live, and when its holder last wrote a note.
@@ -1437,7 +1447,7 @@ pub struct NoteRoleRequest {
     /// One of the kinds of RoleEntry, or drop to remove the entry with this key.
     #[prost(string, tag="5")]
     pub kind: ::prost::alloc::string::String,
-    /// Empty makes a new key, such as d-7.
+    /// Empty makes a new key, such as decision-7.
     #[prost(string, tag="6")]
     pub key: ::prost::alloc::string::String,
     /// The entry's text, at most 400 characters; secret-looking values are masked. A lesson's is
@@ -1512,6 +1522,52 @@ pub struct GetRoleRequest {
     /// Answer the lessons without the token. Needs the admin grant.
     #[prost(bool, tag="5")]
     pub include_private: bool,
+}
+/// ForgetRoleNotesRequest is the input of ForgetRoleNotes.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ForgetRoleNotesRequest {
+    /// The project, as a name or a root task's id, as given at the claim.
+    #[prost(string, tag="1")]
+    pub project: ::prost::alloc::string::String,
+    /// The role inside the project, for example lead.
+    #[prost(string, tag="2")]
+    pub name: ::prost::alloc::string::String,
+    /// The key whose notes go, as an entry of the role has it.
+    #[prost(string, tag="3")]
+    pub key: ::prost::alloc::string::String,
+    /// The holder's lease token. Only the owner may leave it out.
+    #[prost(string, tag="4")]
+    pub token: ::prost::alloc::string::String,
+    /// The epoch the token was given at. Required with a token.
+    #[prost(int64, tag="5")]
+    pub epoch: i64,
+    /// Forget as the owner, without the lease token. Needs the admin grant. A token that is given
+    /// all the same must be the right one.
+    #[prost(bool, tag="6")]
+    pub include_private: bool,
+}
+/// ForgetRoleNotesResponse is the output of ForgetRoleNotes.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ForgetRoleNotesResponse {
+    /// How many notes went, every version counted.
+    #[prost(int32, tag="1")]
+    pub forgotten: i32,
+    /// The same by kind, in the order of their names.
+    #[prost(message, repeated, tag="2")]
+    pub kinds: ::prost::alloc::vec::Vec<RoleKindCount>,
+    /// Since when forgotten words may still be in the store's file: until the gateway's next
+    /// start, which writes the file anew.
+    #[prost(message, optional, tag="3")]
+    pub in_file_since: ::core::option::Option<::pbjson_types::Timestamp>,
+}
+/// RoleKindCount is a number of notes of one kind.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RoleKindCount {
+    /// One of the kinds of RoleEntry, or drop.
+    #[prost(string, tag="1")]
+    pub kind: ::prost::alloc::string::String,
+    #[prost(int32, tag="2")]
+    pub count: i32,
 }
 /// GetRoleResponse is the output of GetRole.
 #[derive(Clone, PartialEq, ::prost::Message)]

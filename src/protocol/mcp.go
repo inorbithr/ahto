@@ -235,10 +235,9 @@ func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 	return tool
 }
 
-// argPrivate is the request field that asks for what is private to somebody else: a role's
-// lessons (atlas/rfc/0068). It needs the admin grant, or with sign-in off on a gateway open to
+// argPrivate needs the admin grant, or with sign-in off on a gateway open to
 // other machines the write token (gate).
-const argPrivate = "include_private"
+const argPrivate = transcode.PrivateField
 
 // AsksPrivate says whether the decoded request sets include_private.
 func AsksPrivate(req proto.Message) bool {

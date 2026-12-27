@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -73,9 +74,15 @@ func (st *Store) Import(ctx context.Context, req *taskv1.ImportRequest) (*taskv1
 	for _, id := range ids {
 		have[id] = true
 	}
-	var add [][]any
 	resp := &taskv1.ImportResponse{}
+	ops, leftOut, shadowed, err := st.planForgets(ctx, ops, have)
+	if err != nil {
+		return nil, err
+	}
+	resp.LeftOut = leftOut
+	var add [][]any
 	var latest string
+	forgets, own := false, false
 	for _, o := range ops {
 		if have[o.ID] {
 			resp.Skipped++
@@ -85,9 +92,8 @@ func (st *Store) Import(ctx context.Context, req *taskv1.ImportRequest) (*taskv1
 		resp.Added++
 		add = append(add, o.values(json.RawMessage(o.Body)))
 		latest = max(latest, o.HLC)
-		if o.Peer == st.peer {
-			st.seq = max(st.seq, o.Seq)
-		}
+		forgets = forgets || o.forgetEvent() != nil
+		own = own || o.Peer == st.peer
 	}
 	if len(add) > 0 {
 		// The appender is not transactional: the marker makes Open finish the rebuild
@@ -95,10 +101,25 @@ func (st *Store) Import(ctx context.Context, req *taskv1.ImportRequest) (*taskv1
 		if err := st.setInfo(ctx, st.db.DB, keyRebuild, "1"); err != nil {
 			return nil, err
 		}
+		for _, id := range shadowed {
+			if _, err := st.db.ExecContext(ctx, `DELETE FROM task_ops WHERE op_id = ?`, id); err != nil {
+				return nil, err
+			}
+		}
 		if _, err := st.db.AppendRows(ctx, "", "task_ops", add); err != nil {
 			return nil, err
 		}
+		if own {
+			if err := st.numbers(ctx); err != nil {
+				return nil, err
+			}
+		}
 		st.clock.observe(latest)
+		if forgets {
+			if err := st.applyForgets(ctx); err != nil {
+				return nil, err
+			}
+		}
 		if err := st.rebuild(ctx); err != nil {
 			return nil, err
 		}
@@ -138,6 +159,12 @@ func checkOp(o *op) error {
 		return fmt.Errorf("kind %q is not an op kind", o.Kind)
 	case !validHLC(o.HLC):
 		return fmt.Errorf("hlc %q is not an hlc", o.HLC)
+	case o.forgottenBy() != "":
+		// Its id no longer proves it: planForgets asks its forget event, once all ops are read.
+		if o.Kind != "comment" || !strings.Contains(o.Task, "/") || !opID(o.ID) {
+			return errors.New("only a note of a role can be forgotten")
+		}
+		return nil
 	case o.hash() != o.ID:
 		return errors.New("op_id is not the hash of its fields; the op was changed")
 	}
@@ -163,6 +190,11 @@ func checkOp(o *op) error {
 		}
 	case "comment":
 		if b.Role != nil {
+			if b.Role.Event == eventForget {
+				if err := checkForgetBody(o, &b); err != nil {
+					return err
+				}
+			}
 			return checkRoleEvent(b.Role)
 		}
 	}

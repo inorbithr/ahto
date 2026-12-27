@@ -8,7 +8,7 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are fifteen backends, all inside the process, and 183 rpcs (`/readyz`
+With no configuration there are fifteen backends, all inside the process, and 184 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
 [sign-in](identity.md) on adds a sixteenth backend, the identity service (`cli/settings.go`). The
@@ -496,11 +496,12 @@ answers `PERMISSION_DENIED`: the tree is the owner's own.
 | `GetChain` | `GET /v1/tasks/chain` | the longest chain of open tasks by hours, each waiting on the one before |
 | `ListLate` | `GET /v1/tasks/late` | open tasks past their due day, or planned to end after it, paged |
 | `WatchTasks` | `GET /v1/tasks/watch` | a stream of new ops |
-| `Export`, `Import` | `GET /v1/tasks/export`, `POST /v1/tasks/import` | the op log in the `ahto.task.v1` format; `lessons_withheld` says how many private lessons of roles are not in it, and a backup sets `include_private` (admin grant) |
+| `Export`, `Import` | `GET /v1/tasks/export`, `POST /v1/tasks/import` | the op log in the `ahto.task.v1` format; `lessons_withheld` says how many private lessons of roles are not in it, and a backup sets `include_private` (admin grant). Import checks the signature of every event that forgets a role's notes, and of every forgotten note; `left_out` says how many of those it did not take because no valid signature proves them, or because they are another node's notes. They never refuse the rest |
 | `ClaimRole` | `POST /v1/roles/claim` | take a role of a project (the answer holds the lease token, once), or renew the lease with the token (120 s; renew at least every 30 s); refused with who holds it while another session's lease is live; an optional `parent` (`project/name`, must exist, no cycle, kept from the first claim) hangs the role under another |
 | `ReleaseRole` | `POST /v1/roles/release` | give a role up (the holder only, with its token) |
 | `TakeOverRole` | `POST /v1/roles/takeover` | the owner takes a role from a live holder, with a reason that the log keeps (admin grant) |
 | `NoteRole` | `POST /v1/roles/notes` | one short line of the role's handoff log, from its holder with its token; secrets are masked; a log takes at most 20,000 lines, whoever holds the role, and then a note is refused with `role_full` |
+| `ForgetRoleNotes` | `POST /v1/roles/forget` | forget every note of a role with a key, all kinds and versions, for good: the holder with its token, or the owner with `include_private` (admin grant). The answer says how many went, by kind; the words leave the store's file at the gateway's next start, and until then `GetRole` says since when they wait (`forgotten_in_file_since`). Backups and exports keep theirs |
 | `GetRole` | `GET /v1/roles` | the holder, the lease and the log folded, for the next holder; a read-only caller sees the holder's name, the epoch and the lease times only; `children` lists the roles under it (holder, lease state, last note time), every descendant with `subtree=true`; with the holder's `token` the answer has the role's lessons (send it with `POST /v1/roles/read`, so it stands in no URL) |
 
 A role is the seat of a long-running agent session in a project: one holder at a time, kept
@@ -662,7 +663,7 @@ listen address behind a proxy on the same machine, a caller on this machine, and
 proxy that forwards every visitor, and the gateway cannot see whether a proxy checked who its
 callers are. A write without the token fails with `PermissionDenied`, reason `remote_write`, and
 says how to fix it: turn sign-in on, or set `protocol.write_token` and send it. It holds on REST,
-gRPC, MCP, WebSocket and MQTT. A read with `include_private` (a role's lessons) needs the token too,
+gRPC, MCP, WebSocket and MQTT. A call with `include_private` (a role's lessons) needs the token too,
 with the same reason. Other reads, a signed-in gateway and a gateway without `allow_remote` are
 as before. With no `protocol.write_token` set, `ahto serve` mints one at the first start and keeps
 it at 0600 under the data dir, as for a loopback gateway; `ahto write-token` prints it (in a

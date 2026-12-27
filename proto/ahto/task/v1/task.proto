@@ -283,6 +283,20 @@ service TaskService {
       body: "*"
     };
   }
+  // Forgets every note of a role that has this key, of every kind and with all its earlier
+  // versions, whichever node wrote it. It cannot be undone. The holder may, with its lease
+  // token, and the owner (the admin grant). The words leave the log and every answer at once,
+  // and the store's file at the gateway's next start; that the notes were there, and who
+  // wrote them when, stays. Copies elsewhere keep them: a backup, an
+  // export, what a model has read. To take an entry back in the ordinary way, note a drop.
+  rpc ForgetRoleNotes(ForgetRoleNotesRequest) returns (ForgetRoleNotesResponse) {
+    option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
+    option (ahto.base.v1.tool) = {destructive: true};
+    option (google.api.http) = {
+      post: "/v1/roles/forget"
+      body: "*"
+    };
+  }
   // Reads a role: the holder, the lease, the hop and the log folded to its latest entry
   // for each kind and key. The next holder reads it on start. Reading renews nothing. A
   // caller with only the read grant gets the restricted view (see Role.restricted). The role's
@@ -1189,6 +1203,10 @@ message ImportResponse {
   int32 skipped = 2;
   // The tasks the store holds after the import, removed ones left out.
   int32 tasks = 3;
+  // Ops that were not imported because this node cannot take a role's forgotten notes on trust:
+  // the notes of another node than the one that forgot them, and forgets and forgotten notes
+  // that no valid signature proves. Nothing was blanked for them, and the rest was imported.
+  int32 left_out = 4;
 }
 
 // Role is the record of one role of a project: who holds it, until when, and what the
@@ -1227,6 +1245,10 @@ message Role {
   // How many lessons the log has that entries leaves out: a lesson is answered only to the
   // role's holder (atlas/rfc/0068).
   int32 lessons_withheld = 14;
+  // Since when words that were forgotten, of any role of this node, may still be in the
+  // store's file. The next start of the gateway writes the file anew and clears this. Unset
+  // when no words wait, and in a restricted view.
+  google.protobuf.Timestamp forgotten_in_file_since = 15;
 }
 
 // RoleChild is one child (or descendant) role in a parent's answer: who holds it, whether
@@ -1440,7 +1462,7 @@ message NoteRoleRequest {
   int64 epoch = 4 [(google.api.field_behavior) = REQUIRED];
   // One of the kinds of RoleEntry, or drop to remove the entry with this key.
   string kind = 5 [(google.api.field_behavior) = REQUIRED];
-  // Empty makes a new key, such as d-7.
+  // Empty makes a new key, such as decision-7.
   string key = 6;
   // The entry's text, at most 400 characters; secret-looking values are masked. A lesson's is
   // at most 160, and a longer one is refused, not cut.
@@ -1494,6 +1516,41 @@ message GetRoleRequest {
   string token = 4;
   // Answer the lessons without the token. Needs the admin grant.
   bool include_private = 5;
+}
+
+// ForgetRoleNotesRequest is the input of ForgetRoleNotes.
+message ForgetRoleNotesRequest {
+  // The project, as a name or a root task's id, as given at the claim.
+  string project = 1 [(google.api.field_behavior) = REQUIRED];
+  // The role inside the project, for example lead.
+  string name = 2 [(google.api.field_behavior) = REQUIRED];
+  // The key whose notes go, as an entry of the role has it.
+  string key = 3 [(google.api.field_behavior) = REQUIRED];
+  // The holder's lease token. Only the owner may leave it out.
+  string token = 4;
+  // The epoch the token was given at. Required with a token.
+  int64 epoch = 5;
+  // Forget as the owner, without the lease token. Needs the admin grant. A token that is given
+  // all the same must be the right one.
+  bool include_private = 6;
+}
+
+// ForgetRoleNotesResponse is the output of ForgetRoleNotes.
+message ForgetRoleNotesResponse {
+  // How many notes went, every version counted.
+  int32 forgotten = 1;
+  // The same by kind, in the order of their names.
+  repeated RoleKindCount kinds = 2;
+  // Since when forgotten words may still be in the store's file: until the gateway's next
+  // start, which writes the file anew.
+  google.protobuf.Timestamp in_file_since = 3;
+}
+
+// RoleKindCount is a number of notes of one kind.
+message RoleKindCount {
+  // One of the kinds of RoleEntry, or drop.
+  string kind = 1;
+  int32 count = 2;
 }
 
 // GetRoleResponse is the output of GetRole.

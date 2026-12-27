@@ -102,6 +102,13 @@ import when one is changed, then adds the ops it lacks. Importing an export twic
 an op written on the copy flows back with the next import. Import is how two nodes merge until
 P2P does it.
 
+A node numbers its own ops. `Import` does not prove who wrote an op, so an op that only names this node moves no
+number: the node goes on above the highest op that its own key signed, at the next number that no op of its name has.
+When none of the 32 highest is signed by it, or the node has no key, it steps over the numbers from 1 on (10 ms for
+50,000 ops). `Export` leaves artifact ops out, and they share the
+numbers. So after a node starts again from its own backup, a number that only a lost artifact op had can be given
+again. The head of a scoped chain is its last op by the clock reading, not by the number.
+
 ### Surfaces
 
 The TaskService (`proto/ahto/task/v1/task.proto`) is a local backend of the gateway, so it is

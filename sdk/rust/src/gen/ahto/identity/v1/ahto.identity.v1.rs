@@ -748,6 +748,9 @@ pub mod invite {
         Revoked = 4,
         /// Too many wrong codes closed it.
         Burned = 5,
+        /// Its maker is suspended: it admits nobody now and counts again when the suspension is
+        /// lifted. Its state is revoked meanwhile.
+        Resting = 6,
     }
     impl Phase {
         /// String value of the enum field names used in the ProtoBuf definition.
@@ -762,6 +765,7 @@ pub mod invite {
                 Self::Expired => "PHASE_EXPIRED",
                 Self::Revoked => "PHASE_REVOKED",
                 Self::Burned => "PHASE_BURNED",
+                Self::Resting => "PHASE_RESTING",
             }
         }
         /// Creates an enum from field names used in the ProtoBuf definition.
@@ -773,6 +777,7 @@ pub mod invite {
                 "PHASE_EXPIRED" => Some(Self::Expired),
                 "PHASE_REVOKED" => Some(Self::Revoked),
                 "PHASE_BURNED" => Some(Self::Burned),
+                "PHASE_RESTING" => Some(Self::Resting),
                 _ => None,
             }
         }
@@ -1051,7 +1056,7 @@ pub mod revoke_request {
     }
 }
 /// RevokeResponse is the output of Revoke.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RevokeResponse {
     /// The log position of the revoke entry; 0 when none was written (OUTCOME_NEEDS_APPROVAL, OUTCOME_WAIT).
     #[prost(uint64, tag="1")]
@@ -1080,6 +1085,20 @@ pub struct RevokeResponse {
     pub closed_sessions: i32,
     #[prost(int32, tag="9")]
     pub closed_connections: i32,
+    /// After a person's removal or suspension, and after the revoke of their last credential, which
+    /// signs them out but does not end their access: with a linked Google or GitHub account they can
+    /// sign in again and get a new credential, so remove the person to end it. The workloads still
+    /// admitted, phones first, then those this person admitted, at most 50. The log names who admitted a phone and not who carries
+    /// it, so an admin has to look whether one of them is this person's.
+    #[prost(message, repeated, tag="10")]
+    pub staying_workloads: ::prost::alloc::vec::Vec<Workload>,
+    /// How many workloads are still admitted, also when staying_workloads was cut.
+    #[prost(int32, tag="11")]
+    pub staying_workloads_total: i32,
+    /// For a suspension: the open invites this person made. They admit nobody now and count again
+    /// when the suspension is lifted; revoke them by id to end them for good. A removal ends them.
+    #[prost(message, repeated, tag="12")]
+    pub resting_invites: ::prost::alloc::vec::Vec<Invite>,
 }
 /// Nested message and enum types in `RevokeResponse`.
 pub mod revoke_response {

@@ -92,12 +92,18 @@ func enumError(fd protoreflect.FieldDescriptor, s string) error {
 	return &requestError{fmt.Sprintf("%q is not a value of %s: %s", clip(s), fd.Enum().Name(), strings.Join(names, ", "))}
 }
 
+// PrivateField is the request field that asks for what is private to somebody else: a role's
+// lessons (atlas/rfc/0068). It is for the owner's console: no tool and no refusal names it.
+const PrivateField = "include_private"
+
 // fieldNames lists fields by the names their schema uses: the fields of a message, or
-// the members of a oneof.
+// the members of a oneof. It leaves PrivateField out.
 func fieldNames(fields protoreflect.FieldDescriptors) string {
 	names := make([]string, 0, fields.Len())
 	for i := range fields.Len() {
-		names = append(names, string(fields.Get(i).Name()))
+		if name := string(fields.Get(i).Name()); name != PrivateField {
+			names = append(names, name)
+		}
 	}
 	return strings.Join(names, ", ")
 }

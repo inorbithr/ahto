@@ -2,10 +2,12 @@ package identity
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"time"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
@@ -36,7 +38,8 @@ func (s *Service) Revoke(ctx context.Context, req *identityv1.RevokeRequest) (*i
 	if err != nil {
 		return nil, err
 	}
-	s.writing.Add(1) // until the receipt is claimed: the cut of this entry must not end it as a foreign one
+	owner, _ := s.log.Snapshot().Credential(d.F[0]) // whose key a revoke of a credential ends
+	s.writing.Add(1)                                // until the receipt is claimed: the cut of this entry must not end it as a foreign one
 	defer s.writing.Add(-1)
 	raw, err := s.write(d, cur.cred, req.GetReason())
 	switch {
@@ -54,7 +57,62 @@ func (s *Service) Revoke(ctx context.Context, req *identityv1.RevokeRequest) (*i
 		s.receipt(resp, raw, e)
 		resp.ClosedSessions, resp.ClosedConnections = s.closed(ctx, resp.RemovalId)
 	}
+	// An invite left open here admits nobody, and GrantRole tries again.
+	switch e.Kind {
+	case p2p.KindRevokePerson:
+		_ = s.closeInvites(string(e.F[0]))
+	case p2p.KindRevokeCredential:
+		_ = s.closeInvites(owner.Person) // only when it was the last key of an admin
+	}
+	switch e.Kind {
+	case p2p.KindRevokePerson, p2p.KindSuspend:
+		s.staying(resp, string(e.F[0]))
+	case p2p.KindRevokeCredential:
+		if owner.Person != "" && !hasCredential(s.log.Snapshot(), owner.Person) {
+			s.staying(resp, owner.Person)
+		}
+	}
 	return resp, nil
+}
+
+// hasCredential says whether person can still sign in with a credential.
+func hasCredential(snap *p2p.Snapshot, person string) bool {
+	for _, g := range snap.Credentials() {
+		if g.Person == person {
+			return true
+		}
+	}
+	return false
+}
+
+// maxStaying is the most workloads an answer of Revoke lists.
+const maxStaying = 50
+
+// staying fills in what is left after person is out: the workloads still admitted, since
+// nothing in the log ties a phone to the person who carries it, and the invites that rest.
+func (s *Service) staying(resp *identityv1.RevokeResponse, person string) {
+	now := s.now()
+	all := slices.DeleteFunc(s.audit.workloadList(s.log, now.Unix()), func(w *identityv1.Workload) bool { return w.GetState() != identityv1.State_STATE_ACTIVE })
+	rank := func(w *identityv1.Workload) (n int) {
+		if w.GetTransportRole() != identityv1.TransportRole_TRANSPORT_ROLE_CLIENT {
+			n = 2
+		}
+		if w.GetOwnerPersonId() != person {
+			n++
+		}
+		return n
+	}
+	slices.SortStableFunc(all, func(a, b *identityv1.Workload) int { return cmp.Compare(rank(a), rank(b)) })
+	resp.StayingWorkloadsTotal = int32(len(all)) //nolint:gosec // far under 2^31 members
+	resp.StayingWorkloads = all[:min(len(all), maxStaying)]
+	for _, inv := range s.log.Snapshot().Invites() {
+		if inv.By != person {
+			continue
+		}
+		if pb := s.invitePB(inv); pb.GetPhase() == identityv1.Invite_PHASE_RESTING {
+			resp.RestingInvites = append(resp.RestingInvites, pb)
+		}
+	}
 }
 
 // closed is how many sessions and open connections this node closed for the removal id: its receipt

@@ -1,0 +1,90 @@
+{
+  "artifact": "art-ba08f776d125c99a6e52",
+  "edges": [
+    {
+      "from": "caller",
+      "label": "call",
+      "style": "call",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "label": "call",
+      "style": "call",
+      "to": "task"
+    },
+    {
+      "from": "gw",
+      "label": "call",
+      "style": "call",
+      "to": "source"
+    },
+    {
+      "from": "gw",
+      "label": "each answer and error detail",
+      "state": "changed",
+      "style": "data",
+      "to": "filter"
+    }
+  ],
+  "height": 276,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "h": 60,
+      "id": "caller",
+      "kind": "agent",
+      "name": "Caller",
+      "w": 150,
+      "x": 20,
+      "y": 60
+    },
+    {
+      "detail": "answers and error details",
+      "h": 60,
+      "id": "gw",
+      "kind": "gateway",
+      "name": "Gateway",
+      "state": "changed",
+      "w": 210,
+      "x": 240,
+      "y": 60
+    },
+    {
+      "detail": "reads an error's metadata too",
+      "h": 60,
+      "id": "filter",
+      "kind": "app",
+      "name": "Redact",
+      "state": "changed",
+      "w": 210,
+      "x": 240,
+      "y": 200
+    },
+    {
+      "detail": "a refusal names ids in details",
+      "h": 60,
+      "id": "task",
+      "kind": "app",
+      "name": "Task service",
+      "state": "changed",
+      "w": 220,
+      "x": 560,
+      "y": 20
+    },
+    {
+      "detail": "a list of names carries its ids",
+      "h": 60,
+      "id": "source",
+      "kind": "app",
+      "name": "Source service",
+      "state": "changed",
+      "w": 220,
+      "x": 560,
+      "y": 120
+    }
+  ],
+  "text": "Caller\nGateway (answers and error details) (changed)\nRedact (reads an error's metadata too) (changed)\nTask service (a refusal names ids in details) (changed)\nSource service (a list of names carries its ids) (changed)\nCaller → Gateway: call\nGateway → Task service: call\nGateway → Source service: call\nGateway → Redact: each answer and error detail (changed)",
+  "title": "An error passes the same filter as an answer",
+  "width": 796
+}

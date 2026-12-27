@@ -117,36 +117,46 @@ func TestRecordClearsOldAnswersOfARole(t *testing.T) {
 	}
 }
 
-// Every rpc whose answer can hold an entry of a role is one of lessonMethods.
-func TestLessonMethodsAreAllOfThem(t *testing.T) {
-	entry := (&taskv1.RoleEntry{}).ProtoReflect().Descriptor().FullName()
-	var holds func(m protoreflect.MessageDescriptor, seen map[protoreflect.FullName]bool) bool
-	holds = func(m protoreflect.MessageDescriptor, seen map[protoreflect.FullName]bool) bool {
-		if m.FullName() == entry {
-			return true
-		}
-		if seen[m.FullName()] {
-			return false
-		}
-		seen[m.FullName()] = true
-		for i := range m.Fields().Len() {
-			if f := m.Fields().Get(i).Message(); f != nil && holds(f, seen) {
-				return true
-			}
-		}
+// reaches says whether a message has the message want anywhere in it.
+func reaches(m protoreflect.MessageDescriptor, want protoreflect.FullName, seen map[protoreflect.FullName]bool) bool {
+	if m.FullName() == want {
+		return true
+	}
+	if seen[m.FullName()] {
 		return false
 	}
-	found := 0
-	for _, rpc := range CatalogRpcs() {
-		if !holds(rpc.Method.Output(), map[protoreflect.FullName]bool{}) {
-			continue
-		}
-		found++
-		if !slices.Contains(lessonMethods, rpc.FullMethod()) {
-			t.Errorf("%s answers with entries of a role and is not in lessonMethods", rpc.FullMethod())
+	seen[m.FullName()] = true
+	for i := range m.Fields().Len() {
+		if f := m.Fields().Get(i).Message(); f != nil && reaches(f, want, seen) {
+			return true
 		}
 	}
-	if found != len(lessonMethods) {
-		t.Errorf("%d calls answer with entries of a role, lessonMethods has %d", found, len(lessonMethods))
+	return false
+}
+
+// Every rpc whose answer can hold an entry of a role is one of lessonMethods, and every one that
+// takes or answers a part of the task log is one of taskLogMethods.
+func TestLessonMethodsAreAllOfThem(t *testing.T) {
+	entry, logged := (&taskv1.RoleEntry{}).ProtoReflect().Descriptor().FullName(), (&taskv1.Op{}).ProtoReflect().Descriptor().FullName()
+	var entries, ops []string
+	for _, rpc := range CatalogRpcs() {
+		in, out, name := rpc.Method.Input(), rpc.Method.Output(), rpc.FullMethod()
+		if reaches(out, entry, map[protoreflect.FullName]bool{}) {
+			entries = append(entries, name)
+		}
+		// A write's answer has the op it just made: a comment on a task, never a role's note.
+		if name != "/ahto.task.v1.TaskService/AddComment" && (reaches(in, logged, map[protoreflect.FullName]bool{}) || reaches(out, logged, map[protoreflect.FullName]bool{})) {
+			ops = append(ops, name)
+		}
+	}
+	for what, l := range map[string][2][]string{"lessonMethods": {entries, lessonMethods}, "taskLogMethods": {ops, taskLogMethods}} {
+		if got, want := slices.Sorted(slices.Values(l[1])), slices.Sorted(slices.Values(l[0])); !slices.Equal(got, want) {
+			t.Errorf("%s is %v, the api has %v", what, got, want)
+		}
+	}
+	for _, tool := range []string{"task_list_history", "task_export"} {
+		if !keepsNothing(tool) {
+			t.Errorf("the call log keeps words of %s", tool)
+		}
 	}
 }
