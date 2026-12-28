@@ -336,7 +336,7 @@ message ListNetworksRequest {}
 // ListNetworksResponse is the output of ListNetworks.
 message ListNetworksResponse {
   // The networks the node runs, in config order, then the ones the saved settings hold
-  // that no node runs (restart_required).
+  // that no node runs (running is false).
   repeated Network networks = 1;
 }
 
@@ -364,14 +364,17 @@ message Network {
   // What this node shares with the network. Empty means nothing. Removing an entry stops
   // new reads and runs; it does not recall what members already fetched.
   repeated Share shares = 10;
-  // True for a network the saved settings hold and no node runs: it starts at the next
-  // restart of the gateway. Its peer ID is read from the key file, its counts are 0. False
+  // True for a network the saved settings hold and no node runs: while networking is off
+  // (p2p.enabled), or when its node did not start with the gateway running. Its peer ID is read from the key file, its counts are 0. False
   // for a running network.
   bool restart_required = 11;
   // Whether this node is a live member in the log (GetSelfResponse.is_member). False for a network no node runs.
   bool is_member = 12;
   // Whether this node holds the network's CA key (GetSelfResponse.holds_ca_key). Read from the key file for a network no node runs.
   bool holds_ca_key = 13;
+  // Whether a node runs this network now. Not set by a gateway older than this field. False
+  // also while networking is off (p2p.enabled): turning it on starts the network.
+  optional bool running = 14;
 }
 
 // Share is one entry of a network's share list.
@@ -598,13 +601,17 @@ message JoinNetworkResponse {
   string invite_id = 4;
   // The settings file the network was saved to, or says it was there already.
   string settings = 5;
-  // Always true: the gateway starts the network at its next restart.
+  // True when the network is saved and does not run yet: its node did not start (the log says
+  // why), or it waits for its pre-shared key. False when it runs.
   bool restart_required = 6;
   // For a network with a pre-shared key: the key the admin's `admit --grant` seals the
   // key to, to send with the peer ID. Empty otherwise.
   string grant_key = 7;
   // The id of the network the global p2p.announce moved into, when move_announce moved it.
   string moved_announce_to = 8;
+  // The other saved networks this call started, by id: networking was off, and one switch
+  // turns every saved network on.
+  repeated string also_started = 9;
 }
 
 // CreateNetworkRequest is the input of CreateNetwork.
@@ -637,7 +644,8 @@ message CreateNetworkResponse {
   string peer_id = 2;
   // The settings file the network was saved to.
   string settings = 3;
-  // Always true: the gateway starts the network at its next restart.
+  // True when the network is saved and does not run yet: its node did not start (the log says
+  // why), or it waits for its pre-shared key. False when it runs.
   bool restart_required = 4;
   // Whether the network takes invites (the request's takes_invites): this node holds its CA
   // key. ListNetworks and GetSelf say it with holds_ca_key.
@@ -652,6 +660,9 @@ message CreateNetworkResponse {
   // Why a requested identity_authority was not done: "needs_takes_invites", or
   // "authority_exists:<network>" naming the saved network that is the authority. Empty otherwise.
   string identity_authority_reason = 9;
+  // The other saved networks this call started, by id: networking was off, and one switch
+  // turns every saved network on.
+  repeated string also_started = 10;
 }
 
 // AdmitMemberRequest is the input of AdmitMember. It holds secrets.
@@ -743,7 +754,8 @@ message FinishJoinResponse {
   string network = 1;
   // Where the key was written.
   string psk_file = 2;
-  // Always true: the gateway starts the network at its next restart.
+  // True when the network is saved and does not run yet: its node did not start (the log says
+  // why), or it waits for its pre-shared key. False when it runs.
   bool restart_required = 3;
 }
 

@@ -60,73 +60,58 @@ var hasTerminal = func() bool {
 	return ui.Terminal(os.Stdin) != nil || ui.Terminal(os.Stdout) != nil || ui.Terminal(os.Stderr) != nil
 }
 
-// serveP2P starts the P2P nodes when p2p.enabled is set and reloads them on SIGHUP, and
-// after a call that saves a network (Reload). Bootstrap dials run in the background, so a
-// bootstrap peer that is down does not hold the gateway back. m is the node's identity
-// (authorityMember), nil when it is off. net is the P2PService over the nodes and their
-// share lists (RFC 0034), nil when p2p is off. stop closes them all.
+// hangup sends SIGHUP to the process pid.
+func hangup(pid int) error {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	return p.Signal(syscall.SIGHUP)
+}
+
+// serveP2P makes the P2P runtime, starts its nodes when p2p.enabled is set, and reloads them
+// on SIGHUP and after a call that saves a network or p2p.enabled (Reload). With p2p off the
+// runtime is empty, so the first network starts without a restart: it opens no port, dials
+// nobody and writes no file. Bootstrap dials run in the background, so a bootstrap peer that
+// is down does not hold the gateway back. m is the node's identity (authorityMember), nil
+// when it is off. net is the P2PService over the nodes and their share lists (RFC 0034).
+// stop closes them all.
 func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err error) {
 	cfg, _ := config.FromContext[Settings](ctx)
-	if !cfg.P2P.Enabled {
-		// No node, and nothing holds never_share. With a terminal SIGHUP is not listened
-		// for, so closing the terminal ends the process; without one it is only logged.
-		if hasTerminal() {
-			return nil, nil, func() {}, nil
-		}
-		return nil, nil, onHangup(ctx, "SIGHUP with p2p off", func() {
-			log.Info().Msg("SIGHUP: p2p is off, there is nothing to reload")
-		}), nil
-	}
-	if len(cfg.P2P.Networks) == 0 {
+	if cfg.P2P.Enabled && len(cfg.P2P.Networks) == 0 {
 		_, err := cfg.P2P.Network("")
 		return nil, nil, nil, err
 	}
 	nodeCtx, cancel := context.WithCancel(ctx)
 	r := &p2pRuntime{base: ctx, ctx: nodeCtx, shares: p2p.NewShares(nil)}
-	r.srv = p2p.NewServer(nil, r.shares).WithReload(r.reload)
+	r.srv = p2p.NewServer(nil, r.shares).WithReload(r.reload).WithPhone(p2p.OffPhoneLink())
 	if err := r.apply(cfg, true); err != nil {
 		cancel()
 		return nil, nil, nil, err
 	}
 	stopHangup := onHangup(nodeCtx, "p2p reload on SIGHUP", func() {
+		if !r.srv.On() && hasTerminal() {
+			// Networking is off: closing the terminal ends the process, as it does for any
+			// program that does not listen for the signal.
+			signal.Reset(syscall.SIGHUP)
+			if err := hangup(os.Getpid()); err != nil {
+				log.Error().Err(err).Msg("SIGHUP: the process does not end by it")
+			}
+			return
+		}
 		if err := r.srv.Reload(ctx); err != nil {
 			log.Error().Err(err).Msg("p2p: SIGHUP: the reload failed; before the swap the nodes are unchanged, after it a restarted network may be down")
 		}
 	})
 	var once sync.Once
-	var pushSender *p2p.PushSender
-	var phoneLink *p2p.PhoneLink
-	if cfg.P2P.Phone.Enabled { // the hubs follow the networks running at start (RFC 0052)
-		pl := p2p.NewPhoneLink(r.srv.Nodes()).WithAgents(cfg.P2P.Phone.Agents).WithTerminals(cfg.P2P.Phone.Terminals).WithRequests(cfg.P2P.Phone.Requests)
-		if cfg.P2P.Phone.Push.Enabled { // RFC 0052, step 10: a bad setting leaves the push off and the link on
-			if ps, err := p2p.NewPushSender(cfg.P2P); err != nil {
-				log.Error().Err(err).Msg("p2p: phone push stays off")
-			} else {
-				pl.WithPush(ps, cfg.P2P.Dir)
-				pushSender = ps
-			}
-		}
-		switch m := cfg.P2P.Phone.AttestMode(); { // RFC 0052, App Attest
-		case m == p2p.AttestOff:
-		case cfg.P2P.Phone.AttestAppID == "":
-			log.Warn().Msg("p2p: phone App Attest stays off: set p2p.phone.attest_app_id to <team id>.<bundle id>")
-		default:
-			pl.WithAttest(m, cfg.P2P.Phone.AttestAppID, cfg.P2P.Dir)
-		}
-		r.srv.WithPhone(pl)
-		phoneLink = pl
+	if r.m != nil {
+		r.srv.SetSignIn(r.m.network)
 	}
 	return r.m, r.srv, func() {
 		once.Do(func() {
-			if pushSender != nil {
-				defer pushSender.Close()
-			}
 			cancel()
 			stopHangup()
 			r.close()
-			if phoneLink != nil {
-				phoneLink.FlushAttest() // the counters not yet on disk
-			}
 		})
 	}, nil
 }
@@ -138,7 +123,10 @@ type p2pRuntime struct {
 	ctx    context.Context // lives as long as the nodes
 	srv    *p2p.Server
 	shares *p2p.Shares
-	m      *member // the authority member, at most one, only from startup
+	m      *member         // the authority member, at most one, only from startup
+	push   *p2p.PushSender // of the phone link while it runs, nil when p2p.phone.push is off
+	attest p2p.PhoneSetup  // AttestMode and AttestApp of the phone link while it runs
+	phone  bool            // the phone link runs
 	run    []runningNode
 }
 
@@ -184,12 +172,17 @@ func (r *p2pRuntime) reload(context.Context) error {
 // longer holds, and swaps the server's list. Nodes are made before any is closed, so a
 // failure there leaves the old ones running. At startup an error is fatal, a network with
 // no psk file is an error, and the authority member starts; after it, a network whose psk
-// file is not there yet waits, and a network that would run the authority member is refused
-// (the gateway's identity is built once).
+// file is not there yet waits, and so does a network that would run the authority member
+// (the gateway's identity is built once), until the next start; the others do not wait for it. With p2p.enabled off no network is left to run, so
+// every node is drained and closed; a node whose network runs the authority member stays,
+// and the answer is an error: the gateway's sign-in lives on it until a restart.
 func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 	s := cfg.P2P
 	if !s.Enabled {
-		return nil
+		if r.m != nil {
+			return fmt.Errorf("network %s runs this gateway's sign-in; restart to turn networking off", r.m.network)
+		}
+		s.Networks = nil
 	}
 	for _, w := range s.SharedFiles() {
 		log.Warn().Str("shared", w).Msg("p2p: two networks name one file; leaving one of them keeps it")
@@ -205,6 +198,7 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 	}
 	slots := make([]slot, 0, len(s.Networks))
 	var fresh []*p2p.Node
+	var waiting []string // sign-in networks saved since the start: they run after a restart
 	var nm *member
 	defer func() {
 		if err != nil { // nothing was swapped in: the old nodes stay
@@ -226,11 +220,14 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 				continue
 			}
 			if n.Authority.Member && !startup {
-				return fmt.Errorf("network %s would run the authority member; restart to start it", n.ID)
+				// The identity is built once, at the start. It waits; the other networks do not.
+				log.Info().Str("network", n.ID).Msg("p2p: reload: this network carries sign-in; it starts at the next restart")
+				waiting = append(waiting, n.ID)
+				continue
 			}
 			nd, err := p2p.New(s, n)
 			if err != nil {
-				return err
+				return &p2p.StartError{Network: n.ID, Err: err}
 			}
 			r.srv.Attach(nd)
 			fresh = append(fresh, nd)
@@ -248,15 +245,17 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 			slots = append(slots, slot{runningNode: runningNode{id: n.ID, nd: nd, key: key}, n: n})
 		case cur.key != key:
 			if n.Authority.Member {
-				return fmt.Errorf("network %s runs the authority member; restart to change its key", n.ID)
+				log.Warn().Str("network", n.ID).Msg("p2p: reload: the pre-shared key file changed, and the old key is still in use: this network carries sign-in, so the new one applies at the next restart")
+				slots = append(slots, slot{runningNode: cur, n: n})
+				continue
 			}
 			// Everything the new node needs is checked now, while the old one still runs.
 			if _, _, err := p2p.LoadKey(s.KeyPath(n), false); err != nil {
-				return err
+				return &p2p.StartError{Network: n.ID, Err: err}
 			}
 			if path := s.PSKPath(n); path != "" {
 				if _, err := p2p.LoadPSK(path); err != nil {
-					return err
+					return &p2p.StartError{Network: n.ID, Err: err}
 				}
 			}
 			slots = append(slots, slot{runningNode: runningNode{id: n.ID, key: key}, n: n, restart: true})
@@ -293,6 +292,7 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 	for _, i := range restarting {
 		slots[i].nd = nil
 	}
+	r.setPhone(cfg.P2P)
 	if r.m == nil {
 		r.m, nm = nm, nil // the runtime owns it now
 	}
@@ -317,7 +317,7 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 		}
 		if err != nil { // the files were checked: a listen address held past the retries
 			log.Error().Err(err).Str("network", slots[i].id).Msg("p2p: reload: the node did not restart; the network is down until the next reload")
-			restartErr = errors.Join(restartErr, fmt.Errorf("network %s is down until the next reload: its node did not restart: %w", slots[i].id, err))
+			restartErr = errors.Join(restartErr, &p2p.StartError{Network: slots[i].id, Err: fmt.Errorf("it is down until the next reload: %w", err)})
 			continue
 		}
 		slots[i].nd = nd
@@ -326,6 +326,11 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 	// Fresh nodes are in the runtime now: a later error must not close them.
 	started := fresh
 	fresh = nil
+	// The shares and the bar in one step, before a node dials: a network started just now shares
+	// nothing until its list is set.
+	if err := r.shares.Replace(s.Networks, cfg.NeverShare); err != nil { // Validate refused it already: kept as a second guard
+		restartErr = errors.Join(restartErr, err)
+	}
 	for _, nd := range started {
 		id := nd.Self().Network
 		safego.Go("p2p start "+id, func() {
@@ -344,12 +349,58 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 		}
 		r.run = append(r.run, sl.runningNode)
 	}
-	r.shares.Set(s.Networks)
-	if err := r.shares.SetNever(cfg.NeverShare); err != nil { // Validate refused it already: kept as a second guard
-		restartErr = errors.Join(restartErr, err)
-	}
 	r.srv.Swap(live())
+	applied := cfg.P2P // without what waits for a restart
+	applied.Networks = slices.DeleteFunc(slices.Clone(s.Networks), func(n p2p.Network) bool { return slices.Contains(waiting, n.ID) })
+	r.srv.SetApplied(applied)
 	return restartErr
+}
+
+// setPhone puts p2p.phone into effect: the link runs while both it and networking are on.
+// The push sender and App Attest are made when the link starts and stay until it stops; the
+// switches of what it carries apply at each reload.
+func (r *p2pRuntime) setPhone(s p2p.Settings) {
+	c := p2p.PhoneSetup{Agents: s.Phone.Agents, Terminals: s.Phone.Terminals, Requests: s.Phone.Requests, Dir: s.Dir}
+	switch {
+	case !s.Phone.Enabled:
+		c.Off = p2p.PhoneOff
+	case !s.Enabled:
+		c.Off = p2p.PhoneNetworkingOff
+	}
+	run := c.Off == ""
+	if run && !r.phone {
+		if s.Phone.Push.Enabled { // RFC 0052, step 10: a bad setting leaves the push off and the link on
+			ps, err := p2p.NewPushSender(s)
+			if err != nil {
+				log.Error().Err(err).Msg("p2p: phone push stays off")
+			}
+			r.push = ps
+		}
+		switch m := s.Phone.AttestMode(); { // RFC 0052, App Attest
+		case m == p2p.AttestOff:
+		case s.Phone.AttestAppID == "":
+			log.Warn().Msg("p2p: phone App Attest stays off: set p2p.phone.attest_app_id to <team id>.<bundle id>")
+		default:
+			r.attest.AttestMode, r.attest.AttestApp = m, s.Phone.AttestAppID
+		}
+	}
+	if run {
+		c.Push, c.AttestMode, c.AttestApp = r.push, r.attest.AttestMode, r.attest.AttestApp
+	}
+	r.srv.Phone().Setup(c, r.srv.Nodes())
+	if !run {
+		r.stopPush()
+		r.attest = p2p.PhoneSetup{}
+	}
+	r.phone = run
+}
+
+// stopPush ends the push sender, after the hubs that use it.
+func (r *p2pRuntime) stopPush() {
+	if r.push != nil {
+		r.push.Close()
+		r.push = nil
+	}
 }
 
 // restartBackoff is the waits between the tries to start a restarted node: the old node's
@@ -376,6 +427,7 @@ func (r *p2pRuntime) close() {
 	for _, nd := range nodes {
 		_ = nd.Close()
 	}
+	r.stopPush()
 }
 
 // refreshNode gives a running node its network's new peer list and reads its membership

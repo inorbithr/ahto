@@ -199,7 +199,7 @@ func (*ListNetworksRequest) Descriptor() ([]byte, []int) {
 type ListNetworksResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The networks the node runs, in config order, then the ones the saved settings hold
-	// that no node runs (restart_required).
+	// that no node runs (running is false).
 	Networks      []*Network `protobuf:"bytes,1,rep,name=networks,proto3" json:"networks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -267,14 +267,17 @@ type Network struct {
 	// What this node shares with the network. Empty means nothing. Removing an entry stops
 	// new reads and runs; it does not recall what members already fetched.
 	Shares []*Share `protobuf:"bytes,10,rep,name=shares,proto3" json:"shares,omitempty"`
-	// True for a network the saved settings hold and no node runs: it starts at the next
-	// restart of the gateway. Its peer ID is read from the key file, its counts are 0. False
+	// True for a network the saved settings hold and no node runs: while networking is off
+	// (p2p.enabled), or when its node did not start with the gateway running. Its peer ID is read from the key file, its counts are 0. False
 	// for a running network.
 	RestartRequired bool `protobuf:"varint,11,opt,name=restart_required,json=restartRequired,proto3" json:"restart_required,omitempty"`
 	// Whether this node is a live member in the log (GetSelfResponse.is_member). False for a network no node runs.
 	IsMember bool `protobuf:"varint,12,opt,name=is_member,json=isMember,proto3" json:"is_member,omitempty"`
 	// Whether this node holds the network's CA key (GetSelfResponse.holds_ca_key). Read from the key file for a network no node runs.
-	HoldsCaKey    bool `protobuf:"varint,13,opt,name=holds_ca_key,json=holdsCaKey,proto3" json:"holds_ca_key,omitempty"`
+	HoldsCaKey bool `protobuf:"varint,13,opt,name=holds_ca_key,json=holdsCaKey,proto3" json:"holds_ca_key,omitempty"`
+	// Whether a node runs this network now. Not set by a gateway older than this field. False
+	// also while networking is off (p2p.enabled): turning it on starts the network.
+	Running       *bool `protobuf:"varint,14,opt,name=running,proto3,oneof" json:"running,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -396,6 +399,13 @@ func (x *Network) GetIsMember() bool {
 func (x *Network) GetHoldsCaKey() bool {
 	if x != nil {
 		return x.HoldsCaKey
+	}
+	return false
+}
+
+func (x *Network) GetRunning() bool {
+	if x != nil && x.Running != nil {
+		return *x.Running
 	}
 	return false
 }
@@ -1616,15 +1626,19 @@ type JoinNetworkResponse struct {
 	InviteId string `protobuf:"bytes,4,opt,name=invite_id,json=inviteId,proto3" json:"invite_id,omitempty"`
 	// The settings file the network was saved to, or says it was there already.
 	Settings string `protobuf:"bytes,5,opt,name=settings,proto3" json:"settings,omitempty"`
-	// Always true: the gateway starts the network at its next restart.
+	// True when the network is saved and does not run yet: its node did not start (the log says
+	// why), or it waits for its pre-shared key. False when it runs.
 	RestartRequired bool `protobuf:"varint,6,opt,name=restart_required,json=restartRequired,proto3" json:"restart_required,omitempty"`
 	// For a network with a pre-shared key: the key the admin's `admit --grant` seals the
 	// key to, to send with the peer ID. Empty otherwise.
 	GrantKey string `protobuf:"bytes,7,opt,name=grant_key,json=grantKey,proto3" json:"grant_key,omitempty"`
 	// The id of the network the global p2p.announce moved into, when move_announce moved it.
 	MovedAnnounceTo string `protobuf:"bytes,8,opt,name=moved_announce_to,json=movedAnnounceTo,proto3" json:"moved_announce_to,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The other saved networks this call started, by id: networking was off, and one switch
+	// turns every saved network on.
+	AlsoStarted   []string `protobuf:"bytes,9,rep,name=also_started,json=alsoStarted,proto3" json:"also_started,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *JoinNetworkResponse) Reset() {
@@ -1711,6 +1725,13 @@ func (x *JoinNetworkResponse) GetMovedAnnounceTo() string {
 		return x.MovedAnnounceTo
 	}
 	return ""
+}
+
+func (x *JoinNetworkResponse) GetAlsoStarted() []string {
+	if x != nil {
+		return x.AlsoStarted
+	}
+	return nil
 }
 
 // CreateNetworkRequest is the input of CreateNetwork.
@@ -1812,7 +1833,8 @@ type CreateNetworkResponse struct {
 	PeerId string `protobuf:"bytes,2,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
 	// The settings file the network was saved to.
 	Settings string `protobuf:"bytes,3,opt,name=settings,proto3" json:"settings,omitempty"`
-	// Always true: the gateway starts the network at its next restart.
+	// True when the network is saved and does not run yet: its node did not start (the log says
+	// why), or it waits for its pre-shared key. False when it runs.
 	RestartRequired bool `protobuf:"varint,4,opt,name=restart_required,json=restartRequired,proto3" json:"restart_required,omitempty"`
 	// Whether the network takes invites (the request's takes_invites): this node holds its CA
 	// key. ListNetworks and GetSelf say it with holds_ca_key.
@@ -1827,8 +1849,11 @@ type CreateNetworkResponse struct {
 	// Why a requested identity_authority was not done: "needs_takes_invites", or
 	// "authority_exists:<network>" naming the saved network that is the authority. Empty otherwise.
 	IdentityAuthorityReason string `protobuf:"bytes,9,opt,name=identity_authority_reason,json=identityAuthorityReason,proto3" json:"identity_authority_reason,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// The other saved networks this call started, by id: networking was off, and one switch
+	// turns every saved network on.
+	AlsoStarted   []string `protobuf:"bytes,10,rep,name=also_started,json=alsoStarted,proto3" json:"also_started,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CreateNetworkResponse) Reset() {
@@ -1922,6 +1947,13 @@ func (x *CreateNetworkResponse) GetIdentityAuthorityReason() string {
 		return x.IdentityAuthorityReason
 	}
 	return ""
+}
+
+func (x *CreateNetworkResponse) GetAlsoStarted() []string {
+	if x != nil {
+		return x.AlsoStarted
+	}
+	return nil
 }
 
 // AdmitMemberRequest is the input of AdmitMember. It holds secrets.
@@ -2401,7 +2433,8 @@ type FinishJoinResponse struct {
 	Network string `protobuf:"bytes,1,opt,name=network,proto3" json:"network,omitempty"`
 	// Where the key was written.
 	PskFile string `protobuf:"bytes,2,opt,name=psk_file,json=pskFile,proto3" json:"psk_file,omitempty"`
-	// Always true: the gateway starts the network at its next restart.
+	// True when the network is saved and does not run yet: its node did not start (the log says
+	// why), or it waits for its pre-shared key. False when it runs.
 	RestartRequired bool `protobuf:"varint,3,opt,name=restart_required,json=restartRequired,proto3" json:"restart_required,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
@@ -3640,7 +3673,7 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\x15ahto/p2p/v1/p2p.proto\x12\vahto.p2p.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x15\n" +
 	"\x13ListNetworksRequest\"H\n" +
 	"\x14ListNetworksResponse\x120\n" +
-	"\bnetworks\x18\x01 \x03(\v2\x14.ahto.p2p.v1.NetworkR\bnetworks\"\x88\x03\n" +
+	"\bnetworks\x18\x01 \x03(\v2\x14.ahto.p2p.v1.NetworkR\bnetworks\"\xb3\x03\n" +
 	"\aNetwork\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1c\n" +
 	"\tadmission\x18\x02 \x01(\tR\tadmission\x12\x0e\n" +
@@ -3656,7 +3689,10 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\x10restart_required\x18\v \x01(\bR\x0frestartRequired\x12\x1b\n" +
 	"\tis_member\x18\f \x01(\bR\bisMember\x12 \n" +
 	"\fholds_ca_key\x18\r \x01(\bR\n" +
-	"holdsCaKey\"3\n" +
+	"holdsCaKey\x12\x1d\n" +
+	"\arunning\x18\x0e \x01(\bH\x00R\arunning\x88\x01\x01B\n" +
+	"\n" +
+	"\b_running\"3\n" +
 	"\x05Share\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06access\x18\x02 \x01(\tR\x06access\"*\n" +
@@ -3740,7 +3776,7 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\x06invite\x18\x01 \x01(\tR\x06invite\x12 \n" +
 	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\x12\x16\n" +
 	"\x06listen\x18\x04 \x03(\tR\x06listen\x12#\n" +
-	"\rmove_announce\x18\x05 \x01(\bR\fmoveAnnounceJ\x04\b\x03\x10\x04R\x04code\"\x97\x02\n" +
+	"\rmove_announce\x18\x05 \x01(\bR\fmoveAnnounceJ\x04\b\x03\x10\x04R\x04code\"\xba\x02\n" +
 	"\x13JoinNetworkResponse\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12 \n" +
 	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\x12\x17\n" +
@@ -3749,13 +3785,14 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\bsettings\x18\x05 \x01(\tR\bsettings\x12)\n" +
 	"\x10restart_required\x18\x06 \x01(\bR\x0frestartRequired\x12\x1b\n" +
 	"\tgrant_key\x18\a \x01(\tR\bgrantKey\x12*\n" +
-	"\x11moved_announce_to\x18\b \x01(\tR\x0fmovedAnnounceTo\"\xc1\x01\n" +
+	"\x11moved_announce_to\x18\b \x01(\tR\x0fmovedAnnounceTo\x12!\n" +
+	"\falso_started\x18\t \x03(\tR\valsoStarted\"\xc1\x01\n" +
 	"\x14CreateNetworkRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x16\n" +
 	"\x06listen\x18\x02 \x03(\tR\x06listen\x12#\n" +
 	"\rtakes_invites\x18\x03 \x01(\bR\ftakesInvites\x12#\n" +
 	"\rmove_announce\x18\x04 \x01(\bR\fmoveAnnounce\x12-\n" +
-	"\x12identity_authority\x18\x05 \x01(\bR\x11identityAuthority\"\xef\x02\n" +
+	"\x12identity_authority\x18\x05 \x01(\bR\x11identityAuthority\"\x92\x03\n" +
 	"\x15CreateNetworkResponse\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x17\n" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x1a\n" +
@@ -3765,7 +3802,9 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\vfingerprint\x18\x06 \x01(\tR\vfingerprint\x12*\n" +
 	"\x11moved_announce_to\x18\a \x01(\tR\x0fmovedAnnounceTo\x12-\n" +
 	"\x12identity_authority\x18\b \x01(\bR\x11identityAuthority\x12:\n" +
-	"\x19identity_authority_reason\x18\t \x01(\tR\x17identityAuthorityReason\"\xae\x02\n" +
+	"\x19identity_authority_reason\x18\t \x01(\tR\x17identityAuthorityReason\x12!\n" +
+	"\falso_started\x18\n" +
+	" \x03(\tR\valsoStarted\"\xae\x02\n" +
 	"\x12AdmitMemberRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x17\n" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x12\n" +
@@ -4073,6 +4112,7 @@ func file_ahto_p2p_v1_p2p_proto_init() {
 	if File_ahto_p2p_v1_p2p_proto != nil {
 		return
 	}
+	file_ahto_p2p_v1_p2p_proto_msgTypes[2].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

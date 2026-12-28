@@ -45,6 +45,24 @@ network works as before. An address may not appear in two networks; port 0 may, 
 listener picks its own port. At most one network may set `authority.member`. One SIGHUP
 reloads every network's peer list, membership log and shares.
 
+`p2p.enabled` applies at once when it is saved through `POST /v1/settings` or the web app: off
+ends the calls in flight (up to 5 seconds), closes every network's node and its ports, and keeps
+the networks, keys and logs; on starts them again as the same peers. A start that fails leaves
+the saved file as it was. It is one switch for all networks: making or joining a network while it
+is off starts the saved ones too, and the answer names them (`also_started`). With a saved network
+that carries sign-in (`authority.member`) the switch waits for a restart, and the answer names the
+key under `restart`; that network cannot be left while the gateway runs (`sign_in_network`).
+
+A network that cannot start, for example because its port is taken, is not made or joined: the call
+answers `network_not_started` with the cause, and the saved file and the key folder are as before.
+Networking goes on for all saved networks or for none: when one does not start, nothing is saved and
+the same reason answers. `failed_network` in the error's metadata is the id of the one that failed.
+
+The phone link has its own switch, `p2p.phone.enabled`, which stays as it is while networking is off;
+the link runs when both are on. It, `phone.agents`, `phone.terminals` and `phone.requests` apply at
+once too. Off ends the phones' streams and every shared terminal. A call to it then answers
+`phone_link_disabled`, or `networking_off` when only networking is off.
+
 ## Share
 
 `share` lists what the node offers one network. It is empty by default, so a node that joins
@@ -110,7 +128,7 @@ names in JSON are the proto's, in snake_case (`peer_id`, `log_entries`).
 
 | REST | What it returns |
 |---|---|
-| `GET /v1/p2p/networks` | every network the node runs, in config order: its id, admission, CA and fingerprint, this node's peer ID in it, mode, reachability, live members, connected peers, and its shares |
+| `GET /v1/p2p/networks` | every network the node runs (`running`), in config order, then the saved ones it does not run: its id, admission, CA and fingerprint, this node's peer ID in it, mode, reachability, live members, connected peers, and its shares |
 | `GET /v1/p2p/networks/{network}/self` | this node in one network: peer ID, mode, listen addresses, the addresses it gives others, reachability from AutoNAT, routing table size, each bootstrap peer and whether it is connected, and the number of log entries; for a relay client also its `relay_addresses` (empty when no relay holds a reservation for it) |
 | `GET /v1/p2p/networks/{network}/peers` | the peers connected in one network: peer ID, name, addresses, direction and latency |
 | `GET /v1/p2p/networks/{network}/peers/watch` | `WatchPeers`: a server-sent event stream of the connected peers. The first message is the list, then the whole list again each time a peer joins or leaves or changes its name, addresses or direction (latency alone sends nothing). The node compares once a second; the stream ends when you disconnect |
@@ -128,7 +146,7 @@ names in JSON are the proto's, in snake_case (`peer_id`, `log_entries`).
 | `POST /v1/p2p/networks/{network}/log:publish` | `PublishLog` (admin): body `{to}`, a list of multiaddresses; empty means the peers this node is connected to now. Returns `targets` (`peer_id`, `ok`, `error`), `log_entries`, `head` and `fingerprint`. The MCP tool is `p2p_publish_log` |
 | `POST /v1/p2p/networks:finish-join` | `FinishJoin`: body `{grant}`. Opens the grant with this node's grant key and writes the psk file; returns `network` and `psk_file`. The MCP tool is `p2p_finish_join` |
 | `POST /v1/p2p/networks/{network}/invites/{invite_id}:revoke` | `RevokeInvite` (admin): body `{expires}` optional. `AdmitMember` on this node then refuses an admit under that invite id (FAILED_PRECONDITION `invite_revoked`). The id is kept in `<id>.revoked` beside the log until `expires` or 168 hours; at most 4096 (RESOURCE_EXHAUSTED `revoked_invites_full`); a malformed id is INVALID_ARGUMENT `invite_unknown`. A delegated admin node does not see it |
-| `POST /v1/p2p/networks/{network}:leave` | `LeaveNetwork` (admin, destructive): body `{confirm_peer_id, force, confirm_ca_fingerprint}`. Saves the settings without the network, stops its node, then deletes its key, log, psk, revoked, last-seen and addresses files (regular files under `p2p.dir` only; a link or a path outside is refused with `path_refused`; a file another network names too is kept). `confirm_peer_id` must be this node's peer id; a node that holds the CA key (`<id>.ca.key`) is refused (`last_ca_holder`) unless `force` and the network's fingerprint are given. The MCP tools are `p2p_revoke_invite` and `p2p_leave_network` |
+| `POST /v1/p2p/networks/{network}:leave` | `LeaveNetwork` (admin, destructive): body `{confirm_peer_id, force, confirm_ca_fingerprint}`. Saves the settings without the network, stops its node (the last network too, which also saves `p2p.enabled: false`), then deletes its key, log, psk, revoked, last-seen and addresses files (regular files under `p2p.dir` only; a link or a path outside is refused with `path_refused`; a file another network names too is kept). `confirm_peer_id` must be this node's peer id; a node that holds the CA key (`<id>.ca.key`) is refused (`last_ca_holder`) unless `force` and the network's fingerprint are given. The MCP tools are `p2p_revoke_invite` and `p2p_leave_network` |
 | `POST /v1/p2p/networks/{network}/bootstrap` | `SetNetworkBootstrap` (admin): body `{add, remove}`, lists of multiaddresses each ending in `/p2p/<peer id>`. Changes only that network's `bootstrap` in the saved settings file (the edit `CreateNetwork` and `LeaveNetwork` use; the other networks and keys are written back as read). Adding an address the network holds is a no-op; removing one it does not hold is refused (`bootstrap_not_found`, NOT_FOUND); an address that does not parse, does not end in `/p2p/<id>` or is this node's own peer id in the network is refused (`bootstrap_invalid`, INVALID_ARGUMENT); a network the saved file does not hold is NOT_FOUND; settings that would not load are refused (`settings_invalid`). Returns `network`, `bootstrap` (the list after the call), `settings` and `restart_required: true`: a reload does not restart a node for a changed list, so restart `ahto serve`. The MCP tool is `p2p_set_network_bootstrap` |
 
 `confirm_peer_id` and the CA fingerprint are public values (the peer id is in `GetSelf`, the fingerprint in `ahto p2p status`): they stop a mistyped call from deleting the wrong network, they are not a secret and not an authenticator. What keeps a caller out of `RevokeInvite` and `LeaveNetwork` is the admin need (NEED_ADMIN) that every call to them passes. No leave deletes a file another saved network names: a `key_file` or `psk_file` two networks share, or a `key_file` named like another network's log, is kept. The call succeeds, deletes the rest, and the gateway logs one line per kept file (kind, name and the network that names it); the other network keeps starting. A gateway whose networks share a file starts as before and logs one warning at start naming the shared field. Only a file outside `p2p.dir`, a link or a non-regular file is refused with `path_refused`.

@@ -927,8 +927,8 @@ func TestPhoneLinkOffByDefault(t *testing.T) {
 	}
 	s := Settings{Phone: Phone{Enabled: true}}
 	s.SetDefaults()
-	if err := s.Validate(); err == nil {
-		t.Error("phone.enabled without p2p.enabled validates")
+	if err := s.Validate(); err != nil { // the phone link's own setting stays while networking is off
+		t.Errorf("phone.enabled without p2p.enabled: %v", err)
 	}
 }
 

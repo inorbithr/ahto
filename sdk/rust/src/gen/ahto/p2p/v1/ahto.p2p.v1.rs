@@ -8,7 +8,7 @@ pub struct ListNetworksRequest {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListNetworksResponse {
     /// The networks the node runs, in config order, then the ones the saved settings hold
-    /// that no node runs (restart_required).
+    /// that no node runs (running is false).
     #[prost(message, repeated, tag="1")]
     pub networks: ::prost::alloc::vec::Vec<Network>,
 }
@@ -47,8 +47,8 @@ pub struct Network {
     /// new reads and runs; it does not recall what members already fetched.
     #[prost(message, repeated, tag="10")]
     pub shares: ::prost::alloc::vec::Vec<Share>,
-    /// True for a network the saved settings hold and no node runs: it starts at the next
-    /// restart of the gateway. Its peer ID is read from the key file, its counts are 0. False
+    /// True for a network the saved settings hold and no node runs: while networking is off
+    /// (p2p.enabled), or when its node did not start with the gateway running. Its peer ID is read from the key file, its counts are 0. False
     /// for a running network.
     #[prost(bool, tag="11")]
     pub restart_required: bool,
@@ -58,6 +58,10 @@ pub struct Network {
     /// Whether this node holds the network's CA key (GetSelfResponse.holds_ca_key). Read from the key file for a network no node runs.
     #[prost(bool, tag="13")]
     pub holds_ca_key: bool,
+    /// Whether a node runs this network now. Not set by a gateway older than this field. False
+    /// also while networking is off (p2p.enabled): turning it on starts the network.
+    #[prost(bool, optional, tag="14")]
+    pub running: ::core::option::Option<bool>,
 }
 /// Share is one entry of a network's share list.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -347,7 +351,8 @@ pub struct JoinNetworkResponse {
     /// The settings file the network was saved to, or says it was there already.
     #[prost(string, tag="5")]
     pub settings: ::prost::alloc::string::String,
-    /// Always true: the gateway starts the network at its next restart.
+    /// True when the network is saved and does not run yet: its node did not start (the log says
+    /// why), or it waits for its pre-shared key. False when it runs.
     #[prost(bool, tag="6")]
     pub restart_required: bool,
     /// For a network with a pre-shared key: the key the admin's `admit --grant` seals the
@@ -357,6 +362,10 @@ pub struct JoinNetworkResponse {
     /// The id of the network the global p2p.announce moved into, when move_announce moved it.
     #[prost(string, tag="8")]
     pub moved_announce_to: ::prost::alloc::string::String,
+    /// The other saved networks this call started, by id: networking was off, and one switch
+    /// turns every saved network on.
+    #[prost(string, repeated, tag="9")]
+    pub also_started: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// CreateNetworkRequest is the input of CreateNetwork.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -397,7 +406,8 @@ pub struct CreateNetworkResponse {
     /// The settings file the network was saved to.
     #[prost(string, tag="3")]
     pub settings: ::prost::alloc::string::String,
-    /// Always true: the gateway starts the network at its next restart.
+    /// True when the network is saved and does not run yet: its node did not start (the log says
+    /// why), or it waits for its pre-shared key. False when it runs.
     #[prost(bool, tag="4")]
     pub restart_required: bool,
     /// Whether the network takes invites (the request's takes_invites): this node holds its CA
@@ -418,6 +428,10 @@ pub struct CreateNetworkResponse {
     /// "authority_exists:<network>" naming the saved network that is the authority. Empty otherwise.
     #[prost(string, tag="9")]
     pub identity_authority_reason: ::prost::alloc::string::String,
+    /// The other saved networks this call started, by id: networking was off, and one switch
+    /// turns every saved network on.
+    #[prost(string, repeated, tag="10")]
+    pub also_started: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// AdmitMemberRequest is the input of AdmitMember. It holds secrets.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -538,7 +552,8 @@ pub struct FinishJoinResponse {
     /// Where the key was written.
     #[prost(string, tag="2")]
     pub psk_file: ::prost::alloc::string::String,
-    /// Always true: the gateway starts the network at its next restart.
+    /// True when the network is saved and does not run yet: its node did not start (the log says
+    /// why), or it waits for its pre-shared key. False when it runs.
     #[prost(bool, tag="3")]
     pub restart_required: bool,
 }

@@ -1084,19 +1084,20 @@ func TestP2PServiceSecondNetworkPicksListen(t *testing.T) {
 	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(dir, "p2p")))
 	saved := filepath.Join(dir, "saved.yaml")
 	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
-	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(dir, "admin-saved.yaml")) // another machine
 	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg)))
-	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
 	ctx := t.Context()
+	inv, err := admin.CreateInvite(ctx, &p2pv1.CreateInviteRequest{Network: "acme", Bootstrap: []string{f.boot}})
+	if err != nil || !inv.GetNeedsPsk() {
+		t.Fatalf("CreateInvite: %v %v", inv, err)
+	}
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
 
 	for _, id := range []string{"home", "work"} {
 		if _, err := node.CreateNetwork(ctx, &p2pv1.CreateNetworkRequest{Network: id}); err != nil {
 			t.Fatalf("CreateNetwork %s: %v", id, err)
 		}
-	}
-	inv, err := admin.CreateInvite(ctx, &p2pv1.CreateInviteRequest{Network: "acme", Bootstrap: []string{f.boot}})
-	if err != nil || !inv.GetNeedsPsk() {
-		t.Fatalf("CreateInvite: %v %v", inv, err)
 	}
 	if _, err := node.JoinNetwork(ctx, &p2pv1.JoinNetworkRequest{Invite: inv.GetInvite(), Fingerprint: inv.GetFingerprint()}); err != nil {
 		t.Fatalf("JoinNetwork of a psk network: %v", err)

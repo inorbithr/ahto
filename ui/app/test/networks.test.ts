@@ -84,6 +84,8 @@ test("Finish joining waits only for a join whose answer carried a grant key, and
 test("a card's state and peers read in a few words", () => {
   assert.equal(stateOf({ connected: 2 }), "Connected");
   assert.equal(stateOf({ connected: 0 }), "No peers connected");
+  assert.equal(stateOf({ connected: 0, running: true }), "No peers connected");
+  assert.equal(stateOf({ connected: 0, running: false }), "Not running");
   assert.equal(peersText({ admission: "list", connected: 2, members: 0 }), "2 connected");
   assert.equal(peersText({ admission: "members", connected: 1, members: 1 }), "1 connected of 1 member");
   assert.equal(peersText({ admission: "members", connected: 0, members: 3 }), "0 connected of 3 members");

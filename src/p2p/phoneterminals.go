@@ -162,6 +162,18 @@ func (h *PhoneHub) clearShares() {
 	h.set(&h.shares, emptyTerminalsFrame, false)
 }
 
+// setTerminals switches p2p.phone.terminals. Going off takes the list back and ends every open
+// terminal with DISABLED, at the phone and the app.
+func (h *PhoneHub) setTerminals(on bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.terminals.Swap(on) || on {
+		return
+	}
+	h.endTerminalReqs(func(*termReq) bool { return true }, p2pv1.TerminalEnd_TERMINAL_END_DISABLED, true, true)
+	h.clearShares()
+}
+
 // PublishShares replaces the shared list with terminals and sends it to every phone. A
 // request for a terminal that is no longer shared ends with UNSHARED, at the phone and the app.
 func (h *PhoneHub) PublishShares(terminals []*p2pv1.PhoneTerminal) error {
@@ -369,9 +381,11 @@ func (s *PhoneLink) PushTerminalFrame(_ context.Context, req *p2pv1.PushTerminal
 // service. Off, PublishShares and PushTerminalFrame answer FAILED_PRECONDITION and a phone's
 // TerminalOpen is answered UNSHARED.
 func (s *PhoneLink) WithTerminals(on bool) *PhoneLink {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.terminals = on
 	for _, h := range *s.hubs.Load() {
-		h.terminals.Store(on)
+		h.setTerminals(on)
 	}
 	return s
 }

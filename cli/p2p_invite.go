@@ -580,6 +580,7 @@ func editNetworks(ctx context.Context, todo string, entry map[string]any, enable
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", p2p.Coded(codes.Internal, err)
 	}
+	existed := err == nil
 	var tree map[string]any
 	if err := config.LoadDocument(old, &tree); err != nil {
 		return "", p2p.Coded(codes.FailedPrecondition, fmt.Errorf("p2p: the saved file does not read: %w", err))
@@ -615,6 +616,12 @@ func editNetworks(ctx context.Context, todo string, entry map[string]any, enable
 	}
 	if err := settings.WriteFile(tracer.SavedFile, next); err != nil {
 		return "", p2p.Coded(codes.Internal, err)
+	}
+	if e, ok := config.FromContext[*settings.Edit](ctx); ok && e != nil { // a call of the running gateway: beginChange
+		if e.Next == nil {
+			e.Old, e.Existed = old, existed
+		}
+		e.Next = next
 	}
 	return tracer.SavedFile, nil
 }
@@ -931,10 +938,71 @@ func createNetwork(ctx context.Context, p createParams) (createdNetwork, error) 
 	return res, nil
 }
 
+// beginChange notes the network files there are, before a call that changes the saved networks,
+// and returns its undo for when the change does not start: the saved file as it was, and
+// without the files the call made for network id (p2p.DirMark: never one that was there
+// before, nor one outside p2p.dir). When the saved file cannot be put back (another writer
+// changed it since) it may still name the network, so every file stays too.
+func beginChange(ctx context.Context, e *settings.Edit) p2p.Undo {
+	files := func(id string) (out []string) {
+		cfg, ok, err := reloadSettings(ctx)
+		if !ok || err != nil {
+			return nil
+		}
+		n, err := cfg.P2P.Network(id)
+		if err != nil {
+			return nil
+		}
+		for _, f := range cfg.P2P.Files(n) {
+			out = append(out, f.Path)
+		}
+		return append(out, cfg.P2P.LogPath(n)+".lock", grantKeyPath(cfg.P2P, n), cfg.P2P.AuthorityDir(n))
+	}
+	mark := p2p.MarkDir("") // unsure, so nothing is removed, unless the settings name the folder
+	if cfg, ok, err := reloadSettings(ctx); ok && err == nil {
+		mark = p2p.MarkDir(cfg.P2P.Dir)
+	}
+	return func(id string, reload func() error) error {
+		made := files(id) // while the saved file still names the network
+		if e.Next != nil {
+			tracer, _ := config.FromContext[Tracer](ctx)
+			settingsMu.Lock()
+			err := e.PutBack(tracer.SavedFile)
+			settingsMu.Unlock()
+			if err != nil {
+				return fmt.Errorf("the saved settings could not be put back: %w", err)
+			}
+		}
+		if err := reload(); err != nil { // the file is right again: what is still down starts at the next reload or start
+			log.Error().Err(err).Msg("p2p: the networks did not load again after a change was undone")
+		}
+		if err := mark.RemoveNew(made...); err != nil { // the change is undone all the same
+			log.Warn().Err(err).Str("network", id).Msg("p2p: files of a change that was undone may stay in p2p.dir")
+		}
+		return nil
+	}
+}
+
 // p2pOps is the network, invite and join the gateway serves on P2PService, over the same functions as
 // the commands. ctx is the serve context, which holds the settings and the saved file.
 func p2pOps(ctx context.Context) p2p.Ops {
+	// Every call works on the settings as they are saved now: networks start, stop and are
+	// left while the gateway runs, so the ones of the start are soon wrong. Settings that do
+	// not load leave the start's; a call that saves is refused then (settings_invalid).
+	now := func() context.Context {
+		if cfg, ok, err := reloadSettings(ctx); ok && err == nil {
+			return config.WithContext(ctx, cfg)
+		}
+		return ctx
+	}
+	// The four calls the P2P server can undo note what they save. It runs them one at a time.
+	var change *settings.Edit
+	saving := func() context.Context { return config.WithContext(now(), change) }
 	return p2p.Ops{
+		Begin: func() p2p.Undo {
+			change = new(settings.Edit)
+			return beginChange(ctx, change)
+		},
 		Saved: func(context.Context) (p2p.Settings, error) {
 			cfg, ok, err := reloadSettings(ctx)
 			if !ok {
@@ -942,9 +1010,9 @@ func p2pOps(ctx context.Context) p2p.Ops {
 			}
 			return cfg.P2P, err
 		},
-		Forget: func(_ context.Context, id string) error { return forgetNetwork(ctx, id) },
+		Forget: func(_ context.Context, id string) error { return forgetNetwork(saving(), id) },
 		SetBootstrap: func(_ context.Context, r *p2pv1.SetNetworkBootstrapRequest) (*p2pv1.SetNetworkBootstrapResponse, error) {
-			return setBootstrap(ctx, r.GetNetwork(), r.GetAdd(), r.GetRemove())
+			return setBootstrap(now(), r.GetNetwork(), r.GetAdd(), r.GetRemove())
 		},
 		OpenInvite: openInviteInfo,
 		RevokedPath: func(id string) string {
@@ -952,7 +1020,7 @@ func p2pOps(ctx context.Context) p2p.Ops {
 			return cfg.P2P.RevokedPath(p2p.Network{ID: id})
 		},
 		Create: func(_ context.Context, r *p2pv1.CreateNetworkRequest) (*p2pv1.CreateNetworkResponse, error) {
-			res, err := createNetwork(ctx, createParams{ID: r.GetNetwork(), Listen: r.GetListen(), TakesInvites: r.GetTakesInvites(), MoveAnnounce: r.GetMoveAnnounce(), Authority: r.GetIdentityAuthority()})
+			res, err := createNetwork(saving(), createParams{ID: r.GetNetwork(), Listen: r.GetListen(), TakesInvites: r.GetTakesInvites(), MoveAnnounce: r.GetMoveAnnounce(), Authority: r.GetIdentityAuthority()})
 			if err != nil {
 				return nil, err
 			}
@@ -961,7 +1029,7 @@ func p2pOps(ctx context.Context) p2p.Ops {
 				IdentityAuthority: res.Authority, IdentityAuthorityReason: res.AuthorityWhy}, nil
 		},
 		Invite: func(_ context.Context, r *p2pv1.CreateInviteRequest) (*p2pv1.CreateInviteResponse, error) {
-			res, err := createInvite(ctx, inviteParams{
+			res, err := createInvite(now(), inviteParams{
 				Network:   r.GetNetwork(),
 				TTL:       time.Duration(r.GetTtlSeconds()) * time.Second,
 				TTLSet:    r.GetTtlSeconds() != 0,
@@ -980,7 +1048,7 @@ func p2pOps(ctx context.Context) p2p.Ops {
 			if given.Fingerprint == "" {
 				return nil, p2p.Coded(codes.InvalidArgument, errors.New("invite and fingerprint are required"))
 			}
-			res, err := joinNetwork(ctx, joinParams{
+			res, err := joinNetwork(saving(), joinParams{
 				Invite: given.Invite, Fingerprint: given.Fingerprint, Listen: r.GetListen(), MoveAnnounce: r.GetMoveAnnounce(),
 			})
 			if err != nil {
@@ -989,10 +1057,10 @@ func p2pOps(ctx context.Context) p2p.Ops {
 			return &p2pv1.JoinNetworkResponse{Network: res.Network, Fingerprint: res.Fingerprint, PeerId: res.PeerID, InviteId: res.InviteID, Settings: res.Saved, RestartRequired: true, GrantKey: res.GrantKey, MovedAnnounceTo: res.MovedAnnounceTo}, nil
 		},
 		Admit: func(_ context.Context, r *p2pv1.AdmitMemberRequest) (*p2pv1.AdmitMemberResponse, error) {
-			return admitMember(ctx, r)
+			return admitMember(now(), r)
 		},
 		Revoke: func(_ context.Context, network string, id peer.ID) (int64, error) {
-			s, n, err := networkByID(ctx, network)
+			s, n, err := networkByID(now(), network)
 			if err != nil {
 				return 0, err
 			}
@@ -1000,7 +1068,7 @@ func p2pOps(ctx context.Context) p2p.Ops {
 			return int64(res.Added.Index), err //nolint:gosec // a log index
 		},
 		Publish: func(c context.Context, r *p2pv1.PublishLogRequest) (*p2pv1.PublishLogResponse, error) {
-			s, n, err := networkByID(ctx, r.GetNetwork())
+			s, n, err := networkByID(now(), r.GetNetwork())
 			if err != nil {
 				return nil, err
 			}
@@ -1019,7 +1087,7 @@ func p2pOps(ctx context.Context) p2p.Ops {
 			return out, nil
 		},
 		Finish: func(_ context.Context, r *p2pv1.FinishJoinRequest) (*p2pv1.FinishJoinResponse, error) {
-			id, path, err := finishJoin(ctx, r.GetGrant())
+			id, path, err := finishJoin(saving(), r.GetGrant())
 			if err != nil {
 				return nil, err
 			}

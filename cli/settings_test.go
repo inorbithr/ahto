@@ -448,7 +448,7 @@ func TestNodeStatsWithoutP2PServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := Settings{P2P: p2p.Settings{Dir: dir, Networks: []p2p.Network{{ID: "acme"}}}}
-	if c := nodeStats(&ucli.Command{}, cfg, nil, nil); c != nil {
+	if c := nodeStats(&ucli.Command{}, cfg, nil, nil, time.Now()); c != nil {
 		t.Fatalf("collector without a p2p server: %+v", c)
 	}
 }

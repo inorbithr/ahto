@@ -223,7 +223,8 @@ type PhoneHub struct {
 	opening     map[string][]*openSlot // streams a paired phone has opened and not yet attached, by peer
 	openN       int                    // the sum of opening
 	watch       *phoneWatcher
-	install     string // the app's install id from its last WatchLink: the phone's aud (RFC 0052)
+	gone        chan struct{} // closed by end: the gateway no longer runs this network's link
+	install     string        // the app's install id from its last WatchLink: the phone's aud (RFC 0052)
 	pending     map[answerKey]pendingAnswer
 	reqOpen     map[string]int              // open requests per phone, the sum of reqPending by peer
 	reqPending  map[answerKey]pendingAnswer // requests the app has not settled: the phone's stream, and when it was taken
@@ -233,6 +234,7 @@ type PhoneHub struct {
 	results     map[answerKey]phoneResult
 	ring        []ringSlot                    // results in the order they were stored, a circle of PhoneMaxResults slots
 	rhead       int                           // the oldest slot
+	agentsOff   bool                          // p2p.phone.agents is off: setAgents
 	agents      published                     // the agents table as the phone gets it (RFC 0052, step 8)
 	state       published                     // the status value and the relay addresses, as one StatusUpdate frame
 	status      *p2pv1.PhoneStatus            // the app's status value, nil when none is held
@@ -263,11 +265,52 @@ type ringSlot struct {
 // NewPhoneHub returns an empty hub for a network on a gateway whose peer id is gateway.
 func NewPhoneHub(network, gateway string) *PhoneHub {
 	return &PhoneHub{
-		network: network, gateway: gateway, now: time.Now, epoch: newEpoch(),
+		network: network, gateway: gateway, now: time.Now, epoch: newEpoch(), gone: make(chan struct{}),
 		items: map[string]*p2pv1.PhoneItem{}, paired: map[string]struct{}{},
 		conns: map[*PhoneConn]struct{}{}, opening: map[string][]*openSlot{}, pending: map[answerKey]pendingAnswer{}, reqPending: map[answerKey]pendingAnswer{}, reqOpen: map[string]int{}, reqRate: newPhoneRate(phoneAnswerRate, phoneAnswerBurst, phoneRateSlots),
 		perItem: map[string]int{}, details: map[string]pendingDetail{}, results: map[answerKey]phoneResult{},
 		shared: map[string]*p2pv1.PhoneTerminal{}, reqs: map[string]*termReq{},
+	}
+}
+
+// end takes the hub out of use: networking or the phone link went off, or the network is
+// gone. Every phone's stream ends, a stream still in its hello ends, the app's WatchLink
+// answers node_restarted so it asks again (and learns why), and nothing attaches after it.
+func (h *PhoneHub) end() {
+	h.mu.Lock()
+	select {
+	case <-h.gone:
+		h.mu.Unlock()
+		return
+	default:
+	}
+	close(h.gone)
+	h.refuseInFlight(phoneReasonOff)
+	clear(h.items)
+	clear(h.paired) // Open and Attach let nobody in from here
+	for c := range h.conns {
+		h.drop(c, p2pv1.PhoneState_PHONE_STATE_DISCONNECTED)
+	}
+	var opening []*openSlot
+	for _, l := range h.opening {
+		opening = append(opening, l...)
+	}
+	h.mu.Unlock()
+	for _, sl := range opening {
+		sl.evict() // outside the lock: a reset takes its own
+	}
+	if a := h.attest.Load(); a != nil {
+		a.flush() // the counters not yet on disk
+	}
+}
+
+// ended reports whether end ran. Under h.mu.
+func (h *PhoneHub) ended() bool {
+	select {
+	case <-h.gone:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -393,6 +436,9 @@ func (h *PhoneHub) Attach(peer, name, deviceKind string, relayed bool, resume ui
 func (h *PhoneHub) AttachResume(peer, name, deviceKind string, relayed bool, resume, epoch uint64) (*PhoneConn, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.ended() {
+		return nil, nodeRestarted()
+	}
 	if _, ok := h.paired[peer]; !ok {
 		return nil, status.Error(codes.PermissionDenied, "this peer is not paired")
 	}
@@ -448,7 +494,7 @@ type openSlot struct {
 // that Open returned is given back with Opened, once or more (a repeat does nothing).
 func (h *PhoneHub) Open(peer string, evict func()) *openSlot {
 	h.mu.Lock()
-	if _, ok := h.paired[peer]; !ok {
+	if _, ok := h.paired[peer]; !ok || h.ended() {
 		h.mu.Unlock()
 		return nil
 	}
@@ -852,6 +898,10 @@ func (h *PhoneHub) Watch(ctx context.Context, send func(*p2pv1.WatchLinkResponse
 func (h *PhoneHub) WatchAs(ctx context.Context, install string, send func(*p2pv1.WatchLinkResponse) error) error {
 	w := &phoneWatcher{ch: make(chan *p2pv1.WatchLinkResponse, phoneWatchQueue), taken: make(chan struct{})}
 	h.mu.Lock()
+	if h.ended() {
+		h.mu.Unlock()
+		return nodeRestarted()
+	}
 	old := h.watch
 	h.watch = w
 	if install != "" {
@@ -883,6 +933,8 @@ func (h *PhoneHub) WatchAs(ctx context.Context, install string, send func(*p2pv1
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-h.gone:
+			return nodeRestarted()
 		case <-w.taken:
 			return status.Error(codes.Aborted, "another app took over the phone link")
 		case ev := <-w.ch:
@@ -1467,7 +1519,7 @@ type PhoneLink struct {
 	p2pv1.UnimplementedPhoneLinkServiceServer
 	mu   sync.Mutex // Follow; the map itself is read without it
 	hubs atomic.Pointer[map[string]*PhoneHub]
-	off  bool // p2p.phone.enabled is off: every method answers phone_link_disabled
+	off  atomic.Pointer[string] // why the link does not run, nil while it does: every method answers with it
 	// agents is p2p.phone.agents: the agents table and the status value are carried.
 	agents bool
 	// terminals is p2p.phone.terminals: shared terminals are carried.
@@ -1497,14 +1549,57 @@ func (s *PhoneLink) WithPush(p *PushSender, dir string) *PhoneLink {
 
 // WithAgents sets whether PublishAgents and PublishStatus are served (p2p.phone.agents) and
 // returns the service. Off, both answer FAILED_PRECONDITION.
-func (s *PhoneLink) WithAgents(on bool) *PhoneLink { s.agents = on; return s }
+func (s *PhoneLink) WithAgents(on bool) *PhoneLink {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.agents = on
+	for _, h := range *s.hubs.Load() {
+		h.setAgents(on)
+	}
+	return s
+}
 
 // OffPhoneLink is the service a gateway with the phone link off serves, so a caller gets the
 // reason phone_link_disabled and not the not_found of a network the node is not in.
 func OffPhoneLink() *PhoneLink {
 	s := newPhoneLink()
-	s.off = true
+	s.off.Store(&PhoneOff)
 	return s
+}
+
+// Why the link does not run, as its callers read it.
+var (
+	PhoneOff           = "the phone link is off on this gateway (p2p.phone.enabled)"
+	PhoneNetworkingOff = "the phone link is on, but networking is off (p2p.enabled); it runs again when networking is on"
+)
+
+// PhoneSetup is the settings of the link (p2p.phone) that hold now.
+type PhoneSetup struct {
+	// Off is why the link does not run; empty runs it.
+	Off                         string
+	Agents, Terminals, Requests bool
+	// Push is the sender to away phones, nil when p2p.phone.push is off.
+	Push *PushSender
+	// AttestMode and AttestApp are p2p.phone.attest and its app id; mode empty is off.
+	AttestMode, AttestApp string
+	// Dir is where the hubs keep the push tokens and the attest records.
+	Dir string
+}
+
+// Setup puts c into effect over nodes, the running ones: it starts the link on each, or ends
+// it on each with every phone's stream and the app's.
+func (s *PhoneLink) Setup(c PhoneSetup, nodes []*Node) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c.Off != "" {
+		s.off.Store(&c.Off)
+	} else {
+		s.off.Store(nil)
+	}
+	s.agents, s.terminals, s.requests = c.Agents, c.Terminals, c.Requests
+	s.push, s.dir = c.Push, c.Dir
+	s.attestMode, s.attestApp, s.attestDir = c.AttestMode, c.AttestApp, c.Dir
+	s.follow(nodes)
 }
 
 // NewPhoneLink returns the service over the nodes' networks, each with its own hub.
@@ -1518,6 +1613,7 @@ func newPhoneLink(hubs ...*PhoneHub) *PhoneLink {
 	s := &PhoneLink{}
 	m := make(map[string]*PhoneHub, len(hubs))
 	for _, h := range hubs {
+		h.setAgents(false) // off until WithAgents
 		m[h.network] = h
 	}
 	s.hubs.Store(&m)
@@ -1531,7 +1627,20 @@ func newPhoneLink(hubs ...*PhoneHub) *PhoneLink {
 func (s *PhoneLink) Follow(nodes []*Node) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.follow(nodes)
+}
+
+// follow is Follow under s.mu. With the link off no node keeps a hub or serves the protocol.
+func (s *PhoneLink) follow(nodes []*Node) {
 	old := *s.hubs.Load()
+	if s.off.Load() != nil {
+		for _, nd := range nodes {
+			if nd.phoneHub.Swap(nil) != nil {
+				nd.h.RemoveStreamHandler(Proto(nd.n.ID, PhoneProtoName))
+			}
+		}
+		nodes = nil
+	}
 	next := make(map[string]*PhoneHub, len(nodes))
 	for _, nd := range nodes {
 		h := old[nd.n.ID]
@@ -1550,13 +1659,19 @@ func (s *PhoneLink) Follow(nodes []*Node) {
 		a, r, k := nd.relayAddrsWhy()
 		h.setRelayAddrsCounted(a, r, k)
 		h.setFingerprint(nd.networkFingerprint)
-		h.terminals.Store(s.terminals)
+		h.setAgents(s.agents)
+		h.setTerminals(s.terminals)
 		h.setRequests(s.requests)
 		h.signIn.Store(s.signIns[nd.n.ID])
 		next[nd.n.ID] = h
 		ServeStream(nd.h, nd.n.ID, PhoneProtoName, func(st network.Stream) { nd.servePhone(h, st) })
 	}
 	s.hubs.Store(&next)
+	for id, h := range old {
+		if next[id] != h {
+			h.end()
+		}
+	}
 }
 
 // Hub is the hub of a network, nil when the gateway does not run it.
@@ -1578,8 +1693,12 @@ func (s *PhoneLink) hub(network string) (*PhoneHub, error) {
 	if h := s.Hub(network); h != nil {
 		return h, nil
 	}
-	if s.off {
-		return nil, protocol.ReasonStatus(codes.NotFound, protocol.ReasonPhoneLinkDisabled, "the phone link is off on this gateway (p2p.phone.enabled)", nil)
+	if why := s.off.Load(); why != nil {
+		reason := protocol.ReasonPhoneLinkDisabled
+		if *why == PhoneNetworkingOff {
+			reason = protocol.ReasonNetworkingOff
+		}
+		return nil, protocol.ReasonStatus(codes.NotFound, reason, *why, nil)
 	}
 	return nil, status.Errorf(codes.NotFound, "this node is not in network %q", network)
 }
@@ -1641,9 +1760,6 @@ func (s *PhoneLink) PublishAgents(_ context.Context, req *p2pv1.PublishAgentsReq
 	if err != nil {
 		return nil, err
 	}
-	if !s.agents {
-		return nil, status.Error(codes.FailedPrecondition, "agents are off on this gateway (p2p.phone.agents)")
-	}
 	if err := h.PublishAgents(req.GetAgents()); err != nil {
 		return nil, err
 	}
@@ -1655,9 +1771,6 @@ func (s *PhoneLink) PublishStatus(_ context.Context, req *p2pv1.PublishStatusReq
 	h, err := s.hub(req.GetNetwork())
 	if err != nil {
 		return nil, err
-	}
-	if !s.agents {
-		return nil, status.Error(codes.FailedPrecondition, "the status is off on this gateway (p2p.phone.agents)")
 	}
 	if err := h.PublishStatus(req.GetStatus()); err != nil {
 		return nil, err
@@ -1694,6 +1807,8 @@ func (s *PhoneLink) ResolvePhoneRequest(_ context.Context, req *p2pv1.ResolvePho
 // (p2p.phone.requests) and returns the service. Off, a request is answered gateway_off and never
 // forwarded, and PublishOffers sends the phones an empty PhoneOffers.
 func (s *PhoneLink) WithRequests(on bool) *PhoneLink {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.requests = on
 	for _, h := range *s.hubs.Load() {
 		h.setRequests(on)

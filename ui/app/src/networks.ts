@@ -21,6 +21,8 @@ export type Network = {
   reachability: string;
   members: number;
   connected: number;
+  /** Whether it runs now; missing from an older gateway. */
+  running?: boolean;
   shares: Share[];
 };
 export type Bootstrap = { peer_id: string; connected: boolean };
@@ -188,8 +190,9 @@ export const clearWaiting = (store: Store | null | undefined, id: string) => kee
 /** Finish shows only for a join that waits: the Join answer carried a grant key. */
 export const needsGrant = (joined: Pick<Joined, "grant_key">) => joined.grant_key !== "";
 
-/** A network's state in one word for its card: connected when a peer is, else waiting for a peer. */
-export const stateOf = (n: Pick<Network, "connected">) => (n.connected > 0 ? "Connected" : "No peers connected");
+/** A network's state in one word for its card: not running, connected when a peer is, else waiting for a peer. */
+export const stateOf = (n: Pick<Network, "connected" | "running">) =>
+  n.running === false ? "Not running" : n.connected > 0 ? "Connected" : "No peers connected";
 /** Peers in a sentence: "2 connected" for a Personal one, "2 connected, 5 members" when the log names members. */
 export const peersText = (n: Pick<Network, "admission" | "connected" | "members">) =>
   n.admission === "members" ? `${n.connected} connected of ${n.members} member${n.members === 1 ? "" : "s"}` : `${n.connected} connected`;

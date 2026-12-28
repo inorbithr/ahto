@@ -8,6 +8,7 @@
 package settings
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -73,8 +74,18 @@ type Options struct {
 	// Live are the keys a change applies to at once, through Apply. Every other key
 	// waits for a restart.
 	Live []string
-	// Apply puts the live keys of the traced settings into effect.
-	Apply func(ctx context.Context, traced []config.Traced) error
+	// Apply puts the live keys of the traced settings into effect; changed are the live keys
+	// of this save. wait names those of them that this time need a restart after all. After an
+	// error nothing of the save is in effect and the saved file is put back as it was.
+	Apply func(ctx context.Context, traced []config.Traced, changed []string) (wait []string, err error)
+	// FileLock is held while the saved file is read, changed and written, and not during
+	// Apply: a second writer of the file in this process holds the same one. Nil means there
+	// is no second writer.
+	FileLock sync.Locker
+	// InEffect are the live keys another service changes too (it saves the file itself and
+	// puts the change into effect), with the way to ask for the value that holds now, as
+	// Text renders it.
+	InEffect map[string]func() string
 	// Locked are keys never changed here, with the reason shown for each.
 	Locked map[string]string
 	// Entries are maps edited one entry at a time, for example agents.custom: each field
@@ -116,6 +127,9 @@ type Server struct {
 func New(opts Options) (*Server, error) {
 	if opts.Trace == nil {
 		return nil, errors.New("settings: Trace is required")
+	}
+	if opts.FileLock == nil {
+		opts.FileLock = &sync.Mutex{}
 	}
 	s := &Server{opts: opts, running: map[string]string{}}
 	for _, t := range opts.Running {
@@ -204,61 +218,11 @@ func (s *Server) UpdateSettings(ctx context.Context, req *settingsv1.UpdateSetti
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	before, err := s.opts.Trace(ctx, nil)
+	e, err := s.save(ctx, req)
 	if err != nil {
-		return nil, s.failed(err)
+		return nil, err
 	}
-	byKey := map[string]config.Traced{}
-	for _, t := range before {
-		byKey[t.Key()] = t
-	}
-	old, err := os.ReadFile(s.opts.SavedFile)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, s.failed(err)
-	}
-	saved, err := tree(old)
-	if err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "settings: the saved file does not read: %v", err)
-	}
-	values := map[string]any{}
-	var changed []string
-	for key, text := range req.GetValues() {
-		t, err := s.writable(byKey, saved, key, false)
-		if err != nil {
-			return nil, err
-		}
-		var v any
-		if err := yaml.Load([]byte(text), &v); err != nil {
-			return nil, status.Errorf(codes.InvalidArgument, "settings: %s: %v", key, err)
-		}
-		if _, list := v.([]any); t.Kind() == config.List && v != nil && !list {
-			return nil, status.Errorf(codes.InvalidArgument, "settings: %s: a list is expected, for example [a, b]", key)
-		}
-		values[key] = v
-		changed = append(changed, key)
-	}
-	for _, key := range req.GetUnset() {
-		if _, err := s.writable(byKey, saved, key, true); err != nil {
-			return nil, err
-		}
-		changed = append(changed, key)
-	}
-
-	next, err := config.Edit(old, values, req.GetUnset())
-	if err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "settings: the saved file does not read: %v", err)
-	}
-	if next == nil {
-		next = []byte{} // nothing left to save; nil would make Trace read the old file
-	}
-	after, err := s.opts.Trace(ctx, next)
-	if err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "settings: %v", err)
-	}
-	if err := WriteFile(s.opts.SavedFile, next); err != nil {
-		return nil, s.failed(err)
-	}
-
+	after, changed := e.after, e.changed
 	resp := &settingsv1.UpdateSettingsResponse{}
 	slices.Sort(changed)
 	changed = slices.Compact(changed)
@@ -270,8 +234,20 @@ func (s *Server) UpdateSettings(ctx context.Context, req *settingsv1.UpdateSetti
 		}
 	}
 	if len(resp.Applied) > 0 && s.opts.Apply != nil {
-		if err := s.opts.Apply(ctx, after); err != nil {
-			return nil, s.failed(fmt.Errorf("saved, but applying failed: %w", err))
+		wait, err := s.opts.Apply(ctx, after, resp.Applied)
+		if err != nil {
+			if back := s.putBack(e); back != nil {
+				return nil, s.failed(fmt.Errorf("saved, but applying failed: %w; the saved file could not be put back: %w", err, back))
+			}
+			if !s.opts.Public && protocol.Reason(err) != "" { // the caller reads the reason and its metadata
+				return nil, protocol.Prefix("settings: not saved, applying failed: ", err)
+			}
+			return nil, s.failed(fmt.Errorf("not saved, applying failed: %w", err))
+		}
+		if len(wait) > 0 {
+			resp.Applied = slices.DeleteFunc(resp.Applied, func(k string) bool { return slices.Contains(wait, k) })
+			resp.Restart = append(resp.Restart, wait...)
+			slices.Sort(resp.Restart)
 		}
 		for _, t := range after {
 			if slices.Contains(resp.Applied, t.Key()) {
@@ -279,11 +255,114 @@ func (s *Server) UpdateSettings(ctx context.Context, req *settingsv1.UpdateSetti
 			}
 		}
 	}
-	if saved, err = tree(next); err != nil {
+	saved, err := tree(e.Next)
+	if err != nil {
 		return nil, s.failed(err)
 	}
 	resp.Settings = s.list(ctx, after, saved)
 	return resp, nil
+}
+
+// edit is one save of the settings file: what was there, what is there now, and the settings
+// that come out of it.
+type edit struct {
+	Edit
+	after   []config.Traced
+	changed []string
+}
+
+// save checks the change and writes the file, under the file's lock from the read to the write.
+func (s *Server) save(ctx context.Context, req *settingsv1.UpdateSettingsRequest) (edit, error) {
+	s.opts.FileLock.Lock()
+	defer s.opts.FileLock.Unlock()
+	before, err := s.opts.Trace(ctx, nil)
+	if err != nil {
+		return edit{}, s.failed(err)
+	}
+	byKey := map[string]config.Traced{}
+	for _, t := range before {
+		byKey[t.Key()] = t
+	}
+	old, err := os.ReadFile(s.opts.SavedFile)
+	existed := err == nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return edit{}, s.failed(err)
+	}
+	saved, err := tree(old)
+	if err != nil {
+		return edit{}, status.Errorf(codes.InvalidArgument, "settings: the saved file does not read: %v", err)
+	}
+	values := map[string]any{}
+	var changed []string
+	for key, text := range req.GetValues() {
+		t, err := s.writable(byKey, saved, key, false)
+		if err != nil {
+			return edit{}, err
+		}
+		var v any
+		if err := yaml.Load([]byte(text), &v); err != nil {
+			return edit{}, status.Errorf(codes.InvalidArgument, "settings: %s: %v", key, err)
+		}
+		if _, list := v.([]any); t.Kind() == config.List && v != nil && !list {
+			return edit{}, status.Errorf(codes.InvalidArgument, "settings: %s: a list is expected, for example [a, b]", key)
+		}
+		values[key] = v
+		changed = append(changed, key)
+	}
+	for _, key := range req.GetUnset() {
+		if _, err := s.writable(byKey, saved, key, true); err != nil {
+			return edit{}, err
+		}
+		changed = append(changed, key)
+	}
+
+	next, err := config.Edit(old, values, req.GetUnset())
+	if err != nil {
+		return edit{}, status.Errorf(codes.InvalidArgument, "settings: the saved file does not read: %v", err)
+	}
+	if next == nil {
+		next = []byte{} // nothing left to save; nil would make Trace read the old file
+	}
+	after, err := s.opts.Trace(ctx, next)
+	if err != nil {
+		return edit{}, status.Errorf(codes.InvalidArgument, "settings: %v", err)
+	}
+	if err := WriteFile(s.opts.SavedFile, next); err != nil {
+		return edit{}, s.failed(err)
+	}
+
+	return edit{Edit: Edit{Old: old, Existed: existed, Next: next}, after: after, changed: changed}, nil
+}
+
+// Edit is one write of the saved file: what it held before (Existed false: there was none)
+// and what was written.
+type Edit struct {
+	Old, Next []byte
+	Existed   bool
+}
+
+// PutBack undoes the write of path when what it said did not come into effect, so the next
+// start does what the running gateway does. A file another writer changed since is left alone.
+// The caller holds the file's lock.
+func (e Edit) PutBack(path string) error {
+	now, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(now, e.Next) {
+		return errors.New("it was changed again since")
+	}
+	if !e.Existed {
+		return os.Remove(path)
+	}
+	return WriteFile(path, e.Old)
+}
+
+// putBack is PutBack under the file's lock.
+func (s *Server) putBack(e edit) error {
+	s.opts.FileLock.Lock()
+	defer s.opts.FileLock.Unlock()
+	return e.PutBack(s.opts.SavedFile)
 }
 
 // failed hides the cause on a public gateway, where it may name paths on the host.
@@ -323,6 +402,15 @@ func (s *Server) writable(byKey map[string]config.Traced, saved map[string]any, 
 	return config.Traced{Field: config.Field{Path: strings.Split(key, "."), Type: reflect.TypeFor[any]()}}, nil
 }
 
+// inEffect is the value of key that holds now, as Text renders it.
+func (s *Server) inEffect(key string) (string, bool) {
+	if f := s.opts.InEffect[key]; f != nil {
+		return f(), true
+	}
+	v, ok := s.running[key]
+	return v, ok
+}
+
 func (s *Server) list(ctx context.Context, traced []config.Traced, saved map[string]any) *settingsv1.ListSettingsResponse {
 	out := &settingsv1.ListSettingsResponse{ReadOnlyReason: s.readOnly()}
 	if out.ReadOnlyReason == "" && s.opts.Admin != nil && !s.opts.Admin(ctx) {
@@ -357,7 +445,7 @@ func (s *Server) list(ctx context.Context, traced []config.Traced, saved map[str
 			one.SourceFile = t.Layer
 		}
 		next := config.Text(t.Value)
-		running, ok := s.running[key]
+		running, ok := s.inEffect(key)
 		if !ok {
 			running = next
 		}

@@ -652,36 +652,17 @@ func (s Settings) Validate() error {
 	} else if s.NAT.RelayService == RelayOff {
 		bad("nat.relay_limits", "member_session sizes the relay hop; set nat.relay_service")
 	}
-	if s.Phone.Enabled && !s.Enabled {
-		bad("phone.enabled", "needs p2p.enabled: true")
-	}
-	if s.Phone.Agents && !s.Phone.Enabled {
-		bad("phone.agents", "needs p2p.phone.enabled: true")
-	}
+	// The other phone settings may stay on while the link, or networking, is off: they do nothing
+	// then, and hold again when it goes on.
 	switch s.Phone.Attest {
 	case "", AttestOff, AttestWarn, AttestRequire:
 	default:
 		bad("phone.attest", "is off, warn or require")
 	}
-	if s.Phone.Attest != "" && !s.Phone.Enabled {
-		bad("phone.attest", "needs p2p.phone.enabled: true")
-	}
-	if s.Phone.AttestAppID != "" && !s.Phone.Enabled {
-		bad("phone.attest_app_id", "needs p2p.phone.enabled: true")
-	}
 	if s.Phone.Enabled {
 		if err := attestRootsError(s.Phone.AttestAppID, s.Phone.AttestMode(), appleAppAttestRootPEM); err != nil {
 			bad("phone.attest_app_id", "%s", err)
 		}
-	}
-	if s.Phone.Push.Enabled && !s.Phone.Enabled {
-		bad("phone.push.enabled", "needs p2p.phone.enabled: true")
-	}
-	if s.Phone.Terminals && !s.Phone.Enabled {
-		bad("phone.terminals", "needs p2p.phone.enabled: true")
-	}
-	if s.Phone.Requests && !s.Phone.Enabled {
-		bad("phone.requests", "needs p2p.phone.enabled: true")
 	}
 	if s.Enabled && s.Dir == "" {
 		bad("dir", "not set and no home directory to default to")

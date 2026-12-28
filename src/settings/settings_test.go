@@ -102,13 +102,13 @@ func openWith(t *testing.T, public bool, vars map[string]string, writeSecrets bo
 	s, err := New(Options{
 		Trace: trace, Running: running, SavedFile: saved, Public: public, EnvPrefix: "AHTO_",
 		Live: []string{"log.level"},
-		Apply: func(_ context.Context, traced []config.Traced) error {
+		Apply: func(_ context.Context, traced []config.Traced, _ []string) ([]string, error) {
 			for _, t := range traced {
 				if t.Key() == "log.level" {
 					applied = append(applied, config.Text(t.Value))
 				}
 			}
-			return nil
+			return nil, nil
 		},
 		Locked:  map[string]string{"env": "chosen by AHTO_ENV or --env"},
 		Entries: []string{"remotes", "agents.custom"}, WriteSecrets: writeSecrets,

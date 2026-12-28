@@ -29,6 +29,12 @@ const (
 	// ReasonPathRefused: a file to delete is a link, a directory or outside the data
 	// directory (FAILED_PRECONDITION); nothing was deleted.
 	ReasonPathRefused = "path_refused"
+	// ReasonNotStarted: the networks did not start with the change, so it was undone
+	// (FAILED_PRECONDITION); the message says why.
+	ReasonNotStarted = "network_not_started"
+	// ReasonSignInNetwork: the network carries the gateway's sign-in (FAILED_PRECONDITION);
+	// nothing was changed.
+	ReasonSignInNetwork = "sign_in_network"
 )
 
 // LeaveNetwork takes this node out of a network (RFC 0051 section 7, "Revoke, leave").
@@ -74,12 +80,20 @@ func (s *Server) LeaveNetwork(ctx context.Context, req *p2pv1.LeaveNetworkReques
 	if err := s.confirmLeave(saved, n, plan, req, inSettings); err != nil {
 		return nil, err
 	}
+	if id == s.signIn { // before the save: the settings and what runs stay one state
+		return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonSignInNetwork,
+			"p2p: network "+id+" carries this gateway's sign-in, which stops only with the gateway: save p2p.enabled false, restart, then leave", map[string]string{"network": id})
+	}
+	undo := s.begin()
 	if inSettings {
 		if err := s.ops.Forget(ctx, id); err != nil {
 			return nil, opError(err)
 		}
 	}
 	if err := s.reloadLocked(ctx); err != nil {
+		if err = s.undone(ctx, id, err, undo); errors.As(err, new(*savedNotReloaded)) {
+			err = errors.Unwrap(err)
+		}
 		return nil, err
 	}
 	if s.running(id) { // no reload hook, or the node stayed: its files are in use

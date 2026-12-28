@@ -72,6 +72,9 @@ func (h *PhoneHub) PublishAgents(agents []*p2pv1.PhoneAgent) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.agentsOff {
+		return status.Error(codes.FailedPrecondition, "agents are off on this gateway (p2p.phone.agents)")
+	}
 	if h.watch == nil {
 		return status.Error(codes.FailedPrecondition, "no app is watching the phone link")
 	}
@@ -103,6 +106,9 @@ func (h *PhoneHub) PublishStatus(st *p2pv1.PhoneStatus) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.agentsOff {
+		return status.Error(codes.FailedPrecondition, "the status is off on this gateway (p2p.phone.agents)")
+	}
 	if h.watch == nil {
 		return status.Error(codes.FailedPrecondition, "no app is watching the phone link")
 	}
@@ -133,6 +139,22 @@ func (h *PhoneHub) set(p *published, frame []byte, held bool) {
 		if !c.offer(frame) {
 			h.drop(c, p2pv1.PhoneState_PHONE_STATE_DISCONNECTED)
 		}
+	}
+}
+
+// setAgents switches p2p.phone.agents: the agents table and the status value. Going off takes
+// both back, so a phone holds none.
+func (h *PhoneHub) setAgents(on bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.agentsOff == !on {
+		return
+	}
+	h.agentsOff = !on
+	if !on {
+		h.set(&h.agents, emptyAgentsFrame, false)
+		h.status = nil
+		h.rebuildStatus()
 	}
 }
 

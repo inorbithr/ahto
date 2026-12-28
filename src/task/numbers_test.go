@@ -82,6 +82,37 @@ func TestOwnNumbersAreGivenOnce(t *testing.T) {
 	}
 }
 
+// The same while the node's id changes under a running store: neither id's numbers move, and
+// each goes on from its own when it comes back.
+func TestOwnNumbersWhenTheIdentityChanges(t *testing.T) {
+	clk := newClock()
+	n := nodeWith(t, clk, "h")
+	key, sign := n.peer, n.sign
+	plant := int64(1 << 53)
+	for range 3 {
+		for _, id := range []string{"", key} {
+			by := sign
+			if id == "" {
+				by = nil
+			}
+			if err := n.SetIdentity(t.Context(), id, by); err != nil {
+				t.Fatal(err)
+			}
+			plant++
+			n.take(t, exportOf(named(t, clk, n.peer, plant)))
+			add(t, n.Store, "", "a task")
+			n.numbersOnce(t)
+			if n.seq > 100 {
+				t.Fatalf("%s counts on from %d", n.peer, n.seq)
+			}
+		}
+	}
+	live := n.seq
+	if n.restart(t); n.peer != key || n.seq != live {
+		t.Errorf("after a restart %s is at %d, want %s at %d", n.peer, n.seq, key, live)
+	}
+}
+
 // More planted ops than numbers looks at, above the node's own.
 func TestOwnNumbersUnderManyPlantedOps(t *testing.T) {
 	clk := newClock()

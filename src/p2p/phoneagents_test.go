@@ -250,8 +250,8 @@ func TestPhoneAgentsSettingGate(t *testing.T) {
 	}
 	cfg := Settings{Phone: Phone{Agents: true}}
 	cfg.SetDefaults()
-	if err := cfg.Validate(); err == nil {
-		t.Error("phone.agents without phone.enabled validates")
+	if err := cfg.Validate(); err != nil { // it stays on while the link is off, and does nothing
+		t.Errorf("phone.agents without phone.enabled: %v", err)
 	}
 }
 

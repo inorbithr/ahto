@@ -314,7 +314,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	dec.SetPublic(cfg.Public)
 	dec.SetWarn(func(msg string) { log.Warn().Msg(msg) })
 	dec.AllowRemote(cfg.Protocol.AllowRemote)
-	set, err := settingsService(ctx, cmd, cfg, agents, m)
+	set, err := settingsService(ctx, cmd, cfg, agents, m, net)
 	if err != nil {
 		closeBack()
 		return nil, nil, nil, err
@@ -326,7 +326,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	}
 	closeBack0 := closeBack
 	closeBack = func() { mons.Close(); closeBack0() }
-	ts, peer, closeTasks := taskService(ctx, cmd, cfg, func(name string) (string, bool) {
+	ts, peer, identifyTasks, closeTasks := taskService(ctx, cmd, cfg, func(name string) (string, bool) {
 		_, key, ok := src.ResolveRepo(name)
 		return key, ok
 	})
@@ -381,7 +381,16 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 			log.Info().Str("action", action).Str("person", person).Str("probe", target).AnErr("error", err).Msg("debugger")
 		})
 	}
-	dbg.SetNodeStats(nodeStats(cmd, cfg, m, net))
+	started := time.Now()
+	setStats := func(s p2p.Settings) {
+		cfg := cfg
+		cfg.P2P = s
+		dbg.SetNodeStats(nodeStats(cmd, cfg, m, net, started))
+	}
+	setStats(cfg.P2P)
+	if net != nil { // networking goes on and off while the gateway runs: these follow the node's key
+		net.OnApplied(func(s p2p.Settings) { identifyTasks(s); setStats(s) })
+	}
 	hist, closeHistory := historyService(ctx, cmd, cfg)
 	closeSources := closeBack
 	closeBack = func() { closeDebug(); closeSources(); closeRuns(); closeTasks(); closeHistory() }
@@ -394,10 +403,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		}
 		local = append(local, one)
 	}
-	ph := net.Phone()                 // p2p.phone.enabled (RFC 0052)
-	if ph == nil && cfg.P2P.Enabled { // p2p on, the link off: the service answers phone_link_disabled; with p2p off it is not served at all
-		ph = p2p.OffPhoneLink()
-	}
+	ph := net.Phone() // RFC 0052: always served by `ahto serve`; off, it answers phone_link_disabled with why
 	if ph != nil {
 		one, err := ph.Local()
 		if err != nil {
@@ -614,21 +620,22 @@ func mintToken() string {
 // UNAVAILABLE with the reason. `ahto task` opens it itself (task.go).
 //
 // peer is the node's id: the one the task store writes its ops as, else its p2p peer
-// id, else "local". The run table assigns the node's runs to it.
-func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings, resolve task.RepoResolver) (srv *task.Server, peer string, closeFn func()) {
+// id, else "local". The run table assigns the node's runs to it, for the life of the process.
+// identify gives the store the identity the settings name, as a restart with them would.
+func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings, resolve task.RepoResolver) (srv *task.Server, peer string, identify func(p2p.Settings), closeFn func()) {
 	o := taskOptions(cfg)
 	peer = o.PeerID
 	if peer == "" {
 		peer = "local"
 	}
 	if cmd.Name != "serve" {
-		return task.NewServer(nil, nil), peer, func() {}
+		return task.NewServer(nil, nil), peer, func(p2p.Settings) {}, func() {}
 	}
 	cfg.Tasks.Limits = storeLimits(cfg)
 	st, err := task.Open(ctx, cfg.Tasks, o)
 	if err != nil {
 		log.Warn().Err(err).Msg("the task store is not open; the task service answers UNAVAILABLE")
-		return task.NewServer(nil, err), peer, func() {}
+		return task.NewServer(nil, err), peer, func(p2p.Settings) {}, func() {}
 	}
 	y := task.NewIssueSync(st, &forge.Client{Token: task.TokenSource(cfg.Tasks.Issues, cfg.Lake.Git)}, cfg.Tasks.Issues).SetResolver(resolve)
 	runCtx, stop := context.WithCancel(ctx)
@@ -639,7 +646,13 @@ func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings, resolve t
 		defer close(swept)
 		st.RunBlobSweep(runCtx, task.BlobGrace, func(err error) { log.Warn().Err(err).Msg("artifact blob sweep failed") })
 	})
-	return task.NewServer(st, nil).WithIssues(y), st.PeerID(), func() { stop(); <-done; <-swept; _ = st.Close() }
+	identify = func(s p2p.Settings) {
+		o := taskOptions(Settings{P2P: s})
+		if err := st.SetIdentity(ctx, o.PeerID, o.Sign); err != nil {
+			log.Error().Err(err).Msg("the task store keeps the node id it had until the next restart")
+		}
+	}
+	return task.NewServer(st, nil).WithIssues(y), st.PeerID(), identify, func() { stop(); <-done; <-swept; _ = st.Close() }
 }
 
 // runTable gives the agent service its run table (package runs, atlas/rfc/0024). Only
@@ -1072,14 +1085,31 @@ func savedMCP(ctx context.Context) func(context.Context) (map[string]agent.MCPSe
 
 // liveSettings are the keys a saved change applies to while the gateway runs. Every
 // other key waits for a restart.
-var liveSettings = append([]string{"log.level", "log.format"}, agent.LiveKeys()...)
+var liveSettings = append([]string{"log.level", "log.format"}, append(slices.Clone(p2pKeys), agent.LiveKeys()...)...)
+
+// p2pKeys turn networking, the phone link and what it carries on and off.
+var p2pKeys = []string{"p2p.enabled", "p2p.phone.enabled", "p2p.phone.agents", "p2p.phone.terminals", "p2p.phone.requests"}
+
+// p2pInEffect are the values of p2pKeys that hold now: the P2P service changes them too.
+func p2pInEffect(net *p2p.Server) map[string]func() string {
+	of := func(f func(p2p.Settings) bool) func() string {
+		return func() string { return config.Text(net != nil && f(net.Applied())) }
+	}
+	return map[string]func() string{
+		"p2p.enabled":         of(func(s p2p.Settings) bool { return s.Enabled }),
+		"p2p.phone.enabled":   of(func(s p2p.Settings) bool { return s.Phone.Enabled }),
+		"p2p.phone.agents":    of(func(s p2p.Settings) bool { return s.Phone.Agents }),
+		"p2p.phone.terminals": of(func(s p2p.Settings) bool { return s.Phone.Terminals }),
+		"p2p.phone.requests":  of(func(s p2p.Settings) bool { return s.Phone.Requests }),
+	}
+}
 
 // settingsService lists the settings the gateway runs with and saves changes to the
 // saved file (src/settings). A public gateway lists them read only. A saved agents key
 // reloads agents. Custom agents and MCP servers are saved one entry at a time, and a
 // secret (a key, an MCP header) may be saved, never read back, while no remote client
 // can reach the gateway.
-func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agents *agent.Registry, m *member) (*settings.Server, error) {
+func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agents *agent.Registry, m *member, net *p2p.Server) (*settings.Server, error) {
 	tracer, ok := config.FromContext[Tracer](ctx)
 	if !ok {
 		return nil, errors.New("cli: no settings tracer in the context")
@@ -1105,7 +1135,9 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agent
 		Admin:     adminOf(m),
 		EnvPrefix: EnvPrefix,
 		Live:      liveSettings,
-		Apply: func(_ context.Context, traced []config.Traced) error {
+		FileLock:  &settingsMu,
+		InEffect:  p2pInEffect(net),
+		Apply: func(call context.Context, traced []config.Traced, changed []string) (wait []string, err error) {
 			o := logger.Options{Level: cfg.Log.Level, Format: cfg.Log.Format, Output: out}
 			ag := cfg.Agents
 			for _, t := range traced {
@@ -1119,10 +1151,17 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agent
 				}
 			}
 			if err := ag.Validate(); err != nil {
-				return err
+				return nil, err
+			}
+			if keys := slices.DeleteFunc(slices.Clone(changed), func(k string) bool { return !slices.Contains(p2pKeys, k) }); len(keys) > 0 { // first of the changes: it is the one that can fail
+				if !liveNetworking(ctx, m, net) {
+					wait = keys
+				} else if err := net.Reload(call); err != nil {
+					return nil, p2p.NotStarted("", err, nil)
+				}
 			}
 			agents.Reload(ag)
-			return logger.Setup(o)
+			return wait, logger.Setup(o)
 		},
 		Caller:         caller,
 		RestartBlocked: restartBlockedBy(restarterFrom(ctx)),
@@ -1131,6 +1170,24 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agent
 		WriteSecrets:   !cfg.Protocol.AllowRemote,
 		Locked:         lockedSettings(),
 	})
+}
+
+// liveNetworking reports whether the saved p2p settings can take effect now. They cannot
+// where this gateway cannot reload its networks, nor when they start or stop the network that
+// carries the gateway's sign-in (authority.member): the identity is built once, at the start.
+// ctx is serve's.
+func liveNetworking(ctx context.Context, m *member, net *p2p.Server) bool {
+	cfg, ok, err := reloadSettings(ctx)
+	if !ok || err != nil || net == nil || !net.CanReload() {
+		return false
+	}
+	if m != nil {
+		return cfg.P2P.Enabled
+	}
+	if !cfg.P2P.Enabled || net.On() { // on already: a sign-in network saved since waits alone, the rest is live
+		return true
+	}
+	return !slices.ContainsFunc(cfg.P2P.Networks, func(n p2p.Network) bool { return n.Authority.Member })
 }
 
 // lockedSettings are the settings no page and no API may save, with the reason.
@@ -1512,7 +1569,7 @@ func WriteTokenCommand() *ucli.Command {
 // nodeStats is the collector behind DebugService.GetNodeStats (atlas/rfc/0037), signing
 // with the node key of the default network. It is nil, and the call answers UNAVAILABLE,
 // where there is no such key.
-func nodeStats(cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) *nodestats.Collector {
+func nodeStats(cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server, started time.Time) *nodestats.Collector {
 	// A gateway with no p2p server (serve --stdio, mcp-tools) has no fingerprint to sign
 	// with, so it answers UNAVAILABLE rather than calling a method on a nil server.
 	if m == nil && net == nil {
@@ -1534,7 +1591,7 @@ func nodeStats(cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) *nod
 		fp = m.svc.Fingerprint
 	}
 	return &nodestats.Collector{
-		Version: cmd.Root().Version, Started: time.Now(),
+		Version: cmd.Root().Version, Started: started,
 		Paths:         map[string]string{"lake": cfg.Lake.Dir, "tasks": cfg.Tasks.Path, "runs": cfg.Runs.Path, "debug": cfg.Debug.Path, "history": cfg.History.Path},
 		FilesystemDir: cfg.Lake.Dir,
 		Signer:        k, Fingerprint: fp,

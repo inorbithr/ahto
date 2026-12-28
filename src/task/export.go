@@ -28,7 +28,7 @@ func (st *Store) Export(ctx context.Context, req *taskv1.ExportRequest) (*taskv1
 	if err != nil {
 		return nil, err
 	}
-	ex := &taskv1.TaskExport{Format: Format, PeerId: st.peer, ExportedAt: timestamppb.Now()}
+	ex := &taskv1.TaskExport{Format: Format, PeerId: st.PeerID(), ExportedAt: timestamppb.Now()}
 	resp := &taskv1.ExportResponse{Export: ex}
 	ex.Ops, resp.LessonsWithheld = opsProto(ops, req.GetIncludePrivate())
 	return resp, nil
@@ -110,9 +110,11 @@ func (st *Store) Import(ctx context.Context, req *taskv1.ImportRequest) (*taskv1
 			return nil, err
 		}
 		if own {
-			if err := st.numbers(ctx); err != nil {
+			seq, taken, err := st.numbers(ctx, st.peer)
+			if err != nil {
 				return nil, err
 			}
+			st.seq, st.taken = seq, taken
 		}
 		st.clock.observe(latest)
 		if forgets {

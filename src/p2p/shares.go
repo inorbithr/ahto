@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -68,9 +69,26 @@ type rule struct {
 // publish, a scoped grant, a remote admin's read), and Allows asks it before any share glob, so
 // no glob, however wide, shares a barred repository.
 type Shares struct {
-	rules atomic.Pointer[map[string][]rule]
-	never atomic.Pointer[[]string]
+	mu  sync.Mutex // orders the writers
+	now atomic.Pointer[sharesNow]
 }
+
+// sharesNow is both lists as they hold at one moment. They are one value: a check reads the
+// lists of one settings file.
+type sharesNow struct {
+	rules map[string][]rule
+	never []string
+}
+
+// load is the lists now, never nil.
+func (s *Shares) load() *sharesNow {
+	if n := s.now.Load(); n != nil {
+		return n
+	}
+	return &noShares
+}
+
+var noShares sharesNow
 
 // NewShares compiles the networks' share lists.
 func NewShares(networks []Network) *Shares {
@@ -82,6 +100,24 @@ func NewShares(networks []Network) *Shares {
 // Set replaces every network's share list at once. Settings.Validate has checked them; an
 // entry it would refuse is dropped here, so a bad entry never shares.
 func (s *Shares) Set(networks []Network) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.now.Store(&sharesNow{rules: compileRules(networks), never: s.load().never})
+}
+
+// Replace is Set and SetNever in one step, for a reload that may change both. A refused never
+// list leaves both as they were.
+func (s *Shares) Replace(networks []Network, never []string) error {
+	if err := errors.Join(badNeverGlobs(never)...); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.now.Store(&sharesNow{rules: compileRules(networks), never: slices.Clone(never)})
+	return nil
+}
+
+func compileRules(networks []Network) map[string][]rule {
 	m := make(map[string][]rule, len(networks))
 	for _, n := range networks {
 		rs := make([]rule, 0, len(n.Share))
@@ -92,7 +128,7 @@ func (s *Shares) Set(networks []Network) {
 		}
 		m[n.ID] = rs
 	}
-	s.rules.Store(&m)
+	return m
 }
 
 // SetNever replaces the never_share list: globs over repository identity keys that no share,
@@ -104,8 +140,9 @@ func (s *Shares) SetNever(globs []string) error {
 	if err := errors.Join(badNeverGlobs(globs)...); err != nil {
 		return err
 	}
-	kept := slices.Clone(globs)
-	s.never.Store(&kept)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.now.Store(&sharesNow{rules: s.load().rules, never: slices.Clone(globs)})
 	return nil
 }
 
@@ -126,8 +163,7 @@ func (s *Shares) Barring() bool {
 	if s == nil {
 		return false
 	}
-	n := s.never.Load()
-	return n != nil && len(*n) > 0
+	return len(s.load().never) > 0
 }
 
 // Barred reports whether repo, an identity key or a repository id as somebody typed it, is
@@ -137,8 +173,7 @@ func (s *Shares) Barred(repo string) bool {
 	if s == nil {
 		return false
 	}
-	n := s.never.Load()
-	return n != nil && neverShared(*n, repo)
+	return neverShared(s.load().never, repo)
 }
 
 // neverShared is the one comparison with the never_share list: of repo and each entry as
@@ -172,12 +207,8 @@ func entryBare(g string) string {
 // Unmatched is the never_share entries that match no repository anyKey knows: anyKey is
 // source.Server.AnyRepoKey, asked for every repository whose rows the lake holds.
 func (s *Shares) Unmatched(anyKey func(name string, match func(key string) bool) bool) []string {
-	n := s.never.Load()
-	if n == nil {
-		return nil
-	}
 	var out []string
-	for _, g := range *n {
+	for _, g := range s.load().never {
 		if !anyKey("", func(key string) bool { return neverShared([]string{g}, key) }) {
 			out = append(out, g)
 		}
@@ -213,11 +244,7 @@ func CheckNeverShare(never []string, networks []Network, dispatchRepos []string)
 // List is network's share list as Allows enforces it: the entries Set kept, in settings
 // order, with their access spelled out. Nil for an unknown network or one sharing nothing.
 func (s *Shares) List(network string) []Share {
-	m := s.rules.Load()
-	if m == nil {
-		return nil
-	}
-	rs := (*m)[network]
+	rs := s.load().rules[network]
 	if len(rs) == 0 {
 		return nil
 	}
@@ -233,14 +260,14 @@ func (s *Shares) List(network string) []Share {
 // list are refused. It takes no lock and
 // allocates nothing.
 func (s *Shares) Allows(network, repo string, a Access) bool {
-	if s == nil || a == AccessNone || repo == "" || s.Barred(repo) {
+	if s == nil || a == AccessNone || repo == "" {
 		return false
 	}
-	m := s.rules.Load()
-	if m == nil {
+	now := s.load()
+	if neverShared(now.never, repo) {
 		return false
 	}
-	for _, r := range (*m)[network] {
+	for _, r := range now.rules[network] {
 		if r.access >= a && repoglob.Allow(r.glob, repo) {
 			return true
 		}

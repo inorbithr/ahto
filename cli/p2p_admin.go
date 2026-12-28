@@ -43,9 +43,6 @@ func serveAdmin(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Serv
 	if addr == "" {
 		return func() {}
 	}
-	if net == nil { // p2p is off: the service says so, as on the main port
-		net = p2p.NewServer(nil, nil).WithOps(p2pOps(ctx))
-	}
 	local, err := net.Local()
 	if err == nil {
 		var g *protocol.Gateway
