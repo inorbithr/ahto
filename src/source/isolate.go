@@ -1158,7 +1158,7 @@ func answerStatement(req workerRequest, held *heldEngine, fo *frameOut) {
 	case buildhealth.IsSpillCap(err):
 		fo.mustRetire.Store(true)
 		_ = fo.fail(grpcstatus.Error(codes.ResourceExhausted, spillCapMessage))
-	case outOfMemory(err):
+	case buildhealth.IsOutOfMemory(err):
 		fo.mustRetire.Store(true)
 		_ = fo.fail(grpcstatus.Error(codes.ResourceExhausted, memoryCapMessage))
 	default:
@@ -1200,10 +1200,4 @@ func answerArrow(ctx context.Context, engine *query.Engine, req workerRequest, f
 func outOfMemoryText(text string) bool {
 	text = strings.ToLower(text)
 	return strings.Contains(text, "out of memory") || strings.Contains(text, "cannot allocate")
-}
-
-// outOfMemory is whether err is DuckDB's, or the allocator's, answer to a worker that hit
-// its memory cap.
-func outOfMemory(err error) bool {
-	return strings.Contains(strings.ToLower(err.Error()), "out of memory")
 }
