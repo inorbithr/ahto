@@ -3,6 +3,7 @@
 // WebSocket with the small MQTT 3.1.1 client below. Every way reports the same Answer, so the page shows
 // them alike. gRPC is not a browser's protocol: its tab sends over REST.
 import { API, ApiError, overSocket, sseEvents } from "./api.ts";
+import { pageProtocols, withPagePart } from "./page-part.ts";
 import { buildUrl, gqlQuery, rpcParams, type Operation, type Sample, type Surface, type Values } from "./openapi.ts";
 
 /** What came back. A stream's events are kept as they arrive, up to CAP. */
@@ -39,7 +40,7 @@ function here(path: string, ws = false): string {
 
 /** A fetch whose answer is read whole, or event by event when it is server-sent events. */
 async function fetched(url: string, init: RequestInit, update: Update, signal: AbortSignal) {
-  const res = await fetch(url, { ...init, signal });
+  const res = await fetch(url, { ...withPagePart(init), signal });
   const type = res.headers.get("content-type") ?? "";
   const head = { status: res.status, ok: res.ok, type };
   if (type.startsWith("text/event-stream") && res.body) {
@@ -212,7 +213,7 @@ export function mqttMessage(p: MqttPacket): { topic: string; payload: string } {
 function mqttCall(url: string, name: string, stream: boolean, body: Record<string, unknown>, update: Update, signal: AbortSignal): Promise<void> {
   const topic = `rpc/${name}`;
   return new Promise<void>((resolve, reject) => {
-    const ws = new WebSocket(url, "mqtt");
+    const ws = new WebSocket(url, pageProtocols("mqtt"));
     ws.binaryType = "arraybuffer";
     const reader = new MqttReader();
     const events: NonNullable<Answer["events"]> = [];

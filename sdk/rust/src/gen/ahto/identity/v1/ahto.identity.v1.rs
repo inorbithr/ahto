@@ -43,7 +43,7 @@ pub struct VerifySignInRequest {
 pub mod verify_sign_in_request {
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
     pub enum Proof {
-        /// With a session cookie present this must be a credential of that session's own
+        /// With a session present this must be a credential of that session's own
         /// person (reauthentication); any other is refused. A session idle past the
         /// enterprise limit takes only the very key it was signed in with.
         #[prost(message, tag="2")]
@@ -155,6 +155,12 @@ pub struct Session {
     /// The browser or client, as its User-Agent names it.
     #[prost(string, tag="10")]
     pub client: ::prost::alloc::string::String,
+    /// Only in the answer that opens a session for a web page, and never again: the second part
+    /// of its secret. The first part is in the cookie; a call needs both, so the page keeps this
+    /// one in its own storage and sends it in the header ahto-page. Empty for a program, whose
+    /// secret is one.
+    #[prost(string, tag="11")]
+    pub page_secret: ::prost::alloc::string::String,
 }
 /// GetSessionRequest is the input of GetSession. It takes no fields.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]

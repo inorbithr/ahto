@@ -31,6 +31,7 @@ import { Markdown } from "../markdown.tsx";
 import { useNameCard } from "./name-card.tsx";
 import { useSelectionBar } from "./selection-bar.tsx";
 import { Note, ReadFailed, ScrollStrip, useMedia, WIDE } from "../parts.tsx";
+import { RawDownload, RawImage } from "../raw-file.tsx";
 import {
   commitOf,
   getCommit,
@@ -39,7 +40,6 @@ import {
   getFileLines,
   getText,
   listHistory,
-  rawHref,
   type CommitSummary,
   type GetFileResponse,
 } from "../source.ts";
@@ -354,9 +354,9 @@ function Controls(p: {
         </button>
       ) : null}
       {d?.file.rawUrl ? (
-        <a className={BTN} href={rawHref(d.file.rawUrl)} download={d.file.entry?.name || undefined} title="Download the bytes from /raw" aria-label="Download">
+        <RawDownload className={BTN} rawUrl={d.file.rawUrl} name={d.file.entry?.name} title="Download the bytes from /raw" aria-label="Download">
           <Download />
-        </a>
+        </RawDownload>
       ) : null}
     </>
   );
@@ -457,9 +457,9 @@ function Body(p: { repo: string; at: string; path: string; d: Loaded; lines?: Li
         {e?.binary ? "A binary file" : "A file that is not text"}
         {e?.size !== undefined ? `, ${bytesText(Number(e.size))}` : ""}.{" "}
         {d.file.rawUrl ? (
-          <a className="underline underline-offset-2" href={rawHref(d.file.rawUrl)} download={e?.name || undefined}>
+          <RawDownload className="underline underline-offset-2" rawUrl={d.file.rawUrl} name={e?.name}>
             Download it
-          </a>
+          </RawDownload>
         ) : null}
       </Note>
     );
@@ -1148,17 +1148,17 @@ function SideCards({ s }: { s: { before: Loaded | null; after: Loaded | null } }
           {l && why !== "submodule" && size != null ? <span className="text-muted-foreground">, {bytesText(size)}</span> : null}
         </p>
         {l?.file.rawUrl && IMAGE.test(l.file.entry?.name ?? "") ? (
-          <img
-            src={rawHref(l.file.rawUrl)}
+          <RawImage
+            rawUrl={l.file.rawUrl}
             alt={`${label}: ${l.file.entry?.name ?? ""}`}
             className="max-h-[320px] max-w-full self-start rounded border bg-[repeating-conic-gradient(var(--color-muted)_0_25%,transparent_0_50%)] bg-[length:16px_16px] object-contain"
           />
         ) : null}
         {l?.file.rawUrl ? (
-          <a className={cn(BTN, "self-start")} href={rawHref(l.file.rawUrl)} download={l.file.entry?.name || undefined}>
+          <RawDownload className={cn(BTN, "self-start")} rawUrl={l.file.rawUrl} name={l.file.entry?.name}>
             <Download />
             Download
-          </a>
+          </RawDownload>
         ) : null}
       </section>
     );
