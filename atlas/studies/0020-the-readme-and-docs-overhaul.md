@@ -794,3 +794,40 @@ The older example still holds: `explain_symbol` for `cleanListing` answers the s
 - The new pictures on github.com itself, above all the narrow ones: their rule joins the width and the colour scheme.
 - A reader whose GitHub theme differs from the system's.
 - Nothing in CI runs `draw.mjs --check` yet; adding it changes `ci/`, which needs a code owner.
+
+## Twelfth pass (2026-12-28): the opening says what the agent gains
+
+Diagram: art-eddd73bce3eeebe0329a (artifacts/diagrams/ahto-readme-opening-words.json)
+
+### Asked
+
+The owner, 2026-12-28, about the opening ("Your coding agent stops running `git log` and `grep` over and over."): it
+"is great to a level but needs to be better". They then chose the new words as they stand in `README.md` now.
+
+### Found (main 6710ebad, 2026-12-28)
+
+- The old opening says what stops. The new one says what the agent has before it changes code: who uses it, who wrote it
+  and why, which tests to run.
+- "One call" was checked against real answers. `explain_symbol` for eight functions of this repository on the demo: where
+  test files call the function, the answer has `test` rows (three of three: 1, 5 and 17 rows); where none does, it has
+  none (five of five). One full answer (`SyncDir`) was read by part: callers, history with the commit's text, an owner.
+- `relevant_tests` stays the second call: it follows the callers to tests that reach the function over other functions,
+  and gives the command to run. The top picture shows it that way.
+- The old words stand in one more place, the first line of `docs/mcp.md`. "Stops digging" stands only in the
+  repository's description on GitHub.
+
+### Decided
+
+- The owner's words go in as they are. The developer's note, the banner and the pictures stay.
+- The description on GitHub follows after the merge, in the same words: "Your coding agent knows the code before it
+  changes it. Who uses it, who wrote it and why, which tests to run: one call over MCP or SQL. Local, open source, no
+  cloud."
+- `docs/mcp.md` keeps its line: it explains the server, and the new words were chosen for the README.
+
+### Built
+
+- `README.md`: the first two paragraphs under the heading. Nothing else moved.
+
+### Not shown
+
+- Whether readers understand the new opening faster than the old one; nobody was asked but the owner.

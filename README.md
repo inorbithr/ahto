@@ -9,11 +9,11 @@
 
 # ahto
 
-Your coding agent stops running `git log` and `grep` over and over.
+Your coding agent knows the code before it changes it.
 
-ahto keeps every commit, file, author and symbol of your repositories as tables on your
-disk. Your agent asks, and gets the answer fast. One binary and a local lake: no account,
-no cloud, nothing uploaded.
+One call tells it who uses a function, who wrote it and why, and which tests to run. ahto
+keeps every commit, file, author and symbol of your repositories as tables on your disk. One
+binary and a local lake: no account, no cloud, nothing uploaded.
 
 <!-- private:start -->
 <picture>
