@@ -471,3 +471,15 @@ func optFloat(v any) *float64 {
 	}
 	return &f
 }
+
+// AdvisoriesLackInformational says whether advisory rows were stored before ahto read
+// RustSec's informational marker (only crates.io has it): the column is NULL in them,
+// where a sync writes it, empty or not.
+func (e *Engine) AdvisoriesLackInformational(ctx context.Context) (bool, error) {
+	lack := false
+	err := e.Each(ctx, `SELECT 1 FROM advisory_events WHERE ecosystem = 'crates.io' AND informational IS NULL LIMIT 1`, nil, func([]any) error {
+		lack = true
+		return nil
+	})
+	return lack, err
+}

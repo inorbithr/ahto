@@ -1,0 +1,189 @@
+package source
+
+import (
+	"database/sql"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	securityv1 "github.com/inorbithr/ahto/sdk/go/ahto/security/v1"
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/advisory"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/protocol"
+)
+
+// RustSec's informational advisories and a project's own cargo ignore list (RFC 0009,
+// 2026-12-28): listed, counted in the reason, not graded. Rows a lake stored before the
+// informational column get it from the kept feed copies, with no sync by hand.
+func TestCargoAside(t *testing.T) {
+	rec := func(id, extra, pkg, info string) string {
+		if info != "" {
+			info = `,"database_specific":{"informational":"` + info + `"}`
+		}
+		return `{"id":"` + id + `",` + extra + `"summary":"flaw ` + id + `",
+"modified":"2026-11-01T10:00:00Z","published":"2026-10-30T09:00:00Z",
+"affected":[{"package":{"ecosystem":"crates.io","name":"` + pkg + `"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0.0.0-0"},{"fixed":"9.0.0"}]}]` + info + `}]}`
+	}
+	high := `"database_specific":{"severity":"HIGH"},`
+	feed := map[string]string{
+		"1.json": rec("RUSTSEC-2026-0001", "", "paste", "unmaintained"),
+		"2.json": rec("RUSTSEC-2026-0002", `"aliases":["GHSA-aaaa-bbbb-cccc"],`, "rand", "unsound"),
+		"3.json": rec("GHSA-aaaa-bbbb-cccc", `"aliases":["RUSTSEC-2026-0002"],`+high, "rand", ""),
+		"4.json": rec("RUSTSEC-2026-0003", "", "url", ""),  // in both lock files, listed for one
+		"5.json": rec("RUSTSEC-2026-0004", "", "rsa", ""),  // xtask only, on the xtask list
+		"6.json": rec("RUSTSEC-2026-0005", "", "idna", ""), // root only, on the default list
+		"7.json": rec("RUSTSEC-2026-0006", "", "ed", ""),   // root only, on the xtask list: stays open
+		// Known exploited: neither informational nor listed sets it aside.
+		"8.json": rec("RUSTSEC-2026-0007", `"aliases":["CVE-2026-0007"],`, "kevone", "unsound"),
+	}
+	kev := `{"catalogVersion":"2026.11.24","vulnerabilities":[{"cveID":"CVE-2026-0007","vendorProject":"x",
+"product":"x","vulnerabilityName":"x","dateAdded":"2026-11-20","shortDescription":"x",
+"requiredAction":"x","dueDate":"2026-12-11","knownRansomwareCampaignUse":"Unknown"}]}`
+	serveFeeds(t, fakeFeed{"osv:crates.io", advisory.OSV, osvZip(t, feed)},
+		fakeFeed{"kev", advisory.KEV, []byte(kev)})
+	lock := func(names ...string) string {
+		s := "version = 3\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n"
+		for _, n := range names {
+			s += "\n[[package]]\nname = \"" + n + "\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+		}
+		return s
+	}
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "Cargo.lock", lock("paste", "rand", "url", "idna", "ed", "kevone"), "root")
+	gittest.Commit(t, w, "ci/xtask/Cargo.lock", lock("rsa", "url"), "xtask")
+	gittest.Commit(t, w, "ci/do-audit.sh", `#!/usr/bin/env bash
+cd "${src_root}"
+default_args=(
+  # no fixed upgrade for us
+  --ignore RUSTSEC-2026-0005
+  --ignore RUSTSEC-2026-0003
+  --ignore RUSTSEC-2026-0099
+  --ignore RUSTSEC-2026-0007
+)
+xtask_args=(
+  --ignore RUSTSEC-2026-0004
+  --ignore RUSTSEC-2026-0006
+)
+lock_files="$(git ls-files ':**Cargo.lock')"
+for lock_file in $lock_files; do
+  args=()
+  case "$lock_file" in
+    ci/xtask/Cargo.lock)
+      args=("${xtask_args[@]}")
+      ;;
+    *)
+      args=("${default_args[@]}")
+      ;;
+  esac
+  (
+    cd "$(dirname "$lock_file")"
+    cargo audit "${args[@]}"
+  )
+done
+`, "audit")
+	gittest.Commit(t, w, "deny.toml", "[advisories\n", "broken")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, false)
+	f := serveWith(t, w, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
+		local, err := src.Security().Local()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []protocol.Local{local}, nil
+	})
+	if code, body := f.sendAs(t, http.MethodPost, "/v1/security/sync", "application/json", []byte(`{}`)); code != http.StatusOK {
+		t.Fatalf("sync: %d %s", code, body)
+	}
+
+	// The rows as a lake of an earlier release holds them: no informational column.
+	stripped := dropInformational(t, s.Dir)
+	if stripped == 0 {
+		t.Fatal("no advisory files to strip")
+	}
+	sec := f.srv.Security()
+	lacks := func() bool {
+		st, release, err := sec.s.acquire(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		lacking, err := st.engine.AdvisoriesLackInformational(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lacking
+	}
+	if !lacks() {
+		t.Fatal("the fixture's rows carry informational, so nothing is tested")
+	}
+	if _, _, err := sec.FirstSync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if lacks() {
+		t.Fatal("the stored rows still lack informational after FirstSync")
+	}
+
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	repo := repos.GetRepositories()[0].GetId()
+	var p securityv1.GetPostureResponse
+	f.rest(t, "/v1/security/posture", url.Values{"repo": {repo}}, &p)
+	assertAsideAgrees(t, f, repo, map[string]int64{"unmaintained": 1, "accepted_by_project": 2})
+	for _, want := range []string{"1 informational (1 unmaintained), listed, not counted", "2 accepted by the project's own list, listed, not counted"} {
+		if !strings.Contains(p.GetGradeReason(), want) {
+			t.Errorf("reason %q lacks %q", p.GetGradeReason(), want)
+		}
+	}
+	if w := p.GetVex().GetWarnings(); len(w) != 1 || !strings.HasPrefix(w[0], "deny.toml: not read") {
+		t.Errorf("warnings = %q", w)
+	}
+	var fl securityv1.ListFindingsResponse
+	f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}}, &fl)
+	open := map[string]bool{}
+	for _, x := range fl.GetFindings() {
+		open[x.GetPackage()] = true
+	}
+	if len(open) != 4 || !open["kevone"] || !open["rand"] || !open["url"] || !open["ed"] {
+		t.Errorf("open = %v", open)
+	}
+	f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "aside_reason": {"accepted_by_project"}, "aside": {"true"}}, &fl)
+	for _, x := range fl.GetFindings() {
+		if !strings.HasPrefix(x.GetAsideReason(), "ci/do-audit.sh:") {
+			t.Errorf("%s: reason %q", x.GetPackage(), x.GetAsideReason())
+		}
+	}
+}
+
+// dropInformational rewrites the lake's advisory files without the informational column.
+func dropInformational(t *testing.T, dir string) (n int) {
+	t.Helper()
+	db, err := sql.Open("duckdb", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".parquet") ||
+			!strings.Contains(path, "advisory_events") && !strings.Contains(path, "advisory_versions") {
+			return err
+		}
+		if _, err := db.ExecContext(t.Context(), "COPY (SELECT * EXCLUDE (informational) FROM read_parquet('"+path+"', hive_partitioning = false)) TO '"+path+".old' (FORMAT parquet)"); err != nil {
+			return err
+		}
+		n++
+		return os.Rename(path+".old", path)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}

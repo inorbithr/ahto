@@ -42,3 +42,27 @@ func TestMatchRecordsNamesTheMatchingAlias(t *testing.T) {
 		}
 	}
 }
+
+// Each affected entry of a record is judged for itself: the one that matches the version
+// says whether the finding is a vulnerability.
+func TestMatchRecordsInformationalByEntry(t *testing.T) {
+	entry := func(info, from, to string) *affectedEntry {
+		return &affectedEntry{eco: "crates.io", pkg: "x", info: info, ranges: map[int64]*deps.Range{0: {Type: "SEMVER",
+			Events: []deps.Event{{Kind: "introduced", Value: from}, {Kind: "fixed", Value: to}}}}}
+	}
+	facts := map[string]Advisory{"RUSTSEC-2026-0001": {ID: "RUSTSEC-2026-0001"}}
+	entries := []namedEntry{
+		{"RUSTSEC-2026-0001", entry("", "0.0.0", "1.0.0")},
+		{"RUSTSEC-2026-0001", entry("unmaintained", "1.0.0", "2.0.0")},
+		{"RUSTSEC-2026-0001", entry("unsound", "1.5.0", "2.0.0")},
+	}
+	for version, want := range map[string]struct {
+		real bool
+		info string
+	}{"0.5.0": {true, ""}, "1.2.0": {false, "unmaintained"}, "1.7.0": {false, "unsound"}} {
+		roots, hits := matchRecords("crates.io", version, entries, foldAliases(facts))
+		if len(roots) != 1 || hits[roots[0]].real != want.real || hits[roots[0]].info != want.info {
+			t.Errorf("%s: %v %+v", version, roots, hits)
+		}
+	}
+}

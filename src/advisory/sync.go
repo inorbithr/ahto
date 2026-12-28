@@ -216,6 +216,28 @@ func Sync(ctx context.Context, l *lake.Lake, o Options) (Report, error) {
 	return rep, nil
 }
 
+// Reread replaces the advisory tables from the copies kept of the feeds, with no download:
+// what rows stored before a column was added need to get it. sources are the feeds of the
+// last sync. It answers false, and changes nothing, when the copy of a feed that gave rows
+// is gone, since a sync replaces the tables whole and would drop that feed.
+func Reread(ctx context.Context, l *lake.Lake, sources []lake.AdvisorySourceRow) (Report, bool, error) {
+	for _, s := range sources {
+		if s.Records == 0 {
+			continue
+		}
+		i := slices.IndexFunc(Feeds, func(f Feed) bool { return f.Name == s.Name })
+		if i < 0 {
+			return Report{}, false, nil
+		}
+		if _, ok := httpcache.Local(l.FeedDir(), source(Feeds[i])); !ok {
+			return Report{}, false, nil
+		}
+	}
+	// No feed named: every copy kept is read again, and a feed never synced is not asked for.
+	rep, err := Sync(ctx, l, Options{Feeds: []Feed{}, Offline: true})
+	return rep, err == nil, err
+}
+
 // errWrite marks an error from a lake table writer.
 var errWrite = errors.New("advisory: lake write")
 

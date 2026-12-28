@@ -147,6 +147,7 @@ type affectedEntry struct {
 	eco, pkg string
 	ranges   map[int64]*deps.Range
 	versions []string
+	info     string // informational kind of this entry; "" for a vulnerability
 }
 
 // MatchDependencies matches ds against the advisories in the lake. A package pinned by
@@ -187,11 +188,11 @@ func (e *Engine) MatchDependencies(ctx context.Context, ds []deps.Dependency) ([
 	// checked below. GIT ranges are commits, step C.
 	q := `WITH k AS (SELECT split_part(x, chr(9), 1) AS eco, split_part(x, chr(9), 2) AS pkg
   FROM (SELECT unnest(string_split(?, chr(10))) AS x)),
-ev AS (SELECT advisory_id, affected_idx, range_idx, idx, ecosystem, package, range_type, event, value, NULL AS version
+ev AS (SELECT advisory_id, affected_idx, range_idx, idx, ecosystem, package, range_type, event, value, NULL AS version, informational
   FROM advisory_events WHERE range_type <> 'GIT' AND ecosystem IN (SELECT eco FROM k)
-  UNION ALL SELECT advisory_id, affected_idx, NULL, NULL, ecosystem, package, NULL, NULL, NULL, version
+  UNION ALL SELECT advisory_id, affected_idx, NULL, NULL, ecosystem, package, NULL, NULL, NULL, version, informational
   FROM advisory_versions WHERE ecosystem IN (SELECT eco FROM k))
-SELECT ev.advisory_id, ev.affected_idx, ev.range_idx, ev.ecosystem, ev.package, ev.range_type, ev.event, ev.value, ev.version
+SELECT ev.advisory_id, ev.affected_idx, ev.range_idx, ev.ecosystem, ev.package, ev.range_type, ev.event, ev.value, ev.version, ev.informational
 FROM ev JOIN k ON k.eco = ev.ecosystem
   AND k.pkg = CASE WHEN ev.ecosystem = 'PyPI' THEN regexp_replace(lower(ev.package), '[-_.]+', '-', 'g') ELSE lower(ev.package) END
 ORDER BY ev.advisory_id, ev.affected_idx, ev.range_idx NULLS LAST, ev.idx`
@@ -210,7 +211,7 @@ ORDER BY ev.advisory_id, ev.affected_idx, ev.range_idx NULLS LAST, ev.idx`
 		ai := asInt64(r[1])
 		a := m[ai]
 		if a == nil {
-			a = &affectedEntry{eco: eco, pkg: pkg, ranges: map[int64]*deps.Range{}}
+			a = &affectedEntry{eco: eco, pkg: pkg, ranges: map[int64]*deps.Range{}, info: str(r[9])}
 			m[ai] = a
 		}
 		if v := str(r[8]); v != "" {
@@ -282,6 +283,11 @@ ORDER BY ev.advisory_id, ev.affected_idx, ev.range_idx NULLS LAST, ev.idx`
 				}
 			}
 			f.Records = h.records
+			// No matching record calls it a vulnerability, so it is listed, not graded. A
+			// known exploited flaw is one whatever a record says.
+			if !h.real && !f.KEV {
+				f.Aside = h.info
+			}
 			out = append(out, f)
 		}
 	}
@@ -301,6 +307,8 @@ type groupHit struct {
 	fixed   string
 	ids     []string
 	records []Record
+	real    bool   // a matching entry is a vulnerability, not an informational notice
+	info    string // the gravest informational kind of the matching entries
 }
 
 // matchRecords checks every record (advisory entry) for one dependency version and groups
@@ -331,6 +339,11 @@ func matchRecords(eco, version string, entries []namedEntry, groups aliasGroups)
 		if !slices.Contains(h.ids, id) {
 			h.ids = append(h.ids, id)
 		}
+		if a.info == "" {
+			h.real = true
+		} else if informationalRank(a.info) > informationalRank(h.info) {
+			h.info = a.info
+		}
 		if fixed != "" && (h.fixed == "" || deps.Compare(eco, fixed, h.fixed) < 0) {
 			h.fixed = fixed
 		}
@@ -340,6 +353,26 @@ func matchRecords(eco, version string, entries []namedEntry, groups aliasGroups)
 		slices.SortFunc(h.records, func(a, b Record) int { return strings.Compare(a.ID, b.ID) })
 	}
 	return roots, hits
+}
+
+// The kinds of informational advisory, as Finding.Aside carries them.
+const (
+	AsideUnmaintained = "unmaintained"
+	AsideUnsound      = "unsound"
+	AsideNotice       = "notice"
+)
+
+// informationalRank orders the kinds, so a finding folded from two says the graver one.
+func informationalRank(kind string) int {
+	switch kind {
+	case AsideUnsound:
+		return 3
+	case AsideNotice:
+		return 2
+	case AsideUnmaintained:
+		return 1
+	}
+	return 0
 }
 
 // describeRanges writes the events of ranges as a person reads them: "introduced 0,

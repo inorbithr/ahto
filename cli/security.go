@@ -361,9 +361,9 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 			if d.VEX.Error != "" {
 				add("vex", "refused: "+d.VEX.Error)
 			}
-			for _, w := range d.VEX.Warnings {
-				add("vex", "warning: "+w)
-			}
+		}
+		for _, w := range d.VEX.Warnings {
+			add("vex", "warning: "+w)
 		}
 		add("packages", strconv.Itoa(d.Packages)+", direct "+strconv.Itoa(d.Direct))
 		code := strconv.Itoa(cs.Files) + " files read (" + strconv.FormatInt(cs.Bytes, 10) + " bytes), " + strconv.Itoa(cs.Skipped) + " skipped"

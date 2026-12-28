@@ -116,7 +116,10 @@ func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) (
 		return nil, err
 	}
 	for i := range a.Findings {
-		a.Findings[i].Aside = setAside(a.Findings[i].Paths)
+		// Outside the product says more than what the advisory is, so it wins.
+		if r := setAside(a.Findings[i].Paths); r != "" {
+			a.Findings[i].Aside, a.Findings[i].AsideReason = r, ""
+		}
 	}
 	commits, err := r.MatchCommits(ctx, commit, read)
 	if err != nil {
@@ -127,6 +130,7 @@ func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) (
 		slices.SortStableFunc(a.Findings, CompareRisk)
 	}
 	a.readVEX(ctx, r, commit, read)
+	a.readAccepted(ctx, r, commit, read)
 	type key struct{ eco, name, version string }
 	rows := map[key]*Package{}
 	for _, d := range all {
@@ -143,13 +147,18 @@ func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) (
 		p.Direct = p.Direct || d.Direct
 		p.Local = p.Local && d.Local
 	}
+	graded := map[*Package]bool{}
 	for _, f := range a.Findings {
 		p := rows[key{f.Ecosystem, f.Package, f.Version}]
 		if p == nil {
 			continue
 		}
 		p.Findings++
-		if f.Aside != "" {
+		// A package is set aside only when every finding of it is.
+		if f.Aside == "" {
+			graded[p] = true
+			p.Aside = ""
+		} else if !graded[p] {
 			p.Aside = f.Aside
 		}
 		p.KEV = p.KEV || f.KEV
@@ -175,9 +184,14 @@ func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) (
 // not affected or accepted, with its evidence: it stays listed, and the reason counts it.
 func (a *Analysis) Grade() (grade, reason string) {
 	var graded []Finding
-	dangerous, notAffected, accepted, lapsed := 0, 0, 0, 0
+	dangerous, notAffected, accepted, lapsed, own := 0, 0, 0, 0, 0
+	info := map[string]int{} // informational findings, by kind
 	for _, f := range a.Findings {
 		switch {
+		case f.Aside == AsideAcceptedByProject:
+			own++
+		case informationalRank(f.Aside) > 0:
+			info[f.Aside]++
 		case f.Aside != "":
 			// set aside: listed on request, not counted
 		case !IsGradedKind(f.Kind):
@@ -194,7 +208,7 @@ func (a *Analysis) Grade() (grade, reason string) {
 		}
 	}
 	grade, reason = a.grade(graded)
-	if len(graded) == 0 && notAffected+accepted > 0 {
+	if len(graded) == 0 && notAffected+accepted+own+len(info) > 0 {
 		reason = "no finding counted among " + words.Count(len(a.Packages), "package") // "no known vulnerable version" would be untrue
 	}
 	if dangerous > 0 {
@@ -205,6 +219,20 @@ func (a *Analysis) Grade() (grade, reason string) {
 	}
 	if accepted > 0 {
 		reason += "; " + strconv.Itoa(accepted) + " accepted (with evidence), listed, not counted"
+	}
+	if len(info) > 0 {
+		total, kinds := 0, []string{}
+		for _, k := range []string{AsideUnmaintained, AsideUnsound, AsideNotice} {
+			if n := info[k]; n > 0 {
+				total += n
+				kinds = append(kinds, strconv.Itoa(n)+" "+k)
+			}
+		}
+		reason += "; " + strconv.Itoa(total) + " informational (" + strings.Join(kinds, ", ") + "), listed, not counted"
+	}
+	if own > 0 {
+		// The number is said so that a long list cannot make a repository look clean silently.
+		reason += "; " + strconv.Itoa(own) + " accepted by the project's own list, listed, not counted"
 	}
 	if lapsed > 0 {
 		reason += "; " + strconv.Itoa(lapsed) + " accepted but a fix is known, counted again"

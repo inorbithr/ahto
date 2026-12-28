@@ -43,6 +43,9 @@ type osvAffected struct {
 	Severity []osvSeverity `json:"severity"`
 	Ranges   []osvRange    `json:"ranges"`
 	Versions []string      `json:"versions"`
+	Specific struct {
+		Informational string `json:"informational"`
+	} `json:"database_specific"`
 }
 
 type osvRange struct {
@@ -95,13 +98,14 @@ func toRows(feed string, r *osvRecord) rows {
 		sevs = append(sevs, a.Severity...)
 		eco, pkg := a.Package.Ecosystem, a.Package.Name
 		ecos, pkgs = addOnce(ecos, eco), addOnce(pkgs, pkg)
+		info := informational(r.ID, a.Specific.Informational)
 		for ri, rg := range a.Ranges {
 			for ei, ev := range rg.Events {
 				for k, v := range ev {
 					out.events = append(out.events, lake.AdvisoryEventRow{
 						AdvisoryID: r.ID, AffectedIdx: int32(ai), RangeIdx: int32(ri), Idx: int32(ei),
 						Ecosystem: eco, Package: pkg, PURL: a.Package.PURL, RangeType: rg.Type, Repo: rg.Repo,
-						Event: k, Value: v,
+						Event: k, Value: v, Informational: info,
 					})
 				}
 			}
@@ -109,6 +113,7 @@ func toRows(feed string, r *osvRecord) rows {
 		for _, v := range a.Versions {
 			out.versions = append(out.versions, lake.AdvisoryVersionRow{
 				AdvisoryID: r.ID, AffectedIdx: int32(ai), Ecosystem: eco, Package: pkg, Version: v,
+				Informational: info,
 			})
 		}
 	}
@@ -123,6 +128,20 @@ func toRows(feed string, r *osvRecord) rows {
 		out.refs = append(out.refs, row)
 	}
 	return out
+}
+
+// informational is what RustSec says an affected entry is when it is no vulnerability
+// (affected[].database_specific.informational). Only RustSec's own records are believed,
+// and only the kinds it documents: any other value leaves the entry a vulnerability.
+func informational(id, kind string) string {
+	if !strings.HasPrefix(id, "RUSTSEC-") {
+		return ""
+	}
+	switch kind {
+	case "unmaintained", "unsound", "notice":
+		return kind
+	}
+	return ""
 }
 
 // score sets the vector, score and severity: the score from the first CVSS v3 vector, the

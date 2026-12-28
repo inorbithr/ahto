@@ -527,7 +527,8 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 		Upkeep: up, Now: x.s.now()})
 	out.Grade, out.GradeReason = grades[pst.Grade], pst.Reason // "unknown" is not in grades: unspecified
 	out.Status, out.StatusCheck, out.Checks = postureStatus[pst.Status], pst.Driver, checkMsgs(pst.Checks)
-	if a.VEX.Source != "" {
+	// Warnings stand without a VEX file too: the cargo ignore lists name theirs here.
+	if a.VEX.Source != "" || len(a.VEX.Warnings) > 0 {
 		out.Vex = &securityv1.VexSummary{Source: a.VEX.Source, Error: a.VEX.Error, Warnings: a.VEX.Warnings}
 	}
 	for _, m := range a.Manifests {
