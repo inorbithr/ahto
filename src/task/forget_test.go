@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -516,7 +517,7 @@ func TestForgetAfterAStoppedImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.open(t)
-	if at, _ := c.info(t.Context(), keyRewrite); c.holds(t, "secret") || at != "" || c.onDisk(t, "secret") {
+	if at, _ := c.info(t.Context(), keyRewrite); c.holds(t, "secret") || at != "" || c.restartHeld(t, "secret") {
 		t.Errorf("words %v, mark %q", c.holds(t, "secret"), at)
 	}
 }
@@ -981,8 +982,8 @@ func TestForgetRoleNotes(t *testing.T) {
 		t.Errorf("the owner: %v, %v", out, err)
 	}
 	n.restart(t)
-	if r := read(true); r.GetForgottenInFileSince() != nil || len(r.GetEntries()) != 1 || n.onDisk(t, forgottenWords) {
-		t.Errorf("after the start: %v, on disk %v", r, n.onDisk(t, forgottenWords))
+	if r := read(true); r.GetForgottenInFileSince() != nil || len(r.GetEntries()) != 1 || n.restartHeld(t, forgottenWords) {
+		t.Errorf("after the start: %v, or the words are still on the disk", r)
 	}
 }
 
@@ -1023,7 +1024,8 @@ func TestForgetEventSpelling(t *testing.T) {
 	}
 }
 
-// onDisk is whether the store's file, or any file beside it, holds the words.
+// onDisk is whether the store's file, or any file beside it, holds the words. The store must be
+// closed: on Windows nobody else can read the file of an open one.
 func (n *peerNode) onDisk(t *testing.T, words string) bool {
 	t.Helper()
 	files, err := filepath.Glob(n.path + "*")
@@ -1031,7 +1033,14 @@ func (n *peerNode) onDisk(t *testing.T, words string) bool {
 		t.Fatal(files, err)
 	}
 	for _, f := range files {
-		if b, err := os.ReadFile(f); err == nil && bytes.Contains(b, []byte(words)) {
+		if fi, err := os.Stat(f); err == nil && fi.IsDir() {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(b, []byte(words)) {
 			return true
 		}
 	}
@@ -1040,10 +1049,18 @@ func (n *peerNode) onDisk(t *testing.T, words string) bool {
 
 func (n *peerNode) restart(t *testing.T) {
 	t.Helper()
+	n.restartHeld(t, "")
+}
+
+// restartHeld is restart, and whether the files held the words in between.
+func (n *peerNode) restartHeld(t *testing.T, words string) bool {
+	t.Helper()
 	if err := n.Close(); err != nil {
 		t.Fatal(err)
 	}
+	held := words != "" && n.onDisk(t, words)
 	n.open(t)
+	return held
 }
 
 func (n *peerNode) owed(t *testing.T) string {
@@ -1057,7 +1074,8 @@ func (n *peerNode) owed(t *testing.T) string {
 
 const forgottenWords, keptWords = "zebra-forgotten-7261", "zebra-kept-5518"
 
-// noteAndForget leaves one note on the disk and one forgotten, whose bytes are still there.
+// noteAndForget leaves one note on the disk and one forgotten, whose bytes are still there: the
+// caller checks that with the store closed.
 func (n *peerNode) noteAndForget(t *testing.T) {
 	t.Helper()
 	n.seat(t, "s1")
@@ -1065,8 +1083,8 @@ func (n *peerNode) noteAndForget(t *testing.T) {
 	n.keyed(t, "s1", "decision", "kept", keptWords)
 	n.restart(t)
 	n.forget(t, "s1", "gone")
-	if n.owed(t) == "" || !n.onDisk(t, forgottenWords) {
-		t.Fatalf("since %q, on disk %v: this test shows nothing", n.owed(t), n.onDisk(t, forgottenWords))
+	if n.owed(t) == "" {
+		t.Fatal("no rewrite is owed: this test shows nothing")
 	}
 }
 
@@ -1105,6 +1123,9 @@ func TestForgetLeavesNoByte(t *testing.T) {
 	before, all := order(), n.all(t)
 	if err := n.Close(); err != nil {
 		t.Fatal(err)
+	}
+	if !n.onDisk(t, forgottenWords) {
+		t.Fatal("the words are not on the disk: this test shows nothing")
 	}
 	// What a stop in the middle of a rewrite, and of a query that spilled, leaves.
 	for _, left := range []string{".compact", ".compact.wal", ".tmp/spill"} {
@@ -1145,10 +1166,9 @@ func TestForgetByImportLeavesNoByte(t *testing.T) {
 	c.restart(t)
 	n.forget(t, "s1", "gone")
 	c.take(t, n.all(t))
-	if c.owed(t) == "" || !c.onDisk(t, forgottenWords) {
+	if c.owed(t) == "" || !c.restartHeld(t, forgottenWords) {
 		t.Fatal("the import owes no rewrite, or left no byte")
 	}
-	c.restart(t)
 	clk.add(RoleLease + time.Second)
 	c.seat(t, "s2")
 	c.checkGone(t, "s2")
@@ -1156,8 +1176,8 @@ func TestForgetByImportLeavesNoByte(t *testing.T) {
 
 // A rewrite that fails stops no start, and keeps the time since when it is owed.
 func TestForgetAfterAFailedRewrite(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root removes the folder that stands in the way")
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("root, and anybody on Windows, removes the folder that stands in the way")
 	}
 	n := nodeWith(t, newClock(), "a")
 	n.noteAndForget(t)
@@ -1167,7 +1187,9 @@ func TestForgetAfterAFailedRewrite(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(block, 0o700) })
 	n.clk.add(time.Minute)
-	n.restart(t)
+	if !n.restartHeld(t, forgottenWords) {
+		t.Fatal("the words are not on the disk: this test shows nothing")
+	}
 	if got := n.owed(t); got != since {
 		t.Errorf("owed since %q after the failed rewrite, want %q", got, since)
 	}
@@ -1176,8 +1198,8 @@ func TestForgetAfterAFailedRewrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.restart(t)
-	if since := n.owed(t); since != "" || n.onDisk(t, forgottenWords) {
-		t.Errorf("after the next start: owed since %q, on disk %v", since, n.onDisk(t, forgottenWords))
+	if since := n.owed(t); since != "" || n.restartHeld(t, forgottenWords) {
+		t.Errorf("after the next start: owed since %q, or the words are still on the disk", since)
 	}
 }
 

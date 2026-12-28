@@ -143,7 +143,9 @@ func TestOwnNumbersDoNotTrustAMarker(t *testing.T) {
 	if k, _ := res.RowsAffected(); k != 1 {
 		t.Fatalf("%d markers changed, want 1", k)
 	}
-	n.restart(t)
+	if !n.restartHeld(t, forgottenWords) {
+		t.Fatal("the words are not on the disk: this test shows nothing")
+	}
 	n.writeAll(t)
 	n.writeAll(t)
 	n.numbersOnce(t)
