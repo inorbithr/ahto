@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/inorbithr/ahto/src/filerole"
@@ -35,6 +36,11 @@ type Dependency struct {
 	// Direct is true when the project names the package itself, not only through
 	// another package. A lockfile with no project file beside it says false.
 	Direct bool `json:"direct"`
+	// Dev is true when the manifest itself marks the package as used for development only
+	// (package-lock and pnpm "dev", composer "packages-dev", Pipfile "develop", poetry's
+	// "dev" category or group). False where the format has no mark: that counts as shipped.
+	// It is never guessed from a path or a name.
+	Dev bool `json:"dev,omitempty"`
 	// Local is true when the manifest replaces the package with a folder of the project
 	// (a go.mod replace to a path). It is listed and counted, but never matched against
 	// advisories or watched for updates: the version it names is not the code that builds.
@@ -147,6 +153,7 @@ func Parse(p string, data []byte, sib Sibling) ([]Dependency, error) {
 			if i, ok := seen[key]; ok {
 				out[i].Direct = out[i].Direct || d.Direct
 				out[i].Local = out[i].Local && d.Local
+				out[i].Dev = out[i].Dev && d.Dev // one shipped use is enough
 				continue
 			}
 			seen[key] = len(out)
@@ -155,6 +162,28 @@ func Parse(p string, data []byte, sib Sibling) ([]Dependency, error) {
 		return out, nil
 	}
 	return nil, fmt.Errorf("%s: not a manifest ahto reads", p)
+}
+
+// ShipUsed clears Dev on every entry of a package (ecosystem, normalised name and
+// version) that any of the entries uses as shipped, so that a package used both ways, in
+// one lockfile or in several, counts as shipped everywhere.
+func ShipUsed(ds []Dependency) {
+	if !slices.ContainsFunc(ds, func(d Dependency) bool { return d.Dev }) {
+		return
+	}
+	type key struct{ eco, name, version string }
+	of := func(d *Dependency) key { return key{d.Ecosystem, NormalName(d.Ecosystem, d.Name), d.Version} }
+	shipped := map[key]bool{}
+	for i := range ds {
+		if !ds[i].Dev {
+			shipped[of(&ds[i])] = true
+		}
+	}
+	for i := range ds {
+		if ds[i].Dev && shipped[of(&ds[i])] {
+			ds[i].Dev = false
+		}
+	}
 }
 
 // NormalName is the name a package is compared by: PyPI names are case-insensitive and

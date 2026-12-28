@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	toml "github.com/pelletier/go-toml/v2"
@@ -113,6 +114,9 @@ func parsePackageLock(data []byte, sib Sibling) ([]Dependency, error) {
 			Name    string `json:"name"`
 			Version string `json:"version"`
 			Link    bool   `json:"link"`
+			// Dev is npm's mark for "only devDependencies need it". devOptional (an optional
+			// shipped package needs it too) carries no "dev", so it counts as shipped.
+			Dev bool `json:"dev"`
 		} `json:"packages"`
 		Dependencies map[string]json.RawMessage `json:"dependencies"`
 	}
@@ -135,7 +139,7 @@ func parsePackageLock(data []byte, sib Sibling) ([]Dependency, error) {
 				name = p.Name
 			}
 			top := i == 0
-			out = append(out, Dependency{Name: name, Version: p.Version, Direct: top && direct[name]})
+			out = append(out, Dependency{Name: name, Version: p.Version, Direct: top && direct[name], Dev: p.Dev})
 		}
 		return out, nil
 	}
@@ -146,11 +150,12 @@ func parsePackageLock(data []byte, sib Sibling) ([]Dependency, error) {
 			var d struct {
 				Version      string                     `json:"version"`
 				Dependencies map[string]json.RawMessage `json:"dependencies"`
+				Dev          bool                       `json:"dev"`
 			}
 			if err := json.Unmarshal(raw, &d); err != nil {
 				return err
 			}
-			out = append(out, Dependency{Name: name, Version: d.Version, Direct: top && direct[name]})
+			out = append(out, Dependency{Name: name, Version: d.Version, Direct: top && direct[name], Dev: d.Dev})
 			if err := walk(d.Dependencies, false); err != nil {
 				return err
 			}
@@ -226,7 +231,7 @@ func parsePnpmLock(data []byte, _ Sibling) ([]Dependency, error) {
 		}
 	}
 	var out []Dependency
-	for key := range lock.Packages {
+	for key, node := range lock.Packages {
 		k := strings.TrimPrefix(key, "/")
 		if i := strings.IndexByte(k, '('); i > 0 { // peer suffix: name@1.0.0(react@18.0.0)
 			k = k[:i]
@@ -243,9 +248,20 @@ func parsePnpmLock(data []byte, _ Sibling) ([]Dependency, error) {
 		if strings.ContainsAny(v, ":/") { // a link, a file or a tarball URL, not a registry version
 			continue
 		}
-		out = append(out, Dependency{Name: name, Version: v, Direct: direct[name][v] || direct[name][""]})
+		out = append(out, Dependency{Name: name, Version: v, Direct: direct[name][v] || direct[name][""], Dev: pnpmDev(node)})
 	}
 	return out, nil
+}
+
+// pnpmDev is the "dev: true" of a package entry, which lockfile versions 5 and 6 write;
+// version 9 has no mark.
+func pnpmDev(n yaml.Node) bool {
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == "dev" {
+			return n.Content[i+1].Value == "true"
+		}
+	}
+	return false
 }
 
 // pnpmVersion is the version an importer entry resolves to, without its peer suffix:
@@ -384,6 +400,9 @@ func parsePythonLock(data []byte, sib Sibling) ([]Dependency, error) {
 			Name    string         `toml:"name"`
 			Version string         `toml:"version"`
 			Source  map[string]any `toml:"source"`
+			// Poetry's marks: category up to lockfile 1.x, groups from 2.1. uv has none.
+			Category string   `toml:"category"`
+			Groups   []string `toml:"groups"`
 		} `toml:"package"`
 	}
 	if err := toml.Unmarshal(data, &lock); err != nil {
@@ -398,7 +417,8 @@ func parsePythonLock(data []byte, sib Sibling) ([]Dependency, error) {
 		if _, ok := p.Source["editable"]; ok {
 			continue
 		}
-		out = append(out, Dependency{Name: p.Name, Version: p.Version, Direct: direct[NormalName(PyPI, p.Name)]})
+		out = append(out, Dependency{Name: p.Name, Version: p.Version, Direct: direct[NormalName(PyPI, p.Name)],
+			Dev: p.Category == "dev" || len(p.Groups) > 0 && !slices.ContainsFunc(p.Groups, func(g string) bool { return g != "dev" })})
 	}
 	return out, nil
 }
@@ -417,12 +437,12 @@ func parsePipfileLock(data []byte, _ Sibling) ([]Dependency, error) {
 		return nil, err
 	}
 	var out []Dependency
-	for _, m := range [](map[string]struct {
+	for i, m := range [](map[string]struct {
 		Version string `json:"version"`
 	}){lock.Default, lock.Develop} {
 		for n, p := range m {
 			// Pipfile.lock holds the whole tree with no mark for the top; all are pinned.
-			out = append(out, Dependency{Name: n, Version: strings.TrimPrefix(p.Version, "=="), Direct: false})
+			out = append(out, Dependency{Name: n, Version: strings.TrimPrefix(p.Version, "=="), Direct: false, Dev: i == 1})
 		}
 	}
 	return out, nil
@@ -485,12 +505,13 @@ func parseComposerLock(data []byte, sib Sibling) ([]Dependency, error) {
 		}
 	}
 	var out []Dependency
-	for _, p := range append(lock.Packages, lock.PackagesDev...) {
+	shipped := len(lock.Packages)
+	for i, p := range append(lock.Packages, lock.PackagesDev...) {
 		v := strings.TrimPrefix(p.Version, "v")
 		if strings.HasPrefix(v, "dev-") { // a branch, not a release
 			continue
 		}
-		out = append(out, Dependency{Name: p.Name, Version: v, Direct: direct[strings.ToLower(p.Name)]})
+		out = append(out, Dependency{Name: p.Name, Version: v, Direct: direct[strings.ToLower(p.Name)], Dev: i >= shipped})
 	}
 	return out, nil
 }

@@ -161,8 +161,11 @@ func findingsCheck(a *Analysis, grade, reason string, f PostureFacts) PostureChe
 		c.Level, c.Answer, c.Why = LevelUnchecked, "Not checked yet", reason
 		return c
 	}
-	n, kev, fixable := 0, 0, 0
+	n, kev, fixable, dev := 0, 0, 0, 0
 	for _, x := range a.Findings {
+		if x.InDevelopment() && (x.VEX == nil || x.VEX.Lapsed) {
+			dev++
+		}
 		if !x.Graded() {
 			continue
 		}
@@ -179,6 +182,8 @@ func findingsCheck(a *Analysis, grade, reason string, f PostureFacts) PostureChe
 	}
 	c.Level = level
 	switch {
+	case n == 0 && dev > 0:
+		c.Answer = words.Count(dev, "finding") + " in development tools only"
 	case n == 0:
 		c.Answer = "No known flaws"
 	case kev > 0:

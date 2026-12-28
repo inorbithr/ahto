@@ -451,12 +451,26 @@ export function kindCounts(facets: readonly { value: string; count: bigint | str
  *  and `aside` is how many of those have only findings set aside (tests, examples, generated), which the findings,
  *  the grade and "no known vulnerable version" leave out. So the overview's tile, the Dependencies tab and the
  *  verdict count the same thing. A gateway that sends no `aside` is read as none set aside. */
-export const flawedDependencies = (r: { total: Count; aside?: Count } | null | undefined): number | null =>
-  r ? Math.max(0, int(r.total) - int(r.aside)) : null;
+export const flawedDependencies = (r: { total: Count; aside?: Count; development?: Count } | null | undefined): number | null =>
+  r ? Math.max(0, int(r.total) - int(r.aside) - int(r.development)) : null;
+
+/** Whether every finding of a dependency is in development-only use (Dependency.development_findings), so it is
+ *  counted apart; one set aside is already counted as that. */
+export const developmentOnly = (d: { aside: string; findings?: Count; developmentFindings?: Count }): boolean =>
+  !d.aside && int(d.developmentFindings) > 0 && int(d.developmentFindings) >= int(d.findings);
+
+/** "12 more in development tools (3 critical, 9 high)": the findings in packages the project itself marks as
+ *  development only, which its counts and grade leave out. Empty when there is none. */
+export function developmentNote(n: number, counts: Partial<Record<SeverityKey, number>>): string {
+  if (!n) return "";
+  const parts = SEVERITIES.flatMap((k) => (counts[k] ? [`${num(counts[k]!)} ${k}`] : []));
+  return `${num(n)} more in development tools${parts.length ? ` (${parts.join(", ")})` : ""}`;
+}
 
 /** The dependencies with a finding that counts. `aside` is set when every finding of one is set aside, so the boxes
  *  that name the packages with the most findings leave it out, as the counts beside them do. */
-export const countedDependencies = <T extends { aside: string }>(deps: readonly T[]): T[] => deps.filter((d) => !d.aside);
+export const countedDependencies = <T extends { aside: string; findings?: Count; developmentFindings?: Count }>(deps: readonly T[]): T[] =>
+  deps.filter((d) => !d.aside && !developmentOnly(d));
 
 /** The findings the grade counts: all of them but the dangerous calls, as the server grades. */
 export const gradedCount = (p: { findings: bigint | string | number; byKind: readonly { value: string; count: bigint | string | number }[] }): number =>
@@ -471,7 +485,11 @@ type Count = bigint | string | number;
 /** Graded findings (ListFindings over GRADED_KINDS, one per repository) added up: their total, known-exploited and
  *  fixable counts, and findings by severity. The headline, "fixable" and the severity bar all come from these, so
  *  they count the same thing (GetPosture's own by_severity also holds the dangerous calls the grade leaves out). */
-export function sumGraded(rs: readonly { total: Count; kev: Count; fixable: Count; severities: readonly { value: string; count: Count }[] }[]) {
+export function sumGraded(
+  rs: readonly { total: Count; kev: Count; fixable: Count; severities: readonly { value: string; count: Count }[]; development?: Count; developmentBySeverity?: readonly { value: string; count: Count }[] }[],
+) {
+  const devCounts = severityCounts([]);
+  let development = 0;
   const counts = severityCounts([]);
   let findings = 0;
   let kev = 0;
@@ -481,9 +499,14 @@ export function sumGraded(rs: readonly { total: Count; kev: Count; fixable: Coun
     kev += int(r.kev);
     fixable += int(r.fixable);
     const c = severityCounts(r.severities);
-    for (const k of SEVERITIES) counts[k] += c[k];
+    const dev = severityCounts(r.developmentBySeverity ?? []);
+    development += int(r.development);
+    for (const k of SEVERITIES) {
+      counts[k] += c[k];
+      devCounts[k] += dev[k];
+    }
   }
-  return { findings, kev, fixable, counts };
+  return { findings, kev, fixable, counts, development, devCounts };
 }
 
 /** A month facet (value "YYYY-MM") as the month's start, ms UTC, and its count; junk values left out. */
@@ -606,11 +629,11 @@ export function asideLabel(aside: string): { label: string; hint: string; words:
   return { label: `Set aside · ${aside}`, hint: `Not counted as an issue: ${aside}`, words: where[aside] ?? `as ${aside}` };
 }
 
-/** The rows of a findings list that its total and facets count. The default list also carries the high and critical
- *  findings the project's own ignore list accepts: shown with their reason, in no count. In the set-aside list every
- *  row is counted. */
-export function countedRows<T extends { aside: string }>(rows: readonly T[], asideList = false): T[] {
-  return rows.filter((r) => asideList || r.aside !== "accepted_by_project");
+/** The rows of a findings list that its total and facets count. The default list also carries, shown and marked but
+ *  in no count, the high and critical findings the project's own ignore list accepts, and the findings in packages
+ *  used for development only. In the set-aside list every row is counted. */
+export function countedRows<T extends { aside: string; development?: boolean }>(rows: readonly T[], asideList = false): T[] {
+  return rows.filter((r) => asideList || (r.aside !== "accepted_by_project" && !(r.development && !r.aside)));
 }
 
 /** The set-aside note of the default Findings view, from GetPosture's total and `aside_by_reason` (the largest

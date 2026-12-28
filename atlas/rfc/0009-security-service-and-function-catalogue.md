@@ -1398,3 +1398,59 @@ scored, so some critical findings show no number. Packages a project marks as de
 Built: `perSeverity` in `src/query/analysis.go`, `NormalName` in `src/deps/deps.go`, the match in `src/query/vulnerable.go`.
 Tests: `ExampleNormalName`, `TestHighAsideShownByDefault`, and `TestCargoAside`, where the advisory writes `Ed_ward` and the
 lock file `ed-ward`.
+
+## Addition (2026-12-28): a count of their own for development-only packages
+
+Diagram: art-9c3e711114e9a25fbbc7 (artifacts/diagrams/development-only-findings-get-a-count-of-their-own.json)
+
+Asked: findings in packages a project itself marks as development-only get a count of their own, always visible. The
+grade, the status and the worst severity go by the shipped findings. The development ones are listed, marked and named
+with their severities. The same numbers in the API, the web app, MCP, the command line and the package boxes. Known
+exploited and malware findings count in full. Only the project's own mark counts, never a path or a name.
+
+Found (2026-12-28, by reading `src/deps` and `src/query`):
+
+- A mark exists in `package-lock.json` v1, v2 and v3 (`dev`; `devOptional` is not `dev`, so it ships), in
+  `pnpm-lock.yaml` before version 9 (`dev`), `composer.lock` (`packages-dev`), `Pipfile.lock` (`develop`) and
+  `poetry.lock` (`category = "dev"`, or groups that are all `dev`).
+- No mark: `yarn.lock`, `pnpm-lock.yaml` version 9, `uv.lock`, `Cargo.lock`, `go.mod`, `Gemfile.lock` and
+  `requirements*.txt`. `package.json` is read only to tell direct dependencies, not as a lock file.
+- Dependencies are not stored in the lake. They are parsed at each question, and the cache of analyses lives in memory,
+  so there is nothing to migrate and a new binary cannot serve an old answer.
+
+Decided:
+
+- A field of its own, `development`, not a new `aside` value. `aside` means "set aside, not an issue", and a client treats
+  any value so. These rows stay in the default list at every severity, keep any other reason they have, and need counts
+  per severity. A client that does not know the field sees ordinary findings, which errs on the safe side.
+- A package (ecosystem, name, version) is development-only when every use of it, in every lock file, is marked so. One
+  unmarked use makes it shipped.
+- In poetry only the group `dev` counts. A group called `test` or `lint` would be a guess from its name.
+- A known exploited flaw, or an id or alias that starts with `MAL-`, is never `development`.
+- A finding set aside for another reason stays in that count and is not counted again as development.
+- The project's VEX summary counts development findings as before.
+
+Built: `Dependency.Dev` and `ShipUsed` in `src/deps`; `Finding.Development`, `Package.Development` and
+`Package.DevelopmentFindings` in `src/query`; new fields only in `proto/ahto/security/v1/security.proto`
+(`development`, `development_by_severity`, `development_findings`); the counts in `src/source/posture.go`; text in
+`cli/security.go`; the Security pages and Home in `ui/app`; a section in `docs/security.md`.
+
+Tests: `TestParseDevMarks` (each format), `TestDevelopmentFindings` (a fake feed, a lock file with a development-only,
+a both-ways, a known exploited, a malware and a shipped package; posture, findings, facets and packages agree),
+`TestSecurityDevelopmentText`, and two tests in `ui/app/test/security-data.test.ts`.
+
+Speed (Apple M4 Pro, three runs, against commit 21e7a896): the version match, `Grade` and the package-lock parse keep the
+same bytes and allocations per operation (`BenchmarkMatchDependencies` 4.58 MB and 50459; `BenchmarkGrade` 164 MB and
+45; `BenchmarkParsePackageLock` 781 kB and 1066). Time per operation was not higher; the machine was not quiet enough to
+claim a gain.
+
+Sizes on a real repository (2026-12-28, nodejs/node at c81ac642, its six `package-lock.json` files against a saved
+answer of 131 findings, computed with `deps.Parse` outside a gateway): 62 counted (2 critical, 28 high, 25 medium, 7
+low) and 69 more in development tools (3 critical, 30 high, 28 medium, 8 low).
+
+Seen in a running gateway (2026-12-29): a sample project with one shipped package and three development-only ones, by
+`GetPosture` and on the Overview, Findings and Dependencies pages. All say 9 findings counted and 26 more in development
+tools (7 critical, 13 high, 5 medium, 1 low). The mark in the dependency table was cut off and now wraps.
+
+Not in this change: the findings in the self review carry no development mark. The rows per repository on Home show the
+shipped count only.

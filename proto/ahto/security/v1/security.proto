@@ -568,6 +568,15 @@ message GetPostureResponse {
   // The graded findings with a fix known: the fixable count ListFindings returns for the
   // graded kinds on the same commit.
   int64 graded_fixable = 28;
+  // Findings in packages a project's own manifest marks as used for development only (every
+  // use of the package is so marked): counted here and in no other count of this answer
+  // (findings, by_severity, by_kind, graded_*, kev, fixable, advisories, oldest_open_published),
+  // and not in the summary level or the status. A known exploited or malware (MAL-) finding is
+  // never here: it counts in findings. A package with no such mark counts in findings.
+  // ListFindings lists them, with Finding.development set.
+  int64 development = 29;
+  // development per severity, every key present like by_severity.
+  repeated Facet development_by_severity = 30;
 }
 
 // PostureStatus is what a person reads: the worst level among the checks that ran.
@@ -683,6 +692,11 @@ message Dependency {
   // empty when they count or it has none. Findings still
   // counts them, so a client says "set aside" for a dependency whose aside is set.
   string aside = 9;
+  // Every use of it is marked by a manifest as for development only.
+  bool development = 10;
+  // How many of findings have Finding.development. Known exploited and malware findings are
+  // not among them. findings less this is what counts for the package.
+  int64 development_findings = 11;
 }
 
 // ListDependenciesResponse is one page of dependencies.
@@ -704,6 +718,9 @@ message ListDependenciesResponse {
   // counts dependencies; ListFindingsResponse.aside counts findings (advisories), so one
   // dependency with two advisories adds 1 here and 2 there.
   int64 aside = 7;
+  // How many of the dependencies that match (over every page) have findings that are all
+  // counted apart as development only (development_findings equals findings, and no aside).
+  int64 development = 8;
 }
 
 // FindingOrder is how findings are sorted.
@@ -834,6 +851,10 @@ message Finding {
   // The author's reason for a dangerous call set aside as "suppressed_in_code" or "reviewed":
   // the text of the comment after its mark. Empty for every other finding.
   string aside_reason = 25;
+  // The package is marked by the project's own manifests as used for development only, and the
+  // finding is neither known exploited nor malware. It is listed like any other, but counted in
+  // development, not in the totals, the facets or the summary level.
+  bool development = 26;
 }
 
 // FindingRecord is one advisory record of a flaw and its affected range for the package.
@@ -919,6 +940,11 @@ message ListFindingsResponse {
   // How many findings were set aside (in tests, examples, generator folders), left out
   // of total and of every facet, and listed with aside set on the request.
   int64 aside = 13;
+  // Matches, with every filter applied, in development-only packages: listed among findings but
+  // left out of total and of every facet. Always zero with aside set on the request.
+  int64 development = 14;
+  // development per severity, every key present like severities.
+  repeated Facet development_by_severity = 15;
 }
 
 // StreamFindingsRequest is the input of StreamFindings.

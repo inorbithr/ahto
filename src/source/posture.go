@@ -543,9 +543,31 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 	}
 	ids := map[string]bool{}
 	var oldest *int64
+	devSev := query.DevelopmentBySeverity(a.Findings) // shared with the CLI, like AsideByReason
+	byDev := map[string]int64{}
+	for sev, n := range devSev {
+		byDev[sev] = int64(n)
+		out.Development += int64(n)
+	}
+	out.DevelopmentBySeverity = severityFacets(byDev)
 	for _, f := range a.Findings {
 		if f.Aside != "" {
 			out.Findings-- // set aside: not an issue, not in the counts, listed on request
+			continue
+		}
+		// The VEX summary counts a development finding too: the record did apply.
+		if v := f.VEX; v != nil && out.Vex != nil {
+			switch {
+			case v.Lapsed:
+				out.Vex.Lapsed++
+			case v.Status == query.VEXAccepted:
+				out.Vex.Accepted++
+			default:
+				out.Vex.NotAffected++
+			}
+		}
+		if f.Development {
+			out.Findings-- // counted apart, in development
 			continue
 		}
 		bySev[f.Severity]++
@@ -555,16 +577,6 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 			byGraded[f.Severity]++
 			if f.Fixable() {
 				out.GradedFixable++
-			}
-		}
-		if v := f.VEX; v != nil && out.Vex != nil {
-			switch {
-			case v.Lapsed:
-				out.Vex.Lapsed++
-			case v.Status == query.VEXAccepted:
-				out.Vex.Accepted++
-			default:
-				out.Vex.NotAffected++
 			}
 		}
 		if f.ID != "" {
@@ -634,10 +646,14 @@ func (x *Security) ListDependencies(ctx context.Context, req *securityv1.ListDep
 		if p.Aside != "" {
 			out.Aside++
 		}
+		if p.Aside == "" && p.Findings > 0 && p.DevelopmentFindings == p.Findings {
+			out.Development++
+		}
 	}
 	for _, p := range paging.Slice(match, offset, size) {
 		m := &securityv1.Dependency{Ecosystem: p.Ecosystem, Name: p.Name, Version: p.Version, Direct: p.Direct,
-			Paths: p.Paths, Findings: p.Findings, Kev: p.KEV, Aside: p.Aside}
+			Paths: p.Paths, Findings: p.Findings, Kev: p.KEV, Aside: p.Aside,
+			Development: p.Development, DevelopmentFindings: p.DevelopmentFindings}
 		if p.Worst != "" {
 			m.MaxSeverity = severityEnum(p.Worst)
 		}
@@ -671,7 +687,8 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 	out := &securityv1.ListFindingsResponse{Repo: a.repo, Commit: string(a.Commit), ManifestSeq: seq}
 	bySev, byEco, byKind, byDir := map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
 	var match []query.Finding
-	uncounted := 0 // rows listed but in no count: accepted by the project's own list, rated high or critical
+	devSev := map[string]int64{}
+	uncounted := 0 // rows listed but in no count: shown set-aside ones, and those of development-only packages
 	for _, f := range a.Findings {
 		ecoOK := req.GetEcosystem() == "" || strings.EqualFold(req.GetEcosystem(), f.Ecosystem)
 		side := ff
@@ -689,6 +706,16 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 		// else, so that the total and every facet stay what the grade counts.
 		if !ff.Aside && f.Aside != "" && query.IsGradedKind(f.Kind) {
 			if ecoOK && ff.KeepKind(&f) {
+				match = append(match, f)
+				uncounted++
+			}
+			continue
+		}
+		// A development-only finding is a row, counted apart and in no facet.
+		if f.InDevelopment() {
+			if ecoOK && ff.KeepKind(&f) {
+				devSev[f.Severity]++
+				out.Development++
 				match = append(match, f)
 				uncounted++
 			}
@@ -718,6 +745,7 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 	sortFindings(match, req.GetOrder())
 	out.Severities, out.Ecosystems, out.Kinds, out.Total = severityFacets(bySev), countFacets(byEco), kindFacets(byKind), int64(len(match)-uncounted)
 	out.Folders = countFacets(byDir)
+	out.DevelopmentBySeverity = severityFacets(devSev)
 	for _, f := range paging.Slice(match, offset, size) {
 		out.Findings = append(out.Findings, findingMsg(&f))
 	}
@@ -765,7 +793,8 @@ func findingMsg(f *query.Finding) *securityv1.Finding {
 	m := &securityv1.Finding{Id: f.Key(), Kind: f.Kind, Also: f.Also, Ecosystem: f.Ecosystem, Package: f.Package,
 		Version: f.Version, Paths: f.Paths, Direct: f.Direct, FixedVersion: f.Fixed, Rule: f.Rule,
 		IntroducedCommit: f.Introduced, FixedCommits: f.FixedCommits, Severity: severityEnum(f.Severity),
-		Path: f.Path, Line: int32(f.Line), RuleId: f.RuleID, Cwe: f.CWE, Title: f.Title, Fingerprint: f.Fingerprint, Aside: f.Aside, AsideReason: f.AsideReason}
+		Path: f.Path, Line: int32(f.Line), RuleId: f.RuleID, Cwe: f.CWE, Title: f.Title, Fingerprint: f.Fingerprint, Aside: f.Aside, AsideReason: f.AsideReason,
+		Development: f.Development}
 	if f.ID != "" {
 		m.Advisory = advisoryMsg(&f.Advisory)
 	}

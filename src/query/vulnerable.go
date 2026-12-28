@@ -80,6 +80,12 @@ type Finding struct {
 	// names the package itself.
 	Paths  []string `json:"paths"`
 	Direct bool     `json:"direct"`
+	// Development is true when every use of the package is one its own manifest marks as for
+	// development only (deps.Dependency.Dev), and the flaw is neither known exploited nor
+	// malware (MAL-), which count fully whatever the mark. Such a finding is listed, and counted
+	// apart from the others, never in the grade. It is a field, not an Aside: the finding is not
+	// set aside.
+	Development bool `json:"development,omitempty"`
 	// Fixed is the lowest version above Version that the advisories say fixes it.
 	Fixed string `json:"fixed_version,omitempty"`
 	// Rule is how versions were compared: semver, pep440 or generic.
@@ -108,6 +114,17 @@ type Finding struct {
 	// AsideReason is the author's reason of a call set aside as AsideSuppressedInCode or
 	// AsideReviewed (secscan.Hit.Reason); empty for every other finding.
 	AsideReason string `json:"aside_reason,omitempty"`
+}
+
+// InDevelopment says whether f is in the development count: of a development-only package,
+// and not set aside for another reason.
+func (f *Finding) InDevelopment() bool { return f.Development && f.Aside == "" }
+
+// malware says whether one of the advisories ids, or an alias of one, reports a malicious
+// package (the OpenSSF MAL- ids).
+func malware(ids []string, facts map[string]Advisory) bool {
+	is := func(id string) bool { return strings.HasPrefix(id, "MAL-") }
+	return slices.ContainsFunc(ids, func(id string) bool { return is(id) || slices.ContainsFunc(facts[id].Aliases, is) })
 }
 
 // Record is one advisory record of a flaw: its id, its affected range for the package as
@@ -158,6 +175,7 @@ func (e *Engine) MatchDependencies(ctx context.Context, ds []deps.Dependency) ([
 	type depVal struct {
 		paths  []string
 		direct bool
+		dev    bool // every use is marked development only
 	}
 	uses := map[depKey]*depVal{}
 	names := map[[2]string]bool{} // ecosystem and normal name
@@ -166,13 +184,14 @@ func (e *Engine) MatchDependencies(ctx context.Context, ds []deps.Dependency) ([
 		k := depKey{d.Ecosystem, d.Name, d.Version}
 		v, ok := uses[k]
 		if !ok {
-			v = &depVal{}
+			v = &depVal{dev: true}
 			uses[k] = v
 		}
 		if !slices.Contains(v.paths, d.Path) {
 			v.paths = append(v.paths, d.Path)
 		}
 		v.direct = v.direct || d.Direct
+		v.dev = v.dev && d.Dev
 		n := [2]string{d.Ecosystem, deps.NormalName(d.Ecosystem, d.Name)}
 		if !names[n] {
 			names[n] = true
@@ -284,6 +303,7 @@ ORDER BY ev.advisory_id, ev.affected_idx, ev.range_idx NULLS LAST, ev.idx`
 				}
 			}
 			f.Records = h.records
+			f.Development = u.dev && !f.KEV && !malware(groups.members[root], facts)
 			// RustSec calls it a notice and nobody else rates it above low (see matchRecords),
 			// so it is listed, not graded. A known exploited flaw counts whatever a record says.
 			if !h.real && !f.KEV {

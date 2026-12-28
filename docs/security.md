@@ -97,6 +97,29 @@ one finding, and it counts when any record's range holds the pinned version. The
 which record matched and where the ranges disagree (for example `introduced 0, last_affected
 0.20.0` against `introduced 0`).
 
+## Development-only packages
+
+Where the project's own lock file marks a package as for development only, its findings have a
+count of their own, always shown: "49 findings counted: 3 critical, ...; 12 more in development
+tools (3 critical, 9 high)". The grade, the status and the worst finding go by the shipped ones.
+
+| File | Mark |
+|---|---|
+| `package-lock.json`, `npm-shrinkwrap.json` | `dev`; `devOptional` counts as shipped |
+| `pnpm-lock.yaml` versions 5 and 6 | `dev: true`; version 9 has none |
+| `composer.lock` | `packages-dev` |
+| `Pipfile.lock` | `develop` |
+| `poetry.lock` | category `dev`, or no group but `dev` |
+
+`yarn.lock`, `uv.lock`, `Cargo.lock`, `go.mod`, `Gemfile.lock` and requirements files have no
+mark that ahto reads: all their packages count as shipped. A path or a file name is never a mark.
+
+- A package (ecosystem, name, version) used both ways, in one lock file or several, is shipped.
+- A known-exploited finding (KEV) and a malicious package (`MAL-` id) count in full.
+- The findings stay in the default list, marked `development`. The total, the severities, `kev`,
+  `fixable` and the facets do not hold them; `development` and `development_by_severity` do.
+  A package's `development_findings` is its part of `findings`.
+
 ## Rust: notices and the project's own ignore list
 
 Two kinds of dependency finding are set aside as well: listed with `findings --aside`, counted
