@@ -671,6 +671,7 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 	out := &securityv1.ListFindingsResponse{Repo: a.repo, Commit: string(a.Commit), ManifestSeq: seq}
 	bySev, byEco, byKind, byDir := map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
 	var match []query.Finding
+	uncounted := 0 // rows listed but in no count: accepted by the project's own list, rated high or critical
 	for _, f := range a.Findings {
 		ecoOK := req.GetEcosystem() == "" || strings.EqualFold(req.GetEcosystem(), f.Ecosystem)
 		side := ff
@@ -682,6 +683,15 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 			out.Aside++
 		}
 		if side.Aside != ff.Aside && (ff.Aside || !f.ShownAside()) { // a high set-aside call is in the default list too
+			continue
+		}
+		// A set-aside finding of a graded kind shown in the default list is a row and nothing
+		// else, so that the total and every facet stay what the grade counts.
+		if !ff.Aside && f.Aside != "" && query.IsGradedKind(f.Kind) {
+			if ecoOK && ff.KeepKind(&f) {
+				match = append(match, f)
+				uncounted++
+			}
 			continue
 		}
 		if ff.KeepKind(&f) && f.Ecosystem != "" { // a code finding has none
@@ -706,7 +716,7 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 		match = append(match, f)
 	}
 	sortFindings(match, req.GetOrder())
-	out.Severities, out.Ecosystems, out.Kinds, out.Total = severityFacets(bySev), countFacets(byEco), kindFacets(byKind), int64(len(match))
+	out.Severities, out.Ecosystems, out.Kinds, out.Total = severityFacets(bySev), countFacets(byEco), kindFacets(byKind), int64(len(match)-uncounted)
 	out.Folders = countFacets(byDir)
 	for _, f := range paging.Slice(match, offset, size) {
 		out.Findings = append(out.Findings, findingMsg(&f))

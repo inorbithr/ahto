@@ -7,8 +7,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	securityv1 "github.com/inorbithr/ahto/sdk/go/ahto/security/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
@@ -41,6 +45,8 @@ func TestCargoAside(t *testing.T) {
 		"7.json": rec("RUSTSEC-2026-0006", "", "ed", ""),   // root only, on the xtask list: stays open
 		// Known exploited: neither informational nor listed sets it aside.
 		"8.json": rec("RUSTSEC-2026-0007", `"aliases":["CVE-2026-0007"],`, "kevone", "unsound"),
+		// Accepted and rated high: in the default list, marked, and in no count.
+		"9.json": rec("RUSTSEC-2026-0008", high, "zed", ""),
 	}
 	kev := `{"catalogVersion":"2026.11.24","vulnerabilities":[{"cveID":"CVE-2026-0007","vendorProject":"x",
 "product":"x","vulnerabilityName":"x","dateAdded":"2026-11-20","shortDescription":"x",
@@ -55,7 +61,7 @@ func TestCargoAside(t *testing.T) {
 		return s
 	}
 	w := gittest.Init(t)
-	gittest.Commit(t, w, "Cargo.lock", lock("paste", "rand", "url", "idna", "ed", "kevone"), "root")
+	gittest.Commit(t, w, "Cargo.lock", lock("paste", "rand", "url", "idna", "ed", "kevone", "zed"), "root")
 	gittest.Commit(t, w, "ci/xtask/Cargo.lock", lock("rsa", "url"), "xtask")
 	gittest.Commit(t, w, "ci/do-audit.sh", `#!/usr/bin/env bash
 
@@ -82,6 +88,7 @@ default_args=(
   --ignore RUSTSEC-2026-0003
   --ignore RUSTSEC-2026-0099
   --ignore RUSTSEC-2026-0007
+  --ignore RUSTSEC-2026-0008
 )
 xtask_args=(
   --ignore RUSTSEC-2026-0004
@@ -178,8 +185,8 @@ done
 	repo := repos.GetRepositories()[0].GetId()
 	var p securityv1.GetPostureResponse
 	f.rest(t, "/v1/security/posture", url.Values{"repo": {repo}}, &p)
-	assertAsideAgrees(t, f, repo, map[string]int64{"unmaintained": 1, "accepted_by_project": 2})
-	for _, want := range []string{"1 informational (1 unmaintained), listed, not counted", "2 accepted by the project's own list, listed, not counted"} {
+	assertAsideAgrees(t, f, repo, map[string]int64{"unmaintained": 1, "accepted_by_project": 3})
+	for _, want := range []string{"1 informational (1 unmaintained), listed, not counted", "3 accepted by the project's own list, the worst high, listed, not counted"} {
 		if !strings.Contains(p.GetGradeReason(), want) {
 			t.Errorf("reason %q lacks %q", p.GetGradeReason(), want)
 		}
@@ -190,11 +197,54 @@ done
 	var fl securityv1.ListFindingsResponse
 	f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}}, &fl)
 	open := map[string]bool{}
+	var shown []*securityv1.Finding
 	for _, x := range fl.GetFindings() {
+		if x.GetAside() != "" {
+			shown = append(shown, x)
+			continue
+		}
 		open[x.GetPackage()] = true
 	}
 	if len(open) != 4 || !open["kevone"] || !open["rand"] || !open["url"] || !open["ed"] {
 		t.Errorf("open = %v", open)
+	}
+	if len(shown) != 1 || shown[0].GetPackage() != "zed" || shown[0].GetAside() != "accepted_by_project" ||
+		!strings.HasPrefix(shown[0].GetAsideReason(), "ci/do-audit.sh:") {
+		t.Errorf("accepted and shown = %v", shown)
+	}
+	// The shown row is in no count: the list's numbers are the posture's graded ones.
+	sum := func(fs []*securityv1.Facet) (n int64) {
+		for _, x := range fs {
+			n += x.GetCount()
+		}
+		return n
+	}
+	if fl.GetTotal() != 4 || p.GetGradedFindings() != 4 || !slices.EqualFunc(fl.GetSeverities(), p.GetGradedBySeverity(),
+		func(x, y *securityv1.Facet) bool { return proto.Equal(x, y) }) ||
+		fl.GetKev() != 1 || fl.GetFixable() != p.GetGradedFixable() ||
+		sum(fl.GetEcosystems()) != 4 || sum(fl.GetKinds()) != 4 || sum(fl.GetFolders()) != 4 {
+		t.Errorf("list: total %d, severities %v, kev %d, fixable %d, facets %v %v %v; posture: graded %d %v, fixable %d",
+			fl.GetTotal(), fl.GetSeverities(), fl.GetKev(), fl.GetFixable(), fl.GetEcosystems(), fl.GetKinds(), fl.GetFolders(),
+			p.GetGradedFindings(), p.GetGradedBySeverity(), p.GetGradedFixable())
+	}
+	// Paging goes over the rows, the shown one among them.
+	var page securityv1.ListFindingsResponse
+	f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "page_size": {"4"}}, &page)
+	if len(page.GetFindings()) != 4 || page.GetNextPageToken() == "" || page.GetTotal() != 4 {
+		t.Errorf("first page: %d rows, total %d, next %q", len(page.GetFindings()), page.GetTotal(), page.GetNextPageToken())
+	}
+	// The stream sends it too, marked.
+	streamed := false
+	_, body := f.get(t, "/v1/security/findings/stream?repo="+url.QueryEscape(repo))
+	sse(t, body, func(data []byte) {
+		m := &securityv1.StreamFindingsResponse{}
+		if err := protojson.Unmarshal(data, m); err != nil {
+			t.Fatal(err)
+		}
+		streamed = streamed || m.GetFinding().GetPackage() == "zed" && m.GetFinding().GetAside() == "accepted_by_project"
+	})
+	if !streamed {
+		t.Error("the stream lacks the accepted high finding")
 	}
 	f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "aside_reason": {"accepted_by_project"}, "aside": {"true"}}, &fl)
 	for _, x := range fl.GetFindings() {

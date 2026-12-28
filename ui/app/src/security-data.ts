@@ -602,6 +602,13 @@ export function asideLabel(aside: string): { label: string; hint: string; words:
   return { label: `Set aside · ${aside}`, hint: `Not counted as an issue: ${aside}`, words: where[aside] ?? `as ${aside}` };
 }
 
+/** The rows of a findings list that its total and facets count. The default list also carries the high and critical
+ *  findings the project's own ignore list accepts: shown with their reason, in no count. In the set-aside list every
+ *  row is counted. */
+export function countedRows<T extends { aside: string }>(rows: readonly T[], asideList = false): T[] {
+  return rows.filter((r) => asideList || r.aside !== "accepted_by_project");
+}
+
 /** The set-aside note of the default Findings view, from GetPosture's total and `aside_by_reason` (the largest
  *  first): "60 findings are set aside, not counted: 9 in tests, 46 in code with a reason, 5 reviewed." Each reason's
  *  words are `asideLabel`'s, and its count links to its own list, so the parts keep the reason. Null when the

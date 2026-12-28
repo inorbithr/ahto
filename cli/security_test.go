@@ -286,3 +286,16 @@ func TestFindingRowShowsHighAside(t *testing.T) {
 		t.Errorf("summary = %q", got)
 	}
 }
+
+// A high flaw the project's own list accepts is listed, and its row says so.
+func TestFindingRowShowsAccepted(t *testing.T) {
+	f := query.Finding{Kind: query.KindDependency, Severity: "high", ID: "RUSTSEC-2026-0008", Package: "zed",
+		Aside: query.AsideAcceptedByProject, AsideReason: "deny.toml:3"}
+	if !(query.FindingFilter{}).Keep(&f) {
+		t.Fatal("an accepted high finding is not in the default list")
+	}
+	row := findingRow(&f)
+	if got := row[len(row)-1]; !strings.Contains(got, "accepted_by_project: deny.toml:3, not counted") {
+		t.Errorf("summary = %q", got)
+	}
+}

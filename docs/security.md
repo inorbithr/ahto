@@ -130,6 +130,15 @@ files are looked for under `ci`, `scripts`, `.github`, `.ci`, `.circleci` and `.
   `.ahto/security.vex.yaml` does lapse). An advisory on the KEV list is never set aside.
 - A `deny.toml` entry with `allow`, or with a date `expiry` that is past or not a date, is not
   applied.
+- The status reason and the posture check name the worst severity of what was accepted, also
+  when nothing else is left to count: "6 accepted by the project's own list, the worst medium,
+  listed, not counted" ("severity unknown" when none is rated).
+- An accepted finding rated `high` or `critical` is also in the default list, on the API, in the
+  stream, the CLI and the web app, marked `accepted_by_project` with the reason, because a
+  project can lower its own count by adding a line to its list. It is in no count: not the
+  total, the severities, `kev`, `fixable` or the other counts beside the list, and not the status
+  (the same rule as for dangerous calls, ADR 0072). A medium, low or unrated one is only in
+  `findings --aside`.
 - A broken file or one over 1 MiB or 10,000 entries is a warning; the analysis goes on.
 - `~/.cargo/audit.toml` is not part of the repository and is not read.
 

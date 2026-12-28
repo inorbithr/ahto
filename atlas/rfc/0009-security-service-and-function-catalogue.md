@@ -1296,6 +1296,15 @@ Decided:
   `unmaintained`, `unsound`, `notice`, `accepted_by_project`. They are listed with `--aside`,
   split in `aside_by_reason`, named in the reason text of the check, and not graded. No proto field
   changed.
+- **Accepting does not hide how bad it is (2026-12-28).** The status reason and the posture check
+  name the worst severity of what the project accepted, also when nothing else is left to count.
+  An accepted finding rated high or critical is also in the default list (`ListFindings`, the
+  stream, the CLI and the web Findings page), marked with its aside value and its reason, and in
+  no count: the total, the severities, `kev`, `fixable` and the facets still equal
+  `graded_findings` and `graded_by_severity`. A project can lower its own count by editing its
+  list, the same reason ADR 0072 gave for dangerous calls, so it is the same code
+  (`query.ShownAside`). Pages of the list run over the shown rows, so a page can hold more rows
+  than the total counts. Notices are not shown this way.
 - **A notice is judged per affected entry and per folded finding, and a low or unrated twin
   follows it.** The entry that matched the package and the version decides. Findings fold only by
   alias, so the folded records are the same flaw. When every matching `RUSTSEC-` record is

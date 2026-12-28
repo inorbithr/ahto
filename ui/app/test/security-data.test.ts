@@ -10,6 +10,7 @@ import {
   unreadNote,
   advisoryDots,
   asideLabel,
+  countedRows,
   asideNote,
   vexNotes,
   asideFilterApplied,
@@ -449,4 +450,10 @@ test("vexNotes: the refused VEX file first, then every warning; nothing without 
     ".ahto/security.vex.yaml refused: line 3: no status",
     "Warning: deny.toml: not read: line 2",
   ]);
+});
+
+test("an accepted finding shown in the default list is left out of what the page counts", () => {
+  const rows = [{ aside: "" }, { aside: "accepted_by_project" }, { aside: "reviewed" }];
+  assert.deepEqual(countedRows(rows), [{ aside: "" }, { aside: "reviewed" }]);
+  assert.equal(countedRows(rows, true).length, 3);
 });

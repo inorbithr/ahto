@@ -186,10 +186,14 @@ func (a *Analysis) Grade() (grade, reason string) {
 	var graded []Finding
 	dangerous, notAffected, accepted, lapsed, own := 0, 0, 0, 0, 0
 	info := map[string]int{} // informational findings, by kind
+	ownWorst := "unknown"    // the worst severity of what the project's own list accepted
 	for _, f := range a.Findings {
 		switch {
 		case f.Aside == AsideAcceptedByProject:
 			own++
+			if advisory.SeverityRank(f.Severity) > advisory.SeverityRank(ownWorst) {
+				ownWorst = f.Severity
+			}
 		case informationalRank(f.Aside) > 0:
 			info[f.Aside]++
 		case f.Aside != "":
@@ -232,7 +236,12 @@ func (a *Analysis) Grade() (grade, reason string) {
 	}
 	if own > 0 {
 		// The number is said so that a long list cannot make a repository look clean silently.
-		reason += "; " + strconv.Itoa(own) + " accepted by the project's own list, listed, not counted"
+		// The worst of them too, so that an accepted critical flaw is seen without reading the list.
+		worst := "the worst " + ownWorst
+		if ownWorst == "unknown" {
+			worst = "severity unknown"
+		}
+		reason += "; " + strconv.Itoa(own) + " accepted by the project's own list, " + worst + ", listed, not counted"
 	}
 	if lapsed > 0 {
 		reason += "; " + strconv.Itoa(lapsed) + " accepted but a fix is known, counted again"
@@ -357,15 +366,20 @@ func (f *Finding) Key() string {
 	return f.Kind + ":" + f.ID + ":" + f.Ecosystem + ":" + f.Package + "@" + f.Version
 }
 
-// ShownAside says whether a finding set aside is listed in the default list too: a
-// dangerous call its author suppressed with a comment or marked reviewed, of severity high
-// or critical (ADR 0072). An author can lower their own count with comments, so such a call
-// shows with its aside kind and reason; it stays out of the counts and the grade (Graded).
-// Only a kind that is not graded can be shown: a graded finding set aside is never in the
-// default list, which is what keeps ListFindings' graded view equal to GetPosture's counts.
+// ShownAside says whether a finding set aside is listed in the default list too, which it
+// is only when rated high or critical (ADR 0072): a dangerous call its author suppressed with
+// a comment or marked reviewed, and a flaw the project's own ignore list accepts. A repository
+// can lower its own count both ways, so these show with their aside kind and reason; they stay
+// out of the counts and the grade (Graded). A shown finding of a graded kind must be left out
+// of every count by whoever lists it: ListFindings' graded view equals GetPosture's counts.
 func (f *Finding) ShownAside() bool {
-	return !IsGradedKind(f.Kind) && (f.Aside == AsideSuppressedInCode || f.Aside == AsideReviewed) &&
-		advisory.SeverityRank(f.Severity) >= advisory.SeverityRank("high")
+	if advisory.SeverityRank(f.Severity) < advisory.SeverityRank("high") {
+		return false
+	}
+	if f.Aside == AsideAcceptedByProject {
+		return true
+	}
+	return !IsGradedKind(f.Kind) && (f.Aside == AsideSuppressedInCode || f.Aside == AsideReviewed)
 }
 
 // Keep says whether f passes.

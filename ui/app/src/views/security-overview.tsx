@@ -31,6 +31,7 @@ import {
   underFeeds,
   severityCounts,
   severityKey,
+  countedRows,
   type Check,
   type Level,
   type SeverityKey,
@@ -72,7 +73,7 @@ export function OverviewTab({
   const findings = useFindings(gradedQuery(here));
   const vuln = useDependencies(vulnerableQuery(here));
   const graded = findings.data;
-  const rows = graded?.findings ?? [];
+  const rows = countedRows(graded?.findings ?? []); // an accepted finding shown in the list is in none of these
   // The charts on advisories and dependencies read the advisory findings; a code finding has neither.
   const advised = rows.filter((f) => !CODE_KINDS.includes(f.kind));
   const depRows = rows.filter((f) => f.kind === "vulnerable_dependency");

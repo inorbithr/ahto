@@ -506,12 +506,16 @@ func streamFindings(cmd *ucli.Command, a *query.Analysis, scan scanFunc, ff quer
 	w := cmd.Root().Writer
 	format := cmd.String("output")
 	enc, cw := json.NewEncoder(w), csv.NewWriter(w)
-	n := 0
+	n, accepted := 0, 0 // accepted: shown beside the list, in no count
 	out := func(f query.Finding) error {
 		if !ff.Keep(&f) || !ff.KeepKind(&f) {
 			return nil
 		}
-		n++
+		if !ff.Aside && f.Aside == query.AsideAcceptedByProject {
+			accepted++
+		} else {
+			n++
+		}
 		switch format {
 		case "json", "jsonl":
 			return enc.Encode(f)
@@ -554,7 +558,11 @@ func streamFindings(cmd *ucli.Command, a *query.Analysis, scan scanFunc, ff quer
 		if cs.Truncated {
 			more = ", stopped at a bound: more not read"
 		}
-		_, err = fmt.Fprintf(w, "%d findings; code: %d files read, %d skipped%s\n", n, cs.Files, cs.Skipped, more)
+		own := ""
+		if accepted > 0 {
+			own = fmt.Sprintf(" (and %d accepted by the project's own list, listed, not counted)", accepted)
+		}
+		_, err = fmt.Fprintf(w, "%d findings%s; code: %d files read, %d skipped%s\n", n, own, cs.Files, cs.Skipped, more)
 	}
 	return err
 }
