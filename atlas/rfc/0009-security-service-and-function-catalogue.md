@@ -1262,6 +1262,13 @@ Built: the helper and its use in `views/security-overview.tsx`, `views/security.
 `flawedDependencies counts the dependencies the page counts...` in `ui/app/test/security-data.test.ts` (5 matching, 5 set aside gives 0).
 Golang/go on the demo through the dev server's proxy: 5 before, 0 after, at 390 and 1440 px, light and dark.
 
+The same again (2026-12-28): the boxes "Packages with the most findings" (overview) and "Most findings" (Dependencies tab)
+read the packages themselves and still drew the set-aside ones. On the demo agave showed 0 findings and 23 packages, each
+with its `aside` set. `countedDependencies`, beside `flawedDependencies`, leaves them out for both boxes, and `ahto
+security deps` says "2 (unsound, not counted)" where it printed the number alone. "Can it be fixed, and by whom" said
+"Reading…" for ever when nothing is counted; it asks now whether the answer came. A package with counted and set-aside
+findings still shows both in one number.
+
 ## Addition (2026-12-28): informational advisories and the project's own accepted list
 
 Diagram: art-119cbee314ee890b6a5c (artifacts/diagrams/ahto-informational-advisories-and-the-project-s-own-ignore-l.json)

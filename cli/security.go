@@ -402,15 +402,22 @@ func securityDeps(ctx context.Context, cmd *ucli.Command) error {
 				continue
 			}
 			rows = append(rows, p)
-			n := ""
-			if p.Findings > 0 {
-				n = strconv.FormatInt(p.Findings, 10)
-			}
-			t.Rows = append(t.Rows, []string{p.Ecosystem, p.Name, p.Version, yes(p.Direct), n, p.Worst, yes(p.KEV),
+			t.Rows = append(t.Rows, []string{p.Ecosystem, p.Name, p.Version, yes(p.Direct), packageFindings(p), p.Worst, yes(p.KEV),
 				clip(strings.Join(p.Paths, " "), 50)})
 		}
 		return printRecords(cmd, rows, rows, t)
 	})
+}
+
+// packageFindings is a package's number of findings, empty for none, and why none counts.
+func packageFindings(p *query.Package) string {
+	switch {
+	case p.Findings == 0:
+		return ""
+	case p.Aside != "": // set only when every finding of it is set aside
+		return fmt.Sprintf("%d (%s, not counted)", p.Findings, p.Aside)
+	}
+	return strconv.FormatInt(p.Findings, 10)
 }
 
 func securityFindings(ctx context.Context, cmd *ucli.Command) error {

@@ -16,6 +16,7 @@ import {
   int,
   kindCounts,
   asideLabel,
+  countedDependencies,
   countedRows,
   asideNote,
   vexNotes,
@@ -489,9 +490,9 @@ export function dependencyQueryFrom(here: At, p: URLSearchParams): DependencyQue
   };
 }
 
-/** The dependencies with the most findings as bars, the colour their worst finding's severity. */
+/** The dependencies with the most counted findings as bars, the colour their worst finding's severity. */
 export function vulnerableBars(deps: readonly Dependency[], hash: string, n = 8): HBar[] {
-  const top = [...deps]
+  const top = countedDependencies(deps)
     .sort((a, b) => int(b.findings) - int(a.findings) || b.maxSeverity - a.maxSeverity || a.name.localeCompare(b.name))
     .slice(0, n);
   // One package can be pinned at two versions (two manifests): name the version then, so the bars differ. The label
@@ -605,7 +606,7 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
           {worst.length ? (
             <HBars rows={worst} className="pt-1" />
           ) : (
-            <p className="text-muted-foreground py-4 text-[12.5px]">{vuln.data ? "No dependency has a known flaw." : vuln.error ? vuln.error : "Reading…"}</p>
+            <p className="text-muted-foreground py-4 text-[12.5px]">{vuln.data ? "No counted finding in a dependency." : vuln.error ? vuln.error : "Reading…"}</p>
           )}
         </Panel>
       </div>

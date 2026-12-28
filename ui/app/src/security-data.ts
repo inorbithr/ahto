@@ -454,6 +454,10 @@ export function kindCounts(facets: readonly { value: string; count: bigint | str
 export const flawedDependencies = (r: { total: Count; aside?: Count } | null | undefined): number | null =>
   r ? Math.max(0, int(r.total) - int(r.aside)) : null;
 
+/** The dependencies with a finding that counts. `aside` is set when every finding of one is set aside, so the boxes
+ *  that name the packages with the most findings leave it out, as the counts beside them do. */
+export const countedDependencies = <T extends { aside: string }>(deps: readonly T[]): T[] => deps.filter((d) => !d.aside);
+
 /** The findings the grade counts: all of them but the dangerous calls, as the server grades. */
 export const gradedCount = (p: { findings: bigint | string | number; byKind: readonly { value: string; count: bigint | string | number }[] }): number =>
   Math.max(0, int(p.findings) - (kindCounts(p.byKind).dangerous_call ?? 0));

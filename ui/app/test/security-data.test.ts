@@ -10,6 +10,7 @@ import {
   unreadNote,
   advisoryDots,
   asideLabel,
+  countedDependencies,
   countedRows,
   asideNote,
   vexNotes,
@@ -429,6 +430,13 @@ test("sevLabel: the word gives way on a phone only to a score", () => {
   // Without `short`: unchanged, scored or not.
   assert.deepEqual(sevLabel("high", 7.5), { text: "High", phoneHidden: false });
   assert.deepEqual(sevLabel("low", undefined), { text: "Low", phoneHidden: false });
+});
+
+test("the package boxes leave out a dependency whose findings are all set aside", () => {
+  const deps = [{ name: "a", aside: "" }, { name: "b", aside: "unsound" }, { name: "c", aside: "accepted_by_project" }];
+  assert.deepEqual(countedDependencies(deps).map((d) => d.name), ["a"]);
+  assert.deepEqual(countedDependencies(deps.slice(1)), [], "all set aside");
+  assert.equal(countedDependencies(deps.slice(0, 1)).length, 1, "none set aside");
 });
 
 test("flawedDependencies counts the dependencies the page counts, not those with only set-aside findings (#1288)", () => {

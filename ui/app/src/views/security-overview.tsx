@@ -171,10 +171,10 @@ export function OverviewTab({
           {worst.length ? (
             <HBars rows={worst} className="pt-1" />
           ) : (
-            <p className="text-muted-foreground py-6 text-center text-[12.5px]">{vuln.data ? "No dependency has a known flaw." : (vuln.error ?? "Reading…")}</p>
+            <p className="text-muted-foreground py-6 text-center text-[12.5px]">{vuln.data ? "No counted finding in a dependency." : (vuln.error ?? "Reading…")}</p>
           )}
         </Panel>
-        <Panel title="Can it be fixed, and by whom" description={rows.length ? `Over ${partial}` : "Reading…"} pad>
+        <Panel title="Can it be fixed, and by whom" description={graded ? (rows.length ? `Over ${partial}` : "No counted finding.") : "Reading…"} pad>
           <div className={cn("flex flex-col gap-2.5 pt-1", !findings.data && "opacity-60")}>
             <ShareRow label="A fixed version exists" n={fixable} of={total} color={LEVEL_COLOR.good} icon={<Wrench className="text-success size-3.5 shrink-0" />} />
             <ShareRow label="Exploited (KEV)" n={kev} of={total} color={LEVEL_COLOR.risk} icon={<ShieldAlert className="text-destructive size-3.5 shrink-0" />} />
@@ -221,7 +221,7 @@ export function OverviewTab({
               ))}
             </ul>
           ) : (
-            <Note>{findings.data ? "No advisory on this commit's dependencies." : findings.error ? couldNot("list the findings", findings.error) : "Reading…"}</Note>
+            <Note>{findings.data ? "No counted advisory on this commit's dependencies." : findings.error ? couldNot("list the findings", findings.error) : "Reading…"}</Note>
           )}
         </Panel>
         <Panel title="Exposure by ecosystem" description="Packages this commit uses, and the advisories on them" pad>

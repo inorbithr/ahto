@@ -299,3 +299,16 @@ func TestFindingRowShowsAccepted(t *testing.T) {
 		t.Errorf("summary = %q", got)
 	}
 }
+
+// A package whose findings are all set aside says so where its number stands.
+func TestPackageFindings(t *testing.T) {
+	for want, p := range map[string]query.Package{
+		"":                         {},
+		"2":                        {Findings: 2},
+		"3 (unsound, not counted)": {Findings: 3, Aside: "unsound"},
+	} {
+		if got := packageFindings(&p); got != want {
+			t.Errorf("%+v = %q, want %q", p, got, want)
+		}
+	}
+}
