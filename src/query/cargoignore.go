@@ -85,11 +85,23 @@ func (l *acceptedLists) room(file string) bool {
 	return true
 }
 
-// find returns the entry of id for a lock file.
-func (l *acceptedLists) find(lock, id string) *accepted {
+// covers returns the entries of one list of a lock file that hold every one of records, or
+// one of others when there are none. Two lists do not add up: each tool reads its own.
+func (l *acceptedLists) covers(lock string, records, others []string) []*accepted {
 	for _, m := range l.by[lock] {
-		if a := m[strings.ToUpper(id)]; a != nil {
-			return a
+		var on []*accepted
+		for _, id := range records {
+			if a := m[id]; a != nil {
+				on = append(on, a)
+			}
+		}
+		if len(records) > 0 && len(on) == len(records) {
+			return on
+		}
+		for _, id := range others {
+			if a := m[strings.ToUpper(id)]; a != nil && len(records) == 0 {
+				return []*accepted{a}
+			}
 		}
 	}
 	return nil
@@ -267,21 +279,8 @@ func (l *acceptedLists) apply(ctx context.Context, findings []Finding) {
 			if isProduct, known := product[p]; known && !isProduct || !known && filerole.NonProduct(p) != "" {
 				continue
 			}
-			var on []*accepted
-			for _, id := range records {
-				if a := l.find(p, id); a != nil {
-					on = append(on, a)
-				}
-			}
-			if len(records) == 0 {
-				for _, id := range others {
-					if a := l.find(p, id); a != nil {
-						on = append(on, a)
-						break
-					}
-				}
-			}
-			if len(on) == 0 || len(on) < len(records) {
+			on := l.covers(p, records, others)
+			if len(on) == 0 {
 				covered = false
 				break
 			}

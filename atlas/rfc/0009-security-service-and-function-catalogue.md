@@ -1318,7 +1318,7 @@ Decided:
 - **Scope is proven or the entry is not applied.** `.cargo/audit.toml` and `deny.toml` govern the
   `Cargo.lock` of the same folder. A finding is set aside only when every shipped lock file that
   holds the package is covered. Every RustSec
-  record that matches the version has to be on the list, for cargo audit names each; the flaw's
+  record that matches the version has to be on one and the same list, for cargo audit names each; the flaw's
   records of other crates or versions do not count.
 - **A script is applied in one exact form only, agave's.** What a script does cannot be read from
   its text in general: a review found 13 shell forms (a branch or function that never runs, a here

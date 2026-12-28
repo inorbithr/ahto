@@ -209,6 +209,14 @@ func TestAcceptedIsBounded(t *testing.T) {
 	}
 }
 
+// find returns the entry of id for a lock file.
+func (l *acceptedLists) find(lock, id string) *accepted {
+	if on := l.covers(lock, []string{id}, nil); len(on) == 1 {
+		return on[0]
+	}
+	return nil
+}
+
 func TestAcceptedToml(t *testing.T) {
 	l := lists("Cargo.lock")
 	l.tomlIgnore(".cargo/audit.toml", "Cargo.lock", []byte(`[advisories]
@@ -296,6 +304,15 @@ func TestAcceptedApply(t *testing.T) {
 	}
 	if !slices.Equal(got, []bool{true, true, true, true, false, false, false, false, false}) {
 		t.Fatalf("aside = %v", got)
+	}
+	// With the second id on another tool's list each tool still reports one of the two.
+	l.by["Cargo.lock"] = append(l.by["Cargo.lock"], map[string]*accepted{"RUSTSEC-2026-0002": newAccepted("audit.toml", 1, "")})
+	if l.apply(t.Context(), fs[7:8]); fs[7].Aside != "" {
+		t.Error("two lists add up")
+	}
+	l.by["Cargo.lock"][1]["RUSTSEC-2026-0001"] = newAccepted("audit.toml", 2, "")
+	if l.apply(t.Context(), fs[7:8]); fs[7].AsideReason != "audit.toml:1; audit.toml:2" && fs[7].AsideReason != "audit.toml:2; audit.toml:1" {
+		t.Errorf("one list with both: %q", fs[7].AsideReason)
 	}
 	if strings.ContainsRune(fs[0].AsideReason, '\x1b') || !strings.HasPrefix(fs[0].AsideReason, "deny.toml:3: ") {
 		t.Errorf("reason = %q", fs[0].AsideReason)
