@@ -165,14 +165,22 @@ func (s *Server) arrow(g *protocol.Gateway, w http.ResponseWriter, r *http.Reque
 		return
 	}
 	q := r.URL.Query()
-	// The answer of a route never changes for one state, as the rpcs' answers in cached().
+	// The answer of a route never changes for one version of a repository, as the rpcs' answers in cached().
 	// q.Encode sorts the parameters, so their order makes no second entry.
-	key := name + "\x00" + repoQ.Row.RepoID + "\x00" + strconv.FormatBool(s.public.Load()) + "\x00" + q.Encode()
+	key := name + "\x00" + st.version(repoQ.Row.RepoID) + "\x00" + repoQ.Row.RepoID + "\x00" + strconv.FormatBool(s.public.Load()) + "\x00" + q.Encode()
 	cw := &cacheWriter{ResponseWriter: ew, g: g, etag: etag}
 	if v, ok := st.arrows.get(key); ok {
 		protocol.ArrowHeaders(w)
 		_, _ = cw.Write(v.([]byte))
 		return
+	}
+	whole := name == "stats" && headStats(ctx, repoQ, q)
+	if whole {
+		if b, ok := repoQ.KeptAnswer(name, q.Get("commit")); ok {
+			protocol.ArrowHeaders(w)
+			_, _ = cw.Write([]byte(b))
+			return
+		}
 	}
 	n, err := route(ctx, repoQ, q.Get("commit"), q)
 	if err != nil {
@@ -200,7 +208,50 @@ func (s *Server) arrow(g *protocol.Gateway, w http.ResponseWriter, r *http.Reque
 	}
 	if !kept.Over() {
 		st.arrows.add(key, kept.Bytes())
+		if whole && s.warming.Load() {
+			repoQ.KeepAnswer(name, q.Get("commit"), kept.Bytes())
+		}
 	}
+}
+
+// headStats is whether q asks the stats route for every file of r's head by its commit id, as the web
+// app does: the one answer of the Arrow surface kept in a file, since it is 2 to 15 MB on a large
+// repository, more than the memory of answers may give one.
+func headStats(ctx context.Context, r *query.Repo, q url.Values) bool {
+	if q.Get("path") != "" || !fixedCommit(q) {
+		return false
+	}
+	head, err := commitArg(ctx, r, "")
+	return err == nil && string(head) == q.Get("commit")
+}
+
+// warmStats keeps the answer of headStats for r, unless it is kept already.
+func (s *Server) warmStats(ctx context.Context, r *query.Repo) error {
+	head, err := commitArg(ctx, r, "")
+	if err != nil {
+		return err
+	}
+	if _, ok := r.KeptAnswer("stats", string(head)); ok {
+		return nil
+	}
+	n, err := r.StatsQuery(ctx, head, "")
+	if err != nil {
+		return err
+	}
+	defer n.Release()
+	rows, err := r.Arrow(ctx, n)
+	if err != nil {
+		return err
+	}
+	defer rows.Release()
+	b := &capbuf.Buffer{Max: arrowKept}
+	if _, err := arrow.WriteIPC(b, rows); err != nil {
+		return err
+	}
+	if !b.Over() {
+		r.KeepAnswer("stats", string(head), b.Bytes())
+	}
+	return nil
 }
 
 // arrowEntries is how many answers of the Arrow routes a state keeps, and arrowKept the

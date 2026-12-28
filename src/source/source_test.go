@@ -1038,7 +1038,7 @@ func TestKeptReadAcrossStates(t *testing.T) {
 }
 
 // TestKeptOnlyArgumentFree: only the call with no argument but the repository is kept across
-// manifests; a limit, a page size, a path or a different top is answered in the state's cache
+// manifests; a limit or a page size is cut from it, a path or a different top is answered in the state's cache
 // alone, so a client that pages cannot push the scans out of s.kept (#1368).
 func TestKeptOnlyArgumentFree(t *testing.T) {
 	f := coldServer(t, fixture(t))
@@ -1073,6 +1073,10 @@ func TestKeptOnlyArgumentFree(t *testing.T) {
 		_, err := f.srv.ListAuthors(ctx, &sourcev1.ListAuthorsRequest{Repo: id, Path: "src"})
 		return err
 	})
+	// The first page of the head's history is cut from the kept one, as the authors are.
+	if _, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Repo: id}); err != nil {
+		t.Fatal(err)
+	}
 	call("ListHistory page size", func() error {
 		_, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Repo: id, PageSize: 3})
 		return err
@@ -1091,7 +1095,6 @@ func TestKeptOnlyArgumentFree(t *testing.T) {
 	})
 	before := kept()
 	for name, fn := range map[string]func() error{
-		"ListHistory": func() error { _, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Repo: id}); return err },
 		"GetFileSummary": func() error {
 			_, err := f.srv.GetFileSummary(ctx, &sourcev1.GetFileSummaryRequest{Repo: id, Top: defaultTop})
 			return err
@@ -1101,8 +1104,8 @@ func TestKeptOnlyArgumentFree(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	if got := kept() - before; got != 2 {
-		t.Errorf("the argument-free calls added %d kept answers, want 2 (ListAuthors was kept above)", got)
+	if got := kept() - before; got != 1 {
+		t.Errorf("the argument-free calls added %d kept answers, want 1 (ListAuthors and ListHistory were kept above)", got)
 	}
 }
 
@@ -1162,6 +1165,117 @@ func TestReadStatsUsesKeptAnswers(t *testing.T) {
 	if _, err := keptRead(ctx, f.srv, st, r, "ListHistory", &sourcev1.ListHistoryRequest{Repo: id}, true,
 		func() (*sourcev1.ListHistoryResponse, error) { t.Fatal("the lake was read again"); return nil, nil }); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestPageAnswersOutliveManifestsAndRestarts: the calls a repository's page opens with, asked as
+// the web app asks them, read what the gateway keeps: after a new manifest about another
+// repository, and after a restart from the files beside the lake. Public mode still hides names.
+func TestPageAnswersOutliveManifestsAndRestarts(t *testing.T) {
+	w := nameRepo(t)
+	gittest.Commit(t, w, "src/a.go", "package src\n", "a file")
+	f := coldServer(t, w)
+	ctx := t.Context()
+	_, r := f.onlyRepo(t)
+	id := r.Row.RepoID
+	other := gittest.Init(t)
+	gittest.Commit(t, other, "a.go", "package b\n", "start")
+	gittest.Git(t, other, "tag", "v1")
+	refresh := func() *state {
+		t.Helper()
+		gittest.Commit(t, other, "b.go", fmt.Sprintf("package b // %d\n", time.Now().UnixNano()), "the other one")
+		crawlInto(t, f.s, other, true)
+		if err := f.srv.refresh(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return f.srv.peek()
+	}
+	st := refresh()
+	r = st.repos[id]
+	f.srv.warming.Store(true) // a gateway, which may write beside the lake; nothing refreshes yet
+	f.srv.repoStats(ctx, st, id)
+	f.srv.warmPage(st, id)
+	head, err := r.Resolve(ctx, "HEAD", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := string(head.Commit)
+	page := func(srv *Server) (out []proto.Message) {
+		t.Helper()
+		add := func(m proto.Message, err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, m)
+		}
+		add(srv.GetTree(ctx, &sourcev1.GetTreeRequest{Repo: id, Commit: c}))
+		add(srv.GetFileSummary(ctx, &sourcev1.GetFileSummaryRequest{Repo: id, Commit: c}))
+		add(srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Repo: id, Commit: c, PageSize: 2}))
+		add(srv.GetActivity(ctx, &sourcev1.GetActivityRequest{Repo: id, Commit: c, Bucket: "month"}))
+		add(srv.ListAuthors(ctx, &sourcev1.ListAuthorsRequest{Repo: id, Commit: c, Limit: 2, ActiveSince: timestamppb.New(time.Unix(0, 0))}))
+		return out
+	}
+	same := func(name string, got, want []proto.Message) {
+		t.Helper()
+		for i := range want {
+			if !proto.Equal(got[i], want[i]) {
+				t.Errorf("%s, call %d: %v, want %v", name, i, got[i], want[i])
+			}
+		}
+	}
+	before := f.srv.kept.c.Stats().Entries
+	want := page(f.srv)
+	if n := f.srv.kept.c.Stats().Entries - before; n != 0 {
+		t.Errorf("the page read %d answers the warm-up had not kept", n)
+	}
+
+	// The other repository has a new commit: this one's answers stay in the cache.
+	f.srv.warming.Store(false)
+	now := refresh()
+	if now == st {
+		t.Fatal("no new manifest")
+	}
+	hits := now.cache.c.Stats().Hits
+	same("after another repository's snapshot", page(f.srv), want)
+	if n := now.cache.c.Stats().Hits - hits; n != uint64(len(want)) {
+		t.Errorf("%d of %d answers came from the cache", n, len(want))
+	}
+
+	// A restart: a new server on the same lake has nothing in memory. Its first reads are the files.
+	srv, err := New(f.s, "test", zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	if err := srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	nst := srv.peek()
+	nr := nst.repos[id]
+	fail := func(name string) error { return errors.New(name + " was read from the lake") }
+	if _, err := keptRead(ctx, srv, nst, nr, "GetTree", &sourcev1.GetTreeRequest{Repo: id}, true, func() (*sourcev1.GetTreeResponse, error) { return nil, fail("GetTree") }); err != nil {
+		t.Error(err)
+	}
+	if _, err := keptRead(ctx, srv, nst, nr, "GetFileSummary", &sourcev1.GetFileSummaryRequest{Repo: id, Top: defaultTop}, true, func() (*sourcev1.GetFileSummaryResponse, error) { return nil, fail("GetFileSummary") }); err != nil {
+		t.Error(err)
+	}
+	if _, err := keptRead(ctx, srv, nst, nr, "ListHistory", &sourcev1.ListHistoryRequest{Repo: id}, true, func() (*sourcev1.ListHistoryResponse, error) { return nil, fail("ListHistory") }); err != nil {
+		t.Error(err)
+	}
+	if _, err := keptRead(ctx, srv, nst, nr, "ListAuthors", &sourcev1.ListAuthorsRequest{Repo: id}, true, func() (*sourcev1.ListAuthorsResponse, error) { return nil, fail("ListAuthors") }); err != nil {
+		t.Error(err)
+	}
+	if b, ok := nr.KeptAnswer("stats", c); !ok || b == "" {
+		t.Error("the stats of the files were not kept")
+	}
+	same("after a restart", page(srv), want)
+
+	srv.SetPublic(true)
+	for _, m := range page(srv) {
+		if b, _ := protojson.Marshal(m); strings.Contains(string(b), "@example") {
+			t.Errorf("public mode answered an address: %s", b)
+		}
 	}
 }
 

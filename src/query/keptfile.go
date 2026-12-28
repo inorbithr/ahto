@@ -7,8 +7,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"hash/crc32"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,8 +18,8 @@ import (
 )
 
 // The files the gateway keeps in <lake>/warm/ across a restart (atlas/adr/0060): the Rust
-// rows (rustmod.go). They share one layout, written and
-// read here: a magic naming the kind, a format version, the lake schema version, the
+// rows (rustmod.go) and the answers the pages open with (keptanswer.go). They share one layout,
+// written and read here: a magic naming the kind, a format version, the lake schema version, the
 // repository id and the snapshot id, the kind's body, and a CRC32 of all of it. One file per
 // kind and repository, named by a hash of the repository id, written through a temporary file
 // and a rename so a reader never sees half of it. A file is a cache: one that is missing,
@@ -184,7 +186,7 @@ func (e *Engine) PruneKept(keep []string) int {
 }
 
 // keptKinds are the kinds of kept file this package writes.
-var keptKinds = []keptKind{rustKind}
+var keptKinds = append([]keptKind{rustKind}, slices.Collect(maps.Values(answerKinds))...)
 
 func isKeptHash(h string) bool {
 	if len(h) != 16 {
