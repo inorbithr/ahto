@@ -167,12 +167,14 @@ jobs:
           echo "AHTO_WINDOWS_SIGNING is set, but no signtool step exists yet (issue 624)" >&2
           exit 1
       - name: smoke, msi installs, runs and uninstalls
+        # It takes seconds. It hung once until the job was cancelled by hand (#2101).
+        timeout-minutes: 5
         if: ${{ !contains(inputs.version, '-') }}
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           $msi = (Resolve-Path dist\ahto-windows-amd64.msi).Path
-          $log = Join-Path $env:RUNNER_TEMP 'msi.log'
+          $log = Join-Path $env:RUNNER_TEMP 'msi-install.log'
           $p = Start-Process msiexec.exe -ArgumentList '/i', $msi, '/qn', '/l*v', $log -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content $log -Tail 40; throw "msiexec /i exit $($p.ExitCode)" }
           $exe = Join-Path $env:ProgramFiles 'ahto\ahto.exe'
@@ -181,11 +183,19 @@ jobs:
           if ($got -ne "ahto version $env:want") { throw "installed ahto says '$got'" }
           $path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
           if (-not ($path -split ';' | Where-Object { $_.TrimEnd('\') -eq (Join-Path $env:ProgramFiles 'ahto') })) { throw 'ahto is not on the machine PATH' }
-          $p = Start-Process msiexec.exe -ArgumentList '/x', $msi, '/qn' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "msiexec /x exit $($p.ExitCode)" }
+          $log = Join-Path $env:RUNNER_TEMP 'msi-uninstall.log'
+          $p = Start-Process msiexec.exe -ArgumentList '/x', $msi, '/qn', '/l*v', $log -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content $log -Tail 40; throw "msiexec /x exit $($p.ExitCode)" }
           if (Test-Path $exe) { throw 'ahto.exe is still there after uninstall' }
           $path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
           if ($path -split ';' | Where-Object { $_.TrimEnd('\') -eq (Join-Path $env:ProgramFiles 'ahto') }) { throw 'the ahto folder is still on the machine PATH after uninstall' }
+      - name: the msi logs, when a step was stopped or failed
+        if: failure() || cancelled()
+        timeout-minutes: 2
+        shell: powershell
+        run: |
+          Get-ChildItem $env:RUNNER_TEMP -Filter 'msi-*.log' | ForEach-Object { "== $($_.Name)"; Get-Content $_.FullName -Tail 80 }
+          Get-Process msiexec -ErrorAction SilentlyContinue | Format-Table Id, StartTime, CPU
       # winget.sh on the real MSI: its sum goes into a SHA256SUMS, the script writes the three
       # manifest files for a fixed test tag, and the installer file must carry that sum.
       - name: smoke, winget manifest from the msi
