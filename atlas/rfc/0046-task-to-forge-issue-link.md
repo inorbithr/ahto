@@ -874,11 +874,12 @@ that one of them named did the same with `done`.
 Decided:
 - While another task linked to the issue is open, nothing is written. The end of the first one waits and is looked at
   again at each pass; a reopen forgets it.
-- When all of them have ended: a merged pull request of the issue's repository closes it as completed. Else one that
-  is done without a pull request there leaves the fixed sentence "The work on this is finished." and the issue stays
-  open. Only when all were dropped it is closed as not planned.
+- When all of them have ended: a merged pull request of the issue's repository closes it as completed. Else, when
+  one of them is done and none of the done ones names a pull request there, the fixed sentence "The work on this is
+  finished." is left and the issue stays open. Only when all were dropped it is closed as not planned.
 - The reasons above against closing an issue without a merge still hold: a person closes it.
-- Nothing is said when the task names a pull request of the issue's repository, or when one is open on the issue.
+- Nothing is said when any of its done tasks names a pull request of the issue's repository that is not merged, or when
+  one is open on the issue.
 - A pull request of another repository is not named: it may be private.
 - The note is said once for an issue. Before it is sent, the sync reads the issue's comments and looks for it. So a second
   gateway with the same tasks, a second task, a call that failed after the comment had arrived, and a stop in that

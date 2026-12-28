@@ -176,8 +176,8 @@ func (y *IssueSync) one(ctx context.Context, r *row) (wrote int, err error) {
 			if open {
 				break // the issue is about their work too: this op waits until the last of them ends
 			}
-			if done && t.State == "dropped" {
-				cur.MirroredOp = last.ID // the one that is done speaks for the issue
+			if len(done) > 0 && t.State == "dropped" || !namesPull(repo, t.PR) && slices.ContainsFunc(done, func(pr string) bool { return namesPull(repo, pr) }) {
+				cur.MirroredOp = last.ID // the one that is done, or that names a pull request there, speaks for the issue
 				break
 			}
 		}
@@ -335,7 +335,7 @@ func (y *IssueSync) mirror(ctx context.Context, t *row, last *op, repo string, n
 // merged. The issue itself tells whether the note is there, so another gateway, another task
 // of the issue and a try after an error write no second one.
 func (y *IssueSync) sayFinished(ctx context.Context, t *row, last *op, repo string, n int64, is *forge.Issue) (string, error) {
-	if _, ok := forge.PullNumber(repo, t.PR); ok || openPull(is) != "" {
+	if namesPull(repo, t.PR) || openPull(is) != "" {
 		return "", nil
 	}
 	if there, err := y.forge.Commented(ctx, repo, n, noteFinished+"\n\n"+opMarkerStart); err != nil || there {
@@ -396,12 +396,33 @@ func (st *Store) lastStateOp(ctx context.Context, id string) (*op, error) {
 	return o, nil
 }
 
-// othersOnIssue is whether other tasks linked to the same issue are still open, and whether
-// one of them is done.
-func (st *Store) othersOnIssue(ctx context.Context, id, issue string) (open, done bool, err error) {
-	err = st.db.QueryRowContext(ctx, `SELECT COALESCE(bool_or(state NOT IN ('done', 'dropped')), false),
-		COALESCE(bool_or(state = 'done'), false) FROM tasks WHERE issue = ? AND id <> ? AND NOT deleted`, issue, id).Scan(&open, &done)
-	return open, done, err
+// othersOnIssue looks at the other tasks linked to the same issue: whether one is still open,
+// and the pull request ("" for none) of each that is done.
+func (st *Store) othersOnIssue(ctx context.Context, id, issue string) (open bool, done []string, err error) {
+	rows, err := st.db.QueryContext(ctx, `SELECT state, pr FROM tasks WHERE issue = ? AND id <> ? AND NOT deleted`, issue, id)
+	if err != nil {
+		return false, nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var state, pr string
+		if err := rows.Scan(&state, &pr); err != nil {
+			return false, nil, err
+		}
+		if !slices.Contains(closedStates, state) {
+			return true, nil, nil
+		}
+		if state == "done" {
+			done = append(done, pr)
+		}
+	}
+	return false, done, rows.Err()
+}
+
+// namesPull is whether url is a pull request of repo.
+func namesPull(repo, url string) bool {
+	_, ok := forge.PullNumber(repo, url)
+	return ok
 }
 
 // RepoResolver names the identity key (host/owner/repo) of the repository a task's

@@ -477,6 +477,7 @@ func TestMirror(t *testing.T) {
 			}
 		})
 	}
+	const openURL = "https://github.com/acme/app/pull/14" // the forge knows it as open, the issue does not list it
 	end := func(t *testing.T, st *Store, id string, to taskv1.State, pr string) {
 		t.Helper()
 		if _, err := setState(st, t.Context(), id, to, func(r *taskv1.SetStateRequest) { r.Reason, r.Evidence, r.Pr = "r", []string{"e"}, pr }); err != nil {
@@ -494,12 +495,17 @@ func TestMirror(t *testing.T) {
 		"dropped, then done":              {first: taskv1.State_STATE_DROPPED, second: taskv1.State_STATE_DONE, issue: "open", comments: []string{noteFinished}},
 		"done, then dropped":              {first: taskv1.State_STATE_DONE, second: taskv1.State_STATE_DROPPED, issue: "open", comments: []string{noteFinished}},
 		"dropped, then merged":            {first: taskv1.State_STATE_DROPPED, second: taskv1.State_STATE_DONE, secondPR: pull, issue: "closed_completed", comments: []string{"Done with #12."}},
+		"plain done, then merged":         {first: taskv1.State_STATE_DONE, second: taskv1.State_STATE_DONE, secondPR: pull, issue: "closed_completed", comments: []string{"Done with #12."}},
+		"merged, then plain done":         {first: taskv1.State_STATE_DONE, firstPR: pull, second: taskv1.State_STATE_DONE, issue: "closed_completed", comments: []string{"Done with #12."}},
+		"plain done, then an open pull":   {first: taskv1.State_STATE_DONE, second: taskv1.State_STATE_DONE, secondPR: openURL, issue: "open"},
+		"an open pull, then plain done":   {first: taskv1.State_STATE_DONE, firstPR: openURL, second: taskv1.State_STATE_DONE, issue: "open"},
+		"an open pull, then dropped":      {first: taskv1.State_STATE_DONE, firstPR: openURL, second: taskv1.State_STATE_DROPPED, issue: "open"},
 		"merged, then dropped: the merge": {first: taskv1.State_STATE_DONE, firstPR: pull, second: taskv1.State_STATE_DROPPED, issue: "closed_completed", comments: []string{"Done with #12."}},
 	} {
 		t.Run("two tasks on one issue, "+name, func(t *testing.T) {
 			st := openStore(t)
 			a, b := linked(t, st, taskv1.State_STATE_BACKLOG), linked(t, st, taskv1.State_STATE_DOING)
-			f := &fakeForge{issue: forge.Issue{State: "open"}, pulls: map[int]string{12: "merged"}}
+			f := &fakeForge{issue: forge.Issue{State: "open"}, pulls: map[int]string{12: "merged", 14: "open"}}
 			y := syncer(st, f)
 			pass(t, y, "")
 			end(t, st, a.GetId(), c.first, c.firstPR)
@@ -511,7 +517,7 @@ func TestMirror(t *testing.T) {
 			end(t, st, b.GetId(), c.second, c.secondPR)
 			pass(t, y, "")
 			pass(t, y, "")
-			if f.issue.State != c.issue || len(f.comments) != len(c.comments) || !strings.HasPrefix(f.comments[0], c.comments[0]) {
+			if f.issue.State != c.issue || !slices.EqualFunc(f.comments, c.comments, strings.HasPrefix) {
 				t.Errorf("issue %s, comments %q, want %s and %q", f.issue.State, f.comments, c.issue, c.comments)
 			}
 			if x, z := get(t, st, a.GetId()).GetState(), get(t, st, b.GetId()).GetState(); x != c.first || z != c.second {
