@@ -689,6 +689,14 @@ func (s *Server) queryError(ctx context.Context, err error) error {
 	return queryStatus(ctx, s.public.Load(), err)
 }
 
+// ownLack is whether err may be the engine's own lack of memory or spill space, which
+// buildhealth reads from the text. The engine has one kind for both; an error of another kind
+// is a wrong query whose own words came back in the message ('out of memory'::INT).
+func ownLack(err error) bool {
+	var qe *query.QueryError
+	return !errors.As(err, &qe) || qe.Kind == "out of memory"
+}
+
 // queryStatus is queryError for a gateway that is public or not; the query worker, which
 // has no Server, answers with it too.
 func queryStatus(ctx context.Context, public bool, err error) error {
@@ -701,7 +709,7 @@ func queryStatus(ctx context.Context, public bool, err error) error {
 		return StatusOf(err) // a path that is not in the snapshot, from Named.Empty
 	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, "the query ran past its timeout")
-	case buildhealth.IsOutOfMemory(err):
+	case ownLack(err) && buildhealth.IsOutOfMemory(err):
 		// The engine's memory is shared by every question that runs: the caller did nothing wrong.
 		return errQueryMemory
 	case errors.As(err, &qe) && public:

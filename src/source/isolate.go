@@ -1155,10 +1155,10 @@ func answerStatement(req workerRequest, held *heldEngine, fo *frameOut) {
 	switch {
 	case err == nil:
 	case errors.As(err, &sent):
-	case buildhealth.IsSpillCap(err):
+	case ownLack(err) && buildhealth.IsSpillCap(err):
 		fo.mustRetire.Store(true)
 		_ = fo.fail(grpcstatus.Error(codes.ResourceExhausted, spillCapMessage))
-	case buildhealth.IsOutOfMemory(err):
+	case ownLack(err) && buildhealth.IsOutOfMemory(err):
 		fo.mustRetire.Store(true)
 		_ = fo.fail(grpcstatus.Error(codes.ResourceExhausted, memoryCapMessage))
 	default:
