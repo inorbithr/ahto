@@ -3,7 +3,8 @@
   "edges": [
     {
       "from": "t",
-      "label": "done or dropped",
+      "label": "all ended",
+      "state": "changed",
       "style": "event",
       "to": "s"
     },
@@ -35,7 +36,8 @@
     },
     {
       "from": "s",
-      "label": "dropped",
+      "label": "all dropped",
+      "state": "changed",
       "style": "flow",
       "to": "c"
     }
@@ -48,30 +50,31 @@
       "h": 80,
       "id": "t",
       "kind": "db",
-      "name": "Task",
+      "name": "Tasks of one issue",
       "w": 220,
       "x": 20,
       "y": 180
     },
     {
-      "detail": "opt-in, tasks.issues.repos",
+      "detail": "waits while one of them is open",
       "h": 80,
       "id": "s",
       "kind": "gateway",
       "name": "Issue sync",
       "state": "changed",
-      "w": 200,
-      "x": 330,
+      "w": 210,
+      "x": 340,
       "y": 180
     },
     {
-      "detail": "merged, in the issue's repository?",
+      "detail": "merged? note there already?",
       "h": 70,
       "id": "p",
       "kind": "web",
-      "name": "Pull request",
-      "w": 200,
-      "x": 330,
+      "name": "Issue and pull request",
+      "state": "changed",
+      "w": 210,
+      "x": 340,
       "y": 350
     },
     {
@@ -81,7 +84,7 @@
       "kind": "web",
       "name": "Closed as completed",
       "w": 240,
-      "x": 640,
+      "x": 670,
       "y": 20
     },
     {
@@ -89,10 +92,10 @@
       "h": 70,
       "id": "n",
       "kind": "web",
-      "name": "Open, with a note",
+      "name": "Open, with one note",
       "state": "new",
       "w": 240,
-      "x": 640,
+      "x": 670,
       "y": 130
     },
     {
@@ -103,7 +106,7 @@
       "name": "Left alone",
       "state": "changed",
       "w": 240,
-      "x": 640,
+      "x": 670,
       "y": 240
     },
     {
@@ -112,12 +115,13 @@
       "id": "c",
       "kind": "web",
       "name": "Closed as not planned",
+      "state": "changed",
       "w": 240,
-      "x": 640,
+      "x": 670,
       "y": 350
     }
   ],
-  "text": "Task (title, body, evidence and reason stay here)\nIssue sync (opt-in, tasks.issues.repos) (changed)\nPull request (merged, in the issue's repository?)\nClosed as completed (Done with #N.)\nOpen, with a note (The work on this is finished.) (new)\nLeft alone (the pull request speaks) (changed)\nClosed as not planned (one fixed sentence)\nTask → Issue sync: done or dropped\nIssue sync → Pull request: asks\nIssue sync → Closed as completed: done, merged\nIssue sync → Open, with a note: done, none there (new)\nIssue sync → Left alone: not merged (changed)\nIssue sync → Closed as not planned: dropped",
-  "title": "A task ends, its linked issue follows",
-  "width": 896
+  "text": "Tasks of one issue (title, body, evidence and reason stay here)\nIssue sync (waits while one of them is open) (changed)\nIssue and pull request (merged? note there already?) (changed)\nClosed as completed (Done with #N.)\nOpen, with one note (The work on this is finished.) (new)\nLeft alone (the pull request speaks) (changed)\nClosed as not planned (one fixed sentence) (changed)\nTasks of one issue → Issue sync: all ended (changed)\nIssue sync → Issue and pull request: asks\nIssue sync → Closed as completed: done, merged\nIssue sync → Open, with one note: done, none there (new)\nIssue sync → Left alone: not merged (changed)\nIssue sync → Closed as not planned: all dropped (changed)",
+  "title": "The last task ends, its linked issue follows",
+  "width": 926
 }

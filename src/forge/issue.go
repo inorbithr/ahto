@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -129,6 +130,19 @@ func (c *Client) CommentIssue(ctx context.Context, repo string, n int64, text st
 	body, _ := json.Marshal(map[string]string{"body": text})
 	_, err = send(ctx, c.client(), http.MethodPost, c.api()+path, c.token(ctx).Reveal(), body, nil)
 	return err
+}
+
+// Commented is whether a comment on issue n of the repository key contains text.
+func (c *Client) Commented(ctx context.Context, repo string, n int64, text string) (bool, error) {
+	path, err := issuePath(repo, n, "/comments")
+	if err != nil {
+		return false, err
+	}
+	var talk []ghComment
+	if err := pagesOf(ctx, c, c.api()+path, &talk); err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(talk, func(m ghComment) bool { return strings.Contains(m.Body, text) }), nil
 }
 
 // CloseIssue closes issue n, as completed or as not planned. It is the only close call ahto makes.

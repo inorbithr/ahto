@@ -202,6 +202,7 @@ Rules for every row:
 | 7 | set `done` by hand, its pr is merged in the issue's repository | open | "Done with #N.", then close as completed | the merge shows that the work shipped |
 | 7b | set `done` by hand, it names a pull request of the issue's repository that is not merged, or one is open on the issue | open | nothing | the pull request speaks for itself |
 | 7c | set `done` by hand, no pull request there | open | "The work on this is finished.", the issue stays open | a reader learns that nobody works on it any more (last section) |
+| 7d | set `done` or `dropped` by a person while another task linked to the issue is open | open | nothing yet | the issue is about their work too (last section) |
 | 8 | any other change: comments, edits, `review`, `doing`, reopen of the task, moves | any | nothing | not mirrored |
 
 Echo and loop control: a change made by the actor `forge-sync` is never mirrored back, and a
@@ -859,21 +860,34 @@ in `src/task/forge_sync_test.go`, with a planted word in every field of the task
 
 Not proven live: a close as completed on a real issue.
 
-## Addition (2026-12-28): a task finished without a pull request says so on its issue
+## Addition (2026-12-28): an issue hears once, when the last of its tasks ends
 
 Diagram: art-6fb74a9e2ef7bd03d3cf (artifacts/diagrams/task-sync-what-an-ended-task-does-to-its-issue.json)
 
 Asked: a task that is done without a merged pull request left its issue open and silent, so its readers cannot
 know that the work is over.
 
-Decided: one fixed sentence, "The work on this is finished.", with the same hidden marker as the other two, and the
-issue stays open. The reasons above against closing it still hold: a person closes it.
+Found on the way (main 133ecf99, by a test with two tasks on one issue): dropping one of them closed the issue as not
+planned, and the next pass read that close and dropped the other task, which somebody was still working on. A merge
+that one of them named did the same with `done`.
+
+Decided:
+- While another task linked to the issue is open, nothing is written. The end of the first one waits and is looked at
+  again at each pass; a reopen forgets it.
+- When all of them have ended: a merged pull request of the issue's repository closes it as completed. Else one that
+  is done without a pull request there leaves the fixed sentence "The work on this is finished." and the issue stays
+  open. Only when all were dropped it is closed as not planned.
+- The reasons above against closing an issue without a merge still hold: a person closes it.
 - Nothing is said when the task names a pull request of the issue's repository, or when one is open on the issue.
 - A pull request of another repository is not named: it may be private.
-- `done` said again, for example with more evidence, is not told again. Work taken up and finished again is.
-- A comment whose call fails is not sent again, because it may have arrived. The error is kept on the link.
-- No link from before the update is told: the sync only speaks about a state set after it last looked.
+- The note is said once for an issue. Before it is sent, the sync reads the issue's comments and looks for it. So a second
+  gateway with the same tasks, a second task, a call that failed after the comment had arrived, and a stop in that
+  moment write no second one. Work taken up and finished again is not told again.
+- No state set before the sync last looked is told: an update writes nothing about old tasks.
 
-Built: `IssueSync.finishedNote` and `Store.stateSet` in `src/task/forge_sync.go`. Proof: the 7b cases of `TestMirror`.
+Known limits: two gateways that look in the same seconds can both write the note; the first 1,000 comments are read.
+
+Built: `IssueSync.sayFinished`, `Store.othersOnIssue` in `src/task/forge_sync.go`, `forge.Client.Commented`. Proof: the 7b and
+"two tasks on one issue" cases of `TestMirror`, and its case with a stop and a second gateway.
 
 Not proven live: a comment on a real issue.

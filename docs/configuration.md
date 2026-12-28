@@ -221,7 +221,8 @@ planned drops it, a reopen reopens it. It mirrors three things back: a task a pe
 the issue as not planned; a task set done with a pull request that is merged in the issue's
 repository closes it as completed ("Done with #N."); and a task set done without a pull request
 there leaves it open with the comment "The work on this is finished." While a pull request there
-is not merged, nothing is written. The task's own words, such as its evidence or the reason, never go to the issue.
+is not merged, nothing is written. With several tasks on one issue, all of this waits until the last
+of them has ended. The task's own words, such as its evidence or the reason, never go to the issue.
 The first read of a link only records what the issue looks like; it changes nothing ([RFC 0046](../atlas/rfc/0046-task-to-forge-issue-link.md)).
 
 The node holds the GitHub token and makes the calls itself. It looks for the token in this

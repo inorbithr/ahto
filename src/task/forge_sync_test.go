@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +48,23 @@ func (f *fakeForge) CommentIssue(_ context.Context, _ string, _ int64, text stri
 	}
 	f.comments = append(f.comments, text)
 	return nil
+}
+
+func (f *fakeForge) Commented(_ context.Context, _ string, _ int64, text string) (bool, error) {
+	f.requests++
+	return slices.ContainsFunc(f.comments, func(c string) bool { return strings.Contains(c, text) }), nil
+}
+
+// stoppedForge is a forge whose comment arrives while the gateway is being stopped.
+type stoppedForge struct {
+	*fakeForge
+	stop context.CancelFunc
+}
+
+func (f *stoppedForge) CommentIssue(ctx context.Context, repo string, n int64, text string) error {
+	_ = f.fakeForge.CommentIssue(ctx, repo, n, text)
+	f.stop()
+	return ctx.Err()
 }
 
 func (f *fakeForge) CreateIssue(_ context.Context, _ string, in forge.NewIssue) (int64, string, error) {
@@ -425,7 +443,7 @@ func TestMirror(t *testing.T) {
 		"7b done with evidence alone is noted, the issue stays open": {comments: 1},
 		"7b a pull request of another repository is noted, unnamed":  {pr: "https://github.com/acme/other/pull/12", comments: 1},
 		"7b an open pull request on the issue: nothing is said":      {open: true},
-		"7b a note that fails is not sent again":                     {fail: 1},
+		"7b a note that fails is sent once by a later pass":          {fail: 1, comments: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			st := openStore(t)
@@ -459,6 +477,74 @@ func TestMirror(t *testing.T) {
 			}
 		})
 	}
+	end := func(t *testing.T, st *Store, id string, to taskv1.State, pr string) {
+		t.Helper()
+		if _, err := setState(st, t.Context(), id, to, func(r *taskv1.SetStateRequest) { r.Reason, r.Evidence, r.Pr = "r", []string{"e"}, pr }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		first, second     taskv1.State
+		firstPR, secondPR string
+		issue             string
+		comments          []string // how each begins
+	}{
+		"both dropped":                    {first: taskv1.State_STATE_DROPPED, second: taskv1.State_STATE_DROPPED, issue: "closed_not_planned", comments: []string{"Dropped"}},
+		"both done, one note":             {first: taskv1.State_STATE_DONE, second: taskv1.State_STATE_DONE, issue: "open", comments: []string{noteFinished}},
+		"dropped, then done":              {first: taskv1.State_STATE_DROPPED, second: taskv1.State_STATE_DONE, issue: "open", comments: []string{noteFinished}},
+		"done, then dropped":              {first: taskv1.State_STATE_DONE, second: taskv1.State_STATE_DROPPED, issue: "open", comments: []string{noteFinished}},
+		"dropped, then merged":            {first: taskv1.State_STATE_DROPPED, second: taskv1.State_STATE_DONE, secondPR: pull, issue: "closed_completed", comments: []string{"Done with #12."}},
+		"merged, then dropped: the merge": {first: taskv1.State_STATE_DONE, firstPR: pull, second: taskv1.State_STATE_DROPPED, issue: "closed_completed", comments: []string{"Done with #12."}},
+	} {
+		t.Run("two tasks on one issue, "+name, func(t *testing.T) {
+			st := openStore(t)
+			a, b := linked(t, st, taskv1.State_STATE_BACKLOG), linked(t, st, taskv1.State_STATE_DOING)
+			f := &fakeForge{issue: forge.Issue{State: "open"}, pulls: map[int]string{12: "merged"}}
+			y := syncer(st, f)
+			pass(t, y, "")
+			end(t, st, a.GetId(), c.first, c.firstPR)
+			pass(t, y, "")
+			pass(t, y, "")
+			if got := get(t, st, b.GetId()).GetState(); got != taskv1.State_STATE_DOING || f.issue.State != "open" || len(f.comments) != 0 {
+				t.Fatalf("the other task is %v, the issue %s, comments %q: want doing, open and none", got, f.issue.State, f.comments)
+			}
+			end(t, st, b.GetId(), c.second, c.secondPR)
+			pass(t, y, "")
+			pass(t, y, "")
+			if f.issue.State != c.issue || len(f.comments) != len(c.comments) || !strings.HasPrefix(f.comments[0], c.comments[0]) {
+				t.Errorf("issue %s, comments %q, want %s and %q", f.issue.State, f.comments, c.issue, c.comments)
+			}
+			if x, z := get(t, st, a.GetId()).GetState(), get(t, st, b.GetId()).GetState(); x != c.first || z != c.second {
+				t.Errorf("states %v and %v, want %v and %v", x, z, c.first, c.second)
+			}
+		})
+	}
+	t.Run("a stop while the note is sent, and a second gateway: one note", func(t *testing.T) {
+		st, other := openStore(t), openStore(t)
+		k := linked(t, st, taskv1.State_STATE_BACKLOG)
+		carry := func() {
+			out, err := st.Export(t.Context(), &taskv1.ExportRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := other.Import(t.Context(), &taskv1.ImportRequest{Export: out.GetExport()}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		carry()
+		f := &fakeForge{issue: forge.Issue{State: "open"}}
+		pass(t, syncer(st, f), "")
+		pass(t, syncer(other, f), "")
+		end(t, st, k.GetId(), taskv1.State_STATE_DONE, "")
+		carry()
+		ctx, stop := context.WithCancel(t.Context())
+		_, _ = syncer(st, &stoppedForge{f, stop}).Pass(ctx, "")
+		pass(t, syncer(st, f), "")
+		pass(t, syncer(other, f), "")
+		if len(f.comments) != 1 {
+			t.Errorf("%d comments, want 1: %q", len(f.comments), f.comments)
+		}
+	})
 	t.Run("no word of the task goes out", func(t *testing.T) {
 		for _, state := range []taskv1.State{taskv1.State_STATE_DONE, taskv1.State_STATE_DROPPED} {
 			st := openStore(t)

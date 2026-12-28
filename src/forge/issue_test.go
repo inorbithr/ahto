@@ -55,6 +55,10 @@ func TestGetIssueAndWrites(t *testing.T) {
 			{"event":"cross-referenced","source":{"issue":{"number":3,"html_url":"https://github.com/other/x/pull/3","state":"open","pull_request":{},"repository":{"full_name":"other/x"}}}}]`)
 	})
 	mux.HandleFunc("/repos/acme/app/issues/7/comments", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, `[{"body":"one"},{"body":"two words\n\n<!-- x -->"}]`)
+			return
+		}
 		b, _ := io.ReadAll(r.Body)
 		writes = append(writes, r.Method+" "+string(b))
 		w.WriteHeader(http.StatusCreated)
@@ -76,6 +80,11 @@ func TestGetIssueAndWrites(t *testing.T) {
 	}
 	if _, err := c.GetIssue(context.Background(), "github.com/acme/app", 8); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a pull request read as an issue: %v, want ErrNotFound", err)
+	}
+	for text, want := range map[string]bool{"words\n\n<!-- x": true, "three": false} {
+		if got, err := c.Commented(context.Background(), "github.com/acme/app", 7, text); err != nil || got != want {
+			t.Errorf("Commented(%q) = %v, %v, want %v", text, got, err, want)
+		}
 	}
 	if err := c.CommentIssue(context.Background(), "github.com/acme/app", 7, "hi"); err != nil {
 		t.Fatal(err)
