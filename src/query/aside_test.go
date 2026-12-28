@@ -72,6 +72,7 @@ func TestHighAsideShownByDefault(t *testing.T) {
 	ownCrit := Finding{Kind: KindDependency, Severity: "critical", ID: "B", Aside: AsideAcceptedByProject}
 	ownMedium := Finding{Kind: KindDependency, Severity: "medium", ID: "C", Aside: AsideAcceptedByProject}
 	ownNone := Finding{Kind: KindDependency, ID: "D", Aside: AsideAcceptedByProject}
+	ownOdd := Finding{Kind: KindDependency, Severity: "severe", ID: "E", Aside: AsideAcceptedByProject} // no word of ours: counted all the same
 	for _, c := range []struct {
 		f           Finding
 		def, listed bool
@@ -93,7 +94,7 @@ func TestHighAsideShownByDefault(t *testing.T) {
 	for want, fs := range map[string][]Finding{
 		"2 accepted by the project's own list (1 medium, 1 not rated), listed, not counted":        {ownNone, ownMedium},
 		"3 accepted by the project's own list (1 critical, 1 high, 1 medium), listed, not counted": {ownMedium, ownCrit, ownHigh},
-		"1 accepted by the project's own list (1 not rated), listed, not counted":                  {ownNone},
+		"2 accepted by the project's own list (2 not rated), listed, not counted":                  {ownNone, ownOdd},
 	} {
 		a := &Analysis{Manifests: []ManifestStatus{{Path: "Cargo.lock"}}, Findings: fs}
 		g, why := a.Grade() // nothing else is left to count

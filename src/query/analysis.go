@@ -318,8 +318,17 @@ func (a *Analysis) grade(graded []Finding) (grade, reason string) {
 // rated". Only the worst one beside the total reads as if all of them were that bad.
 func perSeverity(n map[string]int) string {
 	parts := make([]string, 0, len(n))
-	n["unknown"] += n[""] // a finding with no severity is not rated either
-	for _, s := range advisory.Severities() {
+	known := advisory.Severities()
+	for s, c := range n {
+		if slices.Contains(known, s) {
+			continue
+		}
+		if s = strings.ToLower(s); !slices.Contains(known, s) { // none, or a word ahto does not know: the parts still add up
+			s = "unknown"
+		}
+		n[s] += c
+	}
+	for _, s := range known {
 		if n[s] == 0 {
 			continue
 		}

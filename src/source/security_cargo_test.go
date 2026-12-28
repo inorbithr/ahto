@@ -212,6 +212,13 @@ done
 		!strings.HasPrefix(shown[0].GetAsideReason(), "ci/do-audit.sh:") {
 		t.Errorf("accepted and shown = %v", shown)
 	}
+	for _, name := range []string{"ed-ward", "Ed_ward", "ed_ward"} { // the list of advisories takes each spelling too
+		var al securityv1.SearchAdvisoriesResponse
+		f.rest(t, "/v1/security/advisories", url.Values{"package": {name}}, &al)
+		if as := al.GetAdvisories(); len(as) != 1 || as[0].GetId() != "RUSTSEC-2026-0006" {
+			t.Errorf("advisories of %s = %v", name, as)
+		}
+	}
 	// The shown row is in no count: the list's numbers are the posture's graded ones.
 	sum := func(fs []*securityv1.Facet) (n int64) {
 		for _, x := range fs {

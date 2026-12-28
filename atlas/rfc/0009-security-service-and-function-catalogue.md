@@ -1389,7 +1389,8 @@ Decided:
   same words for what the project's own list accepts. The grade's rule does not change, nor does the sentence about known
   exploited flaws.
 - `deps.NormalName` takes `-` and `_` of a crate as one, and ignores case. crates.io accepts no second crate that differs
-  only in that, so no foreign crate can match. The query compares by the same rule.
+  only in that, so no foreign crate can match. The query compares by the same rule, and so does the package filter of the
+  advisories (`ahto security advisories --package`), for crates.io and for PyPI, where it had the same gap.
 
 Not in this change: a severity word from GitHub can stand beside an older CVSS 3 score ("High 5.9"), and CVSS 4 is not
 scored, so some critical findings show no number. Packages a project marks as development-only get a count of their own later.

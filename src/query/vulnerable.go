@@ -194,8 +194,8 @@ ev AS (SELECT advisory_id, affected_idx, range_idx, idx, ecosystem, package, ran
   FROM advisory_versions WHERE ecosystem IN (SELECT eco FROM k))
 SELECT ev.advisory_id, ev.affected_idx, ev.range_idx, ev.ecosystem, ev.package, ev.range_type, ev.event, ev.value, ev.version, ev.informational
 FROM ev JOIN k ON k.eco = ev.ecosystem
-  AND k.pkg = CASE WHEN ev.ecosystem = 'PyPI' THEN regexp_replace(lower(ev.package), '[-_.]+', '-', 'g')
-    WHEN ev.ecosystem = 'crates.io' THEN replace(lower(ev.package), '_', '-') ELSE lower(ev.package) END
+  AND k.pkg = CASE ev.ecosystem WHEN 'PyPI' THEN ` + pypiNameSQL("ev.package") + `
+    WHEN 'crates.io' THEN ` + crateNameSQL("ev.package") + ` ELSE lower(ev.package) END
 ORDER BY ev.advisory_id, ev.affected_idx, ev.range_idx NULLS LAST, ev.idx`
 	byAdv := map[string]map[int64]*affectedEntry{}
 	err := e.Each(ctx, q, []any{strings.Join(keys, "\n")}, func(r []any) error {
