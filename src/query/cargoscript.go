@@ -1,465 +1,260 @@
 package query
 
-// What a script or CI file says to `cargo audit --ignore`. This is no shell interpreter:
-// two forms are recognised, and everything else applies nothing and is named in a warning.
-//
-// Direct: a `cargo audit ... --ignore ID` command with literal ids, in a file that never
-// changes directory and names no lock file, governs the root Cargo.lock.
-//
-// Per lock file: arrays of --ignore arguments, a loop over `git ls-files` of the lock
-// files, a case on the loop variable whose arms (a literal path or *) each only copy one
-// array, and in the loop `cargo audit` in the lock file's directory with that copy.
+// What a script says to `cargo audit --ignore`. A script is a program, and what it does
+// cannot be read from its text in general. So exactly one form is applied, line by line, the
+// one of auditHead to auditTail: lists of --ignore arguments, and a loop over the lock files
+// that gives each one list. Only the names of its variables, the ids, the arms and comments
+// may differ. Any other script or CI file that ignores advisories applies nothing and is
+// named in a warning: .cargo/audit.toml holds the same list as data.
 
 import (
 	"bytes"
-	"errors"
-	"fmt"
 	"path"
 	"regexp"
 	"slices"
 	"strings"
 )
 
-type shWord struct {
-	text string // as written, quotes kept
-	line int
-}
-
-// shStmt is one command: its words, and the separator that ended it. An array assignment
-// is one statement: the name with "=" or "+=" and the array's words.
-type shStmt struct {
-	words []shWord
-	array []shWord
-	isArr bool
-	end   string // "\n", ";", ";;", "&&", "||", "|", "(", ")" or ""
-}
-
-func (s *shStmt) word(i int) string {
-	if i < len(s.words) {
-		return s.words[i].text
-	}
-	return ""
-}
-
-// shStatements splits a file into commands. Quotes and $( ) keep a word whole, a
-// backslash at a line's end joins it with the next, comments are dropped.
-func shStatements(data []byte) []shStmt {
-	var out []shStmt
-	var st shStmt
-	var w []byte
-	line, wline, depth := 1, 1, 0
-	inArray := false
-	var quote byte
-	flushWord := func() {
-		if len(w) == 0 {
-			return
-		}
-		if inArray {
-			st.array = append(st.array, shWord{string(w), wline})
-		} else {
-			st.words = append(st.words, shWord{string(w), wline})
-		}
-		w = w[:0]
-	}
-	flush := func(end string) {
-		flushWord()
-		if inArray {
-			return
-		}
-		if len(st.words) > 0 || end == ";;" {
-			st.end = end
-			out = append(out, st)
-		}
-		st = shStmt{}
-	}
-	put := func(c ...byte) {
-		if len(w) == 0 {
-			wline = line
-		}
-		w = append(w, c...)
-	}
-	for i := 0; i < len(data); i++ {
-		c := data[i]
-		var next byte
-		if i+1 < len(data) {
-			next = data[i+1]
-		}
-		switch {
-		case c == '\n':
-			line++
-			// A quote does not run over a line end here: a stray one must not hide a file.
-			quote, depth = 0, 0
-			flush("\n")
-		case c == '\\' && quote != '\'':
-			if next == '\n' {
-				line++
-				i++
-				flushWord()
-				continue
-			}
-			put(c, next)
-			i++
-		case quote != 0:
-			put(c)
-			if c == quote {
-				quote = 0
-			}
-		case c == '"' || c == '\'':
-			put(c)
-			quote = c
-		case c == '$' && next == '(':
-			put(c, next)
-			depth++
-			i++
-		case depth > 0:
-			put(c)
-			switch c {
-			case '(':
-				depth++
-			case ')':
-				depth--
-			}
-		case c == ' ' || c == '\t' || c == '\r':
-			flushWord()
-		case c == '#' && len(w) == 0:
-			for i+1 < len(data) && data[i+1] != '\n' {
-				i++
-			}
-		case c == '(' && len(st.words) == 0 && !inArray && len(w) > 1 && w[len(w)-1] == '=':
-			flushWord()
-			inArray, st.isArr = true, true
-		case c == ')' && inArray:
-			flushWord()
-			inArray = false
-		case c == ';' && next == ';':
-			flush(";;")
-			i++
-		case (c == '&' && next == '&') || (c == '|' && next == '|'):
-			flush(string([]byte{c, next}))
-			i++
-		case c == ';' || c == '|' || c == '(' || c == ')':
-			flush(string(c))
-		default:
-			put(c)
-		}
-	}
-	inArray = false
-	flush("")
-	return out
-}
-
-// auditAt is the index of the word "audit" of a cargo audit command, or -1.
-func auditAt(s *shStmt) int {
-	for i, w := range s.words {
-		switch w.text {
-		case "echo", "printf":
-			return -1
-		case "cargo", "cargo-audit":
-			j := i + 1
-			if strings.HasPrefix(s.word(j), "+") {
-				j++
-			}
-			if s.word(j) == "audit" {
-				return j
-			}
-		}
-	}
-	return -1
-}
-
-// ignores returns the ids of the --ignore arguments of words.
-func ignores(ws []shWord) (ids []shWord) {
-	for i := 0; i < len(ws); i++ {
-		v, ok := strings.CutPrefix(ws[i].text, "--ignore=")
-		line := ws[i].line
-		if !ok {
-			if ws[i].text != "--ignore" || i+1 >= len(ws) {
-				continue
-			}
-			i++
-			v, line = ws[i].text, ws[i].line
-		}
-		if id := strings.Trim(v, `"'`); rustsecID.MatchString(id) {
-			ids = append(ids, shWord{id, line})
-		}
-	}
-	return ids
-}
+// The form, without comments, blank lines and indentation. <name> is a variable: the same at
+// every place, and no two the same. Between the head and the loop stand the lists, between
+// the loop and the tail the case arms.
+var (
+	auditHead = strings.Split(`#!/usr/bin/env bash
+set -e
+<here>="$(dirname "$0")"
+<root>="$(readlink -f "${<here>}/..")"
+cd "${<root>}"
+<filter>="grep -Ev '│|└|├|─'"
+while [[ -n $1 ]]; do
+if [[ $1 = "--display-dependency-trees" ]]; then
+<filter>="cat"
+shift
+fi
+done`, "\n")
+	auditLoop = strings.Split(`<locks>="$(git ls-files ':**Cargo.lock')"
+for <lock> in $<locks>; do
+<args>=()
+case "$<lock>" in`, "\n")
+	auditTail = strings.Split(`esac
+echo "--- [$<lock>]: cargo audit ${<args>[*]}"
+set +e
+(
+cd "$(dirname "$<lock>")"
+cargo audit --color always "${<args>[@]}" </dev/null
+) | $<filter>
+<status>=("${PIPESTATUS[@]}")
+set -e
+<code>="${<status>[0]}"
+if [[ $<code> -ne 0 ]]; then
+exit "$<code>"
+fi
+done`, "\n")
+)
 
 var (
-	ignoreInText = regexp.MustCompile(`--ignore[ =\t]+["']?RUSTSEC-`)
-	movesAway    = regexp.MustCompile(`(^|[\s;&|("'])(cd|pushd)\s|working-directory|(^|\s)make\s+-C\s`)
-	lsLocks      = regexp.MustCompile(`\$\(\s*git ls-files (?:-- )?(['"])(?::\*\*|\*)Cargo\.lock(['"])\s*\)`)
-	arrayName    = regexp.MustCompile(`^([A-Za-z_]\w*)(\+?)=$`)
-	wholeArray   = regexp.MustCompile(`^"\$\{([A-Za-z_]\w*)\[@\]\}"$`)
+	ignoreInText = regexp.MustCompile(`--ignore[ =\t]+["']?(RUSTSEC-\d{4}-\d{4,})`)
+	ignoreLine   = regexp.MustCompile(`^--ignore (RUSTSEC-\d{4}-\d{4,})([ \t]+#.*)?$`)
+	listStart    = regexp.MustCompile(`^([a-z_][a-z0-9_]*)=\($`)
+	armList      = regexp.MustCompile(`^([a-z_][a-z0-9_]*)=\("\$\{([a-z_][a-z0-9_]*)\[@\]\}"\)$`)
+	// plainPath is a path that an unquoted $variable and git's output leave as it is.
+	plainPath = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._/-]*$`)
 )
+
+// auditScript reads the lines of a script against the form.
+type auditScript struct {
+	lines []string // of the file
+	at    int      // index of the next line to read
+	names map[string]string
+}
+
+// next is the next line that is no comment and not empty, without its indentation, and its
+// number from 1. The first line is one: it says which shell runs the file.
+func (s *auditScript) next() (string, int) {
+	for s.at < len(s.lines) {
+		line := strings.Trim(s.lines[s.at], " \t")
+		s.at++
+		if line != "" && (line[0] != '#' || s.at == 1) {
+			return line, s.at
+		}
+	}
+	return "", s.at
+}
+
+// name binds a variable of the form to the name it has in the script.
+func (s *auditScript) name(as, name string) bool {
+	if have, ok := s.names[as]; ok {
+		return have == name
+	}
+	for _, other := range s.names {
+		if other == name {
+			return false
+		}
+	}
+	s.names[as] = name
+	return name != ""
+}
+
+// match says whether line is the line form of the form.
+func (s *auditScript) match(form, line string) bool {
+	for {
+		fixed, rest, variable := strings.Cut(form, "<")
+		// "</dev/null" is the one < of the form that starts no variable.
+		if variable && strings.HasPrefix(rest, "/") {
+			return line == form
+		}
+		var ok bool
+		if line, ok = strings.CutPrefix(line, fixed); !ok {
+			return false
+		}
+		if !variable {
+			return line == ""
+		}
+		as, after, _ := strings.Cut(rest, ">")
+		end := 0
+		for end < len(line) && (line[end] == '_' || line[end] >= 'a' && line[end] <= 'z' || end > 0 && line[end] >= '0' && line[end] <= '9') {
+			end++
+		}
+		if !s.name(as, line[:end]) {
+			return false
+		}
+		line, form = line[end:], after
+	}
+}
+
+func (s *auditScript) all(form []string) bool {
+	for _, f := range form {
+		if line, _ := s.next(); !s.match(f, line) {
+			return false
+		}
+	}
+	return true
+}
+
+// auditArm is a case arm: a lock file or *, and the list it takes.
+type auditArm struct{ lock, list string }
+
+// read returns the lists by name, with the line of each id, and the arms, the last one *.
+func (s *auditScript) read() (lists map[string]map[string]int, arms []auditArm, ok bool) {
+	if !s.all(auditHead) {
+		return nil, nil, false
+	}
+	lists = map[string]map[string]int{}
+	for {
+		at := s.at
+		line, _ := s.next()
+		m := listStart.FindStringSubmatch(line)
+		if m == nil {
+			s.at = at
+			break
+		}
+		if !s.name("list "+m[1], m[1]) || lists[m[1]] != nil || len(lists) >= 100 {
+			return nil, nil, false
+		}
+		ids := map[string]int{}
+		for {
+			line, n := s.next()
+			if line == ")" {
+				break
+			}
+			id := ignoreLine.FindStringSubmatch(line)
+			if id == nil {
+				return nil, nil, false
+			}
+			if ids[id[1]] == 0 {
+				ids[id[1]] = n
+			}
+		}
+		lists[m[1]] = ids
+	}
+	if !s.all(auditLoop) {
+		return nil, nil, false
+	}
+	for len(arms) == 0 || arms[len(arms)-1].lock != "*" {
+		line, _ := s.next()
+		lock, isArm := strings.CutSuffix(line, ")")
+		line, _ = s.next()
+		m := armList.FindStringSubmatch(line)
+		end, _ := s.next()
+		if !isArm || m == nil || m[1] != s.names["args"] || lists[m[2]] == nil || end != ";;" {
+			return nil, nil, false
+		}
+		arms = append(arms, auditArm{lock, m[2]})
+	}
+	if !s.all(auditTail) {
+		return nil, nil, false
+	}
+	line, _ := s.next()
+	return lists, arms, line == ""
+}
 
 // script reads one script or CI file's cargo audit --ignore arguments.
 func (l *acceptedLists) script(file string, data []byte) {
-	if !ignoreInText.Match(data) || !bytes.Contains(data, []byte("audit")) {
+	if !bytes.Contains(data, []byte("--ignore")) || !bytes.Contains(data, []byte("audit")) || !ignoreInText.Match(data) {
 		return
 	}
-	lines := strings.Split(string(data), "\n")
-	code := make([]string, len(lines))
-	for i := range lines {
-		code[i], _ = cutComment(lines[i])
-	}
-	if !ignoreInText.MatchString(strings.Join(code, "\n")) {
-		return
-	}
-	stmts := shStatements(data)
-	used := map[int]bool{} // lines of the --ignore arguments read
-	entry := func(lock string, id shWord) {
-		used[id.line] = true
-		l.add(lock, id.text, accepted{file, id.line, note(lines, min(id.line, len(lines)), "")})
-	}
-	looped, err := l.perLock(stmts, entry)
-	if err != nil {
-		l.warn("%s: its cargo audit --ignore arguments are not applied: %v", file, err)
-		return
-	}
-	stays := !movesAway.MatchString(strings.Join(code, "\n"))
-	for i := range stmts {
-		s := &stmts[i]
-		at := auditAt(s)
-		if at < 0 || looped[i] {
-			continue
+	s := &auditScript{lines: strings.Split(string(data), "\n"), names: map[string]string{}}
+	lists, arms, ok := s.read()
+	// The form changes to the directory above the script's: that has to be the root.
+	ok = ok && !l.scripted && path.Dir(path.Dir(file)) == "." && path.Dir(file) != "."
+	of := map[string]string{} // lock file to list
+	for _, a := range arms {
+		if a.lock == "*" {
+			break
 		}
-		args := s.words[at+1:]
-		ids := ignores(args)
-		if len(ids) == 0 {
-			continue
+		if !l.locks[a.lock] || !plainPath.MatchString(a.lock) {
+			ok = false
+			break
 		}
-		if !stays || slices.ContainsFunc(args, func(w shWord) bool {
-			return w.text == "-f" || w.text == "--file" || strings.HasPrefix(w.text, "--file=")
-		}) {
-			l.warn("%s:%d: cargo audit --ignore is not applied: the file changes directory or names a lock file, so which one it governs is not certain", file, s.words[at].line)
-			for _, id := range ids {
-				used[id.line] = true
+		if _, first := of[a.lock]; !first {
+			of[a.lock] = a.list
+		}
+	}
+	if !ok {
+		l.notApplied(file, s.lines)
+		return
+	}
+	l.scripted = true
+	entries := map[string]map[string]*accepted{}
+	for name, ids := range lists {
+		m := map[string]*accepted{}
+		for id, n := range ids {
+			if l.room(file) {
+				m[id] = newAccepted(file, n, note(s.lines, n))
 			}
-			continue
 		}
-		for _, id := range ids {
-			entry("Cargo.lock", id)
-		}
+		entries[name] = m
 	}
-	for i, c := range code {
-		if ignoreInText.MatchString(c) && !used[i+1] {
-			l.warn("%s:%d: this --ignore is in no form that is read, it is not applied", file, i+1)
-			return
+	for lock := range l.locks {
+		list, named := of[lock]
+		if !named {
+			if !plainPath.MatchString(lock) {
+				continue // the loop's words are not this path
+			}
+			list = arms[len(arms)-1].list
 		}
+		l.by[lock] = append(l.by[lock], entries[list])
 	}
 }
 
-// perLock recognises the loop over the lock files with a case on the loop variable. looped
-// marks the cargo audit statements it accounts for. A file with a case on a lock file that
-// is not exactly the form is refused: which list covers what is then not certain.
-func (l *acceptedLists) perLock(stmts []shStmt, entry func(string, shWord)) (looped map[int]bool, err error) {
-	start, loopVar := -1, ""
-	lists := map[string]bool{} // variables that hold the lock files
-	for i := range stmts {
-		s := &stmts[i]
-		if m := lsLocks.FindStringIndex(s.word(0)); m != nil {
-			if name, v, ok := strings.Cut(s.word(0), "="); ok && strings.Trim(v, `"`) == s.word(0)[m[0]:m[1]] {
-				lists[name] = true
-			}
-		}
-		if s.word(0) == "for" && s.word(2) == "in" && len(s.words) == 4 {
-			src := strings.Trim(s.word(3), `"`)
-			name := strings.Trim(strings.TrimPrefix(src, "$"), "{}")
-			if lsLocks.FindString(src) == src && src != "" || strings.HasPrefix(src, "$") && lists[name] {
-				if start >= 0 {
-					return nil, errors.New("more than one loop over the lock files")
-				}
-				start, loopVar = i, s.word(1)
-			}
-		}
-	}
-	if start < 0 {
-		return nil, nil
-	}
-	end, depth := -1, 0
-	for i := start; i < len(stmts) && end < 0; i++ {
-		switch stmts[i].word(0) {
-		case "for", "while", "until":
-			depth++
-		case "done":
-			if depth--; depth == 0 {
-				end = i
-			}
-		}
-	}
-	if end < 0 {
-		return nil, errors.New("the loop over the lock files has no end")
-	}
-	isVar := func(w string) bool { return w == `"$`+loopVar+`"` || w == `"${`+loopVar+`}"` }
-
-	// The case: each arm's patterns and the one array it copies ("" for an empty list).
-	type arm struct {
-		patterns []string
-		array    string
-	}
-	var arms []arm
-	copyVar, inCase, closed := "", false, false
-	var cur *arm
-	body := map[int]bool{}
-	for i := start + 1; i < end; i++ {
-		s := &stmts[i]
-		if !inCase {
-			if s.word(0) == "case" && isVar(s.word(1)) {
-				if closed || s.word(2) != "in" || len(s.words) > 4 {
-					return nil, errors.New("the case on the lock file is not read")
-				}
-				inCase = true
-				if len(s.words) == 4 { // `case "$f" in path)` on one line
-					cur = &arm{patterns: []string{s.word(3)}}
-					if s.end == "|" {
-						return nil, errors.New("the case on the lock file is not read")
-					}
-				}
-			}
+// notApplied names the ids that a script ignores in a form that is not read.
+func (l *acceptedLists) notApplied(file string, lines []string) {
+	var ids []string
+	seen := map[string]bool{}
+	for _, line := range lines {
+		if !strings.Contains(line, "--ignore") {
 			continue
 		}
-		body[i] = true
-		switch {
-		case s.word(0) == "esac":
-			if cur != nil {
-				arms = append(arms, *cur)
-				cur = nil
-			}
-			inCase, closed = false, true
-		case cur == nil || cur.patterns[len(cur.patterns)-1] == "|":
-			if len(s.words) != 1 || (s.end != ")" && s.end != "|") {
-				return nil, errors.New("a case arm is not a literal path or *")
-			}
-			if cur == nil {
-				cur = &arm{}
-			} else {
-				cur.patterns = cur.patterns[:len(cur.patterns)-1]
-			}
-			cur.patterns = append(cur.patterns, s.word(0))
-			if s.end == "|" {
-				cur.patterns = append(cur.patterns, "|")
-			}
-		case len(s.words) == 0 && s.end == ";;":
-			arms = append(arms, *cur)
-			cur = nil
-		default:
-			m := arrayName.FindStringSubmatch(s.word(0))
-			if m == nil || !s.isArr || len(s.words) != 1 || m[2] != "" || cur.array != "" || (copyVar != "" && copyVar != m[1]) {
-				return nil, errors.New("a case arm does more than copy one list")
-			}
-			copyVar = m[1]
-			switch {
-			case len(s.array) == 0:
-				cur.array = "-"
-			case len(s.array) == 1 && wholeArray.MatchString(s.array[0].text):
-				cur.array = wholeArray.FindStringSubmatch(s.array[0].text)[1]
-			default:
-				return nil, errors.New("a case arm does more than copy one list")
-			}
-			if s.end == ";;" {
-				arms = append(arms, *cur)
-				cur = nil
+		code, _ := cutComment(line)
+		for _, m := range ignoreInText.FindAllStringSubmatch(code, -1) {
+			if !seen[m[1]] {
+				seen[m[1]] = true
+				ids = append(ids, m[1])
 			}
 		}
 	}
-	if !closed || copyVar == "" {
-		return nil, errors.New("a loop over the lock files with no case that chooses the list")
+	if len(ids) == 0 {
+		return
 	}
-
-	// The command in the loop, with the copy, in the lock file's directory.
-	looped = map[int]bool{}
-	var common []shWord
-	inDir := false
-	for i := start + 1; i < end; i++ {
-		s := &stmts[i]
-		if body[i] {
-			continue
-		}
-		name := strings.TrimRight(strings.SplitN(s.word(0), "=", 2)[0], "+")
-		if strings.Contains(s.word(0), "=") && (name == loopVar || (name == copyVar && (!s.isArr || len(s.array) != 0))) {
-			return nil, fmt.Errorf("%s is set again in the loop", name)
-		}
-		if s.word(0) == "cd" {
-			inDir = s.word(1) == `"$(dirname "$`+loopVar+`")"` || s.word(1) == `"$(dirname "${`+loopVar+`}")"`
-			if !inDir {
-				return nil, errors.New("the loop changes to another directory than the lock file's")
-			}
-		}
-		if at := auditAt(s); at >= 0 {
-			args := s.words[at+1:]
-			if !inDir || !slices.ContainsFunc(args, func(w shWord) bool { return w.text == `"${`+copyVar+`[@]}"` }) ||
-				slices.ContainsFunc(args, func(w shWord) bool { return w.text == "-f" || strings.HasPrefix(w.text, "--file") }) {
-				return nil, errors.New("cargo audit in the loop is not run with the list in the lock file's directory")
-			}
-			looped[i] = true
-			common = append(common, ignores(args)...)
-		}
-	}
-	if len(looped) == 0 {
-		return nil, errors.New("no cargo audit in the loop over the lock files")
-	}
-
-	// The arrays, each set once and literal.
-	arrays := map[string][]shWord{}
-	for i := range stmts {
-		s := &stmts[i]
-		m := arrayName.FindStringSubmatch(s.word(0))
-		if m == nil || body[i] || !slices.ContainsFunc(arms, func(a arm) bool { return a.array == m[1] }) {
-			continue
-		}
-		if _, twice := arrays[m[1]]; twice || m[2] != "" || !s.isArr || i > start {
-			return nil, fmt.Errorf("the list %s is set more than once or not as a list before the loop", m[1])
-		}
-		if slices.ContainsFunc(s.array, func(w shWord) bool { return strings.ContainsAny(w.text, "$`") }) {
-			return nil, fmt.Errorf("the list %s is not literal", m[1])
-		}
-		arrays[m[1]] = s.array
-	}
-
-	// Which locks each arm names. A literal path must be a lock file of the tree: else the
-	// loop may run from another directory than the root.
-	named := map[string]bool{}
-	star := -1
-	for i, a := range arms {
-		if a.array != "" && a.array != "-" && arrays[a.array] == nil {
-			return nil, fmt.Errorf("the list %s is not found", a.array)
-		}
-		for _, p := range a.patterns {
-			switch q := strings.Trim(p, `"'`); {
-			case p == "*" && i == len(arms)-1:
-				star = i
-			case strings.ContainsAny(q, "*?[$") || path.Base(q) != "Cargo.lock" || !slices.Contains(l.locks, q):
-				return nil, fmt.Errorf("the case arm %s is not a lock file of this commit", p)
-			}
-		}
-	}
-	use := func(lock string, a arm) {
-		for _, id := range ignores(arrays[a.array]) {
-			entry(lock, id)
-		}
-		for _, id := range common {
-			entry(lock, id)
-		}
-	}
-	for _, a := range arms {
-		for _, p := range a.patterns {
-			if q := strings.Trim(p, `"'`); p != "*" && !named[q] {
-				named[q] = true
-				use(q, a)
-			}
-		}
-	}
-	if star >= 0 {
-		if len(named) == 0 && slices.ContainsFunc(stmts[:start], func(s shStmt) bool { return s.word(0) == "cd" }) {
-			return nil, errors.New("the directory the loop runs from is not certain")
-		}
-		for _, lock := range l.locks {
-			if !named[lock] {
-				use(lock, arms[star])
-			}
-		}
-	}
-	return looped, nil
+	slices.Sort(ids)
+	l.warn("%s also ignores %d advisories for cargo audit (%s); ahto does not apply them from a script. Put them into .cargo/audit.toml, which cargo audit reads too", file, len(ids), some(ids, ", "))
 }

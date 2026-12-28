@@ -1316,22 +1316,25 @@ Decided:
   lapses when a fix is known. A KEV-listed advisory is never set aside by a cargo list.
 - **Scope is proven or the entry is not applied.** `.cargo/audit.toml` and `deny.toml` govern the
   `Cargo.lock` of the same folder. A finding is set aside only when every shipped lock file that
-  holds the package is covered. A script is not interpreted. Two forms are read:
-  1. `cargo audit ... --ignore ID` written literally, with no `-f` or `--file`, in a file that
-     never changes directory: the root `Cargo.lock`.
-  2. agave's form: literal arrays set once before a loop over `git ls-files` of the `Cargo.lock`
-     files; a `case` whose arms are literal lock paths, or a final `*`, and only pick an array or
-     empty it; `cd "$(dirname ...)"`; and `cargo audit` with the picked array. Each literal arm
-     must name a lock file in the tree.
-  Anything else applies nothing from that script and is a warning in the posture.
+  holds the package is covered. A finding folded from
+  several RustSec records needs all of them on the list, for cargo audit names each.
+- **A script is applied in one exact form only, agave's.** What a script does cannot be read from
+  its text in general: a review found 13 shell forms (a branch or function that never runs, a here
+  document, `env -C`, a second `cargo audit`, `continue` before the case and others) and 3 YAML forms
+  where an earlier reader set aside more than cargo audit ignores. So the file is compared line by
+  line with the form in `src/query/cargoscript.go`: every line is known, and only the names of the
+  variables, the ids, the case arms and comments may differ. The script has to stand in a folder of
+  the root, for the form changes to the folder above it. Every other script or CI file that ignores
+  advisories applies nothing and gives one warning that names its ids and says to put them into
+  `.cargo/audit.toml`, where the same list is data. At most one script of a commit is applied.
 - Lists are read at the graded commit, only when a finding could use them, up to 200 files of
-  1 MiB and 10,000 entries each. A broken file is a warning. An unknown id is no error. Text from
+  1 MiB, 8 MiB in all, and 10,000 entries. Lock files share a list, so the work grows with the size
+  of the files and not with ids times lock files (`TestAcceptedIsBounded`). A broken file is a warning. An unknown id is no error. Text from
   the repository is cleaned like other repository text, with its file and line.
 
 Not read: `~/.cargo/audit.toml`; a `deny.toml` given with `--config` from another folder, or
 governing the members of a workspace from its root; ISO duration expiry (the entry is warned
-and not applied); entries with `allow`; glob arms of a `case`; variables other than the arrays
-above; scripts outside `ci`, `scripts`, `.github`, `.ci`, `.circleci`, `.buildkite` and the root
+and not applied); entries with `allow`; scripts outside `ci`, `scripts`, `.github`, `.ci`, `.circleci`, `.buildkite` and the root
 (plus the root `Makefile`, `justfile` and `.gitlab-ci.yml`).
 
 A gateway in public mode never writes its own lake: `ahto security sync` does, from the timer the

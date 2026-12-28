@@ -58,7 +58,24 @@ func TestCargoAside(t *testing.T) {
 	gittest.Commit(t, w, "Cargo.lock", lock("paste", "rand", "url", "idna", "ed", "kevone"), "root")
 	gittest.Commit(t, w, "ci/xtask/Cargo.lock", lock("rsa", "url"), "xtask")
 	gittest.Commit(t, w, "ci/do-audit.sh", `#!/usr/bin/env bash
+
+set -e
+
+here="$(dirname "$0")"
+src_root="$(readlink -f "${here}/..")"
+
 cd "${src_root}"
+
+# cargo-audit has no way to do this nicely
+dep_tree_filter="grep -Ev '│|└|├|─'"
+
+while [[ -n $1 ]]; do
+  if [[ $1 = "--display-dependency-trees" ]]; then
+    dep_tree_filter="cat"
+    shift
+  fi
+done
+
 default_args=(
   # no fixed upgrade for us
   --ignore RUSTSEC-2026-0005
@@ -71,20 +88,32 @@ xtask_args=(
   --ignore RUSTSEC-2026-0006
 )
 lock_files="$(git ls-files ':**Cargo.lock')"
+
 for lock_file in $lock_files; do
   args=()
   case "$lock_file" in
-    ci/xtask/Cargo.lock)
-      args=("${xtask_args[@]}")
-      ;;
-    *)
-      args=("${default_args[@]}")
-      ;;
+  ci/xtask/Cargo.lock)
+    args=("${xtask_args[@]}")
+    ;;
+  *)
+    args=("${default_args[@]}")
+    ;;
   esac
+
+  echo "--- [$lock_file]: cargo audit ${args[*]}"
+
+  set +e
   (
     cd "$(dirname "$lock_file")"
-    cargo audit "${args[@]}"
-  )
+    cargo audit --color always "${args[@]}" </dev/null
+  ) | $dep_tree_filter
+  pipeline_status=("${PIPESTATUS[@]}")
+  set -e
+
+  exit_code="${pipeline_status[0]}"
+  if [[ $exit_code -ne 0 ]]; then
+    exit "$exit_code"
+  fi
 done
 `, "audit")
 	gittest.Commit(t, w, "deny.toml", "[advisories\n", "broken")

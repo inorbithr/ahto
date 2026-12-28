@@ -116,13 +116,14 @@ written there.
 |---|---|
 | `.cargo/audit.toml`, `[advisories] ignore` | the `Cargo.lock` beside the `.cargo` folder |
 | `deny.toml`, `[advisories] ignore` | the `Cargo.lock` in the same folder |
-| `cargo audit --ignore ID` in a script or CI file | the root `Cargo.lock`, when the file never changes directory and the command names no other file |
-| the same, with arrays chosen by `case` in a loop over `git ls-files` of the lock files | the lock files each arm names |
+| a script like agave's `ci/do-audit.sh`, line for line | the lock files each arm of its `case` names |
 
-Scripts are looked for under `ci`, `scripts`, `.github`, `.ci`, `.circleci` and `.buildkite`, as
-`*.sh` at the root, and in the root `Makefile`, `justfile` and `.gitlab-ci.yml`. They are not run
-or interpreted: an `--ignore` whose lock file is not certain is not applied, and `posture` warns
-with the file and line.
+Prefer `.cargo/audit.toml`: `cargo audit` reads it too. A script is not run or interpreted. One
+form is known, with lists of `--ignore` and a loop over the lock files, and only names of
+variables, ids, arms and comments may differ from it. Any other script or CI file that passes
+`--ignore` to `cargo audit` applies nothing, and `posture` warns with the file and its ids. Such
+files are looked for under `ci`, `scripts`, `.github`, `.ci`, `.circleci` and `.buildkite`, as
+`*.sh` at the root, and in the root `Makefile`, `justfile` and `.gitlab-ci.yml`.
 
 - A package in several lock files is set aside only when all of them are covered.
 - A known fix does not bring the finding back (an `accepted` record of

@@ -7,10 +7,11 @@ package query
 //	d/.cargo/audit.toml   [advisories] ignore    d/Cargo.lock (cargo audit reads the file
 //	                                             of its working directory, no parent)
 //	d/deny.toml           [advisories] ignore    d/Cargo.lock
-//	a script or CI file   cargo audit --ignore   see cargoscript.go
+//	a script              cargo audit --ignore   one exact form, see cargoscript.go
 //
 // Nothing is run or expanded. A scope that cannot be read with certainty applies nothing
-// and says so. A finding one of them covers stays listed and is not graded.
+// and says so. A finding one of them covers stays listed and is not graded. The work grows
+// with the size of the files, never with ids times lock files.
 
 import (
 	"context"
@@ -39,30 +40,30 @@ const (
 	maxAcceptedFiles = 200
 	// maxAcceptedNote is how many runes of a comment or reason a finding carries.
 	maxAcceptedNote = 600
+	// maxAcceptedTotal is how many bytes of such files one commit may have.
+	maxAcceptedTotal = 8 << 20
 )
 
 var rustsecID = regexp.MustCompile(`^RUSTSEC-\d{4}-\d{4,}$`)
 
 // accepted is one entry of an ignore list: where it stands and what stands there.
-type accepted struct {
-	file string
-	line int
-	note string
-}
+type accepted struct{ text string }
 
-func (a accepted) String() string {
-	s := fmt.Sprintf("%s:%d", a.file, a.line)
-	if a.note != "" {
-		s += ": " + a.note
+func newAccepted(file string, line int, note string) *accepted {
+	s := fmt.Sprintf("%s:%d", file, line)
+	if note != "" {
+		s += ": " + note
 	}
-	return clean(s) // the path is repository text too
+	return &accepted{clean(s)} // the path is repository text too
 }
 
-// acceptedLists are the entries read, per lock file and advisory id.
+// acceptedLists are the lists read, by lock file: at most one of cargo audit's file, one of
+// cargo deny's and one of a script, each by advisory id. Lock files share a list.
 type acceptedLists struct {
-	locks    []string // every Cargo.lock of the commit that was parsed
-	by       map[string]map[string]accepted
-	n        int
+	locks    map[string]bool // every Cargo.lock of the commit that was parsed
+	by       map[string][]map[string]*accepted
+	n        int // entries read
+	scripted bool
 	warnings []string
 }
 
@@ -72,39 +73,42 @@ func (l *acceptedLists) warn(format string, a ...any) {
 	}
 }
 
-// add puts one entry on the list of a lock file; the first entry of an id stays.
-func (l *acceptedLists) add(lock, id string, a accepted) {
-	if !rustsecID.MatchString(id) && !strings.HasPrefix(id, "CVE-") && !strings.HasPrefix(id, "GHSA-") {
-		return
+// room counts one more entry, or says that there are too many.
+func (l *acceptedLists) room(file string) bool {
+	if l.n > MaxVEXRecords {
+		return false
 	}
-	if !slices.Contains(l.locks, lock) {
-		return
+	if l.n++; l.n > MaxVEXRecords {
+		l.warn("%s: more than %d ignore entries, the rest are not applied", file, MaxVEXRecords)
+		return false
 	}
-	if l.n >= MaxVEXRecords {
-		if l.n == MaxVEXRecords {
-			l.warn("%s: more than %d ignore entries, the rest are not applied", a.file, MaxVEXRecords)
-			l.n++
+	return true
+}
+
+// find returns the entry of id for a lock file.
+func (l *acceptedLists) find(lock, id string) *accepted {
+	for _, m := range l.by[lock] {
+		if a := m[strings.ToUpper(id)]; a != nil {
+			return a
 		}
-		return
 	}
-	m := l.by[lock]
-	if m == nil {
-		m = map[string]accepted{}
-		l.by[lock] = m
+	return nil
+}
+
+// some joins the first three and says how many more there are.
+func some(s []string, sep string) string {
+	if len(s) <= 3 {
+		return strings.Join(s, sep)
 	}
-	key := strings.ToUpper(id)
-	if _, ok := m[key]; !ok {
-		m[key] = a
-		l.n++
-	}
+	return fmt.Sprintf("%s and %d more", strings.Join(s[:3], sep), len(s)-3)
 }
 
 // clean makes repository text one printable line.
 func clean(s string) string { return strings.Join(strings.Fields(words.Printable(s)), " ") }
 
-// note is the comment block right above line n (from 1), its trailing comment and the
-// reason the entry itself gives, as one bounded line.
-func note(lines []string, n int, reason string) string {
+// note is the comment block right above line n (from 1) and its trailing comment, as one
+// bounded line.
+func note(lines []string, n int) string {
 	i := n - 2
 	for i >= 0 && strings.HasPrefix(strings.TrimSpace(lines[i]), "#") {
 		i--
@@ -116,8 +120,11 @@ func note(lines []string, n int, reason string) string {
 	if _, c := cutComment(lines[n-1]); c != "" {
 		parts = append(parts, strings.TrimLeft(c, "# "))
 	}
-	parts = append(parts, reason)
-	s := clean(strings.Join(parts, " "))
+	return bounded(strings.Join(parts, " "))
+}
+
+func bounded(s string) string {
+	s = clean(s)
 	if utf8.RuneCountInString(s) > maxAcceptedNote {
 		// The end of a block is where its author says why.
 		r := []rune(s)
@@ -174,6 +181,8 @@ func (l *acceptedLists) tomlIgnore(file, lock string, data []byte, deny bool, no
 			}
 		}
 	}
+	notes := map[int]string{} // by line: many ids may stand on one
+	ids := map[string]*accepted{}
 	for _, v := range doc.Advisories.Ignore {
 		var id, reason string
 		switch e := v.(type) {
@@ -197,43 +206,90 @@ func (l *acceptedLists) tomlIgnore(file, lock string, data []byte, deny bool, no
 				}
 			}
 		}
-		if n := at[id]; n > 0 {
-			l.add(lock, id, accepted{file, n, note(lines, n, reason)})
+		n, key := at[id], strings.ToUpper(id)
+		if n == 0 || ids[key] != nil {
+			continue
 		}
+		if !l.room(file) {
+			break
+		}
+		text, ok := notes[n]
+		if !ok {
+			text = note(lines, n)
+			notes[n] = text
+		}
+		if reason != "" {
+			text = bounded(text + " " + reason)
+		}
+		ids[key] = newAccepted(file, n, text)
+	}
+	if l.locks[lock] {
+		l.by[lock] = append(l.by[lock], ids)
 	}
 }
 
 var quotedID = regexp.MustCompile(`["']((?:RUSTSEC|CVE|GHSA)-[0-9A-Za-z-]+)["']`)
 
-// apply sets aside the dependency findings every product lock file of which has a list
-// with one of their ids. A known exploited flaw is never set aside.
-func (l *acceptedLists) apply(findings []Finding) {
+// apply sets aside the dependency findings that every product lock file's lists cover. A
+// finding of several RustSec records is covered when all of them are on a list, for cargo
+// audit names each. A known exploited flaw is never set aside.
+func (l *acceptedLists) apply(ctx context.Context, findings []Finding) {
+	product := map[string]bool{}
+	for lock := range l.locks {
+		product[lock] = filerole.NonProduct(lock) == ""
+	}
 	for i := range findings {
 		f := &findings[i]
 		if !listable(f) {
 			continue
 		}
-		ids := append([]string{f.ID, f.CVE}, append(slices.Clone(f.Aliases), f.Also...)...)
+		if ctx.Err() != nil {
+			return
+		}
+		var records, others []string
+		for _, id := range append([]string{f.ID, f.CVE}, append(slices.Clone(f.Aliases), f.Also...)...) {
+			switch {
+			case id == "" || slices.Contains(records, id):
+			case rustsecID.MatchString(id):
+				records = append(records, id)
+			default:
+				others = append(others, id)
+			}
+		}
 		var where []string
+		seen := map[*accepted]bool{}
 		covered := true
 		for _, p := range f.Paths {
-			if filerole.NonProduct(p) != "" {
+			if isProduct, known := product[p]; known && !isProduct || !known && filerole.NonProduct(p) != "" {
 				continue
 			}
-			m, found := l.by[p], false
-			for _, id := range ids {
-				if a, ok := m[strings.ToUpper(id)]; ok && id != "" {
-					if s := a.String(); !slices.Contains(where, s) {
-						where = append(where, s)
-					}
-					found = true
-					break
+			var on []*accepted
+			for _, id := range records {
+				if a := l.find(p, id); a != nil {
+					on = append(on, a)
 				}
 			}
-			covered = covered && found
+			if len(records) == 0 {
+				for _, id := range others {
+					if a := l.find(p, id); a != nil {
+						on = append(on, a)
+						break
+					}
+				}
+			}
+			if len(on) == 0 || len(on) < len(records) {
+				covered = false
+				break
+			}
+			for _, a := range on {
+				if !seen[a] {
+					seen[a] = true
+					where = append(where, a.text)
+				}
+			}
 		}
 		if covered && len(where) > 0 {
-			f.Aside, f.AsideReason = AsideAcceptedByProject, strings.Join(where, "; ")
+			f.Aside, f.AsideReason = AsideAcceptedByProject, some(where, "; ")
 		}
 	}
 }
@@ -251,10 +307,10 @@ func (a *Analysis) readAccepted(ctx context.Context, r *Repo, commit git.OID, re
 	if !slices.ContainsFunc(a.Findings, func(f Finding) bool { return listable(&f) }) {
 		return
 	}
-	l := &acceptedLists{by: map[string]map[string]accepted{}}
+	l := &acceptedLists{locks: map[string]bool{}, by: map[string][]map[string]*accepted{}}
 	for _, m := range a.Manifests {
 		if path.Base(m.Path) == "Cargo.lock" && m.Error == "" {
-			l.locks = append(l.locks, m.Path)
+			l.locks[m.Path] = true
 		}
 	}
 	if len(l.locks) == 0 {
@@ -271,7 +327,7 @@ func (a *Analysis) readAccepted(ctx context.Context, r *Repo, commit git.OID, re
 	slices.SortStableFunc(files, func(x, y ManifestFile) int {
 		return boolInt(path.Ext(y.Path) == ".toml") - boolInt(path.Ext(x.Path) == ".toml")
 	})
-	now := time.Now()
+	now, total := time.Now(), 0
 	for _, f := range files[:min(len(files), maxAcceptedFiles)] {
 		base, dir := path.Base(f.Path), path.Dir(f.Path)
 		audit := base == "audit.toml" && path.Base(dir) == ".cargo"
@@ -279,12 +335,16 @@ func (a *Analysis) readAccepted(ctx context.Context, r *Repo, commit git.OID, re
 			dir = path.Dir(dir)
 		}
 		lock := path.Join(dir, "Cargo.lock")
-		if (audit || base == "deny.toml") && !slices.Contains(l.locks, lock) {
+		if (audit || base == "deny.toml") && !l.locks[lock] {
 			continue
 		}
 		data, err := read(f.OID)
 		if ctx.Err() != nil {
 			return
+		}
+		if total += len(data); total > maxAcceptedTotal {
+			l.warn("%s: the files that could hold an ignore list have over %d bytes, the rest are not read", f.Path, maxAcceptedTotal)
+			break
 		}
 		switch {
 		case err != nil:
@@ -297,7 +357,7 @@ func (a *Analysis) readAccepted(ctx context.Context, r *Repo, commit git.OID, re
 			l.script(f.Path, data)
 		}
 	}
-	l.apply(a.Findings)
+	l.apply(ctx, a.Findings)
 	a.VEX.Warnings = append(a.VEX.Warnings, l.warnings...)
 }
 
