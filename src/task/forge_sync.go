@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -166,6 +167,18 @@ func (y *IssueSync) one(ctx context.Context, r *row) (wrote int, err error) {
 		if err != nil {
 			return wrote, err
 		}
+		if note, err := y.finishedNote(ctx, t, cur.MirroredOp, repo, is); err != nil {
+			return wrote, err
+		} else if note {
+			// Noted before it is sent: a comment that seems to fail may be on the issue, so it is
+			// not sent again.
+			cur.MirroredOp = last.ID
+			if err := y.forge.CommentIssue(ctx, repo, n, "The work on this is finished."+opMarker(t, last)); err != nil {
+				return wrote, err
+			}
+			wrote++
+			break
+		}
 		w, err := y.mirror(ctx, t, last, repo, n, is)
 		if w {
 			wrote++
@@ -306,13 +319,33 @@ func (y *IssueSync) mirror(ctx context.Context, t *row, last *op, repo string, n
 	default:
 		return false, nil
 	}
-	marker := fmt.Sprintf("<!-- ahto-task:%s op:%s -->", t.ID, last.ID) // a different marker from the issue's own: it names the op
 	// Closed first: a try after an error finds it closed and writes nothing. The other way
 	// round, a close that keeps failing would leave a comment at every pass.
 	if err := y.forge.CloseIssue(ctx, repo, n, t.State == "done"); err != nil {
 		return false, err
 	}
-	return true, y.forge.CommentIssue(ctx, repo, n, text+"\n\n"+marker)
+	return true, y.forge.CommentIssue(ctx, repo, n, text+opMarker(t, last))
+}
+
+// opMarker ends a comment of the sync, hidden: the task and the op it came from. issueMarker,
+// the issue's own, names no op.
+func opMarker(t *row, o *op) string {
+	return fmt.Sprintf("\n\n<!-- ahto-task:%s op:%s -->", t.ID, o.ID)
+}
+
+// finishedNote is whether the open issue is told that the work on it is finished: the task
+// is done, names no pull request of the issue's repository, and none is open there. A pull
+// request speaks for itself. The issue stays open: closing it is a person's word.
+// before is the op the issue heard of last; done said again is not told again.
+func (y *IssueSync) finishedNote(ctx context.Context, t *row, before, repo string, is *forge.Issue) (bool, error) {
+	if t.State != "done" || is.State != "open" || openPull(is) != "" {
+		return false, nil
+	}
+	if _, ok := forge.PullNumber(repo, t.PR); ok {
+		return false, nil
+	}
+	state, err := y.st.stateSet(ctx, before)
+	return err == nil && state != "done", err
 }
 
 // mergedPull is the number of the pull request url when it is one of repo and merged, else 0.
@@ -356,6 +389,21 @@ func (st *Store) lastStateOp(ctx context.Context, id string) (*op, error) {
 		return nil, err
 	}
 	return o, nil
+}
+
+// stateSet is the state that op set, empty when there is no such op.
+func (st *Store) stateSet(ctx context.Context, id string) (string, error) {
+	o, err := scanOp(st.db.QueryRowContext(ctx, `SELECT `+opColumns+` FROM task_ops
+		WHERE op_id = ? AND kind = 'state'`, id))
+	if err != nil {
+		if isNoRows(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	var b struct{ State string }
+	err = json.Unmarshal([]byte(o.Body), &b)
+	return b.State, err
 }
 
 // RepoResolver names the identity key (host/owner/repo) of the repository a task's

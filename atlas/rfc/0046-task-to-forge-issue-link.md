@@ -200,7 +200,8 @@ Rules for every row:
 | 6 | set `dropped` by a person, with a reason | open | a fixed sentence, without the reason, then close as not planned | a dropped task is work nobody will do; leaving the issue open lies to its readers |
 | 6b | same | already closed | nothing | including the echo of row 3 |
 | 7 | set `done` by hand, its pr is merged in the issue's repository | open | "Done with #N.", then close as completed | the merge shows that the work shipped |
-| 7b | set `done` by hand without such a pr | open | nothing | see below |
+| 7b | set `done` by hand, it names a pull request of the issue's repository that is not merged, or one is open on the issue | open | nothing | the pull request speaks for itself |
+| 7c | set `done` by hand, no pull request there | open | "The work on this is finished.", the issue stays open | a reader learns that nobody works on it any more (last section) |
 | 8 | any other change: comments, edits, `review`, `doing`, reopen of the task, moves | any | nothing | not mirrored |
 
 Echo and loop control: a change made by the actor `forge-sync` is never mirrored back, and a
@@ -857,3 +858,22 @@ Built: `IssueSync.mirror`, `forge.Client.CloseIssue` (one call for both reasons)
 in `src/task/forge_sync_test.go`, with a planted word in every field of the task.
 
 Not proven live: a close as completed on a real issue.
+
+## Addition (2026-12-28): a task finished without a pull request says so on its issue
+
+Diagram: art-6fb74a9e2ef7bd03d3cf (artifacts/diagrams/task-sync-what-an-ended-task-does-to-its-issue.json)
+
+Asked: a task that is done without a merged pull request left its issue open and silent, so its readers cannot
+know that the work is over.
+
+Decided: one fixed sentence, "The work on this is finished.", with the same hidden marker as the other two, and the
+issue stays open. The reasons above against closing it still hold: a person closes it.
+- Nothing is said when the task names a pull request of the issue's repository, or when one is open on the issue.
+- A pull request of another repository is not named: it may be private.
+- `done` said again, for example with more evidence, is not told again. Work taken up and finished again is.
+- A comment whose call fails is not sent again, because it may have arrived. The error is kept on the link.
+- No link from before the update is told: the sync only speaks about a state set after it last looked.
+
+Built: `IssueSync.finishedNote` and `Store.stateSet` in `src/task/forge_sync.go`. Proof: the 7b cases of `TestMirror`.
+
+Not proven live: a comment on a real issue.

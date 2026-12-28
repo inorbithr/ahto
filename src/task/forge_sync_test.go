@@ -355,10 +355,8 @@ func TestMirror(t *testing.T) {
 		"7 done with a merged pull request closes as completed": {pr: pull, pulls: map[int]string{12: "merged"}, closes: true},
 		"7 the issue names the merged pull request":             {pr: pull, listed: "merged", closes: true},
 		"7b done with an open pull request says nothing":        {pr: pull, listed: "open", pulls: map[int]string{12: "open"}},
-		"7b a closed one":                                 {pr: pull, pulls: map[int]string{12: "closed"}},
-		"7b one the forge does not know":                  {pr: pull},
-		"7b a pull request of another repository":         {pr: "https://github.com/acme/other/pull/12", pulls: map[int]string{12: "merged"}},
-		"7b done with evidence alone, the issue is quiet": {},
+		"7b a closed one":                {pr: pull, pulls: map[int]string{12: "closed"}},
+		"7b one the forge does not know": {pr: pull},
 	} {
 		t.Run(name, func(t *testing.T) {
 			st := openStore(t)
@@ -417,6 +415,49 @@ func TestMirror(t *testing.T) {
 				}
 			})
 		}
+	}
+	for name, c := range map[string]struct {
+		pr       string
+		open     bool // the issue has an open pull request
+		fail     int
+		comments int
+	}{
+		"7b done with evidence alone is noted, the issue stays open": {comments: 1},
+		"7b a pull request of another repository is noted, unnamed":  {pr: "https://github.com/acme/other/pull/12", comments: 1},
+		"7b an open pull request on the issue: nothing is said":      {open: true},
+		"7b a note that fails is not sent again":                     {fail: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := openStore(t)
+			k := linked(t, st, taskv1.State_STATE_BACKLOG)
+			f := &fakeForge{issue: forge.Issue{State: "open"}, failComment: c.fail}
+			y := syncer(st, f)
+			pass(t, y, "")
+			done := func(evidence string) {
+				if _, err := setState(st, t.Context(), k.GetId(), taskv1.State_STATE_DONE, func(r *taskv1.SetStateRequest) {
+					r.Evidence, r.Pr = []string{evidence}, c.pr
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			done("planted-evidence")
+			if c.open { // it came after the person set the state
+				f.issue.Pulls = []forge.Pull{{Number: 13, URL: "https://github.com/acme/app/pull/13", State: "open"}}
+			}
+			for range 3 {
+				_, _ = y.Pass(t.Context(), "")
+			}
+			done("planted-more") // done said again
+			for range 2 {
+				_, _ = y.Pass(t.Context(), "")
+			}
+			if f.closed != 0 || f.issue.State != "open" || len(f.comments) != c.comments {
+				t.Fatalf("closes %d, issue %s, comments %q, want an open issue and %d", f.closed, f.issue.State, f.comments, c.comments)
+			}
+			if c.comments == 1 && !strings.HasPrefix(f.comments[0], "The work on this is finished.\n\n<!-- ahto-task:"+k.GetId()+" op:") {
+				t.Errorf("comment %q", f.comments[0])
+			}
+		})
 	}
 	t.Run("no word of the task goes out", func(t *testing.T) {
 		for _, state := range []taskv1.State{taskv1.State_STATE_DONE, taskv1.State_STATE_DROPPED} {

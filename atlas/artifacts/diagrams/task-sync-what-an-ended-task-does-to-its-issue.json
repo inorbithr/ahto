@@ -16,13 +16,19 @@
     {
       "from": "s",
       "label": "done, merged",
-      "state": "new",
       "style": "flow",
       "to": "a"
     },
     {
       "from": "s",
-      "label": "done, no merge",
+      "label": "done, none there",
+      "state": "new",
+      "style": "flow",
+      "to": "n"
+    },
+    {
+      "from": "s",
+      "label": "not merged",
       "state": "changed",
       "style": "flow",
       "to": "b"
@@ -30,12 +36,11 @@
     {
       "from": "s",
       "label": "dropped",
-      "state": "changed",
       "style": "flow",
       "to": "c"
     }
   ],
-  "height": 376,
+  "height": 436,
   "kind": "diagram",
   "nodes": [
     {
@@ -46,7 +51,7 @@
       "name": "Task",
       "w": 220,
       "x": 20,
-      "y": 130
+      "y": 180
     },
     {
       "detail": "opt-in, tasks.issues.repos",
@@ -57,7 +62,7 @@
       "state": "changed",
       "w": 200,
       "x": 330,
-      "y": 130
+      "y": 180
     },
     {
       "detail": "merged, in the issue's repository?",
@@ -67,7 +72,7 @@
       "name": "Pull request",
       "w": 200,
       "x": 330,
-      "y": 290
+      "y": 350
     },
     {
       "detail": "Done with #N.",
@@ -75,21 +80,31 @@
       "id": "a",
       "kind": "web",
       "name": "Closed as completed",
-      "state": "new",
-      "w": 230,
+      "w": 240,
       "x": 640,
       "y": 20
     },
     {
-      "detail": "no words, no close",
+      "detail": "The work on this is finished.",
+      "h": 70,
+      "id": "n",
+      "kind": "web",
+      "name": "Open, with a note",
+      "state": "new",
+      "w": 240,
+      "x": 640,
+      "y": 130
+    },
+    {
+      "detail": "the pull request speaks",
       "h": 70,
       "id": "b",
       "kind": "web",
       "name": "Left alone",
       "state": "changed",
-      "w": 230,
+      "w": 240,
       "x": 640,
-      "y": 135
+      "y": 240
     },
     {
       "detail": "one fixed sentence",
@@ -97,13 +112,12 @@
       "id": "c",
       "kind": "web",
       "name": "Closed as not planned",
-      "state": "changed",
-      "w": 230,
+      "w": 240,
       "x": 640,
-      "y": 250
+      "y": 350
     }
   ],
-  "text": "Task (title, body, evidence and reason stay here)\nIssue sync (opt-in, tasks.issues.repos) (changed)\nPull request (merged, in the issue's repository?)\nClosed as completed (Done with #N.) (new)\nLeft alone (no words, no close) (changed)\nClosed as not planned (one fixed sentence) (changed)\nTask → Issue sync: done or dropped\nIssue sync → Pull request: asks\nIssue sync → Closed as completed: done, merged (new)\nIssue sync → Left alone: done, no merge (changed)\nIssue sync → Closed as not planned: dropped (changed)",
+  "text": "Task (title, body, evidence and reason stay here)\nIssue sync (opt-in, tasks.issues.repos) (changed)\nPull request (merged, in the issue's repository?)\nClosed as completed (Done with #N.)\nOpen, with a note (The work on this is finished.) (new)\nLeft alone (the pull request speaks) (changed)\nClosed as not planned (one fixed sentence)\nTask → Issue sync: done or dropped\nIssue sync → Pull request: asks\nIssue sync → Closed as completed: done, merged\nIssue sync → Open, with a note: done, none there (new)\nIssue sync → Left alone: not merged (changed)\nIssue sync → Closed as not planned: dropped",
   "title": "A task ends, its linked issue follows",
-  "width": 886
+  "width": 896
 }
