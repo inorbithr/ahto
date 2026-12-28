@@ -367,3 +367,20 @@ Built: `Request.Fields`, `rawValue` and the check in `Dir` (`src/config/source.g
 (`src/config/config_test.go`), `TestAddressListFromVariable` (`cli/neversignin_test.go`) and
 `TestNeverShareFromVariable` (`cli/neversignin_test.go`). Settings load once at start and on a
 reload, so no request path changes.
+
+## Update 2026-12-28: the list of networks waits for a restart only when it does
+
+Diagram: art-fa2e799ab3ed3c87b566 (artifacts/diagrams/settings-networks-wait-for-no-restart.json)
+
+Found on a throwaway gateway (main 133ecf99): after the first network was founded, `ListSettings` said `restart_needed` with
+`p2p.networks` pending, although the network ran. The same after leaving one and after the switch. Networks go on and off
+without a restart since 0.2.14 (RFC 0051), but the settings still compared the saved list with the one of the start.
+
+Decided: `p2p.networks` is compared with what the P2P service runs. A node keeps what it was made with, and only its peer list
+and shares change at a reload, so another listen address, a key file or a network that carries the gateway's sign-in still
+waits, and is said. An empty list and one that is not written are the same. With networking off no network runs; the switch
+says so, and the list does not wait.
+
+Built: `networksInEffect` in `cli/settings.go`, the network's settings in `runningNode` (`cli/p2p.go`), and
+`Options.InEffect` in `src/settings`, which now gets the saved value. Test: `TestNetworksWaitForNoRestart`. Settings are
+listed when a person opens them, so no request path changes.

@@ -137,6 +137,71 @@ func update(t *testing.T, ctx context.Context, set *settings.Server, kv ...strin
 	return res
 }
 
+// waits lists the settings that a restart would put into effect.
+func waits(t *testing.T, ctx context.Context, set *settings.Server) (keys []string) {
+	t.Helper()
+	all, err := set.ListSettings(ctx, &settingsv1.ListSettingsRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range all.GetSettings() {
+		if s.GetPending() {
+			keys = append(keys, s.GetKey())
+		}
+	}
+	if all.GetRestartNeeded() != (len(keys) > 0) {
+		t.Errorf("restart_needed %v with %v waiting", all.GetRestartNeeded(), keys)
+	}
+	return keys
+}
+
+// Founding, leaving and the switch put the list of networks into effect, so no restart is asked for.
+// A field that a running node keeps, such as where it listens, is one that waits.
+func TestNetworksWaitForNoRestart(t *testing.T) {
+	onOffGateway(t, "", func(ctx context.Context, svc *p2p.Server, set *settings.Server, savedPath, _ string) {
+		none := func(after string) {
+			t.Helper()
+			if w := waits(t, ctx, set); len(w) != 0 {
+				t.Errorf("after %s: %v wait for a restart", after, w)
+			}
+		}
+		none("the start")
+		made, err := svc.CreateNetwork(ctx, &p2pv1.CreateNetworkRequest{Network: "home", Listen: []string{"/ip4/127.0.0.1/tcp/0"}, TakesInvites: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		none("the first network")
+		update(t, ctx, set, "p2p.enabled", "false")
+		none("off")
+		update(t, ctx, set, "p2p.enabled", "true")
+		none("on")
+
+		b, err := os.ReadFile(savedPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moved := strings.Replace(string(b), "/ip4/127.0.0.1/tcp/0", "/ip4/127.0.0.1/tcp/9", 1)
+		if moved == string(b) {
+			t.Fatalf("no listen address in %s", b)
+		}
+		if err := os.WriteFile(savedPath, []byte(moved), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		update(t, ctx, set, "p2p.phone.enabled", "true") // reads the file again; the node keeps its address
+		if w := waits(t, ctx, set); !slices.Equal(w, []string{"p2p.networks"}) {
+			t.Errorf("after another address: %v wait, want p2p.networks", w)
+		}
+		if err := os.WriteFile(savedPath, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := svc.LeaveNetwork(ctx, &p2pv1.LeaveNetworkRequest{Network: "home", ConfirmPeerId: made.GetPeerId(), Force: true, ConfirmCaFingerprint: made.GetFingerprint()}); err != nil {
+			t.Fatal(err)
+		}
+		none("leaving")
+	})
+}
+
 // Leaving the last network stops its node, deletes its files and saves networking as off, in
 // one call and with no restart; a network of the same name can be made again at once.
 func TestLeaveTheLastNetworkInOneCall(t *testing.T) {
