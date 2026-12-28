@@ -4,7 +4,7 @@ package query
 // cannot be read from its text in general. So exactly one form is applied, line by line, the
 // one of auditHead to auditTail: lists of --ignore arguments, and a loop over the lock files
 // that gives each one list. Only the names of its variables, the ids, the arms and comments
-// may differ. Any other script or CI file that ignores advisories applies nothing and is
+// may differ (a name starts with a letter: bash sets $_ itself). Any other script or CI file that ignores advisories applies nothing and is
 // named in a warning: .cargo/audit.toml holds the same list as data.
 
 import (
@@ -54,8 +54,8 @@ done`, "\n")
 var (
 	ignoreInText = regexp.MustCompile(`--ignore[ =\t]+["']?(RUSTSEC-\d{4}-\d{4,})`)
 	ignoreLine   = regexp.MustCompile(`^--ignore (RUSTSEC-\d{4}-\d{4,})([ \t]+#.*)?$`)
-	listStart    = regexp.MustCompile(`^([a-z_][a-z0-9_]*)=\($`)
-	armList      = regexp.MustCompile(`^([a-z_][a-z0-9_]*)=\("\$\{([a-z_][a-z0-9_]*)\[@\]\}"\)$`)
+	listStart    = regexp.MustCompile(`^([a-z][a-z0-9_]*)=\($`)
+	armList      = regexp.MustCompile(`^([a-z][a-z0-9_]*)=\("\$\{([a-z][a-z0-9_]*)\[@\]\}"\)$`)
 	// plainPath is a path that an unquoted $variable and git's output leave as it is.
 	plainPath = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._/-]*$`)
 )
@@ -111,7 +111,7 @@ func (s *auditScript) match(form, line string) bool {
 		}
 		as, after, _ := strings.Cut(rest, ">")
 		end := 0
-		for end < len(line) && (line[end] == '_' || line[end] >= 'a' && line[end] <= 'z' || end > 0 && line[end] >= '0' && line[end] <= '9') {
+		for end < len(line) && (line[end] >= 'a' && line[end] <= 'z' || end > 0 && (line[end] == '_' || line[end] >= '0' && line[end] <= '9')) {
 			end++
 		}
 		if !s.name(as, line[:end]) {

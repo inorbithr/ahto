@@ -231,8 +231,9 @@ func (l *acceptedLists) tomlIgnore(file, lock string, data []byte, deny bool, no
 var quotedID = regexp.MustCompile(`["']((?:RUSTSEC|CVE|GHSA)-[0-9A-Za-z-]+)["']`)
 
 // apply sets aside the dependency findings that every product lock file's lists cover. A
-// finding of several RustSec records is covered when all of them are on a list, for cargo
-// audit names each. A known exploited flaw is never set aside.
+// finding is covered when every RustSec record that matched the version is on a list: those
+// cargo audit names, and no other record of the flaw, such as another crate's. A known
+// exploited flaw is never set aside.
 func (l *acceptedLists) apply(ctx context.Context, findings []Finding) {
 	product := map[string]bool{}
 	for lock := range l.locks {
@@ -246,14 +247,17 @@ func (l *acceptedLists) apply(ctx context.Context, findings []Finding) {
 		if ctx.Err() != nil {
 			return
 		}
-		var records, others []string
-		for _, id := range append([]string{f.ID, f.CVE}, append(slices.Clone(f.Aliases), f.Also...)...) {
+		var records []string
+		others := []string{f.CVE}
+		for _, r := range f.Records {
 			switch {
-			case id == "" || slices.Contains(records, id):
-			case rustsecID.MatchString(id):
-				records = append(records, id)
+			case !r.Matched:
+			case rustsecID.MatchString(r.ID):
+				if !slices.Contains(records, r.ID) {
+					records = append(records, r.ID)
+				}
 			default:
-				others = append(others, id)
+				others = append(others, r.ID)
 			}
 		}
 		var where []string

@@ -1309,15 +1309,17 @@ Decided:
 - **Stored rows.** `informational` is a new column of the advisory event and version tables. Rows
   written before it read as empty. `ahto serve` sees that at start and reads the kept feed copies
   once more, without a download, in one run. A missing copy leaves the old rows until the next
-  sync. The cost is one parse and rewrite of the advisory tables; its time on the real feeds was not
-  measured.
+  sync. The cost is one parse and rewrite of the advisory tables: with the feeds of 2026-12-28, four cores
+  and a Go memory limit of 1,536 MiB about 40 seconds, and 987 MB at most where the same start
+  without it holds 430 MB.
 - **The project's list does not lapse on a known fix.** The maintainers list advisories whose fix
   they cannot take yet. Our own `.ahto/security.vex.yaml` keeps its rule: an `accepted` record
   lapses when a fix is known. A KEV-listed advisory is never set aside by a cargo list.
 - **Scope is proven or the entry is not applied.** `.cargo/audit.toml` and `deny.toml` govern the
   `Cargo.lock` of the same folder. A finding is set aside only when every shipped lock file that
-  holds the package is covered. A finding folded from
-  several RustSec records needs all of them on the list, for cargo audit names each.
+  holds the package is covered. Every RustSec
+  record that matches the version has to be on the list, for cargo audit names each; the flaw's
+  records of other crates or versions do not count.
 - **A script is applied in one exact form only, agave's.** What a script does cannot be read from
   its text in general: a review found 13 shell forms (a branch or function that never runs, a here
   document, `env -C`, a second `cargo audit`, `continue` before the case and others) and 3 YAML forms
@@ -1326,7 +1328,9 @@ Decided:
   variables, the ids, the case arms and comments may differ. The script has to stand in a folder of
   the root, for the form changes to the folder above it. Every other script or CI file that ignores
   advisories applies nothing and gives one warning that names its ids and says to put them into
-  `.cargo/audit.toml`, where the same list is data. At most one script of a commit is applied.
+  `.cargo/audit.toml`, where the same list is data. At most one script of a commit is applied. The form is agave's text
+  of 2026-12-24: when they edit that script, its entries are no longer applied and the warning says
+  so, with the way out.
 - Lists are read at the graded commit, only when a finding could use them, up to 200 files of
   1 MiB, 8 MiB in all, and 10,000 entries. Lock files share a list, so the work grows with the size
   of the files and not with ids times lock files (`TestAcceptedIsBounded`). A broken file is a warning. An unknown id is no error. Text from

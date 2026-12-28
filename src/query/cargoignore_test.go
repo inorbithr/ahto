@@ -147,6 +147,7 @@ func TestAcceptedScript(t *testing.T) {
 		"arm does two":   {`args=("${xtask_args[@]}")`, `args=("${xtask_args[@]}"); cd ci`},
 		"one name twice": {"dep_tree_filter", "lock_file"},
 		"list is a name": {"xtask_args", "exit_code"},
+		"bash's own $_":  {"dep_tree_filter", "_"},
 		"upper case":     {"dep_tree_filter", "IFS"},
 		"other shell":    {"#!/usr/bin/env bash", "#!/bin/sh"},
 		"audit --file":   {`--color always "`, `--file x --color always "`},
@@ -196,7 +197,7 @@ func TestAcceptedIsBounded(t *testing.T) {
 	}
 	fs := make([]Finding, 1000)
 	for i := range fs {
-		fs[i] = Finding{Kind: KindDependency, Ecosystem: "crates.io", Advisory: Advisory{ID: "RUSTSEC-2026-0002"}, Paths: locks}
+		fs[i] = Finding{Kind: KindDependency, Ecosystem: "crates.io", Records: []Record{{ID: "RUSTSEC-2026-0002", Matched: true}}, Paths: locks}
 	}
 	l.apply(t.Context(), fs)
 	if fs[0].Aside == "" {
@@ -260,19 +261,32 @@ func TestAcceptedApply(t *testing.T) {
 	l := lists("Cargo.lock", "sub/Cargo.lock")
 	l.by["Cargo.lock"] = append(l.by["Cargo.lock"], map[string]*accepted{"RUSTSEC-2026-0001": newAccepted("deny.toml", 3, "\x1b[31mred")})
 	f := func(id string, kev bool, paths ...string) Finding {
-		return Finding{Kind: KindDependency, Ecosystem: "crates.io", Advisory: Advisory{ID: id, KEV: kev}, Paths: paths}
+		return Finding{Kind: KindDependency, Ecosystem: "crates.io", Advisory: Advisory{ID: id, KEV: kev}, Paths: paths,
+			Records: []Record{{ID: id, Matched: true}}}
 	}
-	twin := f("GHSA-x", false, "Cargo.lock")
-	twin.Also = []string{"RUSTSEC-2026-0001"}
-	two := f("RUSTSEC-2026-0001", false, "Cargo.lock")
-	two.Also = []string{"RUSTSEC-2026-0002"} // folded from two records, one is not listed
+	with := func(id string, matched bool) Finding {
+		x := f("GHSA-x", false, "Cargo.lock")
+		x.Also = []string{id}
+		x.Records = append(x.Records, Record{ID: id, Matched: matched})
+		return x
+	}
+	two := with("RUSTSEC-2026-0002", true)
+	two.Records = append(two.Records, Record{ID: "RUSTSEC-2026-0001", Matched: true})
+	// The flaw's record of another crate: in Also, but no record of this package.
+	other := f("RUSTSEC-2026-0001", false, "Cargo.lock")
+	other.Also = []string{"RUSTSEC-2026-0002"}
+	otherRange := f("RUSTSEC-2026-0001", false, "Cargo.lock")
+	otherRange.Records = append(otherRange.Records, Record{ID: "RUSTSEC-2026-0002"})
 	fs := []Finding{
 		f("RUSTSEC-2026-0001", false, "Cargo.lock"),
-		twin,
+		with("RUSTSEC-2026-0001", true), // a twin of another database
+		other,
+		otherRange,
 		f("RUSTSEC-2026-0001", true, "Cargo.lock"),                    // known exploited
 		f("RUSTSEC-2026-0001", false, "Cargo.lock", "sub/Cargo.lock"), // one lock is not covered
 		f("RUSTSEC-2026-0002", false, "Cargo.lock"),                   // not listed
-		two,
+		two,                              // both match, one is not listed
+		with("RUSTSEC-2026-0001", false), // the listed one does not match this version
 	}
 	fs[0].Fixed = "2.0.0" // a known fix does not lapse the project's list
 	l.apply(t.Context(), fs)
@@ -280,7 +294,7 @@ func TestAcceptedApply(t *testing.T) {
 	for _, x := range fs {
 		got = append(got, x.Aside == AsideAcceptedByProject)
 	}
-	if !slices.Equal(got, []bool{true, true, false, false, false, false}) {
+	if !slices.Equal(got, []bool{true, true, true, true, false, false, false, false, false}) {
 		t.Fatalf("aside = %v", got)
 	}
 	if strings.ContainsRune(fs[0].AsideReason, '\x1b') || !strings.HasPrefix(fs[0].AsideReason, "deny.toml:3: ") {
