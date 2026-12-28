@@ -642,6 +642,21 @@ needed: the paragraph names only a public tool and says it is optional.
 
 Built: edits to `IO.md` and `AGENTS.md`. `grep -n '??' IO.md AGENTS.md` finds nothing.
 
+### Follow-up, 2026-12-28: IO.md and inorbit.toml go
+
+Asked: the owner, 2026-12-28: InOrbit is no longer used, so the two files are not needed any more.
+
+Found (git grep on main, 6710ebad): no code, check, workflow or release step reads either file. `AGENTS.md`,
+`atlas/README.md` and the two files in `atlas/roles/` still told a reader to run `iohr`. Each line of `IO.md` stands
+elsewhere: what ahto is in `README.md`, the build and test tasks in `docs/development.md`, `AHTO_BIN_DIR` in
+`docs/getting-started.md`, the rules in `AGENTS.md`. Only the paragraph about the tool itself has no other place.
+
+Decided: both files go, with that paragraph. A new document is a copy of an older one with the next free number. These
+stay: dated records, the `iohr.canvas` format (code and saved boards use it), the publisher name in the packages and
+the licence lines, and the `.inorbit` lines in the ignore files, so that a local folder is never committed.
+
+Built: the two files removed; `AGENTS.md`, `atlas/README.md` and the two role files without the tool.
+
 ## Tenth pass (2026-12-10): the README example re-measured on v0.2.2
 
 ### Asked

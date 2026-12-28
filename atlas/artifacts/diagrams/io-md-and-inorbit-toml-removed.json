@@ -1,0 +1,100 @@
+{
+  "artifact": "art-2c9e996addecf98d4e0e",
+  "edges": [
+    {
+      "from": "io",
+      "label": "stands there already",
+      "style": "data",
+      "to": "readme"
+    },
+    {
+      "from": "io",
+      "label": "stands there already",
+      "style": "data",
+      "to": "dev"
+    },
+    {
+      "from": "io",
+      "label": "stands there already",
+      "style": "data",
+      "to": "start"
+    },
+    {
+      "from": "toml",
+      "label": "nothing read it",
+      "state": "removed",
+      "style": "flow",
+      "to": "agents"
+    }
+  ],
+  "height": 291,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "what ahto is, build, test, the old tool",
+      "h": 70,
+      "id": "io",
+      "kind": "file",
+      "name": "IO.md",
+      "state": "removed",
+      "w": 220,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "project record of the old tool",
+      "h": 70,
+      "id": "toml",
+      "kind": "file",
+      "name": "inorbit.toml",
+      "state": "removed",
+      "w": 220,
+      "x": 20,
+      "y": 200
+    },
+    {
+      "detail": "what ahto is",
+      "h": 50,
+      "id": "readme",
+      "kind": "file",
+      "name": "README.md",
+      "w": 230,
+      "x": 380,
+      "y": 10
+    },
+    {
+      "detail": "build and test",
+      "h": 50,
+      "id": "dev",
+      "kind": "file",
+      "name": "docs/development.md",
+      "w": 230,
+      "x": 380,
+      "y": 75
+    },
+    {
+      "detail": "where the binary goes",
+      "h": 50,
+      "id": "start",
+      "kind": "file",
+      "name": "docs/getting-started.md",
+      "w": 230,
+      "x": 380,
+      "y": 140
+    },
+    {
+      "detail": "copy a document by hand; no tool named",
+      "h": 60,
+      "id": "agents",
+      "kind": "file",
+      "name": "AGENTS.md, atlas/README.md, roles",
+      "state": "changed",
+      "w": 260,
+      "x": 380,
+      "y": 215
+    }
+  ],
+  "text": "IO.md (what ahto is, build, test, the old tool) (removed)\ninorbit.toml (project record of the old tool) (removed)\nREADME.md (what ahto is)\ndocs/development.md (build and test)\ndocs/getting-started.md (where the binary goes)\nAGENTS.md, atlas/README.md, roles (copy a document by hand; no tool named) (changed)\nIO.md → README.md: stands there already\nIO.md → docs/development.md: stands there already\nIO.md → docs/getting-started.md: stands there already\ninorbit.toml → AGENTS.md, atlas/README.md, roles: nothing read it (removed)",
+  "title": "IO.md and inorbit.toml go",
+  "width": 656
+}
