@@ -1,11 +1,9 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/gob"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -1107,11 +1105,18 @@ func networksInEffect(net *p2p.Server, next string) string {
 	return config.Text(now.Networks)
 }
 
-// sameNetwork is whether a and b say the same. A list that is empty and one that is not there are
-// one: the saved file writes "peers: []" for a network that was founded with none.
+// sameNetwork is whether a and b say the same, both with their defaults. Text writes a list that is
+// empty and one that is not there alike; a peer without the word enabled is an enabled one.
 func sameNetwork(a, b p2p.Network) bool {
-	var x, y bytes.Buffer // gob leaves out what is zero and what is empty
-	return gob.NewEncoder(&x).Encode(a) == nil && gob.NewEncoder(&y).Encode(b) == nil && bytes.Equal(x.Bytes(), y.Bytes())
+	text := func(n p2p.Network) string {
+		n.Peers = slices.Clone(n.Peers) // shared with the settings that run
+		for i := range n.Peers {
+			on := n.Peers[i].On()
+			n.Peers[i].Enabled = &on
+		}
+		return config.Text(n)
+	}
+	return text(a) == text(b)
 }
 
 // p2pInEffect are the values of p2pKeys and of the networks that hold now: the P2P service changes

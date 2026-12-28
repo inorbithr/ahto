@@ -378,7 +378,8 @@ without a restart since 0.2.14 (RFC 0051), but the settings still compared the s
 
 Decided: `p2p.networks` is compared with what the P2P service runs. A node keeps what it was made with, and only its peer list
 and shares change at a reload, so another listen address, a key file or a network that carries the gateway's sign-in still
-waits, and is said. An empty list and one that is not written are the same. With networking off no network runs; the switch
+waits, and is said. An empty list and one that is not written are the same, and so are a peer without the word `enabled` and an
+enabled one. With networking off no network runs; the switch
 says so, and the list does not wait.
 
 Built: `networksInEffect` in `cli/settings.go`, the network's settings in `runningNode` (`cli/p2p.go`), and
