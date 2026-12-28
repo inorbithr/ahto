@@ -571,7 +571,8 @@ siblings by a drop on another card or by Alt+Up and Alt+Down; each calls `MoveTa
 **History.** Every write is an op in an append-only log: its `op_id` is the SHA-256 of its
 fields, and with p2p on and its key there, `sig` is the node's ed25519 signature. `Import`
 refuses an export with a changed op, adds only the ops the store lacks, and works the tree out
-again, so importing twice adds nothing.
+again, so importing twice adds nothing. An import does not prove who wrote an entry: import only
+files you trust.
 
 ```sh
 curl -X POST 127.0.0.1:8080/v1/tasks -d '{"title":"ahto","state":"STATE_READY"}'
