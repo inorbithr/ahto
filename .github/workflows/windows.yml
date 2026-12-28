@@ -194,8 +194,9 @@ jobs:
         timeout-minutes: 2
         shell: powershell
         run: |
-          Get-ChildItem $env:RUNNER_TEMP -Filter 'msi-*.log' | ForEach-Object { "== $($_.Name)"; Get-Content $_.FullName -Tail 80 }
+          # The processes first: a hanging msiexec may still hold its log, and that must not end this step.
           Get-Process msiexec -ErrorAction SilentlyContinue | Format-Table Id, StartTime, CPU
+          Get-ChildItem $env:RUNNER_TEMP -Filter 'msi-*.log' -ErrorAction Continue | ForEach-Object { "== $($_.Name)"; Get-Content $_.FullName -Tail 80 -ErrorAction Continue }
       # winget.sh on the real MSI: its sum goes into a SHA256SUMS, the script writes the three
       # manifest files for a fixed test tag, and the installer file must carry that sum.
       - name: smoke, winget manifest from the msi
