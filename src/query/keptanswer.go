@@ -3,6 +3,7 @@ package query
 import (
 	"os"
 	"path/filepath"
+	"unsafe"
 )
 
 // The answers about a repository's head that its pages open with (src/source, keptRead and the
@@ -10,9 +11,10 @@ import (
 // whole question, then the answer's bytes. They follow the snapshot alone, so a file is good
 // until the next one, or until Repair rewrites names (dropAnswers).
 
-// answersVersion is the format of the kept answers. Raise it when what one of them says changes
-// for a snapshot that stays: an answer kept by an older ahto is then read again.
-const answersVersion = 1
+// AnswersVersion is the format of the kept answers. Raise it when what one of them says changes
+// for a snapshot that stays: an answer kept by an older ahto is then read again. TestKeptAnswersVersion
+// (src/source) fails when it was forgotten.
+const AnswersVersion = 1
 
 // answerKinds are the kept answers by the name of their call.
 var answerKinds = map[string]keptKind{
@@ -25,7 +27,7 @@ var answerKinds = map[string]keptKind{
 }
 
 func answerKind(prefix string) keptKind {
-	return keptKind{prefix: prefix, magic: [4]byte{'A', 'H', 'A', 'N'}, version: answersVersion}
+	return keptKind{prefix: prefix, magic: [4]byte{'A', 'H', 'A', 'N'}, version: AnswersVersion}
 }
 
 // KeepAnswer keeps b as the answer of the call name to the question key at r's snapshot; false
@@ -39,17 +41,18 @@ func (r *Repo) KeepAnswer(name, key string, b []byte) bool {
 	})
 }
 
-// KeptAnswer is what KeepAnswer kept for the same call, question and snapshot.
-func (r *Repo) KeptAnswer(name, key string) (string, bool) {
+// KeptAnswer is what KeepAnswer kept for the same call, question and snapshot: the bytes as they
+// were read, without a copy.
+func (r *Repo) KeptAnswer(name, key string) ([]byte, bool) {
 	k, ok := answerKinds[name]
 	if !ok {
-		return "", false
+		return nil, false
 	}
 	d := r.e.readKept(k, r)
 	if d == nil || d.str() != name || d.str() != key || d.err != nil {
-		return "", false
+		return nil, false
 	}
-	return d.s, true
+	return unsafe.Slice(unsafe.StringData(d.s), len(d.s)), true //nolint:gosec // d.s is a buffer of this call alone
 }
 
 // dropAnswers deletes the kept answers of every repository.

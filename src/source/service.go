@@ -653,6 +653,16 @@ func argless(m proto.Message) bool {
 	return only
 }
 
+// atHead is whether commit is r's head. A head that does not resolve (its branch was not crawled) is
+// no reason to refuse a call that names a commit: it only is not the head's call.
+func atHead(ctx context.Context, r *query.Repo, commit git.OID) (bool, error) {
+	head, err := commitArg(ctx, r, "")
+	if err != nil {
+		return false, ctx.Err()
+	}
+	return head == commit, nil
+}
+
 // headCall is whether m, which names a repository and maybe a commit, is the argument-free call
 // about r's head (argless): with no commit, or with the head's own id, as the web app names it.
 func headCall(ctx context.Context, r *query.Repo, m proto.Message) (bool, error) {
@@ -663,7 +673,7 @@ func headCall(ctx context.Context, r *query.Repo, m proto.Message) (bool, error)
 		if err != nil {
 			return false, err
 		}
-		if head, err := commitArg(ctx, r, ""); err != nil || head != asked {
+		if at, err := atHead(ctx, r, asked); err != nil || !at {
 			return false, err
 		}
 		x = proto.Clone(m).ProtoReflect()
@@ -709,7 +719,7 @@ func keptRead[T proto.Message](ctx context.Context, s *Server, st *state, r *que
 	}
 	// Not in memory: after a restart, or an answer too heavy for s.kept (the authors of linux).
 	if b, ok := r.KeptAnswer(method, ck); ok {
-		if out := zero.ProtoReflect().New().Interface().(T); proto.Unmarshal([]byte(b), out) == nil {
+		if out := zero.ProtoReflect().New().Interface().(T); proto.Unmarshal(b, out) == nil {
 			s.kept.add(ck, out)
 			return out, nil
 		}

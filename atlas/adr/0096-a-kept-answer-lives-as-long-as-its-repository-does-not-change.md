@@ -103,6 +103,13 @@ as before: its key is 32 bytes longer.
 32 MB is not kept. The first start after the update has no files yet and makes them. Each new snapshot now
 costs one read of the list of files ahead of a visit. A new repository in the list still starts all versions.
 
+A list too large for its share of memory is read from its file at each visit: 15 MB in 4.1 ms, with one buffer
+of its size.
+
+An answer in a file outlives an update of ahto. `AnswersVersion` is raised when what a kept answer says changes, and
+`TestKeptAnswersVersion` fails when that was forgotten. A call that names a commit never needs a head that
+resolves (`TestCommitWithoutHead`).
+
 Who may read is decided before a kept answer is looked up, as before. `TestKeptAnswersFollowGrants` asks as
 an admin, a member with and without the grant, a member whose share was taken away and a caller without a
 session, and after the repository was removed. `TestPageAnswersOutliveManifestsAndRestarts` follows the page's

@@ -17,6 +17,7 @@ import (
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/capbuf"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
@@ -177,8 +178,9 @@ func (s *Server) arrow(g *protocol.Gateway, w http.ResponseWriter, r *http.Reque
 	whole := name == "stats" && headStats(ctx, repoQ, q)
 	if whole {
 		if b, ok := repoQ.KeptAnswer(name, q.Get("commit")); ok {
+			st.arrows.add(key, b) // a list that fits is read from the file once
 			protocol.ArrowHeaders(w)
-			_, _ = cw.Write([]byte(b))
+			_, _ = cw.Write(b)
 			return
 		}
 	}
@@ -221,8 +223,8 @@ func headStats(ctx context.Context, r *query.Repo, q url.Values) bool {
 	if q.Get("path") != "" || !fixedCommit(q) {
 		return false
 	}
-	head, err := commitArg(ctx, r, "")
-	return err == nil && string(head) == q.Get("commit")
+	at, err := atHead(ctx, r, git.OID(q.Get("commit")))
+	return err == nil && at
 }
 
 // warmStats keeps the answer of headStats for r, unless it is kept already.

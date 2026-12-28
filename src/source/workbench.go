@@ -168,8 +168,7 @@ func (s *Server) authorsOfHead(ctx context.Context, st *state, r *query.Repo, re
 	if req.GetPath() != "" || req.GetSince() != nil || req.GetUntil() != nil || (req.GetLimit() == 0 && req.GetActiveSince() == nil) {
 		return nil, false, nil
 	}
-	head, err := commitArg(ctx, r, "")
-	if err != nil || head != commit {
+	if at, err := atHead(ctx, r, commit); err != nil || !at {
 		return nil, false, err
 	}
 	limit := int(req.GetLimit())

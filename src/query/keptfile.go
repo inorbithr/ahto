@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unsafe"
 
 	"github.com/inorbithr/ahto/src/lake"
 )
@@ -109,7 +110,8 @@ func (e *Engine) readKept(k keptKind, r *Repo) *keptReader {
 	if crc32.ChecksumIEEE(body) != sum || !bytes.HasPrefix(body, k.magic[:]) {
 		return nil
 	}
-	d := &keptReader{s: string(body[len(k.magic):])}
+	body = body[len(k.magic):]
+	d := &keptReader{s: unsafe.String(unsafe.SliceData(body), len(body))} //nolint:gosec // no copy: nothing writes to b after this
 	if d.u32() != k.version || int32(d.u32()) != int32(lake.SchemaVersion) ||
 		d.str() != r.Row.RepoID || d.str() != r.Snapshot || d.err != nil {
 		return nil

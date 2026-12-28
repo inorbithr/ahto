@@ -43,7 +43,7 @@ func TestKeptAnswer(t *testing.T) {
 	if !r.KeepAnswer("stats", "k", []byte("answer")) {
 		t.Fatal("the answer was not written")
 	}
-	if b, ok := r.KeptAnswer("stats", "k"); !ok || b != "answer" {
+	if b, ok := r.KeptAnswer("stats", "k"); !ok || string(b) != "answer" {
 		t.Errorf("kept answer %q, %v", b, ok)
 	}
 	if _, ok := r.KeptAnswer("stats", "other"); ok {
