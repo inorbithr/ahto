@@ -218,9 +218,10 @@ whatever `issues.repos` says, but the node reads or writes an issue only on a re
 globs match, and makes no request at all while the list is empty. A pass moves the task as the
 issue moved: an open pull request puts it in review, a merged one marks it done, closed as not
 planned drops it, a reopen reopens it. It mirrors two things back: a task a person drops closes
-the issue as not planned, with the reason as a comment, and a task set done with evidence adds
-a comment and leaves the issue open. The first read of a link only records what the issue
-looks like; it changes nothing ([RFC 0046](../atlas/rfc/0046-task-to-forge-issue-link.md)).
+the issue as not planned, and a task set done with a pull request that is merged in the issue's
+repository closes it as completed ("Done with #N."). Without such a pull request the issue is
+left as it is. The task's own words, such as its evidence or the reason, never go to the issue.
+The first read of a link only records what the issue looks like; it changes nothing ([RFC 0046](../atlas/rfc/0046-task-to-forge-issue-link.md)).
 
 The node holds the GitHub token and makes the calls itself. It looks for the token in this
 order: `tasks.issues.token`, a pointer to a secret (an environment variable, a file or a

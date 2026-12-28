@@ -82,3 +82,7 @@ stream), `TestLocalAgentsFailClosed`, `TestLocalAgentReplacedCredentialDropped` 
 An agent session kept from before this change is on no list until its session is replaced.
 The Docker run is proven by CI (`agent-path`), not locally. The list is a file read through
 a stat on each would-be refusal of a member read.
+
+Read again on 2026-12-28 (main 733e71ab, #1722): the gateway's rpcs arrive over HTTP and MQTT only, none over P2P. So the
+list needs no check of the way a call came in for P2P. Telling the published port of this machine from another machine
+needs a setting for the whole gateway, which does not exist yet.

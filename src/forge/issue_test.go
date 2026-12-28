@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -79,11 +80,14 @@ func TestGetIssueAndWrites(t *testing.T) {
 	if err := c.CommentIssue(context.Background(), "github.com/acme/app", 7, "hi"); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.CloseIssueNotPlanned(context.Background(), "github.com/acme/app", 7); err != nil {
+	if err := c.CloseIssue(context.Background(), "github.com/acme/app", 7, false); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{`POST {"body":"hi"}`, `PATCH {"state":"closed","state_reason":"not_planned"}`}
-	if len(writes) != 2 || writes[0] != want[0] || writes[1] != want[1] {
+	if err := c.CloseIssue(context.Background(), "github.com/acme/app", 7, true); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{`POST {"body":"hi"}`, `PATCH {"state":"closed","state_reason":"not_planned"}`, `PATCH {"state":"closed","state_reason":"completed"}`}
+	if !slices.Equal(writes, want) {
 		t.Errorf("writes = %q, want %q", writes, want)
 	}
 	if _, err := c.GetIssue(context.Background(), "gitlab.com/acme/app", 7); err == nil {
@@ -183,10 +187,32 @@ func TestTokenGoesToTheAPIHostOnly(t *testing.T) {
 	}
 	before := requests
 	none := &Client{HTTP: api.Client(), GitHubAPI: api.URL, Token: func(context.Context) string { return "" }}
-	if err := none.CloseIssueNotPlanned(context.Background(), "github.com/acme/app", 7); !errors.Is(err, ErrNoToken) || requests != before {
+	if err := none.CloseIssue(context.Background(), "github.com/acme/app", 7, false); !errors.Is(err, ErrNoToken) || requests != before {
 		t.Errorf("write with no token: %v, %d requests", err, requests-before)
 	}
 	if _, _, err := none.CreateIssue(context.Background(), "github.com/acme/app", NewIssue{Title: "t"}); !errors.Is(err, ErrNoToken) {
 		t.Errorf("create with no token: %v", err)
+	}
+}
+
+func TestPullNumber(t *testing.T) {
+	for url, want := range map[string]int{
+		"https://github.com/acme/app/pull/12":         12,
+		"https://github.com/Acme/App/pull/12/":        12,
+		"https://github.com/acme/app2/pull/12":        0,
+		"https://github.com/acme/other/pull/12":       0,
+		"https://github.com/acme/app/issues/12":       0,
+		"https://github.com/acme/app/pull/12/more":    0,
+		"https://github.com/acme/app/pull/-1":         0,
+		"https://github.com/acme/app/pull/":           0,
+		"a note, https://github.com/acme/app/pull/12": 0,
+		"": 0,
+	} {
+		if n, ok := PullNumber("github.com/acme/app", url); ok != (want > 0) || ok && n != want {
+			t.Errorf("PullNumber(%q) = %d %v, want %d", url, n, ok, want)
+		}
+	}
+	if _, ok := PullNumber("gitlab.com/acme/app", "https://github.com/acme/app/pull/12"); ok {
+		t.Error("a pull request of a GitLab repository")
 	}
 }

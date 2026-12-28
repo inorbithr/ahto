@@ -22,7 +22,8 @@ import (
 type IssueForge interface {
 	GetIssue(ctx context.Context, repo string, n int64) (*forge.Issue, error)
 	CommentIssue(ctx context.Context, repo string, n int64, text string) error
-	CloseIssueNotPlanned(ctx context.Context, repo string, n int64) error
+	CloseIssue(ctx context.Context, repo string, n int64, completed bool) error
+	PullStates(ctx context.Context, owner, repo string, list bool, numbers []int, now time.Time) (forge.PullList, error)
 	CreateIssue(ctx context.Context, repo string, in forge.NewIssue) (int64, string, error)
 	FindIssue(ctx context.Context, repo, marker, term string, since time.Time) (int64, string, error)
 }
@@ -172,8 +173,11 @@ func (y *IssueSync) one(ctx context.Context, r *row) (wrote int, err error) {
 		if err != nil {
 			return wrote, err
 		}
-		if t.State == "dropped" && is.State == "open" {
+		switch {
+		case w && t.State == "dropped":
 			cur.State = "closed_not_planned"
+		case w:
+			cur.State = "closed_completed"
 		}
 		cur.MirroredOp = last.ID
 	}
@@ -281,32 +285,54 @@ func refusedAs(err error) error {
 }
 
 // mirror is the task-to-issue half (RFC 0046 D3, rows 6 to 8): a task a person dropped
-// closes its open issue as not planned, with the reason as a comment; a task a person set
-// done with evidence adds one comment and leaves the issue open. It says whether it wrote.
+// closes its open issue as not planned, and a task a person set done with a merged pull
+// request of the issue's repository closes it as completed. An issue may be public and a
+// task's words are not written for it, so no reason, evidence, title or body goes out: only
+// a fixed sentence and the pull request's number. It says whether it wrote.
 func (y *IssueSync) mirror(ctx context.Context, t *row, last *op, repo string, n int64, is *forge.Issue) (bool, error) {
 	if is.State != "open" {
 		return false, nil
 	}
-	marker := fmt.Sprintf("<!-- ahto-task:%s op:%s -->", t.ID, last.ID) // a different marker from the issue's own: it names the op
-	var b body
-	_ = jsonUnmarshal(last.Body, &b)
+	var text string
 	switch t.State {
 	case "dropped":
-		if err := y.forge.CommentIssue(ctx, repo, n, "Dropped in the task tree: "+b.Reason+"\n\n"+marker); err != nil {
+		text = "Dropped in the task tree: this is not planned any more."
+	case "done":
+		pull, err := y.mergedPull(ctx, repo, t.PR, is)
+		if err != nil || pull == 0 {
 			return false, err
 		}
-		return true, y.forge.CloseIssueNotPlanned(ctx, repo, n)
-	case "done":
-		ev := append(append([]string(nil), t.Evidence...), b.AddEvidence...)
-		if t.PR != "" {
-			ev = append(ev, t.PR)
-		}
-		if len(ev) == 0 {
-			return false, nil
-		}
-		return true, y.forge.CommentIssue(ctx, repo, n, "Done in the task tree. Evidence:\n\n- "+strings.Join(ev, "\n- ")+"\n\n"+marker)
+		text = fmt.Sprintf("Done with #%d.", pull)
+	default:
+		return false, nil
 	}
-	return false, nil
+	marker := fmt.Sprintf("<!-- ahto-task:%s op:%s -->", t.ID, last.ID) // a different marker from the issue's own: it names the op
+	// Closed first: a try after an error finds it closed and writes nothing. The other way
+	// round, a close that keeps failing would leave a comment at every pass.
+	if err := y.forge.CloseIssue(ctx, repo, n, t.State == "done"); err != nil {
+		return false, err
+	}
+	return true, y.forge.CommentIssue(ctx, repo, n, text+"\n\n"+marker)
+}
+
+// mergedPull is the number of the pull request url when it is one of repo and merged, else 0.
+// It asks the forge only when the issue's own timeline does not say.
+func (y *IssueSync) mergedPull(ctx context.Context, repo, url string, is *forge.Issue) (int, error) {
+	n, ok := forge.PullNumber(repo, url)
+	if !ok {
+		return 0, nil
+	}
+	for _, p := range is.Pulls {
+		if p.Number == int64(n) && p.State == forge.PullMerged {
+			return n, nil
+		}
+	}
+	owner, name, _ := forge.GitHubRepo(repo)
+	l, err := y.forge.PullStates(ctx, owner, name, false, []int{n}, time.Now())
+	if err != nil || l.Pulls[n].State != forge.PullMerged {
+		return 0, err
+	}
+	return n, nil
 }
 
 // sanitize is the words that may be stored and shown for an error: only what forge's

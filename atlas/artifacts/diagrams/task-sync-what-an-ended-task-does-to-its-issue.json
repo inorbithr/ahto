@@ -1,0 +1,109 @@
+{
+  "artifact": "art-6fb74a9e2ef7bd03d3cf",
+  "edges": [
+    {
+      "from": "t",
+      "label": "done or dropped",
+      "style": "event",
+      "to": "s"
+    },
+    {
+      "from": "s",
+      "label": "asks",
+      "style": "call",
+      "to": "p"
+    },
+    {
+      "from": "s",
+      "label": "done, merged",
+      "state": "new",
+      "style": "flow",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "label": "done, no merge",
+      "state": "changed",
+      "style": "flow",
+      "to": "b"
+    },
+    {
+      "from": "s",
+      "label": "dropped",
+      "state": "changed",
+      "style": "flow",
+      "to": "c"
+    }
+  ],
+  "height": 376,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "title, body, evidence and reason stay here",
+      "h": 80,
+      "id": "t",
+      "kind": "db",
+      "name": "Task",
+      "w": 220,
+      "x": 20,
+      "y": 130
+    },
+    {
+      "detail": "opt-in, tasks.issues.repos",
+      "h": 80,
+      "id": "s",
+      "kind": "gateway",
+      "name": "Issue sync",
+      "state": "changed",
+      "w": 200,
+      "x": 330,
+      "y": 130
+    },
+    {
+      "detail": "merged, in the issue's repository?",
+      "h": 70,
+      "id": "p",
+      "kind": "web",
+      "name": "Pull request",
+      "w": 200,
+      "x": 330,
+      "y": 290
+    },
+    {
+      "detail": "Done with #N.",
+      "h": 70,
+      "id": "a",
+      "kind": "web",
+      "name": "Closed as completed",
+      "state": "new",
+      "w": 230,
+      "x": 640,
+      "y": 20
+    },
+    {
+      "detail": "no words, no close",
+      "h": 70,
+      "id": "b",
+      "kind": "web",
+      "name": "Left alone",
+      "state": "changed",
+      "w": 230,
+      "x": 640,
+      "y": 135
+    },
+    {
+      "detail": "one fixed sentence",
+      "h": 70,
+      "id": "c",
+      "kind": "web",
+      "name": "Closed as not planned",
+      "state": "changed",
+      "w": 230,
+      "x": 640,
+      "y": 250
+    }
+  ],
+  "text": "Task (title, body, evidence and reason stay here)\nIssue sync (opt-in, tasks.issues.repos) (changed)\nPull request (merged, in the issue's repository?)\nClosed as completed (Done with #N.) (new)\nLeft alone (no words, no close) (changed)\nClosed as not planned (one fixed sentence) (changed)\nTask → Issue sync: done or dropped\nIssue sync → Pull request: asks\nIssue sync → Closed as completed: done, merged (new)\nIssue sync → Left alone: done, no merge (changed)\nIssue sync → Closed as not planned: dropped (changed)",
+  "title": "A task ends, its linked issue follows",
+  "width": 886
+}
