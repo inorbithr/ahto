@@ -8,6 +8,8 @@ public: false
 summary: "With identity on, every MCP call without a live session answers 'sign in first', and ahto setup only ever gave agents the Ahto-Write token, which an identity-on gateway ignores. ahto mcp-headers now signs in with the node's key (the existing sign-in, kept in one session file and reused) and prints the headers as JSON; ahto setup writes it as Claude Code's headersHelper, replaces an ahto entry that points at the gateway and lacks working auth, and says plainly that the other agents are not covered yet. The agent gets the network owner's rights."
 ---
 
+Diagram: art-ef36ca76cb6a6d045a75 (artifacts/diagrams/ahto-setup-when-the-gateway-redirects.json), what setup says when the gateway redirects
+
 ## Context
 
 Asked on 2026-12-06: make `ahto setup` give coding agents an MCP connection that works when

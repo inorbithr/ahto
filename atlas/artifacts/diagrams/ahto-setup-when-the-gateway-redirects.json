@@ -1,0 +1,55 @@
+{
+  "artifact": "art-ef36ca76cb6a6d045a75",
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "person",
+      "id": "p",
+      "label": "Person"
+    },
+    {
+      "icon": "app",
+      "id": "s",
+      "label": "ahto setup"
+    },
+    {
+      "icon": "gateway",
+      "id": "g",
+      "label": "Gateway address"
+    }
+  ],
+  "steps": [
+    {
+      "from": "p",
+      "text": "ahto setup with an address",
+      "to": "s"
+    },
+    {
+      "from": "s",
+      "text": "asks whether sign-in is on",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "reply": true,
+      "text": "redirect to another address",
+      "to": "s"
+    },
+    {
+      "from": "s",
+      "mark": "new",
+      "reply": true,
+      "text": "http: the gateway redirected; use its https URL",
+      "to": "p"
+    },
+    {
+      "from": "s",
+      "mark": "new",
+      "reply": true,
+      "text": "https: use the address it answers on",
+      "to": "p"
+    }
+  ],
+  "text": "1. Person → ahto setup: ahto setup with an address\n2. ahto setup → Gateway address: asks whether sign-in is on\n3. Gateway address → ahto setup (reply): redirect to another address\n4. ahto setup → Person (reply): http: the gateway redirected; use its https URL (new)\n5. ahto setup → Person (reply): https: use the address it answers on (new)",
+  "title": "ahto setup asks a gateway that redirects"
+}
