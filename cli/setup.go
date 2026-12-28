@@ -981,6 +981,8 @@ func probeIdentity(ctx context.Context, mcpURL string) (bool, error) {
 		return true, nil
 	case errors.As(err, &se) && (se.Status == http.StatusBadRequest || se.Status == http.StatusNotFound || se.Status == http.StatusNotImplemented):
 		return false, nil // FAILED_PRECONDITION: identity is off on this node
+	case errors.As(err, &se) && se.Status >= 300 && se.Status < 400: // a server in front sends http to https; nothing is sent after it
+		return false, errors.New("the gateway redirected; use its https URL")
 	}
 	return false, errors.New("no answer")
 }

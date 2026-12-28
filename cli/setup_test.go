@@ -581,6 +581,15 @@ func TestProbeIdentity(t *testing.T) {
 			t.Errorf("status %d: on %v err %v, want %v", code, got, err, want)
 		}
 	}
+	// A redirect is not followed and not called silence: it names the way out (issue #1826).
+	followed := false
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { followed = true }))
+	defer target.Close()
+	redirect := httptest.NewServer(http.RedirectHandler(target.URL, http.StatusMovedPermanently))
+	defer redirect.Close()
+	if on, err := probeIdentity(t.Context(), redirect.URL+"/mcp"); on || err == nil || !strings.Contains(err.Error(), "use its https URL") || followed {
+		t.Errorf("redirected: on %v err %v, followed %v", on, err, followed)
+	}
 	if _, err := probeIdentity(t.Context(), "http://127.0.0.1:1/mcp"); err == nil {
 		t.Error("no gateway answered but the probe did not say so")
 	}
