@@ -443,16 +443,18 @@ class PublishSharesResponse(_message.Message):
     def __init__(self) -> None: ...
 
 class PhoneTerminal(_message.Message):
-    __slots__ = ("terminal_id", "title", "agent_id", "expires_ms")
+    __slots__ = ("terminal_id", "title", "agent_id", "expires_ms", "may_type")
     TERMINAL_ID_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
     AGENT_ID_FIELD_NUMBER: _ClassVar[int]
     EXPIRES_MS_FIELD_NUMBER: _ClassVar[int]
+    MAY_TYPE_FIELD_NUMBER: _ClassVar[int]
     terminal_id: str
     title: str
     agent_id: str
     expires_ms: int
-    def __init__(self, terminal_id: _Optional[str] = ..., title: _Optional[str] = ..., agent_id: _Optional[str] = ..., expires_ms: _Optional[int] = ...) -> None: ...
+    may_type: bool
+    def __init__(self, terminal_id: _Optional[str] = ..., title: _Optional[str] = ..., agent_id: _Optional[str] = ..., expires_ms: _Optional[int] = ..., may_type: _Optional[bool] = ...) -> None: ...
 
 class PushTerminalFrameRequest(_message.Message):
     __slots__ = ("network", "frame", "terminal_id")

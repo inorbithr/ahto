@@ -25,7 +25,7 @@ func TestSettingsCapabilities(t *testing.T) {
 	}
 	s.Phone.Views = nil
 	s.Phone.Agents, s.Phone.Terminals = true, true
-	if got := s.Capabilities(); !slices.Equal(got, []string{"p2p.phone", "p2p.phone.agents", "p2p.phone.terminals", "p2p.phone.views"}) {
+	if got := s.Capabilities(); !slices.Equal(got, []string{"p2p.phone", "p2p.phone.agents", "p2p.phone.terminals", "p2p.phone.may_type", "p2p.phone.views"}) {
 		t.Errorf("all on: %v", got)
 	}
 }

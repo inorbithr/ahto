@@ -2701,7 +2701,12 @@ type PhoneTerminal struct {
 	// The agent running in the tab, as PhoneAgent.id; at most 128 bytes; may be empty.
 	AgentId string `protobuf:"bytes,3,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`
 	// When the share ends, Unix milliseconds; 0 means the app ends it.
-	ExpiresMs     int64 `protobuf:"varint,4,opt,name=expires_ms,json=expiresMs,proto3" json:"expires_ms,omitempty"`
+	ExpiresMs int64 `protobuf:"varint,4,opt,name=expires_ms,json=expiresMs,proto3" json:"expires_ms,omitempty"`
+	// Whether the person may type into the tab from the phone (SEND_TEXT). The app says it so the
+	// phone can show an input line or not; the gateway passes it on and enforces nothing by it: the
+	// app decides on every request. Not said means the app does not know the field. A gateway
+	// that takes it names the capability p2p.phone.may_type; an older one refuses the call.
+	MayType       *bool `protobuf:"varint,5,opt,name=may_type,json=mayType,proto3,oneof" json:"may_type,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2762,6 +2767,13 @@ func (x *PhoneTerminal) GetExpiresMs() int64 {
 		return x.ExpiresMs
 	}
 	return 0
+}
+
+func (x *PhoneTerminal) GetMayType() bool {
+	if x != nil && x.MayType != nil {
+		return *x.MayType
+	}
+	return false
 }
 
 // PushTerminalFrameRequest is the input of PushTerminalFrame.
@@ -6199,14 +6211,16 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\x14PublishSharesRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x128\n" +
 	"\tterminals\x18\x02 \x03(\v2\x1a.ahto.p2p.v1.PhoneTerminalR\tterminals\"\x17\n" +
-	"\x15PublishSharesResponse\"\x80\x01\n" +
+	"\x15PublishSharesResponse\"\xad\x01\n" +
 	"\rPhoneTerminal\x12\x1f\n" +
 	"\vterminal_id\x18\x01 \x01(\tR\n" +
 	"terminalId\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x19\n" +
 	"\bagent_id\x18\x03 \x01(\tR\aagentId\x12\x1d\n" +
 	"\n" +
-	"expires_ms\x18\x04 \x01(\x03R\texpiresMs\"\x87\x01\n" +
+	"expires_ms\x18\x04 \x01(\x03R\texpiresMs\x12\x1e\n" +
+	"\bmay_type\x18\x05 \x01(\bH\x00R\amayType\x88\x01\x01B\v\n" +
+	"\t_may_type\"\x87\x01\n" +
 	"\x18PushTerminalFrameRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x120\n" +
 	"\x05frame\x18\x02 \x01(\v2\x1a.ahto.p2p.v1.TerminalFrameR\x05frame\x12\x1f\n" +
@@ -6744,6 +6758,7 @@ func file_ahto_p2p_v1_phonelink_proto_init() {
 		(*PublishDetailRequest_Detail)(nil),
 		(*PublishDetailRequest_Refused)(nil),
 	}
+	file_ahto_p2p_v1_phonelink_proto_msgTypes[30].OneofWrappers = []any{}
 	file_ahto_p2p_v1_phonelink_proto_msgTypes[54].OneofWrappers = []any{
 		(*PhoneFrame_Hello)(nil),
 		(*PhoneFrame_Items)(nil),

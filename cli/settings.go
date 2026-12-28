@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -442,17 +443,10 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		MCPResult:       ts.Artifacts().MCPResult,
 		UI:              webApp(cmd),
 		Calls:           calls,
-		Features: func() []string { // what the settings switch on, for GetInfo capabilities
-			out := cfg.P2P.Capabilities()
-			if m != nil {
-				out = append(out, "identity")
-				out = append(out, m.svc.SignInCapabilities()...) // live: the rules and the secret decide, RFC 0059
-			}
-			return append(out, sandboxCapabilities(cfg)...)
-		},
-		Sandbox:     func() *sandbox.Report { return sandbox.Probe(sandboxProbeOptions(cfg)) },
-		Builtin:     fns.IsBuiltin,
-		ResolveRepo: src.ResolveRepo, // the one hook: identity's scoped roles and the pin both use it
+		Features:        features(cfg, m, net),
+		Sandbox:         func() *sandbox.Report { return sandbox.Probe(sandboxProbeOptions(cfg)) },
+		Builtin:         fns.IsBuiltin,
+		ResolveRepo:     src.ResolveRepo, // the one hook: identity's scoped roles and the pin both use it
 		NotReady: func() (string, string) { // the heads first, then the authority (sign-in needs its genesis)
 			if r := src.Loading(); r != "" {
 				return source.Name, r
@@ -1103,6 +1097,25 @@ func p2pInEffect(net *p2p.Server) map[string]func() string {
 		"p2p.phone.requests":  of(func(s p2p.Settings) bool { return s.Phone.Requests }),
 		// On with no word in the settings, so also on where no networking runs.
 		"p2p.phone.views": func() string { return config.Text(net == nil || net.Applied().Phone.ViewsOn()) },
+	}
+}
+
+// features says what the settings switch on, for GetInfo capabilities, as it is at the call: the
+// phone link goes on and off without a restart, and so do the sign-in providers (RFC 0059).
+func features(cfg Settings, m *member, net *p2p.Server) func() []string {
+	var link atomic.Pointer[[]string] // the settings of the start hold until the nodes run
+	set := func(s p2p.Settings) { c := s.Capabilities(); link.Store(&c) }
+	set(cfg.P2P)
+	if net != nil {
+		net.OnApplied(set)
+	}
+	return func() []string {
+		out := slices.Clone(*link.Load())
+		if m != nil {
+			out = append(out, "identity")
+			out = append(out, m.svc.SignInCapabilities()...)
+		}
+		return append(out, sandboxCapabilities(cfg)...)
 	}
 }
 

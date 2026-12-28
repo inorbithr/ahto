@@ -334,9 +334,18 @@ func TestNetworkingOffAndLeaveWithThePhoneLinkOn(t *testing.T) {
 			}
 			return ""
 		}
+		// What GetInfo names follows the switches at once: an app reads it to know what it may use.
+		has := features(Settings{}, nil, svc)
+		named := func(on bool) {
+			t.Helper()
+			if got := slices.Contains(has(), "p2p.phone"); got != on {
+				t.Errorf("capabilities name the phone link: %v, want %v", got, on)
+			}
+		}
 		if link.Hub("acme") == nil || answer() != "" {
 			t.Fatal("the phone link does not run")
 		}
+		named(true)
 		for range 3 {
 			update(t, ctx, set, "p2p.enabled", "false")
 			if link.Hub("acme") != nil || answer() != p2p.PhoneNetworkingOff {
@@ -352,10 +361,12 @@ func TestNetworkingOffAndLeaveWithThePhoneLinkOn(t *testing.T) {
 		if link.Hub("acme") != nil || answer() != p2p.PhoneOff || nodeOf(svc, "acme") == nil {
 			t.Fatalf("the phone link off: %q", answer())
 		}
+		named(false)
 		update(t, ctx, set, "p2p.phone.enabled", "true")
 		if link.Hub("acme") == nil {
 			t.Fatal("the phone link on made no hub")
 		}
+		named(true)
 
 		if _, err := svc.LeaveNetwork(ctx, &p2pv1.LeaveNetworkRequest{Network: "acme", ConfirmPeerId: nodeOf(svc, "acme").Self().ID.String()}); err != nil {
 			t.Fatalf("leave with the phone link on: %v", err)
