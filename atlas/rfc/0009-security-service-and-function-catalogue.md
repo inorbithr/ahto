@@ -1425,7 +1425,13 @@ Decided:
   per severity. A client that does not know the field sees ordinary findings, which errs on the safe side.
 - A package (ecosystem, name, version) is development-only when every use of it, in every lock file, is marked so. One
   unmarked use makes it shipped.
-- In poetry only the group `dev` counts. A group called `test` or `lint` would be a guess from its name.
+- In poetry only the group `dev` counts. A group called `test` or `lint` would be a guess from its name. Where groups are
+  written they decide, not the older category.
+- A mark counts only as its own format writes it: the exact key, the exact value, and only in the versions that have it.
+  A mark that cannot be read means shipped, and the rest of the file is still read.
+- The project file decides over the lock file. What `package.json`, `pyproject.toml`, `Pipfile`, `composer.json`, a
+  workspace in the lock file or pnpm's own list names outside development is shipped. When the project file is there and
+  cannot be read, no mark counts. What a shipped package needs in turn is not worked out again: the lock file says it.
 - A known exploited flaw, or an id or alias that starts with `MAL-`, is never `development`.
 - A finding set aside for another reason stays in that count and is not counted again as development.
 - The project's VEX summary counts development findings as before.
@@ -1441,7 +1447,7 @@ a both-ways, a known exploited, a malware and a shipped package; posture, findin
 
 Speed (Apple M4 Pro, three runs, against commit 21e7a896): the version match, `Grade` and the package-lock parse keep the
 same bytes and allocations per operation (`BenchmarkMatchDependencies` 4.58 MB and 50459; `BenchmarkGrade` 164 MB and
-45; `BenchmarkParsePackageLock` 781 kB and 1066). Time per operation was not higher; the machine was not quiet enough to
+45; `BenchmarkParsePackageLock` 781 kB and 1066, with exact keys 844 kB and 1068). Time per operation was not higher; the machine was not quiet enough to
 claim a gain.
 
 Sizes on a real repository (2026-12-28, nodejs/node at c81ac642, its six `package-lock.json` files against a saved

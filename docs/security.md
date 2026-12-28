@@ -109,10 +109,15 @@ tools (3 critical, 9 high)". The grade, the status and the worst finding go by t
 | `pnpm-lock.yaml` versions 5 and 6 | `dev: true`; version 9 has none |
 | `composer.lock` | `packages-dev` |
 | `Pipfile.lock` | `develop` |
-| `poetry.lock` | category `dev`, or no group but `dev` |
+| `poetry.lock` | no group but `dev`; category `dev` where there are no groups |
 
 `yarn.lock`, `uv.lock`, `Cargo.lock`, `go.mod`, `Gemfile.lock` and requirements files have no
 mark that ahto reads: all their packages count as shipped. A path or a file name is never a mark.
+
+The project file beside the lock file decides over a mark: a package that `package.json`,
+`pyproject.toml`, `Pipfile` or `composer.json` names as shipped, or pnpm's own list of
+dependencies, is shipped. So is a package whose mark cannot be read. What a shipped package needs
+in turn is taken from the lock file's marks, which the package manager writes.
 
 - A package (ecosystem, name, version) used both ways, in one lock file or several, is shipped.
 - A known-exploited finding (KEV) and a malicious package (`MAL-` id) count in full.

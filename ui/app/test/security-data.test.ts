@@ -11,6 +11,7 @@ import {
   advisoryDots,
   asideLabel,
   countedDependencies,
+  worstDependencies,
   countedRows,
   developmentNote,
   developmentOnly,
@@ -483,6 +484,12 @@ test("development-only findings are named beside the counts, never inside them",
     { total: 0n, kev: 0n, fixable: 0n, severities: [] },
   ]);
   assert.deepEqual([s.findings, s.counts.high, s.counts.critical, s.development, s.devCounts.critical], [1, 1, 0, 2, 2]);
+});
+
+test("the bars go by the findings that count, not by those in development tools", () => {
+  const dep = (name: string, findings: number, developmentFindings = 0) => ({ name, aside: "", maxSeverity: 3, findings, developmentFindings });
+  const deps = [dep("tools", 10, 9), ...["a", "b", "c", "d", "e", "f", "g"].map((n) => dep(n, 7)), dep("five", 5)];
+  assert.deepEqual(worstDependencies(deps, 8).map((d) => d.name), ["a", "b", "c", "d", "e", "f", "g", "five"]);
 });
 
 test("the default list's counted rows leave out development-only ones", () => {

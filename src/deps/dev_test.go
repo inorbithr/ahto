@@ -59,15 +59,68 @@ category = "main"
 			t.Errorf("%s: %d dependencies, %v", c.path, len(ds), err)
 			continue
 		}
-		var dev []string
-		for _, d := range ds {
-			if d.Dev {
-				dev = append(dev, d.Name)
-			}
-		}
-		slices.Sort(dev)
-		if got := strings.Join(dev, " "); got != c.want {
+		if got := devNames(ds); got != c.want {
 			t.Errorf("%s: development-only %q, want %q", c.path, got, c.want)
 		}
 	}
+}
+
+// A package its own tool ships is never development-only, whatever stands beside it.
+func TestDevMarkIsTheFormatsOwn(t *testing.T) {
+	const pj = `{"dependencies":{"a":"1"},"devDependencies":{"b":"1"}}`
+	v3 := func(entries string) string { return `{"lockfileVersion":3,"packages":{` + entries + `}}` }
+	both := `"node_modules/a":{"version":"1.0.0","dev":true},"node_modules/b":{"version":"1.0.0","dev":true}`
+	poetry := func(marks string) string { return "[[package]]\nname = \"a\"\nversion = \"1.0.0\"\n" + marks }
+	for _, c := range []struct{ name, path, data, sib, project, want string }{
+		{"no project file", "package-lock.json", v3(both), "", "", "a b"},
+		{"package.json decides", "package-lock.json", v3(both), "package.json", pj, "b"},
+		{"an unreadable package.json", "package-lock.json", v3(both), "package.json", `{"dependencies":[]}`, ""},
+		{"a workspace decides", "package-lock.json", v3(`"packages/w":{"dependencies":{"a":"1"}},` + both), "", "", "b"},
+		{"an alias", "package-lock.json", v3(`"":{"dependencies":{"x":"npm:a@1"}},"node_modules/x":{"name":"a","version":"1.0.0","dev":true}`), "", "", ""},
+		{"another version a tool brought", "package-lock.json", v3(both + `,"node_modules/b/node_modules/a":{"version":"0.9.0","dev":true}`), "package.json", pj, "a b"},
+		{"another case", "package-lock.json", v3(`"node_modules/a":{"version":"1.0.0","Dev":true}`), "", "", ""},
+		{"a list in another case", "package-lock.json", `{"packages":{"node_modules/a":{"version":"1.0.0"}},"Packages":{"node_modules/a":{"version":"1.0.0","dev":true}}}`, "", "", ""},
+		{"a key twice", "package-lock.json", v3(`"node_modules/a":{"version":"1.0.0","dev":true,"dev":false},"node_modules/b":{"version":"1.0.0","dev":true}`), "", "", ""},
+		{"another type", "package-lock.json", v3(`"node_modules/a":{"version":"1.0.0","dev":1},"node_modules/b":{"version":"1.0.0","dev":true}`), "", "", "b"},
+		{"version 1", "package-lock.json", `{"dependencies":{"a":{"version":"1.0.0","dev":true},"b":{"version":"1.0.0","dev":true},"c":{"version":"1.0.0","Dev":true}}}`, "package.json", pj, "b"},
+		{"pnpm 9", "pnpm-lock.yaml", "lockfileVersion: '9.0'\npackages:\n  a@1.0.0:\n    dev: true\n", "", "", ""},
+		{"pnpm without a version", "pnpm-lock.yaml", "packages:\n  /a@1.0.0:\n    dev: true\n", "", "", ""},
+		{"pnpm 5", "pnpm-lock.yaml", "lockfileVersion: 5.4\nspecifiers: {}\ndependencies:\n  a: 1.0.0\npackages:\n  /a/1.0.0:\n    dev: true\n  /b/1.0.0:\n    dev: true\n", "", "", "b"},
+		{"pnpm 6, an alias in a workspace", "pnpm-lock.yaml", "lockfileVersion: '6.0'\nimporters:\n  .:\n    dependencies:\n      x:\n        specifier: npm:a@1\n        version: /a@1.0.0\npackages:\n  /a@1.0.0:\n    dev: true\n  /b@1.0.0:\n    dev: true\n", "", "", "b"},
+		{"pnpm, a text", "pnpm-lock.yaml", "lockfileVersion: '6.0'\npackages:\n  /a@1.0.0:\n    dev: 'true'\n", "", "", ""},
+		{"uv has no mark", "uv.lock", poetry("category = \"dev\"\ngroups = [\"dev\"]\n"), "", "", ""},
+		{"poetry, groups decide", "poetry.lock", poetry("category = \"dev\"\ngroups = [\"main\"]\n"), "", "", ""},
+		{"poetry, another case", "poetry.lock", poetry("Groups = [\"dev\"]\n"), "", "", ""},
+		{"poetry, another type", "poetry.lock", poetry("category = \"dev\"\ngroups = 1\n"), "", "", ""},
+		{"pyproject.toml decides", "poetry.lock", poetry("groups = [\"dev\"]\n"), "pyproject.toml", "[tool.poetry.dependencies]\nA = \"1\"\n", ""},
+		{"a poetry dev group", "poetry.lock", poetry("groups = [\"dev\"]\n"), "pyproject.toml", "[tool.poetry.group.dev.dependencies]\na = \"1\"\n", "a"},
+		{"Pipfile decides", "Pipfile.lock", `{"default":{},"develop":{"a":{"version":"==1.0.0"}}}`, "Pipfile", "[packages]\na = \"*\"\n", ""},
+		{"composer.json decides", "composer.lock", `{"packages":[],"packages-dev":[{"name":"v/a","version":"1.0.0"},{"name":"v/b","version":"1.0.0"}]}`, "composer.json", `{"require":{"V/A":"1"}}`, "v/b"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ds, err := Parse(c.path, []byte(c.data), func(n string) []byte {
+				if n == c.sib {
+					return []byte(c.project)
+				}
+				return nil
+			})
+			if err != nil || len(ds) == 0 {
+				t.Fatalf("%d dependencies, %v", len(ds), err)
+			}
+			if got := devNames(ds); got != c.want {
+				t.Errorf("development-only %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func devNames(ds []Dependency) string {
+	var dev []string
+	for _, d := range ds {
+		if d.Dev {
+			dev = append(dev, d.Name)
+		}
+	}
+	slices.Sort(dev)
+	return strings.Join(dev, " ")
 }

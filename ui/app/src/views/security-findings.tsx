@@ -16,7 +16,8 @@ import {
   int,
   kindCounts,
   asideLabel,
-  countedDependencies,
+  shippedFindings,
+  worstDependencies,
   countedRows,
   asideNote,
   developmentNote,
@@ -514,15 +515,13 @@ export function dependencyQueryFrom(here: At, p: URLSearchParams): DependencyQue
 
 /** The dependencies with the most counted findings as bars, the colour their worst finding's severity. */
 export function vulnerableBars(deps: readonly Dependency[], hash: string, n = 8): HBar[] {
-  const top = countedDependencies(deps)
-    .sort((a, b) => int(b.findings) - int(a.findings) || b.maxSeverity - a.maxSeverity || a.name.localeCompare(b.name))
-    .slice(0, n);
+  const top = worstDependencies(deps, n);
   // One package can be pinned at two versions (two manifests): name the version then, so the bars differ. The label
   // column is narrow, so the name is cut to its last two path segments ("x/mod@0.14.0"); the tip has it whole.
   const twice = new Set(top.filter((d, i) => top.findIndex((e) => e.ecosystem === d.ecosystem && e.name === d.name) !== i).map((d) => `${d.ecosystem}:${d.name}`));
   return top.map((d, i) => {
       const sev = severityKey(d.maxSeverity);
-      const k = int(d.findings) - int(d.developmentFindings); // what counts; the rest is development only
+      const k = shippedFindings(d);
       return {
         key: `${d.ecosystem}:${d.name}@${d.version}:${i}`,
         label: (

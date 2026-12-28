@@ -472,6 +472,15 @@ export function developmentNote(n: number, counts: Partial<Record<SeverityKey, n
 export const countedDependencies = <T extends { aside: string; findings?: Count; developmentFindings?: Count }>(deps: readonly T[]): T[] =>
   deps.filter((d) => !d.aside && !developmentOnly(d));
 
+/** The number of findings of a dependency that counts: all of them less those in development tools. */
+export const shippedFindings = (d: { findings?: Count; developmentFindings?: Count }): number => int(d.findings) - int(d.developmentFindings);
+
+/** The n dependencies with the most findings that count, for the bars. */
+export const worstDependencies = <T extends { name: string; aside: string; maxSeverity: number; findings?: Count; developmentFindings?: Count }>(deps: readonly T[], n: number): T[] =>
+  countedDependencies(deps)
+    .sort((a, b) => shippedFindings(b) - shippedFindings(a) || b.maxSeverity - a.maxSeverity || a.name.localeCompare(b.name))
+    .slice(0, n);
+
 /** The findings the grade counts: all of them but the dangerous calls, as the server grades. */
 export const gradedCount = (p: { findings: bigint | string | number; byKind: readonly { value: string; count: bigint | string | number }[] }): number =>
   Math.max(0, int(p.findings) - (kindCounts(p.byKind).dangerous_call ?? 0));
