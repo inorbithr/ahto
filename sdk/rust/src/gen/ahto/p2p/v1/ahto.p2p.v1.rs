@@ -1374,7 +1374,9 @@ pub struct PhoneTerminal {
     pub expires_ms: i64,
     /// Whether the person may type into the tab from the phone (SEND_TEXT). The app says it so the
     /// phone can show an input line or not; the gateway passes it on and enforces nothing by it: the
-    /// app decides on every request. Not said means the app does not know the field. A gateway
+    /// app decides on every request. The app says true only when a typed line would go through: its own
+    /// switches allow it and this gateway takes requests (requests_on of PublishOffers; the setting
+    /// p2p.phone.requests). Not said means the app does not know the field. A gateway
     /// that takes it names the capability p2p.phone.may_type; an older one refuses the call.
     #[prost(bool, optional, tag="5")]
     pub may_type: ::core::option::Option<bool>,
