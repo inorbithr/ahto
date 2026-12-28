@@ -130,9 +130,9 @@ files are looked for under `ci`, `scripts`, `.github`, `.ci`, `.circleci` and `.
   `.ahto/security.vex.yaml` does lapse). An advisory on the KEV list is never set aside.
 - A `deny.toml` entry with `allow`, or with a date `expiry` that is past or not a date, is not
   applied.
-- The status reason and the posture check name the worst severity of what was accepted, also
-  when nothing else is left to count: "6 accepted by the project's own list, the worst medium,
-  listed, not counted" ("severity unknown" when none is rated).
+- The status reason and the posture check say how many of each severity were accepted, also
+  when nothing else is left to count: "6 accepted by the project's own list (4 medium, 2 not
+  rated), listed, not counted".
 - An accepted finding rated `high` or `critical` is also in the default list, on the API, in the
   stream, the CLI and the web app, marked `accepted_by_project` with the reason, because a
   project can lower its own count by adding a line to its list. It is in no count: not the

@@ -288,8 +288,8 @@ func TestAffected(t *testing.T) {
 }
 
 func ExampleNormalName() {
-	fmt.Println(NormalName(PyPI, "Zope.Interface__x"), NormalName(NPM, "React"))
-	// Output: zope-interface-x React
+	fmt.Println(NormalName(PyPI, "Zope.Interface__x"), NormalName(NPM, "React"), NormalName(Crates, "Block_Buffer"))
+	// Output: zope-interface-x React block-buffer
 }
 
 // Counts counts a go.mod's requires as the file lists them, those a replace points at a

@@ -62,7 +62,7 @@ func TestAsideIsNotAnIssue(t *testing.T) {
 // A call set aside with a reason, of high severity, is in the default list with its kind and
 // reason (ADR 0072), and so is a flaw of that severity the project's own list accepts; a medium
 // one, a path-based aside and the aside list itself are as before. What is shown is not graded,
-// and the reason names the worst severity accepted.
+// and the reason says how many of each severity were accepted.
 func TestHighAsideShownByDefault(t *testing.T) {
 	high := Finding{Kind: KindDangerous, Severity: "high", Path: "a/tls.go", Line: 3, RuleID: "go-tls-insecure-skip-verify", Aside: AsideSuppressedInCode, AsideReason: "a lab broker"}
 	crit := Finding{Kind: KindDangerous, Severity: "critical", Path: "a/x.go", Line: 1, RuleID: "r", Aside: AsideReviewed, AsideReason: "triaged"}
@@ -91,9 +91,9 @@ func TestHighAsideShownByDefault(t *testing.T) {
 		t.Fatalf("grade with only high calls set aside: %s", g)
 	}
 	for want, fs := range map[string][]Finding{
-		"2 accepted by the project's own list, the worst medium, listed, not counted":   {ownNone, ownMedium},
-		"3 accepted by the project's own list, the worst critical, listed, not counted": {ownMedium, ownCrit, ownHigh},
-		"1 accepted by the project's own list, severity unknown, listed, not counted":   {ownNone},
+		"2 accepted by the project's own list (1 medium, 1 not rated), listed, not counted":        {ownNone, ownMedium},
+		"3 accepted by the project's own list (1 critical, 1 high, 1 medium), listed, not counted": {ownMedium, ownCrit, ownHigh},
+		"1 accepted by the project's own list (1 not rated), listed, not counted":                  {ownNone},
 	} {
 		a := &Analysis{Manifests: []ManifestStatus{{Path: "Cargo.lock"}}, Findings: fs}
 		g, why := a.Grade() // nothing else is left to count

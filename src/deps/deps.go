@@ -158,12 +158,15 @@ func Parse(p string, data []byte, sib Sibling) ([]Dependency, error) {
 }
 
 // NormalName is the name a package is compared by: PyPI names are case-insensitive and
-// treat runs of '-', '_' and '.' as one '-' (PEP 503); Packagist names are lowercase; the
+// treat runs of '-', '_' and '.' as one '-' (PEP 503); crates.io takes no second crate that differs
+// only in case or in '-' and '_', and advisories write either; Packagist names are lowercase; the
 // others are compared as written.
 func NormalName(ecosystem, name string) string {
 	switch ecosystem {
 	case PyPI:
 		return pep503.ReplaceAllString(strings.ToLower(name), "-")
+	case Crates:
+		return strings.ReplaceAll(strings.ToLower(name), "_", "-")
 	case Packagist:
 		return strings.ToLower(name)
 	}

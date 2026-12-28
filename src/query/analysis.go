@@ -185,15 +185,13 @@ func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) (
 func (a *Analysis) Grade() (grade, reason string) {
 	var graded []Finding
 	dangerous, notAffected, accepted, lapsed, own := 0, 0, 0, 0, 0
-	info := map[string]int{} // informational findings, by kind
-	ownWorst := "unknown"    // the worst severity of what the project's own list accepted
+	info := map[string]int{}     // informational findings, by kind
+	ownRates := map[string]int{} // what the project's own list accepted, by severity
 	for _, f := range a.Findings {
 		switch {
 		case f.Aside == AsideAcceptedByProject:
 			own++
-			if advisory.SeverityRank(f.Severity) > advisory.SeverityRank(ownWorst) {
-				ownWorst = f.Severity
-			}
+			ownRates[f.Severity]++
 		case informationalRank(f.Aside) > 0:
 			info[f.Aside]++
 		case f.Aside != "":
@@ -236,12 +234,8 @@ func (a *Analysis) Grade() (grade, reason string) {
 	}
 	if own > 0 {
 		// The number is said so that a long list cannot make a repository look clean silently.
-		// The worst of them too, so that an accepted critical flaw is seen without reading the list.
-		worst := "the worst " + ownWorst
-		if ownWorst == "unknown" {
-			worst = "severity unknown"
-		}
-		reason += "; " + strconv.Itoa(own) + " accepted by the project's own list, " + worst + ", listed, not counted"
+		// The severities too, so that an accepted critical flaw is seen without reading the list.
+		reason += "; " + strconv.Itoa(own) + " accepted by the project's own list (" + perSeverity(ownRates) + "), listed, not counted"
 	}
 	if lapsed > 0 {
 		reason += "; " + strconv.Itoa(lapsed) + " accepted but a fix is known, counted again"
@@ -291,8 +285,9 @@ func (a *Analysis) grade(graded []Finding) (grade, reason string) {
 		}
 		return "A", "no known vulnerable version among " + words.Count(len(a.Packages), "package")
 	}
-	kev, worst := 0, ""
+	kev, worst, rates := 0, "", map[string]int{}
 	for _, f := range graded {
+		rates[f.Severity]++
 		if f.KEV {
 			kev++
 		}
@@ -301,6 +296,7 @@ func (a *Analysis) grade(graded []Finding) (grade, reason string) {
 		}
 	}
 	n := words.Count(len(graded), "finding") + " counted"
+	each := n + ": " + perSeverity(rates)
 	switch {
 	case kev > 0:
 		verb := " are"
@@ -309,13 +305,34 @@ func (a *Analysis) grade(graded []Finding) (grade, reason string) {
 		}
 		return "F", strconv.Itoa(kev) + " of " + n + verb + " known exploited (CISA KEV)"
 	case worst == "critical":
-		return "E", n + ", the worst critical"
+		return "E", each
 	case worst == "high":
-		return "D", n + ", the worst high"
+		return "D", each
 	case worst == "medium":
-		return "C", n + ", the worst medium"
+		return "C", each
 	}
-	return "B", n + ", none above low"
+	return "B", each
+}
+
+// perSeverity says how many there are of each severity, the highest first: "3 critical, 27 high, 15 not
+// rated". Only the worst one beside the total reads as if all of them were that bad.
+func perSeverity(n map[string]int) string {
+	parts := make([]string, 0, len(n))
+	n["unknown"] += n[""] // a finding with no severity is not rated either
+	for _, s := range advisory.Severities() {
+		if n[s] == 0 {
+			continue
+		}
+		name := s
+		switch s {
+		case "unknown":
+			name = "not rated"
+		case "none":
+			name = "rated none"
+		}
+		parts = append(parts, strconv.Itoa(n[s])+" "+name)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // FindingFilter keeps the findings a reader asked for. The ecosystem is not in it, and
