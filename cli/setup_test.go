@@ -590,6 +590,9 @@ func TestProbeIdentity(t *testing.T) {
 	if on, err := probeIdentity(t.Context(), redirect.URL+"/mcp"); on || err == nil || !strings.Contains(err.Error(), "use its https URL") || followed {
 		t.Errorf("redirected: on %v err %v, followed %v", on, err, followed)
 	}
+	if err := redirected("https"); strings.Contains(err.Error(), "https") || !strings.Contains(err.Error(), "use the address it answers on") {
+		t.Errorf("an https address was told to use https: %v", err)
+	}
 	if _, err := probeIdentity(t.Context(), "http://127.0.0.1:1/mcp"); err == nil {
 		t.Error("no gateway answered but the probe did not say so")
 	}

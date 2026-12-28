@@ -101,7 +101,7 @@ Not done: Codex, Cursor, VS Code, Gemini CLI and Grok Build with identity on; up
 their existing entries; a member-only credential; a monitor (no route or API was added to
 the gateway).
 
-When `--identity auto` gets no answer from the gateway, an existing Claude Code entry is kept unchanged and one line says so; `--identity on|off` chooses explicitly, and a new entry falls back to the write token. A gateway that redirects (http behind a front that serves https) counts as no answer, and the line says "the gateway redirected; use its https URL": the probe follows no redirect, because a sign-in must not travel to another address (issue #1826).
+When `--identity auto` gets no answer from the gateway, an existing Claude Code entry is kept unchanged and one line says so; `--identity on|off` chooses explicitly, and a new entry falls back to the write token. A gateway that redirects (http behind a front that serves https) counts as no answer, and the line says "the gateway redirected; use its https URL", or "use the address it answers on" when the address is https already: the probe follows no redirect, because a sign-in must not travel to another address (issue #1826).
 
 ## 2026-12-06: member credential and the other five agents (issues #1004, #1005)
 

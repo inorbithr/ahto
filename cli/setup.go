@@ -981,10 +981,20 @@ func probeIdentity(ctx context.Context, mcpURL string) (bool, error) {
 		return true, nil
 	case errors.As(err, &se) && (se.Status == http.StatusBadRequest || se.Status == http.StatusNotFound || se.Status == http.StatusNotImplemented):
 		return false, nil // FAILED_PRECONDITION: identity is off on this node
-	case errors.As(err, &se) && se.Status >= 300 && se.Status < 400: // a server in front sends http to https; nothing is sent after it
-		return false, errors.New("the gateway redirected; use its https URL")
+	case errors.As(err, &se) && se.Status >= 300 && se.Status < 400: // nothing is sent after it
+		return false, redirected(scheme)
 	}
 	return false, errors.New("no answer")
+}
+
+// redirected says what to do when the gateway answers a call with a redirect. For http it is
+// most often a server in front that sends http to https; for https another page, such as a
+// sign-in, stands in front.
+func redirected(scheme string) error {
+	if scheme == "http" {
+		return errors.New("the gateway redirected; use its https URL")
+	}
+	return errors.New("the gateway redirected; use the address it answers on")
 }
 
 // claudeEntry is what `claude mcp get ahto` shows of a server: its scope (local, user,
