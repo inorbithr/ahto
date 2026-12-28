@@ -9757,7 +9757,12 @@ type PullChecks struct {
 	State ChecksState            `protobuf:"varint,1,opt,name=state,proto3,enum=ahto.source.v1.ChecksState" json:"state,omitempty"`
 	Total int32                  `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
 	// Names of the failed ones, at most 20.
-	Failed        []string `protobuf:"bytes,3,rep,name=failed,proto3" json:"failed,omitempty"`
+	Failed []string `protobuf:"bytes,3,rep,name=failed,proto3" json:"failed,omitempty"`
+	// How many are not completed yet: queued, waiting or in progress. The state is GitHub's own
+	// sum, which is FAILED as soon as one failed or was cancelled, also while a newer run of the
+	// same check goes on: it is final only when this is 0. Not set when the token may not read
+	// the checks, and by a gateway older than this field.
+	Running       *int32 `protobuf:"varint,4,opt,name=running,proto3,oneof" json:"running,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9811,6 +9816,13 @@ func (x *PullChecks) GetFailed() []string {
 		return x.Failed
 	}
 	return nil
+}
+
+func (x *PullChecks) GetRunning() int32 {
+	if x != nil && x.Running != nil {
+		return *x.Running
+	}
+	return 0
 }
 
 type PullReview struct {
@@ -10635,12 +10647,15 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	" \x01(\bH\x00R\bconflict\x88\x01\x01\x122\n" +
 	"\x06checks\x18\v \x01(\v2\x1a.ahto.source.v1.PullChecksR\x06checks\x124\n" +
 	"\areviews\x18\f \x03(\v2\x1a.ahto.source.v1.PullReviewR\areviewsB\v\n" +
-	"\t_conflict\"m\n" +
+	"\t_conflict\"\x98\x01\n" +
 	"\n" +
 	"PullChecks\x121\n" +
 	"\x05state\x18\x01 \x01(\x0e2\x1b.ahto.source.v1.ChecksStateR\x05state\x12\x14\n" +
 	"\x05total\x18\x02 \x01(\x05R\x05total\x12\x16\n" +
-	"\x06failed\x18\x03 \x03(\tR\x06failed\"\xb1\x01\n" +
+	"\x06failed\x18\x03 \x03(\tR\x06failed\x12\x1d\n" +
+	"\arunning\x18\x04 \x01(\x05H\x00R\arunning\x88\x01\x01B\n" +
+	"\n" +
+	"\b_running\"\xb1\x01\n" +
 	"\n" +
 	"PullReview\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
@@ -11083,6 +11098,7 @@ func file_ahto_source_v1_source_proto_init() {
 	}
 	file_ahto_source_v1_source_proto_msgTypes[104].OneofWrappers = []any{}
 	file_ahto_source_v1_source_proto_msgTypes[114].OneofWrappers = []any{}
+	file_ahto_source_v1_source_proto_msgTypes[115].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

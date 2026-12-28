@@ -1651,14 +1651,16 @@ class Pull(_message.Message):
     def __init__(self, number: _Optional[int] = ..., url: _Optional[str] = ..., state: _Optional[_Union[PullState, str]] = ..., merge_commit: _Optional[str] = ..., ended_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., branch: _Optional[str] = ..., base: _Optional[str] = ..., head: _Optional[str] = ..., draft: _Optional[bool] = ..., conflict: _Optional[bool] = ..., checks: _Optional[_Union[PullChecks, _Mapping]] = ..., reviews: _Optional[_Iterable[_Union[PullReview, _Mapping]]] = ...) -> None: ...
 
 class PullChecks(_message.Message):
-    __slots__ = ("state", "total", "failed")
+    __slots__ = ("state", "total", "failed", "running")
     STATE_FIELD_NUMBER: _ClassVar[int]
     TOTAL_FIELD_NUMBER: _ClassVar[int]
     FAILED_FIELD_NUMBER: _ClassVar[int]
+    RUNNING_FIELD_NUMBER: _ClassVar[int]
     state: ChecksState
     total: int
     failed: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, state: _Optional[_Union[ChecksState, str]] = ..., total: _Optional[int] = ..., failed: _Optional[_Iterable[str]] = ...) -> None: ...
+    running: int
+    def __init__(self, state: _Optional[_Union[ChecksState, str]] = ..., total: _Optional[int] = ..., failed: _Optional[_Iterable[str]] = ..., running: _Optional[int] = ...) -> None: ...
 
 class PullReview(_message.Message):
     __slots__ = ("id", "person", "verdict", "commit", "at")

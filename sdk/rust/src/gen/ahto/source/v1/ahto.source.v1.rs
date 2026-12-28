@@ -2266,6 +2266,12 @@ pub struct PullChecks {
     /// Names of the failed ones, at most 20.
     #[prost(string, repeated, tag="3")]
     pub failed: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// How many are not completed yet: queued, waiting or in progress. The state is GitHub's own
+    /// sum, which is FAILED as soon as one failed or was cancelled, also while a newer run of the
+    /// same check goes on: it is final only when this is 0. Not set when the token may not read
+    /// the checks, and by a gateway older than this field.
+    #[prost(int32, optional, tag="4")]
+    pub running: ::core::option::Option<i32>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PullReview {
