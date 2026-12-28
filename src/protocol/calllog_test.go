@@ -224,7 +224,7 @@ func TestCallLogKeepsNoBlobOrComment(t *testing.T) {
 			t.Errorf("%s kept its text: %+v", c.Tool, c)
 		}
 	}
-	if !keepsNothing("artifact_put_blob") || !keepsNothing("artifact_get_blob") || !keepsNothing("artifact_add_comment") {
+	if !keepsNothing("artifact_put_blob") || !keepsNothing("artifact_get_blob") || !keepsNothing("artifact_add_comment") || !keepsNothing("task_forget_role_notes") {
 		t.Error("a blob or comment tool is not in the keep-nothing set")
 	}
 	if calls[3].Arguments == "" {

@@ -517,12 +517,14 @@ class Invite(_message.Message):
         PHASE_EXPIRED: _ClassVar[Invite.Phase]
         PHASE_REVOKED: _ClassVar[Invite.Phase]
         PHASE_BURNED: _ClassVar[Invite.Phase]
+        PHASE_RESTING: _ClassVar[Invite.Phase]
     PHASE_UNSPECIFIED: Invite.Phase
     PHASE_SENT: Invite.Phase
     PHASE_USED: Invite.Phase
     PHASE_EXPIRED: Invite.Phase
     PHASE_REVOKED: Invite.Phase
     PHASE_BURNED: Invite.Phase
+    PHASE_RESTING: Invite.Phase
     ID_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
     CREATED_BY_PERSON_ID_FIELD_NUMBER: _ClassVar[int]
@@ -728,7 +730,7 @@ class RevokeRequest(_message.Message):
     def __init__(self, person_id: _Optional[str] = ..., credential_id: _Optional[str] = ..., workload_id: _Optional[str] = ..., invite_id: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class RevokeResponse(_message.Message):
-    __slots__ = ("seq", "removal_id", "committed_at", "outcome", "retry_after", "approvals_needed", "approvals_have", "closed_sessions", "closed_connections")
+    __slots__ = ("seq", "removal_id", "committed_at", "outcome", "retry_after", "approvals_needed", "approvals_have", "closed_sessions", "closed_connections", "staying_workloads", "staying_workloads_total", "resting_invites")
     class Outcome(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         OUTCOME_UNSPECIFIED: _ClassVar[RevokeResponse.Outcome]
@@ -750,6 +752,9 @@ class RevokeResponse(_message.Message):
     APPROVALS_HAVE_FIELD_NUMBER: _ClassVar[int]
     CLOSED_SESSIONS_FIELD_NUMBER: _ClassVar[int]
     CLOSED_CONNECTIONS_FIELD_NUMBER: _ClassVar[int]
+    STAYING_WORKLOADS_FIELD_NUMBER: _ClassVar[int]
+    STAYING_WORKLOADS_TOTAL_FIELD_NUMBER: _ClassVar[int]
+    RESTING_INVITES_FIELD_NUMBER: _ClassVar[int]
     seq: int
     removal_id: str
     committed_at: _timestamp_pb2.Timestamp
@@ -759,7 +764,10 @@ class RevokeResponse(_message.Message):
     approvals_have: int
     closed_sessions: int
     closed_connections: int
-    def __init__(self, seq: _Optional[int] = ..., removal_id: _Optional[str] = ..., committed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., outcome: _Optional[_Union[RevokeResponse.Outcome, str]] = ..., retry_after: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., approvals_needed: _Optional[int] = ..., approvals_have: _Optional[int] = ..., closed_sessions: _Optional[int] = ..., closed_connections: _Optional[int] = ...) -> None: ...
+    staying_workloads: _containers.RepeatedCompositeFieldContainer[Workload]
+    staying_workloads_total: int
+    resting_invites: _containers.RepeatedCompositeFieldContainer[Invite]
+    def __init__(self, seq: _Optional[int] = ..., removal_id: _Optional[str] = ..., committed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., outcome: _Optional[_Union[RevokeResponse.Outcome, str]] = ..., retry_after: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., approvals_needed: _Optional[int] = ..., approvals_have: _Optional[int] = ..., closed_sessions: _Optional[int] = ..., closed_connections: _Optional[int] = ..., staying_workloads: _Optional[_Iterable[_Union[Workload, _Mapping]]] = ..., staying_workloads_total: _Optional[int] = ..., resting_invites: _Optional[_Iterable[_Union[Invite, _Mapping]]] = ...) -> None: ...
 
 class LiftSuspensionRequest(_message.Message):
     __slots__ = ("person_id", "reason", "signature")

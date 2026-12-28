@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/cas"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/childenv"
 	"github.com/inorbithr/ahto/src/internal/digest"
 )
@@ -169,6 +170,9 @@ type Repo struct {
 	// Procs, when above 0, is the GOMAXPROCS each check gets unless its environment sets
 	// one. ShareMachine sets it off CI.
 	Procs int
+	// NoFetch keeps git from asking a remote for a missing object: the export of an update
+	// train is complete.
+	NoFetch bool
 }
 
 // PullRequestBase is "HEAD^1" when HEAD is a merge commit with two parents, which is what
@@ -247,8 +251,7 @@ func (r *Repo) now() time.Time {
 }
 
 func (r *Repo) git(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", r.Dir, "-c", "core.quotepath=off"}, args...)...) //nolint:gosec // G204: git with arguments this package builds
-	cmd.Env = childenv.Tools(os.Environ())
+	cmd := r.gitCmd(ctx, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -256,6 +259,18 @@ func (r *Repo) git(ctx context.Context, args ...string) ([]byte, error) {
 		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
+}
+
+// gitCmd is git in the repository, without the programs its config names and without secrets in
+// its environment.
+func (r *Repo) gitCmd(ctx context.Context, args ...string) *exec.Cmd {
+	pre := append([]string{"-C", r.Dir, "-c", "core.quotepath=off"}, git.QuietArgs...)
+	cmd := exec.CommandContext(ctx, "git", append(pre, args...)...) //nolint:gosec // G204: git with arguments this package writes
+	cmd.Env = childenv.Tools(os.Environ())
+	if r.NoFetch {
+		cmd.Env = append(cmd.Env, git.NoLazyFetch)
+	}
+	return cmd
 }
 
 // State is a check's key and whether its inputs match the commit.

@@ -141,6 +141,11 @@ class TaskServiceStub:
                 request_serializer=ahto_dot_task_dot_v1_dot_task__pb2.NoteRoleRequest.SerializeToString,
                 response_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.NoteRoleResponse.FromString,
                 _registered_method=True)
+        self.ForgetRoleNotes = channel.unary_unary(
+                '/ahto.task.v1.TaskService/ForgetRoleNotes',
+                request_serializer=ahto_dot_task_dot_v1_dot_task__pb2.ForgetRoleNotesRequest.SerializeToString,
+                response_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.ForgetRoleNotesResponse.FromString,
+                _registered_method=True)
         self.GetRole = channel.unary_unary(
                 '/ahto.task.v1.TaskService/GetRole',
                 request_serializer=ahto_dot_task_dot_v1_dot_task__pb2.GetRoleRequest.SerializeToString,
@@ -387,6 +392,18 @@ class TaskServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ForgetRoleNotes(self, request, context):
+        """Forgets every note of a role that has this key, of every kind and with all its earlier
+        versions, whichever node wrote it. It cannot be undone. The holder may, with its lease
+        token, and the owner (the admin grant). The words leave the log and every answer at once,
+        and the store's file at the gateway's next start; that the notes were there, and who
+        wrote them when, stays. Copies elsewhere keep them: a backup, an
+        export, what a model has read. To take an entry back in the ordinary way, note a drop.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def GetRole(self, request, context):
         """Reads a role: the holder, the lease, the hop and the log folded to its latest entry
         for each kind and key. The next holder reads it on start. Reading renews nothing. A
@@ -524,6 +541,11 @@ def add_TaskServiceServicer_to_server(servicer, server):
                     servicer.NoteRole,
                     request_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.NoteRoleRequest.FromString,
                     response_serializer=ahto_dot_task_dot_v1_dot_task__pb2.NoteRoleResponse.SerializeToString,
+            ),
+            'ForgetRoleNotes': grpc.unary_unary_rpc_method_handler(
+                    servicer.ForgetRoleNotes,
+                    request_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.ForgetRoleNotesRequest.FromString,
+                    response_serializer=ahto_dot_task_dot_v1_dot_task__pb2.ForgetRoleNotesResponse.SerializeToString,
             ),
             'GetRole': grpc.unary_unary_rpc_method_handler(
                     servicer.GetRole,
@@ -1208,6 +1230,33 @@ class TaskService:
             '/ahto.task.v1.TaskService/NoteRole',
             ahto_dot_task_dot_v1_dot_task__pb2.NoteRoleRequest.SerializeToString,
             ahto_dot_task_dot_v1_dot_task__pb2.NoteRoleResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ForgetRoleNotes(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.task.v1.TaskService/ForgetRoleNotes',
+            ahto_dot_task_dot_v1_dot_task__pb2.ForgetRoleNotesRequest.SerializeToString,
+            ahto_dot_task_dot_v1_dot_task__pb2.ForgetRoleNotesResponse.FromString,
             options,
             channel_credentials,
             insecure,

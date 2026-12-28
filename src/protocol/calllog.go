@@ -320,7 +320,7 @@ func newLogID() string {
 var secretTools = sync.OnceValue(func() map[string]bool {
 	out := map[string]bool{}
 	for _, rpc := range CatalogRpcs() {
-		if Secret(rpc) || rpc.FullMethod() == addCommentMethod || rpc.FullMethod() == putBlobMethod || slices.Contains(lessonMethods, rpc.FullMethod()) {
+		if Secret(rpc) || rpc.FullMethod() == addCommentMethod || rpc.FullMethod() == putBlobMethod || rpc.FullMethod() == forgetNotesMethod || slices.Contains(lessonMethods, rpc.FullMethod()) || slices.Contains(taskLogMethods, rpc.FullMethod()) {
 			out[rpc.Tool] = true
 		}
 	}
@@ -335,6 +335,10 @@ const addCommentMethod = "/ahto.artifact.v1.ArtifactService/AddComment"
 // call log keeps the head of every call's arguments, and for this one that is file bytes.
 const putBlobMethod = "/ahto.artifact.v1.ArtifactService/PutBlob"
 
+// forgetNotesMethod names a role's key, and a key can be what somebody wants forgotten. Its
+// answer has numbers only, so the request record may keep that.
+const forgetNotesMethod = "/ahto.task.v1.TaskService/ForgetRoleNotes"
+
 // lessonMethods are the calls that carry a role's entries to or from its holder. They are private
 // to the role (atlas/rfc/0068), so this log keeps nothing of them and the request record keeps the
 // key of such a call without its answer: a repeat is answer_expired and never a second write.
@@ -342,7 +346,13 @@ var lessonMethods = []string{
 	"/ahto.task.v1.TaskService/NoteRole", "/ahto.task.v1.TaskService/GetRole", "/ahto.task.v1.TaskService/ClaimRole", "/ahto.task.v1.TaskService/TakeOverRole", "/ahto.task.v1.TaskService/ReleaseRole",
 }
 
+// taskLogMethods carry parts of the task log, in which the notes of the roles stand. This log
+// keeps nothing of them, so a note that is forgotten later is not still here until the restart.
+var taskLogMethods = []string{
+	"/ahto.task.v1.TaskService/ListHistory", "/ahto.task.v1.TaskService/WatchTasks", "/ahto.task.v1.TaskService/Export", "/ahto.task.v1.TaskService/Import",
+}
+
 // keepsNothing reports whether a tool's arguments and result are kept in no form, and of an
 // error only its code: a tool whose rpc is Secret (the identity tools, an invite, a one-time
-// code, a role's record).
+// code, a role's record, the task log).
 func keepsNothing(tool string) bool { return secretTools()[tool] }

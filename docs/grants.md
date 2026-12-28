@@ -228,6 +228,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.task.v1.TaskService.ClaimRole` | tasks.write | write |
 | `ahto.task.v1.TaskService.CreateTaskIssue` | network.admin | write |
 | `ahto.task.v1.TaskService.Export` | read | read |
+| `ahto.task.v1.TaskService.ForgetRoleNotes` | tasks.write | write |
 | `ahto.task.v1.TaskService.GetChain` | read | read |
 | `ahto.task.v1.TaskService.GetRole` | read | read |
 | `ahto.task.v1.TaskService.GetTask` | read | read |

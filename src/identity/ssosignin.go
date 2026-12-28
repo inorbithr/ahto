@@ -1068,6 +1068,10 @@ func (s *Service) bindPerson(b *binding, nonce []byte, nk newKey, now time.Time)
 		}
 		added = true
 	} else if g, ok := snap.Credential(key); !ok {
+		// The invites this person made as an admin before their last key was revoked do not come back with a new one.
+		if err := s.closeInvites(person); err != nil {
+			return "", false, err
+		}
 		if _, err := s.write(p2p.Draft{Kind: p2p.KindCredential, Arg: nk.flags, F: append([][]byte{[]byte(person)}, nk.f...)}, nil, ""); err != nil {
 			return "", false, joinRefused(err)
 		}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
 )
@@ -177,5 +178,36 @@ func TestAmbiguousName(t *testing.T) {
 	}
 	if code := status.Code(repoStatus(errors.New("no repository"), "z")); code != codes.NotFound {
 		t.Errorf("unknown repository: %v, want NotFound", code)
+	}
+}
+
+// The error of a call that names no repository lists the ones there are by name. Its detail holds
+// the id of each, so the gateway can judge an error by what its text says.
+func TestNoNameListsIDs(t *testing.T) {
+	t.Parallel()
+	gone := "1"
+	rows := []lake.RepositoryRow{
+		{RepoID: "2", IdentityKey: "github.com/acme/web", DisplayName: "github.com/acme/web"},
+		{RepoID: "1", IdentityKey: "github.com/acme/api", DisplayName: "github.com/acme/api"},
+		{RepoID: "3", IdentityKey: "github.com/acme/old", DisplayName: "github.com/acme/old", RemovedRun: &gone},
+	}
+	_, err := crawl.NewCatalog(rows...).Select("", "repo")
+	st := status.Convert(repoStatus(err, ""))
+	if st.Code() != codes.NotFound || st.Message() != "the lake has 2 repositories; name one with repo: github.com/acme/api, github.com/acme/web" {
+		t.Fatalf("no name: %v", st)
+	}
+	if info := st.Details()[0].(*errdetails.ErrorInfo); info.GetReason() != query.RepositoryNotFound || info.GetMetadata()["candidates"] != "1,2" {
+		t.Errorf("no name, detail: %v", info)
+	}
+	// Too many to list: the text names none, so the detail does not either.
+	rows = nil
+	for i := range 21 {
+		k := fmt.Sprintf("github.com/acme/r%d", i)
+		rows = append(rows, lake.RepositoryRow{RepoID: k, IdentityKey: k, DisplayName: k})
+	}
+	_, err = crawl.NewCatalog(rows...).Select("", "repo")
+	st = status.Convert(repoStatus(err, ""))
+	if _, has := st.Details()[0].(*errdetails.ErrorInfo).GetMetadata()["candidates"]; has || st.Message() != "the lake has 21 repositories; name one with repo" {
+		t.Errorf("21 repositories: %v", st)
 	}
 }

@@ -19,7 +19,9 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
+	"google.golang.org/protobuf/types/known/anypb"
 
 	"github.com/inorbithr/ahto/src/protocol/record"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
@@ -50,7 +52,7 @@ type Stream struct {
 	claim   *idemClaim                // a keyed write that runs (atlas/rfc/0032)
 	replay  proto.Message             // the kept answer of a keyed write sent again
 	holdKey string                    // whose open-stream slot this call holds, "" for none
-	redact  func(proto.Message) error // edits each answer (Options.Redact), nil for none
+	redact  func(proto.Message) error // edits each answer and error detail (Options.Redact), nil for none
 	short   bool                      // the request asked for a short answer (short.go)
 	kicked  bool                      // the stream is in Gateway.open, until Close
 }
@@ -169,8 +171,8 @@ func inPrefixes(list []netip.Prefix, addr string) bool {
 // sign-in off, from a caller without the gateway's write token.
 var errRemoteWrite = ReasonStatus(codes.PermissionDenied, ReasonRemoteWrite, "this gateway is open to the network (protocol.allow_remote) and sign-in is off, so every write needs the gateway's write token. Fix one of: turn sign-in on, or set protocol.write_token and send it in the Ahto-Write header", nil)
 
-// errRemotePrivate is errRemoteWrite for a read with include_private.
-var errRemotePrivate = ReasonStatus(codes.PermissionDenied, ReasonRemoteWrite, "this gateway is open to the network (protocol.allow_remote) and sign-in is off, so a read with include_private needs the gateway's write token. Fix one of: turn sign-in on, or set protocol.write_token and send it in the Ahto-Write header", nil)
+// errRemotePrivate is errRemoteWrite for a call with include_private.
+var errRemotePrivate = ReasonStatus(codes.PermissionDenied, ReasonRemoteWrite, "this gateway is open to the network (protocol.allow_remote) and sign-in is off, so a call with include_private needs the gateway's write token. Fix one of: turn sign-in on, or set protocol.write_token and send it in the Ahto-Write header", nil)
 
 // errWriteToken is the refusal of a write that lacks the gateway's write token, on every
 // surface.
@@ -409,6 +411,7 @@ func (s *Stream) Recv() (proto.Message, error) {
 	if s.call == nil { // a direct call: it has answered already
 		s.done = true
 		if s.err != nil {
+			s.fail(s.fault(s.err))
 			return nil, s.err
 		}
 		s.setItems(1)
@@ -456,6 +459,7 @@ func (s *Stream) Recv() (proto.Message, error) {
 		if errors.Is(err, io.EOF) {
 			return nil, io.EOF
 		}
+		err = s.fault(err)
 		s.fail(err)
 		return nil, err
 	}
@@ -501,6 +505,79 @@ func (s *Stream) edit(m proto.Message) error {
 		return nil
 	}
 	return s.redact(m)
+}
+
+// errorCut is the message of an error that lost something to Options.Redact's function: the one
+// it had may name what was taken out, so it is replaced whole.
+const errorCut = "the call was refused; part of what the error names is not shown to you"
+
+// fault is a backend's error as the caller may see it. An error follows the same rules as an
+// answer: each of its details goes through the function that edits the answers. When that takes
+// anything out, the message is a fixed one, after the detail's guard when it has one. A detail
+// that cannot be read is left out the same way. Otherwise err is returned as it is.
+func (s *Stream) fault(err error) error {
+	if s.redact == nil {
+		return err
+	}
+	st, ok := status.FromError(err)
+	if !ok {
+		return err
+	}
+	p := st.Proto() // a copy
+	if len(p.GetDetails()) == 0 {
+		return err
+	}
+	cut, guard := false, ""
+	var kept []proto.Message
+	for _, a := range p.GetDetails() {
+		m, uerr := a.UnmarshalNew()
+		if uerr != nil {
+			cut = true
+			continue
+		}
+		c := proto.Clone(m)
+		if s.redact(c) != nil {
+			cut = true
+			continue
+		}
+		if !proto.Equal(c, m) {
+			cut = true
+			if proto.Size(c) == 0 {
+				continue
+			}
+		}
+		if g := stringOf(c, "guard"); g != "" {
+			guard = g + ": "
+		}
+		kept = append(kept, c)
+	}
+	if !cut {
+		return err
+	}
+	p.Message, p.Details = guard+errorCut, nil
+	for _, m := range kept {
+		// A detail's own message is a copy of the status's.
+		if stringOf(m, "message") != "" {
+			r := m.ProtoReflect()
+			r.Set(r.Descriptor().Fields().ByName("message"), protoreflect.ValueOfString(errorCut))
+		}
+		a, aerr := anypb.New(m)
+		if aerr != nil {
+			continue
+		}
+		p.Details = append(p.Details, a)
+	}
+	return status.ErrorProto(p)
+}
+
+// stringOf is m's single string field of that name, or "".
+func stringOf(m proto.Message, name protoreflect.Name) string {
+	r := m.ProtoReflect()
+	fd := r.Descriptor().Fields().ByName(name)
+	if fd == nil || fd.Kind() != protoreflect.StringKind || fd.IsList() {
+		return ""
+	}
+	return r.Get(fd).String()
 }
 
 // session hands the caller the session a sign-in or sign-out of the identity service

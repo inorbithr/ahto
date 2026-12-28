@@ -1,0 +1,115 @@
+{
+  "artifact": "art-0a04169dd75f2c50571f",
+  "edges": [
+    {
+      "from": "admin",
+      "label": "ends a person",
+      "style": "call",
+      "to": "revoke"
+    },
+    {
+      "from": "revoke",
+      "label": "writes the end",
+      "style": "data",
+      "to": "log"
+    },
+    {
+      "from": "revoke",
+      "label": "asks what is left",
+      "state": "new",
+      "style": "call",
+      "to": "staying"
+    },
+    {
+      "from": "staying",
+      "label": "reads",
+      "state": "new",
+      "style": "data",
+      "to": "log"
+    },
+    {
+      "from": "staying",
+      "label": "which rest",
+      "state": "new",
+      "style": "call",
+      "to": "phase"
+    },
+    {
+      "from": "list",
+      "label": "asks",
+      "style": "call",
+      "to": "phase"
+    }
+  ],
+  "height": 340,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "removes or suspends a person",
+      "h": 64,
+      "id": "admin",
+      "kind": "person",
+      "name": "Admin",
+      "w": 210,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "removal, suspension, last key",
+      "h": 64,
+      "id": "revoke",
+      "kind": "gateway",
+      "name": "Revoke",
+      "state": "changed",
+      "w": 230,
+      "x": 300,
+      "y": 120
+    },
+    {
+      "detail": "persons, workloads, invites",
+      "h": 64,
+      "id": "log",
+      "kind": "db",
+      "name": "Membership log",
+      "w": 220,
+      "x": 620,
+      "y": 20
+    },
+    {
+      "detail": "admitted workloads, phones first; resting invites",
+      "h": 64,
+      "id": "staying",
+      "kind": "gateway",
+      "name": "staying",
+      "state": "new",
+      "w": 300,
+      "x": 620,
+      "y": 140
+    },
+    {
+      "detail": "resting while the maker is suspended",
+      "h": 64,
+      "id": "phase",
+      "kind": "gateway",
+      "name": "phase",
+      "state": "changed",
+      "w": 300,
+      "x": 620,
+      "y": 260
+    },
+    {
+      "detail": "shows resting",
+      "h": 64,
+      "id": "list",
+      "kind": "web",
+      "name": "ListInvites",
+      "state": "changed",
+      "w": 230,
+      "x": 300,
+      "y": 260
+    }
+  ],
+  "text": "Admin (removes or suspends a person)\nRevoke (removal, suspension, last key) (changed)\nMembership log (persons, workloads, invites)\nstaying (admitted workloads, phones first; resting invites) (new)\nphase (resting while the maker is suspended) (changed)\nListInvites (shows resting) (changed)\nAdmin → Revoke: ends a person\nRevoke → Membership log: writes the end\nRevoke → staying: asks what is left (new)\nstaying → Membership log: reads (new)\nstaying → phase: which rest (new)\nListInvites → phase: asks",
+  "title": "The answer of Revoke names what stays",
+  "width": 936
+}

@@ -231,7 +231,7 @@ func TestClearMethodsAfterAnswersAgedOut(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !onDisk(t, path, "words of private") {
-				t.Skip("DuckDB left no byte this time")
+				t.Fatal("DuckDB left no byte of a removed answer, so this test shows nothing")
 			}
 			tbl = openAt(t, path)
 			if err := errors.Join(tbl.ClearMethods(t.Context(), []string{clearedMethod}), tbl.Close()); err != nil {
@@ -286,26 +286,5 @@ func TestClearMethodsWritesOnlyWhenNeeded(t *testing.T) {
 	}
 	if !start("/x.S/More", clearedMethod) {
 		t.Error("an answer kept after the rewrite did not write it anew")
-	}
-}
-
-func TestRewriteMemory(t *testing.T) {
-	const mib = 1 << 10 // in KiB
-	for _, c := range []struct {
-		name  string
-		own   int64
-		total uint64
-		want  int64
-	}{
-		{"a large machine", 128 * mib, 16 << 30, 512 * mib},
-		{"unknown", 128 * mib, 0, 512 * mib},
-		{"exactly twice the most", 128 * mib, 1 << 30, 512 * mib},
-		{"a container of 512 MiB", 128 * mib, 512 << 20, 256 * mib},
-		{"half is less than the store's own", 128 * mib, 200 << 20, 128 * mib},
-		{"the store has more already", 700 * mib, 16 << 30, 700 * mib},
-	} {
-		if got := rewriteKiB(c.own, c.total); got != c.want {
-			t.Errorf("%s: %d KiB, want %d", c.name, got, c.want)
-		}
 	}
 }

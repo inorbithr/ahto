@@ -50,10 +50,10 @@ func TestTaskRpcsDeclareANeed(t *testing.T) {
 			t.Errorf("%s: _meta %s = %v, want %q", rpc.Tool, NeedsMeta, got, NeedName(n))
 		}
 	}
-	// The 7 RFC 0047 names, and the role's claim, release and note (RFC 0056, 2026-12-18);
-	// taking a role from a live holder needs admin.
-	if writes != 10 {
-		t.Errorf("%d rpcs need tasks.write, want 10", writes)
+	// The 7 RFC 0047 names, and the role's claim, release and note (RFC 0056, 2026-12-18)
+	// and forget (RFC 0068); taking a role from a live holder needs admin.
+	if writes != 11 {
+		t.Errorf("%d rpcs need tasks.write, want 11", writes)
 	}
 	for v := range optionsv1.Need_name {
 		if n := optionsv1.Need(v); n != optionsv1.Need_NEED_UNSPECIFIED && NeedName(n) == "" {

@@ -44,21 +44,6 @@
       "to": "history"
     },
     {
-      "from": "forget",
-      "style": "flow",
-      "to": "move"
-    },
-    {
-      "from": "move",
-      "style": "flow",
-      "to": "share"
-    },
-    {
-      "from": "share",
-      "style": "flow",
-      "to": "net"
-    },
-    {
       "from": "holder",
       "label": "words",
       "style": "lease",
@@ -71,18 +56,61 @@
       "to": "role"
     },
     {
-      "from": "role",
-      "label": "answers no longer kept",
-      "state": "removed",
+      "from": "holder",
+      "label": "token",
+      "style": "lease",
+      "to": "call"
+    },
+    {
+      "from": "call",
+      "label": "writes",
       "style": "event",
-      "to": "requests"
+      "to": "forget"
     },
     {
       "from": "rewrite",
       "label": "once",
-      "state": "new",
       "style": "flow",
       "to": "requests"
+    },
+    {
+      "from": "import",
+      "label": "checked",
+      "style": "data",
+      "to": "forget"
+    },
+    {
+      "from": "forget",
+      "label": "words out",
+      "style": "event",
+      "to": "role"
+    },
+    {
+      "from": "forget",
+      "label": "sets",
+      "style": "flow",
+      "to": "anew"
+    },
+    {
+      "from": "anew",
+      "label": "next start",
+      "style": "flow",
+      "to": "rewrite"
+    },
+    {
+      "from": "termforget",
+      "style": "flow",
+      "to": "move"
+    },
+    {
+      "from": "move",
+      "style": "flow",
+      "to": "share"
+    },
+    {
+      "from": "share",
+      "style": "flow",
+      "to": "net"
     }
   ],
   "groups": [
@@ -95,7 +123,7 @@
       "y": 0
     },
     {
-      "h": 550,
+      "h": 760,
       "id": "ahto",
       "label": "ahto",
       "w": 900,
@@ -103,7 +131,7 @@
       "y": 460
     },
     {
-      "h": 1010,
+      "h": 1220,
       "id": "later",
       "label": "Later steps",
       "w": 420,
@@ -111,7 +139,7 @@
       "y": 0
     }
   ],
-  "height": 1026,
+  "height": 1236,
   "kind": "diagram",
   "nodes": [
     {
@@ -170,7 +198,7 @@
       "y": 260
     },
     {
-      "detail": "Kind lesson, built. What to do, when, proof, the owner's sentence, 16 random bytes. A wrong shape is refused, also on import.",
+      "detail": "Kind lesson, built. A forgotten note stays as a marker without words. Says since when words wait in the file.",
       "group": "ahto",
       "h": 140,
       "id": "role",
@@ -203,12 +231,114 @@
       "y": 510
     },
     {
-      "detail": "The words leave the log and the files; the id and signature stay.",
-      "group": "later",
-      "h": 100,
+      "detail": "With its lease, or as the new holder at the claim: the words.",
+      "group": "ahto",
+      "h": 110,
+      "id": "holder",
+      "kind": "key",
+      "name": "Holder of the role",
+      "w": 260,
+      "x": 20,
+      "y": 620
+    },
+    {
+      "detail": "include_private needs the admin grant; with sign-in off on an open gateway, the write token.",
+      "group": "ahto",
+      "h": 120,
+      "id": "backup",
+      "kind": "person",
+      "name": "Owner's console, a backup",
+      "w": 270,
+      "x": 320,
+      "y": 690
+    },
+    {
+      "detail": "For the Debugger, in memory. Keeps nothing of a role's calls or of the calls that carry the task log.",
+      "group": "ahto",
+      "h": 120,
+      "id": "calllog",
+      "kind": "db",
+      "name": "Log of tool calls",
+      "state": "changed",
+      "w": 250,
+      "x": 630,
+      "y": 690
+    },
+    {
+      "detail": "One helper for both stores: the file is written anew. Cut off or failed: the next start tries again.",
+      "group": "ahto",
+      "h": 130,
+      "id": "rewrite",
+      "kind": "gateway",
+      "name": "Rewrite at a start",
+      "w": 270,
+      "x": 320,
+      "y": 860
+    },
+    {
+      "detail": "So that a repeated call is not applied twice. Of a role's calls it keeps the key, not the answer.",
+      "group": "ahto",
+      "h": 130,
+      "id": "requests",
+      "kind": "db",
+      "name": "Request record",
+      "w": 250,
+      "x": 630,
+      "y": 860
+    },
+    {
+      "detail": "Command, tool and API. The holder's token, or the owner's grant. Answers how many went, by kind.",
+      "group": "ahto",
+      "h": 130,
+      "id": "call",
+      "kind": "app",
+      "name": "2. ForgetRoleNotes",
+      "w": 260,
+      "x": 20,
+      "y": 860
+    },
+    {
+      "detail": "What no signature proves, or what is false about a note, is left out and counted. It never refuses the rest of a file.",
+      "group": "ahto",
+      "h": 150,
+      "id": "import",
+      "kind": "test",
+      "name": "2. Import checks a forget",
+      "state": "changed",
+      "w": 260,
+      "x": 20,
+      "y": 1050
+    },
+    {
+      "detail": "Takes a key: every note with it, all versions and kinds. Signed; it cannot be undone.",
+      "group": "ahto",
+      "h": 150,
       "id": "forget",
       "kind": "key",
-      "name": "2. Forget",
+      "name": "2. Forget event",
+      "w": 270,
+      "x": 320,
+      "y": 1050
+    },
+    {
+      "detail": "Says since when words are owed. Only a rewrite that worked takes it away.",
+      "group": "ahto",
+      "h": 150,
+      "id": "anew",
+      "kind": "db",
+      "name": "2. Mark in the task store",
+      "w": 250,
+      "x": 630,
+      "y": 1050
+    },
+    {
+      "detail": "Its journal files need the same. Not built yet; belongs to the Terminal lead.",
+      "group": "later",
+      "h": 100,
+      "id": "termforget",
+      "kind": "file",
+      "name": "2. Forget in Ahto Term",
+      "state": "asked",
       "w": 380,
       "x": 960,
       "y": 50
@@ -245,66 +375,9 @@
       "w": 380,
       "x": 960,
       "y": 510
-    },
-    {
-      "detail": "With its lease, or as the new holder at the claim: the words.",
-      "group": "ahto",
-      "h": 110,
-      "id": "holder",
-      "kind": "key",
-      "name": "Holder of the role",
-      "w": 260,
-      "x": 20,
-      "y": 620
-    },
-    {
-      "detail": "include_private needs the admin grant; with sign-in off on an open gateway, the write token.",
-      "group": "ahto",
-      "h": 120,
-      "id": "backup",
-      "kind": "person",
-      "name": "Owner's console, a backup",
-      "w": 270,
-      "x": 320,
-      "y": 690
-    },
-    {
-      "detail": "For the Debugger, in memory. Keeps no words of a role's calls, and of an error only its code.",
-      "group": "ahto",
-      "h": 120,
-      "id": "calllog",
-      "kind": "db",
-      "name": "Log of tool calls",
-      "w": 250,
-      "x": 630,
-      "y": 690
-    },
-    {
-      "detail": "So that a repeated call is not applied twice. Of a role's calls it keeps the key, not the answer.",
-      "group": "ahto",
-      "h": 130,
-      "id": "requests",
-      "kind": "db",
-      "name": "Request record",
-      "state": "changed",
-      "w": 250,
-      "x": 630,
-      "y": 860
-    },
-    {
-      "detail": "Old answers are cleared and the file is written anew. Cut off or failed: the next start tries again.",
-      "group": "ahto",
-      "h": 130,
-      "id": "rewrite",
-      "kind": "gateway",
-      "name": "First start of the new version",
-      "state": "new",
-      "w": 270,
-      "x": 320,
-      "y": 860
     }
   ],
-  "text": "Agent with a role (Any agent program. It gets lessons, and writes one when it was corrected.)\n1b. Term hook (At the start, before a tool, at the second same error. At most three, each once in a session, again after compaction.)\n1b. Journal of the role (One file. New kind: lesson, with when, proof, the owner's sentence and a scope.)\nChecks that exist (Rules, workflows, reactors. They warn; they hold a call only in a version the owner approved.)\n4. Did it help (How often its moment came, how often the same correction came again.)\n1a. Role record (Kind lesson, built. What to do, when, proof, the owner's sentence, 16 random bytes. A wrong shape is refused, also on import.)\nEverybody else, admin too (A number and no words: role, history, watch, export, release.)\nHistory store (RFC 0053) (What happened. A lesson points into it.)\n2. Forget (The words leave the log and the files; the id and signature stay.)\n3. Old notes, and the one-clone trial (Old notes become proposals, no bulk import. One clone, a worktree for each role, the SRE first.)\n4. Share with a project or a role (One lesson, a tag or everything. A signed event; it can be ended.)\n5. Share with a network (Waits for shared trees to sync (RFC 0056). What a peer received stays there.)\nHolder of the role (With its lease, or as the new holder at the claim: the words.)\nOwner's console, a backup (include_private needs the admin grant; with sign-in off on an open gateway, the write token.)\nLog of tool calls (For the Debugger, in memory. Keeps no words of a role's calls, and of an error only its code.)\nRequest record (So that a repeated call is not applied twice. Of a role's calls it keeps the key, not the answer.) (changed)\nFirst start of the new version (Old answers are cleared and the file is written anew. Cut off or failed: the next start tries again.) (new)\nAgent with a role → 1b. Term hook: about to act\n1b. Term hook → 1b. Journal of the role: fits?\n1b. Journal of the role → 1a. Role record: copied in the background\n1b. Term hook → 4. Did it help: given\n1b. Term hook → Checks that exist: always true: becomes a check\nEverybody else, admin too → 1a. Role record: number\n1a. Role record → History store (RFC 0053): proof\n2. Forget → 3. Old notes, and the one-clone trial\n3. Old notes, and the one-clone trial → 4. Share with a project or a role\n4. Share with a project or a role → 5. Share with a network\nHolder of the role → 1a. Role record: words\nOwner's console, a backup → 1a. Role record: asks for all\n1a. Role record → Request record: answers no longer kept (removed)\nFirst start of the new version → Request record: once (new)",
+  "text": "Agent with a role (Any agent program. It gets lessons, and writes one when it was corrected.)\n1b. Term hook (At the start, before a tool, at the second same error. At most three, each once in a session, again after compaction.)\n1b. Journal of the role (One file. New kind: lesson, with when, proof, the owner's sentence and a scope.)\nChecks that exist (Rules, workflows, reactors. They warn; they hold a call only in a version the owner approved.)\n4. Did it help (How often its moment came, how often the same correction came again.)\n1a. Role record (Kind lesson, built. A forgotten note stays as a marker without words. Says since when words wait in the file.)\nEverybody else, admin too (A number and no words: role, history, watch, export, release.)\nHistory store (RFC 0053) (What happened. A lesson points into it.)\nHolder of the role (With its lease, or as the new holder at the claim: the words.)\nOwner's console, a backup (include_private needs the admin grant; with sign-in off on an open gateway, the write token.)\nLog of tool calls (For the Debugger, in memory. Keeps nothing of a role's calls or of the calls that carry the task log.) (changed)\nRewrite at a start (One helper for both stores: the file is written anew. Cut off or failed: the next start tries again.)\nRequest record (So that a repeated call is not applied twice. Of a role's calls it keeps the key, not the answer.)\n2. ForgetRoleNotes (Command, tool and API. The holder's token, or the owner's grant. Answers how many went, by kind.)\n2. Import checks a forget (What no signature proves, or what is false about a note, is left out and counted. It never refuses the rest of a file.) (changed)\n2. Forget event (Takes a key: every note with it, all versions and kinds. Signed; it cannot be undone.)\n2. Mark in the task store (Says since when words are owed. Only a rewrite that worked takes it away.)\n2. Forget in Ahto Term (Its journal files need the same. Not built yet; belongs to the Terminal lead.) (asked)\n3. Old notes, and the one-clone trial (Old notes become proposals, no bulk import. One clone, a worktree for each role, the SRE first.)\n4. Share with a project or a role (One lesson, a tag or everything. A signed event; it can be ended.)\n5. Share with a network (Waits for shared trees to sync (RFC 0056). What a peer received stays there.)\nAgent with a role → 1b. Term hook: about to act\n1b. Term hook → 1b. Journal of the role: fits?\n1b. Journal of the role → 1a. Role record: copied in the background\n1b. Term hook → 4. Did it help: given\n1b. Term hook → Checks that exist: always true: becomes a check\nEverybody else, admin too → 1a. Role record: number\n1a. Role record → History store (RFC 0053): proof\nHolder of the role → 1a. Role record: words\nOwner's console, a backup → 1a. Role record: asks for all\nHolder of the role → 2. ForgetRoleNotes: token\n2. ForgetRoleNotes → 2. Forget event: writes\nRewrite at a start → Request record: once\n2. Import checks a forget → 2. Forget event: checked\n2. Forget event → 1a. Role record: words out\n2. Forget event → 2. Mark in the task store: sets\n2. Mark in the task store → Rewrite at a start: next start\n2. Forget in Ahto Term → 3. Old notes, and the one-clone trial\n3. Old notes, and the one-clone trial → 4. Share with a project or a role\n4. Share with a project or a role → 5. Share with a network",
   "title": "Lessons in the role record",
   "width": 1376
 }

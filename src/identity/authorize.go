@@ -445,6 +445,7 @@ func repoFields(d protoreflect.MessageDescriptor) []protoreflect.FieldDescriptor
 // back empty on a write, which has happened by then and must not read as failed. Totals and
 // counts that a backend summed over every repository are not recomputed (atlas/rfc/0062).
 // For a stream the function is returned with no list too, so a list set while it is open holds.
+// The gateway gives it the details of the call's error as well, so an error follows these rules.
 func (s *Service) Redact(c *protocol.Caller, rpc *transcode.Rpc) func(proto.Message) error {
 	// A stream outlives the list it was opened under, so it always gets the function and asks
 	// about the list for each message.
@@ -611,6 +612,20 @@ func (s *Service) rowBarred(e protoreflect.Message, p *scrubPlan, seen map[nameK
 			return true
 		}
 	}
+	if p.info != nil {
+		md := e.Get(p.info).Map()
+		for _, key := range infoRepos {
+			v := md.Get(protoreflect.ValueOfString(key).MapKey())
+			if !v.IsValid() { // not there
+				continue
+			}
+			for name := range strings.SplitSeq(v.String(), ",") {
+				if name != "" && s.barredCached(seen, ofRepo, name) {
+					return true
+				}
+			}
+		}
+	}
 	return false
 }
 
@@ -670,7 +685,13 @@ type scrubPlan struct {
 	builds []buildRef
 	// Single messages judged as any other, but not by buildRecords.
 	unbuilt []protoreflect.FieldDescriptor
+	// The metadata of an error's ErrorInfo, a map: infoRepos are its keys that name repositories.
+	info protoreflect.FieldDescriptor
 }
+
+// infoRepos are the keys of an ErrorInfo's metadata that name a repository, or several with a
+// comma between them (source's repoStatus and ambiguousStatus).
+var infoRepos = [...]string{"repo", "repository", "candidates"}
 
 type buildRef struct {
 	from protoreflect.FieldDescriptor
@@ -726,6 +747,9 @@ func planOf(d protoreflect.MessageDescriptor) *scrubPlan {
 	p := &scrubPlan{key: stringField(d, "identity_key"), refs: refFields(d), names: nameLists(d), asks: askFields(d)}
 	if d.FullName() == taskService.Parent().Append("Task") {
 		p.self = stringField(d, "id")
+	}
+	if d.FullName() == "google.rpc.ErrorInfo" {
+		p.info = d.Fields().ByName("metadata")
 	}
 	for _, f := range buildRecords[d.FullName()] {
 		ref := buildRef{from: d.Fields().ByName(f[0])}

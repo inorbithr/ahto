@@ -824,17 +824,19 @@ class ImportRequest(_message.Message):
     def __init__(self, export: _Optional[_Union[TaskExport, _Mapping]] = ...) -> None: ...
 
 class ImportResponse(_message.Message):
-    __slots__ = ("added", "skipped", "tasks")
+    __slots__ = ("added", "skipped", "tasks", "left_out")
     ADDED_FIELD_NUMBER: _ClassVar[int]
     SKIPPED_FIELD_NUMBER: _ClassVar[int]
     TASKS_FIELD_NUMBER: _ClassVar[int]
+    LEFT_OUT_FIELD_NUMBER: _ClassVar[int]
     added: int
     skipped: int
     tasks: int
-    def __init__(self, added: _Optional[int] = ..., skipped: _Optional[int] = ..., tasks: _Optional[int] = ...) -> None: ...
+    left_out: int
+    def __init__(self, added: _Optional[int] = ..., skipped: _Optional[int] = ..., tasks: _Optional[int] = ..., left_out: _Optional[int] = ...) -> None: ...
 
 class Role(_message.Message):
-    __slots__ = ("project", "name", "role", "holder", "lease", "hop", "live", "entries", "ops", "conflict", "restricted", "parent", "children", "lessons_withheld")
+    __slots__ = ("project", "name", "role", "holder", "lease", "hop", "live", "entries", "ops", "conflict", "restricted", "parent", "children", "lessons_withheld", "forgotten_in_file_since")
     PROJECT_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
@@ -849,6 +851,7 @@ class Role(_message.Message):
     PARENT_FIELD_NUMBER: _ClassVar[int]
     CHILDREN_FIELD_NUMBER: _ClassVar[int]
     LESSONS_WITHHELD_FIELD_NUMBER: _ClassVar[int]
+    FORGOTTEN_IN_FILE_SINCE_FIELD_NUMBER: _ClassVar[int]
     project: str
     name: str
     role: str
@@ -863,7 +866,8 @@ class Role(_message.Message):
     parent: str
     children: _containers.RepeatedCompositeFieldContainer[RoleChild]
     lessons_withheld: int
-    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., role: _Optional[str] = ..., holder: _Optional[_Union[RoleHolder, _Mapping]] = ..., lease: _Optional[_Union[RoleLease, _Mapping]] = ..., hop: _Optional[int] = ..., live: _Optional[bool] = ..., entries: _Optional[_Iterable[_Union[RoleEntry, _Mapping]]] = ..., ops: _Optional[int] = ..., conflict: _Optional[_Union[RoleConflict, _Mapping]] = ..., restricted: _Optional[bool] = ..., parent: _Optional[str] = ..., children: _Optional[_Iterable[_Union[RoleChild, _Mapping]]] = ..., lessons_withheld: _Optional[int] = ...) -> None: ...
+    forgotten_in_file_since: _timestamp_pb2.Timestamp
+    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., role: _Optional[str] = ..., holder: _Optional[_Union[RoleHolder, _Mapping]] = ..., lease: _Optional[_Union[RoleLease, _Mapping]] = ..., hop: _Optional[int] = ..., live: _Optional[bool] = ..., entries: _Optional[_Iterable[_Union[RoleEntry, _Mapping]]] = ..., ops: _Optional[int] = ..., conflict: _Optional[_Union[RoleConflict, _Mapping]] = ..., restricted: _Optional[bool] = ..., parent: _Optional[str] = ..., children: _Optional[_Iterable[_Union[RoleChild, _Mapping]]] = ..., lessons_withheld: _Optional[int] = ..., forgotten_in_file_since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class RoleChild(_message.Message):
     __slots__ = ("project", "name", "role", "parent", "holder_name", "live", "lease", "last_note_at", "depth")
@@ -1122,6 +1126,40 @@ class GetRoleRequest(_message.Message):
     token: str
     include_private: bool
     def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., subtree: _Optional[bool] = ..., token: _Optional[str] = ..., include_private: _Optional[bool] = ...) -> None: ...
+
+class ForgetRoleNotesRequest(_message.Message):
+    __slots__ = ("project", "name", "key", "token", "epoch", "include_private")
+    PROJECT_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    KEY_FIELD_NUMBER: _ClassVar[int]
+    TOKEN_FIELD_NUMBER: _ClassVar[int]
+    EPOCH_FIELD_NUMBER: _ClassVar[int]
+    INCLUDE_PRIVATE_FIELD_NUMBER: _ClassVar[int]
+    project: str
+    name: str
+    key: str
+    token: str
+    epoch: int
+    include_private: bool
+    def __init__(self, project: _Optional[str] = ..., name: _Optional[str] = ..., key: _Optional[str] = ..., token: _Optional[str] = ..., epoch: _Optional[int] = ..., include_private: _Optional[bool] = ...) -> None: ...
+
+class ForgetRoleNotesResponse(_message.Message):
+    __slots__ = ("forgotten", "kinds", "in_file_since")
+    FORGOTTEN_FIELD_NUMBER: _ClassVar[int]
+    KINDS_FIELD_NUMBER: _ClassVar[int]
+    IN_FILE_SINCE_FIELD_NUMBER: _ClassVar[int]
+    forgotten: int
+    kinds: _containers.RepeatedCompositeFieldContainer[RoleKindCount]
+    in_file_since: _timestamp_pb2.Timestamp
+    def __init__(self, forgotten: _Optional[int] = ..., kinds: _Optional[_Iterable[_Union[RoleKindCount, _Mapping]]] = ..., in_file_since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class RoleKindCount(_message.Message):
+    __slots__ = ("kind", "count")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    COUNT_FIELD_NUMBER: _ClassVar[int]
+    kind: str
+    count: int
+    def __init__(self, kind: _Optional[str] = ..., count: _Optional[int] = ...) -> None: ...
 
 class GetRoleResponse(_message.Message):
     __slots__ = ("role", "summary")

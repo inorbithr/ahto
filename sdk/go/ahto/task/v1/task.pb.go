@@ -4791,7 +4791,11 @@ type ImportResponse struct {
 	// Ops that were here already.
 	Skipped int32 `protobuf:"varint,2,opt,name=skipped,proto3" json:"skipped,omitempty"`
 	// The tasks the store holds after the import, removed ones left out.
-	Tasks         int32 `protobuf:"varint,3,opt,name=tasks,proto3" json:"tasks,omitempty"`
+	Tasks int32 `protobuf:"varint,3,opt,name=tasks,proto3" json:"tasks,omitempty"`
+	// Ops that were not imported because this node cannot take a role's forgotten notes on trust:
+	// the notes of another node than the one that forgot them, and forgets and forgotten notes
+	// that no valid signature proves. Nothing was blanked for them, and the rest was imported.
+	LeftOut       int32 `protobuf:"varint,4,opt,name=left_out,json=leftOut,proto3" json:"left_out,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4847,6 +4851,13 @@ func (x *ImportResponse) GetTasks() int32 {
 	return 0
 }
 
+func (x *ImportResponse) GetLeftOut() int32 {
+	if x != nil {
+		return x.LeftOut
+	}
+	return 0
+}
+
 // Role is the record of one role of a project: who holds it, until when, and what the
 // holder wrote for the next holder. The field names follow Ahto Term's lead record (its
 // RFC 0026) so that a client shows either one without a second mapping.
@@ -4884,8 +4895,12 @@ type Role struct {
 	// How many lessons the log has that entries leaves out: a lesson is answered only to the
 	// role's holder (atlas/rfc/0068).
 	LessonsWithheld int32 `protobuf:"varint,14,opt,name=lessons_withheld,json=lessonsWithheld,proto3" json:"lessons_withheld,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Since when words that were forgotten, of any role of this node, may still be in the
+	// store's file. The next start of the gateway writes the file anew and clears this. Unset
+	// when no words wait, and in a restricted view.
+	ForgottenInFileSince *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=forgotten_in_file_since,json=forgottenInFileSince,proto3" json:"forgotten_in_file_since,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *Role) Reset() {
@@ -5014,6 +5029,13 @@ func (x *Role) GetLessonsWithheld() int32 {
 		return x.LessonsWithheld
 	}
 	return 0
+}
+
+func (x *Role) GetForgottenInFileSince() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ForgottenInFileSince
+	}
+	return nil
 }
 
 // RoleChild is one child (or descendant) role in a parent's answer: who holds it, whether
@@ -6154,7 +6176,7 @@ type NoteRoleRequest struct {
 	Epoch int64 `protobuf:"varint,4,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	// One of the kinds of RoleEntry, or drop to remove the entry with this key.
 	Kind string `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
-	// Empty makes a new key, such as d-7.
+	// Empty makes a new key, such as decision-7.
 	Key string `protobuf:"bytes,6,opt,name=key,proto3" json:"key,omitempty"`
 	// The entry's text, at most 400 characters; secret-looking values are masked. A lesson's is
 	// at most 160, and a longer one is refused, not cut.
@@ -6490,6 +6512,217 @@ func (x *GetRoleRequest) GetIncludePrivate() bool {
 	return false
 }
 
+// ForgetRoleNotesRequest is the input of ForgetRoleNotes.
+type ForgetRoleNotesRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The project, as a name or a root task's id, as given at the claim.
+	Project string `protobuf:"bytes,1,opt,name=project,proto3" json:"project,omitempty"`
+	// The role inside the project, for example lead.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// The key whose notes go, as an entry of the role has it.
+	Key string `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
+	// The holder's lease token. Only the owner may leave it out.
+	Token string `protobuf:"bytes,4,opt,name=token,proto3" json:"token,omitempty"`
+	// The epoch the token was given at. Required with a token.
+	Epoch int64 `protobuf:"varint,5,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// Forget as the owner, without the lease token. Needs the admin grant. A token that is given
+	// all the same must be the right one.
+	IncludePrivate bool `protobuf:"varint,6,opt,name=include_private,json=includePrivate,proto3" json:"include_private,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ForgetRoleNotesRequest) Reset() {
+	*x = ForgetRoleNotesRequest{}
+	mi := &file_ahto_task_v1_task_proto_msgTypes[73]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForgetRoleNotesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForgetRoleNotesRequest) ProtoMessage() {}
+
+func (x *ForgetRoleNotesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_task_v1_task_proto_msgTypes[73]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForgetRoleNotesRequest.ProtoReflect.Descriptor instead.
+func (*ForgetRoleNotesRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{73}
+}
+
+func (x *ForgetRoleNotesRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *ForgetRoleNotesRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ForgetRoleNotesRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *ForgetRoleNotesRequest) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *ForgetRoleNotesRequest) GetEpoch() int64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *ForgetRoleNotesRequest) GetIncludePrivate() bool {
+	if x != nil {
+		return x.IncludePrivate
+	}
+	return false
+}
+
+// ForgetRoleNotesResponse is the output of ForgetRoleNotes.
+type ForgetRoleNotesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// How many notes went, every version counted.
+	Forgotten int32 `protobuf:"varint,1,opt,name=forgotten,proto3" json:"forgotten,omitempty"`
+	// The same by kind, in the order of their names.
+	Kinds []*RoleKindCount `protobuf:"bytes,2,rep,name=kinds,proto3" json:"kinds,omitempty"`
+	// Since when forgotten words may still be in the store's file: until the gateway's next
+	// start, which writes the file anew.
+	InFileSince   *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=in_file_since,json=inFileSince,proto3" json:"in_file_since,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ForgetRoleNotesResponse) Reset() {
+	*x = ForgetRoleNotesResponse{}
+	mi := &file_ahto_task_v1_task_proto_msgTypes[74]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForgetRoleNotesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForgetRoleNotesResponse) ProtoMessage() {}
+
+func (x *ForgetRoleNotesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_task_v1_task_proto_msgTypes[74]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForgetRoleNotesResponse.ProtoReflect.Descriptor instead.
+func (*ForgetRoleNotesResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{74}
+}
+
+func (x *ForgetRoleNotesResponse) GetForgotten() int32 {
+	if x != nil {
+		return x.Forgotten
+	}
+	return 0
+}
+
+func (x *ForgetRoleNotesResponse) GetKinds() []*RoleKindCount {
+	if x != nil {
+		return x.Kinds
+	}
+	return nil
+}
+
+func (x *ForgetRoleNotesResponse) GetInFileSince() *timestamppb.Timestamp {
+	if x != nil {
+		return x.InFileSince
+	}
+	return nil
+}
+
+// RoleKindCount is a number of notes of one kind.
+type RoleKindCount struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One of the kinds of RoleEntry, or drop.
+	Kind          string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	Count         int32  `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RoleKindCount) Reset() {
+	*x = RoleKindCount{}
+	mi := &file_ahto_task_v1_task_proto_msgTypes[75]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RoleKindCount) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RoleKindCount) ProtoMessage() {}
+
+func (x *RoleKindCount) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_task_v1_task_proto_msgTypes[75]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RoleKindCount.ProtoReflect.Descriptor instead.
+func (*RoleKindCount) Descriptor() ([]byte, []int) {
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{75}
+}
+
+func (x *RoleKindCount) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *RoleKindCount) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
 // GetRoleResponse is the output of GetRole.
 type GetRoleResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -6502,7 +6735,7 @@ type GetRoleResponse struct {
 
 func (x *GetRoleResponse) Reset() {
 	*x = GetRoleResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[73]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6514,7 +6747,7 @@ func (x *GetRoleResponse) String() string {
 func (*GetRoleResponse) ProtoMessage() {}
 
 func (x *GetRoleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[73]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6527,7 +6760,7 @@ func (x *GetRoleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRoleResponse.ProtoReflect.Descriptor instead.
 func (*GetRoleResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{73}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *GetRoleResponse) GetRole() *Role {
@@ -6894,11 +7127,12 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"exportedAt\x12\"\n" +
 	"\x03ops\x18\x04 \x03(\v2\x10.ahto.task.v1.OpR\x03ops\"F\n" +
 	"\rImportRequest\x125\n" +
-	"\x06export\x18\x01 \x01(\v2\x18.ahto.task.v1.TaskExportB\x03\xe0A\x02R\x06export\"V\n" +
+	"\x06export\x18\x01 \x01(\v2\x18.ahto.task.v1.TaskExportB\x03\xe0A\x02R\x06export\"q\n" +
 	"\x0eImportResponse\x12\x14\n" +
 	"\x05added\x18\x01 \x01(\x05R\x05added\x12\x18\n" +
 	"\askipped\x18\x02 \x01(\x05R\askipped\x12\x14\n" +
-	"\x05tasks\x18\x03 \x01(\x05R\x05tasks\"\xe4\x03\n" +
+	"\x05tasks\x18\x03 \x01(\x05R\x05tasks\x12\x19\n" +
+	"\bleft_out\x18\x04 \x01(\x05R\aleftOut\"\xb7\x04\n" +
 	"\x04Role\x12\x18\n" +
 	"\aproject\x18\x01 \x01(\tR\aproject\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -6916,7 +7150,8 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"restricted\x12\x16\n" +
 	"\x06parent\x18\f \x01(\tR\x06parent\x123\n" +
 	"\bchildren\x18\r \x03(\v2\x17.ahto.task.v1.RoleChildR\bchildren\x12)\n" +
-	"\x10lessons_withheld\x18\x0e \x01(\x05R\x0flessonsWithheld\"\x9d\x02\n" +
+	"\x10lessons_withheld\x18\x0e \x01(\x05R\x0flessonsWithheld\x12Q\n" +
+	"\x17forgotten_in_file_since\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\x14forgottenInFileSince\"\x9d\x02\n" +
 	"\tRoleChild\x12\x18\n" +
 	"\aproject\x18\x01 \x01(\tR\aproject\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -7040,7 +7275,21 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tB\x03\xe0A\x02R\x04name\x12\x18\n" +
 	"\asubtree\x18\x03 \x01(\bR\asubtree\x12\x14\n" +
 	"\x05token\x18\x04 \x01(\tR\x05token\x12'\n" +
-	"\x0finclude_private\x18\x05 \x01(\bR\x0eincludePrivate\"S\n" +
+	"\x0finclude_private\x18\x05 \x01(\bR\x0eincludePrivate\"\xbc\x01\n" +
+	"\x16ForgetRoleNotesRequest\x12\x1d\n" +
+	"\aproject\x18\x01 \x01(\tB\x03\xe0A\x02R\aproject\x12\x17\n" +
+	"\x04name\x18\x02 \x01(\tB\x03\xe0A\x02R\x04name\x12\x15\n" +
+	"\x03key\x18\x03 \x01(\tB\x03\xe0A\x02R\x03key\x12\x14\n" +
+	"\x05token\x18\x04 \x01(\tR\x05token\x12\x14\n" +
+	"\x05epoch\x18\x05 \x01(\x03R\x05epoch\x12'\n" +
+	"\x0finclude_private\x18\x06 \x01(\bR\x0eincludePrivate\"\xaa\x01\n" +
+	"\x17ForgetRoleNotesResponse\x12\x1c\n" +
+	"\tforgotten\x18\x01 \x01(\x05R\tforgotten\x121\n" +
+	"\x05kinds\x18\x02 \x03(\v2\x1b.ahto.task.v1.RoleKindCountR\x05kinds\x12>\n" +
+	"\rin_file_since\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\vinFileSince\"9\n" +
+	"\rRoleKindCount\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x14\n" +
+	"\x05count\x18\x02 \x01(\x05R\x05count\"S\n" +
 	"\x0fGetRoleResponse\x12&\n" +
 	"\x04role\x18\x01 \x01(\v2\x12.ahto.task.v1.RoleR\x04role\x12\x18\n" +
 	"\asummary\x18\x02 \x01(\tR\asummary*\x88\x01\n" +
@@ -7071,7 +7320,7 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\bTaskView\x12\x19\n" +
 	"\x15TASK_VIEW_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fTASK_VIEW_SHORT\x10\x01\x12\x13\n" +
-	"\x0fTASK_VIEW_WHOLE\x10\x022\xc4\x17\n" +
+	"\x0fTASK_VIEW_WHOLE\x10\x022\xcc\x18\n" +
 	"\vTaskService\x12f\n" +
 	"\tListTasks\x12\x1e.ahto.task.v1.ListTasksRequest\x1a\x1f.ahto.task.v1.ListTasksResponse\"\x18\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\v\x12\t/v1/tasks\x90\x02\x01\x12e\n" +
 	"\aGetTask\x12\x1c.ahto.task.v1.GetTaskRequest\x1a\x1d.ahto.task.v1.GetTaskResponse\"\x1d\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x10\x12\x0e/v1/tasks/{id}\x90\x02\x01\x12e\n" +
@@ -7103,7 +7352,8 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\tClaimRole\x12\x1e.ahto.task.v1.ClaimRoleRequest\x1a\x1f.ahto.task.v1.ClaimRoleResponse\"$\xc2\xf3\x18\x02\x18\x01\xc8\xf3\x18\x04\x82\xd3\xe4\x93\x02\x14:\x01*\"\x0f/v1/roles/claim\x12z\n" +
 	"\vReleaseRole\x12 .ahto.task.v1.ReleaseRoleRequest\x1a!.ahto.task.v1.ReleaseRoleResponse\"&\xc2\xf3\x18\x02\x18\x01\xc8\xf3\x18\x04\x82\xd3\xe4\x93\x02\x16:\x01*\"\x11/v1/roles/release\x12~\n" +
 	"\fTakeOverRole\x12!.ahto.task.v1.TakeOverRoleRequest\x1a\".ahto.task.v1.TakeOverRoleResponse\"'\xc2\xf3\x18\x02\x10\x01\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x17:\x01*\"\x12/v1/roles/takeover\x12i\n" +
-	"\bNoteRole\x12\x1d.ahto.task.v1.NoteRoleRequest\x1a\x1e.ahto.task.v1.NoteRoleResponse\"\x1e\xc8\xf3\x18\x04\x82\xd3\xe4\x93\x02\x14:\x01*\"\x0f/v1/roles/notes\x12u\n" +
+	"\bNoteRole\x12\x1d.ahto.task.v1.NoteRoleRequest\x1a\x1e.ahto.task.v1.NoteRoleResponse\"\x1e\xc8\xf3\x18\x04\x82\xd3\xe4\x93\x02\x14:\x01*\"\x0f/v1/roles/notes\x12\x85\x01\n" +
+	"\x0fForgetRoleNotes\x12$.ahto.task.v1.ForgetRoleNotesRequest\x1a%.ahto.task.v1.ForgetRoleNotesResponse\"%\xc2\xf3\x18\x02\x10\x01\xc8\xf3\x18\x04\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/roles/forget\x12u\n" +
 	"\aGetRole\x12\x1c.ahto.task.v1.GetRoleRequest\x1a\x1d.ahto.task.v1.GetRoleResponse\"-\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02 Z\x13:\x01*\"\x0e/v1/roles/read\x12\t/v1/roles\x90\x02\x01B6Z4github.com/inorbithr/ahto/sdk/go/ahto/task/v1;taskv1b\x06proto3"
 
 var (
@@ -7119,7 +7369,7 @@ func file_ahto_task_v1_task_proto_rawDescGZIP() []byte {
 }
 
 var file_ahto_task_v1_task_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_ahto_task_v1_task_proto_msgTypes = make([]protoimpl.MessageInfo, 74)
+var file_ahto_task_v1_task_proto_msgTypes = make([]protoimpl.MessageInfo, 77)
 var file_ahto_task_v1_task_proto_goTypes = []any{
 	(State)(0),                      // 0: ahto.task.v1.State
 	(LinkKind)(0),                   // 1: ahto.task.v1.LinkKind
@@ -7198,22 +7448,25 @@ var file_ahto_task_v1_task_proto_goTypes = []any{
 	(*NoteRoleRequest)(nil),         // 74: ahto.task.v1.NoteRoleRequest
 	(*NoteRoleResponse)(nil),        // 75: ahto.task.v1.NoteRoleResponse
 	(*GetRoleRequest)(nil),          // 76: ahto.task.v1.GetRoleRequest
-	(*GetRoleResponse)(nil),         // 77: ahto.task.v1.GetRoleResponse
-	(*timestamppb.Timestamp)(nil),   // 78: google.protobuf.Timestamp
-	(*fieldmaskpb.FieldMask)(nil),   // 79: google.protobuf.FieldMask
+	(*ForgetRoleNotesRequest)(nil),  // 77: ahto.task.v1.ForgetRoleNotesRequest
+	(*ForgetRoleNotesResponse)(nil), // 78: ahto.task.v1.ForgetRoleNotesResponse
+	(*RoleKindCount)(nil),           // 79: ahto.task.v1.RoleKindCount
+	(*GetRoleResponse)(nil),         // 80: ahto.task.v1.GetRoleResponse
+	(*timestamppb.Timestamp)(nil),   // 81: google.protobuf.Timestamp
+	(*fieldmaskpb.FieldMask)(nil),   // 82: google.protobuf.FieldMask
 }
 var file_ahto_task_v1_task_proto_depIdxs = []int32{
 	0,   // 0: ahto.task.v1.Task.state:type_name -> ahto.task.v1.State
-	78,  // 1: ahto.task.v1.Task.created_at:type_name -> google.protobuf.Timestamp
-	78,  // 2: ahto.task.v1.Task.updated_at:type_name -> google.protobuf.Timestamp
+	81,  // 1: ahto.task.v1.Task.created_at:type_name -> google.protobuf.Timestamp
+	81,  // 2: ahto.task.v1.Task.updated_at:type_name -> google.protobuf.Timestamp
 	6,   // 3: ahto.task.v1.Task.issue:type_name -> ahto.task.v1.IssueRef
 	7,   // 4: ahto.task.v1.IssueRef.observed:type_name -> ahto.task.v1.IssueObserved
-	78,  // 5: ahto.task.v1.IssueObserved.read_at:type_name -> google.protobuf.Timestamp
-	78,  // 6: ahto.task.v1.IssueObserved.synced_at:type_name -> google.protobuf.Timestamp
+	81,  // 5: ahto.task.v1.IssueObserved.read_at:type_name -> google.protobuf.Timestamp
+	81,  // 6: ahto.task.v1.IssueObserved.synced_at:type_name -> google.protobuf.Timestamp
 	1,   // 7: ahto.task.v1.Link.kind:type_name -> ahto.task.v1.LinkKind
 	0,   // 8: ahto.task.v1.Link.state:type_name -> ahto.task.v1.State
 	2,   // 9: ahto.task.v1.Op.kind:type_name -> ahto.task.v1.OpKind
-	78,  // 10: ahto.task.v1.Op.at:type_name -> google.protobuf.Timestamp
+	81,  // 10: ahto.task.v1.Op.at:type_name -> google.protobuf.Timestamp
 	5,   // 11: ahto.task.v1.Refusal.points:type_name -> ahto.task.v1.FormPoint
 	4,   // 12: ahto.task.v1.Conflict.current:type_name -> ahto.task.v1.Task
 	0,   // 13: ahto.task.v1.ListTasksRequest.states:type_name -> ahto.task.v1.State
@@ -7235,7 +7488,7 @@ var file_ahto_task_v1_task_proto_depIdxs = []int32{
 	3,   // 29: ahto.task.v1.CreateTaskIssueRequest.view:type_name -> ahto.task.v1.TaskView
 	4,   // 30: ahto.task.v1.CreateTaskIssueResponse.task:type_name -> ahto.task.v1.Task
 	4,   // 31: ahto.task.v1.UpdateTaskRequest.task:type_name -> ahto.task.v1.Task
-	79,  // 32: ahto.task.v1.UpdateTaskRequest.update_mask:type_name -> google.protobuf.FieldMask
+	82,  // 32: ahto.task.v1.UpdateTaskRequest.update_mask:type_name -> google.protobuf.FieldMask
 	3,   // 33: ahto.task.v1.UpdateTaskRequest.view:type_name -> ahto.task.v1.TaskView
 	4,   // 34: ahto.task.v1.UpdateTaskResponse.task:type_name -> ahto.task.v1.Task
 	5,   // 35: ahto.task.v1.UpdateTaskResponse.points:type_name -> ahto.task.v1.FormPoint
@@ -7264,7 +7517,7 @@ var file_ahto_task_v1_task_proto_depIdxs = []int32{
 	48,  // 58: ahto.task.v1.ListLateResponse.tasks:type_name -> ahto.task.v1.Miss
 	10,  // 59: ahto.task.v1.WatchTasksResponse.op:type_name -> ahto.task.v1.Op
 	57,  // 60: ahto.task.v1.ExportResponse.export:type_name -> ahto.task.v1.TaskExport
-	78,  // 61: ahto.task.v1.TaskExport.exported_at:type_name -> google.protobuf.Timestamp
+	81,  // 61: ahto.task.v1.TaskExport.exported_at:type_name -> google.protobuf.Timestamp
 	10,  // 62: ahto.task.v1.TaskExport.ops:type_name -> ahto.task.v1.Op
 	57,  // 63: ahto.task.v1.ImportRequest.export:type_name -> ahto.task.v1.TaskExport
 	63,  // 64: ahto.task.v1.Role.holder:type_name -> ahto.task.v1.RoleHolder
@@ -7272,81 +7525,86 @@ var file_ahto_task_v1_task_proto_depIdxs = []int32{
 	67,  // 66: ahto.task.v1.Role.entries:type_name -> ahto.task.v1.RoleEntry
 	62,  // 67: ahto.task.v1.Role.conflict:type_name -> ahto.task.v1.RoleConflict
 	61,  // 68: ahto.task.v1.Role.children:type_name -> ahto.task.v1.RoleChild
-	64,  // 69: ahto.task.v1.RoleChild.lease:type_name -> ahto.task.v1.RoleLease
-	78,  // 70: ahto.task.v1.RoleChild.last_note_at:type_name -> google.protobuf.Timestamp
-	78,  // 71: ahto.task.v1.RoleHolder.since:type_name -> google.protobuf.Timestamp
-	78,  // 72: ahto.task.v1.RoleLease.until:type_name -> google.protobuf.Timestamp
-	78,  // 73: ahto.task.v1.RoleLease.seen_at:type_name -> google.protobuf.Timestamp
-	65,  // 74: ahto.task.v1.RoleEntry.refs:type_name -> ahto.task.v1.RoleRef
-	78,  // 75: ahto.task.v1.RoleEntry.at:type_name -> google.protobuf.Timestamp
-	66,  // 76: ahto.task.v1.RoleEntry.when:type_name -> ahto.task.v1.RoleWhen
-	78,  // 77: ahto.task.v1.RoleEntry.expires_at:type_name -> google.protobuf.Timestamp
-	60,  // 78: ahto.task.v1.ClaimRoleResponse.role:type_name -> ahto.task.v1.Role
-	60,  // 79: ahto.task.v1.ReleaseRoleResponse.role:type_name -> ahto.task.v1.Role
-	68,  // 80: ahto.task.v1.TakeOverRoleRequest.claim:type_name -> ahto.task.v1.ClaimRoleRequest
-	60,  // 81: ahto.task.v1.TakeOverRoleResponse.role:type_name -> ahto.task.v1.Role
-	65,  // 82: ahto.task.v1.NoteRoleRequest.refs:type_name -> ahto.task.v1.RoleRef
-	66,  // 83: ahto.task.v1.NoteRoleRequest.when:type_name -> ahto.task.v1.RoleWhen
-	78,  // 84: ahto.task.v1.NoteRoleRequest.expires_at:type_name -> google.protobuf.Timestamp
-	67,  // 85: ahto.task.v1.NoteRoleResponse.entry:type_name -> ahto.task.v1.RoleEntry
-	60,  // 86: ahto.task.v1.GetRoleResponse.role:type_name -> ahto.task.v1.Role
-	13,  // 87: ahto.task.v1.TaskService.ListTasks:input_type -> ahto.task.v1.ListTasksRequest
-	15,  // 88: ahto.task.v1.TaskService.GetTask:input_type -> ahto.task.v1.GetTaskRequest
-	17,  // 89: ahto.task.v1.TaskService.GetTree:input_type -> ahto.task.v1.GetTreeRequest
-	20,  // 90: ahto.task.v1.TaskService.AddTask:input_type -> ahto.task.v1.AddTaskRequest
-	24,  // 91: ahto.task.v1.TaskService.UpdateTask:input_type -> ahto.task.v1.UpdateTaskRequest
-	28,  // 92: ahto.task.v1.TaskService.MoveTask:input_type -> ahto.task.v1.MoveTaskRequest
-	30,  // 93: ahto.task.v1.TaskService.SetState:input_type -> ahto.task.v1.SetStateRequest
-	32,  // 94: ahto.task.v1.TaskService.AddLink:input_type -> ahto.task.v1.AddLinkRequest
-	34,  // 95: ahto.task.v1.TaskService.RemoveLink:input_type -> ahto.task.v1.RemoveLinkRequest
-	36,  // 96: ahto.task.v1.TaskService.AddComment:input_type -> ahto.task.v1.AddCommentRequest
-	38,  // 97: ahto.task.v1.TaskService.RemoveTask:input_type -> ahto.task.v1.RemoveTaskRequest
-	40,  // 98: ahto.task.v1.TaskService.ListHistory:input_type -> ahto.task.v1.ListHistoryRequest
-	42,  // 99: ahto.task.v1.TaskService.ListNext:input_type -> ahto.task.v1.ListNextRequest
-	44,  // 100: ahto.task.v1.TaskService.PlanTasks:input_type -> ahto.task.v1.PlanTasksRequest
-	49,  // 101: ahto.task.v1.TaskService.GetChain:input_type -> ahto.task.v1.GetChainRequest
-	51,  // 102: ahto.task.v1.TaskService.ListLate:input_type -> ahto.task.v1.ListLateRequest
-	53,  // 103: ahto.task.v1.TaskService.WatchTasks:input_type -> ahto.task.v1.WatchTasksRequest
-	26,  // 104: ahto.task.v1.TaskService.SyncIssues:input_type -> ahto.task.v1.SyncIssuesRequest
-	22,  // 105: ahto.task.v1.TaskService.CreateTaskIssue:input_type -> ahto.task.v1.CreateTaskIssueRequest
-	55,  // 106: ahto.task.v1.TaskService.Export:input_type -> ahto.task.v1.ExportRequest
-	58,  // 107: ahto.task.v1.TaskService.Import:input_type -> ahto.task.v1.ImportRequest
-	68,  // 108: ahto.task.v1.TaskService.ClaimRole:input_type -> ahto.task.v1.ClaimRoleRequest
-	70,  // 109: ahto.task.v1.TaskService.ReleaseRole:input_type -> ahto.task.v1.ReleaseRoleRequest
-	72,  // 110: ahto.task.v1.TaskService.TakeOverRole:input_type -> ahto.task.v1.TakeOverRoleRequest
-	74,  // 111: ahto.task.v1.TaskService.NoteRole:input_type -> ahto.task.v1.NoteRoleRequest
-	76,  // 112: ahto.task.v1.TaskService.GetRole:input_type -> ahto.task.v1.GetRoleRequest
-	14,  // 113: ahto.task.v1.TaskService.ListTasks:output_type -> ahto.task.v1.ListTasksResponse
-	16,  // 114: ahto.task.v1.TaskService.GetTask:output_type -> ahto.task.v1.GetTaskResponse
-	18,  // 115: ahto.task.v1.TaskService.GetTree:output_type -> ahto.task.v1.GetTreeResponse
-	21,  // 116: ahto.task.v1.TaskService.AddTask:output_type -> ahto.task.v1.AddTaskResponse
-	25,  // 117: ahto.task.v1.TaskService.UpdateTask:output_type -> ahto.task.v1.UpdateTaskResponse
-	29,  // 118: ahto.task.v1.TaskService.MoveTask:output_type -> ahto.task.v1.MoveTaskResponse
-	31,  // 119: ahto.task.v1.TaskService.SetState:output_type -> ahto.task.v1.SetStateResponse
-	33,  // 120: ahto.task.v1.TaskService.AddLink:output_type -> ahto.task.v1.AddLinkResponse
-	35,  // 121: ahto.task.v1.TaskService.RemoveLink:output_type -> ahto.task.v1.RemoveLinkResponse
-	37,  // 122: ahto.task.v1.TaskService.AddComment:output_type -> ahto.task.v1.AddCommentResponse
-	39,  // 123: ahto.task.v1.TaskService.RemoveTask:output_type -> ahto.task.v1.RemoveTaskResponse
-	41,  // 124: ahto.task.v1.TaskService.ListHistory:output_type -> ahto.task.v1.ListHistoryResponse
-	43,  // 125: ahto.task.v1.TaskService.ListNext:output_type -> ahto.task.v1.ListNextResponse
-	45,  // 126: ahto.task.v1.TaskService.PlanTasks:output_type -> ahto.task.v1.PlanTasksResponse
-	50,  // 127: ahto.task.v1.TaskService.GetChain:output_type -> ahto.task.v1.GetChainResponse
-	52,  // 128: ahto.task.v1.TaskService.ListLate:output_type -> ahto.task.v1.ListLateResponse
-	54,  // 129: ahto.task.v1.TaskService.WatchTasks:output_type -> ahto.task.v1.WatchTasksResponse
-	27,  // 130: ahto.task.v1.TaskService.SyncIssues:output_type -> ahto.task.v1.SyncIssuesResponse
-	23,  // 131: ahto.task.v1.TaskService.CreateTaskIssue:output_type -> ahto.task.v1.CreateTaskIssueResponse
-	56,  // 132: ahto.task.v1.TaskService.Export:output_type -> ahto.task.v1.ExportResponse
-	59,  // 133: ahto.task.v1.TaskService.Import:output_type -> ahto.task.v1.ImportResponse
-	69,  // 134: ahto.task.v1.TaskService.ClaimRole:output_type -> ahto.task.v1.ClaimRoleResponse
-	71,  // 135: ahto.task.v1.TaskService.ReleaseRole:output_type -> ahto.task.v1.ReleaseRoleResponse
-	73,  // 136: ahto.task.v1.TaskService.TakeOverRole:output_type -> ahto.task.v1.TakeOverRoleResponse
-	75,  // 137: ahto.task.v1.TaskService.NoteRole:output_type -> ahto.task.v1.NoteRoleResponse
-	77,  // 138: ahto.task.v1.TaskService.GetRole:output_type -> ahto.task.v1.GetRoleResponse
-	113, // [113:139] is the sub-list for method output_type
-	87,  // [87:113] is the sub-list for method input_type
-	87,  // [87:87] is the sub-list for extension type_name
-	87,  // [87:87] is the sub-list for extension extendee
-	0,   // [0:87] is the sub-list for field type_name
+	81,  // 69: ahto.task.v1.Role.forgotten_in_file_since:type_name -> google.protobuf.Timestamp
+	64,  // 70: ahto.task.v1.RoleChild.lease:type_name -> ahto.task.v1.RoleLease
+	81,  // 71: ahto.task.v1.RoleChild.last_note_at:type_name -> google.protobuf.Timestamp
+	81,  // 72: ahto.task.v1.RoleHolder.since:type_name -> google.protobuf.Timestamp
+	81,  // 73: ahto.task.v1.RoleLease.until:type_name -> google.protobuf.Timestamp
+	81,  // 74: ahto.task.v1.RoleLease.seen_at:type_name -> google.protobuf.Timestamp
+	65,  // 75: ahto.task.v1.RoleEntry.refs:type_name -> ahto.task.v1.RoleRef
+	81,  // 76: ahto.task.v1.RoleEntry.at:type_name -> google.protobuf.Timestamp
+	66,  // 77: ahto.task.v1.RoleEntry.when:type_name -> ahto.task.v1.RoleWhen
+	81,  // 78: ahto.task.v1.RoleEntry.expires_at:type_name -> google.protobuf.Timestamp
+	60,  // 79: ahto.task.v1.ClaimRoleResponse.role:type_name -> ahto.task.v1.Role
+	60,  // 80: ahto.task.v1.ReleaseRoleResponse.role:type_name -> ahto.task.v1.Role
+	68,  // 81: ahto.task.v1.TakeOverRoleRequest.claim:type_name -> ahto.task.v1.ClaimRoleRequest
+	60,  // 82: ahto.task.v1.TakeOverRoleResponse.role:type_name -> ahto.task.v1.Role
+	65,  // 83: ahto.task.v1.NoteRoleRequest.refs:type_name -> ahto.task.v1.RoleRef
+	66,  // 84: ahto.task.v1.NoteRoleRequest.when:type_name -> ahto.task.v1.RoleWhen
+	81,  // 85: ahto.task.v1.NoteRoleRequest.expires_at:type_name -> google.protobuf.Timestamp
+	67,  // 86: ahto.task.v1.NoteRoleResponse.entry:type_name -> ahto.task.v1.RoleEntry
+	79,  // 87: ahto.task.v1.ForgetRoleNotesResponse.kinds:type_name -> ahto.task.v1.RoleKindCount
+	81,  // 88: ahto.task.v1.ForgetRoleNotesResponse.in_file_since:type_name -> google.protobuf.Timestamp
+	60,  // 89: ahto.task.v1.GetRoleResponse.role:type_name -> ahto.task.v1.Role
+	13,  // 90: ahto.task.v1.TaskService.ListTasks:input_type -> ahto.task.v1.ListTasksRequest
+	15,  // 91: ahto.task.v1.TaskService.GetTask:input_type -> ahto.task.v1.GetTaskRequest
+	17,  // 92: ahto.task.v1.TaskService.GetTree:input_type -> ahto.task.v1.GetTreeRequest
+	20,  // 93: ahto.task.v1.TaskService.AddTask:input_type -> ahto.task.v1.AddTaskRequest
+	24,  // 94: ahto.task.v1.TaskService.UpdateTask:input_type -> ahto.task.v1.UpdateTaskRequest
+	28,  // 95: ahto.task.v1.TaskService.MoveTask:input_type -> ahto.task.v1.MoveTaskRequest
+	30,  // 96: ahto.task.v1.TaskService.SetState:input_type -> ahto.task.v1.SetStateRequest
+	32,  // 97: ahto.task.v1.TaskService.AddLink:input_type -> ahto.task.v1.AddLinkRequest
+	34,  // 98: ahto.task.v1.TaskService.RemoveLink:input_type -> ahto.task.v1.RemoveLinkRequest
+	36,  // 99: ahto.task.v1.TaskService.AddComment:input_type -> ahto.task.v1.AddCommentRequest
+	38,  // 100: ahto.task.v1.TaskService.RemoveTask:input_type -> ahto.task.v1.RemoveTaskRequest
+	40,  // 101: ahto.task.v1.TaskService.ListHistory:input_type -> ahto.task.v1.ListHistoryRequest
+	42,  // 102: ahto.task.v1.TaskService.ListNext:input_type -> ahto.task.v1.ListNextRequest
+	44,  // 103: ahto.task.v1.TaskService.PlanTasks:input_type -> ahto.task.v1.PlanTasksRequest
+	49,  // 104: ahto.task.v1.TaskService.GetChain:input_type -> ahto.task.v1.GetChainRequest
+	51,  // 105: ahto.task.v1.TaskService.ListLate:input_type -> ahto.task.v1.ListLateRequest
+	53,  // 106: ahto.task.v1.TaskService.WatchTasks:input_type -> ahto.task.v1.WatchTasksRequest
+	26,  // 107: ahto.task.v1.TaskService.SyncIssues:input_type -> ahto.task.v1.SyncIssuesRequest
+	22,  // 108: ahto.task.v1.TaskService.CreateTaskIssue:input_type -> ahto.task.v1.CreateTaskIssueRequest
+	55,  // 109: ahto.task.v1.TaskService.Export:input_type -> ahto.task.v1.ExportRequest
+	58,  // 110: ahto.task.v1.TaskService.Import:input_type -> ahto.task.v1.ImportRequest
+	68,  // 111: ahto.task.v1.TaskService.ClaimRole:input_type -> ahto.task.v1.ClaimRoleRequest
+	70,  // 112: ahto.task.v1.TaskService.ReleaseRole:input_type -> ahto.task.v1.ReleaseRoleRequest
+	72,  // 113: ahto.task.v1.TaskService.TakeOverRole:input_type -> ahto.task.v1.TakeOverRoleRequest
+	74,  // 114: ahto.task.v1.TaskService.NoteRole:input_type -> ahto.task.v1.NoteRoleRequest
+	77,  // 115: ahto.task.v1.TaskService.ForgetRoleNotes:input_type -> ahto.task.v1.ForgetRoleNotesRequest
+	76,  // 116: ahto.task.v1.TaskService.GetRole:input_type -> ahto.task.v1.GetRoleRequest
+	14,  // 117: ahto.task.v1.TaskService.ListTasks:output_type -> ahto.task.v1.ListTasksResponse
+	16,  // 118: ahto.task.v1.TaskService.GetTask:output_type -> ahto.task.v1.GetTaskResponse
+	18,  // 119: ahto.task.v1.TaskService.GetTree:output_type -> ahto.task.v1.GetTreeResponse
+	21,  // 120: ahto.task.v1.TaskService.AddTask:output_type -> ahto.task.v1.AddTaskResponse
+	25,  // 121: ahto.task.v1.TaskService.UpdateTask:output_type -> ahto.task.v1.UpdateTaskResponse
+	29,  // 122: ahto.task.v1.TaskService.MoveTask:output_type -> ahto.task.v1.MoveTaskResponse
+	31,  // 123: ahto.task.v1.TaskService.SetState:output_type -> ahto.task.v1.SetStateResponse
+	33,  // 124: ahto.task.v1.TaskService.AddLink:output_type -> ahto.task.v1.AddLinkResponse
+	35,  // 125: ahto.task.v1.TaskService.RemoveLink:output_type -> ahto.task.v1.RemoveLinkResponse
+	37,  // 126: ahto.task.v1.TaskService.AddComment:output_type -> ahto.task.v1.AddCommentResponse
+	39,  // 127: ahto.task.v1.TaskService.RemoveTask:output_type -> ahto.task.v1.RemoveTaskResponse
+	41,  // 128: ahto.task.v1.TaskService.ListHistory:output_type -> ahto.task.v1.ListHistoryResponse
+	43,  // 129: ahto.task.v1.TaskService.ListNext:output_type -> ahto.task.v1.ListNextResponse
+	45,  // 130: ahto.task.v1.TaskService.PlanTasks:output_type -> ahto.task.v1.PlanTasksResponse
+	50,  // 131: ahto.task.v1.TaskService.GetChain:output_type -> ahto.task.v1.GetChainResponse
+	52,  // 132: ahto.task.v1.TaskService.ListLate:output_type -> ahto.task.v1.ListLateResponse
+	54,  // 133: ahto.task.v1.TaskService.WatchTasks:output_type -> ahto.task.v1.WatchTasksResponse
+	27,  // 134: ahto.task.v1.TaskService.SyncIssues:output_type -> ahto.task.v1.SyncIssuesResponse
+	23,  // 135: ahto.task.v1.TaskService.CreateTaskIssue:output_type -> ahto.task.v1.CreateTaskIssueResponse
+	56,  // 136: ahto.task.v1.TaskService.Export:output_type -> ahto.task.v1.ExportResponse
+	59,  // 137: ahto.task.v1.TaskService.Import:output_type -> ahto.task.v1.ImportResponse
+	69,  // 138: ahto.task.v1.TaskService.ClaimRole:output_type -> ahto.task.v1.ClaimRoleResponse
+	71,  // 139: ahto.task.v1.TaskService.ReleaseRole:output_type -> ahto.task.v1.ReleaseRoleResponse
+	73,  // 140: ahto.task.v1.TaskService.TakeOverRole:output_type -> ahto.task.v1.TakeOverRoleResponse
+	75,  // 141: ahto.task.v1.TaskService.NoteRole:output_type -> ahto.task.v1.NoteRoleResponse
+	78,  // 142: ahto.task.v1.TaskService.ForgetRoleNotes:output_type -> ahto.task.v1.ForgetRoleNotesResponse
+	80,  // 143: ahto.task.v1.TaskService.GetRole:output_type -> ahto.task.v1.GetRoleResponse
+	117, // [117:144] is the sub-list for method output_type
+	90,  // [90:117] is the sub-list for method input_type
+	90,  // [90:90] is the sub-list for extension type_name
+	90,  // [90:90] is the sub-list for extension extendee
+	0,   // [0:90] is the sub-list for field type_name
 }
 
 func init() { file_ahto_task_v1_task_proto_init() }
@@ -7360,7 +7618,7 @@ func file_ahto_task_v1_task_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_task_v1_task_proto_rawDesc), len(file_ahto_task_v1_task_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   74,
+			NumMessages:   77,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

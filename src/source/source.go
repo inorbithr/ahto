@@ -1125,8 +1125,13 @@ func ambiguousStatus(msg string, md map[string]string, candidates []string) erro
 }
 
 // repoStatus is the status of a failed repository lookup by name: an ambiguous name is an
-// invalid argument with its candidates, anything else is not_found (repository_not_found).
+// invalid argument with its candidates, anything else is not_found (repository_not_found),
+// with the ids of the repositories its text names when it names any.
 func repoStatus(err error, name string) error {
+	var ue crawl.UnnamedError
+	if errors.As(err, &ue) && len(ue.Candidates) > 0 {
+		return notFoundStatus(query.RepositoryNotFound, err.Error(), map[string]string{"repo": name, "candidates": strings.Join(ue.Candidates, ",")})
+	}
 	var ae crawl.AmbiguousError
 	if errors.As(err, &ae) {
 		return ambiguousStatus(err.Error(), map[string]string{"repo": name}, ae.Candidates)

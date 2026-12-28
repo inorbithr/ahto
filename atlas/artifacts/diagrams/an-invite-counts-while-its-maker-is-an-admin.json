@@ -1,0 +1,110 @@
+{
+  "artifact": "art-b206a19849e3852e4360",
+  "edges": [
+    {
+      "from": "calls",
+      "label": "asks",
+      "style": "call",
+      "to": "phase"
+    },
+    {
+      "from": "phase",
+      "label": "reads the maker",
+      "state": "new",
+      "style": "data",
+      "to": "log"
+    },
+    {
+      "from": "end",
+      "label": "after the entry",
+      "state": "new",
+      "style": "call",
+      "to": "close"
+    },
+    {
+      "from": "grant",
+      "label": "before the entry",
+      "state": "new",
+      "style": "call",
+      "to": "close"
+    },
+    {
+      "from": "close",
+      "label": "writes the close",
+      "state": "new",
+      "style": "data",
+      "to": "log"
+    }
+  ],
+  "height": 400,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "AcceptInvite, PeekInvite, ListInvites",
+      "h": 64,
+      "id": "calls",
+      "kind": "web",
+      "name": "Accept, look, list",
+      "w": 220,
+      "x": 20,
+      "y": 40
+    },
+    {
+      "detail": "open only while the maker is a live admin",
+      "h": 64,
+      "id": "phase",
+      "kind": "gateway",
+      "name": "phase",
+      "state": "new",
+      "w": 250,
+      "x": 310,
+      "y": 40
+    },
+    {
+      "detail": "invites, persons, roles",
+      "h": 64,
+      "id": "log",
+      "kind": "db",
+      "name": "Membership log",
+      "w": 210,
+      "x": 640,
+      "y": 120
+    },
+    {
+      "detail": "a person or a role ends",
+      "h": 64,
+      "id": "end",
+      "kind": "person",
+      "name": "Revoke, RevokeRole",
+      "state": "changed",
+      "w": 220,
+      "x": 20,
+      "y": 200
+    },
+    {
+      "detail": "closes the open ones, skips a suspension",
+      "h": 64,
+      "id": "close",
+      "kind": "gateway",
+      "name": "closeInvites",
+      "state": "new",
+      "w": 250,
+      "x": 310,
+      "y": 200
+    },
+    {
+      "detail": "old invites are closed first",
+      "h": 64,
+      "id": "grant",
+      "kind": "person",
+      "name": "GrantRole admin",
+      "state": "changed",
+      "w": 220,
+      "x": 20,
+      "y": 320
+    }
+  ],
+  "text": "Accept, look, list (AcceptInvite, PeekInvite, ListInvites)\nphase (open only while the maker is a live admin) (new)\nMembership log (invites, persons, roles)\nRevoke, RevokeRole (a person or a role ends) (changed)\ncloseInvites (closes the open ones, skips a suspension) (new)\nGrantRole admin (old invites are closed first) (changed)\nAccept, look, list → phase: asks\nphase → Membership log: reads the maker (new)\nRevoke, RevokeRole → closeInvites: after the entry (new)\nGrantRole admin → closeInvites: before the entry (new)\ncloseInvites → Membership log: writes the close (new)",
+  "title": "An invite counts while its maker is an admin",
+  "width": 866
+}

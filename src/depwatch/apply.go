@@ -212,7 +212,7 @@ func Apply(ctx context.Context, o ApplyOptions) (*ApplyReport, error) {
 	}
 	if h := strings.TrimSpace(string(head)); h != string(base) {
 		t.rep.Head = h
-		diff, err := t.git(ctx, "diff", "--binary", "--no-color", "--no-ext-diff", string(base), h)
+		diff, err := t.git(ctx, "diff", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", string(base), h)
 		if err != nil {
 			return nil, err
 		}
@@ -379,7 +379,7 @@ func (t *trainer) loadChecks(ctx context.Context) error {
 		return err
 	}
 	t.file, t.checks, t.rep.Checks = f, cs, name
-	t.repo = &check.Repo{Dir: t.dir, Store: store, Now: t.o.Now, Env: t.env}
+	t.repo = &check.Repo{Dir: t.dir, Store: store, Now: t.o.Now, Env: t.env, NoFetch: true}
 	t.repo.ShareMachine(max(t.o.Jobs, 1))
 	t.keys = map[string]string{}
 	for _, c := range cs {
@@ -533,7 +533,9 @@ func (t *trainer) applyActions(ctx context.Context, u Update) error {
 		if err != nil {
 			return "", err
 		}
-		out, err := t.git(ctx, "-c", NoRedirect, "ls-remote", "--tags", url, ref, ref+"^{}")
+		// A tool or a check that ran before may have written the export's .git/config, and a
+		// remote can start a program it names (core.sshCommand), so git reads none here.
+		out, err := t.gitEnv(ctx, []string{"GIT_DIR=" + os.DevNull}, "-c", NoRedirect, "ls-remote", "--tags", url, ref, ref+"^{}")
 		if err != nil {
 			return "", err
 		}
@@ -585,11 +587,17 @@ func (t *trainer) tool(ctx context.Context, dir, name string, args ...string) ([
 // git config (no credential helper, no url rewrite that carries a token), and commits
 // whose author and dates are fixed for the run, so the same updates make the same commits.
 func (t *trainer) git(ctx context.Context, args ...string) ([]byte, error) {
-	env := append(slices.Clone(t.env), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=ahto", "GIT_AUTHOR_EMAIL=deps@ahto.invalid",
+	return t.gitEnv(ctx, nil, args...)
+}
+
+// gitEnv is git with more variables in its environment.
+func (t *trainer) gitEnv(ctx context.Context, more []string, args ...string) ([]byte, error) {
+	env := append(slices.Clone(t.env), git.NoLazyFetch, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=ahto", "GIT_AUTHOR_EMAIL=deps@ahto.invalid",
 		"GIT_COMMITTER_NAME=ahto", "GIT_COMMITTER_EMAIL=deps@ahto.invalid",
 		"GIT_AUTHOR_DATE="+t.date, "GIT_COMMITTER_DATE="+t.date)
-	pre := []string{"-c", "core.hooksPath=" + filepath.Join(t.dir, ".git", "no-hooks"), "-c", "commit.gpgsign=false"}
-	return t.exec(ctx, t.dir, env, "git", append(pre, args...)...)
+	env = append(env, more...)
+	pre := slices.Concat(git.QuietArgs, []string{"-c", "commit.gpgsign=false", "-c", "credential.helper="}, args)
+	return t.exec(ctx, t.dir, env, "git", pre...)
 }
 
 // reset puts the export back at the base; ignored files (caches, node_modules) stay.

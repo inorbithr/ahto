@@ -64,6 +64,7 @@ export const keyedMethods: ReadonlySet<string> = new Set([
   "/ahto.task.v1.TaskService/AddTask",
   "/ahto.task.v1.TaskService/ClaimRole",
   "/ahto.task.v1.TaskService/CreateTaskIssue",
+  "/ahto.task.v1.TaskService/ForgetRoleNotes",
   "/ahto.task.v1.TaskService/Import",
   "/ahto.task.v1.TaskService/MoveTask",
   "/ahto.task.v1.TaskService/NoteRole",

@@ -579,3 +579,10 @@ B/op and allocs/op are the same before and after.
 | `ListLogs`, filtered | | 8.39 | | 3,160 |
 | `FindTraces`, not filtered | 5.68 | 5.83 | 1,555 | 1,568 |
 | `FindTraces`, filtered | | 10.1 | | 2,941 |
+
+## An error follows the rules of an answer (2026-12-23)
+
+An error's details pass through the same function as an answer, and an error that loses something has a
+fixed message.
+
+Diagram: art-ba08f776d125c99a6e52 (artifacts/diagrams/an-error-passes-the-same-filter-as-an-answer.json)

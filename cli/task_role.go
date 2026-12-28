@@ -31,7 +31,7 @@ func taskRole() *ucli.Command {
 		Usage: "hold a role of a project with a lease, and keep its handoff log",
 		Description: "A role (for example the lead of a project) has at most one holder. Claim it with your session id, renew by claiming again at least every 30 seconds (the lease holds 120), note decisions and open approvals as you go, and read the log with show. A claim while another session's lease is live is refused; takeover is for the owner. " +
 			"A new holder gets a lease token, once: the claim writes it to a file only you can read (mode 0600, under the state folder) and prints the path, never the token. Renew, note and release read that file, or take --token. A lost token means waiting for the lease to lapse (120 s) or an owner's takeover.",
-		Commands: []*ucli.Command{roleShow(), roleClaim(), roleRelease(), roleTakeover(), roleNote()},
+		Commands: []*ucli.Command{roleShow(), roleClaim(), roleRelease(), roleTakeover(), roleNote(), roleForget()},
 	}
 }
 
@@ -354,6 +354,59 @@ func roleNote() *ucli.Command {
 	}
 }
 
+func roleForget() *ucli.Command {
+	return &ucli.Command{
+		Name:  "forget",
+		Usage: "forget every note with a key, for good (the holder, or the owner)",
+		Description: "It cannot be undone, and it asks nothing. All notes with the key go, of every kind and with their earlier versions. The words leave the log at once and the store's file at the gateway's next start; that the notes were there stays. " +
+			"A backup, an export and what a model has read keep them. The holder passes the --session that claimed the role; the owner passes --include-private (needs the admin grant). To take an entry back in the ordinary way, use note --kind drop.",
+		ArgsUsage: "<project> <name>",
+		Flags: append(append([]ucli.Flag{
+			&ucli.StringFlag{Name: "key", Usage: "the key, as show prints it", Required: true},
+			&ucli.StringFlag{Name: "session", Usage: "the holder's session id"},
+			&ucli.BoolFlag{Name: "include-private", Usage: "as the owner, without the lease token (needs the admin grant)"},
+		}, tokenFlags()...), outputFlag()),
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			project, name, err := roleArgs(cmd, "forget")
+			if err != nil {
+				return err
+			}
+			req := &taskv1.ForgetRoleNotesRequest{Project: project, Name: name, Key: cmd.String("key"), IncludePrivate: cmd.Bool("include-private")}
+			return withTasks(ctx, cmd, func(tc taskv1.TaskServiceClient) error {
+				if !req.GetIncludePrivate() {
+					var err error
+					if req.Token, req.Epoch, err = creds(ctx, cmd, tc, project, name); err != nil {
+						return err
+					}
+					if req.Token == "" {
+						return errNoToken
+					}
+				}
+				out, err := tc.ForgetRoleNotes(ctx, req)
+				if err != nil {
+					return err
+				}
+				if textOutput(cmd) {
+					_, _ = fmt.Fprintf(cmd.Root().Writer, "forgotten: %d notes; %s\n", out.GetForgotten(), inFile(out.GetInFileSince()))
+				}
+				t := newTable(len(out.GetKinds()), "KIND", "NOTES")
+				for _, k := range out.GetKinds() {
+					t.Add(printable(k.GetKind()), strconv.Itoa(int(k.GetCount())))
+				}
+				return printProto(cmd, out.GetKinds(), out, t)
+			})
+		},
+	}
+}
+
+// inFile says that forgotten words wait in the store's file for the next start.
+func inFile(since *timestamppb.Timestamp) string {
+	if since == nil {
+		return "their words leave the store's file at the gateway's next start"
+	}
+	return "words forgotten since " + since.AsTime().Local().Format(time.DateTime) + " leave the store's file at the gateway's next start"
+}
+
 // lessonWhen reads the --on flags of a lesson; none is nil.
 func lessonWhen(on []string) (*taskv1.RoleWhen, error) {
 	if len(on) == 0 {
@@ -398,6 +451,9 @@ func printRole(cmd *ucli.Command, r *taskv1.Role, doc proto.Message, line string
 	if textOutput(cmd) {
 		if n := r.GetLessonsWithheld(); n > 0 {
 			_, _ = fmt.Fprintf(cmd.Root().Writer, "lessons not shown: %d; they are private to the role's holder\n", n)
+		}
+		if since := r.GetForgottenInFileSince(); since != nil {
+			_, _ = fmt.Fprintln(cmd.Root().Writer, inFile(since))
 		}
 		for _, c := range r.GetChildren() {
 			state := "free"

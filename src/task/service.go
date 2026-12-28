@@ -344,6 +344,13 @@ func (s *Server) NoteRole(ctx context.Context, req *taskv1.NoteRoleRequest) (*ta
 	return call(s, ctx, req, (*Store).NoteRole)
 }
 
+func (s *Server) ForgetRoleNotes(ctx context.Context, req *taskv1.ForgetRoleNotesRequest) (*taskv1.ForgetRoleNotesResponse, error) {
+	if err := s.roleWrite(ctx); err != nil {
+		return nil, err
+	}
+	return call(s, ctx, req, (*Store).ForgetRoleNotes)
+}
+
 func (s *Server) GetRole(ctx context.Context, req *taskv1.GetRoleRequest) (*taskv1.GetRoleResponse, error) {
 	st, err := s.store()
 	if err != nil {

@@ -1628,6 +1628,13 @@
   },
   {
     "tag": "task",
+    "name": "ForgetRoleNotes",
+    "method": "POST",
+    "path": "/v1/roles/forget",
+    "description": "Forgets every note of a role that has this key, of every kind and with all its earlier\nversions, whichever node wrote it. It cannot be undone. The holder may, with its lease\ntoken, and the owner (the admin grant). The words leave the log and every answer at once,\nand the store's file at the gateway's next start; that the notes were there, and who\nwrote them when, stays. Copies elsewhere keep them: a backup, an\nexport, what a model has read. To take an entry back in the ordinary way, note a drop."
+  },
+  {
+    "tag": "task",
     "name": "GetChain",
     "method": "GET",
     "path": "/v1/tasks/chain",

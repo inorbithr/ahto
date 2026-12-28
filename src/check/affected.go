@@ -67,7 +67,7 @@ func (r *Repo) Change(ctx context.Context, base string) (Change, error) {
 	var diff, names, untracked []byte
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() (err error) {
-		diff, err = r.git(gctx, "diff", "--no-ext-diff", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0", c.MergeBase)
+		diff, err = r.git(gctx, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0", c.MergeBase)
 		return err
 	})
 	g.Go(func() (err error) {
