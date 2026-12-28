@@ -1261,3 +1261,107 @@ their "set aside" tag, so a person can see the packages that were left out.
 Built: the helper and its use in `views/security-overview.tsx`, `views/security.tsx`, `views/security-findings.tsx`; test
 `flawedDependencies counts the dependencies the page counts...` in `ui/app/test/security-data.test.ts` (5 matching, 5 set aside gives 0).
 Golang/go on the demo through the dev server's proxy: 5 before, 0 after, at 390 and 1440 px, light and dark.
+
+## Addition (2026-12-28): informational advisories and the project's own accepted list
+
+Diagram: art-119cbee314ee890b6a5c (artifacts/diagrams/ahto-informational-advisories-and-the-project-s-own-ignore-l.json)
+
+Asked: the verdict of a Rust repository counted findings that nobody would call open
+vulnerabilities. `github.com/anza-xyz/agave` at `f38fae587587` showed 26 findings and "Needs
+attention". Six are on a list the project itself keeps; the other twenty are RustSec notices that a
+crate is unmaintained or unsound.
+
+Found (2026-12-28):
+
+- RustSec's OSV records carry `affected[].database_specific.informational` (`unmaintained`,
+  `unsound`, `notice`). `src/advisory/osv.go` did not read it, so a notice graded like a flaw.
+- cargo-audit 0.23.0, `src/commands.rs`
+  (https://docs.rs/crate/cargo-audit/latest/source/src/commands.rs, read 2026-12-28): the
+  configuration file is `./.cargo/audit.toml` under the working directory when it exists, else
+  `<CARGO_HOME>/audit.toml`. Parents are not searched and only one file is read. The list is
+  `[advisories] ignore = []` (rustsec/rustsec, `cargo-audit/audit.toml.example`), and `--ignore`
+  arguments are added to it.
+- cargo-deny (https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html, read
+  2026-12-28): `[advisories] ignore` entries are an id, or a table with `id`, `reason`, `expiry`
+  (a date or an ISO 8601 duration) and `allow`; `name@version` or `crate` entries skip a crate
+  for being yanked.
+- agave's `ci/do-audit.sh` (read at the commit above) has two bash arrays of `--ignore`
+  arguments: one for `ci/xtask/Cargo.lock` only, one for every other lock file, chosen by a
+  `case` inside a loop over the tracked lock files. Reading every `--ignore` in the file as one
+  list would apply xtask's entries to the product.
+
+Decided:
+
+- **One mechanism.** Both kinds are set aside through `Finding.Aside`, each with its own value:
+  `unmaintained`, `unsound`, `notice`, `accepted_by_project`. They are listed with `--aside`,
+  split in `aside_by_reason`, named in the reason text of the check, and not graded. No proto field
+  changed.
+- **Accepting does not hide how bad it is (2026-12-28).** The status reason and the posture check
+  name the worst severity of what the project accepted, also when nothing else is left to count.
+  An accepted finding rated high or critical is also in the default list (`ListFindings`, the
+  stream, the CLI and the web Findings page), marked with its aside value and its reason, and in
+  no count: the total, the severities, `kev`, `fixable` and the facets still equal
+  `graded_findings` and `graded_by_severity`. A project can lower its own count by editing its
+  list, the same reason ADR 0072 gave for dangerous calls, so it is the same code
+  (`query.ShownAside`). Pages of the list run over the shown rows, so a page can hold more rows
+  than the total counts. Notices are not shown this way.
+- **A notice is judged per affected entry and per folded finding, and a low or unrated twin
+  follows it.** The entry that matched the package and the version decides. Findings fold only by
+  alias, so the folded records are the same flaw. When every matching `RUSTSEC-` record is
+  informational, a matching record of another database (a GHSA twin) follows it if its severity is
+  LOW or missing: that rating adds no judgement that the notice lacks, and counting it kept a
+  finding open for a flaw RustSec calls a notice (agave: `rand` 0.7.3, `RUSTSEC-2026-0097`
+  unsound, `GHSA-cq8v-f236-94qc` low). A twin of MODERATE or higher is somebody's own judgement
+  and keeps counting. So does a finding where only the twin matches the version, and one on the
+  KEV list. Only `RUSTSEC-` records can carry the marker. The first rule (set aside only when
+  every record is informational) was replaced the same day as too strict.
+- **Stored rows.** `informational` is a new column of the advisory event and version tables. Rows
+  written before it read as empty. `ahto serve` sees that at start and reads the kept feed copies
+  once more, without a download, in one run. A missing copy leaves the old rows until the next
+  sync. The cost is one parse and rewrite of the advisory tables: with the feeds of 2026-12-28, four cores
+  and a Go memory limit of 1,536 MiB about 40 seconds, and 987 MB at most where the same start
+  without it holds 430 MB.
+- **The project's list does not lapse on a known fix.** The maintainers list advisories whose fix
+  they cannot take yet. Our own `.ahto/security.vex.yaml` keeps its rule: an `accepted` record
+  lapses when a fix is known. A KEV-listed advisory is never set aside by a cargo list.
+- **Scope is proven or the entry is not applied.** `.cargo/audit.toml` and `deny.toml` govern the
+  `Cargo.lock` of the same folder. A finding is set aside only when every shipped lock file that
+  holds the package is covered. Every RustSec
+  record that matches the version has to be on one and the same list, for cargo audit names each; the flaw's
+  records of other crates or versions do not count.
+- **A script is applied in one exact form only, agave's.** What a script does cannot be read from
+  its text in general: a review found 13 shell forms (a branch or function that never runs, a here
+  document, `env -C`, a second `cargo audit`, `continue` before the case and others) and 3 YAML forms
+  where an earlier reader set aside more than cargo audit ignores. So the file is compared line by
+  line with the form in `src/query/cargoscript.go`: every line is known, and only the names of the
+  variables, the ids, the case arms and comments may differ. The script has to stand in a folder of
+  the root, for the form changes to the folder above it. Every other script or CI file that ignores
+  advisories applies nothing and gives one warning that names its ids and says to put them into
+  `.cargo/audit.toml`, where the same list is data. At most one script of a commit is applied. The form is agave's text
+  of 2026-12-24: when they edit that script, its entries are no longer applied and the warning says
+  so, with the way out.
+- Lists are read at the graded commit, only when a finding could use them, up to 200 files of
+  1 MiB, 8 MiB in all, and 10,000 entries. Lock files share a list, so the work grows with the size
+  of the files and not with ids times lock files (`TestAcceptedIsBounded`). A broken file is a warning. An unknown id is no error. Text from
+  the repository is cleaned like other repository text, with its file and line.
+
+Not read: `~/.cargo/audit.toml`; a `deny.toml` given with `--config` from another folder, or
+governing the members of a workspace from its root; ISO duration expiry (the entry is warned
+and not applied); entries with `allow`; scripts outside `ci`, `scripts`, `.github`, `.ci`, `.circleci`, `.buildkite` and the root
+(plus the root `Makefile`, `justfile` and `.gitlab-ci.yml`).
+
+A gateway in public mode never writes its own lake: `ahto security sync` does, from the timer the
+deployment installs. That run reads every feed's kept copy and replaces the advisory tables even
+when the feeds answer "not modified", so the first scheduled run fills old rows and nothing has to
+be done by hand. An install that only uses the CLI gets the column at its next `security sync`,
+scheduled or not. A read command does not write the lake to fill it; its feeds read as stale after
+their age limit and `posture` then names `security sync`.
+
+Built: `src/advisory/osv.go`, `src/advisory/sync.go` (`Reread`), `src/lake/advisory.go`,
+`src/query/vulnerable.go`, `src/query/analysis.go`, `src/query/cargoignore.go`,
+`src/query/cargoscript.go`, `src/source/security.go`, `src/source/posture.go`, `cli/security.go`,
+the labels in `ui/app/src/security-data.ts`, the warnings on the web Findings page
+(`ui/app/src/views/security-findings.tsx`) and the values named in `security.proto`. Tests: `TestAcceptedScript`, `TestAcceptedToml`,
+`TestAcceptedApply`, `TestMatchRecordsInformationalByEntry`, `TestMatchRecordsNoticeTwin`,
+`TestCargoAside` (rows without the column, the start and a sync with unchanged feeds, then every
+source end to end), the `vexNotes` web test; benchmark `BenchmarkReadOSV`.

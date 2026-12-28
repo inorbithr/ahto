@@ -16,7 +16,9 @@ import {
   int,
   kindCounts,
   asideLabel,
+  countedRows,
   asideNote,
+  vexNotes,
   asideFilterApplied,
   asideReasonWords,
   asideHref,
@@ -153,13 +155,16 @@ export function FindingsTab({ here }: { here: At }) {
     listFindings({ ...q, pageToken: t }).then((r) => ({ rows: r.findings, next: r.nextPageToken })),
   );
   const rows = m.rows;
+  // What the total and the facets count: not the accepted findings the default list shows beside them.
+  const counting = countedRows(rows, !!q.aside);
+  const extra = rows.length - counting.length;
   const [text, setText] = useSearchText("fq", params, set);
 
   const total = int(shown?.total);
   const counts = severityCounts(shown?.severities ?? []);
   const kev = int(shown?.kev);
   const fixable = int(shown?.fixable);
-  const { dots, missing } = advisoryDots(rows.map((f) => f.advisory));
+  const { dots, missing } = advisoryDots(counting.map((f) => f.advisory));
   const filtered = !!(q.query || q.severityMin || q.kevOnly || q.fixableOnly || q.directOnly || q.ecosystem || q.aside || fkind);
   const ecos = (shown?.ecosystems ?? []).map((f) => f.value);
   if (q.ecosystem && !ecos.includes(q.ecosystem)) ecos.push(q.ecosystem);
@@ -183,7 +188,7 @@ export function FindingsTab({ here }: { here: At }) {
   const directN = q.directOnly ? depN : direct.data ? int(direct.data.total) : null;
   const folders = advised ? [] : folderCounts(rows.map((f) => f.path)).slice(0, 8);
   const files = advised ? [] : valueCounts(rows.map((f) => [f.path])).slice(0, 8);
-  const loaded = rows.length < total ? `in the ${num(rows.length)} loaded of ${num(total)}` : `in all ${num(total)}`;
+  const loaded = counting.length < total ? `in the ${num(counting.length)} loaded of ${num(total)}` : `in all ${num(total)}`;
 
   return (
     <div className="flex flex-col gap-3">
@@ -274,6 +279,12 @@ export function FindingsTab({ here }: { here: At }) {
         </p>
       ) : null}
 
+      {vexNotes(posture?.vex).map((line) => (
+        <p key={line} className="text-warning text-[12.5px] break-words">
+          {line}
+        </p>
+      ))}
+
       {res.error ? <ReadFailed title="Could not read this commit's findings" error={res.error} retry={res.reload} /> : null}
 
       <div className="grid gap-3 @2xl:grid-cols-2 @2xl:[&>:nth-child(3)]:col-span-2 @5xl:[&>:nth-child(3)]:col-span-1 @5xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.25fr)]">
@@ -312,7 +323,7 @@ export function FindingsTab({ here }: { here: At }) {
           </Panel>
         )}
         {advised ? (
-          <Panel title="Likelihood × severity map" description={`${dots.length} of ${dots.length + missing} advisories drawn, from the ${num(rows.length)} findings loaded`} pad>
+          <Panel title="Likelihood × severity map" description={`${dots.length} of ${dots.length + missing} advisories drawn, from the ${num(counting.length)} findings loaded`} pad>
             <Scatter dots={dots} onPick={(id) => set({ id }, true)} height={200} />
             {missing ? <p className="text-muted-foreground pt-1 text-[11.5px]">{num(missing)} without a CVSS score or an EPSS are not drawn.</p> : null}
           </Panel>
@@ -325,7 +336,7 @@ export function FindingsTab({ here }: { here: At }) {
 
       <Panel
         title="Findings"
-        description={res.loading && !res.error ? "Reading…" : shown ? `${num(rows.length)} of ${num(total)} shown` : undefined}
+        description={res.loading && !res.error ? "Reading…" : shown ? `${num(counting.length)} of ${num(total)} shown${extra ? `, and ${num(extra)} accepted by the project, not counted` : ""}` : undefined}
         aside={<Seg small={false} label="Order" value={q.order ?? "epss"} options={ORDER_OPTIONS} onChange={(v) => set({ forder: v === "epss" ? null : v })} />}
       >
         {!shown && !res.error ? <Note>Reading this commit's manifests and code…</Note> : null}
@@ -353,9 +364,24 @@ export function FindingsTab({ here }: { here: At }) {
             </table>
           </ScrollStrip>
         ) : null}
-        <MoreFooter m={m} shown={rows.length} total={total} size={PAGE} unit="findings" />
+        <MoreFooter m={m} shown={counting.length} total={total} size={PAGE} unit="findings" />
       </Panel>
     </div>
+  );
+}
+
+/** Why a listed finding is not counted: its set-aside kind and the reason given. Nothing for a counted one. */
+function AsideMark({ aside, reason }: { aside: string; reason: string }) {
+  const tag = asideLabel(aside);
+  if (!tag) return null;
+  const why = asideReasonText(aside, reason);
+  return (
+    <span className="mt-1 block text-[11.5px] whitespace-normal [overflow-wrap:anywhere]">
+      <span className="text-muted-foreground border-border inline-block rounded border px-1 text-[10.5px]" title={tag.hint}>
+        {tag.label}
+      </span>
+      {why ? <span className="text-muted-foreground ml-1.5">{why}</span> : null}
+    </span>
   );
 }
 
@@ -366,7 +392,7 @@ function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
   const note = recordsNote(f.records);
   return (
     <tr className={GRID.row2}>
-      <td className={GRID.td}>{a ? <SevBadge sev={severityKey(a.severity)} score={a.score} /> : <SevBadge sev="unknown" />}</td>
+      <td className={GRID.td}>{a ? <SevBadge sev={severityKey(a.severity)} score={a.score} notCounted={!!f.aside} /> : <SevBadge sev="unknown" notCounted={!!f.aside} />}</td>
       <td className={cn(GRID.td, "max-w-[13rem]")}>
         {a ? <Ids a={a} href={advisoryHref(hash, a.id)} /> : <span className="font-mono text-[12px]">{f.kind}</span>}
       </td>
@@ -379,6 +405,7 @@ function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
         </span>
         <span className="text-muted-foreground mt-1 line-clamp-1 text-[11.5px] whitespace-normal">{a?.summary || "No summary"}</span>
         {note ? <span className="text-muted-foreground mt-0.5 block text-[11.5px] whitespace-normal">{note}</span> : null}
+        <AsideMark aside={f.aside} reason={f.asideReason} />
       </td>
       <td className={GRID.td}>
         {f.fixedVersion || f.fixedCommit ? (
@@ -416,8 +443,6 @@ function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
 function CodeFindingRow({ f, here }: { f: Finding; here: At }) {
   const kind = FINDING_KINDS.find((k) => k.key === f.kind);
   const where = f.line > 0 ? `${f.path}:${f.line}` : f.path;
-  const tag = asideLabel(f.aside);
-  const why = asideReasonText(f.aside, f.asideReason);
   return (
     <tr className={GRID.row2}>
       <td className={GRID.td}>
@@ -437,14 +462,7 @@ function CodeFindingRow({ f, here }: { f: Finding; here: At }) {
           {kind ? `A ${kind.one}` : f.kind}
           {kind && !kind.graded ? ", to review; not counted" : ""}
         </span>
-        {tag ? (
-          <span className="mt-1 block text-[11.5px] whitespace-normal [overflow-wrap:anywhere]">
-            <span className="text-muted-foreground border-border inline-block rounded border px-1 text-[10.5px]" title={tag.hint}>
-              {tag.label}
-            </span>
-            {why ? <span className="text-muted-foreground ml-1.5">{why}</span> : null}
-          </span>
-        ) : null}
+        <AsideMark aside={f.aside} reason={f.asideReason} />
       </td>
       <td className={cn(GRID.td, "text-muted-foreground min-w-[7.5rem] text-[11.5px]")}>
         <span className="block whitespace-normal">{codeFindingAction(f.kind, f.aside)}</span>

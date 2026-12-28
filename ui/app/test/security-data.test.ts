@@ -10,7 +10,9 @@ import {
   unreadNote,
   advisoryDots,
   asideLabel,
+  countedRows,
   asideNote,
+  vexNotes,
   asideFilterApplied,
   asideReasonWords,
   asideNoteText,
@@ -439,4 +441,19 @@ test("flawedDependencies counts the dependencies the page counts, not those with
   assert.equal(flawedDependencies({ total: "7", aside: "9" }), 0, "never negative");
   assert.equal(flawedDependencies(undefined), null, "null while it is read");
   assert.equal(flawedDependencies({ total: 0n, aside: 0n }), 0);
+});
+
+test("vexNotes: the refused VEX file first, then every warning; nothing without any", () => {
+  assert.deepEqual(vexNotes(undefined), []);
+  assert.deepEqual(vexNotes({ source: "", error: "", warnings: [] }), []);
+  assert.deepEqual(vexNotes({ source: ".ahto/security.vex.yaml", error: "line 3: no status", warnings: ["deny.toml: not read: line 2"] }), [
+    ".ahto/security.vex.yaml refused: line 3: no status",
+    "Warning: deny.toml: not read: line 2",
+  ]);
+});
+
+test("an accepted finding shown in the default list is left out of what the page counts", () => {
+  const rows = [{ aside: "" }, { aside: "accepted_by_project" }, { aside: "reviewed" }];
+  assert.deepEqual(countedRows(rows), [{ aside: "" }, { aside: "reviewed" }]);
+  assert.equal(countedRows(rows, true).length, 3);
 });

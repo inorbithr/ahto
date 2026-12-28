@@ -591,8 +591,22 @@ export function asideLabel(aside: string): { label: string; hint: string; words:
   if (!aside) return null;
   if (aside === "suppressed_in_code") return { label: "Set aside in code", hint: "A linter comment with a reason covers this line. Not counted as an issue.", words: "in code with a reason" };
   if (aside === "reviewed") return { label: "Reviewed", hint: "An ahto-scan note says a person read this call and why it is safe. Not counted as an issue.", words: "reviewed" };
+  const reasons: Record<string, { label: string; hint: string; words: string }> = {
+    unmaintained: { label: "Unmaintained", hint: "RustSec marks this crate unmaintained, which is no vulnerability. Not counted as an issue.", words: "unmaintained crates" },
+    unsound: { label: "Unsound", hint: "RustSec marks this as unsound code, not as a vulnerability. Not counted as an issue.", words: "unsound notices" },
+    notice: { label: "Notice", hint: "RustSec publishes this as a notice, not as a vulnerability. Not counted as an issue.", words: "notices" },
+    accepted_by_project: { label: "Accepted by the project", hint: "The repository's own cargo audit or cargo deny ignore list names this advisory. Not counted as an issue.", words: "accepted by the project" },
+  };
+  if (Object.hasOwn(reasons, aside)) return reasons[aside]!;
   const where: Record<string, string> = { tests: "in tests", examples: "in examples", tooling: "in generator folders", vendored: "in vendored code" };
   return { label: `Set aside · ${aside}`, hint: `Not counted as an issue: ${aside}`, words: where[aside] ?? `as ${aside}` };
+}
+
+/** The rows of a findings list that its total and facets count. The default list also carries the high and critical
+ *  findings the project's own ignore list accepts: shown with their reason, in no count. In the set-aside list every
+ *  row is counted. */
+export function countedRows<T extends { aside: string }>(rows: readonly T[], asideList = false): T[] {
+  return rows.filter((r) => asideList || r.aside !== "accepted_by_project");
 }
 
 /** The set-aside note of the default Findings view, from GetPosture's total and `aside_by_reason` (the largest
@@ -605,10 +619,18 @@ export function asideNote(total: number, byReason: readonly { value: string; cou
   return { lead: `${num(total)} ${total === 1 ? "finding is" : "findings are"} set aside, not counted:`, parts };
 }
 
-/** The words for a reason named in the address, never the raw value: the reasons the gateway counts (or the six it
+/** What GetPosture's VexSummary could not use, one line each: the refused VEX file, then every warning (a VEX
+ *  record that matches nothing; a deny.toml, audit.toml or CI script whose ignore list was not read, or names what
+ *  matches nothing). The same lines `ahto security posture` prints. */
+export function vexNotes(vex: { source: string; error: string; warnings: readonly string[] } | null | undefined): string[] {
+  if (!vex) return [];
+  return [...(vex.error ? [`${vex.source} refused: ${vex.error}`] : []), ...vex.warnings.map((w) => `Warning: ${w}`)];
+}
+
+/** The words for a reason named in the address, never the raw value: the reasons the gateway counts (or the ten it
  *  has) read as `asideLabel` says; any other value, which anyone can type into the address, reads neutrally. */
 export function asideReasonWords(reason: string, byReason: readonly { value: string }[] | undefined): string {
-  const known = ["tests", "examples", "tooling", "vendored", "suppressed_in_code", "reviewed"].includes(reason) || !!byReason?.some((f) => f.value === reason);
+  const known = ["tests", "examples", "tooling", "vendored", "suppressed_in_code", "reviewed", "unmaintained", "unsound", "notice", "accepted_by_project"].includes(reason) || !!byReason?.some((f) => f.value === reason);
   return (known && asideLabel(reason)?.words) || "for a reason this page does not know";
 }
 

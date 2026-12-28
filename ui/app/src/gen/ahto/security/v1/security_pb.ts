@@ -1269,8 +1269,9 @@ export type GetPostureResponse = Message<"ahto.security.v1.GetPostureResponse"> 
 
   /**
    * How many findings were set aside, not counted in findings or the summary level: all of
-   * them, whatever the reason (in tests, examples, tooling or vendored code, or a dangerous
-   * call set aside in code with a reason or reviewed). It is the sum of aside_by_reason. List
+   * them, whatever the reason (in tests, examples, tooling or vendored code, a dangerous
+   * call set aside in code with a reason or reviewed, a RustSec informational notice, or an
+   * advisory on the project's own ignore list). It is the sum of aside_by_reason. List
    * them with ListFindings aside; a high or critical call set aside in code is also in the
    * default list.
    *
@@ -1319,8 +1320,8 @@ export type GetPostureResponse = Message<"ahto.security.v1.GetPostureResponse"> 
 
   /**
    * The findings set aside (aside) by reason, the same values as Finding.aside: tests, examples,
-   * tooling, vendored, suppressed_in_code or reviewed. Only reasons with a finding
-   * are listed, the largest first. Each count is what ListFindings returns with aside set,
+   * tooling, vendored, suppressed_in_code, reviewed, unmaintained, unsound, notice or
+   * accepted_by_project. Only reasons with a finding are listed, the largest first. Each count is what ListFindings returns with aside set,
    * grouped by Finding.aside, on the same commit.
    * Field 22 to 24 are taken by status, status_check and checks (#1420).
    *
@@ -1653,7 +1654,8 @@ export type Dependency = Message<"ahto.security.v1.Dependency"> & {
 
   /**
    * Why its findings are set aside, not counted as issues (the same reason as Finding.aside:
-   * tests, examples, tooling, vendored); empty when they count or it has none. Findings still
+   * tests, examples, tooling, vendored, unmaintained, unsound, notice, accepted_by_project);
+   * empty when they count or it has none. Findings still
    * counts them, so a client says "set aside" for a dependency whose aside is set.
    *
    * @generated from field: string aside = 9;
@@ -1836,7 +1838,8 @@ export type ListFindingsRequest = Message<"ahto.security.v1.ListFindingsRequest"
   /**
    * With aside set: only the findings set aside for this reason, one of the values of
    * Finding.aside and GetPostureResponse.aside_by_reason (tests, examples, tooling, vendored,
-   * suppressed_in_code, reviewed). Empty means every reason. Ignored when aside is not set.
+   * suppressed_in_code, reviewed, unmaintained, unsound, notice, accepted_by_project). Empty
+   * means every reason. Ignored when aside is not set.
    *
    * @generated from field: string aside_reason = 14;
    */
@@ -2029,7 +2032,10 @@ export type Finding = Message<"ahto.security.v1.Finding"> & {
    * Why the finding is set aside, not counted as an issue: tests, examples, tooling (a
    * code generator's folder) or vendored, or for a dangerous call: "suppressed_in_code" (a
    * reasoned linter comment, as //nolint:gosec // why) or "reviewed" (an "ahto-scan: reviewed
-   * <reason>" note added after a triage). Empty for a finding in the product.
+   * <reason>" note added after a triage). For a dependency finding also "unmaintained",
+   * "unsound" or "notice" (RustSec marks the advisory informational) or "accepted_by_project"
+   * (the repository's cargo audit or cargo deny ignore list names it). Empty for a finding
+   * that counts.
    *
    * @generated from field: string aside = 23;
    */
