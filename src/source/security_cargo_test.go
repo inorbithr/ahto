@@ -132,6 +132,18 @@ done
 		t.Fatal("the stored rows still lack informational after FirstSync")
 	}
 
+	// The scheduled `ahto security sync` of a public gateway fills old rows too, with every
+	// feed answering "not modified".
+	dropInformational(t, s.Dir)
+	if _, err := sec.write(t.Context(), func(l *lake.Lake) (advisory.Report, error) {
+		return advisory.Sync(t.Context(), l, advisory.Options{Client: &http.Client{Transport: notModified{}}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if lacks() {
+		t.Fatal("a sync with unchanged feeds left the rows without informational")
+	}
+
 	var repos sourcev1.ListRepositoriesResponse
 	f.rest(t, "/v1/source/repositories", nil, &repos)
 	repo := repos.GetRepositories()[0].GetId()
@@ -164,6 +176,13 @@ done
 }
 
 // dropInformational rewrites the lake's advisory files without the informational column.
+// notModified answers every request 304, as a feed that has not changed does.
+type notModified struct{}
+
+func (notModified) RoundTrip(r *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusNotModified, Status: "304 Not Modified", Body: http.NoBody, Request: r}, nil
+}
+
 func dropInformational(t *testing.T, dir string) (n int) {
 	t.Helper()
 	db, err := sql.Open("duckdb", "")
@@ -174,6 +193,11 @@ func dropInformational(t *testing.T, dir string) (n int) {
 	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".parquet") ||
 			!strings.Contains(path, "advisory_events") && !strings.Contains(path, "advisory_versions") {
+			return err
+		}
+		// A file an earlier call stripped, and a later run replaced, may still be on disk.
+		var has int
+		if err := db.QueryRowContext(t.Context(), "SELECT count(*) FROM parquet_schema('"+path+"') WHERE name = 'informational'").Scan(&has); err != nil || has == 0 {
 			return err
 		}
 		if _, err := db.ExecContext(t.Context(), "COPY (SELECT * EXCLUDE (informational) FROM read_parquet('"+path+"', hive_partitioning = false)) TO '"+path+".old' (FORMAT parquet)"); err != nil {

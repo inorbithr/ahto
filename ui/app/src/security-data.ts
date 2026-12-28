@@ -612,6 +612,14 @@ export function asideNote(total: number, byReason: readonly { value: string; cou
   return { lead: `${num(total)} ${total === 1 ? "finding is" : "findings are"} set aside, not counted:`, parts };
 }
 
+/** What GetPosture's VexSummary could not use, one line each: the refused VEX file, then every warning (a VEX
+ *  record that matches nothing; a deny.toml, audit.toml or CI script whose ignore list was not read, or names what
+ *  matches nothing). The same lines `ahto security posture` prints. */
+export function vexNotes(vex: { source: string; error: string; warnings: readonly string[] } | null | undefined): string[] {
+  if (!vex) return [];
+  return [...(vex.error ? [`${vex.source} refused: ${vex.error}`] : []), ...vex.warnings.map((w) => `Warning: ${w}`)];
+}
+
 /** The words for a reason named in the address, never the raw value: the reasons the gateway counts (or the ten it
  *  has) read as `asideLabel` says; any other value, which anyone can type into the address, reads neutrally. */
 export function asideReasonWords(reason: string, byReason: readonly { value: string }[] | undefined): string {

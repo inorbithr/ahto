@@ -103,9 +103,10 @@ Two kinds of dependency finding are set aside as well: listed with `findings --a
 in `posture` and in the reason of the check, not graded.
 
 **Informational advisories.** RustSec marks some records `unmaintained`, `unsound` or `notice`.
-Such a finding has that word as its `aside` value. It stays counted when any record folded into
-it is not informational (a GHSA record of the same crate, for example) or when the advisory is
-on the KEV list.
+Such a finding has that word as its `aside` value. A record of another database for the same
+flaw (a GHSA alias) rated low or not rated follows the notice. The finding stays counted when
+such a record is rated moderate or higher, when only that record matches the version, or when
+the advisory is on the KEV list.
 
 **Accepted by the project** (`aside` is `accepted_by_project`). The list your own tools use,
 read at the commit asked about. The reason names the file, the line and the comment or `reason`
@@ -132,7 +133,8 @@ with the file and line.
 - `~/.cargo/audit.toml` is not part of the repository and is not read.
 
 After an upgrade, `ahto serve` reads the kept feed copies once more to fill in which records are
-informational. Elsewhere run `ahto security sync`.
+informational. Elsewhere the next `ahto security sync`, scheduled or not, does it, also when no
+feed has changed.
 
 ## Recording why a finding does not apply
 

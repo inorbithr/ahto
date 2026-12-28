@@ -17,6 +17,7 @@ import {
   kindCounts,
   asideLabel,
   asideNote,
+  vexNotes,
   asideFilterApplied,
   asideReasonWords,
   asideHref,
@@ -273,6 +274,12 @@ export function FindingsTab({ here }: { here: At }) {
           )}
         </p>
       ) : null}
+
+      {vexNotes(posture?.vex).map((line) => (
+        <p key={line} className="text-warning text-[12.5px] break-words">
+          {line}
+        </p>
+      ))}
 
       {res.error ? <ReadFailed title="Could not read this commit's findings" error={res.error} retry={res.reload} /> : null}
 

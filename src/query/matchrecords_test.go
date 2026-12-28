@@ -66,3 +66,33 @@ func TestMatchRecordsInformationalByEntry(t *testing.T) {
 		}
 	}
 }
+
+// A GHSA twin of a RustSec notice follows it when rated low or not at all; rated higher,
+// or matching where the notice does not, it counts.
+func TestMatchRecordsNoticeTwin(t *testing.T) {
+	const notice, twin = "RUSTSEC-2026-0001", "GHSA-aaaa-bbbb-cccc"
+	entry := func(info, to string) *affectedEntry {
+		return &affectedEntry{eco: "crates.io", pkg: "x", info: info, ranges: map[int64]*deps.Range{0: {Type: "SEMVER",
+			Events: []deps.Event{{Kind: "introduced", Value: "0.0.0"}, {Kind: "fixed", Value: to}}}}}
+	}
+	for _, tc := range []struct {
+		name, severity, noticeFixed string
+		real                        bool
+		info                        string
+	}{
+		{"low twin", "low", "2.0.0", false, "unsound"},
+		{"unrated twin", "", "2.0.0", false, "unsound"},
+		{"unknown severity", "unknown", "2.0.0", false, "unsound"},
+		{"moderate twin", "medium", "2.0.0", true, "unsound"},
+		{"critical twin", "critical", "2.0.0", true, "unsound"},
+		{"only the twin matches this version", "low", "1.0.0", false, ""},
+	} {
+		facts := map[string]Advisory{notice: {ID: notice, Aliases: []string{twin}}, twin: {ID: twin, Severity: tc.severity}}
+		entries := []namedEntry{{twin, entry("", "2.0.0")}, {notice, entry("unsound", tc.noticeFixed)}}
+		roots, hits := matchRecords("crates.io", "1.5.0", entries, foldAliases(facts))
+		// Set aside is: no record counts it and one calls it a notice.
+		if len(roots) != 1 || hits[roots[0]].real != tc.real || hits[roots[0]].info != tc.info {
+			t.Errorf("%s: %v %+v", tc.name, roots, hits[roots[0]])
+		}
+	}
+}

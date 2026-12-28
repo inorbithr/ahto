@@ -1264,7 +1264,7 @@ Golang/go on the demo through the dev server's proxy: 5 before, 0 after, at 390 
 
 ## Addition (2026-12-28): informational advisories and the project's own accepted list
 
-Diagram: art-119cbee314ee890b6a5c
+Diagram: art-119cbee314ee890b6a5c (artifacts/diagrams/ahto-informational-advisories-and-the-project-s-own-ignore-l.json)
 
 Asked: the verdict of a Rust repository counted findings that nobody would call open
 vulnerabilities. `github.com/anza-xyz/agave` at `f38fae587587` showed 26 findings and "Needs
@@ -1296,12 +1296,16 @@ Decided:
   `unmaintained`, `unsound`, `notice`, `accepted_by_project`. They are listed with `--aside`,
   split in `aside_by_reason`, named in the reason text of the check, and not graded. No proto field
   changed.
-- **A notice is judged per affected entry and per folded finding.** The entry that matched the
-  package decides. A finding folded from several records is set aside only when every one of them
-  is informational, and never when it is on the KEV list. A GHSA record of the same crate carries
-  no marker, so such a pair stays counted. That keeps a finding open that RustSec alone would call
-  a notice (agave: `rand` 0.7.3), which was chosen over hiding a flaw that another database
-  reports as one. Only `RUSTSEC-` records can carry the marker.
+- **A notice is judged per affected entry and per folded finding, and a low or unrated twin
+  follows it.** The entry that matched the package and the version decides. Findings fold only by
+  alias, so the folded records are the same flaw. When every matching `RUSTSEC-` record is
+  informational, a matching record of another database (a GHSA twin) follows it if its severity is
+  LOW or missing: that rating adds no judgement that the notice lacks, and counting it kept a
+  finding open for a flaw RustSec calls a notice (agave: `rand` 0.7.3, `RUSTSEC-2026-0097`
+  unsound, `GHSA-cq8v-f236-94qc` low). A twin of MODERATE or higher is somebody's own judgement
+  and keeps counting. So does a finding where only the twin matches the version, and one on the
+  KEV list. Only `RUSTSEC-` records can carry the marker. The first rule (set aside only when
+  every record is informational) was replaced the same day as too strict.
 - **Stored rows.** `informational` is a new column of the advisory event and version tables. Rows
   written before it read as empty. `ahto serve` sees that at start and reads the kept feed copies
   once more, without a download, in one run. A missing copy leaves the old rows until the next
@@ -1328,12 +1332,20 @@ Not read: `~/.cargo/audit.toml`; a `deny.toml` given with `--config` from anothe
 governing the members of a workspace from its root; ISO duration expiry (the entry is warned
 and not applied); entries with `allow`; glob arms of a `case`; variables other than the arrays
 above; scripts outside `ci`, `scripts`, `.github`, `.ci`, `.circleci`, `.buildkite` and the root
-(plus the root `Makefile`, `justfile` and `.gitlab-ci.yml`). A gateway in public mode, and the
-CLI without a gateway, get the new column at their next `ahto security sync`.
+(plus the root `Makefile`, `justfile` and `.gitlab-ci.yml`).
+
+A gateway in public mode never writes its own lake: `ahto security sync` does, from the timer the
+deployment installs. That run reads every feed's kept copy and replaces the advisory tables even
+when the feeds answer "not modified", so the first scheduled run fills old rows and nothing has to
+be done by hand. An install that only uses the CLI gets the column at its next `security sync`,
+scheduled or not. A read command does not write the lake to fill it; its feeds read as stale after
+their age limit and `posture` then names `security sync`.
 
 Built: `src/advisory/osv.go`, `src/advisory/sync.go` (`Reread`), `src/lake/advisory.go`,
 `src/query/vulnerable.go`, `src/query/analysis.go`, `src/query/cargoignore.go`,
-`src/query/cargoscript.go`, `src/source/security.go`, `src/source/posture.go`, `cli/security.go`
-and the labels in `ui/app/src/security-data.ts`. Tests: `TestAcceptedScript`, `TestAcceptedToml`,
-`TestAcceptedApply`, `TestMatchRecordsInformationalByEntry`, `TestCargoAside` (rows without the
-column, then every source end to end); benchmark `BenchmarkReadOSV`.
+`src/query/cargoscript.go`, `src/source/security.go`, `src/source/posture.go`, `cli/security.go`,
+the labels in `ui/app/src/security-data.ts`, the warnings on the web Findings page
+(`ui/app/src/views/security-findings.tsx`) and the values named in `security.proto`. Tests: `TestAcceptedScript`, `TestAcceptedToml`,
+`TestAcceptedApply`, `TestMatchRecordsInformationalByEntry`, `TestMatchRecordsNoticeTwin`,
+`TestCargoAside` (rows without the column, the start and a sync with unchanged feeds, then every
+source end to end), the `vexNotes` web test; benchmark `BenchmarkReadOSV`.

@@ -283,8 +283,8 @@ ORDER BY ev.advisory_id, ev.affected_idx, ev.range_idx NULLS LAST, ev.idx`
 				}
 			}
 			f.Records = h.records
-			// No matching record calls it a vulnerability, so it is listed, not graded. A
-			// known exploited flaw is one whatever a record says.
+			// RustSec calls it a notice and nobody else rates it above low (see matchRecords),
+			// so it is listed, not graded. A known exploited flaw counts whatever a record says.
 			if !h.real && !f.KEV {
 				f.Aside = h.info
 			}
@@ -307,8 +307,8 @@ type groupHit struct {
 	fixed   string
 	ids     []string
 	records []Record
-	real    bool   // a matching entry is a vulnerability, not an informational notice
-	info    string // the gravest informational kind of the matching entries
+	real    bool   // a matching record counts it as a vulnerability
+	info    string // the gravest informational kind of the matching entries, "" when none
 }
 
 // matchRecords checks every record (advisory entry) for one dependency version and groups
@@ -339,10 +339,16 @@ func matchRecords(eco, version string, entries []namedEntry, groups aliasGroups)
 		if !slices.Contains(h.ids, id) {
 			h.ids = append(h.ids, id)
 		}
-		if a.info == "" {
+		// A twin of a RustSec notice (a GHSA record of the same flaw: records fold by alias
+		// only) rated low or not at all follows the notice. Rated medium or higher it is
+		// somebody's own judgement and counts, as any RustSec record that marks nothing does.
+		switch {
+		case a.info != "":
+			if informationalRank(a.info) > informationalRank(h.info) {
+				h.info = a.info
+			}
+		case strings.HasPrefix(id, "RUSTSEC-") || advisory.GradedRank(groups.severity[id]) > advisory.GradedRank("low"):
 			h.real = true
-		} else if informationalRank(a.info) > informationalRank(h.info) {
-			h.info = a.info
 		}
 		if fixed != "" && (h.fixed == "" || deps.Compare(eco, fixed, h.fixed) < 0) {
 			h.fixed = fixed
@@ -422,12 +428,13 @@ func CompareRisk(a, b Finding) int {
 // root its members (sorted), the advisory that speaks for them and what any of them says
 // of exploitation.
 type aliasGroups struct {
-	root    map[string]string
-	members map[string][]string
-	best    map[string]Advisory
-	kev     map[string]bool
-	epss    map[string]*float64
-	pct     map[string]*float64
+	root     map[string]string
+	severity map[string]string // by advisory id
+	members  map[string][]string
+	best     map[string]Advisory
+	kev      map[string]bool
+	epss     map[string]*float64
+	pct      map[string]*float64
 }
 
 // foldAliases groups the advisories of facts that share an id or alias (union-find). The
@@ -461,7 +468,7 @@ func foldAliases(facts map[string]Advisory) aliasGroups {
 			union(id, a.CVE)
 		}
 	}
-	g := aliasGroups{root: map[string]string{}, members: map[string][]string{}, best: map[string]Advisory{},
+	g := aliasGroups{root: map[string]string{}, severity: map[string]string{}, members: map[string][]string{}, best: map[string]Advisory{},
 		kev: map[string]bool{}, epss: map[string]*float64{}, pct: map[string]*float64{}}
 	ids := slices.Sorted(func(yield func(string) bool) {
 		for id := range facts {
@@ -473,7 +480,7 @@ func foldAliases(facts map[string]Advisory) aliasGroups {
 	for _, id := range ids {
 		a := facts[id]
 		r := find(id)
-		g.root[id] = r
+		g.root[id], g.severity[id] = r, a.Severity
 		g.members[r] = append(g.members[r], id)
 		if b, ok := g.best[r]; !ok || better(a, b) {
 			g.best[r] = a
