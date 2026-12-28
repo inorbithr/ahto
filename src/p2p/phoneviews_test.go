@@ -537,6 +537,17 @@ func TestPhoneStreamViews(t *testing.T) {
 				t.Errorf("%s: answered with %v", name, got)
 			}
 		}
+		// The phone sees the reset before the gateway gives the place back, and a phone holds two.
+		held := func() int {
+			r.hub.mu.Lock()
+			defer r.hub.mu.Unlock()
+			return len(r.hub.conns)
+		}
+		for deadline := time.Now().Add(5 * time.Second); held() > 1; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: the gateway still holds %d streams", name, held())
+			}
+		}
 	}
 }
 
