@@ -99,7 +99,14 @@ type Phone struct {
 	// line of text) reach the terminal app, which verifies and decides (RFC 0052, "The phone may start
 	// work on the Mac"). It is the gateway's second lock: the app has its own switch. Default off.
 	Requests bool `yaml:"requests"`
+	// Views lets the terminal app offer discussions and tasks to the paired phones it names
+	// (PublishViews, PushViewPart; RFC 0074). Default on, unlike the other switches: by itself it
+	// sends nothing, and the app's list of phones is the switch a person uses. False forbids it.
+	Views *bool `yaml:"views"`
 }
+
+// ViewsOn is whether views may be served: yes, when the setting says nothing.
+func (p Phone) ViewsOn() bool { return p.Views == nil || *p.Views }
 
 // AttestMode is the effective App Attest mode: the setting, warn when empty.
 func (p Phone) AttestMode() string {
@@ -110,9 +117,9 @@ func (p Phone) AttestMode() string {
 }
 
 // Capabilities names the phone link switches that are on, for GetInfo: "p2p.phone" when
-// the link is served, with "p2p.phone.agents" and "p2p.phone.terminals" for its two
-// sub-switches. Nothing while p2p itself is off (validation already refuses a sub-switch
-// without its parent, so the parents are checked here only to stay honest on unvalidated settings).
+// the link is served, with "p2p.phone.agents", "p2p.phone.terminals" and "p2p.phone.views" for
+// its sub-switches. Nothing while p2p itself or the link is off: a sub-switch may stay on then
+// and does nothing.
 func (s Settings) Capabilities() []string {
 	if !s.Enabled || !s.Phone.Enabled {
 		return nil
@@ -123,6 +130,9 @@ func (s Settings) Capabilities() []string {
 	}
 	if s.Phone.Terminals {
 		out = append(out, "p2p.phone.terminals")
+	}
+	if s.Phone.ViewsOn() {
+		out = append(out, "p2p.phone.views")
 	}
 	return out
 }
@@ -379,6 +389,7 @@ func (s *Settings) SetDefaults() {
 		}
 	}
 	on(&s.DHT)
+	on(&s.Phone.Views)
 	on(&s.NAT.PortMap)
 	on(&s.NAT.AutoNAT)
 	on(&s.NAT.HolePunching)

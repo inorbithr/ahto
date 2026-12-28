@@ -18,7 +18,9 @@ import (
 
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
 	settingsv1 "github.com/inorbithr/ahto/sdk/go/ahto/settings/v1"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/config"
@@ -366,6 +368,60 @@ func TestNetworkingOffAndLeaveWithThePhoneLinkOn(t *testing.T) {
 		}
 		if link.Hub("beta") == nil {
 			t.Fatal("the next network has no phone link")
+		}
+	})
+}
+
+// Views are on with no word in the settings (RFC 0074). Saving false takes a held list back from the
+// phone at once, the app's next call names the setting, and the false stays when something else is saved.
+func TestPhoneViewsSetting(t *testing.T) {
+	onOffGateway(t, oneSaved+"  phone: {enabled: true}\n", func(ctx context.Context, svc *p2p.Server, set *settings.Server, savedPath, _ string) {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		h := svc.Phone().Hub("acme")
+		if _, err := h.Publish(&p2pv1.PublishItemsRequest{Snapshot: true, PairedPeers: []string{"phone"}}); err != nil {
+			t.Fatal(err)
+		}
+		ready := make(chan struct{}, 8)
+		go func() { _ = h.Watch(ctx, func(*p2pv1.WatchLinkResponse) error { ready <- struct{}{}; return nil }) }()
+		<-ready
+		c, err := h.Attach("phone", "phone", "ios", false, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		offer := func() error {
+			return h.PublishViews([]*p2pv1.PhoneView{{Id: "v1", Kind: "thread"}}, []string{"phone"})
+		}
+		views := func() (n int) { // the last list the phone was sent, -1 for none
+			n = -1
+			for len(c.Frames()) > 0 {
+				var f p2pv1.PhoneFrame
+				if err := proto.Unmarshal(<-c.Frames(), &f); err != nil {
+					t.Fatal(err)
+				}
+				if v := f.GetViews(); v != nil {
+					n = len(v.GetViews())
+				}
+			}
+			return n
+		}
+		if err := offer(); err != nil || views() != 1 {
+			t.Fatalf("with no word in the settings: %v", err)
+		}
+		update(t, ctx, set, "p2p.phone.views", "false")
+		if n := views(); n != 0 {
+			t.Fatalf("switched off, the phone's last list has %d views, want an empty one", n)
+		}
+		update(t, ctx, set, "p2p.phone.agents", "true")
+		if err := offer(); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "p2p.phone.views") {
+			t.Fatalf("switched off: %v", err)
+		}
+		if b, _ := os.ReadFile(savedPath); !strings.Contains(string(b), "views: false") {
+			t.Fatalf("the saved false is gone:\n%s", b)
+		}
+		update(t, ctx, set, "p2p.phone.views", "true")
+		if err := offer(); err != nil || views() != 1 {
+			t.Fatalf("on again: %v", err)
 		}
 	})
 }

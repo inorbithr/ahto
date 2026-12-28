@@ -360,7 +360,7 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 // The push sender and App Attest are made when the link starts and stay until it stops; the
 // switches of what it carries apply at each reload.
 func (r *p2pRuntime) setPhone(s p2p.Settings) {
-	c := p2p.PhoneSetup{Agents: s.Phone.Agents, Terminals: s.Phone.Terminals, Requests: s.Phone.Requests, Dir: s.Dir}
+	c := p2p.PhoneSetup{Agents: s.Phone.Agents, Terminals: s.Phone.Terminals, Requests: s.Phone.Requests, Views: s.Phone.ViewsOn(), Dir: s.Dir}
 	switch {
 	case !s.Phone.Enabled:
 		c.Off = p2p.PhoneOff

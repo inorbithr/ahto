@@ -65,6 +65,16 @@ class PhoneLinkServiceStub:
                 request_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PushTerminalFrameRequest.SerializeToString,
                 response_deserializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PushTerminalFrameResponse.FromString,
                 _registered_method=True)
+        self.PublishViews = channel.unary_unary(
+                '/ahto.p2p.v1.PhoneLinkService/PublishViews',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishViewsRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishViewsResponse.FromString,
+                _registered_method=True)
+        self.PushViewPart = channel.unary_unary(
+                '/ahto.p2p.v1.PhoneLinkService/PushViewPart',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PushViewPartRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PushViewPartResponse.FromString,
+                _registered_method=True)
         self.ListPhones = channel.unary_unary(
                 '/ahto.p2p.v1.PhoneLinkService/ListPhones',
                 request_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.ListPhonesRequest.SerializeToString,
@@ -204,6 +214,36 @@ class PhoneLinkServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def PublishViews(self, request, context):
+        """Says what the paired phones may open (RFC 0074): the views, at most 128, and the phones they
+        are for, at most 32. Both lists are one value and replace the last one whole. Only the named
+        phones are sent it, as one PhoneViews; with no views or no phones nobody has any. A phone that
+        is taken off the list is sent an empty PhoneViews at once, and an open request on a view that is
+        gone, or of a phone that is not named any more, ends with UNSHARED. The value lives until the
+        next call or the end of the publisher's WatchLink stream; a phone that is unpaired leaves it.
+        Errors: INVALID_ARGUMENT for an empty, long or repeated id or a text over its length;
+        RESOURCE_EXHAUSTED for too many views or phones or a list over one frame; FAILED_PRECONDITION
+        without an open WatchLink stream on the network or with p2p.phone.views off; NOT_FOUND for a
+        network this node does not run.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def PushViewPart(self, request, context):
+        """Hands one part of a view to the one phone the request belongs to. The part's request_id comes
+        from ViewRequested; the gateway puts the phone's own in its place. A part for an unknown or ended
+        request, or for another view's, is dropped. accepted is false when the request is gone (ended,
+        revoked, not offered any more) or the phone is too slow: stop sending, and read why in ended. A
+        part with end set is the last one and carries no data. The gateway reads the size of the data
+        and nothing else, and keeps none of it. Errors: INVALID_ARGUMENT for an empty request_id, a
+        view_id that differs from the part's, data over 16 KiB or data beside an end;
+        FAILED_PRECONDITION without an open WatchLink stream or with p2p.phone.views off.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def ListPhones(self, request, context):
         """Lists the phones connected to the phone link now. No side effects.
         """
@@ -263,6 +303,16 @@ def add_PhoneLinkServiceServicer_to_server(servicer, server):
                     servicer.PushTerminalFrame,
                     request_deserializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PushTerminalFrameRequest.FromString,
                     response_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PushTerminalFrameResponse.SerializeToString,
+            ),
+            'PublishViews': grpc.unary_unary_rpc_method_handler(
+                    servicer.PublishViews,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishViewsRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishViewsResponse.SerializeToString,
+            ),
+            'PushViewPart': grpc.unary_unary_rpc_method_handler(
+                    servicer.PushViewPart,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PushViewPartRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PushViewPartResponse.SerializeToString,
             ),
             'ListPhones': grpc.unary_unary_rpc_method_handler(
                     servicer.ListPhones,
@@ -541,6 +591,60 @@ class PhoneLinkService:
             '/ahto.p2p.v1.PhoneLinkService/PushTerminalFrame',
             ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PushTerminalFrameRequest.SerializeToString,
             ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PushTerminalFrameResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PublishViews(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.PhoneLinkService/PublishViews',
+            ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishViewsRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishViewsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PushViewPart(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.PhoneLinkService/PushViewPart',
+            ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PushViewPartRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PushViewPartResponse.FromString,
             options,
             channel_credentials,
             insecure,

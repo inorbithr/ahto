@@ -256,6 +256,18 @@ func (s *PhoneSession) CloseTerminal(requestID string) error {
 	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_TerminalClose{TerminalClose: &p2pv1.TerminalClose{RequestId: requestID}}})
 }
 
+// OpenView asks for a view the Mac offers this phone (RFC 0074). The answer is PhoneViewParts with
+// o's request id from Recv, the last with an end. Ask only after a PhoneViews came on this session:
+// a gateway from before the views resets the stream.
+func (s *PhoneSession) OpenView(o *p2pv1.PhoneViewOpen) error {
+	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_ViewOpen{ViewOpen: o}})
+}
+
+// CloseView ends a request opened with OpenView, by the phone's own request id.
+func (s *PhoneSession) CloseView(requestID string) error {
+	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_ViewClose{ViewClose: &p2pv1.PhoneViewClose{RequestId: requestID}}})
+}
+
 func (s *PhoneSession) send(f *p2pv1.PhoneFrame) error {
 	b, err := proto.Marshal(f)
 	if err != nil {

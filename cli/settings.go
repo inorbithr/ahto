@@ -1088,7 +1088,7 @@ func savedMCP(ctx context.Context) func(context.Context) (map[string]agent.MCPSe
 var liveSettings = append([]string{"log.level", "log.format"}, append(slices.Clone(p2pKeys), agent.LiveKeys()...)...)
 
 // p2pKeys turn networking, the phone link and what it carries on and off.
-var p2pKeys = []string{"p2p.enabled", "p2p.phone.enabled", "p2p.phone.agents", "p2p.phone.terminals", "p2p.phone.requests"}
+var p2pKeys = []string{"p2p.enabled", "p2p.phone.enabled", "p2p.phone.agents", "p2p.phone.terminals", "p2p.phone.requests", "p2p.phone.views"}
 
 // p2pInEffect are the values of p2pKeys that hold now: the P2P service changes them too.
 func p2pInEffect(net *p2p.Server) map[string]func() string {
@@ -1101,6 +1101,8 @@ func p2pInEffect(net *p2p.Server) map[string]func() string {
 		"p2p.phone.agents":    of(func(s p2p.Settings) bool { return s.Phone.Agents }),
 		"p2p.phone.terminals": of(func(s p2p.Settings) bool { return s.Phone.Terminals }),
 		"p2p.phone.requests":  of(func(s p2p.Settings) bool { return s.Phone.Requests }),
+		// On with no word in the settings, so also on where no networking runs.
+		"p2p.phone.views": func() string { return config.Text(net == nil || net.Applied().Phone.ViewsOn()) },
 	}
 }
 

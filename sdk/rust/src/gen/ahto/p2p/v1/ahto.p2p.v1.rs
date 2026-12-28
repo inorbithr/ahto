@@ -955,7 +955,7 @@ pub struct WatchLinkRequest {
 /// WatchLinkResponse is one thing for the app to act on.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WatchLinkResponse {
-    #[prost(oneof="watch_link_response::Event", tags="1, 2, 3, 4, 5, 6, 7")]
+    #[prost(oneof="watch_link_response::Event", tags="1, 2, 3, 4, 5, 6, 7, 8, 9")]
     pub event: ::core::option::Option<watch_link_response::Event>,
 }
 /// Nested message and enum types in `WatchLinkResponse`.
@@ -984,6 +984,12 @@ pub mod watch_link_response {
         /// phone sent it and answer_id is the request id: resolve it with ResolvePhoneRequest.
         #[prost(message, tag="7")]
         RequestReceived(super::AnswerReceived),
+        /// A named phone opened a view: send it with PushViewPart (RFC 0074).
+        #[prost(message, tag="8")]
+        ViewRequested(super::ViewRequested),
+        /// The gateway or the phone ended a view request: stop sending it.
+        #[prost(message, tag="9")]
+        ViewReleased(super::ViewReleased),
     }
 }
 /// TerminalRequested says a paired phone opened a terminal the app shared. The app may still
@@ -1440,6 +1446,166 @@ pub struct PhoneTerminals {
     #[prost(string, tag="2")]
     pub publisher_peer_id: ::prost::alloc::string::String,
 }
+/// What a phone may open, as the last value (RFC 0074).
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PhoneViews {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// At most 128, all in one frame; empty when nothing is offered to this phone any more.
+    #[prost(message, repeated, tag="2")]
+    pub views: ::prost::alloc::vec::Vec<PhoneView>,
+}
+/// PhoneView is one thing the app offers: a discussion, or the tasks. Its texts are the app's,
+/// already masked.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneView {
+    /// The app's id, 1 to 128 bytes, opaque.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    /// "thread" or "tasks", at most 32 bytes. A phone skips a kind it does not know.
+    #[prost(string, tag="2")]
+    pub kind: ::prost::alloc::string::String,
+    /// For a thread: PhoneAgent.id, at most 128 bytes.
+    #[prost(string, tag="3")]
+    pub agent_id: ::prost::alloc::string::String,
+    /// At most 60 characters.
+    #[prost(string, tag="4")]
+    pub title: ::prost::alloc::string::String,
+    /// At most 60 characters.
+    #[prost(string, tag="5")]
+    pub project: ::prost::alloc::string::String,
+    /// The last thing said, at most 160 characters.
+    #[prost(string, tag="6")]
+    pub line: ::prost::alloc::string::String,
+    /// When it was said, Unix milliseconds.
+    #[prost(int64, tag="7")]
+    pub line_ms: i64,
+    /// Whether a message or a change would be taken now.
+    #[prost(bool, tag="8")]
+    pub can_write: bool,
+    /// Why not, in one word of the app (agent_mode, mac_locked, switched_off), at most 32 bytes.
+    ///
+    /// 10 is kept for wake_ms, the push for an answer.
+    #[prost(string, tag="9")]
+    pub why_not: ::prost::alloc::string::String,
+}
+/// The phone opens a view. Each field is at most 128 bytes.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneViewOpen {
+    /// The phone's own, new each time: every part of the answer carries it.
+    #[prost(string, tag="1")]
+    pub request_id: ::prost::alloc::string::String,
+    /// A PhoneView.id.
+    #[prost(string, tag="2")]
+    pub view_id: ::prost::alloc::string::String,
+    /// Keep it open and send what is added.
+    #[prost(bool, tag="3")]
+    pub live: bool,
+    /// A cursor from an earlier part: the page before it.
+    #[prost(string, tag="4")]
+    pub before: ::prost::alloc::string::String,
+    /// The last id the phone has: only what came later.
+    #[prost(string, tag="5")]
+    pub after: ::prost::alloc::string::String,
+    /// One entry of the view, whole.
+    #[prost(string, tag="6")]
+    pub item: ::prost::alloc::string::String,
+}
+/// The phone closes a view request it opened.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneViewClose {
+    #[prost(string, tag="1")]
+    pub request_id: ::prost::alloc::string::String,
+}
+/// One part of an open view.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneViewPart {
+    /// The view this part belongs to, as the app published it.
+    #[prost(string, tag="1")]
+    pub view_id: ::prost::alloc::string::String,
+    /// Gateway to phone: the phone's own request id. In PushViewPart: the one of ViewRequested.
+    #[prost(string, tag="2")]
+    pub request_id: ::prost::alloc::string::String,
+    /// From 0, +1 a part of this request. A phone that sees a gap opens the view again.
+    #[prost(uint64, tag="3")]
+    pub seq: u64,
+    /// The app's own content, at most 16 KiB.
+    #[prost(bytes="vec", tag="4")]
+    pub data: ::prost::alloc::vec::Vec<u8>,
+    /// On the last part only, without data. UNSHARED: not offered to this phone. CLOSED: complete,
+    /// or closed by a side.
+    #[prost(enumeration="TerminalEnd", tag="5")]
+    pub end: i32,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PublishViewsRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The whole list, at most 128 views.
+    #[prost(message, repeated, tag="2")]
+    pub views: ::prost::alloc::vec::Vec<PhoneView>,
+    /// The peer ids of the phones the views are for, at most 32. Empty: nobody.
+    #[prost(string, repeated, tag="3")]
+    pub phones: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PublishViewsResponse {
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PushViewPartRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The part; its request_id says which phone gets it.
+    #[prost(message, optional, tag="2")]
+    pub part: ::core::option::Option<PhoneViewPart>,
+    /// Must equal part.view_id (it is the REST path's id).
+    #[prost(string, tag="3")]
+    pub view_id: ::prost::alloc::string::String,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PushViewPartResponse {
+    /// False: the request is gone or the phone is too slow; stop.
+    #[prost(bool, tag="1")]
+    pub accepted: bool,
+    /// Why, when accepted is false.
+    #[prost(enumeration="TerminalEnd", tag="2")]
+    pub ended: i32,
+}
+/// ViewRequested: a phone opened a view.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ViewRequested {
+    /// The gateway's own id: every part for this phone carries it.
+    #[prost(string, tag="1")]
+    pub request_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub view_id: ::prost::alloc::string::String,
+    /// As the phone sent them, each at most 128 bytes.
+    #[prost(bool, tag="3")]
+    pub live: bool,
+    #[prost(string, tag="4")]
+    pub before: ::prost::alloc::string::String,
+    #[prost(string, tag="5")]
+    pub after: ::prost::alloc::string::String,
+    #[prost(string, tag="6")]
+    pub item: ::prost::alloc::string::String,
+    /// The phone, taken from the authenticated stream.
+    #[prost(string, tag="7")]
+    pub from_peer: ::prost::alloc::string::String,
+    /// Its stream goes through a relay: 16 KiB a second in place of 64.
+    #[prost(bool, tag="8")]
+    pub relayed: bool,
+}
+/// ViewReleased: a view request has ended.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ViewReleased {
+    #[prost(string, tag="1")]
+    pub request_id: ::prost::alloc::string::String,
+    #[prost(enumeration="TerminalEnd", tag="2")]
+    pub end: i32,
+}
 /// PhoneAgent is one agent the app holds: a tab with its state. Names and projects are the
 /// person's data: they go only to the phones the app pinned, never to a log or a metric.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1557,7 +1723,7 @@ pub struct PhoneAnswerResult {
 /// PhoneFrame is one message on the phone stream (hop 2), a 4 byte length then this.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PhoneFrame {
-    #[prost(oneof="phone_frame::Body", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21")]
+    #[prost(oneof="phone_frame::Body", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25")]
     pub body: ::core::option::Option<phone_frame::Body>,
 }
 /// Nested message and enum types in `PhoneFrame`.
@@ -1629,6 +1795,20 @@ pub mod phone_frame {
         /// What happened to it, gateway to phone.
         #[prost(message, tag="21")]
         SignInResult(super::PhoneSignInResult),
+        /// What this phone may open, gateway to phone (RFC 0074): only to a phone the app named, on
+        /// connect and on every change. A phone sends view_open only after it got this frame once on the
+        /// stream: a gateway that does not know the field resets the stream.
+        #[prost(message, tag="22")]
+        Views(super::PhoneViews),
+        /// The phone opens a view, at most 1 KiB.
+        #[prost(message, tag="23")]
+        ViewOpen(super::PhoneViewOpen),
+        /// The phone closes a view request it opened, at most 1 KiB.
+        #[prost(message, tag="24")]
+        ViewClose(super::PhoneViewClose),
+        /// One part of an open view, gateway to phone.
+        #[prost(message, tag="25")]
+        ViewPart(super::PhoneViewPart),
     }
 }
 /// PhoneSignIn is the phone relaying a provider's redirect to its paired Mac, whose gateway
@@ -2018,13 +2198,14 @@ pub enum TerminalEnd {
     Revoked = 5,
     /// The share ran out (its expires_ms passed) before the phone opened it.
     Expired = 6,
-    /// Sharing terminals is off on this gateway (p2p.phone.terminals).
+    /// Sharing terminals, or views, is off on this gateway (p2p.phone.terminals, p2p.phone.views).
     Disabled = 7,
     /// This phone already has the most views open.
     PhoneLimit = 8,
     /// The network already has the most views open.
     NetworkLimit = 9,
-    /// This phone already has this terminal open: close that request first.
+    /// This phone already has this terminal open: close that request first. For a view: the request id
+    /// was used twice, and the open request under it ended too.
     AlreadyOpen = 10,
 }
 impl TerminalEnd {

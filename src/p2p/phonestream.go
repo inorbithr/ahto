@@ -307,16 +307,16 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 				}
 				continue
 			}
-		case tagDetail, tagTermOpen, tagTermClose: // the phone's only terminal messages; any other tag, a frame or input, resets
-			want = protowire.Number(frame[0] >> 3)
-			if n > phoneMaxSmall {
-				nd.phoneRefuse(from, "frame", "a detail or terminal frame over its size")
+		case tagDetail, tagTermOpen, tagTermClose, tagViewOpen, tagViewClose: // the phone's only terminal and view messages; any other tag, a frame or input, resets
+			want, _, _ = protowire.ConsumeTag(frame)
+			if n > phoneMaxSmall || frame[0] >= 0x80 && (n < 2 || frame[1] != tagView2) {
+				nd.phoneRefuse(from, "frame", "a detail, terminal or view frame over its size or with a bad tag")
 				_ = st.Reset()
 				return
 			}
 			if !details.allowOne(now) {
 				if paced.flood(now) {
-					nd.phoneRefuse(from, "frame", "detail or terminal frames over the rate, again and again")
+					nd.phoneRefuse(from, "frame", "detail, terminal or view frames over the rate, again and again")
 					_ = st.Reset()
 					return
 				}

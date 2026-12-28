@@ -1203,10 +1203,24 @@
   },
   {
     "tag": "p2p",
+    "name": "PublishViews",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/views",
+    "description": "Says what the paired phones may open (RFC 0074): the views, at most 128, and the phones they\nare for, at most 32. Both lists are one value and replace the last one whole. Only the named\nphones are sent it, as one PhoneViews; with no views or no phones nobody has any. A phone that\nis taken off the list is sent an empty PhoneViews at once, and an open request on a view that is\ngone, or of a phone that is not named any more, ends with UNSHARED. The value lives until the\nnext call or the end of the publisher's WatchLink stream; a phone that is unpaired leaves it.\nErrors: INVALID_ARGUMENT for an empty, long or repeated id or a text over its length;\nRESOURCE_EXHAUSTED for too many views or phones or a list over one frame; FAILED_PRECONDITION\nwithout an open WatchLink stream on the network or with p2p.phone.views off; NOT_FOUND for a\nnetwork this node does not run."
+  },
+  {
+    "tag": "p2p",
     "name": "PushTerminalFrame",
     "method": "POST",
     "path": "/v1/phone/networks/{network}/terminals/{terminal_id}/frames",
     "description": "Hands one batch of a shared terminal's output to the one phone the request belongs to\n(read-only: nothing flows back). The frame's request_id comes from TerminalRequested and is\nsingle use; a frame for an unknown, ended or other terminal's request is dropped. The first\nframe of a request is the rendered screen (snapshot). accepted is false when the request is\ngone (ended, revoked, unshared) or the phone is too slow: stop sending, and read why in\nended. A frame with end set is the last one. Errors: INVALID_ARGUMENT for an empty\nrequest_id, a terminal_id that differs from the frame's or data over 16 KiB;\nFAILED_PRECONDITION without an open WatchLink stream or with p2p.phone.terminals off."
+  },
+  {
+    "tag": "p2p",
+    "name": "PushViewPart",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/views/{view_id}/parts",
+    "description": "Hands one part of a view to the one phone the request belongs to. The part's request_id comes\nfrom ViewRequested; the gateway puts the phone's own in its place. A part for an unknown or ended\nrequest, or for another view's, is dropped. accepted is false when the request is gone (ended,\nrevoked, not offered any more) or the phone is too slow: stop sending, and read why in ended. A\npart with end set is the last one and carries no data. The gateway reads the size of the data\nand nothing else, and keeps none of it. Errors: INVALID_ARGUMENT for an empty request_id, a\nview_id that differs from the part's, data over 16 KiB or data beside an end;\nFAILED_PRECONDITION without an open WatchLink stream or with p2p.phone.views off."
   },
   {
     "tag": "p2p",

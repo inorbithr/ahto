@@ -159,6 +159,38 @@ service PhoneLinkService {
       body: "*"
     };
   }
+  // Says what the paired phones may open (RFC 0074): the views, at most 128, and the phones they
+  // are for, at most 32. Both lists are one value and replace the last one whole. Only the named
+  // phones are sent it, as one PhoneViews; with no views or no phones nobody has any. A phone that
+  // is taken off the list is sent an empty PhoneViews at once, and an open request on a view that is
+  // gone, or of a phone that is not named any more, ends with UNSHARED. The value lives until the
+  // next call or the end of the publisher's WatchLink stream; a phone that is unpaired leaves it.
+  // Errors: INVALID_ARGUMENT for an empty, long or repeated id or a text over its length;
+  // RESOURCE_EXHAUSTED for too many views or phones or a list over one frame; FAILED_PRECONDITION
+  // without an open WatchLink stream on the network or with p2p.phone.views off; NOT_FOUND for a
+  // network this node does not run.
+  rpc PublishViews(PublishViewsRequest) returns (PublishViewsResponse) {
+    option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+    option (google.api.http) = {
+      post: "/v1/phone/networks/{network}/views"
+      body: "*"
+    };
+  }
+  // Hands one part of a view to the one phone the request belongs to. The part's request_id comes
+  // from ViewRequested; the gateway puts the phone's own in its place. A part for an unknown or ended
+  // request, or for another view's, is dropped. accepted is false when the request is gone (ended,
+  // revoked, not offered any more) or the phone is too slow: stop sending, and read why in ended. A
+  // part with end set is the last one and carries no data. The gateway reads the size of the data
+  // and nothing else, and keeps none of it. Errors: INVALID_ARGUMENT for an empty request_id, a
+  // view_id that differs from the part's, data over 16 KiB or data beside an end;
+  // FAILED_PRECONDITION without an open WatchLink stream or with p2p.phone.views off.
+  rpc PushViewPart(PushViewPartRequest) returns (PushViewPartResponse) {
+    option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+    option (google.api.http) = {
+      post: "/v1/phone/networks/{network}/views/{view_id}/parts"
+      body: "*"
+    };
+  }
   // Lists the phones connected to the phone link now. No side effects.
   rpc ListPhones(ListPhonesRequest) returns (ListPhonesResponse) {
     option (ahto.options.v1.needs) = NEED_PHONE_LINK;
@@ -244,6 +276,10 @@ message WatchLinkResponse {
     // A phone sent a signed request to start work (RFC 0052). Its answer_frame is a PhoneRequest exactly as the
     // phone sent it and answer_id is the request id: resolve it with ResolvePhoneRequest.
     AnswerReceived request_received = 7;
+    // A named phone opened a view: send it with PushViewPart (RFC 0074).
+    ViewRequested view_requested = 8;
+    // The gateway or the phone ended a view request: stop sending it.
+    ViewReleased view_released = 9;
   }
 }
 
@@ -619,13 +655,14 @@ enum TerminalEnd {
   TERMINAL_END_REVOKED = 5;
   // The share ran out (its expires_ms passed) before the phone opened it.
   TERMINAL_END_EXPIRED = 6;
-  // Sharing terminals is off on this gateway (p2p.phone.terminals).
+  // Sharing terminals, or views, is off on this gateway (p2p.phone.terminals, p2p.phone.views).
   TERMINAL_END_DISABLED = 7;
   // This phone already has the most views open.
   TERMINAL_END_PHONE_LIMIT = 8;
   // The network already has the most views open.
   TERMINAL_END_NETWORK_LIMIT = 9;
-  // This phone already has this terminal open: close that request first.
+  // This phone already has this terminal open: close that request first. For a view: the request id
+  // was used twice, and the open request under it ended too.
   TERMINAL_END_ALREADY_OPEN = 10;
 }
 
@@ -645,6 +682,123 @@ message PhoneTerminals {
   repeated PhoneTerminal terminals = 1;
   // The gateway's peer id in the network: the publisher's Mac.
   string publisher_peer_id = 2;
+}
+
+// What a phone may open, as the last value (RFC 0074).
+message PhoneViews {
+  // The network id.
+  string network = 1;
+  // At most 128, all in one frame; empty when nothing is offered to this phone any more.
+  repeated PhoneView views = 2;
+}
+
+// PhoneView is one thing the app offers: a discussion, or the tasks. Its texts are the app's,
+// already masked.
+message PhoneView {
+  // The app's id, 1 to 128 bytes, opaque.
+  string id = 1;
+  // "thread" or "tasks", at most 32 bytes. A phone skips a kind it does not know.
+  string kind = 2;
+  // For a thread: PhoneAgent.id, at most 128 bytes.
+  string agent_id = 3;
+  // At most 60 characters.
+  string title = 4;
+  // At most 60 characters.
+  string project = 5;
+  // The last thing said, at most 160 characters.
+  string line = 6;
+  // When it was said, Unix milliseconds.
+  int64 line_ms = 7;
+  // Whether a message or a change would be taken now.
+  bool can_write = 8;
+  // Why not, in one word of the app (agent_mode, mac_locked, switched_off), at most 32 bytes.
+  string why_not = 9;
+  // 10 is kept for wake_ms, the push for an answer.
+}
+
+// The phone opens a view. Each field is at most 128 bytes.
+message PhoneViewOpen {
+  // The phone's own, new each time: every part of the answer carries it.
+  string request_id = 1;
+  // A PhoneView.id.
+  string view_id = 2;
+  // Keep it open and send what is added.
+  bool live = 3;
+  // A cursor from an earlier part: the page before it.
+  string before = 4;
+  // The last id the phone has: only what came later.
+  string after = 5;
+  // One entry of the view, whole.
+  string item = 6;
+}
+
+// The phone closes a view request it opened.
+message PhoneViewClose {
+  string request_id = 1;
+}
+
+// One part of an open view.
+message PhoneViewPart {
+  // The view this part belongs to, as the app published it.
+  string view_id = 1;
+  // Gateway to phone: the phone's own request id. In PushViewPart: the one of ViewRequested.
+  string request_id = 2;
+  // From 0, +1 a part of this request. A phone that sees a gap opens the view again.
+  uint64 seq = 3;
+  // The app's own content, at most 16 KiB.
+  bytes data = 4;
+  // On the last part only, without data. UNSHARED: not offered to this phone. CLOSED: complete,
+  // or closed by a side.
+  TerminalEnd end = 5;
+}
+
+message PublishViewsRequest {
+  // The network id.
+  string network = 1;
+  // The whole list, at most 128 views.
+  repeated PhoneView views = 2;
+  // The peer ids of the phones the views are for, at most 32. Empty: nobody.
+  repeated string phones = 3;
+}
+
+message PublishViewsResponse {}
+
+message PushViewPartRequest {
+  // The network id.
+  string network = 1;
+  // The part; its request_id says which phone gets it.
+  PhoneViewPart part = 2;
+  // Must equal part.view_id (it is the REST path's id).
+  string view_id = 3;
+}
+
+message PushViewPartResponse {
+  // False: the request is gone or the phone is too slow; stop.
+  bool accepted = 1;
+  // Why, when accepted is false.
+  TerminalEnd ended = 2;
+}
+
+// ViewRequested: a phone opened a view.
+message ViewRequested {
+  // The gateway's own id: every part for this phone carries it.
+  string request_id = 1;
+  string view_id = 2;
+  // As the phone sent them, each at most 128 bytes.
+  bool live = 3;
+  string before = 4;
+  string after = 5;
+  string item = 6;
+  // The phone, taken from the authenticated stream.
+  string from_peer = 7;
+  // Its stream goes through a relay: 16 KiB a second in place of 64.
+  bool relayed = 8;
+}
+
+// ViewReleased: a view request has ended.
+message ViewReleased {
+  string request_id = 1;
+  TerminalEnd end = 2;
 }
 
 // PhoneAgent is one agent the app holds: a tab with its state. Names and projects are the
@@ -793,6 +947,16 @@ message PhoneFrame {
     PhoneSignIn sign_in = 20;
     // What happened to it, gateway to phone.
     PhoneSignInResult sign_in_result = 21;
+    // What this phone may open, gateway to phone (RFC 0074): only to a phone the app named, on
+    // connect and on every change. A phone sends view_open only after it got this frame once on the
+    // stream: a gateway that does not know the field resets the stream.
+    PhoneViews views = 22;
+    // The phone opens a view, at most 1 KiB.
+    PhoneViewOpen view_open = 23;
+    // The phone closes a view request it opened, at most 1 KiB.
+    PhoneViewClose view_close = 24;
+    // One part of an open view, gateway to phone.
+    PhoneViewPart view_part = 25;
   }
 }
 

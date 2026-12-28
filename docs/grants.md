@@ -169,7 +169,9 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.p2p.v1.PhoneLinkService.PublishOffers` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.PublishShares` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.PublishStatus` | phone.link | write |
+| `ahto.p2p.v1.PhoneLinkService.PublishViews` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.PushTerminalFrame` | phone.link | write |
+| `ahto.p2p.v1.PhoneLinkService.PushViewPart` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.ResolveAnswer` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.ResolvePhoneRequest` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.WatchLink` | phone.link | write, stream |

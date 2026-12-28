@@ -231,3 +231,20 @@ func TestCallLogKeepsNoBlobOrComment(t *testing.T) {
 		t.Errorf("a retitle lost its arguments: %+v", calls[3])
 	}
 }
+
+// The call log keeps nothing of any call of the phone link: a call added later is covered too.
+func TestCallLogKeepsNothingOfThePhoneLink(t *testing.T) {
+	n := 0
+	for _, rpc := range CatalogRpcs() {
+		if !strings.HasPrefix(rpc.FullMethod(), "/ahto.p2p.v1.PhoneLinkService/") {
+			continue
+		}
+		n++
+		if !keepsNothing(rpc.Tool) {
+			t.Errorf("%s: the call log keeps its arguments", rpc.Tool)
+		}
+	}
+	if n < 13 {
+		t.Errorf("%d calls of the phone link in the catalog, want all 13", n)
+	}
+}

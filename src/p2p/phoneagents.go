@@ -166,6 +166,7 @@ func (h *PhoneHub) clearPublished() {
 	h.rebuildStatus() // the relay addresses stay: they are the gateway's, not the publisher's
 	h.set(&h.offers, emptyOffersFrame, false)
 	h.clearShares()
+	h.clearViews(p2pv1.TerminalEnd_TERMINAL_END_STOPPED, false)
 }
 
 // Agents is how many agents the table holds. It decodes the held frame: for tests and probes.
