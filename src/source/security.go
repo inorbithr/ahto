@@ -142,12 +142,14 @@ func (x *Security) FirstSync(ctx context.Context) (bool, advisory.Report, error)
 	return true, rep, err
 }
 
-// runSync is the one server-side sync path: it waits for the lake's write lock, runs
+// runSync is the one server-side sync path: it downloads, waits for the lake's write lock, runs
 // advisory.Sync, and refreshes the served state so the new tables are read at once.
 func (x *Security) runSync(ctx context.Context, feeds []advisory.Feed, offline bool, progress func(advisory.Progress)) (advisory.Report, error) {
-	return x.write(ctx, func(l *lake.Lake) (advisory.Report, error) {
-		return advisory.Sync(ctx, l, advisory.Options{Feeds: feeds, Offline: offline, Progress: progress})
-	})
+	o, err := advisory.Download(ctx, x.s.settings.FeedDir(), advisory.Options{Feeds: feeds, Offline: offline, Progress: progress})
+	if err != nil {
+		return advisory.Report{}, err
+	}
+	return x.write(ctx, func(l *lake.Lake) (advisory.Report, error) { return advisory.Sync(ctx, l, o) })
 }
 
 // write runs one change of the advisory tables under the lake's write lock and refreshes
