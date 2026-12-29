@@ -103,7 +103,7 @@ func SetupCommand() *ucli.Command {
 			&ucli.StringFlag{Name: "gateway-network", Usage: "with --owner-key, optional: also pin the network, the `sign-in fingerprint` that `ahto p2p network --network <n>` prints where the gateway runs (setting identity.gateway_network); the peer id alone already names one gateway"},
 			&ucli.StringFlag{Name: "agent-role", Value: "member", Usage: "with identity on, whose rights the agents' sessions carry: " + strings.Join(identity.AgentPresets(), ", ") + " (agent credentials, member reads only), a list of grants such as read,tasks.write, or owner (the node's key)"},
 			&ucli.BoolFlag{Name: "skills", Value: true, Usage: "copy ahto's skill to the agents' skill folders (--skills=false copies none)"},
-			&ucli.BoolFlag{Name: "remove", Usage: "take back what ahto setup wrote (the agents' ahto server, the tap's addresses, the skills) and leave what was changed since; with --agent, for that agent only"},
+			&ucli.BoolFlag{Name: "remove", Usage: "take back what ahto setup wrote (the agents' ahto server, the tap's addresses, the skills) and leave what was changed since; with --agent, for that agent only; with --skills=false, the servers only"},
 			&ucli.BoolFlag{Name: "dry-run", Usage: "say what would change and change nothing"},
 			&ucli.BoolFlag{Name: "bundle", Usage: "download the public crawl bundle (ahto bundle fetch) without asking"},
 			bundleURLFlag("bundle-url"),
@@ -116,8 +116,8 @@ func SetupCommand() *ucli.Command {
 			remove := cmd.Bool("remove")
 			if remove {
 				for _, f := range cmd.LocalFlagNames() {
-					if f != "remove" && f != "agent" && f != "dry-run" {
-						return fmt.Errorf("--remove goes with --agent and --dry-run only, not --%s", f)
+					if f != "remove" && f != "agent" && f != "dry-run" && f != "skills" {
+						return fmt.Errorf("--remove goes with --agent, --skills and --dry-run only, not --%s", f)
 					}
 				}
 			}
@@ -163,10 +163,10 @@ func SetupCommand() *ucli.Command {
 			if dir, err := identity.RemoteDir(); err == nil {
 				s.recordPath = filepath.Join(dir, "setup.json")
 			}
+			s.noSkills = !cmd.Bool("skills")
 			if remove {
 				return s.remove(cmd.StringSlice("agent"))
 			}
-			s.noSkills = !cmd.Bool("skills")
 			if t := strings.TrimSpace(cmd.String("tools")); t != "" {
 				if err := protocol.ValidateTools(t); err != nil {
 					return fmt.Errorf("--tools: %w", plain(err))

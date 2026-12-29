@@ -117,6 +117,7 @@ func (s *agentSetup) entryKey(agent, scope string) string {
 
 // remove takes back what setup wrote for the agents (only, or every one): their ahto server, the
 // tap's addresses and the skills. What was changed since, or was never setup's, stays and is named.
+// With noSkills (--skills=false) only the ahto servers go, as `ahto setup --skills=false` writes only them.
 func (s *agentSetup) remove(only []string) error {
 	if err := knownAgents(only); err != nil {
 		return err
@@ -142,6 +143,9 @@ func (s *agentSetup) remove(only []string) error {
 				errs = append(errs, err)
 				s.say("%s: %v", a, err)
 			}
+		}
+		if s.noSkills {
+			continue
 		}
 		if err := s.pointTap(a); err != nil {
 			errs = append(errs, err)

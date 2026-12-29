@@ -544,3 +544,7 @@ A key that setup admitted to a network is not removed: it is a membership, not a
 **Built.** `cli/setup_remove.go`, and in `cli/setup.go` one reader for the `ahto` entry of every agent (`entry`), which the
 proxy check and the helper check now use too. Tests in `cli/setup_remove_test.go`: the home folder after setup and
 `--remove` equals the one before, with and without sign-in.
+
+**2026-12-29, after 0.2.19: the servers alone.** `--remove --skills=false` takes out the agents' `ahto` servers and leaves the skills and the tap's
+addresses. Asked for by the terminal app: its switch turns the agents on with `--skills=false`, and turning them off took a skill the person had copied by hand and the
+tap's address with it. The two flags were refused together. Test: `TestSetupRemoveServersOnly`.

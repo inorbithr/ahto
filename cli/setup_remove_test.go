@@ -147,6 +147,52 @@ func TestSetupRemoveTakesBackWhatSetupWrote(t *testing.T) {
 	}
 }
 
+// --remove --skills=false takes out the servers and nothing else; a later --remove takes the rest.
+func TestSetupRemoveServersOnly(t *testing.T) {
+	s, out := removeSetup(t, "claude", "codex")
+	on := true
+	s.tap, s.tapAddr = &on, "127.0.0.1:7071"
+	before := under(t, s.home)
+	if err := s.setup(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	rest := func() map[string]string { // what is no agent's list of servers and not setup's record
+		files := under(t, s.home)
+		for p := range files {
+			if !strings.Contains(p, "skills") && p != filepath.Join(".claude", "settings.json") {
+				delete(files, p)
+			}
+		}
+		return files
+	}
+	written := rest()
+	s.noSkills = true
+	if err := s.remove(nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []string{"claude", "codex"} {
+		if e, err := s.entry(a, "user"); err != nil || len(e) > 0 {
+			t.Errorf("%s keeps its ahto server: %v, %v\n%s", a, e, err, out)
+		}
+	}
+	if got := rest(); len(written) < 3 || !reflect.DeepEqual(got, written) {
+		t.Errorf("the skills or the tap's address changed: %d files, want %d\n%s", len(got), len(written), out)
+	}
+	b, err := os.ReadFile(filepath.Join(s.home, ".codex", "config.toml"))
+	if err != nil || !strings.Contains(string(b), s.tapAddr) {
+		t.Errorf("Codex lost the tap's address: %v\n%s", err, b)
+	}
+	s.noSkills = false
+	if err := s.remove(nil); err != nil {
+		t.Fatal(err)
+	}
+	for p := range under(t, s.home) {
+		if _, ok := before[p]; !ok && strings.Contains(p, "skills") {
+			t.Errorf("%s stays after a whole --remove", p)
+		}
+	}
+}
+
 func TestSetupRemoveLeavesWhatWasChanged(t *testing.T) {
 	s, out := removeSetup(t, "claude", "codex")
 	if err := s.setup(t.Context(), nil); err != nil {
