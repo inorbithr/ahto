@@ -52,10 +52,9 @@ the default list: call them directly with `repository`, `commit`, `name`, `path`
 `diff` and `limit` as top-level arguments, as in the examples below (the word after `json`
 names the tool). `function_call` also reaches them, but it is not needed.
 
-1. `explain_symbol` with `name` (`Type.Method`, `pkg.Func` or a name; `path` narrows it)
-   answers the definition, doc, callers, callees and tests, one `section` column per kind.
-   Name up to 8 at once (`"Parse, Counts"`); `section` adds `code`, `history` or `owner`
-   (`all,code` for everything). Before editing `Server.Close`:
+1. `explain_symbol` with `name` (`Type.Method`, `pkg.Func`, up to 8 at once: `"Parse, Counts"`;
+   `path` narrows it) answers the definition, doc, callers, callees and tests by `section`, which
+   adds `code`, `history` or `owner` (`all,code` for everything). Before editing `Server.Close`:
 
    ```json explain_symbol
    {"repository": "<id>", "name": "Server.Close"}
