@@ -711,6 +711,8 @@ func (r *Repo) HeadUsesOf(commit git.OID, use Use, in func(path string) bool) (o
 // rewrites calls, symbol_refs and symbols without a new snapshot, so the warm-up builds it
 // again for the new state, and a read until then scans as without it.
 func (r *Repo) KeepFrom(old *Repo) {
+	// Both are compared: a repository removed and crawled again can come back with the same snapshot id
+	// (a hash of its refs) and fewer commits, and only its new id keeps the old names from it.
 	if old == nil || old == r || old.Row.RepoID != r.Row.RepoID || old.Snapshot != r.Snapshot {
 		return
 	}

@@ -790,6 +790,13 @@ A second round on golang/go, with other work on the machine, gave 67 and 82 ms f
 The answers are the same: 400 names of functions that fix commits of golang/go changed, 227 of them with security rows, and
 81 names of ahto, 51 with such rows, each asked with the section alone and with all of them.
 
+**Files that moved.** The history of a file goes on at the path it had before a move (ADR 0050). A fix from before the move is
+found by today's path too: when the fix commits are kept, each path they changed is followed through the moves the lake holds, by the
+same rule. golang/go has 7,058 of them among 404,749 changes, and finding them takes less than 0.1 s in the background. The kept
+paths do not say when a file was at a path. They only decide which history is read, and that history knows it. With both changes,
+again in turns on golang/go: one name with all sections 189 and 196 ms without the kept paths in two rounds, 74 and 81 with them; eight names 700
+and 708 against 229 and 239. The answers to the same 962 questions are the same as those from the whole history.
+
 **Tried and left out**: the calls of the head in the order of the called name. In memory it took 6 ms off a question about ahto, but
 the calls of a large head do not fit there. As a file beside the lake it took nothing off for ahto and 3 to 4 of 37 ms for
 golang/go. That is too little for what it adds.

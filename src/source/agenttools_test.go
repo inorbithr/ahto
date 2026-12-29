@@ -2806,6 +2806,89 @@ func TestSecurityReadsTheFixCommitsOnly(t *testing.T) {
 	}
 }
 
+// TestSecurityFollowsMovedFiles: a fix from before the file was moved is a security row of the symbol,
+// whatever sections are asked for, and a fix of another file that stood at one of its paths is none.
+func TestSecurityFollowsMovedFiles(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	file := func(body string) string { return "package a\n\nfunc Parse(n int) int { return " + body + " }\n" }
+	fix := func(w, path, body, id string) { gittest.Commit(t, w, path, file(body), "fix "+id+" in Parse") }
+	move := func(w, from, to string) {
+		gittest.Git(t, w, "mv", from, to)
+		gittest.Git(t, w, "commit", "-q", "-m", "move")
+	}
+	for name, c := range map[string]struct {
+		build func(w string)
+		want  string
+	}{
+		"no fix after the move": {func(w string) {
+			fix(w, "old/a.go", "n + 1", "CVE-2024-0001")
+			move(w, "old", "new")
+		}, "CVE-2024-0001"},
+		"one before and one after": {func(w string) {
+			fix(w, "old/a.go", "n + 1", "CVE-2024-0001")
+			move(w, "old", "new")
+			fix(w, "new/a.go", "n + 2", "CVE-2024-0002")
+		}, "CVE-2024-0001 CVE-2024-0002"},
+		"moved twice, with a fix at each path": {func(w string) {
+			fix(w, "old/a.go", "n + 1", "CVE-2024-0001")
+			move(w, "old", "mid")
+			fix(w, "mid/a.go", "n + 2", "CVE-2024-0002")
+			move(w, "mid", "new")
+			fix(w, "new/a.go", "n + 3", "CVE-2024-0003")
+		}, "CVE-2024-0001 CVE-2024-0002 CVE-2024-0003"},
+		"moved away and back": {func(w string) {
+			fix(w, "old/a.go", "n + 1", "CVE-2024-0001")
+			move(w, "old", "new")
+			fix(w, "new/a.go", "n + 2", "CVE-2024-0002")
+			move(w, "new", "old")
+		}, "CVE-2024-0001 CVE-2024-0002"},
+		"another file stood there before": {func(w string) {
+			fix(w, "new/a.go", "n + 7", "CVE-2024-0009")
+			gittest.Git(t, w, "rm", "-q", "new/a.go")
+			gittest.Git(t, w, "commit", "-q", "-m", "remove it")
+			fix(w, "old/a.go", "n + 1", "CVE-2024-0001")
+			move(w, "old", "new")
+		}, "CVE-2024-0001"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := gittest.Init(t)
+			gittest.Commit(t, w, "old/a.go", file("n"), "first")
+			c.build(w)
+			gittest.Git(t, w, "tag", "v1")
+			f := serveParsed(t, w)
+			st, release, err := f.srv.acquire(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			ask := func(section string) string {
+				rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": "Parse", "section": section})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got []string
+				for _, row := range rows {
+					if row["section"] == "security" {
+						got = append(got, row["name"])
+					}
+				}
+				slices.Sort(got)
+				return strings.Join(got, " ")
+			}
+			for _, r := range st.repos {
+				if err := keepFixes(t.Context(), r); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, section := range []string{"history,security", "security", "definition,security", ""} {
+				if got := ask(section); got != c.want {
+					t.Errorf("section %q: %s, want %s", section, got, c.want)
+				}
+			}
+		})
+	}
+}
+
 // TestSwiftBareCalls: a method called with no receiver from another file is linked when the caller
 // is of its type (an extension) or inherits from it, and to no other type's method of the name.
 func TestSwiftBareCalls(t *testing.T) {

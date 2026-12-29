@@ -100,3 +100,19 @@ ORDER BY 1, 3`, args...)
 	}
 	return out, nil
 }
+
+// movesSQL is every move of a file without an edit in the history the lake holds, by the rule of movedFrom: the
+// path it had (was) and the one it got (now).
+const movesSQL = `WITH gone AS (SELECT DISTINCT commit_oid, old_oid AS blob, path, parse_filename(path) AS file FROM changes WHERE status = 'D' AND path IS NOT NULL),
+del AS (SELECT *, count(*) OVER (PARTITION BY commit_oid, blob) AS n, count(*) OVER (PARTITION BY commit_oid, blob, file) AS same FROM gone)
+SELECT DISTINCT d.path AS was, a.path AS now FROM changes a JOIN del d ON d.commit_oid = a.commit_oid AND d.blob = a.new_oid
+WHERE a.status = 'A' AND (d.n = 1 OR d.same = 1 AND d.file = parse_filename(a.path))`
+
+// PathsSinceSQL is, for the commits of a query of commit_oid, each path they changed and each path a file at it was
+// moved to since, as commit_oid and path. It does not ask when a file was at a path, so it can name a commit
+// that changed another file there before: whoever reads the history of the path (ChangesOfFilesQuery) finds that out.
+func (r *Repo) PathsSinceSQL(commits string) string {
+	return `WITH RECURSIVE mv AS MATERIALIZED (` + movesSQL + `), went AS (` + r.ChangedPathsSQL(commits) + `
+  UNION SELECT went.commit_oid, mv.now FROM went JOIN mv ON mv.was = went.path)
+SELECT commit_oid, path FROM went`
+}

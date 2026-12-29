@@ -28,11 +28,11 @@ var keptFixes = lrucache.NewWith(lrucache.Options[headFixes]{Entries: 1024, Byte
 // headFixes is the fix commits of a head.
 type headFixes struct {
 	sql   string              // a query of them, "" when they were too many to keep
-	paths map[string][]string // the ones that changed each path, nil when those were too many
+	paths map[string][]string // the ones that changed each path or one its file was moved from, nil when those were too many
 }
 
 // maxFixPaths is the most paths kept of a head's fix commits, each commit's counted.
-const maxFixPaths = 32 << 10
+const maxFixPaths = 64 << 10
 
 // maxKeptFixes is the most bytes of fix commits kept for a repository. They are written into the
 // query as constants, and reading those takes time too: 39 KB took 7 ms. One with more reads the
@@ -109,7 +109,7 @@ FROM (`+fixesSQL("SELECT commit_oid FROM repo_commits WHERE repo_id = ?")+`)`, [
 		h.paths = map[string][]string{}
 		if len(rows) > 0 {
 			n, ids := 0, map[string]string{} // each commit's id is held once
-			err := r.Each(ctx, `SELECT DISTINCT path, commit_oid FROM (`+r.ChangedPathsSQL("SELECT commit_oid FROM ("+from+")")+`) LIMIT `+strconv.Itoa(maxFixPaths+1), nil, func(row []any) error {
+			err := r.Each(ctx, `SELECT DISTINCT path, commit_oid FROM (`+r.PathsSinceSQL("SELECT commit_oid FROM ("+from+")")+`) LIMIT `+strconv.Itoa(maxFixPaths+1), nil, func(row []any) error {
 				n++
 				p, _ := row[0].(string)
 				c, ok := row[1].(string)
@@ -134,9 +134,9 @@ FROM (`+fixesSQL("SELECT commit_oid FROM repo_commits WHERE repo_id = ?")+`)`, [
 	return nil
 }
 
-// fixesIn is the fix commits of the head c that changed one of paths, and the paths they changed: a
-// symbol defined in none of those has no security rows, and of its history in the others only these
-// commits can be one. ok is false when they are not known.
+// fixesIn is the fix commits of the head c that changed one of paths, also before the file was moved
+// there, and the paths of these: a symbol defined in none of them has no security rows, and of its history
+// in them only these commits can be one. ok is false when they are not known.
 func fixesIn(ctx context.Context, r *query.Repo, c git.OID, paths []string) (commits, in []string, ok bool) {
 	key, err := fixesKey(ctx, r, c)
 	if err != nil || key == "" {
