@@ -34,9 +34,9 @@ const (
 	maxCodeDefLines = 120
 	maxCodeDefBytes = 16 << 10
 	maxCodeLines    = 400
-	// explainForm is in explain_symbol's version: it changes with the form of the answer,
+	// explainForm is in explain_symbol's version: it changes with the form of the answer or what it counts,
 	// so an answer kept in an older form is not served.
-	explainForm = "2\x00"
+	explainForm = "3\x00"
 )
 
 // explainVersion is what explain_symbol's kept answers are of, beside the repository.
