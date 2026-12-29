@@ -103,10 +103,10 @@ ORDER BY 1, 3`, args...)
 
 // movesSQL is every move of a file without an edit in the history the lake holds, by the rule of movedFrom: the
 // path it had (was) and the one it got (now).
-const movesSQL = `WITH gone AS (SELECT DISTINCT commit_oid, old_oid AS blob, path, parse_filename(path) AS file FROM changes WHERE status = 'D' AND path IS NOT NULL),
+const movesSQL = `WITH gone AS (SELECT DISTINCT commit_oid, old_oid AS blob, path, parse_filename(path, false, 'forward_slash') AS file FROM changes WHERE status = 'D' AND path IS NOT NULL),
 del AS (SELECT *, count(*) OVER (PARTITION BY commit_oid, blob) AS n, count(*) OVER (PARTITION BY commit_oid, blob, file) AS same FROM gone)
 SELECT DISTINCT d.path AS was, a.path AS now FROM changes a JOIN del d ON d.commit_oid = a.commit_oid AND d.blob = a.new_oid
-WHERE a.status = 'A' AND (d.n = 1 OR d.same = 1 AND d.file = parse_filename(a.path))`
+WHERE a.status = 'A' AND (d.n = 1 OR d.same = 1 AND d.file = parse_filename(a.path, false, 'forward_slash'))`
 
 // PathsSinceSQL is, for the commits of a query of commit_oid, each path they changed and each path a file at it was
 // moved to since, as commit_oid and path. It does not ask when a file was at a path, so it can name a commit

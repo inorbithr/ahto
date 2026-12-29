@@ -96,7 +96,9 @@ functions like `SplitN` in `src/bytes/bytes.go`, last changed by someone else in
 Measured on golang/go with its whole history, 60 functions of `src` picked by hash, 0.2.19 and this change in turn on
 clones of one lake: 4 have a longer history and 11 other owners, none a shorter history, no errors. The owners that
 changed are the ones the older history names. `section=history,owner`, 54 names after 6 to warm up: middle 65 ms before,
-83 now; nine of ten 93 and 120; worst 411 and 321. An answer that asks for neither section reads nothing more.
+83 now; nine of ten 93 and 120; worst 411 and 321. The security section
+reads the older paths too when a fix changed one of the files, and an answer with all sections has it: with this change alone
+one name with all sections took about 190 ms on golang/go, before it about 146. ADR 0061 (2026-12-30) takes that back.
 
 nodejs/node with its whole history (551,743 file versions), the same way: 1 of 60 has a longer history and another owner;
 middle 85 ms before, 95 now; nine of ten 144 and 162; worst 291 and 277. Names that stand in many files, one question

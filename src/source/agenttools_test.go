@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -2811,49 +2812,64 @@ func TestSecurityReadsTheFixCommitsOnly(t *testing.T) {
 func TestSecurityFollowsMovedFiles(t *testing.T) {
 	duckdbtest.NeedArrow(t)
 	file := func(body string) string { return "package a\n\nfunc Parse(n int) int { return " + body + " }\n" }
-	fix := func(w, path, body, id string) { gittest.Commit(t, w, path, file(body), "fix "+id+" in Parse") }
-	move := func(w, from, to string) {
+	fix := func(t *testing.T, w, path, body, id string) {
+		gittest.Commit(t, w, path, file(body), "fix "+id+" in Parse")
+	}
+	move := func(t *testing.T, w, from, to string) {
 		gittest.Git(t, w, "mv", from, to)
 		gittest.Git(t, w, "commit", "-q", "-m", "move")
 	}
 	for name, c := range map[string]struct {
-		build func(w string)
+		build func(t *testing.T, w string)
 		want  string
 	}{
-		"no fix after the move": {func(w string) {
-			fix(w, "old/a.go", "n + 1", "CVE-2024-0001")
-			move(w, "old", "new")
+		"no fix after the move": {func(t *testing.T, w string) {
+			fix(t, w, "old/a.go", "n + 1", "CVE-2024-0001")
+			move(t, w, "old", "new")
 		}, "CVE-2024-0001"},
-		"one before and one after": {func(w string) {
-			fix(w, "old/a.go", "n + 1", "CVE-2024-0001")
-			move(w, "old", "new")
-			fix(w, "new/a.go", "n + 2", "CVE-2024-0002")
+		"one before and one after": {func(t *testing.T, w string) {
+			fix(t, w, "old/a.go", "n + 1", "CVE-2024-0001")
+			move(t, w, "old", "new")
+			fix(t, w, "new/a.go", "n + 2", "CVE-2024-0002")
 		}, "CVE-2024-0001 CVE-2024-0002"},
-		"moved twice, with a fix at each path": {func(w string) {
-			fix(w, "old/a.go", "n + 1", "CVE-2024-0001")
-			move(w, "old", "mid")
-			fix(w, "mid/a.go", "n + 2", "CVE-2024-0002")
-			move(w, "mid", "new")
-			fix(w, "new/a.go", "n + 3", "CVE-2024-0003")
+		"moved twice, with a fix at each path": {func(t *testing.T, w string) {
+			fix(t, w, "old/a.go", "n + 1", "CVE-2024-0001")
+			move(t, w, "old", "mid")
+			fix(t, w, "mid/a.go", "n + 2", "CVE-2024-0002")
+			move(t, w, "mid", "new")
+			fix(t, w, "new/a.go", "n + 3", "CVE-2024-0003")
 		}, "CVE-2024-0001 CVE-2024-0002 CVE-2024-0003"},
-		"moved away and back": {func(w string) {
-			fix(w, "old/a.go", "n + 1", "CVE-2024-0001")
-			move(w, "old", "new")
-			fix(w, "new/a.go", "n + 2", "CVE-2024-0002")
-			move(w, "new", "old")
+		"moved away and back": {func(t *testing.T, w string) {
+			fix(t, w, "old/a.go", "n + 1", "CVE-2024-0001")
+			move(t, w, "old", "new")
+			fix(t, w, "new/a.go", "n + 2", "CVE-2024-0002")
+			move(t, w, "new", "old")
 		}, "CVE-2024-0001 CVE-2024-0002"},
-		"another file stood there before": {func(w string) {
-			fix(w, "new/a.go", "n + 7", "CVE-2024-0009")
+		"two files with one text move together": {func(t *testing.T, w string) {
+			gittest.Commit(t, w, "old/b.go", file("n + 1"), "twin")
+			fix(t, w, "old/a.go", "n + 1", "CVE-2024-0001")
+			move(t, w, "old", "new")
+		}, "CVE-2024-0001"},
+		"a backslash in the name of the other": {func(t *testing.T, w string) {
+			if runtime.GOOS == "windows" {
+				t.Skip("no such file name there")
+			}
+			gittest.Commit(t, w, "old/x\\a.go", file("n + 1"), "twin")
+			fix(t, w, "old/a.go", "n + 1", "CVE-2024-0001")
+			move(t, w, "old", "new")
+		}, "CVE-2024-0001"},
+		"another file stood there before": {func(t *testing.T, w string) {
+			fix(t, w, "new/a.go", "n + 7", "CVE-2024-0009")
 			gittest.Git(t, w, "rm", "-q", "new/a.go")
 			gittest.Git(t, w, "commit", "-q", "-m", "remove it")
-			fix(w, "old/a.go", "n + 1", "CVE-2024-0001")
-			move(w, "old", "new")
+			fix(t, w, "old/a.go", "n + 1", "CVE-2024-0001")
+			move(t, w, "old", "new")
 		}, "CVE-2024-0001"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := gittest.Init(t)
 			gittest.Commit(t, w, "old/a.go", file("n"), "first")
-			c.build(w)
+			c.build(t, w)
 			gittest.Git(t, w, "tag", "v1")
 			f := serveParsed(t, w)
 			st, release, err := f.srv.acquire(t.Context())
