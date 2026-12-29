@@ -544,12 +544,28 @@ func TestSyncPushWhileContinuationQueued(t *testing.T) {
 	gittest.Commit(t, long, "f.go", "package p\n", "c")
 	short := gittest.Init(t)
 	gittest.Commit(t, short, "s.go", "package s\n", "x")
-	y, err := New(settings(t), Options{Version: "test", Logger: zerolog.Nop(), Tick: time.Hour, LockWait: time.Second, ParseSlice: 1})
+	y, err := New(settings(t), Options{Version: "test", Logger: zerolog.Nop(), Tick: time.Hour, LockWait: time.Second, ParseSlice: 1,
+		Watch: -1}) // the commits below must not queue a sync of their own
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(y.Close)
 	y.AllowLocal(true)
+	// The second job stops at a slice end while the first one waits to continue, until release:
+	// the push reaches a waiting job however late this goroutine runs.
+	release := make(chan struct{})
+	y.afterSlice = func() {
+		y.mu.Lock()
+		waits := slices.ContainsFunc(y.order, func(id string) bool { return y.jobs[id].State == StateQueued && y.jobs[id].resume })
+		y.mu.Unlock()
+		if !waits {
+			return
+		}
+		select {
+		case <-release:
+		case <-y.ctx.Done():
+		}
+	}
 	y.Start()
 	a, _ := y.Add(AddRequest{URL: long})
 	wait(t, y, a.ID)
@@ -563,7 +579,9 @@ func TestSyncPushWhileContinuationQueued(t *testing.T) {
 	}
 	rs, _ := y.Find(t.Context(), short)
 	rl, _ := y.Find(t.Context(), long)
-	// The long repository first, so it finds the other one queued and yields.
+	// The long repository first, so it finds the other one queued and yields. The write slot
+	// is taken until both are queued: the first job cannot end before there is a second one.
+	y.write <- struct{}{}
 	ja, err := y.Sync(t.Context(), rl.RepoID)
 	if err != nil {
 		t.Fatal(err)
@@ -572,10 +590,12 @@ func TestSyncPushWhileContinuationQueued(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	<-y.write
 	waitQueuedContinuation(t, y, ja.ID)
 	if j, err := y.follow(rl, TriggerWebhook); err != nil || j.ID != ja.ID {
 		t.Fatalf("follow got %s (%v), want the waiting job %s", j.ID, err, ja.ID)
 	}
+	close(release)
 	_, steps := watch(t, y, ja.ID)
 	wait(t, y, jb.ID)
 	var last int64
