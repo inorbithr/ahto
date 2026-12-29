@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
+	"github.com/inorbithr/ahto/src/filelock"
 	"github.com/inorbithr/ahto/src/internal/httpcache"
 	"github.com/inorbithr/ahto/src/lake"
 )
@@ -31,6 +33,9 @@ type Options struct {
 
 	fetched map[string]fetched // what Download got, by feed name
 }
+
+// lockWait is how long a download waits for another one to end.
+const lockWait = 30 * time.Minute
 
 type fetched struct {
 	httpcache.Copy
@@ -72,6 +77,16 @@ func Download(ctx context.Context, dir string, o Options) (Options, error) {
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return o, err
+	}
+	// One download at a time: a copy and its ETag are two files, and the second one to come gets
+	// "not modified" for what the first one got.
+	lock, err := os.OpenFile(filepath.Join(dir, "download.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return o, err
+	}
+	defer func() { _ = lock.Close() }() // closing releases the lock
+	if err := filelock.Lock(ctx, lock, lockWait); err != nil {
+		return o, fmt.Errorf("advisory: another download of the feeds is running: %w", err)
 	}
 	o.fetched = map[string]fetched{}
 	for _, f := range o.feeds() {
@@ -198,6 +213,10 @@ func Sync(ctx context.Context, l *lake.Lake, o Options) (Report, error) {
 		if !ok {
 			if c.Copy, ok = httpcache.Local(dir, source(f)); !ok {
 				c.Status, c.Err = httpcache.Failed, errors.New("no copy kept; sync once online")
+			}
+		} else if c.Path == "" { // another sync may have got it since
+			if kept, ok := httpcache.Local(dir, source(f)); ok {
+				c.Path, c.Meta = kept.Path, kept.Meta
 			}
 		}
 		var n int64

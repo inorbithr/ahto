@@ -1509,14 +1509,19 @@ ahto process is writing this lake", and a crawl by the gateway waited. Found on 
 `advisory.Download` now gets the feeds into `feeds/` with no lake open, and `advisory.Sync` takes what it got and holds the lock
 only to read the copies and write the tables. The first sync, `SyncAdvisories` and `ahto security sync` all go this way.
 
-- *Two syncs at the same time* may both download. Each file is put in its place whole, and the second asks with the ETag, so it
-  gets "not modified" once the first is done.
+- *Two syncs at the same time* take turns to download (`feeds/download.lock`), and the second gets "not modified". The lake's lock
+  did that before. A copy and its ETag are two files, so two downloads at once could leave the old copy under the new ETag.
+- *A feed that could not be got* and has no copy is looked for once more when the lake is locked: another sync may have got it since,
+  and a sync replaces the tables whole.
 - *`ahto security sync` while another process writes* now downloads and then says that the lake is locked; before it said so at once.
   The copies are kept, so the next one is quick.
 - *The progress* names all downloads first and then each feed as it is read. The phases have the same names.
 
-Reading the feeds into the tables still holds the lock. `ahto deps sync` still asks its registries while it holds it.
+With the real feeds on a new gateway (359 MB, 320,570 advisories, four processors, load average about 20) the download took 102 s and
+storing them 14 s. Three crawls during the download were taken. **In those 14 s a crawl by the command line is still refused**, where it was
+refused for all 116 s before. `ahto deps sync` still asks its registries while it holds the lock.
 
 **Tests**: `TestFirstSyncDownloadsBeforeTheLock` holds a feed back, crawls a new commit meanwhile, and finds the feed's rows after it.
+`TestFailedDownloadThenAnotherSync` and `TestDownloadsTakeTurns` are the two syncs at the same time.
 
 **Hot path**: none of a question's. A sync runs once at the first start and when it is asked for.
