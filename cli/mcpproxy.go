@@ -246,11 +246,15 @@ func writeNullError(out io.Writer, code int, msg string) {
 // That is refused the same way, but the call is repeated only when fresh headers carry a
 // new session: the gateway refused it before it ran, and the same headers would be refused
 // again. At most one repeat per call.
+//
+// The headers stay in use until there are new ones: one refusal, or a sign-in that fails, must
+// not cost a session the gateway still knows.
 func (p *mcpProxy) exchange(ctx context.Context, msg []byte, out io.Writer) error {
 	var old map[string]string // the headers the refused answer was made under
 	var heldMsg []byte
+	refused := false // the headers in use were refused in this call
 	for try := 0; ; try++ {
-		if p.hdr == nil {
+		if p.hdr == nil || refused {
 			if err := p.signIn(ctx); err != nil {
 				return err
 			}
@@ -287,15 +291,15 @@ func (p *mcpProxy) exchange(ctx context.Context, msg []byte, out io.Writer) erro
 		p.markUp()
 		if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound) && try == 0 {
 			_ = resp.Body.Close()
-			p.hdr, p.session = nil, ""
+			refused, p.session = true, ""
 			continue
 		}
-		refused, err := p.relay(resp, out, try == 0)
+		held, err := p.relay(resp, out, try == 0)
 		_ = resp.Body.Close()
-		if refused == nil || err != nil {
+		if held == nil || err != nil {
 			return err
 		}
-		heldMsg, old, p.hdr, p.session = refused, p.hdr, nil, ""
+		heldMsg, old, refused, p.session = held, p.hdr, true, ""
 	}
 }
 

@@ -499,7 +499,8 @@ one that points elsewhere is left alone.
 
 `ahto mcp-proxy` stays connected through a gateway restart, so an agent tab or an app that runs
 it as its MCP command does not have to be restarted. When the gateway refuses its session (401,
-403, 404, or the unauthenticated tool result) it signs in again and repeats the call once. When
+403, 404, or the unauthenticated tool result) it signs in again and repeats the call once; when
+that sign-in fails, the session it has stays in use for the next call. When
 the gateway does not answer, a call waits up to 20 seconds with a growing pause, then gets one
 error that says what is down, since when and that the proxy keeps trying (a tool call that may
 already have reached the gateway is not repeated). Started while the gateway is down, it
