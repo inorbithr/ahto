@@ -517,3 +517,16 @@ Diagram: none (tests only, nothing between parts changed)
   are kept per test: they were kept per session label, and most tests use the same labels.
 - Measured on an Apple M4 Pro with other work on it, whole package: 65 s before; 57 s with two at once,
   31 s with four.
+- On Windows that alone was not enough: 311 s in the pull request's own run. A run with each test's time, on
+  a branch that is not merged, showed that all tests are slow, not one: each makes a new store, and that
+  runs every migration, which waits for the disk each time. So a test now starts from a copy of an empty
+  store that is made once in a run (`newPath`). `TestNewPathIsANewStore` holds that a copy has the schema
+  `Open` makes and that two copies are two nodes.
+
+  | src/task on `windows-2025`, 4 cores | test files on C: (as today) | on D: |
+  |---|---|---|
+  | before | 429 s | 250 s |
+  | in parallel | 306 s | 187 s |
+  | in parallel, from a copy | 96 s | 100 s |
+
+  One run of each. With the copy the disk makes no difference any more, so the workflow stays as it is.
