@@ -992,6 +992,13 @@
   },
   {
     "tag": "monitor",
+    "name": "UpdateMonitor",
+    "method": "PATCH",
+    "path": "/v1/monitors/{id}",
+    "description": "Changes the fields update_mask names, to their values in monitor, and answers the monitor\nas it is now. paused: true pauses it, false goes on. The history stays, also with\nanother interval, but for another target it starts anew: the old one is deleted. After a\nchange of the target or of what passes, the health is unknown until the next check, which\ncomes within one interval, as after AddMonitor. Errors:\nINVALID_ARGUMENT for an empty mask, a field that cannot be changed (the kind: add\nanother monitor) and a value AddMonitor refuses;\nNOT_FOUND; ALREADY_EXISTS for a name in use; FAILED_PRECONDITION for a monitor a config\nfile defines (edit it there), and as AddMonitor for private and for settings that cannot\nbe saved."
+  },
+  {
+    "tag": "monitor",
     "name": "WatchMonitors",
     "method": "GET",
     "path": "/v1/monitors:watch",

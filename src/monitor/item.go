@@ -136,6 +136,21 @@ func invalid(format string, a ...any) error {
 	return status.Errorf(codes.InvalidArgument, "monitor: "+format, a...)
 }
 
+// room is how many samples Retention holds at the interval of it.
+func (it *Item) room() uint32 { return uint32(Retention/time.Second) / uint32(it.IntervalSecs) }
+
+// targetHash names the target in the history file; never 0.
+func (it *Item) targetHash() uint32 { return max(fnv32(it.Target), 1) }
+
+// judgesAs reports whether a check of it and one of o would be the same check with the same verdict.
+func (it *Item) judgesAs(o *Item) bool {
+	return it.Kind == o.Kind && it.Target == o.Target && it.TimeoutMS == o.TimeoutMS && it.ExpectStatus == o.ExpectStatus &&
+		it.MaxMS == o.MaxMS && it.FailAfter == o.FailAfter && it.Private == o.Private
+}
+
+// maxRing is the most of it: at the shortest interval.
+const maxRing = uint32(Retention/time.Second) / MinInterval
+
 // later reports whether it is of a kind only a later ahto runs.
 func (it *Item) later() bool { return it.Kind == kindGRPC }
 

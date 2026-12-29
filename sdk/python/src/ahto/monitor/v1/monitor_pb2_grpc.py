@@ -6,7 +6,7 @@ from ahto.monitor.v1 import monitor_pb2 as ahto_dot_monitor_dot_v1_dot_monitor__
 
 
 class MonitorServiceStub:
-    """MonitorService lists, adds and removes monitors and reads their runs.
+    """MonitorService lists, adds, changes and removes monitors and reads their runs.
     """
 
     def __init__(self, channel):
@@ -29,6 +29,11 @@ class MonitorServiceStub:
                 '/ahto.monitor.v1.MonitorService/AddMonitor',
                 request_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.AddMonitorRequest.SerializeToString,
                 response_deserializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.AddMonitorResponse.FromString,
+                _registered_method=True)
+        self.UpdateMonitor = channel.unary_unary(
+                '/ahto.monitor.v1.MonitorService/UpdateMonitor',
+                request_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.UpdateMonitorRequest.SerializeToString,
+                response_deserializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.UpdateMonitorResponse.FromString,
                 _registered_method=True)
         self.RemoveMonitor = channel.unary_unary(
                 '/ahto.monitor.v1.MonitorService/RemoveMonitor',
@@ -68,7 +73,7 @@ class MonitorServiceStub:
 
 
 class MonitorServiceServicer:
-    """MonitorService lists, adds and removes monitors and reads their runs.
+    """MonitorService lists, adds, changes and removes monitors and reads their runs.
     """
 
     def ListMonitors(self, request, context):
@@ -94,6 +99,22 @@ class MonitorServiceServicer:
         FAILED_PRECONDITION when monitors.max is reached, when private is set but
         monitors.allow_private is off, and when settings cannot be saved (public mode, no saved
         settings file); ALREADY_EXISTS for a name in use.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def UpdateMonitor(self, request, context):
+        """Changes the fields update_mask names, to their values in monitor, and answers the monitor
+        as it is now. paused: true pauses it, false goes on. The history stays, also with
+        another interval, but for another target it starts anew: the old one is deleted. After a
+        change of the target or of what passes, the health is unknown until the next check, which
+        comes within one interval, as after AddMonitor. Errors:
+        INVALID_ARGUMENT for an empty mask, a field that cannot be changed (the kind: add
+        another monitor) and a value AddMonitor refuses;
+        NOT_FOUND; ALREADY_EXISTS for a name in use; FAILED_PRECONDITION for a monitor a config
+        file defines (edit it there), and as AddMonitor for private and for settings that cannot
+        be saved.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -188,6 +209,11 @@ def add_MonitorServiceServicer_to_server(servicer, server):
                     request_deserializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.AddMonitorRequest.FromString,
                     response_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.AddMonitorResponse.SerializeToString,
             ),
+            'UpdateMonitor': grpc.unary_unary_rpc_method_handler(
+                    servicer.UpdateMonitor,
+                    request_deserializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.UpdateMonitorRequest.FromString,
+                    response_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.UpdateMonitorResponse.SerializeToString,
+            ),
             'RemoveMonitor': grpc.unary_unary_rpc_method_handler(
                     servicer.RemoveMonitor,
                     request_deserializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.RemoveMonitorRequest.FromString,
@@ -232,7 +258,7 @@ def add_MonitorServiceServicer_to_server(servicer, server):
 
  # This class is part of an EXPERIMENTAL API.
 class MonitorService:
-    """MonitorService lists, adds and removes monitors and reads their runs.
+    """MonitorService lists, adds, changes and removes monitors and reads their runs.
     """
 
     @staticmethod
@@ -306,6 +332,33 @@ class MonitorService:
             '/ahto.monitor.v1.MonitorService/AddMonitor',
             ahto_dot_monitor_dot_v1_dot_monitor__pb2.AddMonitorRequest.SerializeToString,
             ahto_dot_monitor_dot_v1_dot_monitor__pb2.AddMonitorResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def UpdateMonitor(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.monitor.v1.MonitorService/UpdateMonitor',
+            ahto_dot_monitor_dot_v1_dot_monitor__pb2.UpdateMonitorRequest.SerializeToString,
+            ahto_dot_monitor_dot_v1_dot_monitor__pb2.UpdateMonitorResponse.FromString,
             options,
             channel_credentials,
             insecure,

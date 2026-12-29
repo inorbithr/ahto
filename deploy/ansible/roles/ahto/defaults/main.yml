@@ -70,6 +70,7 @@ ahto_rpcs_deny:
   - security.SyncAdvisories
   # Monitors on the demo are config data (monitors.items); the writes stay off.
   - monitor.AddMonitor
+  - monitor.UpdateMonitor
   - monitor.RemoveMonitor
 
 # --- limits (the demo's) ---

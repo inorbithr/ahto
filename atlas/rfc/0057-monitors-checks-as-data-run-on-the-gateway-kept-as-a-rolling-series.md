@@ -174,7 +174,7 @@ Diagram: art-cdc370e54568a92da349
 - The fan-out is an atomic pointer to a copy-on-write list. With no watcher `emit` is one atomic load, so the scheduler and `record` add no lock, clock read or allocation (events are values copied into queues). A watcher registers before it reads the snapshot, so nothing is lost; a run in between may be in both.
 - Slow client, as the phone link: a queue of 256, a non-blocking offer, and a full queue closes the watcher's `cut` channel once. The stream then ends with `RESOURCE_EXHAUSTED` and the reason `watcher_too_slow` (`protocol.ReasonStatus`), and the client reconnects for a snapshot. The scheduler's worker never waits.
 - One-id watch is filtered at the offer, so another monitor's events do not fill its queue; it ends after its `removed` event.
-- A `changed` event means health moved; there is no edit rpc, so nothing else about a monitor changes.
+- A `changed` event means health moved, or that `UpdateMonitor` changed the monitor (since 29 December 2026).
 
 **Built.** Proto, `src/monitor/watch.go` (fan-out), `Runner.keep`, `Ring.Latest`, `Service.WatchMonitors`, one shared `sampleRun` for `ListRuns` and the snapshot, tests in `src/monitor/watch_test.go` (scheduled run, run once marked, add, change, remove, one-id filter, snapshot, slow-client cut that leaves the scheduler running, public-gateway target hiding, grants, zero allocations with no watcher), `docs/monitors.md`. Benches against the base branch (Apple M-series, `-count=3`): `ScanDue64` ~109 to 130 µs/op, 0 allocs, on both; `Record` ~970 ns/op, 0 allocs, on both; `Record` with 10 draining watchers ~3.2 µs/op, 0 B/op, 0 allocs/op. Not built: the Term page, alerts, peer checks.
 
@@ -196,3 +196,23 @@ Diagram: none (one rule in one package)
 **Decided.** This ahto learns the name of the kind one release before the kind itself. A monitor of kind `grpc` in the settings is kept, listed as paused and never checked; the start logs its id. Its target is not read, every other field is checked as before. It can be removed, and a run-once is refused. `AddMonitor` and `TestMonitor` still refuse it. One rule follows for the later version: the kind adds no field to a saved monitor, because the settings refuse a field they do not know and a step back would then stop the start again. So the service name and TLS stand in the target. Only this name is let through: a misspelt kind in a config file stops the start as before, because a monitor that silently does not run is worse than an error.
 
 **Built.** `Item.load` beside `Item.normalize` (`src/monitor/item.go`), `TestAMonitorOfALaterKindIsKeptAndNotChecked`. The scan is unchanged: such a monitor is paused.
+
+## 29 December 2026: a monitor can be changed and paused
+
+Diagram: art-7cffc952eeb7d20cd405 (artifacts/diagrams/changing-and-pausing-a-monitor.json)
+
+**Asked.** The owner found the monitors half finished. The first gap: to change an interval or stop a monitor for a while, one had to remove it and add it again, and the history was lost.
+
+**Decided.**
+- One call, `UpdateMonitor(id, monitor, update_mask)`, `PATCH /v1/monitors/{id}`, like `UpdateTask`. Pausing is the field `paused`, not a call of its own. The kind stays: another kind is another check.
+- The whole result goes through the rules of `AddMonitor`, so no change reaches what an add may not. It is saved first and takes effect then. A public gateway refuses it, and a monitor that a config file defines is changed there. The demo's list of refused calls names it too.
+- `created_by` stays the person who added it. A field for who changed it last would be a new key in the saved settings, and an older ahto does not start with a key it does not know.
+- A running monitor is never written to: a new one takes its place in the list, so the scan stays free of locks and allocations. The old one is marked gone, and a check that runs during the change is not kept.
+- When the target, the timeout, the expected status, the slowest pass, the misses before down or `private` is different after the change, the health is unknown until the next check, also over a restart: the history file marks from where its checks count for the health. What the mask names but leaves as it was changes nothing, so a form may send every field. All else keeps the health and, but for the interval and the end of a pause, the next check's time.
+- **The history stays, but not across targets.** Checks of two addresses in one line of bars would say something false, so another target starts a new history and deletes the old one. For every other change it goes on. The file had one size for its interval, and one of another size started empty, also when a config file changed the interval. Now a file with too little room grows and keeps its samples (a new file and a rename, so a crash loses neither), and one with more room than needed stays as it is. The file also names its target, as a hash, so a target changed in a config file starts anew too. So a monitor that is checked less often than before can hold more than 14 days. After a step back to 0.2.19 or older a file whose size does not fit starts empty there, as before.
+
+**Built.** `Service.UpdateMonitor`, `Runner.Replace`, `Ring.Grow`; `ahto monitor change`, `pause` and `resume`; the tool `monitor_update_monitor`; `docs/monitors.md`. Tests: `TestUpdateMonitor`, `TestUpdateMonitorComparesAndIsRemembered`, `TestUpdateMonitorOfAConfigFile`, `TestUpdateMonitorIsWatched`, `TestACheckDuringAnUpdateIsNotKept`, `TestRunOnceOfAMonitorThatGoesMeanwhile`, `TestRingGrowsAndKeepsItsSamples`, and the restart in `TestMonitorsPersistThroughTheSettingsFile`. The built program in a throwaway home: add, run, pause, change, restart, go on, another target; a step back to 0.2.19 and forward again on the same history.
+
+**Hot path.** The scan and the record of a check, against main 9b064413, best of three: 64 idle monitors 30 and 32 ns, 64 due 88 and 106 µs, one record 0.90 and 0.93 µs. No allocation in any of them.
+
+**Next, in the owner's order.** The gRPC kind; the last failed answer of a monitor, short and masked, and its times in parts; an expected line in the answer.

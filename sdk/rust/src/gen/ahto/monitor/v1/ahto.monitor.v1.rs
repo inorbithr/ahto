@@ -54,8 +54,7 @@ pub struct Monitor {
     #[prost(bool, tag="16")]
     pub removable: bool,
     /// Who added it: the person the gateway authorized, empty when identity is off or a
-    /// config file defines it. There is no edit, so this is also who last changed it. Shown
-    /// like target: to an admin on a public gateway. Set by the gateway; ignored on add.
+    /// config file defines it. UpdateMonitor leaves it. Shown like target: to an admin on a public gateway. Set by the gateway; ignored on add.
     #[prost(string, tag="17")]
     pub created_by: ::prost::alloc::string::String,
 }
@@ -149,6 +148,25 @@ pub struct AddMonitorResponse {
     #[prost(message, optional, tag="1")]
     pub monitor: ::core::option::Option<Monitor>,
 }
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct UpdateMonitorRequest {
+    /// The id, or the name.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    /// The new values of the fields update_mask names. An unset one goes back to its default.
+    #[prost(message, optional, tag="2")]
+    pub monitor: ::core::option::Option<Monitor>,
+    /// The fields to change: name, target, interval_secs, timeout_ms, expect_status, max_ms,
+    /// fail_after, private, paused, tags.
+    #[prost(message, optional, tag="3")]
+    pub update_mask: ::core::option::Option<::pbjson_types::FieldMask>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct UpdateMonitorResponse {
+    /// The monitor as it is now.
+    #[prost(message, optional, tag="1")]
+    pub monitor: ::core::option::Option<Monitor>,
+}
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RunOnceRequest {
     /// The id, or the name.
@@ -234,7 +252,8 @@ pub mod watch_monitors_response {
         /// A monitor was added.
         #[prost(message, tag="3")]
         Added(super::Monitor),
-        /// A monitor's health moved (after a run, which a run event also carries).
+        /// A monitor's health moved (after a run, which a run event also carries), or
+        /// UpdateMonitor changed it.
         #[prost(message, tag="4")]
         Changed(super::Monitor),
         /// The id of a monitor that was removed.

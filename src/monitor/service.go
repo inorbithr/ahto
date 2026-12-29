@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/inorbithr/ahto/sdk/go"
@@ -272,8 +274,82 @@ func (s *Service) AddMonitor(ctx context.Context, req *monitorv1.AddMonitorReque
 // drop takes the saved monitor id out of the settings.
 func (s *Service) drop(ctx context.Context, id string) error {
 	return s.opts.Store.EditList(ctx, ItemsKey, func(saved []any) ([]any, error) {
-		return slices.DeleteFunc(saved, func(v any) bool { m, _ := v.(map[string]any); return m["id"] == id }), nil
+		return slices.DeleteFunc(saved, hasID(id)), nil
 	})
+}
+
+// hasID says whether a saved monitor has the id.
+func hasID(id string) func(any) bool {
+	return func(v any) bool { m, _ := v.(map[string]any); return m["id"] == id }
+}
+
+// changeable are the fields UpdateMonitor changes.
+var changeable = []string{"name", "target", "interval_secs", "timeout_ms", "expect_status", "max_ms", "fail_after", "private", "paused", "tags"}
+
+// UpdateMonitor changes the named fields of a monitor, saves it and runs it as it is now.
+func (s *Service) UpdateMonitor(ctx context.Context, req *monitorv1.UpdateMonitorRequest) (*monitorv1.UpdateMonitorResponse, error) {
+	if s.opts.Public {
+		return nil, status.Error(codes.FailedPrecondition, "monitor: monitors are read only on a public gateway")
+	}
+	if s.opts.Store == nil {
+		return nil, status.Error(codes.FailedPrecondition, "monitor: no saved settings file: monitors cannot be changed here")
+	}
+	paths := req.GetUpdateMask().GetPaths()
+	if len(paths) == 0 {
+		return nil, invalid("update_mask names no field; name the fields to change, such as paused")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.one(req.GetId())
+	if err != nil {
+		return nil, err
+	}
+	old := m.item
+	if !s.isSaved(old.ID) {
+		return nil, status.Error(codes.FailedPrecondition, "monitor: a config file defines this monitor: change it there")
+	}
+	if old.later() {
+		return nil, status.Errorf(codes.FailedPrecondition, "monitor: this ahto cannot check the kind %q yet", old.Kind)
+	}
+	want, set := s.view(m, true), req.GetMonitor().ProtoReflect()
+	for _, p := range paths {
+		if !slices.Contains(changeable, p) {
+			return nil, invalid("update_mask names a field that cannot be changed; these can: %s", strings.Join(changeable, ", "))
+		}
+		if f := want.ProtoReflect().Descriptor().Fields().ByName(protoreflect.Name(p)); set.Has(f) {
+			want.ProtoReflect().Set(f, set.Get(f))
+		} else {
+			want.ProtoReflect().Clear(f)
+		}
+	}
+	it, err := s.spec(ctx, want)
+	if err != nil {
+		return nil, err
+	}
+	it.ID, it.CreatedBy = old.ID, old.CreatedBy
+	if x := s.run.Find(it.Name); x != nil && x != m {
+		return nil, status.Error(codes.AlreadyExists, "monitor: a monitor has that name")
+	}
+	row, err := toMap(it)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "monitor: cannot write the monitor")
+	}
+	if err := s.opts.Store.EditList(ctx, ItemsKey, func(saved []any) ([]any, error) {
+		i := slices.IndexFunc(saved, hasID(it.ID))
+		if i < 0 {
+			return nil, status.Error(codes.NotFound, "monitor: the saved settings no longer hold this monitor")
+		}
+		saved = slices.Clone(saved)
+		saved[i] = row
+		return saved, nil
+	}); err != nil {
+		return nil, err
+	}
+	s.run.Replace(it)
+	if m, err = s.one(it.ID); err != nil {
+		return nil, err
+	}
+	return &monitorv1.UpdateMonitorResponse{Monitor: s.view(m, true)}, nil
 }
 
 // RemoveMonitor stops a monitor, takes it out of the settings and deletes its history.
@@ -351,6 +427,9 @@ func (s *Service) RunOnce(ctx context.Context, req *monitorv1.RunOnceRequest) (*
 	case ctx.Err() != nil:
 		return nil, status.FromContextError(ctx.Err()).Err()
 	case err != nil:
+		if s.run.Find(m.item.ID) != nil {
+			return nil, status.Error(codes.Aborted, "monitor: the monitor was changed during the run")
+		}
 		return nil, status.Error(codes.NotFound, "monitor: the monitor was removed during the run")
 	}
 	return &monitorv1.RunOnceResponse{Run: runOf(res, at), Monitor: s.view(m, s.showTarget(ctx))}, nil

@@ -274,13 +274,39 @@ func TestGlobalCapOnOutOfScheduleChecks(t *testing.T) {
 	}
 }
 
-func TestRunOnceOfARemovedMonitorIsNotFound(t *testing.T) {
-	s, _, _ := onceService(t)
-	if _, err := s.AddMonitor(context.Background(), &monitorv1.AddMonitorRequest{Monitor: spec("a", "https://example.com/")}); err != nil {
+func TestRunOnceOfAMonitorThatGoesMeanwhile(t *testing.T) {
+	h := &heldProber{in: make(chan struct{}), out: make(chan struct{})}
+	s, err := New(t.Context(), Options{Settings: Settings{Max: 4, Concurrency: 1}, Dir: t.TempDir(), Prober: h, Store: &memStore{}, Base: time.Hour})
+	if err != nil {
 		t.Fatal(err)
 	}
-	s.run.Find("a").gone.Store(true) // removed while the check ran
-	if _, err := s.RunOnce(context.Background(), &monitorv1.RunOnceRequest{Id: "a"}); status.Code(err) != codes.NotFound {
-		t.Errorf("a monitor removed during the run: %v", err)
+	t.Cleanup(s.Close)
+	for name, tc := range map[string]struct {
+		do   func(id string) error
+		want codes.Code
+	}{
+		"removed": {func(id string) error {
+			_, err := s.RemoveMonitor(t.Context(), &monitorv1.RemoveMonitorRequest{Id: id})
+			return err
+		}, codes.NotFound},
+		"changed": {func(id string) error {
+			_, err := change(s, id, &monitorv1.Monitor{MaxMs: 9}, "max_ms")
+			return err
+		}, codes.Aborted},
+	} {
+		id := addMon(t, s, name, "https://"+name+".example.com/")
+		done := make(chan error, 1)
+		go func() {
+			_, err := s.RunOnce(context.Background(), &monitorv1.RunOnceRequest{Id: id})
+			done <- err
+		}()
+		<-h.in
+		if err := tc.do(id); err != nil {
+			t.Fatal(name, err)
+		}
+		h.out <- struct{}{}
+		if err := <-done; status.Code(err) != tc.want {
+			t.Errorf("a monitor %s during the run: %v", name, err)
+		}
 	}
 }

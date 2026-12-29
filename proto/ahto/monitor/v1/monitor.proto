@@ -9,17 +9,19 @@ syntax = "proto3";
 // monitor is down after fail_after misses in a row and up again after one pass. A run keeps
 // the time, pass or fail, latency, the HTTP status class and an error class; never a body,
 // a header, an error text or an address. Definitions live in the saved settings file
-// (monitors.items). A public gateway refuses AddMonitor and RemoveMonitor and shows a
+// (monitors.items). A public gateway refuses AddMonitor, UpdateMonitor and RemoveMonitor and shows a
 // target only to an admin.
 package ahto.monitor.v1;
 
 import "ahto/options/v1/options.proto";
 import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/field_mask.proto";
 import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/monitor/v1;monitorv1";
 
-// MonitorService lists, adds and removes monitors and reads their runs.
+// MonitorService lists, adds, changes and removes monitors and reads their runs.
 service MonitorService {
   // Lists the monitors with their health and the time of the last and the next run, in
   // the order they were added. Paged with page_size and page_token.
@@ -45,6 +47,23 @@ service MonitorService {
     option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/monitors"
+      body: "*"
+    };
+  }
+  // Changes the fields update_mask names, to their values in monitor, and answers the monitor
+  // as it is now. paused: true pauses it, false goes on. The history stays, also with
+  // another interval, but for another target it starts anew: the old one is deleted. After a
+  // change of the target or of what passes, the health is unknown until the next check, which
+  // comes within one interval, as after AddMonitor. Errors:
+  // INVALID_ARGUMENT for an empty mask, a field that cannot be changed (the kind: add
+  // another monitor) and a value AddMonitor refuses;
+  // NOT_FOUND; ALREADY_EXISTS for a name in use; FAILED_PRECONDITION for a monitor a config
+  // file defines (edit it there), and as AddMonitor for private and for settings that cannot
+  // be saved.
+  rpc UpdateMonitor(UpdateMonitorRequest) returns (UpdateMonitorResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (google.api.http) = {
+      patch: "/v1/monitors/{id}"
       body: "*"
     };
   }
@@ -192,8 +211,7 @@ message Monitor {
   // Whether RemoveMonitor can remove it: false for one a config file defines.
   bool removable = 16;
   // Who added it: the person the gateway authorized, empty when identity is off or a
-  // config file defines it. There is no edit, so this is also who last changed it. Shown
-  // like target: to an admin on a public gateway. Set by the gateway; ignored on add.
+  // config file defines it. UpdateMonitor leaves it. Shown like target: to an admin on a public gateway. Set by the gateway; ignored on add.
   string created_by = 17;
 }
 
@@ -258,6 +276,21 @@ message AddMonitorRequest {
 }
 
 message AddMonitorResponse {
+  Monitor monitor = 1;
+}
+
+message UpdateMonitorRequest {
+  // The id, or the name.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // The new values of the fields update_mask names. An unset one goes back to its default.
+  Monitor monitor = 2;
+  // The fields to change: name, target, interval_secs, timeout_ms, expect_status, max_ms,
+  // fail_after, private, paused, tags.
+  google.protobuf.FieldMask update_mask = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+message UpdateMonitorResponse {
+  // The monitor as it is now.
   Monitor monitor = 1;
 }
 
@@ -331,7 +364,8 @@ message WatchMonitorsResponse {
     MonitorRun run = 2;
     // A monitor was added.
     Monitor added = 3;
-    // A monitor's health moved (after a run, which a run event also carries).
+    // A monitor's health moved (after a run, which a run event also carries), or
+    // UpdateMonitor changed it.
     Monitor changed = 4;
     // The id of a monitor that was removed.
     string removed = 5;

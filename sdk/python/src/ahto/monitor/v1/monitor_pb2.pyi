@@ -2,6 +2,8 @@ import datetime
 
 from ahto.options.v1 import options_pb2 as _options_pb2
 from google.api import annotations_pb2 as _annotations_pb2
+from google.api import field_behavior_pb2 as _field_behavior_pb2
+from google.protobuf import field_mask_pb2 as _field_mask_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
@@ -199,6 +201,22 @@ class AddMonitorRequest(_message.Message):
     def __init__(self, monitor: _Optional[_Union[Monitor, _Mapping]] = ...) -> None: ...
 
 class AddMonitorResponse(_message.Message):
+    __slots__ = ("monitor",)
+    MONITOR_FIELD_NUMBER: _ClassVar[int]
+    monitor: Monitor
+    def __init__(self, monitor: _Optional[_Union[Monitor, _Mapping]] = ...) -> None: ...
+
+class UpdateMonitorRequest(_message.Message):
+    __slots__ = ("id", "monitor", "update_mask")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    MONITOR_FIELD_NUMBER: _ClassVar[int]
+    UPDATE_MASK_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    monitor: Monitor
+    update_mask: _field_mask_pb2.FieldMask
+    def __init__(self, id: _Optional[str] = ..., monitor: _Optional[_Union[Monitor, _Mapping]] = ..., update_mask: _Optional[_Union[_field_mask_pb2.FieldMask, _Mapping]] = ...) -> None: ...
+
+class UpdateMonitorResponse(_message.Message):
     __slots__ = ("monitor",)
     MONITOR_FIELD_NUMBER: _ClassVar[int]
     monitor: Monitor
