@@ -186,3 +186,13 @@ Diagram: none (one line of one function)
 page that reads the series when a run is reported did not show that run until the next read.
 
 **Built.** The last bucket has the current second in it, and the first one starts a second later. `TestSeriesHasTheCheckJustMade`.
+
+## 29 December 2026: a saved monitor of a later kind does not stop ahto
+
+Diagram: none (one rule in one package)
+
+**Found.** A gRPC health check is planned as the third kind. `Settings.Validate` refuses a kind it does not know, so the program of 0.2.17, started with one saved monitor of kind `grpc`, ended at its start. Somebody who adds such a monitor and then goes back one release would have no gateway.
+
+**Decided.** This ahto learns the name of the kind one release before the kind itself. A monitor of kind `grpc` in the settings is kept, listed as paused and never checked; the start logs its id. Its target is not read, every other field is checked as before. It can be removed, and a run-once is refused. `AddMonitor` and `TestMonitor` still refuse it. One rule follows for the later version: the kind adds no field to a saved monitor, because the settings refuse a field they do not know and a step back would then stop the start again. So the service name and TLS stand in the target. Only this name is let through: a misspelt kind in a config file stops the start as before, because a monitor that silently does not run is worse than an error.
+
+**Built.** `Item.load` beside `Item.normalize` (`src/monitor/item.go`), `TestAMonitorOfALaterKindIsKeptAndNotChecked`. The scan is unchanged: such a monitor is paused.

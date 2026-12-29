@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rs/zerolog/log"
 	"go.yaml.in/yaml/v4"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -86,8 +87,11 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		}
 	}
 	for _, it := range o.Settings.Items {
-		if err := it.normalize(o.Settings.AllowPrivate); err != nil {
+		if err := it.load(o.Settings.AllowPrivate); err != nil {
 			return nil, err
+		}
+		if it.later() {
+			log.Warn().Str("monitor", it.ID).Str("kind", it.Kind).Msg("monitor: this ahto cannot check this kind yet: the monitor is kept, paused")
 		}
 		if err := s.run.Add(it); err != nil {
 			s.run.Close()
@@ -331,6 +335,9 @@ func (s *Service) RunOnce(ctx context.Context, req *monitorv1.RunOnceRequest) (*
 	m, err := s.one(req.GetId())
 	if err != nil {
 		return nil, err
+	}
+	if m.item.later() {
+		return nil, status.Errorf(codes.FailedPrecondition, "monitor: this ahto cannot check the kind %q yet", m.item.Kind)
 	}
 	tk, err := s.take(&m.item)
 	if err != nil {
