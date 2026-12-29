@@ -100,3 +100,20 @@ func usesForTest(h *headUses) map[string][]string {
 	}
 	return out
 }
+
+// SymbolsForTest is what a build keeps of the symbols of head, read atOnce symbols at a time and stopped at limit
+// bytes (0 is no limit), sorted.
+func SymbolsForTest(ctx context.Context, r *Repo, head git.OID, limit, atOnce int64) ([]string, error) {
+	x := &SearchIndex{}
+	err := r.buildSymbols(ctx, x, head, &sizer{limit: limit}, atOnce)
+	var out []string
+	for i := range x.symbols {
+		s := &x.symbols[i]
+		out = append(out, fmt.Sprintln(s.path, s.start, s.raw, s.name, s.lowFull, s.kind, s.exported, deref(s.container), deref(s.signature), s.blob))
+	}
+	slices.Sort(out)
+	return out, err
+}
+
+// ErrSearchIndexBig is errSearchIndexBig.
+var ErrSearchIndexBig = errSearchIndexBig

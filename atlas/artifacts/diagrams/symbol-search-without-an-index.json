@@ -1,0 +1,133 @@
+{
+  "artifact": "art-43e66f28d747a4d1dfa9",
+  "edges": [
+    {
+      "from": "ask",
+      "label": "when built",
+      "style": "call",
+      "to": "idx"
+    },
+    {
+      "from": "ask",
+      "label": "else",
+      "style": "call",
+      "to": "match"
+    },
+    {
+      "from": "build",
+      "label": "fills, if it fits",
+      "state": "changed",
+      "style": "data",
+      "to": "idx"
+    },
+    {
+      "from": "build",
+      "label": "slices",
+      "state": "changed",
+      "style": "data",
+      "to": "lake"
+    },
+    {
+      "from": "match",
+      "label": "best hits",
+      "state": "new",
+      "style": "flow",
+      "to": "sig"
+    },
+    {
+      "from": "sig",
+      "label": "few rows",
+      "state": "new",
+      "style": "data",
+      "to": "lake"
+    },
+    {
+      "from": "match",
+      "label": "if it fails",
+      "state": "changed",
+      "style": "fail",
+      "to": "lack"
+    }
+  ],
+  "height": 346,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "words, a repository",
+      "h": 60,
+      "id": "ask",
+      "kind": "agent",
+      "name": "Search",
+      "w": 170,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "in memory, when built",
+      "h": 60,
+      "id": "idx",
+      "kind": "db",
+      "name": "Search index",
+      "w": 200,
+      "x": 290,
+      "y": 20
+    },
+    {
+      "detail": "count first, then in slices",
+      "h": 60,
+      "id": "build",
+      "kind": "app",
+      "name": "Build the index",
+      "state": "changed",
+      "w": 220,
+      "x": 640,
+      "y": 20
+    },
+    {
+      "detail": "names and lines, no signature",
+      "h": 60,
+      "id": "match",
+      "kind": "app",
+      "name": "Match names",
+      "state": "changed",
+      "w": 230,
+      "x": 270,
+      "y": 140
+    },
+    {
+      "detail": "of the shown hits alone",
+      "h": 60,
+      "id": "sig",
+      "kind": "app",
+      "name": "Read signatures",
+      "state": "new",
+      "w": 210,
+      "x": 640,
+      "y": 140
+    },
+    {
+      "detail": "every version of every file",
+      "h": 60,
+      "id": "lake",
+      "kind": "db",
+      "name": "Symbols table",
+      "w": 220,
+      "x": 980,
+      "y": 80
+    },
+    {
+      "detail": "a plain sentence, the raw one in the log",
+      "h": 60,
+      "id": "lack",
+      "kind": "app",
+      "name": "No memory left",
+      "state": "changed",
+      "w": 270,
+      "x": 250,
+      "y": 270
+    }
+  ],
+  "text": "Search (words, a repository)\nSearch index (in memory, when built)\nBuild the index (count first, then in slices) (changed)\nMatch names (names and lines, no signature) (changed)\nRead signatures (of the shown hits alone) (new)\nSymbols table (every version of every file)\nNo memory left (a plain sentence, the raw one in the log) (changed)\nSearch → Search index: when built\nSearch → Match names: else\nBuild the index → Search index: fills, if it fits (changed)\nBuild the index → Symbols table: slices (changed)\nMatch names → Read signatures: best hits (new)\nRead signatures → Symbols table: few rows (new)\nMatch names → No memory left: if it fails (changed)",
+  "title": "Search in a very large repository: less memory for the search and for its index",
+  "width": 1216
+}

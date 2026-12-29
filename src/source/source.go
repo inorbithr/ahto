@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -1203,6 +1204,20 @@ func (s *Server) holdersOfName(ctx context.Context, st *state, name, container s
 // status every call of the gateway answers with; src/queryservice answers with the same
 // codes (PublicStatusOf).
 func StatusOf(err error) error {
+	st := statusOf(err)
+	if errors.Is(st, errLackMemory) && !isStatus(err) {
+		log.Warn().Err(err).Msg("source: the engine had no memory left")
+	}
+	return st
+}
+
+// errLackMemory is the engine's lack of memory for a caller: its own words name limits and settings no caller can
+// change, so they go to the log. It stays Internal, as a write may have taken effect before the read that failed;
+// ResourceExhausted would say that nothing was changed (RFC 0049, A2). A call that only reads answers errQueryMemory.
+var errLackMemory = status.Error(codes.Internal, "the gateway ran out of memory before it could answer")
+
+// statusOf is StatusOf for a caller that logs the cause itself.
+func statusOf(err error) error {
 	if err == nil {
 		return nil
 	}
@@ -1239,6 +1254,8 @@ func StatusOf(err error) error {
 		return status.Error(codes.Unavailable, err.Error())
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return status.FromContextError(err).Err()
+	case lacksMemory(err):
+		return errLackMemory
 	}
 	return status.Error(codes.Internal, err.Error())
 }
@@ -1308,7 +1325,7 @@ func commitArg(ctx context.Context, r *query.Repo, commit string) (git.OID, erro
 // error and can name a lake path, gets a fixed message. The other codes keep their text,
 // which is the engine's own account of a refused query. The caller logs the cause.
 func PublicStatusOf(err error) error {
-	st := StatusOf(err)
+	st := statusOf(err)
 	if status.Code(st) == codes.Internal {
 		return status.Error(codes.Internal, "the query failed inside the service")
 	}
