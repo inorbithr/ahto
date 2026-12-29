@@ -123,7 +123,12 @@ const NamePattern = `^(go\.mod|package-lock\.json|npm-shrinkwrap\.json|yarn\.loc
 
 // Parse reads the manifest at p. Every dependency it returns has Path set to p and a
 // version; a package the manifest does not pin to one version is left out.
-func Parse(p string, data []byte, sib Sibling) ([]Dependency, error) {
+func Parse(p string, data []byte, sib Sibling) (_ []Dependency, err error) {
+	defer func() { // a fault of a reader is an error of this file
+		if r := recover(); r != nil {
+			err = fmt.Errorf("%s: could not be read", p)
+		}
+	}()
 	if sib == nil {
 		sib = func(string) []byte { return nil }
 	}

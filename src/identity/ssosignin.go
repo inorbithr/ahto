@@ -1017,7 +1017,7 @@ func (s *Service) BindDeviceKey(ctx context.Context, req *identityv1.BindDeviceK
 		return nil, err
 	}
 	_ = s.counted(key, nk.count)
-	n, err := s.open(ctx, person, key, now)
+	opened, err := s.open(ctx, person, key, now)
 	if err != nil {
 		return nil, err
 	}
@@ -1027,7 +1027,7 @@ func (s *Service) BindDeviceKey(ctx context.Context, req *identityv1.BindDeviceK
 	s.note("sso.signin", person, hex.EncodeToString(key), b.provider, nil)
 	c := credentialPB(key, person, nil)
 	c.CreatedAt = timestamppb.New(now)
-	return &identityv1.BindDeviceKeyResponse{Person: s.personPB(person), Session: s.sessionPB(n, true), Credential: c, Added: added}, nil
+	return &identityv1.BindDeviceKeyResponse{Person: s.personPB(person), Session: opened, Credential: c, Added: added}, nil
 }
 
 var errBinding = protocol.ReasonStatus(codes.Unauthenticated, "binding_token_invalid", "the binding token is not valid: unknown, used or expired", nil)

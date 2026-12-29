@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -359,7 +360,7 @@ func TestGatewaySession(t *testing.T) {
 	res = post("/v1/identity/signin", string(body), "")
 	res.decode(t, &identityv1.VerifySignInResponse{})
 	ck := res.cookie
-	if ck == nil || len(ck.Value) != 64 || !ck.HttpOnly || ck.SameSite != http.SameSiteStrictMode || ck.Path != "/" || ck.MaxAge <= 0 {
+	if ck == nil || len(ck.Value) != 128 || !ck.HttpOnly || ck.SameSite != http.SameSiteStrictMode || ck.Path != "/" || ck.MaxAge <= 0 {
 		t.Fatalf("sign-in cookie: %+v", ck)
 	}
 
@@ -399,7 +400,7 @@ func send(t testing.TB, method, url, body, origin, cookie string) reply {
 	}
 	req.Header.Set("Origin", origin)
 	if cookie != "" {
-		req.AddCookie(&http.Cookie{Name: protocol.SessionCookie, Value: cookie})
+		asPage(req, cookie)
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -412,11 +413,38 @@ func send(t testing.TB, method, url, body, origin, cookie string) reply {
 	}
 	r := reply{path: req.URL.Path, code: res.StatusCode, body: string(b)}
 	for _, c := range res.Cookies() {
-		if c.Name == protocol.SessionCookie {
+		if strings.HasPrefix(c.Name, protocol.SessionCookie) {
 			r.cookie = c
+			c.Value += secondPart(b)
 		}
 	}
 	return r
+}
+
+// asPage puts the session a page holds on req: the first part in the cookie of the gateway's port, the
+// second in the header. secret is both, as send keeps them; one part is a program's, in its header.
+func asPage(req *http.Request, secret string) {
+	if len(secret) == 64 {
+		req.Header.Set(protocol.SessionHeader, secret)
+		return
+	}
+	port := req.URL.Port()
+	if port == "" {
+		port = "page"
+	}
+	req.AddCookie(&http.Cookie{Name: protocol.SessionCookie + "_" + port, Value: secret[:64]})
+	req.Header.Set(protocol.PageHeader, secret[64:])
+}
+
+// secondPart is page_secret in the answer that opened a page's session, "" in any other.
+func secondPart(body []byte) string {
+	var a struct {
+		Session struct {
+			PageSecret string `json:"page_secret"`
+		} `json:"session"`
+	}
+	_ = json.Unmarshal(body, &a)
+	return a.Session.PageSecret
 }
 
 // decode reads a 200 reply's JSON into into.

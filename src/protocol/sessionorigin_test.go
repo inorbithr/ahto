@@ -35,6 +35,14 @@ import (
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
+// secondPart is the second part of a page's session secret in these tests.
+var secondPart = strings.Repeat("ef", 32)
+
+// asPage is the headers of a page of the gateway at url that holds the session of secret and secondPart.
+func asPage(url, secret string) []string {
+	return []string{"Cookie", pageCookie(strings.TrimPrefix(url, "http://")) + "=" + secret, PageHeader, secondPart}
+}
+
 func allowAll(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "p1", nil }
 
 // A WebSocket upgrade that carries the session cookie needs the gateway's own origin, as a write does,
@@ -42,22 +50,21 @@ func allowAll(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "
 // browser does not attach, and an upgrade with no Origin (a program) are not held to it.
 func TestWebSocketSessionCookieOrigin(t *testing.T) {
 	secret := strings.Repeat("ab", 32)
-	cookie := "Cookie"
-	cv := SessionCookie + "=" + secret
 	for _, remote := range []bool{false, true} {
 		_, url := serveWith(t, Settings{AllowRemote: remote, WriteToken: "t"}, Options{Authorize: allowAll})
+		page := func(h ...string) []string { return append(asPage(url, secret), h...) }
 		for _, path := range []string{"/ws", "/mqtt"} {
 			for _, tc := range []struct {
 				name   string
 				header []string
 				ok     bool
 			}{
-				{"cookie, foreign origin", []string{cookie, cv, "Origin", "https://example.com"}, false},
-				{"cookie, other loopback port", []string{cookie, cv, "Origin", "http://127.0.0.1:1"}, false},
-				{"cookie, own origin", []string{cookie, cv, "Origin", url}, true},
-				{"cookie, no origin", []string{cookie, cv}, true},
-				{"cookie, cross-site fetch metadata", []string{cookie, cv, "Sec-Fetch-Site", "cross-site"}, false},
-				{"session header and cookie, foreign origin", []string{SessionHeader, secret, cookie, cv, "Origin", "https://example.com"}, remote}, // with allow_remote off the foreign Origin is refused as not local, header or not
+				{"cookie, foreign origin", page("Origin", "https://example.com"), false},
+				{"cookie, other loopback port", page("Origin", "http://127.0.0.1:1"), false},
+				{"cookie, own origin", page("Origin", url), true},
+				{"cookie, no origin", page(), true},
+				{"cookie, cross-site fetch metadata", page("Sec-Fetch-Site", "cross-site"), false},
+				{"session header and cookie, foreign origin", page(SessionHeader, secret, "Origin", "https://example.com"), remote}, // with allow_remote off the foreign Origin is refused as not local, header or not
 				{"no session, foreign origin", []string{"Origin", "https://example.com"}, remote},
 			} {
 				t.Run(path+" remote="+map[bool]string{false: "off", true: "on"}[remote]+" "+tc.name, func(t *testing.T) {
@@ -91,7 +98,7 @@ func TestWebSocketSessionCookieOrigin(t *testing.T) {
 func TestSessionWriteOtherMethods(t *testing.T) {
 	_, url := serveWith(t, Settings{AllowRemote: true, WriteToken: "t"}, Options{Authorize: allowAll})
 	secret := strings.Repeat("ab", 32)
-	cookie := []string{"Cookie", SessionCookie + "=" + secret, "Ahto-Write", "t"}
+	cookie := append(asPage(url, secret), "Ahto-Write", "t")
 	for _, m := range []string{"PUT", "PATCH", "DELETE"} {
 		code, out := do(t, m, url+"/v1/base/watch", "{}", append(append([]string{}, cookie...), "Origin", "https://example.com")...)
 		if code != 403 || !strings.Contains(out, ReasonForeignOrigin) {
@@ -112,7 +119,7 @@ func TestSessionHeaderWinsOverCookie(t *testing.T) {
 	secret := strings.Repeat("ab", 32)
 	other := strings.Repeat("cd", 32)
 	body := `{"count":1,"interval_ms":1}`
-	both := []string{SessionHeader, secret, "Cookie", SessionCookie + "=" + other, "Origin", "http://127.0.0.1:1"}
+	both := append([]string{SessionHeader, secret}, append(asPage(url, other), "Origin", "http://127.0.0.1:1")...)
 	if code, out := do(t, "POST", url+"/v1/base/watch", body, both...); code != 200 {
 		t.Errorf("header and cookie, foreign origin: %d %s; want 200", code, out)
 	}
@@ -127,7 +134,7 @@ func TestSessionWriteForwardedHostAllowed(t *testing.T) {
 	_, url := serveWith(t, Settings{AllowRemote: true, WriteToken: "t", TrustedProxies: AddressList{"127.0.0.1"}}, Options{Authorize: allowAll})
 	secret := strings.Repeat("ab", 32)
 	h := func(origin, xfh string) []string {
-		return []string{"Cookie", SessionCookie + "=" + secret, "Origin", origin, "X-Forwarded-Host", xfh, "X-Forwarded-For", "203.0.113.9", "Ahto-Write", "t"}
+		return append(asPage(url, secret), "Origin", origin, "X-Forwarded-Host", xfh, "X-Forwarded-For", "203.0.113.9", "Ahto-Write", "t")
 	}
 	const body = `{"count":1,"interval_ms":1}`
 	if code, out := do(t, "POST", url+"/v1/base/watch", body, h("https://demo.example", "demo.example")...); code != 200 {
@@ -251,7 +258,7 @@ func getWriteBackend(t *testing.T) Local {
 func TestSessionGetToDeclaredWrite(t *testing.T) {
 	_, url := serveWith(t, Settings{AllowRemote: true, WriteToken: "t"}, Options{Local: []Local{getWriteBackend(t)}, Authorize: allowAll})
 	secret := strings.Repeat("ab", 32)
-	cookie := []string{"Cookie", SessionCookie + "=" + secret, "Ahto-Write", "t"}
+	cookie := append(asPage(url, secret), "Ahto-Write", "t")
 	with := func(h ...string) []string { return append(append([]string{}, cookie...), h...) }
 	const path = "/v1/getwrite/take"
 	if code, out := do(t, "GET", url+path, "", with("Origin", "https://example.com")...); code != 403 || !strings.Contains(out, ReasonForeignOrigin) {

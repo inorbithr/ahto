@@ -37,7 +37,8 @@ service IdentityService {
   }
   // Checks a signed challenge (a device key signature, a passkey assertion or the local
   // one-time code) and starts a session, returning the session and the person. The
-  // session secret is set as a cookie, never in the answer. With a session cookie present
+  // session secret is set as a cookie, never in the answer; a web page gets a second part of it
+  // there (Session.page_secret). With a session present
   // it renews that session instead: the one tap the enterprise profile asks for after an
   // hour idle. Needs no session. The one-time code redeems only from a caller on this
   // machine's own socket (a loopback address, no forwarding header), with allow_remote set
@@ -575,7 +576,7 @@ message VerifySignInRequest {
   // The nonce from CreateSignInChallenge.
   bytes nonce = 1;
   oneof proof {
-    // With a session cookie present this must be a credential of that session's own
+    // With a session present this must be a credential of that session's own
     // person (reauthentication); any other is refused. A session idle past the
     // enterprise limit takes only the very key it was signed in with.
     KeySignature key = 2;
@@ -661,6 +662,11 @@ message Session {
   bool current = 9;
   // The browser or client, as its User-Agent names it.
   string client = 10;
+  // Only in the answer that opens a session for a web page, and never again: the second part
+  // of its secret. The first part is in the cookie; a call needs both, so the page keeps this
+  // one in its own storage and sends it in the header ahto-page. Empty for a program, whose
+  // secret is one.
+  string page_secret = 11;
 }
 
 // GetSessionRequest is the input of GetSession. It takes no fields.

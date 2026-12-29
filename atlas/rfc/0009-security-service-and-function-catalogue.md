@@ -1398,3 +1398,12 @@ scored, so some critical findings show no number. Packages a project marks as de
 Built: `perSeverity` in `src/query/analysis.go`, `NormalName` in `src/deps/deps.go`, the match in `src/query/vulnerable.go`.
 Tests: `ExampleNormalName`, `TestHighAsideShownByDefault`, and `TestCargoAside`, where the advisory writes `Ed_ward` and the
 lock file `ed-ward`.
+
+## Addition (2026-12-29): a fault of a reader is an error of its file
+
+Diagram: none (one function changed, no part is new)
+
+Decided: when a manifest reader fails in a way it did not foresee, that manifest is listed with "could not be read", as one
+it cannot parse. The other manifests of the repository, and the other repositories, are read as before. Built in `Parse`
+(`src/deps/deps.go`); the reader of `Cargo.lock` takes the name of a dependency without splitting the line into fields.
+Test: `TestParseFaultIsAnError`.

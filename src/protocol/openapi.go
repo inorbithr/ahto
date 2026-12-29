@@ -201,7 +201,8 @@ func (g *Gateway) openAPIOf(entries []apiRpc) map[string]any {
 		"components": components,
 	}
 	if identity {
-		// Either carries the session; the sign-in calls need none, so none is an option too.
+		// What a program sends, either of the two (a web page's session is its own page's matter); the
+		// sign-in calls need none, so none is an option too.
 		components["securitySchemes"] = map[string]any{
 			"session":        map[string]any{"type": "apiKey", "in": "header", "name": SessionHeader},
 			"session_cookie": map[string]any{"type": "apiKey", "in": "cookie", "name": SessionCookie},

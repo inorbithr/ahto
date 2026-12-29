@@ -2,12 +2,14 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -116,7 +118,7 @@ func remote(t *testing.T, h http.Handler, method, path, body, cookie string) rep
 	req.Header.Set("Origin", remoteOrigin)
 	req.Header.Set("Content-Type", "application/json")
 	if cookie != "" {
-		req.AddCookie(&http.Cookie{Name: protocol.SessionCookie, Value: cookie})
+		asPage(req, cookie)
 	}
 	rec := httptest.NewRecorder() // RemoteAddr stays httptest's 192.0.2.1: not loopback
 	h.ServeHTTP(rec, req)
@@ -138,11 +140,33 @@ func read(path string, res *http.Response) reply {
 	_, _ = b.ReadFrom(res.Body)
 	r := reply{path: path, code: res.StatusCode, body: b.Bytes()}
 	for _, c := range res.Cookies() {
-		if c.Name == protocol.SessionCookie {
-			r.cookie = c.Value
+		if strings.HasPrefix(c.Name, protocol.SessionCookie) {
+			r.cookie = c.Value + secondPart(r.body)
 		}
 	}
 	return r
+}
+
+// asPage puts the session a page holds on req: the first part in the cookie of the gateway's port, the
+// second in the header. secret is both, as read keeps them.
+func asPage(req *http.Request, secret string) {
+	port := req.URL.Port()
+	if port == "" {
+		port = "page"
+	}
+	req.AddCookie(&http.Cookie{Name: protocol.SessionCookie + "_" + port, Value: secret[:min(64, len(secret))]})
+	req.Header.Set(protocol.PageHeader, cmp.Or(secret[min(64, len(secret)):], protocol.PageNew))
+}
+
+// secondPart is page_secret in the answer that opened a page's session, "" in any other.
+func secondPart(body []byte) string {
+	var a struct {
+		Session struct {
+			PageSecret string `json:"page_secret"`
+		} `json:"session"`
+	}
+	_ = json.Unmarshal(body, &a)
+	return a.Session.PageSecret
 }
 
 // decode reads a 200 reply into out.
@@ -279,8 +303,9 @@ func TestUICode(t *testing.T) {
 			t.Helper()
 			req, _ := http.NewRequestWithContext(ctx, method, srv.URL+path, strings.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set(protocol.PageHeader, protocol.PageNew)
 			if cookie != "" {
-				req.AddCookie(&http.Cookie{Name: protocol.SessionCookie, Value: cookie})
+				asPage(req, cookie)
 			}
 			res, err := srv.Client().Do(req)
 			if err != nil {
@@ -299,6 +324,9 @@ func TestUICode(t *testing.T) {
 		decode(t, res, &identityv1.VerifySignInResponse{})
 		var me identityv1.GetSessionResponse
 		decode(t, local(http.MethodGet, "/v1/identity/session", "", res.cookie), &me)
+		if base := "http://" + listenTarget(""); !strings.HasPrefix(base, "http://127.0.0.1:") {
+			t.Errorf("without a setting the page opens at %s, want the address by number", base)
+		}
 		if me.GetPerson().GetId() != "owner" || me.GetSession().GetCredentialId() != hex.EncodeToString(m.owner) {
 			t.Fatalf("the code signed in %v", &me)
 		}

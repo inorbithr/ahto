@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"net"
 	"net/http"
+	"strings"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
@@ -27,14 +29,26 @@ const (
 	MDLoopback   = "ahto-loopback"    // "1" when the caller is on this machine, empty otherwise
 	MDSurface    = "ahto-surface"     // the surface the call came in on (SurfaceREST, SurfaceGRPC, SurfaceMCP, ...)
 	MDFiltered   = "ahto-filtered"    // "1" when Options.Redact edits the answer (Filtered), absent otherwise
+	MDPage       = "ahto-page"        // "1" when the caller is a web page in a browser, absent otherwise
 	MDSetSession = "ahto-set-session" // a new session secret in hex; empty clears it
 )
 
-// How a caller carries its session secret: a browser in the cookie, any other client in
-// the header (gRPC metadata of the same name).
+// How a caller carries its session secret: a program in the header SessionHeader (gRPC metadata
+// of the same name) or the cookie SessionCookie that handed it over. A web page's secret is in two
+// parts, and the session is the one both together name: the first in a cookie (pageCookie), the
+// second in the header PageHeader, or on a WebSocket as an offered subprotocol. For a page a
+// cookie alone is never a session.
 const (
 	SessionCookie = "ahto_session"
 	SessionHeader = "ahto-session"
+	PageHeader    = "ahto-page"
+	// PageNew is the PageHeader value of a page that holds no second part yet.
+	PageNew = "new"
+	// pageProtocol opens the subprotocol that carries the second part on a WebSocket, whose
+	// opening request takes no header from a page. The answer never names it.
+	pageProtocol = "ahto-page."
+	// The two headers as an http.Header keys them: read on every request, with no new string for it.
+	sessionKey, pageKey = "Ahto-Session", "Ahto-Page"
 	// WriteHeader carries the gateway's write token. On a loopback gateway with identity
 	// off, a write (a non-read-only rpc) must send it, and the gateway checks it here and
 	// never forwards it to a backend. A page from another origin, or a DNS-rebinding
@@ -51,8 +65,10 @@ const (
 // Caller (one the program makes itself) has no session and is not loopback.
 type Caller struct {
 	note       *CallNote // set per call by Invoke, when the call log asked
-	Session    [32]byte  // SHA-256 of the session secret the caller sent
+	Session    [32]byte  // SHA-256 of the session secret the caller sent, both parts of a page's
 	HasSession bool
+	Page       bool   // a web page in a browser: a session it opens has a secret in two parts
+	host       string // the Host it came to, which names a page's cookie
 	Origin     string // the Origin header, empty for clients that are not browsers
 	Client     string // the User-Agent
 	WriteToken string // the Ahto-Write header, checked against the gateway's when identity is off
@@ -187,14 +203,69 @@ func callerOf(w http.ResponseWriter, r *http.Request, loopback bool) *Caller {
 		// another port of this machine: a passkey is bound to the gateway's own origin.
 		c.Origin = ""
 	}
-	secret := r.Header.Get(SessionHeader)
-	if ck, err := r.Cookie(SessionCookie); secret == "" && err == nil {
-		secret = ck.Value
+	part := pagePart(r)
+	// Sec-Fetch-Mode or a cookie makes no page: some programs' HTTP clients send them.
+	c.Page = part != "" || r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != ""
+	c.host = r.Host
+	var b [64]byte
+	secret := first(r.Header[sessionKey])
+	if secret == "" && !c.Page {
+		if ck, err := r.Cookie(SessionCookie); err == nil {
+			secret = ck.Value
+		}
 	}
-	if b, err := hex.DecodeString(secret); err == nil && len(b) == 32 {
-		c.Session, c.HasSession = sha256.Sum256(b), true
+	if secret != "" {
+		if hexKey(b[:32], secret) {
+			c.Session, c.HasSession = sha256.Sum256(b[:32]), true
+		}
+	} else if hexKey(b[32:], part) {
+		if ck, err := r.Cookie(pageCookie(r.Host)); err == nil && hexKey(b[:32], ck.Value) {
+			c.Session, c.HasSession = sha256.Sum256(b[:]), true
+		}
 	}
 	return c
+}
+
+func first(v []string) string {
+	if len(v) == 0 {
+		return ""
+	}
+	return v[0]
+}
+
+// hexKey reads the 32 bytes s holds in hex into dst and reports whether s is just that.
+func hexKey(dst []byte, s string) bool {
+	if len(s) != 2*len(dst) {
+		return false
+	}
+	_, err := hex.Decode(dst, []byte(s))
+	return err == nil
+}
+
+// pagePart is the second part of a page's session secret in r, PageNew from a page that holds
+// none, "" from a caller that says neither.
+func pagePart(r *http.Request) string {
+	if v := first(r.Header[pageKey]); v != "" {
+		return v
+	}
+	for _, v := range r.Header["Sec-Websocket-Protocol"] {
+		for p := range strings.SplitSeq(v, ",") {
+			if part, ok := strings.CutPrefix(strings.TrimSpace(p), pageProtocol); ok {
+				return part
+			}
+		}
+	}
+	return ""
+}
+
+// pageCookie is the name of the cookie a page at host has: with the port, so that two gateways on
+// one host keep a session each.
+func pageCookie(host string) string {
+	port := "page"
+	if _, p, err := net.SplitHostPort(host); err == nil && p != "" && strings.Trim(p, "0123456789") == "" {
+		port = p
+	}
+	return SessionCookie + "_" + port
 }
 
 // FromGateway is the first value of one of the MD keys the gateway sent a backend, ""
@@ -216,7 +287,7 @@ func (c *Caller) outgoing(ctx context.Context, person, surface string, filtered 
 		md = make(metadata.MD, 8)
 	}
 	// One backing array for every single-value key: one allocation, not one per key.
-	vals := new([8]string)
+	vals := new([9]string)
 	set := func(i int, key, v string) { vals[i] = v; md[key] = vals[i : i+1 : i+1] }
 	set(0, MDOrigin, c.Origin)
 	set(1, MDClient, c.Client)
@@ -241,6 +312,11 @@ func (c *Caller) outgoing(ctx context.Context, person, surface string, filtered 
 		set(7, MDFiltered, "1")
 	} else {
 		delete(md, MDFiltered)
+	}
+	if c.Page {
+		set(8, MDPage, "1")
+	} else {
+		delete(md, MDPage)
 	}
 	return metadata.NewOutgoingContext(ctx, md)
 }
@@ -268,9 +344,13 @@ func (c *Caller) setSession(ctx context.Context, secret string) {
 	if secret == "" {
 		age = -1
 	}
+	name := SessionCookie
+	if c.Page {
+		name = pageCookie(c.host)
+	}
 	//nolint:gosec // G124: Secure follows TLS, and a public node's remote callers (a proxy ends TLS in front of it); a loopback gateway serves plain HTTP
 	http.SetCookie(c.w, &http.Cookie{
-		Name: SessionCookie, Value: secret, Path: "/", MaxAge: age,
+		Name: name, Value: secret, Path: "/", MaxAge: age,
 		HttpOnly: true, Secure: c.TLS || c.remotePublic, SameSite: http.SameSiteStrictMode,
 	})
 }

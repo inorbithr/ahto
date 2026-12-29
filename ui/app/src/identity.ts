@@ -9,6 +9,7 @@
 // below answer 404 and the UI works as before. The helpers at the end are pure, so test/identity.test.ts
 // checks them on their own.
 import { ApiError, call, serverText, unserved } from "./api.ts";
+import { keepPagePart } from "./page-part.ts";
 
 export type Session = {
   id: string;
@@ -24,6 +25,8 @@ export type Session = {
   current: boolean;
   /** What signed in (the browser's user agent, or the CLI), as the gateway recorded it. */
   client: string;
+  /** Only in the answer that opens the session, and taken out of it at once (`opened`). */
+  page_secret?: string;
 };
 export type Grant = { id: string; principal_id: string; role: string; resource: string };
 export type Person = { id: string; display_name: string; owner: boolean; grants: Grant[]; state: string; created_at: string | null };
@@ -59,8 +62,18 @@ const post = <T>(path: string, body: unknown) =>
 
 export const getSession = (signal?: AbortSignal) => call<SessionAnswer>("/v1/identity/session", { signal });
 export const createChallenge = () => post<Challenge>("/v1/identity/signin/challenge", {});
-export const signInWithCode = (code: string) => post<SessionAnswer>("/v1/identity/signin", { one_time_code: code });
-export const signOut = () => post<Record<string, never>>("/v1/identity/signout", {});
+/** A call that opens a session: the second part of its secret goes to the page's storage and nowhere else. */
+async function opened(path: string, body: unknown): Promise<SessionAnswer> {
+  const a = await post<SessionAnswer>(path, body);
+  if (a.session?.page_secret) keepPagePart(a.session.page_secret);
+  if (a.session) delete a.session.page_secret;
+  return a;
+}
+export const signInWithCode = (code: string) => opened("/v1/identity/signin", { one_time_code: code });
+export const signOut = async () => {
+  await post<Record<string, never>>("/v1/identity/signout", {});
+  keepPagePart("");
+};
 export const listSessions = (signal?: AbortSignal) => call<Sessions>("/v1/identity/sessions?page_size=50", { signal });
 export const revokeSession = (id: string) => post<Record<string, never>>("/v1/identity/sessions/revoke", { id });
 export const getAuthority = (signal?: AbortSignal) => call<Authority>("/v1/identity/authority", { signal });
@@ -153,7 +166,7 @@ export async function signInWithPasskey(): Promise<SessionAnswer> {
   })) as PublicKeyCredential | null;
   if (!got) throw new Error("No passkey was chosen.");
   const a = got.response as AuthenticatorAssertionResponse;
-  const answer = await post<SessionAnswer>("/v1/identity/signin", {
+  const answer = await opened("/v1/identity/signin", {
     nonce: ch.nonce,
     passkey: {
       credential_id: b64url(new Uint8Array(got.rawId)),
@@ -218,7 +231,7 @@ export async function joinWithInvite(token: string, label: string, code = ""): P
   const ch = await createChallenge();
   const id = await joinPersonId(bytesOf(ch.nonce));
   const passkey = await registerPasskey(ch, id, label);
-  const answer = await post<SessionAnswer>("/v1/identity/invites/accept", { token, nonce: ch.nonce, display_name: "", code, credential: { label, passkey } });
+  const answer = await opened("/v1/identity/invites/accept", { token, nonce: ch.nonce, display_name: "", code, credential: { label, passkey } });
   rememberPasskey();
   return answer;
 }

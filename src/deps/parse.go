@@ -285,7 +285,8 @@ func parseCargoLock(data []byte, _ Sibling) ([]Dependency, error) {
 	for _, p := range lock.Package {
 		if p.Source == "" {
 			for _, d := range p.Dependencies {
-				direct[strings.Fields(d)[0]] = true
+				name, _, _ := strings.Cut(strings.TrimSpace(d), " ")
+				direct[name] = true
 			}
 		}
 	}
