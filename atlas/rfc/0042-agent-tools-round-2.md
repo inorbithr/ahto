@@ -542,3 +542,26 @@ own, one after the other in the turn of the call, and beside each other only in 
 
 - A name with a space in it, such as a C++ `operator new`, is read as two names.
 - A cheaper `security` section and fewer planned statements would be the next gains.
+
+## 2026-12-29: a symbol that only moved to another line did not change
+
+Diagram: art-7b4a594f9a6e5e07bf90 (artifacts/diagrams/what-counts-as-a-change-of-a-symbol.json)
+
+**Found.** `explain_symbol` said of `Cut` in golang/go (`src/strings/strings.go`): "35 commits that changed
+it". 33 of them edited the file above the function, so only its line is another one. Two touched its text:
+`8e36ab05` added it and `d69f8744` changed its body. On golang/example the same count named an owner of
+`cleanListing` who never touched the function.
+
+**Cause.** `addHistory` (`src/source/agenttools.go`) marks such a commit `moved`. Its readers left out
+`touched` only, in four copies of one condition.
+
+**Decided.** A commit changed a symbol when it added it, removed it, or changed its signature or its body
+(`isChange`, one condition for all readers). It holds for the `history`, `owner` and `co_change` rows, for
+the commits that co-changes are counted over, and for `symbol_history`. `symbol_history changes=all` still
+answers every commit of the file, with the word `moved` or `touched`.
+
+**Test.** `TestAShiftedSymbolIsNotChanged`: a function is added, shifted twice and changed once. Without the
+repair it finds four changes, with it two.
+
+**Not in it.** A history stops where the file was moved to its path: a move is a delete and an add in the
+changes table.

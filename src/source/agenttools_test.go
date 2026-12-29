@@ -3168,3 +3168,59 @@ func filled(rows []map[string]string) []map[string]string {
 	}
 	return out
 }
+
+// A commit that only shifts a symbol to another line did not change it: it is in no count of the
+// commits that did, and changes=all still shows it.
+func TestAShiftedSymbolIsNotChanged(t *testing.T) {
+	t.Parallel()
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins need -tags=duckdb_arrow")
+	}
+	w := agentFixture(t)
+	cut := "func Cut() int { return 1 }\n"
+	gittest.Commit(t, w, "pkg/s/s.go", "package s\n\n"+cut, "add Cut")
+	for i, above := range []string{"var a = 1\n\n", "var a, b = 1, 2\n\nvar c = 3\n\n"} {
+		gittest.Commit(t, w, "pkg/s/s.go", "package s\n\n"+above+cut, fmt.Sprintf("shift %d", i))
+	}
+	gittest.Commit(t, w, "pkg/s/s.go", "package s\n\nvar a, b = 1, 2\n\nvar c = 3\n\nfunc Cut() int { return 2 }\n", "change Cut")
+	gittest.Git(t, w, "tag", "-f", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	run := func(tool string, args map[string]string) []map[string]string {
+		t.Helper()
+		args["name"], args["path"] = "Cut", "pkg/s"
+		rows, err := runTool(t, f, tool, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	changes := func(rows []map[string]string) (out []string) {
+		for _, r := range rows {
+			out = append(out, r["change"])
+		}
+		return out
+	}
+	if got := changes(run("symbol_history", map[string]string{})); !slices.Equal(got, []string{"body", "added"}) {
+		t.Errorf("symbol_history = %v, want the two commits that changed Cut", got)
+	}
+	if got := changes(run("symbol_history", map[string]string{"changes": "all"})); !slices.Equal(got, []string{"body", "moved", "moved", "added"}) {
+		t.Errorf("symbol_history changes=all = %v", got)
+	}
+	history := 0
+	for _, r := range run("explain_symbol", map[string]string{"section": "history,owner,co_change"}) {
+		switch {
+		case r["section"] == "history":
+			history++
+		case r["section"] == "owner" && !strings.HasPrefix(r["detail"], "2 change(s)"),
+			r["section"] == "co_change" && !strings.Contains(r["detail"], " of 2 commits"):
+			t.Errorf("%s counts the shifts: %v", r["section"], r)
+		}
+	}
+	if history != 2 {
+		t.Errorf("explain_symbol has %d history rows, want 2", history)
+	}
+}

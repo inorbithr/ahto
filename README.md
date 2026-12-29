@@ -73,7 +73,7 @@ used to chain `grep`, `git log` and `git blame`. With ahto it is one MCP call:
 }
 ```
 
-One answer, 22 rows in 7 sections on v0.2.2 (shortened here). The first call took 55 to 88 ms,
+One answer, 12 rows in 7 sections (shortened here). The first call took 55 to 88 ms,
 measured on an Apple M4 Pro with v0.1.4 ([study 0020](atlas/studies/0020-the-readme-and-docs-overhaul.md)):
 
 ```text
@@ -81,12 +81,13 @@ definition  internal/cmd/weave/weave.go:243  function (text string) string (33 l
 doc         internal/cmd/weave/weave.go:241  cleanListing removes entirely blank leading and trailing lines from text, and removes n leading tabs.
 caller      internal/cmd/weave/weave.go:186  main
 callee      internal/cmd/weave/weave.go:252  leadingTabs
-history     7f05d217867b                     2025-09-15  internal/cmd/weave: print two levels of headings in TOC
-owner       Rob Findley                      3 changes, last 2025-09-15
-co_change   gotypes/weave.go                 1 of 7 commits that changed it
+history     1d341ffebc2d                     2023-05-11  added: cmd/weave: move weave to a common location
+owner       Jonathan Amsterdam               1 change, last 2023-05-11
+co_change   gotypes/weave.go                 1 of 1 commits that changed it
 ```
 
-The full answer has 5 callees, 7 history rows, 3 owners and 4 co-changes. A symbol that
+The full answer has 5 callees and 2 co-changes. The history of a symbol starts where its
+file was added or moved to its path. A symbol that
 has tests, references or a security fix in its file also gets `test`, `reference` and
 `security` rows; this one has none.
 
@@ -107,7 +108,7 @@ hello/reverse/example_test.go:14  ExampleString  calls String  go test ./hello/r
 hello/reverse/reverse_test.go:17  TestString     calls String  go test ./hello/reverse -run '^TestString$'
 ```
 
-The answers are from ahto v0.2.2, measured on `golang/example` (76 commits), loopback
+The first answer is from 2026-12-29, the second from v0.2.2, both on `golang/example` (76 commits)
 ([how](atlas/studies/0020-the-readme-and-docs-overhaul.md)).
 
 Status: open source and in active development. Commands, tables and settings can still

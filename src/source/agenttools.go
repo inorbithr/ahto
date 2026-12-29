@@ -1179,11 +1179,15 @@ func addUses(p *parts, l langs, callers, refs bool, name string, of useFiles) {
 	}
 }
 
+// isChange keeps the rows of x (addHistory) whose commit changed the symbol. A commit that only
+// shifted it to another line, with an edit above it, is no change of it.
+const isChange = `change IN ('added', 'removed', 'signature', 'body')`
+
 // addHistory adds v, the versions of the symbols of the name and container params in the
 // changes h (at most one per commit, path, kind and container), and x, every commit of
 // the paths they are in with the change it made to each: added, removed, signature,
-// body, moved or touched (the file changed, the symbol did not), or NULL when the symbol
-// was in neither version.
+// body, moved (the same text on another line) or touched (the file changed, the symbol did
+// not), or NULL when the symbol was in neither version.
 func addHistory(p *parts, call function.BuiltinCall) {
 	cond, args := symbolCond("s", "h.path", call)
 	// The line is read as in addSymbols: the comments only for the versions without
@@ -1255,7 +1259,7 @@ func symbolHistory(ctx context.Context, r *query.Repo, c git.OID, call function.
 	return `SELECT commit_oid, time, author, subject, body, path, kind, container, change, signature, line, lines, matched FROM (
 SELECT pos, commit_oid, author_ts::BIGINT AS time, ` + query.HideEmailsSQL("author_name") + ` AS author, left(` + query.HideEmailsSQL("subject") + `, 200) AS subject,
   coalesce(bd.body, '') AS body, path, kind, container, change, signature, line, (end_line - start_line + 1)::BIGINT AS lines, ` + matchedSQL + ` AS matched
-FROM x LEFT JOIN bd USING (commit_oid) WHERE change IS NOT NULL AND (? = 'all' OR change <> 'touched')
+FROM x LEFT JOIN bd USING (commit_oid) WHERE change IS NOT NULL AND (? = 'all' OR ` + isChange + `)
 UNION ALL
 SELECT -1, NULL::VARCHAR, NULL::BIGINT, NULL::VARCHAR, ?, NULL::VARCHAR, NULL::VARCHAR, NULL::VARCHAR, NULL::VARCHAR, 'not_found', NULL::VARCHAR, NULL::BIGINT, NULL::BIGINT, rule
 FROM rule WHERE rule = 'none'
@@ -1396,7 +1400,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 		addHistory(p, call)
 		// sc is the commits that changed the symbol; ha is every path those commits
 		// changed, so the co-changes are counted over the whole tree.
-		p.sql("sc", `SELECT DISTINCT commit_oid FROM x WHERE change IS NOT NULL AND change <> 'touched'`)
+		p.sql("sc", `SELECT DISTINCT commit_oid FROM x WHERE `+isChange)
 		p.sql("ha", r.ChangedPathsSQL("SELECT commit_oid FROM sc"))
 		if want("history") {
 			addBodies(p, "sc", "true", query.BodyCap)
@@ -1440,11 +1444,11 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 		"history": `
   SELECT 7, 'history', path, line, ` + query.HideEmailsSQL("author_name") + `,
     change || ' in ' || left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || ` + withBody("subject") + `,
-    row_number() OVER (ORDER BY pos, path, kind, container, commit_oid) FROM x LEFT JOIN bd USING (commit_oid) WHERE change IS NOT NULL AND change <> 'touched'`,
+    row_number() OVER (ORDER BY pos, path, kind, container, commit_oid) FROM x LEFT JOIN bd USING (commit_oid) WHERE ` + isChange,
 		"owner": `
   SELECT 8, 'owner', NULL, NULL, ` + query.HideEmailsSQL("author_name") + `, count(DISTINCT commit_oid) || ' change(s), last ' || coalesce(strftime(to_timestamp(max(author_ts) FILTER (WHERE ` + query.PlausibleSQL("author_ts") + `)), '%Y-%m-%d'), 'unknown'),
     row_number() OVER (ORDER BY ` + ownerKeys + `)
-  FROM x WHERE change IS NOT NULL AND change <> 'touched' GROUP BY author_name`,
+  FROM x WHERE ` + isChange + ` GROUP BY author_name`,
 		"co_change": `
   SELECT 9, 'co_change', path, NULL, NULL, n || ' of ' || (SELECT count(*) FROM sc) || ' commits that changed it',
     row_number() OVER (ORDER BY n DESC, path)
