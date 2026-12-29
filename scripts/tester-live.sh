@@ -6,6 +6,10 @@
 #
 #   scripts/tester-live.sh     AHTO=<binary> to use a built one (default: built here, the full build)
 #
+# RELEASED="v0.2.12 newest" also lets these released programs, fetched with scripts/get.sh, sign in at the
+# gateway with the commands an agent uses; a path is a program that is there already. The trial run of a
+# release does so, as programs on other machines are updated later than a gateway.
+#
 # Opt-in (no default gate runs it). It binds 127.0.0.1 only: HTTP on TESTER_PORT (default 18417) and
 # p2p on TESTER_P2P (default 18418). The node has its own HOME and XDG dirs under a fresh temp dir, which
 # is removed on exit, and the gateway is killed and waited for in the same script.
@@ -136,4 +140,31 @@ curl -sS -o /dev/null -X POST "$base/v1/identity/revoke" -H "ahto-session: $admi
 r=$(curl -sS -o /dev/null -w '%{http_code}' -H "ahto-session: $sess" "$base/v1/identity/session")
 say "after the revoke the tester's session call answers $r; a read of the public gateway is a visitor's again"
 [[ $r == 401 ]] || fail "a revoked tester was served"
+
+# released <tag, newest or path>: that program joins, signs in and gets an agent's headers and tools, as a machine of its own.
+released() {
+  local own=$work/released-${1//\//_} bin=$1 token out err=$work/released.err
+  mkdir -p "$own"
+  if [[ ! -x $bin ]]; then
+    local pick=(); [[ $1 == newest ]] || pick=(--version "$1")
+    HOME=$own sh "$root/scripts/get.sh" "${pick[@]+"${pick[@]}"}" --bin-dir "$own/bin" --no-doctor >"$err" 2>&1 || { tail -5 "$err" >&2; fail "$1 was not fetched"; }
+    bin=$own/bin/ahto
+  fi
+  old() { HOME=$own XDG_DATA_HOME=$own/data XDG_CONFIG_HOME=$own/config XDG_STATE_HOME=$own/state XDG_CACHE_HOME=$own/cache "$bin" "$@" 2>"$err"; }
+  token=$(curl -sS -X POST "$base/v1/identity/invites" -H "ahto-session: $admin" -H 'content-type: application/json' \
+    -d '{"role":"ROLE_MEMBER","ttl":"600s"}' | jq -r .token)
+  old identity join --url "$base" --invite "$token" >/dev/null || { cat "$err" >&2; fail "$1: identity join"; }
+  old identity login --url "$base" >/dev/null || { cat "$err" >&2; fail "$1: identity login"; }
+  out=$(old mcp-headers --url "$base/mcp") || { cat "$err" >&2; fail "$1: mcp-headers"; }
+  out=$(jq -r '.["ahto-session"] // .["Ahto-Session"]' <<<"$out")
+  [[ $(curl -sS -o /dev/null -w '%{http_code}' -H "ahto-session: $out" "$base/v1/identity/session") == 200 ]] || fail "$1: the session of mcp-headers is not known"
+  out=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | old mcp-proxy --url "$base/mcp")
+  # A public gateway answers a visitor too: the proxy says on stderr when it could not sign in.
+  if ! jq -e '.result.tools | length > 0' <<<"$out" >/dev/null || grep -q 'ahto mcp-proxy:' "$err"; then cat "$err" >&2; fail "$1: mcp-proxy"; fi
+  say "ok   $("$bin" --version): join, login, mcp-headers and mcp-proxy"
+}
+if [[ -n ${RELEASED:-} ]]; then
+  step "released programs sign in at this gateway"
+  for one in $RELEASED; do released "$one"; done
+fi
 say; say "tester-live: all steps passed"
