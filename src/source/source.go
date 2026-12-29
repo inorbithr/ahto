@@ -554,6 +554,12 @@ func (s *Server) carryUses(ctx context.Context, st, prev *state) {
 	if err == nil {
 		left, err = st.engine.CarryHeadUses(ctx, repos)
 	}
+	// A repository that answers from the head before its newest one has that head's index.
+	for _, r := range repos {
+		if h, ok := r.Held(); ok && err == nil {
+			err = r.IndexNear(ctx, h.Commit)
+		}
+	}
 	s.logger.Debug().Err(err).Dur("took", time.Since(start)).Int("left", left).Msg("source: head uses carried over")
 }
 

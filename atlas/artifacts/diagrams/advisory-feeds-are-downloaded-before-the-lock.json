@@ -1,0 +1,107 @@
+{
+  "artifact": "art-1fc1505a284bea6eae00",
+  "edges": [
+    {
+      "from": "web",
+      "label": "network",
+      "style": "data",
+      "to": "dl"
+    },
+    {
+      "from": "dl",
+      "label": "writes",
+      "state": "new",
+      "style": "data",
+      "to": "copies"
+    },
+    {
+      "from": "copies",
+      "label": "then",
+      "style": "flow",
+      "to": "sync"
+    },
+    {
+      "from": "sync",
+      "label": "the tables",
+      "style": "data",
+      "to": "lake"
+    },
+    {
+      "from": "crawl",
+      "label": "during the download",
+      "state": "new",
+      "style": "data",
+      "to": "lake"
+    }
+  ],
+  "height": 426,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "OSV, KEV, EPSS",
+      "h": 70,
+      "id": "web",
+      "kind": "web",
+      "name": "Advisory feeds",
+      "w": 190,
+      "x": 20,
+      "y": 40
+    },
+    {
+      "detail": "no lake open, no lock",
+      "h": 70,
+      "id": "dl",
+      "kind": "app",
+      "name": "Download",
+      "state": "new",
+      "w": 200,
+      "x": 310,
+      "y": 40
+    },
+    {
+      "detail": "a copy of each feed, with its ETag",
+      "h": 70,
+      "id": "copies",
+      "kind": "file",
+      "name": "feeds/",
+      "w": 260,
+      "x": 610,
+      "y": 40
+    },
+    {
+      "detail": "reads the copies, holds the lock",
+      "h": 70,
+      "id": "sync",
+      "kind": "app",
+      "name": "Sync",
+      "state": "changed",
+      "w": 260,
+      "x": 610,
+      "y": 190
+    },
+    {
+      "detail": "not refused during the download",
+      "h": 70,
+      "id": "crawl",
+      "kind": "app",
+      "name": "First crawl",
+      "state": "changed",
+      "w": 240,
+      "x": 20,
+      "y": 190
+    },
+    {
+      "detail": "one writer at a time",
+      "h": 70,
+      "id": "lake",
+      "kind": "db",
+      "name": "Lake",
+      "w": 200,
+      "x": 340,
+      "y": 340
+    }
+  ],
+  "text": "Advisory feeds (OSV, KEV, EPSS)\nDownload (no lake open, no lock) (new)\nfeeds/ (a copy of each feed, with its ETag)\nSync (reads the copies, holds the lock) (changed)\nFirst crawl (not refused during the download) (changed)\nLake (one writer at a time)\nAdvisory feeds → Download: network\nDownload → feeds/: writes (new)\nfeeds/ → Sync: then\nSync → Lake: the tables\nFirst crawl → Lake: during the download (new)",
+  "title": "Advisory feeds are downloaded before the lake is locked",
+  "width": 886
+}

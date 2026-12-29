@@ -66,7 +66,7 @@ func UsesForTest(r *Repo) map[string][]string { return usesForTest(r.hu.Load()) 
 // NearUsesForTest is the index IndexNear keeps for commit, and one built for it from nothing.
 func NearUsesForTest(ctx context.Context, r *Repo, commit git.OID) (near, built map[string][]string, err error) {
 	hu, _ := r.usesAt(commit)
-	at, err := r.nearRepo(ctx, commit)
+	at, err := r.nearRepo(ctx, commit, nil)
 	if err != nil {
 		return nil, nil, err
 	}

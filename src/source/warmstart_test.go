@@ -61,3 +61,48 @@ func TestStartWarmsAStateThatIsOpenAlready(t *testing.T) {
 		}
 	}
 }
+
+// The pages and the security analyses of a start wait for the heads. Before, they asked at once, were told
+// "still reading", and were not warmed until the next manifest.
+func TestWarmUpOfAStartWaitsForTheHeads(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, fixture(t))
+	srv, err := New(s, "test", zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	if _, err := srv.ListRepositories(t.Context(), &sourcev1.ListRepositoriesRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	st := srv.peek()
+	srv.mu.Lock()
+	srv.beginWarm(st) // as Start does, with the heads held back
+	srv.warming.Store(true)
+	srv.mu.Unlock()
+	done := make(chan struct{})
+	go func() { defer close(done); srv.warm(st) }()
+	select {
+	case <-done:
+		t.Error("the warm-up was over before a head was read")
+	case <-time.After(200 * time.Millisecond):
+	}
+	srv.warmHeads(st)
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the warm-up does not end")
+	}
+	for id, r := range st.repos {
+		for what, key := range map[string]string{
+			"page":              "page\x00" + id + "\x00" + r.Snapshot,
+			"security analysis": "warm\x00" + id + "\x00" + r.Snapshot + "\x00" + st.feeds,
+		} {
+			if _, ok := srv.kept.get(key); !ok {
+				t.Errorf("the %s of %s is not warmed", what, r.Row.DisplayName)
+			}
+		}
+	}
+}

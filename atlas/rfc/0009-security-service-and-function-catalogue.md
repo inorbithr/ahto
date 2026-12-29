@@ -1496,3 +1496,32 @@ Built: `Analysis.unread` in `src/query/analysis.go`, `findingsCheck` in `src/que
 `parseRequirements` in `src/deps/parse.go`, `notItself` in `src/deps/deps.go`. Tests: `TestUnreadManifest`,
 `TestParsePnpm5Peers`, `TestParseReadsWhatTheToolReads`. The lock files of vuejs/core 3.2.45, vitejs/vite
 3.2.0 and @sveltejs/kit 1.0.0, all version 5.4, read on 2026-12-29: every package has its own name and version.
+
+## Addition (2026-12-29): a sync downloads before it locks the lake
+
+Diagram: art-1fc1505a284bea6eae00 (artifacts/diagrams/advisory-feeds-are-downloaded-before-the-lock.json)
+
+On a new gateway the first sync of the advisory feeds held the lake's write lock while it downloaded. A crawl by the command line
+does not wait for that lock by default (`lake.lock_timeout: 0`), so for this time the first `ahto crawl` ended with "another
+ahto process is writing this lake", and a crawl by the gateway waited. Found on 2026-12-29 on a new lake: refused for more than
+30 s, until the test stopped.
+
+`advisory.Download` now gets the feeds into `feeds/` with no lake open, and `advisory.Sync` takes what it got and holds the lock
+only to read the copies and write the tables. The first sync, `SyncAdvisories` and `ahto security sync` all go this way.
+
+- *Two syncs at the same time* take turns to download (`feeds/download.lock`), and the second gets "not modified". The lake's lock
+  did that before. A copy and its ETag are two files, so two downloads at once could leave the old copy under the new ETag.
+- *A feed that could not be got* and has no copy is looked for once more when the lake is locked: another sync may have got it since,
+  and a sync replaces the tables whole.
+- *`ahto security sync` while another process writes* now downloads and then says that the lake is locked; before it said so at once.
+  The copies are kept, so the next one is quick.
+- *The progress* names all downloads first and then each feed as it is read. The phases have the same names.
+
+With the real feeds on a new gateway (359 MB, 320,570 advisories, four processors, load average about 20) the download took 102 s and
+storing them 14 s. Three crawls during the download were taken. **In those 14 s a crawl by the command line is still refused**, where it was
+refused for all 116 s before. `ahto deps sync` still asks its registries while it holds the lock.
+
+**Tests**: `TestFirstSyncDownloadsBeforeTheLock` holds a feed back, crawls a new commit meanwhile, and finds the feed's rows after it.
+`TestFailedDownloadThenAnotherSync` and `TestDownloadsTakeTurns` are the two syncs at the same time.
+
+**Hot path**: none of a question's. A sync runs once at the first start and when it is asked for.

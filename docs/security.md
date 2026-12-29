@@ -39,6 +39,7 @@ ahto security sources              # the feeds of the last sync and how each wen
 
 A sync downloads the feeds and replaces the advisory tables in one lake run, so a query
 never sees half a sync. It keeps a copy of each download, and `--offline` reads only those.
+The lake is locked only while the copies are read into it, not during the download.
 
 ## Asking about a repository
 

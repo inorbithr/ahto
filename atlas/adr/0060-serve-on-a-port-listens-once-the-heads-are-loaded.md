@@ -178,3 +178,19 @@ fails without the change. Not changed here: a question that comes between a new 
 the tables whole, for the seconds the build takes.
 
 Diagram: art-292678160a5f2b4ec3ee (artifacts/diagrams/the-state-that-is-open-before-the-start-is-warmed.json)
+
+## Update 2026-12-29: the pages and the security analyses of a start wait for the heads
+
+Asked: a start on a copy of a lake with eleven repositories logged `source: security warmed` with `Unavailable`, "still
+reading the head", for every one of them, and warmed them only with the next new manifest, 40 seconds later in that run.
+Found: `warm` runs beside `warmHeads`. While the first heads of a start load, a repository whose head is not in answers
+`stillReading`. The page's warm-up returned without a word, the security analysis logged the refusal, and neither was tried
+again before the next manifest. On a gateway that gets no new commit the first visitor and the first security question
+paid for it. 0.2.18 has it too.
+
+Decided: `warm` waits for `Warmed` while the state is cold. A later manifest is never cold after that and waits for
+nothing, as before. When a newer manifest replaces the state meanwhile, `warm` ends, and that manifest's own one runs.
+
+Test: `TestWarmUpOfAStartWaitsForTheHeads`; without the wait it finds neither the page nor the analysis warmed.
+
+Diagram: none (one wait in one function; the start is drawn in the section before).

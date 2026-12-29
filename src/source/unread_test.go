@@ -1,6 +1,7 @@
 package source
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/laketest"
@@ -61,9 +63,27 @@ func TestUnreadHead(t *testing.T) {
 	if at, got, text := ask("explain_symbol", "HEAD", "Held"); at != old || got["definition"] != 1 || got["not_read"] != 0 {
 		t.Fatalf("before: at %s, %v\n%s", at, got, text)
 	}
+	before := srv.peek()
+	for _, build := range []func(context.Context, []*query.Repo) error{before.engine.ResolveHeads, before.engine.IndexHeads, before.engine.IndexHeadUses} {
+		if err := build(t.Context(), before.reposOf()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	gittest.Commit(t, w, "held.go", "package a\n\n// moved\n\nfunc Held() {}\n\nfunc useHeld() { Held() }\n\nfunc Fresh() {}\n", "fresh")
 	fresh := strings.TrimSpace(gittest.Git(t, w, "rev-parse", "HEAD"))
-	crawlInto(t, s, w, true)
+	// The index of the head before is there from the first question on, before the new head's files are
+	// listed and after: no question reads whole tables.
+	for _, derived := range []bool{false, true} {
+		crawlInto(t, s, w, derived)
+		if err := srv.refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range srv.peek().repos {
+			if files, ok := r.HeadUses(git.OID(old), query.UseCalls, "Held"); !ok || len(files) != 1 {
+				t.Errorf("the head held has no index (new head listed: %v): %v, %v", derived, files, ok)
+			}
+		}
+	}
 	if at, got, text := ask("explain_symbol", "HEAD", "Held"); at != old || got["definition"] != 1 || got["caller"] != 1 || got["not_read"] != 1 || got["not_found"] != 0 {
 		t.Errorf("while the new head is read: at %s (want %s), %v\n%s", at, old, got, text)
 	}

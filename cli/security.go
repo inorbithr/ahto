@@ -16,6 +16,7 @@ import (
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/inorbithr/ahto/src/advisory"
+	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
@@ -96,13 +97,9 @@ func securitySync(ctx context.Context, cmd *ucli.Command) error {
 	if err != nil {
 		return err
 	}
-	l, err := openLake(ctx, lake.Write)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = l.Close() }()
 	out := ui.For(cmd.Root().ErrWriter)
-	rep, err := advisory.Sync(ctx, l, advisory.Options{Feeds: feeds, Offline: cmd.Bool("offline"), Progress: func(p advisory.Progress) {
+	cfg, _ := config.FromContext[Settings](ctx)
+	o, err := advisory.Download(ctx, cfg.Lake.FeedDir(), advisory.Options{Feeds: feeds, Offline: cmd.Bool("offline"), Progress: func(p advisory.Progress) {
 		switch p.Phase {
 		case "done":
 			line := fmt.Sprintf("%-14s %-9s %d records", p.Feed, p.Status, p.Records)
@@ -114,6 +111,16 @@ func securitySync(ctx context.Context, cmd *ucli.Command) error {
 			out.Status(fmt.Sprintf("%-14s %s %d", p.Feed, p.Phase, p.Records))
 		}
 	}})
+	out.Status("")
+	if err != nil {
+		return err
+	}
+	l, err := openLake(ctx, lake.Write)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = l.Close() }()
+	rep, err := advisory.Sync(ctx, l, o)
 	out.Status("")
 	if err != nil {
 		return err

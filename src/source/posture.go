@@ -198,8 +198,18 @@ func (s *Server) warmPage(st *state, id string) {
 // at a time, so the first visitor finds them done. A repository whose snapshot an earlier
 // manifest already warmed is skipped: a scheduled sync that finds nothing new still
 // publishes a manifest, and all three answers live in Server.kept. It stops when a newer
-// manifest replaces st; that one warms itself.
+// manifest replaces st; that one warms itself. The first state of a start waits until its heads are
+// in: before that a page and a security analysis answer stillReading, and nothing here asks again.
 func (s *Server) warm(st *state) {
+	if st.cold.Load() {
+		select {
+		case <-s.warmed:
+		case <-st.gone:
+			return
+		case <-s.ctx.Done():
+			return
+		}
+	}
 	// Every repository's head first, in two queries for all of them: a read or a search
 	// with no repository then starts from resolved heads (#644).
 	if s.hold(st) {

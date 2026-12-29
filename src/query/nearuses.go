@@ -34,10 +34,16 @@ func (r *Repo) nearKey(commit git.OID) string { return r.Row.RepoID + "\x00" + s
 // IndexNear builds the index that HeadFiles, HeadUses and HeadTables read for commit when it is not
 // the head: from the head's, by reading only the files that differ (diffUses). A question about a
 // branch, or about the commit an agent has checked out, then reads as little as one about the head.
-// It does nothing for the head, before the head's own index is there, and for a commit that differs
-// from the head in more than quickUsesBlobs files: those questions read the tables whole.
+// Before the head's own index is there it starts from the index of the state before, whose head is
+// mostly the very commit asked for: answers stay at it until the newest head is parsed (HoldHead).
+// It does nothing for the head, without either index, and for a commit that differs from the index in
+// more than quickUsesBlobs files: those questions read the tables whole.
 func (r *Repo) IndexNear(ctx context.Context, commit git.OID) error {
 	was := r.hu.Load()
+	final := was != nil
+	if !final {
+		was = r.was.Load()
+	}
 	if head, ok := r.heads.Get("commit"); !ok || head == commit || was == nil {
 		return nil
 	}
@@ -54,11 +60,10 @@ func (r *Repo) IndexNear(ctx context.Context, commit git.OID) error {
 	if _, ok := n.kept.Get(key); ok {
 		return nil
 	}
-	at, err := r.nearRepo(ctx, commit)
+	at, err := r.nearRepo(ctx, commit, was)
 	if err != nil {
 		return err
 	}
-	at.was.Store(was)
 	if _, err := r.e.indexUses(ctx, []*Repo{at}, true); err != nil {
 		return err
 	}
@@ -66,13 +71,15 @@ func (r *Repo) IndexNear(ctx context.Context, commit git.OID) error {
 	if hf, hu := at.hf.Load(), at.hu.Load(); hf != nil && hu != nil {
 		i = nearIndex{hf, hu}
 	}
-	n.kept.Add(key, i)
+	if i.hu != nil || final { // far from the state before says nothing about the newest head
+		n.kept.Add(key, i)
+	}
 	return nil
 }
 
-// nearRepo is r with commit as its head and the files of commit's tree read, so that the build of a
-// head's index is the build of commit's.
-func (r *Repo) nearRepo(ctx context.Context, commit git.OID) (*Repo, error) {
+// nearRepo is r with commit as its head, the files of commit's tree and the index to start from, so that
+// the build of a head's index is the build of commit's.
+func (r *Repo) nearRepo(ctx context.Context, commit git.OID, was *headUses) (*Repo, error) {
 	at, err := r.e.Repo(r.Row)
 	if err != nil {
 		return nil, err
@@ -81,6 +88,11 @@ func (r *Repo) nearRepo(ctx context.Context, commit git.OID) (*Repo, error) {
 	tree, err := r.commitTree(ctx, commit)
 	if err != nil {
 		return nil, err
+	}
+	at.was.Store(was)
+	if was != nil && was.tree == tree && was.lake.id == r.e.m.LakeID {
+		at.hf.Store(was.of)
+		return at, nil
 	}
 	from, args, err := r.filesIn(ctx, tree)
 	if err != nil {

@@ -662,6 +662,33 @@ name in files that are not in the order of the names, and about 20 ms in which t
   files are many more than the ones of the calls that count.
 - Fewer threads for one query: 4 are as fast as 14, 2 are slower.
 
+## Amendment, 2026-12-29: the head held has its index too
+
+Diagram: art-144e85470853d1bc0b18 (artifacts/diagrams/the-head-before-a-new-commit-keeps-its-index.json)
+
+A crawl publishes a commit before its files are listed and parsed. Until then a question without a commit is answered from the
+head before (`HoldHead`). That head had an index one state earlier, but the new state had none for it: the newest head's files
+were not listed, so its index could not be carried (`left=1` in the log), and `IndexNear` started from the newest head's index
+only. The first questions after a commit, which is when agents ask, read whole tables.
+
+`IndexNear` now starts from the index of the state before when the newest head has none yet. The commit asked about is mostly that
+index's own head, so its list of files is taken as it is. A new state builds it before it is served, within the 2 s of `carryUses`.
+
+First question after each of six commits of one line, on a lake with this repository and golang/go with its whole history (69,645
+commits), four processors, 1500 MB, the two programs in turn, load average 17 to 18:
+
+| | the six first questions | middle |
+|---|---|---|
+| before | 1018, 140, 162, 363, 117, 1203 ms | 263 ms |
+| now | 134, 72, 256, 135, 75, 230 ms | 135 ms |
+
+The three slow ones are commits whose question came while the head was held without an index. The questions after the first took 33
+to 255 ms before and 38 to 176 ms now.
+
+`TestUnreadHead` looks for the index of the head held, before the new head's files are listed and after.
+
+Not measured: a lake with many repositories, where the security calculation of the changed repository runs beside the question.
+
 ## Measured on a lake in daily use (2026-12-29)
 
 Diagram: art-02df2530a575313e77fa (artifacts/diagrams/who-uses-a-name-carried-to-the-next-state.json)
