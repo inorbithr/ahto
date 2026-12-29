@@ -285,7 +285,7 @@ func (s *Server) Start() {
 // answer typed read-only calls (ahto-light, #830).
 func (s *Server) StartReader() {
 	s.started = time.Now()
-	s.warming.Store(true)
+	s.warmOpened()
 	_ = s.refresh(s.ctx)
 	if cur := s.peek(); cur == nil || cur.engine == nil {
 		s.warmDone(nil) // no lake yet: nothing to warm, nothing to wait for
@@ -295,6 +295,36 @@ func (s *Server) StartReader() {
 		defer s.poll.Done()
 		tick.Every(s.ctx, PollInterval, func(ctx context.Context) { _ = s.refresh(ctx) })
 	}()
+}
+
+// warmOpened turns warming on, and warms the state that serves already. A question before Start opens
+// one (the never_share list asks for the repositories), and refresh opens no second state of the same
+// manifest: it was served cold until the next one came.
+func (s *Server) warmOpened() {
+	s.load.Lock()
+	defer s.load.Unlock()
+	s.mu.Lock()
+	st := s.cur
+	open := st != nil && st.engine != nil
+	if open {
+		s.beginWarm(st)
+	}
+	s.warming.Store(true) // after cold, so Loading never calls a state ready that is about to load
+	s.mu.Unlock()
+	if open {
+		go s.warmHeads(st)
+		go s.warm(st)
+	}
+}
+
+// beginWarm counts the warm-up of st, which serves or is about to; s.mu is held, warmHeads follows.
+func (s *Server) beginWarm(st *state) {
+	select {
+	case <-s.warmed:
+	default:
+		st.cold.Store(true) // the first heads of this start are still loading
+	}
+	st.users.Add(1) // retire waits for the warm-up as for a call
 }
 
 // Warmed closes once the heads of the first manifest Start found are loaded (warmHeads:
@@ -512,13 +542,8 @@ func (s *Server) swap(st *state) {
 	s.mu.Lock()
 	old := s.cur
 	if warm {
-		select {
-		case <-s.warmed:
-		default:
-			st.cold.Store(true) // the first heads of this start are still loading
-			restarted = old != nil && old.cold.Load()
-		}
-		st.users.Add(1) // retire waits for the warm-up as for a call
+		s.beginWarm(st)
+		restarted = st.cold.Load() && old != nil && old.cold.Load()
 	}
 	s.cur = st
 	s.mu.Unlock()
