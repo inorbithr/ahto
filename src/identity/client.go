@@ -302,5 +302,6 @@ func callBody(ctx context.Context, method, url, session string, body []byte, out
 			session = c.Value
 		}
 	}
-	return session, protojson.Unmarshal(answer, out)
+	// A gateway may be newer than this program and answer with a field it does not know.
+	return session, protojson.UnmarshalOptions{DiscardUnknown: true}.Unmarshal(answer, out)
 }

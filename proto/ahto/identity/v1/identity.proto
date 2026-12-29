@@ -664,9 +664,10 @@ message Session {
   string client = 10;
   // Only in the answer that opens a session for a web page, and never again: the second part
   // of its secret. The first part is in the cookie; a call needs both, so the page keeps this
-  // one in its own storage and sends it in the header ahto-page. Empty for a program, whose
-  // secret is one.
-  string page_secret = 11;
+  // one in its own storage and sends it in the header ahto-page. Not there for a program, whose
+  // secret is one: programs up to 0.2.17 refuse an answer with a field they do not know, so a
+  // new field of an answer is optional and only set where it says something.
+  optional string page_secret = 11;
 }
 
 // GetSessionRequest is the input of GetSession. It takes no fields.

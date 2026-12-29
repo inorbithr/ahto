@@ -251,8 +251,8 @@ func (s *Server) repoStats(ctx context.Context, st *state, repo string) *repoSta
 	return e.stats
 }
 
-// readStats reads the stats of r at its head, with monthly commits up to month. Its authors,
-// file summary and last change are the kept answers of ListAuthors, GetFileSummary and
+// readStats reads the stats of r at its head, with monthly commits up to month. Its months, authors,
+// file summary and last change are the kept answers of GetActivity, ListAuthors, GetFileSummary and
 // ListHistory (keptRead), raw as main read them, so one read of a snapshot serves these calls and the stats (#1368).
 func (s *Server) readStats(ctx context.Context, st *state, r *query.Repo, month time.Time) (*repoStats, error) {
 	o, err := r.Resolve(ctx, "HEAD", "")
@@ -261,18 +261,18 @@ func (s *Server) readStats(ctx context.Context, st *state, r *query.Repo, month 
 	}
 	head := o.Commit
 	out := &repoStats{head: string(head), firstMonth: month.AddDate(0, 1-statsMonths, 0), monthly: make([]int64, statsMonths)}
-	buckets, err := r.Activity(ctx, head, "", "month", query.Range{Since: out.firstMonth})
+	id := r.Row.RepoID
+	months, err := s.activity(ctx, st, r, &sourcev1.GetActivityRequest{Repo: id, Bucket: "month"})
 	if err != nil {
 		return nil, err
 	}
-	for _, b := range buckets {
-		t := time.Unix(b.Start, 0).UTC()
+	for _, b := range months.GetBuckets() {
+		t := b.GetStart().AsTime()
 		i := (t.Year()-out.firstMonth.Year())*12 + int(t.Month()-out.firstMonth.Month())
 		if i >= 0 && i < statsMonths {
-			out.monthly[i] += b.Commits
+			out.monthly[i] += b.GetCommits()
 		}
 	}
-	id := r.Row.RepoID
 	ar, err := s.authors(ctx, st, r, &sourcev1.ListAuthorsRequest{Repo: id}, false)
 	if err != nil {
 		return nil, err

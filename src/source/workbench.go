@@ -76,13 +76,16 @@ func (s *Server) GetFileSummary(ctx context.Context, req *sourcev1.GetFileSummar
 }
 
 // fileSummary is the GetFileSummary answer for r. It holds no name, so public mode changes
-// nothing. The argument-free call (top 0 and the default are one) is kept across manifests.
+// nothing. The argument-free call (top 0 and the default are one) at the head is kept across manifests.
 func (s *Server) fileSummary(ctx context.Context, st *state, r *query.Repo, req *sourcev1.GetFileSummaryRequest, top int) (*sourcev1.GetFileSummaryResponse, error) {
 	key := proto.CloneOf(req)
 	key.Top = 0
-	keep := argless(key) && top == defaultTop
+	keep, err := headCall(ctx, r, key)
+	if err != nil {
+		return nil, err
+	}
 	key.Top = int32(top) //nolint:gosec // top is 1 to maxTop
-	return keptRead(ctx, s, st, r, "GetFileSummary", key, keep, func() (*sourcev1.GetFileSummaryResponse, error) {
+	return keptRead(ctx, s, st, r, "GetFileSummary", key, keep && top == defaultTop, func() (*sourcev1.GetFileSummaryResponse, error) {
 		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
@@ -165,8 +168,7 @@ func (s *Server) authorsOfHead(ctx context.Context, st *state, r *query.Repo, re
 	if req.GetPath() != "" || req.GetSince() != nil || req.GetUntil() != nil || (req.GetLimit() == 0 && req.GetActiveSince() == nil) {
 		return nil, false, nil
 	}
-	head, err := commitArg(ctx, r, "")
-	if err != nil || head != commit {
+	if at, err := atHead(ctx, r, commit); err != nil || !at {
 		return nil, false, err
 	}
 	limit := int(req.GetLimit())

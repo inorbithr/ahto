@@ -157,10 +157,11 @@ pub struct Session {
     pub client: ::prost::alloc::string::String,
     /// Only in the answer that opens a session for a web page, and never again: the second part
     /// of its secret. The first part is in the cookie; a call needs both, so the page keeps this
-    /// one in its own storage and sends it in the header ahto-page. Empty for a program, whose
-    /// secret is one.
-    #[prost(string, tag="11")]
-    pub page_secret: ::prost::alloc::string::String,
+    /// one in its own storage and sends it in the header ahto-page. Not there for a program, whose
+    /// secret is one: programs up to 0.2.17 refuse an answer with a field they do not know, so a
+    /// new field of an answer is optional and only set where it says something.
+    #[prost(string, optional, tag="11")]
+    pub page_secret: ::core::option::Option<::prost::alloc::string::String>,
 }
 /// GetSessionRequest is the input of GetSession. It takes no fields.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]

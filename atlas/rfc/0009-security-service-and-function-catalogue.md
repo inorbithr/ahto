@@ -1406,4 +1406,30 @@ Diagram: none (one function changed, no part is new)
 Decided: when a manifest reader fails in a way it did not foresee, that manifest is listed with "could not be read", as one
 it cannot parse. The other manifests of the repository, and the other repositories, are read as before. Built in `Parse`
 (`src/deps/deps.go`); the reader of `Cargo.lock` takes the name of a dependency without splitting the line into fields.
+The log names the file, the kind of fault and the place in the code, never what the file holds.
 Test: `TestParseFaultIsAnError`.
+
+## Addition (2026-12-29): the findings check says what was not read
+
+Diagram: art-725dfe1c0a27fb0648a8 (artifacts/diagrams/findings-check-says-what-was-not-read.json)
+
+Asked: the findings check names what was not read.
+
+Decided:
+- While a manifest of the product was not read, or there are more than `MaxManifests`, the findings check is at best "watch".
+  Its reason says how many: "1 manifest could not be read". With no finding its answer is "Not all packages checked". A
+  finding still counts, and may make the check worse.
+- The grade for API clients is then not A but unspecified, as with old advisory feeds. Every other grade stays.
+- A manifest outside the product (a test, an example) does not count here, by the rule that sets its findings aside.
+- `pnpm-lock.yaml` version 5 (pnpm 6 and 7) writes the peers after an underscore: `/react-dom/17.0.2_react@17.0.2`. The
+  package is `react-dom` 17.0.2, in the list of packages and in what the project names. An entry for a folder (`file:`) is
+  not a package, and the host of another registry before the name is not part of it.
+- A file is read as its own tool reads it: every YAML document of a `pnpm-lock.yaml` (pnpm writes one of its own for
+  `configDependencies`), and a requirements file in the encoding its byte order mark names, as pip does. A Git LFS pointer
+  and a file with a merge conflict in it count as not read, in every format.
+- A `package-lock.json` of version 1 is decoded once, whatever the depth of its tree.
+
+Built: `Analysis.unread` in `src/query/analysis.go`, `findingsCheck` in `src/query/posture_status.go`, `pnpmLock`, `pnpmKey` and
+`parseRequirements` in `src/deps/parse.go`, `notItself` in `src/deps/deps.go`. Tests: `TestUnreadManifest`,
+`TestParsePnpm5Peers`, `TestParseReadsWhatTheToolReads`. The lock files of vuejs/core 3.2.45, vitejs/vite
+3.2.0 and @sveltejs/kit 1.0.0, all version 5.4, read on 2026-12-29: every package has its own name and version.

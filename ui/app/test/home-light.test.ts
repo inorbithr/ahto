@@ -1,5 +1,5 @@
 // Home reads a page of people, not all of them (study 0073, follow-up 2026-12-12: Home light). Each repository
-// asks ListAuthors twice with a limit (the top, then one author in the last 90 days, only for its `total`), and
+// asks ListAuthors once with a limit (the top, with the total and those active in the last 90 days), and
 // no label adds repositories up as if it counted people once. A fake fetch; no network.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
@@ -21,22 +21,20 @@ beforeEach(() => {
       authorCalls.push(url.searchParams);
       const limit = Number(url.searchParams.get("limit") ?? 0);
       const all = Array.from({ length: 300 }, (_, i) => ({ name: `p${i}`, email: `p${i}@x.org`, commits: String(300 - i) }));
-      const total = url.searchParams.has("since") ? 40 : 300;
-      return json({ authors: (limit ? all.slice(0, limit) : all).slice(0, total), total: String(total) });
+      return json({ authors: limit ? all.slice(0, limit) : all, total: "300", active: url.searchParams.has("active_since") ? "40" : "0" });
     }
     return json({});
   }) as typeof fetch;
 });
 
-test("a repository's people are the top page and two totals: the request carries limit, and since for the active count", async () => {
+test("a repository's people are one call: the top page, how many there are and how many are active", async () => {
   const r = await loadRepoLake({ name: "big", defaultBranch: "refs/heads/main", objectFormat: "sha1" } as never, NOW);
-  assert.equal(authorCalls.length, 2);
-  const page = authorCalls.find((q) => !q.has("since"))!;
-  const active = authorCalls.find((q) => q.has("since"))!;
-  assert.equal(page.get("limit"), String(PEOPLE_SHOWN));
-  assert.equal(active.get("limit"), "1");
+  assert.equal(authorCalls.length, 1);
+  const q = authorCalls[0]!;
+  assert.equal(q.get("limit"), String(PEOPLE_SHOWN));
+  assert.ok(!q.has("since"), "since reads the commits of the window again; active_since is counted from the kept answer");
   const day = 86_400_000;
-  assert.equal(Date.parse(active.get("since")!), Math.floor((NOW - ACTIVE_DAYS * day) / day) * day, "a day's start, so the address is kept");
+  assert.equal(Date.parse(q.get("active_since")!), Math.floor((NOW - ACTIVE_DAYS * day) / day) * day, "a day's start, so the address is kept");
   assert.equal(r.people!.length, PEOPLE_SHOWN);
   assert.equal(r.peopleTotal, 300);
   assert.equal(r.peopleActive, 40);
