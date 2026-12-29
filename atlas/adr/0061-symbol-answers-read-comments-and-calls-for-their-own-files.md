@@ -716,9 +716,26 @@ the commit. The index was carried in 0.2 to 350 ms. Of 19 carries, 13 left nothi
 left all eleven; the builds after those two took 413 and 700 ms. None of the 60 questions failed, for lack of memory, for time
 or for another reason. The most memory the gateway held was 2.09 GiB without commits and 4.56 GiB with them.
 
-**What is still slow** is the first question after a commit. In the worst case the security calculation of the changed
+**What was still slow** in that run was the first question after a commit. In the worst case the security calculation of the changed
 repository (3.0 s) and the build of its code index (4.6 s) ran beside it. The same commits in a lake with ahto alone gave
 0.14 and 0.23 s.
+
+**The same with the code of 0.2.19** (commit 31d00234, with the two changes made after the run above: the held head keeps its
+index, and the advisories are downloaded before the lake is locked), later that day on a new copy of 15.2 GB, with the same
+limits and again three commits in each of the two repositories:
+
+| | before, a9f816a0 | 31d00234 |
+|---|---|---|
+| heads ready after a start | 4.8 and 2.6 s | 2.6 s |
+| uses index ready | 12.1 and 8.2 s | 6.8 s |
+| first question about a name after a start | 0.5 to 1.5 s | 0.34 to 1.71 s |
+| the same question again | 1 to 4 ms | 1 to 18 ms |
+| first question in the changed repository after a commit | 0.39 to 5.25 s | 0.23 to 0.48 s |
+
+The slowest of all 30 questions after a commit took 1.18 s. None of the 45 questions failed. The security calculation of all 11
+repositories was done about 31 s after the start, with no commit needed for it. The most memory was 4.63 GiB for the gateway
+and its child processes together, 4.52 GiB for the gateway alone. The system indexed files beside this run, so its times are
+rather too long than too short.
 
 **Not measured**: questions at the same time, large commits, a container, an advisory download beside it, and the memory of
 the release before on the same lake.
