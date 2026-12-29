@@ -15,6 +15,7 @@ import (
 // saw and still carry an older hlc. A client that stayed connected gets it; so must one that
 // resumes, once, and with it nothing that reached this node before the cursor.
 func TestWatchTasksResumeSendsLateOps(t *testing.T) {
+	t.Parallel()
 	here, far := openStore(t), openStore(t)
 	add(t, here, "", "before")
 	late := add(t, far, "", "late")

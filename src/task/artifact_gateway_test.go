@@ -38,6 +38,7 @@ func code(err error) string { return status.Code(err).String() + ": " + status.C
 // Every ArtifactService rpc round-trips through the gateway: over gRPC the writes and the
 // reads with their paging, and a refusal keeps its stable code.
 func TestArtifactServiceGRPC(t *testing.T) {
+	t.Parallel()
 	addr, _ := gatewaytest.TaskGateway(t)
 	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
@@ -178,6 +179,7 @@ func mustMap(t *testing.T, s string) map[string]any {
 
 // The same service over REST, with the routes of the proto, and as MCP tools.
 func TestArtifactServiceRESTAndMCP(t *testing.T) {
+	t.Parallel()
 	addr, _ := gatewaytest.TaskGateway(t)
 	base := "http://" + addr
 	call := func(method, path, body string) (int, map[string]any) {
@@ -280,6 +282,7 @@ func mustString(t *testing.T, v any) string {
 // A public gateway refuses every artifact rpc, reads included: the test walks the service
 // descriptor's own method list, so an rpc added later is covered.
 func TestArtifactServicePublicRefusesEverything(t *testing.T) {
+	t.Parallel()
 	st, err := task.Open(t.Context(), task.Settings{Path: filepath.Join(t.TempDir(), "tasks.duckdb")}, task.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -326,6 +329,7 @@ func (f *fakeStream) SendMsg(m any) error {
 // WatchArtifacts over gRPC and REST: a live op arrives through the gateway, and a caller
 // without the unscoped write view is not sent a private artifact's ops.
 func TestWatchArtifactsGateway(t *testing.T) {
+	t.Parallel()
 	addr, _ := gatewaytest.TaskGateway(t)
 	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
@@ -387,6 +391,7 @@ func TestWatchArtifactsGateway(t *testing.T) {
 // A caller outside the role view (no unscoped tasks.write) is sent the shared ops and none of a
 // private artifact's.
 func TestWatchArtifactsPrivateByCaller(t *testing.T) {
+	t.Parallel()
 	st, err := task.Open(t.Context(), task.Settings{Path: filepath.Join(t.TempDir(), "tasks.duckdb")}, task.Options{Network: "studio"})
 	if err != nil {
 		t.Fatal(err)
@@ -435,6 +440,7 @@ func TestWatchArtifactsPrivateByCaller(t *testing.T) {
 // private artifact (not found, as an unknown id), its blob only when a shared artifact names
 // it too, and the ops from before an artifact was made private; the full role sees all.
 func TestArtifactReadsPrivateByCaller(t *testing.T) {
+	t.Parallel()
 	st, err := task.Open(t.Context(), task.Settings{Path: filepath.Join(t.TempDir(), "tasks.duckdb")}, task.Options{Network: "studio"})
 	if err != nil {
 		t.Fatal(err)
@@ -662,6 +668,7 @@ func TestArtifactReadsPrivateByCaller(t *testing.T) {
 // attachment headers, whatever the type (code and site types included); a refusal keeps its
 // stable code; MCP sends a bounded raster as image content and never bytes in text.
 func TestArtifactBlobsGatewayRESTAndMCP(t *testing.T) {
+	t.Parallel()
 	addr, _ := gatewaytest.TaskGateway(t)
 	base := "http://" + addr
 	type reply struct { // the parts of a response the test reads, once its body is closed

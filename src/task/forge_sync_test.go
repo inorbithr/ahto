@@ -148,6 +148,7 @@ func get(t testing.TB, st *Store, id string) *taskv1.Task {
 }
 
 func TestIssueLinkIsTaskData(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	k := linked(t, st, taskv1.State_STATE_BACKLOG)
 	is := get(t, st, k.GetId()).GetIssue()
@@ -185,6 +186,7 @@ func TestIssueLinkIsTaskData(t *testing.T) {
 }
 
 func TestIssueLinkSurvivesRebuild(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	k := linked(t, st, taskv1.State_STATE_BACKLOG)
 	if err := st.rebuild(t.Context()); err != nil {
@@ -198,6 +200,7 @@ func TestIssueLinkSurvivesRebuild(t *testing.T) {
 // TestIssueToTask is the issue-to-task matrix of RFC 0046 D3: each row, run through a
 // real store and two passes (the first read is the baseline).
 func TestIssueToTask(t *testing.T) {
+	t.Parallel()
 	open := forge.Issue{State: "open"}
 	withPR := func(state string) forge.Issue {
 		return forge.Issue{State: "open", Pulls: []forge.Pull{{Number: 8, URL: "https://github.com/acme/app/pull/8", State: state}}}
@@ -255,6 +258,7 @@ func TestIssueToTask(t *testing.T) {
 
 // done needs evidence, so the rows that start from done set it first.
 func TestIssueToTaskFromDone(t *testing.T) {
+	t.Parallel()
 	open := forge.Issue{State: "open"}
 	pr := forge.Issue{State: "open", Pulls: []forge.Pull{{Number: 8, URL: "https://github.com/acme/app/pull/8", State: "open"}}}
 	for name, c := range map[string]struct {
@@ -284,6 +288,7 @@ func TestIssueToTaskFromDone(t *testing.T) {
 }
 
 func TestSyncWritesAsForgeSyncAndNeverForces(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	k := linked(t, st, taskv1.State_STATE_READY)
 	f := &fakeForge{issue: forge.Issue{State: "open"}}
@@ -318,6 +323,7 @@ func TestSyncWritesAsForgeSyncAndNeverForces(t *testing.T) {
 }
 
 func TestSyncLeavesTaskWhenARuleRefuses(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	k := linked(t, st, taskv1.State_STATE_BACKLOG)
 	add(t, st, k.GetId(), "open child")
@@ -342,6 +348,7 @@ func TestSyncLeavesTaskWhenARuleRefuses(t *testing.T) {
 // TestMirror is rows 6 to 8: a dropped task closes the issue as not planned with its
 // reason; done with evidence comments and leaves it open; the echo is not mirrored.
 func TestMirror(t *testing.T) {
+	t.Parallel()
 	t.Run("6 dropped closes as not planned", func(t *testing.T) {
 		st := openStore(t)
 		k := linked(t, st, taskv1.State_STATE_BACKLOG)
@@ -603,6 +610,7 @@ func TestMirror(t *testing.T) {
 // TestSyncOffMakesNoRequest: with no repos nothing runs, and a repository outside the
 // globs is refused before any request is built.
 func TestSyncOffMakesNoRequest(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	linked(t, st, taskv1.State_STATE_BACKLOG)
 	f := &fakeForge{issue: forge.Issue{State: "open"}}
@@ -616,6 +624,7 @@ func TestSyncOffMakesNoRequest(t *testing.T) {
 }
 
 func TestSyncErrorIsRecordedAndRateLimitStopsThePass(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	a := linked(t, st, taskv1.State_STATE_BACKLOG)
 	linked(t, st, taskv1.State_STATE_BACKLOG)
@@ -643,6 +652,7 @@ func repoTask(t testing.TB, st *Store, repo string) *taskv1.Task {
 // and a retry, a restart (a new sync over the same store) and a second ask file nothing
 // more.
 func TestCreateOnRequest(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	k := repoTask(t, st, testRepo)
 	f := &fakeForge{}
@@ -680,6 +690,7 @@ func TestCreateOnRequest(t *testing.T) {
 
 // TestCreateIsRefusedBeforeAnyRequest: off, no repository, not GitHub, not allowed.
 func TestCreateIsRefusedBeforeAnyRequest(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	f := &fakeForge{}
 	k := repoTask(t, st, testRepo)
@@ -708,6 +719,7 @@ func TestCreateIsRefusedBeforeAnyRequest(t *testing.T) {
 // TestCreateWaitsForAnEarlierTry: a note written a moment ago and no issue found yet means
 // the earlier try may still be filing; nothing is filed.
 func TestCreateWaitsForAnEarlierTry(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	k := repoTask(t, st, testRepo)
 	if _, err := st.db.ExecContext(t.Context(), `INSERT INTO task_issue_intent VALUES (?, ?, ?)`, k.GetId(), testRepo, time.Now()); err != nil {
@@ -722,6 +734,7 @@ func TestCreateWaitsForAnEarlierTry(t *testing.T) {
 // TestAddTaskFilesOnlyWhenAsked: the server files an issue for issue_create and for nothing
 // else; a refusal still makes the task and says why in issue_error.
 func TestAddTaskFilesOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	f := &fakeForge{}
 	srv := NewServer(st, nil).WithIssues(syncer(st, f))
@@ -752,6 +765,7 @@ func TestAddTaskFilesOnlyWhenAsked(t *testing.T) {
 // of another is skipped before any request, so the node's credentials never read, comment on
 // or close that issue; the same task linked inside its repository syncs.
 func TestSyncNeverTouchesAnIssueOfAnotherRepository(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	k := add(t, st, "", "ship it", func(r *taskv1.AddTaskRequest) {
 		r.RepositoryId = "github.com/acme/api" // the issue is in github.com/acme/app

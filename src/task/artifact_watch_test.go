@@ -70,6 +70,7 @@ func (w *watcher) none(t testing.TB) {
 
 // A live op arrives once, in order, and the watcher sees nothing of the task ops.
 func TestWatchArtifactsLive(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	w := f.watch("", "", "", nil, true, nil)
 	id := f.create("picture", false)
@@ -86,6 +87,7 @@ func TestWatchArtifactsLive(t *testing.T) {
 // Resume after a cursor: the ops after it come first, then the live ones, with no gap and no
 // duplicate, including an op written between the cursor read and the live loop.
 func TestWatchArtifactsResume(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	id := f.create("picture", false)
 	var hlcs []string
@@ -107,6 +109,7 @@ func TestWatchArtifactsResume(t *testing.T) {
 
 // A cursor that would replay more than the log keeps for a watch is refused cursor_too_old.
 func TestWatchArtifactsOldCursor(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	f.st.watchReplay = 3
 	id := f.create("picture", false)
@@ -133,6 +136,7 @@ func TestWatchArtifactsOldCursor(t *testing.T) {
 // A private artifact's ops (the node-local chain) go only to a caller allowed to see them; the
 // op that made the artifact private is on the network chain and goes to every reader.
 func TestWatchArtifactsPrivate(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{Network: "studio"})
 	reader := f.watch("", "", "", nil, false, nil)
 	owner := f.watch("", "", "", nil, true, nil)
@@ -163,6 +167,7 @@ func TestWatchArtifactsPrivate(t *testing.T) {
 
 // project, artifact and kinds narrow the stream.
 func TestWatchArtifactsFilters(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	other := add(t, f.st, "", "other project").GetId()
 	a := f.create("picture", false)
@@ -202,6 +207,7 @@ func TestWatchArtifactsFilters(t *testing.T) {
 // A slow client does not hold the writers, and is cut watch_lagged once it is further behind
 // than the bound; what it missed is read again from its last hlc.
 func TestWatchArtifactsSlowClientCut(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	f.st.watchLag = 5
 	id := f.create("picture", false)
@@ -233,6 +239,7 @@ func TestWatchArtifactsSlowClientCut(t *testing.T) {
 
 // WatchTasks no longer carries artifact ops, private or not.
 func TestWatchTasksSkipsArtifactOps(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	seen := make(chan *taskv1.Op, 16)
 	go func() {
@@ -286,6 +293,7 @@ func BenchmarkWriteWithWatchers(b *testing.B) {
 // A narrow watcher's cursor moves over the rows its filter skips, so each wake reads only the
 // rows written since the last one, not every skipped row again.
 func TestFollowCursorMovesOverSkippedRows(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	var cur atomic.Int64
 	cur.Store(-2)

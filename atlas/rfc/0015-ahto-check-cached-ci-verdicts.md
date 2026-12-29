@@ -501,3 +501,18 @@ Diagram: art-1a378fef76c28609b96d (artifacts/diagrams/gate-files-need-the-owners
   rules of `main`. Proof: #2011 changed one comment line in `.github/ISSUE_TEMPLATE/config.yml`. With
   every other check green, GitHub reported `BLOCKED` before the owner's yes and `CLEAN` after it
   (run 51227647620, attempts 1 and 2). It was closed without merging.
+
+## 2026-12-29: the tests of the task store run beside each other
+
+Diagram: none (tests only, nothing between parts changed)
+
+- Asked: the Windows build stopped a pull request that did not touch `src/task`. `go test` ends a
+  package after 10 minutes, and `src/task` was at 603 s and still going. Its other runs of that day
+  took 324 to 383 s; this machine was about half as fast (`src/lake` 9.2 s against 4.1 to 4.6 s).
+- Found: 2 of the 164 tests said `t.Parallel()`. Nearly every one opens a store of its own and waits
+  for the disk. A longer limit would only have hidden that.
+- Built: the 149 tests that take 20 ms or more run in parallel. The two that set the environment or the
+  global log stay alone. The lease tokens the helpers remember are kept per test: they were kept per
+  session label, and most tests use the same labels.
+- Measured on an Apple M4 Pro with other work on it, whole package: 65 s before; 46 s with two at once,
+  29 s with four, 29 s with 14.

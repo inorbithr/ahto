@@ -87,6 +87,7 @@ func lastBody(t *testing.T, st *Store, id string) body {
 
 // TestGuards walks every state rule: refused with its name, then forced, the force kept in the op.
 func TestGuards(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	project := add(t, st, "", "project")
@@ -184,6 +185,7 @@ func TestGuards(t *testing.T) {
 
 // TestCycles refuses a move into the task's own subtree and a dependency loop.
 func TestCycles(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	a := add(t, st, "", "a")
@@ -229,6 +231,7 @@ func TestCycles(t *testing.T) {
 
 // TestConcurrentCAS lets many writers race on one version: one wins, the rest see the task as it is.
 func TestConcurrentCAS(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	task := add(t, st, "", "contested")
@@ -303,6 +306,7 @@ func (l *fakeLog) create(t testing.TB, parent, rank, title string, hours float64
 // TestLargeTree times the tree and rollup reads of 10k tasks (target: under 300 ms). A
 // rollup counts the subtree under a task, the task left out.
 func TestLargeTree(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("10k tasks")
 	}
@@ -393,6 +397,7 @@ func TestLargeTree(t *testing.T) {
 
 // TestExportImport moves a whole tree to an empty store and back.
 func TestExportImport(t *testing.T) {
+	t.Parallel()
 	src := openStore(t)
 	ctx := t.Context()
 	p := add(t, src, "", "project", func(r *taskv1.AddTaskRequest) { r.Labels = []string{"x"} })
@@ -473,6 +478,7 @@ func TestExportImport(t *testing.T) {
 
 // TestReadsAndNext covers ListNext order, ListTasks filters, history and watch.
 func TestReadsAndNext(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	ready := func(r *taskv1.AddTaskRequest) { r.State = taskv1.State_STATE_READY }
@@ -541,6 +547,7 @@ func ids(ts []*taskv1.Task) []string {
 
 // TestServer answers UNAVAILABLE without a store and PERMISSION_DENIED in public mode.
 func TestServer(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	down := NewServer(nil, errors.New("held by another process"))
 	if _, err := down.ListTasks(ctx, &taskv1.ListTasksRequest{}); status.Code(err) != codes.Unavailable {
@@ -561,6 +568,7 @@ func TestServer(t *testing.T) {
 
 // A plan miss carries its hours, and an answer over no open task says so in its hint.
 func TestMissHoursAndAllDoneHint(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	root := add(t, st, "", "project").GetId()

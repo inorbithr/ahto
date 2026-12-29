@@ -80,6 +80,7 @@ func refusedWith(t testing.TB, err error, code string) {
 
 // Every op kind round-trips: written, applied to the view, and listed from the log.
 func TestArtifactOpKindsRoundTrip(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	id := f.create("picture", false)
 	v1 := f.version(id, &ArtifactBody{Picture: json.RawMessage(testPicture), Note: "first"})
@@ -134,6 +135,7 @@ func TestArtifactOpKindsRoundTrip(t *testing.T) {
 
 // Code, site and blob bodies are stored; two writers make two heads.
 func TestArtifactBodiesAndHeads(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	code := f.create("code", false)
 	f.version(code, &ArtifactBody{Code: &CodeBody{Lang: "js", Source: "function init(){}", ViewKind: "document", Contract: 1, Asks: []string{"read"}}})
@@ -156,6 +158,7 @@ func TestArtifactBodiesAndHeads(t *testing.T) {
 
 // Every refusal has its stable code, and nothing is written for it.
 func TestArtifactRefusals(t *testing.T) {
+	t.Parallel()
 	lim := ArtifactLimits{Versions: 2, Comments: 1, Artifacts: 3, Blobs: 1, Project: 100, Blob: 50}
 	f := newArtFix(t, Options{Artifacts: lim})
 	pic := f.create("picture", false)
@@ -232,6 +235,7 @@ func (f *artFix) opCount() (n int) {
 
 // The count caps refuse the write past them; blobs are counted once per project.
 func TestArtifactCountLimits(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{Artifacts: ArtifactLimits{Versions: 2, Comments: 1, Blobs: 2, Project: 100, Blob: 60}})
 	pic := f.create("picture", false)
 	v := f.version(pic, &ArtifactBody{Picture: json.RawMessage(testPicture)})
@@ -263,6 +267,7 @@ func TestArtifactCountLimits(t *testing.T) {
 
 // A private artifact's ops never enter the network chain; the network chain has no gap.
 func TestArtifactPrivateChain(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{Network: "net"})
 	shared := f.create("picture", false)
 	priv := f.create("picture", true)
@@ -334,6 +339,7 @@ func TestArtifactPrivateChain(t *testing.T) {
 
 // Task ops stay v1 beside artifact ops: no scope, no network, the formula of before.
 func TestTaskOpsUnchangedBesideArtifacts(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	id := f.create("picture", false)
 	f.write(id, kindRetitle, &ArtifactBody{Title: "x"})
@@ -352,6 +358,7 @@ func TestTaskOpsUnchangedBesideArtifacts(t *testing.T) {
 
 // The view is a function of the log: a rebuild gives the same artifacts, versions and comments.
 func TestArtifactRebuildMatchesWrites(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	id := f.create("picture", false)
 	v := f.version(id, &ArtifactBody{Picture: json.RawMessage(testPicture)})
@@ -375,6 +382,7 @@ func TestArtifactRebuildMatchesWrites(t *testing.T) {
 
 // checkArtifactOp, the check of a received op, takes what a write makes and refuses the rest.
 func TestCheckArtifactOp(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	id := f.create("picture", false)
 	f.write(id, kindRetitle, &ArtifactBody{Title: "x"})
@@ -418,6 +426,7 @@ func BenchmarkListArtifactsPage(b *testing.B) {
 // Export, history and watch carry task ops only: a node with a private and a shared
 // artifact exports cleanly into a fresh store, and a read-only history shows no artifact op.
 func TestTaskExportAndHistoryCarryTaskOpsOnly(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	priv := f.create("picture", true)
 	shared := f.create("picture", false)
@@ -495,6 +504,7 @@ func BenchmarkArtifactReadsBigLog(b *testing.B) {
 // writes: private-era retitles never show, and two peers' retitles applied out of order land on
 // the later one.
 func TestNetTitleRebuildMatchesIncremental(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{Network: "studio"})
 	ctx := t.Context()
 	shared := f.create("picture", false) // title "T"

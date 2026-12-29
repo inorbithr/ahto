@@ -131,6 +131,7 @@ func TestFormRulesOfTheTestData(t *testing.T) {
 
 // M1: one refusal names every gap, each with its rule, field and line.
 func TestFormRefusalNamesEveryGap(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	p := formProject(t, st, formRefuse)
 	k := add(t, st, p.GetId(), "thin", text("thin", "**Must**\nM1 TBD\nM2 The total is right.\n**Do** Keep the columns as discussed.", []string{"M1: it works"}))
@@ -158,6 +159,7 @@ func TestFormRefusalNamesEveryGap(t *testing.T) {
 // M2 and M5: every bad task is saved as backlog; no good one is refused; each refused one
 // passes after an edit of its text alone.
 func TestFormBacklogIsSavedAndAnEditMeetsTheRule(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	p := formProject(t, st, formRefuse)
@@ -230,6 +232,7 @@ func TestFormBacklogIsSavedAndAnEditMeetsTheRule(t *testing.T) {
 }
 
 func TestFormIsCheckedBeforeWorkStarts(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	p := formProject(t, st, formRefuse)
@@ -245,6 +248,7 @@ func TestFormIsCheckedBeforeWorkStarts(t *testing.T) {
 
 // M3: work already under way is never stopped.
 func TestFormNeverStopsWorkUnderWay(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	p := formProject(t, st, "off")
@@ -261,6 +265,7 @@ func TestFormNeverStopsWorkUnderWay(t *testing.T) {
 // M3 at the end of the work: a thin task under way goes to review and done under every setting,
 // and the same call may bring the missing text with its proofs.
 func TestFormFinishesAThinTask(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"off", formTell, formRefuse} {
 		for _, next := range []taskv1.State{taskv1.State_STATE_REVIEW, taskv1.State_STATE_DONE} {
 			st := openStore(t)
@@ -284,6 +289,7 @@ func TestFormFinishesAThinTask(t *testing.T) {
 // A task that stays ready or doing does not lose its text through SetState either, and with
 // the setting off the text of a call is written like any edit.
 func TestFormGuardOnTheTextOfSetState(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	p := formProject(t, st, formRefuse)
@@ -305,6 +311,7 @@ func TestFormGuardOnTheTextOfSetState(t *testing.T) {
 
 // M4: without the setting a thin task goes wherever it went before and no answer has points.
 func TestFormOffChangesNothing(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	p := add(t, st, "", "project")
@@ -328,6 +335,7 @@ func TestFormOffChangesNothing(t *testing.T) {
 }
 
 func TestFormGuardOnEdits(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	p := formProject(t, st, "off")
 	old := add(t, st, p.GetId(), "thin", func(r *taskv1.AddTaskRequest) { r.State = taskv1.State_STATE_READY })
@@ -356,6 +364,7 @@ func TestFormGuardOnEdits(t *testing.T) {
 }
 
 func TestFormTellWritesAndCarriesThePoints(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	p := formProject(t, st, formTell)
@@ -374,6 +383,7 @@ func TestFormTellWritesAndCarriesThePoints(t *testing.T) {
 }
 
 func TestFormGroupIsNotHeld(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	p := formProject(t, st, formRefuse)
@@ -389,6 +399,7 @@ func TestFormGroupIsNotHeld(t *testing.T) {
 }
 
 func TestFormOfTheProjectTheTaskIsIn(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	free, strict := add(t, st, "", "free"), formProject(t, st, formRefuse)
@@ -417,6 +428,7 @@ func TestFormOfTheProjectTheTaskIsIn(t *testing.T) {
 // Writes of another node are kept whatever they say, and a write that does not name form
 // (every write of a node that does not know the field) leaves the setting.
 func TestFormGuardNeverRefusesAMerge(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	p := formProject(t, st, formRefuse)
 	full := add(t, st, p.GetId(), "full", complete, func(r *taskv1.AddTaskRequest) { r.State = taskv1.State_STATE_READY })
@@ -459,6 +471,7 @@ func TestFormGuardNeverRefusesAMerge(t *testing.T) {
 
 // The setting is kept over a reopen: the store knows from the file that a project has one.
 func TestFormGuardAfterReopen(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "tasks.duckdb")
 	open := func() *Store {
 		st, err := Open(t.Context(), Settings{Path: path}, Options{})
@@ -482,6 +495,7 @@ func TestFormGuardAfterReopen(t *testing.T) {
 // Issue sync writes what it wrote before: a thin linked task follows its issue with the
 // setting on, from every state.
 func TestFormGuardLeavesIssueSyncAlone(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	states := []taskv1.State{taskv1.State_STATE_BACKLOG, taskv1.State_STATE_READY, taskv1.State_STATE_DOING}
 	for _, s := range states {
@@ -507,6 +521,7 @@ func TestFormGuardLeavesIssueSyncAlone(t *testing.T) {
 // A body may open with plain paragraphs for a reader, then a divider and the worker's part.
 // The Must lines are found there as anywhere else, and Must is first when it opens the worker's part.
 func TestFormLayoutForReaders(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, body string
 		first      bool
@@ -575,6 +590,7 @@ func TestFormReadsWhatTheLineSays(t *testing.T) {
 // A refusal travels in the trailers. A client that reads at most 16 kB there, as hyper does by
 // default, still gets the refusal of the longest task and not a protocol error.
 func TestFormRefusalFitsTheTrailers(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	p := formProject(t, st, formRefuse)
 	lis := bufconn.Listen(1 << 16)

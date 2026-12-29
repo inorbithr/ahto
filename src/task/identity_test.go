@@ -17,6 +17,7 @@ import (
 // twice, signed by that author or not at all, each scoped op names the one before it in its
 // chain, and a restart with the same options goes on from the same place.
 func TestIdentityChangesWhileTheStoreIsWritten(t *testing.T) {
+	t.Parallel()
 	ctx, path := t.Context(), filepath.Join(t.TempDir(), "tasks.duckdb")
 	signAs := func(id string) func([]byte) ([]byte, error) {
 		return func(b []byte) ([]byte, error) { return append([]byte(id+":"), b...), nil }

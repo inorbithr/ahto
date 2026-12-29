@@ -79,6 +79,7 @@ func misses(ms []*taskv1.Miss) string {
 }
 
 func TestPlan(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		specs       []spec
@@ -205,6 +206,7 @@ func TestPlan(t *testing.T) {
 
 // TestPlanReads checks the guards and the paging of the planning reads.
 func TestPlanReads(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	root, ids := build(t, st, []spec{
@@ -279,6 +281,7 @@ func TestPlanReads(t *testing.T) {
 // ListNext lists ready tasks only; PlanTasks counts every open task. When they differ,
 // ListNext says why instead of answering an empty list.
 func TestNextAgreesWithPlan(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	p := add(t, st, "", "project")
@@ -317,6 +320,7 @@ func TestNextAgreesWithPlan(t *testing.T) {
 
 // A backlog task that waits on an open one is planned, so the hint counts it too.
 func TestNextHintCountsBlocked(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	p := add(t, st, "", "project")
 	a := add(t, st, p.GetId(), "a")
@@ -339,6 +343,7 @@ func TestNextHintCountsBlocked(t *testing.T) {
 
 // A miss names its task by id, parent, title, hours and repository; the plan reads the rest.
 func TestMissNamesTask(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	root, _ := build(t, st, nil)
 	add(t, st, root, "a", func(r *taskv1.AddTaskRequest) {
