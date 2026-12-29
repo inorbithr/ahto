@@ -146,6 +146,7 @@ func (g *Gateway) SetImmutable(h http.Header) {
 	h.Add("Vary", "Cookie")
 	h.Add("Vary", "Authorization")
 	h.Add("Vary", SessionHeader)
+	h.Add("Vary", PageHeader)
 }
 
 // guardSurface is h as mount serves it: a routed surface behind its rpc policy and, with sign-in

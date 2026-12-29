@@ -123,7 +123,12 @@ const NamePattern = `^(go\.mod|package-lock\.json|npm-shrinkwrap\.json|yarn\.loc
 
 // Parse reads the manifest at p. Every dependency it returns has Path set to p and a
 // version; a package the manifest does not pin to one version is left out.
-func Parse(p string, data []byte, sib Sibling) ([]Dependency, error) {
+func Parse(p string, data []byte, sib Sibling) (_ []Dependency, err error) {
+	defer func() { // a fault of a reader is an error of this file
+		if r := recover(); r != nil {
+			err = fmt.Errorf("%s: could not be read", p)
+		}
+	}()
 	if sib == nil {
 		sib = func(string) []byte { return nil }
 	}
@@ -158,12 +163,15 @@ func Parse(p string, data []byte, sib Sibling) ([]Dependency, error) {
 }
 
 // NormalName is the name a package is compared by: PyPI names are case-insensitive and
-// treat runs of '-', '_' and '.' as one '-' (PEP 503); Packagist names are lowercase; the
+// treat runs of '-', '_' and '.' as one '-' (PEP 503); crates.io takes no second crate that differs
+// only in case or in '-' and '_', and advisories write either; Packagist names are lowercase; the
 // others are compared as written.
 func NormalName(ecosystem, name string) string {
 	switch ecosystem {
 	case PyPI:
 		return pep503.ReplaceAllString(strings.ToLower(name), "-")
+	case Crates:
+		return strings.ReplaceAll(strings.ToLower(name), "_", "-")
 	case Packagist:
 		return strings.ToLower(name)
 	}

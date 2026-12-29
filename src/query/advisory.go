@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/advisory"
+	"github.com/inorbithr/ahto/src/deps"
 	"github.com/inorbithr/ahto/src/lake"
 )
 
@@ -106,6 +107,10 @@ const advisoryBase = `SELECT a.*, k.cve IS NOT NULL AS kev, e.epss, e.percentile
 	LEFT JOIN (SELECT DISTINCT cve FROM kev) k ON k.cve = a.cve
 	LEFT JOIN epss e ON e.cve = a.cve`
 
+// crateNameSQL and pypiNameSQL are deps.NormalName in SQL, over one name or a list with spaces between.
+func crateNameSQL(col string) string { return "replace(lower(" + col + "), '_', '-')" }
+func pypiNameSQL(col string) string  { return "regexp_replace(lower(" + col + "), '[-_.]+', '-', 'g')" }
+
 // where is the filter of s as SQL over advisoryBase, and its arguments.
 func (s AdvisorySearch) where() (string, []any, error) {
 	var conds []string
@@ -123,8 +128,11 @@ func (s AdvisorySearch) where() (string, []any, error) {
 		args = append(args, s.Ecosystem)
 	}
 	if s.Package != "" {
-		conds = append(conds, "list_contains(string_split(packages, ' '), ?)")
-		args = append(args, s.Package)
+		// As written, or by the rule of the package's ecosystem, as a finding matches (deps.NormalName).
+		conds = append(conds, `(list_contains(string_split(packages, ' '), ?)
+  OR list_contains(string_split(ecosystems, ' '), 'crates.io') AND list_contains(string_split(`+crateNameSQL("packages")+`, ' '), ?)
+  OR list_contains(string_split(ecosystems, ' '), 'PyPI') AND list_contains(string_split(`+pypiNameSQL("packages")+`, ' '), ?))`)
+		args = append(args, s.Package, deps.NormalName(deps.Crates, s.Package), deps.NormalName(deps.PyPI, s.Package))
 	}
 	if s.SeverityMin != "" {
 		severities := advisory.Severities()

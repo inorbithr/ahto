@@ -1372,3 +1372,38 @@ the labels in `ui/app/src/security-data.ts`, the warnings on the web Findings pa
 `TestAcceptedApply`, `TestMatchRecordsInformationalByEntry`, `TestMatchRecordsNoticeTwin`,
 `TestCargoAside` (rows without the column, the start and a sync with unchanged feeds, then every
 source end to end), the `vexNotes` web test; benchmark `BenchmarkReadOSV`.
+
+## Addition (2026-12-28): the counts per severity, and crate names with - and _
+
+Diagram: art-51deabd2c66914a78be9 (artifacts/diagrams/security-counts-per-severity-and-crate-names.json)
+
+Asked: the status of github.com/rust-lang/rust said "61 findings counted, the worst critical". It was read as 61 critical
+findings, by the first person who saw it.
+
+Found, by comparing each of the 61 with OSV's own service on 2026-12-28: every one is a right match. They are 3 critical, 27
+high, 16 medium and 15 not rated. One was missing: `src/tools/rustbook/Cargo.lock` holds `block-buffer` 0.12.0, and
+GHSA-qwgh-2vcv-g2f7 writes the crate as `block_buffer`. ahto compared crate names as written.
+
+Decided:
+- The reason says every severity with its number: "61 findings counted: 3 critical, 27 high, 16 medium, 15 not rated". The
+  same words for what the project's own list accepts. The grade's rule does not change, nor does the sentence about known
+  exploited flaws.
+- `deps.NormalName` takes `-` and `_` of a crate as one, and ignores case. crates.io accepts no second crate that differs
+  only in that, so no foreign crate can match. The query compares by the same rule, and so does the package filter of the
+  advisories (`ahto security advisories --package`), for crates.io and for PyPI, where it had the same gap.
+
+Not in this change: a severity word from GitHub can stand beside an older CVSS 3 score ("High 5.9"), and CVSS 4 is not
+scored, so some critical findings show no number. Packages a project marks as development-only get a count of their own later.
+
+Built: `perSeverity` in `src/query/analysis.go`, `NormalName` in `src/deps/deps.go`, the match in `src/query/vulnerable.go`.
+Tests: `ExampleNormalName`, `TestHighAsideShownByDefault`, and `TestCargoAside`, where the advisory writes `Ed_ward` and the
+lock file `ed-ward`.
+
+## Addition (2026-12-29): a fault of a reader is an error of its file
+
+Diagram: none (one function changed, no part is new)
+
+Decided: when a manifest reader fails in a way it did not foresee, that manifest is listed with "could not be read", as one
+it cannot parse. The other manifests of the repository, and the other repositories, are read as before. Built in `Parse`
+(`src/deps/deps.go`); the reader of `Cargo.lock` takes the name of a dependency without splitting the line into fields.
+Test: `TestParseFaultIsAnError`.

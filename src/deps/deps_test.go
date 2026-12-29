@@ -288,8 +288,8 @@ func TestAffected(t *testing.T) {
 }
 
 func ExampleNormalName() {
-	fmt.Println(NormalName(PyPI, "Zope.Interface__x"), NormalName(NPM, "React"))
-	// Output: zope-interface-x React
+	fmt.Println(NormalName(PyPI, "Zope.Interface__x"), NormalName(NPM, "React"), NormalName(Crates, "Block_Buffer"))
+	// Output: zope-interface-x React block-buffer
 }
 
 // Counts counts a go.mod's requires as the file lists them, those a replace points at a
@@ -321,5 +321,13 @@ replace example.com/gone => ../../gone
 	direct, indirect, err = Counts("package-lock.json", lock, func(string) []byte { return pkg })
 	if err != nil || direct != 1 || indirect != 1 {
 		t.Errorf("package-lock: %d direct, %d indirect, %v", direct, indirect, err)
+	}
+}
+
+// A fault of a reader is an error of its file, not the end of the program.
+func TestParseFaultIsAnError(t *testing.T) {
+	_, err := Parse("yarn.lock", []byte("a@1:\n  version \"1.0.0\"\n"), func(string) []byte { panic("a fault") })
+	if err == nil || err.Error() != "yarn.lock: could not be read" {
+		t.Errorf("%v", err)
 	}
 }
