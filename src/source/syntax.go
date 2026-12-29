@@ -35,7 +35,7 @@ func (s *Server) GetSyntax(ctx context.Context, req *sourcev1.GetSyntaxRequest) 
 		if lang == "" {
 			return nil, status.Errorf(codes.FailedPrecondition, "%s is not in a language ahto parses (%s)", o.Path, strings.Join(parse.Languages(), ", "))
 		}
-		key := "GetSyntax\x00blob\x00" + lang + "\x00" + o.OID
+		key := "GetSyntax\x00blob\x00" + st.version(r.Row.RepoID) + "\x00" + lang + "\x00" + o.OID
 		tree, ok := st.cache.get(key)
 		if !ok {
 			syn, err := parse.Load(ctx, st.engine, o.OID, lang, func() ([]byte, error) {

@@ -26,3 +26,17 @@ Issue 1851. The stats document of RFC 0037 carries "the bare hex that `p2p` alre
 ## Alternatives
 
 - The v2 fingerprint for stats: it would make ListNetworks and `--fingerprint` change too, and invites and the phone push already use the v1 one.
+
+## Amendment, 2026-12-29: the line is there with a `ca:` in the settings too
+
+Diagram: art-b24d089059a569a3ea7b (artifacts/diagrams/the-two-fingerprints-of-a-network.json)
+
+**Found.** `ahto p2p network` said "not kept on this node yet" on the founder's own node when the settings
+named the network's CA (`ca:`), as every network made from the app has it. The key was handed to the
+identity log without the byte that says its kind, so the genesis file did not match it, and the error
+was dropped.
+
+**Decided.** `identityCA` (`cli/identity.go`) gives the CA key in the identity log's form to both places
+that read that log from the settings. A genesis file that is damaged or of another CA is said on the
+line (`sign-in fingerprint: not readable: …`), not shown as missing. The value and the check of the file
+against the CA are unchanged.

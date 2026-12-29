@@ -80,9 +80,9 @@ func TestPruneKeptRemovesOnlyRemovedRepositories(t *testing.T) {
 	}
 
 	// c is passed as still served, though the manifest says it too is present: both stay. Only
-	// b's file and the stranger's go.
-	if n := e.PruneKept([]string{ids[2]}); n != 2 {
-		t.Errorf("PruneKept removed %d files, want 2", n)
+	// b's files and the stranger's go.
+	if n := e.PruneKept([]string{ids[2]}); n != len(keptKinds)+1 {
+		t.Errorf("PruneKept removed %d files, want %d", n, len(keptKinds)+1)
 	}
 	exists := func(p string) bool { _, err := os.Lstat(p); return err == nil }
 	for _, k := range keptKinds {

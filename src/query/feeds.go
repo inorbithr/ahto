@@ -41,7 +41,7 @@ func FeedStateOf(rows []lake.AdvisorySourceRow, maxAge time.Duration, now time.T
 // cause and keeps the old one; any other grade, or fresh feeds, pass through. Used by
 // `ahto security posture` and GetPosture.
 func FeedGrade(grade, reason string, state FeedState, at time.Time) (string, string) {
-	if grade != "A" {
+	if grade != "A" && grade != "unknown" { // unknown: no finding, but a manifest was not read
 		return grade, reason
 	}
 	switch state {
