@@ -1,4 +1,7 @@
 ---
+# From the collection's own repository, by commit, so that no deploy waits for galaxy.ansible.com.
+# Install with --no-deps: its one dependency is for inventory plugins, which the role does not use.
 collections:
-  - name: community.general
-    version: 14.1.0
+  - name: https://github.com/ansible-collections/community.general.git
+    type: git
+    version: cc761228a823927e5e9e85a6d8b0683aa0269ddd  # 14.1.0

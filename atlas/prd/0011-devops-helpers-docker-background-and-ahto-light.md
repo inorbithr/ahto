@@ -141,6 +141,10 @@ Decisions and why:
   or `path`.
 - Pinned on 2026-12-04: ansible-core 2.22.1, ansible-lint 26.11.1, yamllint 1.38.0,
   community.general 14.1.0.
+- 2026-12-29: community.general comes from its own repository, by the commit of 14.1.0, with
+  `--no-deps`. galaxy.ansible.com had answered 503 for hours, and every change to the role waited for it.
+  The role check passed while Galaxy was down. The one dependency left out is for inventory plugins.
+  Diagram: art-12cad6cce3e371c9f71f (artifacts/diagrams/where-the-deploy-check-gets-its-ansible-collection.json)
 - Finding: the script's Caddyfile needs a newer Caddy than Ubuntu 24.04's package (2.6.2 fails
   `caddy validate` on `handle_errors`). The container check uses the vendor repository (2.11.9).
 

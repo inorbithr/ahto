@@ -1,0 +1,104 @@
+{
+  "artifact": "art-12cad6cce3e371c9f71f",
+  "edges": [
+    {
+      "from": "check",
+      "label": "reads",
+      "style": "data",
+      "to": "req"
+    },
+    {
+      "from": "script",
+      "label": "reads",
+      "style": "data",
+      "to": "req"
+    },
+    {
+      "from": "req",
+      "label": "git clone",
+      "state": "new",
+      "style": "call",
+      "to": "git"
+    },
+    {
+      "from": "req",
+      "label": "no longer",
+      "state": "removed",
+      "style": "fail",
+      "to": "galaxy"
+    }
+  ],
+  "height": 440,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "lint and converge",
+      "h": 64,
+      "id": "check",
+      "kind": "test",
+      "name": "Role check in CI",
+      "state": "changed",
+      "w": 190,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "a deploy by hand",
+      "h": 64,
+      "id": "script",
+      "kind": "file",
+      "name": "demo-server.sh",
+      "state": "changed",
+      "w": 190,
+      "x": 20,
+      "y": 240
+    },
+    {
+      "detail": "one collection, one commit",
+      "h": 64,
+      "id": "req",
+      "kind": "file",
+      "name": "requirements.yml",
+      "state": "changed",
+      "w": 200,
+      "x": 290,
+      "y": 120
+    },
+    {
+      "detail": "the commit of 14.1.0",
+      "h": 64,
+      "id": "git",
+      "kind": "cloud",
+      "name": "Collection on GitHub",
+      "state": "new",
+      "w": 200,
+      "x": 580,
+      "y": 120
+    },
+    {
+      "detail": "answered 503 for hours",
+      "h": 64,
+      "id": "galaxy",
+      "kind": "cloud",
+      "name": "galaxy.ansible.com",
+      "state": "removed",
+      "w": 200,
+      "x": 580,
+      "y": 240
+    },
+    {
+      "detail": "also runs the monitor tests",
+      "h": 64,
+      "id": "win",
+      "kind": "test",
+      "name": "Windows check",
+      "state": "changed",
+      "w": 190,
+      "x": 20,
+      "y": 360
+    }
+  ],
+  "text": "Role check in CI (lint and converge) (changed)\ndemo-server.sh (a deploy by hand) (changed)\nrequirements.yml (one collection, one commit) (changed)\nCollection on GitHub (the commit of 14.1.0) (new)\ngalaxy.ansible.com (answered 503 for hours) (removed)\nWindows check (also runs the monitor tests) (changed)\nRole check in CI → requirements.yml: reads\ndemo-server.sh → requirements.yml: reads\nrequirements.yml → Collection on GitHub: git clone (new)\nrequirements.yml → galaxy.ansible.com: no longer (removed)",
+  "title": "Where the deploy check gets its Ansible collection",
+  "width": 796
+}
