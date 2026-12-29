@@ -11,9 +11,9 @@
 
 Your coding agent knows the code before it changes it.
 
-One call tells it who uses a function, who wrote it and why, and which tests to run. ahto
-keeps every commit, file, author and symbol of your repositories as tables on your disk. One
-binary and a local lake: no account, no cloud, nothing uploaded.
+One call tells it who uses a function, who last changed it and why, and which tests to run.
+ahto keeps every commit, file, author and symbol of your repositories as tables on your disk.
+One binary and a local lake: no account, no cloud, nothing uploaded.
 
 <!-- private:start -->
 <picture>

@@ -860,4 +860,5 @@ file above it, so it moved to another line. RFC 0042 has the cause and the repai
 2 co_change. It says that a history starts where the file was added or moved to its path.
 
 **Not shown.** The function was written in 2015 in `gotypes/weave.go`. ahto does not follow the move of
-2023, so it names the person who moved the file. The README does not say that ahto names who wrote it.
+2023, so it names the person who moved the file. For the same reason the opening line says "who last
+changed it" in place of "who wrote it" (decided by the owner, 2026-12-29).
