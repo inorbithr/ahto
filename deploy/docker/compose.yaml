@@ -22,6 +22,10 @@ services:
     mem_limit: ${AHTO_MEMORY:-4g}
     ports:
       - "127.0.0.1:${AHTO_PORT:-8080}:8080"
+      # To connect a phone or a second computer: opens the peer-to-peer port to every machine that reaches this one, and needs
+      # p2p.announce with this computer's address (docs/getting-started.md, Docker).
+      # - "4100:4100"
+      # - "4100:4100/udp"
     volumes:
       - ahto-data:/data
 

@@ -296,6 +296,14 @@ docker exec ahto ahto security sync                             # optional: serv
 docker run --rm ghcr.io/inorbithr/ahto:latest version
 ```
 
+To connect other devices, a phone or a second computer, add `-p 4100:4100 -p 4100:4100/udp` to the first
+command. That opens the peer-to-peer port to every machine that can reach this computer, on a computer with a
+public address to the internet, and only a device that you let in gets past it. On Linux, Docker opens a
+published port past `ufw` and similar firewalls. To open it on one address only, write
+`-p <its address>:4100:4100 -p <its address>:4100:4100/udp`. The container knows only its own address, so name the computer's in
+[`p2p.announce`](networking.md), or an invite made there leads nowhere: `/ip4/<its address>/udp/4100/quic-v1`
+and `/ip4/<its address>/tcp/4100`. Keep 8080 on 127.0.0.1.
+
 A new volume has no advisory feeds: until `ahto security sync` has run, a posture answer says
 `feeds: never_synced` and a repository with no finding is unknown, not all clear (see
 [security](security.md#the-advisory-feeds)). `ahto serve` now runs that first sync itself in the
