@@ -40,7 +40,9 @@ const (
 )
 
 // explainVersion is what explain_symbol's kept answers are of, beside the repository.
-func (s *Server) explainVersion(repo string) string { return explainForm + s.feedsVersion(repo) }
+func (s *Server) explainVersion(repo string) string {
+	return explainForm + s.feedsVersion(repo) + "\x00" + s.comingVersion(repo)
+}
 
 // explain is the query of explain_symbol. One name is explainSymbol's query as it is.
 // Several names are those queries, each under a symbol row with the name, one following the other

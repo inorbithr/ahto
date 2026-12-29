@@ -505,6 +505,9 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 	if prev != nil {
 		st.cache, st.arrows = prev.cache, prev.arrows
 	}
+	for id, r := range st.repos {
+		r.Coming = func() git.OID { return s.sync.Coming(id) }
+	}
 	s.holdHeads(ctx, st, prev)
 	s.carryUses(ctx, st, prev)
 	return st, nil

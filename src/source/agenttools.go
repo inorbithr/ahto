@@ -80,7 +80,7 @@ func (s *Server) agentTools() []function.Builtin {
 				{Name: "signature", Type: function.Text, Description: "the symbol's signature at the commit"}, {Name: "line", Type: function.Int, Description: "the line the name was declared on at the commit"}, {Name: "lines", Type: function.Int, Description: "lines of the symbol at the commit"}, matchedCol},
 		}, agentQuery(symbolHistory)),
 		s.lake(function.Builtin{
-			Name: "similar_code", Title: "Similar code", Category: function.CategoryQuality, Pure: true,
+			Name: "similar_code", Title: "Similar code", Category: function.CategoryQuality, Pure: true, Version: s.comingVersion,
 			Description: "The functions and methods most like one: the same body whitespace aside (match exact, score 1), or calling mostly the same things " +
 				"(match calls, score the Jaccard overlap of the called names). Use it to find the other copies before fixing one. " +
 				"Only an exact copy is looked for when the definition calls fewer than 3 names. An answer with no match is one row: the definition compared " +
@@ -94,7 +94,7 @@ func (s *Server) agentTools() []function.Builtin {
 				{Name: "score", Type: function.Float, Description: "1 for an exact copy, else the overlap of the called names, 0 to 1"}, {Name: "same_signature", Type: function.Bool, Description: "whether it has the same signature as the definition compared"}, {Name: "shared_calls", Type: function.Int, Description: "how many of the called names it calls too"}, matchedCol},
 		}, agentQuery(similarCode)),
 		s.lake(function.Builtin{
-			Name: "impact", Title: "Impact of a change", Category: function.CategoryQuality, Pure: true,
+			Name: "impact", Title: "Impact of a change", Category: function.CategoryQuality, Pure: true, Version: s.comingVersion,
 			Description: "The blast radius of a change, from a unified diff (git diff), a list of paths, a symbol name or a directory: the symbols it changes, their callers, " +
 				"the tests that reach them (the ones that call or use a changed symbol first, then the other tests in a changed directory), and the files usually changed with these. The diff is read against the commit (its old side); a path without a diff counts as changed whole. " +
 				"name and path are read only when there is no diff and no paths: a name is the change of its definitions, a path alone every file at or under it. " +
@@ -120,7 +120,7 @@ func (s *Server) agentTools() []function.Builtin {
 			Columns: append(append([]function.Col{}, sectionCols...), matchedCol),
 		}, agentQuery(explainChange)),
 		s.lake(function.Builtin{
-			Name: "relevant_tests", Title: "Relevant tests", Category: function.CategoryQuality, Pure: true,
+			Name: "relevant_tests", Title: "Relevant tests", Category: function.CategoryQuality, Pure: true, Version: s.comingVersion,
 			Description: "The tests to run for a change (a diff, paths, a symbol name or a directory, read as impact reads them): the tests that call or use a changed symbol, nearest first (may call: only the name says so), " +
 				"then the other test files in the changed directories. command is the line that runs it: go test, pytest, cargo test (with --manifest-path of the nearest Cargo.toml), or cd <package> && npx vitest run or npx jest on the test file (with -t '<title>' when the test is an it() or test() title that is plain words), gradle test --tests or mvn test -Dtest for Java and Kotlin, dotnet test --filter for C#, ctest -R for C and C++ (each from the nearest build file); only when the package shows its runner, and a name that is not plain words adds no filter; empty for other languages or when unsure. Rust tests inside src (mod tests, #[test]) and calls from tests/*.rs into another crate's src count.",
 			Tags: []string{"agent", "tests", "change", "diff", "blast-radius", "review"},
@@ -666,13 +666,16 @@ func noSymbolHint(c git.OID) string {
 }
 
 // unreadHint says that files of the commit c, or of a newer head that c answers for, are not parsed
-// yet; it is empty when all are. A count that fails says nothing: the question is still answered.
+// yet; it is empty when all are. It also says that a newer commit is being fetched. A count that fails says nothing: the question is still answered.
 func unreadHint(ctx context.Context, r *query.Repo, c git.OID) string {
 	if h, ok := r.Held(); ok && h.Commit == c {
 		return fmt.Sprintf("%d file(s) of the newest commit %s are still being read and this answer is from commit %s; ask again in a moment", h.Files, short(h.Newest), short(c))
 	}
 	if n, err := r.Unread(ctx, c, parsedSources()); err == nil && n > 0 {
 		return fmt.Sprintf("%d file(s) of commit %s are not read yet, so names, callers and references can be missing; ask again in a moment", n, short(c))
+	}
+	if next := r.Fetching(ctx, c); next != "" {
+		return fmt.Sprintf("the newer commit %s is being fetched and this answer is from commit %s; ask again in a moment", short(next), short(c))
 	}
 	return ""
 }

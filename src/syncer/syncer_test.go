@@ -15,6 +15,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
@@ -1027,5 +1028,47 @@ func TestStoppedTextKeepsTheCause(t *testing.T) {
 	}
 	if IsStopped("fetch: no route") || !IsStopped(ErrStopped.Error()) {
 		t.Fatal("IsStopped must match only stop texts")
+	}
+}
+
+// TestComing says which commit a sync brings in: from its fetch until a moment after the job, and not after
+// a job that failed.
+func TestComing(t *testing.T) {
+	src := threeBlobs(t)
+	y := newSyncer(t, settings(t))
+	y.AllowLocal(true)
+	y.Start()
+	j, err := y.Add(AddRequest{URL: src, Interval: new(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := wait(t, y, j.ID).Repo
+	gittest.Commit(t, src, "new.go", "package p\n\nfunc New() {}\n", "new")
+	head := git.OID(strings.TrimSpace(gittest.Git(t, src, "rev-parse", "HEAD")))
+	sync := func() Job {
+		t.Helper()
+		j, err := y.Sync(t.Context(), repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return wait(t, y, j.ID)
+	}
+	if j := sync(); j.State != StateDone || y.Coming(repo) != head {
+		t.Errorf("after the sync: %s %s, coming %q; want %s", j.State, j.Error, y.Coming(repo), head)
+	}
+	y.mu.Lock()
+	y.coming[repo] = coming{head, time.Now().Add(-time.Second)}
+	y.mu.Unlock()
+	if c := y.Coming(repo); c != "" {
+		t.Errorf("long after the sync: coming %s", c)
+	}
+	y.mu.Lock()
+	y.coming[repo] = coming{commit: head}
+	y.mu.Unlock()
+	if err := os.RemoveAll(src); err != nil {
+		t.Fatal(err)
+	}
+	if j := sync(); j.State != StateFailed || y.Coming(repo) != "" {
+		t.Errorf("after a failed sync: %s, coming %q; want failed and none", j.State, y.Coming(repo))
 	}
 }

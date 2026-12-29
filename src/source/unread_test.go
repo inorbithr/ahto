@@ -18,6 +18,7 @@ import (
 	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/parse"
 	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/syncer"
 )
 
 // TestUnreadHead asks while a crawl published a commit whose files are not parsed yet: a question
@@ -62,6 +63,25 @@ func TestUnreadHead(t *testing.T) {
 	}
 	if at, got, text := ask("explain_symbol", "HEAD", "Held"); at != old || got["definition"] != 1 || got["not_read"] != 0 {
 		t.Fatalf("before: at %s, %v\n%s", at, got, text)
+	}
+	const next = git.OID("00000000000000000000000000000000000000aa")
+	for _, r := range srv.peek().repos {
+		r.Coming = func() git.OID { return next }
+	}
+	for _, name := range []string{"Held", "Fresh"} {
+		if at, got, text := ask("explain_symbol", "HEAD", name); at != old || got["not_read"] != 1 || got["not_found"] != 0 || !strings.Contains(text, "is being fetched") {
+			t.Errorf("%s while a newer commit is fetched: at %s, %v\n%s", name, at, got, text)
+		}
+	}
+	first := strings.TrimSpace(gittest.Git(t, w, "rev-parse", "HEAD~1"))
+	if _, _, text := ask("explain_symbol", first, "Held"); strings.Contains(text, "is being fetched") {
+		t.Errorf("a question about an older commit speaks of the fetch:\n%s", text)
+	}
+	for _, r := range srv.peek().repos {
+		r.Coming = func() git.OID { return git.OID(old) }
+	}
+	if _, got, text := ask("explain_symbol", "HEAD", "Held"); got["not_read"] != 0 {
+		t.Errorf("the commit that comes is the one here: %v\n%s", got, text)
 	}
 	before := srv.peek()
 	for _, build := range []func(context.Context, []*query.Repo) error{before.engine.ResolveHeads, before.engine.IndexHeads, before.engine.IndexHeadUses} {
@@ -261,5 +281,42 @@ func TestUnreadCutHistory(t *testing.T) {
 				t.Errorf("%s of a name whose file no run reads at %q: %v, want not_found", tool, commit, got)
 			}
 		}
+	}
+}
+
+// TestComingVersion syncs a new commit: the answers kept from before it are not given while it comes in, as
+// they do not say that they are old.
+func TestComingVersion(t *testing.T) {
+	w := fixture(t)
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	srv, err := New(s, "test", zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	if err := srv.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	id := srv.peek().reposOf()[0].Row.RepoID
+	before := srv.explainVersion(id)
+	if v := srv.comingVersion(id); v != "" {
+		t.Fatalf("before the sync: %q", v)
+	}
+	gittest.Commit(t, w, "coming.go", "package a\n\nfunc Coming() {}\n", "coming")
+	head := strings.TrimSpace(gittest.Git(t, w, "rev-parse", "HEAD"))
+	srv.sync.AllowLocal(true)
+	srv.sync.Start()
+	j, err := srv.sync.Sync(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j = srv.waitJob(t.Context(), j, time.Minute); j.State != syncer.StateDone {
+		t.Fatalf("the sync: %s %s", j.State, j.Error)
+	}
+	if v := srv.comingVersion(id); v != head || srv.explainVersion(id) == before {
+		t.Errorf("right after the sync: %q, want %s and another version of explain_symbol", v, head)
 	}
 }

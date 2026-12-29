@@ -597,6 +597,20 @@ while files are missing, also for a commit that is asked for by its id and after
 Only files a parse will still read count as missing: in a lake with a cut history (`crawl --depth`) a file that
 was replaced since the cut is never read, and a name that stood in it is `not_found`, as before (`Repo.Unread`).
 
+### Answers say that a newer commit is being fetched (2026-12-29)
+
+Before the crawl publishes, the index does not know the new commit yet, and the tools answered from the one
+before without a word: for 1.8 s in a repository of 3,276 source files, 42 answers in a row. A sync knows the
+commit from the moment the remote named it. Its reports carry it now (`crawl.Progress.Newest`), the syncer keeps it until
+5 s after the job, or drops it when the job fails (`Syncer.Coming`), and a question about the newest commit the
+index has gets the `not_read` row "the newer commit ... is being fetched" (`Repo.Fetching`). The commit is part of the key of the kept answers of
+`explain_symbol`, `impact`, `relevant_tests` and `similar_code`, and of no other tool: the others say
+nothing about it, and would be computed again for each fetch. Measured with the same gateway, three commits: 36 to 44 answers say it, one in the first 0.1 s does not, as the
+remote was not asked yet. Not covered: a crawl by another process (`ahto crawl`), which the gateway sees only when it publishes, and the time
+between a commit and the sync that finds it.
+
+Diagram: art-8e46e2759b1f7bac5f42 (artifacts/diagrams/answers-say-a-newer-commit-is-being-fetched.json)
+
 ### Tables of a head, and one read for all rules (2026-12-29)
 
 What the Swift rules read of the files alone (the symbols, the inheritance clauses and the types of the

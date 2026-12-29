@@ -94,6 +94,8 @@ const maxChains = 8
 type Repo struct {
 	unread *unreadFiles // by commit
 	held   *Held        // set before the state is served
+	// Coming, when set, is the commit a running sync is bringing in, "" for none. It is set before the state is served.
+	Coming func() git.OID
 	e      *Engine
 	// Row is the repository's row of repositories.
 	Row lake.RepositoryRow

@@ -38,6 +38,20 @@ func (s *Server) repoVersion(repo string) string {
 	return st.at
 }
 
+// comingVersion names the commit that a sync is bringing in for repo, "" for none: an answer from before
+// it does not say that it is from an old commit (unreadHint).
+func (s *Server) comingVersion(repo string) string {
+	st := s.peek()
+	if st == nil || st.catalog == nil {
+		return ""
+	}
+	row, err := st.catalog.Select(repo, "repo")
+	if err != nil {
+		return ""
+	}
+	return string(s.sync.Coming(row.RepoID))
+}
+
 // version names the lake snapshot at which the answers about the repository with this id last
 // changed: st's own where none is known.
 func (st *state) version(id string) string {

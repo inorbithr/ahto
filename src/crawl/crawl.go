@@ -153,6 +153,7 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 	}
 
 	// Step 5: fetch the selected refs and keep their tips.
+	c.rep.newest = c.baselineOID(nil)
 	fetched, updates, err := c.fetch(ctx)
 	if err != nil {
 		return res, err

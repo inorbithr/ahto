@@ -169,8 +169,9 @@ type Syncer struct {
 	// a sync writes no crawl_runs row (crawl.Options.SkipUnchanged), so Next counts from
 	// whichever is later. It is lost on a restart, which costs one fetch per repository.
 	checked    map[string]time.Time
-	afterSlice func()     // set by tests only: called after each published parse slice
-	marks      ParseMarks // the snapshots whose parse finished
+	coming     map[string]coming // by repository id
+	afterSlice func()            // set by tests only: called after each published parse slice
+	marks      ParseMarks        // the snapshots whose parse finished
 	queue      chan string
 	write      chan struct{} // the write slot: jobs and Remove take it in turn
 	waiting    atomic.Int32  // callers of OpenWrite that wait for the write slot
@@ -201,7 +202,7 @@ func New(s lake.Settings, o Options) (*Syncer, error) {
 	// and follow no redirect to another (issue #1239); git's own default would.
 	s.Git.NoRedirects = true
 	ctx, cancel := context.WithCancel(context.Background())
-	y := &Syncer{settings: s, opt: o, sched: sched, jobs: map[string]*job{}, failed: map[string]time.Time{}, checked: map[string]time.Time{},
+	y := &Syncer{settings: s, opt: o, sched: sched, jobs: map[string]*job{}, failed: map[string]time.Time{}, checked: map[string]time.Time{}, coming: map[string]coming{},
 		queue: make(chan string, maxQueued), write: make(chan struct{}, 1), ctx: ctx, cancel: cancel}
 	y.allowLocal.Store(o.AllowLocal)
 	y.SetLocalRoots(o.LocalRoots)
@@ -491,6 +492,11 @@ func (y *Syncer) run(id string) {
 	}
 	y.update(j, func(j *job) {
 		j.Finished, j.Stage, j.Step = time.Now().UTC(), "", nil
+		if c, ok := y.coming[j.Repo]; ok && err == nil {
+			y.coming[j.Repo] = coming{c.commit, j.Finished.Add(comingFor)}
+		} else {
+			delete(y.coming, j.Repo)
+		}
 		if res.RepoID != "" {
 			j.Repo, j.RepoName = res.RepoID, res.Repository
 		}
@@ -539,6 +545,29 @@ func stoppedText(err error) string {
 
 // IsStopped says whether a job's error text is a stop (ErrStopped, with or without a cause).
 func IsStopped(msg string) bool { return strings.HasPrefix(msg, ErrStopped.Error()) }
+
+// coming is the commit a repository's default branch is at on its remote while a job brings it in. until is
+// zero while the job runs.
+type coming struct {
+	commit git.OID
+	until  time.Time
+}
+
+// comingFor is how long after its job a commit still counts as coming: the gateway opens the lake again
+// a moment later.
+const comingFor = 5 * time.Second
+
+// Coming is the commit a job found on the remote's default branch of repo and is bringing in, "" for none.
+// The state a gateway answers from may hold it already.
+func (y *Syncer) Coming(repo string) git.OID {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	c := y.coming[repo]
+	if !c.until.IsZero() && time.Now().After(c.until) {
+		return ""
+	}
+	return c.commit
+}
 
 // requeue puts a job that yielded at the back of the queue.
 func (y *Syncer) requeue(id string) {
@@ -603,6 +632,9 @@ func (y *Syncer) crawl(j *job) (crawl.Result, error) {
 			s = "parsing"
 		}
 		y.update(j, func(j *job) {
+			if p.Newest != "" && j.Repo != "" {
+				y.coming[j.Repo] = coming{commit: p.Newest}
+			}
 			if j.Step == nil || j.Step.Name != p.Stage {
 				started = time.Now().UTC()
 			}
