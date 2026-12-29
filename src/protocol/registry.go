@@ -248,6 +248,8 @@ type backend struct {
 type table struct {
 	rpcs     []*transcode.Rpc          // the rpcs protocol.rpcs lets through
 	denied   []string                  // the full proto names of those it refuses, sorted
+	noFiles  bool                      // protocol.rpcs refuses fileRPC
+	noMCP    bool                      // protocol.mcp refuses fileRPC
 	names    map[string]*transcode.Rpc // by canonical, short and tool name
 	tools    []*mcp.Tool               // the listed tools, by name
 	backends []backendStatus
@@ -518,6 +520,8 @@ func (g *Gateway) load(ctx context.Context) {
 	for _, rpc := range all {
 		short[rpc.Short]++
 	}
+	t.noFiles = !g.settings.Rpcs.Allows(fileRPC...)
+	t.noMCP = !(Policy{Allow: g.settings.MCP.Allow, Deny: g.settings.MCP.Deny}).Allows(fileRPC...)
 	for _, rpc := range all {
 		if short[rpc.Short] > 1 {
 			rpc.Short = ""
@@ -544,6 +548,24 @@ func (g *Gateway) load(ctx context.Context) {
 // when identity is off, or "" when it requires none: a client in the same process,
 // such as the bench, sends it.
 func (g *Gateway) WriteToken() string { return g.writeToken }
+
+// fileRPC is the names of the rpc that reads a file, which a policy may write. A policy that
+// refuses it also refuses what answers lines of files inside another rpc, such as a built-in
+// (MDNoFiles), whether the rpc itself is in the table or not.
+var fileRPC = []string{"source.SourceService.GetFile", "source.GetFile", "source_get_file"}
+
+// noFiles is the setting that refuses fileRPC to a call on surface, "" when none does.
+func (g *Gateway) noFiles(surface string) string {
+	t := g.table.Load()
+	switch {
+	case t == nil:
+	case t.noFiles:
+		return "protocol.rpcs"
+	case t.noMCP && (surface == SurfaceMCP || surface == SurfaceMCPSSE):
+		return "protocol.mcp"
+	}
+	return ""
+}
 
 // Denied returns the full proto names of the rpcs protocol.rpcs refuses, sorted.
 func (g *Gateway) Denied() []string {

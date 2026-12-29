@@ -623,6 +623,8 @@ protocol:
       timeout: 30s
 
   rpcs:                         # every surface; a denied rpc does not exist anywhere
+    # File text comes from source GetFile (with /raw and explain_symbol's section=code, which
+    # are refused with it), GetSyntax and Search.
     allow: ["base.*", "orders.*"]
     deny: ["orders.OrderService.Purge"]
 

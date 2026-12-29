@@ -22,7 +22,6 @@ import (
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
-	"github.com/inorbithr/ahto/src/buildhealth"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/jsonval"
 	"github.com/inorbithr/ahto/src/internal/paging"
@@ -711,7 +710,7 @@ func queryStatus(ctx context.Context, public bool, err error) error {
 		return StatusOf(err) // a path that is not in the snapshot, from Named.Empty
 	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, "the query ran past its timeout")
-	case ownLack(err) && buildhealth.IsOutOfMemory(err):
+	case lacksMemory(err):
 		// The engine's memory is shared by every question that runs: the caller did nothing wrong.
 		return errQueryMemory
 	case errors.As(err, &qe) && public:

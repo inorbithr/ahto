@@ -7,7 +7,7 @@ import (
 )
 
 // argSet is the JSON arguments of one tools/call, decoded at most once and shared by every
-// step that reads or edits them: aliasRepo, scopeRepo, the direct built-ins' forward and the
+// step that reads or edits them: aliasArgs, scopeRepo, the direct built-ins' forward and the
 // size options of call. A step that changes an argument sets it on the map; the bytes are
 // encoded again once, when a later step or the handler needs them (bytes).
 type argSet struct {

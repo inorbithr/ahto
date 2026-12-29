@@ -492,3 +492,172 @@ inference from its own timestamps (up to 66 of 95 s), not a measurement.
 
 `TestIndexHeadsWaitsForHeavySlot` now also pins that the uses index is built before the author
 warm-ups; it fails on the old order.
+
+## Amendment, 2026-12-29: the uses index is carried from state to state
+
+Diagram: art-02df2530a575313e77fa (artifacts/diagrams/who-uses-a-name-carried-to-the-next-state.json)
+
+**Found.** In 9 hours of a laptop's gateway over eleven repositories the lake got a new manifest every
+51 s (547 were served). Each new state dropped the index and built it from nothing: 8.5 s in the middle
+until it was there, 6.7 s of them the build. A question about a symbol in that time took 12.5 s in the
+middle. 174 builds never finished, since the next manifest came first, and the state after them started
+from nothing too. Hardly any of it was needed: nearly every new snapshot was a commit on another branch,
+and the head's tree was the one before.
+
+**Decided.** The last finished index goes from state to state (`Repo.KeepUses`), also through states
+that never finished theirs. A new state brings it up to date before it is served (`carryUses`,
+`Engine.CarryHeadUses`), while the state before still answers:
+
+- the same tree and lake files: the index as it is, and the head's file list with it;
+- lake files that are new: read, for the files of the tree;
+- files that are new to the tree: their rows are read from the whole table;
+- lake files that are gone, after a parse that repeats itself or a merge of small files: what they held
+  is taken out, and comes back from the files that are new, or from a remaining file that held a part.
+
+The index before is never written to, so the state that uses it goes on answering. It gives up, and
+`IndexHeadUses` builds from nothing as before, after 2 s, with more than 2 million rows in new lake
+files, with more than 4,096 files to look up, or when more than half of the tree is new.
+
+This is the exact index, where the provisional one looked at above was a superset with an exact one
+built behind it; that branch is not needed any more.
+
+**Measured.** An Apple M4 Pro, a copy of a lake with seven repositories, load average 18 to 22,
+one run each:
+
+| The next state | Index ready after |
+|---|---|
+| built from nothing, as before for every manifest | 2,648 ms |
+| nothing of the head changed | 0.7 ms |
+| two new lake files in every table | 61 ms |
+| two lake files of every table put together into others | 113 ms |
+| 40 files of each repository's head new | 589 ms |
+
+`TestCarriedUsesMatchBuilt` compares the carried index with one built from nothing after eight kinds of
+change; `TestUsesCarriedToTheNextState` asks a server whose full build is blocked.
+
+**Not solved.** The first start builds from nothing.
+
+### A commit that is not the head has an index too (2026-12-29)
+
+An agent asks about the commit it has checked out, which is often not the head of the default branch: a
+branch, or a main some commits back. Such a question had no index and read the calls and references of
+the whole lake: 30 commits back, `explain_symbol` took 637 ms where the head took 69, `impact` 530 where
+it took 72 (medians of seven, the same copy of a lake, load average 14).
+
+The first question about such a commit makes its index from the head's, by the same difference
+(`IndexNear`, `src/query/nearuses.go`): only the files that differ are read. The eight commits asked
+about last are kept, over all repositories, and handed on while nothing of the repository changed. A
+commit that differs from the head in more than 4,096 files gets none, and its questions read the tables
+as before.
+
+With it both commits cost the same: `explain_symbol` 295 ms at the older commit and 231 at the head,
+`impact` 122 and 132, `relevant_tests` 178 and 185, measured side by side at a load average of 38.
+`TestCarriedUsesMatchBuilt` compares the index of every earlier head with one built from nothing, and
+`TestAgentAnswersDoNotDependOnTheHeadIndex` every agent tool at the head and at an older commit, with
+and without the index.
+
+### The fix commits of a head are kept (2026-12-29)
+
+The security rows of a symbol are the CVE and GHSA fixes among the commits that changed it. Each
+question joined every advisory, its references and scores to those few commits, about 49 ms, and read
+the symbol's whole history to find them, most often for no row.
+
+The fix commits of a head are kept in memory now (`src/source/fixeskept.go`), with the paths they
+changed, for one head and one state of the advisory files. A question looks its commits up there (0.3
+to 7 ms). When no fix commit changed a file the symbol is defined in, there can be no row, and the
+history is not read at all unless another section asks for it. More than 128 KB of fix commits or
+32,768 paths are not kept, and the tables are read as before: a long list of constants costs time too.
+
+Medians of nine names never asked before, in the running gateway on the same copy of a lake, load
+average 13 to 20: the security section alone 72 to 30 ms, the default answer 82 to 100 before and 60
+to 69 after. `TestAgentTools` compares the answers with and without the kept list.
+
+The search index of a head is kept the same way: while the head and its history stay, a new state of the
+lake does not build it again (`searchIndexKey`, ADR 0045).
+
+### The rules of a language run for definitions in that language (2026-12-29)
+
+A tree with one Swift or Dart file ran the Swift and Dart rules for every name, also for one defined in
+Go files alone. They run now only when a definition of the name is in a file of that language, as the
+Rust and JavaScript rules already did (`defFacts.narrow`, one place for all of them).
+
+### The same answers (2026-12-29)
+
+All changes of this day together were compared with the version before them on a copy of a real lake:
+`explain_symbol` with every section, `impact` and `relevant_tests` for 15 names, over ahto at its head and
+30 commits back and over golang/go. 135 of 135 answers were the same, row for row.
+
+### The newest head answers when it is read (2026-12-29)
+
+A crawl publishes the new commits first and the parse follows. In between, for 1 to 7 seconds, a
+function in a changed file had no definition, and the tools said there is no such name. A question that
+names no commit is now answered from the head before, whole, until every source file of the newest one is
+parsed (`Repo.HoldHead`, at most 5 minutes). A `not_read` row says so, and takes the place of `not_found`
+while files are missing, also for a commit that is asked for by its id and after a start.
+Only files a parse will still read count as missing: in a lake with a cut history (`crawl --depth`) a file that
+was replaced since the cut is never read, and a name that stood in it is `not_found`, as before (`Repo.Unread`).
+
+### Tables of a head, and one read for all rules (2026-12-29)
+
+What the Swift rules read of the files alone (the symbols, the inheritance clauses and the types of the
+properties) is kept in the engine for each head (`Repo.KeepTables`), built after a start in about 100 ms.
+The rules of every language are branches over the same calls and references of the name; each read them
+from the lake again, up to six times, and the imports three times. They are read once now, the imports for
+the calling files only. One Swift name: 32 reads of lake files before, 14 now; processor time 611 ms before,
+125 now; the query 127 ms before, 64 now. The answers were compared for every name of the Swift tests and
+for 135 questions over two public repositories: the same, row for row.
+
+The definitions of the name were read three times for one answer: for the lines of the code, for the
+languages, and in the query. They are read once and their rows written into the query, up to 32 KB.
+
+### One name, one turn (2026-12-29)
+
+A call with several names was one query. The engine computes the branches of a query at once, so eight
+names with every section took about 1.7 GB on golang/go, in one turn that stands for 300 MB. With
+`query_memory` 1500 MB five of six such calls failed, also alone; with the default sections one of six. Each name is a query
+of its own now (`query.Named.Next`): the call runs them one after the other in its turn, and up to four
+beside each other in turns that are free (`turns.each`). The rows are taken out of the engine at once, as a
+reader holds a connection. Measured on golang/go
+with these limits, load 21 to 31, six calls of each kind, none fails:
+
+| Eight names with | alone, before | alone, now | three calls at once, before | now |
+|---|---|---|---|---|
+| every section | 3 of 3 failed | 0.8 to 1.0 s | 2 of 3 failed, 20.3 s | 1.6 to 2.4 s |
+| the default sections | 1 of 3 failed, 1.2 to 2.5 s | 0.7 to 1.0 s | 2.1 to 4.9 s | 1.3 to 2.5 s |
+| definition, callers, code | 0.7 to 1.0 s | 0.5 to 0.6 s | 2.1 to 3.6 s | 0.8 to 1.1 s |
+
+### The same for Rust, the imports and the list of files
+
+Diagram: art-3e8ded40566ece8c5706 (artifacts/diagrams/explain-symbol-several-names-code-section-history-on-request.json)
+
+**Found.** In a tree with some Rust, every question for callers worked out all re-exports of the tree again: it read the
+imports table twice (3 million rows of the lake), walked them in a recursion and read the text of each Cargo.toml, about 280 ms of
+processor time that had nothing to do with the asked name. Every question about a method read the imports of the
+whole tree, and every question the list of its files.
+
+**Built.** `KeepTables` takes several sets, each with the file extensions that need it. Kept for a head are now also `rsu` (the uses of the
+Rust files, with the modules they name) and `crates`, the head's rows of `imports`, and the list of files, which
+`FindQuery` reads. A kept table with the name of a table of the lake is read in its place. Imports over 262,144 rows and lists over
+131,072 files are not kept, and are read as before.
+
+**Measured**, a copy of a lake with seven repositories, one gateway after the other on a Mac at work, ten names for
+each question, settled 40 s after the start, the middle of the ten:
+
+| Repository | callers, 0.2.17 | callers, here | definition and callers, 0.2.17 | definition, callers and code, here |
+|---|---|---|---|---|
+| golang/go | 68 ms | 54 ms | 79 ms | 55 ms |
+| kubernetes/kubernetes | 108 ms | 49 ms | 124 ms | 60 ms |
+| a private one, Swift and Rust | 219 ms | 102 ms | 222 ms | 105 ms |
+
+The kept tables of all seven take 43 MB, Kubernetes 14 MB of them, made in 65 ms. 135 of 135 compared answers are the same as before.
+
+**Not reached.** The goal is 50 ms for the definition, the callers and the code. What is left is the search for the calls of a
+name in files that are not in the order of the names, and about 20 ms in which the engine plans the query.
+
+**Tried and left out** (the private repository, names with many definitions, 66 to 73 ms in the engine without the planning):
+
+- The head's calls kept in the engine in the order of the names: 51 to 57 ms, and half the processor time, but 50 to 90 MB for each
+  repository. Too dear beside a limit of 1,300 MB. A file in that order would cost no memory; the upkeep would have to write it.
+- The symbols of all files that use the name read beside the calls, not after them: slower, 71 to 86 ms, as these
+  files are many more than the ones of the calls that count.
+- Fewer threads for one query: 4 are as fast as 14, 2 are slower.

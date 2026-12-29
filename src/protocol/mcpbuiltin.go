@@ -42,7 +42,7 @@ type directBuiltin struct {
 }
 
 var directBuiltins = []directBuiltin{
-	{"explain_symbol", `A symbol: its definition, callers, tests and history.`,
+	{"explain_symbol", `Symbols, up to 8 names: definition, callers, tests; section=code or history.`,
 		[]string{"name", "path", "section", "limit"}, []string{"name"}},
 	{"explain_change", `What a diff or a set of paths changes: symbols, callers, tests and owners.`,
 		[]string{"name", "path", "paths", "diff", "limit"}, nil},

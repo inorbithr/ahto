@@ -13,7 +13,7 @@ func TestArgSetSharedAcrossSteps(t *testing.T) {
 	ctx := context.Background()
 	raw := json.RawMessage(`{"repository":"r","q":"x","max_bytes":2048}`)
 	a, ctx := argsFor(ctx, raw)
-	args, err := renameArg(a, "repository", "repo")
+	args, err := renameArg(a, "repository", "repo", true)
 	if err != nil {
 		t.Fatal(err)
 	}

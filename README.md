@@ -67,7 +67,8 @@ used to chain `grep`, `git log` and `git blame`. With ahto it is one MCP call:
   "name": "explain_symbol",
   "arguments": {
     "repository": "<id>",
-    "name": "cleanListing"
+    "name": "cleanListing",
+    "section": "all"
   }
 }
 ```
@@ -118,7 +119,7 @@ change between releases.
 curl -fsSL https://ahto.dev/install.sh | sh          # Linux and macOS, amd64 and arm64; no sudo
 ahto setup                                           # connect your coding agents
 ahto crawl https://github.com/golang/example         # copy the history to your disk and parse it
-ahto function call explain_symbol name=cleanListing  # what a symbol is, who calls it, who owns it
+ahto function call explain_symbol name=cleanListing  # what a symbol is, who calls it, which tests reach it
 ahto security sync                                   # optional: `ahto serve` runs this first sync itself; posture says unknown until feeds exist
 ahto security posture                                # check the repository's safety at its head
 ahto history gotypes/weave.go                        # the commits that changed a path

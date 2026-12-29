@@ -106,7 +106,7 @@ you, your programs and your coding agents.
 First steps:
   ahto setup                                           connect your coding agents to ahto
   ahto crawl https://github.com/golang/example         copy a history to your disk and parse it
-  ahto function call explain_symbol name=cleanListing  a symbol, its callers, tests and history
+  ahto function call explain_symbol name=cleanListing  a symbol, its callers and tests
   ahto serve                                           the web app and every API on one port
 
 Run ahto <command> --help for a command's options. More at https://ahto.dev.`

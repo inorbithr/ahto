@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -27,6 +28,95 @@ const (
 
 // Words is text cut at white space, in lower case: what Search matches.
 func Words(text string) []string { return strings.Fields(strings.ToLower(text)) }
+
+// Alt joins the alternatives of one word of SearchWords: a line or a name holds the word
+// when it holds one of them. No word of Words holds it, so a caller cannot write it.
+const Alt = "\n"
+
+// maxWholes bounds the choices of alternatives that rank as a whole name or its start.
+const maxWholes = 16
+
+// SearchWords is Words with "or" read: a | (also written \| as grep does) with a letter, a
+// digit or _ directly on both sides joins two alternatives of a word (foo|bar, a|b|c). Any
+// other | is ordinary text (||, |x|, a | b). readAs says how the text was read, such as
+// "foo or bar", and is empty when no "or" was read.
+func SearchWords(text string) (words []string, readAs string) {
+	words = Words(text)
+	if !strings.Contains(text, "|") {
+		return words, ""
+	}
+	for i, w := range words {
+		words[i] = alternatives(w)
+	}
+	if !hasAlt(words) {
+		return words, ""
+	}
+	terms := make([]string, len(words))
+	for i, w := range words {
+		terms[i] = strings.ReplaceAll(w, Alt, " or ")
+		if len(words) > 1 && strings.Contains(w, Alt) {
+			terms[i] = "(" + terms[i] + ")"
+		}
+	}
+	return words, strings.Join(terms, " and ")
+}
+
+// alternatives is w with each | that reads as "or" (and the backslash before it) as Alt.
+func alternatives(w string) string {
+	word := func(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r) }
+	var b strings.Builder
+	last := 0
+	for i := range len(w) {
+		if w[i] != '|' {
+			continue
+		}
+		end := i
+		if i > 0 && w[i-1] == '\\' {
+			end = i - 1
+		}
+		before, _ := utf8.DecodeLastRuneInString(w[:end])
+		after, _ := utf8.DecodeRuneInString(w[i+1:])
+		if word(before) && word(after) {
+			b.WriteString(w[last:end])
+			b.WriteString(Alt)
+			last = i + 1
+		}
+	}
+	if last == 0 {
+		return w
+	}
+	b.WriteString(w[last:])
+	return b.String()
+}
+
+// hasAlt is whether a word of words has alternatives.
+func hasAlt(words []string) bool {
+	return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(w, Alt) })
+}
+
+// wholes are the words joined by a space, once per choice of alternatives, the first
+// maxWholes of them.
+func wholes(words []string) []string {
+	if !hasAlt(words) {
+		return []string{strings.Join(words, " ")}
+	}
+	out := []string{""}
+	for i, w := range words {
+		var next []string
+		for _, head := range out {
+			for a := range strings.SplitSeq(w, Alt) {
+				if i > 0 {
+					a = head + " " + a
+				}
+				if len(next) < maxWholes {
+					next = append(next, a)
+				}
+			}
+		}
+		out = next
+	}
+	return out
+}
 
 // WordStart is an RE2 pattern for word at the start of a word: after a character that is
 // not a letter or a digit, or at a step from lower case to upper case (the Conn of
@@ -67,21 +157,38 @@ func (a *sqlArgs) renumber(q string, args []any) string {
 func (a *sqlArgs) match(col string, words []string) string {
 	parts := make([]string, len(words))
 	for i, w := range words {
-		parts[i] = "contains(" + col + ", " + a.add(w) + ")"
+		parts[i] = a.anyOf(w, func(alt string) string { return "contains(" + col + ", " + a.add(alt) + ")" })
 	}
 	return strings.Join(parts, " AND ")
+}
+
+// anyOf is cond of word, or of one of its alternatives.
+func (a *sqlArgs) anyOf(word string, cond func(string) string) string {
+	if !strings.Contains(word, Alt) {
+		return cond(word)
+	}
+	var parts []string
+	for alt := range strings.SplitSeq(word, Alt) {
+		parts = append(parts, cond(alt))
+	}
+	return "(" + strings.Join(parts, " OR ") + ")"
 }
 
 // rank is the CASE of the Rank constants for name (as written) and full (in lower case,
 // the same as name or a longer form such as container.name).
 func (a *sqlArgs) rank(name, full string, words []string) string {
-	q := a.add(strings.Join(words, " "))
+	var exact, prefix []string
+	for _, w := range wholes(words) {
+		q := a.add(w)
+		exact = append(exact, "lower("+name+") = "+q+" OR "+full+" = "+q)
+		prefix = append(prefix, "starts_with(lower("+name+"), "+q+") OR starts_with("+full+", "+q+")")
+	}
 	starts := make([]string, len(words))
 	for i, w := range words {
-		starts[i] = "regexp_matches(" + name + ", " + a.add(WordStart(w)) + ")"
+		starts[i] = a.anyOf(w, func(alt string) string { return "regexp_matches(" + name + ", " + a.add(WordStart(alt)) + ")" })
 	}
-	return "CASE WHEN lower(" + name + ") = " + q + " OR " + full + " = " + q + " THEN 0" +
-		" WHEN starts_with(lower(" + name + "), " + q + ") OR starts_with(" + full + ", " + q + ") THEN 1" +
+	return "CASE WHEN " + strings.Join(exact, " OR ") + " THEN 0" +
+		" WHEN " + strings.Join(prefix, " OR ") + " THEN 1" +
 		" WHEN " + strings.Join(starts, " AND ") + " THEN 2 ELSE 3 END"
 }
 
@@ -92,16 +199,17 @@ type FileHit struct {
 	Rank     int
 }
 
-// SearchFiles is the first limit files of the head tree whose path holds every word,
-// best first, and how many there are.
-func (r *Repo) SearchFiles(ctx context.Context, head git.OID, words []string, limit int) ([]FileHit, int64, error) {
+// SearchFiles is the first limit files of the head tree, at or under path when it is set,
+// whose path holds every word, best first, and how many there are.
+func (r *Repo) SearchFiles(ctx context.Context, head git.OID, words []string, path string, limit int) ([]FileHit, int64, error) {
 	from, files, err := r.filesOf(ctx, head)
 	if err != nil {
 		return nil, 0, err
 	}
 	a := &sqlArgs{}
 	from = a.renumber(from, files)
-	cond := a.match("lower(path)", words)
+	under, args := pathFilter("path", path)
+	cond := a.match("lower(path)", words) + " AND " + a.renumber(under, args)
 	rank := a.rank("regexp_extract(path, '[^/]*$')", "lower(path)", words)
 	q := `WITH m AS (SELECT path, oid, mode, ` + rank + ` AS rank, count(*) OVER () AS total
   FROM (SELECT path, oid, mode, kind FROM ` + from + `)
@@ -170,10 +278,10 @@ type SymbolHit struct {
 	Blob string
 }
 
-// SearchSymbols is the first limit symbols declared in the files of the head tree whose
-// name, or container.name, holds every word, best first (exported before not), and how
-// many there are.
-func (r *Repo) SearchSymbols(ctx context.Context, head git.OID, words []string, limit int) ([]SymbolHit, int64, error) {
+// SearchSymbols is the first limit symbols declared in the files of the head tree, at or
+// under path when it is set, whose name, or container.name, holds every word, best first
+// (exported before not), and how many there are.
+func (r *Repo) SearchSymbols(ctx context.Context, head git.OID, words []string, path string, limit int) ([]SymbolHit, int64, error) {
 	from, files, err := r.filesOf(ctx, head)
 	if err != nil {
 		return nil, 0, err
@@ -185,7 +293,8 @@ func (r *Repo) SearchSymbols(ctx context.Context, head git.OID, words []string, 
 	a := &sqlArgs{}
 	from = a.renumber(from, files)
 	full := "lower(coalesce(s.container || '.', '') || s.name)"
-	cond := a.match(full, words)
+	under, args := pathFilter("f.path", path)
+	cond := a.match(full, words) + " AND " + a.renumber(under, args)
 	rank := a.rank("s.name", full, words)
 	// The matches are a MATERIALIZED CTE: with the count window in the same SELECT as the
 	// join, DuckDB plans the join over all the symbols of the lake and the head files do not

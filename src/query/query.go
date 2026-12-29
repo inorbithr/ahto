@@ -51,6 +51,8 @@ type Engine struct {
 	db    *duckdb.DB
 	m     lake.Manifest
 	dir   string // the lake directory, absolute
+	near  *nearUses
+	kept  keptTables
 	// snapshot is lake.Position of the lakes the engine reads; empty for the run views alone.
 	snapshot string
 	// spill is the temporary spill folder open made, removed on Close; empty when the
@@ -210,8 +212,14 @@ SELECT path, mode, kind, oid FROM (
 // macroNames are the names of macros, in lower case.
 var macroNames = []string{"files_at", "commits_of", "head_tree", "head_files"}
 
+// holdsMacro is whether q holds the name of a macro, in any case.
+func holdsMacro(q string) bool {
+	lower := strings.ToLower(q)
+	return slices.ContainsFunc(macroNames, func(n string) bool { return strings.Contains(lower, n) })
+}
+
 // withMacros creates the macros once per engine when q may call one: q holds the name of
-// a macro in any case (a name in a string or a comment creates them too, which is harmless).
+// a macro in any case, outside its strings (unquoted): a string may hold text of a repository.
 // DuckDB binds the body of a macro when it is created, which reads the files of every
 // table it names (tree_files, tree_entries, commits, refs and four more): about 14 ms of
 // every command at open, for macros most commands never call (atlas/studies/0008).
@@ -221,10 +229,13 @@ func (e *Engine) withMacros(ctx context.Context, q string) error {
 	if e.dir == "" {
 		return nil // an engine with no lake (OpenRuns): the macros read its tables
 	}
-	lower := strings.ToLower(q)
-	if !slices.ContainsFunc(macroNames, func(n string) bool { return strings.Contains(lower, n) }) {
+	if !holdsMacro(q) {
 		return nil
 	}
+	if q = unquoted(q); !holdsMacro(q) {
+		return nil
+	}
+	lower := strings.ToLower(q)
 	if err := e.makeMacros(ctx); err != nil {
 		return err
 	}
@@ -473,7 +484,7 @@ func openViews(ctx context.Context, views map[string]*lazyView, lim lake.Limits,
 		}
 		return nil, err
 	}
-	e := &Engine{db: db, spill: own, views: views, memory: memory, threads: s.Threads}
+	e := &Engine{db: db, spill: own, views: views, memory: memory, threads: s.Threads, near: newNearUses()}
 	observed(e, true)
 	defer perf.Span(ctx, "engine.views")()
 	// A lake file never changes once written, so DuckDB may keep each file's footer (its

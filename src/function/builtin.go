@@ -21,6 +21,7 @@ import (
 
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	"github.com/inorbithr/ahto/src/internal/lru"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // Kinds of function, as FunctionInfo.kind says them.
@@ -122,6 +123,9 @@ type Builtin struct {
 	// unless a call names one (or repositories). It always reads the head, so a call that
 	// names a commit is refused (refuseCommit).
 	OptionalRepository bool
+	// FileText, when set, names the arg of a call that asks for lines of files, "" when the
+	// call asks for none. Such a call is refused where the gateway refuses the file rpc.
+	FileText func(call BuiltinCall) string
 	// Run answers the rows. The caller releases the reader.
 	Run func(ctx context.Context, call BuiltinCall) (array.RecordReader, error)
 }
@@ -265,6 +269,21 @@ func paramNames(params []Param) string {
 	return strings.Join(names, ", ")
 }
 
+// mayRead refuses a call that asks for lines of files where the gateway refuses the file rpc.
+func (b *Builtin) mayRead(ctx context.Context, call BuiltinCall) error {
+	if b.FileText == nil {
+		return nil
+	}
+	why := protocol.FromGateway(ctx, protocol.MDNoFiles)
+	if why == "" {
+		return nil
+	}
+	if part := b.FileText(call); part != "" {
+		return status.Errorf(codes.PermissionDenied, "%s answers lines of files, and %s denies source.GetFile (source_get_file) here; ask without it", part, why)
+	}
+	return nil
+}
+
 // cacheKey is the key of a call's answer, "" when it is not cached.
 func (b *Builtin) cacheKey(call BuiltinCall) string {
 	if !b.Pure || !commitRE.MatchString(call.Commit) {
@@ -306,6 +325,9 @@ func (s *Server) Stream(ctx context.Context, name, repository, commit string, ar
 	if err != nil {
 		return nil, err
 	}
+	if err = e.builtin.mayRead(ctx, call); err != nil {
+		return nil, err
+	}
 	started := time.Now()
 	rr, err := e.builtin.Run(ctx, call)
 	if err != nil {
@@ -325,6 +347,10 @@ func (s *Server) callBuiltin(ctx context.Context, e *entry, req *functionv1.Call
 	}
 	call, err := e.builtin.check(req.GetRepository(), req.GetCommitOid(), req.GetArgs())
 	if err != nil {
+		return nil, err
+	}
+	// Before the kept answer: one surface may keep what another must not get.
+	if err = e.builtin.mayRead(ctx, call); err != nil {
 		return nil, err
 	}
 	started := time.Now()

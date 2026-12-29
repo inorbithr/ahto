@@ -1,0 +1,142 @@
+{
+  "artifact": "art-dec3d0aa360a9f33e9d2",
+  "edges": [
+    {
+      "from": "agent",
+      "label": "source_search",
+      "style": "call",
+      "to": "mcp"
+    },
+    {
+      "from": "mcp",
+      "label": "text, path",
+      "style": "call",
+      "to": "api"
+    },
+    {
+      "from": "api",
+      "label": "reads text",
+      "style": "call",
+      "to": "words"
+    },
+    {
+      "from": "api",
+      "label": "head",
+      "style": "data",
+      "to": "code"
+    },
+    {
+      "from": "api",
+      "label": "other commit",
+      "style": "data",
+      "to": "grep"
+    },
+    {
+      "from": "api",
+      "label": "head",
+      "style": "data",
+      "to": "mem"
+    },
+    {
+      "from": "api",
+      "label": "else",
+      "style": "data",
+      "to": "sql"
+    }
+  ],
+  "height": 416,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "text, --path",
+      "h": 60,
+      "id": "agent",
+      "kind": "agent",
+      "name": "Agent / CLI",
+      "state": "changed",
+      "w": 160,
+      "x": 20,
+      "y": 180
+    },
+    {
+      "detail": "one alias table",
+      "h": 60,
+      "id": "mcp",
+      "kind": "gateway",
+      "name": "MCP arg names",
+      "state": "changed",
+      "w": 180,
+      "x": 230,
+      "y": 180
+    },
+    {
+      "detail": "path, read_as",
+      "h": 60,
+      "id": "api",
+      "kind": "app",
+      "name": "Source.Search",
+      "state": "changed",
+      "w": 180,
+      "x": 460,
+      "y": 180
+    },
+    {
+      "detail": "a|b means either",
+      "h": 60,
+      "id": "words",
+      "kind": "app",
+      "name": "Words, Matcher",
+      "state": "changed",
+      "w": 180,
+      "x": 460,
+      "y": 40
+    },
+    {
+      "detail": "reads only the path's files",
+      "h": 60,
+      "id": "code",
+      "kind": "app",
+      "name": "Code index",
+      "state": "changed",
+      "w": 220,
+      "x": 720,
+      "y": 40
+    },
+    {
+      "detail": "literal pathspec, --or",
+      "h": 60,
+      "id": "grep",
+      "kind": "app",
+      "name": "git grep",
+      "state": "changed",
+      "w": 220,
+      "x": 720,
+      "y": 140
+    },
+    {
+      "detail": "files, symbols",
+      "h": 60,
+      "id": "mem",
+      "kind": "app",
+      "name": "Search index",
+      "state": "changed",
+      "w": 220,
+      "x": 720,
+      "y": 240
+    },
+    {
+      "detail": "same results as index",
+      "h": 60,
+      "id": "sql",
+      "kind": "db",
+      "name": "Lake SQL",
+      "state": "changed",
+      "w": 220,
+      "x": 720,
+      "y": 340
+    }
+  ],
+  "text": "Agent / CLI (text, --path) (changed)\nMCP arg names (one alias table) (changed)\nSource.Search (path, read_as) (changed)\nWords, Matcher (a|b means either) (changed)\nCode index (reads only the path's files) (changed)\ngit grep (literal pathspec, --or) (changed)\nSearch index (files, symbols) (changed)\nLake SQL (same results as index) (changed)\nAgent / CLI → MCP arg names: source_search\nMCP arg names → Source.Search: text, path\nSource.Search → Words, Matcher: reads text\nSource.Search → Code index: head\nSource.Search → git grep: other commit\nSource.Search → Search index: head\nSource.Search → Lake SQL: else",
+  "title": "Search in a path, and either of several words",
+  "width": 956
+}

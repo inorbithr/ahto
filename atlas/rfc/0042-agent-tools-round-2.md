@@ -407,3 +407,138 @@ it. Nothing below is built.
 - 2026-12-05: second gate finding: with the matcher `$($name:ident: $v:expr),*`, `gen!(x: |a, b: i32| a, y: 3)` still gave a bogus `b`, because the chunk `b: i32| a` fits the shape (the shape stops at the first fragment longer than one token). Fix: the split tracks closure parameter lists (a `|` that does not follow a value opens one, the next `|` closes it, and commas inside do not split), so the example gives `x` and `y`. A `|` after a value is a bit-or and cannot be told from a closure, so a chunk left with an odd number of `|` (`openPipe`) makes the whole invocation one unnamed row with the whole-target fallback. `RustVersion` stays TreeSitterVersion+8 (main is +6). `chunkFits` is O(len(shape)) per chunk, so Results on d2629f31 stand without a re-bench. Test: `TestRustTestMacroRepetitionStrayChunks` now holds the typed closure (fails before with `b`) and the bit-or case.
 - 2026-12-23: a bare Rust call whose name comes in through a glob use (`use super::*`) is tied
   to the function it calls, so callers, impact and `relevant_tests` find it (ADR 0051).
+- 2026-12-29: `explain_symbol` takes several names, gives the code of the definitions on
+  request, and leaves history, owners and co-changes until asked. Details below.
+
+## Addition, 2026-12-29: several names, code, and history on request
+
+Diagram: art-3e8ded40566ece8c5706 (artifacts/diagrams/explain-symbol-several-names-code-section-history-on-request.json)
+
+### Asked
+
+Agents should use `explain_symbol` instead of a text search. Of 3,615 agent calls that
+searched for a name, 71 % also read the code in the same command and 66 % asked for
+several names; the tool took one name and gave no code. History and co-changes were about
+66 % of a full answer (median 2,369 tokens).
+
+### Decided
+
+- `name` takes up to 8 names, separated by commas or spaces. Each is answered under a
+  `symbol` row, in the order asked; a name not found says so and does not fail the others.
+  The names share one list of the commit's files and one query.
+- The title of a test is a symbol's name too, with spaces and commas in it. When a symbol of
+  the asked commit is named as the whole text, that one is answered; only else is the text a
+  list (2026-12-29: such a title was cut into words, or refused as too many names).
+- A `code` section, off by default, holds the lines of the definitions: the first 5 of a
+  name, 120 lines and 16 KiB each, 400 lines an answer. A cut one names the path and lines
+  for `source_get_file`. E-mail addresses are masked. The text comes from the code index
+  at the head, else from the kept blobs, through the reader the search uses.
+- `history`, `owner` and `co_change` come when `section` asks for them (`all`: every
+  section); the default ends with one line that names them. The web page's name card and
+  `explain_change` for a name alone ask for what they showed before.
+- The function's version changed, so kept answers of the old form are not served.
+
+### Measured
+
+A scratch lake of this repository, one gateway at a time, on a loaded laptop (14 cores,
+load 25 to 50), 10 names, so the numbers vary from run to run.
+
+| first call of a name, median ms | before | after |
+|---|---|---|
+| default, four alternated rounds | 83 to 232 | 84 to 207 |
+| definition and callers, four alternated rounds | 49 to 124 | 46 to 113 |
+| definition, callers and code, one round | (no code section) | 102 |
+| `git grep -n -w`, same names | 54 to 93 | |
+| `git grep` and reading the files | 94 to 131 | |
+
+The first call of a freshly started gateway, for 3 names, took 132 to 240 ms before and
+111 to 185 ms after by default, and 92 to 113 ms after with definition, callers and code.
+
+A kept answer is under 10 ms. The median default answer shrank from about 13.5 KB to
+2.7 KB. A first default answer is not faster than `git grep`: before the change its
+`security` section alone took a median of 105 ms (it walks history), and in a profile 91 %
+of the time was in the engine, the larger part of it binding and planning.
+
+Three names in one call are cheaper than three calls, but not by enough: with code, a
+median of 156 to 168 ms against 203 to 238 ms for three single calls, which is 2.2 to 2.6
+times one single call. The wanted 1.5 times is not reached: one combined query costs about
+as much to plan as its parts.
+
+Go benchmarks of the built-in on this repository, 5 runs each, median:
+
+| benchmark | ns/op | B/op | allocs/op |
+|---|---|---|---|
+| one name, before (`BenchmarkAgentExplain/ahto`) | 43.0 M | 283 K to 295 K | 962 to 992 |
+| the same, after | 38.7 M | 271 K | 964 |
+| kept answer, before / after | 1.9 K / 2.2 K | 3,169 / 3,194 | 39 / 40 |
+| one name, default | 37.3 M | 271 K | 963 |
+| one name, every section | 43.0 M | 266 K | 980 |
+| three names, default / three calls | 98.0 M / 100.7 M | 997 K / 716 K | 2,545 / 2,672 |
+| three names with code / three calls | 40.3 M / 60.1 M | 743 K / 546 K | 2,979 / 3,106 |
+
+In the benchmark three default names cost 2.6 times one, the same as three calls; with
+definition, callers and code they cost two thirds of three calls.
+
+### Who may read the code section
+
+Asked: the code section follows `source_get_file`. Tested over `explain_symbol` and
+`function_call` over MCP, HTTP, `/rpc` and the Arrow route, with `code` and `all,code`
+(`TestExplainCodeFollowsNeverShare`, `TestExplainCodeFollowsGetFile` in
+`src/source/surfaceauth_test.go`), 2026-12-29:
+
+| case | result |
+|---|---|
+| remote caller names a `never_share` repository, by id, key or name | refused |
+| repository left empty, also with a commit alone, or a list that holds it | refused |
+| several names while naming another repository | nothing from the listed one, in rows or counts |
+| the owner on this machine asked first; the answer was already kept | the remote caller is refused |
+| repository added to the list after an answer was kept | refused from then on |
+| owner, admin, member with nothing, one or all shared, read with `network.read` (the tester roles), agent credential, no session, public visitor | code given exactly when the file is |
+| member with a scoped grant only | file given, code refused: a function call needs a role on the node |
+
+A policy that denies `source.GetFile` also refuses `section=code`, the whole call
+(`all,code` too), in words that name the setting: `protocol.rpcs` on every way of calling,
+`protocol.mcp` on the MCP ones. The other sections go on. The gateway evaluates the same two
+policies for that rpc when it builds its table and tells the backend with the call
+(`ahto-no-files`); a routed surface such as Arrow is told where it is admitted. The function
+service refuses before it looks for a kept answer, so an answer kept from HTTP does not go
+out over MCP (`TestExplainCodeFollowsFilePolicy`). A built-in says which call asks for file
+lines (`function.Builtin.FileText`). `source_get_file` answers are not
+marked as data in any way, so the code section has no mark either.
+
+Memory, 8 names with 5 definitions each in files of 1,000,000 bytes (40 files, one test
+process on the loaded laptop, one run each):
+
+| case | time | allocated | peak heap above start |
+|---|---|---|---|
+| head, code, 1 call / 8 at once | 159 ms / 412 ms | under 1 / 7 MiB | under 1 / 7 MiB |
+| older commit, code, short definitions, 1 / 8 | 291 ms / 678 ms | 44 / 357 MiB | 44 / 100 MiB |
+| older commit, code, long definitions, before, 1 / 8 | 103 ms / 214 ms | 44 / 358 MiB | 44 / 101 MiB |
+| the same, after | 83 ms / 210 ms | 5 / 40 MiB | 5 / 40 MiB |
+
+At the head the lines come from the code index with no copy. At an older commit each file
+is read whole, five of a name at a time. A file is now not read once the answer's 400
+lines are used up.
+
+Engine memory on golang/go (16,825 files at the head, 300 commits of history), 2026-12-29: one
+process, a new server for each case, the head tables loaded first, `duckdb_memory()` read
+every 3 ms (it includes pages the engine holds as cache). Eight names, two sets of common Go
+names:
+
+| call | 1 name, peak | 8 names, peak, engine 1.8 GiB | 8 names, engine 954 MiB |
+|---|---|---|---|
+| `section=code` | 15 to 17 MiB | 310 to 400 MiB | answered, peak 237 MiB |
+| no section | 199 to 210 MiB | 1570 to 1576 MiB | out of memory alone, or answered at the limit |
+| `section=all` | 210 to 248 MiB | 1703 to 1907 MiB | out of memory alone |
+
+With `section=all`: 2 names peak at 291 to 436 MiB, 4 names at 572 to 792 MiB, all in one turn that
+stands for 300 MiB. So a call with several names is no longer one query: each name is a query of its
+own, one after the other in the turn of the call, and beside each other only in turns that are free
+(ADR 0061, "One name, one turn"). With `query_memory` 1500 MB five of six calls of eight names with
+`section=all` on golang/go failed before; all are answered now, alone in about 1 s, three at once in
+1.6 to 2.4 s.
+
+### Not proven, and left
+
+- A name with a space in it, such as a C++ `operator new`, is read as two names.
+- A cheaper `security` section and fewer planned statements would be the next gains.

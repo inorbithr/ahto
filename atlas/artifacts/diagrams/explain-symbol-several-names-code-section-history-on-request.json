@@ -1,0 +1,152 @@
+{
+  "artifact": "art-3e8ded40566ece8c5706",
+  "edges": [
+    {
+      "from": "agent",
+      "label": "name, section",
+      "style": "call",
+      "to": "auth"
+    },
+    {
+      "from": "auth",
+      "label": "allowed calls",
+      "style": "call",
+      "to": "filepolicy"
+    },
+    {
+      "from": "filepolicy",
+      "label": "may read",
+      "style": "call",
+      "to": "fn"
+    },
+    {
+      "from": "fn",
+      "label": "Run",
+      "style": "call",
+      "to": "explain"
+    },
+    {
+      "from": "explain",
+      "label": "a query per name",
+      "style": "call",
+      "to": "turns"
+    },
+    {
+      "from": "turns",
+      "label": "one after the other, or in free turns",
+      "style": "data",
+      "to": "lake"
+    },
+    {
+      "from": "lake",
+      "label": "read in place of the files",
+      "state": "new",
+      "style": "data",
+      "to": "kept"
+    },
+    {
+      "from": "explain",
+      "label": "body lines, e-mails masked",
+      "style": "data",
+      "to": "text"
+    }
+  ],
+  "height": 376,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "asks up to 8 names; asks history, owner, co_change, code by section",
+      "h": 80,
+      "id": "agent",
+      "kind": "agent",
+      "name": "Agent, web page, CLI",
+      "w": 240,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "never_share, shares, roles; proven for the code section",
+      "h": 80,
+      "id": "auth",
+      "kind": "gateway",
+      "name": "Check before the call",
+      "w": 240,
+      "x": 320,
+      "y": 120
+    },
+    {
+      "detail": "code section refused where policy denies reading files; stands before the kept answer",
+      "h": 80,
+      "id": "filepolicy",
+      "kind": "gateway",
+      "name": "File policy check",
+      "w": 260,
+      "x": 620,
+      "y": 120
+    },
+    {
+      "detail": "kept answer; version carries the answer form",
+      "h": 80,
+      "id": "fn",
+      "kind": "app",
+      "name": "explain_symbol",
+      "w": 220,
+      "x": 940,
+      "y": 120
+    },
+    {
+      "detail": "reads the definitions of each name once; one query for each name",
+      "h": 80,
+      "id": "explain",
+      "kind": "app",
+      "name": "explain (explain.go)",
+      "w": 260,
+      "x": 1220,
+      "y": 120
+    },
+    {
+      "detail": "a call holds one turn; names run beside each other only in free turns",
+      "h": 80,
+      "id": "turns",
+      "kind": "queue",
+      "name": "Turns (turns.go)",
+      "w": 260,
+      "x": 1560,
+      "y": 120
+    },
+    {
+      "detail": "definitions, callers, callees, tests, security",
+      "h": 80,
+      "id": "lake",
+      "kind": "db",
+      "name": "Lake queries",
+      "w": 260,
+      "x": 1900,
+      "y": 120
+    },
+    {
+      "detail": "files, imports, Swift types, Rust re-exports and crates; made once for each head",
+      "h": 80,
+      "id": "kept",
+      "kind": "db",
+      "name": "Kept tables of the head",
+      "state": "new",
+      "w": 260,
+      "x": 1900,
+      "y": 280
+    },
+    {
+      "detail": "no file is read once the 400 lines are used",
+      "h": 80,
+      "id": "text",
+      "kind": "file",
+      "name": "Code index and kept blobs",
+      "w": 260,
+      "x": 1560,
+      "y": 280
+    }
+  ],
+  "text": "Agent, web page, CLI (asks up to 8 names; asks history, owner, co_change, code by section)\nCheck before the call (never_share, shares, roles; proven for the code section)\nFile policy check (code section refused where policy denies reading files; stands before the kept answer)\nexplain_symbol (kept answer; version carries the answer form)\nexplain (explain.go) (reads the definitions of each name once; one query for each name)\nTurns (turns.go) (a call holds one turn; names run beside each other only in free turns)\nLake queries (definitions, callers, callees, tests, security)\nKept tables of the head (files, imports, Swift types, Rust re-exports and crates; made once for each head) (new)\nCode index and kept blobs (no file is read once the 400 lines are used)\nAgent, web page, CLI → Check before the call: name, section\nCheck before the call → File policy check: allowed calls\nFile policy check → explain_symbol: may read\nexplain_symbol → explain (explain.go): Run\nexplain (explain.go) → Turns (turns.go): a query per name\nTurns (turns.go) → Lake queries: one after the other, or in free turns\nLake queries → Kept tables of the head: read in place of the files (new)\nexplain (explain.go) → Code index and kept blobs: body lines, e-mails masked",
+  "title": "explain_symbol: several names, code section, history on request",
+  "width": 2176
+}

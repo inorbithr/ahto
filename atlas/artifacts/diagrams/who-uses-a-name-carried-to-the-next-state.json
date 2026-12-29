@@ -1,0 +1,200 @@
+{
+  "artifact": "art-02df2530a575313e77fa",
+  "edges": [
+    {
+      "from": "q",
+      "label": "asks",
+      "style": "call",
+      "to": "old"
+    },
+    {
+      "from": "old",
+      "label": "reads",
+      "style": "data",
+      "to": "oldidx"
+    },
+    {
+      "from": "oldidx",
+      "label": "starts from",
+      "state": "new",
+      "style": "data",
+      "to": "near"
+    },
+    {
+      "from": "near",
+      "label": "reads",
+      "state": "new",
+      "style": "data",
+      "to": "lake"
+    },
+    {
+      "from": "man",
+      "style": "event",
+      "to": "open"
+    },
+    {
+      "from": "open",
+      "label": "first",
+      "state": "new",
+      "style": "call",
+      "to": "carry"
+    },
+    {
+      "from": "oldidx",
+      "label": "starts from",
+      "state": "new",
+      "style": "data",
+      "to": "carry"
+    },
+    {
+      "from": "carry",
+      "label": "reads",
+      "state": "new",
+      "style": "data",
+      "to": "lake"
+    },
+    {
+      "from": "open",
+      "label": "swap",
+      "style": "flow",
+      "to": "next"
+    },
+    {
+      "from": "next",
+      "label": "if needed",
+      "state": "changed",
+      "style": "call",
+      "to": "full"
+    },
+    {
+      "from": "full",
+      "label": "then",
+      "state": "new",
+      "style": "flow",
+      "to": "fixes"
+    }
+  ],
+  "height": 400,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "callers, impact, tests",
+      "h": 64,
+      "id": "q",
+      "kind": "agent",
+      "name": "A question",
+      "w": 190,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "answers until the next is ready",
+      "h": 64,
+      "id": "old",
+      "kind": "gateway",
+      "name": "State being served",
+      "w": 230,
+      "x": 300,
+      "y": 20
+    },
+    {
+      "detail": "or the last finished one",
+      "h": 64,
+      "id": "oldidx",
+      "kind": "db",
+      "name": "Its uses index",
+      "state": "changed",
+      "w": 220,
+      "x": 620,
+      "y": 20
+    },
+    {
+      "detail": "a commit that is not the head",
+      "h": 64,
+      "id": "near",
+      "kind": "app",
+      "name": "IndexNear",
+      "state": "new",
+      "w": 220,
+      "x": 930,
+      "y": 20
+    },
+    {
+      "detail": "a crawl, a parse, a merge",
+      "h": 64,
+      "id": "man",
+      "kind": "file",
+      "name": "New manifest",
+      "w": 190,
+      "x": 20,
+      "y": 170
+    },
+    {
+      "detail": "makes the next state",
+      "h": 64,
+      "id": "open",
+      "kind": "app",
+      "name": "open",
+      "state": "changed",
+      "w": 230,
+      "x": 300,
+      "y": 170
+    },
+    {
+      "detail": "2 s at most, the difference",
+      "h": 64,
+      "id": "carry",
+      "kind": "app",
+      "name": "CarryHeadUses",
+      "state": "new",
+      "w": 220,
+      "x": 620,
+      "y": 170
+    },
+    {
+      "detail": "new files, files that differ",
+      "h": 64,
+      "id": "lake",
+      "kind": "db",
+      "name": "Lake files",
+      "w": 220,
+      "x": 930,
+      "y": 170
+    },
+    {
+      "detail": "served with its index",
+      "h": 64,
+      "id": "next",
+      "kind": "gateway",
+      "name": "Next state",
+      "state": "changed",
+      "w": 230,
+      "x": 300,
+      "y": 320
+    },
+    {
+      "detail": "builds what was left",
+      "h": 64,
+      "id": "full",
+      "kind": "app",
+      "name": "IndexHeadUses",
+      "w": 220,
+      "x": 620,
+      "y": 320
+    },
+    {
+      "detail": "for the security rows",
+      "h": 64,
+      "id": "fixes",
+      "kind": "db",
+      "name": "Kept fix commits",
+      "state": "new",
+      "w": 220,
+      "x": 930,
+      "y": 320
+    }
+  ],
+  "text": "A question (callers, impact, tests)\nState being served (answers until the next is ready)\nIts uses index (or the last finished one) (changed)\nIndexNear (a commit that is not the head) (new)\nNew manifest (a crawl, a parse, a merge)\nopen (makes the next state) (changed)\nCarryHeadUses (2 s at most, the difference) (new)\nLake files (new files, files that differ)\nNext state (served with its index) (changed)\nIndexHeadUses (builds what was left)\nKept fix commits (for the security rows) (new)\nA question → State being served: asks\nState being served → Its uses index: reads\nIts uses index → IndexNear: starts from (new)\nIndexNear → Lake files: reads (new)\nNew manifest → open\nopen → CarryHeadUses: first (new)\nIts uses index → CarryHeadUses: starts from (new)\nCarryHeadUses → Lake files: reads (new)\nopen → Next state: swap\nNext state → IndexHeadUses: if needed (changed)\nIndexHeadUses → Kept fix commits: then (new)",
+  "title": "Who uses a name, carried to the next state",
+  "width": 1166
+}
