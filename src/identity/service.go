@@ -648,7 +648,9 @@ func (s *Service) open(ctx context.Context, person string, cred []byte, now time
 		return nil, status.Error(codes.Internal, "the session could not be sent")
 	}
 	pb := s.sessionPB(n, true)
-	pb.PageSecret = second
+	if second != "" {
+		pb.PageSecret = &second
+	}
 	return pb, nil
 }
 
