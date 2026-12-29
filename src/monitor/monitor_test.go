@@ -559,3 +559,13 @@ func TestRedirectNotFollowed(t *testing.T) {
 		t.Fatalf("status class %d, hits %d: want 3 and 1", res.StatusClass, hits.Load())
 	}
 }
+
+// A check made in the second the series is read in is in its last bucket, one before the window in none.
+func TestSeriesHasTheCheckJustMade(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	at := func(age int64) Sample { return Sample{At: uint32(now.Unix() - age)} }
+	bs, width := series([]Sample{at(60), at(59), at(1), at(0)}, now, 60, 6)
+	if len(bs) != 6 || width != 10 || bs[0].Runs != 1 || bs[5].Runs != 2 {
+		t.Errorf("%d buckets of %d s: %+v, want the check of 59 s ago in the first and the last two in the last", len(bs), width, bs)
+	}
+}

@@ -177,3 +177,12 @@ Diagram: art-cdc370e54568a92da349
 - A `changed` event means health moved; there is no edit rpc, so nothing else about a monitor changes.
 
 **Built.** Proto, `src/monitor/watch.go` (fan-out), `Runner.keep`, `Ring.Latest`, `Service.WatchMonitors`, one shared `sampleRun` for `ListRuns` and the snapshot, tests in `src/monitor/watch_test.go` (scheduled run, run once marked, add, change, remove, one-id filter, snapshot, slow-client cut that leaves the scheduler running, public-gateway target hiding, grants, zero allocations with no watcher), `docs/monitors.md`. Benches against the base branch (Apple M-series, `-count=3`): `ScanDue64` ~109 to 130 µs/op, 0 allocs, on both; `Record` ~970 ns/op, 0 allocs, on both; `Record` with 10 draining watchers ~3.2 µs/op, 0 B/op, 0 allocs/op. Not built: the Term page, alerts, peer checks.
+
+## 29 December 2026: the check just made is in the last bucket
+
+Diagram: none (one line of one function)
+
+**Found.** `GetSeries` cut its buckets so that the last one ended at the second it was read in, without that second. A
+page that reads the series when a run is reported did not show that run until the next read.
+
+**Built.** The last bucket has the current second in it, and the first one starts a second later. `TestSeriesHasTheCheckJustMade`.
