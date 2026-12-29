@@ -1415,6 +1415,10 @@ a field it does not know (`callBody`, `src/identity/client.go`).
   `TestOlderProgramsReadAnswers` reads those answers with the format of 0.2.12, the oldest kept working.
 - A program from now on passes over fields it does not know.
 
+**Left as it is.** `ahto node stats verify` of 0.2.12 and 0.2.13 reads the networks with the same reader and refuses
+`Network.running`, which every gateway since 0.2.14 sets and the app needs. It says "not checked"; nobody is locked
+out. The test names this field as the one exception.
+
 **Tried** with the released programs 0.2.12, 0.2.13, 0.2.14, 0.2.15 and 0.2.16, each with its own folder: join with an
 invite, login, `mcp-headers`. At a gateway of 0.2.17 the first four fail; at the repaired one all five work, and a
 new program too.

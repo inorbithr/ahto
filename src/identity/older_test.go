@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -15,13 +16,14 @@ import (
 	"google.golang.org/protobuf/types/dynamicpb"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
 // TestOlderProgramsReadAnswers: the programs up to 0.2.17 refuse an answer with a field they do
 // not know, and the gateway writes a field also when it is empty. So a field added to an answer
 // they read is optional and set only for who asks for it. testdata/v0.2.12.binpb is the format of
-// the oldest release that is kept working (buf build --path ahto/identity --exclude-source-info).
+// the oldest release that is kept working (buf build --path ahto/identity --path ahto/p2p --exclude-source-info).
 func TestOlderProgramsReadAnswers(t *testing.T) {
 	raw, err := os.ReadFile("testdata/v0.2.12.binpb")
 	if err != nil {
@@ -35,19 +37,27 @@ func TestOlderProgramsReadAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// What cli and src/p2p read with callBody and CallJSON.
+	// What programs read with callBody and CallJSON.
 	for _, m := range []proto.Message{
-		&identityv1.AddCredentialResponse{}, &identityv1.AdmitWorkloadResponse{}, &identityv1.CancelQuorumRequestResponse{},
+		&identityv1.AcceptInviteResponse{}, &identityv1.AddCredentialResponse{}, &identityv1.AdmitWorkloadResponse{}, &identityv1.CancelQuorumRequestResponse{},
 		&identityv1.CheckpointLogResponse{}, &identityv1.CreateInviteResponse{}, &identityv1.CreateOneTimeCodeResponse{},
 		&identityv1.CreateSignInChallengeResponse{}, &identityv1.GetSessionResponse{}, &identityv1.ListGuardiansResponse{},
 		&identityv1.RekeyCAResponse{}, &identityv1.RevokeSessionResponse{}, &identityv1.SetGuardiansResponse{},
 		&identityv1.SignInRules{}, &identityv1.SignOutResponse{}, &identityv1.SignQuorumRequestResponse{},
 		&identityv1.StartRecoveryRehearsalResponse{}, &identityv1.VerifySignInResponse{},
+		&p2pv1.GetMemberAtResponse{}, &p2pv1.ListNetworksResponse{},
 	} {
 		name := m.ProtoReflect().Descriptor().FullName()
 		if err := olderReads(old, m); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	// Known: Network.running is new since 0.2.14 and always set, the app reads it. Of the programs
+	// only `ahto node stats verify` of 0.2.12 and 0.2.13 meets it, and says "not checked".
+	running := true
+	err = olderReads(old, &p2pv1.ListNetworksResponse{Networks: []*p2pv1.Network{{Running: &running}}})
+	if err == nil || !strings.Contains(err.Error(), `"running"`) {
+		t.Errorf("the networks with running: %v, want that field refused", err)
 	}
 	page := "x"
 	if err := olderReads(old, &identityv1.VerifySignInResponse{Session: &identityv1.Session{PageSecret: &page}}); err == nil {
