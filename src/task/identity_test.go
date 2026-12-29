@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"path/filepath"
 	"sync"
 	"testing"
 
@@ -18,7 +17,7 @@ import (
 // chain, and a restart with the same options goes on from the same place.
 func TestIdentityChangesWhileTheStoreIsWritten(t *testing.T) {
 	t.Parallel()
-	ctx, path := t.Context(), filepath.Join(t.TempDir(), "tasks.duckdb")
+	ctx, path := t.Context(), newPath(t)
 	signAs := func(id string) func([]byte) ([]byte, error) {
 		return func(b []byte) ([]byte, error) { return append([]byte(id+":"), b...), nil }
 	}

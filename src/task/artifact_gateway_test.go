@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -283,7 +282,7 @@ func mustString(t *testing.T, v any) string {
 // descriptor's own method list, so an rpc added later is covered.
 func TestArtifactServicePublicRefusesEverything(t *testing.T) {
 	t.Parallel()
-	st, err := task.Open(t.Context(), task.Settings{Path: filepath.Join(t.TempDir(), "tasks.duckdb")}, task.Options{})
+	st, err := task.Open(t.Context(), task.Settings{Path: task.NewPath(t)}, task.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +390,7 @@ func TestWatchArtifactsGateway(t *testing.T) {
 // A caller outside the role view (no unscoped tasks.write) is sent the shared ops and none of a
 // private artifact's.
 func TestWatchArtifactsPrivateByCaller(t *testing.T) {
-	st, err := task.Open(t.Context(), task.Settings{Path: filepath.Join(t.TempDir(), "tasks.duckdb")}, task.Options{Network: "studio"})
+	st, err := task.Open(t.Context(), task.Settings{Path: task.NewPath(t)}, task.Options{Network: "studio"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +439,7 @@ func TestWatchArtifactsPrivateByCaller(t *testing.T) {
 // it too, and the ops from before an artifact was made private; the full role sees all.
 func TestArtifactReadsPrivateByCaller(t *testing.T) {
 	t.Parallel()
-	st, err := task.Open(t.Context(), task.Settings{Path: filepath.Join(t.TempDir(), "tasks.duckdb")}, task.Options{Network: "studio"})
+	st, err := task.Open(t.Context(), task.Settings{Path: task.NewPath(t)}, task.Options{Network: "studio"})
 	if err != nil {
 		t.Fatal(err)
 	}

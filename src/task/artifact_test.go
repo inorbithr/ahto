@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -35,7 +34,7 @@ type artFix struct {
 
 func newArtFix(t testing.TB, o Options) *artFix {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "tasks.duckdb")
+	path := newPath(t)
 	st, err := Open(t.Context(), Settings{Path: path}, o)
 	if err != nil {
 		t.Fatal(err)

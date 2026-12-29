@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -38,7 +37,7 @@ func (f *fakeNow) add(d time.Duration) {
 func roleStore(t testing.TB, path string, clk *fakeNow) *Store {
 	t.Helper()
 	if path == "" {
-		path = filepath.Join(t.TempDir(), "tasks.duckdb")
+		path = newPath(t)
 	}
 	st, err := Open(t.Context(), Settings{Path: path}, Options{Now: clk.now})
 	if err != nil {
@@ -179,7 +178,7 @@ func TestRoleForcedTakeoverIsLogged(t *testing.T) {
 func TestRoleLogSurvivesRestartAndReadsBack(t *testing.T) {
 	t.Parallel()
 	clk := newClock()
-	path := filepath.Join(t.TempDir(), "tasks.duckdb")
+	path := newPath(t)
 	st, err := Open(t.Context(), Settings{Path: path}, Options{Now: clk.now})
 	if err != nil {
 		t.Fatal(err)
@@ -237,7 +236,7 @@ func TestRoleLogSurvivesRestartAndReadsBack(t *testing.T) {
 func TestRoleRestartKeepsARenewedLease(t *testing.T) {
 	t.Parallel()
 	clk := newClock()
-	path := filepath.Join(t.TempDir(), "tasks.duckdb")
+	path := newPath(t)
 	st, err := Open(t.Context(), Settings{Path: path}, Options{Now: clk.now})
 	if err != nil {
 		t.Fatal(err)
@@ -544,7 +543,7 @@ func childrenOf(t *testing.T, st *Store, name string, subtree bool) *taskv1.GetR
 func TestRoleParentAndChildren(t *testing.T) {
 	t.Parallel()
 	clk := newClock()
-	path := filepath.Join(t.TempDir(), "tasks.duckdb")
+	path := newPath(t)
 	st := roleStore(t, path, clk)
 	ctx := t.Context()
 	if _, err := claimT(t, st, ctx, claim(t, "lead-1")); err != nil {
@@ -673,7 +672,7 @@ func TestRoleParentIsKeptNotMoved(t *testing.T) {
 func TestRoleRenewalGivesAParentToAParentlessRole(t *testing.T) {
 	t.Parallel()
 	clk := newClock()
-	path := filepath.Join(t.TempDir(), "tasks.duckdb")
+	path := newPath(t)
 	st := roleStore(t, path, clk)
 	for _, n := range []string{"a", "b"} {
 		if _, err := st.ClaimRole(t.Context(), &taskv1.ClaimRoleRequest{Project: "term", Name: n, Session: "s-" + n}); err != nil {

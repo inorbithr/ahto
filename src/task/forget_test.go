@@ -65,7 +65,7 @@ func (n *peerNode) open(t *testing.T) {
 // nodeWith is a new node with this seed's key, or without a key for "".
 func nodeWith(t *testing.T, clk *fakeNow, seed string) *peerNode {
 	t.Helper()
-	n := &peerNode{path: filepath.Join(t.TempDir(), "tasks.duckdb"), clk: clk}
+	n := &peerNode{path: newPath(t), clk: clk}
 	if seed != "" {
 		n.key = ed25519.NewKeyFromSeed([]byte(fmt.Sprintf("%-32s", seed)))
 	}

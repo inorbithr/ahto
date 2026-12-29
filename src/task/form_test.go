@@ -472,7 +472,7 @@ func TestFormGuardNeverRefusesAMerge(t *testing.T) {
 // The setting is kept over a reopen: the store knows from the file that a project has one.
 func TestFormGuardAfterReopen(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "tasks.duckdb")
+	path := newPath(t)
 	open := func() *Store {
 		st, err := Open(t.Context(), Settings{Path: path}, Options{})
 		if err != nil {
