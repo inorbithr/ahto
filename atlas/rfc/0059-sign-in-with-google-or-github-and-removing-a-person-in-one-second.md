@@ -1397,3 +1397,24 @@ Diagram: art-424d95042e61ccb4ea0e (artifacts/diagrams/page-session-two-parts.jso
 **Not chosen.** A second check beside the cookie, with a list of surfaces to guard: each new surface could forget it. The whole secret in the page's storage: a script fault on the page could then read all of it.
 
 **Proof.** `TestPageSessionTakesBothParts` (each part alone, on every way in, gRPC and a socket included), `TestNoGetOpensASession`, `TestImmutableVariesByTheSession`, `TestServeHoldsBothLoopbacks`, `TestServeRefusesATakenLoopback`, `TestOnePartSessionsOfBrowsersEnd`, `TestAuthorizeCaller`, `ui/app/test/page-part.test.ts`, and a run in Chrome against a gateway: sign-in, reload, a second tab, both sockets, a picture in a README, downloads, a refused download, sign-out; the sign-in, sockets and picture also in WebKit, by name and by number; the update from 0.2.14 and back. Hot path, `callerOf` on every request, M4 Pro, main then this change: no session 210 to 198 ns, a program 310 to 305 ns, a page 437 to 465 ns, with one or two allocations fewer.
+
+## 2026-12-29: older programs sign in at a newer gateway
+
+Diagram: art-5933905251f0ba6fa5c8 (artifacts/diagrams/older-programs-sign-in-at-a-newer-gateway.json)
+
+**Found.** An `ahto` program of 0.2.12 to 0.2.15 could not sign in at a gateway of 0.2.16 or 0.2.17 over HTTP:
+`unknown field "page_secret"`. That is the way of `identity join`, `identity login`, `mcp-headers --url`, and of
+`mcp-headers` for a gateway in a container, so agents of such a machine lost ahto's tools with the update of the
+gateway. Two causes met: the gateway writes every field of an answer also when it is empty, and the program refuses
+a field it does not know (`callBody`, `src/identity/client.go`).
+
+**Decided.**
+
+- `Session.page_secret` is `optional`: it is in the answer only for a page that gets one. A released program cannot
+  be changed any more, so the same holds for each field that is added to an answer those programs read.
+  `TestOlderProgramsReadAnswers` reads those answers with the format of 0.2.12, the oldest kept working.
+- A program from now on passes over fields it does not know.
+
+**Tried** with the released programs 0.2.12, 0.2.13, 0.2.14, 0.2.15 and 0.2.16, each with its own folder: join with an
+invite, login, `mcp-headers`. At a gateway of 0.2.17 the first four fail; at the repaired one all five work, and a
+new program too.
