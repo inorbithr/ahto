@@ -605,7 +605,8 @@ commit from the moment the remote named it. Its reports carry it now (`crawl.Pro
 5 s after the job, or drops it when the job fails (`Syncer.Coming`), and a question about the newest commit the
 index has gets the `not_read` row "the newer commit ... is being fetched" (`Repo.Fetching`). The commit is part of the key of the kept answers of
 the five tools that say it (`explain_symbol`, `explain_change`, `impact`, `relevant_tests` and `similar_code`), and of no other: they
-would be computed again for each fetch. An answer whose key changed while it was computed is given and not kept, so none that says "is being fetched" outlives a fetch that failed.
+would be computed again for each fetch. An answer whose key changed while it was computed is given and not kept, so one that says "is being fetched" does not outlive a fetch that failed.
+One case is left: a fetch that starts and fails while one answer is computed. That answer is kept with the note until the repository changes.
 The commit is the one the remote's HEAD is at, which a baseline (`--baseline`) need not be. Measured with the same gateway, three commits: 36 to 44 answers say it, one in the first 0.1 s does not, as the
 remote was not asked yet. Not covered: a crawl by another process (`ahto crawl`), which the gateway sees only when it publishes, and the time
 between a commit and the sync that finds it.
