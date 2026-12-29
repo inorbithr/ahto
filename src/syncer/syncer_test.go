@@ -1072,3 +1072,39 @@ func TestComing(t *testing.T) {
 		t.Errorf("after a failed sync: %s, coming %q; want failed and none", j.State, y.Coming(repo))
 	}
 }
+
+// A sync that finds nothing new brings nothing in, also when an earlier one did.
+func TestUnchangedSyncBringsNothing(t *testing.T) {
+	src := threeBlobs(t)
+	y := newSyncer(t, settings(t))
+	y.AllowLocal(true)
+	y.Start()
+	j, err := y.Add(AddRequest{URL: src, Interval: new(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := wait(t, y, j.ID).Repo
+	sync := func() Job {
+		t.Helper()
+		j, err := y.Sync(t.Context(), repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return wait(t, y, j.ID)
+	}
+	if j := sync(); j.State != StateDone || y.Coming(repo) != "" {
+		t.Fatalf("control, nothing new after the add: %s, coming %q", j.State, y.Coming(repo))
+	}
+	gittest.Commit(t, src, "new.go", "package p\n\nfunc New() {}\n", "new")
+	head := git.OID(strings.TrimSpace(gittest.Git(t, src, "rev-parse", "HEAD")))
+	if j := sync(); j.State != StateDone || y.Coming(repo) != head {
+		t.Fatalf("control, a new commit: %s, coming %q", j.State, y.Coming(repo))
+	}
+	time.Sleep(comingFor + 200*time.Millisecond)
+	if c := y.Coming(repo); c != "" {
+		t.Fatalf("control, after %s: coming %s", comingFor, c)
+	}
+	if j := sync(); j.State != StateDone || y.Coming(repo) != "" {
+		t.Errorf("a sync that found nothing new: %s, coming %q; want none", j.State, y.Coming(repo))
+	}
+}

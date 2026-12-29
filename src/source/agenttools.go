@@ -110,7 +110,7 @@ func (s *Server) agentTools() []function.Builtin {
 				function.Col{Name: "exported", Type: function.Bool, Description: "symbol rows: whether the symbol is visible outside its file or package by its language's rule (Go upper-case first letter, TypeScript and JavaScript export or default export); empty on other rows"}),
 		}, agentQuery(impact)),
 		s.lake(function.Builtin{
-			Name: "explain_change", Title: "Explain a change", Category: function.CategoryQuality, Pure: true, Version: s.feedsVersion,
+			Name: "explain_change", Title: "Explain a change", Category: function.CategoryQuality, Pure: true, Version: func(repo string) string { return s.feedsVersion(repo) + "\x00" + s.comingVersion(repo) },
 			Description: "Call it before changing code. For a symbol name alone it is explain_symbol: the definition, callers, callees, tests, history, owners, co-changes and security fixes. " +
 				"For a diff, paths or a directory it is impact (changed symbols, callers, tests, co-changes) plus the commits that changed these files (history) and their authors (owner; " +
 				"detail says the only author when there is one). Each section has at most limit rows; a section cut short ends with a more row. " +

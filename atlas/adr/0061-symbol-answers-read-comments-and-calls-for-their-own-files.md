@@ -604,8 +604,9 @@ before without a word: for 1.8 s in a repository of 3,276 source files, 42 answe
 commit from the moment the remote named it. Its reports carry it now (`crawl.Progress.Newest`), the syncer keeps it until
 5 s after the job, or drops it when the job fails (`Syncer.Coming`), and a question about the newest commit the
 index has gets the `not_read` row "the newer commit ... is being fetched" (`Repo.Fetching`). The commit is part of the key of the kept answers of
-`explain_symbol`, `impact`, `relevant_tests` and `similar_code`, and of no other tool: the others say
-nothing about it, and would be computed again for each fetch. Measured with the same gateway, three commits: 36 to 44 answers say it, one in the first 0.1 s does not, as the
+the five tools that say it (`explain_symbol`, `explain_change`, `impact`, `relevant_tests` and `similar_code`), and of no other: they
+would be computed again for each fetch. An answer whose key changed while it was computed is given and not kept, so none that says "is being fetched" outlives a fetch that failed.
+The commit is the one the remote's HEAD is at, which a baseline (`--baseline`) need not be. Measured with the same gateway, three commits: 36 to 44 answers say it, one in the first 0.1 s does not, as the
 remote was not asked yet. Not covered: a crawl by another process (`ahto crawl`), which the gateway sees only when it publishes, and the time
 between a commit and the sync that finds it.
 

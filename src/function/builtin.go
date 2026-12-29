@@ -374,7 +374,8 @@ func (s *Server) callBuiltin(ctx context.Context, e *entry, req *functionv1.Call
 	out := &functionv1.CallResponse{Rows: b}
 	if more {
 		out.Logs = []string{fmt.Sprintf("the answer has more than %d rows; it is cut there. The Arrow route streams every row.", MaxBuiltinRows)}
-	} else {
+	} else if key == e.builtin.cacheKey(call) {
+		// What the answer is of changed while it was computed: it is given, not kept.
 		s.builtinCache.put(key, b)
 	}
 	out.Run = s.builtinRun(e, call, started, b.GetRows(), nil, false)

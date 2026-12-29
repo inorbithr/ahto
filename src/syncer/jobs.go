@@ -492,9 +492,9 @@ func (y *Syncer) run(id string) {
 	}
 	y.update(j, func(j *job) {
 		j.Finished, j.Stage, j.Step = time.Now().UTC(), "", nil
-		if c, ok := y.coming[j.Repo]; ok && err == nil {
+		if c, ok := y.coming[j.Repo]; ok && err == nil && c.until.IsZero() {
 			y.coming[j.Repo] = coming{c.commit, j.Finished.Add(comingFor)}
-		} else {
+		} else if err != nil {
 			delete(y.coming, j.Repo)
 		}
 		if res.RepoID != "" {

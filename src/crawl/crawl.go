@@ -153,7 +153,7 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 	}
 
 	// Step 5: fetch the selected refs and keep their tips.
-	c.rep.newest = c.baselineOID(nil)
+	c.rep.newest = c.headOID()
 	fetched, updates, err := c.fetch(ctx)
 	if err != nil {
 		return res, err
@@ -267,6 +267,23 @@ func (c *crawler) tips(fetched map[string]git.LocalRef) []git.OID {
 	out = append(out, c.plan.Selected.Commits...)
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// headOID is the commit the remote's HEAD is at, "" when it was not selected: what query.Repo.Head answers
+// once it is crawled, which the baseline need not be.
+func (c *crawler) headOID() git.OID {
+	a, sel := c.plan.Advertised, c.plan.Selected
+	switch a.Head {
+	case git.HeadNormal:
+		if i := slices.IndexFunc(sel.Refs, func(r git.AdvertisedRef) bool { return r.Name == a.HeadTarget }); i >= 0 {
+			return sel.Refs[i].OID
+		}
+	case git.HeadDetached:
+		if slices.Contains(sel.Commits, a.HeadOID) {
+			return a.HeadOID
+		}
+	}
+	return ""
 }
 
 // baselineOID is the fetched id of the baseline ref, the baseline commit of a detached

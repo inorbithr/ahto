@@ -49,7 +49,11 @@ func (s *Server) comingVersion(repo string) string {
 	if err != nil {
 		return ""
 	}
-	return string(s.sync.Coming(row.RepoID))
+	r := st.repos[row.RepoID]
+	if r == nil {
+		return ""
+	}
+	return string(r.Bringing())
 }
 
 // version names the lake snapshot at which the answers about the repository with this id last

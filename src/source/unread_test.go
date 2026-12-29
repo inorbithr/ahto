@@ -319,4 +319,13 @@ func TestComingVersion(t *testing.T) {
 	if v := srv.comingVersion(id); v != head || srv.explainVersion(id) == before {
 		t.Errorf("right after the sync: %q, want %s and another version of explain_symbol", v, head)
 	}
+	if err := srv.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if at, err := srv.peek().repos[id].Head(t.Context(), "commit"); err != nil || string(at) != head {
+		t.Fatalf("the state after the sync is at %s, %v", at, err)
+	}
+	if v := srv.comingVersion(id); v != "" {
+		t.Errorf("with the new commit here: %q, want none", v)
+	}
 }

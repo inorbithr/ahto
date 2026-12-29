@@ -102,12 +102,22 @@ func (r *Repo) Held() (Held, bool) {
 	return *r.held, true
 }
 
-// Fetching is the commit that a running sync is bringing in when c is the newest one r has, "" for none.
-func (r *Repo) Fetching(ctx context.Context, c git.OID) git.OID {
+// Bringing is the commit that a running sync is bringing in, "" for none and when r is known to be at it
+// already: a repository crawled with a depth is fetched at every sync. It reads memory only.
+func (r *Repo) Bringing() git.OID {
 	if r.Coming == nil {
 		return ""
 	}
 	next := r.Coming()
+	if head, ok := r.heads.Get("commit"); ok && head == next {
+		return ""
+	}
+	return next
+}
+
+// Fetching is the commit that a running sync is bringing in when c is the newest one r has, "" for none.
+func (r *Repo) Fetching(ctx context.Context, c git.OID) git.OID {
+	next := r.Bringing()
 	if next == "" || next == c {
 		return ""
 	}
