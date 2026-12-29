@@ -1,0 +1,72 @@
+{
+  "artifact": "art-ec27bcab69979abbc07c",
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "agent",
+      "id": "agent",
+      "label": "Agent"
+    },
+    {
+      "icon": "app",
+      "id": "proxy",
+      "label": "ahto mcp-proxy"
+    },
+    {
+      "icon": "file",
+      "id": "set",
+      "label": "Saved settings"
+    },
+    {
+      "icon": "gateway",
+      "id": "gw",
+      "label": "Gateway"
+    }
+  ],
+  "steps": [
+    {
+      "from": "agent",
+      "text": "a call, sign-in off",
+      "to": "proxy"
+    },
+    {
+      "from": "proxy",
+      "text": "with the write token",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "text": "a network is founded, sign-in on",
+      "to": "set"
+    },
+    {
+      "from": "agent",
+      "text": "the next call",
+      "to": "proxy"
+    },
+    {
+      "from": "proxy",
+      "text": "refused: sign in first",
+      "to": "gw"
+    },
+    {
+      "from": "proxy",
+      "mark": "new",
+      "text": "reads them again, finds the network",
+      "to": "set"
+    },
+    {
+      "from": "proxy",
+      "text": "signs in with its key, sends the call again",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "reply": true,
+      "text": "the answer",
+      "to": "agent"
+    }
+  ],
+  "text": "1. Agent → ahto mcp-proxy: a call, sign-in off\n2. ahto mcp-proxy → Gateway: with the write token\n3. Gateway → Saved settings: a network is founded, sign-in on\n4. Agent → ahto mcp-proxy: the next call\n5. ahto mcp-proxy → Gateway: refused: sign in first\n6. ahto mcp-proxy → Saved settings: reads them again, finds the network (new)\n7. ahto mcp-proxy → Gateway: signs in with its key, sends the call again\n8. Gateway → Agent (reply): the answer",
+  "title": "A connected proxy when sign-in comes on"
+}

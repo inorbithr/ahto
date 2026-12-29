@@ -417,6 +417,21 @@ relay, so the one proxy has to survive what a relay would: a gateway in Docker i
 - Hot path: the steady-state call adds one clock read, one mutex and no allocation (benchmark in
   the PR). Not done: `--headers-helper` for any MCP url (item 9 of the issue, later).
 
+## 2026-12-29: a connected proxy lives through sign-in being turned on
+
+Diagram: art-ec27bcab69979abbc07c (artifacts/diagrams/connected-proxy-when-sign-in-comes-on.json)
+
+**Found**, tried on a throwaway gateway with the program of 0.2.18: a proxy connected while sign-in is off, then a network with sign-in is
+founded and the gateway restarted. Every call of that proxy was refused from then on with "this machine has no network key to sign in with". A proxy
+started after the change worked. The proxy had read the settings once, at its start, when they named no network.
+
+**Built.** It reads them again for each sign-in, with `reloadSettings`, as the gateway does. Settings that do not load leave the last ones. A sign-in
+happens at the start and after a refusal, not at each call. `TestMCPProxyReadsTheSettingsAgain`; in the same live run the first call after the change is answered.
+
+**Not solved.** With sign-in off `ahto setup` writes a plain HTTP entry with the write token for a client that takes one. Such a connection
+stays refused until setup has run again and the client has connected again. The proxy works with sign-in off as well, so setup could
+write it from the start; that belongs to the step that turns sign-in on with the first key (RFC 0059).
+
 ## 2026-12-17: an MCP request with a dead session is a 401
 
 A client that fetches its headers from a command (Claude Code's `headersHelper`) runs the command

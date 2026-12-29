@@ -73,6 +73,11 @@ func MCPProxyCommand() *ucli.Command {
 				return err
 			}
 			p.headers = func(ctx context.Context) (map[string]string, error) {
+				// Read again for each sign-in: a network founded after this proxy started is in them,
+				// and its key is the one that signs in. Settings that do not load leave the last ones.
+				if now, ok, err := reloadSettings(ctx); ok && err == nil {
+					cfg = now
+				}
 				return proxyHeaders(ctx, cfg, addr, agent)
 			}
 			// A gateway joined with `ahto identity join` has its session kept in the config folder.

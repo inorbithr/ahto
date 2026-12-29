@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/identity"
 )
 
@@ -306,6 +307,50 @@ func TestMCPProxyStatusFileLifecycle(t *testing.T) {
 	}
 	if _, err := os.Stat(sf); !os.IsNotExist(err) {
 		t.Errorf("the status file is still there: %v", err)
+	}
+}
+
+// A network founded after the proxy started is in the settings of its next sign-in: the proxy signs
+// in with that network's key, where the settings of its start know none.
+func TestMCPProxyReadsTheSettingsAgain(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	var on atomic.Bool // the gateway asks for a sign-in, and the saved settings hold the network
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if on.Load() && r.Header.Get("key") != "founded" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		toolsAnswer("a")(w, r)
+	}))
+	defer srv.Close()
+	old := proxyHeaders
+	proxyHeaders = func(_ context.Context, cfg Settings, _ string, _ *identity.AgentGrants) (map[string]string, error) {
+		return map[string]string{"key": cfg.P2P.Dir}, nil
+	}
+	t.Cleanup(func() { proxyHeaders = old })
+	ctx := config.WithContext(t.Context(), Reload[Settings](func(context.Context) (cfg Settings, err error) {
+		if on.Load() {
+			cfg.P2P.Dir = "founded"
+		}
+		return cfg, nil
+	}))
+	in, w := io.Pipe()
+	var out safeBuf
+	cmd := MCPProxyCommand()
+	cmd.Reader, cmd.Writer = in, &out
+	done := make(chan error, 1)
+	go func() { done <- cmd.Run(ctx, []string{"mcp-proxy", "--url", srv.URL + "/mcp"}) }()
+	for want := 1; want <= 2; want++ {
+		_, _ = io.WriteString(w, proxyCall)
+		waitFor(t, "an answer", func() bool { return strings.Count(out.String(), "\n") >= want })
+		if got := out.String(); strings.Count(got, `"ok":true`) != want {
+			t.Fatalf("call %d: %s", want, got)
+		}
+		on.Store(true)
+	}
+	_ = w.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 
