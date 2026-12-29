@@ -511,8 +511,9 @@ Diagram: none (tests only, nothing between parts changed)
   took 324 to 383 s; this machine was about half as fast (`src/lake` 9.2 s against 4.1 to 4.6 s).
 - Found: 2 of the 164 tests said `t.Parallel()`. Nearly every one opens a store of its own and waits
   for the disk. A longer limit would only have hidden that.
-- Built: the 149 tests that take 20 ms or more run in parallel. The two that set the environment or the
-  global log stay alone. The lease tokens the helpers remember are kept per test: they were kept per
-  session label, and most tests use the same labels.
-- Measured on an Apple M4 Pro with other work on it, whole package: 65 s before; 46 s with two at once,
-  29 s with four, 29 s with 14.
+- Built: 138 of the 151 tests that take 20 ms or more run in parallel. Alone stay the two that set the
+  environment or the global log, the one that holds a tree of 10,000 tasks to a time limit, and ten that
+  sleep a moment and then trust that a watcher has read its place. The lease tokens the helpers remember
+  are kept per test: they were kept per session label, and most tests use the same labels.
+- Measured on an Apple M4 Pro with other work on it, whole package: 65 s before; 57 s with two at once,
+  31 s with four.

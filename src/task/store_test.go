@@ -306,7 +306,6 @@ func (l *fakeLog) create(t testing.TB, parent, rank, title string, hours float64
 // TestLargeTree times the tree and rollup reads of 10k tasks (target: under 300 ms). A
 // rollup counts the subtree under a task, the task left out.
 func TestLargeTree(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("10k tasks")
 	}
@@ -478,7 +477,6 @@ func TestExportImport(t *testing.T) {
 
 // TestReadsAndNext covers ListNext order, ListTasks filters, history and watch.
 func TestReadsAndNext(t *testing.T) {
-	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	ready := func(r *taskv1.AddTaskRequest) { r.State = taskv1.State_STATE_READY }

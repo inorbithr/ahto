@@ -391,7 +391,6 @@ func TestWatchArtifactsGateway(t *testing.T) {
 // A caller outside the role view (no unscoped tasks.write) is sent the shared ops and none of a
 // private artifact's.
 func TestWatchArtifactsPrivateByCaller(t *testing.T) {
-	t.Parallel()
 	st, err := task.Open(t.Context(), task.Settings{Path: filepath.Join(t.TempDir(), "tasks.duckdb")}, task.Options{Network: "studio"})
 	if err != nil {
 		t.Fatal(err)
