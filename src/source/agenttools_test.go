@@ -321,7 +321,9 @@ func TestAgentTools(t *testing.T) {
 			t.Fatal(err)
 		}
 		h, ok := keptFixes.Get(key)
-		if !ok || noFixIn(t.Context(), r, head, []string{"pkg/a/a.go"}) || !noFixIn(t.Context(), r, head, []string{"none.go"}) {
+		commits, in, known := fixesIn(t.Context(), r, head, []string{"none.go", "pkg/a/a.go"})
+		none, _, also := fixesIn(t.Context(), r, head, []string{"none.go"})
+		if !ok || !known || len(commits) == 0 || !slices.Equal(in, []string{"pkg/a/a.go"}) || !also || len(none) != 0 {
 			t.Fatalf("kept fix commits: %v, paths %v", ok, h.paths)
 		}
 		for _, name := range []string{"Open", "Use", "Run", "Nope"} {
@@ -2719,6 +2721,87 @@ func sameWithKeptTables(t *testing.T, f *fixtureServer, want ...string) {
 	for k, rows := range ask() {
 		if !reflect.DeepEqual(rows, read[k]) {
 			t.Errorf("%s: kept\n%v\nread\n%v", k, rows, read[k])
+		}
+	}
+}
+
+// TestSecurityReadsTheFixCommitsOnly: the security rows of a symbol are the fix commits that changed
+// it, told from the file at such a commit and at the one before. A fix of another function of the file
+// is none of its rows, nor is a fix that moved it only, and the answer is the one the whole history gives.
+func TestSecurityReadsTheFixCommitsOnly(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	const other, tail = "\n\nfunc Other() int { return 1 }\n", "\n\nfunc Tail() {}\n"
+	file := func(body, rest string) string { return "package a\n\n" + body + rest }
+	const one, two, three = "func Parse(n int) int { return n }", "func Parse(n int) int { return n + 1 }", "func Parse(n int) int { return n + 2 }"
+	for _, c := range [][2]string{
+		{file(one, other), "first"},
+		{file(two, other), "fix CVE-2024-0001 in Parse"},
+		{file(two, strings.Replace(other, "1", "2", 1)), "fix CVE-2024-0002 in Other"},
+		{file("// Parse.\n"+two, strings.Replace(other, "1", "2", 1)), "plain"},
+		{file("\n\n"+two, strings.Replace(other, "1", "2", 1)), "fix CVE-2024-0003 elsewhere, Parse moves"},
+		{file("", other), "remove Parse"},
+		{file(three, other), "fix CVE-2024-0004 with a new Parse"},
+		{file(two, other), "fix CVE-2024-0005 right after"},
+		{file("", other), "fix CVE-2024-0006 without Parse"},
+		{file(one, other+tail), "back again"},
+	} {
+		gittest.Commit(t, w, "a.go", c[0], c[1])
+	}
+	gittest.Commit(t, w, "b.go", "package a\n\nfunc Unfixed() {}\n", "a file no fix changed")
+	gittest.Git(t, w, "tag", "v1")
+	f := serveParsed(t, w)
+	st, release, err := f.srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	for _, r := range st.repos {
+		if err := keepFixes(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+		head, err := r.Head(t.Context(), "commit")
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := fixesKey(t.Context(), r, head)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, ok := keptFixes.Get(key)
+		if !ok || len(h.paths["a.go"]) != 6 || len(h.paths) != 1 {
+			t.Fatalf("kept %v: %v", ok, h.paths)
+		}
+		for name, want := range map[string]string{
+			"Parse": "CVE-2024-0001 CVE-2024-0004 CVE-2024-0005 CVE-2024-0006", "Other": "CVE-2024-0002", "Tail": "", "Unfixed": "",
+			"Parse,Other": "CVE-2024-0001 CVE-2024-0002 CVE-2024-0004 CVE-2024-0005 CVE-2024-0006",
+		} {
+			for _, section := range []string{"security", "", "history,security"} {
+				args := map[string]string{"name": name, "section": section}
+				kept, err := runTool(t, f, "explain_symbol", args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				keptFixes.Add(key, headFixes{}) // as when they are too many to keep: the whole history is read
+				whole, err := runTool(t, f, "explain_symbol", args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				keptFixes.Add(key, h)
+				if !reflect.DeepEqual(kept, whole) {
+					t.Errorf("%s, section %q:\n%v\nthe whole history says\n%v", name, section, kept, whole)
+				}
+				var got []string
+				for _, row := range kept {
+					if row["section"] == "security" {
+						got = append(got, row["name"])
+					}
+				}
+				slices.Sort(got)
+				if strings.Join(got, " ") != want {
+					t.Errorf("%s, section %q: fixes %v, want %s", name, section, got, want)
+				}
+			}
 		}
 	}
 }

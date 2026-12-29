@@ -1112,11 +1112,16 @@ func (h headBlobs) in(col string) string {
 	if len(h.oids) == 0 {
 		return " AND false"
 	}
-	q := make([]string, len(h.oids))
-	for i, o := range h.oids {
-		q[i] = duckdb.QuoteText(o)
+	return " AND " + col + " IN (" + textList(h.oids) + ")"
+}
+
+// textList is vs as SQL constants with commas between.
+func textList(vs []string) string {
+	q := make([]string, len(vs))
+	for i, v := range vs {
+		q[i] = duckdb.QuoteText(v)
 	}
-	return " AND " + col + " IN (" + strings.Join(q, ", ") + ")"
+	return strings.Join(q, ", ")
 }
 
 // useFiles is the head files that may hold a use (use) of the definitions a question is about:
@@ -1360,8 +1365,9 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 	// the definition, doc, members or the like alone needs neither.
 	callers, refs := want("caller", "test"), want("reference", "test")
 	var (
-		l langs
-		d defFacts
+		l     langs
+		d     defFacts
+		fixes []string // the commits the history is read for, all of it when there are none
 	)
 	if callers || refs || hist || want(codeSection) {
 		if d, err = readDefs(ctx, r, p, before, beforeArgs); err != nil {
@@ -1383,12 +1389,17 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 			want = func(...string) bool { return false }
 			callers, refs, hist = false, false, false
 		}
-		// The security rows alone need the history only when a fix commit changed one of the files.
-		if hist && !want("history", "owner", "co_change") && noFixIn(ctx, r, c, d.paths) {
-			hist = false
-			rest := want
-			want = func(names ...string) bool {
-				return rest(slices.DeleteFunc(slices.Clone(names), func(n string) bool { return n == "security" })...)
+		// The security rows alone need the history only when a fix commit changed one of the files, and
+		// then only those commits of it.
+		if hist && !want("history", "owner", "co_change") {
+			if commits, in, ok := fixesIn(ctx, r, c, d.paths); ok && len(commits) > 0 {
+				fixes, d.paths = commits, in
+			} else if ok {
+				hist = false
+				rest := want
+				want = func(names ...string) bool {
+					return rest(slices.DeleteFunc(slices.Clone(names), func(n string) bool { return n == "security" })...)
+				}
 			}
 		}
 	}
@@ -1399,7 +1410,14 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 		if err != nil {
 			return "", nil, err
 		}
-		p.add("h", h)
+		if len(fixes) == 0 {
+			p.add("h", h)
+		} else {
+			// Whether a commit changed the symbol is told from the file at the commit and at the one
+			// before, so those two are read, not each version the file ever had.
+			p.add("h_all", h)
+			p.sql("h", "SELECT * FROM h_all QUALIFY commit_oid IN ("+textList(fixes)+") OR lag(commit_oid IN ("+textList(fixes)+"), 1, false) OVER (PARTITION BY path ORDER BY pos)")
+		}
 		addHistory(p, call)
 		// sc is the commits that changed the symbol; ha is every path those commits
 		// changed, so the co-changes are counted over the whole tree.

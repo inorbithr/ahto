@@ -19,8 +19,8 @@ import (
 // for no row, where a lookup takes 0.3 to 7 (2026-12-29, 320,000 advisories, seven repositories).
 var keptFixes = lrucache.NewWith(lrucache.Options[headFixes]{Entries: 1024, Bytes: 32 << 20, Size: func(h headFixes) int64 {
 	n := int64(len(h.sql))
-	for p := range h.paths {
-		n += int64(len(p)) + 64
+	for p, commits := range h.paths {
+		n += int64(len(p)) + 64 + 16*int64(len(commits))
 	}
 	return n
 }})
@@ -28,10 +28,10 @@ var keptFixes = lrucache.NewWith(lrucache.Options[headFixes]{Entries: 1024, Byte
 // headFixes is the fix commits of a head.
 type headFixes struct {
 	sql   string              // a query of them, "" when they were too many to keep
-	paths map[string]struct{} // the paths they changed, nil when those were too many
+	paths map[string][]string // the ones that changed each path, nil when those were too many
 }
 
-// maxFixPaths is the most paths kept of a head's fix commits.
+// maxFixPaths is the most paths kept of a head's fix commits, each commit's counted.
 const maxFixPaths = 32 << 10
 
 // maxKeptFixes is the most bytes of fix commits kept for a repository. They are written into the
@@ -106,39 +106,53 @@ FROM (`+fixesSQL("SELECT commit_oid FROM repo_commits WHERE repo_id = ?")+`)`, [
 	}
 	h := headFixes{sql: from}
 	if from != "" {
-		h.paths = map[string]struct{}{}
+		h.paths = map[string][]string{}
 		if len(rows) > 0 {
-			err := r.Each(ctx, `SELECT DISTINCT path FROM (`+r.ChangedPathsSQL("SELECT commit_oid FROM ("+from+")")+`) LIMIT `+strconv.Itoa(maxFixPaths+1), nil, func(row []any) error {
-				if p, ok := row[0].(string); ok {
-					h.paths[p] = struct{}{}
+			n, ids := 0, map[string]string{} // each commit's id is held once
+			err := r.Each(ctx, `SELECT DISTINCT path, commit_oid FROM (`+r.ChangedPathsSQL("SELECT commit_oid FROM ("+from+")")+`) LIMIT `+strconv.Itoa(maxFixPaths+1), nil, func(row []any) error {
+				n++
+				p, _ := row[0].(string)
+				c, ok := row[1].(string)
+				if !ok {
+					return nil
 				}
+				if _, ok := ids[c]; !ok {
+					ids[c] = c
+				}
+				h.paths[p] = append(h.paths[p], ids[c])
 				return nil
 			})
 			if err != nil {
 				return err
 			}
-		}
-		if len(h.paths) > maxFixPaths {
-			h.paths = nil
+			if n > maxFixPaths {
+				h.paths = nil
+			}
 		}
 	}
 	keptFixes.Add(key, h)
 	return nil
 }
 
-// noFixIn reports that no fix commit of the head c changed one of paths, so a symbol defined
-// there has no security rows and its history need not be read for them. False when it is not
-// known.
-func noFixIn(ctx context.Context, r *query.Repo, c git.OID, paths []string) bool {
+// fixesIn is the fix commits of the head c that changed one of paths, and the paths they changed: a
+// symbol defined in none of those has no security rows, and of its history in the others only these
+// commits can be one. ok is false when they are not known.
+func fixesIn(ctx context.Context, r *query.Repo, c git.OID, paths []string) (commits, in []string, ok bool) {
 	key, err := fixesKey(ctx, r, c)
 	if err != nil || key == "" {
-		return false
+		return nil, nil, false
 	}
 	h, ok := keptFixes.Get(key)
 	if !ok || h.paths == nil {
-		return false
+		return nil, nil, false
 	}
-	return !slices.ContainsFunc(paths, func(p string) bool { _, in := h.paths[p]; return in })
+	for _, p := range paths {
+		if of := h.paths[p]; len(of) > 0 {
+			commits, in = append(commits, of...), append(in, p)
+		}
+	}
+	slices.Sort(commits) // the same question writes the same query
+	return slices.Compact(commits), in, true
 }
 
 // fixesOf is fixesSQL over commits, a query of commit_oid whose rows are in the history of c, from
