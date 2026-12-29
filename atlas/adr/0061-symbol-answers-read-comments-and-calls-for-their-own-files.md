@@ -661,3 +661,37 @@ name in files that are not in the order of the names, and about 20 ms in which t
 - The symbols of all files that use the name read beside the calls, not after them: slower, 71 to 86 ms, as these
   files are many more than the ones of the calls that count.
 - Fewer threads for one query: 4 are as fast as 14, 2 are slower.
+
+## Measured on a lake in daily use (2026-12-29)
+
+Diagram: art-02df2530a575313e77fa (artifacts/diagrams/who-uses-a-name-carried-to-the-next-state.json)
+
+A copy of a lake in daily use, 15.6 GB with 11 repositories, on the machine that uses it: four processors for the gateway,
+`query_memory` 1500 MB, `search_memory` 1 GiB. The build is a9f816a0, the first with the carried index. Every question is an
+`explain_symbol` over MCP, one at a time.
+
+| | first run | second run |
+|---|---|---|
+| heads ready after a start | 4.8 s | 2.6 s |
+| uses index built | 12.1 s | 8.2 s |
+| first question about a name | 0.5 to 1.5 s | the same |
+| the same question again | 1 to 4 ms | the same |
+
+Then six commits of one line each, three in ahto (3,262 files) and three in another repository (2,483 files), and five questions after each:
+
+| | first commit | second | third |
+|---|---|---|---|
+| first question in the changed repository, ahto | 3.49 s | 1.33 s | 0.43 s |
+| the same, the other repository | 5.25 s | 2.68 s | 0.39 s |
+
+The first question about the repository that did not change took 0.24 to 0.78 s, and all five were answered 1.5 to 9.6 s after
+the commit. The index was carried in 0.2 to 350 ms. Of 19 carries, 13 left nothing to build, four left one repository and two
+left all eleven; the builds after those two took 413 and 700 ms. None of the 60 questions failed, for lack of memory, for time
+or for another reason. The most memory the gateway held was 2.09 GiB without commits and 4.56 GiB with them.
+
+**What is still slow** is the first question after a commit. In the worst case the security calculation of the changed
+repository (3.0 s) and the build of its code index (4.6 s) ran beside it. The same commits in a lake with ahto alone gave
+0.14 and 0.23 s.
+
+**Not measured**: questions at the same time, large commits, a container, an advisory download beside it, and the memory of
+the release before on the same lake.
