@@ -98,9 +98,10 @@ func Found(l *p2p.LogV2, f Founding) error {
 	return nil
 }
 
-// Carry brings a founding l up to date at time at, signed by admin: a workload that members no
-// longer has live, or has in another form, is revoked, one it lacks is admitted, and key becomes
-// a credential of person when it is none. It only adds entries, each stamped by the log, so never
+// Carry brings a founding l up to date at time at, signed by admin: a workload that members names
+// as removed or run out, or has in another form, is revoked, one it lacks is admitted, and key becomes
+// a credential of person when it is none. A workload members does not name stays: a member log that
+// was lost, or begun again, says nothing about it. It only adds entries, each stamped by the log, so never
 // before the last one there.
 func Carry(l *p2p.LogV2, admin crypto.Signer, members []p2p.Member, person string, key []byte, at time.Time) error {
 	ds, err := missing(l, members, person, key, at)
@@ -136,7 +137,9 @@ func missing(l *p2p.LogV2, members []p2p.Member, person string, key []byte, at t
 		}
 	}
 	var gone, come []p2p.Draft
+	named := map[string]bool{}
 	for _, m := range members {
+		named[string(m.ID)] = true
 		if !m.Live(at) {
 			continue
 		}
@@ -148,6 +151,9 @@ func missing(l *p2p.LogV2, members []p2p.Member, person string, key []byte, at t
 		come = append(come, d)
 	}
 	for _, id := range slices.Sorted(maps.Keys(in)) {
+		if !named[id] {
+			continue
+		}
 		h := in[id].hash
 		gone = append(gone, p2p.Draft{Kind: p2p.KindRevokeNode, F: [][]byte{[]byte(id), h[:]}})
 	}

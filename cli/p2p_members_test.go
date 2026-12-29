@@ -303,6 +303,12 @@ func TestCAInitFounds(t *testing.T) {
 	if !bytes.Equal(fresh(), now) {
 		t.Error("a missing member log changed the founding")
 	}
+	if _, err := ahto("ca", "init"); err != nil { // begins the log again
+		t.Fatal(err)
+	}
+	if !bytes.Equal(fresh(), now) {
+		t.Error("a member log begun again changed the founding")
+	}
 	otherCA, err := p2p.PublicCA(nk)
 	if err != nil {
 		t.Fatal(err)

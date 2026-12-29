@@ -4770,11 +4770,14 @@ Found: `foundNetwork` writes the founding once, with the live members of the mem
 with it only from the next start of the gateway, and the member log can have new entries by then.
 
 Decided: the first start with sign-in compares the two and adds what the founding lacks: a revocation for a workload
-the member log no longer has, an admission for one it has since. Nothing is taken out, so the genesis, the fingerprint
-and every entry before stay. The node key signs, which the founding made its admin. Once the network's group has run,
-its own log counts and the file is not touched. A founding this node did not write is left alone. A
-member log that is not there, or that another CA began, changes nothing and is named in the log. An entry is never stamped before the founding's last one, so a founding
-made while the clock was ahead does not keep the gateway from starting.
+the member log names as removed or run out, an admission for one it has since. A workload it does not name stays, so a
+member log that was lost or begun again takes nobody out. One that is not there, or that another CA began, changes
+nothing and is named in the gateway's log.
+
+It only adds entries, so the genesis, the fingerprint and every entry before stay. No entry is stamped before the
+founding's last one, so a founding made while the clock was ahead does not keep the gateway from starting. The node key
+signs, which the founding made its admin. Once the network's group has run, its own log counts and the file is not
+touched. A founding this node did not write is left alone.
 
 Built: `authority.Carry` (src/p2p/authority/found.go) and `freshFounding` (cli/p2p_members.go), called in
 `p2pRuntime.apply` before the authority member starts. Proof: `TestCAInitFounds`.
