@@ -713,6 +713,45 @@ func foundNetwork(s p2p.Settings, n p2p.Network, ca crypto.PrivKey, v1 *p2p.Log)
 	return f.Save(path)
 }
 
+// freshFounding brings the founding this node wrote for n up to date before sign-in runs with it for
+// the first time, so the two logs agree.
+func freshFounding(s p2p.Settings, n p2p.Network) error {
+	if _, err := os.Stat(filepath.Join(s.AuthorityDir(n), "raft")); err == nil { // its group ran
+		return nil
+	}
+	path := s.GenesisPath(n)
+	f, err := p2p.LoadLogV2(path, n.ID, nil)
+	if err != nil || f.Len() == 0 {
+		return err
+	}
+	nk, _, err := p2p.LoadKey(s.KeyPath(n), false)
+	if err != nil {
+		return err
+	}
+	node, err := p2p.Ed25519(nk)
+	if err != nil {
+		return err
+	}
+	cred, err := p2p.KeyV2(node)
+	if err != nil {
+		return err
+	}
+	if _, ours := f.Snapshot().Credential(cred); !ours { // only the genesis, kept from another node's founding
+		return nil
+	}
+	return p2p.WithLogLock(s.LogPath(n), func() error {
+		v1, err := openLog(s.LogPath(n), n)
+		if err != nil {
+			return err
+		}
+		was := f.Len()
+		if err := authority.Carry(f, node, v1.Members(), "owner", cred, time.Now()); err != nil || f.Len() == was {
+			return err
+		}
+		return f.Save(path)
+	})
+}
+
 // p2pSign signs e for the peer in the first argument into the local log.
 // signHook runs in p2pSign after the CA key and log are loaded and before the entry is signed;
 // a failure stops the sign, and the text it returns is printed after the entry.

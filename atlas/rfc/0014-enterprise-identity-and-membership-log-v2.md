@@ -4759,3 +4759,20 @@ src/p2p/rtfallback_test.go (`TestRemovedNodeStaysOutWhenLogIsBlocked`,
 `TestRemovedNodeRedialWhenLogIsBlocked`, `TestRemovedNodeRolesWhenLogIsBlocked`,
 `TestExpiredNodeStaysOutWhenLogIsBlocked`) and `BenchmarkPolicyAllowedV2`. Not proven live on two
 nodes with different versions.
+
+## 2026-12-29: a founding is brought up to date when its sign-in first runs
+
+Diagram: none (one function, called at one place of the gateway's start)
+
+Asked: the identity log and the member log name the same devices when sign-in begins.
+
+Found: `foundNetwork` writes the founding once, with the live members of the member log at that moment. Sign-in runs
+with it only from the next start of the gateway, and the member log can have new entries by then.
+
+Decided: the first start with sign-in compares the two and adds what the founding lacks: a revocation for a workload
+the member log no longer has, an admission for one it has since. Nothing is taken out, so the genesis, the fingerprint
+and every entry before stay. The node key signs, which the founding made its admin. Once the network's group has run,
+its own log counts and the file is not touched. A founding this node did not write is left alone.
+
+Built: `authority.Carry` (src/p2p/authority/found.go) and `freshFounding` (cli/p2p_members.go), called in
+`p2pRuntime.apply` before the authority member starts. Proof: `TestCAInitFounds`.

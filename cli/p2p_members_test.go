@@ -258,6 +258,52 @@ func TestCAInitFounds(t *testing.T) {
 	if c := snap.Cert(); c.Epoch != 1 || !c.Holds(self) || snap.Profile() != p2p.ProfilePersonal {
 		t.Errorf("the first certificate %d and profile %q", c.Epoch, snap.Profile())
 	}
+
+	// The first start with sign-in brings the founding up to date with the member log, once: after its
+	// group ran, the group's log is the one that counts.
+	_, pub, _ = lcrypto.GenerateEd25519Key(rand.Reader)
+	late, _ := peer.IDFromPublicKey(pub)
+	writeConfig(t, cfgPath, fmt.Sprintf(cfg, keys, ""))
+	for _, args := range [][]string{{"revoke", build.String()}, {"admit", late.String(), "--name", "late"}} {
+		if _, err := ahto(args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := p2p.Settings{Dir: keys, Networks: []p2p.Network{{ID: "acme", Authority: p2p.Authority{Member: true}}}}
+	s.SetDefaults()
+	fresh := func() []byte {
+		t.Helper()
+		if err := freshFounding(s, s.Networks[0]); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(m[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	now := fresh()
+	if l, err = p2p.LoadLogV2(m[1], "acme", nil); err != nil || !bytes.HasPrefix(now, first) {
+		t.Fatalf("the founding was not only added to: %v", err)
+	}
+	if gone, _ := l.Snapshot().Admits(build); gone {
+		t.Error("the founding admits a member the member log removed")
+	}
+	if in, _ := l.Snapshot().Admits(late); !in {
+		t.Error("the founding lacks a member the member log admitted")
+	}
+	if !bytes.Equal(fresh(), now) {
+		t.Error("a second start added to the founding again")
+	}
+	if _, err := ahto("revoke", late.String()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(s.AuthorityDir(s.Networks[0]), "raft"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(fresh(), now) {
+		t.Error("the founding changed after its group ran")
+	}
 }
 
 // TestRekeyLandStopsWithCtx proves the wait after a rekey ends at once, with the cancel error,

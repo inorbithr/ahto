@@ -236,6 +236,9 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 				if nm != nil {
 					return fmt.Errorf("network %s would run a second authority member; at most one network may", n.ID)
 				}
+				if err := freshFounding(s, n); err != nil {
+					return err
+				}
 				if nm, err = authorityMember(s, n, nd); err != nil {
 					return err
 				}
