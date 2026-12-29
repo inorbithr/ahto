@@ -147,7 +147,8 @@ released() {
   mkdir -p "$own"
   if [[ ! -x $bin ]]; then
     local pick=(); [[ $1 == newest ]] || pick=(--version "$1")
-    HOME=$own sh "$root/scripts/get.sh" "${pick[@]+"${pick[@]}"}" --bin-dir "$own/bin" --no-doctor >"$err" 2>&1 || { tail -5 "$err" >&2; fail "$1 was not fetched"; }
+    # The trial run sets AHTO_VERSION to the tag it builds. get.sh reads it too, and that release is not out yet.
+    HOME=$own env -u AHTO_VERSION sh "$root/scripts/get.sh" "${pick[@]+"${pick[@]}"}" --bin-dir "$own/bin" --no-doctor >"$err" 2>&1 || { tail -5 "$err" >&2; fail "$1 was not fetched"; }
     bin=$own/bin/ahto
   fi
   old() { HOME=$own XDG_DATA_HOME=$own/data XDG_CONFIG_HOME=$own/config XDG_STATE_HOME=$own/state XDG_CACHE_HOME=$own/cache "$bin" "$@" 2>"$err"; }
