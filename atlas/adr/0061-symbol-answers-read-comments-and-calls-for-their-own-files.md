@@ -755,3 +755,46 @@ rather too long than too short.
 
 **Not measured**: questions at the same time, large commits, a container, an advisory download beside it, and the memory of
 the release before on the same lake.
+
+## Security rows from the fix commits only (2026-12-30)
+
+Diagram: art-efcef8b1f8707eb9a813 (artifacts/diagrams/security-rows-from-the-fix-commits-only.json)
+
+A trace of single questions about golang/go showed where a full `explain_symbol` spends its time: 118 of 141 ms were the
+security section. Two things were asked that need not be.
+
+**Which commit is meant.** Every call turns the newest state into a full commit id, and that id was looked up again as a branch, as
+a tag and as a commit: five reads, 5 to 6 ms, for each question of every tool. What a ref or a full id names is fixed for a
+snapshot, so it is now kept beside the head and the trees. A short id is not kept, because a crawl of another repository can make it
+name two commits, and neither is a failure.
+
+**The whole history of the files.** The section names the fix commits that changed the symbol. To tell that, every version of the
+symbol in the history of its files was read, hundreds of old files, and then all but the few fix commits were dropped. Those
+commits are kept in memory since 2026-12-29; now each path is kept with the commits that changed it. So the versions read are the
+one at each fix commit and the one before it, which are what the change is told from. When the history, the owners or the
+co-changes are asked for too, or the fix commits are too many to keep, the whole history is read as before.
+
+Lakes of golang/go (6.5 GB) and of ahto on a Mac, `query_memory` 1500 MB, five groups of eight names, times over HTTP. Median
+and nine of ten, before and after in turns:
+
+| | before | after |
+|---|---|---|
+| golang/go, one name, all sections | 146 and 189 ms | 58 and 70 ms |
+| golang/go, eight names, all sections | 571 and 709 ms | 187 and 204 ms |
+| golang/go, one name, definition, callers and code | 41 and 49 ms | 36 and 44 ms |
+| ahto, one name, all sections | 39 and 55 ms | 35 and 49 ms |
+| ahto, eight names, all sections | 103 and 133 ms | 98 and 140 ms |
+
+A second round on golang/go, with other work on the machine, gave 67 and 82 ms for one name and 233 and 259 ms for eight.
+
+The answers are the same: 400 names of functions that fix commits of golang/go changed, 227 of them with security rows, and
+81 names of ahto, 51 with such rows, each asked with the section alone and with all of them.
+
+**Tried and left out**: the calls of the head in the order of the called name. In memory it took 6 ms off a question about ahto, but
+the calls of a large head do not fit there. As a file beside the lake it took nothing off for ahto and 3 to 4 of 37 ms for
+golang/go. That is too little for what it adds.
+
+**What is left** of a full answer about golang/go is about 33 ms of reading and 28 ms in which the engine reads and plans the text of
+the queries.
+
+**Not measured**: node and linux, a gateway with a memory limit in a container, many questions at once.
